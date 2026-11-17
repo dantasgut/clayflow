@@ -105,6 +105,22 @@ peças primeiro e, onde não cabem, escreve o porquê — sem criar estrutura pa
   **atlas**; os raios leem os mapas assados (resolve a H6).
 - Planejado com a biblioteca de materiais da 011 (US5) como uma spec de materiais.
 
+### 8. Colisão para qualquer forma — entra antes do pedido 3 (achado da análise, 2026-11-17)
+
+As consultas (pedido 3) e o controlador de personagem dependem das mesmas formas que a física. Hoje (`develop`
+`2fd2429e`): corpo rígido só esfera ou caixa, por amostragem do centro ou dos 8 cantos contra o SDF do colisor; o
+`MeshCollider` não gera contato (`rb_narrowphase_mesh_main` vazio); caixa × caixa sem aresta × aresta e testada num
+sentido; sem CCD para rígidos; acoplamento de uma via (P7); grafo de nós, `set.displace` e morfologia sem colisor;
+nenhum oráculo de contato em `reference/`.
+
+- **Decisão**: spec própria antes do pedido 3. Forma como campo de distância vindo do grafo de nós (convexo, não
+  convexo, paramétrica, deslocada e morfologia por uma peça); convexos por algoritmo exato; malha pela BVH da 033;
+  CCD; duas vias entre solvers; referência f64 com casos analíticos (quique, plano inclinado `tan θ = μ`, rolamento,
+  energia no choque).
+- **Peças**: pools de formas e contatos na arena; BVH da 033 para malhas; páginas só onde o campo é grande (terreno).
+- **À parte, como correção imediata**: o tensor de inércia inverso, no referencial do corpo, é aplicado a vetores do
+  mundo sem rotação (`rb_solve_lcp.wgsl`, `xpbd.wgsl`, `rb_predict.wgsl`) — exato só para esfera e cubo.
+
 ### Otimizações citadas no documento — entram como dívida geral
 
 `instances/100k` (0,35 → 0,68 ms), `surfaces/wave-uniform` (0,45 → 1,35 ms) e a água a 64 mil partículas com p95
@@ -121,7 +137,7 @@ Depois da 041 e da volta às abertas da 011 e da 038:
 
 1. **5** (ordem do quadro) e **4** (relativo à câmera + profundidade invertida) — núcleo; adiar aumenta o retrabalho.
 2. **7** com a biblioteca de materiais da 011.
-3. **3** (consultas) e **6** (sem tela), em paralelo.
+3. **8** (colisão para qualquer forma), depois **3** (consultas) e **6** (sem tela), estes em paralelo.
 4. **2** (regiões), a maior, depois do 4.
 5. As três regressões de desempenho, como spec curta logo depois da 041.
 
