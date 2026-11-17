@@ -22,7 +22,8 @@ Toda capacidade nova segue a arquitetura vigente, sem estrutura paralela:
 - **Adaptativo pelo adaptador** (`PlatformAdapter`); nada por Chrome, Deno, Metal ou fornecedor.
 - Laço de GPU com orçamento total constante; produção não importa `reference/`; critérios contra referência f64.
 
-Peça nova só entra quando nenhuma das existentes serve, com o motivo escrito na spec.
+Atlas, arena e páginas são usados **quando fizerem sentido** para o caso, não por obrigação: a spec avalia essas
+peças primeiro e, onde não cabem, escreve o porquê — sem criar estrutura paralela equivalente a elas.
 
 ## Correções ao documento de pedidos
 
