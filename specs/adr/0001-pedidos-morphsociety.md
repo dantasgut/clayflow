@@ -118,6 +118,14 @@ nenhum oráculo de contato em `reference/`.
   CCD; duas vias entre solvers; referência f64 com casos analíticos (quique, plano inclinado `tan θ = μ`, rolamento,
   energia no choque).
 - **Peças**: pools de formas e contatos na arena; BVH da 033 para malhas; páginas só onde o campo é grande (terreno).
+- **Contato comum a todos os solvers e conservação (o usuário, 2026-11-18: "não sei se existe conservação de momento
+  linear e angular, tudo era configurado por corpos moles e rígidos, além de flows para trabalhar os solvers")**: a
+  geração de contatos vira um Flow próprio, independente do tipo de corpo (cada corpo declara a forma); um recurso de
+  contatos comum, lido por todos os solvers (LCP, XPBD, FEM, MPM, SPH/PBF), cada um devolvendo o impulso — duas vias,
+  ação e reação. Critérios medidos contra a f64: momento linear e angular totais antes e depois do choque (rígido ×
+  rígido sem gravidade nem atrito; rígido × fluido, tecido e MPM), energia no choque elástico, momento angular do corpo
+  livre; o que se dissipa de propósito (atrito, amortecimento, restituição < 1) bate com a perda prevista. Um só
+  amortecimento; a correção de penetração só mexe em posição, sem virar velocidade.
 - **À parte, como correção imediata**: o tensor de inércia inverso, no referencial do corpo, é aplicado a vetores do
   mundo sem rotação (`rb_solve_lcp.wgsl`, `xpbd.wgsl`, `rb_predict.wgsl`) — exato só para esfera e cubo.
 
