@@ -99,10 +99,12 @@ no chão medida diretamente, pelo espelho e pelo vidro, contra a referência de 
 
 ### User Story 2 - Tipos de luz declarados por parâmetros (Priority: P1)
 
-Quem monta a cena escolhe a fonte pelos parâmetros dela — a forma (sem área, disco, retângulo, esfera), a
-intensidade numa unidade física, o perfil de emissão, se projeta sombra, se é visível — e todos os sistemas de luz a
-atendem a partir dessa única declaração. A superfície que emite não é um tipo de luz: a emissão é do material, e todo
-objeto com material emissor ilumina a cena sem que se declare uma luz para ele.
+Quem monta a cena escolhe um tipo de luz, como em qualquer motor — a direcional (o sol), a pontual, a de foco, a de
+área, a de ambiente (o céu, o mapa de ambiente, o estúdio) — e ajusta os parâmetros dele: a intensidade numa unidade
+física, a cor, o tamanho da fonte (o disco angular do sol, o raio da pontual e da de foco, a forma e as medidas da de
+área: retângulo, disco, esfera), os cones e o perfil de emissão, o alcance, se projeta sombra, se é visível. Todos os
+sistemas de luz atendem cada tipo a partir dessa única declaração. Além dos tipos de luz, a superfície que emite: a
+emissão é do material, e todo objeto com material emissor ilumina a cena sem que se declare uma luz para ele.
 
 **Why this priority**: as cenas hoje simulam os tipos que faltam (painéis minúsculos no lugar de uma luz esférica,
 uma segunda direcional só para o céu). Um tipo novo não pode exigir código novo em cada sistema.
@@ -255,14 +257,19 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
 
 ### Functional Requirements
 
-- **FR-001**: O motor DEVE ter uma única declaração de fonte de luz, por parâmetros — a forma (sem área, disco,
-  retângulo, esfera), a intensidade em unidade física, o perfil de emissão, a cor, o alcance, se
-  projeta sombra e se é visível —, e todo sistema de luz DEVE ler essa mesma declaração.
+- **FR-001**: O motor DEVE oferecer os tipos de luz — direcional, pontual, de foco, de área e de ambiente —, cada um
+  declarado uma vez pelos seus parâmetros: a intensidade em unidade física, a cor, o tamanho da fonte (o disco
+  angular da direcional, o raio da pontual e da de foco, a forma — retângulo, disco, esfera — e as medidas da de
+  área), os cones e o perfil de emissão, o alcance, se projeta sombra e se é visível. Todo sistema de luz DEVE ler
+  essa mesma declaração.
+- **FR-001b**: Os tipos de luz que já existem (direcional, pontual, de foco, de área retangular, céu e mapa de
+  ambiente) DEVEM continuar valendo com a mesma forma de declarar; os parâmetros novos DEVEM ter padrão que mantém o
+  resultado de hoje.
 - **FR-001a**: A emissão DEVE ser propriedade do material, não um tipo de luz: toda superfície cujo material emite
   DEVE iluminar a cena pelo mesmo transporte das fontes declaradas — com sombra, nos reflexos, através de
   transmissivos, na luz rebatida e nos meios —, com a emissão que o grafo do material dá em cada ponto, sem
   declaração de luz à parte.
-- **FR-002**: Acrescentar uma forma de fonte NÃO DEVE exigir código próprio em cada sistema de luz.
+- **FR-002**: Acrescentar um tipo de luz ou uma forma de fonte NÃO DEVE exigir código próprio em cada sistema de luz.
 - **FR-003**: A luz e a sombra de uma fonte com área DEVEM ser calculadas pela área dela em todo sistema — o desenho,
   os acertos de raio, a iluminação global, a névoa, o reflexo e a refração —, com o mesmo resultado dentro da
   tolerância.
@@ -298,8 +305,9 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
 
 ### Key Entities
 
-- **Fonte de luz**: o que emite. Tem forma, intensidade em unidade física, perfil de emissão, cor, alcance, e as
-  marcas de sombra e de visibilidade. O céu e o mapa de ambiente são fontes.
+- **Luz**: uma fonte declarada, de um dos tipos — direcional, pontual, de foco, de área, de ambiente —, com os
+  parâmetros do tipo (intensidade em unidade física, cor, tamanho da fonte, cones e perfil de emissão, alcance) e as
+  marcas de sombra e de visibilidade.
 - **Superfície emissora**: a superfície de um objeto cujo material emite. Não é declarada como luz; o transporte a
   trata como fonte pela emissão do material.
 - **Caminho de luz**: o percurso de um raio pela cena, com as regras comuns de seguir, dividir, sortear e terminar.
