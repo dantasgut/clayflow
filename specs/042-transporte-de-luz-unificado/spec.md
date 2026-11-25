@@ -99,9 +99,10 @@ no chão medida diretamente, pelo espelho e pelo vidro, contra a referência de 
 
 ### User Story 2 - Tipos de luz declarados por parâmetros (Priority: P1)
 
-Quem monta a cena escolhe a fonte pelos parâmetros dela — a forma (sem área, disco, retângulo, esfera, uma malha que
-emite), a intensidade numa unidade física, o perfil de emissão, se projeta sombra, se é visível — e todos os sistemas
-de luz a atendem a partir dessa única declaração.
+Quem monta a cena escolhe a fonte pelos parâmetros dela — a forma (sem área, disco, retângulo, esfera), a
+intensidade numa unidade física, o perfil de emissão, se projeta sombra, se é visível — e todos os sistemas de luz a
+atendem a partir dessa única declaração. A superfície que emite não é um tipo de luz: a emissão é do material, e todo
+objeto com material emissor ilumina a cena sem que se declare uma luz para ele.
 
 **Why this priority**: as cenas hoje simulam os tipos que faltam (painéis minúsculos no lugar de uma luz esférica,
 uma segunda direcional só para o céu). Um tipo novo não pode exigir código novo em cada sistema.
@@ -113,8 +114,9 @@ cada uma, a iluminação, a sombra, o reflexo e a imagem através do vidro contr
 
 1. **Given** uma luz esférica pequena e forte, **When** ilumina uma gema lapidada e um metal polido, **Then** aparece
    como um ponto de luz nítido nas facetas e no metal, com sombra, sem painéis auxiliares.
-2. **Given** um objeto com material emissor declarado como fonte, **When** a cena é desenhada, **Then** ele ilumina o
-   que está em volta, com sombra, e aparece em reflexos e através de vidros.
+2. **Given** um objeto de qualquer forma com um material que emite (a emissão dada pelo grafo do material, uniforme
+   ou variando na superfície), **When** a cena é desenhada, **Then** ele ilumina o que está em volta, com sombra, e
+   aparece em reflexos e através de vidros, sem nenhuma luz declarada para ele.
 3. **Given** o sol com disco, **When** visto direto, num espelho, numa lâmina de água e através de uma gema,
    **Then** o disco aparece com o mesmo tamanho angular e a mesma luminância em todos.
 4. **Given** uma fonte marcada como não visível, **When** a cena é desenhada, **Then** ela ilumina e faz sombra, mas
@@ -244,7 +246,8 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
 - Uma fonte dentro de um meio (uma lâmpada debaixo d'água, dentro de um vidro, dentro da névoa).
 - Um caminho que passa por muitas interfaces (uma gema, vidros empilhados) antes de ver a fonte.
 - Uma fonte que ilumina mas não é visível, e uma visível com intensidade zero.
-- Uma malha emissora que se deforma ou se move.
+- Um objeto com material emissor que se deforma ou se move, e um material cuja emissão muda no tempo.
+- Um objeto emissor muito pequeno e muito forte (o filamento, a brasa): sem pontos que trocam a cada quadro.
 - A cena sem nenhuma fonte, só com céu ou só com emissores.
 - O número de fontes acima do teto declarado: aviso explícito.
 
@@ -253,8 +256,12 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
 ### Functional Requirements
 
 - **FR-001**: O motor DEVE ter uma única declaração de fonte de luz, por parâmetros — a forma (sem área, disco,
-  retângulo, esfera, malha emissora), a intensidade em unidade física, o perfil de emissão, a cor, o alcance, se
+  retângulo, esfera), a intensidade em unidade física, o perfil de emissão, a cor, o alcance, se
   projeta sombra e se é visível —, e todo sistema de luz DEVE ler essa mesma declaração.
+- **FR-001a**: A emissão DEVE ser propriedade do material, não um tipo de luz: toda superfície cujo material emite
+  DEVE iluminar a cena pelo mesmo transporte das fontes declaradas — com sombra, nos reflexos, através de
+  transmissivos, na luz rebatida e nos meios —, com a emissão que o grafo do material dá em cada ponto, sem
+  declaração de luz à parte.
 - **FR-002**: Acrescentar uma forma de fonte NÃO DEVE exigir código próprio em cada sistema de luz.
 - **FR-003**: A luz e a sombra de uma fonte com área DEVEM ser calculadas pela área dela em todo sistema — o desenho,
   os acertos de raio, a iluminação global, a névoa, o reflexo e a refração —, com o mesmo resultado dentro da
@@ -292,7 +299,9 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
 ### Key Entities
 
 - **Fonte de luz**: o que emite. Tem forma, intensidade em unidade física, perfil de emissão, cor, alcance, e as
-  marcas de sombra e de visibilidade. O céu, o mapa de ambiente e uma malha emissora são fontes.
+  marcas de sombra e de visibilidade. O céu e o mapa de ambiente são fontes.
+- **Superfície emissora**: a superfície de um objeto cujo material emite. Não é declarada como luz; o transporte a
+  trata como fonte pela emissão do material.
 - **Caminho de luz**: o percurso de um raio pela cena, com as regras comuns de seguir, dividir, sortear e terminar.
 - **Fim de caminho**: onde um caminho termina e com que peso; não depende das fontes e pode ser guardado entre
   quadros.
