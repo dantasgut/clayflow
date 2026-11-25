@@ -60,6 +60,31 @@ Transições: uma fonte que entra, sai ou muda qualquer campo além da folga gra
 GI de hoje (3 %, 1°, 1 cm), conferidas contra as da refração (0,5 %, 0,02°, 1 mm) na fase A — fica a mais apertada que
 não dispare com o ruído numérico.
 
+## Vistas da fonte (a sombra)
+
+Uma estrutura só de páginas por fonte (o `ShadowAtlas`): a tabela, a série 037, a alocação, o orçamento por quadro e
+os pedidos são comuns. Cada vista declara o seu tipo:
+
+| Tipo de vista      | Dado por texel                                | Quem produz            | Residência                         | Fontes                                      |
+| ------------------ | --------------------------------------------- | ---------------------- | ---------------------------------- | ------------------------------------------- |
+| Opaco              | a profundidade do primeiro opaco              | rasterização           | por pedido; reserva grossa da cena | direcional (1 vista), foco (1), pontual (6) |
+| Meio em coluna     | os nós de espessura óptica do trecho (nuvens) | integração por cálculo | a janela residente; erro medido    | qualquer direcional                         |
+| Meio em intervalos | a entrada e a saída do meio, o Fresnel (água) | marcha do campo        | a janela do volume                 | qualquer direcional                         |
+
+Por vista: o tipo, o referencial (a série `ShadowMatrix`), a faixa na tabela, o tamanho da página e a escala, o
+número de níveis.
+
+**Pedido**: de qualquer ponto — o pixel visível, o acerto de um raio, o ponto da névoa —, com o nível pela pegada de
+quem pergunta. Os pedidos acumulam na fatia que o quadro seguinte lê.
+
+**Leitura**: `light_visibility` (o que é opaco) e `light_transmission` (o que o meio deixa passar) por fonte e por
+ponto. Devolve também "sem página"; quem pergunta usa então o raio até a fonte naquele quadro.
+
+**Fonte extensa** (de área, superfície emissora): não tem vista; a fração visível vem do raio até um ponto amostrado
+da fonte. Para o pixel visível, a série por luz da sombra de área (spec 013) continua.
+
+**O que tapa luz**: o mesmo conjunto nas páginas e na estrutura de raios — `castsShadow` vale nos dois.
+
 ## Registro do caminho (refração e reflexo)
 
 Série 037 por páginas (ladrilhos de 8 × 8 pixels; só os ladrilhos com pixel traçado têm página). Por pixel traçado,

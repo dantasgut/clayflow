@@ -39,6 +39,11 @@ app.defaults.renderer.profile = 'high';
 - G3. Toda fonte com área e `visible` aparece em todo raio que a atinge, com oclusão pela geometria.
 - G4. `visible: false`: ilumina e faz sombra, não aparece em raios.
 - G5. Um material que emite ilumina com sombra sem luz declarada.
+- G7. A sombra de uma fonte num ponto é a mesma no desenho, num reflexo, através de um transmissivo, na luz
+  rebatida e num meio, com a penumbra pelo tamanho da fonte. O método é do motor; a cena não escolhe.
+- G8. `castsShadow` de um objeto vale para todo sistema: o que não faz sombra no desenho não faz nos raios.
+- G9. A água e as nuvens recebem e tapam a luz de toda fonte pelo mesmo contrato (as locais através delas, pela
+  marcha; limite declarado).
 - G6. O pedido que o motor não atende (forma incompatível com o tipo, fonte acima do teto do perfil) gera erro na
   criação ou o evento de aviso; nunca resultado errado em silêncio.
 
@@ -51,19 +56,22 @@ app.defaults.renderer.profile = 'high';
 
 ## 3. Pontos de cena e módulos WGSL (contrato interno da C3)
 
-| Módulo / ponto                          | Assinatura (resumo)                                                      | Quem usa                                             |
-| --------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------- |
-| `light_incoming(light, p)`              | como hoje (pelo centro)                                                  | quem não precisa da área                             |
-| `light_source_point(light, p, u)`       | o ponto da fonte para a amostra `u`, a direção, a distância, a radiância | acertos de raio, névoa, meio, sombra de área, fótons |
-| `light_source_solid_angle(light, p)`    | o ângulo sólido da fonte vista de `p`                                    | a amostragem múltipla                                |
-| `light_source_hit(light, o, d, tmax)`   | a distância do acerto e a luminância, ou nada                            | o kernel de luz da onda                              |
-| `light_sources_seen(o, d, tmax)`        | a soma sobre as fontes visíveis do `LightState`                          | refração, reflexo, GI                                |
-| `light_choose(…)`                       | a fonte escolhida e o peso (reamostragem), com os tetos do perfil        | acertos de raio, meios                               |
-| `light_direct(c, p, n, v, …)`           | a luz direta num nó, com os pesos da amostragem múltipla                 | todo nó de caminho                                   |
-| `light_changed(i)` / `lights_changed()` | a fonte `i` (ou alguma) mudou na janela do perfil                        | todo sistema com histórico                           |
-| `medium_phase(fase, cos)`               | a função de fase do meio                                                 | névoa, refração, GI, nuvens                          |
-| `medium_light(p, d, fase, …)`           | a luz das fontes espalhada para `d` num ponto do meio                    | névoa, refração, GI, nuvens                          |
-| `scene_environment(d)`                  | como hoje, mais o disco do sol                                           | todo raio que escapa                                 |
+| Módulo / ponto                          | Assinatura (resumo)                                                          | Quem usa                                             |
+| --------------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `light_incoming(light, p)`              | como hoje (pelo centro)                                                      | quem não precisa da área                             |
+| `light_source_point(light, p, u)`       | o ponto da fonte para a amostra `u`, a direção, a distância, a radiância     | acertos de raio, névoa, meio, sombra de área, fótons |
+| `light_source_solid_angle(light, p)`    | o ângulo sólido da fonte vista de `p`                                        | a amostragem múltipla                                |
+| `light_source_hit(light, o, d, tmax)`   | a distância do acerto e a luminância, ou nada                                | o kernel de luz da onda                              |
+| `light_sources_seen(o, d, tmax)`        | a soma sobre as fontes visíveis do `LightState`                              | refração, reflexo, GI                                |
+| `light_choose(…)`                       | a fonte escolhida e o peso (reamostragem), com os tetos do perfil            | acertos de raio, meios                               |
+| `light_direct(c, p, n, v, …)`           | a luz direta num nó, com os pesos da amostragem múltipla                     | todo nó de caminho                                   |
+| `light_visibility(i, p, n)`             | a fração da fonte `i` vista de `p` (página ou raio, escolhido pelo motor)    | todo sistema                                         |
+| `light_transmission(i, p)`              | o que os meios deixam passar da fonte `i` até `p` (vistas de meio ou marcha) | todo sistema                                         |
+| `light_view_request(i, p, largura)`     | pede a página da vista da fonte `i` no nível da pegada                       | o desenho, os kernels de luz dos acertos, a névoa    |
+| `light_changed(i)` / `lights_changed()` | a fonte `i` (ou alguma) mudou na janela do perfil                            | todo sistema com histórico                           |
+| `medium_phase(fase, cos)`               | a função de fase do meio                                                     | névoa, refração, GI, nuvens                          |
+| `medium_light(p, d, fase, …)`           | a luz das fontes espalhada para `d` num ponto do meio                        | névoa, refração, GI, nuvens                          |
+| `scene_environment(d)`                  | como hoje, mais o disco do sol                                               | todo raio que escapa                                 |
 
 **Regras**:
 
@@ -74,6 +82,9 @@ app.defaults.renderer.profile = 'high';
 - C5. Nenhum valor é limitado no transporte para esconder ruído; os tetos que ficam são os do formato do alvo e
   estão documentados.
 - C6. Todo estado que passa de um quadro ao seguinte é série do canal 037.
+- C8. Uma estrutura só de páginas por fonte: tipo de vista novo = um dado e um produtor declarados no atlas, nunca
+  outra tabela, outra alocação ou outro orçamento.
+- C9. Nenhum sistema traça raio de sombra para uma fonte pequena quando há página; o raio é o recurso de espera.
 - C7. Todo laço sobre fontes, vagas, pontos de luz ou emissores tem teto constante (do perfil, em tempo de
   preparação do kernel).
 
