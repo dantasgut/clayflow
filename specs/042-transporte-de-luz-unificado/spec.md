@@ -294,6 +294,12 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
   numa superfície opaca. O que se guarda entre quadros DEVE ser o que não depende da luz; a luz se recalcula.
 - **FR-013**: Os orçamentos de qualidade (ramos por caminho, amostras de luz, quadros de histórico) DEVEM ser
   parâmetros do perfil do renderizador, não constantes de cada sistema nem ajustes de cada cena.
+- **FR-013a**: A iluminação global que já existe DEVE ser aproveitada: a estrutura dela (as sondas, as cascatas, o
+  cache, a coleta na tela) continua, e muda só o necessário para ela consumir o transporte comum — como os raios dela
+  enxergam as fontes e as superfícies emissoras, a luz de área pela área, o espalhamento em meio, a escolha entre
+  muitas fontes, a regra de dividir ou sortear e o detector de mudança das fontes.
+- **FR-013b**: Ligar a iluminação global e escolher a qualidade dela (rebatimentos, espaçamento das sondas, cascatas)
+  DEVE sair do perfil do renderizador; a cena só diverge do perfil quando declara por quê.
 - **FR-014**: Pedir de uma fonte o que o motor não atende DEVE dar erro ou aviso explícito.
 - **FR-015**: A imagem NÃO DEVE ser falseada para esconder ruído: nada de limitar o valor de uma amostra, e a
   sombra e a visibilidade DEVEM ser calculadas contra a geometria.
