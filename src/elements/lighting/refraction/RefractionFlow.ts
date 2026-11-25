@@ -494,7 +494,9 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
                 // `refraction_chain.wgsl`: o quadro da última mudança e 3 palavras por luz acompanhada).
                 wordBuffer(
                     'refraction_stamps',
-                    (this.pixelsAllocated + REFRACTION_LIGHT_WORDS) * 4 * Uint32Array.BYTES_PER_ELEMENT,
+                    (this.pixelsAllocated + REFRACTION_LIGHT_WORDS)
+                        * 4
+                        * Uint32Array.BYTES_PER_ELEMENT,
                 ),
             );
         // Os fins de caminho: o cabeçalho, a entrada de cada ladrilho e as páginas.

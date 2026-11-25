@@ -140,7 +140,9 @@ export class MeshGeometry extends Geometry<MeshGeometryData> {
      */
     refined(levels: number, inside: (x: number, y: number, z: number) => boolean): MeshGeometry {
         if (!Number.isInteger(levels) || levels < 0 || levels > 8)
-            throw new RangeError(`MeshGeometry.refined: levels ${levels} inválido (inteiro em [0, 8]).`);
+            throw new RangeError(
+                `MeshGeometry.refined: levels ${levels} inválido (inteiro em [0, 8]).`,
+            );
         const vertices: number[] = Array.from(this.data.vertices);
         let indices: number[] = Array.from(this.data.indices);
         for (let level = 0; level < levels; level++) {
