@@ -282,13 +282,29 @@ pedido tem de valer para a região, não para o ponto).
 **Alternativas**: só raios para tudo — perde o cache e custa mais em cena aberta. Manter três estruturas — é a
 estrutura paralela que o projeto proíbe.
 
-## Pontos por conferir antes de usar (tarefas de leitura)
+## Pontos conferidos na fase 1 (leitura, 2026-11-25)
 
-1. A série por páginas da GI como modelo para os registros dos fins (R7).
-2. Se a névoa dos froxels tem a estrutura de raios ligada (R3, R11).
-3. Por que o rosto mantém os painéis a 0,12 com a sombra de área da 013.
-4. Por que `sunDisk` fica desligado nas cenas com vidro ou GI (R13).
-5. As ligações de storage por estágio antes e depois de cada fase, pela composição real.
+1. **A série por páginas da 037** (T003): o descritor `storage-rw` com `history: { depth: 1, pages: { record } }`
+   (`GlobalIllumination.ts:350-358`; em buffers de trabalho, `paged(wordBuffer(...), record)`,
+   `ProbeFlow.ts:543-588`). Vale para buffer de palavras e para textura; aceita `offset` para um cabeçalho
+   (precedente: `ShadowAtlas.ts:396`). A C2 dá um carimbo por página e um relógio com a época: a página vale quando o
+   carimbo é igual à época; `slot.invalidate()` sobe a época; a realocação invalida. Não há fatia anterior: o kernel
+   lê e escreve o mesmo buffer. A alocação ladrilho → página continua do produtor. **Consequência**: os registros dos
+   caminhos da refração já têm a forma certa (páginas por ladrilho num buffer de palavras); a migração é declarar o
+   descritor como série por páginas e trocar a época e a validade feitas à mão pelos carimbos e pelo relógio da C2.
+   Custo: uma ou duas ligações a mais no kernel (os carimbos em storage, o relógio em uniform).
+2. **A injeção dos froxels** (T003): por conta própria não liga a estrutura de raios (`media/shaders.ts:417-435`).
+   Passa a ligá-la (+2 de storage) quando há luz de área com sombra, porque `light_visibility` cai no raio
+   (`area_shadow_read.wgsl:38-43`). Piso de 3 ligações de storage; cerca de 5 com sombra por páginas; cerca de 7 com
+   sombra de área.
+3. **Os painéis do rosto a 0,12** (T004): o comentário "as luzes de área não projetam sombra"
+   (`claflow-web/src/scenes/materiais.ts:1392-1394`) é falso desde o registro `df3318f` do app, que ligou
+   `castShadow` em `studio()`. O ganho 0,12 ficou de antes. A única luz de área sem sombra que resta é a caixa de luz
+   do retrato. Na remontagem (T078): rever o ganho com a sombra valendo e corrigir o comentário.
+4. **`sunDisk` desligado com vidro ou GI** (T004): nada escrito explica. O disco só entra em `sky_background`; os
+   raios veem `scene_environment`, sem disco (`sky/points.ts:110-117`). Com o disco ligado ele aparecia no fundo e
+   sumia atrás do vidro e nos reflexos. A T031 (o disco em `scene_environment`) tira o motivo.
+5. **Ligações por estágio** (T002): em `baseline.md`.
 
 ## Correções à spec que o levantamento trouxe
 

@@ -38,10 +38,10 @@ fechamento. Antes de cada execução na GPU, avisar o usuário e esperar o ok.
 **Purpose**: o estado antes de mexer e os pontos que o plano deixou por conferir.
 
 - [ ] T001 Registrar o estado de partida em `specs/042-transporte-de-luz-unificado/baseline.md`: `npm run ci`; os smokes `refraction`, `lighting`, `globalIllumination`, `giNoise`, `fog`, `caustics`, `sky`, `clouds`, `materials`, `hdr` (resultado e pior erro de cada caso); o tempo do quadro da `vitrine-gemas` com a refração ligada e desligada
-- [ ] T002 [P] Registrar em `baseline.md` a contagem de buffers de storage por estágio dos kernels `refraction_chain_light`, `refraction_chain_follow`, `refraction_chain_upsample`, `gi_wave_direct`, da injeção dos froxels e de `caustics_trace`, pela composição real
-- [ ] T003 [P] Conferir por leitura e registrar em `research.md` (seção "Pontos por conferir"): como a série por páginas das sondas da GI declara as páginas e o giro (`src/elements/lighting/GlobalIllumination.ts`); se a injeção dos froxels liga a estrutura de raios (`src/elements/media/FroxelFlow.ts`)
-- [ ] T004 [P] Conferir por leitura e registrar em `research.md`: por que o rosto mantém os painéis a 0,12 apesar da sombra de área (`claflow-web/src/scenes/materiais.ts`) e por que `sunDisk` fica desligado nas cenas com vidro ou GI (`claflow-web/src/scenes/catalog.ts`, `src/elements/scene/sky/sky.wgsl`)
-- [ ] T005 [P] Classificar em `baseline.md` cada teto de valor (`closure.wgsl:412`, `sky.wgsl:28`, `forward_background.wgsl:15`, `forward.wgsl:195`, `refraction_ends.wgsl:136-138`): limite do formato do alvo ou corte de energia no transporte (R14)
+- [x] T002 [P] Registrar em `baseline.md` a contagem de buffers de storage por estágio dos kernels `refraction_chain_light`, `refraction_chain_follow`, `refraction_chain_upsample`, `gi_wave_direct`, da injeção dos froxels e de `caustics_trace`, pela composição real
+- [x] T003 [P] Conferir por leitura e registrar em `research.md` (seção "Pontos por conferir"): como a série por páginas das sondas da GI declara as páginas e o giro (`src/elements/lighting/GlobalIllumination.ts`); se a injeção dos froxels liga a estrutura de raios (`src/elements/media/FroxelFlow.ts`)
+- [x] T004 [P] Conferir por leitura e registrar em `research.md`: por que o rosto mantém os painéis a 0,12 apesar da sombra de área (`claflow-web/src/scenes/materiais.ts`) e por que `sunDisk` fica desligado nas cenas com vidro ou GI (`claflow-web/src/scenes/catalog.ts`, `src/elements/scene/sky/sky.wgsl`)
+- [x] T005 [P] Classificar em `baseline.md` cada teto de valor (`closure.wgsl:412`, `sky.wgsl:28`, `forward_background.wgsl:15`, `forward.wgsl:195`, `refraction_ends.wgsl:136-138`): limite do formato do alvo ou corte de energia no transporte (R14)
 
 ---
 
@@ -49,8 +49,8 @@ fechamento. Antes de cada execução na GPU, avisar o usuário e esperar o ok.
 
 **Purpose**: o que todas as histórias usam. Nenhuma história começa antes desta fase.
 
-- [ ] T006 Acrescentar o campo `source` (medidas, forma, marcas) ao schema do pool em `src/elements/scene/Light.ts`, com `cones` só para os cones do foco, e o teste do layout em `src/elements/scene/__tests__/Light.test.ts`
-- [ ] T007 [P] Escrever `source` em `src/elements/scene/DirectionalLight.ts`, `PointLight.ts`, `SpotLight.ts` e `RectLight.ts` com o padrão que mantém o resultado de hoje e o parâmetro `visible`; testes de empacotamento por tipo em `src/elements/scene/__tests__/`
+- [x] T006 Acrescentar o campo `source` (medidas, forma, marcas) ao schema do pool em `src/elements/scene/Light.ts`, com `cones` só para os cones do foco, e o teste do layout em `src/elements/scene/__tests__/Light.test.ts`
+- [x] T007 [P] Escrever `source` em `src/elements/scene/DirectionalLight.ts`, `PointLight.ts`, `SpotLight.ts` e `RectLight.ts` com o padrão que mantém o resultado de hoje e o parâmetro `visible`; testes de empacotamento por tipo em `src/elements/scene/__tests__/`
 - [ ] T008 [P] Criar `src/elements/scene/AreaLight.ts` (`shape`: retângulo, disco, esfera), com a validação de forma e medidas e o erro explícito; `RectLight` como a de retângulo; teste em `src/elements/scene/__tests__/AreaLight.test.ts`
 - [ ] T009 [P] Criar a referência f64 `src/elements/scene/reference/lightSource.ts`: o ângulo sólido, a interseção de um raio e o ponto da amostra para disco, retângulo e esfera; teste em `src/elements/scene/__tests__/lightSource.test.ts`
 - [ ] T010 [GPU] Criar `src/elements/gpu/wgsl/lighting/light_source.wgsl` e o módulo em `src/elements/scene/points/lightContributions.ts`: `light_incoming` sobre `source`, `light_source_point`, `light_source_solid_angle`, `light_source_hit`; todos os leitores de `cones.z`/`cones.w` como tamanho passam a ler `source` (`points/shadowContribution.ts`, `areaShadow/areaShadowsByEvent.ts`, `refraction_path.wgsl`, `caustics_trace.wgsl`)

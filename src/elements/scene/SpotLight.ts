@@ -1,6 +1,6 @@
 import { NONE } from '../../scene/shaders/engineConstants';
 import type { SceneContribution } from '../../scene/shaders/WgslPoint';
-import { Light, type LightValues } from './Light';
+import { Light, LIGHT_SHAPE, type LightValues } from './Light';
 import { poolLightContribution, poolTransmittedContribution } from './points/lightContributions';
 import { shadowCasterContributions } from './points/shadowContribution';
 import { ShadowMap, SPOT_SHADOW_VIEWS, type ShadowMapOptions } from './ShadowMap';
@@ -59,6 +59,7 @@ export class SpotLight extends Light {
             color: values.color ?? [1, 1, 1, 1],
             cones: [inner, outer, 0, Math.max(0, values.radius ?? 0)],
             axis: [0, 0, 0, 0],
+            source: Light.source(values.radius ?? 0, 0, LIGHT_SHAPE.sphere, values.visible),
         };
         this.shadowMap =
             values.castShadow === true

@@ -1,5 +1,5 @@
 import type { SceneContribution } from '../../scene/shaders/WgslPoint';
-import { Light, type LightValues } from './Light';
+import { Light, LIGHT_SHAPE, LIGHT_VISIBLE, type LightValues } from './Light';
 import { rectLightContribution } from './points/lightContributions';
 
 /** Valores de uma `RectLight`: os de uma luz, o tamanho do retângulo e o eixo da largura. */
@@ -67,6 +67,12 @@ export class RectLight extends Light {
             color: values.color ?? [1, 1, 1, 1],
             cones: [0.5 * Math.max(size[0], 0), 0.5 * Math.max(size[1], 0), 0, 0],
             axis: [axis[0], axis[1], axis[2], 0],
+            source: [
+                0.5 * Math.max(size[0], 0),
+                0.5 * Math.max(size[1], 0),
+                LIGHT_SHAPE.rect,
+                values.visible !== false ? LIGHT_VISIBLE : 0,
+            ],
         };
     }
 

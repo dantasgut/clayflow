@@ -1,0 +1,92 @@
+# Baseline: o estado de partida da 042
+
+**Data**: 2026-11-25 · **Ramo**: `feature/042-transporte-de-luz-unificado` (do `develop` em `4cb18458`)
+
+## Verificação geral (`npm run ci`)
+
+A primeira execução parou no lint: um erro em `src/elements/geometry/MeshGeometry.ts:144` (`let` que nunca é
+reatribuído, da 011). Corrigido em `c4441342`. O resultado da segunda execução fica registrado abaixo.
+
+| Etapa                     | Resultado |
+| ------------------------- | --------- |
+| lint                      | pendente  |
+| formato                   | pendente  |
+| dependências circulares   | pendente  |
+| código morto              | pendente  |
+| tipos                     | pendente  |
+| testes de unidade         | pendente  |
+| cobertura da documentação | pendente  |
+| build da biblioteca       | pendente  |
+
+## Ligações por estágio (T002)
+
+Pela composição real (o layout que a C2 confere contra os limites do adaptador), numa cena com céu, sol com sombra,
+névoa, um vidro por função de material e iluminação global. Onde há dois valores, o estágio foi composto duas vezes
+(antes e depois de os contribuintes de luz entrarem).
+
+| Estágio                     | Storage | Uniform | Textura amostrada | Textura de storage |
+| --------------------------- | ------- | ------- | ----------------- | ------------------ |
+| `refraction_queue`          | 2       | 1       | 1                 | 1                  |
+| `refraction_chain_roots`    | 3       | 1       | 3                 | —                  |
+| `refraction_chain_hit`      | 6       | 2       | —                 | —                  |
+| `refraction_chain_light`    | 7 → 8   | 5 → 6   | 8                 | —                  |
+| `refraction_chain_follow`   | 8 → 9   | 4 → 5   | 7                 | —                  |
+| `refraction_chain_resolve`  | 8 → 9   | 4 → 5   | 8                 | —                  |
+| `refraction_chain_change`   | 4       | 1       | 2                 | —                  |
+| `refraction_chain_upsample` | 5       | 2       | 4                 | 5                  |
+| `gi_trace`                  | 6       | 2       | 3                 | —                  |
+| `gi_screen_trace`           | 8       | 3       | 3                 | —                  |
+| `gi_cache_trace`            | 9       | 3       | 3                 | —                  |
+| `gi_wave_direct`            | 8 → 9   | 4 → 5   | 2                 | —                  |
+| `gi_change`                 | 3       | 1       | —                 | —                  |
+| `froxel_inject`             | 3       | 2       | 3 → 4             | 1                  |
+| `caustics_trace`            | 7 → 8   | 3 → 4   | 1                 | —                  |
+| `forward` (material padrão) | 5 → 6   | 4 → 5   | 8 → 14            | —                  |
+
+Leitura: os estágios de luz do traçado estão em 8–9 ligações de storage (o limite conhecido do piso é 10). A injeção
+dos froxels tem folga (3). `refraction_chain_follow` e `refraction_chain_resolve` estão em 9: nenhuma ligação nova
+cabe com folga neles. A escrita de pedidos de página e a lista de emissores entram nos estágios de luz
+(`refraction_chain_light`, `gi_wave_direct`), que ficariam em 9–10 — conferir pela composição a cada tarefa.
+
+## Tempo (vitrine das gemas, 1280 × 720, M4, sem tela)
+
+| Refração  | Quadro                    |
+| --------- | ------------------------- |
+| ligada    | 50–56 ms (em geral 55 ms) |
+| desligada | 20–22 ms (em geral 21 ms) |
+
+Medido duas vezes em 2026-11-25 (com a máquina carregada e livre: o mesmo resultado). O contador é arredondado a
+quadros inteiros por segundo.
+
+## Smokes de partida
+
+A medida de cada sistema é tirada logo antes da fase que o altera (só os casos do que vai mudar), para não rodar o
+que não muda. Registro por fase:
+
+| Fase | Smoke e casos | Resultado de partida |
+| ---- | ------------- | -------------------- |
+| 2    | pendente      | pendente             |
+
+## Tetos de valor (T005)
+
+Classificação por leitura. **Corte no transporte** = a energia some antes de chegar a um alvo de imagem; **limite do
+formato** = o teto está na escrita de um alvo meio-float (65 504) ou num sinal auxiliar.
+
+| Onde                                                         | O que prende                           | Classe                                                             |
+| ------------------------------------------------------------ | -------------------------------------- | ------------------------------------------------------------------ |
+| `math/closure.wgsl:412` (`closure_sanitize`)                 | a emissão do fechamento a 65 000       | **corte no transporte** (vale também nos acertos de raio, em f32)  |
+| `refraction/refraction_ends.wgsl:136-148`                    | o peso dos fins de caminho a 65 000    | **corte no transporte**, imposto pela codificação em meia precisão |
+| `gi/gi_probe_blend.wgsl:18` (`gi_pack_rgb`)                  | a radiância e a irradiância das sondas | **corte no transporte**, pelo formato do acúmulo                   |
+| `scene/environment/EnvironmentMap.ts:122`                    | os texels do mapa a ±65 504            | **corte na fonte**: o sol de um mapa HDR perde energia             |
+| `forward_subsurface_irradiance.wgsl:30`                      | a irradiância que chega                | **corte antes do alvo** (redundante com o da linha 35)             |
+| `sky/sky.wgsl:29,43` (`SKY_SUN_DISK_MAX`)                    | o disco do sol no fundo a 60 000       | limite do formato; o excesso é guardado à parte (`overflow`)       |
+| `forward_background.wgsl:15,52`                              | o fundo                                | limite do formato                                                  |
+| `forward.wgsl:195`                                           | a luz dividida pelo albedo             | limite do formato (sinal auxiliar da resolução temporal)           |
+| `forward_subsurface_irradiance.wgsl:35`                      | a soma da irradiância                  | limite do formato                                                  |
+| `presentation/flows/sky_composite.wgsl:39`, `shaders.ts:972` | a luminância das nuvens                | limite do formato (auxiliar)                                       |
+| `presentation/flows/effects/bloom.wgsl`                      | os níveis do espalhamento da lente     | limite do formato                                                  |
+| `refraction/refraction_media.wgsl:21`                        | os parâmetros do meio a ±65 504        | limite de codificação de parâmetro, não energia                    |
+
+Cinco cortam energia no transporte e entram na T058: a emissão no fechamento, os pesos dos fins de caminho (saem com
+a T048, em palavras de 32 bits), o empacotamento das sondas da GI, a conversão do mapa de ambiente e o primeiro teto
+da subsuperfície. Só o disco do sol tem a energia acima do teto guardada à parte.

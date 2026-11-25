@@ -1,6 +1,6 @@
 import { NONE } from '../../scene/shaders/engineConstants';
 import type { SceneContribution } from '../../scene/shaders/WgslPoint';
-import { Light, type LightValues } from './Light';
+import { Light, LIGHT_SHAPE, type LightValues } from './Light';
 import { poolLightContribution, poolTransmittedContribution } from './points/lightContributions';
 import { shadowCasterContributions } from './points/shadowContribution';
 import { ShadowMap, type ShadowMapOptions } from './ShadowMap';
@@ -33,6 +33,7 @@ export class DirectionalLight extends Light {
             color: values.color ?? [1, 1, 1, 1],
             cones: [0, 0, Math.max(0, values.angularRadius ?? 0), 0],
             axis: [0, 0, 0, 0],
+            source: Light.source(values.angularRadius ?? 0, 0, LIGHT_SHAPE.disc, values.visible),
         };
         this.shadowMap = castShadow ? new ShadowMap(values.shadow) : undefined;
         if (this.shadowMap !== undefined) this.add(this.shadowMap);

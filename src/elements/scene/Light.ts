@@ -33,14 +33,32 @@ export interface LightData {
      * em `cones`: `[meia largura, meia altura, 0, 0]`); zeros nas outras.
      */
     axis: number[];
+    /**
+     * A fonte (spec 042): `[a, b, forma, marcas]` — a medida `a` (o raio angular do disco da direcional, em radianos; o
+     * raio da pontual e da de foco, em metros; a meia largura ou o raio da de área), a medida `b` (a meia altura do
+     * retângulo), a forma (`LIGHT_SHAPE`) e as marcas (`LIGHT_VISIBLE`: a fonte aparece aos raios que a atingem).
+     */
+    source: number[];
 }
+
+/** A forma da fonte de uma luz (`source[2]`): sem área, disco, retângulo ou esfera. */
+export const LIGHT_SHAPE = Object.freeze({ none: 0, disc: 1, rect: 2, sphere: 3 });
+/** A forma de uma fonte com área, na autoria. */
+export type LightShape = 'disc' | 'rect' | 'sphere';
+/** Marca de `source[3]`: a fonte é visível aos raios que a atingem (reflexos, transmissivos, luz rebatida). */
+export const LIGHT_VISIBLE = 1;
 
 /** Valores do construtor das luzes: os campos do dado exceto `kind`, com `castShadow` booleano. */
 export interface LightValues extends Partial<
-    Omit<LightData, 'kind' | 'castShadow' | 'cones' | 'axis'>
+    Omit<LightData, 'kind' | 'castShadow' | 'cones' | 'axis' | 'source'>
 > {
     /** Projeta sombra (1/0 no layout; booleano nos valores). */
     castShadow?: boolean;
+    /**
+     * A fonte aparece aos raios que a atingem — nos reflexos, através de transmissivos e na luz rebatida (spec 042).
+     * Só tem efeito na fonte com área (disco, retângulo, esfera). Padrão: `true`.
+     */
+    visible?: boolean;
 }
 
 /**
@@ -63,7 +81,23 @@ export abstract class Light extends Entity<LightData> implements Resource {
         color: FieldType.vec4f,
         cones: FieldType.vec4f,
         axis: FieldType.vec4f,
+        source: FieldType.vec4f,
     });
+
+    /**
+     * O campo `source` de uma fonte de medidas `a` e `b` e forma `shape`: medida negativa vale 0; a fonte sem medida
+     * não tem área (forma `none`), e só a que tem área leva a marca de visível.
+     */
+    static source(a: number, b: number, shape: number, visible: boolean | undefined): number[] {
+        const size = Math.max(0, a);
+        const area = size > 0 && shape !== LIGHT_SHAPE.none;
+        return [
+            size,
+            Math.max(0, b),
+            area ? shape : LIGHT_SHAPE.none,
+            area && visible !== false ? LIGHT_VISIBLE : 0,
+        ];
+    }
 
     state: ResourceState = ResourceState.Uninitialized;
 
