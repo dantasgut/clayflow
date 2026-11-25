@@ -218,30 +218,68 @@ está sem registro.
 de espalhamento por trecho, fontes nas nuvens, quadros do detector, e os parâmetros da GI que hoje só a cena dá
 (`bounces`, `cascades`, `probeSpacing`, `screenGather`). A cena só diverge declarando.
 
-### R17 — A sombra no mesmo sistema
+### R17 — A sombra no mesmo sistema: vistas da fonte por páginas
 
-**Fatos**: há quatro respostas para "quanto da fonte se vê deste ponto". O mapa virtual (direcional, foco, pontual),
-com penumbra pelo tamanho; os raios a meia resolução com média temporal para a de área, até 4 luzes, só retângulo e
-só para o pixel visível (quem pergunta fora da tela cai num raio ao centro, `area_shadow_read.wgsl:37-42`); um raio
-de sombra à direção ou ao centro, sem tamanho de fonte, nos acertos de raio (`ray_direct.wgsl:23-40`); e as sombras
-próprias das nuvens e da água, só para o sol ou só para direcionais. A sombra de sprite é opção do material,
-desligada por padrão.
+**Fatos** (leitura de 2026-11-25):
 
-**Decisão**: um contrato só, `light_visibility(fonte, ponto, normal)` com a transmissão do meio por
-`light_transmission`, e dois métodos atrás dele escolhidos pelo motor: o mapa virtual onde o ponto está nas páginas
-da fonte, e o raio até um ponto amostrado da fonte (`light_source_point`, R3) em todo o resto — acertos de raio,
-névoa, meio, e qualquer ponto fora da tela. A penumbra sai do tamanho em `source` nos dois. A sombra de área por
-raios continua para o pixel visível e passa a valer para toda forma. A superfície emissora usa o raio até o ponto
-amostrado (R9). As nuvens e a água mantêm as estruturas próprias do sol e respondem pelo mesmo contrato para as
-outras fontes (por `light_transmission`). Os tetos (vistas de mapa, luzes de área com sombra) continuam no perfil,
-com o aviso `shadowUnavailable`. Tudo o que entra na estrutura de raios tapa luz para os raios; o que entra no mapa
-tapa no mapa — a lista do que entra em cada um é conferida e igualada (sprites, partículas, a água).
+- Há três estruturas para "quanta luz desta fonte chega aqui": o mapa virtual dos opacos (profundidade, páginas de
+  128², até 16 níveis, pedidos pela profundidade da tela com um quadro de atraso, até 16 vistas); as páginas das
+  nuvens (16 nós de espessura óptica por coluna, 8 níveis de 50 m a ±294 km, todas residentes, invalidação por erro
+  medido, só o sol); o mapa de luz da água (intervalos de água e Fresnel, uma grade de 512² refeita todo quadro, até 2
+  direcionais; o resto marcha).
+- O que as três já compartilham: a série por páginas da 037, a alocação (`page_alloc`), o orçamento por quadro, a
+  janela em volta da câmera com endereço toroidal. O que difere: o dado guardado, quem o produz (rasterização,
+  integração, marcha), a política de residência (pedidos ou janela inteira) e a escala.
+- Um ponto fora da tela não lê a sombra por páginas de forma confiável: os acertos de raio nem tentam
+  (`ray_direct.wgsl:3`); a reserva grossa é só o nível mais grosso e só nas colunas que cruzam o frustum
+  (`shadow_pages.wgsl:398-401`); sem página a leitura devolve 1, luz sem sombra.
+- O único escritor de pedidos é o `ShadowRequestFlow`, que esvazia a fatia antes de marcar; o nível sai da distância
+  à câmera, não da pegada de quem pergunta.
+- O que tapa luz diverge: `castsShadow = false` tapa nos raios e não no mapa; corpos de partículas tapam nos raios por
+  padrão e no mapa só com a opção ligada.
+- A 041 recusou o mapa virtual para as nuvens por ele ser "binário e por páginas da geometria" (041 R11); a 013 recusou
+  o mapa para fonte extensa (013 R5).
 
-**Alternativa**: só raios para tudo — a sombra do sol em cena aberta por raio em resolução cheia custa mais que as
-páginas e perde o cache; recusada. Só mapa — não responde à fração visível de uma fonte extensa (decisão R5 da 013).
+**Decisão**: uma estrutura só, as **vistas da fonte**. Cada fonte com sombra declara as suas vistas; toda vista usa a
+mesma tabela de páginas, a mesma série 037, a mesma alocação, o mesmo orçamento por quadro e o mesmo mecanismo de
+pedidos. O que varia por **tipo de vista** é declarado, não é outra máquina:
 
-**Por conferir**: a lista do que tapa luz em cada método (o que entra nas páginas do mapa e o que entra na
-estrutura de raios) e onde divergem.
+| Tipo de vista      | Dado por texel                          | Quem produz            | Residência                    |
+| ------------------ | --------------------------------------- | ---------------------- | ----------------------------- |
+| Opaco              | profundidade do primeiro opaco          | rasterização           | por pedido                    |
+| Meio em coluna     | nós de espessura óptica (nuvens)        | integração por cálculo | janela residente, erro medido |
+| Meio em intervalos | entrada e saída do meio, Fresnel (água) | marcha do campo        | janela do volume              |
+
+1. **Pedido de qualquer ponto, no nível que ele precisa**: os kernels de luz dos acertos (refração, reflexo, GI) e a
+   névoa gravam pedidos, com o nível pela pegada do cone no ponto (variante de `sv_level` pela largura). Os pedidos
+   acumulam na fatia que o quadro seguinte lê (sai o esvaziamento no meio do quadro). A leitura devolve também "sem
+   página", e então quem pergunta usa o raio até a fonte naquele quadro. Um quadro de atraso, como na tela.
+2. **A reserva grossa cobre a cena**, não só o frustum: um ponto qualquer acha ao menos o nível grosso.
+3. **Fonte pequena (direcional, foco, pontual)**: a resposta é a página, em todo sistema, com a penumbra pelo tamanho
+   em `source`. O raio de sombra dos acertos fica só como recurso de espera.
+4. **Fonte extensa (de área, superfície emissora)**: a fração visível por raio até um ponto amostrado da fonte (R3);
+   a página não dá essa fração (013 R5). É o mesmo contrato, com o método escolhido pelo motor.
+5. **Nuvens como tipo de vista, com o ganho da 041 preservado**: os nós por trecho (e não a extinção média), as 8 × 8
+   páginas por nível, a média da transmitância e não da espessura, o sol por página, o referencial que anda com o
+   vento, os degraus do texel com a troca misturada, as provas de erro no mesmo passe. Os casos `far-cloud`, `beam-gap`,
+   `sunset` e os tempos da 041 são o critério. Vale para qualquer direcional (o sol, uma lua), não só `sky.sunSlot`.
+   As fontes locais através de nuvens seguem pela marcha (limite declarado).
+6. **Água como tipo de vista** (a iluminação, não a física): o mapa de intervalos na estrutura comum, para qualquer
+   direcional. **Depende do ok do usuário** (a regra de não atuar na água).
+7. **O que tapa luz é igual nos dois métodos**: `castsShadow` vale para as páginas e para os raios; os corpos de
+   partículas e os sprites tapam nos dois pelo mesmo padrão.
+
+**Racional**: a recusa da 041 era ao dado binário, não às páginas; com o tipo de vista declarando o dado e quem o
+produz, a máquina comum (tabela, série, alocação, orçamento) passa a ser uma só, como a regra do projeto pede.
+
+**Riscos**: o teto de ligação do atlas (128 MB no piso; o volume de espessura das nuvens perto da câmera tem 93 MB
+sozinho) — os tipos de vista podem precisar de reservatórios separados sob a mesma tabela; páginas de tamanhos
+diferentes (128² e 16²) na mesma alocação; os pedidos dos acertos disputando as 256 páginas por quadro; as ligações
+de storage nos kernels de luz para gravar pedidos; raios sorteados não repetem o ponto de um quadro para o outro (o
+pedido tem de valer para a região, não para o ponto).
+
+**Alternativas**: só raios para tudo — perde o cache e custa mais em cena aberta. Manter três estruturas — é a
+estrutura paralela que o projeto proíbe.
 
 ## Pontos por conferir antes de usar (tarefas de leitura)
 

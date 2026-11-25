@@ -17,9 +17,10 @@ filtro) e a 041 (céu e nuvens)
    sistema (R10).
 3. **A luz de área pela área (C3)**: o desenho recorta o lobo pela forma; os acertos de raio, a névoa e a luz no meio
    amostram um ponto da fonte com o raio de sombra até ele; a sombra de área amostra pela forma (R3).
-   3a. **A sombra no mesmo sistema (C3)**: um contrato só de visibilidade por fonte e por ponto, com dois métodos atrás
-   dele escolhidos pelo motor (o mapa virtual e o raio até um ponto amostrado da fonte), a penumbra pelo tamanho em
-   `source` nos dois, e a mesma lista do que tapa luz nos dois (R17).
+   3a. **A sombra no mesmo sistema (C3 + C4)**: as vistas da fonte — uma estrutura só de páginas (tabela, série 037,
+   alocação, orçamento, pedidos) com o tipo de vista declarando o dado e quem o produz (opaco, meio em coluna, meio em
+   intervalos). Qualquer ponto pede a página no nível que precisa; a reserva grossa cobre a cena; a fonte extensa pela
+   fração visível por raio; as nuvens e a água como tipos de vista, com o ganho da 041 preservado (R17).
 
 4. **A fonte vista por raio e a regra da luz direta (C3)**: a interseção com as fontes no kernel de luz da onda, para
    acertos e escapes; o disco do sol em `scene_environment`; os pesos da amostragem múltipla entre "amostrar a fonte" e
