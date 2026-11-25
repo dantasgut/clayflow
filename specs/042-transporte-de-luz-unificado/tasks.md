@@ -1,0 +1,257 @@
+---
+description: 'Tarefas da 042 — transporte de luz unificado com tipos de luz parametrizáveis'
+---
+
+# Tasks: Transporte de luz unificado com tipos de luz parametrizáveis
+
+**Input**: `specs/042-transporte-de-luz-unificado/` (spec.md, plan.md, research.md, data-model.md,
+contracts/light-transport.md, quickstart.md)
+
+**Tests**: pedidos pela spec (FR-017, FR-018, SC-001 a SC-009): testes de unidade (Vitest) e smokes de navegador com
+medidas. A referência e o teste nascem antes do shader que validam.
+
+**Regras para toda tarefa**: Resource + evento + Flow, sem helpers, sem `core.create` em Flow; C3/C4 só pela C2; cada
+símbolo WGSL uma vez; nada na CPU por quadro; estado entre quadros só pelo canal temporal da 037; laço de GPU com teto
+constante; produção não importa `reference/`; sombra e visibilidade calculadas contra a geometria; nenhum teto de valor
+para esconder ruído; reusar o módulo comum em vez de escrever outro; a física da água e a simulação das nuvens não
+mudam. Smokes um de cada vez (`--headless --timeout 300`, porta 5181; app na 5184), conferindo `ps` depois de cada
+um; compilação acima de 2 minutos ou Chrome travado: parar. Só o caso do que mudou durante a iteração; a bateria no
+fechamento. Antes de cada execução na GPU, avisar o usuário e esperar o ok.
+
+**Regras para toda tarefa de GPU** (marcadas **[GPU]**):
+
+- **Ligações**: a contagem de buffers de storage por estágio do pipeline tocado, antes e depois, registrada na tarefa e
+  verificada contra os limites do adaptador pela composição real.
+- **Movimento**: recurso com histórico entre quadros tem caso com as fontes mudando a cada quadro, contra o estado
+  parado.
+- **Tempo**: o tempo de GPU medido no M4 contra SC-004 e as metas do plano.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: pode rodar em paralelo (arquivos diferentes, sem dependência de tarefa aberta)
+- **[Story]**: história da spec (US1–US7)
+
+---
+
+## Phase 1: Setup (medida de partida)
+
+**Purpose**: o estado antes de mexer e os pontos que o plano deixou por conferir.
+
+- [ ] T001 Registrar o estado de partida em `specs/042-transporte-de-luz-unificado/baseline.md`: `npm run ci`; os smokes `refraction`, `lighting`, `globalIllumination`, `giNoise`, `fog`, `caustics`, `sky`, `clouds`, `materials`, `hdr` (resultado e pior erro de cada caso); o tempo do quadro da `vitrine-gemas` com a refração ligada e desligada
+- [ ] T002 [P] Registrar em `baseline.md` a contagem de buffers de storage por estágio dos kernels `refraction_chain_light`, `refraction_chain_follow`, `refraction_chain_upsample`, `gi_wave_direct`, da injeção dos froxels e de `caustics_trace`, pela composição real
+- [ ] T003 [P] Conferir por leitura e registrar em `research.md` (seção "Pontos por conferir"): como a série por páginas das sondas da GI declara as páginas e o giro (`src/elements/lighting/GlobalIllumination.ts`); se a injeção dos froxels liga a estrutura de raios (`src/elements/media/FroxelFlow.ts`)
+- [ ] T004 [P] Conferir por leitura e registrar em `research.md`: por que o rosto mantém os painéis a 0,12 apesar da sombra de área (`claflow-web/src/scenes/materiais.ts`) e por que `sunDisk` fica desligado nas cenas com vidro ou GI (`claflow-web/src/scenes/catalog.ts`, `src/elements/scene/sky/sky.wgsl`)
+- [ ] T005 [P] Classificar em `baseline.md` cada teto de valor (`closure.wgsl:412`, `sky.wgsl:28`, `forward_background.wgsl:15`, `forward.wgsl:195`, `refraction_ends.wgsl:136-138`): limite do formato do alvo ou corte de energia no transporte (R14)
+
+---
+
+## Phase 2: Foundational (a fonte declarada uma vez e o estado das fontes)
+
+**Purpose**: o que todas as histórias usam. Nenhuma história começa antes desta fase.
+
+- [ ] T006 Acrescentar o campo `source` (medidas, forma, marcas) ao schema do pool em `src/elements/scene/Light.ts`, com `cones` só para os cones do foco, e o teste do layout em `src/elements/scene/__tests__/Light.test.ts`
+- [ ] T007 [P] Escrever `source` em `src/elements/scene/DirectionalLight.ts`, `PointLight.ts`, `SpotLight.ts` e `RectLight.ts` com o padrão que mantém o resultado de hoje e o parâmetro `visible`; testes de empacotamento por tipo em `src/elements/scene/__tests__/`
+- [ ] T008 [P] Criar `src/elements/scene/AreaLight.ts` (`shape`: retângulo, disco, esfera), com a validação de forma e medidas e o erro explícito; `RectLight` como a de retângulo; teste em `src/elements/scene/__tests__/AreaLight.test.ts`
+- [ ] T009 [P] Criar a referência f64 `src/elements/scene/reference/lightSource.ts`: o ângulo sólido, a interseção de um raio e o ponto da amostra para disco, retângulo e esfera; teste em `src/elements/scene/__tests__/lightSource.test.ts`
+- [ ] T010 [GPU] Criar `src/elements/gpu/wgsl/lighting/light_source.wgsl` e o módulo em `src/elements/scene/points/lightContributions.ts`: `light_incoming` sobre `source`, `light_source_point`, `light_source_solid_angle`, `light_source_hit`; todos os leitores de `cones.z`/`cones.w` como tamanho passam a ler `source` (`points/shadowContribution.ts`, `areaShadow/areaShadowsByEvent.ts`, `refraction_path.wgsl`, `caustics_trace.wgsl`)
+- [ ] T011 Criar o Resource `src/elements/scene/LightState.ts` (a contagem, a lista das fontes visíveis, a mudança por fonte e o retrato em séries 037) e o teste dos descritores em `src/elements/scene/__tests__/LightState.test.ts`
+- [ ] T012 [GPU] Criar `src/elements/lighting/LightStateFlow.ts` e `src/elements/gpu/wgsl/lighting/light_state.wgsl`: a comparação de todos os campos da fonte com o retrato, a lista compacta das visíveis, `light_changed` e `lights_changed`; teste de unidade do que dispara mudança (espelho da regra) em `src/elements/lighting/__tests__/lightState.test.ts`
+- [ ] T013 Acrescentar os orçamentos do transporte e os parâmetros da GI (`bounces`, `cascades`, `probeSpacing`, `screenGather`) a `RENDER_PROFILES` em `src/elements/render/Renderer.ts`, com os valores de hoje; teste em `src/elements/render/__tests__/Renderer.test.ts`
+- [ ] T014 [GPU] Trocar as contagens próprias pela do `LightState` em `src/elements/lighting/refraction/RefractionFlow.ts`, `src/elements/lighting/ProbeFlow.ts`, `src/elements/lighting/caustics/CausticsFlow.ts` e `src/elements/media/FroxelFlow.ts`
+- [ ] T015 [GPU] Trocar os detectores `gi_change_light_moved` (`src/elements/gpu/wgsl/gi/gi_change.wgsl`) e `refraction_lights_track` (`src/elements/gpu/wgsl/refraction/refraction_chain.wgsl`) pela leitura do `LightState`; sai o retrato das luzes do fim de `refraction_stamps`
+- [ ] T016 [GPU] Rodar os smokes `lighting`, `refraction` (`sphere`, `ripple`) e `globalIllumination` (`cornell`): a fase não muda imagem; registrar ligações e tempo
+
+**Checkpoint**: uma fonte tem uma declaração e um estado; nenhuma imagem mudou.
+
+---
+
+## Phase 3: User Story 1 - A mesma fonte dá o mesmo resultado em todo lugar (Priority: P1)
+
+**Goal**: a luz de área pela área em todo sistema e a fonte vista por qualquer raio.
+
+**Independent Test**: um painel sobre um chão, com um espelho e uma placa de vidro; a luz e a penumbra no chão vistas
+direto, pelo espelho e pelo vidro, contra a referência f64.
+
+### Testes da US1
+
+- [ ] T017 [P] [US1] Estender a referência `src/elements/lighting/reference/pathTracer.ts` com a fonte de área amostrada pela área e vista por raio (retângulo), e o teste dela em `src/elements/lighting/__tests__/pathTracerSources.test.ts`
+- [ ] T018 [P] [US1] Escrever o caso `source-seen` em `src/__smokes__/lighting.ts` e `source-through-glass` em `src/__smokes__/refraction.ts` (o chão visto direto, por espelho e por vidro contra a referência; SC-001), falhando antes da implementação
+- [ ] T019 [P] [US1] Escrever o caso `area-by-area` em `src/__smokes__/globalIllumination.ts` e `area-beam` em `src/__smokes__/fog.ts` contra a referência
+
+### Implementação da US1
+
+- [ ] T020 [GPU] [US1] Amostrar a fonte pela área em `src/elements/gpu/wgsl/raytrace/ray_direct.wgsl` (`ray_light_response` com `light_source_point` e o raio de sombra até o ponto)
+- [ ] T021 [GPU] [US1] Levar a origem e a direção no registro vazio da onda e a distância na carga do acerto (`src/elements/gpu/wgsl/raytrace/ray_wave.wgsl`, `refraction_chain_hit_one`, os kernels de traçado da GI)
+- [ ] T022 [GPU] [US1] Criar `light_sources_seen` em `light_source.wgsl` e chamá-la em `refraction_chain_light_main` para acertos e escapes; remover `refraction_lights_seen` de `src/elements/gpu/wgsl/refraction/refraction_path.wgsl`
+- [ ] T023 [GPU] [US1] Chamar `light_sources_seen` em `gi_wave_direct_main` (`src/elements/gpu/wgsl/gi/gi_wave_direct.wgsl`) para os raios das sondas, da tela e do cache
+- [ ] T024 [GPU] [US1] Amostrar a fonte pela área na injeção dos froxels (`src/elements/gpu/wgsl/media/media_froxel_inject.wgsl`), com a sombra pelo ponto amostrado
+- [ ] T025 [GPU] [US1] Rodar `source-seen`, `source-through-glass`, `area-by-area`, `area-beam` e os casos existentes `rect-light`, `rect-shadow`, `emissive`; registrar erro, ligações e tempo
+
+**Checkpoint**: o painel retangular dá a mesma luz em todo sistema e aparece em todo raio.
+
+---
+
+## Phase 4: User Story 2 - Tipos de luz declarados por parâmetros (Priority: P1)
+
+**Goal**: disco e esfera em toda luz de área, o raio da pontual e da de foco, o disco do sol, `visible`, a superfície
+emissora como fonte, e o aviso do que não é atendido.
+
+**Independent Test**: a mesma cena iluminada por cada forma com o mesmo fluxo; iluminação, sombra, reflexo e imagem
+através do vidro contra a referência.
+
+### Testes da US2
+
+- [ ] T026 [P] [US2] Escrever os casos `disc-light` e `sphere-light` em `src/__smokes__/lighting.ts` (cada forma no desenho, na sombra, num espelho e através de um vidro contra a referência f64)
+- [ ] T027 [P] [US2] Escrever o caso `emitter-direct` em `src/__smokes__/globalIllumination.ts` (um objeto com material emissor ilumina com sombra, sem luz declarada) e estender a referência `pathTracer.ts` aos emissores de malha
+- [ ] T028 [P] [US2] Teste de unidade do aviso `lightUnavailable` e da validação de forma por tipo em `src/elements/scene/__tests__/lightUnavailable.test.ts`
+
+### Implementação da US2
+
+- [ ] T029 [GPU] [US2] Recortar o lobo pela forma em `src/elements/gpu/wgsl/math/closure_area.wgsl` (retângulo, disco, a esfera como disco voltado para o ponto) e em `scene_lighting_rect` (`src/elements/scene/points/lightContributions.ts`); conferir o erro contra `src/elements/material/reference/areaLight.ts` estendida às formas
+- [ ] T030 [GPU] [US2] Amostrar pela forma em `src/elements/gpu/wgsl/area_shadow/area_shadow_trace.wgsl`; `areaShadowsByEvent.ts` aceita toda luz de área; a pontual e a de foco com raio usam `source` na penumbra
+- [ ] T031 [GPU] [US2] O disco do sol em `scene_environment` para raios (`src/elements/scene/sky/points.ts`, `src/elements/gpu/wgsl/sky/sky.wgsl`), com o raio angular da luz; `visible: false` tira a fonte da lista das visíveis
+- [ ] T032 [US2] Emitir `lightUnavailable` quando a fonte fica fora de um teto do perfil (`src/elements/lighting/LightStateFlow.ts`) e documentar os tetos em `contracts/light-transport.md`
+- [ ] T033 [US2] Marcar na estrutura de raios as instâncias cujo material emite e criar o Resource `src/elements/lighting/emitters/Emitters.ts` (a lista, a área e a potência por triângulo), com teste dos descritores
+- [ ] T034 [GPU] [US2] Montar a lista de emissores e a distribuição por potência na GPU, por evento de geometria e de material (`src/elements/lighting/emitters/EmittersFlow.ts`, `src/elements/gpu/wgsl/lighting/emitters_build.wgsl`)
+- [ ] T035 [GPU] [US2] Amostrar um emissor na luz direta (`src/elements/gpu/wgsl/lighting/light_direct.wgsl`): o emissor e o triângulo pela potência, o ponto, o raio de sombra, a emissão pelo kernel da classe na onda
+- [ ] T036 [GPU] [US2] Rodar `disc-light`, `sphere-light`, `emitter-direct` e medir o custo dos emissores; registrar erro, ligações e tempo; se o custo ou as ligações não fecharem, parar e reportar com os números (R9)
+
+**Checkpoint**: toda forma de fonte e a superfície emissora valem em todo sistema.
+
+---
+
+## Phase 5: User Story 3 - Faíscas e brilhos estáveis, sem depender de sorteio (Priority: P1)
+
+**Goal**: a regra única da luz direta num nó e a regra única de dividir ou sortear.
+
+**Independent Test**: a vitrine das gemas com a câmera parada; a fração de pixels que muda entre quadros seguidos com
+tudo parado e com as fontes girando.
+
+### Testes da US3
+
+- [ ] T037 [P] [US3] Teste de unidade dos pesos da amostragem múltipla (somam 1; o lobo estreito pesa o ramo, o largo pesa a fonte) em `src/elements/lighting/__tests__/lightDirect.test.ts`
+- [ ] T038 [P] [US3] Teste de unidade da regra de vagas (o espelho da tomada de vaga: qualquer vaga divide, sem vaga o lobo menor é truncado, nenhum lobo delta por sorteio) em `src/elements/lighting/refraction/__tests__/slots.test.ts`
+- [ ] T039 [P] [US3] Escrever os casos `gems-still` e `gems-turning` em `src/__smokes__/refraction.ts` (a fração de pixels que muda mais de 2 % entre quadros; SC-002), falhando antes da implementação
+
+### Implementação da US3
+
+- [ ] T040 [GPU] [US3] Criar `light_direct` em `src/elements/gpu/wgsl/lighting/light_direct.wgsl`: a luz direta num nó com os pesos entre a amostragem da fonte e o ramo que a atinge; usá-la em `refraction_shade` e em `gi_shade_direct`
+- [ ] T041 [GPU] [US3] Usar `light_direct` nas interfaces da cadeia no lugar de `refraction_glint` e remover `refraction_glint` de `refraction_path.wgsl`
+- [ ] T042 [GPU] [US3] A regra de vagas em `refraction_chain_follow_one` (`src/elements/gpu/wgsl/refraction/refraction_chain.wgsl`): o contador atômico de vagas por pixel, qualquer vaga divide, o lobo menor truncado sem vaga, o sorteio só nos lobos contínuos; o número de vagas pelo perfil
+- [ ] T043 [GPU] [US3] Medir a energia truncada por pixel e o tempo da refração na `vitrine-gemas` com 5 vagas e, se preciso, com mais; registrar em `baseline.md`; se passar de SC-004, parar e reportar com os números (R6)
+- [ ] T044 [GPU] [US3] Rodar `gems-still`, `gems-turning`, `glint`, `dispersed`, `water-highlight` e conferir no app a `vitrine-gemas` em quadros seguidos ampliados 4 vezes
+
+**Checkpoint**: nenhum ponto que acende e apaga com a cena parada.
+
+---
+
+## Phase 6: User Story 4 - A luz muda e a imagem acompanha no mesmo quadro (Priority: P1)
+
+**Goal**: o caminho guardado em série 037 e a luz recalculada; o estado temporal da refração e das cáusticas no canal.
+
+**Independent Test**: vidro, gema, névoa e luz rebatida com a câmera parada e as fontes mudando a cada quadro; cada
+quadro contra a cena parada naquele estado.
+
+### Testes da US4
+
+- [ ] T045 [P] [US4] Escrever o caso `lights-turning` em `src/__smokes__/refraction.ts` e em `src/__smokes__/globalIllumination.ts` (cada quadro contra a cena parada naquele estado; SC-003), falhando antes da implementação
+- [ ] T046 [P] [US4] Teste de unidade do registro do caminho (o empacotamento dos pontos de luz, sem teto de valor nos pesos) em `src/elements/lighting/refraction/__tests__/pathRecord.test.ts`
+
+### Implementação da US4
+
+- [ ] T047 [US4] Declarar os registros do caminho, os carimbos e o registro dos blocos como séries do canal 037 em `src/elements/lighting/refraction/Refraction.ts` e `shaders.ts` (por páginas, pelo modelo conferido na T003); saem os buffers de trabalho `refraction_stamps`, `refraction_blocks` e `refraction_ends`
+- [ ] T048 [GPU] [US4] Guardar no registro todos os pontos em que a luz entra (escape, fim opaco com o registro do acerto, nó com luz direta) em `refraction_chain_resolve_main` e `src/elements/gpu/wgsl/refraction/refraction_ends.wgsl`; sai `rest`
+- [ ] T049 [GPU] [US4] Criar o passe de recálculo em `src/elements/lighting/refraction/RefractionFlow.ts`: repor os registros na onda, avaliar os materiais por classe, rodar o kernel de luz e somar, só quando o `LightState` acusa mudança
+- [ ] T050 [GPU] [US4] Passar o `hash` das cáusticas a série do canal 037 (`src/elements/lighting/caustics/Caustics.ts`, `caustics_resolve.wgsl`), ou registrar a exceção medida em `plan.md` (R15)
+- [ ] T051 [GPU] [US4] A sombra de área e a GI com as fontes mudando: o histórico encurtado pelo `LightState` (`area_shadow_temporal.wgsl`, `gi_change.wgsl`), conferido contra o estado parado
+- [ ] T052 [GPU] [US4] Rodar `lights-turning` (refração e GI), `sun-travel`, e conferir no app a `vitrine-gemas` com as fontes girando, ampliada 4 vezes (sem grade, pente, vibração); medir o custo do passe de recálculo
+
+**Checkpoint**: as histórias P1 fechadas; a vitrine das gemas sem os quatro defeitos.
+
+---
+
+## Phase 7: User Story 5 - Céu, ambiente e exposição no mesmo sistema (Priority: P2)
+
+**Goal**: o sol declarado uma vez, o mapa de ambiente como luz, a exposição automática.
+
+**Independent Test**: a cena do pôr do sol e a do retrato sem os contornos, contra as imagens de hoje.
+
+- [ ] T053 [P] [US5] Escrever os casos `sun-once` em `src/__smokes__/sky.ts` e `auto-exposure` em `src/__smokes__/hdr.ts`
+- [ ] T054 [GPU] [US5] O céu lê o sol na GPU pelo slot (direção, cor, intensidade e o disco de `source`); sai a cópia por quadro de `src/elements/scene/sky/SkyFlow.ts` e a constante `SUN_ANGULAR_RADIUS` de `Sky.ts`
+- [ ] T055 [GPU] [US5] O `EnvironmentMap` contribui a `scene_ambient_lighting` e a `scene_ambient` com a irradiância e o especular pré-filtrados, preparados na GPU quando o mapa muda (`src/elements/scene/environment/`)
+- [ ] T056 [P] [US5] Acrescentar `auto`, `compensation` e a faixa a `src/presentation/resources/ToneMapping.ts`, com teste
+- [ ] T057 [GPU] [US5] Medir a luminância média logarítmica do alvo da cena na GPU e adaptar a exposição numa série 037 (`src/presentation/flows/PostFlow.ts`, `src/presentation/flows/effects/`)
+- [ ] T058 [GPU] [US5] Tratar os tetos de valor classificados na T005: tirar os que cortam energia no transporte; documentar os do formato do alvo
+- [ ] T059 [GPU] [US5] Rodar `sun-once`, `auto-exposure` e os casos existentes de `sky`, `hdr` e `clouds` (`noon`, `dusk-blocks`)
+
+---
+
+## Phase 8: User Story 6 - Meios e cáusticas com qualquer fonte (Priority: P2)
+
+**Goal**: uma fase e uma luz no meio; as cáusticas pela forma da fonte.
+
+**Independent Test**: uma esfera de vidro e uma lâmina de água sob cada tipo de fonte; a cáustica e o feixe na névoa
+contra a referência.
+
+- [ ] T060 [P] [US6] Escrever os casos `spot`, `area` e `point-radius` em `src/__smokes__/caustics.ts` e `local-light` em `src/__smokes__/clouds.ts`; estender a referência `lightTrace` às formas
+- [ ] T061 [GPU] [US6] Criar `src/elements/gpu/wgsl/media/medium_phase.wgsl` (Henyey-Greenstein, a mistura com Draine, Rayleigh, Cornette-Shanks) e levar a fase em `RayVolumeScatter` (`src/elements/raytrace/points.ts`); saem `froxel_phase`, `gi_scatter_phase`, `refraction_phase_hg` e `cloud_hg`
+- [ ] T062 [GPU] [US6] Criar `light_choose` em `src/elements/gpu/wgsl/lighting/light_choose.wgsl` (a reamostragem de `ray_direct_lights`, com os tetos do perfil) e usá-la nos acertos de raio
+- [ ] T063 [GPU] [US6] Criar `src/elements/gpu/wgsl/media/medium_light.wgsl` e usá-la no lugar de `refraction_inscatter`, `refraction_fog_inscatter`, `gi_scatter_lights` e do laço da injeção dos froxels
+- [ ] T064 [GPU] [US6] As outras fontes nas nuvens por `medium_light`, com teto do perfil, mantendo a sombra e o transporte do sol (`src/elements/gpu/wgsl/clouds/cloud_light.wgsl`)
+- [ ] T065 [GPU] [US6] A emissão dos fótons pela forma da fonte em `src/elements/gpu/wgsl/caustics/caustics_trace.wgsl`: o cone do foco, a área com cosseno, o raio da pontual, a potência na unidade de cada tipo, a mira nos alvos para as fontes locais, o borrão pelo tamanho; a lista das fontes com alvo no lugar dos slots 0–7
+- [ ] T066 [GPU] [US6] Rodar `spot`, `area`, `point-radius`, `local-light` e os casos existentes de `caustics`, `fog`, `giNoise` (`fogWalk`) e `clouds`
+
+---
+
+## Phase 9: User Story 7 - Qualidade e custo por perfil, e as cenas sem contornos (Priority: P3)
+
+**Goal**: a GI pelo perfil e as cenas do app sem os contornos listados na spec.
+
+**Independent Test**: as cenas remontadas contra as de hoje; os tempos por perfil.
+
+- [ ] T067 [US7] `src/elements/lighting/GlobalIllumination.ts` lê do perfil `bounces`, `cascades`, `probeSpacing` e `screenGather` quando a cena não os fixa; teste em `src/presentation/flows/__tests__/GlobalIllumination.test.ts`
+- [ ] T068 [P] [US7] Tirar das constantes WGSL os orçamentos que passaram ao perfil (`RAY_EXACT_LIGHTS`, `RAY_LIGHT_CANDIDATES`, `REFRACTION_CHAIN_SLOTS`, `REFRACTION_SCATTER_STEPS`, `GI_SCATTER_SAMPLES`), como constantes de preparação do kernel
+- [ ] T069 [P] [US7] Remontar em `claflow-web/src/scenes/materiais.ts` a tenda das gemas e dos metais com luz esférica com sombra no lugar dos painéis de faísca, os painéis do rosto com sombra, e uma direcional só para o sol nas cenas de material
+- [ ] T070 [P] [US7] Remontar em `claflow-web/src/scenes/catalog.ts` e `support/waterScene.ts` as cenas das nuvens com a exposição automática (sai a tabela de fotômetro), a `agua` com o filtro e a dispersão ligados e sem o equilíbrio sol/céu à mão, e a GI pelo perfil
+- [ ] T071 [GPU] [US7] Conferir por quadro cada cena remontada contra a versão de hoje (SC-005) e medir os tempos por perfil
+
+---
+
+## Phase 10: Polish & Cross-Cutting
+
+- [ ] T072 [P] Atualizar o guia de luzes e o de transporte de luz na documentação e o JSDoc dos exports novos (`AreaLight`, `visible`, `ToneMapping.auto`, os perfis)
+- [ ] T073 [P] Atualizar `specs/ROADMAP.md` (a 042) e `specs/PENDENCIAS.md` com o que ficou fora do plano (a lista de luzes por região, as fontes como instâncias, a extração do sol de um mapa, os fótons de ambiente e de emissores)
+- [ ] T074 Conferir o SC-007 por busca no código: uma implementação só de incidência com área, fonte atingida por raio, espalhamento em meio, escolha entre muitas fontes, dividir ou sortear e detector de mudança
+- [ ] T075 [GPU] A bateria de fechamento: `npm run ci` e todos os smokes da T001, um por vez, contra o `baseline.md` (SC-009), e o tempo da `vitrine-gemas` (SC-004)
+- [ ] T076 Rodar o `quickstart.md` de ponta a ponta e registrar o resultado
+
+---
+
+## Dependencies & Execution Order
+
+- **Setup (Phase 1)** → **Foundational (Phase 2)** bloqueia todas as histórias.
+- **US1 (Phase 3)** depende da Phase 2.
+- **US2 (Phase 4)** depende da US1 (a fonte vista por raio e a amostragem pela área).
+- **US3 (Phase 5)** depende da US1 e da T031 e T035 da US2 (o disco do sol e os emissores entram em `light_direct`); a regra de vagas (T042) só depende da US1.
+- **US4 (Phase 6)** depende da Phase 2 e da US3 (o registro guarda os nós de `light_direct`).
+- **US5 (Phase 7)** depende da US2 (T031). **US6 (Phase 8)** depende da US1 e da Phase 2.
+- **US7 (Phase 9)** depende de todas. **Polish** por último.
+
+### Dentro de cada história
+
+Referência e testes antes do shader; Resource antes do Flow; o Flow antes do smoke; o smoke da história antes de
+passar à seguinte.
+
+### Paralelo
+
+- Phase 1: T002 a T005 juntas.
+- Phase 2: T007, T008 e T009 juntas, depois da T006.
+- Em cada história, as tarefas de teste marcadas [P] juntas; as de GPU uma por vez (um agente de GPU por vez).
+- US5 e US6 podem andar em paralelo no código, com as execuções de GPU alternadas.
+
+## Implementation Strategy
+
+Entrega completa, na ordem das fases: Setup → Foundational → US1 → US2 → US3 → US4 (as quatro P1 fecham a vitrine das
+gemas) → US5 e US6 → US7 → Polish. Cada fase fecha com os testes dela verdes e os existentes sem regressão. Três pontos
+de parada para reportar com números, sem seguir no escuro: o custo dos emissores (T036), o custo da regra de vagas
+(T043) e os tetos de valor que esconderem energia (T058).
