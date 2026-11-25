@@ -61,7 +61,8 @@ Para contornar o que falta, as cenas fazem à mão:
 - **Equilíbrio entre sol e céu ajustado na cena**: a intensidade do sol e do mapa de ambiente trocadas à mão; noutra
   cena o sol dividido por 40 para caber na exposição.
 - **Exposição calculada na cena**: tabela de fotômetro numa família de cenas, valores fixos nas outras.
-- **Dois caminhos para a mesma luz**: a cáustica do vidro sólido por um sistema e a da água por outro.
+- **Cáustica só do sol**: as cenas com cáustica usam uma direcional; a luz de foco e a de área emitem como se
+  fossem pontuais, sem cone, sem forma e com a unidade errada (o caminho das cáusticas já é um só para vidro e água).
 - **Recursos desligados por ruído**: o filtro temporal desligado na água; a dispersão da água desligada porque o
   respingo "virava pontos coloridos" — o mesmo defeito das gemas.
 - **Tempo limitado**: a tempestade anda devagar porque a reconstrução das nuvens não acumula com a nuvem mudando.
@@ -283,8 +284,10 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
   cena parada, o mesmo pixel DEVE mostrar o mesmo valor em quadros seguidos.
 - **FR-008**: A luz espalhada num meio DEVE ter uma implementação só — a função de fase, a sombra e a escolha de
   fonte — para a névoa, a água, as nuvens e a iluminação global.
-- **FR-009**: As cáusticas DEVEM atender todas as formas de fonte e DEVEM vir de um caminho só para sólidos e
-  líquidos transparentes.
+- **FR-009**: As cáusticas DEVEM atender as luzes declaradas de todo tipo e forma (o cone do foco, a área, o raio
+  da fonte), com a potência na unidade de cada tipo, e DEVEM continuar num caminho só para sólidos e líquidos
+  transparentes. A luz de ambiente e as superfícies emissoras dão cáustica pelo caminho traçado, não por emissão
+  própria (limite declarado).
 - **FR-010**: As intensidades DEVEM estar numa escala física única, e o motor DEVE oferecer exposição automática por
   medição da cena.
 - **FR-011**: O motor DEVE ter um único detector de mudança das fontes e uma única contagem delas, consultados por
@@ -355,9 +358,9 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
   cáusticas; podem ser ajustadas no plano com justificativa medida.
 - O piso de desempenho é o M4; os números de tempo são frações do quadro de 60 Hz, e nada é específico de uma
   plataforma.
-- O levantamento do motor e das cenas foi feito por leitura; três pontos ficam por conferir no plano: se outras
-  fontes além do sol iluminam as nuvens hoje, por que o rosto mantém os painéis fracos apesar da sombra de área da
-  spec 013, e por que o disco do sol fica desligado nas cenas com vidro ou luz rebatida.
+- O levantamento do motor e das cenas foi feito por leitura; o plano conferiu que só o sol ilumina as
+  nuvens hoje; ficam por conferir na implementação por que o rosto mantém os painéis fracos apesar da sombra de área
+  da spec 013 e por que o disco do sol fica desligado nas cenas com vidro ou luz rebatida.
 - A água entra só pela iluminação dela; a regra de não alterar a física da água continua valendo.
 - As políticas do projeto valem: Resource, evento e Flow; nada na CPU por quadro; estado entre quadros só pelo canal
   temporal da spec 037; laços de GPU com teto constante; páginas e arena onde couber, sem estrutura paralela

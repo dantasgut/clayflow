@@ -1,0 +1,115 @@
+# Data Model: Transporte de luz unificado
+
+**Spec**: [spec.md](./spec.md) · **Pesquisa**: [research.md](./research.md)
+
+## Luz (pool `Light`)
+
+O que já existe mais um campo. Os campos de hoje mantêm o significado, salvo onde indicado.
+
+| Campo        | Tipo  | Conteúdo                                                                             |
+| ------------ | ----- | ------------------------------------------------------------------------------------ |
+| `kind`       | u32   | 0 direcional, 1 pontual, 2 de foco, 3 de área (como hoje)                            |
+| `castShadow` | u32   | como hoje                                                                            |
+| `intensity`  | f32   | lux (direcional), candela (pontual, foco), cd/m² (área) — como hoje                  |
+| `range`      | f32   | como hoje                                                                            |
+| `position`   | vec4f | como hoje                                                                            |
+| `direction`  | vec4f | como hoje                                                                            |
+| `color`      | vec4f | como hoje                                                                            |
+| `cones`      | vec4f | **só** os cones do foco (interno, externo); deixa de levar tamanho e canal de sombra |
+| `axis`       | vec4f | o eixo da largura da de área (como hoje)                                             |
+| `source`     | vec4f | **novo**: `[a, b, forma, marcas]`                                                    |
+
+`source` por tipo:
+
+| Tipo       | `a`                  | `b`         | `forma`       | Padrão que mantém o resultado de hoje |
+| ---------- | -------------------- | ----------- | ------------- | ------------------------------------- |
+| Direcional | raio angular (rad)   | —           | 0 ou 1 disco  | 0 (sem disco)                         |
+| Pontual    | raio (m)             | —           | 0 ou 3 esfera | 0                                     |
+| De foco    | raio (m)             | —           | 0 ou 3 esfera | 0                                     |
+| De área    | meia largura ou raio | meia altura | 1, 2 ou 3     | 2 retângulo                           |
+
+`marcas` (bits, guardados como inteiro no float): bit 0 visível a raios; bits 8–15 o canal da sombra de área + 1.
+
+**Validação** (na borda, com erro explícito): medidas ≥ 0; forma compatível com o tipo; a de área com medida > 0; o
+pedido fora do suportado gera o evento de aviso, como `shadowUnavailable`.
+
+## Classes de borda
+
+| Classe             | Parâmetros de autoria                                                                                                             |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `DirectionalLight` | os de hoje; `angularRadius` (o disco), `visible`                                                                                  |
+| `PointLight`       | os de hoje; `radius`, `visible`                                                                                                   |
+| `SpotLight`        | os de hoje; `radius`, `visible`                                                                                                   |
+| `AreaLight`        | `shape: 'rect' \| 'disc' \| 'sphere'`, `size` ou `radius`, `position`, `direction`, `right`, `intensity`, `castShadow`, `visible` |
+| `RectLight`        | como hoje (a `AreaLight` de retângulo)                                                                                            |
+
+`visible` tem padrão `true` nas fontes com área e não tem efeito nas sem área.
+
+## Estado das fontes (`LightState`)
+
+Resource de cena, um por cena.
+
+| Parte      | Conteúdo                                                                                 | Entre quadros |
+| ---------- | ---------------------------------------------------------------------------------------- | ------------- |
+| `params`   | a contagem das fontes; a contagem das visíveis a raios; o quadro                         | não           |
+| `visible`  | a lista compacta dos slots das fontes visíveis (teto do perfil)                          | não           |
+| `changed`  | por fonte, o quadro da última mudança                                                    | série 037     |
+| `snapshot` | o retrato dos campos de cada fonte no quadro anterior (todos, também `source` e `cones`) | série 037     |
+
+Transições: uma fonte que entra, sai ou muda qualquer campo além da folga grava o quadro em `changed`. Folgas: as da
+GI de hoje (3 %, 1°, 1 cm), conferidas contra as da refração (0,5 %, 0,02°, 1 mm) na fase A — fica a mais apertada que
+não dispare com o ruído numérico.
+
+## Registro do caminho (refração e reflexo)
+
+Série 037 por páginas (ladrilhos de 8 × 8 pixels; só os ladrilhos com pixel traçado têm página). Por pixel traçado,
+até `N` pontos de luz (`N` = vagas do perfil):
+
+| Tipo de ponto     | O que guarda                                                                                        |
+| ----------------- | --------------------------------------------------------------------------------------------------- |
+| Escape            | a origem (relativa à câmera), a direção, o peso                                                     |
+| Fim opaco         | o registro do acerto da onda (ponto, normal, uv, largura, slot, classe), a direção de vista, o peso |
+| Nó com luz direta | o ponto, a normal, a direção de vista, o peso, a classe (a interface áspera, o meio)                |
+
+Mais o quadro do traçado (a validade pelo carimbo) e a parte da luz que vem de caminhos com sorteio (reconstruída
+pela média dos representantes, como hoje). Sem teto de valor nos pesos.
+
+Os carimbos e o registro dos blocos passam a séries do mesmo canal.
+
+## Emissores
+
+| Parte        | Conteúdo                                                                   |
+| ------------ | -------------------------------------------------------------------------- |
+| Marca        | na instância da estrutura de raios: o material dela emite                  |
+| Lista        | por instância emissora: a faixa de triângulos, a área, a potência estimada |
+| Distribuição | por triângulo: a potência acumulada (para escolher o triângulo)            |
+
+Montada na GPU quando a geometria ou o material muda (evento), não por quadro. Entra no mesmo buffer das fontes como
+entradas internas.
+
+## Meio
+
+`RayVolumeScatter` passa a levar a fase: o tipo (Henyey-Greenstein, mistura com Draine, Rayleigh, Cornette-Shanks) e
+os parâmetros dela, no lugar de só a anisotropia.
+
+## Exposição
+
+| Parte         | Conteúdo                                                    | Entre quadros |
+| ------------- | ----------------------------------------------------------- | ------------- |
+| `ToneMapping` | `exposure` (EV, como hoje), `auto`, `compensation`, a faixa | não           |
+| Medição       | a luminância média logarítmica do alvo da cena              | não           |
+| Adaptação     | a exposição corrente                                        | série 037     |
+
+## Perfil do renderizador (`RENDER_PROFILES`)
+
+Campos novos, por perfil:
+
+| Campo                                                     | Hoje (fixo)                  |
+| --------------------------------------------------------- | ---------------------------- |
+| vagas por caminho                                         | 5 (`REFRACTION_CHAIN_SLOTS`) |
+| fontes exatas, candidatas                                 | 8, 8 (`ray_direct.wgsl`)     |
+| fontes visíveis a raios                                   | — (novo)                     |
+| pontos de espalhamento por trecho                         | 4 (refração), 1 (GI)         |
+| fontes nas nuvens                                         | 0 (só o sol)                 |
+| quadros do detector                                       | 12 (refração), 16 (GI)       |
+| GI: `bounces`, `cascades`, `probeSpacing`, `screenGather` | só pela cena                 |

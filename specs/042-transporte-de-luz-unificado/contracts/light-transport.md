@@ -1,0 +1,84 @@
+# Contrato: fontes de luz e transporte
+
+**Spec**: [spec.md](../spec.md) · **Modelo**: [data-model.md](../data-model.md)
+
+## 1. Autoria (API pública)
+
+```ts
+// As luzes de hoje continuam valendo; os parâmetros novos têm padrão que mantém o resultado.
+new DirectionalLight({ direction, intensity, castShadow, angularRadius, visible });
+new PointLight({ position, intensity, range, radius, castShadow, visible });
+new SpotLight({ position, direction, intensity, range, innerCone, outerCone, radius, castShadow, visible });
+new RectLight({ position, direction, right, size, intensity, castShadow, visible });
+
+// Nova: a de área com a forma.
+new AreaLight({ shape: 'disc', radius, position, direction, intensity, castShadow, visible });
+new AreaLight({ shape: 'sphere', radius, position, intensity, castShadow, visible });
+new AreaLight({ shape: 'rect', size, position, direction, right, intensity, castShadow, visible });
+
+// O sol declarado uma vez: a mesma luz modela, faz sombra, alimenta o céu e dá o disco.
+const sun = new DirectionalLight({ direction, intensity: 100_000, castShadow: true, angularRadius: 0.004675 });
+new Sky({ sun });
+
+// A emissão é do material: nenhum objeto de luz.
+entity.add(new Material({ graph: /* um grafo com emissão */ }));
+
+// A exposição automática.
+app.defaults.output.auto = true;
+app.defaults.output.compensation = 0; // EV somado à medida
+
+// Os orçamentos pelo perfil; a cena só diverge declarando.
+app.defaults.renderer.profile = 'high';
+```
+
+**Garantias**:
+
+- G1. Uma luz com os parâmetros de hoje dá a imagem de hoje, dentro da tolerância dos testes existentes.
+- G2. A mesma fonte dá a mesma luz e a mesma penumbra no desenho, num reflexo, através de um transmissivo, na luz
+  rebatida e num meio.
+- G3. Toda fonte com área e `visible` aparece em todo raio que a atinge, com oclusão pela geometria.
+- G4. `visible: false`: ilumina e faz sombra, não aparece em raios.
+- G5. Um material que emite ilumina com sombra sem luz declarada.
+- G6. O pedido que o motor não atende (forma incompatível com o tipo, fonte acima do teto do perfil) gera erro na
+  criação ou o evento de aviso; nunca resultado errado em silêncio.
+
+## 2. Eventos
+
+| Evento              | Quando                                                                | Carga                    |
+| ------------------- | --------------------------------------------------------------------- | ------------------------ |
+| `shadowUnavailable` | como hoje                                                             | a luz, o motivo          |
+| `lightUnavailable`  | a fonte fica fora de um teto do perfil (visíveis a raios, nas nuvens) | a luz, o teto, o sistema |
+
+## 3. Pontos de cena e módulos WGSL (contrato interno da C3)
+
+| Módulo / ponto                          | Assinatura (resumo)                                                      | Quem usa                                             |
+| --------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------- |
+| `light_incoming(light, p)`              | como hoje (pelo centro)                                                  | quem não precisa da área                             |
+| `light_source_point(light, p, u)`       | o ponto da fonte para a amostra `u`, a direção, a distância, a radiância | acertos de raio, névoa, meio, sombra de área, fótons |
+| `light_source_solid_angle(light, p)`    | o ângulo sólido da fonte vista de `p`                                    | a amostragem múltipla                                |
+| `light_source_hit(light, o, d, tmax)`   | a distância do acerto e a luminância, ou nada                            | o kernel de luz da onda                              |
+| `light_sources_seen(o, d, tmax)`        | a soma sobre as fontes visíveis do `LightState`                          | refração, reflexo, GI                                |
+| `light_choose(…)`                       | a fonte escolhida e o peso (reamostragem), com os tetos do perfil        | acertos de raio, meios                               |
+| `light_direct(c, p, n, v, …)`           | a luz direta num nó, com os pesos da amostragem múltipla                 | todo nó de caminho                                   |
+| `light_changed(i)` / `lights_changed()` | a fonte `i` (ou alguma) mudou na janela do perfil                        | todo sistema com histórico                           |
+| `medium_phase(fase, cos)`               | a função de fase do meio                                                 | névoa, refração, GI, nuvens                          |
+| `medium_light(p, d, fase, …)`           | a luz das fontes espalhada para `d` num ponto do meio                    | névoa, refração, GI, nuvens                          |
+| `scene_environment(d)`                  | como hoje, mais o disco do sol                                           | todo raio que escapa                                 |
+
+**Regras**:
+
+- C1. Nenhum sistema percorre o pool `Light` por conta própria para iluminar; usa os módulos acima.
+- C2. Nenhum sistema guarda contagem de luzes nem detector próprios; lê o `LightState`.
+- C3. Forma de fonte nova = um ramo em `light_source` e, no desenho, no recorte de `closure_area`.
+- C4. Um lobo delta nunca é escolhido por sorteio; ou é seguido, ou é truncado com a energia contada.
+- C5. Nenhum valor é limitado no transporte para esconder ruído; os tetos que ficam são os do formato do alvo e
+  estão documentados.
+- C6. Todo estado que passa de um quadro ao seguinte é série do canal 037.
+- C7. Todo laço sobre fontes, vagas, pontos de luz ou emissores tem teto constante (do perfil, em tempo de
+  preparação do kernel).
+
+## 4. Perfil
+
+`RENDER_PROFILES[perfil].transport`: vagas por caminho, fontes exatas, candidatas, fontes visíveis a raios, pontos
+de espalhamento por trecho, fontes nas nuvens, quadros do detector. `RENDER_PROFILES[perfil].globalIllumination`
+passa a incluir `bounces`, `cascades`, `probeSpacing`, `screenGather`.
