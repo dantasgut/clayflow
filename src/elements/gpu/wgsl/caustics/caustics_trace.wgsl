@@ -948,6 +948,6 @@ fn caustics_splat_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     } else if (e2.w == 0.0) {
         e2 = vec4f(normalize(cross(ph.land_n, e1.xyz + t[0] * 1e-9)) * 2.0 * spacing, 1.0);
     }
-    let blur = 2.0 * lights[seg.light].cones.z * ph.land_t;
+    let blur = 2.0 * lights[seg.light].source.x * ph.land_t;
     caustics_splat(ph.land, ph.land_n, e1.xyz, e2.xyz, ph.throughput, blur);
 }

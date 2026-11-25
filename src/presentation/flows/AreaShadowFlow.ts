@@ -195,7 +195,7 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
         // ela muda e por alguns quadros depois.
         shadow.lights.forEach((light, k) => {
             const d = light.data;
-            const key = `${d.position.join()}|${d.direction.join()}|${d.axis.join()}|${d.cones[0]},${d.cones[1]}`;
+            const key = `${d.position.join()}|${d.direction.join()}|${d.axis.join()}|${d.source[0]},${d.source[1]},${d.source[2]}`;
             if (this.shapes[k] !== undefined && this.shapes[k] !== key)
                 this.fresh[k] = MOVING_FRAMES;
             else this.fresh[k] = Math.max(0, (this.fresh[k] ?? 0) - 1);

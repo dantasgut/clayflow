@@ -213,14 +213,14 @@ fn refraction_lights_seen(o: vec3f, d: vec3f, tmax: f32) -> vec3f {
         if (t <= 1e-4 || t >= tmax) { continue; }
         let q = o + d * t - light.position.xyz;
         let ax = normalize(light.axis.xyz - nl * dot(nl, light.axis.xyz));
-        if (abs(dot(q, ax)) > light.cones.x || abs(dot(q, cross(nl, ax))) > light.cones.y) { continue; }
+        if (abs(dot(q, ax)) > light.source.x || abs(dot(q, cross(nl, ax))) > light.source.y) { continue; }
         sum += light.color.rgb * light.intensity;
     }
     return sum;
 }
 
 /**
- * O brilho das luzes de disco (as direcionais com raio angular, `cones.z`: o sol) refletido por uma interface dielétrica
+ * O brilho das luzes de disco (as direcionais com raio angular, `source.x`: o sol) refletido por uma interface dielétrica
  * (a água, o vidro) para quem vê de `v`, no ponto `p` de normal de face `nf` (rgb; no w, a luminância do brilho tapado
  * por instâncias que se moveram): o lobo refletido da interface — o GGX na normal do fechamento `c` (a ondulação, o
  * relevo), a rugosidade somada à do disco (as larguras em quadratura), com o Fresnel exato do dielétrico como o do
@@ -241,7 +241,7 @@ fn refraction_glint(c: Closure, p: vec3f, nf: vec3f, v: vec3f) -> vec4f {
     var sum = vec4f(0.0);
     for (var i = 0u; i < count; i++) {
         let light = lights[i];
-        let disc = light.cones.z;
+        let disc = light_source_size(light);
         if (light.kind != 0u || disc <= 0.0) { continue; }
         let inc = light_incoming(light, p);
         let nl = dot(nb, inc.l);

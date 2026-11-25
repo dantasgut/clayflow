@@ -124,7 +124,7 @@ describe('Caustics (spec 034, T067c)', () => {
         // vazão por área da superfície (T057: a área da célula é a projetada no plano das camadas).
         expect(trace).toContain('ph.landed = 1u;');
         expect(trace).toContain('if (o.landed == 0u || o.sig != ph.sig');
-        expect(trace).toContain('let blur = 2.0 * lights_at_cones(seg.light).z * ph.land_t;');
+        expect(trace).toContain('let blur = 2.0 * lights_at_source(seg.light).x * ph.land_t;');
         expect(trace).toContain(
             'caustics_splat(ph.land, ph.land_n, e1.xyz, e2.xyz, ph.throughput, blur);',
         );

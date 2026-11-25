@@ -29,9 +29,11 @@ export function areaShadowsByEvent(
             else if (r instanceof RectLight) lights.push(r);
         }
     const channelOf = (light: RectLight, channel: number): void => {
-        const c = light.data.cones;
-        if ((c[2] ?? 0) === channel) return;
-        light.data.cones = [c[0] ?? 0, c[1] ?? 0, channel, c[3] ?? 0];
+        // As marcas de `source`: o bit 0 (visível) fica, o canal + 1 vai do bit 8 para cima (`light_source_shadow_channel`).
+        const s = light.data.source;
+        const marks = ((s[3] ?? 0) & 0xff) + 256 * channel;
+        if ((s[3] ?? 0) === marks) return;
+        light.data.source = [s[0] ?? 0, s[1] ?? 0, s[2] ?? 0, marks];
     };
     let settling = false;
     const settle = (): void => {

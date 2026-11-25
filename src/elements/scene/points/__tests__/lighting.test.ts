@@ -275,8 +275,8 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
     it('a luz de foco e a pontual com sombra: a mesma leitura das direcionais, pela vista em perspectiva delas (spec 013, T033)', () => {
         // Arrange
         const [directional, spot, point] = casters(['directional', 'spot', 'point']);
-        // Assert: o raio da fonte em `cones.w`; a leitura é o mesmo módulo para os três tipos.
-        expect(spot!.light.data.cones[3]).toBeCloseTo(0.05);
+        // Assert: o raio da fonte em `source` (spec 042); a leitura é o mesmo módulo para os três tipos.
+        expect(spot!.light.data.source[0]).toBeCloseTo(0.05);
         const reader = directional!.build(lightVisibilityPoint);
         expect(spot!.build(lightVisibilityPoint)).toBe(reader);
         expect(point!.build(lightVisibilityPoint)).toBe(reader);
@@ -287,7 +287,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
         expect(reader.source).toContain(
             'select(normalize(emitter.position.xyz - p), -normalize(emitter.direction.xyz), directional)',
         );
-        expect(reader.source).toContain('select(emitter.cones.w, emitter.cones.z, directional)');
+        expect(reader.source).toContain('light_source_size(emitter)');
         // A pontual: a face do cubo pela direção da luz ao ponto afastado, na leitura.
         const composed = composeWgsl(reader).spec.source;
         expect(composed).toContain('fn sv_cube_face(d: vec3f) -> u32');
@@ -312,7 +312,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
         expect(rect.data.kind).toBe(3);
         expect(rect.data.castShadow).toBe(0);
         expect(rect.data.direction).toEqual([0, -1, 0, 0]);
-        expect(rect.data.cones).toEqual([1, 0.25, 0, 0]);
+        expect(rect.data.source.slice(0, 2)).toEqual([1, 0.25]);
         expect(rect.data.axis).toEqual([1, 0, 0, 0]);
         expect(Light.schema.offsetOf('axis')).toBeGreaterThan(Light.schema.offsetOf('cones'));
         // Sem `right`, o eixo do mundo mais afastado da normal.
@@ -328,7 +328,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
         expect(loop.source).toContain('light_visibility(i, p, n) * light_transmission(i, p)');
         expect(() => composeWgsl(loop)).not.toThrow();
         // Lida por raio ou por volume, vale pelo centro: a luminância pela área e pelo cosseno.
-        expect(lightIncoming.source).toContain('4.0 * light.cones.x * light.cones.y');
+        expect(lightIncoming.source).toContain('4.0 * light.source.x * light.source.y');
     });
 
     it('o hemisfério contribui depois das luzes, pela transmissão da luz ambiente (NONE)', () => {

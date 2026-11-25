@@ -9,6 +9,7 @@ import { constants } from '../../gpu/shaders/math';
 import { closure, closureArea, closureEval, subsurface } from '../../material/pbr/shaders';
 import { HemisphereLightSchema } from '../HemisphereLightSchema';
 import { Light } from '../Light';
+import { lightIncoming } from './lightSource';
 import { lightsResource } from '../resources';
 import {
     lightThicknessReady,
@@ -43,51 +44,7 @@ const hemisphereResource = wgslResource({
     provider: { consumer: 'HemisphereLight.params' },
 });
 
-/**
- * A luz que chega de uma fonte do pool a um ponto (spec 011; extraída na 033 para os acertos da iluminação global): a
- * direção para a luz, a radiância e a distância (`1e30` na direcional). A direcional sem queda (lux); a pontual e a spot
- * (candela) pelo inverso do quadrado com a janela suave até o alcance `(1 − (d/r)⁴)²`; a spot com a transição em
- * cosseno entre os cones. A de área retangular (cd/m²) vale aqui pelo centro dela: a intensidade luminosa do painel
- * visto do ponto (a luminância pela área e pelo cosseno com a normal dele; zero atrás do painel), pelo inverso do
- * quadrado — o que leem a luz rebatida, os acertos dos raios e a névoa; o desenho integra os lobos sobre o retângulo
- * (`scene_lighting_rect`). Radiância 0 fora do alcance.
- */
-export const lightIncoming = wgslModule({
-    name: 'light_incoming',
-    requires: [lightsResource],
-    source: `struct LightIncoming {
-    l: vec3f,
-    radiance: vec3f,
-    dist: f32,
-}
-
-fn light_incoming(light: Light, p: vec3f) -> LightIncoming {
-    var l = -light.direction.xyz;
-    var radiance = light.color.rgb * light.intensity;
-    var dist = 1e30;
-    if (light.kind != 0u) {
-        let d = light.position.xyz - p;
-        let dist2 = max(dot(d, d), 1e-8);
-        dist = sqrt(dist2);
-        if (light.range > 0.0 && dist >= light.range) { return LightIncoming(vec3f(0.0, 1.0, 0.0), vec3f(0.0), dist); }
-        l = d / dist;
-        let ratio = dist / max(light.range, 1e-6);
-        let fade = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
-        radiance = radiance * select(1.0, fade * fade, light.range > 0.0) / dist2;
-        if (light.kind == 2u) {
-            let cos_in = cos(light.cones.x);
-            let cos_out = cos(light.cones.y);
-            let t = clamp((dot(-l, normalize(light.direction.xyz)) - cos_out) / max(cos_in - cos_out, 1e-4), 0.0, 1.0);
-            radiance = radiance * t * t;
-        }
-        if (light.kind == 3u) {
-            radiance = radiance * (4.0 * light.cones.x * light.cones.y)
-                * max(dot(-l, normalize(light.direction.xyz)), 0.0);
-        }
-    }
-    return LightIncoming(normalize(l), radiance, dist);
-}`,
-});
+export { lightIncoming };
 
 /**
  * As luzes do pool (`DirectionalLight` em lux, `PointLight` e `SpotLight` em candela) num laço sobre os slots vivos:
@@ -153,7 +110,7 @@ const rectLights = wgslModule({
         if (all(radiance <= vec3f(0.0))) { continue; }
         let normal = normalize(light.direction.xyz);
         let ax = normalize(light.axis.xyz - normal * dot(normal, light.axis.xyz));
-        let rect = ClosureAreaRect(light.position.xyz, ax, cross(normal, ax), normal, light.cones.xy);
+        let rect = ClosureAreaRect(light.position.xyz, ax, cross(normal, ax), normal, light.source.xy);
         sum += closure_area_eval(c, n, v, p, rect, radiance * light_visibility(i, p, n) * light_transmission(i, p));
     }
     return sum;

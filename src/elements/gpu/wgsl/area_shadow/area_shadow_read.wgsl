@@ -8,8 +8,8 @@
 
 fn light_visibility(light: u32, p: vec3f, n: vec3f) -> f32 {
     let emitter = lights[light];
-    if (emitter.kind != 3u || emitter.cones.z < 0.5) { return 1.0; }
-    let channel = u32(emitter.cones.z) - 1u;
+    if (emitter.kind != 3u || light_source_shadow_channel(emitter) == 0u) { return 1.0; }
+    let channel = light_source_shadow_channel(emitter) - 1u;
     let cam = cameras[area_shadow.camera];
     let far = distance(p, cam.position.xyz);
     let clip = cam.previousViewProjection * vec4f(p, 1.0);

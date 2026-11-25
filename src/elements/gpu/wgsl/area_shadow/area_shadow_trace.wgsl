@@ -73,7 +73,7 @@ fn area_shadow_trace_main(@builtin(global_invocation_id) gid: vec3u) {
         var blocked = 0.0;
         for (var r = 0u; r < AS_RAYS; r++) {
             let u = (vec2f(f32(r & 1u), f32(r >> 1u)) + turn) * 0.5;
-            let aim = centre + ax * ((2.0 * u.x - 1.0) * light.cones.x) + up * ((2.0 * u.y - 1.0) * light.cones.y);
+            let aim = centre + ax * ((2.0 * u.x - 1.0) * light.source.x) + up * ((2.0 * u.y - 1.0) * light.source.y);
             let d = aim - origin;
             let reach = length(d);
             // O ponto do retângulo abaixo do horizonte da superfície não a ilumina (a integral da luz já o exclui): não
