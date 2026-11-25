@@ -95,6 +95,12 @@ no chão medida diretamente, pelo espelho e pelo vidro, contra a referência de 
    forma que a área da fonte dá, igual à da referência, e não a de uma fonte pontual no centro.
 4. **Given** uma cena que só usa luz direcional sem disco, **When** desenhada antes e depois desta spec, **Then** a
    imagem não muda além da tolerância.
+5. **Given** um objeto que faz sombra de uma fonte qualquer, **When** a sombra é vista diretamente, num espelho,
+   através de um vidro, na luz rebatida e num feixe na névoa, **Then** é a mesma sombra, com a penumbra que o tamanho
+   da fonte dá, em todos.
+6. **Given** uma fonte marcada para projetar sombra, **When** a cena é desenhada, **Then** toda coisa que tapa luz a
+   tapa (malhas, partículas, sprites, a água, as nuvens, a névoa), sem opção por objeto para entrar na sombra de um
+   sistema e não na de outro.
 
 ---
 
@@ -274,6 +280,14 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
 - **FR-003**: A luz e a sombra de uma fonte com área DEVEM ser calculadas pela área dela em todo sistema — o desenho,
   os acertos de raio, a iluminação global, a névoa, o reflexo e a refração —, com o mesmo resultado dentro da
   tolerância.
+- **FR-003a**: A sombra DEVE ser parte do mesmo sistema: uma única pergunta — quanto da fonte se vê deste ponto —
+  respondida para todo tipo e forma de fonte e para a superfície emissora, com a penumbra pelo tamanho da fonte, e
+  lida por todo sistema (o desenho, os acertos de raio, a iluminação global, a névoa, a refração, o reflexo, as
+  cáusticas, as nuvens). O método (mapa de sombra, raios) é escolha do motor pelo tipo de fonte e por quem pergunta,
+  nunca da cena; os métodos DEVEM concordar dentro da tolerância.
+- **FR-003b**: Tudo o que tapa luz DEVE tapá-la para toda fonte e todo sistema: malhas, corpos de partículas,
+  sprites, superfícies de fluido, nuvens e névoa. Os tetos de fontes com sombra DEVEM ser do perfil do renderizador,
+  com aviso explícito para a fonte que fica de fora.
 - **FR-004**: Toda fonte com área e visível DEVE poder ser atingida por qualquer raio do motor e entregar a emissão
   dela; os tratamentos próprios de um sistema para a fonte vista e para o brilho do sol DEVEM deixar de existir.
 - **FR-005**: O céu, o mapa de ambiente e o ambiente de estúdio DEVEM ser fontes do mesmo sistema; o sol DEVE ser
@@ -326,6 +340,8 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
 - **Caminho de luz**: o percurso de um raio pela cena, com as regras comuns de seguir, dividir, sortear e terminar.
 - **Fim de caminho**: onde um caminho termina e com que peso; não depende das fontes e pode ser guardado entre
   quadros.
+- **Sombra**: a fração de uma fonte vista de um ponto, com o que o meio no caminho deixa passar. Uma resposta só por
+  fonte e por ponto, qualquer que seja o sistema que pergunta.
 - **Meio**: o que espalha ou absorve luz no volume (névoa, água, nuvem, vidro), com a sua função de fase.
 - **Perfil do renderizador**: o conjunto de orçamentos de qualidade e custo.
 - **Estado das fontes**: o retrato das fontes num quadro, de onde sai o aviso único de mudança.

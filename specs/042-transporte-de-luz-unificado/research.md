@@ -218,6 +218,31 @@ está sem registro.
 de espalhamento por trecho, fontes nas nuvens, quadros do detector, e os parâmetros da GI que hoje só a cena dá
 (`bounces`, `cascades`, `probeSpacing`, `screenGather`). A cena só diverge declarando.
 
+### R17 — A sombra no mesmo sistema
+
+**Fatos**: há quatro respostas para "quanto da fonte se vê deste ponto". O mapa virtual (direcional, foco, pontual),
+com penumbra pelo tamanho; os raios a meia resolução com média temporal para a de área, até 4 luzes, só retângulo e
+só para o pixel visível (quem pergunta fora da tela cai num raio ao centro, `area_shadow_read.wgsl:37-42`); um raio
+de sombra à direção ou ao centro, sem tamanho de fonte, nos acertos de raio (`ray_direct.wgsl:23-40`); e as sombras
+próprias das nuvens e da água, só para o sol ou só para direcionais. A sombra de sprite é opção do material,
+desligada por padrão.
+
+**Decisão**: um contrato só, `light_visibility(fonte, ponto, normal)` com a transmissão do meio por
+`light_transmission`, e dois métodos atrás dele escolhidos pelo motor: o mapa virtual onde o ponto está nas páginas
+da fonte, e o raio até um ponto amostrado da fonte (`light_source_point`, R3) em todo o resto — acertos de raio,
+névoa, meio, e qualquer ponto fora da tela. A penumbra sai do tamanho em `source` nos dois. A sombra de área por
+raios continua para o pixel visível e passa a valer para toda forma. A superfície emissora usa o raio até o ponto
+amostrado (R9). As nuvens e a água mantêm as estruturas próprias do sol e respondem pelo mesmo contrato para as
+outras fontes (por `light_transmission`). Os tetos (vistas de mapa, luzes de área com sombra) continuam no perfil,
+com o aviso `shadowUnavailable`. Tudo o que entra na estrutura de raios tapa luz para os raios; o que entra no mapa
+tapa no mapa — a lista do que entra em cada um é conferida e igualada (sprites, partículas, a água).
+
+**Alternativa**: só raios para tudo — a sombra do sol em cena aberta por raio em resolução cheia custa mais que as
+páginas e perde o cache; recusada. Só mapa — não responde à fração visível de uma fonte extensa (decisão R5 da 013).
+
+**Por conferir**: a lista do que tapa luz em cada método (o que entra nas páginas do mapa e o que entra na
+estrutura de raios) e onde divergem.
+
 ## Pontos por conferir antes de usar (tarefas de leitura)
 
 1. A série por páginas da GI como modelo para os registros dos fins (R7).

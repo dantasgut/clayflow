@@ -80,12 +80,15 @@ direto, pelo espelho e pelo vidro, contra a referência f64.
 
 ### Implementação da US1
 
+- [ ] T082 [P] [US1] Escrever o caso `shadow-everywhere` em `src/__smokes__/lighting.ts`: a sombra de um objeto vista direto, num espelho, através de um vidro, na luz rebatida e num feixe na névoa, para a direcional, a pontual, a de foco e a de área, contra a referência (a mesma penumbra em todos)
+- [ ] T083 [US1] Conferir e registrar em `research.md` a lista do que tapa luz em cada método (as páginas do mapa de sombra e a estrutura de raios): malhas, corpos de partículas, sprites, superfícies de fluido, nuvens, névoa; onde divergem
+- [ ] T084 [GPU] [US1] Igualar a lista do que tapa luz nos dois métodos (o que falta em cada um entra), sem opção por objeto que valha num sistema e não noutro (`src/presentation/flows/ShadowFlow.ts`, `src/elements/raytrace/RaySceneFlow.ts`)
 - [ ] T020 [GPU] [US1] Amostrar a fonte pela área em `src/elements/gpu/wgsl/raytrace/ray_direct.wgsl` (`ray_light_response` com `light_source_point` e o raio de sombra até o ponto)
 - [ ] T021 [GPU] [US1] Levar a origem e a direção no registro vazio da onda e a distância na carga do acerto (`src/elements/gpu/wgsl/raytrace/ray_wave.wgsl`, `refraction_chain_hit_one`, os kernels de traçado da GI)
 - [ ] T022 [GPU] [US1] Criar `light_sources_seen` em `light_source.wgsl` e chamá-la em `refraction_chain_light_main` para acertos e escapes; remover `refraction_lights_seen` de `src/elements/gpu/wgsl/refraction/refraction_path.wgsl`
 - [ ] T023 [GPU] [US1] Chamar `light_sources_seen` em `gi_wave_direct_main` (`src/elements/gpu/wgsl/gi/gi_wave_direct.wgsl`) para os raios das sondas, da tela e do cache
 - [ ] T024 [GPU] [US1] Amostrar a fonte pela área na injeção dos froxels (`src/elements/gpu/wgsl/media/media_froxel_inject.wgsl`), com a sombra pelo ponto amostrado
-- [ ] T025 [GPU] [US1] Rodar `source-seen`, `source-through-glass`, `area-by-area`, `area-beam` e os casos existentes `rect-light`, `rect-shadow`, `emissive`; registrar erro, ligações e tempo
+- [ ] T025 [GPU] [US1] Rodar `shadow-everywhere`, `source-seen`, `source-through-glass`, `area-by-area`, `area-beam` e os casos existentes `rect-light`, `rect-shadow`, `emissive`; registrar erro, ligações e tempo
 
 **Checkpoint**: o painel retangular dá a mesma luz em todo sistema e aparece em todo raio.
 
@@ -109,6 +112,7 @@ através do vidro contra a referência.
 
 - [ ] T029 [GPU] [US2] Recortar o lobo pela forma em `src/elements/gpu/wgsl/math/closure_area.wgsl` (retângulo, disco, a esfera como disco voltado para o ponto) e em `scene_lighting_rect` (`src/elements/scene/points/lightContributions.ts`); conferir o erro contra `src/elements/material/reference/areaLight.ts` estendida às formas
 - [ ] T030 [GPU] [US2] Amostrar pela forma em `src/elements/gpu/wgsl/area_shadow/area_shadow_trace.wgsl`; `areaShadowsByEvent.ts` aceita toda luz de área; a pontual e a de foco com raio usam `source` na penumbra
+- [ ] T081 [GPU] [US2] A sombra pelo contrato único para toda forma e para a superfície emissora: `light_visibility` responde pelo mapa onde o ponto está nas páginas e pelo raio até o ponto amostrado no resto, com a penumbra de `source` (`src/elements/scene/points/shadowContribution.ts`, `src/elements/gpu/wgsl/area_shadow/area_shadow_read.wgsl`, `raytrace/ray_direct.wgsl`)
 - [ ] T031 [GPU] [US2] O disco do sol em `scene_environment` para raios (`src/elements/scene/sky/points.ts`, `src/elements/gpu/wgsl/sky/sky.wgsl`), com o raio angular da luz; `visible: false` tira a fonte da lista das visíveis
 - [ ] T032 [US2] Emitir `lightUnavailable` quando a fonte fica fora de um teto do perfil (`src/elements/lighting/LightStateFlow.ts`) e documentar os tetos em `contracts/light-transport.md`
 - [ ] T033 [US2] Marcar na estrutura de raios as instâncias cujo material emite e criar o Resource `src/elements/lighting/emitters/Emitters.ts` (a lista, a área e a potência por triângulo), com teste dos descritores
