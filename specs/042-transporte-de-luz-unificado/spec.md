@@ -306,7 +306,11 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
 - **FR-014**: Pedir de uma fonte o que o motor não atende DEVE dar erro ou aviso explícito.
 - **FR-015**: A imagem NÃO DEVE ser falseada para esconder ruído: nada de limitar o valor de uma amostra, e a
   sombra e a visibilidade DEVEM ser calculadas contra a geometria.
-- **FR-016**: As cenas do app DEVEM ser remontadas sem os contornos listados no contexto.
+- **FR-016**: TODAS as cenas existentes DEVEM passar a usar o sistema de luz integrado — as do catálogo do app, as
+  vitrines e a galeria de materiais, as cenas de vídeo e de teste do motor e as de medição de desempenho: as fontes
+  declaradas pelos tipos de luz e pela emissão do material, a iluminação global e os orçamentos pelo perfil do
+  renderizador, a exposição automática ou declarada, e nenhum dos contornos listados no contexto. Nenhuma cena fica no
+  caminho antigo.
 - **FR-017**: Todo recurso com resultado guardado entre quadros DEVE ter um caso de teste com a entrada mudando a
   cada quadro, comparado com o estado parado.
 - **FR-018**: As cenas e os testes existentes de refração, sombra, iluminação global, céu, nuvens, cáusticas e
@@ -339,8 +343,9 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
 - **SC-004**: A vitrine das gemas em 1280 × 720 não fica mais lenta que hoje (cerca de 55 ms por quadro, dos quais
   cerca de 34 ms na refração, medidos em 2026-11-25 no M4); o custo de cada fonte acrescentada é medido como fração
   do quadro de 60 Hz.
-- **SC-005**: Nenhuma cena do app mantém os contornos listados no contexto, e cada cena remontada fica dentro da
-  tolerância visual da versão de hoje ou melhor, conferida por quadro.
+- **SC-005**: Todas as cenas existentes (do app e do motor) usam o sistema de luz integrado, conferidas uma a uma
+  numa lista registrada; nenhuma mantém os contornos listados no contexto, e cada cena fica dentro da tolerância
+  visual da versão de hoje ou melhor, conferida por quadro.
 - **SC-006**: Uma forma de fonte nova é atendida por todos os sistemas de luz com alteração num único lugar do motor.
 - **SC-007**: Existe uma única implementação de cada um destes comportamentos: incidência de fonte com área, fonte
   atingida por raio, espalhamento em meio, escolha entre muitas fontes, dividir ou sortear o caminho, detector de

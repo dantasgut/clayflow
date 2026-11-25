@@ -203,17 +203,22 @@ contra a referência.
 
 ---
 
-## Phase 9: User Story 7 - Qualidade e custo por perfil, e as cenas sem contornos (Priority: P3)
+## Phase 9: User Story 7 - Qualidade e custo por perfil, e todas as cenas no sistema integrado (Priority: P3)
 
-**Goal**: a GI pelo perfil e as cenas do app sem os contornos listados na spec.
+**Goal**: a GI pelo perfil e todas as cenas existentes (do app e do motor) no sistema de luz integrado, sem os
+contornos listados na spec. Nenhuma cena fica no caminho antigo (FR-016).
 
-**Independent Test**: as cenas remontadas contra as de hoje; os tempos por perfil.
+**Independent Test**: a lista de todas as cenas, cada uma conferida contra a versão de hoje; os tempos por perfil.
 
 - [ ] T067 [US7] `src/elements/lighting/GlobalIllumination.ts` lê do perfil `bounces`, `cascades`, `probeSpacing` e `screenGather` quando a cena não os fixa; teste em `src/presentation/flows/__tests__/GlobalIllumination.test.ts`
 - [ ] T068 [P] [US7] Tirar das constantes WGSL os orçamentos que passaram ao perfil (`RAY_EXACT_LIGHTS`, `RAY_LIGHT_CANDIDATES`, `REFRACTION_CHAIN_SLOTS`, `REFRACTION_SCATTER_STEPS`, `GI_SCATTER_SAMPLES`), como constantes de preparação do kernel
 - [ ] T069 [P] [US7] Remontar em `claflow-web/src/scenes/materiais.ts` a tenda das gemas e dos metais com luz esférica com sombra no lugar dos painéis de faísca, os painéis do rosto com sombra, e uma direcional só para o sol nas cenas de material
 - [ ] T070 [P] [US7] Remontar em `claflow-web/src/scenes/catalog.ts` e `support/waterScene.ts` as cenas das nuvens com a exposição automática (sai a tabela de fotômetro), a `agua` com o filtro e a dispersão ligados e sem o equilíbrio sol/céu à mão, e a GI pelo perfil
-- [ ] T071 [GPU] [US7] Conferir por quadro cada cena remontada contra a versão de hoje (SC-005) e medir os tempos por perfil
+- [ ] T071 [US7] Listar em `specs/042-transporte-de-luz-unificado/scenes.md` todas as cenas existentes — as 31 do catálogo e as vitrines, a galeria e as cenas de rosto do app (`claflow-web/src/scenes/`), as de vídeo e de teste do motor (`src/__smokes__/videoScenes.ts`, as cenas dos smokes) e as de medição (`bench/scenes/`) — com, para cada uma: as fontes, a GI, a exposição e o que precisa mudar para usar o sistema integrado
+- [ ] T077 [P] [US7] Passar ao sistema integrado todas as demais cenas do catálogo do app não cobertas pela T070 (palco de vidro, tanque de partículas, cáusticas, natureza, interiores de GI, sprites, pano): as fontes pelos tipos de luz, o disco do sol pela luz, a GI e os orçamentos pelo perfil, a exposição automática ou declarada (`claflow-web/src/scenes/catalog.ts`, `support/giScenes.ts`, `support/waterScene.ts`, `support/causticScenes.ts`)
+- [ ] T078 [P] [US7] Passar ao sistema integrado todas as demais vitrines, a galeria e as cenas de rosto, olho e boca não cobertas pela T069 (`claflow-web/src/scenes/materiais.ts`, `support/materialScenes.ts`)
+- [ ] T079 [P] [US7] Passar ao sistema integrado as cenas de vídeo e de teste do motor e as de medição (`src/__smokes__/videoScenes.ts`, `bench/scenes/`), sem alterar o que cada teste mede
+- [ ] T080 [GPU] [US7] Conferir por quadro cada cena da lista da T071 contra a versão de hoje (SC-005), marcar cada uma em `scenes.md` e medir os tempos por perfil; nenhuma cena fica sem marca
 
 ---
 
@@ -221,7 +226,7 @@ contra a referência.
 
 - [ ] T072 [P] Atualizar o guia de luzes e o de transporte de luz na documentação e o JSDoc dos exports novos (`AreaLight`, `visible`, `ToneMapping.auto`, os perfis)
 - [ ] T073 [P] Atualizar `specs/ROADMAP.md` (a 042) e `specs/PENDENCIAS.md` com o que ficou fora do plano (a lista de luzes por região, as fontes como instâncias, a extração do sol de um mapa, os fótons de ambiente e de emissores)
-- [ ] T074 Conferir o SC-007 por busca no código: uma implementação só de incidência com área, fonte atingida por raio, espalhamento em meio, escolha entre muitas fontes, dividir ou sortear e detector de mudança
+- [ ] T074 Conferir por busca no código que nenhuma cena do app nem do motor usa o caminho antigo (painel de faísca sem sombra, direcional só para o céu, tabela de exposição na cena, contagem ou detector próprios) e o SC-007: uma implementação só de incidência com área, fonte atingida por raio, espalhamento em meio, escolha entre muitas fontes, dividir ou sortear e detector de mudança
 - [ ] T075 [GPU] A bateria de fechamento: `npm run ci` e todos os smokes da T001, um por vez, contra o `baseline.md` (SC-009), e o tempo da `vitrine-gemas` (SC-004)
 - [ ] T076 Rodar o `quickstart.md` de ponta a ponta e registrar o resultado
 
