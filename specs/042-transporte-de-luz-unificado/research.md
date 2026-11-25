@@ -265,7 +265,8 @@ pedidos. O que varia por **tipo de vista** é declarado, não é outra máquina:
    `sunset` e os tempos da 041 são o critério. Vale para qualquer direcional (o sol, uma lua), não só `sky.sunSlot`.
    As fontes locais através de nuvens seguem pela marcha (limite declarado).
 6. **Água como tipo de vista** (a iluminação, não a física): o mapa de intervalos na estrutura comum, para qualquer
-   direcional. **Depende do ok do usuário** (a regra de não atuar na água).
+   direcional. Autorizado pelo usuário em 2026-11-25: "Água também deve usar o sistema de iluminação integrado". A
+   física dela (partículas, superfície, campo) não muda.
 7. **O que tapa luz é igual nos dois métodos**: `castsShadow` vale para as páginas e para os raios; os corpos de
    partículas e os sprites tapam nos dois pelo mesmo padrão.
 

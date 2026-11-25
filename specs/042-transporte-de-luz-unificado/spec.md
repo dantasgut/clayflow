@@ -382,7 +382,9 @@ amostras de luz toma e quanto histórico guarda. As cenas do app deixam de ter o
 - O levantamento do motor e das cenas foi feito por leitura; o plano conferiu que só o sol ilumina as
   nuvens hoje; ficam por conferir na implementação por que o rosto mantém os painéis fracos apesar da sombra de área
   da spec 013 e por que o disco do sol fica desligado nas cenas com vidro ou luz rebatida.
-- A água entra só pela iluminação dela; a regra de não alterar a física da água continua valendo.
+- A água usa o sistema de luz integrado como tudo o mais (pedido do usuário, 2026-11-25: "Água também deve usar o
+  sistema de iluminação integrado"): as fontes, a sombra, a luz que atravessa, o espalhamento e as cáusticas. A
+  física dela (partículas, superfície, campo) não muda.
 - As políticas do projeto valem: Resource, evento e Flow; nada na CPU por quadro; estado entre quadros só pelo canal
   temporal da spec 037; laços de GPU com teto constante; páginas e arena onde couber, sem estrutura paralela
   equivalente; testes pelo caminho de autoria.
