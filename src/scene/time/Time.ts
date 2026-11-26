@@ -37,8 +37,13 @@ export interface TimeData {
     frame: number;
     /** Tempo simulado (s): a soma dos passos da física dados. */
     simulated: number;
+    /** Base de tempo da série de passos (s): o passo `k` do quadro tem o tempo `stepBase + (firstStep + k) · stepDt`. */
+    stepBase: number;
+    /** Índice, na série de passos, do primeiro passo do quadro. */
+    firstStep: number;
+    /** Passos dados antes deste quadro, em todas as séries (um carimbo que só cresce). */
+    stepCount: number;
     _pad0: number;
-    _pad1: number;
 }
 
 /**
@@ -57,10 +62,11 @@ export interface TimeData {
  */
 export class Time extends Entity<TimeData> implements Resource {
     /**
-     * Schema do uniform de GPU: `dt`, `elapsed`, `stepDt` (f32), `steps` (u32), `frame` (u32) e `simulated` (f32). É o
-     * relógio único dos shaders: o quadro e o tempo simulado se leem daqui (`time.frame`, `time.simulated`) — nenhum
-     * estágio conta quadros nem copia o tempo para o próprio uniform. É a única escrita por quadro que a CPU faz: a
-     * GPU não tem relógio.
+     * Schema do uniform de GPU: `dt`, `elapsed`, `stepDt` (f32), `steps` (u32), `frame` (u32), `simulated` (f32) e os
+     * passos da física — `stepBase` (f32), `firstStep` e `stepCount` (u32). É o relógio único dos shaders: o quadro, o
+     * tempo simulado e o tempo de cada passo se leem daqui (`time.frame`, `time.simulated`, `step_clock.wgsl`) — nenhum
+     * estágio conta quadros ou passos nem copia o tempo para o próprio uniform. É a única escrita por quadro que a CPU
+     * faz: a GPU não tem relógio.
      */
     static readonly schema = new StructSchema('Time', {
         dt: FieldType.f32,
@@ -69,8 +75,10 @@ export class Time extends Entity<TimeData> implements Resource {
         steps: FieldType.u32,
         frame: FieldType.u32,
         simulated: FieldType.f32,
+        stepBase: FieldType.f32,
+        firstStep: FieldType.u32,
+        stepCount: FieldType.u32,
         _pad0: FieldType.u32,
-        _pad1: FieldType.u32,
     });
 
     state: ResourceState = ResourceState.Uninitialized;
@@ -98,6 +106,8 @@ export class Time extends Entity<TimeData> implements Resource {
         fixedBase: 0,
         /** O `fixedDt` da série atual. */
         fixedOf: 0,
+        /** Passos dados desde o início, em todas as séries. */
+        totalSteps: 0,
     };
     private scaleBeforePause = 1;
     private physicsScaleBeforePause = 1;
@@ -112,8 +122,10 @@ export class Time extends Entity<TimeData> implements Resource {
             steps: 0,
             frame: 0,
             simulated: 0,
+            stepBase: 0,
+            firstStep: 0,
+            stepCount: 0,
             _pad0: 0,
-            _pad1: 0,
         };
     }
 
@@ -264,6 +276,11 @@ export class Time extends Entity<TimeData> implements Resource {
         data.steps = this.clock.steps;
         data.frame = this.clock.frame;
         data.simulated = this.clock.simulated;
+        // Os passos do quadro para os kernels: `stepTime(k) = stepBase + (firstStep + k) · stepDt`.
+        data.stepBase = fixed === undefined ? c.simulated - c.steps * c.stepDt : c.fixedBase;
+        data.firstStep = fixed === undefined ? 0 : c.fixedSteps - c.steps;
+        data.stepCount = c.totalSteps;
+        c.totalSteps = (c.totalSteps + c.steps) >>> 0;
     }
 
     /** Pausa tudo (`scale = 0`), guardando a escala para `resume`. */

@@ -58,7 +58,8 @@ fn distance_solve_body_main(
     @builtin(num_workgroups) nwg: vec3u,
     @builtin(local_invocation_index) lid: u32,
 ) {
-    let dt2 = params.dt * params.dt;
+    let dt = time_substep_dt(params.substeps);
+    let dt2 = dt * dt;
     // Índice linear (Dispatcher.invocations: os grupos em x/y); o grupo é o corpo.
     let body = (gid3.x + gid3.y * nwg.x * 256u) / XPBD_BODY_THREADS;
     if (lid == 0u) {
@@ -102,7 +103,8 @@ fn distance_solve_body_main(
 /** As restrições avulsas (`XPBD_SERIAL_COLOR`), uma a uma, `params.constraint_iterations` vezes (uma invocação). */
 @compute @workgroup_size(1)
 fn distance_solve_serial_main() {
-    let dt2 = params.dt * params.dt;
+    let dt = time_substep_dt(params.substeps);
+    let dt2 = dt * dt;
     for (var it = 0u; it < XPBD_MAX_ITERATIONS; it++) {
         if (it >= params.constraint_iterations) { break; }
         for (var k = 0u; k < XPBD_SERIAL_BUDGET; k++) {

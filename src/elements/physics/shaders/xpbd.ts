@@ -4,6 +4,7 @@ import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { SoftBodyRangeSchema } from '../energy/schemas';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { colliderSet, xpbd } from '../../gpu/shaders/math';
+import { stepClock } from '../../gpu/shaders/stepClock';
 import predictSource from '../../gpu/wgsl/kernels/predict.wgsl?raw';
 import velocityUpdateSource from '../../gpu/wgsl/kernels/velocity_update.wgsl?raw';
 import distanceSolveSource from '../../gpu/wgsl/kernels/distance_solve.wgsl?raw';
@@ -79,6 +80,7 @@ export const xpbdPredict = wgslModule({
         poolLive,
         fieldPointTypes,
         fieldAccelReady,
+        stepClock,
         WORKGROUP_SIZE.module,
         R.params,
         R.particles,
@@ -90,14 +92,22 @@ export const xpbdPredict = wgslModule({
 export const xpbdCollide = wgslModule({
     name: 'xpbd_collide',
     source: xpbdCollideSource,
-    requires: [poolLive, colliderSet, WORKGROUP_SIZE.module, R.params, R.particles, R.live],
+    requires: [
+        poolLive,
+        colliderSet,
+        stepClock,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.particles,
+        R.live,
+    ],
 });
 
 /** Velocidade a partir de `pred − pos` e avanço de `pos`. */
 export const xpbdVelocityUpdate = wgslModule({
     name: 'xpbd_velocity_update',
     source: velocityUpdateSource,
-    requires: [poolLive, WORKGROUP_SIZE.module, R.params, R.particles, R.live],
+    requires: [poolLive, stepClock, WORKGROUP_SIZE.module, R.params, R.particles, R.live],
 });
 
 /**
@@ -110,6 +120,7 @@ export const xpbdDistanceSolve = wgslModule({
     requires: [
         poolLive,
         xpbd,
+        stepClock,
         WORKGROUP_SIZE.module,
         R.params,
         R.particles,

@@ -134,4 +134,25 @@ describe('Time.advance — passo fixo com acumulador', () => {
         expect(time.data.elapsed).toBeCloseTo(1 / 30, 9);
         expect(time.data.stepDt).toBeCloseTo(1 / 60, 9);
     });
+
+    it('os passos do quadro para os kernels: stepTime(k) = stepBase + (firstStep + k) · stepDt, nos dois modos', () => {
+        const time = new Time();
+        let total = 0;
+        for (const real of [1 / 60, 3 / 60, 0.5 / 60, 2 / 60]) {
+            time.advance(real);
+            expect(time.data.stepCount).toBe(total);
+            total += time.steps;
+            for (let k = 0; k < time.steps; k++)
+                expect(
+                    time.data.stepBase + (time.data.firstStep + k) * time.data.stepDt,
+                ).toBeCloseTo(time.stepTime(k), 12);
+        }
+        time.fixedDt = undefined;
+        for (const real of [0.01, 0.02]) {
+            time.advance(real);
+            expect(time.data.firstStep).toBe(0);
+            expect(time.data.stepBase + time.data.stepDt).toBeCloseTo(time.simulated, 12);
+            expect(time.data.stepBase).toBeCloseTo(time.stepTime(0), 12);
+        }
+    });
 });

@@ -9,7 +9,8 @@ export const SimParamsSchema = new StructSchema(
     'SimParams',
     {
         gravity: FieldType.vec3f,
-        dt: FieldType.f32,
+        /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
+        substeps: FieldType.u32,
         restitution: FieldType.f32,
         damping: FieldType.f32,
         particle_radius: FieldType.f32,
@@ -18,8 +19,11 @@ export const SimParamsSchema = new StructSchema(
         collider_count: FieldType.u32,
         shape_stiffness: FieldType.f32,
         collision_radius: FieldType.f32,
-        /** Tempo simulado do passo (s) — o que as funções dos campos recebem (spec 009). */
-        field_time: FieldType.f32,
+        /**
+         * A iteração do quadro desta região (o substep `iteration % substeps` do passo `iteration / substeps`): o tempo
+         * simulado que as funções dos campos recebem (spec 009) sai dela e do relógio da cena (`time_substep`).
+         */
+        iteration: FieldType.u32,
         /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
         field_density: FieldType.f32,
         /**
