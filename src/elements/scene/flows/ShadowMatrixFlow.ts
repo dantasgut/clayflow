@@ -22,7 +22,7 @@ import { Camera } from '../Camera';
 import { Light } from '../Light';
 import { ShadowAtlas } from '../ShadowAtlas';
 import { ShadowMap } from '../ShadowMap';
-import { halton, TemporalAntialiasing } from '../TemporalAntialiasing';
+import { TemporalAntialiasing } from '../TemporalAntialiasing';
 import {
     ShadowMatrixInstanceSchema,
     ShadowMatrixParamsSchema,
@@ -98,12 +98,13 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
     /** O core só para consultas (o tamanho do canvas). */
     private readonly core: FlowContext['core'];
     private count = 0;
-    private written = '';
-    /** Há câmera ativa no quadro (o pipeline com a câmera, quando pronto) e ele já foi pedido. */
+    /** Os parâmetros esperam escrita: só os eventos os marcam (a lista, a câmera, a tela, o antisserrilhado). */
+    private paramsDirty = true;
+    /** Há câmera ativa (o pipeline com a câmera, quando pronto) e ele já foi pedido. */
     private hasCamera = false;
     private cameraPrepared = false;
-    /** Quadros com o deslocamento da amostra (índice da sequência da sombra). */
-    private frame = 0;
+    /** O cancelamento da escuta do antisserrilhado da cena. */
+    private readonly offAntialiasing: () => void;
 
     constructor(ctx: FlowContext) {
         super();
@@ -142,23 +143,43 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
             work: slot.work(() => work),
         };
+        // O modo ou a sequência do antisserrilhado mudou: os parâmetros são reescritos.
+        this.offAntialiasing = ctx.events.on('resourceDirty', (e) => {
+            if (e.payload.resource instanceof TemporalAntialiasing) this.paramsDirty = true;
+        });
+        const changed = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.paramsDirty = true;
+            },
+        };
         this.transitions = {
             '*': {
-                slotsResolved: 'ignore',
-                slotChanged: 'ignore',
-                slotLost: 'ignore',
+                slotsResolved: changed,
+                slotChanged: changed,
+                slotLost: changed,
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
-                poolReallocated: 'ignore',
-                entitiesChanged: 'ignore',
+                poolReallocated: changed,
+                entitiesChanged: changed,
+                // A tela mudou de tamanho: a altura do alvo dos parâmetros.
+                canvasReconfigured: changed,
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.writeParams(c);
+                        // Nada por quadro: a posição da sequência, a lente da câmera e a continuidade da série são
+                        // da GPU (`shadow_matrix.wgsl`); aqui só o que um evento marcou.
+                        if (this.paramsDirty) this.writeParams(c);
                     },
                 },
             },
         };
+    }
+
+    /** Solta a escuta do antisserrilhado. */
+    override dispose(): void {
+        this.offAntialiasing();
+        super.dispose();
     }
 
     /** Grava o cálculo das matrizes das luzes vivas. */
@@ -176,29 +197,15 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
     }
 
     /**
-     * Início e tamanho da lista, a posição da sequência no quadro, a câmera ativa e a continuidade da série, escritos
-     * quando mudam.
+     * Os parâmetros, quando um evento os marca: o início e o tamanho da lista, as posições da sequência da amostra e a
+     * altura do alvo; e o pipeline com a câmera, pedido quando há uma.
      */
     private writeParams(ctx: Ctx): void {
+        this.paramsDirty = false;
         const list = ctx.bound.slots.casters.groups[0];
         this.count = list?.count ?? 0;
-        const first = list?.first ?? 0;
-        const { kernelRotation, texelJitter } = this.sample(ctx);
-        const camera = ctx.bound.slots.camera?.resource as Camera | undefined;
-        const far = camera?.data.far ?? 100;
-        // O pixel da câmera (o nível das vistas em perspectiva pela resolução na tela): o ângulo de um pixel na câmera
-        // em perspectiva, o tamanho dele na ortográfica; sem câmera, um milésimo de radiano.
-        const height = Math.max(1, this.core.canvasSize()?.height ?? 1);
-        const orthographic = camera?.data.projection === 1;
-        const pixelAngle =
-            camera === undefined
-                ? 1e-3
-                : orthographic
-                  ? 0
-                  : (2 * Math.tan(camera.data.fov / 2)) / height;
-        const pixelSize = orthographic ? (camera?.data.orthoHeight ?? 0) / height : 0;
         // A câmera ativa é do uniform dela (`active_camera`): o estágio só vê se há uma.
-        this.hasCamera = camera !== undefined;
+        this.hasCamera = ctx.bound.slots.camera !== undefined;
         if (this.hasCamera && !this.cameraPrepared) {
             ctx.prepare({
                 id: 'shadow_matrix:camera',
@@ -208,46 +215,16 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
             });
             this.cameraPrepared = true;
         }
-        // O quadro anterior da série vale (gravado no quadro imediatamente anterior).
-        const previousValid = ctx.bound.slots.matrices.age(1) === 1 ? 1 : 0;
-        const values = {
-            first,
-            count: this.count,
-            kernelRotation,
-            texelJitter,
-            hasCamera: this.hasCamera ? 1 : 0,
-            far,
-            previousValid,
-            pixelAngle,
-            pixelSize,
-        };
-        const key = JSON.stringify(values);
-        if (key === this.written) return;
+        const aa = ctx.bound.slots.antialiasing?.resource as TemporalAntialiasing | undefined;
         this.resources.writeNow(
             this.work,
             'shadow_matrix_params',
-            ShadowMatrixParamsSchema.pack(values),
+            ShadowMatrixParamsSchema.pack({
+                first: list?.first ?? 0,
+                count: this.count,
+                sequence: aa?.jitters === true ? Math.max(1, aa.data.sequence) : 0,
+                canvas_height: this.core.canvasSize()?.height ?? 1,
+            }),
         );
-        this.written = key;
-    }
-
-    /**
-     * A posição da sequência do deslocamento da amostra no quadro: o deslocamento da grade do mapa (texels, cada eixo em
-     * [−½, ½)) e a rotação do padrão 3×3 (cosseno, seno; até um quarto de volta, a simetria da grade). Sem o
-     * deslocamento, nenhum dos dois.
-     */
-    private sample(ctx: Ctx): {
-        kernelRotation: readonly [number, number];
-        texelJitter: readonly [number, number];
-    } {
-        const aa = ctx.bound.slots.antialiasing?.resource as TemporalAntialiasing | undefined;
-        if (!aa?.jitters) return { kernelRotation: [1, 0], texelJitter: [0, 0] };
-        const i = (this.frame % Math.max(1, aa.data.sequence)) + 1;
-        this.frame++;
-        const angle = (Math.PI / 2) * halton(i, 11);
-        return {
-            kernelRotation: [Math.cos(angle), Math.sin(angle)],
-            texelJitter: [halton(i, 5) - 0.5, halton(i, 7) - 0.5],
-        };
     }
 }

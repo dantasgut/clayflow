@@ -32,7 +32,6 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'elements/raytrace/RaySceneFlow.ts#RaySceneFlow': 124,
     'elements/scene/flows/CameraFlow.ts#CameraFlow': 2,
     'elements/scene/flows/MotionHistoryFlow.ts#MotionHistoryFlow': 4,
-    'elements/scene/flows/ShadowMatrixFlow.ts#ShadowMatrixFlow': 19,
     'elements/scene/flows/TransformFlow.ts#TransformFlow': 11,
     'elements/scene/sky/SkyAerialFlow.ts#SkyAerialFlow': 7,
     'elements/scene/sky/SkyAmbientFlow.ts#SkyAmbientFlow': 1,

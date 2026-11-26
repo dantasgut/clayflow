@@ -4,6 +4,8 @@ import { wgslResource, type WgslResourceType } from '../../../scene/shaders/Wgsl
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
     camera,
+    constants,
+    sampling,
     finite,
     linalg,
     mat,
@@ -307,6 +309,7 @@ export const cameraCompose = wgslModule({
     source: cameraComposeSource,
     requires: [
         camera,
+        sampling,
         xformProjective,
         WORKGROUP_SIZE.module,
         cameraParamsResource,
@@ -397,6 +400,9 @@ const shadowMatrixCommon = wgslModule({
     requires: [
         shadowVirtual,
         WORKGROUP_SIZE.module,
+        constants,
+        sampling,
+        timeResource,
         lightsResource,
         shadowMapsResource,
         shadowMatrixResources.current,
@@ -425,7 +431,12 @@ export const shadowMatrix = {
     camera: wgslModule({
         name: 'shadow_matrix_eye',
         source: shadowMatrixEyeSource,
-        requires: [activeCameraResource, shadowMatrixCommon, shadowMatrixResources.cameras],
+        requires: [
+            activeCameraResource,
+            cameraParamsResource,
+            shadowMatrixCommon,
+            shadowMatrixResources.cameras,
+        ],
         structs: [Camera.matricesSchema],
     }),
     origin: wgslModule({

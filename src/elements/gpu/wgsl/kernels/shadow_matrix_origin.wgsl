@@ -3,5 +3,6 @@
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn shadow_matrix_origin_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    shadow_matrix_write(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, vec3f(0.0), mat4x4f());
+    // Sem câmera: o plano distante a 100 m e um milésimo de radiano por pixel.
+    shadow_matrix_write(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, vec3f(0.0), mat4x4f(), vec3f(100.0, 1.0e-3, 0.0));
 }

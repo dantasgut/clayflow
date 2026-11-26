@@ -24,20 +24,6 @@ fn camera_compose_main(
     camera_publish(r.cameraSlot, p.cut, view, projection, world[3].xyz);
 }
 
-/** O termo `i` da sequência de Halton de base `base` (a inversa radical; 32 dígitos bastam para um u32). */
-fn camera_halton(i: u32, base: u32) -> f32 {
-    var f = 1.0;
-    var r = 0.0;
-    var n = i;
-    for (var k = 0u; k < 32u; k++) {
-        if (n == 0u) { break; }
-        f /= f32(base);
-        r += f * f32(n % base);
-        n /= base;
-    }
-    return r;
-}
-
 /**
  * O deslocamento da amostra dentro do pixel no quadro `n` desde o corte (spec 034, R3): Halton (2, 3) a partir do
  * índice 1, centrado; xy em NDC (y para cima), zw em pixels do alvo. Sem sequência (`compose.sequence` 0), nenhum.
@@ -45,7 +31,7 @@ fn camera_halton(i: u32, base: u32) -> f32 {
 fn camera_jitter(n: u32) -> vec4f {
     if (compose.sequence == 0u) { return vec4f(0.0); }
     let i = n % compose.sequence + 1u;
-    let p = vec2f(camera_halton(i, 2u), camera_halton(i, 3u)) - 0.5;
+    let p = vec2f(sample_halton(i, 2u), sample_halton(i, 3u)) - 0.5;
     let size = max(compose.canvas.xy, vec2f(1.0));
     return vec4f(2.0 * p.x / size.x, -2.0 * p.y / size.y, p.x, p.y);
 }

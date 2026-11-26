@@ -29,3 +29,17 @@ fn sample_triangle(u: vec2f) -> vec3f {
     let s = sqrt(u.x);
     return vec3f(1.0 - s, s * (1.0 - u.y), s * u.y);
 }
+
+/** O termo `i` da sequência de Halton de base `base` (a inversa radical; 32 dígitos bastam para um u32). */
+fn sample_halton(i: u32, base: u32) -> f32 {
+    var f = 1.0;
+    var r = 0.0;
+    var n = i;
+    for (var k = 0u; k < 32u; k++) {
+        if (n == 0u) { break; }
+        f /= f32(base);
+        r += f * f32(n % base);
+        n /= base;
+    }
+    return r;
+}

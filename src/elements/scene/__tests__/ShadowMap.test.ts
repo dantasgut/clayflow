@@ -6,9 +6,10 @@ import { SpotLight } from '../SpotLight';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { SHADOW_MAX_VIEWS, ShadowAtlas, shadowAtlasLayout } from '../ShadowAtlas';
 import { SHADOW_MAX_LEVELS, ShadowMap, shadowTableWords } from '../ShadowMap';
-import { halton, TemporalAntialiasing, type AntialiasingMode } from '../TemporalAntialiasing';
+import { TemporalAntialiasing, type AntialiasingMode } from '../TemporalAntialiasing';
 import { Transform } from '../Transform';
 import { ShadowMatrixParamsSchema } from '../flows/ShadowMatrixSchemas';
+import { shadowMatrix } from '../flows/shaders';
 import {
     discOf,
     registerStages,
@@ -146,8 +147,8 @@ describe('ShadowMap', () => {
         expect(light.shadowMap!.data).not.toHaveProperty('lightViewProj');
     });
 
-    /** Rotação do PCF e deslocamento da grade enviados pelo estágio da matriz em `frames` quadros, no modo `mode`. */
-    async function samples(mode: AntialiasingMode, frames: number): Promise<number[][]> {
+    /** As posições da sequência enviadas pelo estágio da matriz em `frames` quadros, no modo `mode`. */
+    async function sequences(mode: AntialiasingMode, frames: number): Promise<number[]> {
         const s = await renderScene();
         registerStages(s.scene, { shadow: true });
         s.scene.world.insert(new TemporalAntialiasing({ mode, sequence: 8 }));
@@ -158,32 +159,30 @@ describe('ShadowMap', () => {
             .mocked(s.core.write)
             .mock.calls.filter(([spec]) => discOf(spec).startsWith('shadow_matrix_params:'))
             .map(([, data]) => {
-                const f32 = new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4);
-                const r = ShadowMatrixParamsSchema.offsetOf('kernelRotation') / 4;
-                const j = ShadowMatrixParamsSchema.offsetOf('texelJitter') / 4;
-                return [f32[r]!, f32[r + 1]!, f32[j]!, f32[j + 1]!];
+                const u32 = new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4);
+                return u32[ShadowMatrixParamsSchema.offsetOf('sequence') / 4]!;
             });
     }
 
-    it('com o deslocamento da amostra, a grade do mapa anda no texel e o PCF gira a cada quadro pela sequência', async () => {
-        const sent = await samples('temporal', 10);
-        expect(sent).toHaveLength(10);
-        sent.forEach(([c, s, jx, jy], k) => {
-            const i = (k % 8) + 1;
-            const angle = (Math.PI / 2) * halton(i, 11);
-            expect(c).toBeCloseTo(Math.cos(angle), 6);
-            expect(s).toBeCloseTo(Math.sin(angle), 6);
-            expect(jx).toBeCloseTo(halton(i, 5) - 0.5, 6);
-            expect(jy).toBeCloseTo(halton(i, 7) - 0.5, 6);
-        });
-        // A sequência repete com o comprimento da do antisserrilhado.
-        expect(sent[8]).toEqual(sent[0]);
+    it('com o deslocamento da amostra, a CPU só diz o comprimento da sequência; a posição no quadro é da GPU', async () => {
+        // Nada por quadro: os parâmetros saem com os eventos do começo, não a cada um dos 10 quadros.
+        const sent = await sequences('temporal', 10);
+        expect(sent.length).toBeGreaterThan(0);
+        expect(sent.length).toBeLessThan(10);
+        expect(sent.at(-1)).toBe(8);
+        // O kernel tira a rotação do PCF e o deslocamento da grade de Halton (11; 5, 7), pelo quadro do relógio.
+        const source = shadowMatrix.camera.requires
+            .map((m) => m.source ?? '')
+            .concat(shadowMatrix.camera.source ?? '')
+            .join('\n');
+        expect(source).toContain('let i = time.frame % shadow_params.sequence + 1u;');
+        expect(source).toContain('let angle = 0.5 * PI * sample_halton(i, 11u);');
+        expect(source).toContain('sample_halton(i, 5u) - 0.5, sample_halton(i, 7u) - 0.5');
     });
 
-    it('sem o deslocamento da amostra (msaa), a grade e o padrão parados, enviados só quando a série muda', async () => {
-        // O primeiro quadro e o seguinte (a série do referencial passa a valer); depois, nada.
-        const sent = await samples('msaa', 5);
-        expect(sent.length).toBeLessThanOrEqual(2);
-        for (const v of sent) expect(v).toEqual([1, 0, 0, 0]);
+    it('sem o deslocamento da amostra (msaa), nenhuma sequência: a grade e o padrão parados', async () => {
+        const sent = await sequences('msaa', 5);
+        expect(sent.length).toBeGreaterThan(0);
+        for (const v of sent) expect(v).toBe(0);
     });
 });

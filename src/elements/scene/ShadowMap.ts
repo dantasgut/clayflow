@@ -194,6 +194,8 @@ export class ShadowMap extends Entity<ShadowMapData> implements Resource {
         pixel: FieldType.f32,
         views: FieldType.u32,
         stripWords: FieldType.u32,
+        /** O quadro do relógio da cena em que o referencial foi gravado, mais 2 (0: nunca): a continuidade da série. */
+        stamp: FieldType.u32,
     });
 
     state: ResourceState = ResourceState.Uninitialized;

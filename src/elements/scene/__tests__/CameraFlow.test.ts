@@ -52,7 +52,7 @@ function lastParam(
     return kind === 'u32' ? view.getUint32(at, true) : view.getFloat32(at, true);
 }
 
-/** O espelho de `camera_halton` (`camera_compose.wgsl`): a inversa radical de `i` na base `base`. */
+/** O espelho de `sample_halton` (`sampling.wgsl`): a inversa radical de `i` na base `base`. */
 function halton(i: number, base: number): number {
     let f = 1;
     let r = 0;
@@ -96,7 +96,7 @@ describe('CameraFlow — deslocamento da amostra (spec 034; na GPU desde a spec 
         // Assert: o que o kernel faz.
         expect(cameraCompose.source).toContain('let i = n % compose.sequence + 1u;');
         expect(cameraCompose.source).toContain(
-            'let p = vec2f(camera_halton(i, 2u), camera_halton(i, 3u)) - 0.5;',
+            'let p = vec2f(sample_halton(i, 2u), sample_halton(i, 3u)) - 0.5;',
         );
         expect(cameraCompose.source).toContain(
             'return vec4f(2.0 * p.x / size.x, -2.0 * p.y / size.y, p.x, p.y);',

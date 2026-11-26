@@ -29,9 +29,9 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **47 processam na CPU por quadro**, somando **3037 construções** (eram 3203 antes das
+50 estágios lidos; **46 processam na CPU por quadro**, somando **3018 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
-`LightStateFlow`, `DebugFlow` e a base `RenderFlow`.
+`LightStateFlow`, `ShadowMatrixFlow`, `DebugFlow` e a base `RenderFlow`.
 
 | Estágio                       | Arquivo                                                 | Construções por quadro |
 | ----------------------------- | ------------------------------------------------------- | ---------------------- |
@@ -60,7 +60,6 @@ primeiras correções; o que só roda quando um evento marcou o estágio — `if
 | `CloudFlow`                   | `src/elements/media/clouds/CloudFlow.ts`                | 32                     |
 | `CloudLightFlow`              | `src/elements/media/clouds/CloudLightFlow.ts`           | 30                     |
 | `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
-| `ShadowMatrixFlow`            | `src/elements/scene/flows/ShadowMatrixFlow.ts`          | 19                     |
 | `SkyFlow`                     | `src/elements/scene/sky/SkyFlow.ts`                     | 18                     |
 | `AreaShadowFlow`              | `src/presentation/flows/AreaShadowFlow.ts`              | 17                     |
 | `ShadowRequestFlow`           | `src/presentation/flows/ShadowRequestFlow.ts`           | 12                     |
@@ -85,12 +84,11 @@ primeiras correções; o que só roda quando um evento marcou o estágio — `if
 
 ### O que a CPU escreve na GPU a cada quadro numa cena parada (2026-11-25)
 
-13 buffers (eram 15; saíram os parâmetros da câmera e os da refração):
+12 buffers (eram 15; saíram os parâmetros da câmera, os da refração e os da matriz de sombra):
 
 | Buffer                                                                                                      | De quem              |
 | ----------------------------------------------------------------------------------------------------------- | -------------------- |
 | `time:Time`                                                                                                 | o relógio da cena    |
-| `shadow_matrix_params:ShadowMatrixParams`                                                                   | a sombra por páginas |
 | `forward_frame_params:ForwardFrameParams`                                                                   | o desenho            |
 | `area_shadow_params:AreaShadowParams`                                                                       | a sombra de área     |
 | `params:GlobalIllumination`, `gi_screen_filter_step:GiScreenFilterStep`                                     | a iluminação global  |
@@ -122,7 +120,6 @@ por quadro, num lugar só — o uniform `Time`, que desde a 042 leva também o q
 | `ProbeFlow`                         | `src/elements/lighting/ProbeFlow.ts:348-350`, `628-726`, `823-942`                                                                            | As cascatas recentradas pela posição da câmera lida na CPU; a rotação do quadro; os passos do filtro (constantes) reenviados                                                                            | constante                                  |
 | `SkyFlow`                           | `src/elements/scene/sky/SkyFlow.ts:140-194`                                                                                                   | Copia do sol a direção, a iluminância e o slot; compara a atmosfera em texto                                                                                                                            | constante                                  |
 | `ShadowRequestFlow`                 | `src/presentation/flows/ShadowRequestFlow.ts:150-174`                                                                                         | A lista das vistas, um mapa e `JSON.stringify`                                                                                                                                                          | vistas                                     |
-| `ShadowMatrixFlow`                  | `src/elements/scene/flows/ShadowMatrixFlow.ts:182-254`                                                                                        | Contador de quadros, Halton e rotação; `pack` e escrita todo quadro                                                                                                                                     | constante                                  |
 | `RefractionFlow`                    | `src/elements/lighting/refraction/RefractionFlow.ts` (`writeParams`, `measureQueue`, `syncPaths`, `syncEnds`)                                 | Contador de quadros; a borda do corte de câmera; a leitura de volta da fila e das rodadas para dimensionar o quadro seguinte                                                                            | constante                                  |
 | `CausticsFlow`                      | `src/elements/lighting/caustics/CausticsFlow.ts:197`, `250`, `326-338`                                                                        | Contadores `tick` e `frame`; o uniforme reatribuído                                                                                                                                                     | constante                                  |
 | `AreaShadowFlow`                    | `src/presentation/flows/AreaShadowFlow.ts` (`prepare`)                                                                                        | O laço das luzes do canal; contador de quadros; `pack` e escrita incondicional                                                                                                                          | até 4 luzes                                |
@@ -172,7 +169,11 @@ Corrigidos na 042 até aqui:
   por evento; o resolver `Camera.view` liga o da primeira câmera e os shaders leem `cameras[active_camera.slot]`
   (`activeCameraResource`). Saiu o slot da câmera dos uniforms e do preparo por quadro da refração, da iluminação
   global, do céu, da matriz e dos pedidos de sombra, da sombra de área, da névoa, das nuvens, do desenho, do descarte,
-  das partículas e do pós (51 shaders).
+  das partículas e do pós (51 shaders);
+- a matriz de sombra (`ShadowMatrixFlow`), de 19 para 0: a posição da sequência da amostra (Halton pelo quadro do
+  relógio), a lente da câmera (o plano distante e o pixel, dos parâmetros dela e da altura do alvo) e a continuidade da
+  série (um carimbo do quadro no próprio referencial) calculadas no kernel; os parâmetros escritos só em evento. A
+  sequência de Halton passou a ser uma só (`sample_halton`, em `sampling.wgsl`), usada também pela câmera.
 
 ## D2. Código repetido sem reuso
 
