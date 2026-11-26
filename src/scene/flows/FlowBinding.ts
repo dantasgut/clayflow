@@ -198,7 +198,7 @@ export interface TransitionContext<TSlots extends SlotMap = SlotMap> {
     timer(frames: number): void;
     /**
      * Pede a leitura de volta do descritor `descId` de `resource` (`ResourceDirectory.read`); a chegada é o evento
-     * `readDelivered`. É como uma medida da GPU chega à tabela de transições.
+     * `readDelivered`, com a marca `tag` dada aqui. É como uma medida da GPU chega à tabela de transições.
      */
-    read(resource: Resource, descId: string): void;
+    read(resource: Resource, descId: string, tag?: unknown): void;
 }

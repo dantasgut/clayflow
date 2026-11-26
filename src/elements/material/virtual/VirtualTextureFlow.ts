@@ -156,6 +156,12 @@ interface Preparation {
 }
 
 /**
+ * O estado do estágio: a cadência da leitura da lista das alocações — a cada quadro enquanto há o que carregar
+ * (`loading`) ou espaçada com a cena parada (`resting`). Muda só pela tabela de transições (`readDelivered`).
+ */
+type LoadState = 'loading' | 'resting';
+
+/**
  * VirtualTextureFlow — as páginas das texturas virtuais (spec 034, T060c; o laço de realimentação das texturas
  * virtuais do Unreal e do id Tech): no quadro, as páginas que a CPU carregou desde o anterior entram no atlas (a cópia
  * do buffer de carga e o carimbo da série por páginas); os pedidos do quadro anterior (a série) envelhecem e renovam a
@@ -172,7 +178,7 @@ interface Preparation {
  * (o nível de 1 × 1) e a marca de preparada vão ao cabeçalho da imagem e as páginas dela passam a ser pedidas. O motor
  * não guarda a original nem processa texels fora da GPU.
  */
-export class VirtualTextureFlow extends Flow<VirtualTextureSlots, 'idle'> {
+export class VirtualTextureFlow extends Flow<VirtualTextureSlots, LoadState> {
     readonly type = 'VirtualTextureFlow';
     readonly slots: VirtualTextureSlots;
     override readonly pipelines: readonly PipelineDescriptor[] = [
@@ -189,8 +195,8 @@ export class VirtualTextureFlow extends Flow<VirtualTextureSlots, 'idle'> {
             entryPoints: [entry],
         })),
     ];
-    protected readonly initialState = 'idle' as const;
-    protected readonly transitions: FlowTransitions<'idle', Ctx>;
+    protected readonly initialState = 'loading' as const;
+    protected readonly transitions: FlowTransitions<LoadState, Ctx>;
 
     private readonly resources: ResourceDirectory;
     private readonly events: EventBus;
@@ -209,12 +215,16 @@ export class VirtualTextureFlow extends Flow<VirtualTextureSlots, 'idle'> {
     private prepDispatch: Preparation | undefined;
     /** As cargas deste quadro (pares) e as posições delas no buffer de carga. */
     private commits: [number, number][] = [];
+    /** Leituras da lista em voo, e as seguidas que chegaram sem nada a carregar (mudam só nas transições). */
     private readsInFlight = 0;
-    /** Leituras seguidas sem nada a carregar, e a contagem dos quadros pulados depois delas. */
     private idle = 0;
-    private skipped = 0;
+    /** No repouso, a espera venceu: o próximo quadro lê a lista. */
+    private due = false;
     /** A CPU lê a lista deste quadro (a GPU só aloca então). */
     private reading = false;
+    /** O quadro gravou a lista das alocações, e o bloco da preparação: enviado o quadro, são lidos de volta. */
+    private loadsRecorded = false;
+    private blockRecorded: Preparation | undefined;
     /** As palavras do cache a que as listas se referem (outra disposição: as listas antigas não valem). */
     private words: Uint32Array | undefined;
     private frameKey = '';
@@ -239,7 +249,18 @@ export class VirtualTextureFlow extends Flow<VirtualTextureSlots, 'idle'> {
         };
         this.transitions = {
             '*': {
-                slotsResolved: 'ignore',
+                // Os slots de volta: as leituras pedidas antes se perderam.
+                slotsResolved: {
+                    to: 'loading',
+                    run: () => {
+                        this.readsInFlight = 0;
+                        this.idle = 0;
+                        this.due = false;
+                        this.loadsRecorded = false;
+                        this.blockRecorded = undefined;
+                        if (this.preparation !== undefined) this.preparation.reading = undefined;
+                    },
+                },
                 slotChanged: 'ignore',
                 slotLost: 'ignore',
                 poolReallocated: 'ignore',
@@ -247,9 +268,52 @@ export class VirtualTextureFlow extends Flow<VirtualTextureSlots, 'idle'> {
                 bindGroupReplaced: 'ignore',
                 canvasReconfigured: 'ignore',
                 framePrepare: {
-                    to: 'idle',
                     run: (_e, c) => {
                         this.frame(c);
+                    },
+                },
+                // Enviado o quadro: o que ele gravou para a CPU é lido de volta (a lista leva a disposição a que se
+                // refere; o bloco, a preparação).
+                frameRecorded: {
+                    run: (_e, c) => {
+                        if (this.loadsRecorded) {
+                            this.loadsRecorded = false;
+                            this.readsInFlight++;
+                            c.read(this.work, LOADS, this.words);
+                        }
+                        const job = this.blockRecorded;
+                        if (job !== undefined) {
+                            this.blockRecorded = undefined;
+                            c.read(this.work, PREP_OUT, job);
+                        }
+                    },
+                },
+                // Uma leitura chegou: o bloco da preparação segue; a lista das alocações decide a cadência — com o que
+                // carregar a leitura é a cada quadro; depois de `IDLE_FRAMES` listas vazias seguidas, o estágio
+                // repousa e lê uma a cada `IDLE_FRAMES` quadros do relógio da cena.
+                readDelivered: {
+                    route: (e, c) => {
+                        if (e.type !== 'readDelivered') return this.state;
+                        if (e.descId === PREP_OUT) {
+                            this.blockRead(e.tag as Preparation, e.record);
+                            return this.state;
+                        }
+                        this.readsInFlight = Math.max(0, this.readsInFlight - 1);
+                        const loaded = this.loadsRead(e.tag, e.record);
+                        if (loaded === undefined) return this.state;
+                        this.idle = loaded ? 0 : this.idle + 1;
+                        if (this.idle < IDLE_FRAMES) return 'loading';
+                        if (this.state === 'loading') c.timer(IDLE_FRAMES);
+                        return 'resting';
+                    },
+                },
+            },
+            loading: { timerElapsed: 'ignore' },
+            resting: {
+                timerElapsed: {
+                    run: (_e, c) => {
+                        this.due = true;
+                        c.timer(IDLE_FRAMES);
                     },
                 },
             },
@@ -330,8 +394,12 @@ export class VirtualTextureFlow extends Flow<VirtualTextureSlots, 'idle'> {
         bound.slots.requests.written();
         bound.slots.atlas.written();
         this.commits = [];
-        if (this.reading) this.readLoads();
-        if (this.prepDispatch !== undefined) this.readBlock(this.prepDispatch);
+        if (this.reading) this.loadsRecorded = true;
+        const job = this.prepDispatch;
+        if (job !== undefined) {
+            job.reading = job.next;
+            this.blockRecorded = job;
+        }
         this.prepDispatch = undefined;
     }
 
@@ -358,7 +426,10 @@ export class VirtualTextureFlow extends Flow<VirtualTextureSlots, 'idle'> {
         this.request(cache);
         this.load(budget);
         const requestsValid = c.bound.slots.requests.age(1) === 1 ? 1 : 0;
-        this.reading = this.readsInFlight < READS_IN_FLIGHT && this.skip();
+        // A lista é lida neste quadro: carregando, a cada quadro; no repouso, quando a espera venceu.
+        this.reading =
+            this.readsInFlight < READS_IN_FLIGHT && (this.state === 'loading' || this.due);
+        if (this.reading) this.due = false;
         const allocate = this.reading ? 1 : 0;
         const key = `${requestsValid}:${this.commits.length}:${allocate}`;
         if (key !== this.frameKey) {
@@ -499,53 +570,50 @@ export class VirtualTextureFlow extends Flow<VirtualTextureSlots, 'idle'> {
         return [Math.min(VT_PREP_BLOCK, lw - x), Math.min(VT_PREP_BLOCK, lh - y)];
     }
 
-    /** Lê de volta a saída do bloco despachado; os níveis vão à fonte e a preparação segue. */
-    private readBlock(job: Preparation): void {
-        job.reading = job.next;
-        void this.resources.read(this.work, PREP_OUT).then((record) => {
-            const out = record?.w as Uint32Array | undefined;
-            if (job !== this.preparation) return;
-            job.reading = undefined;
-            const cache = this.cacheOf(job);
-            if (out === undefined || cache === undefined) return;
-            const [ox, oy] = job.blocks[job.next]!;
-            const { width, height } = job.image;
-            let last = 0;
-            for (let k = 1; k <= job.count; k++) {
-                const level = job.level + k;
-                const [lw, lh] = vtSizeOfLevel(width, height, level);
-                const x0 = ox >> k;
-                const y0 = oy >> k;
-                const side = VT_PREP_BLOCK >> k;
-                const w = Math.min((ox + VT_PREP_BLOCK) >> k, lw) - x0;
-                const h = Math.min((oy + VT_PREP_BLOCK) >> k, lh) - y0;
-                if (w <= 0 || h <= 0) continue;
-                // A cópia das linhas válidas do bloco no nível (a saída tem o lado do bloco).
-                const texels = new Uint8Array(w * h * 4);
-                const bytes = new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
-                const offset = vtPrepOffset(k) * 4;
-                for (let j = 0; j < h; j++)
-                    texels.set(
-                        bytes.subarray(offset + j * side * 4, offset + (j * side + w) * 4),
-                        j * w * 4,
-                    );
-                this.events.emit('virtualTextureLevel', {
-                    textures: cache,
-                    image: job.index,
-                    level,
-                    x: x0,
-                    y: y0,
-                    width: w,
-                    height: h,
-                    texels,
-                });
-                if (level === job.image.levels - 1) last = out[vtPrepOffset(k)]!;
-            }
-            job.next++;
-            if (job.next < job.blocks.length) return;
-            if (job.level + job.count >= job.image.levels - 1) this.finish(cache, job, last);
-            else this.round(job, job.level + job.count);
-        });
+    /** A saída do bloco despachado chegou (`readDelivered`): os níveis vão à fonte e a preparação segue. */
+    private blockRead(job: Preparation, record: Record<string, unknown> | undefined): void {
+        const out = record?.w as Uint32Array | undefined;
+        if (job !== this.preparation) return;
+        job.reading = undefined;
+        const cache = this.cacheOf(job);
+        if (out === undefined || cache === undefined) return;
+        const [ox, oy] = job.blocks[job.next]!;
+        const { width, height } = job.image;
+        let last = 0;
+        for (let k = 1; k <= job.count; k++) {
+            const level = job.level + k;
+            const [lw, lh] = vtSizeOfLevel(width, height, level);
+            const x0 = ox >> k;
+            const y0 = oy >> k;
+            const side = VT_PREP_BLOCK >> k;
+            const w = Math.min((ox + VT_PREP_BLOCK) >> k, lw) - x0;
+            const h = Math.min((oy + VT_PREP_BLOCK) >> k, lh) - y0;
+            if (w <= 0 || h <= 0) continue;
+            // A cópia das linhas válidas do bloco no nível (a saída tem o lado do bloco).
+            const texels = new Uint8Array(w * h * 4);
+            const bytes = new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+            const offset = vtPrepOffset(k) * 4;
+            for (let j = 0; j < h; j++)
+                texels.set(
+                    bytes.subarray(offset + j * side * 4, offset + (j * side + w) * 4),
+                    j * w * 4,
+                );
+            this.events.emit('virtualTextureLevel', {
+                textures: cache,
+                image: job.index,
+                level,
+                x: x0,
+                y: y0,
+                width: w,
+                height: h,
+                texels,
+            });
+            if (level === job.image.levels - 1) last = out[vtPrepOffset(k)]!;
+        }
+        job.next++;
+        if (job.next < job.blocks.length) return;
+        if (job.level + job.count >= job.image.levels - 1) this.finish(cache, job, last);
+        else this.round(job, job.level + job.count);
     }
 
     /**
@@ -643,28 +711,22 @@ export class VirtualTextureFlow extends Flow<VirtualTextureSlots, 'idle'> {
         this.stats.loaded += taken.length;
     }
 
-    /** Lê de volta neste quadro? A cada quadro enquanto há o que carregar; parada, um quadro em `IDLE_FRAMES`. */
-    private skip(): boolean {
-        if (this.idle < IDLE_FRAMES) return true;
-        this.skipped = (this.skipped + 1) % IDLE_FRAMES;
-        return this.skipped === 0;
-    }
-
-    /** Lê de volta a lista das alocações do quadro e as contagens. */
-    private readLoads(): void {
-        const words = this.words;
-        this.readsInFlight++;
-        void this.resources.read(this.work, LOADS).then((record) => {
-            this.readsInFlight--;
-            const list = record?.w as ArrayLike<number> | undefined;
-            if (list === undefined || words !== this.words) return;
-            const count = list[0] ?? 0;
-            this.stats.requested = list[1] ?? 0;
-            this.stats.resident = list[2] ?? 0;
-            this.stats.pending = list[3] ?? 0;
-            for (let d = 0; d < count; d++) this.arrived.push([list[4 + 2 * d]!, list[5 + 2 * d]!]);
-            this.idle = count > 0 ? 0 : this.idle + 1;
-        });
+    /**
+     * A lista das alocações de um quadro chegou (`readDelivered`), com a disposição `words` a que se refere: as contagens
+     * e as páginas a pedir à fonte. Devolve se havia o que carregar (`undefined`: a lista não vale).
+     */
+    private loadsRead(
+        words: unknown,
+        record: Record<string, unknown> | undefined,
+    ): boolean | undefined {
+        const list = record?.w as ArrayLike<number> | undefined;
+        if (list === undefined || words !== this.words) return undefined;
+        const count = list[0] ?? 0;
+        this.stats.requested = list[1] ?? 0;
+        this.stats.resident = list[2] ?? 0;
+        this.stats.pending = list[3] ?? 0;
+        for (let d = 0; d < count; d++) this.arrived.push([list[4 + 2 * d]!, list[5 + 2 * d]!]);
+        return count > 0;
     }
 
     /** O trabalho é do `VirtualTextureWork` (a C2 o libera com ele). */

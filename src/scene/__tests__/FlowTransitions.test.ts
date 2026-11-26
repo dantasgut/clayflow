@@ -96,7 +96,7 @@ describe('applyTransition', () => {
                 'T',
                 table,
                 'idle',
-                { type: 'readDelivered', resource, descId: 'd', record },
+                { type: 'readDelivered', resource, descId: 'd', record, tag: undefined },
                 ctx,
             );
         expect(read({ w: [1] })).toBe('armed');

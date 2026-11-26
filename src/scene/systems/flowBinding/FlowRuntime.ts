@@ -236,9 +236,9 @@ export class FlowRuntime {
                 this.timerAt = this.host.clock.frame() + Math.max(1, frames);
                 this.host.clock.arm(this);
             },
-            read: (resource, descId) => {
+            read: (resource, descId, tag) => {
                 const delivered = (record: Record<string, unknown> | undefined): void => {
-                    this.deliverDomain({ type: 'readDelivered', resource, descId, record });
+                    this.deliverDomain({ type: 'readDelivered', resource, descId, record, tag });
                 };
                 void this.host.resources.read(resource, descId).then(delivered, () => {
                     delivered(undefined);

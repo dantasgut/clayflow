@@ -135,6 +135,8 @@ export type FlowEvent =
           readonly descId: string;
           /** O registro desempacotado pelo schema, ou `undefined` sem valor. */
           readonly record: Record<string, unknown> | undefined;
+          /** A marca dada no pedido (`ctx.read(…, tag)`): a que o pedido se referia, com mais de uma leitura em voo. */
+          readonly tag: unknown;
       };
 
 /** Nome de um evento de Flow. */

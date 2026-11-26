@@ -41,7 +41,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **2028 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **1982 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -60,7 +60,7 @@ base `RenderFlow`.
 | `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
 | `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 110                    |
 | `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 119                    |
-| `VirtualTextureFlow`          | `src/elements/material/virtual/VirtualTextureFlow.ts`   | 116                    |
+| `VirtualTextureFlow`          | `src/elements/material/virtual/VirtualTextureFlow.ts`   | 70                     |
 | `EmitterFlow`                 | `src/elements/particles/EmitterFlow.ts`                 | 114                    |
 | `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 99                     |
 | `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 96                     |
@@ -147,11 +147,16 @@ e `PostFlow`.
 Estágios que guardam estado de gerenciamento fora da tabela, com contador próprio ou promessa de leitura. O motor já
 tem os eventos para a correção (`timerElapsed`, `readDelivered`); falta migrar cada um.
 
-| Estágio              | O que guarda fora da tabela                                                                     |
-| -------------------- | ----------------------------------------------------------------------------------------------- |
-| `VirtualTextureFlow` | as leituras das cargas e da preparação, e o contador de quadros parados (`idle`, `skipped`)     |
-| `LCPFlow`            | a leitura dos contadores de contatos e de pares                                                 |
-| `GraphColorer`       | as leituras das faixas e do estado da coloração (peça de cálculo, usada por estágios da física) |
+| Estágio        | O que guarda fora da tabela                                                                     |
+| -------------- | ----------------------------------------------------------------------------------------------- |
+| `LCPFlow`      | a leitura dos contadores de contatos e de pares                                                 |
+| `GraphColorer` | as leituras das faixas e do estado da coloração (peça de cálculo, usada por estágios da física) |
+
+Já migrados: o desenho (o modo do descarte), as cáusticas (o intervalo das emissões), a refração (a leitura das
+medidas) e as texturas virtuais — a cadência da leitura da lista das alocações é o estado do estágio (`loading`: a
+cada quadro; `resting`: uma a cada 8 quadros do relógio da cena, depois de 8 listas vazias seguidas) e as duas
+leituras (a lista e o bloco da preparação) chegam por `readDelivered`, com a marca do pedido (`tag`) no lugar da
+captura da promessa. No portão, o estágio baixou de 116 para 70: o tratamento das leituras saiu do caminho do quadro.
 
 Levantados por busca das leituras de volta na produção; os demais estágios ainda não foram conferidos.
 
