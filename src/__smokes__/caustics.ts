@@ -9,7 +9,8 @@
 //     metades) ≤ 1 % por célula na esfera e ≤ 2 % na água. Grava mapas de calor de cada caso (`zz-caustics-*.png`,
 //     fora do commit) para ver.
 //   - engine (T067c): o transporte do motor (`Caustics`) na esfera de vidro a `factor` vezes a distância focal
-//     (`factor=0.8|1|1.2`, uma por execução; `cell=` o lado da célula fina do hash, padrão 5 mm; `photons=`, padrão 1 048 576),
+//     (`factor=0.8|1|1.2`, uma por execução; `cell=` o lado da célula fina do hash, padrão 5 mm; `photons=`, padrão 1 048 576;
+//     `interval=` uma emissão a cada tantos quadros, padrão 1),
 //     lido do hash como o motor o lê (`support/causticsHash.ts`) e somado à luz direta fora da sombra da esfera, contra a referência na grade dela (1 cm): o fluxo
 //     dentro da sombra a ≤ 5 % (SC-007), no receptor a ≤ 2 %, o erro do padrão (L1 relativo dentro da sombra) ≤ 10 %; e
 //     mede o pico, a variação entre quadros e o custo dos fótons (relógio de parede de 60 quadros ligado e desligado).
@@ -302,6 +303,10 @@ async function caseEngine(): Promise<void> {
     renderer.caustics.cellSize = cellSize;
     renderer.caustics.photons = photons;
     const caustics = renderer.causticsResource;
+    // `interval=`: uma emissão a cada tantos quadros (o portão das emissões, decidido na GPU pelo relógio da cena);
+    // a imagem parada é a mesma, pela média móvel do hash.
+    const interval = Number(query.get('interval') ?? '1');
+    if (interval > 1) caustics.interval = interval;
     app.world.insert(caustics);
     if (tilted) {
         // O quadrilátero difuso da referência: uma placa de 2 × 2 m com o topo pelo ponto sob a esfera, girada em x.

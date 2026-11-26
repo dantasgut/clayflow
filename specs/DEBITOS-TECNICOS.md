@@ -29,7 +29,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **2225 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **2224 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -57,7 +57,7 @@ base `RenderFlow`.
 | `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 68                     |
 | `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 67                     |
 | `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 55                     |
-| `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 7                      |
+| `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 6                      |
 | `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
 | `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 12                     |
 | `RefractionDenoiseFlow`       | `src/presentation/flows/RefractionDenoiseFlow.ts`       | 12                     |
@@ -250,8 +250,11 @@ Corrigidos na 042 até aqui:
   pelos kernels (`time.frame`, `time.simulated`) — saíram o contador de emissões e o de quadros guardados na CPU; os
   parâmetros só com o que vem da cena, escritos quando mudam (o envio deles a cada quadro também acordava o estágio das
   sondas todo quadro); as ligações, os tamanhos e o plano por evento. Restam os laços dos passes (item M1), a
-  conferência da prontidão (item M2) e uma conta por quadro: o resto do quadro do relógio pelo intervalo das emissões
-  (`interval`), que decide se o estágio despacha;
+  conferência da prontidão (item M2). O intervalo das emissões (`interval`) é decidido na GPU: o kernel
+  `caustics_gate.wgsl` grava os argumentos de despacho de todos os passes pelo relógio da cena (zero grupos fora do
+  quadro da emissão) e a CPU grava sempre os mesmos comandos, por despacho indireto. **Custo conhecido**: o quadro sem
+  emissão deixou de custar zero — com 1 048 576 fótons são perto de mil despachos vazios, ~2 ms (intervalo 8: 7,4 ms
+  por quadro medidos contra 5,1 ms do ideal; intervalo 1: igual a antes). Só cai com o item M1;
 - **um defeito meu corrigido nos planos de despacho** (sombra por páginas, luz das nuvens, sondas, refração,
   cáusticas): eu guardava no plano os pipelines prontos, e o motor não avisa quando um deixa de estar pronto nem
   quando o objeto é trocado. O plano agora guarda só os nomes e as contagens, e o `dispatch` busca e confere a cada

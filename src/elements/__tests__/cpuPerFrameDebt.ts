@@ -8,7 +8,7 @@
 export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'elements/fields/FluidFieldFlow.ts#FluidFieldFlow': 266,
     'elements/geometry/SurfaceFlow.ts#SurfaceFlow': 110,
-    'elements/lighting/caustics/CausticsFlow.ts#CausticsFlow': 7,
+    'elements/lighting/caustics/CausticsFlow.ts#CausticsFlow': 6,
     'elements/lighting/ProbeFlow.ts#ProbeFlow': 3,
     'elements/media/clouds/CloudLightFlow.ts#CloudLightFlow': 1,
     'elements/lighting/refraction/RefractionFlow.ts#RefractionFlow': 6,

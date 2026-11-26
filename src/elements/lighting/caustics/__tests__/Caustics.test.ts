@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { renderScene } from '../../../../presentation/flows/__tests__/helpers/renderHarness';
+import { describe, expect, it, vi } from 'vitest';
+import {
+    discOf,
+    renderScene,
+} from '../../../../presentation/flows/__tests__/helpers/renderHarness';
 import { registerPresentationDefaults } from '../../../../presentation/flows/defaults';
 import { composeWgsl } from '../../../../scene/shaders/composeWgsl';
 import { BoxGeometry } from '../../../geometry/BoxGeometry';
@@ -12,6 +15,7 @@ import { giProbeTrace } from '../../shaders';
 import { Caustics } from '../Caustics';
 import { CAUSTICS_BUFFER_WORDS, CAUSTICS_SLOTS } from '../schemas';
 import {
+    causticsGate,
     causticsInstances,
     causticsLight,
     causticsRayLight,
@@ -159,6 +163,56 @@ describe('Caustics (spec 034, T067c)', () => {
     it('a coleta das sondas da GI não lê o especular direto de vidro e metal liso com as cáusticas ativas', () => {
         expect(composeWgsl(giProbeTrace).spec.source).toContain(
             'if (gi.bounces.w != 0u && caustics_capable(c))',
+        );
+    });
+
+    it('o intervalo das emissões é decidido na GPU: a CPU grava os mesmos comandos todo quadro e só escreve o intervalo quando muda', async () => {
+        // Arrange
+        const s = await renderScene();
+        registerPresentationDefaults(s.scene.flows, {
+            world: s.scene.world,
+            events: s.scene.events,
+        });
+        const world = s.scene.world;
+        world.insert(new Camera().add(new Transform({ position: [0, 1, 5, 1] })));
+        world.insert(new DirectionalLight({ direction: [0, -1, 0, 0] }));
+        world.insert(
+            new BoxGeometry()
+                .add(new StandardMaterial({ metallic: 1, roughness: 0.05 }))
+                .add(new Transform()),
+        );
+        // A estrutura de raios entra com a iluminação global.
+        world.insert(new GlobalIllumination({ quality: 'low' }));
+        world.insert(new Caustics({ photons: 65_536, interval: 4 }));
+        for (let i = 0; i < 4; i++) s.step();
+        const calls = vi.mocked(s.core.write).mock.calls;
+        const gate = (from: number): number[][] =>
+            calls
+                .slice(from)
+                .filter(([spec]) => discOf(spec).startsWith('caustics_gate_params'))
+                .map(([, data]) => [
+                    ...new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4),
+                ]);
+        const written = gate(0);
+        const from = calls.length;
+
+        // Act
+        const passes: number[] = [];
+        for (let i = 0; i < 8; i++) {
+            s.step();
+            passes.push(s.computes().filter((c) => c === 'CausticsFlow').length);
+        }
+
+        // Assert: o passe é gravado em todo quadro (o portão decide na GPU) e os parâmetros dele não são reescritos.
+        expect(passes).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+        expect(written.at(-1)![0]).toBe(4);
+        expect(written.at(-1)![2]).toBe(CAUSTICS_SLOTS);
+        expect(gate(from)).toEqual([]);
+        expect(causticsGate.source).toContain(
+            'let open = interval <= 1u || time.frame % interval == 0u;',
+        );
+        expect(causticsGate.source).toContain(
+            'let groups = select(0u, (invocations + WORKGROUP_SIZE - 1u) / WORKGROUP_SIZE, open);',
         );
     });
 
