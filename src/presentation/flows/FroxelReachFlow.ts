@@ -60,23 +60,46 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
     private readonly prepared = new Set<string>();
     private current: readonly [string, string] | undefined;
     private boundDepth: unknown;
+    /**
+     * A ligação, os kernels e as invocações esperam ser refeitos: só os eventos os marcam (os slots, a tela) — e a
+     * profundidade da cena trocada ou a grade posta ou tirada de uso, vistas por comparação.
+     */
+    private setupDirty = true;
+    /** A profundidade da cena e o uso da grade da última vez. */
+    private seenDepth: unknown;
+    private seenLookup = false;
+    /** As invocações da redução: um bloco de 4 × 4 pixels cada (`FROXEL_REACH_BLOCK`). */
+    private blocks = 0;
 
     constructor(ctx: FlowContext) {
         super();
         this.resources = ctx.resources;
+        const changed = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.setupDirty = true;
+            },
+        };
         this.transitions = {
             '*': {
-                slotsResolved: 'ignore',
-                slotChanged: 'ignore',
-                slotLost: 'ignore',
-                poolReallocated: 'ignore',
+                slotsResolved: changed,
+                slotChanged: changed,
+                slotLost: changed,
+                poolReallocated: changed,
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
-                canvasReconfigured: 'ignore',
+                canvasReconfigured: changed,
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.prepare(c);
+                        // Nada por quadro: só com um evento, a profundidade trocada ou a grade posta ou tirada de uso.
+                        const s = c.bound.slots;
+                        if (
+                            s.depth?.view !== this.seenDepth
+                            || (s.froxels.resource as Froxels).lookup !== this.seenLookup
+                        )
+                            this.setupDirty = true;
+                        if (this.setupDirty) this.prepare(c);
                     },
                 },
             },
@@ -96,15 +119,11 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
             || !final.ready
         )
             return;
-        const { width, height } = depth.texture;
+        const blocks = this.blocks;
         frame.compute('FroxelReachFlow', (pass) => {
             pass.bind.setPipeline(reduce.spec);
             reduce.bindTo(pass.bind);
-            // Um bloco de 4 × 4 pixels por invocação (`FROXEL_REACH_BLOCK`).
-            pass.dispatch.invocations(
-                Math.ceil(width / 4) * Math.ceil(height / 4),
-                WORKGROUP_SIZE.value,
-            );
+            pass.dispatch.invocations(blocks, WORKGROUP_SIZE.value);
             pass.bind.setPipeline(final.spec);
             final.bindTo(pass.bind);
             pass.dispatch.invocations(1, 1);
@@ -114,11 +133,15 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
 
     /** Com a grade em uso e a profundidade: liga a profundidade e prepara a redução pelas amostras dela. */
     private prepare(c: Ctx): void {
+        this.setupDirty = false;
         this.current = undefined;
         const froxels = c.bound.slots.froxels.resource as Froxels;
         const targets = c.bound.slots.targets?.resource as FrameTargets | undefined;
         const depth = c.bound.slots.depth;
+        this.seenDepth = depth?.view;
+        this.seenLookup = froxels.lookup;
         if (!froxels.lookup || targets === undefined || depth === undefined) return;
+        this.blocks = Math.ceil(depth.texture.width / 4) * Math.ceil(depth.texture.height / 4);
         this.resources.ensureAllocated(froxels, 'reach');
         const multisampled = targets.samples > 1;
         if (depth.view !== this.boundDepth) {

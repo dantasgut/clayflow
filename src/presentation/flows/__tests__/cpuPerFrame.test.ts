@@ -27,7 +27,6 @@ const KNOWN_PER_FRAME_WRITES: readonly string[] = [
     'forward_frame_params:ForwardFrameParams',
     'gi_screen_filter_step:GiScreenFilterStep',
     'params:Caustics',
-    'params:Froxels',
     'params:GlobalIllumination',
     'post_present_params:TemporalResolveParams',
     'ray_build_params:RayBuildParams',

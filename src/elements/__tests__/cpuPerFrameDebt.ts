@@ -14,7 +14,7 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'elements/material/pbr/PbrTablesFlow.ts#PbrTablesFlow': 2,
     'elements/material/virtual/VirtualTextureFlow.ts#VirtualTextureFlow': 116,
 
-    'elements/media/FroxelFlow.ts#FroxelFlow': 77,
+    'elements/media/FroxelFlow.ts#FroxelFlow': 1,
     'elements/particles/DiffuseFlow.ts#DiffuseFlow': 119,
     'elements/particles/EmitterFlow.ts#EmitterFlow': 114,
     'elements/physics/energy/EnergyFlow.ts#EnergyFlow': 1,
@@ -33,7 +33,6 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'elements/scene/flows/TransformFlow.ts#TransformFlow': 11,
     'presentation/flows/AreaShadowFlow.ts#AreaShadowFlow': 17,
     'presentation/flows/ForwardFlow.ts#ForwardFlow': 205,
-    'presentation/flows/FroxelReachFlow.ts#FroxelReachFlow': 7,
     'presentation/flows/ParticleFlow.ts#ParticleFlow': 68,
     'presentation/flows/PostFlow.ts#PostFlow': 55,
     'presentation/flows/RefractionCompositeFlow.ts#RefractionCompositeFlow': 10,

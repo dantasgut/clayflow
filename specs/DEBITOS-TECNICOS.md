@@ -29,9 +29,9 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **39 processam na CPU por quadro**, somando **2620 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **2537 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
-`LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `CloudLightFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
+`LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `CloudLightFlow`, `FroxelReachFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
 
 | Estágio                       | Arquivo                                                 | Construções por quadro |
@@ -52,7 +52,7 @@ base `RenderFlow`.
 | `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 99                     |
 | `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 96                     |
 | `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 94                     |
-| `FroxelFlow`                  | `src/elements/media/FroxelFlow.ts`                      | 77                     |
+| `FroxelFlow`                  | `src/elements/media/FroxelFlow.ts`                      | 1                      |
 | `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 68                     |
 | `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 67                     |
 | `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 55                     |
@@ -66,7 +66,6 @@ base `RenderFlow`.
 | `SkyCompositeFlow`            | `src/presentation/flows/SkyCompositeFlow.ts`            | 11                     |
 | `RefractionCompositeFlow`     | `src/presentation/flows/RefractionCompositeFlow.ts`     | 10                     |
 | `SkyReactiveFlow`             | `src/presentation/flows/SkyReactiveFlow.ts`             | 8                      |
-| `FroxelReachFlow`             | `src/presentation/flows/FroxelReachFlow.ts`             | 7                      |
 | `GraphFlow`                   | `src/scene/graph/GraphFlow.ts`                          | 6                      |
 | `MotionHistoryFlow`           | `src/elements/scene/flows/MotionHistoryFlow.ts`         | 4                      |
 | `RefractionVolumeRequestFlow` | `src/presentation/flows/RefractionVolumeRequestFlow.ts` | 3                      |
@@ -78,7 +77,7 @@ base `RenderFlow`.
 
 ### O que a CPU escreve na GPU a cada quadro numa cena parada (2026-11-25)
 
-12 buffers (eram 15; saíram os parâmetros da câmera, os da refração e os da matriz de sombra):
+11 buffers (eram 15; saíram os parâmetros da câmera, os da refração, os da matriz de sombra e os da névoa):
 
 | Buffer                                                                                                      | De quem              |
 | ----------------------------------------------------------------------------------------------------------- | -------------------- |
@@ -88,7 +87,6 @@ base `RenderFlow`.
 | `params:GlobalIllumination`, `gi_screen_filter_step:GiScreenFilterStep`                                     | a iluminação global  |
 | `refraction_queue:count_to_args:GpuWord`                                                                    | a refração           |
 | `params:Caustics`                                                                                           | as cáusticas         |
-| `params:Froxels`                                                                                            | a névoa              |
 | `ray_build_params:RayBuildParams`, `ray_scene_sort:radix:GpuWord`, `ray_scene_sort:radix_scan:scan:GpuWord` | a estrutura de raios |
 | `post_present_params:TemporalResolveParams`                                                                 | o pós                |
 
@@ -103,7 +101,7 @@ por quadro, num lugar só — o uniform `Time`, que desde a 042 leva também o q
 | `ShadowFlow`                        | `src/presentation/flows/ShadowFlow.ts` (`dispatch`)                                                                                           | Os laços que gravam o plano do quadro (uma cópia, um despacho ou um desenho por item); o plano é montado por evento                                                                             | grupos de desenho, aglomerados, sprites |
 | `SurfaceFlow`                       | `src/elements/geometry/SurfaceFlow.ts:463-469`, `888-978`, `984-997`, `1004-1068`                                                             | Chave de texto por superfície; por vista, procura a luz e o mapa de sombra no mundo e compara em texto com o anterior; câmera comparada com a guardada; `pack` e escrita por superfície animada | superfícies × vistas                    |
 | `RaySceneFlow`                      | `src/elements/raytrace/RaySceneFlow.ts:695-750`, `860-871`, `922-937`, `1067-1070`, `1145-1199`                                               | Percorre o material de cada entidade com expressão regular; decide por hierarquia; reescreve todas as regiões; contadores de idade                                                              | entidades, hierarquias                  |
-| `FroxelFlow`                        | `src/elements/media/FroxelFlow.ts:251-476`                                                                                                    | O vetor de todos os volumes; busca quadrática; a distância da câmera a cada volume; a validade do histórico por chaves guardadas; a sequência de Halton                                         | volumes de névoa                        |
+| `FroxelFlow`                        | `src/elements/media/FroxelFlow.ts` (`dispatch`)                                                                                               | O laço que copia as grades de densidade dos volumes para o buffer dos meios (uma cópia por volume com grade)                                                                                    | volumes com grade                       |
 | `ForwardFlow` e `DrawCulling`       | `src/presentation/flows/ForwardFlow.ts:859-905`, `969-973`, `1507-1535`; `DrawCulling.ts:313-349`, `428-458`, `692-714`, `774-784`, `858-868` | O laço dos grupos comparando campo a campo; chaves de texto; `JSON.stringify` dos parâmetros; relógio próprio para escolher o modo, com leitura de volta                                        | grupos de desenho; entidades            |
 | `MotionHistoryFlow`                 | `src/elements/scene/flows/MotionHistoryFlow.ts:87-119`                                                                                        | Cópia manual dos vértices para os anteriores, por geometria (a constituição VII proíbe por nome)                                                                                                | geometrias                              |
 | `EmitterFlow`                       | `src/elements/particles/EmitterFlow.ts:170-171`, `316-370`                                                                                    | O estado da simulação guardado na CPU (`accumulator`, `head`, `emitted`); os parâmetros por passo                                                                                               | emissores × passos                      |
@@ -131,7 +129,7 @@ e `PostFlow`.
    `CameraFlow`, `AreaShadowFlow`, `RefractionFlow`, `CausticsFlow`, `FroxelFlow`, `DiffuseFlow`, `DrawCulling`.
 2. **Mudança detectada por texto na CPU** (`JSON.stringify`, `join`, chaves guardadas em campo privado), em vez de
    evento ou de série temporal: cerca de dez estágios.
-3. **A posição da câmera ativa lida do `Transform` na CPU** (`ProbeFlow`, `FroxelFlow`, `SurfaceFlow`). Com a câmera
+3. **A posição da câmera ativa lida do `Transform` na CPU** (`ProbeFlow`, `SurfaceFlow`). Com a câmera
    movida por hierarquia ou por função essa posição pode não ser a de mundo — por conferir. (O slot da câmera ativa,
    que cada estágio resolvia todo quadro, saiu de todos: ver os corrigidos.)
 4. **Estado guardado na CPU entre quadros** (contadores, valores anteriores, estado de simulação), que também contraria
@@ -216,6 +214,16 @@ Corrigidos na 042 até aqui:
   pronto) ou quando a profundidade da cena é outra; o `dispatch` da luz grava um plano com os pipelines já
   resolvidos, em linha reta. Enquanto um alvo não foi alocado ou um pipeline não ficou pronto, o estágio segue
   marcado;
+
+- a névoa (`FroxelFlow` 77 → 1, `FroxelReachFlow` 7 → 0): os parâmetros do quadro montados na GPU pelo kernel
+  `media_froxel_frame.wgsl` — a última fatia pela câmera ativa e pelos volumes (com o arredondamento em passos de
+  25 %), a sequência das amostras (Halton pelo quadro do relógio), o tempo e a validade do histórico (a fatia do
+  quadro anterior da série do registro: a mesma última fatia e a mesma grade) — e copiados para o uniforme que os
+  shaders leem (`Froxels.frameParams`). Saíram o contador de quadros, a última fatia e a grade guardados na CPU entre
+  quadros e a leitura da posição da câmera. Os registros dos volumes, as funções de densidade e as ligações só por
+  evento. O 1 que resta é o laço das cópias das grades de densidade (item M1). O caso `beam-gap` do smoke das nuvens
+  media a borda do feixe num quadro só da grade, e o resultado dependia da fase da sequência (falhava com outro tempo
+  de assentamento também antes): passou a medir a média de 16 quadros;
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não

@@ -152,6 +152,9 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
             },
         });
         return [
+            // Os parâmetros (spec 042): `params` é o que vem da cena (enviado quando muda); o estágio dos froxels monta
+            // na GPU o registro do quadro (`frame`, uma série: o quadro anterior diz se o histórico vale) e o copia para
+            // `frameParams`, o uniforme que os shaders leem (`froxels`).
             { id: 'params', role: 'uniform', schema: Froxels.schema },
             {
                 id: 'media',
@@ -227,6 +230,15 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
                     addressModeV: 'clamp-to-edge',
                     addressModeW: 'clamp-to-edge',
                 },
+            },
+            { id: 'frameParams', role: 'uniform', schema: Froxels.schema, upload: 'never' },
+            {
+                id: 'frame',
+                role: 'storage-rw',
+                schema: Froxels.schema,
+                count: 1,
+                upload: 'never',
+                history: { depth: 2 },
             },
         ];
     }

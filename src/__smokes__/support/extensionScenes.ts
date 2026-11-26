@@ -3,6 +3,8 @@
 // exemplos.
 import type * as Clayflow from 'clayflow/web';
 import type { Application, EntityId, StagingBufferSpec, StructSchema } from 'clayflow/web';
+import type { Froxels } from '../../elements/media/Froxels';
+import { FroxelsSchema } from '../../elements/media/schemas';
 
 /** O módulo `clayflow` (os smokes importam o barril público). */
 type ClayflowLib = typeof Clayflow;
@@ -266,6 +268,17 @@ export async function readBuffer(
     const out = new Float32Array(await app.core.readback(staging));
     app.core.destroy(staging);
     return out;
+}
+
+/**
+ * As fatias dos froxels do quadro (o plano próximo, a última fatia e o logaritmo da razão), lidas da GPU (spec 042): o
+ * registro que o kernel `media_froxel_frame` grava. Com a cena assentada, as duas fatias da série têm as mesmas.
+ */
+export async function froxelDepth(app: Application, froxels: Froxels): Promise<number[]> {
+    const spec = app.resources.bufferOf(froxels, 'frame');
+    if (spec === undefined) throw new Error('froxels: o registro do quadro não está alocado');
+    const record = FroxelsSchema.unpack(await readBuffer(app, spec, 'froxel_frame'));
+    return Array.from(record.depth as ArrayLike<number>);
 }
 
 /** Esfera de raio `data.r` com as derivadas analíticas. */

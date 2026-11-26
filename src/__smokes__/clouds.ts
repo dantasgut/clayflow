@@ -45,7 +45,7 @@ import {
     Sky as SkyClass,
     type Sky,
 } from 'clayflow/web';
-import { nextGpuFrame, readBuffer, settleFrames } from './support/extensionScenes';
+import { froxelDepth, nextGpuFrame, readBuffer, settleFrames } from './support/extensionScenes';
 import {
     cloudScene,
     sunTravel,
@@ -1600,6 +1600,9 @@ async function caseTiming(): Promise<void> {
 
 // ── céu limpo, encoberto, máscara ────────────────────────────────────────────────────────────────────────────────────
 
+/** Quadros seguidos da grade dos froxels na média do caso `beam-gap`. */
+const BEAM_GAP_FRAMES = 16;
+
 /** A luz dos froxels lida da GPU em unidades da cena (a grade a guarda ÷ `FROXEL_RADIANCE_UNIT`; T075). */
 function froxelRadiance(data: Float32Array): void {
     for (let i = 0; i < data.length; i += 4)
@@ -1657,7 +1660,7 @@ async function caseBeamAir(): Promise<void> {
         dims = [img.width, img.height, img.depth];
         grids.push(img.data);
         log(
-            `beam-air: cobertura ${coverage} — névoa seca ${JSON.stringify(s.sky.haze)}, turbidez ${s.sky.turbidity.toFixed(2)}, grade ${dims.join('×')}, fatias até ${froxels.data.params[0]!.depth![1]!.toFixed(0)} m`,
+            `beam-air: cobertura ${coverage} — névoa seca ${JSON.stringify(s.sky.haze)}, turbidez ${s.sky.turbidity.toFixed(2)}, grade ${dims.join('×')}, fatias até ${(await froxelDepth(s.app, froxels))[1]!.toFixed(0)} m`,
         );
         finish(s);
     }
@@ -1755,9 +1758,18 @@ async function caseBeamGap(): Promise<void> {
     const froxels = s.app.world.findResource(Froxels.schema, Froxels)!;
     const grid = s.app.resources.textureOf(froxels, 'scatter');
     if (grid === undefined) throw new Error('beam-gap: froxels não alocados');
+    // A grade guarda, a cada quadro, uma amostra deslocada dentro de cada froxel (a sequência anda com o relógio) e o
+    // histórico a integra: o resto de ruído de um quadro só desloca em dezenas de pixels o ponto em que a cauda rasa do
+    // feixe cruza o limiar. A medida é a média de `BEAM_GAP_FRAMES` quadros seguidos, que não depende da fase.
     const air = await readTexture(s.app, grid, 'rgba16float');
+    for (let k = 1; k < BEAM_GAP_FRAMES; k++) {
+        await settleFrames(s.app, 1);
+        const next = (await readTexture(s.app, grid, 'rgba16float')).data;
+        for (let i = 0; i < air.data.length; i++) air.data[i]! += next[i]!;
+    }
+    for (let i = 0; i < air.data.length; i++) air.data[i]! /= BEAM_GAP_FRAMES;
     froxelRadiance(air.data);
-    const depth = froxels.data.params[0]!.depth!;
+    const depth = await froxelDepth(s.app, froxels);
     // A nuvem da f64: o espelho da densidade (`cloudModel`) com o mapa de cobertura da GPU, a mesma representação.
     const model = await referenceModel(s, s.layer!);
     // E a f64 exata: a mesma nuvem com a função de cobertura no ponto (o vão de borda dura, sem mapa nenhum).

@@ -33,7 +33,7 @@ import {
 } from 'clayflow/web';
 import type { PtMedium } from '../elements/lighting/reference/pathTracer';
 import { halfToFloat } from './support/imageMeasures';
-import { settle } from './support/extensionScenes';
+import { froxelDepth, settle } from './support/extensionScenes';
 import {
     buildGiScene,
     giApp,
@@ -490,7 +490,7 @@ async function gi(): Promise<void> {
         reads.push({
             scatter: await s.froxels(),
             ambient,
-            depth: froxels.data.params[0].depth!,
+            depth: await froxelDepth(s.app, froxels),
         });
         s.close();
     }

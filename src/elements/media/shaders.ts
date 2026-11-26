@@ -5,7 +5,13 @@ import { POINT_PARAMS, wgslPoint } from '../../scene/shaders/WgslPoint';
 import type { BindablePoint } from '../../scene/shaders/bindPoints';
 import { sharedConstant } from '../../scene/shaders/SharedConstant';
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
-import { activeCameraResource, camerasResource, lightsResource } from '../scene/resources';
+import {
+    activeCameraResource,
+    cameraParamsResource,
+    camerasResource,
+    lightsResource,
+    timeResource,
+} from '../scene/resources';
 import { lightIncoming } from '../scene/points/lightContributions';
 import { lightTransmissionReady, lightVisibilityReady } from '../scene/points/lighting';
 import { rayVolumeScatterTypes } from '../raytrace/points';
@@ -25,6 +31,7 @@ import mediaCommonSource from '../gpu/wgsl/media/media_common.wgsl?raw';
 import mediaVolumesSource from '../gpu/wgsl/media/media_volumes.wgsl?raw';
 import mediaLookupSource from '../gpu/wgsl/media/media_lookup.wgsl?raw';
 import froxelInjectSource from '../gpu/wgsl/media/media_froxel_inject.wgsl?raw';
+import froxelFrameSource from '../gpu/wgsl/media/media_froxel_frame.wgsl?raw';
 import froxelIntegrateSource from '../gpu/wgsl/media/media_froxel_integrate.wgsl?raw';
 import froxelResolveSource from '../gpu/wgsl/media/media_froxel_resolve.wgsl?raw';
 import froxelAmbientSource from '../gpu/wgsl/media/media_froxel_ambient.wgsl?raw';
@@ -33,6 +40,7 @@ import {
     constants,
     hashAddress,
     random,
+    sampling,
     temporal as temporalPieces,
     viewSpace,
 } from '../gpu/shaders/math';
@@ -45,13 +53,16 @@ const MEDIA_STEPS = sharedConstant('MEDIA_MARCH_STEPS', MEDIA_MARCH_STEPS, 'u32'
 const HISTORY = sharedConstant('FROXEL_HISTORY', FROXEL_HISTORY, 'f32');
 const RADIANCE_UNIT = sharedConstant('FROXEL_RADIANCE_UNIT', FROXEL_RADIANCE_UNIT, 'f32');
 
-/** Parâmetros dos froxels (resolver `Froxels.params`). */
+/**
+ * Parâmetros dos froxels no quadro (resolver `Froxels.frameParams`): o uniforme montado na GPU pelo estágio dos
+ * froxels (`media_froxel_frame.wgsl`).
+ */
 const params = wgslResource({
     name: 'froxels',
     binding: { uniform: true },
     type: { schema: FroxelsSchema },
     frequency: 'frame',
-    provider: { consumer: 'Froxels.params' },
+    provider: { consumer: 'Froxels.frameParams' },
 });
 
 /** Os volumes e as grades num buffer só (resolver `Froxels.media`): uma ligação de storage nos kernels dos raios. */
@@ -485,6 +496,63 @@ export const froxelIntegrate = wgslModule({
 });
 
 /** A decisão do quadro no texel lido pelo desenho (a primeira invocação da grade; spec 041, R21). */
+/** A série do registro do quadro dos froxels (spec 037): a fatia do quadro e a do anterior. */
+export const froxelFrameSlot = Object.freeze({
+    froxelFrame: slot.channel(FroxelsSchema, 'frame'),
+});
+
+/** Passo (razão) em que a última fatia é arredondada: mudanças menores não invalidam o histórico. */
+const FROXEL_FAR_STEP = sharedConstant('FROXEL_FAR_STEP', 1.25, 'f32');
+/** Volumes de névoa que entram na conta da última fatia, no máximo (o teto do laço do kernel). */
+const FROXEL_FAR_FOGS = sharedConstant('FROXEL_FAR_FOGS', 4096, 'u32');
+
+/**
+ * Os parâmetros dos froxels montados na GPU (spec 042): o que vem da cena (`Froxels.params`, enviado quando muda), o
+ * registro do quadro (escrito) e o do quadro anterior (lido).
+ */
+const froxelFrameResources = Object.freeze({
+    inputs: wgslResource({
+        name: 'froxel_inputs',
+        binding: { uniform: true },
+        type: { schema: FroxelsSchema },
+        frequency: 'stage',
+        provider: { consumer: 'Froxels.params' },
+    }),
+    current: wgslResource({
+        name: 'froxel_frame',
+        binding: { storage: 'read_write' },
+        type: { schema: FroxelsSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'froxelFrame', lag: 0 },
+    }),
+    previous: wgslResource({
+        name: 'froxel_frame_previous',
+        binding: { storage: 'read' },
+        type: { schema: FroxelsSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'froxelFrame', lag: 1 },
+    }),
+});
+
+/** O kernel dos parâmetros do quadro: a última fatia pela câmera ativa, a sequência das amostras e a validade. */
+export const froxelFrame = wgslModule({
+    name: 'media_froxel_frame',
+    source: froxelFrameSource,
+    requires: [
+        FROXEL_FAR_STEP.module,
+        FROXEL_FAR_FOGS.module,
+        sampling,
+        froxelFrameResources.inputs,
+        froxelFrameResources.current,
+        froxelFrameResources.previous,
+        media,
+        timeResource,
+        camerasResource,
+        cameraParamsResource,
+        activeCameraResource,
+    ],
+});
+
 export const froxelDecide = wgslModule({
     name: 'media_froxel_decide',
     requires: [WORKGROUP_SIZE.module, params, froxelState, R.stateOut, dispatchArgs],

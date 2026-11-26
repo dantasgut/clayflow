@@ -107,6 +107,8 @@ describe('FogVolume (spec 033, T055)', () => {
             'open',
             'ambient',
             'sampler',
+            'frameParams',
+            'frame',
         ]);
         expect(descriptors[2]!.textureShape).toMatchObject({
             dimension: '3d',
