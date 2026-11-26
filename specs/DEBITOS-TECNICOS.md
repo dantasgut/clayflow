@@ -149,7 +149,6 @@ tem os eventos para a correção (`timerElapsed`, `readDelivered`); falta migrar
 
 | Estágio              | O que guarda fora da tabela                                                                     |
 | -------------------- | ----------------------------------------------------------------------------------------------- |
-| `RefractionFlow`     | a leitura das decisões do traçado (`reading`, `measured`, `measureDirty`)                       |
 | `VirtualTextureFlow` | as leituras das cargas e da preparação, e o contador de quadros parados (`idle`, `skipped`)     |
 | `LCPFlow`            | a leitura dos contadores de contatos e de pares                                                 |
 | `GraphColorer`       | as leituras das faixas e do estado da coloração (peça de cálculo, usada por estágios da física) |
@@ -265,12 +264,15 @@ Corrigidos na 042 até aqui:
   identidade). As contagens lidas de volta da GPU (a fila e as rodadas com caminho vivo) continuam decidindo quantos
   blocos e rodadas despachar e o tamanho das vagas, mas a conta roda quando a leitura chega, não a cada quadro. Saíram
   os nomes de pipeline montados e as listas de prontidão refeitas a cada quadro. Os 5 que restam são os laços dos
-  passes (item M1) e a conferência da prontidão (item M2). As medidas saíram da CPU: a janela das 30 últimas
-  contagens da fila e das rodadas com caminho vivo é uma série temporal na GPU (`refraction_measure`), e o kernel
-  `refraction_measure.wgsl` tira dela os blocos e as rodadas a despachar e os pixels de um bloco e as páginas dos fins
-  de caminho pedidos; a CPU só lê de volta esse registro pronto e o aplica (as decisões trazem a tela e o teto de
-  rodadas para que foram calculadas; as de outra tela são descartadas). O primeiro tamanho das vagas e das páginas,
-  antes da primeira leitura, ainda é uma conta da CPU, feita uma vez no evento;
+  passes (item M1) e a conferência da prontidão (item M2). A janela das 30 últimas contagens da fila e das rodadas
+  com caminho vivo é uma série temporal na GPU (`refraction_measure`): o kernel `refraction_measure.wgsl` a guarda e
+  entrega as maiores dela. **Dimensionar é gerenciamento e é da CPU**: os blocos e as rodadas a despachar, os pixels
+  de um bloco e as páginas dos fins de caminho saem dessas medidas no preparo do estágio, por evento. Uma primeira
+  versão (registro `8fb508be`) levou também essas regras para o kernel; foi desfeita. A leitura entra pela tabela de
+  transições do estágio (`idle` e `reading`): enviado um quadro que gravou as medidas (`frameRecorded`), o estágio
+  pede a leitura (`ctx.read`), e a chegada (`readDelivered`) guarda as medidas e marca o estágio — saíram os campos
+  soltos que faziam esse papel (`reading`, `measured`, `measureDirty`). As medidas trazem a tela e o teto de rodadas
+  para que foram tiradas; as de outra tela são descartadas;
 - os argumentos de despacho pela contagem (`CountToArgs`): com argumentos fixos, o uniform é escrito na preparação e
   gravar só despacha (`prepareFixed`/`recordFixed`); a fila da refração usa. As demais peças de cálculo seguem com o
   uniforme por gravação (item M5);

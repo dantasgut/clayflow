@@ -112,35 +112,23 @@ export const REFRACTION_MEASURE_WINDOW = 30;
 export const REFRACTION_MEASURE_WORDS = 4 + 2 * REFRACTION_MEASURE_WINDOW;
 
 /**
- * Os parâmetros das medidas do traçado (`refraction_measure.wgsl`), escritos por evento: os tamanhos (os blocos 2 × 2
- * da tela, os pixels do bloco alocado, os ladrilhos dos fins de caminho, os bytes de uma ligação de storage do
- * adaptador), as rodadas (o teto da cena, as dadas no quadro, a folga, e se a fatia anterior da série vale), os custos
- * (bytes das vagas e da onda por pixel de bloco, as palavras do cabeçalho e de uma página dos fins de caminho) e o passo
- * das páginas.
+ * Os parâmetros das medidas do traçado (`refraction_measure.wgsl`), escritos por evento: os blocos 2 × 2 da tela
+ * (`sizes.x`) e as rodadas (o teto da cena, as dadas no quadro, 0, e se a fatia anterior da série vale).
  */
 export const RefractionMeasureParamsSchema = new StructSchema(
     'RefractionMeasureParams',
-    {
-        sizes: FieldType.vec4u,
-        rounds: FieldType.vec4u,
-        costs: FieldType.vec4u,
-        steps: FieldType.vec4u,
-    },
+    { sizes: FieldType.vec4u, rounds: FieldType.vec4u },
     { addressSpace: 'uniform' },
 );
 
 /**
- * O que sai das medidas, lido de volta pela CPU e aplicado sem conta: os blocos e as rodadas a despachar, os pixels de
- * um bloco e as páginas dos fins de caminho pedidos.
+ * As medidas lidas de volta pela CPU: a maior contagem da fila e a maior das rodadas com caminho vivo na janela (o
+ * `NONE` do motor: vivo depois da última rodada dada), com os blocos da tela e o teto de rodadas para que foram medidas
+ * (a CPU descarta as de outros).
  */
 export const RefractionDecisionSchema = new StructSchema('RefractionDecision', {
-    chunks: FieldType.u32,
+    queue: FieldType.u32,
     rounds: FieldType.u32,
-    pixels: FieldType.u32,
-    pages: FieldType.u32,
-    /** Os blocos da tela e o teto de rodadas para que as decisões foram calculadas (a CPU descarta as de outros). */
     blocks: FieldType.u32,
     full: FieldType.u32,
-    _pad0: FieldType.u32,
-    _pad1: FieldType.u32,
 });
