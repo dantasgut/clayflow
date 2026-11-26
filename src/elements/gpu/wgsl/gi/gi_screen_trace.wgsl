@@ -21,7 +21,7 @@
 fn gi_screen_ray_record(i: u32, k: u32) -> vec4f {
     let pair = gi_screen_work[gi_screen_ray_at(i, k)];
     let c = select(pair.xy, pair.zw, (k & 1u) == 1u);
-    return vec4f(gi_oct_decode(unpack2x16snorm(bitcast<u32>(c.x))), c.y);
+    return vec4f(oct_decode(unpack2x16snorm(bitcast<u32>(c.x))), c.y);
 }
 
 /** Gerações no máximo (os rebatimentos da `GlobalIllumination`). */
@@ -144,7 +144,7 @@ fn gi_screen_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     ray_wave_put_surface(w, s.index, s.slot, s.sample.world_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
         0.0, s.material, vec4f(through, hit.t));
     // A direção do raio para a luz direta no acerto (`gi_wave_direct_main`).
-    ray_wave_tag(w, pack2x16snorm(gi_oct_encode(dir)));
+    ray_wave_tag(w, pack2x16snorm(oct_encode(dir)));
 }
 
 /**

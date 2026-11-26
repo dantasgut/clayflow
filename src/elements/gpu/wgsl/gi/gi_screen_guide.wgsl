@@ -40,7 +40,7 @@ fn gi_guide_probe(p: vec3f, n: vec3f) -> GiTap {
 
 /** O registro de um raio (direção octaédrica de 16 bits por eixo nos bits de um f32, peso) em dois componentes. */
 fn gi_screen_ray_pack(d: vec3f, weight: f32) -> vec2f {
-    return vec2f(bitcast<f32>(pack2x16snorm(gi_oct_encode(d))), weight);
+    return vec2f(bitcast<f32>(pack2x16snorm(oct_encode(d))), weight);
 }
 
 /** O texel do mapa octaédrico na direção `d` e o fator |p|³ da área do octaedro (dω = 4 du dv / |p|³). */
@@ -50,7 +50,7 @@ struct GiGuideTexel {
 }
 
 fn gi_guide_texel(d: vec3f) -> GiGuideTexel {
-    let uv = gi_oct_encode(d) * 0.5 + 0.5;
+    let uv = oct_encode(d) * 0.5 + 0.5;
     let q = min(vec2u(uv * f32(GI_IRRADIANCE_TEXELS)), vec2u(GI_IRRADIANCE_TEXELS - 1u));
     let r = 1.0 / (abs(d.x) + abs(d.y) + abs(d.z));
     return GiGuideTexel(q.x + q.y * GI_IRRADIANCE_TEXELS, r * r * r);
@@ -124,7 +124,7 @@ fn gi_screen_guide_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
             }
             let t = min(lo, GI_GUIDE_TEXELS - 1u);
             let cell = vec2f(f32(t % GI_IRRADIANCE_TEXELS), f32(t / GI_IRRADIANCE_TEXELS));
-            d = gi_oct_decode((cell + u.yz) / f32(GI_IRRADIANCE_TEXELS) * 2.0 - 1.0);
+            d = oct_decode((cell + u.yz) / f32(GI_IRRADIANCE_TEXELS) * 2.0 - 1.0);
         } else {
             let u = fract(vec2f(0.7548776662, 0.5698402910) * f32(j + 1u) + shift);
             d = normalize(basis * sample_cosine(u));

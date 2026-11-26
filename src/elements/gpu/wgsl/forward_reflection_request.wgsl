@@ -15,15 +15,6 @@ struct ReflectionRequestOut {
     @location(1) reflectance: vec4f,
 }
 
-/** A direção unitária `v` em coordenadas octaédricas de 16 + 16 bits. */
-fn reflection_request_oct(v: vec3f) -> u32 {
-    let n = v / (abs(v.x) + abs(v.y) + abs(v.z));
-    var e = n.xy;
-    if (n.z < 0.0) { e = (1.0 - abs(n.yx)) * select(vec2f(-1.0), vec2f(1.0), n.xy >= vec2f(0.0)); }
-    let q = vec2u(round(clamp(e * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * 65535.0));
-    return q.x | (q.y << 16u);
-}
-
 @fragment
 fn fs_reflection_request(in: VsOut, @builtin(front_facing) front: bool) -> ReflectionRequestOut {
     let surface = forward_surface(in, front);
@@ -45,7 +36,7 @@ fn fs_reflection_request(in: VsOut, @builtin(front_facing) front: bool) -> Refle
     let d = select(length(to), ahead, is_orthographic(cam.projection));
     var out: ReflectionRequestOut;
     out.request = vec4u(bitcast<u32>(d), REFRACTION_REQUEST_VALID | REFRACTION_REQUEST_REFLECT,
-        reflection_request_oct(dir), reflection_request_oct(face));
+        oct_pack(dir), oct_pack(face));
     out.reflectance = vec4f(weight, 1.0);
     return out;
 }

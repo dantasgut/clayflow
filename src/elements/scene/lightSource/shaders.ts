@@ -1,5 +1,5 @@
 import { wgslModule } from '../../../scene/shaders/WgslModule';
-import { constants } from '../../gpu/shaders/math';
+import { basis, constants, sampling } from '../../gpu/shaders/math';
 import lightSourceSource from '../../gpu/wgsl/lighting/light_source.wgsl?raw';
 import { lightsResource } from '../resources';
 
@@ -15,6 +15,6 @@ import { lightsResource } from '../resources';
  */
 export const lightIncoming = wgslModule({
     name: 'light_incoming',
-    requires: [constants, lightsResource],
+    requires: [constants, basis, sampling, lightsResource],
     source: lightSourceSource,
 });

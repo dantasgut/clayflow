@@ -28,7 +28,7 @@ fn gi_cache_point(cell: u32) -> vec3f {
 }
 
 fn gi_cache_normal(cell: u32) -> vec3f {
-    return gi_oct_decode(unpack2x16snorm(atomicLoad(&gi_cache[gi_cache_at(cell, 3u)])));
+    return oct_decode(unpack2x16snorm(atomicLoad(&gi_cache[gi_cache_at(cell, 3u)])));
 }
 
 /**
@@ -88,7 +88,7 @@ fn gi_cache_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     let s = ray_hit_surface(hit, gi.extra.w, 0.0);
     ray_wave_put_surface(w, s.index, s.slot, s.sample.world_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
         0.0, s.material, vec4f(through, hit.t));
-    ray_wave_tag(w, pack2x16snorm(gi_oct_encode(dir)));
+    ray_wave_tag(w, pack2x16snorm(oct_encode(dir)));
 }
 
 /** A irradiância de cada geração que volta por um raio, por invocação (a soma por célula é do grupo). */
@@ -124,7 +124,7 @@ fn gi_cache_trace_main(
             for (var g = 0u; g < bounces; g++) { sums[g] = env; }
         } else if (traced.w >= 0.0) {
             let h = ray_wave_entries[wi].hit;
-            let v = -gi_oct_decode(unpack2x16snorm(h.ray));
+            let v = -oct_decode(unpack2x16snorm(h.ray));
             let lit = gi_wave_light_read[4u * wi];
             let direct = lit.rgb;
             let f = GiShadeFactors(gi_wave_light_read[4u * wi + 1u].rgb, gi_wave_light_read[4u * wi + 2u].rgb, lit.w > 0.0);

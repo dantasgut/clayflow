@@ -10,7 +10,7 @@
 // e as páginas. A entrada: a época nos 12 bits de cima e a página + 1 nos 20 de baixo (0: nenhuma; `FULL`: pedida sem
 // página livre). Sem páginas livres, a época avança e todas voltam (no máximo a cada `REFRACTION_ENDS_RESET_FRAMES`): o
 // pixel sem registro segue pela reconstrução.
-// Requer: refraction, refraction_ends.
+// Requer: refraction, refraction_ends, octahedral.
 
 /** Palavras do cabeçalho: a época, as páginas dadas, o quadro da última volta das páginas. */
 const REFRACTION_ENDS_HEADER: u32 = 4u;
@@ -105,25 +105,6 @@ fn refraction_ends_turn(size: vec2u) {
     atomicStore(&refraction_ends[2], refraction.frame);
 }
 
-/** A direção unitária `v` em coordenadas octaédricas de 16 + 16 bits. */
-fn refraction_ends_oct(v: vec3f) -> u32 {
-    let n = v / (abs(v.x) + abs(v.y) + abs(v.z));
-    var e = n.xy;
-    if (n.z < 0.0) { e = (1.0 - abs(n.yx)) * select(vec2f(-1.0), vec2f(1.0), n.xy >= vec2f(0.0)); }
-    let q = vec2u(round(clamp(e * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * 65535.0));
-    return q.x | (q.y << 16u);
-}
-
-/** A direção das coordenadas octaédricas de 16 + 16 bits `word`. */
-fn refraction_ends_dir(word: u32) -> vec3f {
-    let e = vec2f(f32(word & 0xFFFFu), f32(word >> 16u)) / 65535.0 * 2.0 - 1.0;
-    var v = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
-    let t = max(-v.z, 0.0);
-    v.x += select(t, -t, v.x >= 0.0);
-    v.y += select(t, -t, v.y >= 0.0);
-    return normalize(v);
-}
-
 /** Um fim que escapa: a origem relativa a `anchor` (a câmera), a direção e o peso (meias precisões; a direção em 32 bits). */
 struct RefractionEscape {
     offset: vec3f,
@@ -136,7 +117,7 @@ fn refraction_ends_stored(e: RefractionEscape) -> RefractionEscape {
     let a = unpack2x16float(pack2x16float(clamp(e.offset.xy, vec2f(-65000.0), vec2f(65000.0))));
     let b = unpack2x16float(pack2x16float(vec2f(clamp(e.offset.z, -65000.0, 65000.0), min(e.weight.r, 65000.0))));
     let c = unpack2x16float(pack2x16float(min(e.weight.gb, vec2f(65000.0))));
-    return RefractionEscape(vec3f(a, b.x), refraction_ends_dir(refraction_ends_oct(e.dir)), vec3f(b.y, c));
+    return RefractionEscape(vec3f(a, b.x), oct_unpack(oct_pack(e.dir)), vec3f(b.y, c));
 }
 
 /** Guarda o fim `e` na vaga `k` do registro em `at` (peso 0: a vaga sem fim que escapa). */
@@ -146,7 +127,7 @@ fn refraction_ends_put(at: u32, k: u32, e: RefractionEscape) {
     atomicStore(&refraction_ends[w + 1u],
         pack2x16float(vec2f(clamp(e.offset.z, -65000.0, 65000.0), min(e.weight.r, 65000.0))));
     atomicStore(&refraction_ends[w + 2u], pack2x16float(min(e.weight.gb, vec2f(65000.0))));
-    atomicStore(&refraction_ends[w + 3u], refraction_ends_oct(e.dir));
+    atomicStore(&refraction_ends[w + 3u], oct_pack(e.dir));
 }
 
 /** O fim da vaga `k` do registro em `at`. */
@@ -155,7 +136,7 @@ fn refraction_ends_get(at: u32, k: u32) -> RefractionEscape {
     let a = unpack2x16float(atomicLoad(&refraction_ends[w]));
     let b = unpack2x16float(atomicLoad(&refraction_ends[w + 1u]));
     let c = unpack2x16float(atomicLoad(&refraction_ends[w + 2u]));
-    return RefractionEscape(vec3f(a, b.x), refraction_ends_dir(atomicLoad(&refraction_ends[w + 3u])), vec3f(b.y, c));
+    return RefractionEscape(vec3f(a, b.x), oct_unpack(atomicLoad(&refraction_ends[w + 3u])), vec3f(b.y, c));
 }
 
 /** Fecha o registro em `at`: a luz que fica (`rest`, a do caminho menos a dos fins que escapam) e o quadro do traçado. */

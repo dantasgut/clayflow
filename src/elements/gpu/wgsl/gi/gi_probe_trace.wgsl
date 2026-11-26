@@ -69,7 +69,7 @@ fn gi_probe_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     ray_wave_put_surface(i, s.index, s.slot, s.sample.world_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
         0.0, s.material, vec4f(through, hit.t));
     // A direção do raio para a luz direta no acerto (`gi_wave_direct_main`).
-    ray_wave_tag(i, pack2x16snorm(gi_oct_encode(dir)));
+    ray_wave_tag(i, pack2x16snorm(oct_encode(dir)));
 }
 
 /** A radiância de cada rebatimento que volta por raio, pelo acerto e pelo fechamento avaliado na onda. */

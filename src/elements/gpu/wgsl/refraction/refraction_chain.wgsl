@@ -178,16 +178,6 @@ fn refraction_chain_swap_main() {
     if (atomicLoad(&refraction_path_queue[3u + next]) > 0u) { atomicMax(&refraction_round_count[0], done); }
 }
 
-/** A direção unitária das coordenadas octaédricas de 16 + 16 bits `word` (as do pedido de reflexo). */
-fn refraction_request_dir(word: u32) -> vec3f {
-    let e = vec2f(f32(word & 0xFFFFu), f32(word >> 16u)) / 65535.0 * 2.0 - 1.0;
-    var v = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
-    let t = max(-v.z, 0.0);
-    v.x += select(t, -t, v.x >= 0.0);
-    v.y += select(t, -t, v.y >= 0.0);
-    return normalize(v);
-}
-
 /**
  * As vagas dos pixels do bloco: a da transmissão viva no raio da câmera do pixel (do plano próximo, com a pilha da
  * câmera e a absorção desde o plano próximo), as outras vazias. Os grupos percorrem os pixels em passo de grade.
@@ -247,9 +237,9 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
             // interface que ele achar segue o lobo maior com o menor na vaga 4). O peso é 1: o do lobo fica com a
             // composição (`reflectance`).
             let d = bitcast<f32>(request.x);
-            let dir = refraction_request_dir(request.z);
+            let dir = oct_unpack(request.z);
             p.travelled = d;
-            p.origin = refraction_departure(ray.origin + ray.dir * d, refraction_request_dir(request.w), dir);
+            p.origin = refraction_departure(ray.origin + ray.dir * d, oct_unpack(request.w), dir);
             p.dir = dir;
             p.flags = 0u;
             p.weight = vec3f(1.0);

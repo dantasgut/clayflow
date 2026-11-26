@@ -56,6 +56,7 @@ import {
     temporal as temporalPieces,
     viewSpace,
     xformRigid,
+    octahedral,
 } from '../gpu/shaders/math';
 
 // Módulos da iluminação global (spec 033, R2/R5/R6/R7): as sondas (endereçamento, pesos, leitura dos atlas e dos
@@ -218,7 +219,7 @@ const R = giResources;
 export const giCommon = wgslModule({
     name: 'gi_common',
     source: giCommonSource,
-    requires: [R.params, constants],
+    requires: [R.params, constants, octahedral],
 });
 
 /** Pesos das sondas num ponto (trilinear, voltada para a normal, Chebyshev) e as cascatas. */

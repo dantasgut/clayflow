@@ -41,6 +41,7 @@ import {
     hashAddress,
     random,
     viewSpace,
+    octahedral,
 } from '../gpu/shaders/math';
 import { cameraSpace } from '../scene/flows/shaders';
 import { cameraPointTypes } from '../scene/flows/shaders';
@@ -344,6 +345,7 @@ function reflectionRequestModule(multisampled: boolean): WgslModule {
         requires: [
             forward,
             viewSpace,
+            octahedral,
             closureEval,
             sceneFogReady,
             REFRACTION_REQUEST_VALID.module,

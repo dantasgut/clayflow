@@ -36,6 +36,7 @@ import {
     random,
     viewSpace,
     xformAffine,
+    octahedral,
 } from '../../gpu/shaders/math';
 import { temporalFilterResources } from '../temporal/shaders';
 import { lightStateRead } from '../../scene/lightState/shaders';
@@ -240,7 +241,7 @@ const refractionBlock = wgslModule({
 const refractionEnds = wgslModule({
     name: 'refraction_end_pages',
     source: refractionEndsSource,
-    requires: [refractionParamsResource, R.ends],
+    requires: [octahedral, refractionParamsResource, R.ends],
 });
 
 /** Kernels da fila compacta dos pixels com pedido e da contagem no estado do quadro. */

@@ -15,7 +15,7 @@ fn gi_wave_through_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_
         let seg = gi_wave_scatter_read[2u * j + 1u].x;
         if (seg <= 0.0) { continue; }
         let trace = gi_wave_scatter_read[2u * j];
-        let dir = gi_oct_decode(unpack2x16snorm(bitcast<u32>(trace.w)));
+        let dir = oct_decode(unpack2x16snorm(bitcast<u32>(trace.w)));
         let through = ray_volume_transmittance(trace.xyz, dir, seg, gi.extra.w);
         let payload = ray_wave_entries[j].hit.payload;
         ray_wave_entries[j].hit.payload = vec4f(payload.rgb * through, payload.w);

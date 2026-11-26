@@ -19,6 +19,7 @@ import noiseSource from '../wgsl/math/noise.wgsl?raw';
 import randomSource from '../wgsl/math/random.wgsl?raw';
 import hashAddressSource from '../wgsl/math/hash_address.wgsl?raw';
 import basisSource from '../wgsl/math/basis.wgsl?raw';
+import octahedralSource from '../wgsl/math/octahedral.wgsl?raw';
 import samplingSource from '../wgsl/math/sampling.wgsl?raw';
 import xformRigidSource from '../wgsl/math/xform_rigid.wgsl?raw';
 import xformAffineSource from '../wgsl/math/xform_affine.wgsl?raw';
@@ -63,6 +64,9 @@ export const hashAddress = wgslModule({ name: 'hash_address', source: hashAddres
 
 /** Bases ortonormais (spec 037): `basis_duff` e `basis_cross` (com o eixo auxiliar de cada uso). */
 export const basis = wgslModule({ name: 'basis', source: basisSource });
+
+/** A direção unitária pelo octaedro: uma codificação só para sondas, raios, pedidos e fins de caminho. */
+export const octahedral = wgslModule({ name: 'octahedral', source: octahedralSource });
 
 /** Amostragem (spec 037): cosseno, esfera, cone e triângulo, de números uniformes em [0, 1)². */
 export const sampling = wgslModule({

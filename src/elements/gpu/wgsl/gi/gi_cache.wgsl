@@ -43,7 +43,7 @@ fn gi_cache_key(p: vec3f, n: vec3f) -> GiCacheKey {
     let level = u32(clamp(floor(log2(max(d / (gi.cacheSize.y * base), 1.0))), 0.0, 15.0));
     let size = base * exp2(f32(level));
     let c = bitcast<vec3u>(vec3i(floor(p / size)));
-    let o = min(vec2u((gi_oct_encode(n) * 0.5 + 0.5) * 4.0), vec2u(3u));
+    let o = min(vec2u((oct_encode(n) * 0.5 + 0.5) * 4.0), vec2u(3u));
     let h = pcg_hash(hash3(c) ^ ((level | ((o.x + 4u * o.y) << 4u)) * 0x9e3779b9u));
     return GiCacheKey(h | 1u, pcg_hash(h ^ 0x85ebca6bu) % gi.cache.x, size);
 }
@@ -61,7 +61,7 @@ fn gi_cache_current(cell: u32) -> bool {
 fn gi_cache_reset(cell: u32, p: vec3f, n: vec3f, size: f32) {
     atomicStore(&gi_cache[gi_cache_at(cell, 1u)], gi_probe_clock.x);
     atomicStore(&gi_cache[gi_cache_at(cell, 2u)], gi.rays.y);
-    atomicStore(&gi_cache[gi_cache_at(cell, 3u)], pack2x16snorm(gi_oct_encode(n)));
+    atomicStore(&gi_cache[gi_cache_at(cell, 3u)], pack2x16snorm(oct_encode(n)));
     atomicStore(&gi_cache[gi_cache_at(cell, 4u)], bitcast<u32>(p.x));
     atomicStore(&gi_cache[gi_cache_at(cell, 5u)], bitcast<u32>(p.y));
     atomicStore(&gi_cache[gi_cache_at(cell, 6u)], bitcast<u32>(p.z));

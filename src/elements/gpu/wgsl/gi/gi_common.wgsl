@@ -16,45 +16,23 @@ const GI_PROBE_ACTIVE: f32 = 0.0;
 const GI_PROBE_INSIDE: f32 = 1.0;
 const GI_PROBE_NEW: f32 = 2.0;
 
-fn gi_sign_not_zero(v: vec2f) -> vec2f {
-    return select(vec2f(-1.0), vec2f(1.0), v >= vec2f(0.0));
-}
-
-/** Direção unitária → [-1, 1]² (octaedro). */
-fn gi_oct_encode(n: vec3f) -> vec2f {
-    let l1 = abs(n.x) + abs(n.y) + abs(n.z);
-    var p = n.xy / l1;
-    if (n.z < 0.0) { p = (1.0 - abs(p.yx)) * gi_sign_not_zero(p); }
-    return p;
-}
-
 /**
  * Normal unitária num número de ponto flutuante exato (12 bits por eixo da octaédrica, + 1: nunca 0): o `w` livre da
  * textura das sondas de tela leva a normal delas (uma leitura a menos por sonda no desenho).
  */
 fn gi_normal_pack(n: vec3f) -> f32 {
-    let q = vec2u(round(clamp(gi_oct_encode(n) * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * 4095.0));
+    let q = vec2u(round(clamp(oct_encode(n) * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * 4095.0));
     return f32(1u + q.x * 4096u + q.y);
 }
 
 fn gi_normal_unpack(w: f32) -> vec3f {
     let v = u32(w) - 1u;
-    return gi_oct_decode(vec2f(f32(v / 4096u), f32(v % 4096u)) / 4095.0 * 2.0 - 1.0);
-}
-
-/** [-1, 1]² → direção unitária. */
-fn gi_oct_decode(p: vec2f) -> vec3f {
-    var n = vec3f(p, 1.0 - abs(p.x) - abs(p.y));
-    if (n.z < 0.0) {
-        let xy = (1.0 - abs(n.yx)) * gi_sign_not_zero(n.xy);
-        n = vec3f(xy, n.z);
-    }
-    return normalize(n);
+    return oct_decode(vec2f(f32(v / 4096u), f32(v % 4096u)) / 4095.0 * 2.0 - 1.0);
 }
 
 /** Direção do centro do texel (i, j) de um mapa de `size` × `size`. */
 fn gi_texel_dir(texel: vec2u, size: u32) -> vec3f {
-    return gi_oct_decode((vec2f(texel) + 0.5) / f32(size) * 2.0 - 1.0);
+    return oct_decode((vec2f(texel) + 0.5) / f32(size) * 2.0 - 1.0);
 }
 
 /** Sondas por cascata. */
@@ -135,7 +113,7 @@ fn gi_atlas_tile(index: u32, texels: u32) -> vec2u {
 
 /** uv no atlas de `atlas_size` para a direção `dir` no mapa da sonda. */
 fn gi_atlas_uv(index: u32, dir: vec3f, texels: u32, atlas_size: vec2f) -> vec2f {
-    let o = gi_oct_encode(normalize(dir)) * 0.5 + 0.5;
+    let o = oct_encode(normalize(dir)) * 0.5 + 0.5;
     let tex = vec2f(gi_atlas_tile(index, texels)) + 1.0 + o * f32(texels);
     return tex / atlas_size;
 }

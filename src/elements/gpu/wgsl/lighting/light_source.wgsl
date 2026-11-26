@@ -5,7 +5,7 @@
 // a meia largura ou o raio da de área), a meia altura `b` do retângulo, a forma e as marcas (o bit 0: visível aos raios;
 // do bit 8 para cima, o canal da sombra de área + 1). Forma nova = um ramo aqui. O espelho f64 é
 // `elements/scene/reference/lightSource.ts`.
-// Requer: PI, TAU, Light.
+// Requer: PI, TAU, basis, sampling, Light.
 
 const LIGHT_SHAPE_NONE: u32 = 0u;
 const LIGHT_SHAPE_DISC: u32 = 1u;
@@ -91,22 +91,6 @@ fn light_incoming(light: Light, p: vec3f) -> LightIncoming {
     return LightIncoming(normalize(l), radiance, dist);
 }
 
-/** Dois vetores unitários perpendiculares a `w` (unitário). */
-fn light_source_basis(w: vec3f) -> mat2x3f {
-    let away = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(w.x) < 0.5);
-    let u = normalize(cross(away, w));
-    return mat2x3f(u, cross(w, u));
-}
-
-/** A direção uniforme no cone de eixo `w` e cosseno do meio ângulo `cos_max`, pela amostra `u`. */
-fn light_source_cone_dir(w: vec3f, cos_max: f32, u: vec2f) -> vec3f {
-    let cos_t = 1.0 - u.x * (1.0 - cos_max);
-    let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
-    let phi = TAU * u.y;
-    let b = light_source_basis(w);
-    return normalize(b[0] * (sin_t * cos(phi)) + b[1] * (sin_t * sin(phi)) + w * cos_t);
-}
-
 /**
  * A luz que chega de um ponto da fonte, o da amostra `u` (em [0, 1)²): a direção para ele, a distância até ele e a
  * radiância que essa amostra representa — a média sobre as amostras é a luz da fonte inteira, e o raio de sombra até
@@ -120,14 +104,14 @@ fn light_source_point(light: Light, p: vec3f, u: vec2f) -> LightIncoming {
     let centre = light_incoming(light, p);
     if (shape == LIGHT_SHAPE_NONE || light.source.x <= 0.0) { return centre; }
     if (light.kind == 0u) {
-        return LightIncoming(light_source_cone_dir(centre.l, cos(light.source.x), u), centre.radiance, centre.dist);
+        return LightIncoming(basis_duff(centre.l) * sample_cone(u, cos(light.source.x)), centre.radiance, centre.dist);
     }
     if (shape == LIGHT_SHAPE_SPHERE) {
         let r = light.source.x;
         let d = centre.dist;
         // Dentro da esfera, ela ocupa todas as direções.
         let cos_max = select(-1.0, sqrt(max(1.0 - r * r / (d * d), 0.0)), d > r);
-        let l = light_source_cone_dir(centre.l, cos_max, u);
+        let l = basis_duff(centre.l) * sample_cone(u, cos_max);
         let b = d * dot(centre.l, l);
         let root = sqrt(max(b * b - (d * d - r * r), 0.0));
         var radiance = centre.radiance;

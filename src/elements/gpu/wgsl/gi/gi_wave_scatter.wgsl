@@ -11,7 +11,7 @@
  * face de trás, a sonda fora da vez).
  */
 fn gi_wave_scatter_put(w: u32, origin: vec3f, dir: vec3f, seg: f32) {
-    gi_wave_scatter[2u * w] = vec4f(origin, bitcast<f32>(pack2x16snorm(gi_oct_encode(dir))));
+    gi_wave_scatter[2u * w] = vec4f(origin, bitcast<f32>(pack2x16snorm(oct_encode(dir))));
     gi_wave_scatter[2u * w + 1u] = vec4f(seg, 0.0, 0.0, 0.0);
 }
 

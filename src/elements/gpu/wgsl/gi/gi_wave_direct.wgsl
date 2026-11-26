@@ -65,7 +65,7 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
         let seg = gi_wave_scatter_read[2u * j + 1u].x;
         var scattered = vec4f(0.0);
         if (seg > 0.0) {
-            let dir = gi_oct_decode(unpack2x16snorm(bitcast<u32>(trace.w)));
+            let dir = oct_decode(unpack2x16snorm(bitcast<u32>(trace.w)));
             let shift = f32(random_seed(RANDOM_STREAM_GI_SCATTER, j, gi.rays.y) & 0xFFFFFFu) / 16777216.0;
             // O albedo do meio no trecho: a média das amostras pelo peso do espalhamento delas.
             var albedo = 0.0;
@@ -87,7 +87,7 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
             continue;
         }
         // A direção do raio na etiqueta do registro (octaédrica de 16 bits por eixo, gravada por quem traçou).
-        let v = -gi_oct_decode(unpack2x16snorm(h.ray));
+        let v = -oct_decode(unpack2x16snorm(h.ray));
         let c = ray_wave_entries_in[j].closure;
         let f = gi_shade_factors(c, h.normal, v);
         let direct = gi_shade_direct(c, h.position, h.normal, v, seed);
