@@ -63,6 +63,20 @@ export interface ResourceDirtyPayload {
 }
 
 /**
+ * Payload do evento `producedChanged` — emitido pelo ResourceSystem quando a marca de produção de um descritor muda
+ * (spec 031, R5; `TransitionContext.produced`): o produtor passou a escrevê-lo no quadro, ou deixou de escrever. Só na
+ * mudança — o descritor escrito todo quadro não repete o evento. Quem lê a marca (`ResourceDirectory.isProduced`) a
+ * consulta por este evento, não a cada quadro.
+ */
+export interface ProducedChangedPayload {
+    readonly resource: Resource;
+    /** O descritor do recurso. */
+    readonly descId: string;
+    /** Escrito no quadro corrente? */
+    readonly produced: boolean;
+}
+
+/**
  * Payload do evento `canvasReconfigured` — emitido por `Application.handleResize()` quando as dimensões do canvas
  * mudam. A C2 recria as texturas `sizeFromCanvas` (religando os bind groups que as usam) e entrega o evento aos Flows
  * com alvo (`canvasReconfigured` na tabela de transições), que recriam os seus recursos privados dependentes do
@@ -409,6 +423,8 @@ export interface EventMap {
     resourceReady: ReadyEvent<ResourceReadyPayload>;
     /** ResourceSystem enviou faixas de slots de um pool (um evento por pool por rodada de envio). */
     poolWritten: PoolWrittenEvent;
+    /** A marca de produção de um descritor mudou (o produtor passou a escrevê-lo no quadro, ou parou). */
+    producedChanged: ProducedChangedPayload;
     /** App marcou Resource como modificado — re-upload pendente. */
     resourceDirty: ReadyEvent<ResourceDirtyPayload>;
     /** A C2 deixou um Flow pronto (slots resolvidos, pipelines compilados) — entra no quadro. */

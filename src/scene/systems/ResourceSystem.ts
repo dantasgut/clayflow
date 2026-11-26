@@ -825,6 +825,9 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 throw new Error(`markProduced: '${descId}' já tem outro produtor neste quadro.`);
         }
         byDesc.set(descId, { owner, produced });
+        // Só a mudança é anunciada (o descritor escrito todo quadro não repete o evento).
+        if ((current?.produced === true) !== produced)
+            this.events.emit('producedChanged', { resource, descId, produced });
     }
 
     /** O descritor `descId` de `resource` é individual (não em pool)? */

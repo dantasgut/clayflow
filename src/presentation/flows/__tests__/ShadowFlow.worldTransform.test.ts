@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BoxGeometry } from '../../../elements/geometry/BoxGeometry';
+import { SphereGeometry } from '../../../elements/geometry/SphereGeometry';
 import { DirectionalLight } from '../../../elements/scene/DirectionalLight';
 import { Transform } from '../../../elements/scene/Transform';
 import { discOf, registerStages, renderScene, type DrawCall } from './helpers/renderHarness';
@@ -54,6 +55,36 @@ describe('ShadowFlow — matriz de mundo por slot', () => {
         expect(draws[0]!.indirect?.buffer).toBeDefined();
         expect(s.creates()).toHaveLength(0);
         expect(s.writes().some((w) => discOf(w).startsWith('shadow_transform'))).toBe(false);
+    });
+
+    it('cena parada: os grupos e os parâmetros não são reescritos; a geometria que entra os reescreve e é desenhada', async () => {
+        // Arrange
+        const s = await scene();
+        for (let i = 0; i < 6; i++) s.step();
+        const shadowWrites = (): string[] =>
+            s
+                .writes()
+                .map((w) => discOf(w))
+                .filter((d) => d.startsWith('shadow_pages') || d.startsWith('shadow_group'));
+
+        // Act
+        s.resetCounts();
+        for (let i = 0; i < 5; i++) s.step();
+
+        // Assert
+        expect(shadowWrites()).toEqual([]);
+        expect(s.draws('ShadowFlow')).toHaveLength(1);
+
+        // Act
+        s.scene.world.insert(
+            new SphereGeometry({ radius: 0.5 }).add(new Transform({ position: [-2, 0, 0, 1] })),
+        );
+        s.step();
+        s.step();
+
+        // Assert
+        expect(shadowWrites().some((d) => d.startsWith('shadow_pages_groups'))).toBe(true);
+        expect(s.draws('ShadowFlow')).toHaveLength(2);
     });
 
     it('escala com determinante negativo usa frontFace cw', async () => {

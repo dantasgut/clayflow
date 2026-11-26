@@ -97,6 +97,38 @@ describe('SurfaceFlow (spec 009)', () => {
         }
     });
 
+    it('anuncia a marca de produção só quando ela muda (`producedChanged`): a animada, uma vez', async () => {
+        // Arrange
+        const s = await scene(false);
+        const seen: boolean[] = [];
+        s.scene.events.on('producedChanged', (e) => {
+            if (e.resource === s.surface && e.descId === 'vertices') seen.push(e.produced);
+        });
+
+        // Act
+        s.step();
+        s.step();
+        s.step();
+        s.surface.data.params = [2, 0.5];
+        s.step();
+
+        // Assert
+        expect(seen).toEqual([true, false, true]);
+
+        // Arrange
+        const animated = await scene(true);
+        const moving: boolean[] = [];
+        animated.scene.events.on('producedChanged', (e) => {
+            if (e.resource === animated.surface) moving.push(e.produced);
+        });
+
+        // Act
+        for (let i = 0; i < 4; i++) animated.step();
+
+        // Assert
+        expect(moving).toEqual([true]);
+    });
+
     it('com animated, avalia a cada quadro', async () => {
         const s = await scene(true);
         s.step();

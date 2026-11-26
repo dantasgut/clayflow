@@ -42,7 +42,7 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'presentation/flows/RefractionDenoiseFlow.ts#RefractionDenoiseFlow': 12,
     'presentation/flows/RefractionMotionFlow.ts#RefractionMotionFlow': 3,
     'presentation/flows/RefractionVolumeRequestFlow.ts#RefractionVolumeRequestFlow': 3,
-    'presentation/flows/ShadowFlow.ts#ShadowFlow': 168,
+    'presentation/flows/ShadowFlow.ts#ShadowFlow': 8,
     'presentation/flows/SkyCompositeFlow.ts#SkyCompositeFlow': 11,
     'presentation/flows/SkyOverflowFlow.ts#SkyOverflowFlow': 2,
     'presentation/flows/SkyReactiveFlow.ts#SkyReactiveFlow': 8,
