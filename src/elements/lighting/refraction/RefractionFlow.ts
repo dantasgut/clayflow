@@ -620,12 +620,9 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
         // Em ladrilhos de 8 × 8 blocos (um grupo de 64 por ladrilho).
         this.strata = strata === undefined ? 0 : strata.width * strata.height;
         const rays = c.bound.slots.rays?.resource as RayScene | undefined;
-        const cameraSlot = this.cameraSlot(c);
-        // A refração dos transmissivos ou o reflexo dos opacos lisos (a fila só leva os pedidos do caminho ligado).
-        this.tracing =
-            (refraction.enabled || refraction.reflection)
-            && rays !== undefined
-            && cameraSlot !== undefined;
+        // A refração dos transmissivos ou o reflexo dos opacos lisos (a fila só leva os pedidos do caminho ligado). A
+        // câmera ativa é do uniform dela (`active_camera`): o estágio não a resolve.
+        this.tracing = (refraction.enabled || refraction.reflection) && rays !== undefined;
         if (rays !== undefined) {
             // As luzes nos acertos: o pool existe mesmo sem nenhuma luz na cena (só emissores ou só o céu).
             this.resources.ensurePool(Light.schema);
@@ -637,7 +634,7 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
             this.gradient = GRADIENT.id;
             c.prepare(GRADIENT);
         }
-        this.writeParams(c, refraction, cameraSlot ?? 0);
+        this.writeParams(c, refraction);
     }
 
     /**
@@ -773,21 +770,10 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
         }
     }
 
-    /**
-     * O uniform da refração: a câmera ativa e as luzes, só quando mudam. O quadro e o tempo vêm do relógio da cena
-     * (`time.frame`, `time.simulated`) e os quadros desde o corte, das matrizes da câmera — nada disso passa por aqui.
-     */
-    private writeParams(_c: Ctx, refraction: Refraction, cameraSlot: number): void {
+    /** O uniform da refração: as luzes, só quando mudam. O quadro, o tempo e a câmera ativa não passam por aqui. */
+    private writeParams(_c: Ctx, refraction: Refraction): void {
         const d = refraction.data;
         const lights = this.resources.poolCount(Light.schema.name);
-        if (d.camera_slot !== cameraSlot) d.camera_slot = cameraSlot;
         if (d.light_count !== lights) d.light_count = lights;
-    }
-
-    /** Slot da câmera ativa no pool das matrizes. */
-    private cameraSlot(c: Ctx): number | undefined {
-        const camera = c.bound.slots.camera?.resource;
-        const id = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        return id === undefined ? undefined : c.bound.slots.cameras?.slotOf(id);
     }
 }

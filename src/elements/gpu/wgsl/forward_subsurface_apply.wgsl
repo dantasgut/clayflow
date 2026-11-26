@@ -11,7 +11,7 @@
 
 @fragment
 fn fs_subsurface_apply(in: VsOut) -> ForwardOut {
-    let cam = cameras[forward_frame.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let ahead = dot(in.world_position - cam.position.xyz, -normalize(cam.inverseView[2].xyz));
     // A superfície na janela: a variação da distância em dois pixels e a precisão do alfa de 16 bits.
     let tolerance = 3.0 * fwidth(ahead) + 2e-3 * ahead;

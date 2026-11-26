@@ -32,7 +32,7 @@ fn vs_main(@builtin(vertex_index) index: u32, @builtin(instance_index) instance:
     let m = point_vertices[point];
     let r = renderables[draw_visible[instance]];
     let material = materials[r.materialSlot];
-    let camera = cameras[forward_frame.cameraSlot];
+    let camera = cameras[active_camera.slot];
     let local = vec3f(m.px, m.py, m.pz);
     out.corner = corner;
     out.material_slot = r.materialSlot;
@@ -79,7 +79,7 @@ fn fs_main(in: DiffuseOut) -> @location(0) vec4f {
     let r2 = dot(in.corner, in.corner);
     if (r2 > 1.0) { discard; }
     let material = materials[in.material_slot];
-    let camera = cameras[forward_frame.cameraSlot];
+    let camera = cameras[active_camera.slot];
     let n_view = vec3f(in.corner, sqrt(1.0 - r2));
     let n = normalize(mat3x3f(camera.inverseView[0].xyz, camera.inverseView[1].xyz, camera.inverseView[2].xyz) * n_view);
     let radius = material.radii[u32(clamp(in.kind, 0.0, 2.0))];

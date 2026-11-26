@@ -34,7 +34,7 @@ fn gi_screen_tap(t: vec2i, p: vec3f, n: vec3f, tolerance: f32) -> GiScreenTap {
  */
 fn gi_screen_irradiance(p: vec3f, n: vec3f) -> vec4f {
     if (gi.screen1.z == 0u) { return vec4f(0.0); }
-    let cam = cameras[gi.screen.w];
+    let cam = cameras[active_camera.slot];
     let clip = cam.viewProjection * vec4f(p, 1.0);
     if (clip.w <= 0.0) { return vec4f(0.0); }
     let ndc = clip.xy / clip.w;

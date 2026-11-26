@@ -46,7 +46,7 @@ fn vs_main(
     let r = renderables[draw_visible[instance]];
     let w = worlds[r.transformSlot];
     let world = w.world * vec4<f32>(in.position, 1.0);
-    out.clip_position = camera_clip(forward_frame.cameraSlot, world);
+    out.clip_position = camera_clip(active_camera.slot, world);
     out.world_position = world.xyz;
     out.object_position = in.position;
     out.world_normal = w.normal * in.normal;
@@ -54,7 +54,7 @@ fn vs_main(
     out.uv = in.uv;
     out.fn_slot = r.fnSlot;
     out.origin = w.world[3].xyz;
-    let cam = cameras[forward_frame.cameraSlot];
+    let cam = cameras[active_camera.slot];
     out.motion_current = cam.unjitteredViewProjection * world;
     out.motion_previous = cam.previousViewProjection * (previous_worlds[r.transformSlot].world * vec4<f32>(in.previous_position, 1.0));
     if (r.diffSlot != NONE) {
@@ -128,7 +128,7 @@ fn forward_surface(in: VsOut, front: bool) -> ForwardSurface {
     // sobre a faceta é levado ao plano tangente ao longo do raio de visão (s = Δp − v (Δp · n) / (v · n), com v · n
     // preso em 0,05) e resolvido nas tangentes do uv sem a componente normal. Sem relevo, a faceta já está no plano
     // tangente e nada muda.
-    let to_eye = forward_view_dir(cameras[forward_frame.cameraSlot], in.world_position);
+    let to_eye = forward_view_dir(cameras[active_camera.slot], in.world_position);
     let facing = dot(to_eye, n);
     let facing_inv = select(-1.0, 1.0, facing >= 0.0) / max(abs(facing), 0.05);
     let step_x = dpdx_world - to_eye * (dot(dpdx_world, n) * facing_inv);
@@ -180,7 +180,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> ForwardOut {
     let surface = forward_surface(in, front);
     let n = surface.n;
     let c = surface.c;
-    let v = forward_view_dir(cameras[forward_frame.cameraSlot], in.world_position);
+    let v = forward_view_dir(cameras[active_camera.slot], in.world_position);
     let direct = scene_direct_lighting(c, in.world_position, n, v);
     let lit = direct + scene_indirect_lighting(c, in.world_position, n, v);
     let color = lit + closure_emitted(c, n, v);

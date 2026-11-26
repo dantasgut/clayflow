@@ -32,7 +32,7 @@ fn refraction_neighbor_gap(hit: vec4f, q: vec2u) -> f32 {
  */
 fn refraction_footprint(px: vec2u, hit: vec4f) -> f32 {
     let last = vec2u(textureDimensions(refraction_hit)) - 1u;
-    let footprint = pixel_footprint(refraction.camera_slot, vec2f(last + 1u), hit.xyz);
+    let footprint = pixel_footprint(active_camera.slot, vec2f(last + 1u), hit.xyz);
     return max(footprint, max(refraction_neighbor_gap(hit, min(px + vec2u(1u, 0u), last)),
         refraction_neighbor_gap(hit, min(px + vec2u(0u, 1u), last))));
 }

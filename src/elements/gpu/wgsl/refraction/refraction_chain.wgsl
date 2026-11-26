@@ -208,7 +208,7 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         }
         let pixel = textureLoad(refraction_queue_in, vec2u(q % size.x, q / size.x), 0).x;
         let px = vec2u(pixel % size.x, pixel / size.x);
-        let ray = camera_ray(refraction.camera_slot, vec2f(px) + 0.5, vec2f(size));
+        let ray = camera_ray(active_camera.slot, vec2f(px) + 0.5, vec2f(size));
         // O raio começa pouco antes da interface pedida no pixel (a distância dela no pedido; a margem cobre a diferença
         // entre a malha desenhada e a superfície que a marcha acha): o espaço vazio até ela não é atravessado.
         let request = textureLoad(refraction_request, px, 0);
@@ -220,7 +220,7 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         p.pixel = pixel;
         p.alive = 1u;
         // O ângulo do pixel (entre os raios dele e do vizinho): a medida da separação dos canais da dispersão.
-        let side = camera_ray(refraction.camera_slot, vec2f(px) + vec2f(1.5, 0.5), vec2f(size));
+        let side = camera_ray(active_camera.slot, vec2f(px) + vec2f(1.5, 0.5), vec2f(size));
         p.spread = length(side.dir - ray.dir);
         p.travelled = start;
         p.origin = ray.origin + ray.dir * start;
@@ -833,7 +833,7 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
         var escapes: array<RefractionEscape, REFRACTION_CHAIN_SLOTS>;
         var escaped = vec3f(0.0);
         var exact = vec3f(0.0);
-        let anchor = cameras[refraction.camera_slot].position.xyz;
+        let anchor = cameras[active_camera.slot].position.xyz;
         for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
             let p = refraction_paths[REFRACTION_CHAIN_SLOTS * i + k];
             if (p.pixel == NONE) { continue; }
@@ -939,7 +939,7 @@ fn refraction_escape_light(o: vec3f, d: vec3f) -> vec3f {
 
 /** A luz dos caminhos sem sorteio do registro em `at` com as luzes de agora: a que fica mais a de cada fim que escapa. */
 fn refraction_ends_light(at: u32) -> vec3f {
-    let anchor = cameras[refraction.camera_slot].position.xyz;
+    let anchor = cameras[active_camera.slot].position.xyz;
     var sum = refraction_ends_rest(at);
     for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
         let e = refraction_ends_get(at, k);
@@ -967,7 +967,7 @@ fn refraction_lights_changed() -> bool {
 
 /** A câmera da refração não se moveu desde o quadro anterior (a vista-projeção sem o deslocamento da amostra igual)? */
 fn refraction_camera_still() -> bool {
-    let cam = cameras[refraction.camera_slot];
+    let cam = cameras[active_camera.slot];
     var change = 0.0;
     var scale = 0.0;
     for (var c = 0u; c < 4u; c++) {
@@ -1054,7 +1054,7 @@ const REFRACTION_KEEP_DRIFT: f32 = 3.0;
  * ondulada parada). Sem traçado do mesmo objeto em volta, não se sabe: não mudou.
  */
 fn refraction_block_changed(rep: vec2u, size: vec2u, end: vec4f, request: vec2u, scale: f32) -> bool {
-    let now = vec2f(rep) + 0.5 + cameras[refraction.camera_slot].jitter.zw;
+    let now = vec2f(rep) + 0.5 + cameras[active_camera.slot].jitter.zw;
     let id = min(bitcast<u32>(end.w), 0xFFFFFu);
     let d = bitcast<f32>(request.x);
     // As duas amostras mais perto: (a distância na tela, se o ponto dela discorda do de agora).
@@ -1245,7 +1245,7 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
     // O traçado de agora do pixel (em xadrez, o bloco pode ser do quadro anterior: o traçado já foi guardado).
     if (own_traced && own_block.tag.x == time.frame) {
         textureStore(refraction_trace_out, q, vec4u(bitcast<vec3u>(own_block.end.xyz),
-            refraction_trace_tag(bitcast<u32>(own_block.end.w), cameras[refraction.camera_slot].jitter.zw,
+            refraction_trace_tag(bitcast<u32>(own_block.end.w), cameras[active_camera.slot].jitter.zw,
                 own_block.change > 0.5)));
     }
     // O representante fica com o valor exato dele quando nada em volta se moveu. Com movimento, os 3 pixels do bloco que
@@ -1276,7 +1276,7 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
     // distância em um pixel (a câmera que se move anda vários por quadro); sem ele, qualquer mudança é movimento (a água
     // que ondula muda a distância sem andar um pixel).
     let ds = bitcast<f32>(stamp.y);
-    let jittered = any(cameras[refraction.camera_slot].jitter.zw != vec2f(0.0));
+    let jittered = any(cameras[active_camera.slot].jitter.zw != vec2f(0.0));
     let tolerance = select(0.0, refraction_pixel_depth_step(q, size, own.y, d), jittered) + 1e-4 * d;
     // Em xadrez (Opção B2) a volta do representante pelo bloco é mais longa (a vez e a fase giram por ciclo).
     let stamp_frames = select(REFRACTION_STAMP_FRAMES, REFRACTION_STAMP_FRAMES_CHECKER, refraction.checkerboard != 0u);

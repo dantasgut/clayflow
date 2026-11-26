@@ -713,14 +713,14 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             }
         }
         this.syncTrace(c, c.bound.slots.rays.resource as RayScene);
-        const cameraSlot = this.cameraSlot(c);
+        // A câmera ativa é do uniform dela (`active_camera`): o estágio só vê se há uma.
         this.screenActive =
             d.enabled
             && d.lightPath
             && d.screenGather
-            && cameraSlot !== undefined
+            && c.bound.slots.camera !== undefined
             && sizes.tilesX > 0;
-        this.writeParams(c, gi, sizes, cameraSlot ?? 0);
+        this.writeParams(c, gi, sizes);
         // Desligada pela autoria ou nos caminhos de luz do `Renderer` (T079): nada roda.
         this.active = d.enabled && d.lightPath;
     }
@@ -820,7 +820,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     }
 
     /** O uniform do quadro: cascatas na câmera, raios, ajuste, rebatimentos, rotação e tempo. */
-    private writeParams(c: Ctx, gi: GlobalIllumination, sizes: Sizes, cameraSlot: number): void {
+    private writeParams(c: Ctx, gi: GlobalIllumination, sizes: Sizes): void {
         const d = gi.data;
         // Os passes do filtro à-trous: o passo, a metade lida, a escrita e o último (escreve a textura do desenho).
         FILTER_STEPS.forEach((step, k) => {
@@ -874,7 +874,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
                 rotation2: rotation[2]!,
                 extra: [1, 0, 0, time],
                 counts: [this.resources.poolCount(Light.schema.name), 0, 0, 0],
-                screen: [sizes.tilesX, sizes.tilesY, sizes.screenRays, cameraSlot],
+                screen: [sizes.tilesX, sizes.tilesY, sizes.screenRays, 0],
                 screen1: [
                     Math.round(1 / d.screenFraction),
                     sizes.refine,
@@ -921,13 +921,6 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         const changed = this.sceneChanged ? 1 : 0;
         this.sceneChanged = false;
         return changed;
-    }
-
-    /** Slot da câmera ativa no pool `CameraMatrices` (sem câmera, nenhum). */
-    private cameraSlot(c: Ctx): number | undefined {
-        const camera = c.bound.slots.camera?.resource;
-        const id = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        return id === undefined ? undefined : c.bound.slots.cameras?.slotOf(id);
     }
 
     /** Posição de mundo da câmera ativa (o `Transform` da entidade dela). */

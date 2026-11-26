@@ -22,7 +22,7 @@ fn fs_reflection_request(in: VsOut, @builtin(front_facing) front: bool) -> Refle
     // A normal da face (do triângulo, não a interpolada): o raio parte por fora da malha de verdade.
     let facet = cross(dpdx(in.world_position), dpdy(in.world_position));
     let hidden = in.clip_position.z > textureLoad(scene_depth, vec2i(in.clip_position.xy), 0) + 2.0 * slope + 1e-6;
-    let cam = cameras[forward_frame.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let v = forward_view_dir(cam, in.world_position);
     let weight = closure_reflected(surface.c, surface.n, v) * scene_fog(in.world_position).transmittance;
     if (hidden || all(weight <= vec3f(1e-4))) { discard; }

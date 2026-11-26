@@ -176,7 +176,6 @@ export function shadowViewSlots(
 export const ShadowRequestParamsSchema = new StructSchema(
     'ShadowRequestParams',
     {
-        cameraSlot: FieldType.u32,
         viewSpan: FieldType.u32,
         liveMask: FieldType.u32,
         stripWords: FieldType.u32,
@@ -221,13 +220,13 @@ export const PresentationParamsSchema = new StructSchema(
 );
 
 /**
- * Parâmetros da resolução temporal (spec 034): slot da câmera ativa no pool `CameraMatrices` e o modo (1 temporal,
+ * Parâmetros da resolução temporal (spec 034; a câmera ativa é `active_camera`): o modo (1 temporal,
  * 3 acumulação).
  */
 export const TemporalResolveParamsSchema = new StructSchema(
     'TemporalResolveParams',
     {
-        cameraSlot: FieldType.u32,
+        _pad2: FieldType.u32,
         mode: FieldType.u32,
         _pad0: FieldType.u32,
         _pad1: FieldType.u32,
@@ -251,7 +250,7 @@ export const UiQuadSchema = new StructSchema('UiQuad', {
 });
 
 /**
- * Parâmetros do descarte do desenho principal no quadro (spec 034, T060d): `counts` = (slot da câmera ativa, posições da
+ * Parâmetros do descarte do desenho principal no quadro (spec 034, T060d): `counts` = (0 — a câmera ativa é `active_camera` —, posições da
  * lista de instâncias, grupos, bits — o descarte ligado, a hierarquia do quadro anterior valendo); `hzb` = (lados do
  * nível 0, níveis, 0).
  */

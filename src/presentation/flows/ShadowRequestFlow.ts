@@ -156,13 +156,10 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
             const matrix = s.matrices.slotOf(live.entity);
             if (matrix !== undefined) slots.set(live.view, { slot: matrix, face: live.face });
         }
-        const camera = s.camera?.resource;
-        const cameraId = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        const cameraSlot = cameraId === undefined ? undefined : s.cameras?.slotOf(cameraId);
-        this.active = sceneDepth !== undefined && slots.size > 0 && cameraSlot !== undefined;
+        // A câmera ativa é do uniform dela (`active_camera`): o estágio só vê se há uma.
+        this.active = sceneDepth !== undefined && slots.size > 0 && s.camera !== undefined;
         if (!this.active || sceneDepth === undefined) return;
         const values = {
-            cameraSlot,
             stripWords: atlas.data.stripRequestWords,
             ...shadowViewSlots(slots),
         };

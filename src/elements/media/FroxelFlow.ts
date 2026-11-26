@@ -251,12 +251,13 @@ export class FroxelFlow extends Flow<FroxelSlots, 'idle'> {
     private prepare(c: Ctx): void {
         const froxels = c.bound.slots.froxels.resource as Froxels;
         const fogs = c.bound.slots.fogs.entries;
-        const cameraSlot = this.cameraSlot(c);
+        // A câmera ativa é do uniform dela (`active_camera`): o estágio só vê se há uma.
+        const hasCamera = c.bound.slots.camera !== undefined;
         const sky = c.bound.slots.sky?.resource as Sky | undefined;
         // A atmosfera como meio (R21): com a tabela da câmera ativa escrita (o `SkyAerialFlow`, depois da grade nesta fase).
-        const medium = sky !== undefined && sky.aerial && cameraSlot !== undefined;
+        const medium = sky !== undefined && sky.aerial && hasCamera;
         this.fogCount = fogs.length;
-        this.active = (fogs.length > 0 || medium) && cameraSlot !== undefined;
+        this.active = (fogs.length > 0 || medium) && hasCamera;
         // As grades sob demanda: alocadas com a primeira névoa (ou o meio), antes de as contribuições lerem.
         if (fogs.length > 0 || medium)
             for (const id of GRIDS) this.resources.ensureAllocated(froxels, id);
@@ -304,12 +305,11 @@ export class FroxelFlow extends Flow<FroxelSlots, 'idle'> {
             fogs.map((e) => e.get(FogVolume)),
         );
         this.writeMedia(froxels, fogs);
-        if (cameraSlot !== undefined)
+        if (hasCamera)
             this.writeParams(
                 c,
                 froxels,
                 fogs.map((e) => e.get(FogVolume)),
-                cameraSlot,
                 medium ? sky.mediumRange : 0,
             );
     }
@@ -424,13 +424,7 @@ export class FroxelFlow extends Flow<FroxelSlots, 'idle'> {
      * O uniform do quadro: a grade e a câmera, as fatias até o volume mais distante (e, com o meio contínuo, até o alcance
      * dele, `range` m: a profundidade da vista da última fatia), o jitter e as contagens.
      */
-    private writeParams(
-        c: Ctx,
-        froxels: Froxels,
-        fogs: readonly FogVolume[],
-        cameraSlot: number,
-        range: number,
-    ): void {
+    private writeParams(c: Ctx, froxels: Froxels, fogs: readonly FogVolume[], range: number): void {
         const camera = c.bound.slots.camera?.resource as Camera | undefined;
         const eye = this.cameraPosition(c);
         let far = FROXEL_NEAR * 4;
@@ -461,7 +455,7 @@ export class FroxelFlow extends Flow<FroxelSlots, 'idle'> {
         const time = (c.bound.slots.time?.resource as Time | undefined)?.simulated ?? 0;
         froxels.data.params = [
             {
-                grid: [froxels.grid[0], froxels.grid[1], froxels.grid[2], cameraSlot],
+                grid: [froxels.grid[0], froxels.grid[1], froxels.grid[2], 0],
                 depth: [FROXEL_NEAR, far, Math.log(far / FROXEL_NEAR), this.active ? 1 : 0],
                 frame: [halton(n, 2), halton(n, 3), halton(n, 5), time],
                 // w: bit 0, o histórico vale; bit 1, o alcance do quadro anterior foi escrito (spec 041, R21).
@@ -473,13 +467,6 @@ export class FroxelFlow extends Flow<FroxelSlots, 'idle'> {
                 ],
             },
         ];
-    }
-
-    /** Slot da câmera ativa no pool `CameraMatrices` (sem câmera, nenhum). */
-    private cameraSlot(c: Ctx): number | undefined {
-        const camera = c.bound.slots.camera?.resource;
-        const id = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        return id === undefined ? undefined : c.bound.slots.cameras?.slotOf(id);
     }
 
     /** Posição de mundo da câmera ativa (o `Transform` da entidade dela). */

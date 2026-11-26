@@ -83,6 +83,17 @@ export class Camera extends Entity<CameraData> implements Resource {
         cut: FieldType.u32,
     });
 
+    /**
+     * A câmera ativa da cena para os shaders (spec 042): o slot dela nos pools `Camera` e `CameraMatrices`. Um uniform
+     * por câmera; o resolver `Camera.view` liga o da primeira câmera da cena — a mesma regra do slot `camera` dos
+     * estágios. É o único lugar de onde um shader tira a câmera ativa.
+     */
+    static readonly viewSchema = new StructSchema(
+        'CameraView',
+        { slot: FieldType.u32, _pad0: FieldType.u32, _pad1: FieldType.u32, _pad2: FieldType.u32 },
+        { addressSpace: 'uniform' },
+    );
+
     /** Produto do `CameraFlow`, só na GPU (pool `CameraMatrices`, mesmo slot da câmera). */
     static readonly matricesSchema = new StructSchema('CameraMatrices', {
         view: FieldType.mat4x4f,
@@ -135,7 +146,10 @@ export class Camera extends Entity<CameraData> implements Resource {
         this.data.cut = (this.data.cut + 1) >>> 0;
     }
 
-    /** Parâmetros (CPU envia a cada mutação) + matrizes (produzidas só pela GPU). */
+    /**
+     * Parâmetros (CPU envia a cada mutação) + matrizes (produzidas só pela GPU) + o slot da câmera nos pools (`view`,
+     * escrito pelo estágio da câmera quando as câmeras ou os pools mudam).
+     */
     getDescriptors(): readonly GPUDescriptor[] {
         return [
             { id: 'camera', role: 'storage-ro', storage: 'pool', schema: Camera.schema },
@@ -146,6 +160,7 @@ export class Camera extends Entity<CameraData> implements Resource {
                 schema: Camera.matricesSchema,
                 upload: 'never',
             },
+            { id: 'view', role: 'uniform', schema: Camera.viewSchema, upload: 'never' },
         ];
     }
 

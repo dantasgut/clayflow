@@ -16,8 +16,7 @@ import {
 import { areaShadowRead } from './shaders';
 
 interface AreaShadowData extends Record<string, unknown> {
-    /** O slot da câmera com que a saída foi calculada (pool das matrizes). */
-    camera: number;
+    _pad1: number;
     /** Luzes de área com sombra vivas. */
     count: number;
     history_max: number;
@@ -44,7 +43,7 @@ export class AreaShadow extends Entity<AreaShadowData> implements Resource {
 
     constructor() {
         super();
-        this.data = { camera: 0, count: 0, history_max: AREA_SHADOW_HISTORY, _pad0: 0 };
+        this.data = { _pad1: 0, count: 0, history_max: AREA_SHADOW_HISTORY, _pad0: 0 };
     }
 
     /** As luzes de área com sombra, na ordem dos canais. */

@@ -3,7 +3,7 @@ import type { BindablePoint } from '../../../scene/shaders/bindPoints';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
 import { slot } from '../../../scene/flows/slots';
-import { camerasResource } from '../../scene/resources';
+import { activeCameraResource, camerasResource } from '../../scene/resources';
 import { cameraSpace } from '../../scene/flows/shaders';
 import {
     sky,
@@ -1039,7 +1039,7 @@ export const cloudWeather = wgslModule({
 export const cloudWeatherGrid = wgslModule({
     name: 'cloud_weather_grid',
     source: cloudWeatherGridSource,
-    requires: [cloudParamsResource, camerasResource, xformRigid],
+    requires: [activeCameraResource, cloudParamsResource, camerasResource, xformRigid],
 });
 
 /** O vento das nuvens pelo quadrado do tempo (R19), no lugar `cloud_wind_at`. */
@@ -1096,6 +1096,7 @@ export const cloudWeatherKernel = wgslModule({
     name: 'cloud_weather_map',
     source: cloudWeatherMapSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         cloudParamsResource,
         camerasResource,
@@ -1142,6 +1143,7 @@ const cloudShadowBase = wgslModule({
     name: 'cloud_shadow',
     source: cloudShadowSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         CLOUD_SHADOW_PAGE_GROUP.module,
         CLOUD_SHADOW_DRAW_ROWS.module,
@@ -1202,6 +1204,7 @@ const marchRay = {
         name: 'cloud_march_ray',
         source: cloudMarchRaySource,
         requires: [
+            activeCameraResource,
             bayer,
             sceneDepth.single,
             cameraSpace,
@@ -1214,6 +1217,7 @@ const marchRay = {
         name: 'cloud_march_ray_ms',
         source: cloudMarchRaySource,
         requires: [
+            activeCameraResource,
             bayer,
             sceneDepth.multisampled,
             cameraSpace,
@@ -1230,6 +1234,7 @@ const marchModule = (ms: boolean): WgslModule =>
             name: ms ? 'cloud_march_ms' : 'cloud_march',
             source: cloudMarchSource,
             requires: [
+                activeCameraResource,
                 WORKGROUP_SIZE.module,
                 ms ? marchRay.multisampled : marchRay.single,
                 cloudIntegrate,
@@ -1346,12 +1351,12 @@ export const cloudReconstructKernel = {
     single: wgslModule({
         name: 'cloud_reconstruct',
         source: cloudReconstructSource,
-        requires: [...reconstructRequires, sceneDepth.single],
+        requires: [activeCameraResource, ...reconstructRequires, sceneDepth.single],
     }),
     multisampled: wgslModule({
         name: 'cloud_reconstruct_ms',
         source: cloudReconstructSource,
-        requires: [...reconstructRequires, sceneDepth.multisampled],
+        requires: [activeCameraResource, ...reconstructRequires, sceneDepth.multisampled],
     }),
 } as const;
 
@@ -1423,6 +1428,7 @@ export const cloudUpsampleKernel = {
         name: 'cloud_upsample',
         source: cloudUpsampleSource,
         requires: [
+            activeCameraResource,
             cloudCommon,
             bayer,
             sceneLimit,
@@ -1445,6 +1451,7 @@ export const cloudUpsampleKernel = {
         name: 'cloud_upsample_ms',
         source: cloudUpsampleSource,
         requires: [
+            activeCameraResource,
             cloudCommon,
             bayer,
             sceneLimit,
@@ -1470,6 +1477,7 @@ export const cloudScatterKernel = wgslModule({
     name: 'cloud_scatter',
     source: cloudScatterSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         constants,
         random,

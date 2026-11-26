@@ -15,7 +15,7 @@
 fn froxel_integrate_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     let dims = froxels.grid.xyz;
-    let cam = cameras[froxels.grid.w];
+    let cam = cameras[active_camera.slot];
     if (i >= dims.x * dims.y) { return; }
     let cell = vec2u(i % dims.x, i / dims.x);
     let uv = (vec2f(cell) + 0.5) / vec2f(dims.xy);

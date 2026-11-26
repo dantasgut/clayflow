@@ -3,6 +3,6 @@
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn shadow_matrix_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    let c = shadow_cameras[shadow_params.cameraSlot];
+    let c = shadow_cameras[active_camera.slot];
     shadow_matrix_write(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, c.position.xyz, c.viewProjection);
 }

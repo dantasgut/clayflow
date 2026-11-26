@@ -70,8 +70,7 @@ export interface SkyData {
     sunDisk: number;
     /** 1 com uma `CloudLayer` na cena: o ambiente dos raios lê `sky_cover` (spec 041). */
     cover: number;
-    /** Slot da câmera ativa (a tabela da perspectiva aérea). */
-    cameraSlot: number;
+    _pad0: number;
     /**
      * 1 quando o céu ilumina as superfícies (sem iluminação global na cena: a luz do céu no lugar do hemisfério, spec
      * 041); fora do uniforme, escrito só quando muda.
@@ -150,7 +149,7 @@ export class Sky extends Entity<SkyData> implements Resource {
             sunSlot: NONE.value,
             sunDisk: values.sunDisk === false ? 0 : 1,
             cover: 0,
-            cameraSlot: 0,
+            _pad0: 0,
             ambient: 0,
             aerial: 0,
             shadowed: 0,

@@ -34,7 +34,7 @@ fn refraction_block_requested(p: vec2u, size: vec2u) -> bool {
  */
 fn refraction_block_rep(p: vec2u, size: vec2u) -> vec3u {
     let corner = p & vec2u(~1u);
-    let f = u32(cameras[refraction.camera_slot].history.y);
+    let f = u32(cameras[active_camera.slot].history.y);
     let plain = 3u * f + f / 16u + f / 64u;
     let checker = 2u * f + f / 2u + f / 8u + f / 64u;
     let start = select(plain, checker, refraction.checkerboard != 0u) % 4u;
@@ -52,7 +52,7 @@ fn refraction_block_rep(p: vec2u, size: vec2u) -> vec3u {
 fn refraction_block_turn(p: vec2u) -> bool {
     if (refraction.checkerboard == 0u) { return true; }
     let b = p / 2u;
-    let f = u32(cameras[refraction.camera_slot].history.y);
+    let f = u32(cameras[active_camera.slot].history.y);
     return ((b.x + b.y + f + f / 8u) & 1u) == 0u;
 }
 

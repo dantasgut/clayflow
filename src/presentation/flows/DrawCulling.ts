@@ -104,8 +104,6 @@ export interface CullGroup {
 
 /** O que o quadro pede ao descarte. */
 export interface CullFrame {
-    /** Slot da câmera ativa no pool das matrizes. */
-    readonly cameraSlot: number;
     /** O descarte vale (a projeção da câmera é a `viewProjection`: sem função de projeção). */
     readonly enabled: boolean;
     /** A profundidade da cena (o nível 0 da hierarquia) e se tem amostras. */
@@ -344,7 +342,7 @@ export class DrawCulling implements WorkPart {
         this.continuousNow = this.enabledNow && hzb?.age(1) === 1 && stats?.age(1) === 1;
         this.instances = instances;
         this.chooseMode();
-        this.writeParams(frame.cameraSlot);
+        this.writeParams();
         if (this.mode === 'direct') this.writeDirectArgs();
         return true;
     }
@@ -855,10 +853,10 @@ export class DrawCulling implements WorkPart {
     }
 
     /** Os parâmetros do quadro, escritos quando mudam. */
-    private writeParams(cameraSlot: number): void {
+    private writeParams(): void {
         const flags = (this.enabledNow ? ENABLED : 0) | (this.continuousNow ? CONTINUOUS : 0);
         const values = {
-            counts: [cameraSlot, this.slotCount, this.groups.length, flags],
+            counts: [0, this.slotCount, this.groups.length, flags],
             hzb: [HZB_WIDTH, HZB_HEIGHT, hzbLevels(), 0],
         };
         const key = JSON.stringify(values);

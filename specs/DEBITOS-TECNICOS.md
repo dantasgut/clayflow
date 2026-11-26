@@ -29,7 +29,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **47 processam na CPU por quadro**, somando **3050 construções** (eram 3203 antes das
+50 estágios lidos; **47 processam na CPU por quadro**, somando **3037 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `DebugFlow` e a base `RenderFlow`.
 
@@ -37,13 +37,13 @@ primeiras correções; o que só roda quando um evento marcou o estágio — `if
 | ----------------------------- | ------------------------------------------------------- | ---------------------- |
 | `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 267                    |
 | `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 231                    |
-| `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 207                    |
+| `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 205                    |
 | `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 168                    |
 | `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 160                    |
 | `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 156                    |
-| `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 139                    |
-| `CloudNoiseFlow`              | `src/elements/media/clouds/CloudNoiseFlow.ts`           | 130                    |
-| `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 126                    |
+| `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 138                    |
+| `CloudNoiseFlow`              | `src/elements/media/clouds/CloudNoiseFlow.ts`           | 129                    |
+| `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 125                    |
 | `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
 | `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 119                    |
 | `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 119                    |
@@ -52,18 +52,18 @@ primeiras correções; o que só roda quando um evento marcou o estágio — `if
 | `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 99                     |
 | `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 96                     |
 | `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 94                     |
-| `FroxelFlow`                  | `src/elements/media/FroxelFlow.ts`                      | 78                     |
-| `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 70                     |
+| `FroxelFlow`                  | `src/elements/media/FroxelFlow.ts`                      | 77                     |
+| `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 68                     |
 | `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 67                     |
-| `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 56                     |
+| `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 55                     |
 | `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 49                     |
 | `CloudFlow`                   | `src/elements/media/clouds/CloudFlow.ts`                | 32                     |
 | `CloudLightFlow`              | `src/elements/media/clouds/CloudLightFlow.ts`           | 30                     |
 | `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
-| `ShadowMatrixFlow`            | `src/elements/scene/flows/ShadowMatrixFlow.ts`          | 20                     |
+| `ShadowMatrixFlow`            | `src/elements/scene/flows/ShadowMatrixFlow.ts`          | 19                     |
 | `SkyFlow`                     | `src/elements/scene/sky/SkyFlow.ts`                     | 18                     |
-| `AreaShadowFlow`              | `src/presentation/flows/AreaShadowFlow.ts`              | 18                     |
-| `ShadowRequestFlow`           | `src/presentation/flows/ShadowRequestFlow.ts`           | 13                     |
+| `AreaShadowFlow`              | `src/presentation/flows/AreaShadowFlow.ts`              | 17                     |
+| `ShadowRequestFlow`           | `src/presentation/flows/ShadowRequestFlow.ts`           | 12                     |
 | `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 12                     |
 | `RefractionDenoiseFlow`       | `src/presentation/flows/RefractionDenoiseFlow.ts`       | 12                     |
 | `TransformFlow`               | `src/elements/scene/flows/TransformFlow.ts`             | 11                     |
@@ -71,7 +71,7 @@ primeiras correções; o que só roda quando um evento marcou o estágio — `if
 | `SkyCompositeFlow`            | `src/presentation/flows/SkyCompositeFlow.ts`            | 11                     |
 | `RefractionCompositeFlow`     | `src/presentation/flows/RefractionCompositeFlow.ts`     | 10                     |
 | `SkyReactiveFlow`             | `src/presentation/flows/SkyReactiveFlow.ts`             | 8                      |
-| `SkyAerialFlow`               | `src/elements/scene/sky/SkyAerialFlow.ts`               | 8                      |
+| `SkyAerialFlow`               | `src/elements/scene/sky/SkyAerialFlow.ts`               | 7                      |
 | `FroxelReachFlow`             | `src/presentation/flows/FroxelReachFlow.ts`             | 7                      |
 | `GraphFlow`                   | `src/scene/graph/GraphFlow.ts`                          | 6                      |
 | `MotionHistoryFlow`           | `src/elements/scene/flows/MotionHistoryFlow.ts`         | 4                      |
@@ -143,8 +143,9 @@ e `PostFlow`.
    `CameraFlow`, `AreaShadowFlow`, `RefractionFlow`, `CausticsFlow`, `FroxelFlow`, `DiffuseFlow`, `DrawCulling`.
 2. **Mudança detectada por texto na CPU** (`JSON.stringify`, `join`, chaves guardadas em campo privado), em vez de
    evento ou de série temporal: cerca de dez estágios.
-3. **A câmera ativa resolvida em cada estágio, todo quadro**, e a posição dela lida do `Transform` na CPU (11
-   estágios). Com a câmera movida por hierarquia ou por função essa posição pode não ser a de mundo — por conferir.
+3. **A posição da câmera ativa lida do `Transform` na CPU** (`ProbeFlow`, `FroxelFlow`, `CloudNoiseFlow`). Com a câmera
+   movida por hierarquia ou por função essa posição pode não ser a de mundo — por conferir. (O slot da câmera ativa,
+   que cada estágio resolvia todo quadro, saiu: ver os corrigidos. Resta o da `SurfaceFlow`, que roda sem câmera.)
 4. **Estado guardado na CPU entre quadros** (contadores, valores anteriores, estado de simulação), que também contraria
    o princípio VII da constituição (a série temporal).
 
@@ -166,7 +167,12 @@ Corrigidos na 042 até aqui:
   (`camera_publish`, `CameraMatrices.history`), o corte como contagem (`Camera.cut()` soma um; nada na CPU o
   desliga), os parâmetros escritos só em evento — de 49 para 2 construções;
 - a refração: o quadro, o tempo e a origem da sequência saem do uniform e do estágio (o relógio da cena e os quadros
-  desde o corte das matrizes da câmera).
+  desde o corte das matrizes da câmera);
+- a câmera ativa num lugar só: cada `Camera` tem o uniform `view` com o próprio slot, escrito pelo estágio da câmera
+  por evento; o resolver `Camera.view` liga o da primeira câmera e os shaders leem `cameras[active_camera.slot]`
+  (`activeCameraResource`). Saiu o slot da câmera dos uniforms e do preparo por quadro da refração, da iluminação
+  global, do céu, da matriz e dos pedidos de sombra, da sombra de área, da névoa, das nuvens, do desenho, do descarte,
+  das partículas e do pós (51 shaders).
 
 ## D2. Código repetido sem reuso
 
@@ -186,7 +192,7 @@ funções.
 | A regra de escolher entre muitas luzes                      | 4             | `ray_direct`, o meio da GI, o meio da refração, a névoa                                              | 042 T062                                        |
 | A estrutura de páginas de "quanta luz chega aqui"           | 3             | a sombra dos opacos, a das nuvens, o mapa de luz da água                                             | 042 T085, T089, T090                            |
 | O contador de quadros na CPU                                | 8             | ver D1, causa 1                                                                                      | D1                                              |
-| A resolução da câmera ativa                                 | 11            | ver D1, causa 3                                                                                      | D1                                              |
+| A resolução da câmera ativa                                 | 1             | `SurfaceFlow` (adaptação sem câmera)                                                                 | D1                                              |
 | A detecção de mudança por texto                             | ~10           | ver D1, causa 2                                                                                      | D1                                              |
 | A média do céu e do chão                                    | 2             | `sky_ambient.wgsl`, `cloud_ambient.wgsl`                                                             | aberta                                          |
 | O integrando da atmosfera                                   | 3             | `sky_view`, `sky_aerial`, `scene/sky/points.ts`                                                      | aberta                                          |

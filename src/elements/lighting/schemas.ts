@@ -81,7 +81,7 @@ export const GlobalIlluminationSchema = new StructSchema(
         extra: FieldType.vec4f,
         /** (slots usados do pool `Light`, 0, 0, 0). */
         counts: FieldType.vec4u,
-        /** Coleta final na tela (R2 adendo): (ladrilhos em x, em y, raios por sonda de tela, slot da câmera ativa). */
+        /** Coleta final na tela (R2 adendo): (ladrilhos em x, em y, raios por sonda de tela, 0). A câmera ativa é `active_camera`. */
         screen: FieldType.vec4u,
         /** (período do rodízio das sondas de tela, refinamento — 2 com as sondas extras a meio ladrilho, 1 sem —, ligada, vagas das sondas extras). */
         screen1: FieldType.vec4u,

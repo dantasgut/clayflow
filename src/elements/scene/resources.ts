@@ -98,6 +98,18 @@ export const camerasResource = poolArenaReader({
 });
 
 /**
+ * A câmera ativa da cena (uniform `CameraView`, resolver `Camera.view`): `cameras[active_camera.slot]` são as matrizes
+ * dela. O único lugar de onde um shader tira a câmera ativa (spec 042); o estágio da câmera o escreve por evento.
+ */
+export const activeCameraResource = wgslResource({
+    name: 'active_camera',
+    binding: { uniform: true },
+    type: { schema: Camera.viewSchema },
+    frequency: 'frame',
+    provider: { consumer: 'Camera.view' },
+});
+
+/**
  * O relógio da cena (uniform `Time`, resolver `Time`): o quadro (`time.frame`), o tempo simulado
  * (`time.simulated`), a duração do quadro e os passos da física. O relógio único dos shaders (spec 042).
  */

@@ -98,7 +98,7 @@ struct TaaReprojection {
 }
 
 fn taa_reproject(pixel: vec2i, uv: vec2f) -> TaaReprojection {
-    let cam = cameras[taa_params.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let depth = textureLoad(taa_depth, pixel, 0);
     let ndc = uv_to_ndc(uv);
     let world_h = projective_inverse(cam.unjitteredViewProjection) * vec4f(ndc, depth, 1.0);
@@ -114,7 +114,7 @@ fn taa_reproject(pixel: vec2i, uv: vec2f) -> TaaReprojection {
 
 /** Distância da câmera ao ponto do pixel `pixel` (o centro dele, sem o deslocamento da amostra; no fundo, o plano distante). */
 fn taa_pixel_distance(pixel: vec2i, size: vec2f) -> f32 {
-    let cam = cameras[taa_params.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let q = clamp(pixel, vec2i(0), vec2i(size) - 1);
     let ndc = uv_to_ndc((vec2f(q) + 0.5) / size);
     let w = projective_inverse(cam.unjitteredViewProjection) * vec4f(ndc, textureLoad(taa_depth, q, 0), 1.0);
@@ -177,7 +177,7 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     let pixel = vec2i(in.clip_position.xy);
     let current = taa_finite(textureLoad(src_tex, pixel, 0).rgb);
     let light = textureLoad(taa_light, pixel, 0).rg;
-    let cam = cameras[taa_params.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let r = taa_reproject(pixel, in.uv);
     let depth = r.depth;
     // No fundo, o ponto no plano distante.

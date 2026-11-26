@@ -196,7 +196,7 @@ var<workgroup> cloud_scatter_wg_trans: atomic<u32>;
 
 /** A caixa (as sondas dos cantos) da página `p` toca o frustum da câmera? */
 fn cloud_scatter_visible(p: u32, size: vec3u) -> bool {
-    let vp = cameras[clouds.march.w].viewProjection;
+    let vp = cameras[active_camera.slot].viewProjection;
     let lo = cloud_scatter_page_origin(p, size);
     let hi = min(lo + vec3u(CLOUD_SCATTER_PAGE - 1u), size - 1u);
     var below = vec3u(0u);
@@ -355,7 +355,7 @@ fn cloud_scatter_panorama_change(lid: u32) -> f32 {
  * o transporte leva a grade de antes à de agora.
  */
 fn cloud_scatter_continues() -> bool {
-    let cam = cameras[clouds.march.w];
+    let cam = cameras[active_camera.slot];
     return clouds.scatterParams.z > 0.5 && cam.history.x < 0.5;
 }
 

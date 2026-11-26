@@ -21,7 +21,7 @@ fn cloud_pixel_distance(slot: u32, px: vec2i, size: vec2f) -> f32 {
 
 /** A nuvem aumentada no pixel `g` da tela `size`. */
 fn cloud_upsample_at(g: vec2u, size: vec2u) -> vec4f {
-    let slot = clouds.march.w;
+    let slot = active_camera.slot;
     let full = vec2f(size);
     let quarter = vec2i(textureDimensions(cloud_march_now));
     let here = cloud_pixel_distance(slot, vec2i(g), full);

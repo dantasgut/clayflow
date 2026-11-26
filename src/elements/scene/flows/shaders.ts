@@ -15,6 +15,7 @@ import {
     shadowVirtual,
 } from '../../gpu/shaders/math';
 import {
+    activeCameraResource,
     cameraMatricesWriteResource,
     cameraParamsResource,
     camerasResource,
@@ -424,7 +425,7 @@ export const shadowMatrix = {
     camera: wgslModule({
         name: 'shadow_matrix_eye',
         source: shadowMatrixEyeSource,
-        requires: [shadowMatrixCommon, shadowMatrixResources.cameras],
+        requires: [activeCameraResource, shadowMatrixCommon, shadowMatrixResources.cameras],
         structs: [Camera.matricesSchema],
     }),
     origin: wgslModule({

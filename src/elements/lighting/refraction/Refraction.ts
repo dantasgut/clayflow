@@ -100,8 +100,6 @@ export interface RefractionData {
     enabled: number;
     /** Interfaces por caminho. */
     max_interfaces: number;
-    /** Slot da câmera ativa no pool `CameraMatrices` (escrito pelo estágio a cada quadro). */
-    camera_slot: number;
     /** Slots usados do pool de luzes (escrito pelo estágio). */
     light_count: number;
     /** 1: metade dos blocos 2×2 traçada por quadro, em xadrez (spec 039, Opção B2); 0: todos. */
@@ -149,7 +147,6 @@ export class Refraction extends Entity<RefractionData> implements Resource {
         {
             enabled: FieldType.u32,
             max_interfaces: FieldType.u32,
-            camera_slot: FieldType.u32,
             light_count: FieldType.u32,
             checkerboard: FieldType.u32,
             reflection: FieldType.u32,
@@ -164,7 +161,6 @@ export class Refraction extends Entity<RefractionData> implements Resource {
         const data = {
             enabled: values.enabled === false ? 0 : 1,
             max_interfaces: values.maxInterfaces ?? REFRACTION_DEFAULT_INTERFACES,
-            camera_slot: 0,
             light_count: 0,
             checkerboard: 0,
             reflection: values.reflection === false ? 0 : 1,

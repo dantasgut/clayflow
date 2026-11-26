@@ -1515,14 +1515,11 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                 (g) => g.vertices === undefined || g.drawCount === 0,
             );
         }
-        const cameraId = this.world.entityIdOfResource(slots.camera.resource);
-        const cameraSlot = cameraId === undefined ? 0 : (slots.cameras.slotOf(cameraId) ?? 0);
         const depth = slots.target.depth;
         const targets = slots.targets?.resource as FrameTargets | undefined;
         this.culling.prepare(
             this.cullGroups,
             {
-                cameraSlot,
                 // A projeção por função não é a `viewProjection` do tronco e da hierarquia: sem descarte.
                 enabled: this.projection === undefined && targets?.data.culling !== 0,
                 depth,
@@ -2008,26 +2005,23 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
     }
 
     /**
-     * Parâmetros do quadro: slot da câmera ativa, tamanho do alvo, slot da função de projeção e tempo — escritos só
+     * Parâmetros do quadro (a câmera ativa é do uniform dela, `active_camera`): tamanho do alvo, slot da função de projeção e tempo — escritos só
      * quando mudam. A luz, a sombra e a água chegam pelos pontos de cena dos shaders (spec 031).
      */
     private writeFrameParams(ctx: Ctx): void {
         const slots = ctx.bound.slots;
-        const cameraId = this.world.entityIdOfResource(slots.camera.resource);
-        const cameraSlot = cameraId === undefined ? 0 : (slots.cameras.slotOf(cameraId) ?? 0);
         // Tamanho do alvo em pixels: a espessura das linhas do arame é em pixels de tela.
         const { width, height } = this.core.canvasSize() ?? { width: 1, height: 1 };
         // O tempo só vai ao shader com funções `material` na cena (sem elas, nenhuma escrita por quadro).
         const time = this.usesTime
             ? ((slots.time?.resource as Time | undefined)?.simulated ?? 0)
             : 0;
-        const key = `${cameraSlot}:${width}x${height}:${this.cameraFnSlot}:${time}`;
+        const key = `${width}x${height}:${this.cameraFnSlot}:${time}`;
         if (key === this.writtenFrame) return;
         this.resources.writeNow(
             this.work,
             FRAME_PARAMS,
             ForwardFrameParamsSchema.pack({
-                cameraSlot,
                 cameraFnSlot: this.cameraFnSlot,
                 viewport: [width, height],
                 time,

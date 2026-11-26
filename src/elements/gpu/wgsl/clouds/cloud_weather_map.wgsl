@@ -47,7 +47,7 @@ fn cloud_weather_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     let goal = cloud_weather_clouds(w, front, vec3f(clouds.layer.x, clouds.layer.y, clouds.weatherMap.x));
     var state = goal;
     var anvil = cloud_weather_anvil_source(goal);
-    let cam = cameras[clouds.march.w];
+    let cam = cameras[active_camera.slot];
     if (clouds.weatherFlags.z != 0u && cam.history.x < 0.5) {
         let dt = clouds.timing.x;
         let before = cloud_weather_before(xz - wind * dt, cloud_weather_center_before());

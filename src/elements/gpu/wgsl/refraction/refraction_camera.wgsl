@@ -35,7 +35,7 @@ fn refraction_camera_dir() -> vec3f {
  */
 @compute @workgroup_size(1)
 fn refraction_camera_hits_main() {
-    let origin = cameras[refraction.camera_slot].position.xyz;
+    let origin = cameras[active_camera.slot].position.xyz;
     let dir = refraction_camera_dir();
     var seen: array<u32, REFRACTION_CAMERA_SEEN>;
     var seen_count = 0u;

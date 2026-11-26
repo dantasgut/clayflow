@@ -21,7 +21,7 @@ const GI_SCREEN_ADAPT_CREASE: f32 = 0.34;
 
 /** Tolerância de plano das sondas de tela no ponto `p` (cresce com a distância à câmera, como na leitura do desenho). */
 fn gi_screen_adapt_tolerance(p: vec3f) -> f32 {
-    return 0.01 + length(p - cameras[gi.screen.w].position.xyz) * 0.01;
+    return 0.01 + length(p - cameras[active_camera.slot].position.xyz) * 0.01;
 }
 
 /** As sondas `p` (normal `n`) e `q` (normal `qn`) formam uma dobra côncava? */
@@ -32,7 +32,7 @@ fn gi_screen_adapt_concave(p: vec3f, n: vec3f, q: vec3f, qn: vec3f, tolerance: f
     let front = dot(d, n);
     let back = dot(-d, qn);
     return dot(qn, n) < GI_SCREEN_ADAPT_CREASE && front + back > 0.1 * tolerance && min(front, back) > -tolerance
-        && length(d) < 0.1 * length(p - cameras[gi.screen.w].position.xyz);
+        && length(d) < 0.1 * length(p - cameras[active_camera.slot].position.xyz);
 }
 
 /** A sonda do ladrilho `t` (posição em xyz, w > 0 com superfície) e a normal; w = 0 fora da grade. */

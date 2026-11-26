@@ -9,7 +9,7 @@ import { StructSchema } from '../../scene/descriptors/StructSchema';
 export const ForwardFrameParamsSchema = new StructSchema(
     'ForwardFrameParams',
     {
-        cameraSlot: FieldType.u32,
+        _pad0: FieldType.u32,
         /**
          * Slot do registro de parâmetros da `CameraFunction` da câmera ativa (spec 009) — lido só pela variante do
          * desenho com projeção de ponto (`camera_project`).
@@ -35,7 +35,7 @@ export const ForwardFrameParamsSchema = new StructSchema(
 export const ParticleFrameParamsSchema = new StructSchema(
     'ParticleFrameParams',
     {
-        cameraSlot: FieldType.u32,
+        _pad0: FieldType.u32,
         /** Tempo simulado no quadro (s): a partícula andou `vel · dt` desde o quadro anterior. */
         dt: FieldType.f32,
         _pad1: FieldType.u32,

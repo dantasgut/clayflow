@@ -16,7 +16,7 @@ fn area_shadow_temporal_main(@builtin(global_invocation_id) gid: vec3u) {
         textureStore(as_history_out, q, vec4f(0.0));
         return;
     }
-    let cam = cameras[asp.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let p = point.xyz;
     let far = distance(p, cam.position.xyz);
     let near = 0.02 * far + 1.0e-4;

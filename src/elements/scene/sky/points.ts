@@ -18,7 +18,7 @@ import {
     skyParamsResource,
     skySampler,
 } from './shaders';
-import { camerasResource } from '../resources';
+import { activeCameraResource, camerasResource } from '../resources';
 import { viewSpace } from '../../gpu/shaders/math';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { closure, closureEval } from '../../material/pbr/shaders';
@@ -68,10 +68,18 @@ const skyBackground = wgslModule({
  */
 const skyBackgroundShadowed = wgslModule({
     name: 'sky_scene_background_shadowed',
-    requires: [sky, skyParamsResource, skyAerialShadowLut, skySampler, camerasResource, viewSpace],
+    requires: [
+        sky,
+        skyParamsResource,
+        skyAerialShadowLut,
+        skySampler,
+        camerasResource,
+        activeCameraResource,
+        viewSpace,
+    ],
     source: `fn scene_background(dir: vec3f) -> vec3f {
     let l = sky_background(dir);
-    let c = cameras[sky.cameraSlot].unjitteredViewProjection * vec4f(dir, 0.0);
+    let c = cameras[active_camera.slot].unjitteredViewProjection * vec4f(dir, 0.0);
     if (c.w <= 1e-6) { return l; }
     let uv = ndc_to_uv(c.xy / c.w);
     let outside = max(max(-uv.x, uv.x - 1.0), max(-uv.y, uv.y - 1.0));
@@ -93,11 +101,12 @@ const skyBackgroundShadowedFar = wgslModule({
         skyAerialShadowFarLut,
         skySampler,
         camerasResource,
+        activeCameraResource,
         viewSpace,
     ],
     source: `fn scene_background(dir: vec3f) -> vec3f {
     let l = sky_background(dir);
-    let c = cameras[sky.cameraSlot].unjitteredViewProjection * vec4f(dir, 0.0);
+    let c = cameras[active_camera.slot].unjitteredViewProjection * vec4f(dir, 0.0);
     if (c.w <= 1e-6) { return l; }
     let uv = ndc_to_uv(c.xy / c.w);
     let outside = max(max(-uv.x, uv.x - 1.0), max(-uv.y, uv.y - 1.0));
@@ -143,10 +152,11 @@ const skyFog = wgslModule({
         skyAerialLookup,
         skyParamsResource,
         camerasResource,
+        activeCameraResource,
         viewSpace,
     ],
     source: `fn scene_fog(p: vec3f) -> SceneFog {
-    let cam = cameras[sky.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let v = p - cam.position.xyz;
     let d = length(v);
     if (d <= 0.0 || d >= 0.5 * SCENE_FOG_BACKGROUND) { return SceneFog(vec3f(0.0), vec3f(1.0)); }
@@ -167,9 +177,15 @@ const skyFog = wgslModule({
  */
 const skyMediumFrame = wgslModule({
     name: 'sky_medium_frame',
-    requires: [SKY_AERIAL_RANGE.module, skyAtmosphere, skyParamsResource, camerasResource],
+    requires: [
+        SKY_AERIAL_RANGE.module,
+        skyAtmosphere,
+        skyParamsResource,
+        camerasResource,
+        activeCameraResource,
+    ],
     source: `fn sky_medium_frame(p: vec3f) -> vec4f {
-    let cam = cameras[sky.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let v = (p - cam.position.xyz) * 0.001;
     let r0 = sky_bottom() + max(sky.radii.w + cam.position.y * 0.001, 0.001);
     let x = vec3f(0.0, r0, 0.0) + v;
@@ -263,10 +279,11 @@ const skyFogFar = wgslModule({
         skyAerialLookup,
         skyParamsResource,
         camerasResource,
+        activeCameraResource,
         viewSpace,
     ],
     source: `fn scene_fog(p: vec3f) -> SceneFog {
-    let cam = cameras[sky.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let v = p - cam.position.xyz;
     let d = length(v);
     if (d <= 0.0) { return SceneFog(vec3f(0.0), vec3f(1.0)); }

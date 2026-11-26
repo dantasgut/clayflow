@@ -47,7 +47,7 @@ fn froxel_reach_reduce_main(
 fn froxel_reach_final_main() {
     let z = bitcast<f32>(atomicLoad(&froxel_reach_max[0]));
     atomicStore(&froxel_reach_max[0], 0u);
-    let cam = cameras[froxels.grid.w];
+    let cam = cameras[active_camera.slot];
     var d = FROXEL_REACH_SKY;
     if (z < 1.0) {
         // A maior profundidade nos quatro cantos da tela: a distância até ela no canto mais esticado (de cima).

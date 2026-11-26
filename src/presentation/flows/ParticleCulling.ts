@@ -37,7 +37,6 @@ export interface CullBodyInput {
     readonly strideVec4: number;
     readonly posOffsetVec4: number;
     readonly materialSlot: number;
-    readonly cameraSlot: number;
     /** O descarte ligado (`FrameTargets.culling`). */
     readonly enabled: boolean;
 }
@@ -142,7 +141,7 @@ export class ParticleCulling implements WorkPart {
                 b.strideVec4,
                 b.posOffsetVec4,
                 b.materialSlot,
-                b.cameraSlot,
+                0,
                 b.enabled ? 0 : KEEP_ALL,
                 HZB_WIDTH,
                 HZB_HEIGHT,

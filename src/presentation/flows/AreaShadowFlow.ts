@@ -180,9 +180,6 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
         const camera = s.camera?.resource;
         if (shadow === undefined || depth === undefined || camera === undefined) return false;
         if (s.rays === undefined || s.lights === undefined) return false;
-        const cameraId = this.world.entityIdOfResource(camera);
-        const cameraSlot = cameraId === undefined ? undefined : s.cameras?.slotOf(cameraId);
-        if (cameraSlot === undefined) return false;
         const lightSlots: number[] = [];
         for (const light of shadow.lights) {
             const id = this.world.entityIdOfResource(light);
@@ -194,7 +191,6 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
         if (lightSlots.length === 0) return false;
         for (const id of [...AREA_SHADOW_TARGETS, ...AREA_SHADOW_CHANNELS])
             this.resources.ensureAllocated(shadow, id);
-        if (shadow.data.camera !== cameraSlot) shadow.data.camera = cameraSlot;
         const view = (r: Resource, id: string): BindingSource | undefined =>
             this.resources.textureViewOf(r, id);
         const [traced, point, work, output] = AREA_SHADOW_TARGETS.map((id) => view(shadow, id));
@@ -218,7 +214,7 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
             this.work,
             PARAMS,
             AreaShadowParamsSchema.pack({
-                cameraSlot,
+                _pad1: 0,
                 count: lightSlots.length,
                 frame: this.frame,
                 _pad0: 0,

@@ -4,12 +4,11 @@
 // escondida atrás do que ele desenhou. O valor é o índice da partícula no corpo; o sprite lê `particle_list[instância]`.
 // Requer: cull_test, cameras, materials (PointSpriteMaterial), particles, pc_body, pc_cull_state, dc_hzb.
 
-/** Palavras de `pc_body` (escritas pela CPU quando o corpo, o material, a câmera ou o descarte mudam). */
+/** Palavras de `pc_body` (escritas pela CPU quando o corpo, o material ou o descarte mudam; a palavra 4 é reservada). */
 const PC_FIRST: u32 = 0u;
 const PC_STRIDE: u32 = 1u;
 const PC_POS: u32 = 2u;
 const PC_MATERIAL: u32 = 3u;
-const PC_CAMERA: u32 = 4u;
 const PC_FLAGS: u32 = 5u;
 const PC_HZB: u32 = 6u;
 /** A hierarquia deste quadro vale (1): copiado pela CPU no fluxo de comandos, antes da compactação. */
@@ -26,7 +25,7 @@ fn compact_keep(i: u32) -> bool {
     // Posição não finita (explosão numérica): o sprite não seria desenhado.
     if (!all(abs(center) < vec3f(1e30))) { return false; }
     let e = vec3f(materials[pc_body[PC_MATERIAL]].radius);
-    let vp = cameras[pc_body[PC_CAMERA]].viewProjection;
+    let vp = cameras[active_camera.slot].viewProjection;
     if (cull_outside(vp, center, e)) { return false; }
     // A oclusão só com a hierarquia montada neste quadro: `PC_HZB_VALID` diz que o desenho principal gravou a série
     // neste quadro (a CPU copia no fluxo de comandos), e o estado dele, que a GPU a montou.

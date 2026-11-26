@@ -22,8 +22,8 @@ const SUBSURFACE_BAYER = array<u32, 16>(0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 1
 
 // O ponto de mundo que o pixel de profundidade `z` mostra ao longo do raio da câmera pelo ponto `ndc` da tela.
 fn subsurface_point(ndc: vec2f, z: f32) -> vec3f {
-    let cam = cameras[forward_frame.cameraSlot];
-    let ray = camera_ray_ndc(forward_frame.cameraSlot, ndc);
+    let cam = cameras[active_camera.slot];
+    let ray = camera_ray_ndc(active_camera.slot, ndc);
     let ahead = view_depth(z, cam.projection);
     return ray.origin + ray.dir * (ahead / max(dot(ray.dir, -normalize(cam.inverseView[2].xyz)), 1e-6));
 }
@@ -34,7 +34,7 @@ fn fs_subsurface_gather(in: VsOut, @builtin(front_facing) front: bool) -> @locat
     let c = surface.c;
     let n = surface.n;
     let p = in.world_position;
-    let cam = cameras[forward_frame.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let size = vec2i(textureDimensions(subsurface_irradiance));
     let px = clamp(vec2i(in.clip_position.xy), vec2i(0), size - vec2i(1));
     let center = textureLoad(subsurface_irradiance, px, 0);

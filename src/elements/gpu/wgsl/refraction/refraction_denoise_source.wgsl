@@ -46,7 +46,7 @@ fn temporal_filter_source_fresh(q: vec2u) -> bool {
 
 fn temporal_filter_source_change(q: vec2u) -> f32 {
     // No corte de câmera (`history.x`, spec 037) a cena mudou toda: o filtro recomeça o histórico.
-    return max(refraction_change(q), cameras[refraction.camera_slot].history.x);
+    return max(refraction_change(q), cameras[active_camera.slot].history.x);
 }
 
 fn temporal_filter_source_noise(q: vec2u) -> f32 {

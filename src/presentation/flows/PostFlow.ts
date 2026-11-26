@@ -531,10 +531,6 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         const motion = ctx.bound.slots.motion;
         const reactive = ctx.bound.slots.reactive;
         const light = ctx.bound.slots.light;
-        const camera = ctx.bound.slots.camera?.resource;
-        const cameraId = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        const cameraSlot =
-            cameraId === undefined ? undefined : ctx.bound.slots.cameras?.slotOf(cameraId);
         if (
             aa === undefined
             || !aa.jitters
@@ -543,7 +539,7 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
             || reactive === undefined
             || light === undefined
             || ctx.bound.slots.samples !== undefined
-            || cameraSlot === undefined
+            || ctx.bound.slots.camera === undefined
             || this.taaOut === null
         ) {
             this.taaActive = false;
@@ -561,7 +557,7 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         this.resources.writeNow(
             this.work,
             TAA_PARAMS,
-            TemporalResolveParamsSchema.pack({ cameraSlot, mode: aa.data.mode }),
+            TemporalResolveParamsSchema.pack({ mode: aa.data.mode }),
         );
         const id = `post:taa:${this.historyFormat}`;
         // O que cada passe lê do quadro (as séries vêm dos slots: a resolução lê as anteriores, a nitidez as do quadro).

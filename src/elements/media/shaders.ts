@@ -5,7 +5,7 @@ import { POINT_PARAMS, wgslPoint } from '../../scene/shaders/WgslPoint';
 import type { BindablePoint } from '../../scene/shaders/bindPoints';
 import { sharedConstant } from '../../scene/shaders/SharedConstant';
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
-import { camerasResource, lightsResource } from '../scene/resources';
+import { activeCameraResource, camerasResource, lightsResource } from '../scene/resources';
 import { lightIncoming } from '../scene/points/lightContributions';
 import { lightTransmissionReady, lightVisibilityReady } from '../scene/points/lighting';
 import { rayVolumeScatterTypes } from '../raytrace/points';
@@ -281,7 +281,15 @@ export const mediaVolumesPoint: BindablePoint = {
 const mediaFroxelFog = wgslModule({
     name: 'media_froxel_fog',
     source: mediaLookupSource,
-    requires: [mediaCommon, R.scatter, R.sampler, R.state, sceneFogType, RADIANCE_UNIT.module],
+    requires: [
+        activeCameraResource,
+        mediaCommon,
+        R.scatter,
+        R.sampler,
+        R.state,
+        sceneFogType,
+        RADIANCE_UNIT.module,
+    ],
 });
 
 /** A névoa no desenho (`scene_fog`): a leitura dos froxels integrados. */
@@ -316,7 +324,7 @@ export const mediaNearFogMedium = wgslModule({
     source: `fn scene_near_fog(p: vec3f) -> SceneNearFog {
     let fog = froxel_fog(p);
     if (!froxel_in_use()) { return SceneNearFog(fog, 0.0, vec3f(0.0)); }
-    let cam = cameras[froxels.grid.w];
+    let cam = cameras[active_camera.slot];
     let z = -(cam.view * vec4f(p, 1.0)).z;
     if (z <= 0.0) { return SceneNearFog(fog, 0.0, vec3f(0.0)); }
     let f = froxel_locate(cam.view, cam.unjitteredViewProjection, p);
@@ -334,7 +342,7 @@ export const mediaNearMediumDepth = wgslModule({
     name: 'media_near_medium_depth',
     requires: [mediaFroxelFog],
     source: `fn scene_near_medium_depth(camera: u32) -> f32 {
-    if (camera != froxels.grid.w || !froxel_in_use()) { return 0.0; }
+    if (camera != active_camera.slot || !froxel_in_use()) { return 0.0; }
     return froxels.depth.y;
 }`,
 });
@@ -418,6 +426,7 @@ export const froxelInject = wgslModule({
     name: 'media_froxel_inject',
     source: froxelInjectSource,
     requires: [
+        activeCameraResource,
         constants,
         WORKGROUP_SIZE.module,
         mediaCommon,
@@ -444,6 +453,7 @@ function resolve(format: GPUTextureFormat): WgslModule {
         name: `media_froxel_resolve${format === 'rgba32float' ? '_full' : ''}`,
         source: froxelResolveSource,
         requires: [
+            activeCameraResource,
             temporalPieces,
             WORKGROUP_SIZE.module,
             HISTORY.module,
@@ -462,6 +472,7 @@ export const froxelIntegrate = wgslModule({
     name: 'media_froxel_integrate',
     source: froxelIntegrateSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         mediaCommon,
         froxelState,
@@ -501,7 +512,13 @@ fn froxel_decide_main() {
 export const froxelAmbient = wgslModule({
     name: 'media_froxel_ambient',
     source: froxelAmbientSource,
-    requires: [WORKGROUP_SIZE.module, mediaCommon, sceneAmbientReady, R.ambientOut],
+    requires: [
+        activeCameraResource,
+        WORKGROUP_SIZE.module,
+        mediaCommon,
+        sceneAmbientReady,
+        R.ambientOut,
+    ],
 });
 
 /** A profundidade da cena lida pela redução do alcance (com e sem MSAA), privada do estágio que a liga. */
@@ -538,6 +555,7 @@ const reachKernels = [false, true].map((multisampled) =>
         name: `media_froxel_reach${multisampled ? '_ms' : ''}`,
         source: froxelReachSource,
         requires: [
+            activeCameraResource,
             WORKGROUP_SIZE.module,
             mediaCommon,
             froxelState,

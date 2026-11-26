@@ -38,7 +38,7 @@ import { RayWaveEntrySchema, rayWave, rayWaveResources } from '../raytrace/wave/
 import { cameraSpace } from '../scene/flows/shaders';
 import { sceneEnvironmentReady } from '../scene/points/lighting';
 import { rayVolumeScatterReady, rayVolumeTransmittanceReady } from '../raytrace/points';
-import { camerasResource } from '../scene/resources';
+import { activeCameraResource, camerasResource } from '../scene/resources';
 import { sharedConstant } from '../../scene/shaders/SharedConstant';
 import {
     GI_CHANGE_FRAMES,
@@ -308,7 +308,7 @@ export const giProbeSeries = Object.freeze({
 const giScreenCommon = wgslModule({
     name: 'gi_screen_common',
     source: giScreenCommonSource,
-    requires: [R.params, cameraSpace],
+    requires: [activeCameraResource, R.params, cameraSpace],
 });
 
 /** Histórico das sondas de tela: o layout e a busca da sonda do quadro anterior num ponto. */
@@ -316,6 +316,7 @@ const giScreenReproject = wgslModule({
     name: 'gi_screen_reproject',
     source: giScreenReprojectSource,
     requires: [
+        activeCameraResource,
         temporalPieces,
         viewSpace,
         xformRigid,
@@ -498,6 +499,7 @@ export const giScreenAdapt = wgslModule({
     name: 'gi_screen_adapt',
     source: giScreenAdaptSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         NONE.module,
         R.params,
@@ -519,6 +521,7 @@ export const giCache = wgslModule({
     name: 'gi_surface_cache',
     source: giCacheSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         NONE.module,
         random,
@@ -597,5 +600,13 @@ export const giScreenResolve = wgslModule({
 export const giScreenSample = wgslModule({
     name: 'gi_screen_sample',
     source: giScreenSampleSource,
-    requires: [viewSpace, R.params, giCommon, camerasResource, R.screenProbe, R.screenIrradiance],
+    requires: [
+        activeCameraResource,
+        viewSpace,
+        R.params,
+        giCommon,
+        camerasResource,
+        R.screenProbe,
+        R.screenIrradiance,
+    ],
 });

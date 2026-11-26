@@ -105,5 +105,5 @@ fn gi_screen_fine_inside(t: vec2i) -> bool {
 
 /** Raio da câmera ativa pelo pixel `px` (origem e direção unitária). */
 fn gi_camera_ray(px: vec2f) -> RayCamera {
-    return camera_ray(gi.screen.w, px, gi.screenSize.xy);
+    return camera_ray(active_camera.slot, px, gi.screenSize.xy);
 }

@@ -73,6 +73,7 @@ import {
     sceneWetnessSlopeReady,
 } from '../../scene/points/media';
 import {
+    activeCameraResource,
     camerasResource,
     timeResource,
     previousWorldsResource,
@@ -233,6 +234,7 @@ const refractionBlock = wgslModule({
     name: 'refraction_block',
     source: refractionBlockSource,
     requires: [
+        activeCameraResource,
         REFRACTION_REQUEST_VALID.module,
         refractionParamsResource,
         camerasResource,
@@ -308,6 +310,7 @@ export const refractionCamera = wgslModule({
     name: 'refraction_camera',
     source: refractionCameraSource,
     requires: [
+        activeCameraResource,
         NONE.module,
         REFRACTION_MAX_MEDIA.module,
         refractionParamsResource,
@@ -360,6 +363,7 @@ export const refractionChain = wgslModule({
     name: 'refraction_chain',
     source: refractionChainSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         REFRACTION_REQUEST_VALID.module,
         REFRACTION_REQUEST_REFLECT.module,
@@ -424,6 +428,7 @@ export const refractionHistory = wgslModule({
     name: 'refraction_history',
     source: refractionHistorySource,
     requires: [
+        activeCameraResource,
         xformAffine,
         cameraSpace,
         viewSpace,
@@ -448,6 +453,7 @@ export const refractionDenoiseSource = wgslModule({
     name: 'refraction_denoise_source',
     source: refractionDenoiseSourceSource,
     requires: [
+        activeCameraResource,
         REFRACTION_REQUEST_VALID.module,
         REFRACTION_REQUEST_REFLECT.module,
         refractionHistory,
@@ -480,6 +486,7 @@ function volumeRequestModule(multisampled: boolean): WgslModule {
         name: multisampled ? 'refraction_volume_request_ms' : 'refraction_volume_request',
         source: refractionVolumeRequestSource,
         requires: [
+            activeCameraResource,
             NONE.module,
             REFRACTION_MAX_MEDIA.module,
             R.frame,
@@ -510,6 +517,7 @@ function volumeMeshModule(multisampled: boolean): WgslModule {
         name: multisampled ? 'refraction_volume_mesh_ms' : 'refraction_volume_mesh',
         source: refractionVolumeMeshSource,
         requires: [
+            activeCameraResource,
             refractionParamsResource,
             camerasResource,
             REFRACTION_REQUEST_VALID.module,
@@ -525,6 +533,7 @@ export const refractionComposite = wgslModule({
     name: 'refraction_composite',
     source: refractionCompositeSource,
     requires: [
+        activeCameraResource,
         refractionScreen,
         REFRACTION_REQUEST_VALID.module,
         REFRACTION_REQUEST_REFLECT.module,
@@ -577,6 +586,7 @@ export const refractionMotion = wgslModule({
     name: 'refraction_motion',
     source: refractionMotionSource,
     requires: [
+        activeCameraResource,
         cameraSpace,
         refractionScreen,
         REFRACTION_REQUEST_VALID.module,

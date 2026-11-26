@@ -16,7 +16,7 @@ import skyAerialLookupSource from '../../gpu/wgsl/sky/sky_aerial_lookup.wgsl?raw
 import skyAmbientSource from '../../gpu/wgsl/sky/sky_ambient.wgsl?raw';
 import { lightTransmissionReady, sceneEnvironmentReady } from '../points/lighting';
 import { sceneNearMediumDepthReady } from '../points/media';
-import { camerasResource } from '../resources';
+import { activeCameraResource, camerasResource } from '../resources';
 import { constants, viewSpace } from '../../gpu/shaders/math';
 
 // Módulos do céu físico (spec 033, R4): a atmosfera, a leitura das tabelas, os três kernels das tabelas (saídas
@@ -266,7 +266,7 @@ fn sky_aerial_shadowed() -> bool {
 });
 
 /**
- * Kernel da tabela da perspectiva aérea (spec 041, R10): pela câmera ativa (`sky.cameraSlot`), com a sombra do que tapa
+ * Kernel da tabela da perspectiva aérea (spec 041, R10): pela câmera ativa (`active_camera`), com a sombra do que tapa
  * o sol no ar e o déficit dela no fundo.
  */
 const skyAerialKernelOf = (name: string, visibility: WgslModule): WgslModule =>
@@ -274,6 +274,7 @@ const skyAerialKernelOf = (name: string, visibility: WgslModule): WgslModule =>
         name,
         source: skyAerialSource,
         requires: [
+            activeCameraResource,
             SKY_AERIAL_RANGE.module,
             viewSpace,
             skyAtmosphere,

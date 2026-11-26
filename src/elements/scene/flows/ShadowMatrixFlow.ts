@@ -185,8 +185,6 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
         const first = list?.first ?? 0;
         const { kernelRotation, texelJitter } = this.sample(ctx);
         const camera = ctx.bound.slots.camera?.resource as Camera | undefined;
-        const id = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        const cameraSlot = id === undefined ? undefined : ctx.bound.slots.cameras?.slotOf(id);
         const far = camera?.data.far ?? 100;
         // O pixel da câmera (o nível das vistas em perspectiva pela resolução na tela): o ângulo de um pixel na câmera
         // em perspectiva, o tamanho dele na ortográfica; sem câmera, um milésimo de radiano.
@@ -199,7 +197,8 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
                   ? 0
                   : (2 * Math.tan(camera.data.fov / 2)) / height;
         const pixelSize = orthographic ? (camera?.data.orthoHeight ?? 0) / height : 0;
-        this.hasCamera = cameraSlot !== undefined;
+        // A câmera ativa é do uniform dela (`active_camera`): o estágio só vê se há uma.
+        this.hasCamera = camera !== undefined;
         if (this.hasCamera && !this.cameraPrepared) {
             ctx.prepare({
                 id: 'shadow_matrix:camera',
@@ -216,8 +215,7 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
             count: this.count,
             kernelRotation,
             texelJitter,
-            cameraSlot: cameraSlot ?? 0,
-            hasCamera: cameraSlot === undefined ? 0 : 1,
+            hasCamera: this.hasCamera ? 1 : 0,
             far,
             previousValid,
             pixelAngle,

@@ -14,11 +14,11 @@ export const AREA_SHADOW_CHANNELS = ['accumulated', 'history'] as const;
 /** Os alvos sem histórico: o traçado do quadro, o ponto de cada texel e o par das passadas do filtro. */
 export const AREA_SHADOW_TARGETS = ['traced', 'point', 'work', 'output'] as const;
 
-/** Parâmetros da sombra das luzes de área (uniform `AreaShadow`): a câmera da saída, as luzes vivas e os quadros da média. */
+/** Parâmetros da sombra das luzes de área (uniform `AreaShadow`; a câmera é a ativa, `active_camera`): as luzes vivas e os quadros da média. */
 export const AreaShadowSchema = new StructSchema(
     'AreaShadow',
     {
-        camera: FieldType.u32,
+        _pad1: FieldType.u32,
         count: FieldType.u32,
         history_max: FieldType.f32,
         _pad0: FieldType.u32,

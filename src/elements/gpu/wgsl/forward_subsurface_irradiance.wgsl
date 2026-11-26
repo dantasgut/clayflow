@@ -22,7 +22,7 @@ fn fs_subsurface_irradiance(in: VsOut, @builtin(front_facing) front: bool) -> Su
     let slope = fwidth(in.clip_position.z);
     if (in.clip_position.z > textureLoad(scene_depth, vec2i(in.clip_position.xy), 0) + 2.0 * slope + 1e-6) { discard; }
     let c = surface.c;
-    let cam = cameras[forward_frame.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let v = forward_view_dir(cam, in.world_position);
     // O difuso branco com a normal dos lobos de base: a resposta dele às luzes é a irradiância sobre π.
     var probe = closure_diffuse(vec3f(1.0), 0.0);

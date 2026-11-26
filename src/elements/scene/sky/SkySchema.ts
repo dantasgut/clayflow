@@ -24,7 +24,7 @@ export const SkySchema = new StructSchema(
         sunSlot: FieldType.u32,
         sunDisk: FieldType.u32,
         cover: FieldType.u32,
-        cameraSlot: FieldType.u32,
+        _pad0: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

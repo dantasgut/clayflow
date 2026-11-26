@@ -61,7 +61,7 @@ fn shadow_request_page(m: ShadowMatrix, k: u32, q: vec2f, margin: f32, z: u32) {
 fn shadow_request_at(pixel: vec2u, depth: f32, dims: vec2u) {
     if (depth >= 1.0) { return; }
     let size = vec2f(dims);
-    let cam = sr_cameras[sr.cameraSlot];
+    let cam = sr_cameras[active_camera.slot];
     let ndc = pixel_to_ndc(vec2f(pixel) + 0.5, size);
     let h = cam.inverseUnjitteredViewProjection * vec4f(ndc, depth, 1.0);
     let world = h.xyz / h.w;

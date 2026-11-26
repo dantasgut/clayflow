@@ -48,7 +48,7 @@ struct SkyReactiveDisks {
 
 /** Os discos de agora e do quadro anterior (a série `Sky.sunTrack`) pela câmera sem o deslocamento, na tela `size`. */
 fn sky_reactive_disks(size: vec2f) -> SkyReactiveDisks {
-    let vp = cameras[sky.cameraSlot].unjitteredViewProjection;
+    let vp = cameras[active_camera.slot].unjitteredViewProjection;
     let now = sky.sunDirection.xyz;
     let stored = textureLoad(sky_sun_track_prev, vec2u(0u), 0);
     // Sem quadro anterior (a série recém-criada, a = 0): o de agora.

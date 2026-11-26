@@ -33,7 +33,7 @@ struct RefractionVolumeRequestOut {
 @fragment
 fn refraction_volume_request_fs(@builtin(position) frag: vec4f) -> RefractionVolumeRequestOut {
     if (!refraction_camera_in_volume()) { discard; }
-    let slot = refraction.camera_slot;
+    let slot = active_camera.slot;
     let cam = cameras[slot];
     let ray = camera_ray(slot, frag.xy, vec2f(textureDimensions(scene_depth)));
     // A distância até o opaco do pixel, ao longo do raio (a profundidade dele na vista sobre o cosseno com o eixo).

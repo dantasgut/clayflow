@@ -29,7 +29,6 @@ describe('Refraction (spec 034, T040)', () => {
         expect(r.data).toEqual({
             enabled: 1,
             max_interfaces: 16,
-            camera_slot: 0,
             light_count: 0,
             checkerboard: 0,
             reflection: 1,

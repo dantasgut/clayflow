@@ -112,6 +112,8 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
     private paramsDirty = true;
     /** O trecho e a razão do canvas dos grupos de função esperam escrita (a lista refeita ou a tela mudou). */
     private groupsDirty = true;
+    /** O slot de cada câmera no uniform dela (`Camera.view`) espera escrita: as câmeras ou os pools mudaram. */
+    private viewsDirty = true;
     /** O cancelamento da escuta do antisserrilhado da cena. */
     private readonly offAntialiasing: () => void;
     /** Pipelines das `CameraFunction` presentes (um por código). */
@@ -181,6 +183,7 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
                 this.fnDirty = true;
                 this.paramsDirty = true;
                 this.groupsDirty = true;
+                this.viewsDirty = true;
             },
         };
         this.transitions = {
@@ -192,6 +195,7 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
                         this.fnDirty = true;
                         this.paramsDirty = true;
                         this.groupsDirty = true;
+                        this.viewsDirty = true;
                     },
                 },
                 slotLost: fnChanged,
@@ -224,6 +228,7 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
                         this.fnDirty = true;
                         this.paramsDirty = true;
                         this.groupsDirty = true;
+                        this.viewsDirty = true;
                     },
                 },
                 // A tela mudou de tamanho: a razão e o tamanho em pixels dos parâmetros.
@@ -236,6 +241,7 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
                         if (this.fnDirty) this.syncFunctions(c);
                         if (this.groupsDirty) this.writeGroups(c);
                         if (this.paramsDirty) this.writeParams(c);
+                        if (this.viewsDirty) this.writeViews(c);
                     },
                 },
             },
@@ -371,6 +377,24 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
                 canvas: [width, height, 0, 0],
             }),
         );
+    }
+
+    /**
+     * O slot de cada câmera nos pools, no uniform dela (`Camera.view`): os shaders tiram dali a câmera ativa (o resolver
+     * liga o da primeira câmera da cena). Só quando as câmeras ou os pools mudam.
+     */
+    private writeViews(ctx: Ctx): void {
+        this.viewsDirty = false;
+        const { cameras, matrices } = ctx.bound.slots;
+        for (const entry of cameras.entries) {
+            const at = matrices.slotOf(entry.entityId);
+            if (at === undefined) continue;
+            this.pools.writeNow(
+                entry.get(Camera),
+                'view',
+                Camera.viewSchema.pack({ slot: at, _pad0: 0, _pad1: 0, _pad2: 0 }),
+            );
+        }
     }
 
     /** Toda `Camera` precisa de um `Transform` na mesma entidade (posição e orientação). */

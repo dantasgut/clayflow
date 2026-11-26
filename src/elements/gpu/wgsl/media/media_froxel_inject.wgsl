@@ -24,7 +24,7 @@ fn froxel_inject_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     // O meio contínuo não conta neste quadro e não há névoa (R21): a integração grava a grade longe.
     if (!froxel_medium_state().x) { return; }
     let cell = vec3u(i % dims.x, (i / dims.x) % dims.y, i / (dims.x * dims.y));
-    let cam = cameras[froxels.grid.w];
+    let cam = cameras[active_camera.slot];
     // A sequência do quadro (Halton) girada por froxel (Cranley-Patterson): cada froxel percorre os seus pontos sem
     // que a grade inteira deslize junto de um quadro para o outro.
     let jitter = fract(froxels.frame.xyz + froxel_rotation(cell));

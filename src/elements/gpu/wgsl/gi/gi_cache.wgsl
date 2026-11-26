@@ -38,7 +38,7 @@ struct GiCacheKey {
 
 fn gi_cache_key(p: vec3f, n: vec3f) -> GiCacheKey {
     let base = gi.cacheSize.x;
-    let d = length(p - cameras[gi.screen.w].position.xyz);
+    let d = length(p - cameras[active_camera.slot].position.xyz);
     // O nível dobra o lado a cada dobro da distância além de `cacheSize.y` lados (a célula do tamanho que a tela resolve).
     let level = u32(clamp(floor(log2(max(d / (gi.cacheSize.y * base), 1.0))), 0.0, 15.0));
     let size = base * exp2(f32(level));

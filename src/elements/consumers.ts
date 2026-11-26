@@ -15,6 +15,7 @@ import { FluidFieldSchema } from './fields/schemas';
 import { FroxelsSchema } from './media/schemas';
 import { CloudSchema } from './media/clouds/schemas';
 import { Refraction } from './lighting/refraction/Refraction';
+import { Camera } from './scene/Camera';
 import { LightState } from './scene/LightState';
 import { TemporalFilter } from './lighting/temporal/TemporalFilter';
 import { EnergyMeter } from './physics/energy/EnergyMeter';
@@ -127,6 +128,8 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     ...(['params', 'data', 'counts', 'lightMap', 'mesh', 'meshArgs'] as const).map(
         (id) => new SingletonResolver(FluidFieldSchema, id, { name: `FluidField.${id}` }),
     ),
+    // A câmera ativa (spec 042): o slot dela nos pools, um uniform da primeira câmera da cena.
+    new SingletonResolver(Camera.schema, 'view', { name: 'Camera.view' }),
     // O estado das fontes de luz (spec 042, R10): o uniform (a contagem, o teto das visíveis a raios).
     new SingletonResolver(LightState.schema, 'params', { name: 'LightState.params' }),
     // A refração traçada (spec 034): o uniform (limite de interfaces, câmera, luzes, quadro, tempo).

@@ -56,7 +56,7 @@ fn sky_overflow_fs(in: SkyOverflowOut) -> @location(0) vec4f {
     let radius = sky.sunIlluminance.w;
     let disk = sky.sunIlluminance.rgb * sky_sun_transmittance(vec3f(0.0)) / (PI * radius * radius);
     let excess = max(disk - vec3f(SKY_SUN_DISK_MAX), vec3f(0.0));
-    let cam = cameras[sky.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let fog = scene_fog(cam.position.xyz + dir * SCENE_FOG_BACKGROUND);
     let visible = textureLoad(sky_sun_visibility, vec2u(0u), 0).r;
     return vec4f(excess * cover * fog.transmittance * visible / OVERFLOW_UNIT, 1.0);

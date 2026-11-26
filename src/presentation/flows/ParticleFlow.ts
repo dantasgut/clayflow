@@ -181,7 +181,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     private readonly pending = new Map<EntityId, PipelineDescriptor[]>();
     private readonly warned = new Set<EntityId>();
     private drawsDirty = false;
-    private writtenFrame = '';
+    private writtenFrame = -1;
     /** Ordem de desenho (a região de cada corpo é o índice dele aqui). */
     private order: DrawnBody[] = [];
 
@@ -241,8 +241,8 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                     to: 'idle',
                     run: (_e, c) => {
                         this.writeDraws(c);
-                        const cameraSlot = this.writeFrameParams(c);
-                        this.syncCulling(c, cameraSlot);
+                        this.writeFrameParams(c);
+                        this.syncCulling(c);
                     },
                 },
             },
@@ -425,7 +425,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
      * O descarte do quadro: as palavras de cada corpo (faixa, layout, material, câmera, descarte ligado), as listas e os
      * argumentos (`ParticleCulling.sync`); o pool e a lista religados aos pipelines do corpo quando mudam.
      */
-    private syncCulling(ctx: Ctx, cameraSlot: number): void {
+    private syncCulling(ctx: Ctx): void {
         const targets = ctx.bound.slots.targets?.resource as FrameTargets | undefined;
         const enabled = targets?.data.culling !== 0;
         const inputs = [];
@@ -443,7 +443,6 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 posOffsetVec4: schema.offsetOf('pos') / 16,
                 materialSlot:
                     this.resources.poolSlotOf(PointSpriteMaterial.schema.name, drawn.entity) ?? 0,
-                cameraSlot,
                 enabled,
             });
         }
@@ -507,23 +506,19 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     }
 
     /**
-     * Slot da câmera ativa e tempo simulado no quadro (os passos da física dados nele: o movimento dos sprites), escritos
-     * quando mudam (a luz dos sprites vem do ponto `scene_lighting`).
+     * O tempo simulado no quadro (os passos da física dados nele: o movimento dos sprites), escrito quando muda (a luz
+     * dos sprites vem do ponto `scene_lighting`; a câmera ativa, do uniform dela, `active_camera`).
      */
-    private writeFrameParams(ctx: Ctx): number {
+    private writeFrameParams(ctx: Ctx): void {
         const slots = ctx.bound.slots;
-        const cameraId = this.world.entityIdOfResource(slots.camera.resource);
-        const cameraSlot = cameraId === undefined ? 0 : (slots.cameras.slotOf(cameraId) ?? 0);
         const time = slots.time?.resource as Time | undefined;
         const dt = time === undefined ? 0 : time.steps * time.stepDt;
-        const key = `${cameraSlot}:${dt}`;
-        if (key === this.writtenFrame) return cameraSlot;
+        if (dt === this.writtenFrame) return;
         this.resources.writeNow(
             this.work.work,
             FRAME_PARAMS,
-            ParticleFrameParamsSchema.pack({ cameraSlot, dt }),
+            ParticleFrameParamsSchema.pack({ dt }),
         );
-        this.writtenFrame = key;
-        return cameraSlot;
+        this.writtenFrame = dt;
     }
 }

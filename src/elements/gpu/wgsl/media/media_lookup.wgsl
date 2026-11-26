@@ -51,7 +51,7 @@ fn froxel_in_use() -> bool {
 fn froxel_fog(p: vec3f) -> SceneFog {
     let none = vec4f(0.0, 0.0, 0.0, 1.0);
     if (!froxel_in_use()) { return SceneFog(vec3f(0.0), vec3f(1.0)); }
-    let cam = cameras[froxels.grid.w];
+    let cam = cameras[active_camera.slot];
     let f = froxel_locate(cam.view, cam.unjitteredViewProjection, p);
     if (f.z <= 0.0) { return SceneFog(vec3f(0.0), vec3f(1.0)); }
     let n = f32(froxels.grid.z);

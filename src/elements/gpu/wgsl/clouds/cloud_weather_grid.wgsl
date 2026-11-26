@@ -17,11 +17,11 @@ fn cloud_weather_center(eye: vec3f) -> vec2f {
 
 /** O centro de agora e o do quadro anterior. */
 fn cloud_weather_center_now() -> vec2f {
-    return cloud_weather_center(rigid_inverse(cameras[clouds.march.w].view)[3].xyz);
+    return cloud_weather_center(rigid_inverse(cameras[active_camera.slot].view)[3].xyz);
 }
 
 fn cloud_weather_center_before() -> vec2f {
-    return cloud_weather_center(rigid_inverse(cameras[clouds.march.w].previousView)[3].xyz);
+    return cloud_weather_center(rigid_inverse(cameras[active_camera.slot].previousView)[3].xyz);
 }
 
 /** As coordenadas [0, 1]² do ponto `xz` (m) no quadrado de centro `center`. */

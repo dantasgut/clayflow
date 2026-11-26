@@ -640,7 +640,7 @@ fn cloud_shadow_error(slot: u32, k: u32, g: vec2i, m: u32) -> f32 {
 
 /** A coluna da página (o retângulo no plano e o trecho até a distância das pontas) toca o frustum da câmera? */
 fn cloud_shadow_visible(k: u32, g: vec2i, lever: f32, m: u32) -> bool {
-    let vp = cameras[clouds.march.w].viewProjection;
+    let vp = cameras[active_camera.slot].viewProjection;
     let t = cloud_shadow_step_texel(k, m);
     let lo = vec2f(g * i32(CLOUD_SHADOW_PAGE)) * t;
     let hi = lo + f32(CLOUD_SHADOW_STRIDE) * t;
@@ -668,7 +668,7 @@ fn cloud_shadow_visible(k: u32, g: vec2i, lever: f32, m: u32) -> bool {
 fn cloud_shadow_screen_error(e: f32, k: u32, g: vec2i, m: u32, lever: f32, visible: bool) -> f32 {
     let h = clouds.timing.w;
     if (!visible || h <= 0.0) { return e; }
-    let cam = cameras[clouds.march.w];
+    let cam = cameras[active_camera.slot];
     let t = cloud_shadow_step_texel(k, m);
     let center = (vec2f(g) + 0.5) * f32(CLOUD_SHADOW_PAGE) * t;
     let o = cloud_shadow_plane_point(center);

@@ -185,9 +185,9 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
     private prepare(c: Ctx): void {
         const cloud = c.bound.slots.cloud.resource as CloudLayer;
         const sky = c.bound.slots.sky?.resource as Sky | undefined;
-        const cameraSlot = this.cameraSlot(c);
-        this.active = sky !== undefined && cameraSlot !== undefined;
-        if (!this.active || sky === undefined || cameraSlot === undefined) return;
+        // A câmera ativa é do uniform dela (`active_camera`): o estágio só vê se há uma.
+        this.active = sky !== undefined && c.bound.slots.camera !== undefined;
+        if (!this.active || sky === undefined) return;
         for (const id of ['shape', 'detail']) this.resources.ensureAllocated(cloud, id);
         const views = (['shape', 'detail'] as const).map((id) =>
             c.bound.slots.cloud.textureViewOf(id),
@@ -207,7 +207,7 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
             this.built = '';
         }
         this.syncShape(c, cloud);
-        this.writeParams(c, cloud, sky, cameraSlot);
+        this.writeParams(c, cloud, sky);
     }
 
     /** O kernel composto com a função de forma (um por módulo dela) e a chave dos volumes (o módulo e os valores). */
@@ -239,7 +239,7 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
     }
 
     /** O uniforme do quadro. */
-    private writeParams(c: Ctx, cloud: CloudLayer, sky: Sky, cameraSlot: number): void {
+    private writeParams(c: Ctx, cloud: CloudLayer, sky: Sky): void {
         const d = cloud.data;
         const q = d.quality;
         const s = sky.data;
@@ -332,7 +332,7 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
                 sunDir: [sun[0]!, sun[1]!, sun[2]!, 0],
                 sunMap: shadowMap.map,
                 sunPages: [shadowMap.budget, shadowMap.signature, cell[0]! >>> 0, cell[1]! >>> 0],
-                march: [q.steps, q.lightSteps, time?.frame ?? 0, cameraSlot],
+                march: [q.steps, q.lightSteps, time?.frame ?? 0, 0],
                 flags: [
                     valid ? 1 : 0,
                     shapeSlot,
@@ -589,13 +589,6 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
         const schema = fn.getDescriptors()[0]?.schema;
         if (id === undefined || schema === undefined) return 0;
         return this.resources.poolSlotOf(schema.name, id) ?? 0;
-    }
-
-    /** Slot da câmera ativa no pool `CameraMatrices`. */
-    private cameraSlot(c: Ctx): number | undefined {
-        const camera = c.bound.slots.camera?.resource;
-        const id = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        return id === undefined ? undefined : c.bound.slots.cameras?.slotOf(id);
     }
 
     /** Posição de mundo da câmera ativa (o `Transform` da entidade dela). */

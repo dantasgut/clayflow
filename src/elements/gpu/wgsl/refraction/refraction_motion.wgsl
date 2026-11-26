@@ -58,7 +58,7 @@ fn refraction_motion_fs(@builtin(position) frag: vec4f) -> RefractionMotionOut {
     if ((request.y & (REFRACTION_REQUEST_VALID | REFRACTION_REQUEST_REFLECT)) != REFRACTION_REQUEST_VALID) { discard; }
     let hit = textureLoad(refraction_hit, px, 0);
     let before = refraction_previous_point(hit);
-    let m = motion_vector(before, hit.xyz, refraction.camera_slot);
+    let m = motion_vector(before, hit.xyz, active_camera.slot);
     // O vetor de "o que está atrás" com no mínimo o quanto a imagem mostrada andou (a direção não importa a quem o lê).
     let size = vec2f(textureDimensions(refraction_hit));
     let drift = REFRACTION_DRIFT_SCALE * refraction_shown_drift(px, hit) / size.x;

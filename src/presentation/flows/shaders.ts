@@ -56,6 +56,7 @@ import {
     xformProjective,
 } from '../../elements/gpu/shaders/math';
 import {
+    activeCameraResource,
     camerasResource,
     instancesResource,
     renderablesResource,
@@ -416,6 +417,7 @@ export const drawCull = wgslModule({
     name: 'draw_cull',
     source: drawCullSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         NONE.module,
         cullTest,
@@ -466,6 +468,7 @@ export const particleCull = wgslModule({
     name: 'particle_cull',
     source: particleCullSource,
     requires: [
+        activeCameraResource,
         cullTest,
         camerasResource,
         pointSpriteMaterialsResource,
@@ -558,6 +561,7 @@ const shadowRequestCommon = wgslModule({
     name: 'shadow_request',
     source: shadowRequestSource,
     requires: [
+        activeCameraResource,
         shadowVirtual,
         viewSpace,
         WORKGROUP_SIZE.module,
@@ -758,6 +762,7 @@ export const temporalResolve = wgslModule({
     name: 'temporal_resolve',
     source: temporalResolveSource,
     requires: [
+        activeCameraResource,
         fullscreen,
         color,
         viewSpace,
@@ -782,6 +787,7 @@ export const temporalSharpen = wgslModule({
     name: 'temporal_sharpen',
     source: temporalResolveSource,
     requires: [
+        activeCameraResource,
         fullscreen,
         color,
         viewSpace,
@@ -1070,6 +1076,7 @@ const skyReactiveCommon = [false, true].map((clouds) =>
         name: clouds ? 'sky_reactive_clouds' : 'sky_reactive',
         source: skyReactiveSource,
         requires: [
+            activeCameraResource,
             viewSpace,
             color,
             sky,
@@ -1152,6 +1159,7 @@ const skyOverflowCommon = [false, true].map((multisampled) =>
         name: multisampled ? 'sky_overflow_common_ms' : 'sky_overflow_common',
         source: skyOverflowCommonSource,
         requires: [
+            activeCameraResource,
             viewSpace,
             constants,
             sky,
@@ -1166,6 +1174,7 @@ const skyOverflowModules = [false, true].map((multisampled) =>
         name: `sky_overflow${multisampled ? '_ms' : ''}`,
         source: skyOverflowSource,
         requires: [
+            activeCameraResource,
             skyOverflowCommon[multisampled ? 1 : 0]!,
             sceneFogReady,
             SCENE_FOG_BACKGROUND.module,

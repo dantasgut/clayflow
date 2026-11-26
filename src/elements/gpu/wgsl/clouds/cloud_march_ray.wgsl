@@ -18,7 +18,7 @@ struct CloudMarchRay {
 
 /** O raio do bloco `g` no quadro. */
 fn cloud_march_ray(g: vec2u) -> CloudMarchRay {
-    let slot = clouds.march.w;
+    let slot = active_camera.slot;
     let full = vec2f(cloud_scene_depth_size());
     let q = g * 2u + cloud_bayer(clouds.march.z);
     // O raio num ponto do pixel de ¼ (os 2 × 2 da tela que ele cobre) que muda a cada vez que ele é marchado (sequência
@@ -41,5 +41,5 @@ fn cloud_march_ray(g: vec2u) -> CloudMarchRay {
 /** O ângulo (rad) do pixel da marcha no raio `r` (S pixels da tela): a pegada do detalhe por metro de distância. */
 fn cloud_march_pixel(r: CloudMarchRay) -> f32 {
     let side = r.center + vec2f(f32(cloud_march_scale()), 0.0);
-    return length(cloud_ray_at(clouds.march.w, side, vec2f(cloud_scene_depth_size())).dir - r.ray.dir);
+    return length(cloud_ray_at(active_camera.slot, side, vec2f(cloud_scene_depth_size())).dir - r.ray.dir);
 }

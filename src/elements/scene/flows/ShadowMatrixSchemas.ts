@@ -30,7 +30,6 @@ export const ShadowMatrixParamsSchema = new StructSchema(
         count: FieldType.u32,
         kernelRotation: FieldType.vec2f,
         texelJitter: FieldType.vec2f,
-        cameraSlot: FieldType.u32,
         hasCamera: FieldType.u32,
         far: FieldType.f32,
         previousValid: FieldType.u32,

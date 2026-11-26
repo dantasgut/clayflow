@@ -19,7 +19,7 @@ struct RefractionCompositeOut {
 /** A cor traçada `traced` do pixel `px` com pedido `request`, com a névoa até a primeira interface. */
 fn refraction_composed(px: vec2u, request: vec2u, traced: vec3f) -> RefractionCompositeOut {
     let size = vec2f(textureDimensions(refraction_request));
-    let ray = camera_ray(refraction.camera_slot, vec2f(px) + 0.5, size);
+    let ray = camera_ray(active_camera.slot, vec2f(px) + 0.5, size);
     let fog = scene_fog(ray.origin + ray.dir * bitcast<f32>(request.x));
     var out: RefractionCompositeOut;
     out.color = vec4f(traced * fog.transmittance + fog.scattered, 1.0);

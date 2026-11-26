@@ -113,14 +113,11 @@ export class SkyAerialFlow extends Flow<SkyAerialSlots, 'idle'> {
         sky.setAerial(true);
     }
 
-    /** Com câmera: as tabelas alocadas, ligadas às saídas do kernel e o slot da câmera nos parâmetros do céu. */
+    /** Com câmera (a ativa é do uniform dela, `active_camera`): as tabelas alocadas e ligadas às saídas do kernel. */
     private prepare(c: Ctx): void {
         const sky = c.bound.slots.sky.resource as Sky;
-        const camera = c.bound.slots.camera?.resource;
-        const id = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        const cameraSlot = id === undefined ? undefined : c.bound.slots.cameras?.slotOf(id);
         this.active = false;
-        if (cameraSlot === undefined) return;
+        if (c.bound.slots.camera === undefined) return;
         for (const t of TABLES) this.resources.ensureAllocated(sky, t);
         const views = TABLES.map((t) => c.bound.slots.sky.textureViewOf(t));
         if (views.some((v) => v === undefined)) return;
@@ -141,7 +138,6 @@ export class SkyAerialFlow extends Flow<SkyAerialSlots, 'idle'> {
             this.prepared.add(variant.id);
             c.prepare(variant);
         }
-        if (sky.data.cameraSlot !== cameraSlot) sky.data.cameraSlot = cameraSlot;
         this.active = true;
     }
 }

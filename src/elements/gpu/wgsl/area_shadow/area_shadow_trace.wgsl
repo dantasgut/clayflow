@@ -14,7 +14,7 @@ fn as_block_pixel(frame: u32) -> vec2i {
 
 /** O ponto de mundo do pixel `px` (o centro dele, sem o deslocamento da amostra) na profundidade `depth`. */
 fn as_world(px: vec2i, size: vec2f, depth: f32) -> vec3f {
-    let cam = cameras[asp.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let h = cam.inverseUnjitteredViewProjection * vec4f(pixel_to_ndc(vec2f(px) + 0.5, size), depth, 1.0);
     return h.xyz / h.w;
 }
@@ -43,7 +43,7 @@ fn area_shadow_trace_main(@builtin(global_invocation_id) gid: vec3u) {
         textureStore(as_point_out, q, vec4f(0.0, 0.0, 0.0, -1.0));
         return;
     }
-    let cam = cameras[asp.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let p = as_world(px, size, depth);
     let to_eye = cam.position.xyz - p;
     let far = length(to_eye);

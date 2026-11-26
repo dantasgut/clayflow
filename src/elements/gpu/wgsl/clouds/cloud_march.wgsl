@@ -19,7 +19,7 @@ fn cloud_march_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= blocks.x * blocks.y) { return; }
     let g = vec2u(i % blocks.x, i / blocks.x);
-    let slot = clouds.march.w;
+    let slot = active_camera.slot;
     let r = cloud_march_ray(g);
     let limit = cloud_block_distance(slot, r.q);
     // Ruído azul no tempo: a sequência R2 deslocada pelo hash do pixel.

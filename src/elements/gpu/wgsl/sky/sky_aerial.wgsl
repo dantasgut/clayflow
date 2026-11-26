@@ -102,7 +102,7 @@ fn sky_aerial_main(
     // Sem retorno antes das barreiras: a coluna fora da tabela integra e não grava.
     let valid = column < size.x * size.y;
     let g = vec2u(column % size.x, min(column / size.x, size.y - 1u));
-    let cam = cameras[sky.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let uv = (vec2f(g) + 0.5) / vec2f(size.xy);
     let ndc = uv_to_ndc(uv);
     let far = cam.inverseUnjitteredViewProjection * vec4f(ndc, 1.0, 1.0);
@@ -134,7 +134,7 @@ fn sky_aerial_main(
     let s1 = f32(k + 1u) / f32(SKY_AERIAL_SLICES);
     // A fatia que acaba antes do plano até onde os meios perto da câmera integram a atmosfera: sem a sombra.
     let end = SKY_AERIAL_RANGE * s1 * s1;
-    let slice = sky_aerial_span(ray, SKY_AERIAL_RANGE * s0 * s0, end, end * 1000.0 > scene_near_medium_depth(sky.cameraSlot));
+    let slice = sky_aerial_span(ray, SKY_AERIAL_RANGE * s0 * s0, end, end * 1000.0 > scene_near_medium_depth(active_camera.slot));
     sky_aerial_lum[k] = slice.lum;
     sky_aerial_def[k] = slice.deficit;
     sky_aerial_tr[k] = slice.transmittance;
