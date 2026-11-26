@@ -437,8 +437,6 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                     u1,
                     v0,
                     v1,
-                    // O tempo de cada cópia é o do relógio da cena (`scb_time`).
-                    time: 0,
                     h_u: Math.abs(u1 - u0) * 1e-3,
                     h_v: Math.abs(v1 - v0) * 1e-3,
                     diff_first: 0,

@@ -445,6 +445,12 @@ Corrigidos na 042 até aqui:
   `parametricSurfaces` (o último dígito do tempo da superfície animada; os critérios físicos do caso passam e as
   cópias por taxa de quadros são as mesmas);
 
+- **as superfícies paramétricas (`SurfaceFlow`)**: a superfície animada (ou com espaço na cena) tinha os parâmetros
+  empacotados e escritos a cada quadro só porque o tempo mudava. Os kernels da avaliação leem o tempo do relógio da
+  cena (`time.simulated`: o mesmo valor de antes, bit a bit) e os parâmetros só são escritos para a superfície que um
+  evento marcou ou cuja câmera andou além do limiar. O número do portão ficou em 40: ele não reconhece a marca por
+  superfície (`st.stale`) e segue contando o bloco;
+
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não
 o emite — a escuta do antisserrilhado posta na câmera em `23041ac7` estava nele e foi corrigida aqui, com teste.

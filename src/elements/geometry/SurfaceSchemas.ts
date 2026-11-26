@@ -28,7 +28,8 @@ export const SurfaceParamsSchema = new StructSchema(
         u1: FieldType.f32,
         v0: FieldType.f32,
         v1: FieldType.f32,
-        time: FieldType.f32,
+        /** Sem uso desde a spec 042: o tempo da avaliação é o do relógio da cena (`time.simulated`) nos kernels. */
+        _time_pad: FieldType.f32,
         h_u: FieldType.f32,
         h_v: FieldType.f32,
         /** Primeiro slot do pool `SurfaceDiff` da superfície (spec 010; 0 sem geometria diferencial). */

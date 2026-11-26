@@ -978,11 +978,13 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
         });
     }
 
-    /** Decide quem avalia neste quadro e escreve os parâmetros deles. */
+    /**
+     * Decide quem avalia neste quadro; os parâmetros só de quem um evento marcou (a superfície animada avalia todo quadro
+     * com os mesmos parâmetros: o tempo é o do relógio da cena no kernel).
+     */
     private writeParams(ctx: Ctx): void {
-        const { surfaces, functions, displacements, spaces, time, diffs, worlds } = ctx.bound.slots;
+        const { surfaces, functions, displacements, spaces, diffs, worlds } = ctx.bound.slots;
         const indirect = this.core.capabilities().features.includes('indirect-first-instance');
-        const t = (time?.resource as Time | undefined)?.simulated ?? 0;
         const spaced = spaces.entries.length > 0;
         for (const st of this.states.values()) {
             const surface = surfaces.entry(st.id)?.get(ParametricSurface);
@@ -994,7 +996,8 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
             st.evaluate = st.stale || d.animated || spaced || moved;
             // A estrutura de raios (spec 033) reajusta a geometria nos quadros em que ela é escrita.
             ctx.produced(surface, 'vertices', st.evaluate && this.willEvaluate(ctx, st, surface));
-            if (!st.evaluate) continue;
+            // Os parâmetros mudam só com um evento (a superfície marcada) ou com a câmera além do limiar.
+            if (!st.stale && !moved) continue;
             if (a !== undefined && st.adapt !== undefined) {
                 st.adapt.camera = this.cameraPos;
                 st.adapt.moved = false;
@@ -1046,7 +1049,6 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                     u1,
                     v0,
                     v1,
-                    time: t,
                     diff_first: surface.differential ? (diffs?.slotOf(st.id) ?? 0) : 0,
                     h_u: Math.abs(u1 - u0) * 1e-3,
                     h_v: Math.abs(v1 - v0) * 1e-3,

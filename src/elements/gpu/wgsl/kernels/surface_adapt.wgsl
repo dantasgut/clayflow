@@ -44,10 +44,10 @@ fn adapt_uv(pi: u32, qi: u32, fu: f32, fv: f32) -> AdaptUv {
 
 // Geometria diferencial com o recuo dos polos (como na malha uniforme).
 fn adapt_forms(uv: AdaptUv, data: SurfaceFnParams) -> SurfaceDiff {
-    var forms = surface_forms(surface_jet(uv.u, uv.v, surface_params.time, data));
+    var forms = surface_forms(surface_jet(uv.u, uv.v, time.simulated, data));
     if (forms.metric.w == 0.0) {
         let inward = select(-1.0, 1.0, uv.sv < 0.5) * sign(surface_params.v1 - surface_params.v0);
-        forms = surface_forms(surface_jet(uv.u, uv.v + inward * surface_params.h_v, surface_params.time, data));
+        forms = surface_forms(surface_jet(uv.u, uv.v + inward * surface_params.h_v, time.simulated, data));
     }
     return forms;
 }
@@ -68,7 +68,7 @@ fn adapt_camera_segments(idx: u32, camera_slot: u32) -> f32 {
     let qi = idx / adapt.patches_u;
     let data = surface_fn_params(surface_params.record_slot);
     let up = vec3f(0.0, 1.0, 0.0);
-    let t = surface_params.time;
+    let t = time.simulated;
     var kappa = 0.0;
     var corners: array<vec3f, 4>;
     // O passo do retalho inteiro: o relevo mais fino que ele não entra na medida do tamanho.
@@ -283,7 +283,7 @@ fn surface_adapt_emit_main(
         if (adapt_inside(cp, cq)) { lw = min(lw, adapt_neighbor(cp, cq, l)); }
     }
     let spacing = vec2f(1.0 / f32(adapt.patches_u), 1.0 / f32(adapt.patches_v)) / f32(1u << lw);
-    let at = surface_displaced_at(uv.u, uv.v, uv.su, uv.sv, spacing, surface_params.time, data, select(prev, vec3f(0.0, 1.0, 0.0), dot(prev, prev) == 0.0));
+    let at = surface_displaced_at(uv.u, uv.v, uv.su, uv.sv, spacing, time.simulated, data, select(prev, vec3f(0.0, 1.0, 0.0), dot(prev, prev) == 0.0));
     if (at.finite) {
         adapt_vertices[o].px = at.position.x;
         adapt_vertices[o].py = at.position.y;

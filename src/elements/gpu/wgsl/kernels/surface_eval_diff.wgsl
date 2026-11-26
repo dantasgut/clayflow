@@ -21,7 +21,7 @@ fn surface_eval_diff_main(
     let sv = f32(iv) / f32(max(nv - 1u, 1u));
     let u = mix(surface_params.u0, surface_params.u1, su);
     let v = mix(surface_params.v0, surface_params.v1, sv);
-    let time = surface_params.time;
+    let time = time.simulated;
     let data = surface_fn_params(surface_params.record_slot);
     var forms = surface_forms(surface_jet(u, v, time, data));
     if (forms.metric.w == 0.0) {

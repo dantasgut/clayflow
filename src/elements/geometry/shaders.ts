@@ -1,4 +1,5 @@
 import { finite, linalg, noise } from '../gpu/shaders/math';
+import { timeResource } from '../scene/resources';
 import { wgslResource, type WgslResourceType } from '../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type { BindablePoint } from '../../scene/shaders/bindPoints';
@@ -175,7 +176,15 @@ export const surfaceEval = wgslModule({
     name: 'surface_eval',
     source: surfaceEvalSource,
     // `noise` e `linalg` ficam à mão das funções do usuário.
-    requires: [noise, linalg, surfaceDisplacedAt, WORKGROUP_SIZE.module, R.params, R.vertices],
+    requires: [
+        timeResource,
+        noise,
+        linalg,
+        surfaceDisplacedAt,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.vertices,
+    ],
     structs: [SurfaceParamsSchema],
 });
 
@@ -230,6 +239,7 @@ export const surfaceEvalDiff = wgslModule({
     name: 'surface_eval_diff',
     source: surfaceEvalDiffSource,
     requires: [
+        timeResource,
         noise,
         linalg,
         surfaceDisplacedAt,
@@ -248,6 +258,7 @@ export const surfaceAdapt = wgslModule({
     name: 'surface_adapt',
     source: surfaceAdaptSource,
     requires: [
+        timeResource,
         noise,
         linalg,
         surfaceDisplacedAt,
