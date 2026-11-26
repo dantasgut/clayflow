@@ -23,7 +23,6 @@ fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) ->
  * a ser calculado na GPU ou escrito por evento; entrada nova faz o teste falhar.
  */
 const KNOWN_PER_FRAME_WRITES: readonly string[] = [
-    'area_shadow_params:AreaShadowParams',
     'forward_frame_params:ForwardFrameParams',
     'params:GlobalIllumination',
     'post_present_params:TemporalResolveParams',

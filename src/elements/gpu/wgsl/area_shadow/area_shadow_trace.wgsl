@@ -36,7 +36,7 @@ fn area_shadow_trace_main(@builtin(global_invocation_id) gid: vec3u) {
     let q = vec2i(gid.xy);
     let full = vec2i(area_shadow_depth_size());
     let size = vec2f(full);
-    let px = min(q * 2 + as_block_pixel(asp.frame), full - 1);
+    let px = min(q * 2 + as_block_pixel(time.frame), full - 1);
     let depth = area_shadow_depth(px);
     if (depth >= 1.0) {
         textureStore(as_traced_out, q, vec4f(1.0));
@@ -68,7 +68,7 @@ fn area_shadow_trace_main(@builtin(global_invocation_id) gid: vec3u) {
         // seguidos cobrem o retângulo por igual).
         var state = random_seed(RANDOM_STREAM_USER + 13u + c, index, 0u);
         let turn = fract(vec2f(random_unit(random_next(&state)), random_unit(random_next(&state)))
-            + f32(asp.frame & 1023u) * vec2f(0.7548776662, 0.5698402910));
+            + f32(time.frame & 1023u) * vec2f(0.7548776662, 0.5698402910));
         // `AS_RAYS` raios, um por célula de uma grade 2 × 2 do retângulo (o mesmo deslocamento em todas).
         var blocked = 0.0;
         for (var r = 0u; r < AS_RAYS; r++) {

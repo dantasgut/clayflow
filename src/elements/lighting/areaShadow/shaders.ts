@@ -17,7 +17,12 @@ import { Camera } from '../../scene/Camera';
 import { Light } from '../../scene/Light';
 import { lightIncoming } from '../../scene/lightSource/shaders';
 import { lightStateRead } from '../../scene/lightState/shaders';
-import { activeCameraResource, camerasResource, lightsResource } from '../../scene/resources';
+import {
+    activeCameraResource,
+    camerasResource,
+    lightsResource,
+    timeResource,
+} from '../../scene/resources';
 import { AREA_SHADOW_FORMAT, AREA_SHADOW_POINT_FORMAT, AreaShadowSchema } from './areaShadowSchema';
 
 /**
@@ -29,7 +34,7 @@ export const AreaShadowParamsSchema = new StructSchema(
     {
         _pad1: FieldType.u32,
         count: FieldType.u32,
-        frame: FieldType.u32,
+        _pad2: FieldType.u32,
         _pad0: FieldType.u32,
         lights: FieldType.vec4u,
         history: FieldType.vec4f,
@@ -126,6 +131,7 @@ const traceOf = (multisampled: boolean) =>
         source: areaShadowTraceSource,
         requires: [
             activeCameraResource,
+            timeResource,
             viewSpace,
             random,
             camerasResource,

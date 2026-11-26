@@ -29,9 +29,9 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **39 processam na CPU por quadro**, somando **2242 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **2225 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
-`LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
+`LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
 
 | Estágio                       | Arquivo                                                 | Construções por quadro |
@@ -59,7 +59,6 @@ base `RenderFlow`.
 | `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 55                     |
 | `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 7                      |
 | `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
-| `AreaShadowFlow`              | `src/presentation/flows/AreaShadowFlow.ts`              | 17                     |
 | `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 12                     |
 | `RefractionDenoiseFlow`       | `src/presentation/flows/RefractionDenoiseFlow.ts`       | 12                     |
 | `TransformFlow`               | `src/elements/scene/flows/TransformFlow.ts`             | 11                     |
@@ -78,13 +77,12 @@ base `RenderFlow`.
 
 ### O que a CPU escreve na GPU a cada quadro numa cena parada (2026-11-25)
 
-8 buffers (eram 15; saíram os parâmetros da câmera, os da refração, os da matriz de sombra, os da névoa, os argumentos da fila da refração, os das cáusticas e os passos do filtro da iluminação global):
+7 buffers (eram 15; saíram os parâmetros da câmera, os da refração, os da matriz de sombra, os da névoa, os argumentos da fila da refração, os das cáusticas, os passos do filtro da iluminação global e os da sombra de área):
 
 | Buffer                                                                                                      | De quem              |
 | ----------------------------------------------------------------------------------------------------------- | -------------------- |
 | `time:Time`                                                                                                 | o relógio da cena    |
 | `forward_frame_params:ForwardFrameParams`                                                                   | o desenho            |
-| `area_shadow_params:AreaShadowParams`                                                                       | a sombra de área     |
 | `params:GlobalIllumination`, `gi_screen_filter_step:GiScreenFilterStep`                                     | a iluminação global  |
 | `ray_build_params:RayBuildParams`, `ray_scene_sort:radix:GpuWord`, `ray_scene_sort:radix_scan:scan:GpuWord` | a estrutura de raios |
 | `post_present_params:TemporalResolveParams`                                                                 | o pós                |
@@ -110,7 +108,6 @@ por quadro, num lugar só — o uniform `Time`, que desde a 042 leva também o q
 | `ProbeFlow`                         | `src/elements/lighting/ProbeFlow.ts` (`dispatch`)                                                                                             | Os dois laços que gravam comandos (os três passes do filtro; um despacho por classe de material na onda de raios) e o repasse de 4 bytes da contagem de quadros da série das sondas             | passes do filtro, classes de material   |
 | `RefractionFlow`                    | `src/elements/lighting/refraction/RefractionFlow.ts` (`writeParams`, `measureQueue`, `syncPaths`, `syncEnds`)                                 | Contador de quadros; a borda do corte de câmera; a leitura de volta da fila e das rodadas para dimensionar o quadro seguinte                                                                    | constante                               |
 | `CausticsFlow`                      | `src/elements/lighting/caustics/CausticsFlow.ts` (`dispatch`)                                                                                 | Os laços dos passes (rebotes × blocos de fótons), a conferência da prontidão dos kernels e o resto do quadro do relógio pelo intervalo das emissões                                             | rebotes, blocos, kernels                |
-| `AreaShadowFlow`                    | `src/presentation/flows/AreaShadowFlow.ts` (`prepare`)                                                                                        | O laço das luzes do canal; contador de quadros; `pack` e escrita incondicional                                                                                                                  | até 4 luzes                             |
 | `PostFlow`                          | `src/presentation/flows/PostFlow.ts:561-583`, `736-757`, `786-789`                                                                            | Escrita incondicional da apresentação, de cada efeito e do antisserrilhado; religação sem comparar                                                                                              | efeitos                                 |
 | `UIFlow`                            | `src/presentation/flows/UIFlow.ts:158-162`                                                                                                    | Achata a árvore da interface e envia todo quadro                                                                                                                                                | elementos                               |
 | `DiffuseFlow`, `PBFFlow`, `LCPFlow` | `DiffuseFlow.ts:387-466`; `PBFFlow.ts:333-413`; `LCPFlow.ts:831-900`                                                                          | Os parâmetros inteiros por iteração, quase todos constantes                                                                                                                                     | corpos × passos                         |
@@ -260,6 +257,12 @@ Corrigidos na 042 até aqui:
   quando o objeto é trocado. O plano agora guarda só os nomes e as contagens, e o `dispatch` busca e confere a cada
   quadro, como antes da conversão. Custa um laço por estágio (por isso a tabela subiu 1 em quatro deles e a luz das
   nuvens voltou a ela com 1), e sai com o item M2;
+
+- a sombra de área (`AreaShadowFlow`), de 17 para 0: a posição da sequência do sorteio (o pixel do bloco 2 × 2 e o
+  deslocamento no painel) passa a ser o quadro do relógio da cena, lido pelo kernel — saiu o contador de quadros da
+  CPU; as luzes, os parâmetros, as ligações e os pipelines só por evento, ou quando a profundidade da cena ou a lista
+  das luzes é outra. No caso `rect-shadow` da iluminação o erro maior passou de 1,94 % para 2,35 % (limite 5 %): a
+  sequência é a mesma, em outra fase;
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não
