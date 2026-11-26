@@ -41,7 +41,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **1982 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **1981 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -49,7 +49,7 @@ base `RenderFlow`.
 | Estágio                       | Arquivo                                                 | Construções por quadro |
 | ----------------------------- | ------------------------------------------------------- | ---------------------- |
 | `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 266                    |
-| `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 231                    |
+| `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 230                    |
 | `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 9                      |
 | `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 9                      |
 | `CloudLightFlow`              | `src/elements/media/clouds/CloudLightFlow.ts`           | 1                      |
@@ -142,23 +142,27 @@ e `PostFlow`.
 4. **Estado guardado na CPU entre quadros** (contadores, valores anteriores, estado de simulação), que também contraria
    o princípio VII da constituição (a série temporal).
 
-### Máquinas de estado paralelas (por levar à tabela de transições)
+### Máquinas de estado paralelas (levadas à tabela de transições)
 
-Estágios que guardam estado de gerenciamento fora da tabela, com contador próprio ou promessa de leitura. O motor já
-tem os eventos para a correção (`timerElapsed`, `readDelivered`); falta migrar cada um.
+Estágios que guardavam estado de gerenciamento fora da tabela, com contador próprio ou promessa de leitura. O motor
+ganhou os eventos para a correção (`timerElapsed`, `readDelivered`) e os cinco achados foram migrados:
 
-| Estágio        | O que guarda fora da tabela                                                                     |
-| -------------- | ----------------------------------------------------------------------------------------------- |
-| `LCPFlow`      | a leitura dos contadores de contatos e de pares                                                 |
-| `GraphColorer` | as leituras das faixas e do estado da coloração (peça de cálculo, usada por estágios da física) |
+| Estágio              | O que guardava fora da tabela                                              | Como ficou                                                                                                       |
+| -------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `ForwardFlow`        | o modo do descarte (contador de quadros, leitura por promessa)             | estados `cull` e `direct`; as esperas pelo relógio da cena; as medidas por `readDelivered`                       |
+| `CausticsFlow`       | o intervalo das emissões (resto do quadro do relógio no `dispatch`)        | estados `emit` e `hold`; `frameRecorded` pede a espera                                                           |
+| `RefractionFlow`     | a leitura das medidas do traçado (`reading`, `measured`, `measureDirty`)   | estados `idle` e `reading`; `frameRecorded` pede a leitura                                                       |
+| `VirtualTextureFlow` | a cadência da leitura da lista das alocações (contador de quadros pulados) | estados `loading` e `resting`; as leituras por `readDelivered`, com a marca do pedido (`tag`)                    |
+| `LCPFlow`            | a amostragem do contador de excedente (passos contados, `setTimeout`)      | estados `running` e `reading`; uma amostra a cada 60 quadros do relógio da cena (era a cada 60 passos da física) |
 
-Já migrados: o desenho (o modo do descarte), as cáusticas (o intervalo das emissões), a refração (a leitura das
-medidas) e as texturas virtuais — a cadência da leitura da lista das alocações é o estado do estágio (`loading`: a
-cada quadro; `resting`: uma a cada 8 quadros do relógio da cena, depois de 8 listas vazias seguidas) e as duas
-leituras (a lista e o bloco da preparação) chegam por `readDelivered`, com a marca do pedido (`tag`) no lugar da
-captura da promessa. No portão, o estágio baixou de 116 para 70: o tratamento das leituras saiu do caminho do quadro.
+No portão, as texturas virtuais baixaram de 116 para 70 e os contatos de 231 para 230: o tratamento das leituras saiu
+do caminho do quadro.
 
-Levantados por busca das leituras de volta na produção; os demais estágios ainda não foram conferidos.
+Não é o caso: o `GraphColorer` lê de volta com `await`, mas dentro de um procedimento de uma vez só (a coloração de
+um grafo, com os seus próprios envios), não como estado guardado entre quadros.
+
+Levantados por busca das leituras de volta na produção; estado de gerenciamento que não passa por leitura (um modo
+guardado num campo e mudado por comparação a cada quadro) ainda não foi procurado estágio por estágio.
 
 ### ⚠ O que só sai com mudança no motor
 

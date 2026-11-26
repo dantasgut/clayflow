@@ -81,7 +81,7 @@ const BROADPHASE_MARGIN_SCALE = 1;
 /** Folga absoluta da broadphase (m), contra arredondamento na fronteira do par. */
 const BROADPHASE_SKIN = 1e-3;
 /** Passos de física entre duas leituras do contador de excedente de contatos (diagnóstico, sem bloquear). */
-const OVERFLOW_CHECK_STEPS = 60;
+const OVERFLOW_CHECK_FRAMES = 60;
 
 interface ShapePool {
     readonly poolKey: string;
@@ -214,6 +214,12 @@ interface FrameWork {
 }
 
 /**
+ * O estado do estágio: simulando (`running`) ou à espera da leitura de volta do contador de excedente (`reading`).
+ * Muda só pela tabela de transições (`timerElapsed`, `readDelivered`).
+ */
+type LcpState = 'running' | 'reading';
+
+/**
  * LCPFlow — solver de RigidBody via LCP (Linear Complementarity Problem) com 4 fases canônicas: DetectContacts →
  * AssembleA → SolvePGS×K → Apply. O quadro executa `time.steps` passos de `time.stepDt`; cada passo faz predict,
  * `substeps` iterações de detecção + solve e commit, cada iteração com a sua região de parâmetros
@@ -237,14 +243,14 @@ interface FrameWork {
  * `Transform` da entidade (registro `RigidPose` mantido pela C2; o `Transform` é de posse da GPU), e o estágio de
  * transformação compõe a matriz no mesmo quadro — nenhuma leitura de volta (spec 007). A escala do `Transform` é do
  * desenvolvedor e não é tocada. Quem precisa da pose na CPU usa a leitura sob demanda da C2. O contador de excedente
- * de contatos é lido a cada `OVERFLOW_CHECK_STEPS` passos pela leitura sob demanda da C2, sem bloquear.
+ * de contatos é lido a cada `OVERFLOW_CHECK_FRAMES` passos pela leitura sob demanda da C2, sem bloquear.
  */
-export class LCPFlow extends Flow<LCPSlots, 'running'> {
+export class LCPFlow extends Flow<LCPSlots, LcpState> {
     readonly type = 'LCPFlow';
     readonly slots: LCPSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;
-    protected readonly transitions: FlowTransitions<'running', TransitionContext<LCPSlots>>;
+    protected readonly transitions: FlowTransitions<LcpState, TransitionContext<LCPSlots>>;
 
     private readonly core: EngineCore;
     private readonly resources: ResourceDirectory;
@@ -279,10 +285,6 @@ export class LCPFlow extends Flow<LCPSlots, 'running'> {
 
     /** Registros vivos a publicar neste quadro (0 = nada). */
     private publishCount = 0;
-    /** Passos desde a última leitura do contador; a leitura sai no quadro em que vence. */
-    private stepsSinceOverflowCheck = 0;
-    private overflowCopyPending = false;
-    private overflowReadInFlight = false;
     private overflowWarned = false;
     /** Último `first:count` escrito nos parâmetros da publicação. */
     private writtenPublish = '';
@@ -352,7 +354,6 @@ export class LCPFlow extends Flow<LCPSlots, 'running'> {
             },
         ];
         const colliders = {
-            to: 'running' as const,
             run: (_e: unknown, c: Ctx) => {
                 this.refreshColliders(c);
             },
@@ -363,6 +364,8 @@ export class LCPFlow extends Flow<LCPSlots, 'running'> {
                 slotsResolved: {
                     to: 'running',
                     run: (_e, c) => {
+                        // A amostragem do contador de excedente: a primeira espera.
+                        c.timer(OVERFLOW_CHECK_FRAMES);
                         this.grid.prepare(this.proxies, 0, 1);
                         c.bind(
                             new Map<BindingKey, BindingSource>([
@@ -379,13 +382,11 @@ export class LCPFlow extends Flow<LCPSlots, 'running'> {
                 slotChanged: colliders,
                 // Entidades com collider entram/saem em massa: só marca; a reconstrução é uma por quadro (framePrepare).
                 entitiesChanged: {
-                    to: 'running',
                     run: () => {
                         this.colliderSet.markDirty();
                     },
                 },
                 poolReallocated: {
-                    to: 'running',
                     run: (e, c) => {
                         this.onPoolReallocated(e, c);
                     },
@@ -394,16 +395,42 @@ export class LCPFlow extends Flow<LCPSlots, 'running'> {
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
                 framePrepare: {
-                    to: 'running',
                     run: (_e, c) => {
                         this.syncColliders(c);
                         this.prepareFrame(c);
                     },
                 },
-                frameRecorded: {
-                    to: 'running',
-                    run: () => {
-                        this.readOverflowCounter();
+            },
+            // A amostragem do excedente (diagnóstico): vencida a espera, o contador de contatos e as contagens de pares
+            // são lidos de volta (o valor do último quadro enviado); chegados os dois, a espera seguinte.
+            running: {
+                timerElapsed: {
+                    to: 'reading',
+                    run: (_e, c) => {
+                        const work = this.lcpWork.work;
+                        c.read(work, 'lcp_contact_counter');
+                        c.read(work, 'lcp_pair_counts');
+                    },
+                },
+                readDelivered: 'ignore',
+            },
+            reading: {
+                timerElapsed: 'ignore',
+                readDelivered: {
+                    route: (e, c) => {
+                        if (e.type !== 'readDelivered') return 'reading';
+                        if (e.descId === 'lcp_contact_counter') {
+                            if (e.record !== undefined)
+                                this.reportContactOverflow(
+                                    Number(e.record.count ?? 0),
+                                    Number(e.record.overflow ?? 0),
+                                );
+                            return 'reading';
+                        }
+                        if (e.record !== undefined)
+                            this.reportPairOverflow(Number(e.record.overflow ?? 0));
+                        c.timer(OVERFLOW_CHECK_FRAMES);
+                        return 'running';
                     },
                 },
             },
@@ -826,14 +853,13 @@ export class LCPFlow extends Flow<LCPSlots, 'running'> {
     /**
      * Antes da gravação: contagens dos pools, parâmetros de narrowphase, capacidades (contatos, warm start, buffers
      * por corpo — recriados e religados aqui), regiões de `RBSimParams` com os carimbos dos substeps, a lista de
-     * poses a publicar e, a cada `OVERFLOW_CHECK_STEPS` passos, a cópia do contador de excedente.
+     * poses a publicar e, a cada `OVERFLOW_CHECK_FRAMES` passos, a cópia do contador de excedente.
      */
     private prepareFrame(ctx: Ctx): void {
         const bound = ctx.bound;
         const time = bound.slots.time.resource as Time;
         const steps = time.steps;
         const bodyCount = bound.slots.bodies.count;
-        this.overflowCopyPending = false;
         this.publishCount = 0;
         if (steps === 0 || bodyCount === 0) {
             this.work = {
@@ -925,11 +951,6 @@ export class LCPFlow extends Flow<LCPSlots, 'running'> {
             sphereCount: shape.sphereCount,
         };
         this.preparePublish(bound);
-        this.stepsSinceOverflowCheck += steps;
-        if (this.stepsSinceOverflowCheck >= OVERFLOW_CHECK_STEPS && !this.overflowReadInFlight) {
-            this.stepsSinceOverflowCheck = 0;
-            this.overflowCopyPending = totalCol > 0;
-        }
     }
 
     /**
@@ -1055,38 +1076,6 @@ export class LCPFlow extends Flow<LCPSlots, 'running'> {
             field_time: fieldTime,
             field_density: 0,
         });
-    }
-
-    /**
-     * Quadro enviado: no quadro em que a amostragem vence, lê o contador e as contagens de pares pela leitura sob
-     * demanda da C2 (o valor do último quadro enviado; sem bloquear o quadro).
-     */
-    private readOverflowCounter(): void {
-        if (!this.overflowCopyPending) return;
-        this.overflowCopyPending = false;
-        this.overflowReadInFlight = true;
-        // Defer ao próximo macrotask: o `submit` do quadro já rodou antes da leitura.
-        setTimeout(() => {
-            const work = this.lcpWork.work;
-            Promise.all([
-                this.resources.read(work, 'lcp_contact_counter'),
-                this.resources.read(work, 'lcp_pair_counts'),
-            ])
-                .then(([counter, pairs]) => {
-                    if (counter !== undefined)
-                        this.reportContactOverflow(
-                            Number(counter.count ?? 0),
-                            Number(counter.overflow ?? 0),
-                        );
-                    if (pairs !== undefined) this.reportPairOverflow(Number(pairs.overflow ?? 0));
-                })
-                .catch(() => {
-                    /* device perdido ou cena descartada: a leitura é descartada */
-                })
-                .finally(() => {
-                    this.overflowReadInFlight = false;
-                });
-        }, 0);
     }
 
     private pairOverflowWarned = false;
