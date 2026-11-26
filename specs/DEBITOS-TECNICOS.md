@@ -240,8 +240,12 @@ Corrigidos na 042 até aqui:
   identidade). As contagens lidas de volta da GPU (a fila e as rodadas com caminho vivo) continuam decidindo quantos
   blocos e rodadas despachar e o tamanho das vagas, mas a conta roda quando a leitura chega, não a cada quadro. Saíram
   os nomes de pipeline montados e as listas de prontidão refeitas a cada quadro. Os 5 que restam são os laços dos
-  passes (item M1). **Fica na CPU**: o histórico das 30 últimas leituras (a maior delas dimensiona) é estado guardado
-  na CPU entre quadros — a medida vem da GPU e a decisão de alocar é da CPU;
+  passes (item M1) e a conferência da prontidão (item M2). As medidas saíram da CPU: a janela das 30 últimas
+  contagens da fila e das rodadas com caminho vivo é uma série temporal na GPU (`refraction_measure`), e o kernel
+  `refraction_measure.wgsl` tira dela os blocos e as rodadas a despachar e os pixels de um bloco e as páginas dos fins
+  de caminho pedidos; a CPU só lê de volta esse registro pronto e o aplica (as decisões trazem a tela e o teto de
+  rodadas para que foram calculadas; as de outra tela são descartadas). O primeiro tamanho das vagas e das páginas,
+  antes da primeira leitura, ainda é uma conta da CPU, feita uma vez no evento;
 - os argumentos de despacho pela contagem (`CountToArgs`): com argumentos fixos, o uniform é escrito na preparação e
   gravar só despacha (`prepareFixed`/`recordFixed`); a fila da refração usa. As demais peças de cálculo seguem com o
   uniforme por gravação (item M5);
@@ -270,6 +274,59 @@ Corrigidos na 042 até aqui:
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não
 o emite — a escuta do antisserrilhado posta na câmera em `23041ac7` estava nele e foi corrigida aqui, com teste.
+
+## D5. Antisserrilhado: cada algoritmo temporal tem o seu (fase própria)
+
+Levantado em 2026-11-26 por leitura do código, a pedido do usuário ("Antialising está usando a solução gobal de
+antialising? Registre como debitos em outra fase."). Não é corrigido na limpeza de CPU: é uma fase própria.
+
+**O que usa a solução global** (`TemporalAntialiasing`: o modo — desligado, temporal, MSAA ou acumulação —, o
+comprimento da sequência, o corte e as séries da imagem):
+
+| Quem                                             | O que tira dela                                                                 |
+| ------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `CameraFlow`                                     | O deslocamento da amostra dentro do pixel (Halton 2, 3) e o corte               |
+| `ShadowMatrixFlow`                               | O comprimento da sequência (a rotação da penumbra e o deslocamento da grade)    |
+| `PostFlow`                                       | A resolução temporal da imagem final (as séries do histórico e da profundidade) |
+| `RefractionDenoiseFlow`, `RefractionMotionFlow`  | O filtro do sinal traçado da refração acompanha o modo                          |
+| `SkyReactiveFlow`, `ParticleFlow`, `ForwardFlow` | O modo (os alvos, a máscara reativa, as amostras)                               |
+
+**O que tem sequência de amostras e acúmulo no tempo próprios**, sem ler o modo, o comprimento da sequência nem o
+corte da solução global:
+
+| Algoritmo                         | A sequência                                                | O acúmulo                                                                       |
+| --------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Névoa (`FroxelFlow`)              | Halton 2, 3, 5 pelo quadro do relógio                      | Histórico reprojetado com recorte pela vizinhança (`media_froxel_resolve.wgsl`) |
+| Nuvens (`CloudFlow`)              | Matriz de Bayer pelo quadro do relógio                     | Reconstrução temporal própria (`cloud_reconstruct.wgsl`)                        |
+| Iluminação global (`ProbeFlow`)   | Sementes e rotação pela contagem da série das sondas       | Histerese por sonda; nas sondas de tela, reprojeção e filtro à-trous            |
+| Refração (`RefractionFlow`)       | Vez do representante por bloco 2 × 2                       | Reconstrução por bloco; depois o filtro do sinal traçado                        |
+| Sombra de área (`AreaShadowFlow`) | Pixel do bloco 2 × 2 e deslocamento pelo quadro do relógio | Média no tempo e duas passadas à-trous                                          |
+| Cáusticas (`CausticsFlow`)        | Semente pelo quadro do relógio                             | Média móvel no hash                                                             |
+
+Consequências, por conferir uma a uma na fase própria: no modo de acumulação (a imagem parada que converge) esses
+algoritmos não sincronizam a sequência com a da câmera; o corte de câmera (`Camera.cut()`) só chega a quem lê as
+matrizes da câmera; e cada um reimplementa a reprojeção, a validade do histórico e o recorte. Só três usam as peças
+comuns de `temporal.wgsl` (`temporal_cut` e as demais): as sondas de tela, a névoa e o filtro do sinal traçado.
+
+## D6. Fase nova: antisserrilhado dos algoritmos temporais
+
+Pedido do usuário em 2026-11-26: "Existe antialising para algorítmos temporais? Caso não registre uma nova fase para
+implementar." Não existe uma peça comum. A imagem final passa pela resolução temporal do `PostFlow`, mas o resultado
+de cada algoritmo temporal entra nela já acumulado pelo filtro dele, e nenhum recebe da solução global a sequência, o
+corte nem a validade do histórico.
+
+Escopo da fase (a especificar; não iniciada):
+
+1. Uma sequência de amostras única por quadro, da solução global, para todos os algoritmos temporais (hoje seis
+   fontes: três pelo relógio, uma pela série das sondas, uma por vez de bloco, a da câmera).
+2. O corte de câmera e a troca de modo valendo para todos (a acumulação parada converge em todos; o corte recomeça
+   todos).
+3. A reprojeção, a validade do histórico e o recorte pela vizinhança numa peça só (`temporal.wgsl`), usada por todos.
+4. O critério: cada algoritmo com a câmera e a luz em movimento contra a mesma cena parada e convergida, medido
+   ampliado, como a spec 042 já faz para a refração.
+
+Relação com a 042: os itens 10 e 11 do escopo dela (a imagem em movimento igual à parada; os orçamentos no perfil do
+renderizador) tocam o mesmo problema só na refração.
 
 ## D2. Código repetido sem reuso
 
