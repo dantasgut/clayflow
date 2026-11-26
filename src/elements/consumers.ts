@@ -15,6 +15,7 @@ import { FluidFieldSchema } from './fields/schemas';
 import { FroxelsSchema } from './media/schemas';
 import { CloudSchema } from './media/clouds/schemas';
 import { Refraction } from './lighting/refraction/Refraction';
+import { LightState } from './scene/LightState';
 import { TemporalFilter } from './lighting/temporal/TemporalFilter';
 import { EnergyMeter } from './physics/energy/EnergyMeter';
 import { VirtualTexturesResolver } from './material/virtual/VirtualTexturesResolver';
@@ -126,6 +127,8 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     ...(['params', 'data', 'counts', 'lightMap', 'mesh', 'meshArgs'] as const).map(
         (id) => new SingletonResolver(FluidFieldSchema, id, { name: `FluidField.${id}` }),
     ),
+    // O estado das fontes de luz (spec 042, R10): o uniform (a contagem, o teto das visíveis a raios).
+    new SingletonResolver(LightState.schema, 'params', { name: 'LightState.params' }),
     // A refração traçada (spec 034): o uniform (limite de interfaces, câmera, luzes, quadro, tempo).
     new SingletonResolver(Refraction.schema, 'params', { name: 'Refraction.params' }),
     // O medidor de energia dos corpos rígidos (spec 037): o uniform do kernel.
