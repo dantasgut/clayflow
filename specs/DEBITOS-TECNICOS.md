@@ -41,7 +41,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **1312 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **1101 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -53,8 +53,8 @@ base `RenderFlow`.
 | `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 9                      |
 | `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 9                      |
 | `CloudLightFlow`              | `src/elements/media/clouds/CloudLightFlow.ts`           | 1                      |
-| `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 102                    |
-| `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 98                     |
+| `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 26                     |
+| `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 24                     |
 | `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 3                      |
 | `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 6                      |
 | `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
@@ -62,9 +62,9 @@ base `RenderFlow`.
 | `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 38                     |
 | `VirtualTextureFlow`          | `src/elements/material/virtual/VirtualTextureFlow.ts`   | 70                     |
 | `EmitterFlow`                 | `src/elements/particles/EmitterFlow.ts`                 | 36                     |
-| `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 41                     |
-| `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 38                     |
-| `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 36                     |
+| `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 20                     |
+| `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 16                     |
+| `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 18                     |
 | `FroxelFlow`                  | `src/elements/media/FroxelFlow.ts`                      | 1                      |
 | `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 68                     |
 | `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 33                     |
@@ -386,6 +386,23 @@ Corrigidos na 042 até aqui:
     da 042.
   - Restam os laços que regravam os desenhos e os despachos (item M1), a conferência da prontidão (item M2) e a
     continuidade das séries repassada nos parâmetros (item M4);
+
+- **os parâmetros das iterações de cinco solvers (XPBD, FEM, MPM, SPH, PBF)**, a maior fonte de conteúdo de cena
+  processado na CPU: o registro de parâmetros era remontado a cada iteração de todo quadro, e só o tempo dos campos
+  mudava. O relógio da cena (`Time`) passou a expor os passos da física — a base de tempo da série, o índice do
+  primeiro passo do quadro e a contagem de passos dados — e os kernels tiram deles o tempo de cada substep
+  (`step_clock.wgsl`); cada região leva só a iteração dela. Os registros são escritos quando um evento marca (os slots,
+  os colliders, a física, a gravidade ou a física de uma superfície enviadas) ou quando a contagem do pool, o passo ou
+  o teto de passos do relógio é outro. No SPH e no PBF saíram junto a tabela do ancoramento e a consulta ao mundo das
+  superfícies a cada quadro, e o preparo da vizinhança. No portão: XPBD 41 → 20, FEM 38 → 16, MPM 36 → 18,
+  SPH 98 → 24, PBF 102 → 26.
+  - A duração do substep: no XPBD e no FEM (substeps fixos) o kernel a tira do relógio; no MPM, no SPH e no PBF (os
+    substeps saem do passo estável, que já depende do passo do relógio) ela fica um parâmetro escrito por evento, em
+    precisão dupla. Calculada no kernel em precisão simples mudava o último dígito e o SPH divergia da referência.
+  - Verificado: os smokes `trajectories` e `particles` idênticos bit a bit às referências, nas três taxas de quadro;
+    nenhuma referência regravada.
+  - Falta o LCP (172): além do tempo, ele conta os carimbos dos substeps num campo e monta por quadro as contagens e os
+    parâmetros das fases de contato;
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não
