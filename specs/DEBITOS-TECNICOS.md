@@ -141,6 +141,17 @@ e `PostFlow`.
 4. **Estado guardado na CPU entre quadros** (contadores, valores anteriores, estado de simulação), que também contraria
    o princípio VII da constituição (a série temporal).
 
+### ⚠ O que só sai com mudança no motor
+
+Estes restos não se resolvem dentro de um estágio: pedem uma peça nova no motor (`src/scene`). Enquanto ela não
+existir, o portão não chega a zero nos estágios afetados.
+
+| Débito                                                   | O que falta no motor                                                                                                                                                                                                                                        | Quem fica preso                                                                                                                           |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **M1. Os comandos do quadro são regravados todo quadro** | Guardar a lista de comandos de um estágio entre quadros e só refazê-la por evento (no desenho, os pacotes de desenho do WebGPU; no cálculo não há equivalente pronto: a lista tem de ser do motor). Hoje o `dispatch` percorre o plano e grava item a item. | `ShadowFlow` (os 8 que restam: um despacho ou desenho por grupo, aglomerado ou fonte de sprites) e todo estágio com um comando por item.  |
+| **M2. O pronto de um kernel de trabalho não avisa**      | Um evento quando um kernel de `FlowWork` (`work.pipelines.kernel`) fica pronto ou é rejeitado. Sem ele, o estágio que espera um kernel se mantém marcado e refaz a cena a cada quadro até ficar; se o pipeline for rejeitado de vez, isso não termina.      | `ShadowFlow` (kernels das caixas dos aglomerados e dos sprites); o mesmo vale para qualquer estágio que venha a esperar um kernel assim.  |
+| **M3. A marca de produção vive na CPU**                  | Um carimbo do quadro por geometria, escrito pela GPU, no lugar de `isProduced`/`producedChanged`; os consumidores passam a ler o carimbo nos kernels e a despachar de forma indireta.                                                                       | `SurfaceFlow` (o limiar da câmera, `refreshDistance`), `RaySceneFlow`, `MotionHistoryFlow`, `ShadowFlow` (o bit de malha que se deforma). |
+
 ### Ordem de correção
 
 1. O relógio único na GPU (a única escrita por quadro), com os contadores e as sequências derivados dele.
