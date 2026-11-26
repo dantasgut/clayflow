@@ -33,7 +33,7 @@ fn mpm_grid_update_main(
     var v_i = vec3f(mom_x, mom_y, mom_z) / m_i;
 
     // Aplica gravidade
-    v_i += mpm_params.gravity * time_substep_dt(mpm_params.substep_count);
+    v_i += mpm_params.gravity * mpm_params.dt_sub;
 
     // Campos (spec 009) na posição do nó: termo à parte, só quando não são zero — sem campos, bit a bit.
     let field_node = vec3f(
@@ -43,7 +43,7 @@ fn mpm_grid_update_main(
     ) * mpm_params.cell_size + mpm_params.grid_origin;
     let field_body = FieldBody(1.0 / m_i, mpm_params.field_density, 0.0, 0.0);
     let field = field_accel(field_node, v_i, time_substep(mpm_params.iteration, mpm_params.substep_count), field_body);
-    if (any(field != vec3f(0.0))) { v_i += field * time_substep_dt(mpm_params.substep_count); }
+    if (any(field != vec3f(0.0))) { v_i += field * mpm_params.dt_sub; }
 
     // ── Coordenadas do nó na grade ────────────────────────────────────────────
     let gx = mpm_params.grid_x;

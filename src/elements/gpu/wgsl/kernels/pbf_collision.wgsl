@@ -7,7 +7,7 @@ fn pbf_collision_main(
     @builtin(num_workgroups) nwg: vec3u,
 ) {
     // Tempo da iteração: escolhe a cópia do passo nos colliders de superfície (spec 010).
-    collider_time = pbf_params.field_time;
+    collider_time = time_substep(pbf_params.iteration, pbf_params.substeps);
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;

@@ -325,6 +325,7 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         for (let i = 0; i < iterations; i++) {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
+                dt_sub: time.stepDt / substeps,
                 mu,
                 lambda_lame: lambda,
                 fixed_scale: MPM_FIXED_SCALE,

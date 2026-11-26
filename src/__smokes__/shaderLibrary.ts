@@ -935,7 +935,7 @@ const SCHEMAS: readonly StructSchema[] = [
     ShadowMap.schema,
     ShadowMap.matrixSchema,
     ParticlePhysics.schema,
-    ...Object.values(Render),
+    ...Object.values(Render).filter((s): s is StructSchema => s instanceof StructSchema),
 ].filter((schema) => schema.fields.size > 0);
 
 async function runLayout(app: Application, schema: StructSchema, index: number): Promise<void> {

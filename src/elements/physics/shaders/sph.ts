@@ -1,4 +1,5 @@
 import { poolLive } from '../../gpu/compute/shaders';
+import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
@@ -88,7 +89,7 @@ export const sphResources = Object.freeze({
     boundaryRead: slotStorage('sph_boundary', 'read', 'boundary'),
 });
 const R = sphResources;
-const own = [WORKGROUP_SIZE.module, R.params, R.particles, R.live] as const;
+const own = [WORKGROUP_SIZE.module, stepClock, R.params, R.particles, R.live] as const;
 
 /** A partícula de um posto da ordem por célula: os kernels que leem vizinhos rodam nessa ordem (SPH e PBF). */
 export const neighborParticle = wgslModule({

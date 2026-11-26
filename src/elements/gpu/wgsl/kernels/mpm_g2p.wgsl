@@ -12,7 +12,7 @@ fn mpm_g2p_main(
 
     let pos    = particles[p].pos.xyz;
     let inv_dx = mpm_params.inv_dx;
-    let dt     = time_substep_dt(mpm_params.substep_count);
+    let dt     = mpm_params.dt_sub;
 
     // ── Pesos B-spline ────────────────────────────────────────────────────────
     // Coordenada de grade relativa à origem (o nó (i, j, k) está em origem + (i, j, k)·dx).

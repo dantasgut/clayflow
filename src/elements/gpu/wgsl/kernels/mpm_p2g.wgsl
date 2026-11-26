@@ -16,7 +16,7 @@ fn mpm_p2g_main(
     // Massa e volume de repouso vêm do material (todas as partículas do corpo têm o mesmo).
     let mass_p   = mpm_params.particle_mass;
     let vol0_p   = mpm_params.particle_volume;
-    let dt       = time_substep_dt(mpm_params.substep_count);
+    let dt       = mpm_params.dt_sub;
     let inv_dx   = mpm_params.inv_dx;
     let fs       = mpm_params.fixed_scale;
 
