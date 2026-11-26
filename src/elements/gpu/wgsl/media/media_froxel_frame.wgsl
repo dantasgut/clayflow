@@ -6,9 +6,9 @@
 //     passos de `FROXEL_FAR_STEP` (a câmera andando não muda as fatias a cada quadro), até o plano distante da câmera;
 //     com o meio contínuo, até o alcance dele;
 //   - o deslocamento das amostras (Halton 2, 3, 5 pelo quadro do relógio) e o tempo simulado;
-//   - a validade do histórico: a fatia anterior dele foi escrita no quadro anterior (o bit 0 de `counts.w`, da CPU) e
-//     o registro do quadro anterior (a fatia de atraso 1 da série) é do quadro imediatamente anterior, com a mesma
-//     última fatia e a mesma grade. O carimbo do quadro vai em `counts.z`.
+//   - a validade do histórico: a fatia anterior dele foi escrita no quadro anterior (o bit 0 de `counts.w`: a idade
+//     que a série temporal guarda) e o registro do quadro anterior (a fatia de atraso 1 da série deste registro) tem
+//     a mesma última fatia e a mesma grade.
 // Uma invocação. Requer: Froxels, froxel_inputs, froxel_frame, froxel_frame_previous, fog_media, time, cameras,
 // camera_params, active_camera, sample_halton, FROXEL_FAR_STEP, FROXEL_FAR_FOGS.
 
@@ -33,13 +33,13 @@ fn froxel_frame_main() {
     // O meio contínuo até o alcance dele (fixo: as fatias não mudam com a câmera andando), até o plano distante.
     if (range > 0.0) { far = max(far, min(range, camera_far)); }
     let previous = froxel_frame_previous[0];
-    // O bit 0 da CPU: a fatia anterior do histórico foi escrita no quadro imediatamente anterior.
-    let valid = (f.counts.w & 1u) == 1u && previous.counts.z == time.frame + 1u && previous.depth.y == far
-        && all(previous.grid == f.grid);
+    // O bit 0 vem da série do histórico: a fatia anterior dele foi escrita no quadro imediatamente anterior — e este
+    // registro é escrito no mesmo despacho, então o anterior daqui é desse mesmo quadro. A série é quem conta os quadros.
+    let valid = (f.counts.w & 1u) == 1u && previous.depth.y == far && all(previous.grid == f.grid);
     let n = time.frame + 1u;
     f.depth = vec4f(near, far, log(far / near), f.depth.w);
     f.frame = vec4f(sample_halton(n, 2u), sample_halton(n, 3u), sample_halton(n, 5u), time.simulated);
     // w: bit 0, o histórico vale; bit 1 (da CPU), o alcance do quadro anterior foi escrito.
-    f.counts = vec4u(f.counts.xy, time.frame + 2u, select(0u, 1u, valid) | (f.counts.w & 2u));
+    f.counts = vec4u(f.counts.xy, 0u, select(0u, 1u, valid) | (f.counts.w & 2u));
     froxel_frame[0] = f;
 }
