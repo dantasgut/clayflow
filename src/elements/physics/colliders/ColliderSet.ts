@@ -181,6 +181,11 @@ export class ColliderSet implements WorkPart {
         return this.counts.get(SurfaceCollider.schema.name) ?? 0;
     }
 
+    /** O próximo `refresh()` refaz os mapas de dono e as contagens (marcado por evento, ou a primeira vez). */
+    get pending(): boolean {
+        return this.dirty || !this.hasCounts;
+    }
+
     /** Marca os mapas de dono para reconstrução no próximo `refresh()`. */
     markDirty(): void {
         this.dirty = true;

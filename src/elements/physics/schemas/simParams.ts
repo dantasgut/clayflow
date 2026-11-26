@@ -265,18 +265,23 @@ export const RBSimParamsSchema = new StructSchema(
         penetration_slop: FieldType.f32,
         linear_damping: FieldType.f32,
         angular_damping: FieldType.f32,
-        contact_stamp: FieldType.u32,
+        /**
+         * A posição da região dentro do passo: 0 na predição e no fechamento, k + 1 no substep k. O carimbo do substep e
+         * o tempo dos campos saem dela e do relógio da cena (`rb_clock.wgsl`, spec 042).
+         */
+        substep: FieldType.u32,
         predictive_threshold: FieldType.f32,
         restitution_threshold: FieldType.f32,
         sleep_lin_threshold: FieldType.f32,
         warm_capacity: FieldType.u32,
         baumgarte_beta: FieldType.f32,
         warm_start_factor: FieldType.f32,
-        /** Tempo simulado do passo (s) — o que as funções dos campos recebem (spec 009). */
-        field_time: FieldType.f32,
+        /** O passo do quadro desta região. */
+        step: FieldType.u32,
         /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
         field_density: FieldType.f32,
-        _field_pad0: FieldType.f32,
+        /** Substeps por passo. */
+        substeps: FieldType.u32,
         _field_pad1: FieldType.f32,
     },
     { addressSpace: 'uniform' },

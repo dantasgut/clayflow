@@ -196,7 +196,7 @@ fn rb_warm_store_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     if (ci >= active_contacts()) { return; }
     let capacity = rb_params.warm_capacity;
     if (capacity == 0u) { return; }
-    let region = rb_warm_region(rb_params.contact_stamp, capacity);
+    let region = rb_warm_region(rb_contact_stamp(), capacity);
     let key  = rb_warm_key(contacts[ci].col_idx, contacts[ci].feature);
     let home = rb_warm_home(key, capacity);
     for (var p = 0u; p < RB_WARM_PROBES; p++) {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { rbClock } from '../shaders/lcp';
 import { RigidBody } from '../bodies/RigidBody';
 import type { StorageBufferSpec } from '../../../scene/contracts/gpu';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
@@ -103,7 +104,7 @@ describe('LCPFlow — contatos compactados (R19)', () => {
         expect(build.dispatches[0]).toEqual([4 * 4 * 8, 64]); // 4 corpos × 4 colliders × 8 = 4 × 32
     });
 
-    it('contact_stamp cresce por substep e entra em cada região; capacidades nas regiões', async () => {
+    it('cada região leva o passo e a posição dentro dele (o carimbo sai do relógio no kernel); capacidades nas regiões', async () => {
         const s = await setup(3);
         s.writes.length = 0;
         s.step(2 / 60);
@@ -111,9 +112,15 @@ describe('LCPFlow — contatos compactados (R19)', () => {
             (x.spec as { discriminator: string }).discriminator.startsWith('lcp_sim_params:'),
         )!;
         const u32 = new Uint32Array(w.bytes.buffer, w.bytes.byteOffset, w.bytes.byteLength / 4);
-        // 2 passos × (1 região de passo + 2 de substep) = 6 regiões de 256 B (64 u32)
-        const stamps = [0, 1, 2, 3, 4, 5].map((r) => u32[r * 64 + 13]);
-        expect(stamps).toEqual([0, 1, 2, 2, 3, 4]);
+        // Por passo, 1 região de passo + 2 de substep, de 256 B (64 u32): a posição dentro do passo na palavra 13, o
+        // passo na 20 e os substeps na 22. O carimbo do substep é `(time.stepCount + step) · substeps + substep`.
+        const regions = [0, 1, 2, 3, 4, 5];
+        expect(regions.map((r) => u32[r * 64 + 13])).toEqual([0, 1, 2, 0, 1, 2]);
+        expect(regions.map((r) => u32[r * 64 + 20])).toEqual([0, 0, 0, 1, 1, 1]);
+        expect(regions.map((r) => u32[r * 64 + 22])).toEqual([2, 2, 2, 2, 2, 2]);
+        expect(rbClock.source).toContain(
+            'return (time.stepCount + rb_params.step) * rb_params.substeps + rb_params.substep;',
+        );
         expect(u32[64 + 6]).toBe(128); // max_contacts
         expect(u32[64 + 17]).toBe(256); // warm_capacity = 2^k ≥ 2 × 128
     });

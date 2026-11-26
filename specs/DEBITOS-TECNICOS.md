@@ -41,7 +41,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **1101 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **1000 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -49,7 +49,7 @@ base `RenderFlow`.
 | Estágio                       | Arquivo                                                 | Construções por quadro |
 | ----------------------------- | ------------------------------------------------------- | ---------------------- |
 | `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 208                    |
-| `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 172                    |
+| `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 71                     |
 | `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 9                      |
 | `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 9                      |
 | `CloudLightFlow`              | `src/elements/media/clouds/CloudLightFlow.ts`           | 1                      |
@@ -387,7 +387,7 @@ Corrigidos na 042 até aqui:
   - Restam os laços que regravam os desenhos e os despachos (item M1), a conferência da prontidão (item M2) e a
     continuidade das séries repassada nos parâmetros (item M4);
 
-- **os parâmetros das iterações de cinco solvers (XPBD, FEM, MPM, SPH, PBF)**, a maior fonte de conteúdo de cena
+- **os parâmetros das iterações dos seis solvers (XPBD, FEM, MPM, SPH, PBF, LCP)**, a maior fonte de conteúdo de cena
   processado na CPU: o registro de parâmetros era remontado a cada iteração de todo quadro, e só o tempo dos campos
   mudava. O relógio da cena (`Time`) passou a expor os passos da física — a base de tempo da série, o índice do
   primeiro passo do quadro e a contagem de passos dados — e os kernels tiram deles o tempo de cada substep
@@ -401,8 +401,11 @@ Corrigidos na 042 até aqui:
     precisão dupla. Calculada no kernel em precisão simples mudava o último dígito e o SPH divergia da referência.
   - Verificado: os smokes `trajectories` e `particles` idênticos bit a bit às referências, nas três taxas de quadro;
     nenhuma referência regravada.
-  - Falta o LCP (172): além do tempo, ele conta os carimbos dos substeps num campo e monta por quadro as contagens e os
-    parâmetros das fases de contato;
+  - **O LCP** (172 → 71) segue o mesmo molde, com duas diferenças: o carimbo dos substeps, que ele contava num
+    campo próprio, sai do relógio da cena (`time.stepCount`, em `rb_clock.wgsl`; a gravação tira dele a paridade da
+    região do warm start que zera), e as contagens dos pools, os parâmetros das fases de contato, as capacidades e a
+    broadphase só são refeitos por evento. A lista de poses a publicar é comparada campo a campo, sem chave de texto.
+    Verificado bit a bit no `trajectories`; `rigidContacts` e `contactSet` passam;
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não

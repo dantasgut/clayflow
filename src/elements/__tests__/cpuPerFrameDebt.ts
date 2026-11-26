@@ -21,7 +21,7 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'elements/physics/energy/EnergyFlow.ts#EnergyFlow': 1,
     'elements/physics/energy/SoftEnergyFlow.ts#SoftEnergyFlow': 11,
     'elements/physics/flows/FEMFlow.ts#FEMFlow': 16,
-    'elements/physics/flows/LCPFlow.ts#LCPFlow': 172,
+    'elements/physics/flows/LCPFlow.ts#LCPFlow': 71,
     'elements/physics/flows/MPMFlow.ts#MPMFlow': 18,
     'elements/physics/flows/PBFFlow.ts#PBFFlow': 26,
     'elements/physics/flows/SoftSurfaceFlow.ts#SoftSurfaceFlow': 12,

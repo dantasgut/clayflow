@@ -203,11 +203,9 @@ type Ctx = TransitionContext<LCPSlots>;
 
 /** Contagens do quadro decididas em `framePrepare`. */
 interface FrameWork {
-    readonly steps: number;
     readonly bodyCount: number;
     readonly totalCol: number;
     readonly poolCounts: ReadonlyMap<string, number>;
-    readonly stamps: readonly number[];
     /** Proxies da broadphase (caixas, esferas). */
     readonly boxCount: number;
     readonly sphereCount: number;
@@ -279,18 +277,32 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private clearWarm = false;
     /** Capacidade dos buffers por corpo (correção posicional, Δv/Δω do solve, contatos por corpo no substep). */
     private bodyCapacity = 0;
-    /** Carimbo do substep corrente (warm start lê entradas do substep anterior). */
-    private contactStamp = 0;
+    /** As contagens com que os parâmetros foram escritos (refeitas por evento) e os passos do quadro. */
     private work: FrameWork | null = null;
+    private steps = 0;
+    /**
+     * As contagens, as capacidades e os parâmetros esperam ser refeitos: só um evento os marca (os slots, os colliders,
+     * um pool realocado, a gravidade enviada) — e o que o motor não avisa, visto por comparação (a contagem dos corpos,
+     * o passo e o teto de passos do relógio).
+     */
+    private paramsDirty = true;
+    private seenBodies = -1;
+    private seenStepDt = -1;
+    private seenSteps = -1;
+    private readonly stopListening: () => void;
 
     /** Registros vivos a publicar neste quadro (0 = nada). */
     private publishCount = 0;
     private overflowWarned = false;
-    /** Último `first:count` escrito nos parâmetros da publicação. */
-    private writtenPublish = '';
+    /** O início e o tamanho da lista de poses escritos nos parâmetros da publicação. */
+    private publishedFirst = -1;
+    private publishedCount = -1;
 
     constructor(ctx: FlowContext, options: LCPFlowOptions = {}) {
         super();
+        this.stopListening = ctx.events.on('resourceReady', (e) => {
+            if (e.payload.resource instanceof GravityField) this.paramsDirty = true;
+        });
         this.core = ctx.core;
         this.world = ctx.world;
         this.bodiesPoolKey = ctx.bodyType ?? LCPSchema.name;
@@ -356,6 +368,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const colliders = {
             run: (_e: unknown, c: Ctx) => {
                 this.refreshColliders(c);
+                this.paramsDirty = true;
             },
         };
         this.transitions = {
@@ -377,6 +390,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                             ]),
                         );
                         this.refreshColliders(c);
+                        this.paramsDirty = true;
                     },
                 },
                 slotChanged: colliders,
@@ -384,11 +398,13 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 entitiesChanged: {
                     run: () => {
                         this.colliderSet.markDirty();
+                        this.paramsDirty = true;
                     },
                 },
                 poolReallocated: {
                     run: (e, c) => {
                         this.onPoolReallocated(e, c);
+                        this.paramsDirty = true;
                     },
                 },
                 slotLost: 'ignore',
@@ -616,10 +632,14 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         );
     }
 
-    /** Grava os passos do quadro (contagens, carimbos e capacidades decididos em `framePrepare`). */
+    /**
+     * Grava os passos do quadro (as contagens e as capacidades refeitas por evento; os carimbos pelo relógio da cena).
+     */
     dispatch(frame: Frame, bound: BoundFlow<LCPSlots>): void {
         const work = this.work;
-        if (work === null || work.steps === 0 || work.bodyCount === 0) return;
+        if (work === null || this.steps === 0 || work.bodyCount === 0) return;
+        // O carimbo do primeiro substep do quadro, como o kernel o tira do relógio (`rb_contact_stamp`).
+        const firstStep = (bound.slots.time.resource as Time).data.stepCount;
         const { bodyCount, totalCol } = work;
         const perStep = this.substeps + 1;
         const predict = bound.compute('lcp_predict');
@@ -662,7 +682,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             frame.clear(this.warm);
             this.clearWarm = false;
         }
-        for (let step = 0; step < work.steps; step++) {
+        for (let step = 0; step < this.steps; step++) {
             const stepOffset = [this.params.offset(step * perStep)];
             // Predict 1× por passo: damping, giroscópico e pose predita.
             run('LCPFlow.predict', predict, stepOffset, bodyCount);
@@ -691,7 +711,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 if (totalCol === 0) continue;
                 // Lista compactada, contatos por corpo e somas do solve recomeçam a cada substep; a região da
                 // tabela de warm start que este substep grava é zerada (no fluxo de comandos).
-                const stamp = work.stamps[step * this.substeps + k] ?? 0;
+                const stamp = (Math.imul(firstStep + step, this.substeps) + k + 1) >>> 0;
                 frame.clear(this.counter);
                 frame.clear(this.bodySplit);
                 frame.clear(this.bodyDelta);
@@ -760,6 +780,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
 
     /** Libera os kernels da grade hash (os buffers são do `LCPWork` e saem da cena com ele). */
     override dispose(): void {
+        this.stopListening();
         this.grid.destroy();
     }
 
@@ -771,6 +792,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
 
     /** Reconstrói os mapas de dono se sujos e religa as fontes que mudaram. */
     private syncColliders(ctx: Ctx): void {
+        // Os colliders vão ser refeitos: as contagens e a forma da broadphase entram nos parâmetros.
+        if (this.colliderSet.pending) this.paramsDirty = true;
         if (!this.colliderSet.refresh()) return;
         const sources: Sources = new Map();
         for (const shape of SHAPE_POOLS) {
@@ -850,24 +873,54 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         return true;
     }
 
+    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
+    private stepLimit(time: Time): number {
+        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
+    }
+
     /**
-     * Antes da gravação: contagens dos pools, parâmetros de narrowphase, capacidades (contatos, warm start, buffers
-     * por corpo — recriados e religados aqui), regiões de `RBSimParams` com os carimbos dos substeps, a lista de
-     * poses a publicar e, a cada `OVERFLOW_CHECK_FRAMES` passos, a cópia do contador de excedente.
+     * Antes da gravação, por quadro: os passos a gravar e a lista de poses a publicar. O resto — as contagens, as
+     * capacidades e os parâmetros — só quando um evento marca, ou com outra contagem de corpos, outro passo ou outro
+     * teto de passos do relógio.
      */
     private prepareFrame(ctx: Ctx): void {
         const bound = ctx.bound;
         const time = bound.slots.time.resource as Time;
-        const steps = time.steps;
         const bodyCount = bound.slots.bodies.count;
+        this.steps = time.steps;
+        if (
+            bodyCount !== this.seenBodies
+            || time.stepDt !== this.seenStepDt
+            || this.stepLimit(time) !== this.seenSteps
+        )
+            this.paramsDirty = true;
+        this.writeFrameParams(ctx);
         this.publishCount = 0;
-        if (steps === 0 || bodyCount === 0) {
+        if (time.steps === 0 || bodyCount === 0) return;
+        this.preparePublish(bound);
+    }
+
+    /**
+     * Quando um evento marca: contagens dos pools, parâmetros de narrowphase, capacidades (contatos, warm start, buffers
+     * por corpo — recriados e religados aqui), as regiões de `RBSimParams` de todos os passos que um quadro pode ter (o
+     * teto de passos do relógio) e a broadphase. O carimbo de cada substep e o tempo dos campos saem do relógio da cena
+     * nos kernels (`rb_clock.wgsl`); cada região leva só o passo e a posição dela dentro do passo.
+     */
+    private writeFrameParams(ctx: Ctx): void {
+        if (!this.paramsDirty) return;
+        this.paramsDirty = false;
+        const bound = ctx.bound;
+        const time = bound.slots.time.resource as Time;
+        const bodyCount = bound.slots.bodies.count;
+        const steps = this.stepLimit(time);
+        this.seenBodies = bodyCount;
+        this.seenStepDt = time.stepDt;
+        this.seenSteps = steps;
+        if (bodyCount === 0) {
             this.work = {
-                steps: 0,
                 bodyCount,
                 totalCol: 0,
                 poolCounts: new Map(),
-                stamps: [],
                 boxCount: 0,
                 sphereCount: 0,
             };
@@ -907,24 +960,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
-        // Carimbo de cada substep: a paridade escolhe a região da tabela de warm start que ele grava.
-        const stamps: number[] = [];
         for (let step = 0; step < steps; step++) {
             const base = step * perStep;
-            const start = time.stepTime(step);
-            this.writeParams(
-                base,
-                bodyCount,
-                totalCol,
-                stepDt,
-                stepDt,
-                accel,
-                this.contactStamp,
-                start,
-            );
-            for (let k = 0; k < this.substeps; k++) {
-                this.contactStamp++;
-                stamps.push(this.contactStamp);
+            this.writeParams(base, bodyCount, totalCol, stepDt, stepDt, accel, step, 0);
+            for (let k = 0; k < this.substeps; k++)
                 this.writeParams(
                     base + 1 + k,
                     bodyCount,
@@ -932,25 +971,20 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     stepDt / this.substeps,
                     stepDt,
                     accel,
-                    this.contactStamp,
-                    // Fim do substep k: o mesmo tempo em qualquer taxa (spec 009).
-                    start + (k + 1) * (stepDt / this.substeps),
+                    step,
+                    k + 1,
                 );
-            }
         }
         this.params.flush(regions);
         const shape = this.colliderSet.broadphase();
         this.prepareBroadphase(ctx, bodyCount, steps);
         this.work = {
-            steps,
             bodyCount,
             totalCol,
             poolCounts,
-            stamps,
             boxCount: shape.boxCount,
             sphereCount: shape.sphereCount,
         };
-        this.preparePublish(bound);
     }
 
     /**
@@ -1031,19 +1065,19 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const list = bound.slots.poses.groups[0];
         this.publishCount = list?.count ?? 0;
         if (list === undefined) return;
-        const key = `${list.first}:${list.count}`;
-        if (key === this.writtenPublish) return;
+        if (list.first === this.publishedFirst && list.count === this.publishedCount) return;
         this.resources.writeNow(
             this.lcpWork.work,
             'lcp_publish_params',
             PosePublishParamsSchema.pack({ first: list.first, count: list.count }),
         );
-        this.writtenPublish = key;
+        this.publishedFirst = list.first;
+        this.publishedCount = list.count;
     }
 
     /**
      * Preenche a região `region` de `RBSimParams`: `gravity.w` = dt da iteração (passo inteiro em predict/commit,
-     * `stepDt / substeps` nos substeps), `dt_frame` = `stepDt`, capacidades e carimbo do substep.
+     * `stepDt / substeps` nos substeps), `dt_frame` = `stepDt`, as capacidades, o passo e a posição dentro dele.
      */
     private writeParams(
         region: number,
@@ -1052,8 +1086,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         iterationDt: number,
         stepDt: number,
         accel: readonly number[],
-        stamp: number,
-        fieldTime: number,
+        step: number,
+        substep: number,
     ): void {
         this.params.write(region, {
             gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0, iterationDt],
@@ -1066,14 +1100,15 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             penetration_slop: 0.005,
             linear_damping: 0.1,
             angular_damping: 0.1,
-            contact_stamp: stamp >>> 0,
+            substep,
             predictive_threshold: 0.02,
             restitution_threshold: 0.5,
             sleep_lin_threshold: 0.05,
             warm_capacity: this.warmCapacity,
             baumgarte_beta: 0.2,
             warm_start_factor: 1.0,
-            field_time: fieldTime,
+            step,
+            substeps: this.substeps,
             field_density: 0,
         });
     }
