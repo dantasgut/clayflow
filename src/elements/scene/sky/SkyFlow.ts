@@ -58,12 +58,31 @@ const VIEW: PipelineDescriptor = {
     entryPoints: ['sky_view_main'],
 };
 
+/** As invocações de cada kernel (um texel por invocação) e o rótulo do passe. */
+const RUNS = {
+    transmittance: {
+        descriptor: TRANSMITTANCE,
+        label: 'SkyFlow.sky_transmittance',
+        count: SKY_TRANSMITTANCE_SIZE[0] * SKY_TRANSMITTANCE_SIZE[1],
+    },
+    multiscatter: {
+        descriptor: MULTISCATTER,
+        label: 'SkyFlow.sky_multiscatter',
+        count: SKY_MULTISCATTER_SIZE[0] * SKY_MULTISCATTER_SIZE[1],
+    },
+    view: {
+        descriptor: VIEW,
+        label: 'SkyFlow.sky_view',
+        count: SKY_VIEW_SIZE[0] * SKY_VIEW_SIZE[1],
+    },
+} as const;
+
 /** Campos da atmosfera que, mudando, regeneram as tabelas de transmitância e de múltiplo espalhamento. */
 const ATMOSPHERE_FIELDS = ['rayleigh', 'mie', 'ozone', 'radii', 'ground', 'haze'] as const;
 
 /**
- * Estágio do céu físico (spec 033, R4): a cada quadro copia do sol (`DirectionalLight` do `Sky`) a direção (para ele), a
- * iluminância e o slot no pool `Light` para os parâmetros do céu; regenera a transmitância e o múltiplo espalhamento
+ * Estágio do céu físico (spec 033, R4): quando as luzes ou o céu são enviados, copia do sol (`DirectionalLight` do
+ * `Sky`) a direção (para ele), a iluminância e o slot no pool `Light` para os parâmetros do céu; regenera a transmitância e o múltiplo espalhamento
  * quando a atmosfera muda (e na primeira vez) e a vista do céu a cada quadro (o sol se move sem recompilar nada); com a
  * vista, a direção do sol na série `Sky.sunTrack` (spec 041, a máscara reativa do disco). Fase `transform`, depois da
  * câmera, antes da iluminação global e do desenho. A perspectiva aérea da câmera é do `SkyAerialFlow` (fase `shadow`,
@@ -85,65 +104,113 @@ export class SkyFlow extends Flow<SkySlots, 'idle'> {
     /** Regenerar as tabelas da atmosfera neste quadro. */
     private tables = false;
     private ready = false;
+    /** As saídas esperam ligação: o céu alocado ou enviado, os slots mudados. */
+    private outputsDirty = true;
+    /** O sol espera cópia: o pool das luzes enviado ou realocado, o céu enviado, um recurso que entra ou sai. */
+    private sunDirty = true;
+    /** A atmosfera espera conferência: o céu enviado. */
+    private atmosphereDirty = true;
+    /** Os cancelamentos das escutas do céu e das luzes. */
+    private readonly offs: readonly (() => void)[];
 
     constructor(ctx: FlowContext) {
         super();
         this.resources = ctx.resources;
         this.world = ctx.world;
+        // Os envios (antes do preparo do quadro): o céu alocado ou mudado e as luzes mudadas.
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                if (!(e.payload.resource instanceof Sky)) return;
+                this.outputsDirty = true;
+                this.sunDirty = true;
+                this.atmosphereDirty = true;
+            }),
+            ctx.events.on('poolWritten', (e) => {
+                if (e.schema.name === Light.schema.name) this.sunDirty = true;
+            }),
+            ctx.events.on('poolReallocated', () => {
+                this.sunDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', () => {
+                this.sunDirty = true;
+            }),
+        ];
+        const changed = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.outputsDirty = true;
+                this.sunDirty = true;
+                this.atmosphereDirty = true;
+            },
+        };
         this.transitions = {
             '*': {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.prepare(c);
+                        // Nada por quadro: cada parte só quando um evento a marcou.
+                        if (this.outputsDirty) this.bindOutputs(c);
+                        if (this.sunDirty) this.syncSun(c);
+                        if (this.atmosphereDirty) this.checkAtmosphere(c);
                     },
                 },
-                slotsResolved: 'ignore',
-                slotChanged: 'ignore',
-                slotLost: 'ignore',
+                slotsResolved: changed,
+                slotChanged: changed,
+                slotLost: changed,
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
-                poolReallocated: 'ignore',
+                poolReallocated: changed,
             },
         };
+    }
+
+    /** Solta as escutas. */
+    override dispose(): void {
+        for (const off of this.offs) off();
+        super.dispose();
     }
 
     /** Grava as tabelas da atmosfera (quando mudou) e a vista do céu. */
     dispatch(frame: Frame, bound: BoundFlow<SkySlots>): void {
         if (!this.ready) return;
-        const run = (
-            descriptor: PipelineDescriptor,
-            [w, h]: readonly [number, number],
-        ): boolean => {
-            const p = bound.pipelines.get(descriptor.id);
-            if (p?.role !== 'compute' || !p.ready) return false;
-            frame.compute(`SkyFlow.${descriptor.id}`, (pass) => {
-                pass.bind.setPipeline(p.spec);
-                p.bindTo(pass.bind);
-                pass.dispatch.invocations(w * h, WORKGROUP_SIZE.value);
-            });
-            return true;
-        };
         if (this.tables) {
             if (
-                !run(TRANSMITTANCE, SKY_TRANSMITTANCE_SIZE)
-                || !run(MULTISCATTER, SKY_MULTISCATTER_SIZE)
+                !this.run(frame, bound, RUNS.transmittance)
+                || !this.run(frame, bound, RUNS.multiscatter)
             )
                 return;
             this.tables = false;
         }
         // A vista do céu grava também a direção do sol do quadro: a série gira.
-        if (run(VIEW, SKY_VIEW_SIZE)) bound.slots.skySunTrack.written();
+        if (this.run(frame, bound, RUNS.view)) bound.slots.skySunTrack.written();
     }
 
-    /** Liga as saídas às texturas do céu, copia o sol e decide se as tabelas da atmosfera são regeneradas. */
-    private prepare(c: Ctx): void {
+    /** Grava o passe de um kernel (quando o pipeline está pronto). */
+    private run(
+        frame: Frame,
+        bound: BoundFlow<SkySlots>,
+        kernel: (typeof RUNS)[keyof typeof RUNS],
+    ): boolean {
+        const p = bound.pipelines.get(kernel.descriptor.id);
+        if (p?.role !== 'compute' || !p.ready) return false;
+        frame.compute(kernel.label, (pass) => {
+            pass.bind.setPipeline(p.spec);
+            p.bindTo(pass.bind);
+            pass.dispatch.invocations(kernel.count, WORKGROUP_SIZE.value);
+        });
+        return true;
+    }
+
+    /** Liga as saídas às texturas do céu (quando são outras; as tabelas da atmosfera são regeneradas). */
+    private bindOutputs(c: Ctx): void {
         const sky = c.bound.slots.sky.resource as Sky;
         this.resources.ensureAllocated(sky, 'sunTrack');
         const views = (['transmittance', 'multiscatter', 'view'] as const).map((id) =>
             c.bound.slots.sky.textureViewOf(id),
         );
+        // Ainda sem as texturas: fica por fazer.
         if (views.some((v) => v === undefined)) return;
+        this.outputsDirty = false;
         if (views.some((v, k) => v !== this.bound[k])) {
             c.bind(
                 new Map<WgslResource, BindingSource>([
@@ -157,19 +224,28 @@ export class SkyFlow extends Flow<SkySlots, 'idle'> {
                 for (const d of [TRANSMITTANCE, MULTISCATTER, VIEW]) c.prepare(d);
             this.bound = views;
             this.atmosphere = '';
-        }
-        this.syncSun(sky);
-        const raw = sky.data;
-        const key = JSON.stringify(ATMOSPHERE_FIELDS.map((f) => raw[f]));
-        if (key !== this.atmosphere) {
-            this.atmosphere = key;
-            this.tables = true;
+            this.atmosphereDirty = true;
         }
         this.ready = true;
     }
 
-    /** Direção para o sol, iluminância (cor × lux) e slot da luz — escritos só quando mudam. */
-    private syncSun(sky: Sky): void {
+    /** A atmosfera é outra (o céu foi enviado)? As tabelas de transmitância e de múltiplo espalhamento são regeneradas. */
+    private checkAtmosphere(c: Ctx): void {
+        this.atmosphereDirty = false;
+        const raw = (c.bound.slots.sky.resource as Sky).data;
+        const key = JSON.stringify(ATMOSPHERE_FIELDS.map((f) => raw[f]));
+        if (key === this.atmosphere) return;
+        this.atmosphere = key;
+        this.tables = true;
+    }
+
+    /**
+     * Direção para o sol, iluminância (cor × lux) e slot da luz, copiados para os parâmetros do céu quando as luzes ou
+     * o céu foram enviados — e escritos só se mudaram.
+     */
+    private syncSun(ctx: Ctx): void {
+        this.sunDirty = false;
+        const sky = ctx.bound.slots.sky.resource as Sky;
         const light = sky.sun.data;
         const d = light.direction;
         const len = Math.hypot(d[0] ?? 0, d[1] ?? 0, d[2] ?? 0) || 1;
