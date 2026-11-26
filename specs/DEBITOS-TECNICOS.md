@@ -29,9 +29,9 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **41 processam na CPU por quadro**, somando **2682 construções** (eram 3203 antes das
+50 estágios lidos; **39 processam na CPU por quadro**, somando **2620 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
-`LightStateFlow`, `CloudNoiseFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
+`LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `CloudLightFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
 
 | Estágio                       | Arquivo                                                 | Construções por quadro |
@@ -57,8 +57,6 @@ base `RenderFlow`.
 | `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 67                     |
 | `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 55                     |
 | `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 49                     |
-| `CloudFlow`                   | `src/elements/media/clouds/CloudFlow.ts`                | 32                     |
-| `CloudLightFlow`              | `src/elements/media/clouds/CloudLightFlow.ts`           | 30                     |
 | `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
 | `AreaShadowFlow`              | `src/presentation/flows/AreaShadowFlow.ts`              | 17                     |
 | `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 12                     |
@@ -212,6 +210,12 @@ Corrigidos na 042 até aqui:
   entrada e não por quadro: as contas do que vem da cena (o ajuste da fase pelo diâmetro, as assinaturas do conteúdo
   por FNV-1a de texto, os campos do tempo); com o sol andando a cada quadro, o evento é a cada quadro. A conta do
   vento passou de f64 para f32 (o relógio do uniforme é f32): 4 mm de passo a 36 km de deslocamento;
+
+- a marcha e a luz das nuvens (`CloudFlow` 32 → 0, `CloudLightFlow` 30 → 0): as ligações, os pipelines e as
+  invocações de cada passe refeitos só por evento (a camada ou uma função dela enviadas, os slots, a tela, um pipeline
+  pronto) ou quando a profundidade da cena é outra; o `dispatch` da luz grava um plano com os pipelines já
+  resolvidos, em linha reta. Enquanto um alvo não foi alocado ou um pipeline não ficou pronto, o estágio segue
+  marcado;
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não

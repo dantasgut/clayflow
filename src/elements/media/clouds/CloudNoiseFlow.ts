@@ -171,6 +171,10 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
                 if (e.schema.name === Light.schema.name || this.functionPools.has(e.schema.name))
                     this.inputsDirty = true;
             }),
+            // Um pool novo (o registro de uma função com outros parâmetros).
+            ctx.events.on('poolCreated', () => {
+                this.inputsDirty = true;
+            }),
             ctx.events.on('resourcesChanged', () => {
                 this.inputsDirty = true;
             }),

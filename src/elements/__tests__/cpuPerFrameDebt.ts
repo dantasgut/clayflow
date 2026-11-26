@@ -13,8 +13,6 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'elements/lighting/refraction/RefractionFlow.ts#RefractionFlow': 125,
     'elements/material/pbr/PbrTablesFlow.ts#PbrTablesFlow': 2,
     'elements/material/virtual/VirtualTextureFlow.ts#VirtualTextureFlow': 116,
-    'elements/media/clouds/CloudFlow.ts#CloudFlow': 32,
-    'elements/media/clouds/CloudLightFlow.ts#CloudLightFlow': 30,
 
     'elements/media/FroxelFlow.ts#FroxelFlow': 77,
     'elements/particles/DiffuseFlow.ts#DiffuseFlow': 119,
