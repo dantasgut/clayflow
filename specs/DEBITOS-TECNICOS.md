@@ -29,7 +29,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **42 processam na CPU por quadro**, somando **2820 construções** (eram 3203 antes das
+50 estágios lidos; **42 processam na CPU por quadro**, somando **2811 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -46,7 +46,7 @@ base `RenderFlow`.
 | `CloudNoiseFlow`              | `src/elements/media/clouds/CloudNoiseFlow.ts`           | 129                    |
 | `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 125                    |
 | `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
-| `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 119                    |
+| `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 110                    |
 | `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 119                    |
 | `VirtualTextureFlow`          | `src/elements/material/virtual/VirtualTextureFlow.ts`   | 116                    |
 | `EmitterFlow`                 | `src/elements/particles/EmitterFlow.ts`                 | 114                    |
@@ -179,7 +179,12 @@ Corrigidos na 042 até aqui:
   composição do céu (`SkyCompositeFlow`, `SkyOverflowFlow`, `SkyReactiveFlow`: 21), com o resto da apresentação.
 
 - a superfície adaptativa: o slot da câmera ativa saiu dos parâmetros dela (`active_camera`; sem câmera, a variante
-  só com a curvatura). A posição da câmera lida na CPU para o limiar de refazer a malha continua;
+  só com a curvatura). A câmera e o critério das vistas (a luz, o mapa) deixaram de ser lidos e comparados a cada
+  quadro: só quando o `Transform` da câmera, a câmera, uma luz ou um mapa são enviados (119 → 110). **Resta**: a
+  comparação com o limiar (`refreshDistance`) ainda é conta na CPU, agora no evento — com a câmera andando, roda todo
+  quadro. Para sair de vez, a decisão de refazer a malha tem de ir para a GPU, e com ela a marca de produção que a
+  estrutura de raios, o histórico de movimento e a sombra consultam na CPU (`isProduced`): um carimbo do quadro por
+  geometria, lido pelos kernels deles;
 - a sombra por páginas (`ShadowFlow`), de 168 para 8: as vistas vivas, os grupos, os aglomerados, as fontes de
   sprites, as ligações e os parâmetros refeitos só por evento, e o que o `dispatch` grava montado junto (um plano:
   as etapas com as invocações, as cópias das contagens, os desenhos). Saíram as três chaves de texto e o

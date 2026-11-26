@@ -41,6 +41,7 @@ import type { World } from '../../scene/world/World';
 import type { EventBus } from '../../scene/events/EventBus';
 import { Camera } from '../scene/Camera';
 import { DirectionalLight } from '../scene/DirectionalLight';
+import { Light } from '../scene/Light';
 import { ShadowMap } from '../scene/ShadowMap';
 import { Transform } from '../scene/Transform';
 import { geometryViewDescriptor, type GeometryView } from './GeometryView';
@@ -177,6 +178,8 @@ interface ViewState {
     levelsBase: number;
     /** O que define o critério na última geração (a luz, o mapa, a câmera); outro = refazer. */
     inputs: string | undefined;
+    /** O que define o critério agora, lido quando um evento marca as vistas (`readViews`). */
+    seen: string;
     /** Refazer todos os retalhos na próxima geração (vista nova, pipeline novo). */
     stale: boolean;
     /** Gerar neste quadro (decidido no `framePrepare`). */
@@ -214,6 +217,8 @@ interface SurfaceState {
               readonly patches: StorageBufferSpec;
               readonly hist: StorageBufferSpec;
               camera: readonly number[] | undefined;
+              /** A câmera andou além do limiar desde a última geração (visto quando um evento a marca). */
+              moved: boolean;
           }
         | undefined;
 }
@@ -253,6 +258,18 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
     /** A disposição da série dos níveis mudou (vistas novas ou que saíram): o registro anterior não vale. */
     private levelsMoved = true;
     private dirty = true;
+    /**
+     * A câmera ativa espera ser lida: só os eventos a marcam (o `Transform` ou os parâmetros dela enviados, outra
+     * câmera, um pool realocado). Parada, nada é lido nem comparado por quadro.
+     */
+    private cameraDirty = true;
+    /** A posição (e o campo de visão) da câmera ativa, da última leitura, e o slot do `Transform` dela no pool. */
+    private cameraPos: readonly number[] | undefined;
+    private cameraTransformSlot: number | undefined;
+    /** O que define o critério das vistas espera ser lido: uma luz, um mapa de sombra ou uma câmera enviados. */
+    private viewInputsDirty = true;
+    /** Os cancelamentos das escutas do barramento. */
+    private readonly offs: readonly (() => void)[];
 
     constructor(ctx: FlowContext) {
         super();
@@ -292,10 +309,41 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                 optional: true,
             }),
         };
+        // A câmera e o que define as vistas chegam pelo JavaScript: os envios marcam o estágio, antes do preparo do
+        // quadro. No pool dos `Transform`, só a faixa que tem o da câmera ativa marca a câmera.
+        this.offs = [
+            ctx.events.on('poolWritten', (e) => {
+                const name = e.schema.name;
+                if (name === Transform.schema.name) {
+                    this.viewInputsDirty = true;
+                    const at = this.cameraTransformSlot;
+                    if (at === undefined) return;
+                    for (const [first, count] of e.ranges)
+                        if (at >= first && at < first + count) this.cameraDirty = true;
+                } else if (name === Camera.schema.name) {
+                    this.cameraDirty = true;
+                    this.viewInputsDirty = true;
+                } else if (name === Light.schema.name || name === ShadowMap.schema.name) {
+                    this.viewInputsDirty = true;
+                }
+            }),
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (r instanceof Camera) this.cameraDirty = true;
+                if (r instanceof Camera || r instanceof Light || r instanceof ShadowMap)
+                    this.viewInputsDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', () => {
+                this.cameraDirty = true;
+                this.viewInputsDirty = true;
+            }),
+        ];
         const changed = {
             to: 'idle' as const,
             run: (): void => {
                 this.dirty = true;
+                this.cameraDirty = true;
+                this.viewInputsDirty = true;
             },
         };
         this.transitions = {
@@ -349,6 +397,9 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                     run: (_e, c) => {
                         this.watchViews(c);
                         this.sync(c);
+                        // A câmera e o critério das vistas só são lidos quando um evento os marca.
+                        if (this.cameraDirty) this.readCamera(c);
+                        if (this.viewInputsDirty) this.readViews(c);
                         this.writeParams(c);
                     },
                 },
@@ -457,7 +508,36 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
 
     /** Esquece os estados (os objetos de GPU são do `SurfaceWork`; a C2 os libera com ele). */
     override dispose(): void {
+        for (const off of this.offs) off();
         this.states.clear();
+        super.dispose();
+    }
+
+    /**
+     * A câmera ativa, quando um evento a marca: a posição e o campo de visão dela e, em cada malha adaptativa, se ela
+     * andou além do limiar desde a última geração (a malha é refeita no quadro).
+     */
+    private readCamera(ctx: Ctx): void {
+        this.cameraDirty = false;
+        this.viewInputsDirty = true;
+        const camera = ctx.bound.slots.camera;
+        const id =
+            camera === undefined ? undefined : this.world.entityIdOfResource(camera.resource);
+        this.cameraPos = id === undefined ? undefined : this.cameraPositionOf(id);
+        this.cameraTransformSlot =
+            id === undefined ? undefined : this.resources.poolSlotOf(Transform.schema.name, id);
+        for (const st of this.states.values()) {
+            const a = ctx.bound.slots.surfaces.entry(st.id)?.get(ParametricSurface).adaptive;
+            if (a === undefined || st.adapt === undefined) continue;
+            st.adapt.moved = cameraMoved(st.adapt.camera, this.cameraPos, a.refreshDistance);
+        }
+    }
+
+    /** O que define o critério de cada vista, quando um evento o marca (a luz, o mapa, a câmera). */
+    private readViews(_ctx: Ctx): void {
+        this.viewInputsDirty = false;
+        for (const st of this.states.values())
+            for (const v of st.views.values()) v.seen = this.viewInputs(v.view, this.cameraPos);
     }
 
     /** As vistas pedidas de cada superfície mudaram (o consumidor pediu ou soltou uma): sincroniza. */
@@ -532,6 +612,7 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                     dispatch: own<IndirectBufferSpec>('surface_view_dispatch'),
                     levelsBase: 0,
                     inputs: undefined,
+                    seen: '',
                     stale: true,
                     run: false,
                 };
@@ -674,6 +755,9 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
     private sync(ctx: Ctx): void {
         if (!this.dirty) return;
         this.dirty = false;
+        // As superfícies e as vistas novas ainda não viram a câmera nem o critério delas.
+        this.cameraDirty = true;
+        this.viewInputsDirty = true;
         const { surfaces, functions, displacements, spaces, diffs, camera } = ctx.bound.slots;
         const spaced = spaces.entries.length > 0;
         // A câmera ativa é do uniform dela (`active_camera`): o estágio só vê se há uma (a variante do nível).
@@ -709,6 +793,7 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                         patches: own<StorageBufferSpec>('surface_adapt_patches'),
                         hist: own<StorageBufferSpec>('surface_adapt_hist'),
                         camera: undefined,
+                        moved: true,
                     };
                 }
                 this.states.set(id, st);
@@ -895,11 +980,7 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
 
     /** Decide quem avalia neste quadro e escreve os parâmetros deles. */
     private writeParams(ctx: Ctx): void {
-        const { surfaces, functions, displacements, spaces, time, diffs, camera, worlds } =
-            ctx.bound.slots;
-        const cameraId =
-            camera === undefined ? undefined : this.world.entityIdOfResource(camera.resource);
-        const cameraPos = cameraId === undefined ? undefined : this.cameraPositionOf(cameraId);
+        const { surfaces, functions, displacements, spaces, time, diffs, worlds } = ctx.bound.slots;
         const indirect = this.core.capabilities().features.includes('indirect-first-instance');
         const t = (time?.resource as Time | undefined)?.simulated ?? 0;
         const spaced = spaces.entries.length > 0;
@@ -909,16 +990,14 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
             const d = surface.data;
             const a = surface.adaptive;
             // Malha adaptativa: refeita também quando a câmera anda mais que o limiar (ou a vista muda).
-            const moved =
-                a !== undefined
-                && st.adapt !== undefined
-                && cameraMoved(st.adapt.camera, cameraPos, a.refreshDistance);
+            const moved = a !== undefined && st.adapt?.moved === true;
             st.evaluate = st.stale || d.animated || spaced || moved;
             // A estrutura de raios (spec 033) reajusta a geometria nos quadros em que ela é escrita.
             ctx.produced(surface, 'vertices', st.evaluate && this.willEvaluate(ctx, st, surface));
             if (!st.evaluate) continue;
             if (a !== undefined && st.adapt !== undefined) {
-                st.adapt.camera = cameraPos;
+                st.adapt.camera = this.cameraPos;
+                st.adapt.moved = false;
                 if (!indirect && !this.warnedAdaptive.has(st.id)) {
                     this.warnedAdaptive.add(st.id);
                     this.events.emit('adaptiveUnavailable', {
@@ -981,7 +1060,7 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                 }),
             );
         }
-        this.writeViews(ctx, cameraPos, indirect, spaced);
+        this.writeViews(ctx, indirect, spaced);
     }
 
     /**
@@ -1008,12 +1087,7 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
      * o que define o critério muda ou quando é nova; se uma é refeita, todas são (a série dos níveis gira junto). Os
      * parâmetros das que rodam são escritos e a saída é marcada como produzida no quadro.
      */
-    private writeViews(
-        ctx: Ctx,
-        cameraPos: readonly number[] | undefined,
-        indirect: boolean,
-        spaced: boolean,
-    ): void {
+    private writeViews(ctx: Ctx, indirect: boolean, spaced: boolean): void {
         const { surfaces, cameras, shadows, worlds, levels } = ctx.bound.slots;
         const valid = !this.levelsMoved && levels?.age(1) !== undefined;
         let any = false;
@@ -1022,7 +1096,7 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
             const surface = surfaces.entry(st.id)?.get(ParametricSurface);
             if (surface === undefined) continue;
             for (const v of st.views.values()) {
-                const inputs = this.viewInputs(v.view, cameraPos);
+                const inputs = v.seen;
                 const force = v.stale || st.stale || surface.data.animated || spaced || !valid;
                 plan.push({ st, v, force, inputs });
                 if (force || inputs !== v.inputs) any = true;
