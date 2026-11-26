@@ -27,23 +27,33 @@ describe('FEMFlow — avanço governado pelo Time (slots)', () => {
         ).toEqual([0, 256, 512, 768]);
     });
 
-    it('dt_sub e dt_frame por região, uma escrita por quadro', async () => {
+    it('os parâmetros por evento: cada região leva os substeps e a iteração dela; o quadro seguinte não escreve nada', async () => {
         const { step, writes } = await setup(4);
+        const params = () =>
+            writes.filter((x) =>
+                (x.spec as { discriminator: string }).discriminator.includes('fem_sim_params'),
+            );
         writes.length = 0;
         step(1 / 60);
-        const w = writes.filter((x) =>
-            (x.spec as { discriminator: string }).discriminator.includes('fem_sim_params'),
-        );
+        const w = params();
         expect(w).toHaveLength(1);
-        const f32 = new Float32Array(
+        const u32 = new Uint32Array(
             w[0]!.bytes.buffer,
             w[0]!.bytes.byteOffset,
             w[0]!.bytes.byteLength / 4,
         );
-        for (let i = 0; i < 4; i++) {
-            expect(f32[i * 64 + 3]).toBeCloseTo(1 / 240, 7);
-            expect(f32[i * 64 + 10]).toBeCloseTo(1 / 60, 7);
+        // As regiões de todas as iterações que um quadro pode ter (o teto de passos do relógio × os substeps): a
+        // duração do substep e o tempo dos campos saem do relógio da cena no kernel (`step_clock.wgsl`).
+        const iterations = Math.ceil(u32.length / 64);
+        expect(iterations).toBe(4 * 4);
+        for (let i = 0; i < iterations; i++) {
+            expect(u32[i * 64 + 3]).toBe(4);
+            expect(u32[i * 64 + 20]).toBe(i);
         }
+        writes.length = 0;
+        step(1 / 60);
+        step(3 / 60);
+        expect(params()).toHaveLength(0);
     });
 
     it('steps = 0 não grava passes; nada criado na gravação', async () => {

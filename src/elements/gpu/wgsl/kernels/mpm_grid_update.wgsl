@@ -11,7 +11,7 @@ fn mpm_grid_update_main(
     @builtin(num_workgroups) nwg: vec3u,
 ) {
     // Tempo da iteração: escolhe a cópia do passo nos colliders de superfície (spec 010).
-    collider_time = mpm_params.field_time;
+    collider_time = time_substep(mpm_params.iteration, mpm_params.substep_count);
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let idx = gid.x;
@@ -33,7 +33,7 @@ fn mpm_grid_update_main(
     var v_i = vec3f(mom_x, mom_y, mom_z) / m_i;
 
     // Aplica gravidade
-    v_i += mpm_params.gravity * mpm_params.dt_sub;
+    v_i += mpm_params.gravity * time_substep_dt(mpm_params.substep_count);
 
     // Campos (spec 009) na posição do nó: termo à parte, só quando não são zero — sem campos, bit a bit.
     let field_node = vec3f(
@@ -42,8 +42,8 @@ fn mpm_grid_update_main(
         f32(idx / (mpm_params.grid_x * mpm_params.grid_y)),
     ) * mpm_params.cell_size + mpm_params.grid_origin;
     let field_body = FieldBody(1.0 / m_i, mpm_params.field_density, 0.0, 0.0);
-    let field = field_accel(field_node, v_i, mpm_params.field_time, field_body);
-    if (any(field != vec3f(0.0))) { v_i += field * mpm_params.dt_sub; }
+    let field = field_accel(field_node, v_i, time_substep(mpm_params.iteration, mpm_params.substep_count), field_body);
+    if (any(field != vec3f(0.0))) { v_i += field * time_substep_dt(mpm_params.substep_count); }
 
     // ── Coordenadas do nó na grade ────────────────────────────────────────────
     let gx = mpm_params.grid_x;

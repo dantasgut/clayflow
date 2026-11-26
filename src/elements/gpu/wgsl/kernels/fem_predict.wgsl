@@ -18,12 +18,12 @@ fn fem_predict_main(
         return;
     }
 
-    let dt  = fem_params.dt_sub;
+    let dt  = time_substep_dt(fem_params.substeps);
     var vel = nodes[i].vel.xyz + fem_params.gravity * dt;
     let pos = nodes[i].pos.xyz;
     // Campos (spec 009): termo à parte, só quando não são zero — sem campos, a mesma trajetória bit a bit.
     let body = FieldBody(inv_mass, fem_params.field_density, 0.0, 0.0);
-    let field = field_accel(pos, nodes[i].vel.xyz, fem_params.field_time, body);
+    let field = field_accel(pos, nodes[i].vel.xyz, time_substep(fem_params.iteration, fem_params.substeps), body);
     if (any(field != vec3f(0.0))) { vel += field * dt; }
 
     nodes[i].vel  = vec4f(vel, nodes[i].vel.w);

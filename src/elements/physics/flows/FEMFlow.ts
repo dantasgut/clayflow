@@ -79,12 +79,14 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                 to: 'running',
                 run: (_e, c) => {
                     this.refreshColliders(c);
+                    this.paramsDirty = true;
                 },
             },
             slotChanged: {
                 to: 'running',
                 run: (_e, c) => {
                     this.refreshColliders(c);
+                    this.paramsDirty = true;
                 },
             },
             // Entidades com collider entram/saem em massa: só marca; a reconstrução é uma por quadro.
@@ -109,6 +111,12 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                 run: (_e, c) => {
                     this.syncColliders(c);
                     this.collide = this.colliderSet.totalCount > 0;
+                    // Nada por quadro: os parâmetros só com um evento, ou com outra contagem ou outro teto de passos.
+                    if (
+                        c.bound.slots.bodies.count !== this.seenCount
+                        || this.stepLimit(c.bound) !== this.seenSteps
+                    )
+                        this.paramsDirty = true;
                     this.writeParams(c);
                 },
             },
@@ -124,9 +132,20 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
     private readonly lambda: number;
     private readonly damping: number;
     private readonly params: PerStepUniforms;
+    /**
+     * Os parâmetros das iterações esperam ser escritos: só um evento os marca (os slots, a gravidade enviada) — e o que
+     * o motor não avisa, visto por comparação (a contagem do pool, o teto de passos do relógio).
+     */
+    private paramsDirty = true;
+    private seenCount = -1;
+    private seenSteps = -1;
+    private readonly stopListening: () => void;
 
     constructor(ctx: FlowContext, options: FEMFlowOptions = {}) {
         super();
+        this.stopListening = ctx.events.on('resourceReady', (e) => {
+            if (e.payload.resource instanceof GravityField) this.paramsDirty = true;
+        });
         const work = new FEMWork();
         const wctx: WorkContext = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
@@ -213,38 +232,51 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         return (bound.slots.time.resource as Time).steps * this.substeps;
     }
 
-    /** Uma região de `FEMSimParams` por iteração do quadro; uma escrita. O buffer cresce aqui, fora da gravação. */
+    /** Solta a escuta do barramento. */
+    override dispose(): void {
+        this.stopListening();
+    }
+
+    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
+    private stepLimit(bound: BoundFlow<FEMSlots>): number {
+        const time = bound.slots.time.resource as Time;
+        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
+    }
+
+    /**
+     * Uma região de `FEMSimParams` por iteração que um quadro pode ter (o teto de passos do relógio), escritas quando um
+     * evento marca: a duração do substep e o tempo dos campos saem do relógio da cena nos kernels (`step_clock.wgsl`), e
+     * cada região leva só a iteração dela. O buffer cresce aqui, fora da gravação.
+     */
     private writeParams(ctx: Ctx): void {
+        if (!this.paramsDirty) return;
+        this.paramsDirty = false;
         const bound = ctx.bound;
-        const iterations = this.iterations(bound);
-        if (iterations === 0) return;
+        this.seenSteps = this.stepLimit(bound);
+        const iterations = this.seenSteps * this.substeps;
         // Uma região por iteração (a C2 realoca e religa o fornecedor do trabalho quando cresce).
         this.params.reserve(iterations);
-        const time = bound.slots.time.resource as Time;
-        const stepDt = time.stepDt;
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
         const count = bound.slots.bodies.count;
+        this.seenCount = count;
         for (let i = 0; i < iterations; i++) {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
-                dt_sub: stepDt / this.substeps,
+                substeps: this.substeps,
                 mu: this.mu,
                 lambda: this.lambda,
                 damping: this.damping,
                 alpha_h: 1.0 / Math.max(this.lambda + 2 * this.mu, 1e-6),
                 alpha_d: 1.0 / Math.max(this.mu, 1e-6),
-                dt_frame: stepDt,
                 restitution: 0.2,
                 // Raio dos nós na colisão com os colliders (spec 010).
                 collision_radius: 0.05,
                 node_count: count,
                 solve_iters: 4,
-                // Fim do substep i (passo ⌊i/substeps⌋): o mesmo tempo em qualquer taxa (spec 009).
-                field_time:
-                    time.stepTime(Math.floor(i / this.substeps))
-                    + ((i % this.substeps) + 1) * (stepDt / this.substeps),
+                // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).
+                iteration: i,
                 field_density: 0,
             });
         }

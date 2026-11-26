@@ -42,14 +42,15 @@ export const FEMSimParamsSchema = new StructSchema(
     'FEMSimParams',
     {
         gravity: FieldType.vec3f,
-        dt_sub: FieldType.f32,
+        /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
+        substeps: FieldType.u32,
         mu: FieldType.f32,
         lambda: FieldType.f32,
         damping: FieldType.f32,
         collision_radius: FieldType.f32,
         alpha_h: FieldType.f32,
         alpha_d: FieldType.f32,
-        dt_frame: FieldType.f32,
+        _fsp_pad0: FieldType.f32,
         restitution: FieldType.f32,
         collider_count: FieldType.u32,
         node_count: FieldType.u32,
@@ -59,8 +60,11 @@ export const FEMSimParamsSchema = new StructSchema(
         _fsp_pad1: FieldType.u32,
         _fsp_pad2: FieldType.u32,
         _fsp_pad3: FieldType.u32,
-        /** Tempo simulado do passo (s) — o que as funções dos campos recebem (spec 009). */
-        field_time: FieldType.f32,
+        /**
+         * A iteração do quadro desta região: o tempo simulado que as funções dos campos recebem (spec 009) sai dela e do
+         * relógio da cena (`time_substep`).
+         */
+        iteration: FieldType.u32,
         /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
         field_density: FieldType.f32,
         _field_pad0: FieldType.f32,
@@ -74,7 +78,7 @@ export const MPMSimParamsSchema = new StructSchema(
     'MPMSimParams',
     {
         gravity: FieldType.vec3f,
-        dt_sub: FieldType.f32,
+        _msp_pad0: FieldType.f32,
         mu: FieldType.f32,
         lambda_lame: FieldType.f32,
         fixed_scale: FieldType.f32,
@@ -82,7 +86,7 @@ export const MPMSimParamsSchema = new StructSchema(
         particle_volume: FieldType.f32,
         bulk_modulus: FieldType.f32,
         viscosity: FieldType.f32,
-        dt_frame: FieldType.f32,
+        _msp_pad1: FieldType.f32,
         particle_count: FieldType.u32,
         grid_x: FieldType.u32,
         grid_y: FieldType.u32,
@@ -91,10 +95,14 @@ export const MPMSimParamsSchema = new StructSchema(
         cell_size: FieldType.f32,
         _reserved0: FieldType.u32,
         material_id: FieldType.u32,
+        /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
         substep_count: FieldType.u32,
         inv_dx: FieldType.f32,
-        /** Tempo simulado do passo (s) — o que as funções dos campos recebem (spec 009). */
-        field_time: FieldType.f32,
+        /**
+         * A iteração do quadro desta região: o tempo simulado que as funções dos campos recebem (spec 009) sai dela e do
+         * relógio da cena (`time_substep`).
+         */
+        iteration: FieldType.u32,
         /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
         field_density: FieldType.f32,
         _field_pad0: FieldType.f32,

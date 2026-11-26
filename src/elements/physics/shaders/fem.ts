@@ -1,4 +1,5 @@
 import { colliderSet } from '../../gpu/shaders/math';
+import { stepClock } from '../../gpu/shaders/stepClock';
 import { poolLive } from '../../gpu/compute/shaders';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
@@ -52,6 +53,7 @@ export const femPredict = wgslModule({
         poolLive,
         fieldPointTypes,
         fieldAccelReady,
+        stepClock,
         WORKGROUP_SIZE.module,
         R.params,
         R.nodes,
@@ -63,12 +65,12 @@ export const femPredict = wgslModule({
 export const femCollide = wgslModule({
     name: 'fem_collide',
     source: femCollideSource,
-    requires: [poolLive, colliderSet, WORKGROUP_SIZE.module, R.params, R.nodes, R.live],
+    requires: [poolLive, colliderSet, stepClock, WORKGROUP_SIZE.module, R.params, R.nodes, R.live],
 });
 
 /** Velocidade e avanço dos nós. */
 export const femVelocityUpdate = wgslModule({
     name: 'fem_velocity_update',
     source: femVelocityUpdateSource,
-    requires: [poolLive, WORKGROUP_SIZE.module, R.params, R.nodes, R.live],
+    requires: [poolLive, stepClock, WORKGROUP_SIZE.module, R.params, R.nodes, R.live],
 });

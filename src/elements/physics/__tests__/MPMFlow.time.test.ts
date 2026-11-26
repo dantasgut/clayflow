@@ -33,30 +33,48 @@ describe('MPMFlow — avanço governado pelo Time (slots)', () => {
             expect(countPasses(passes, label)).toBe(4);
         }
         const g2p = passes.filter((p) => p.label === 'MPMFlow.g2p');
-        // G2P: grade, partículas e vivos em `stage` (grupo 0); parâmetros da iteração em `draw` (grupo 1).
-        expect(g2p.map((p) => p.offsets[1]?.[0])).toEqual([0, 256, 512, 768]);
-        expect(g2p.every((p) => p.offsets.length === 2 && p.offsets[0] === undefined)).toBe(true);
+        // G2P: o relógio em `frame` (grupo 0); grade, partículas e vivos em `stage` (1); parâmetros da iteração em
+        // `draw` (2).
+        expect(g2p.map((p) => p.offsets[2]?.[0])).toEqual([0, 256, 512, 768]);
+        expect(
+            g2p.every(
+                (p) =>
+                    p.offsets.length === 3 && p.offsets.slice(0, 2).every((o) => o === undefined),
+            ),
+        ).toBe(true);
         // Atualização da grade: campos em `frame` (0), grade e colliders em `stage` (1), parâmetros em `draw` (2).
         const update = passes.filter((p) => p.label === 'MPMFlow.grid_update');
         expect(update.map((p) => p.offsets[2]?.[0])).toEqual([0, 256, 512, 768]);
         expect(update.every((p) => p.offsets.slice(0, 2).every((o) => o === undefined))).toBe(true);
     });
 
-    it('dt e dt_frame por região, uma escrita por quadro', async () => {
+    it('os parâmetros por evento: cada região leva os substeps e a iteração dela; o quadro seguinte não escreve nada', async () => {
         const { step, writes } = await setup(2);
+        const params = () =>
+            writes.filter((x) =>
+                (x.spec as { discriminator: string }).discriminator.includes('mpm_params:'),
+            );
         writes.length = 0;
         step(1 / 60);
-        const w = writes.filter((x) =>
-            (x.spec as { discriminator: string }).discriminator.includes('mpm_params:'),
-        );
+        const w = params();
         expect(w).toHaveLength(1);
-        const f32 = new Float32Array(
+        const u32 = new Uint32Array(
             w[0]!.bytes.buffer,
             w[0]!.bytes.byteOffset,
             w[0]!.bytes.byteLength / 4,
         );
-        expect(f32[3]).toBeCloseTo(1 / 120, 7);
-        expect(f32[64 + 11]).toBeCloseTo(1 / 60, 7);
+        // As regiões de todas as iterações que um quadro pode ter (o teto de passos do relógio × os substeps): a
+        // duração do substep e o tempo dos campos saem do relógio da cena no kernel (`step_clock.wgsl`).
+        const iterations = Math.ceil(u32.length / 64);
+        expect(iterations).toBe(4 * 2);
+        for (let i = 0; i < iterations; i++) {
+            expect(u32[i * 64 + 22]).toBe(2);
+            expect(u32[i * 64 + 24]).toBe(i);
+        }
+        writes.length = 0;
+        step(1 / 60);
+        step(3 / 60);
+        expect(params()).toHaveLength(0);
     });
 
     it('steps = 0 não grava passes; nada criado na gravação', async () => {
