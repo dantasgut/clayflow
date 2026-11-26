@@ -29,6 +29,7 @@ import {
     AreaShadowParamsSchema,
     areaShadowSlots,
 } from '../../elements/lighting/areaShadow/shaders';
+import { lightStateSlot } from '../../elements/scene/lightState/shaders';
 import { RayScene } from '../../elements/raytrace/RayScene';
 import { Camera } from '../../elements/scene/Camera';
 import { Light } from '../../elements/scene/Light';
@@ -41,6 +42,8 @@ export interface AreaShadowSlots extends SlotMap {
     /** A média no tempo e o ponto com os quadros (canais temporais, spec 037). */
     readonly areaShadowAccumulated: ChannelSlot<true>;
     readonly areaShadowHistory: ChannelSlot<true>;
+    /** O estado das fontes da cena (spec 042): a mudança de cada luz, lida na média temporal. */
+    readonly lightState: ChannelSlot<false>;
     /** A profundidade da cena deste quadro. */
     readonly sceneDepth: TextureSlot<true>;
     /** A câmera ativa e o pool das matrizes. */
@@ -106,9 +109,6 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
     private height = 0;
     /** Quadros traçados (a posição da sequência do sorteio). */
     private frame = 0;
-    /** A forma de cada luz no último quadro e os quadros que faltam com a média curta (a luz mudou há pouco). */
-    private shapes: (string | undefined)[] = [];
-    private fresh: number[] = [];
 
     constructor(ctx: FlowContext) {
         super();
@@ -118,6 +118,7 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
         this.slots = {
             areaShadow: slot.singleton(AreaShadow.schema, { optional: true }),
             ...areaShadowSlots,
+            ...lightStateSlot,
             sceneDepth: slot.texture(FrameTargets.schema, 'depth', { optional: true }),
             camera: slot.singleton(Camera.schema, { optional: true }),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
@@ -191,16 +192,6 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
             lightSlots.push(at);
         }
         if (lightSlots.length === 0) return false;
-        // A luz que mudou (lugar, direção, tamanho): o histórico da sombra dela não vale; a média fica curta enquanto
-        // ela muda e por alguns quadros depois.
-        shadow.lights.forEach((light, k) => {
-            const d = light.data;
-            const key = `${d.position.join()}|${d.direction.join()}|${d.axis.join()}|${d.source[0]},${d.source[1]},${d.source[2]}`;
-            if (this.shapes[k] !== undefined && this.shapes[k] !== key)
-                this.fresh[k] = MOVING_FRAMES;
-            else this.fresh[k] = Math.max(0, (this.fresh[k] ?? 0) - 1);
-            this.shapes[k] = key;
-        });
         for (const id of [...AREA_SHADOW_TARGETS, ...AREA_SHADOW_CHANNELS])
             this.resources.ensureAllocated(shadow, id);
         if (shadow.data.camera !== cameraSlot) shadow.data.camera = cameraSlot;
@@ -232,9 +223,9 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
                 frame: this.frame,
                 _pad0: 0,
                 lights: [0, 1, 2, 3].map((k) => lightSlots[k] ?? 0),
-                history: [0, 1, 2, 3].map((k) =>
-                    (this.fresh[k] ?? 0) > 0 ? MOVING_HISTORY : shadow.data.history_max,
-                ),
+                // Os quadros da média; os da luz que muda e por quantos quadros depois (a mudança de cada luz é lida na
+                // GPU, do estado das fontes: `area_shadow_temporal.wgsl`).
+                history: [shadow.data.history_max, MOVING_HISTORY, MOVING_FRAMES, 0],
             }),
         );
         const multisampled = (depth.texture.sampleCount ?? 1) > 1;

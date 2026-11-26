@@ -16,6 +16,7 @@ import { rayScene } from '../../raytrace/shaders';
 import { Camera } from '../../scene/Camera';
 import { Light } from '../../scene/Light';
 import { lightIncoming } from '../../scene/lightSource/shaders';
+import { lightStateRead } from '../../scene/lightState/shaders';
 import { camerasResource, lightsResource } from '../../scene/resources';
 import { AREA_SHADOW_FORMAT, AREA_SHADOW_POINT_FORMAT, AreaShadowSchema } from './areaShadowSchema';
 
@@ -153,6 +154,7 @@ export const areaShadow = Object.freeze({
         requires: [
             viewSpace,
             camerasResource,
+            lightStateRead,
             R.params,
             R.traced,
             R.point,

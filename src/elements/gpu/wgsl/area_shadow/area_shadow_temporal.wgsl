@@ -69,7 +69,12 @@ fn area_shadow_temporal_main(@builtin(global_invocation_id) gid: vec3u) {
         let kept = clamp(past, mean - band, mean + band);
         // Os quadros da média por luz: a que mudou de lugar ou de tamanho há pouco fica com poucos (o histórico dela
         // não vale mais em lugar nenhum).
-        let most = max(asp.history, vec4f(1.0));
+        // A mudança da luz vem do estado das fontes da cena (`light_changed`, spec 042), na GPU: `asp.history` =
+        // (os quadros da média, os da luz que muda, por quantos quadros depois da última mudança).
+        var most = vec4f(max(asp.history.x, 1.0));
+        for (var c = 0u; c < 4u; c++) {
+            if (c < asp.count && light_changed(asp.lights[c], u32(asp.history.z))) { most[c] = max(asp.history.y, 1.0); }
+        }
         let alpha = max(vec4f(1.0 / (frames + 1.0)), vec4f(1.0) / most);
         value = mix(kept, traced, alpha);
         age = min(frames + 1.0, max(max(most.x, most.y), max(most.z, most.w)));

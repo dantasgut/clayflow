@@ -175,8 +175,8 @@ declaradas, e é medida antes de ligar por padrão.
 **Feito (fase 2)**: a série `LightState.state` (duas fatias) com dois retratos por luz — a folga fina (0,5 %, 0,02°,
 1 mm: o que muda a imagem; a refração a usa) e a larga (3 %, 1°, 1 cm: a que a GI já usava, para não abrir a resposta
 dela com o sol que anda devagar). **A contagem**: a origem já era uma (`poolCount('Light')` da C2); as cópias no
-uniform de cada sistema ficam, porque lê-la da série custaria uma ligação de storage em kernels que estão em 8–9 de 10. O detector da sombra de área (uma chave de texto por luz montada na CPU a cada quadro, em `AreaShadowFlow.ts`)
-sai na T051.
+uniform de cada sistema ficam, porque lê-la da série custaria uma ligação de storage em kernels que estão em 8–9 de 10. O detector da sombra de área era uma chave de texto por luz montada na CPU a cada quadro
+(`AreaShadowFlow.ts`): trocado pela leitura de `light_changed` na média temporal, na GPU (fase 2).
 
 ### R11 — Uma fase e uma luz no meio
 
