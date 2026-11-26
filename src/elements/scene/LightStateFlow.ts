@@ -30,8 +30,8 @@ const DETECT: PipelineDescriptor = {
 /**
  * LightStateFlow — o estado das fontes de luz a cada quadro (spec 042, R10): um grupo na GPU, antes de quem ilumina
  * (fase `shadow`, antes do mapa de sombra), compara as luzes do pool com o retrato do quadro anterior e grava a fatia
- * do quadro da série `LightState.state` — a contagem, as fontes visíveis a raios e a mudança de cada luz. Na CPU, só a
- * contagem dos slots usados do pool no uniform, quando muda.
+ * do quadro da série `LightState.state` — a contagem, as fontes visíveis a raios e a mudança de cada luz. Nada na CPU por
+ * quadro: o preparo só garante o pool e a série e pede o kernel uma vez.
  */
 export class LightStateFlow extends Flow<LightStateSlots, 'idle'> {
     readonly type = 'LightStateFlow';
@@ -80,15 +80,12 @@ export class LightStateFlow extends Flow<LightStateSlots, 'idle'> {
     }
 
     private prepare(c: Ctx): void {
+        // Uma vez: o pool (existe mesmo sem nenhuma luz na cena), a série e o kernel.
+        if (this.prepared) return;
+        this.prepared = true;
         const state = c.bound.slots.state.resource as LightState;
-        // O pool existe mesmo sem nenhuma luz na cena (só emissores ou só o céu).
         this.resources.ensurePool(Light.schema);
         this.resources.ensureAllocated(state, 'state');
-        const count = this.resources.poolCount(Light.schema.name);
-        if (state.data.count !== count) state.data.count = count;
-        if (!this.prepared) {
-            this.prepared = true;
-            c.prepare(DETECT);
-        }
+        c.prepare(DETECT);
     }
 }

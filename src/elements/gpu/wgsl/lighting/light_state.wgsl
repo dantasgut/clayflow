@@ -90,7 +90,9 @@ fn light_state_keep(at: u32) {
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn light_state_main(@builtin(local_invocation_index) lid: u32) {
-    let count = min(min(light_state_params.count, arrayLength(&lights)), LIGHT_LIMIT);
+    // Todos os slots do pool (os livres ficam zerados, `clearOnRelease`: iguais ao retrato, sem área): a contagem não
+    // passa pela CPU.
+    let count = min(arrayLength(&lights), LIGHT_LIMIT);
     let valid = light_state_previous[2] == 1u;
     let before = light_state_previous[1];
     let frame = light_state_previous[0] + 1u;

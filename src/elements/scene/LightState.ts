@@ -19,7 +19,7 @@ export const LIGHT_STATE_SIZE =
     LIGHT_STATE_HEADER + LIGHT_STATE_VISIBLE + LIGHT_STATE_WORDS * LIGHT_LIMIT.value;
 
 interface LightStateData extends Record<string, unknown> {
-    /** As luzes do quadro: os slots usados do pool `Light`. */
+    /** Reservado (a contagem das luzes sai do pool, na GPU). */
     count: number;
     /** O teto das fontes visíveis a raios (do perfil do renderizador; no máximo `LIGHT_STATE_VISIBLE`). */
     visible: number;
