@@ -47,12 +47,15 @@ async function presentationScene() {
     return { ...s, defaults, light, boxes, stages };
 }
 
+/** O estado de cada estágio pronto: o do desenho é o modo dele (começa descartando); os demais, `idle`. */
+const STATE_OF = (type: string): string => (type === 'ForwardFlow' ? 'cull' : 'idle');
+
 describe('apresentação — tabelas de transição', () => {
-    it('forward, sombra, pós, UI e debug ficam prontos em `idle`', async () => {
+    it('forward, sombra, pós, UI e debug ficam prontos no estado inicial', async () => {
         const s = await presentationScene();
         for (const flow of s.stages()) {
             expect(flow.lifecycle, flow.type).toBe('ready');
-            expect(flow.state, flow.type).toBe('idle');
+            expect(flow.state, flow.type).toBe(STATE_OF(flow.type));
         }
     });
 
@@ -80,7 +83,7 @@ describe('apresentação — tabelas de transição', () => {
         s.step();
         for (const flow of s.stages()) {
             expect(flow.lifecycle, flow.type).toBe('ready');
-            expect(flow.state, flow.type).toBe('idle');
+            expect(flow.state, flow.type).toBe(STATE_OF(flow.type));
         }
         // Sem luz rebatida, sem o passe de profundidade: os 300 uma vez, no de cor.
         expect(s.draws('ForwardFlow').reduce((n, d) => n + d.instanceCount, 0)).toBe(300);

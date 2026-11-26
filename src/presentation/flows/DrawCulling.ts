@@ -13,7 +13,13 @@ import type { WgslResource } from '../../scene/shaders/WgslResource';
 import { PerStepUniforms } from '../../elements/gpu/compute/PerStepUniforms';
 import { wordBuffer } from '../../elements/gpu/compute/schemas';
 import { vertexBoundsResource } from '../../elements/gpu/shaders/vertexBounds';
-import { HZB_HEIGHT, HZB_WIDTH, hzbLevels, hzbWords } from '../../elements/render/cullLayout';
+import {
+    CULL_USEFUL_DIVISOR,
+    HZB_HEIGHT,
+    HZB_WIDTH,
+    hzbLevels,
+    hzbWords,
+} from '../../elements/render/cullLayout';
 import { RenderInstanceSchema } from '../../elements/scene/Renderable';
 import { DrawCullParamsSchema, DrawCullStepSchema } from './renderSchemas';
 import { drawCull, drawCullBounds, drawCullHzb, drawCullResources } from './shaders';
@@ -46,23 +52,20 @@ export const DRAW_CULL_RECORDS = 3;
 const SKIP = NONE.value;
 const NO_CULL = 1;
 const NON_INDEXED = 4;
-/** Bits dos parâmetros: o descarte ligado; as séries (a hierarquia e as medidas) continuam; a das medidas continua. */
+/** Bits dos parâmetros: o descarte ligado; as séries (a hierarquia e as medidas) continuam. */
 const ENABLED = 1;
 const CONTINUOUS = 2;
-const KEPT = 4;
+/** Despachos indiretos (3 palavras): a hierarquia (2), a fase 2, a soma da lista 2 (até 5) e a lista 2. */
+const DISPATCH_RECORDS = 9;
 /**
- * Despachos indiretos (3 palavras), nas classes que a política liga ou zera (`draw_cull.wgsl`): a hierarquia (0 e 1);
- * a fase 2 (2), a soma da lista 2 (até 5) e a lista 2; as listas — a fase 1, a soma da lista 1 (até 5), a lista 1, os
- * argumentos das duas e um grupo (as caixas deformadas); e a lista direta.
+ * As esperas do modo do desenho, em quadros do relógio da cena (pedidas pelo `ForwardFlow` nas transições dele):
+ * descartando, a primeira medida depois de `CULL_SETTLE` e as seguintes a cada `CULL_MEASURE`; descartando menos de
+ * 1/`CULL_USEFUL_DIVISOR` das instâncias, as listas custam mais que o que poupam e o desenho fica direto por
+ * `CULL_DIRECT` quadros, depois descarta e mede de novo.
  */
-const DISPATCH_RECORDS = 20;
-const RECORD_PHASE1 = 9;
-const RECORD_SCAN1 = 10;
-const RECORD_SCATTER1 = 15;
-const RECORD_ARGS1 = 16;
-const RECORD_ARGS2 = 17;
-const RECORD_ONE = 18;
-const RECORD_DIRECT = 19;
+export const CULL_SETTLE = 8;
+export const CULL_MEASURE = 64;
+export const CULL_DIRECT = 512;
 /** Grupos de trabalho por eixo de um despacho (o mínimo garantido do WebGPU). */
 const MAX_WORKGROUPS = 65535;
 /** Elementos por grupo e níveis no máximo da soma de prefixos (256³ posições). */
@@ -193,7 +196,7 @@ export class DrawCulling implements WorkPart {
     private boundsSerial = 0;
     private boundsOnce: readonly CullStep[] = NO_STEPS;
     private boundsAlways: readonly CullStep[] = NO_STEPS;
-    /** Os despachos do quadro (a política; antes da fase 1; depois dela), as cópias e os kernels a conferir. */
+    /** Os despachos do quadro (a política da oclusão; antes da fase 1; depois dela), as cópias e os kernels a conferir. */
     private policy: CullStep | undefined;
     private early: readonly CullStep[] = NO_STEPS;
     private late: readonly CullStep[] = NO_STEPS;
@@ -212,26 +215,25 @@ export class DrawCulling implements WorkPart {
     private paramsKey = '';
     private groups: readonly CullGroup[] = [];
     private slotCount = 0;
-    /** Há o que desenhar; o descarte vale. */
+    /** Há o que desenhar. */
     private active = false;
-    private enabledNow = false;
-    /** A continuidade das séries escrita nos parâmetros (a hierarquia e as medidas; só as medidas). */
+    /** A continuidade das séries (a hierarquia e as medidas) escrita nos parâmetros. */
     private writtenContinuous = false;
-    private writtenKept = false;
     private paramsDirty = true;
-    /** O registro de cada despacho indireto da soma de prefixos de cada lista, e o da lista 2. */
-    private scanRecords: { up: number[]; top: number; down: number[] }[] = [];
+    /** O registro de cada despacho indireto da soma de prefixos da lista 2, e o da lista 2. */
+    private scanRecords: { up: number[]; top: number; down: number[] } = {
+        up: [],
+        top: 0,
+        down: [],
+    };
     private scatterRecord = 0;
     /** O device tem `indirect-first-instance`. */
     readonly indirect: boolean;
     /**
-     * Com o descarte ligado (`cull`), a GPU conduz o desenho — a política escolhe a cada quadro entre montar as listas
-     * e deixar a lista de todas as instâncias, sem a CPU saber; sem ele (`direct`), a lista de instâncias da C2 e os
-     * argumentos escritos pela CPU quando os grupos mudam.
+     * O modo do desenho, dado pelo estado do `ForwardFlow` na preparação: as listas montadas pela GPU (`cull`, só com o
+     * descarte valendo) ou a lista de instâncias da C2 com os argumentos de todas as instâncias, sem compute (`direct`).
      */
     private mode: 'cull' | 'direct' = 'direct';
-    /** A versão das tabelas e da lista de instâncias (nos parâmetros: a política refaz a lista direta quando muda). */
-    private version = 0;
     /** Os argumentos de todas as instâncias escritos para o modo direto (a chave dos grupos). */
     private directArgsKey = '';
     /** Instâncias nos grupos (a base da fração descartada). */
@@ -336,18 +338,16 @@ export class DrawCulling implements WorkPart {
 
     /**
      * A preparação, só quando um evento a pede (os grupos, uma geometria, a profundidade, o descarte ligado ou
-     * desligado, o modo): as capacidades, as tabelas, os kernels, as caixas a refazer, os parâmetros e os despachos do
-     * quadro. Devolve se há o que desenhar.
+     * desligado, o estado do estágio): as capacidades, as tabelas, os kernels, as caixas a refazer, os parâmetros e os
+     * despachos do quadro. `lists`: o estado do estágio pede as listas da GPU. Devolve se há o que desenhar.
      */
     prepare(
         groups: readonly CullGroup[],
         frame: CullFrame,
         stats: BoundChannel | undefined,
-        regrouped: boolean,
+        lists: boolean,
     ): boolean {
         this.groups = groups;
-        // A lista de instâncias mudou: a política refaz a lista direta.
-        if (regrouped) this.version++;
         this.active = groups.length > 0;
         if (!this.active) return false;
         let slots = 1;
@@ -374,8 +374,7 @@ export class DrawCulling implements WorkPart {
             this.indirect && frame.enabled && this.hzbKernel !== undefined && stats !== undefined;
         // Descartando, a GPU reescreveu os argumentos: o modo direto os escreve de novo quando voltar.
         if (this.mode === 'cull') this.directArgsKey = '';
-        this.mode = enabled ? 'cull' : 'direct';
-        this.enabledNow = enabled;
+        this.mode = enabled && lists ? 'cull' : 'direct';
         this.instances = instances;
         this.paramsDirty = true;
         if (this.mode === 'direct') this.writeDirectArgs();
@@ -384,48 +383,50 @@ export class DrawCulling implements WorkPart {
     }
 
     /**
+     * As listas se pagam, pelas medidas lidas de volta (`readDelivered` do `ForwardFlow`)? Descartando menos de
+     * 1/`CULL_USEFUL_DIVISOR` das instâncias, não. Sem medida, sim (mede de novo adiante).
+     */
+    pays(record: Record<string, unknown> | undefined): boolean {
+        const w = record?.w as number[] | undefined;
+        if (w === undefined) return true;
+        const [occluded = 0, candidates = 0, drawn = 0] = w;
+        const culled = this.instances - (drawn + candidates - occluded);
+        return culled * CULL_USEFUL_DIVISOR >= this.instances;
+    }
+
+    /**
      * A cada quadro, sem processar: a continuidade das séries por comparação (o motor só a diz à CPU; mudou, os
      * parâmetros são reescritos).
      */
     sync(hzb: BoundChannel | undefined, stats: BoundChannel | undefined): void {
         if (!this.active) return;
-        const kept = this.enabledNow && stats?.age(1) === 1;
-        const continuous = kept && hzb?.age(1) === 1;
-        if (continuous !== this.writtenContinuous || kept !== this.writtenKept)
-            this.paramsDirty = true;
-        if (this.paramsDirty) this.writeParams(continuous, kept);
+        const continuous = this.mode === 'cull' && hzb?.age(1) === 1 && stats?.age(1) === 1;
+        if (continuous !== this.writtenContinuous) this.paramsDirty = true;
+        if (this.paramsDirty) this.writeParams(continuous);
     }
 
     /**
-     * Antes da fase 1 do desenho: as contagens produzidas na GPU (malha adaptativa) nos modelos e nos argumentos; com o
-     * descarte, a política (o modo e o estado da oclusão, pelas medidas do quadro anterior), as caixas e — pelos
-     * despachos que a política escreveu — a fase 1, a lista 1 e os argumentos dela, ou a lista direta.
+     * Antes da fase 1 do desenho: as contagens produzidas na GPU (malha adaptativa) nos argumentos (o modo direto: nada
+     * mais, sem compute) ou nos modelos; com as listas, a política da oclusão (pelas medidas do quadro anterior), as
+     * caixas, a fase 1, a lista 1 e os argumentos dela.
      */
     recordEarly(frame: Frame, stats: BoundChannel | undefined): void {
-        const args = this.buffer(ARGS);
         if (this.mode === 'direct') {
+            const args = this.buffer(ARGS);
             if (args !== undefined && this.indirect)
                 for (const c of this.copies) frame.copy(c.buffer, args, 4, c.offset, c.all);
             return;
         }
         const policy = this.policy;
-        const dispatch = this.buffer(DISPATCH);
-        if (policy === undefined || dispatch?.subkind !== 'indirect') return;
+        if (policy === undefined) return;
         const template = this.buffer(TEMPLATE);
-        // Nos argumentos também: no modo direto da política a lista direta não é refeita a cada quadro.
-        for (const c of this.copies) {
-            if (template !== undefined) frame.copy(c.buffer, template, 4, c.offset, c.template);
-            if (args !== undefined) {
-                frame.copy(c.buffer, args, 4, c.offset, c.first);
-                frame.copy(c.buffer, args, 4, c.offset, c.all);
-            }
-        }
+        if (template !== undefined)
+            for (const c of this.copies) frame.copy(c.buffer, template, 4, c.offset, c.template);
         frame.compute('ForwardFlow.cull', (pass) => {
             this.record(pass, policy);
-            // As caixas novas uma vez (valem quando a política voltar a descartar); as deformadas, só descartando.
             for (const s of this.boundsOnce) this.record(pass, s);
-            for (const s of this.boundsAlways) this.record(pass, s, dispatch);
-            for (const s of this.early) this.record(pass, s, dispatch);
+            for (const s of this.boundsAlways) this.record(pass, s);
+            for (const s of this.early) this.record(pass, s);
         });
         stats?.written();
         this.boundsOnce = NO_STEPS;
@@ -433,8 +434,8 @@ export class DrawCulling implements WorkPart {
 
     /**
      * Depois da fase 1 do desenho (com as duas fases): a hierarquia deste quadro pela profundidade, a fase 2 contra ela,
-     * a lista 2 e os argumentos dela e das duas juntas — pelos despachos que a política escreveu (zero nos quadros sem
-     * elas). A fatia da série fica gravada (o quadro seguinte a lê; a política sabe se ela foi montada).
+     * a lista 2 e os argumentos dela e das duas juntas — a hierarquia e a fase 2 pelos despachos que a política escreveu
+     * (zero nos quadros sem elas). A fatia da série fica gravada (o quadro seguinte a lê).
      */
     recordLate(frame: Frame, hzb: BoundChannel): void {
         const dispatch = this.buffer(DISPATCH);
@@ -537,40 +538,26 @@ export class DrawCulling implements WorkPart {
             const x = Math.min(Math.max(workgroups, 1), MAX_WORKGROUPS);
             template.set([x, Math.ceil(workgroups / x), 1], record * 3);
         };
-        const slotGroups = Math.ceil(this.slotCount / WORKGROUP_SIZE);
-        const groupGroups = Math.ceil(this.groups.length / WORKGROUP_SIZE);
         template.set([HZB_WIDTH / 16, HZB_HEIGHT / 16, 1], 0);
         put(1, 1);
-        put(2, slotGroups);
+        put(2, Math.ceil(this.slotCount / WORKGROUP_SIZE));
         const top = counts.length - 1;
-        // A soma de prefixos de uma lista a partir do registro `from`: a subida, o topo e a descida.
-        const scan = (from: number): number => {
-            let record = from;
-            const up: number[] = [];
-            const down: number[] = [];
-            for (let k = 0; k < top; k++) {
-                up.push(record);
-                put(record++, Math.ceil(counts[k]! / SCAN_GROUP));
-            }
-            const topRecord = record;
-            put(record++, 1);
-            for (let k = top - 1; k >= 0; k--) {
-                down.push(record);
-                put(record++, Math.ceil(counts[k]! / SCAN_GROUP));
-            }
-            this.scanRecords.push({ up, top: topRecord, down });
-            return record;
-        };
-        this.scanRecords = [];
-        put(RECORD_PHASE1, slotGroups);
-        scan(RECORD_SCAN1);
-        put(RECORD_SCATTER1, slotGroups);
-        put(RECORD_ARGS1, groupGroups);
-        put(RECORD_ARGS2, groupGroups);
-        put(RECORD_ONE, 1);
-        put(RECORD_DIRECT, Math.max(slotGroups, groupGroups));
-        this.scatterRecord = scan(3);
-        put(this.scatterRecord, slotGroups);
+        let record = 3;
+        const up: number[] = [];
+        const down: number[] = [];
+        for (let k = 0; k < top; k++) {
+            up.push(record);
+            put(record++, Math.ceil(counts[k]! / SCAN_GROUP));
+        }
+        const topRecord = record;
+        put(record++, 1);
+        for (let k = top - 1; k >= 0; k--) {
+            down.push(record);
+            put(record++, Math.ceil(counts[k]! / SCAN_GROUP));
+        }
+        this.scanRecords = { up, top: topRecord, down };
+        this.scatterRecord = record;
+        put(record, Math.ceil(this.slotCount / WORKGROUP_SIZE));
         this.ctx.resources.writeNow(this.ctx.work, DISPATCH_TEMPLATE, template);
         this.stepsKey = key;
     }
@@ -595,14 +582,14 @@ export class DrawCulling implements WorkPart {
     }
 
     /**
-     * A soma de prefixos inclusiva das marcas da lista `list`, no lugar: subida, topo e descida, pelos registros dos
-     * despachos indiretos dela (zero nos quadros em que a política não a pede).
+     * A soma de prefixos inclusiva das marcas da lista `list`, no lugar: subida, topo e descida — a da lista 2 pelos
+     * registros dos despachos indiretos (zero nos quadros sem a fase 2), a da lista 1 direta.
      */
     private scanSteps(list: number): CullStep[] {
         const counts = scanLevelCounts(this.slotCount);
         const top = counts.length - 1;
         const out: CullStep[] = [];
-        const records = this.scanRecords[list]!;
+        const records = list === 1 ? this.scanRecords : undefined;
         const groups = (k: number): number => Math.ceil(counts[k]! / SCAN_GROUP) * SCAN_GROUP;
         for (let k = 0; k < top; k++)
             out.push(
@@ -611,7 +598,7 @@ export class DrawCulling implements WorkPart {
                     groups(k),
                     SCAN_GROUP,
                     this.scanStep(list, k),
-                    records.up[k],
+                    records?.up[k],
                 ),
             );
         out.push(
@@ -620,7 +607,7 @@ export class DrawCulling implements WorkPart {
                 1,
                 SCAN_GROUP,
                 this.scanStep(list, top),
-                records.top,
+                records?.top,
             ),
         );
         for (let k = top - 1; k >= 0; k--)
@@ -630,7 +617,7 @@ export class DrawCulling implements WorkPart {
                     groups(k),
                     SCAN_GROUP,
                     this.scanStep(list, k),
-                    records.down[top - 1 - k],
+                    records?.down[top - 1 - k],
                 ),
             );
         return out;
@@ -644,11 +631,10 @@ export class DrawCulling implements WorkPart {
         const groups = this.groups.length;
         const W = WORKGROUP_SIZE;
         this.early = [
-            this.step(K('dc_phase1_main'), n, W, undefined, RECORD_PHASE1),
+            this.step(K('dc_phase1_main'), n, W),
             ...this.scanSteps(0),
-            this.step(K('dc_scatter_main'), n, W, 0, RECORD_SCATTER1),
-            this.step(K('dc_args_main'), groups, W, 0, RECORD_ARGS1),
-            this.step(K('dc_direct_main'), 0, W, undefined, RECORD_DIRECT),
+            this.step(K('dc_scatter_main'), n, W, 0),
+            this.step(K('dc_args_main'), groups, W, 0),
         ];
         const hzb = this.hzbKernel;
         this.late =
@@ -660,7 +646,7 @@ export class DrawCulling implements WorkPart {
                       this.step(K('dc_phase2_main'), 0, W, undefined, 2),
                       ...this.scanSteps(1),
                       this.step(K('dc_scatter_main'), 0, W, 1, this.scatterRecord),
-                      this.step(K('dc_args_main'), groups, W, 1, RECORD_ARGS2),
+                      this.step(K('dc_args_main'), groups, W, 1),
                   ];
         this.copies = this.groups.flatMap((g, index) =>
             g.source === undefined
@@ -810,7 +796,6 @@ export class DrawCulling implements WorkPart {
                 'dc_scatter_main',
                 'dc_args_main',
                 'dc_hzb_top_main',
-                'dc_direct_main',
                 'dc_scan_up_main',
                 'dc_scan_top_main',
                 'dc_scan_down_main',
@@ -872,7 +857,6 @@ export class DrawCulling implements WorkPart {
         this.written = groups;
         this.groupsBound = this.sourcesBound;
         this.groupsKey = String(++this.groupsVersion);
-        this.version++;
         this.slotCount = slots;
         this.paramsKey = '';
     }
@@ -914,7 +898,7 @@ export class DrawCulling implements WorkPart {
                 this.boundsKernels.set(g.vertices, id);
                 this.boundsStale.add(index);
             }
-            const step = this.step(id, 1, WORKGROUP_SIZE, this.groupStep(index), RECORD_ONE, index);
+            const step = this.step(id, 1, WORKGROUP_SIZE, this.groupStep(index), undefined, index);
             if (g.deforming) always.push(step);
             else if (this.boundsStale.has(index)) once.push(step);
         });
@@ -928,19 +912,14 @@ export class DrawCulling implements WorkPart {
         this.boundsAlways = always;
     }
 
-    /**
-     * Os parâmetros, escritos quando mudam: a versão das tabelas, as posições, os grupos, os bits, a hierarquia e as
-     * instâncias dos grupos (a base da fração descartada).
-     */
-    private writeParams(continuous: boolean, kept: boolean): void {
+    /** Os parâmetros, escritos quando mudam: as posições, os grupos, os bits e a hierarquia. */
+    private writeParams(continuous: boolean): void {
         this.paramsDirty = false;
         this.writtenContinuous = continuous;
-        this.writtenKept = kept;
-        const flags =
-            (this.enabledNow ? ENABLED : 0) | (continuous ? CONTINUOUS : 0) | (kept ? KEPT : 0);
+        const flags = (this.mode === 'cull' ? ENABLED : 0) | (continuous ? CONTINUOUS : 0);
         const values = {
-            counts: [this.version, this.slotCount, this.groups.length, flags],
-            hzb: [HZB_WIDTH, HZB_HEIGHT, hzbLevels(), this.instances],
+            counts: [0, this.slotCount, this.groups.length, flags],
+            hzb: [HZB_WIDTH, HZB_HEIGHT, hzbLevels(), 0],
         };
         const key = JSON.stringify(values);
         if (key === this.paramsKey) return;

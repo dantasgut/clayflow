@@ -26,24 +26,11 @@
 /** Bits de `dc.counts.w`: o descarte ligado; as séries (a hierarquia e as medidas) continuam do quadro anterior. */
 const DC_ENABLED: u32 = 1u;
 const DC_CONTINUOUS: u32 = 2u;
-/** Bit de `dc.counts.w`: a série das medidas continua do quadro anterior (o modo pedido e a espera dele valem). */
-const DC_KEPT: u32 = 4u;
 /** As medidas do quadro (`dc_stats`): as escondidas na fase 2, as candidatas a ela, as desenhadas na fase 1 e o estado. */
 const DC_STAT_OCCLUDED: u32 = 0u;
 const DC_STAT_CANDIDATES: u32 = 1u;
 const DC_STAT_DRAWN: u32 = 2u;
 const DC_STAT_STATE: u32 = 3u;
-/** O modo do desenho, os quadros de espera dele (o relógio do modo, na série) e a versão das tabelas da lista direta. */
-const DC_STAT_MODE: u32 = 4u;
-const DC_STAT_WAIT: u32 = 5u;
-const DC_STAT_VERSION: u32 = 6u;
-/** Os modos: as listas montadas pela GPU; o desenho direto da lista de instâncias. */
-const DC_MODE_CULL: u32 = 0u;
-const DC_MODE_DIRECT: u32 = 1u;
-/** Quadros descartando antes da primeira medida, entre medidas, e no desenho direto antes de descartar de novo. */
-const DC_MODE_SETTLE: u32 = 8u;
-const DC_MODE_MEASURE: u32 = 64u;
-const DC_MODE_DIRECT_FRAMES: u32 = 512u;
 /** Bits do estado: a hierarquia montada neste quadro; o teste contra a do anterior; o descarte ligado (`cullPolicy`). */
 const DC_BUILD: u32 = 1u;
 const DC_TEST: u32 = 2u;
@@ -51,14 +38,8 @@ const DC_ON: u32 = 4u;
 /** A cada quantos quadros a oclusão desligada é experimentada (`CULL_PROBE_PERIOD`) e a fração que a paga (1/20). */
 const DC_PROBE_PERIOD: u32 = 64u;
 const DC_USEFUL_DIVISOR: u32 = 20u;
-/**
- * Os despachos indiretos (3 palavras cada): os 2 primeiros da hierarquia; até `DC_DISPATCH_TEST_END`, os da fase 2;
- * até `DC_DISPATCH_LISTS_END`, os das listas (a fase 1, a soma, a lista 1, os argumentos, as caixas deformadas); o
- * último, o da lista direta.
- */
+/** Os despachos indiretos (3 palavras cada): os 2 primeiros da hierarquia, os demais da fase 2. */
 const DC_DISPATCH_HZB: u32 = 2u;
-const DC_DISPATCH_TEST_END: u32 = 9u;
-const DC_DISPATCH_LISTS_END: u32 = 19u;
 /** Bits dos grupos: sem descarte (sprites, arame, caixa ainda desconhecida); argumentos não indexados. */
 const DC_NO_CULL: u32 = 1u;
 const DC_NON_INDEXED: u32 = 4u;
@@ -141,14 +122,9 @@ fn dc_state() -> u32 {
 }
 
 /**
- * A política. O modo do desenho (nada disso passa pela CPU): descartando, depois de assentar, as medidas do quadro
- * anterior a cada `DC_MODE_MEASURE` quadros — descartando menos de 1/`DC_USEFUL_DIVISOR` das instâncias, as listas
- * custam mais que o que poupam e o desenho fica direto por `DC_MODE_DIRECT_FRAMES` quadros (os despachos das listas
- * zerados; a lista e os argumentos de todas as instâncias escritos uma vez, e de novo quando as tabelas mudam); depois
- * descarta de novo e mede. A oclusão (`cullPolicy` da referência), só descartando: monta a hierarquia enquanto ela se
- * paga, no quadro de experimentar (e no primeiro com o descarte ligado de novo) e no seguinte a uma montagem sem teste;
- * testa quando o quadro anterior a montou e as séries continuam. Zera as medidas deste quadro e escreve os despachos
- * indiretos (o modelo, ou zero nos que não valem).
+ * A política (`cullPolicy` da referência): monta a hierarquia enquanto a oclusão se paga, no quadro de experimentar (e
+ * no primeiro com o descarte ligado de novo) e no seguinte a uma montagem sem teste; testa quando o quadro anterior a montou e as séries continuam. Zera as medidas
+ * deste quadro e escreve os despachos indiretos (o modelo, ou zero nos que não valem).
  */
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn dc_policy_main(@builtin(local_invocation_index) lid: u32) {
@@ -160,34 +136,7 @@ fn dc_policy_main(@builtin(local_invocation_index) lid: u32) {
     let occluded = dc_stats_previous[DC_STAT_OCCLUDED];
     let useful = tested && occluded > 0u
         && occluded * DC_USEFUL_DIVISOR >= dc_stats_previous[DC_STAT_DRAWN] + dc_stats_previous[DC_STAT_CANDIDATES];
-    let kept = (dc_flags() & DC_KEPT) != 0u;
-    var mode = dc_stats_previous[DC_STAT_MODE];
-    var wait = dc_stats_previous[DC_STAT_WAIT];
-    let was_direct = kept && mode == DC_MODE_DIRECT;
-    if (!kept) {
-        mode = DC_MODE_CULL;
-        wait = DC_MODE_SETTLE;
-    } else if (wait > 0u) {
-        wait -= 1u;
-    } else if (mode == DC_MODE_DIRECT) {
-        mode = DC_MODE_CULL;
-        wait = DC_MODE_SETTLE;
-    } else {
-        let total = dc.hzb.w;
-        let drawn = dc_stats_previous[DC_STAT_DRAWN] + dc_stats_previous[DC_STAT_CANDIDATES] - occluded;
-        let culled = total - min(total, drawn);
-        if (culled * DC_USEFUL_DIVISOR < total) {
-            mode = DC_MODE_DIRECT;
-            wait = DC_MODE_DIRECT_FRAMES;
-        } else {
-            wait = DC_MODE_MEASURE;
-        }
-    }
-    let lists = mode == DC_MODE_CULL;
-    // A lista direta: escrita ao entrar no modo e quando as tabelas (os grupos, as instâncias) mudam.
-    let version = dc.counts.x;
-    let refill = !lists && (!was_direct || dc_stats_previous[DC_STAT_VERSION] != version);
-    let enabled = (dc_flags() & DC_ENABLED) != 0u && lists;
+    let enabled = (dc_flags() & DC_ENABLED) != 0u;
     let probe = counter % DC_PROBE_PERIOD == 0u || !was_on;
     let build = enabled && (useful || probe || (built && !tested));
     let test = enabled && (dc_flags() & DC_CONTINUOUS) != 0u && built;
@@ -198,21 +147,10 @@ fn dc_policy_main(@builtin(local_invocation_index) lid: u32) {
         let bits = select(0u, DC_BUILD, build) | select(0u, DC_TEST, test) | select(0u, DC_ON, enabled);
         let state = bits | (((counter + 1u) & 0xFFFFFFu) << 8u);
         atomicStore(&dc_stats[DC_STAT_STATE], state);
-        atomicStore(&dc_stats[DC_STAT_MODE], mode);
-        atomicStore(&dc_stats[DC_STAT_WAIT], wait);
-        atomicStore(&dc_stats[DC_STAT_VERSION], version);
     }
     let words = arrayLength(&dc_dispatch_template);
     for (var i = lid; i < words; i += WORKGROUP_SIZE) {
-        let record = i / 3u;
-        var on = refill;
-        if (record < DC_DISPATCH_HZB) {
-            on = build;
-        } else if (record < DC_DISPATCH_TEST_END) {
-            on = test;
-        } else if (record < DC_DISPATCH_LISTS_END) {
-            on = lists;
-        }
+        let on = select(test, build, i < DC_DISPATCH_HZB * 3u);
         dc_dispatch[i] = select(0u, dc_dispatch_template[i], on);
     }
 }
@@ -428,26 +366,6 @@ fn dc_args_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgrou
     let n1 = dc_args[dc_record(g, 0u) + 1u];
     dc_write_args(g, 1u, n, first + n1);
     dc_write_args(g, 2u, n1 + n, first);
-}
-
-/**
- * A lista direta (o modo em que as listas não se pagam): todas as instâncias de cada grupo nas posições da lista de
- * instâncias, e os argumentos — a lista 1 e as duas juntas com todas, a lista 2 vazia. Uma invocação por posição e por
- * grupo; só quando a política a pede.
- */
-@compute @workgroup_size(WORKGROUP_SIZE)
-fn dc_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    let i = dc_index(gid, nwg);
-    if (i < dc_slots() && dc_slot_group[i] != NONE) {
-        dc_visible[i] = instances[i].renderable;
-    }
-    if (i < dc.counts.z) {
-        let first = dc_groups[i * DC_GROUP_WORDS];
-        let count = dc_groups[i * DC_GROUP_WORDS + 1u];
-        dc_write_args(i, 0u, count, first);
-        dc_write_args(i, 1u, 0u, first + count);
-        dc_write_args(i, 2u, count, first);
-    }
 }
 
 // ---- a hierarquia de profundidade ----

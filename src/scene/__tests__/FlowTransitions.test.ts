@@ -63,4 +63,44 @@ describe('applyTransition', () => {
             'falhou',
         );
     });
+
+    it('sem `to` o estado fica (uma entrada de `*` para vários estados) e o run roda', () => {
+        const run = vi.fn();
+        const table: FlowTransitions<S, typeof ctx> = { '*': { slotsResolved: { run } } };
+        expect(applyTransition('T', table, 'armed', { type: 'slotsResolved' }, ctx)).toBe('armed');
+        expect(applyTransition('T', table, 'idle', { type: 'slotsResolved' }, ctx)).toBe('idle');
+        expect(run).toHaveBeenCalledTimes(2);
+    });
+
+    it('transição condicional: `route` decide o destino pelo evento, depois do run, e vence o `to`', () => {
+        const order: string[] = [];
+        const table: FlowTransitions<S, typeof ctx> = {
+            idle: {
+                readDelivered: {
+                    to: 'idle',
+                    run: () => {
+                        order.push('run');
+                    },
+                    route: (e) => {
+                        order.push('route');
+                        return e.type === 'readDelivered' && e.record !== undefined
+                            ? 'armed'
+                            : 'idle';
+                    },
+                },
+            },
+        };
+        const resource = {} as never;
+        const read = (record: Record<string, unknown> | undefined): S =>
+            applyTransition(
+                'T',
+                table,
+                'idle',
+                { type: 'readDelivered', resource, descId: 'd', record },
+                ctx,
+            );
+        expect(read({ w: [1] })).toBe('armed');
+        expect(read(undefined)).toBe('idle');
+        expect(order).toEqual(['run', 'route', 'run', 'route']);
+    });
 });

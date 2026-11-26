@@ -91,6 +91,9 @@ import { RayScene } from '../../elements/raytrace/RayScene';
 import { LOBES, TRANSMISSIVE_LOBES } from '../../elements/material/pbr/lobes';
 import { LIGHT_FORMAT } from '../app/FrameTargets';
 import {
+    CULL_DIRECT,
+    CULL_MEASURE,
+    CULL_SETTLE,
     DRAW_CULL_HZB,
     DRAW_CULL_STATS,
     DrawCulling,
@@ -427,6 +430,13 @@ export interface ForwardFlowOptions {
 }
 
 /**
+ * O estado do estágio: o modo do desenho — as listas montadas pela GPU (`cull`: o descarte pelo tronco e pela oclusão)
+ * ou a lista de todas as instâncias (`direct`: as listas não se pagaram na última medida). Muda só pela tabela de
+ * transições, pelas esperas do relógio da cena (`timerElapsed`) e pelas medidas lidas de volta (`readDelivered`).
+ */
+type DrawMode = 'cull' | 'direct';
+
+/**
  * ForwardFlow — o render principal: desenha as entidades com geometria, material e transform.
  *
  * Tudo vem do que a C2 já alocou, sem objeto de GPU por entidade, pelos recursos declarados dos shaders de material
@@ -442,13 +452,13 @@ export interface ForwardFlowOptions {
  * quando o material entra na cena. Recursos privados (parâmetros do quadro, substituto da geometria diferencial) são
  * religados em transições.
  */
-export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
+export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     readonly type = 'ForwardFlow';
     readonly slots: ForwardSlots;
     /** Os registros de todas as formas das funções `material` (spec 031, R8). */
     override readonly listens = [materialPoint];
-    protected readonly initialState = 'idle' as const;
-    protected readonly transitions: FlowTransitions<'idle', TransitionContext<ForwardSlots>>;
+    protected readonly initialState = 'cull' as const;
+    protected readonly transitions: FlowTransitions<DrawMode, TransitionContext<ForwardSlots>>;
 
     private readonly core: EngineCore;
     private readonly world: World;
@@ -514,13 +524,8 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
     private readonly culling: DrawCulling;
     /** A lista das instâncias desenhadas ligada ao `draw_visible` (a chave da fonte). */
     private boundVisible = '';
-    /**
-     * Os grupos do descarte (refeitos na preparação), os grupos do slot de que vieram e se a lista de instâncias foi
-     * enviada de novo desde então.
-     */
+    /** Os grupos do descarte (refeitos na preparação). */
     private cullGroups: CullGroup[] = [];
-    private cullSource: unknown = undefined;
-    private regrouped = true;
     /**
      * A cena do desenho mudou (um evento): a preparação inteira e o plano dos desenhos são refeitos no `framePrepare`.
      */
@@ -882,12 +887,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             ctx.events.on('entitiesRecomposed', () => {
                 this.sceneDirty = true;
             }),
-            // A lista de instâncias enviada de novo (um registro que mudou de lugar): a lista direta é refeita.
-            ctx.events.on('poolWritten', (e) => {
-                if (e.schema.name !== RenderInstanceSchema.name) return;
-                this.regrouped = true;
-                this.sceneDirty = true;
-            }),
             // O pool de um material criado: os pipelines dele (e as funções `material` sobre eles) podem ser preparados.
             ctx.events.on('poolCreated', () => {
                 this.sceneDirty = true;
@@ -906,7 +905,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
         ];
         this.slots = slotsOf(options.output ?? 'scene', this.work);
         const changed = {
-            to: 'idle' as const,
             run: (): void => {
                 this.sceneDirty = true;
             },
@@ -914,7 +912,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
         this.transitions = {
             '*': {
                 slotsResolved: {
-                    to: 'idle',
+                    to: 'cull',
                     run: (_e, c) => {
                         // O trabalho já está na cena: os parâmetros do quadro (fonte privada) ligam ao que a C2 alocou.
                         c.bind(
@@ -932,10 +930,11 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                         this.bindVisible(c);
                         this.prepareMaterials(c);
                         this.sceneDirty = true;
+                        // Começa descartando; a primeira medida depois de assentar.
+                        c.timer(CULL_SETTLE);
                     },
                 },
                 slotChanged: {
-                    to: 'idle',
                     run: (e, c) => {
                         this.bindDiff(c);
                         this.sceneDirty = true;
@@ -950,14 +949,12 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                     },
                 },
                 poolReallocated: {
-                    to: 'idle',
                     run: (_e, c) => {
                         this.bindDiff(c);
                         this.sceneDirty = true;
                     },
                 },
                 entitiesChanged: {
-                    to: 'idle',
                     run: (e, c) => {
                         if (e.type !== 'entitiesChanged') return;
                         for (const id of e.removed) this.pendingMaterials.delete(id);
@@ -970,7 +967,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                 resourceReady: 'ignore',
                 // Registro de uma função `material`: valores (nada a fazer) ou código novo (revisão).
                 poolWritten: {
-                    to: 'idle',
                     run: () => {
                         this.materialFnDirty = true;
                         this.sceneDirty = true;
@@ -979,7 +975,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                 slotLost: changed,
                 // Variante de função `material` compilada: passa a valer.
                 pipelinesCompiled: {
-                    to: 'idle',
                     run: (e, c) => {
                         if (e.type === 'pipelinesCompiled' && e.pipeline !== undefined)
                             this.materialFns.compiled(e.pipeline, c);
@@ -989,7 +984,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                 // Variante de função `material` rejeitada: a entidade segue com a anterior (ou a base). Variante de
                 // projeção rejeitada: o desenho segue com a projeção linear (a cena já anunciou).
                 pipelineRejected: {
-                    to: 'idle',
                     run: (e, c) => {
                         if (e.type !== 'pipelineRejected') return;
                         this.sceneDirty = true;
@@ -1003,7 +997,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                 // O alvo com outro tamanho: os parâmetros (o tamanho em pixels) e os alvos religados.
                 canvasReconfigured: changed,
                 framePrepare: {
-                    to: 'idle',
                     run: (_e, c) => {
                         // Nada por quadro: a cena só com um evento; o que o motor não avisa, por comparação.
                         const s = c.bound.slots;
@@ -1026,10 +1019,47 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                             || targets?.data.culling !== this.seenCulling
                         )
                             this.sceneDirty = true;
+                        const listed = this.culling.twoPhase;
                         if (this.sceneDirty) this.syncScene(c);
+                        // O descarte passou a valer (ligado nos alvos, a profundidade chegou): mede depois de assentar.
+                        if (!listed && this.culling.twoPhase) c.timer(CULL_SETTLE);
                         this.culling.sync(s.hzb, s.cullStats);
                     },
                 },
+            },
+            // O modo do desenho (o estado do estágio): as listas montadas pela GPU. A espera venceu: as medidas são
+            // lidas de volta (sem o descarte valendo não há o que medir); chegaram: as listas se pagam e a medida
+            // seguinte fica marcada, ou o desenho passa a direto.
+            cull: {
+                timerElapsed: {
+                    run: (_e, c) => {
+                        if (this.culling.twoPhase) c.read(this.work, DRAW_CULL_STATS);
+                        else c.timer(CULL_MEASURE);
+                    },
+                },
+                readDelivered: {
+                    route: (e, c) => {
+                        if (e.type !== 'readDelivered' || this.culling.pays(e.record)) {
+                            c.timer(CULL_MEASURE);
+                            return 'cull';
+                        }
+                        c.timer(CULL_DIRECT);
+                        this.sceneDirty = true;
+                        return 'direct';
+                    },
+                },
+            },
+            // O desenho direto (as listas não se pagaram): vencida a espera, descarta de novo e mede depois de assentar.
+            direct: {
+                timerElapsed: {
+                    to: 'cull',
+                    run: (_e, c) => {
+                        c.timer(CULL_SETTLE);
+                        this.sceneDirty = true;
+                    },
+                },
+                // Uma leitura pedida antes de o estado mudar (os slots refeitos): sem efeito.
+                readDelivered: 'ignore',
             },
         };
     }
@@ -1751,11 +1781,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
      */
     private syncCulling(ctx: Ctx): void {
         const slots = ctx.bound.slots;
-        const source = slots.renderables.groups;
-        const regrouped = this.regrouped || source !== this.cullSource;
-        this.regrouped = false;
-        this.cullSource = source;
-        this.cullGroups = this.cullGroupsOf(source);
+        this.cullGroups = this.cullGroupsOf(slots.renderables.groups);
         const targets = slots.targets?.resource as FrameTargets | undefined;
         this.culling.prepare(
             this.cullGroups,
@@ -1766,7 +1792,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                 multisampled: slots.target.sampleCount > 1,
             },
             slots.cullStats,
-            regrouped,
+            this.state === 'cull',
         );
         this.bindVisible(ctx);
     }

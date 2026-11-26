@@ -84,6 +84,18 @@ export interface FlowRuntimeHost {
     readonly inferencer: LayoutInferencer;
     /** Funções dos pontos de cena (spec 009), compostas nos pipelines que contêm o ponto. */
     readonly scenePoints: ScenePoints;
+    /** O relógio da cena para as esperas dos Flows (`ctx.timer`): o quadro corrente e os runtimes com espera. */
+    readonly clock: FlowClock;
+}
+
+/** As esperas dos Flows (mantidas pelo `FlowBinder`, que as confere a cada `frameTick`). */
+export interface FlowClock {
+    /** O quadro corrente (`Time.frame`). */
+    frame(): number;
+    /** O runtime tem uma espera pendente. */
+    arm(runtime: FlowRuntime): void;
+    /** A espera do runtime venceu ou foi descartada. */
+    disarm(runtime: FlowRuntime): void;
 }
 
 /**
@@ -150,6 +162,8 @@ export class FlowRuntime {
     readonly slotPools: ReadonlySet<string>;
     readonly hasTarget: boolean;
     readonly hasEntities: boolean;
+    /** O quadro em que a espera pedida (`ctx.timer`) vence, ou `undefined` sem espera. */
+    private timerAt: number | undefined;
     /** A tabela do Flow declara `frameRecorded`. */
     private readonly wantsFrameRecorded: boolean;
     /** A tabela do Flow declara `framePrepare`. */
@@ -217,6 +231,18 @@ export class FlowRuntime {
             },
             produced: (resource, descId, produced) => {
                 this.host.resources.markProduced(this.flow, resource, descId, produced);
+            },
+            timer: (frames) => {
+                this.timerAt = this.host.clock.frame() + Math.max(1, frames);
+                this.host.clock.arm(this);
+            },
+            read: (resource, descId) => {
+                const delivered = (record: Record<string, unknown> | undefined): void => {
+                    this.deliverDomain({ type: 'readDelivered', resource, descId, record });
+                };
+                void this.host.resources.read(resource, descId).then(delivered, () => {
+                    delivered(undefined);
+                });
             },
         };
         // As partes do trabalho de cada `slot.work` preparam e ligam pelos pipelines deste Flow (T060g).
@@ -396,6 +422,14 @@ export class FlowRuntime {
     framePrepare(): void {
         if (this.wantsFramePrepare && this.flow.lifecycle === 'ready')
             this.deliver({ type: 'framePrepare' });
+    }
+
+    /** O relógio avançou para `frame`: entrega `timerElapsed` se a espera pedida venceu. */
+    timerTick(frame: number): void {
+        if (this.timerAt === undefined || frame < this.timerAt) return;
+        this.timerAt = undefined;
+        this.host.clock.disarm(this);
+        this.deliverDomain({ type: 'timerElapsed' });
     }
 
     /** Quadro enviado: entrega `frameRecorded` ao Flow pronto que declara o evento. */
@@ -601,6 +635,8 @@ export class FlowRuntime {
             }
             if (decl.record !== undefined) this.host.resources.releaseEntityRecords(decl.record);
         }
+        this.timerAt = undefined;
+        this.host.clock.disarm(this);
         setFlowLifecycle(this.flow, 'disposed');
         this.flow.dispose();
         for (const resource of this.works.values())

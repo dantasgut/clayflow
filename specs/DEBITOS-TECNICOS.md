@@ -11,6 +11,18 @@ débito sai daqui quando o teste dele passa a exigir zero para aquele item.
 feito na CPU. Dado que muda por quadro se calcula na GPU; o que muda por evento (um recurso entrou, um pool foi
 escrito, a tela mudou de tamanho) se escreve no evento.
 
+**O limite da regra** (dito pelo usuário em 2026-11-26): "Há coisas na CPU que fazem parte da arquitetura, nem tudo
+precisa ser removido, apenas conteúdo relacionado a cena, processamento de materiais, partículas, corpos, física, tudo
+precisa estar na GPU, mas gerenciamento é CPU". O que é dívida: processar na CPU o conteúdo da cena (dado por entidade,
+por partícula, por luz, por pixel). O que não é: gerenciar recursos — alocar, ligar, escolher quais passes gravar,
+reagir a eventos. O gerenciamento tem lugar certo: o estado de um estágio muda só pela tabela de transições dele, em
+reação a eventos do motor (`src/scene/flows/Flow.ts`). Estado de gerenciamento guardado em campos soltos, mudado por
+um contador de quadros próprio ou pela chegada de uma promessa, é uma máquina de estados paralela: o defeito é esse,
+e a correção é levá-la para a tabela, não para a GPU.
+
+**A tabela abaixo ainda mistura as duas coisas**: o portão conta toda construção no caminho do quadro, sem separar
+gerenciamento de conteúdo de cena. A reclassificação por estágio está por fazer (ver "Máquinas de estado paralelas").
+
 **Como entrou**: sem justificativa válida. Os comentários que existem defendem o custo ("sem bloquear", "cópias de
 buffer, sem kernel"), não a regra. Foi escrito nas specs 033, 034, 041 e 013 (de 2026-10-17 a 2026-11-20), várias
 vezes depois de "nada na CPU por quadro" já constar como restrição no plano da própria spec. Não havia teste que
@@ -129,6 +141,20 @@ e `PostFlow`.
    que cada estágio resolvia todo quadro, saiu de todos: ver os corrigidos.)
 4. **Estado guardado na CPU entre quadros** (contadores, valores anteriores, estado de simulação), que também contraria
    o princípio VII da constituição (a série temporal).
+
+### Máquinas de estado paralelas (por levar à tabela de transições)
+
+Estágios que guardam estado de gerenciamento fora da tabela, com contador próprio ou promessa de leitura. O motor já
+tem os eventos para a correção (`timerElapsed`, `readDelivered`); falta migrar cada um.
+
+| Estágio              | O que guarda fora da tabela                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------------- |
+| `RefractionFlow`     | a leitura das decisões do traçado (`reading`, `measured`, `measureDirty`)                       |
+| `VirtualTextureFlow` | as leituras das cargas e da preparação, e o contador de quadros parados (`idle`, `skipped`)     |
+| `LCPFlow`            | a leitura dos contadores de contatos e de pares                                                 |
+| `GraphColorer`       | as leituras das faixas e do estado da coloração (peça de cálculo, usada por estágios da física) |
+
+Levantados por busca das leituras de volta na produção; os demais estágios ainda não foram conferidos.
 
 ### ⚠ O que só sai com mudança no motor
 
@@ -271,13 +297,13 @@ Corrigidos na 042 até aqui:
   sequência é a mesma, em outra fase;
 
 - o desenho (`ForwardFlow` com o descarte, `DrawCulling`), de 205 para 9:
-  - **o modo do desenho decidido na GPU.** A CPU tinha um relógio próprio (quadros contados num campo) e lia de volta
-    as medidas para escolher entre as listas montadas pela GPU e o desenho direto. O kernel da política
-    (`dc_policy_main`) passou a guardar o modo e a espera dele na série das medidas, e a zerar os despachos das listas
-    quando elas não se pagam; a lista e os argumentos de todas as instâncias são escritos por um kernel
-    (`dc_direct_main`) ao entrar no modo e quando as tabelas mudam. A CPU grava sempre os mesmos comandos e não lê
-    nada de volta (uma primeira versão lia o modo de volta; o smoke `nodeGraphs` exige zero leituras com a cena
-    parada e a versão foi trocada);
+  - **o modo do desenho é o estado do estágio.** O `DrawCulling` tinha uma máquina de estados paralela: o modo (as
+    listas montadas pela GPU ou o desenho direto) em campos soltos, com um contador de quadros próprio e a chegada de
+    uma leitura de volta. Uma primeira correção (registro `08096b88`) levou a decisão para um kernel na GPU; sem saber
+    o modo, a CPU gravava sempre os dois caminhos e o desenho de cenas pequenas dobrou de custo — era gerenciamento, e
+    foi desfeita. Agora o modo é o estado do `ForwardFlow` (`cull` ou `direct`) e muda só pela tabela de transições:
+    a espera é do relógio da cena (`timerElapsed`), as medidas da GPU chegam como evento (`readDelivered`) e a
+    transição decide. A GPU só produz as medidas e a política da oclusão;
   - a preparação (materiais que faltavam, funções `material`, ligações, projeção da câmera, fundo, tabelas e caixas do
     descarte, parâmetros) só quando um evento marca o estágio, ou quando uma comparação por quadro vê outro valor no
     que o motor não avisa (os grupos, a profundidade, o formato e as amostras do alvo, os valores do `Subsurface`, o
@@ -286,12 +312,13 @@ Corrigidos na 042 até aqui:
     argumentos de cada grupo;
   - o tempo das funções `material` é lido do relógio da cena (`time.simulated`): saiu a escrita dos parâmetros do
     desenho a cada quadro;
-  - evento novo do motor: `resourceAllocated` (um descritor sob demanda alocado depois da inserção), para o plano
-    ver chegar os buffers que antes ele conferia a cada quadro.
-  - **Custo conhecido, medido** (1280 × 720, M4, cena de 25 caixas à vista, onde o descarte não se paga): o desenho
-    passou de 0,11 para 0,23 ms sem MSAA e de 0,15 para 0,43 ms com MSAA 4×; com 2500 caixas, de 0,20 para 0,35 ms.
-    É o passe principal dividido em dois em todo quadro (antes a CPU o gravava inteiro no modo direto) mais a política
-    e os despachos vazios. Só cai com a CPU sabendo do modo (uma leitura de volta) ou com o item M1.
+  - eventos novos do motor: `resourceAllocated` (um descritor sob demanda alocado depois da inserção), para o plano
+    ver chegar os buffers que antes ele conferia a cada quadro; e, na tabela de transições, `timerElapsed` (a espera
+    pedida com `ctx.timer(quadros)`, pelo relógio da cena) e `readDelivered` (a leitura pedida com `ctx.read`), mais
+    a transição condicional (`route`) e a que fica no estado (sem `to`).
+  - **Custo medido** (1280 × 720, M4, cena de caixas à vista, onde as listas não se pagam): 0,11 ms com 25 caixas
+    sem MSAA, 0,15 ms com MSAA 4×, 0,20 ms com 2500 caixas — igual ao desenho com o descarte desligado e ao de antes
+    da 042.
   - Restam os laços que regravam os desenhos e os despachos (item M1), a conferência da prontidão (item M2) e a
     continuidade das séries repassada nos parâmetros (item M4);
 

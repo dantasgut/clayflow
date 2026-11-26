@@ -27,10 +27,25 @@ export class FlowBinder {
      * (Flows novos, composição das funções de cena e a troca dos pipelines) aparecem no quadro da mudança e no seguinte.
      */
     private settling = 0;
+    /** O quadro corrente do relógio da cena e os runtimes com espera pendente (`ctx.timer`). */
+    private frame = 0;
+    private readonly timed = new Set<FlowRuntime>();
 
-    constructor(host: Omit<FlowRuntimeHost, 'scenePoints'>) {
+    constructor(host: Omit<FlowRuntimeHost, 'scenePoints' | 'clock'>) {
         const scenePoints = new ScenePoints(host.core, host.world, host.resources);
-        this.host = { ...host, scenePoints };
+        this.host = {
+            ...host,
+            scenePoints,
+            clock: {
+                frame: () => this.frame,
+                arm: (runtime) => {
+                    this.timed.add(runtime);
+                },
+                disarm: (runtime) => {
+                    this.timed.delete(runtime);
+                },
+            },
+        };
         this.readiness = new EngineReadiness(host.events);
         const events = host.events;
         this.subscriptions = [
@@ -74,6 +89,11 @@ export class FlowBinder {
                         });
                     }
                 }
+            }),
+            // O relógio da cena avançou: as esperas vencidas viram `timerElapsed` (só os runtimes com espera).
+            events.on('frameTick', (e) => {
+                this.frame = e.frame;
+                for (const rt of this.timed) rt.timerTick(e.frame);
             }),
             events.on('frameComplete', () => {
                 for (const rt of this.runtimes.values()) rt.frameRecorded();

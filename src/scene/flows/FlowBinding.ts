@@ -191,4 +191,14 @@ export interface TransitionContext<TSlots extends SlotMap = SlotMap> {
      * antes da gravação). Quem lê consulta `ResourceDirectory.isProduced`. Um descritor tem um produtor só.
      */
     produced(resource: Resource, descId: string, produced: boolean): void;
+    /**
+     * Pede `timerElapsed` daqui a `frames` quadros do relógio da cena (`Time.frame`; no mínimo 1). Uma espera por Flow:
+     * um pedido novo troca o anterior. É a espera de um estado da tabela — o Flow não conta quadros.
+     */
+    timer(frames: number): void;
+    /**
+     * Pede a leitura de volta do descritor `descId` de `resource` (`ResourceDirectory.read`); a chegada é o evento
+     * `readDelivered`. É como uma medida da GPU chega à tabela de transições.
+     */
+    read(resource: Resource, descId: string): void;
 }
