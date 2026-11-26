@@ -24,13 +24,11 @@ fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) ->
  */
 const KNOWN_PER_FRAME_WRITES: readonly string[] = [
     'area_shadow_params:AreaShadowParams',
-    'camera_compose:CameraComposeParams',
     'forward_frame_params:ForwardFrameParams',
     'gi_screen_filter_step:GiScreenFilterStep',
     'params:Caustics',
     'params:Froxels',
     'params:GlobalIllumination',
-    'params:Refraction',
     'post_present_params:TemporalResolveParams',
     'ray_build_params:RayBuildParams',
     'ray_scene_sort:radix:GpuWord',

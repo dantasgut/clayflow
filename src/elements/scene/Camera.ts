@@ -47,8 +47,10 @@ export interface CameraData {
     /** Razão de aspecto fixa. */
     aspect: number;
     /**
-     * Corte de câmera (spec 034): 1 no quadro em que a imagem não continua a anterior (teletransporte, troca de plano)
-     * — os históricos (antisserrilhado, luz de tela, névoa) recomeçam. `Camera.cut()` liga; o estágio desliga.
+     * Cortes de câmera (spec 034): a contagem dos cortes pedidos (`Camera.cut()` soma um). O estágio da câmera, na GPU,
+     * compara com a contagem do quadro anterior guardada nas matrizes: no quadro em que ela muda a imagem não continua
+     * a anterior (teletransporte, troca de plano) — os históricos (antisserrilhado, luz de tela, névoa) recomeçam e a
+     * sequência das posições da amostra volta ao início. Nada na CPU desliga o corte.
      */
     cut: number;
 }
@@ -130,7 +132,7 @@ export class Camera extends Entity<CameraData> implements Resource {
      * névoa descartam o histórico nele. Use ao teletransportar a câmera ou trocar de plano.
      */
     cut(): void {
-        this.data.cut = 1;
+        this.data.cut = (this.data.cut + 1) >>> 0;
     }
 
     /** Parâmetros (CPU envia a cada mutação) + matrizes (produzidas só pela GPU). */

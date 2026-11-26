@@ -74,6 +74,7 @@ import {
 } from '../../scene/points/media';
 import {
     camerasResource,
+    timeResource,
     previousWorldsResource,
     renderablesResource,
     worldInversesResource,
@@ -231,7 +232,12 @@ const R = refractionResources;
 const refractionBlock = wgslModule({
     name: 'refraction_block',
     source: refractionBlockSource,
-    requires: [REFRACTION_REQUEST_VALID.module, refractionParamsResource, R.request],
+    requires: [
+        REFRACTION_REQUEST_VALID.module,
+        refractionParamsResource,
+        camerasResource,
+        R.request,
+    ],
 });
 
 /**
@@ -241,7 +247,7 @@ const refractionBlock = wgslModule({
 const refractionEnds = wgslModule({
     name: 'refraction_end_pages',
     source: refractionEndsSource,
-    requires: [octahedral, refractionParamsResource, R.ends],
+    requires: [octahedral, timeResource, refractionParamsResource, R.ends],
 });
 
 /** Kernels da fila compacta dos pixels com pedido e da contagem no estado do quadro. */
@@ -308,6 +314,7 @@ export const refractionCamera = wgslModule({
         refractionMedia,
         refractionScene,
         camerasResource,
+        timeResource,
         rayScene,
         rayHit,
         rayWave,
@@ -361,6 +368,7 @@ export const refractionChain = wgslModule({
         refractionEnds,
         lightStateRead,
         camerasResource,
+        timeResource,
         rayVolumeBeginReady,
         NONE.module,
         REFRACTION_FRAME_COUNT.module,

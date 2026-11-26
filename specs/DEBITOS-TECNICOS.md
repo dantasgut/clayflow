@@ -29,20 +29,21 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **47 processam na CPU por quadro**, somando **3203 construções**. Limpos: `LightStateFlow`,
-`DebugFlow` e a base `RenderFlow`.
+50 estágios lidos; **47 processam na CPU por quadro**, somando **3050 construções** (eram 3203 antes das
+primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
+`LightStateFlow`, `DebugFlow` e a base `RenderFlow`.
 
 | Estágio                       | Arquivo                                                 | Construções por quadro |
 | ----------------------------- | ------------------------------------------------------- | ---------------------- |
 | `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 267                    |
-| `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 238                    |
 | `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 231                    |
-| `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 179                    |
+| `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 207                    |
+| `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 168                    |
 | `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 160                    |
 | `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 156                    |
 | `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 139                    |
 | `CloudNoiseFlow`              | `src/elements/media/clouds/CloudNoiseFlow.ts`           | 130                    |
-| `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 127                    |
+| `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 126                    |
 | `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
 | `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 119                    |
 | `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 119                    |
@@ -51,22 +52,21 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 | `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 99                     |
 | `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 96                     |
 | `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 94                     |
-| `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 83                     |
 | `FroxelFlow`                  | `src/elements/media/FroxelFlow.ts`                      | 78                     |
+| `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 70                     |
 | `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 67                     |
 | `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 56                     |
-| `TransformFlow`               | `src/elements/scene/flows/TransformFlow.ts`             | 55                     |
 | `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 49                     |
-| `CameraFlow`                  | `src/elements/scene/flows/CameraFlow.ts`                | 49                     |
 | `CloudFlow`                   | `src/elements/media/clouds/CloudFlow.ts`                | 32                     |
 | `CloudLightFlow`              | `src/elements/media/clouds/CloudLightFlow.ts`           | 30                     |
 | `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
 | `ShadowMatrixFlow`            | `src/elements/scene/flows/ShadowMatrixFlow.ts`          | 20                     |
-| `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 18                     |
 | `SkyFlow`                     | `src/elements/scene/sky/SkyFlow.ts`                     | 18                     |
 | `AreaShadowFlow`              | `src/presentation/flows/AreaShadowFlow.ts`              | 18                     |
 | `ShadowRequestFlow`           | `src/presentation/flows/ShadowRequestFlow.ts`           | 13                     |
+| `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 12                     |
 | `RefractionDenoiseFlow`       | `src/presentation/flows/RefractionDenoiseFlow.ts`       | 12                     |
+| `TransformFlow`               | `src/elements/scene/flows/TransformFlow.ts`             | 11                     |
 | `SoftEnergyFlow`              | `src/elements/physics/energy/SoftEnergyFlow.ts`         | 11                     |
 | `SkyCompositeFlow`            | `src/presentation/flows/SkyCompositeFlow.ts`            | 11                     |
 | `RefractionCompositeFlow`     | `src/presentation/flows/RefractionCompositeFlow.ts`     | 10                     |
@@ -79,29 +79,30 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 | `RefractionMotionFlow`        | `src/presentation/flows/RefractionMotionFlow.ts`        | 3                      |
 | `SkyOverflowFlow`             | `src/presentation/flows/SkyOverflowFlow.ts`             | 2                      |
 | `PbrTablesFlow`               | `src/elements/material/pbr/PbrTablesFlow.ts`            | 2                      |
+| `CameraFlow`                  | `src/elements/scene/flows/CameraFlow.ts`                | 2                      |
 | `SkyAmbientFlow`              | `src/elements/scene/sky/SkyAmbientFlow.ts`              | 1                      |
 | `EnergyFlow`                  | `src/elements/physics/energy/EnergyFlow.ts`             | 1                      |
 
 ### O que a CPU escreve na GPU a cada quadro numa cena parada (2026-11-25)
 
-15 buffers:
+13 buffers (eram 15; saíram os parâmetros da câmera e os da refração):
 
-| Buffer                                                                                                      | De quem                                   |
-| ----------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| `time:Time`                                                                                                 | o relógio da cena                         |
-| `camera_compose:CameraComposeParams`                                                                        | a câmera (a sequência do antisserrilhado) |
-| `shadow_matrix_params:ShadowMatrixParams`                                                                   | a sombra por páginas                      |
-| `forward_frame_params:ForwardFrameParams`                                                                   | o desenho                                 |
-| `area_shadow_params:AreaShadowParams`                                                                       | a sombra de área                          |
-| `params:GlobalIllumination`, `gi_screen_filter_step:GiScreenFilterStep`                                     | a iluminação global                       |
-| `params:Refraction`, `refraction_queue:count_to_args:GpuWord`                                               | a refração                                |
-| `params:Caustics`                                                                                           | as cáusticas                              |
-| `params:Froxels`                                                                                            | a névoa                                   |
-| `ray_build_params:RayBuildParams`, `ray_scene_sort:radix:GpuWord`, `ray_scene_sort:radix_scan:scan:GpuWord` | a estrutura de raios                      |
-| `post_present_params:TemporalResolveParams`                                                                 | o pós                                     |
+| Buffer                                                                                                      | De quem              |
+| ----------------------------------------------------------------------------------------------------------- | -------------------- |
+| `time:Time`                                                                                                 | o relógio da cena    |
+| `shadow_matrix_params:ShadowMatrixParams`                                                                   | a sombra por páginas |
+| `forward_frame_params:ForwardFrameParams`                                                                   | o desenho            |
+| `area_shadow_params:AreaShadowParams`                                                                       | a sombra de área     |
+| `params:GlobalIllumination`, `gi_screen_filter_step:GiScreenFilterStep`                                     | a iluminação global  |
+| `refraction_queue:count_to_args:GpuWord`                                                                    | a refração           |
+| `params:Caustics`                                                                                           | as cáusticas         |
+| `params:Froxels`                                                                                            | a névoa              |
+| `ray_build_params:RayBuildParams`, `ray_scene_sort:radix:GpuWord`, `ray_scene_sort:radix_scan:scan:GpuWord` | a estrutura de raios |
+| `post_present_params:TemporalResolveParams`                                                                 | o pós                |
 
-O relógio é a única entrada que a GPU não tem como obter sozinha (ela não tem relógio); proposta: fica como a única
-escrita por quadro, num lugar só, e todo o resto deriva dele dentro da GPU.
+O relógio é a única entrada que a GPU não tem como obter sozinha (ela não tem relógio): fica como a única escrita
+por quadro, num lugar só — o uniform `Time`, que desde a 042 leva também o quadro (`time.frame`) e o tempo simulado
+(`time.simulated`) —, e todo o resto deriva dele dentro da GPU.
 
 ### O que roda, por estágio (leitura do código, 2026-11-25)
 
@@ -156,8 +157,16 @@ e `PostFlow`.
    cáusticas, sombra de área.
 5. O resto: desenho, estrutura de raios, superfícies, física, partículas, interface, pós.
 
-Corrigidos na 042 até aqui: o detector de mudança das luzes da sombra de área (uma chave de texto por luz, `61e2fd69`)
-e a contagem das luzes do estado das fontes (`6b6333ce`).
+Corrigidos na 042 até aqui:
+
+- o detector de mudança das luzes da sombra de área (uma chave de texto por luz), `61e2fd69`;
+- a contagem das luzes do estado das fontes, `6b6333ce`;
+- o relógio único: o uniform `Time` com o quadro e o tempo simulado, lido pelos shaders (`timeResource`);
+- o estágio da câmera: a sequência da amostra (Halton) e os quadros desde o corte calculados na GPU
+  (`camera_publish`, `CameraMatrices.history`), o corte como contagem (`Camera.cut()` soma um; nada na CPU o
+  desliga), os parâmetros escritos só em evento — de 49 para 2 construções;
+- a refração: o quadro, o tempo e a origem da sequência saem do uniform e do estágio (o relógio da cena e os quadros
+  desde o corte das matrizes da câmera).
 
 ## D2. Código repetido sem reuso
 

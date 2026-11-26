@@ -226,7 +226,7 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         p.origin = ray.origin + ray.dir * start;
         p.dir = ray.dir;
         p.side = -1;
-        p.state = refraction_seed(pixel, refraction.frame);
+        p.state = refraction_seed(pixel, time.frame);
         p.flags = REFRACTION_CHAIN_CAMERA;
         p.stack = refraction_camera_stack();
         // A absorção desde o plano próximo da câmera (dentro de um meio, ela conta desde ali) até o começo do raio.
@@ -275,7 +275,7 @@ fn refraction_chain_hit_one(j: u32) {
     // câmera; aberto pelas lentes de água no caminho, `refraction_chain_follow_one`) — o material se filtra nela.
     let width = 2.0 * refraction_paths[s].spread * max(refraction_paths[s].travelled + hit.t, 0.0);
     // A direção do raio na carga e o estado do sorteio na etiqueta: a luz do ponto opaco (`refraction_chain_light_main`).
-    refraction_wave_put(2u * j, hit, refraction.time, width, vec4f(dir, 0.0));
+    refraction_wave_put(2u * j, hit, time.simulated, width, vec4f(dir, 0.0));
     ray_wave_tag(2u * j, refraction_paths[s].state);
     let other = refraction_coincident(origin, dir, hit);
     refraction_paths[s].other_instance = other.instance;
@@ -283,7 +283,7 @@ fn refraction_chain_hit_one(j: u32) {
     if (other.instance == NONE) {
         ray_wave_put_empty(2u * j + 1u, vec4f(0.0));
     } else {
-        refraction_wave_put(2u * j + 1u, other, refraction.time, width, vec4f(1.0));
+        refraction_wave_put(2u * j + 1u, other, time.simulated, width, vec4f(1.0));
     }
 }
 
@@ -363,7 +363,7 @@ fn refraction_chain_disperse(p: RefractionChainState, s: u32, n: RefractionNode,
  * parcial, a microfaceta) — a cor só aparece onde as direções se separam.
  */
 fn refraction_chain_split_state(pixel: u32) -> u32 {
-    return pcg_hash(refraction_seed(pixel, refraction.frame) ^ 0x9e3779b9u);
+    return pcg_hash(refraction_seed(pixel, time.frame) ^ 0x9e3779b9u);
 }
 
 /**
@@ -884,7 +884,7 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
             refraction_ends_close(at, exact - escaped);
         }
         refraction_blocks[refraction_blocks_index(px, size)] = RefractionBlock(vec4f(radiance, truncated), end,
-            vec4f(a, moved), vec4u(refraction.frame, px.x | (px.y << 16u), request.x, request.y), noisy, width, 0.0);
+            vec4f(a, moved), vec4u(time.frame, px.x | (px.y << 16u), request.x, request.y), noisy, width, 0.0);
     }
 }
 
@@ -1101,7 +1101,7 @@ fn refraction_chain_change_main(@builtin(global_invocation_id) gid3: vec3u, @bui
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= u32(blocks.x * blocks.y)) { return; }
     let block = refraction_blocks[i];
-    if (block.tag.x != refraction.frame || !refraction_camera_still()) { return; }
+    if (block.tag.x != time.frame || !refraction_camera_still()) { return; }
     let rep = vec2u(block.tag.y & 0xFFFFu, block.tag.y >> 16u);
     let d = bitcast<f32>(block.tag.z);
     let id = bitcast<u32>(block.end.w);
@@ -1112,7 +1112,7 @@ fn refraction_chain_change_main(@builtin(global_invocation_id) gid3: vec3u, @bui
             let n = c + vec2i(dx, dy);
             if ((dx == 0 && dy == 0) || any(n < vec2i(0)) || any(n >= blocks)) { continue; }
             let other = refraction_blocks[u32(n.x + n.y * blocks.x)];
-            if (other.tag.x != refraction.frame || other.tag.w != block.tag.w
+            if (other.tag.x != time.frame || other.tag.w != block.tag.w
                 || abs(bitcast<f32>(other.tag.z) - d) > 0.02 * d + 1e-3 || bitcast<u32>(other.end.w) != id) {
                 continue;
             }
@@ -1178,7 +1178,7 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
         if (any(c < vec2i(0)) || any(c >= blocks)) { continue; }
         let b = u32(c.x + c.y * blocks.x);
         let tag = refraction_blocks[b].tag;
-        if (tag.x != refraction.frame || tag.w != own.y || abs(bitcast<f32>(tag.z) - d) > 0.02 * d + 1e-3) { continue; }
+        if (tag.x != time.frame || tag.w != own.y || abs(bitcast<f32>(tag.z) - d) > 0.02 * d + 1e-3) { continue; }
         changed = changed || refraction_blocks[b].change > 1.5;
         // O próprio bloco traçado agora basta.
         if (k == 0u) { break; }
@@ -1206,8 +1206,8 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
             let block = refraction_blocks[u32(c.x + c.y * blocks.x)];
             let tag = block.tag;
             // Em xadrez (Opção B2) a vizinhança tem os blocos deste quadro e os do anterior (a outra metade).
-            let fresh = tag.x == refraction.frame
-                || (refraction.checkerboard != 0u && tag.x + 1u == refraction.frame && !changed);
+            let fresh = tag.x == time.frame
+                || (refraction.checkerboard != 0u && tag.x + 1u == time.frame && !changed);
             if (!fresh || tag.w != own.y) { continue; }
             let r = vec2u(tag.y & 0xFFFFu, tag.y >> 16u);
             let to_rep = dot(vec2f(r) - vec2f(q), vec2f(r) - vec2f(q));
@@ -1243,7 +1243,7 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
         }
     }
     // O traçado de agora do pixel (em xadrez, o bloco pode ser do quadro anterior: o traçado já foi guardado).
-    if (own_traced && own_block.tag.x == refraction.frame) {
+    if (own_traced && own_block.tag.x == time.frame) {
         textureStore(refraction_trace_out, q, vec4u(bitcast<vec3u>(own_block.end.xyz),
             refraction_trace_tag(bitcast<u32>(own_block.end.w), cameras[refraction.camera_slot].jitter.zw,
                 own_block.change > 0.5)));
@@ -1267,7 +1267,7 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
         textureStore(refraction_albedo_out, q, vec4f(own_block.albedo.rgb, select(own_block.albedo.a, 1.0, lit)));
         textureStore(refraction_noise_out, q, vec4f(own_block.noise));
         // O carimbo: o quadro, a distância do pedido, a luminância e a energia truncada do valor exato.
-        refraction_stamps[i] = vec4u(refraction.frame + 1u, own.x, bitcast<u32>(luminance(shown.rgb)),
+        refraction_stamps[i] = vec4u(time.frame + 1u, own.x, bitcast<u32>(luminance(shown.rgb)),
             bitcast<u32>(shown.a));
         return;
     }
@@ -1296,7 +1296,7 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
     var at = 0u;
     if (lit && entry != 0u) { at = refraction_ends_at(entry, q, size); }
     let relit = lit && entry != 0u && refraction_ends_tag(at) == stamp.x;
-    if (still && !moving && in_range && stamp.x != 0u && refraction.frame + 1u - stamp.x < stamp_frames
+    if (still && !moving && in_range && stamp.x != 0u && time.frame + 1u - stamp.x < stamp_frames
         && abs(ds - d) <= tolerance && (!lit || (relit && weight > 0.0))) {
         textureStore(refraction_hit_out, q, kept);
         if (relit) {

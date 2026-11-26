@@ -21,15 +21,48 @@ fn camera_compose_main(
     let aspect = select(p.aspect, compose.canvas_aspect, p.aspectMode == 0u);
     let projection = camera_projection(p.projection, p.fov, p.orthoHeight, aspect, p.near, p.far);
     let view = camera_view(world);
-    camera_publish(r.cameraSlot, p.cut, view, projection, world[3].xyz, compose.jitter);
+    camera_publish(r.cameraSlot, p.cut, view, projection, world[3].xyz);
+}
+
+/** O termo `i` da sequência de Halton de base `base` (a inversa radical; 32 dígitos bastam para um u32). */
+fn camera_halton(i: u32, base: u32) -> f32 {
+    var f = 1.0;
+    var r = 0.0;
+    var n = i;
+    for (var k = 0u; k < 32u; k++) {
+        if (n == 0u) { break; }
+        f /= f32(base);
+        r += f * f32(n % base);
+        n /= base;
+    }
+    return r;
+}
+
+/**
+ * O deslocamento da amostra dentro do pixel no quadro `n` desde o corte (spec 034, R3): Halton (2, 3) a partir do
+ * índice 1, centrado; xy em NDC (y para cima), zw em pixels do alvo. Sem sequência (`compose.sequence` 0), nenhum.
+ */
+fn camera_jitter(n: u32) -> vec4f {
+    if (compose.sequence == 0u) { return vec4f(0.0); }
+    let i = n % compose.sequence + 1u;
+    let p = vec2f(camera_halton(i, 2u), camera_halton(i, 3u)) - 0.5;
+    let size = max(compose.canvas.xy, vec2f(1.0));
+    return vec4f(2.0 * p.x / size.x, -2.0 * p.y / size.y, p.x, p.y);
 }
 
 // Publica as matrizes de uma câmera: a anterior sem deslocamento guardada antes de escrever a nova; no primeiro quadro
-// (anterior toda zero) ou no corte, a anterior é a atual e o histórico recomeça.
-fn camera_publish(slot: u32, cut: u32, view: mat4x4f, projection: mat4x4f, position: vec3f, jitter: vec4f) {
+// (anterior toda zero) ou no corte (a contagem de cortes `cut` da câmera diferente da guardada em `history.z`), a
+// anterior é a atual e o histórico recomeça. `history` = (1 no quadro que recomeça, os quadros desde o corte, a contagem
+// de cortes): os quadros desde o corte são o relógio de quem sequencia amostras por câmera — o deslocamento da amostra
+// daqui, a vez do representante da refração —, contado na GPU.
+fn camera_publish(slot: u32, cut: u32, view: mat4x4f, projection: mat4x4f, position: vec3f) {
     let unjittered = projection * view;
     let previous = camera_matrices[slot].unjitteredViewProjection;
-    let fresh = cut != 0u || (all(previous[3] == vec4f(0.0)) && all(previous[2] == vec4f(0.0)));
+    let before_history = camera_matrices[slot].history;
+    let fresh = f32(cut) != before_history.z
+        || (all(previous[3] == vec4f(0.0)) && all(previous[2] == vec4f(0.0)));
+    let since = select(before_history.y + 1.0, 0.0, fresh);
+    let jitter = camera_jitter(u32(since));
     let jittered = camera_shift(projection, jitter.xy);
     var before_view = camera_matrices[slot].view;
     if (fresh) { before_view = view; }
@@ -46,5 +79,5 @@ fn camera_publish(slot: u32, cut: u32, view: mat4x4f, projection: mat4x4f, posit
     camera_matrices[slot].previousViewProjection = before;
     camera_matrices[slot].unjitteredViewProjection = unjittered;
     camera_matrices[slot].jitter = jitter;
-    camera_matrices[slot].history = vec4f(select(0.0, 1.0, fresh), 0.0, 0.0, 0.0);
+    camera_matrices[slot].history = vec4f(select(0.0, 1.0, fresh), since, f32(cut), 0.0);
 }

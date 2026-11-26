@@ -99,10 +99,10 @@ fn refraction_ends_claim(p: vec2u, size: vec2u) {
 fn refraction_ends_turn(size: vec2u) {
     let capacity = refraction_ends_capacity(size);
     if (capacity == 0u || atomicLoad(&refraction_ends[1]) < capacity) { return; }
-    if (refraction.frame - atomicLoad(&refraction_ends[2]) < REFRACTION_ENDS_RESET_FRAMES) { return; }
+    if (time.frame - atomicLoad(&refraction_ends[2]) < REFRACTION_ENDS_RESET_FRAMES) { return; }
     atomicStore(&refraction_ends[0], (refraction_ends_epoch() + 1u) & 0xFFFu);
     atomicStore(&refraction_ends[1], 0u);
-    atomicStore(&refraction_ends[2], refraction.frame);
+    atomicStore(&refraction_ends[2], time.frame);
 }
 
 /** Um fim que escapa: a origem relativa a `anchor` (a câmera), a direção e o peso (meias precisões; a direção em 32 bits). */
@@ -145,7 +145,7 @@ fn refraction_ends_close(at: u32, rest: vec3f) {
     atomicStore(&refraction_ends[w], bitcast<u32>(rest.r));
     atomicStore(&refraction_ends[w + 1u], bitcast<u32>(rest.g));
     atomicStore(&refraction_ends[w + 2u], bitcast<u32>(rest.b));
-    atomicStore(&refraction_ends[w + 3u], refraction.frame + 1u);
+    atomicStore(&refraction_ends[w + 3u], time.frame + 1u);
 }
 
 /** A luz que fica do registro em `at`. */

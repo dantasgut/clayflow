@@ -9,7 +9,8 @@ import { KNOWN_CPU_PER_FRAME } from './cpuPerFrameDebt';
 // processa. Este teste lê o código de todo estágio (classe que estende `Flow`) e conta, no que roda A CADA QUADRO — o
 // `dispatch`, o manipulador de `framePrepare` e os métodos da classe que eles chamam —, as construções de
 // processamento: laços, percursos de coleção, aritmética, `Math`, montagem de texto, `JSON.stringify`, vetores e
-// mapas novos, empacotamento (`pack`) e consulta ao mundo. O estágio novo tem de ter zero. Os que já existiam estão em
+// mapas novos, empacotamento (`pack`) e consulta ao mundo. O que só roda quando um evento marcou o estágio
+// (`if (this.xDirty)`) não conta: é trabalho do evento, não do quadro. O estágio novo tem de ter zero. Os que já existiam estão em
 // `cpuPerFrameDebt.ts` com a contagem de quando o teste entrou (2026-11-25): ela só pode cair, e quando cai a tabela
 // tem de acompanhar.
 // Segue as chamadas `this.método()` da classe e as dos campos dela que guardam outra classe do motor
@@ -160,8 +161,75 @@ function describeClass(cls: ts.ClassDeclaration): ClassInfo {
     return info;
 }
 
-/** As chamadas em `node`: `this.método(...)` (`''` como campo) e `this.campo.método(...)`. */
-function calls(node: ts.Node, into: [string, string][]): void {
+/** A condição é só uma marca de evento do estágio: `this.<algo>Dirty` (ou a negação dela)? */
+function isDirtyFlag(condition: ts.Expression): boolean {
+    const inner =
+        ts.isPrefixUnaryExpression(condition)
+        && condition.operator === ts.SyntaxKind.ExclamationToken
+            ? condition.operand
+            : condition;
+    return (
+        ts.isPropertyAccessExpression(inner)
+        && inner.expression.kind === ts.SyntaxKind.ThisKeyword
+        && inner.name.text.endsWith('Dirty')
+    );
+}
+
+/**
+ * O que só roda quando um evento marcou o estágio não é trabalho por quadro: o bloco de `if (this.xDirty) { … }` e o
+ * resto do método que começa por `if (!this.xDirty) return;`. A marca tem de ser ligada por um evento (`entitiesChanged`,
+ * `poolWritten`, `canvasReconfigured`, `resourceDirty`…), nunca pelo próprio quadro.
+ */
+function eventMarked(node: ts.Node): ts.Node | undefined {
+    if (!ts.isIfStatement(node) || !isDirtyFlag(node.expression)) return undefined;
+    const negated = ts.isPrefixUnaryExpression(node.expression);
+    if (!negated) return node.thenStatement;
+    const exits =
+        ts.isReturnStatement(node.thenStatement)
+        || (ts.isBlock(node.thenStatement)
+            && node.thenStatement.statements.length === 1
+            && ts.isReturnStatement(node.thenStatement.statements[0]!));
+    return exits ? node.parent : undefined;
+}
+
+/** As construções de processamento em `node`, fora do que só roda marcado por evento. */
+function countProcessing(node: ts.Node, skip = new Set<ts.Node>()): number {
+    if (skip.has(node)) return 0;
+    if (ts.isBlock(node))
+        for (const statement of node.statements) {
+            const marked = eventMarked(statement);
+            if (marked === node) {
+                // `if (!this.xDirty) return;`: o resto do bloco só roda marcado.
+                const at = node.statements.indexOf(statement);
+                for (const later of node.statements.slice(at + 1)) skip.add(later);
+            } else if (marked !== undefined) skip.add(marked);
+        }
+    else {
+        const marked = eventMarked(node);
+        if (marked !== undefined && marked !== node.parent) skip.add(marked);
+    }
+    let n = isProcessing(node) ? 1 : 0;
+    ts.forEachChild(node, (child) => {
+        n += countProcessing(child, skip);
+    });
+    return n;
+}
+
+/** As chamadas em `node` fora do que só roda marcado por evento (o mesmo critério de `countProcessing`). */
+function liveCalls(node: ts.Node, into: [string, string][], skip = new Set<ts.Node>()): void {
+    if (skip.has(node)) return;
+    if (ts.isBlock(node))
+        for (const statement of node.statements) {
+            const marked = eventMarked(statement);
+            if (marked === node) {
+                const at = node.statements.indexOf(statement);
+                for (const later of node.statements.slice(at + 1)) skip.add(later);
+            } else if (marked !== undefined) skip.add(marked);
+        }
+    else {
+        const marked = eventMarked(node);
+        if (marked !== undefined && marked !== node.parent) skip.add(marked);
+    }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
         const target = node.expression.expression;
         if (target.kind === ts.SyntaxKind.ThisKeyword) into.push(['', node.expression.name.text]);
@@ -171,15 +239,7 @@ function calls(node: ts.Node, into: [string, string][]): void {
         )
             into.push([target.name.text, node.expression.name.text]);
     }
-    ts.forEachChild(node, (child) => calls(child, into));
-}
-
-function countProcessing(node: ts.Node): number {
-    let n = isProcessing(node) ? 1 : 0;
-    ts.forEachChild(node, (child) => {
-        n += countProcessing(child);
-    });
-    return n;
+    ts.forEachChild(node, (child) => liveCalls(child, into, skip));
 }
 
 /**
@@ -193,7 +253,7 @@ function perFrameCount(name: string, classes: Map<string, ClassInfo>): number {
     while (pending.length > 0) {
         const [node, owner] = pending.pop()!;
         const found: [string, string][] = [];
-        calls(node, found);
+        liveCalls(node, found);
         for (const [field, method] of found) {
             const cls = field === '' ? owner : classes.get(owner.fields.get(field) ?? '');
             const body = cls?.methods.get(method);

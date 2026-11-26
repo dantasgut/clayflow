@@ -5,6 +5,7 @@ import { Light } from './Light';
 import { RenderableSchema, RenderInstanceSchema } from './Renderable';
 import { ShadowMap } from './ShadowMap';
 import { Transform } from './Transform';
+import { Time } from '../../scene/time/Time';
 
 // Recursos de cena compartilhados (spec 031, R1): cada um declarado uma vez e requerido pelos módulos que o usam. O
 // fornecedor é o pool da C2 com a chave do schema.
@@ -94,6 +95,18 @@ export const camerasResource = poolArenaReader({
     pool: Camera.matricesSchema.name,
     schema: Camera.matricesSchema,
     arena: 'gpu',
+});
+
+/**
+ * O relógio da cena (uniform `Time`, resolver `Time`): o quadro (`time.frame`), o tempo simulado
+ * (`time.simulated`), a duração do quadro e os passos da física. O relógio único dos shaders (spec 042).
+ */
+export const timeResource = wgslResource({
+    name: 'time',
+    binding: { uniform: true },
+    type: { schema: Time.schema },
+    frequency: 'frame',
+    provider: { consumer: Time.schema.name },
 });
 
 /** Luzes (pool `Light`), leitura. */

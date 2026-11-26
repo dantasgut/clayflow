@@ -18,6 +18,7 @@ import {
     cameraMatricesWriteResource,
     cameraParamsResource,
     camerasResource,
+    timeResource,
     lightsResource,
     previousWorldsWriteResource,
     shadowMapsResource,
@@ -356,6 +357,7 @@ export const cameraComposeFn = wgslModule({
         worldsResource,
         cameraResources.fnList,
         cameraResources.fnGroup,
+        timeResource,
     ],
     structs: [
         Camera.schema,

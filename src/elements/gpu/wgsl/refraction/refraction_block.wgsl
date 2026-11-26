@@ -3,7 +3,7 @@
 // pedido na ordem que começa no da vez (a vez gira a cada quadro: cada pixel pedido é traçado ao menos a cada 6
 // quadros; em xadrez, 11). Só o representante entra na fila; o fechamento grava o resultado dele nos pixels pedidos do bloco à mesma
 // distância (a mesma superfície); os outros guardam o valor anterior até a vez deles.
-// Requer: REFRACTION_REQUEST_VALID, refraction, refraction_request.
+// Requer: REFRACTION_REQUEST_VALID, refraction, cameras, refraction_request.
 
 /** A ordem dos pixels no bloco (a vez gira por ela). */
 const REFRACTION_BLOCK_ORDER = array<vec2u, 4>(vec2u(0u, 0u), vec2u(1u, 1u), vec2u(1u, 0u), vec2u(0u, 1u));
@@ -20,7 +20,7 @@ fn refraction_block_requested(p: vec2u, size: vec2u) -> bool {
  *
  * A vez espalha as posições da amostra que cada pixel recebe (Halton 2, 3 do antisserrilhado temporal) pelo pixel
  * inteiro nos dois eixos, em qualquer fase entre o quadro da refração e a sequência (T075). Os quadros contam desde o
- * último corte da câmera (`sample_origin`), quando a sequência recomeça: duas cenas acumuladas desde um corte (o mesmo
+ * último corte da câmera (`CameraMatrices.history.y`, contados na GPU pelo estágio da câmera), quando a sequência recomeça: duas cenas acumuladas desde um corte (o mesmo
  * deslocamento da amostra em cada quadro) traçam os mesmos pixels em cada quadro — antes, a fase dependia de quantos
  * quadros cada uma desenhou até ficar pronta, e a imagem da mesma cena mudava de uma rodada para outra. Pela soma dos dígitos do
  * quadro na base 4 (antes) o x se espalhava, mas o y (base 3) não: cada pixel ficava com posições de um terço do pixel em
@@ -34,7 +34,7 @@ fn refraction_block_requested(p: vec2u, size: vec2u) -> bool {
  */
 fn refraction_block_rep(p: vec2u, size: vec2u) -> vec3u {
     let corner = p & vec2u(~1u);
-    let f = refraction.frame - refraction.sample_origin;
+    let f = u32(cameras[refraction.camera_slot].history.y);
     let plain = 3u * f + f / 16u + f / 64u;
     let checker = 2u * f + f / 2u + f / 8u + f / 64u;
     let start = select(plain, checker, refraction.checkerboard != 0u) % 4u;
@@ -52,7 +52,7 @@ fn refraction_block_rep(p: vec2u, size: vec2u) -> vec3u {
 fn refraction_block_turn(p: vec2u) -> bool {
     if (refraction.checkerboard == 0u) { return true; }
     let b = p / 2u;
-    let f = refraction.frame - refraction.sample_origin;
+    let f = u32(cameras[refraction.camera_slot].history.y);
     return ((b.x + b.y + f + f / 8u) & 1u) == 0u;
 }
 

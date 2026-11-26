@@ -33,6 +33,12 @@ export interface TimeData {
     elapsed: number;
     stepDt: number;
     steps: number;
+    /** Quadros avançados (o índice do quadro corrente). */
+    frame: number;
+    /** Tempo simulado (s): a soma dos passos da física dados. */
+    simulated: number;
+    _pad0: number;
+    _pad1: number;
 }
 
 /**
@@ -47,15 +53,24 @@ export interface TimeData {
  * - Passo variável (`fixedDt = undefined`): 1 passo de `dt × physicsScale` (0 passos se nulo).
  *
  * Mudanças de `scale`/`physicsScale`/`fixedDt` valem a partir do próximo `advance`. O uniform de GPU `Time`
- * (`dt, elapsed, stepDt, steps`) acompanha cada avanço.
+ * (`dt, elapsed, stepDt, steps, frame, simulated`) acompanha cada avanço.
  */
 export class Time extends Entity<TimeData> implements Resource {
-    /** Schema do uniform de GPU: `dt`, `elapsed`, `stepDt` (f32) e `steps` (u32). */
+    /**
+     * Schema do uniform de GPU: `dt`, `elapsed`, `stepDt` (f32), `steps` (u32), `frame` (u32) e `simulated` (f32). É o
+     * relógio único dos shaders: o quadro e o tempo simulado se leem daqui (`time.frame`, `time.simulated`) — nenhum
+     * estágio conta quadros nem copia o tempo para o próprio uniform. É a única escrita por quadro que a CPU faz: a
+     * GPU não tem relógio.
+     */
     static readonly schema = new StructSchema('Time', {
         dt: FieldType.f32,
         elapsed: FieldType.f32,
         stepDt: FieldType.f32,
         steps: FieldType.u32,
+        frame: FieldType.u32,
+        simulated: FieldType.f32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
     });
 
     state: ResourceState = ResourceState.Uninitialized;
@@ -90,7 +105,16 @@ export class Time extends Entity<TimeData> implements Resource {
     /** @param events Barramento onde `timeDropped` é emitido (o da cena). Opcional em testes. */
     constructor(private readonly events?: EventBus) {
         super();
-        this.data = { dt: 0, elapsed: 0, stepDt: 0, steps: 0 };
+        this.data = {
+            dt: 0,
+            elapsed: 0,
+            stepDt: 0,
+            steps: 0,
+            frame: 0,
+            simulated: 0,
+            _pad0: 0,
+            _pad1: 0,
+        };
     }
 
     /** Duração real do último quadro (s), já limitada a `maxFrameDt`. */
@@ -238,6 +262,8 @@ export class Time extends Entity<TimeData> implements Resource {
         data.elapsed = this.clock.elapsed;
         data.stepDt = this.clock.stepDt;
         data.steps = this.clock.steps;
+        data.frame = this.clock.frame;
+        data.simulated = this.clock.simulated;
     }
 
     /** Pausa tudo (`scale = 0`), guardando a escala para `resume`. */

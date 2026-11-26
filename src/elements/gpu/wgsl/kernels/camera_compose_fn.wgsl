@@ -1,5 +1,5 @@
 // Câmeras com função `camera` do usuário (spec 009): depois da composição de todas as câmeras, cada câmera do grupo
-// recebe a vista e a projeção da função dela (com o tempo simulado); viewProjection e posição de mundo como no estágio
+// recebe a vista e a projeção da função dela (com o tempo simulado do relógio da cena, `time.simulated`); viewProjection e posição de mundo como no estágio
 // padrão. Cada entrada do grupo (`CameraFnEntry`) traz o slot da câmera, o da matriz de mundo e o do registro da função
 // no pool da forma dela (spec 031). Saída com valor não finito mantém as matrizes do estágio padrão.
 // Requer: structs Camera, CameraMatrices, WorldTransform, CameraFnEntry, CameraFnGroup; camera_point_types;
@@ -16,10 +16,10 @@ fn camera_compose_fn_main(
     let p = camera_params[e.camera];
     let world = worlds[e.world].world;
     let aspect = select(p.aspect, camera_fn_group.canvas_aspect, p.aspectMode == 0u);
-    let out = camera_fn(p, world, aspect, camera_fn_params(e.record), camera_fn_group.time);
+    let out = camera_fn(p, world, aspect, camera_fn_params(e.record), time.simulated);
     if (!finite_mat4(out.view) || !finite_mat4(out.projection)) { return; }
     // A anterior já foi guardada pelo estágio padrão neste quadro: só as matrizes da função, com o mesmo deslocamento.
-    let jittered = camera_shift(out.projection, camera_fn_group.jitter.xy);
+    let jittered = camera_shift(out.projection, camera_matrices[e.camera].jitter.xy);
     camera_matrices[e.camera].view = out.view;
     // A vista de uma função não é garantidamente rígida: a inversa afim.
     camera_matrices[e.camera].inverseView = affine_inverse(out.view);

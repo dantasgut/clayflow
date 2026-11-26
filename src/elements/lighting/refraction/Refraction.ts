@@ -104,17 +104,8 @@ export interface RefractionData {
     camera_slot: number;
     /** Slots usados do pool de luzes (escrito pelo estágio). */
     light_count: number;
-    /** Quadro (a semente dos caminhos; escrito pelo estágio). */
-    frame: number;
-    /** Tempo simulado (as funções `material` nos acertos; escrito pelo estágio). */
-    time: number;
     /** 1: metade dos blocos 2×2 traçada por quadro, em xadrez (spec 039, Opção B2); 0: todos. */
     checkerboard: number;
-    /**
-     * Quadro do último corte da câmera (escrito pelo estágio): a vez do representante do bloco 2×2 conta os quadros
-     * desde ele, como a sequência das posições da amostra, que recomeça no corte (T075).
-     */
-    sample_origin: number;
     /** 1: o reflexo dos opacos lisos é traçado; 0: vem da luz indireta da cena. */
     reflection: number;
 }
@@ -160,10 +151,7 @@ export class Refraction extends Entity<RefractionData> implements Resource {
             max_interfaces: FieldType.u32,
             camera_slot: FieldType.u32,
             light_count: FieldType.u32,
-            frame: FieldType.u32,
-            time: FieldType.f32,
             checkerboard: FieldType.u32,
-            sample_origin: FieldType.u32,
             reflection: FieldType.u32,
         },
         { addressSpace: 'uniform' },
@@ -178,10 +166,7 @@ export class Refraction extends Entity<RefractionData> implements Resource {
             max_interfaces: values.maxInterfaces ?? REFRACTION_DEFAULT_INTERFACES,
             camera_slot: 0,
             light_count: 0,
-            frame: 0,
-            time: 0,
             checkerboard: 0,
-            sample_origin: 0,
             reflection: values.reflection === false ? 0 : 1,
         };
         validate(data);

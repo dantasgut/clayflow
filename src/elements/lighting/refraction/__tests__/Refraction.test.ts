@@ -31,10 +31,7 @@ describe('Refraction (spec 034, T040)', () => {
             max_interfaces: 16,
             camera_slot: 0,
             light_count: 0,
-            frame: 0,
-            time: 0,
             checkerboard: 0,
-            sample_origin: 0,
             reflection: 1,
         });
         expect([r.enabled, r.maxInterfaces]).toEqual([true, REFRACTION_DEFAULT_INTERFACES]);

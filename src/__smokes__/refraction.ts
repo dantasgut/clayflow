@@ -897,8 +897,9 @@ async function renderEngine(
         for (let i = 0; i < W * H; i++)
             for (let k = 0; k < 3; k++) rgb[i * 3 + k]! += img.data[i * 4 + k]! / SAMPLES;
         const refraction = app.defaults.renderer.refractionResource;
-        // O quadro da vez do representante: o da refração desde o último corte da câmera (`sample_origin`).
-        refractionFrames[f] = refraction.data.frame - refraction.data.sample_origin;
+        // O quadro da vez do representante: os quadros desde o último corte da câmera (o corte foi logo antes do laço; o
+        // motor os conta na GPU, em `CameraMatrices.history.y`).
+        refractionFrames[f] = f;
         const radiance = app.resources.textureOf(refraction, 'radiance');
         if (radiance === undefined) continue;
         const t = (await readHdrTexture(app, radiance)).data;
