@@ -41,7 +41,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **869 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **852 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -61,7 +61,7 @@ base `RenderFlow`.
 | `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 40                     |
 | `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 38                     |
 | `VirtualTextureFlow`          | `src/elements/material/virtual/VirtualTextureFlow.ts`   | 70                     |
-| `EmitterFlow`                 | `src/elements/particles/EmitterFlow.ts`                 | 36                     |
+| `EmitterFlow`                 | `src/elements/particles/EmitterFlow.ts`                 | 19                     |
 | `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 20                     |
 | `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 16                     |
 | `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 18                     |
@@ -417,6 +417,19 @@ Corrigidos na 042 até aqui:
   estrutura de raios é outra. Uma preparação que fez um buffer crescer roda de novo no quadro seguinte, porque a C2
   o realoca depois dela. Por quadro ficam: se a simulação avançou (o campo é refeito) e a gravação. Restam no portão
   a gravação dos passes e as peças de cálculo que escrevem um uniforme por gravação (item M5);
+
+- **os emissores (`EmitterFlow`), de 36 para 19** — o único estado de simulação que ainda vivia na CPU: o
+  acumulador, a posição no anel e o total emitido de cada emissor, com a CPU decidindo a cada passo quantas partículas
+  nasciam. O kernel de criação passa a contar pelo relógio da cena (`emit_clock.wgsl`): a taxa por passo em ponto fixo
+  e a base do emissor (onde ele estava no passo global do último evento) são escritas por evento, e as partículas
+  devidas até o passo global g saem de uma conta em inteiros — a mesma sequência em qualquer taxa de quadros. O passe
+  de criação é gravado com o teto do que um passo cria (a parte inteira da taxa mais um), sem a CPU saber quantas
+  nascem. O dado do emissor (taxa, vida, semente, forma) é comparado a cada quadro: o motor não avisa a mudança dele.
+  - A conta em inteiros é exata (o total emitido é a taxa vezes o tempo); o acumulador antigo, em precisão dupla,
+    errava por uma partícula em taxas como 333/s ou 45,5/s. Nas taxas das cenas de teste a sequência é a mesma.
+  - Uma referência regravada: `rates/emit` do smoke `extensionPoints` (a posição de nascimento é `sin(tempo)`, e o
+    tempo do passo, agora calculado em precisão simples no kernel, muda no último dígito). O estado segue igual nas
+    três taxas de quadro;
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não

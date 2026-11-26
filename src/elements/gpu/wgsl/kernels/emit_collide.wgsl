@@ -11,7 +11,7 @@ fn emit_collide_main(
     @builtin(global_invocation_id) gid3: vec3u,
     @builtin(num_workgroups) nwg: vec3u,
 ) {
-    collider_time = emit_params.time;
+    collider_time = emit_time();
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= emit_params.capacity) { return; }
     var q = emit_particles[i];

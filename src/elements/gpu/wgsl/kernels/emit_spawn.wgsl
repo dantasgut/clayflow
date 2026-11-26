@@ -10,10 +10,11 @@ fn emit_spawn_main(
     @builtin(num_workgroups) nwg: vec3u,
 ) {
     let k = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
-    if (k >= emit_params.spawn_count) { return; }
-    let slot = (emit_params.head + k) % emit_params.capacity;
+    // Quantas nascem neste passo, onde no anel e o índice global delas: pelo relógio da cena (`emit_clock.wgsl`).
+    if (k >= emit_spawn_count()) { return; }
+    let slot = (emit_head() + k) % emit_params.capacity;
     let data = emit_fn_params(emit_params.record_slot);
-    let p = emit_fn(emit_params.emitted + k, emit_params.time, emit_params.seed, data);
+    let p = emit_fn(emit_emitted() + k, emit_time(), emit_params.seed, data);
     var q: ComputeParticle;
     let ok = finite4(vec4f(p.position, p.life)) && finite4(vec4f(p.velocity, 0.0))
         && finite4(p.color) && p.life > 0.0;

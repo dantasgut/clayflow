@@ -16,17 +16,17 @@ fn emit_update_main(
     var q = emit_particles[i];
     var alive = q.ageAndLife.y > 0.0;
     if (alive) {
-        let age = q.ageAndLife.x + emit_params.dt;
+        let age = q.ageAndLife.x + emit_dt();
         if (age >= q.ageAndLife.y) {
             q.ageAndLife = vec4f(0.0, 0.0, 0.0, 0.0);
             alive = false;
         } else {
             let x = q.position.xyz;
-            var v = q.velocity.xyz + emit_params.gravity * emit_params.dt;
-            let field = field_accel(x, q.velocity.xyz, emit_params.time, FieldBody(1.0, 0.0, 0.0, 0.0));
-            if (any(field != vec3f(0.0))) { v += field * emit_params.dt; }
+            var v = q.velocity.xyz + emit_params.gravity * emit_dt();
+            let field = field_accel(x, q.velocity.xyz, emit_time(), FieldBody(1.0, 0.0, 0.0, 0.0));
+            if (any(field != vec3f(0.0))) { v += field * emit_dt(); }
             q.velocity = vec4f(v, 0.0);
-            q.position = vec4f(x + v * emit_params.dt, 1.0);
+            q.position = vec4f(x + v * emit_dt(), 1.0);
             q.ageAndLife.x = age;
         }
         emit_particles[i] = q;

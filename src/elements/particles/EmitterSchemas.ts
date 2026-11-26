@@ -9,19 +9,26 @@ import { StructSchema } from '../../scene/descriptors/StructSchema';
 export const EmitterParamsSchema = new StructSchema(
     'EmitterParams',
     {
-        head: FieldType.u32,
-        spawn_count: FieldType.u32,
-        emitted: FieldType.u32,
+        /** O slot do anel no passo global `base_step` (a base do emissor, escrita por evento; `emit_clock.wgsl`). */
+        base_head: FieldType.u32,
+        /** A parte inteira da taxa por passo (`rate × stepDt`). */
+        rate_whole: FieldType.u32,
+        /** O total emitido até a base. */
+        base_emitted: FieldType.u32,
         capacity: FieldType.u32,
-        time: FieldType.f32,
-        dt: FieldType.f32,
+        /** O passo do quadro desta região: o tempo e a contagem das partículas saem dele e do relógio da cena. */
+        step: FieldType.u32,
+        /** A fração da taxa por passo, em 2⁻³². */
+        rate_fraction: FieldType.u32,
         seed: FieldType.u32,
         record_slot: FieldType.u32,
         gravity: FieldType.vec3f,
         lifetime: FieldType.f32,
         shape_kind: FieldType.u32,
-        _pad0: FieldType.u32,
-        _pad1: FieldType.u32,
+        /** O passo global da base (`time.stepCount` quando ela foi escrita). */
+        base_step: FieldType.u32,
+        /** A fração acumulada da taxa na base, em 2⁻³². */
+        base_acc: FieldType.u32,
         _pad2: FieldType.u32,
         shape_a: FieldType.vec4f,
         shape_b: FieldType.vec4f,
