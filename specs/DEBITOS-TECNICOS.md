@@ -41,33 +41,33 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **1981 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **1312 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
 
 | Estágio                       | Arquivo                                                 | Construções por quadro |
 | ----------------------------- | ------------------------------------------------------- | ---------------------- |
-| `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 266                    |
-| `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 230                    |
+| `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 208                    |
+| `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 172                    |
 | `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 9                      |
 | `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 9                      |
 | `CloudLightFlow`              | `src/elements/media/clouds/CloudLightFlow.ts`           | 1                      |
-| `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 160                    |
-| `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 156                    |
+| `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 102                    |
+| `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 98                     |
 | `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 3                      |
 | `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 6                      |
 | `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
-| `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 110                    |
-| `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 119                    |
+| `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 40                     |
+| `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 38                     |
 | `VirtualTextureFlow`          | `src/elements/material/virtual/VirtualTextureFlow.ts`   | 70                     |
-| `EmitterFlow`                 | `src/elements/particles/EmitterFlow.ts`                 | 114                    |
-| `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 99                     |
-| `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 96                     |
-| `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 94                     |
+| `EmitterFlow`                 | `src/elements/particles/EmitterFlow.ts`                 | 36                     |
+| `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 41                     |
+| `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 38                     |
+| `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 36                     |
 | `FroxelFlow`                  | `src/elements/media/FroxelFlow.ts`                      | 1                      |
 | `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 68                     |
-| `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 67                     |
+| `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 33                     |
 | `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 55                     |
 | `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 6                      |
 | `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
@@ -86,6 +86,60 @@ base `RenderFlow`.
 | `PbrTablesFlow`               | `src/elements/material/pbr/PbrTablesFlow.ts`            | 2                      |
 | `CameraFlow`                  | `src/elements/scene/flows/CameraFlow.ts`                | 2                      |
 | `EnergyFlow`                  | `src/elements/physics/energy/EnergyFlow.ts`             | 1                      |
+
+### A contagem separada: o que é dívida (2026-11-26)
+
+O portão conta toda construção no caminho do quadro. Pelo limite da regra (acima), só uma parte é dívida. 35 dos 38
+estágios com contagem foram lidos e cada construção posta numa de quatro colunas (números aproximados, por leitura):
+
+- **C — conteúdo de cena processado na CPU: é a dívida.** Calcular, montar ou empacotar a cada quadro dado da cena
+  (por corpo, partícula, luz, entidade; uniformes recalculados e reescritos todo quadro).
+- **G — gravação de comandos**: laços que só emitem despachos, desenhos e cópias, com a conta dos offsets deles.
+- **R — gerenciamento de recursos**: prontidão de pipelines, busca por nome, capacidade, realocação, religação.
+- **P — estado fora da tabela de transições**: contador próprio, modo trocado por comparação a cada quadro, chave de
+  texto montada só para detectar mudança.
+
+| Grupo                                                       | Portão | C    | G    | R    | P   |
+| ----------------------------------------------------------- | ------ | ---- | ---- | ---- | --- |
+| Física (9 estágios)                                         | 543    | ~157 | ~101 | ~276 | ~2  |
+| Campos, partículas, raios, superfícies (6)                  | 516    | ~123 | ~81  | ~236 | ~25 |
+| Apresentação e os demais (20)                               | 232    | 37   | 44   | 131  | 20  |
+| Desenho, cáusticas e refração (já convertidos, não relidos) | 21     | 0    | —    | —    | —   |
+| **Total**                                                   | 1312   | ~317 | —    | —    | —   |
+
+As colunas vêm da leitura (aproximadas) e não fecham exatas com o portão: nos dois primeiros grupos a leitura foi
+feita antes da correção abaixo e separou à parte o que era trabalho por evento contado por engano.
+
+**Correção do portão**: ele só reconhecia a marca de evento com o nome terminado em `Dirty`. A marca chamada `dirty`
+(`DiffuseFlow`, `EmitterFlow`, `SurfaceFlow`, `SurfaceColliderFlow`) e a guarda composta do `ColliderSet`
+(`if (!this.dirty && this.hasCounts) return`) não casavam, e a reconstrução por evento inteira era contada como
+trabalho por quadro: 669 construções em 11 estágios. O portão passou a reconhecê-las e a tabela caiu de 1981 para 1312.
+
+**Onde está a dívida (C), do maior para o menor:**
+
+| Fonte                                                                                                      | C aprox. | O que muda de fato a cada quadro                     |
+| ---------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------- |
+| O registro de parâmetros da simulação remontado por iteração nos 6 solvers (LCP, PBF, SPH, XPBD, FEM, MPM) | ~85      | só o tempo do campo (e o carimbo de contato, no LCP) |
+| O uniform do campo dos fluidos e as tabelas por corpo e por superfície (`FluidFieldFlow`: água)            | ~63      | o tempo e o avanço; o resto é reescrito igual        |
+| `SurfaceColliderFlow.plan`: por colisor, a busca nos recursos e os parâmetros do cozimento                 | ~20      | os tempos das cópias, nas superfícies animadas       |
+| `EmitterFlow.writeSteps`: quantas partículas nascem, o anel e o total emitido, na CPU                      | ~16      | tudo (é estado de simulação guardado na CPU)         |
+| `UIFlow`: a árvore da interface achatada e todos os quads empacotados e reescritos                         | 16       | nada, com a interface parada                         |
+| `SurfaceFlow`: os parâmetros por superfície ou vista avaliada                                              | ~15      | o tempo, nas superfícies animadas                    |
+| `DiffuseFlow.writeParams`: ~40 campos por entidade e uma cópia por passo                                   | ~14      | o relógio, a semente e a contagem do fluido          |
+| A tabela de ancoramento e a consulta ao mundo das superfícies no PBF e no SPH                              | ~14      | nada entre eventos                                   |
+| As contagens e os parâmetros das fases de contato do LCP                                                   | ~14      | nada entre eventos                                   |
+| `RaySceneFlow`: os parâmetros das hierarquias e a varredura das funções `material`                         | ~13      | nada entre eventos                                   |
+| `ParticleFlow`: o registro por corpo e o uniform da conversão em argumentos                                | 12       | o passo do quadro; o resto é reescrito igual         |
+| `PostFlow`, `TransformFlow`, `SoftEnergyFlow`, `EnergyFlow`, `VirtualTextureFlow`                          | ~16      | o tempo, a exposição e as contagens das séries       |
+
+Fora da contagem, achados na leitura: `ProbeFlow` escreve a cada quadro a contagem de quadros da série das sondas
+(item M4); `UiTextLayout.layout` e algumas funções soltas chamadas por quadro não são seguidas pelo portão.
+
+**Estado fora da tabela que ainda existe (P)**, por estágio: `RaySceneFlow` (as idades das hierarquias contadas em
+campos, `tlasAge` e `Blas.age`, e a ação refazer/reajustar decidida a cada quadro); `FluidFieldFlow`, `PostFlow`,
+`ParticleFlow`, `LCPFlow`, `PBFFlow`, `SPHFlow`, `MPMFlow` (chaves de texto montadas a cada quadro para detectar
+mudança); `DiffuseFlow` (um contador de quadros usado como semente); `PbrTablesFlow` e `GraphFlow` (pendente →
+gravado em campos); os estágios de composição do céu e da refração (religação por sondagem contra campos guardados).
 
 ### O que a CPU escreve na GPU a cada quadro numa cena parada (2026-11-25)
 

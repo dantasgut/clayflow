@@ -161,7 +161,7 @@ function describeClass(cls: ts.ClassDeclaration): ClassInfo {
     return info;
 }
 
-/** A condição é só uma marca de evento do estágio: `this.<algo>Dirty` (ou a negação dela)? */
+/** A condição é só uma marca de evento do estágio: `this.<algo>Dirty` ou `this.dirty` (ou a negação dela)? */
 function isDirtyFlag(condition: ts.Expression): boolean {
     const inner =
         ts.isPrefixUnaryExpression(condition)
@@ -171,18 +171,34 @@ function isDirtyFlag(condition: ts.Expression): boolean {
     return (
         ts.isPropertyAccessExpression(inner)
         && inner.expression.kind === ts.SyntaxKind.ThisKeyword
-        && inner.name.text.endsWith('Dirty')
+        && (inner.name.text.endsWith('Dirty') || inner.name.text === 'dirty')
+    );
+}
+
+/** A negação de uma marca de evento, sozinha ou à frente de um `&&` (`!this.dirty && this.jáPreparado`). */
+function isCleanCheck(condition: ts.Expression): boolean {
+    if (
+        ts.isBinaryExpression(condition)
+        && condition.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+    )
+        return isCleanCheck(condition.left);
+    return (
+        ts.isPrefixUnaryExpression(condition)
+        && condition.operator === ts.SyntaxKind.ExclamationToken
+        && isDirtyFlag(condition)
     );
 }
 
 /**
  * O que só roda quando um evento marcou o estágio não é trabalho por quadro: o bloco de `if (this.xDirty) { … }` e o
- * resto do método que começa por `if (!this.xDirty) return;`. A marca tem de ser ligada por um evento (`entitiesChanged`,
+ * resto do método que começa por `if (!this.xDirty) return;` (também `if (!this.xDirty && …) return;`: o resto só roda
+ * marcado ou na primeira vez). A marca tem de ser ligada por um evento (`entitiesChanged`,
  * `poolWritten`, `canvasReconfigured`, `resourceDirty`…), nunca pelo próprio quadro.
  */
 function eventMarked(node: ts.Node): ts.Node | undefined {
-    if (!ts.isIfStatement(node) || !isDirtyFlag(node.expression)) return undefined;
-    const negated = ts.isPrefixUnaryExpression(node.expression);
+    if (!ts.isIfStatement(node)) return undefined;
+    const negated = isCleanCheck(node.expression);
+    if (!negated && !isDirtyFlag(node.expression)) return undefined;
     if (!negated) return node.thenStatement;
     const exits =
         ts.isReturnStatement(node.thenStatement)
