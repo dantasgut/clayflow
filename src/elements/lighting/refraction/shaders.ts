@@ -6,6 +6,7 @@ import {
     type WgslResourceType,
 } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import refractionQueueSource from '../../gpu/wgsl/refraction/refraction_queue.wgsl?raw';
 import refractionInterfaceSource from '../../gpu/wgsl/refraction/refraction_interface.wgsl?raw';
 import refractionMediaSource from '../../gpu/wgsl/refraction/refraction_media.wgsl?raw';
@@ -20,6 +21,7 @@ import { transmissionResources } from '../../material/shaders';
 import refractionChainSource from '../../gpu/wgsl/refraction/refraction_chain.wgsl?raw';
 import refractionChainArgsSource from '../../gpu/wgsl/refraction/refraction_chain_args.wgsl?raw';
 import refractionGradientSource from '../../gpu/wgsl/refraction/refraction_gradient.wgsl?raw';
+import refractionMeasureSource from '../../gpu/wgsl/refraction/refraction_measure.wgsl?raw';
 import refractionHistorySource from '../../gpu/wgsl/refraction/refraction_history.wgsl?raw';
 import refractionDenoiseSourceSource from '../../gpu/wgsl/refraction/refraction_denoise_source.wgsl?raw';
 import refractionCompositeSource from '../../gpu/wgsl/refraction/refraction_composite.wgsl?raw';
@@ -50,6 +52,9 @@ import {
     RefractionChainSchema,
     RefractionSplitSchema,
     RefractionStackSchema,
+    REFRACTION_MEASURE_WINDOW,
+    RefractionDecisionSchema,
+    RefractionMeasureParamsSchema,
 } from './schemas';
 import {
     rayMediaTransmittanceReady,
@@ -394,6 +399,68 @@ export const refractionChain = wgslModule({
         R.roundCount,
         R.blocks,
         R.stamps,
+    ],
+});
+
+/** Os recursos das medidas do traçado (privados do estágio da refração; a série pelo slot `refractionMeasure`). */
+export const refractionMeasureResources = Object.freeze({
+    params: wgslResource({
+        name: 'refraction_measure_params',
+        binding: { uniform: true },
+        type: { schema: RefractionMeasureParamsSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    queueCount: wgslResource({
+        name: 'refraction_queue_count_read',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    roundCount: wgslResource({
+        name: 'refraction_round_count_read',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    current: wgslResource({
+        name: 'refraction_measure',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'refractionMeasure', lag: 0 },
+    }),
+    previous: wgslResource({
+        name: 'refraction_measure_previous',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'refractionMeasure', lag: 1 },
+    }),
+    decision: wgslResource({
+        name: 'refraction_decision',
+        binding: { storage: 'read_write' },
+        type: { schema: RefractionDecisionSchema, array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+});
+
+/** As medidas do traçado na janela da série e as decisões que saem delas (os blocos, as rodadas, os tamanhos). */
+export const refractionMeasure = wgslModule({
+    name: 'refraction_measure_kernel',
+    source: refractionMeasureSource,
+    requires: [
+        NONE.module,
+        sharedConstant('REFRACTION_MEASURE_WINDOW', REFRACTION_MEASURE_WINDOW, 'u32').module,
+        refractionMeasureResources.params,
+        refractionMeasureResources.queueCount,
+        refractionMeasureResources.roundCount,
+        refractionMeasureResources.current,
+        refractionMeasureResources.previous,
+        refractionMeasureResources.decision,
     ],
 });
 

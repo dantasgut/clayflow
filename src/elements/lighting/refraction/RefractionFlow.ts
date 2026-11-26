@@ -45,9 +45,18 @@ import {
     refractionTraceSlots,
     refractionChain,
     refractionChainArgs,
+    refractionMeasure,
+    refractionMeasureResources,
 } from './shaders';
 import { lightStateSlot } from '../../scene/lightState/shaders';
-import { RefractionBlockSchema, RefractionChainSchema, RefractionSplitSchema } from './schemas';
+import {
+    REFRACTION_MEASURE_WORDS,
+    RefractionBlockSchema,
+    RefractionChainSchema,
+    RefractionDecisionSchema,
+    RefractionMeasureParamsSchema,
+    RefractionSplitSchema,
+} from './schemas';
 
 /** Slots do estágio da refração. */
 export interface RefractionSlots extends SlotMap {
@@ -71,6 +80,11 @@ export interface RefractionSlots extends SlotMap {
     readonly refractionTrace: ChannelSlot<true>;
     /** O estado das fontes da cena (spec 042): a mudança das luzes que a reconstrução lê. */
     readonly lightState: ChannelSlot<false>;
+    /**
+     * As medidas do traçado, série temporal (spec 037; spec 042): a janela das últimas contagens da fila e das rodadas,
+     * a fatia de agora escrita e a do quadro anterior lida pelo kernel das medidas.
+     */
+    readonly refractionMeasure: ChannelSlot<true>;
 }
 
 /** Resource de trabalho do `RefractionFlow` (spec 039). */
@@ -133,14 +147,16 @@ const CHAIN_KERNELS = [
 ] as const;
 type ChainKernel = (typeof CHAIN_KERNELS)[number];
 
-/** Contagens da fila lidas guardadas (a maior delas dimensiona os blocos). */
-const QUEUE_HISTORY = 30;
-/** A contagem de um registro `SetCount` lido de volta (o campo vem como lista de um valor, por ter `count`). */
-function countOf(record: Record<string, unknown>): number {
-    const count = record.count;
-    if (typeof count === 'number') return count;
-    return (count as ArrayLike<number> | undefined)?.[0] ?? 0;
+/** O valor de um campo de um registro lido de volta (o campo vem como lista de um valor, por ter `count`). */
+function wordOf(value: unknown): number {
+    if (typeof value === 'number') return value;
+    return (value as ArrayLike<number> | undefined)?.[0] ?? 0;
 }
+
+/** A série das medidas do traçado, as decisões que saem dela e os parâmetros (`refraction_measure.wgsl`). */
+const MEASURE_SERIES = 'refraction_measure';
+const MEASURE_DECISION = 'refraction_decision';
+const MEASURE_PARAMS = 'refraction_measure_params';
 
 /** Rodadas além da mais funda com caminho vivo nas últimas leituras. */
 const ROUND_MARGIN = 2;
@@ -186,6 +202,19 @@ interface TracePlan {
     readonly grid: number;
 }
 
+/** As medidas do traçado na janela da série e as decisões que saem delas (uma invocação). */
+const MEASURE = compute('refraction_measure', refractionMeasure, 'refraction_measure_main');
+
+/** O que sai das medidas (`RefractionDecision`), com a tela e o teto de rodadas para que foi calculado. */
+interface Decision {
+    readonly chunks: number;
+    readonly rounds: number;
+    readonly pixels: number;
+    readonly pages: number;
+    readonly blocks: number;
+    readonly full: number;
+}
+
 /** O kernel da mudança da cena por bloco (só lê as marcas de movimento do traçado anterior). */
 const GRADIENT = compute('refraction_gradient', refractionGradient, 'refraction_gradient_main');
 
@@ -216,12 +245,8 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
     private readonly work: WorkContext;
     /** Pixels da cadeia alocada (0 = nenhuma). */
     private chainPixels = 0;
-    /** As contagens da fila lidas de volta (as últimas) e a leitura em voo. */
-    private readonly queueSeen: number[] = [];
-    private queueReading = false;
-    /** As rodadas com caminho vivo lidas de volta (as últimas; `Infinity`: vivo depois da última dada) e as dadas. */
-    private readonly roundsSeen: number[] = [];
-    private roundsGiven = 0;
+    /** Há uma leitura de volta das decisões em voo. */
+    private reading = false;
     /** Os kernels da cadeia a preparar (o bloco mudou). */
     private chainPending = false;
     private prepared = false;
@@ -259,20 +284,17 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
     private seenGradient: unknown;
     private seenRevision: number | undefined;
     /**
-     * Uma leitura de volta chegou (a contagem da fila e das rodadas): as medidas guardadas e o que sai delas (os blocos
-     * e as rodadas do quadro, o tamanho das vagas e das páginas) são refeitos — quando a leitura chega, não por quadro.
+     * Uma leitura de volta chegou: as decisões que a GPU tirou das medidas (os blocos e as rodadas do quadro, os pixels
+     * de um bloco e as páginas pedidos) são aplicadas no preparo do quadro seguinte — a CPU não guarda medida nenhuma
+     * nem faz conta com elas.
      */
     private measureDirty = false;
-    private measured:
-        | {
-              readonly queue: Record<string, unknown> | undefined;
-              readonly rounds: Record<string, unknown> | undefined;
-              readonly given: number;
-          }
-        | undefined;
-    /** A maior contagem da fila e das rodadas nas leituras guardadas (o que dimensiona). */
-    private queueMax = 0;
-    private roundsMax = Infinity;
+    private measured: Record<string, unknown> | undefined;
+    /** As decisões em vigor (sem leitura ainda: a tela inteira em blocos, o teto de rodadas, o primeiro tamanho). */
+    private decided: Decision | undefined;
+    /** O teto de rodadas da cena (as interfaces mais uma) e a continuidade da série das medidas escrita. */
+    private fullRounds = 1;
+    private writtenContinuous = false;
     /** Blocos e rodadas a despachar no quadro. */
     private chunkCount = 0;
     private roundCount = 0;
@@ -297,6 +319,9 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
             ...refractionHitSlots,
             ...refractionTraceSlots,
             ...lightStateSlot,
+            refractionMeasure: slot.channel(RefractionWork.schema, MEASURE_SERIES, {
+                optional: true,
+            }),
         };
         this.resources = ctx.resources;
         this.world = ctx.world;
@@ -327,9 +352,10 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
                         // pedido, o do gradiente ou a revisão dos materiais trocados.
                         const s = c.bound.slots;
                         const refraction = s.refraction.resource;
-                        if (this.measureDirty) this.applyMeasure();
+                        if (this.measureDirty) this.applyDecision();
                         if (
-                            this.resources.textureOf(refraction, 'request') !== this.seenRequest
+                            (s.refractionMeasure?.age(1) === 1) !== this.writtenContinuous
+                            || this.resources.textureOf(refraction, 'request') !== this.seenRequest
                             || this.resources.textureOf(refraction, 'gradient')
                                 !== this.seenGradient
                             || (s.rays?.resource as RayScene | undefined)?.materialRevision
@@ -380,9 +406,24 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
             pass.dispatch.workgroups(1);
         });
         this.countToArgs.recordFixed(frame, this.queueArgs);
-        this.measureQueue(bound.slots.refraction.resource as Refraction);
         const plan = this.plan;
-        if (plan === undefined || !this.producing) return;
+        if (plan !== undefined && this.producing) this.trace(frame, bound, plan);
+        // As medidas do quadro (a fila e as rodadas com caminho vivo) na janela da série, e as decisões que saem dela:
+        // a CPU só as lê de volta.
+        const measure = bound.pipelines.get(MEASURE.id);
+        const series = bound.slots.refractionMeasure;
+        if (measure?.role !== 'compute' || !measure.ready || series === undefined) return;
+        frame.compute('RefractionFlow.measure', (pass) => {
+            pass.bind.setPipeline(measure.spec);
+            measure.bindTo(pass.bind);
+            pass.dispatch.workgroups(1);
+        });
+        series.written();
+        this.requestDecision();
+    }
+
+    /** O traçado: a reta da câmera, os blocos de pixels da fila em rodadas e o fechamento. */
+    private trace(frame: Frame, bound: BoundFlow<RefractionSlots>, plan: TracePlan): void {
         const W = WORKGROUP_SIZE.value;
         const bind = (pass: ComputePass, kernel: Kernel): void => {
             const p = kernel.pipeline!;
@@ -394,7 +435,7 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
         const measure =
             this.gradient === undefined ? undefined : bound.pipelines.get(this.gradient);
         const gradient = measure?.role === 'compute' && measure.ready ? measure : undefined;
-        // Os blocos e as rodadas do quadro (pelas contagens lidas de volta, refeitos quando a leitura chega). Rodadas
+        // Os blocos e as rodadas do quadro (as decisões da GPU lidas de volta, aplicadas quando chegam). Rodadas
         // por bloco: um acerto por vaga em cada uma — a câmera e as interfaces seguintes até o teto da cena
         // (`Refraction.maxInterfaces`); a vaga que ainda segue depois conta como truncada.
         const chunks = this.chunkCount;
@@ -463,87 +504,48 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
     }
 
     /**
-     * Blocos do quadro: os que cobrem os pixels da fila medidos nos últimos quadros (a maior contagem lida, com folga de
-     * um quarto: a fila cresce entre a leitura e o uso), no máximo os que cobrem a fila mais longa (um representante por
-     * bloco 2×2 da tela). Sem leitura ainda, esses. O bloco vazio paga só os despachos pequenos (as rodadas despacham os
-     * grupos das vagas vivas).
+     * Pede a leitura de volta das decisões (uma em voo por vez) pela C2 (`read`, spec 007): o lote sai depois do envio do
+     * quadro, sem bloquear. A chegada só guarda o registro e marca o estágio (`applyDecision`).
      */
-    private chunks(pixels: number): number {
-        const all = Math.ceil(this.blocks / pixels);
-        if (this.queueSeen.length === 0) return all;
-        return Math.max(1, Math.min(all, Math.ceil((1.25 * this.queueMax) / pixels)));
-    }
-
-    /**
-     * Rodadas do quadro (spec 011, T114), até o teto `full` (as interfaces da cena mais uma): as que os caminhos usaram
-     * nas últimas leituras (`roundCount`: as rodadas ao fim das quais ainda havia caminho vivo) mais uma e a folga
-     * `ROUND_MARGIN`. O reflexo de um opaco liso termina no primeiro acerto (um opaco, o céu) e uma esfera de vidro em
-     * poucas interfaces: as rodadas vazias até o teto custavam ~0,2 ms cada (os despachos do acerto, do material de
-     * cada classe e da continuação). Sem leitura ainda, ou com caminho vivo depois da última rodada dada numa das
-     * leituras guardadas (um transmissivo que entrou no caminho), o teto.
-     */
-    private roundsOf(full: number): number {
-        this.roundsGiven = Math.min(full, this.roundsMax + 1 + ROUND_MARGIN);
-        return this.roundsGiven;
-    }
-
-    /**
-     * Pede a leitura de volta da contagem da fila e das rodadas (uma em voo por vez) pela C2 (`read`, spec 007): o lote
-     * sai depois do envio do quadro, sem bloquear. A chegada só guarda o que veio e marca o estágio: as medidas são
-     * aplicadas no preparo do quadro seguinte (`applyMeasure`).
-     */
-    private measureQueue(refraction: Refraction): void {
-        if (this.queueReading) return;
-        this.queueReading = true;
-        const given = this.roundsGiven;
-        const queue = this.resources.read(refraction, 'queueCount');
-        const rounds = this.resources.read(refraction, 'roundCount');
-        void this.awaitMeasure(queue, rounds, given);
+    private requestDecision(): void {
+        if (this.reading) return;
+        this.reading = true;
+        void this.awaitDecision(this.resources.read(this.work.work, MEASURE_DECISION));
     }
 
     /** A chegada da leitura de volta (device perdido ou cena descartada: a leitura é descartada). */
-    private async awaitMeasure(
-        queue: Promise<Record<string, unknown> | undefined>,
-        rounds: Promise<Record<string, unknown> | undefined>,
-        given: number,
-    ): Promise<void> {
+    private async awaitDecision(read: Promise<Record<string, unknown> | undefined>): Promise<void> {
         try {
-            const [q, r] = await Promise.all([queue, rounds]);
-            this.measured = { queue: q, rounds: r, given };
+            this.measured = await read;
             this.measureDirty = true;
         } catch {
             this.measured = undefined;
         } finally {
-            this.queueReading = false;
+            this.reading = false;
         }
     }
 
     /**
-     * As medidas de uma leitura que chegou: guarda as últimas `QUEUE_HISTORY` contagens da fila e das rodadas com
-     * caminho vivo (com vivo depois da última dada, o teto) e, se a maior delas mudou, marca o estágio — os blocos, as
-     * rodadas e os tamanhos das vagas e das páginas saem delas.
+     * As decisões de uma leitura que chegou: valem se foram calculadas para a tela e o teto de rodadas de agora; outras
+     * que as em vigor marcam o estágio (os blocos e as rodadas do despacho, o tamanho das vagas e das páginas).
      */
-    private applyMeasure(): void {
+    private applyDecision(): void {
         this.measureDirty = false;
         const m = this.measured;
         if (m === undefined) return;
         this.measured = undefined;
-        const first = this.queueSeen.length === 0;
-        if (m.rounds !== undefined) {
-            const alive = countOf(m.rounds);
-            this.roundsSeen.push(alive >= m.given ? Infinity : alive);
-            if (this.roundsSeen.length > QUEUE_HISTORY) this.roundsSeen.shift();
-        }
-        if (m.queue !== undefined) {
-            this.queueSeen.push(countOf(m.queue));
-            if (this.queueSeen.length > QUEUE_HISTORY) this.queueSeen.shift();
-        }
-        const queueMax = Math.max(0, ...this.queueSeen);
-        const roundsMax = this.roundsSeen.length === 0 ? Infinity : Math.max(...this.roundsSeen);
-        if (first || queueMax !== this.queueMax || roundsMax !== this.roundsMax)
-            this.setupDirty = true;
-        this.queueMax = queueMax;
-        this.roundsMax = roundsMax;
+        const blocks = wordOf(m.blocks);
+        const full = wordOf(m.full);
+        if (blocks !== this.blocks || full !== this.fullRounds) return;
+        const chunks = wordOf(m.chunks);
+        const rounds = wordOf(m.rounds);
+        const pixels = wordOf(m.pixels);
+        const pages = wordOf(m.pages);
+        const d = this.decided;
+        if (d?.chunks === chunks && d.rounds === rounds && d.pixels === pixels && d.pages === pages)
+            return;
+        this.decided = { chunks, rounds, pixels, pages, blocks, full };
+        this.setupDirty = true;
     }
 
     /** Libera os kernels da contagem (os buffers são do `RefractionWork` e saem da cena com ele). */
@@ -561,7 +563,26 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
 
     /** A cadeia pelos pixels de um bloco, o registro dos blocos e os carimbos pela tela (spec 039). */
     private ownDescriptors(): readonly GPUDescriptor[] {
-        const out: GPUDescriptor[] = [];
+        const out: GPUDescriptor[] = [
+            // As medidas do traçado: a série da janela, as decisões (lidas de volta) e os parâmetros (por evento).
+            {
+                ...wordBuffer(MEASURE_SERIES, REFRACTION_MEASURE_WORDS * 4),
+                history: { depth: 2 },
+            },
+            {
+                id: MEASURE_DECISION,
+                role: 'storage-rw',
+                schema: RefractionDecisionSchema,
+                upload: 'never',
+                count: 1,
+            },
+            {
+                id: MEASURE_PARAMS,
+                role: 'uniform',
+                schema: RefractionMeasureParamsSchema,
+                upload: 'never',
+            },
+        ];
         const px = this.chainPixels;
         if (px > 0)
             out.push(
@@ -659,6 +680,14 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
         }
         const R = refractionResources;
         const request = this.resources.textureOf(refraction, 'request')!;
+        // As decisões em vigor valem para a tela e o teto de rodadas para que foram calculadas.
+        this.fullRounds = refraction.maxInterfaces + 1;
+        const blocks = Math.ceil(request.width / 2) * Math.ceil(request.height / 2);
+        if (
+            this.decided !== undefined
+            && (this.decided.blocks !== blocks || this.decided.full !== this.fullRounds)
+        )
+            this.decided = undefined;
         this.syncEnds(c, request.width, request.height);
         // O gradiente temporal só quando um consumidor o alocou.
         const measures = this.resources.textureOf(refraction, 'gradient') !== undefined;
@@ -693,9 +722,14 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
         }
         const sources = [...views, count, depth];
         if (sources.some((s, k) => s !== this.bound[k])) {
+            const M = refractionMeasureResources;
             const binds = new Map<WgslResource, BindingSource>([
                 [R.queueCount, count],
                 [R.roundCount, depth],
+                [M.queueCount, count],
+                [M.roundCount, depth],
+                [M.params, this.own<BindingSource>(MEASURE_PARAMS)],
+                [M.decision, this.own<BindingSource>(MEASURE_DECISION)],
             ]);
             textures.forEach(([, resources], k) => {
                 for (const r of resources) binds.set(r, views[k]!);
@@ -704,6 +738,7 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
             if (this.bound.length === 0) {
                 c.prepare(QUEUE);
                 c.prepare(QUEUE_COUNT);
+                c.prepare(MEASURE);
             }
             // Os argumentos da fila não mudam de um quadro para o outro: escritos aqui, uma vez.
             this.queueArgs = this.countToArgs.prepareFixed({
@@ -737,14 +772,43 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
             c.prepare(GRADIENT);
         }
         this.writeParams(c, refraction);
-        this.buildPlans(refraction);
+        this.buildPlans();
+        this.writeMeasure(c);
+    }
+
+    /**
+     * Os parâmetros das medidas (`refraction_measure.wgsl`): os tamanhos de agora, o teto de rodadas e as dadas no
+     * quadro, os custos por pixel de bloco e o passo das páginas, e se a fatia anterior da série vale.
+     */
+    private writeMeasure(c: Ctx): void {
+        const binding = Math.min(
+            this.core.capabilities().limits.maxStorageBufferBindingSize ?? 0xffff_ffff,
+            0xffff_ffff,
+        );
+        const continuous = c.bound.slots.refractionMeasure?.age(1) === 1;
+        this.writtenContinuous = continuous;
+        this.resources.writeNow(
+            this.work.work,
+            MEASURE_PARAMS,
+            RefractionMeasureParamsSchema.pack({
+                sizes: [this.blocks, this.chainPixels, this.endTiles, binding],
+                rounds: [this.fullRounds, this.roundCount, ROUND_MARGIN, continuous ? 1 : 0],
+                costs: [
+                    CHAIN_SLOTS * RefractionChainSchema.stride,
+                    CHAIN_SLOTS * 2 * RayWaveEntrySchema.stride,
+                    ENDS_HEADER,
+                    ENDS_PAGE_WORDS,
+                ],
+                steps: [ENDS_PAGE_STEP, 0, 0, 0],
+            }),
+        );
     }
 
     /**
      * O plano do despacho: a fila; e, com o que traçar, os nomes dos kernels da câmera e da cadeia no tamanho de bloco
      * atual, os blocos e as rodadas do quadro. A prontidão dos kernels é conferida a cada quadro (`resolveKernels`).
      */
-    private buildPlans(refraction: Refraction): void {
+    private buildPlans(): void {
         this.queuePlan = true;
         const b = this.paths;
         if (!this.tracing || b === undefined) return;
@@ -755,8 +819,9 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
         const kernels = Object.fromEntries(
             CHAIN_KERNELS.map((k) => [k, kernel(this.chainId(b, k))]),
         ) as Record<ChainKernel, Kernel>;
-        this.chunkCount = this.chunks(b.pixels);
-        this.roundCount = this.roundsOf(refraction.maxInterfaces + 1);
+        // Os blocos e as rodadas: as decisões lidas da GPU; sem leitura ainda, a tela inteira e o teto de rodadas.
+        this.chunkCount = this.decided?.chunks ?? Math.ceil(this.blocks / b.pixels);
+        this.roundCount = this.decided?.rounds ?? this.fullRounds;
         const all = [cameraHits, camera, chainArgs, ...Object.values(kernels)];
         this.plan = {
             all,
@@ -798,20 +863,18 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
         const binding =
             limits.maxStorageBufferBindingSize
             ?? CHAIN_PIXELS_FIRST * CHAIN_SLOTS * 2 * RayWaveEntrySchema.stride;
-        const seen = this.queueMax;
-        const wanted =
-            this.queueSeen.length === 0
-                ? CHAIN_PIXELS_FIRST
-                : 2 ** Math.ceil(Math.log2(Math.max(1, Math.ceil(1.25 * seen))));
-        const pixels = Math.max(
-            1,
-            Math.min(
-                this.blocks,
-                wanted,
-                Math.floor(binding / (CHAIN_SLOTS * RefractionChainSchema.stride)),
-                Math.floor(binding / (CHAIN_SLOTS * 2 * RayWaveEntrySchema.stride)),
-            ),
-        );
+        // Os pixels pedidos pelas decisões da GPU; sem leitura ainda, o primeiro tamanho (o que cabe dele).
+        const pixels =
+            this.decided?.pixels
+            ?? Math.max(
+                1,
+                Math.min(
+                    this.blocks,
+                    CHAIN_PIXELS_FIRST,
+                    Math.floor(binding / (CHAIN_SLOTS * RefractionChainSchema.stride)),
+                    Math.floor(binding / (CHAIN_SLOTS * 2 * RayWaveEntrySchema.stride)),
+                ),
+            );
         if (this.paths !== undefined && this.paths.pixels >= pixels) return;
         const previous = this.paths;
         // A C2 realoca a cadeia no tamanho novo (o Resource de trabalho se redescreve).
@@ -861,7 +924,6 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
      */
     private syncEnds(c: Ctx, width: number, height: number): void {
         const tiles = Math.ceil(width / ENDS_TILE) * Math.ceil(height / ENDS_TILE);
-        const seen = this.queueMax;
         const binding = this.core.capabilities().limits.maxStorageBufferBindingSize;
         const fits =
             binding === undefined
@@ -873,8 +935,8 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
                               / ENDS_PAGE_WORDS,
                       ),
                   );
-        const wanted = Math.ceil((2 * 1.25 * seen) / 16 / ENDS_PAGE_STEP) * ENDS_PAGE_STEP;
-        const pages = Math.min(tiles, fits, Math.max(ENDS_PAGE_STEP, wanted));
+        // As páginas pedidas pelas decisões da GPU; sem leitura ainda, o primeiro passo (o que cabe dele).
+        const pages = this.decided?.pages ?? Math.min(tiles, fits, ENDS_PAGE_STEP);
         if (this.endTiles === tiles && this.endPages >= pages) return;
         this.endPages = pages;
         this.endTiles = tiles;
