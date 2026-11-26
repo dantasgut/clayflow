@@ -29,9 +29,9 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **42 processam na CPU por quadro**, somando **2811 construções** (eram 3203 antes das
+50 estágios lidos; **41 processam na CPU por quadro**, somando **2682 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
-`LightStateFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
+`LightStateFlow`, `CloudNoiseFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
 
 | Estágio                       | Arquivo                                                 | Construções por quadro |
@@ -43,7 +43,6 @@ base `RenderFlow`.
 | `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 160                    |
 | `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 156                    |
 | `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 138                    |
-| `CloudNoiseFlow`              | `src/elements/media/clouds/CloudNoiseFlow.ts`           | 129                    |
 | `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 125                    |
 | `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
 | `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 110                    |
@@ -106,7 +105,6 @@ por quadro, num lugar só — o uniform `Time`, que desde a 042 leva também o q
 | `ShadowFlow`                        | `src/presentation/flows/ShadowFlow.ts` (`dispatch`)                                                                                           | Os laços que gravam o plano do quadro (uma cópia, um despacho ou um desenho por item); o plano é montado por evento                                                                             | grupos de desenho, aglomerados, sprites |
 | `SurfaceFlow`                       | `src/elements/geometry/SurfaceFlow.ts:463-469`, `888-978`, `984-997`, `1004-1068`                                                             | Chave de texto por superfície; por vista, procura a luz e o mapa de sombra no mundo e compara em texto com o anterior; câmera comparada com a guardada; `pack` e escrita por superfície animada | superfícies × vistas                    |
 | `RaySceneFlow`                      | `src/elements/raytrace/RaySceneFlow.ts:695-750`, `860-871`, `922-937`, `1067-1070`, `1145-1199`                                               | Percorre o material de cada entidade com expressão regular; decide por hierarquia; reescreve todas as regiões; contadores de idade                                                              | entidades, hierarquias                  |
-| `CloudNoiseFlow`                    | `src/elements/media/clouds/CloudNoiseFlow.ts:185-211`, `238-533`, `602-610`                                                                   | O uniforme inteiro das nuvens com a posição da câmera lida na CPU, o vento, o plano do sol e os centros; cinco `JSON.stringify`                                                                 | constante, pesado                       |
 | `FroxelFlow`                        | `src/elements/media/FroxelFlow.ts:251-476`                                                                                                    | O vetor de todos os volumes; busca quadrática; a distância da câmera a cada volume; a validade do histórico por chaves guardadas; a sequência de Halton                                         | volumes de névoa                        |
 | `ForwardFlow` e `DrawCulling`       | `src/presentation/flows/ForwardFlow.ts:859-905`, `969-973`, `1507-1535`; `DrawCulling.ts:313-349`, `428-458`, `692-714`, `774-784`, `858-868` | O laço dos grupos comparando campo a campo; chaves de texto; `JSON.stringify` dos parâmetros; relógio próprio para escolher o modo, com leitura de volta                                        | grupos de desenho; entidades            |
 | `MotionHistoryFlow`                 | `src/elements/scene/flows/MotionHistoryFlow.ts:87-119`                                                                                        | Cópia manual dos vértices para os anteriores, por geometria (a constituição VII proíbe por nome)                                                                                                | geometrias                              |
@@ -135,7 +133,7 @@ e `PostFlow`.
    `CameraFlow`, `AreaShadowFlow`, `RefractionFlow`, `CausticsFlow`, `FroxelFlow`, `DiffuseFlow`, `DrawCulling`.
 2. **Mudança detectada por texto na CPU** (`JSON.stringify`, `join`, chaves guardadas em campo privado), em vez de
    evento ou de série temporal: cerca de dez estágios.
-3. **A posição da câmera ativa lida do `Transform` na CPU** (`ProbeFlow`, `FroxelFlow`, `CloudNoiseFlow`, `SurfaceFlow`). Com a câmera
+3. **A posição da câmera ativa lida do `Transform` na CPU** (`ProbeFlow`, `FroxelFlow`, `SurfaceFlow`). Com a câmera
    movida por hierarquia ou por função essa posição pode não ser a de mundo — por conferir. (O slot da câmera ativa,
    que cada estágio resolvia todo quadro, saiu de todos: ver os corrigidos.)
 4. **Estado guardado na CPU entre quadros** (contadores, valores anteriores, estado de simulação), que também contraria
@@ -204,6 +202,16 @@ Corrigidos na 042 até aqui:
   mudou), no lugar da consulta por quadro a `isProduced`. Os 8 que restam são os laços do `dispatch` que gravam os
   comandos (um por grupo, aglomerado ou fonte); o que ainda não está pronto (um pipeline por compilar, um buffer por
   alocar) mantém o estágio marcado até ficar.
+
+- o uniforme das nuvens (`CloudNoiseFlow`), de 129 para 0: o que muda a cada quadro é montado na GPU pelo kernel
+  `cloud_frame.wgsl` — os deslocamentos do vento (vento × tempo, reduzidos ao período), o quadrado de cobertura e a
+  grade do cache encaixados na câmera, a base e o pivô do mapa visto do sol, a página do volume de τ, o quadro e a
+  duração do quadro — a partir do relógio, da câmera ativa e do que vem da cena; o registro é copiado para o uniforme
+  que os shaders leem (`CloudLayer.frameParams`). A CPU só escreve `params` (o que vem da cena) quando a camada, o
+  céu, as luzes ou uma função mudam. Saiu a leitura da posição da câmera no `Transform`. **Resta**, no evento de
+  entrada e não por quadro: as contas do que vem da cena (o ajuste da fase pelo diâmetro, as assinaturas do conteúdo
+  por FNV-1a de texto, os campos do tempo); com o sol andando a cada quadro, o evento é a cada quadro. A conta do
+  vento passou de f64 para f32 (o relógio do uniforme é f32): 4 mm de passo a 36 km de deslocamento;
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não

@@ -107,6 +107,7 @@ import {
     CLOUD_SCATTER_PROBE_WORDS,
     CLOUD_SUN_VOLUME_VALID_WORDS,
     CLOUD_SUN_VOLUME_WORK_VALID,
+    CloudSchema,
 } from '../elements/media/clouds/schemas';
 import {
     shadowColumnSun,
@@ -168,9 +169,24 @@ function ms(r: number, muS: number): Vec3 {
 
 const quantize = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255;
 
+/**
+ * O uniforme das nuvens do quadro, lido da GPU (spec 042): o registro que o kernel `cloud_frame` grava a cada quadro (o
+ * que vem da cena mais o tempo, a câmera e o sol) e o estágio copia para o uniforme dos shaders.
+ */
+async function frameParamsOf(
+    app: Application,
+    layer: CloudLayer,
+): Promise<Record<string, number[]>> {
+    const spec = app.resources.bufferOf(layer, 'frame');
+    if (spec === undefined)
+        throw new Error('clouds: o registro do quadro da camada não está alocado');
+    const bytes = await readBuffer(app, spec, 'cloud_frame');
+    return CloudSchema.unpack(bytes) as Record<string, number[]>;
+}
+
 /** O mapa de cobertura em níveis do quadro como a camada o empacota no uniforme (R21 rodada 19). */
-function coverageLevelsOf(layer: CloudLayer): CoverageLevels {
-    const p = layer.data.params[0]!;
+async function coverageLevelsOf(app: Application, layer: CloudLayer): Promise<CoverageLevels> {
+    const p = await frameParamsOf(app, layer);
     return {
         texel: p.coverageOffset![2]!,
         levels: p.coveragePages![3]!,
@@ -189,8 +205,8 @@ async function referenceModel(s: CloudScene, layer: CloudLayer, time = 0): Promi
     const radii = s.sky.data.radii;
     // O mapa de cobertura em níveis do quadro (o uniforme da camada) e, nos centros de texel, os campos quantizados a 8
     // bits; a leitura pelos níveis como a GPU (`coverageSample`); fora do mapa, o campo no ponto.
-    const levels = coverageLevelsOf(layer);
-    const off = layer.data.params[0]!.coverageOffset!;
+    const levels = await coverageLevelsOf(s.app, layer);
+    const off = (await frameParamsOf(s.app, layer)).coverageOffset!;
     const cache = new Map<string, [number, number]>();
     const c = layer.coverage;
     const t = layer.type;
@@ -248,8 +264,8 @@ async function weatherReferenceModel(
     if (tex === undefined) throw new Error('mapa de cobertura não alocado');
     const map = await readTexture(s.app, tex, 'rgba8unorm');
     // O mapa em níveis lido da GPU (4 canais, bilinear pelos níveis como a GPU); fora dele, o tempo bom.
-    const levels = coverageLevelsOf(layer);
-    const off = layer.data.params[0]!.coverageOffset!;
+    const levels = await coverageLevelsOf(s.app, layer);
+    const off = (await frameParamsOf(s.app, layer)).coverageOffset!;
     const read = coverageVolumeReader(map.data, 4);
     const c = layer.coverage;
     const t = layer.type;
@@ -1745,7 +1761,7 @@ async function caseBeamGap(): Promise<void> {
     // A nuvem da f64: o espelho da densidade (`cloudModel`) com o mapa de cobertura da GPU, a mesma representação.
     const model = await referenceModel(s, s.layer!);
     // E a f64 exata: a mesma nuvem com a função de cobertura no ponto (o vão de borda dura, sem mapa nenhum).
-    const windShift = s.layer!.data.params[0]!.coverageOffset!;
+    const windShift = (await frameParamsOf(s.app, s.layer!)).coverageOffset!;
     const exact: CloudModel = {
         ...model,
         coverage: (x, z) => [
@@ -1754,7 +1770,7 @@ async function caseBeamGap(): Promise<void> {
             1,
         ],
     };
-    const sunScene = s.layer!.data.params[0]!.sunDir! as unknown as Vec3;
+    const sunScene = (await frameParamsOf(s.app, s.layer!)).sunDir! as unknown as Vec3;
     finish(s);
     const y = height >> 1;
     const gpu: number[] = [];
@@ -2056,11 +2072,11 @@ async function caseWind(): Promise<void> {
     await settleFrames(s.app, 30);
     const a = await cloudView(s);
     // O tempo simulado de cada leitura, pelo uniforme da camada (o laço de quadros também anda nas esperas).
-    const t0 = s.layer!.data.params[0]!.coverageMap![3]!;
+    const t0 = (await frameParamsOf(s.app, s.layer!)).coverageMap![3]!;
     for (let k = 0; k < 600; k++) s.app.step(1 / 60);
     await settleFrames(s.app, 12);
     const b = await cloudView(s);
-    const t1 = s.layer!.data.params[0]!.coverageMap![3]!;
+    const t1 = (await frameParamsOf(s.app, s.layer!)).coverageMap![3]!;
     const px = (2 * (altitude - 2750) * Math.tan(fov / 2)) / 320;
     const d = shift2d(a.data, b.data, 320, 320, 24);
     // Na tela, +x do mundo pode ir para a esquerda: o módulo do deslocamento.
@@ -2326,7 +2342,7 @@ async function caseShadowMap(): Promise<void> {
     const layer = s.layer!;
     const map = await readShadowMap(s.app, layer);
     const model = await referenceModel(s, layer);
-    const p = layer.data.params[0]!;
+    const p = await frameParamsOf(s.app, layer);
     const sun = p.sunDir! as unknown as Vec3;
     let worst = 0;
     let shaded = 0;
@@ -2429,7 +2445,7 @@ async function caseGroundShadow(): Promise<void> {
     }
     const time = s.app.time.simulated;
     const map = await readShadowMap(s.app, layer);
-    const params = layer.data.params[0]!;
+    const params = await frameParamsOf(s.app, layer);
     const model = await referenceModel(s, layer, time);
     const sd = params.sunDir!;
     const sun: Vec3 = [sd[0]!, sd[1]!, sd[2]!];
@@ -2507,7 +2523,7 @@ async function caseSunLow(): Promise<void> {
         s.sun.data.direction = sunTravel(el, az);
         await settleFrames(s.app, 1);
         const map = await readShadowMap(s.app, layer);
-        gpu.push(groundMapT(map, layer.data.params[0]!, [8, 0, 6]));
+        gpu.push(groundMapT(map, await frameParamsOf(s.app, layer), [8, 0, 6]));
         ref.push(Math.exp(-opticalDepth(model, [8, 0, 6], sunToward(el, az), 1024)));
     }
     const variation = (v: number[]): number =>
@@ -2560,7 +2576,7 @@ async function caseSunBelow(): Promise<void> {
         s.sun.data.direction = sunTravel(el, az);
         await settleFrames(s.app, 4);
         const map = await readShadowMap(s.app, layer);
-        const p = layer.data.params[0]!;
+        const p = await frameParamsOf(s.app, layer);
         let diff = 0;
         let empty = 0;
         let n = 0;
@@ -2611,7 +2627,7 @@ async function caseSunSweep(): Promise<void> {
         s.sun.data.direction = sunTravel(el, az);
         await settleFrames(s.app, 4);
         const map = await readShadowMap(s.app, layer);
-        const g = groundMapT(map, layer.data.params[0]!, [0, 0, 0]);
+        const g = groundMapT(map, await frameParamsOf(s.app, layer), [0, 0, 0]);
         const r = Math.exp(-opticalDepth(model, [0, 0, 0], sunToward(el, az), 512));
         gpu.push(g);
         ref.push(r);
@@ -2974,7 +2990,7 @@ async function caseCoverageMap(): Promise<void> {
     if (t === undefined) throw new Error('mapa de cobertura não alocado');
     const map = await readTexture(s.app, t, 'rgba8unorm');
     // Os texels de todos os níveis (páginas embaralhadas da janela de cada um) contra os campos no centro deles.
-    const levels = coverageLevelsOf(s.layer!);
+    const levels = await coverageLevelsOf(s.app, s.layer!);
     const read = coverageVolumeReader(map.data, 4);
     let worst = 0;
     for (let k = 0; k < 400; k++) {
@@ -3064,7 +3080,7 @@ async function caseOvercastAmbient(): Promise<void> {
             ref += w * rl;
         }
     // O sol direto no chão: a transmitância do mapa (o último nó) no chão da câmera.
-    const sunT = groundMapT(shadow, layer.data.params[0]!, [0, 0, 0]);
+    const sunT = groundMapT(shadow, await frameParamsOf(s.app, layer), [0, 0, 0]);
     log(
         `overcast-ambient: luz do céu encoberto/limpo — GPU ${(gpu / clear).toFixed(3)}, referência ${(ref / clear).toFixed(3)}; sol direto no chão × ${sunT.toExponential(2)}`,
     );
@@ -3486,7 +3502,7 @@ async function coverageAgainstWeather(
     let worst = 0;
     let storm = 0;
     // Os texels de um nível (o mapa em níveis, R21 rodada 19) longe da borda da janela (os 86 % do meio dela).
-    const levels = coverageLevelsOf(layer);
+    const levels = await coverageLevelsOf(s.app, layer);
     // O nível de 500 m (o penúltimo: a janela de 256 km, o quadrado do tempo).
     const last = levels.levels - 2;
     const read = coverageVolumeReader(map.data, 4);
@@ -3646,7 +3662,7 @@ async function caseFront(): Promise<void> {
     let nh = 0;
     let nl = 0;
     // Pelos texels de um nível do mapa em níveis (R21 rodada 19): a quarta parte de cada lado do quadrado.
-    const levels = coverageLevelsOf(layer);
+    const levels = await coverageLevelsOf(s.app, layer);
     // O nível de 500 m (o penúltimo: a janela de 256 km, o quadrado do tempo).
     const last = levels.levels - 2;
     const read = coverageVolumeReader(map.data, 4);
@@ -3779,7 +3795,7 @@ async function caseStormGround(): Promise<void> {
         if (w === undefined) continue;
         const time = s.app.time.simulated;
         const map = await readShadowMap(s.app, layer);
-        const params = layer.data.params[0]!;
+        const params = await frameParamsOf(s.app, layer);
         const model = await referenceModel(s, layer, time);
         const g = groundMapT(map, params, [0, 0, 0]);
         const r = Math.exp(-opticalDepth(model, [0, 0, 0], sun, 512));

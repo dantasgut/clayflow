@@ -3,7 +3,7 @@ import type { BindablePoint } from '../../../scene/shaders/bindPoints';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
 import { slot } from '../../../scene/flows/slots';
-import { activeCameraResource, camerasResource } from '../../scene/resources';
+import { activeCameraResource, camerasResource, timeResource } from '../../scene/resources';
 import { cameraSpace } from '../../scene/flows/shaders';
 import {
     sky,
@@ -16,8 +16,16 @@ import { sceneNearFogReady } from '../../scene/points/media';
 import { color, constants, random, viewSpace, xformRigid } from '../../gpu/shaders/math';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { sharedConstant } from '../../../scene/shaders/SharedConstant';
-import { CloudSchema, CloudShadowPageSchema, CloudShadowPageViewSchema } from './schemas';
+import {
+    CLOUD_SHADOW_PIVOT,
+    CLOUD_SUN_VOLUME_CELL,
+    CLOUD_SUN_VOLUME_PAGE,
+    CloudSchema,
+    CloudShadowPageSchema,
+    CloudShadowPageViewSchema,
+} from './schemas';
 import cloudCommonSource from '../../gpu/wgsl/clouds/cloud_common.wgsl?raw';
+import cloudFrameSource from '../../gpu/wgsl/clouds/cloud_frame.wgsl?raw';
 import cloudPhaseSource from '../../gpu/wgsl/clouds/cloud_phase.wgsl?raw';
 import cloudDensitySource from '../../gpu/wgsl/clouds/cloud_density.wgsl?raw';
 import cloudShadowLookupSource from '../../gpu/wgsl/clouds/cloud_shadow_lookup.wgsl?raw';
@@ -71,13 +79,16 @@ import { pageAlloc } from '../../gpu/shaders/pageAlloc';
 // funções de forma (`cloud_shape`) e de cobertura (`cloud_coverage`), a densidade, a fase, a luz e a marcha, os kernels
 // dos estágios das nuvens e os módulos das contribuições (`light_transmission`, `sky_cover`).
 
-/** Parâmetros da camada (resolver `CloudLayer.params`). */
+/**
+ * Parâmetros da camada no quadro (resolver `CloudLayer.frameParams`): o uniforme montado na GPU pelo estágio dos
+ * volumes (`cloud_frame.wgsl`).
+ */
 export const cloudParamsResource = wgslResource({
     name: 'clouds',
     binding: { uniform: true },
     type: { schema: CloudSchema },
     frequency: 'frame',
-    provider: { consumer: 'CloudLayer.params' },
+    provider: { consumer: 'CloudLayer.frameParams' },
 });
 
 const sampled = (
@@ -1050,6 +1061,51 @@ export const cloudWindWeather = wgslModule({
 });
 
 // ── Kernels ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** O lado (m) da célula da grade do pivô do mapa visto do sol, para o kernel do uniforme do quadro. */
+const CLOUD_SHADOW_PIVOT_METERS = sharedConstant('CLOUD_SHADOW_PIVOT', CLOUD_SHADOW_PIVOT, 'f32');
+/** O lado (m) de uma página do nível 0 do volume de τ até o sol. */
+const CLOUD_SUN_VOLUME_PAGE_SIZE = sharedConstant(
+    'CLOUD_SUN_VOLUME_PAGE_SIZE',
+    CLOUD_SUN_VOLUME_CELL * CLOUD_SUN_VOLUME_PAGE,
+    'f32',
+);
+
+/**
+ * O uniforme do quadro montado na GPU (spec 042): o que vem da cena (`inputs`, escrito pela CPU por evento) e o
+ * registro do quadro (`frame`, que o estágio copia para o uniforme `clouds`).
+ */
+export const cloudFrameResources = Object.freeze({
+    inputs: wgslResource({
+        name: 'cloud_inputs',
+        binding: { uniform: true },
+        type: { schema: CloudSchema },
+        frequency: 'stage',
+        provider: { consumer: 'CloudLayer.params' },
+    }),
+    frame: wgslResource({
+        name: 'cloud_frame',
+        binding: { storage: 'read_write' },
+        type: { schema: CloudSchema, array: true },
+        frequency: 'stage',
+        provider: { consumer: 'CloudLayer.frame' },
+    }),
+});
+
+/** O kernel do uniforme do quadro: o tempo, a câmera ativa e o sol sobre o que veio da cena. */
+export const cloudFrameKernel = wgslModule({
+    name: 'cloud_frame_kernel',
+    source: cloudFrameSource,
+    requires: [
+        CLOUD_SHADOW_PIVOT_METERS.module,
+        CLOUD_SUN_VOLUME_PAGE_SIZE.module,
+        cloudFrameResources.inputs,
+        cloudFrameResources.frame,
+        timeResource,
+        camerasResource,
+        activeCameraResource,
+    ],
+});
 
 /** Volumes de ruído pela função de forma (lugar `cloud_shape_at`). */
 export const cloudNoiseKernel = wgslModule({

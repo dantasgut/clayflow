@@ -135,7 +135,10 @@ export interface CloudLayerValues {
 
 /** Dado de uma `CloudLayer`: os valores de autoria, a qualidade do perfil e o uniforme empacotado pelos estágios. */
 export interface CloudLayerData {
-    /** O uniforme (`CloudSchema`), escrito pelos estágios das nuvens a cada quadro. */
+    /**
+     * O que vem da cena no uniforme (`CloudSchema`), escrito pelo estágio dos volumes quando a camada, o céu ou uma
+     * função mudam; os campos do quadro (o vento × tempo, a câmera, a base do sol) são da GPU (`cloud_frame.wgsl`).
+     */
     params: [Record<string, number[]>];
     base: number;
     top: number;
@@ -545,7 +548,18 @@ export class CloudLayer extends Entity<CloudLayerData> implements Resource {
             },
         });
         return [
+            // O uniforme das nuvens (spec 042): `params` é o que vem da cena (enviado quando a camada muda, sem o que
+            // muda a cada quadro); o estágio dos volumes monta na GPU o registro do quadro (`frame`: o tempo, a câmera
+            // e o sol sobre `params`) e o copia para `frameParams`, o uniforme que os shaders leem (`clouds`).
             { id: 'params', role: 'uniform', schema: CloudLayer.schema },
+            { id: 'frameParams', role: 'uniform', schema: CloudLayer.schema, upload: 'never' },
+            {
+                id: 'frame',
+                role: 'storage-rw',
+                schema: CloudLayer.schema,
+                count: 1,
+                upload: 'never',
+            },
             volume('shape', CLOUD_SHAPE_SIZE),
             volume('detail', CLOUD_DETAIL_SIZE),
             // O mapa de cobertura em níveis em volta da câmera (R21 rodada 19, T077): uma camada de 512² texels por nível

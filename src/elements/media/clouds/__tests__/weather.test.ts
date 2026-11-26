@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { renderScene } from '../../../../presentation/flows/__tests__/helpers/renderHarness';
+import {
+    discOf,
+    renderScene,
+} from '../../../../presentation/flows/__tests__/helpers/renderHarness';
 import { registerPresentationDefaults } from '../../../../presentation/flows/defaults';
 import { Camera } from '../../../scene/Camera';
 import { DirectionalLight } from '../../../scene/DirectionalLight';
@@ -7,6 +10,7 @@ import { Transform } from '../../../scene/Transform';
 import { Sky } from '../../../scene/sky/Sky';
 import { CloudLayer, CLOUD_WEATHER_DEFAULTS } from '../CloudLayer';
 import { CLOUD_EARTH_OMEGA, CLOUD_WEATHER_SIZE } from '../schemas';
+import { cloudFrameKernel } from '../shaders';
 import { coriolis, highAmplitudeCap, patternAmplitude } from '../reference/cloudWeather';
 
 // O tempo das nuvens (spec 041, R19): a API da `CloudLayer` (valores, validação, a função de pressão), os descritores
@@ -102,8 +106,89 @@ async function scene() {
             (p) =>
                 `${p.flow}/${p.pipeline} (${p.reason}${p.name !== undefined ? `: ${p.name}` : ''})`,
         );
-    return { s, world, settle, pending };
+    return { s, world, settle, pending, sun };
 }
+
+describe('o uniforme das nuvens montado na GPU (spec 042)', () => {
+    it('parada, a camada não é reenviada; o kernel e a cópia rodam a cada quadro; mudada, é reenviada uma vez', async () => {
+        // Arrange
+        const { s, world, settle } = await scene();
+        const clouds = new CloudLayer({ base: 1500, top: 3500 });
+        world.insert(clouds);
+        await settle();
+        const sent = (): number =>
+            s.writes().filter((w) => discOf(w).includes('params:CloudLayer')).length;
+        const frames = (): string[] =>
+            s.computes().filter((l) => l === 'CloudNoiseFlow.frame' || l.includes('frameParams'));
+
+        // Act
+        s.resetCounts();
+        s.step();
+        const one = frames();
+        for (let i = 0; i < 4; i++) s.step();
+
+        // Assert: nenhum envio; o kernel do quadro e a cópia para o uniforme, no quadro.
+        expect(sent()).toBe(0);
+        expect(one[0]).toBe('CloudNoiseFlow.frame');
+        expect(one[1]).toMatch(/^copy:.*frame:CloudLayer.*→.*frameParams:CloudLayer/);
+
+        // Act
+        clouds.data.coverage = 0.8;
+        await settle();
+        const after = sent();
+        s.resetCounts();
+        for (let i = 0; i < 4; i++) s.step();
+
+        // Assert
+        expect(after).toBeGreaterThan(0);
+        expect(clouds.data.params[0]!.layer![0]).toBe(0.8);
+        expect(sent()).toBe(0);
+    });
+
+    it('o sol que anda chega às nuvens no mesmo quadro (sem esperar o envio do céu no quadro seguinte)', async () => {
+        // Arrange
+        const { s, world, settle, sun } = await scene();
+        const clouds = new CloudLayer({ base: 1500, top: 3500 });
+        world.insert(clouds);
+        await settle();
+        const sent = (): number =>
+            s.writes().filter((w) => discOf(w).includes('params:CloudLayer')).length;
+
+        // Act
+        s.resetCounts();
+        sun.data.direction = [-0.5, -0.4, -0.7, 0];
+        s.step();
+
+        // Assert
+        expect(sent()).toBeGreaterThan(0);
+        const dir = clouds.data.params[0]!.sunDir!;
+        expect(dir[0]! / dir[1]!).toBeCloseTo(0.5 / 0.4, 5);
+    });
+
+    it('o que vem da cena fica sem o quadro: o vento, os períodos e o sol como foram dados; o resto é do kernel', async () => {
+        // Arrange
+        const { world, settle } = await scene();
+        const clouds = new CloudLayer({ base: 1500, top: 3500, wind: [6, -8] });
+        world.insert(clouds);
+
+        // Act
+        await settle();
+
+        // Assert
+        const p = clouds.data.params[0]!;
+        expect(p.wind).toEqual([0.6, -0.8, 6, -8]);
+        expect(p.shape!.slice(0, 3)).toEqual([0, 0, 0]);
+        expect(p.shape![3]).toBe(clouds.data.shapeScale);
+        expect(p.coverageOffset!.slice(0, 2)).toEqual([0, 0]);
+        expect(p.eye).toEqual([0, 0, 0, 0]);
+        expect(p.sunRight).toEqual([0, 0, 0, 0]);
+        expect(cloudFrameKernel.source).toContain('let drift = wind * t;');
+        expect(cloudFrameKernel.source).toContain(
+            'let eye = cameras[active_camera.slot].position.xyz;',
+        );
+        expect(cloudFrameKernel.source).toContain('cloud_frame[0] = c;');
+    });
+});
 
 describe('o tempo nos estágios (R19)', () => {
     it('o uniforme: f, os atritos, o padrão na latitude e o topo do tempo bom, iguais à referência', async () => {
