@@ -71,9 +71,10 @@ que não muda. Registro por fase:
 | 2 (depois da T010) | `globalIllumination`: `cornell` | passa; luz indireta a 0,5–1,1 % da referência por região                                                                                     |
 | 2 (depois da T010) | `caustics`: `engine`            | passa; fluxo 0,9999× a referência, erro do padrão 3,0 %                                                                                      |
 
-O caso `glint` entrou falhando: a regressão é da retomada da 011 (entre o #54 e o #59), ainda sem o registro
-identificado. A medida dele (os vagalumes do sinal traçado) é o que a regra de dividir ou sortear da 042 ataca
-(T042, T044); fica como falha conhecida até lá.
+O caso `glint` entrou falhando por uma regressão da retomada da 011, achada por busca entre os registros: o
+`e05490e3` (o detector de mudança das luzes na refração). O retrato vazio do começo da cena contava como mudança, e
+toda cena passava os primeiros 12 quadros na reconstrução no lugar do valor exato. Corrigido na 042 (o primeiro
+retrato não é mudança): 0,021 % de vagalumes, como antes do `e05490e3`.
 
 O caso `rect-travel` do `lighting` alargava a luz escrevendo em `cones`; passou a escrever em `source`.
 

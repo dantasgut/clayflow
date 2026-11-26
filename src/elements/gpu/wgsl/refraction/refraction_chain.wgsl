@@ -982,7 +982,10 @@ fn refraction_light_base() -> u32 {
 fn refraction_lights_track() {
     let base = refraction_light_base();
     let count = min(min(refraction.light_count, arrayLength(&lights)), REFRACTION_LIGHT_MEMORY);
-    var changed = refraction_stamps[base].y != count;
+    // O primeiro retrato (a cena que começa, o buffer refeito) não é uma mudança: sem ele, toda cena passava os
+    // primeiros quadros como se as luzes mudassem (a reconstrução no lugar do valor exato; o caso `glint`).
+    let first = refraction_stamps[base].z == 0u;
+    var changed = first || refraction_stamps[base].y != count;
     for (var k = 0u; k < REFRACTION_LIGHT_MEMORY; k++) {
         if (k >= count) { break; }
         let light = lights[k];
@@ -998,7 +1001,8 @@ fn refraction_lights_track() {
             || any(abs(kept - radiance) > 0.005 * max(kept, radiance) + vec3f(1e-6));
     }
     if (!changed) { return; }
-    refraction_stamps[base] = vec4u(refraction.frame, count, 0u, 0u);
+    // x: o quadro da última mudança + 1 (0: nenhuma ainda); y: as luzes do retrato; z: há retrato.
+    refraction_stamps[base] = vec4u(select(refraction.frame + 1u, 0u, first), count, 1u, 0u);
     for (var k = 0u; k < REFRACTION_LIGHT_MEMORY; k++) {
         if (k >= count) { break; }
         let light = lights[k];
@@ -1015,7 +1019,8 @@ fn refraction_lights_track() {
  * quadro diferente: a grade de pontos nas gemas com as luzes do estúdio girando e a câmera parada.
  */
 fn refraction_lights_changed() -> bool {
-    return refraction.frame - refraction_stamps[refraction_light_base()].x < REFRACTION_LIGHT_FRAMES;
+    let at = refraction_stamps[refraction_light_base()].x;
+    return at != 0u && refraction.frame + 1u - at < REFRACTION_LIGHT_FRAMES;
 }
 
 /** A câmera da refração não se moveu desde o quadro anterior (a vista-projeção sem o deslocamento da amostra igual)? */
