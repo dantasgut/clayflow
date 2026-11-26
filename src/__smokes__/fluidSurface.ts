@@ -63,8 +63,14 @@ interface Run {
     readonly profile: string;
 }
 
-/** As medidas de agendamento do renderizador lidas de volta (o descritor): a contagem da fila da refração e a do descarte. */
-const RENDERER_MEASURES: ReadonlySet<string> = new Set(['queueCount', 'forward_cull_stats']);
+/**
+ * As medidas de agendamento do renderizador lidas de volta (o descritor): as do traçado da refração (a maior fila e as
+ * maiores rodadas da janela, spec 042) e as do descarte.
+ */
+const RENDERER_MEASURES: ReadonlySet<string> = new Set([
+    'refraction_decision',
+    'forward_cull_stats',
+]);
 
 /**
  * Monta a cena, avança até cada quadro pedido e captura a imagem; conta as leituras de volta e as escritas da CPU no

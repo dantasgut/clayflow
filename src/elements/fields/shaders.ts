@@ -44,7 +44,7 @@ import fieldMeshSource from '../gpu/wgsl/fields/field_mesh.wgsl?raw';
 import { rayVolumeMaterial, rayVolumeTypes } from '../raytrace/points';
 import { rayWave } from '../raytrace/wave/shaders';
 import { LIGHT_LIMIT, lightIncoming } from '../scene/points/lightContributions';
-import { lightsResource } from '../scene/resources';
+import { lightsResource, timeResource } from '../scene/resources';
 import { closure } from '../material/pbr/shaders';
 import {
     FIELD_FILM_DRIPS,
@@ -323,6 +323,7 @@ export const fieldMark = wgslModule({
     name: 'field_mark',
     source: fieldMarkSource,
     requires: [
+        timeResource,
         WORKGROUP_SIZE.module,
         NONE.module,
         pageAlloc,
@@ -539,6 +540,7 @@ export const fieldFilmStep = wgslModule({
     name: 'field_film_step',
     source: fieldFilmStepSource,
     requires: [
+        timeResource,
         WORKGROUP_SIZE.module,
         NONE.module,
         R.params,
@@ -614,7 +616,15 @@ const fieldSurface = wgslModule({
 export const fieldBodyClosures = wgslModule({
     name: 'field_body_material',
     source: fieldBodyClosuresSource,
-    requires: [WORKGROUP_SIZE.module, fields, closure, rayVolumeMaterial, rayWave, R.dataVoxels],
+    requires: [
+        timeResource,
+        WORKGROUP_SIZE.module,
+        fields,
+        closure,
+        rayVolumeMaterial,
+        rayWave,
+        R.dataVoxels,
+    ],
 });
 
 /** Contribuição do campo ao ponto `ray_volume_surface`: o material da água no acerto. */

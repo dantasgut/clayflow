@@ -41,14 +41,14 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **1000 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **869 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
 
 | Estágio                       | Arquivo                                                 | Construções por quadro |
 | ----------------------------- | ------------------------------------------------------- | ---------------------- |
-| `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 208                    |
+| `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 77                     |
 | `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 71                     |
 | `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 9                      |
 | `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 9                      |
@@ -406,6 +406,17 @@ Corrigidos na 042 até aqui:
     região do warm start que zera), e as contagens dos pools, os parâmetros das fases de contato, as capacidades e a
     broadphase só são refeitos por evento. A lista de poses a publicar é comparada campo a campo, sem chave de texto.
     Verificado bit a bit no `trajectories`; `rigidContacts` e `contactSet` passam;
+
+- **o campo dos fluidos (`FluidFieldFlow`), de 208 para 77**: a preparação inteira (os corpos e as contagens, as
+  capacidades, a grade, as regiões da junção, o uniform do campo com as tabelas por corpo e por superfície — e a
+  consulta ao mundo das superfícies —, as ligações dos kernels) rodava a cada quadro, e o uniform do campo era
+  reatribuído em todo quadro que simulava porque três valores dele mudavam: o tempo simulado, se o quadro avançou e
+  quanto avançou. Os kernels passam a ler os três do relógio da cena (`time.simulated`, `time.steps`,
+  `time.stepDt`), e a preparação só roda quando um evento marca (os corpos e os slots, um pool ou um recurso
+  realocado, a física, a gravidade, o ar ou a física de uma superfície enviados) ou quando a revisão dos materiais da
+  estrutura de raios é outra. Uma preparação que fez um buffer crescer roda de novo no quadro seguinte, porque a C2
+  o realoca depois dela. Por quadro ficam: se a simulação avançou (o campo é refeito) e a gravação. Restam no portão
+  a gravação dos passes e as peças de cálculo que escrevem um uniforme por gravação (item M5);
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não

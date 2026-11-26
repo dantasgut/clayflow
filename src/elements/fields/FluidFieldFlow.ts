@@ -344,6 +344,17 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     /** A simulação avançou no quadro: a película de água escoa e recebe a deposição (spec 034). */
     private filmAdvances = false;
     /**
+     * As capacidades, as tabelas, os parâmetros e as ligações esperam ser refeitos: só um evento os marca (os corpos e
+     * os slots, um pool ou um recurso realocado, a física, a gravidade, o ar ou a física de uma superfície enviados, um
+     * recurso que entra ou sai) — e o que o motor não avisa, visto por comparação (a revisão dos materiais da estrutura
+     * de raios, os colliders refeitos). Uma preparação que mudou alguma coisa (um buffer que cresceu é realocado pela C2
+     * depois dela) roda de novo no quadro seguinte, até não mudar nada.
+     */
+    private fieldDirty = true;
+    private seenRevision = -1;
+    /** Os cancelamentos das escutas do barramento. */
+    private readonly offs: readonly (() => void)[];
+    /**
      * O campo é refeito neste quadro: a simulação avançou ou mudou o que ele lê (os parâmetros, as capacidades, a grade).
      * Com as partículas paradas o campo refeito é o mesmo (o nível fica, `motion` 0): a GPU não o refaz em cada quadro
      * desenhado entre dois passos da física.
@@ -379,6 +390,26 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         this.wave = new RayWave(this.work, 'field');
         this.resources = ctx.resources;
         this.world = ctx.world;
+        const mark = (): void => {
+            this.fieldDirty = true;
+        };
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (
+                    r instanceof ParticlePhysics
+                    || r instanceof SurfacePhysics
+                    || r instanceof Atmosphere
+                    || r instanceof GravityField
+                    || r instanceof MaterialFunction
+                )
+                    this.fieldDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', mark),
+            ctx.events.on('entitiesRecomposed', mark),
+            ctx.events.on('resourceAllocated', mark),
+            ctx.events.on('poolCreated', mark),
+        ];
         this.draws = new PerStepUniforms(this.work, {
             id: 'field_gather',
             schema: FieldGatherSchema,
@@ -402,6 +433,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                             c.bound.slots.bodies.entries.map((e) => e.entityId),
                             [],
                         );
+                        this.fieldDirty = true;
                     },
                 },
                 entitiesChanged: {
@@ -410,12 +442,14 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                         if (e.type !== 'entitiesChanged') return;
                         this.track(c, e.added, e.removed);
                         this.colliderSet.markDirty();
+                        this.fieldDirty = true;
                     },
                 },
                 slotChanged: {
                     to: 'idle',
                     run: () => {
                         this.colliderSet.markDirty();
+                        this.fieldDirty = true;
                     },
                 },
                 slotLost: 'ignore',
@@ -426,6 +460,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                     run: (e) => {
                         if (e.type === 'poolReallocated')
                             this.colliderSet.onPoolReallocated(e.poolKey);
+                        this.fieldDirty = true;
                     },
                 },
                 framePrepare: {
@@ -646,6 +681,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
 
     /** Libera a grade e os argumentos (os kernels são da C2). */
     override dispose(): void {
+        for (const off of this.offs) off();
         this.grid.destroy();
         this.args.destroy();
     }
@@ -731,10 +767,30 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         return buffer?.subkind === 'storage' ? buffer : undefined;
     }
 
-    /** Antes da gravação: capacidades, buffers, grade, regiões, parâmetros e kernels. */
+    /**
+     * Antes da gravação, por quadro: se a simulação avançou (o campo é refeito) e os fechamentos dos corpos. O resto —
+     * as capacidades, as tabelas, os parâmetros e as ligações — só quando um evento marca (`syncField`).
+     */
     private prepare(ctx: Ctx): void {
         const field = ctx.bound.slots.field.resource as FluidField;
         this.field = field;
+        const revision =
+            (ctx.bound.slots.rays?.resource as RayScene | undefined)?.materialRevision ?? 0;
+        if (revision !== this.seenRevision || this.colliderSet.pending) this.fieldDirty = true;
+        this.seenRevision = revision;
+        // Os buffers dos pools dos colliders trocados (realocação): as ligações da película são refeitas.
+        if (this.colliderSet.refresh()) this.fieldDirty = true;
+        this.syncField(ctx, field);
+        if (!this.active) return;
+        this.filmAdvances = this.advanced(ctx);
+        this.rebuilds ||= this.filmAdvances;
+        this.syncClosures(ctx);
+    }
+
+    /** Quando um evento marca: capacidades, buffers, grade, regiões, parâmetros e kernels. */
+    private syncField(ctx: Ctx, field: FluidField): void {
+        if (!this.fieldDirty) return;
+        this.fieldDirty = false;
         const live = [...this.bodies.values()].filter((b) => b.body.count > 0);
         if (live.length > FIELD_MAX_BODIES && !this.overflowWarned) {
             this.overflowWarned = true;
@@ -748,6 +804,8 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         field.setVolume(this.active);
         if (!this.active) return;
         const bricks = Math.max(64, Math.ceil(this.particles / FIELD_PARTICLES_PER_BRICK));
+        const sizeBefore = this.scratchSize;
+        const bricksBefore = field.capacity.bricks;
         field.reserve({ bricks, table: bricks * 4 });
         // Os buffers grandes só com fluido na cena (T075; `allocation: 'onDemand'`): a película nos sólidos e a tabela
         // dela no buffer das consultas somavam ~210 MiB numa cena sem água (smoke `scale1m`).
@@ -756,6 +814,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         const counts = this.counts(field);
         const data = this.buffer(field, 'data');
         if (counts === undefined || data === undefined) {
+            // Os buffers sob demanda ainda por alocar (a C2 avisa: `resourceAllocated`).
             this.active = false;
             return;
         }
@@ -775,22 +834,13 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                 tuning: [FIELD.smoothing, FIELD.ratio, FIELD.sparse, FIELD.iso],
                 limits: [FIELD.neighbors, 32, layout.bricks, fieldAtlasOffset(field.capacity)],
                 reach: [reach, 0, 0, 0],
-                // Sem passo de simulação no quadro (pausa, `step(0)`) o nível fica: a imagem não depende de quantos
-                // quadros foram desenhados com as partículas paradas.
-                motion: [this.advanced(ctx) ? 1 : 0, 0, 0, 0],
-                time: [
-                    (ctx.bound.slots.time?.resource as Time | undefined)?.simulated ?? 0,
-                    0,
-                    0,
-                    0,
-                ],
+                // O avanço do quadro e o tempo simulado saem do relógio da cena nos kernels (`time.steps`,
+                // `time.simulated`; spec 042): sem passo de simulação no quadro (pausa, `step(0)`) o nível fica.
+                motion: [0, 0, 0, 0],
+                time: [0, 0, 0, 0],
                 media: [fieldMediaOffset(field.capacity), FIELD_MAX_BODIES, 0, 0],
                 lights: [0, FIELD_LIGHT_RES, FIELD_LIGHT_MAPS, 0],
-                contact: [
-                    ...fieldContactShape(physics?.contactAngle ?? 90),
-                    this.advancedTime(ctx),
-                    0,
-                ],
+                contact: [...fieldContactShape(physics?.contactAngle ?? 90), 0, 0],
                 film: [fieldFilmOffset(field.capacity), FIELD_FILM_CELLS - 1, 0, 0],
                 filmFlow: [
                     ...this.gravity(ctx),
@@ -820,16 +870,23 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                 bodies: this.bodyTable(ctx),
             },
         ];
-        this.filmAdvances = this.advanced(ctx);
         const paramsKey = JSON.stringify(params);
-        this.rebuilds ||= this.filmAdvances || gridRebuilt || paramsKey !== this.paramsWritten;
-        if (paramsKey !== this.paramsWritten) {
+        const paramsChanged = paramsKey !== this.paramsWritten;
+        this.rebuilds ||= gridRebuilt || paramsChanged;
+        if (paramsChanged) {
             this.paramsWritten = paramsKey;
             field.data.params = params;
         }
-        this.colliderSet.refresh();
-        this.syncKernels(ctx, field, work);
-        this.syncClosures(ctx);
+        const rebound = this.syncKernels(ctx, field, work);
+        // Uma capacidade que cresceu é realocada pela C2 depois desta preparação: as ligações são conferidas de novo no
+        // quadro seguinte, até não mudar nada.
+        if (
+            rebound
+            || gridRebuilt
+            || this.scratchSize !== sizeBefore
+            || field.capacity.bricks !== bricksBefore
+        )
+            this.fieldDirty = true;
     }
 
     /**
@@ -907,12 +964,6 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         return [a?.[0] ?? 0, a?.[1] ?? -9.81, a?.[2] ?? 0];
     }
 
-    /** O tempo simulado que o quadro avançou (s): o escoamento da película (sem o `Time`, um passo de 60 Hz). */
-    private advancedTime(ctx: Ctx): number {
-        const time = ctx.bound.slots.time?.resource as Time | undefined;
-        return time === undefined ? 1 / 60 : time.data.steps * time.stepDt;
-    }
-
     /** A simulação avançou neste quadro (sem o `Time` na cena, sempre). */
     private advanced(ctx: Ctx): boolean {
         const time = ctx.bound.slots.time?.resource as Time | undefined;
@@ -972,12 +1023,12 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
      * redimensionados, a grade refeita, um pool realocado, a película dos sólidos); a C2 refaz os grupos de ligação. Um
      * pipeline da junção por pool de corpos de água.
      */
-    private syncKernels(ctx: Ctx, field: FluidField, work: Work): void {
+    private syncKernels(ctx: Ctx, field: FluidField, work: Work): boolean {
         // Os carimbos e o relógio da série por páginas do atlas (T060f).
         const paged = this.resources.channelOf(field, 'data')?.paged;
         const stamps = paged?.stamps as StorageBufferSpec | undefined;
         const clock = paged?.clock;
-        if (stamps === undefined || clock === undefined) return;
+        if (stamps === undefined || clock === undefined) return true;
         const pools = new Map<string, [StorageBufferSpec, StorageBufferSpec]>();
         for (const b of this.order) {
             const pool = this.resources.poolBufferSpec(b.poolKey);
@@ -1049,7 +1100,8 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                     : String(this.identity(v)),
             )
             .join('|');
-        if (key !== this.boundKey) {
+        const rebound = key !== this.boundKey;
+        if (rebound) {
             this.boundKey = key;
             ctx.bind(sources);
             this.rebuilds = true;
@@ -1070,6 +1122,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             ctx.release(gatherKernel(poolKey).id);
             ctx.release(reviveKernel(poolKey).id);
         }
+        return rebound;
     }
 
     /** Identidade estável de um objeto de GPU (para saber quando um buffer foi trocado). */

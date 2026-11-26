@@ -391,7 +391,8 @@ fn field_film_step_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     let pw = field_film_cell_word(slot);
     let key = field_film_previous[pw];
     if (key == 0u) { return; }
-    let dt = fluid_field.contact.z;
+    // O tempo simulado que o quadro avançou (o relógio da cena, spec 042).
+    let dt = f32(time.steps) * time.stepDt;
     let size = field_film_size();
     let c = field_film_coords(key);
     let axes = field_film_previous_axes(slot);
