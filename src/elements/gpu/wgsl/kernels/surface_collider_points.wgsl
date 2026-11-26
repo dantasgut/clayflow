@@ -12,7 +12,7 @@ fn scb_points_main(
     let it = scb_item(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, bake.samples);
     let i = it.i;
     let k = it.k;
-    if (k >= bake.copies) { return; }
+    if (k >= scb_copies()) { return; }
     let iu = i % bake.nu;
     let iv = i / bake.nu;
     let su = f32(iu) / f32(bake.nu - 1u);

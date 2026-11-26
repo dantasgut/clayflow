@@ -26,7 +26,7 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'elements/physics/flows/PBFFlow.ts#PBFFlow': 26,
     'elements/physics/flows/SoftSurfaceFlow.ts#SoftSurfaceFlow': 12,
     'elements/physics/flows/SPHFlow.ts#SPHFlow': 24,
-    'elements/physics/flows/SurfaceColliderFlow.ts#SurfaceColliderFlow': 33,
+    'elements/physics/flows/SurfaceColliderFlow.ts#SurfaceColliderFlow': 14,
     'elements/physics/flows/XPBDFlow.ts#XPBDFlow': 20,
     'elements/raytrace/RaySceneFlow.ts#RaySceneFlow': 124,
     'elements/scene/flows/CameraFlow.ts#CameraFlow': 2,

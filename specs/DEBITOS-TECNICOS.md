@@ -41,7 +41,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **839 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **820 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -67,7 +67,7 @@ base `RenderFlow`.
 | `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 18                     |
 | `FroxelFlow`                  | `src/elements/media/FroxelFlow.ts`                      | 1                      |
 | `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 68                     |
-| `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 33                     |
+| `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 14                     |
 | `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 55                     |
 | `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 6                      |
 | `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
@@ -436,6 +436,14 @@ Corrigidos na 042 até aqui:
   tempo de cada passo e a semente (os passos da física dados, `time.stepCount`) saem do relógio da cena nos kernels;
   os parâmetros são escritos quando um evento marca (as entidades e os slots, as secundárias, a física ou a gravidade
   enviadas) ou quando as partículas do fluido no pool ou o teto de passos do relógio são outros;
+
+- **os colisores de superfície (`SurfaceColliderFlow`), de 33 para 14**: a cada quadro o estágio percorria os
+  recursos de cada colisor para saber se ele era movido por função ou hierarquia e, nos animados, remontava os tempos
+  das cópias e os parâmetros da superfície e das passadas. As cópias do quadro e o tempo de cada uma saem do relógio
+  da cena no kernel (`scb_copies`, `scb_time`); os parâmetros são escritos quando um evento marca. Por quadro fica só
+  a contagem de cópias a despachar. Duas referências regravadas: `animated/bodies` e `animated/fluid` do smoke
+  `parametricSurfaces` (o último dígito do tempo da superfície animada; os critérios físicos do caso passam e as
+  cópias por taxa de quadros são as mesmas);
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não

@@ -123,6 +123,8 @@ interface ColliderState {
     stale: boolean;
     /** Cópias a construir neste quadro (0: nada). */
     copies: number;
+    /** A superfície muda no tempo (animada, com espaço na cena, ou movida por função ou hierarquia). */
+    animated: boolean;
 }
 
 /**
@@ -156,6 +158,11 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
     private readonly warnedSteps = new Set<EntityId>();
     /** Pipeline da amostragem de cada colisor (pela função da entidade, ou a pronta), ativo ao compilar. */
     private readonly pointPipelines = new ExtensionPipelines<EntityId>();
+    /**
+     * Os parâmetros dos colliders esperam ser escritos: só um evento os marca (os slots e as entidades, um pool
+     * realocado, uma função ou uma superfície enviada, um pipeline que compilou).
+     */
+    private paramsDirty = true;
     private dirty = true;
 
     constructor(ctx: FlowContext) {
@@ -179,12 +186,14 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             to: 'idle' as const,
             run: (): void => {
                 this.dirty = true;
+                this.paramsDirty = true;
             },
         };
         const restale = {
             to: 'idle' as const,
             run: (): void => {
                 this.dirty = true;
+                this.paramsDirty = true;
                 for (const st of this.states.values()) st.stale = true;
             },
         };
@@ -226,6 +235,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                             const st = this.states.get(id);
                             if (st !== undefined) st.stale = true;
                         }
+                        this.paramsDirty = true;
                     },
                 },
                 pipelineRejected: {
@@ -374,13 +384,34 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
         this.pointPipelines.retain(ctx, present);
     }
 
-    /** Decide quem constrói neste quadro, quantas cópias e em que tempos, e escreve os parâmetros. */
+    /**
+     * Por quadro: quem constrói e quantas cópias (a superfície animada, uma por passo do quadro; a parada, uma quando
+     * marcada). Os parâmetros só quando um evento marca (`writePlan`); os tempos das cópias saem do relógio da cena no
+     * kernel.
+     */
     private plan(ctx: Ctx): void {
+        this.writePlan(ctx);
+        const steps = (ctx.bound.slots.time?.resource as Time | undefined)?.steps ?? 0;
+        for (const st of this.states.values()) {
+            const stepping = st.animated && steps > 0;
+            if (stepping && steps > st.shape.copies && !this.warnedSteps.has(st.id)) {
+                this.warnedSteps.add(st.id);
+                console.warn(
+                    `SurfaceColliderFlow: ${steps} passos no quadro e ${st.shape.copies} cópias no colisor — os `
+                        + 'passos excedentes usam a última cópia (aumente `steps` do SurfaceCollider).',
+                );
+            }
+            st.copies = stepping ? Math.min(steps, st.shape.copies) : st.stale ? 1 : 0;
+        }
+    }
+
+    /** Quando um evento marca: os parâmetros da superfície e das passadas de cada colisor. */
+    private writePlan(ctx: Ctx): void {
+        if (!this.paramsDirty) return;
+        this.paramsDirty = false;
         const { colliders, fields, spaces, worlds, functions } = ctx.bound.slots;
-        const time = ctx.bound.slots.time?.resource as Time | undefined;
         const spaced = spaces.entries.length > 0;
         for (const st of this.states.values()) {
-            st.copies = 0;
             const entry = colliders.entry(st.id);
             if (entry === undefined) continue;
             const surface = entry.get(ParametricSurface);
@@ -388,24 +419,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             const byFunction = entry.resources.some(
                 (r) => r instanceof TransformFunction || r instanceof Parent,
             );
-            const animated = surface.data.animated || spaced || byFunction;
-            const steps = time?.steps ?? 0;
-            const times: number[] = [];
-            if (animated && steps > 0) {
-                const copies = Math.min(steps, st.shape.copies);
-                if (steps > st.shape.copies && !this.warnedSteps.has(st.id)) {
-                    this.warnedSteps.add(st.id);
-                    console.warn(
-                        `SurfaceColliderFlow: ${steps} passos no quadro e ${st.shape.copies} cópias no colisor — os `
-                            + 'passos excedentes usam a última cópia (aumente `steps` do SurfaceCollider).',
-                    );
-                }
-                for (let k = 0; k < copies; k++) times.push(time!.stepTime(k) + time!.stepDt);
-            } else if (st.stale) {
-                times.push(time?.simulated ?? 0);
-            }
-            if (times.length === 0) continue;
-            st.copies = times.length;
+            st.animated = surface.data.animated || spaced || byFunction;
             const d = surface.data;
             const [u0, u1, v0, v1] = d.domain;
             const fn = functions.entry(st.id)?.get(SurfaceFunction);
@@ -423,7 +437,8 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                     u1,
                     v0,
                     v1,
-                    time: times[times.length - 1]!,
+                    // O tempo de cada cópia é o do relógio da cena (`scb_time`).
+                    time: 0,
                     h_u: Math.abs(u1 - u0) * 1e-3,
                     h_v: Math.abs(v1 - v0) * 1e-3,
                     diff_first: 0,
@@ -435,15 +450,13 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                     ],
                 }),
             );
-            const t = new Float32Array(16);
-            t.set(times);
             const s = st.shape;
             const base = {
                 nu: s.nu,
                 nv: s.nv,
                 samples: s.samples,
                 tris: s.tris,
-                copies: st.copies,
+                copies: s.copies,
                 mode: collider.data.mode,
                 nx: collider.data.nx,
                 ny: collider.data.ny,
@@ -460,10 +473,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                 pass_step: 0,
                 parity: 0,
                 margin: collider.data.margin,
-                t0: [...t.subarray(0, 4)],
-                t1: [...t.subarray(4, 8)],
-                t2: [...t.subarray(8, 12)],
-                t3: [...t.subarray(12, 16)],
+                animated: st.animated ? 1 : 0,
             };
             const regions = 2 + s.jfa.length;
             if (st.bake.reserve(regions)) this.dirty = true;
@@ -533,6 +543,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             ids: own(name('ids')),
             stale: true,
             copies: 0,
+            animated: false,
         };
     }
 
