@@ -120,7 +120,7 @@ trabalho por quadro: 669 construções em 11 estágios. O portão passou a recon
 | Fonte                                                                                                      | C aprox. | O que muda de fato a cada quadro                     |
 | ---------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------- |
 | O registro de parâmetros da simulação remontado por iteração nos 6 solvers (LCP, PBF, SPH, XPBD, FEM, MPM) | ~85      | só o tempo do campo (e o carimbo de contato, no LCP) |
-| O uniform do campo dos fluidos e as tabelas por corpo e por superfície (`FluidFieldFlow`: água)            | ~63      | o tempo e o avanço; o resto é reescrito igual        |
+| O uniform do campo dos fluidos e as tabelas por corpo e por superfície (`FluidFieldFlow`)                  | ~63      | o tempo e o avanço; o resto é reescrito igual        |
 | `SurfaceColliderFlow.plan`: por colisor, a busca nos recursos e os parâmetros do cozimento                 | ~20      | os tempos das cópias, nas superfícies animadas       |
 | `EmitterFlow.writeSteps`: quantas partículas nascem, o anel e o total emitido, na CPU                      | ~16      | tudo (é estado de simulação guardado na CPU)         |
 | `UIFlow`: a árvore da interface achatada e todos os quads empacotados e reescritos                         | 16       | nada, com a interface parada                         |
