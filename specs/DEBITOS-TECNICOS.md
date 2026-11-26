@@ -328,6 +328,41 @@ Escopo da fase (a especificar; não iniciada):
 Relação com a 042: os itens 10 e 11 do escopo dela (a imagem em movimento igual à parada; os orçamentos no perfil do
 renderizador) tocam o mesmo problema só na refração.
 
+## D7. Inventário dos algoritmos de antisserrilhado
+
+Pedido do usuário em 2026-11-26: "Registre todos algorítmos de antialiasing no markdown." Levantado por leitura do
+código (busca pelos nomes e pelos modos de `TemporalAntialiasing`); nada medido na placa para este inventário.
+
+**O que o motor tem**
+
+| Algoritmo                                 | Onde                                                                                             | O que cobre                                                                                  |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Temporal (TAA / TRAA)                     | Modo `temporal` de `TemporalAntialiasing` (o padrão); `PostFlow`                                 | A imagem final: amostra deslocada no pixel (Halton 2, 3), histórico reprojetado com rejeição |
+| Acumulação                                | Modo `accumulate`                                                                                | Imagem parada: média de todos os quadros desde o último corte, sem rejeição                  |
+| MSAA 4×                                   | Modo `msaa`                                                                                      | Só a borda da geometria desenhada                                                            |
+| Cobertura por alfa (alpha to coverage)    | `ForwardFlow`, só no desenho de arame com MSAA                                                   | A borda das linhas                                                                           |
+| Antisserrilhado especular                 | `bsdf_specular_aa`, `closure_specular_aa` (alarga a rugosidade pela variância da normal na tela) | O brilho especular que pisca em normais de alta frequência                                   |
+| Filtragem de imagens (mips e anisotropia) | `SamplerShape`                                                                                   | Imagens aplicadas em superfície vistas de longe ou de raspão                                 |
+| Filtros temporais por algoritmo           | Névoa, nuvens, iluminação global, refração, sombra de área, cáusticas                            | O resultado de cada um, cada qual com a sua sequência e o seu acúmulo (D5)                   |
+
+**O que o motor não tem**
+
+| Algoritmo                                                | Estado                                                                                          |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| FXAA                                                     | Sem código. Citado só num comentário (`PostProcessEffect.ts`) e na spec 011, que o remete à 014 |
+| SMAA (e as variantes T2x, S2x, 4x)                       | Sem código nem menção                                                                           |
+| MLAA, CMAA                                               | Sem código nem menção                                                                           |
+| Superamostragem (SSAA) e escala de resolução             | Sem código: o quadro é sempre calculado na resolução do alvo                                    |
+| Ampliação temporal (o equivalente de TSR / FSR 2 / DLSS) | Sem código                                                                                      |
+| MSAA com outras contagens (2×, 8×) e MSAA + temporal     | Sem código: o MSAA é fixo em 4 amostras e exclui o modo temporal                                |
+| Cobertura por alfa nos materiais com recorte             | Sem código: só o arame usa                                                                      |
+| Peça comum para os algoritmos temporais                  | Não existe (D6)                                                                                 |
+
+O MSAA e os filtros de borda por imagem (FXAA, SMAA, MLAA, CMAA) não alcançam o que é calculado por pixel fora do
+desenho (refração traçada, névoa, nuvens, sombra de área): para esses só o caminho temporal serve, o que é o assunto
+do D5 e do D6. Entram na fase do D6, a especificar: decidir quais dos ausentes o motor adota (um filtro de borda por
+imagem para o modo sem histórico; a ampliação temporal) e conferir se a spec 014 já prevê o FXAA.
+
 ## D2. Código repetido sem reuso
 
 **Regra**: o que já existe se reusa; capacidade nova só quando não há equivalente.
