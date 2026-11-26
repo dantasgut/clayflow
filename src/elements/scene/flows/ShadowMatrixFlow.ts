@@ -100,6 +100,8 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
     private count = 0;
     /** Os parâmetros esperam escrita: só os eventos os marcam (a lista, a câmera, a tela, o antisserrilhado). */
     private paramsDirty = true;
+    /** A continuidade da série escrita nos parâmetros (a fatia anterior gravada no quadro imediatamente anterior). */
+    private writtenContinuous = false;
     /** Há câmera ativa (o pipeline com a câmera, quando pronto) e ele já foi pedido. */
     private hasCamera = false;
     private cameraPrepared = false;
@@ -167,8 +169,11 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        // Nada por quadro: a posição da sequência, a lente da câmera e a continuidade da série são
-                        // da GPU (`shadow_matrix.wgsl`); aqui só o que um evento marcou.
+                        // Nada por quadro: a posição da sequência e a lente da câmera são da GPU
+                        // (`shadow_matrix.wgsl`); aqui só o que um evento marcou e a continuidade da série, que a
+                        // própria série temporal guarda (a idade da fatia anterior), reescrita quando muda.
+                        if ((c.bound.slots.matrices.age(1) === 1) !== this.writtenContinuous)
+                            this.paramsDirty = true;
                         if (this.paramsDirty) this.writeParams(c);
                     },
                 },
@@ -216,6 +221,7 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
             this.cameraPrepared = true;
         }
         const aa = ctx.bound.slots.antialiasing?.resource as TemporalAntialiasing | undefined;
+        this.writtenContinuous = ctx.bound.slots.matrices.age(1) === 1;
         this.resources.writeNow(
             this.work,
             'shadow_matrix_params',
@@ -224,6 +230,7 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
                 count: this.count,
                 sequence: aa?.jitters === true ? Math.max(1, aa.data.sequence) : 0,
                 canvas_height: this.core.canvasSize()?.height ?? 1,
+                continuous: this.writtenContinuous ? 1 : 0,
             }),
         );
     }

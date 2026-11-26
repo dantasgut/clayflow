@@ -172,7 +172,9 @@ Corrigidos na 042 até aqui:
   das partículas e do pós (51 shaders);
 - a matriz de sombra (`ShadowMatrixFlow`), de 19 para 0: a posição da sequência da amostra (Halton pelo quadro do
   relógio), a lente da câmera (o plano distante e o pixel, dos parâmetros dela e da altura do alvo) e a continuidade da
-  série (um carimbo do quadro no próprio referencial) calculadas no kernel; os parâmetros escritos só em evento. A
+  série (a idade que a própria série temporal guarda, num bit dos parâmetros reescrito só quando muda — o carimbo de
+  quadro que chegou a ficar no referencial era uma contagem paralela à da série e saiu) no kernel; os parâmetros
+  escritos só em evento. A
   sequência de Halton passou a ser uma só (`sample_halton`, em `sampling.wgsl`), usada também pela câmera;
 - os pedidos de sombra (`ShadowRequestFlow`), de 12 para 0: as vistas vivas e os parâmetros refeitos só por evento (o
   pool dos mapas ou o atlas enviados, um recurso que entra ou sai, um pool realocado) e a profundidade religada só

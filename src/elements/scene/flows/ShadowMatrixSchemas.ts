@@ -19,7 +19,8 @@ export const ShadowMatrixInstanceSchema = new StructSchema('ShadowMatrixInstance
  * Parâmetros do estágio, escritos só por evento: início e tamanho da lista, quantas posições tem a sequência da amostra
  * (0 sem o antisserrilhado temporal nem a acumulação: sem rotação da penumbra nem deslocamento dentro do texel) e a
  * altura do alvo em pixels (o pixel da câmera para o nível das vistas em perspectiva pela resolução na tela, spec 013).
- * A posição da sequência no quadro, a lente da câmera e a continuidade da série são da GPU (`shadow_matrix.wgsl`).
+ * E a continuidade da série dos referenciais (`continuous`): a idade que a série temporal guarda, reescrita só quando
+ * muda. A posição da sequência no quadro e a lente da câmera são da GPU (`shadow_matrix.wgsl`).
  */
 export const ShadowMatrixParamsSchema = new StructSchema(
     'ShadowMatrixParams',
@@ -28,6 +29,11 @@ export const ShadowMatrixParamsSchema = new StructSchema(
         count: FieldType.u32,
         sequence: FieldType.u32,
         canvas_height: FieldType.f32,
+        /** O referencial do quadro anterior foi gravado no quadro imediatamente anterior (a idade da série temporal). */
+        continuous: FieldType.u32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
+        _pad2: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

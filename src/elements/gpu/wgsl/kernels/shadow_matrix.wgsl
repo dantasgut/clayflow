@@ -5,7 +5,7 @@
 // faixa de profundidade de uma página (o plano distante) e a sequência do antisserrilhado (a rotação da penumbra e o
 // deslocamento das amostras dentro do texel). O referencial do quadro anterior (atraso 1 da série) diz se o cache das
 // páginas vale: a luz na direção do cache (até `SHADOW_CACHE_TURN`), o primeiro nível, as páginas por nível e o atlas
-// iguais, e a série contínua (o carimbo do quadro no referencial, `stamp`) — senão `direction.w` = 1 e o estágio de sombra recomeça as páginas. Enquanto vale, o
+// iguais, e a série contínua (a idade dela, em `shadow_params.continuous`) — senão `direction.w` = 1 e o estágio de sombra recomeça as páginas. Enquanto vale, o
 // referencial é o da direção do cache.
 // A vista no atlas único (spec 013): o mapa traz o índice da faixa dele (`view`) e o atlas, as faixas (`shadow_atlas_params`);
 // o referencial leva a primeira palavra da tabela e dos pedidos da vista e a das páginas físicas. A faixa ou o
@@ -36,9 +36,9 @@ fn shadow_matrix_sample() -> vec4f {
     return vec4f(cos(angle), sin(angle), sample_halton(i, 5u) - 0.5, sample_halton(i, 7u) - 0.5);
 }
 
-/** O referencial do quadro anterior foi gravado no quadro imediatamente anterior (a série contínua)? */
-fn shadow_matrix_continues(previous: ShadowMatrix) -> bool {
-    return previous.stamp == time.frame + 1u;
+/** O referencial do quadro anterior foi gravado no quadro imediatamente anterior? A série temporal é quem diz. */
+fn shadow_matrix_continues() -> bool {
+    return shadow_params.continuous == 1u;
 }
 
 /**
@@ -69,7 +69,7 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     // acumula desvio quadro a quadro — passado o limiar desde ela (`SHADOW_CACHE_TURN`), o cache recomeça com a direção
     // de agora.
     let turn = light - previous.cacheDirection.xyz;
-    let same = shadow_matrix_continues(previous)
+    let same = shadow_matrix_continues()
         && dot(turn, turn) < SHADOW_CACHE_TURN * SHADOW_CACHE_TURN
         && previous.firstLevelRadius == map.firstLevelRadius
         && previous.pagesPerLevel == map.pagesPerLevel
@@ -118,7 +118,6 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     m.far = 0.0;
     m.eye = vec4f(eye, lens.z);
     m.pixel = lens.y;
-    m.stamp = time.frame + 2u;
     m.views = 1u;
     m.stripWords = shadow_atlas_params.stripTableWords;
     shadow_matrices[r.shadowSlot] = m;
@@ -153,7 +152,7 @@ fn shadow_matrix_local(
     let far = select(max(lens.x, 1.0e-3), emitter.range, emitter.range > 0.0);
     let near = far * SHADOW_LOCAL_NEAR;
     let views = select(6u, 1u, spot);
-    let same = shadow_matrix_continues(previous)
+    let same = shadow_matrix_continues()
         && previous.kind == 1u
         && all(previous.origin == vec4f(origin, tan_half))
         && all(previous.cacheDirection.xyz == axis)
@@ -192,7 +191,6 @@ fn shadow_matrix_local(
     m.far = far;
     m.eye = vec4f(eye, lens.z);
     m.pixel = lens.y;
-    m.stamp = time.frame + 2u;
     m.views = views;
     m.stripWords = shadow_atlas_params.stripTableWords;
     return m;

@@ -180,6 +180,38 @@ describe('ShadowMap', () => {
         expect(source).toContain('sample_halton(i, 5u) - 0.5, sample_halton(i, 7u) - 0.5');
     });
 
+    it('a continuidade da série dos referenciais é a idade que a série guarda: escrita quando muda, sem carimbo no registro', async () => {
+        // Arrange
+        const s = await renderScene();
+        registerStages(s.scene, { shadow: true });
+        s.scene.world.insert(new DirectionalLight({ direction: [0, -1, 0, 0], castShadow: true }));
+        s.scene.world.insert(new BoxGeometry().add(new Transform()));
+        const continuous = (): number[] =>
+            vi
+                .mocked(s.core.write)
+                .mock.calls.filter(([spec]) => discOf(spec).startsWith('shadow_matrix_params:'))
+                .map(([, data]) => {
+                    const u32 = new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4);
+                    return u32[ShadowMatrixParamsSchema.offsetOf('continuous') / 4]!;
+                });
+
+        // Act
+        for (let i = 0; i < 8; i++) s.step();
+        const sent = continuous();
+
+        // Assert: começa interrompida, passa a contínua e não é reescrita depois.
+        expect(sent[0]).toBe(0);
+        expect(sent.at(-1)).toBe(1);
+        expect(sent.length).toBeLessThan(8);
+        expect([...ShadowMap.matrixSchema.fields.keys()]).not.toContain('stamp');
+        const source = shadowMatrix.camera.requires
+            .map((m) => m.source ?? '')
+            .concat(shadowMatrix.camera.source ?? '')
+            .join('\n');
+        expect(source).toContain('return shadow_params.continuous == 1u;');
+        expect(source).not.toContain('stamp');
+    });
+
     it('sem o deslocamento da amostra (msaa), nenhuma sequência: a grade e o padrão parados', async () => {
         const sent = await sequences('msaa', 5);
         expect(sent.length).toBeGreaterThan(0);
