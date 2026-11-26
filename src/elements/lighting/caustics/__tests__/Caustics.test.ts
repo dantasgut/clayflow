@@ -1,8 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import {
-    discOf,
-    renderScene,
-} from '../../../../presentation/flows/__tests__/helpers/renderHarness';
+import { describe, expect, it } from 'vitest';
+import { renderScene } from '../../../../presentation/flows/__tests__/helpers/renderHarness';
 import { registerPresentationDefaults } from '../../../../presentation/flows/defaults';
 import { composeWgsl } from '../../../../scene/shaders/composeWgsl';
 import { BoxGeometry } from '../../../geometry/BoxGeometry';
@@ -15,7 +12,6 @@ import { giProbeTrace } from '../../shaders';
 import { Caustics } from '../Caustics';
 import { CAUSTICS_BUFFER_WORDS, CAUSTICS_SLOTS } from '../schemas';
 import {
-    causticsGate,
     causticsInstances,
     causticsLight,
     causticsRayLight,
@@ -166,56 +162,6 @@ describe('Caustics (spec 034, T067c)', () => {
         );
     });
 
-    it('o intervalo das emissões é decidido na GPU: a CPU grava os mesmos comandos todo quadro e só escreve o intervalo quando muda', async () => {
-        // Arrange
-        const s = await renderScene();
-        registerPresentationDefaults(s.scene.flows, {
-            world: s.scene.world,
-            events: s.scene.events,
-        });
-        const world = s.scene.world;
-        world.insert(new Camera().add(new Transform({ position: [0, 1, 5, 1] })));
-        world.insert(new DirectionalLight({ direction: [0, -1, 0, 0] }));
-        world.insert(
-            new BoxGeometry()
-                .add(new StandardMaterial({ metallic: 1, roughness: 0.05 }))
-                .add(new Transform()),
-        );
-        // A estrutura de raios entra com a iluminação global.
-        world.insert(new GlobalIllumination({ quality: 'low' }));
-        world.insert(new Caustics({ photons: 65_536, interval: 4 }));
-        for (let i = 0; i < 4; i++) s.step();
-        const calls = vi.mocked(s.core.write).mock.calls;
-        const gate = (from: number): number[][] =>
-            calls
-                .slice(from)
-                .filter(([spec]) => discOf(spec).startsWith('caustics_gate_params'))
-                .map(([, data]) => [
-                    ...new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4),
-                ]);
-        const written = gate(0);
-        const from = calls.length;
-
-        // Act
-        const passes: number[] = [];
-        for (let i = 0; i < 8; i++) {
-            s.step();
-            passes.push(s.computes().filter((c) => c === 'CausticsFlow').length);
-        }
-
-        // Assert: o passe é gravado em todo quadro (o portão decide na GPU) e os parâmetros dele não são reescritos.
-        expect(passes).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
-        expect(written.at(-1)![0]).toBe(4);
-        expect(written.at(-1)![2]).toBe(CAUSTICS_SLOTS);
-        expect(gate(from)).toEqual([]);
-        expect(causticsGate.source).toContain(
-            'let open = interval <= 1u || time.frame % interval == 0u;',
-        );
-        expect(causticsGate.source).toContain(
-            'let groups = select(0u, (invocations + WORKGROUP_SIZE - 1u) / WORKGROUP_SIZE, open);',
-        );
-    });
-
     it('o estágio: um passe por quadro ligado, nenhum desligado; a GI sabe das cáusticas ativas', async () => {
         const s = await renderScene();
         registerPresentationDefaults(s.scene.flows, {
@@ -249,5 +195,46 @@ describe('Caustics (spec 034, T067c)', () => {
         s.step();
         expect(params().counts[2]).toBe(0);
         expect(bounces()[3]).toBe(0);
+    });
+
+    it('o intervalo das emissões é o estado do estágio: um quadro emite, os seguintes esperam, pelo relógio da cena', async () => {
+        // Arrange
+        const s = await renderScene();
+        registerPresentationDefaults(s.scene.flows, {
+            world: s.scene.world,
+            events: s.scene.events,
+        });
+        const world = s.scene.world;
+        world.insert(new Camera().add(new Transform({ position: [0, 1, 5, 1] })));
+        world.insert(new DirectionalLight({ direction: [0, -1, 0, 0] }));
+        world.insert(
+            new BoxGeometry()
+                .add(new StandardMaterial({ metallic: 1, roughness: 0.05 }))
+                .add(new Transform()),
+        );
+        // A estrutura de raios entra com a iluminação global.
+        world.insert(new GlobalIllumination({ quality: 'low' }));
+        const caustics = new Caustics({ photons: 65_536, interval: 4 });
+        world.insert(caustics);
+        const passes = (frames: number): number[] => {
+            const out: number[] = [];
+            for (let i = 0; i < frames; i++) {
+                s.step();
+                out.push(s.computes().filter((c) => c === 'CausticsFlow').length);
+            }
+            return out;
+        };
+        // O primeiro quadro que emite fecha a preparação.
+        while (passes(1)[0] === 0);
+
+        // Act
+        const spaced = passes(12);
+        caustics.interval = 1;
+        passes(4);
+        const every = passes(4);
+
+        // Assert: um passe a cada 4 quadros; com intervalo 1, em todo quadro.
+        expect(spaced).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]);
+        expect(every).toEqual([1, 1, 1, 1]);
     });
 });

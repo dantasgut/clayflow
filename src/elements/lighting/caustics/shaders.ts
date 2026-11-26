@@ -20,10 +20,9 @@ import causticsInstancesSource from '../../gpu/wgsl/caustics/caustics_instances.
 import causticsCommonSource from '../../gpu/wgsl/caustics/caustics_common.wgsl?raw';
 import causticsGatherSource from '../../gpu/wgsl/caustics/caustics_gather.wgsl?raw';
 import causticsTraceSource from '../../gpu/wgsl/caustics/caustics_trace.wgsl?raw';
-import causticsGateSource from '../../gpu/wgsl/caustics/caustics_gate.wgsl?raw';
 import causticsResolveSource from '../../gpu/wgsl/caustics/caustics_resolve.wgsl?raw';
 import causticsLightSource from '../../gpu/wgsl/caustics/caustics_light.wgsl?raw';
-import { CausticsGateParamsSchema, CausticsPhotonSchema, CausticsSchema } from './schemas';
+import { CausticsPhotonSchema, CausticsSchema } from './schemas';
 
 // Módulos das cáusticas (spec 034, T067c): o hash dos fótons (do recurso `Caustics`), os fótons, o acúmulo e as
 // contribuições ao desenho.
@@ -100,32 +99,9 @@ export const causticsResources = Object.freeze({
         frequency: 'stage',
         provider: 'private',
     }),
-    /** O portão das emissões: o intervalo e as invocações de cada passe (escritos por evento). */
-    gateParams: wgslResource({
-        name: 'caustics_gate_params',
-        binding: { uniform: true },
-        type: { schema: CausticsGateParamsSchema },
-        frequency: 'stage',
-        provider: 'private',
-    }),
-    /** Os argumentos de despacho de todos os passes do quadro, gravados pelo portão (`caustics_gate.wgsl`). */
-    gate: wgslResource({
-        name: 'caustics_gate',
-        binding: { storage: 'read_write' },
-        type: { wgsl: 'u32', array: true },
-        frequency: 'stage',
-        provider: 'private',
-    }),
 });
 
 const R = causticsResources;
-
-/** O portão das emissões: os argumentos de despacho do quadro pelo relógio da cena e pelo intervalo. */
-export const causticsGate = wgslModule({
-    name: 'caustics_gate_kernel',
-    source: causticsGateSource,
-    requires: [WORKGROUP_SIZE.module, timeResource, R.gateParams, R.gate],
-});
 
 /** O que faz cáustica (transmissão lisa, metal liso): os fótons e a coleta da luz rebatida (a GI). */
 export const causticsCapable = wgslModule({

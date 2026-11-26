@@ -118,7 +118,7 @@ por quadro, num lugar só — o uniform `Time`, que desde a 042 leva também o q
 | `CameraFlow`                        | `src/elements/scene/flows/CameraFlow.ts:218-229`, `338-391`                                                      | Percorre as câmeras; contador de quadros; a sequência de Halton; chave de texto; escrita todo quadro                                                                                            | câmeras                                 |
 | `ProbeFlow`                         | `src/elements/lighting/ProbeFlow.ts` (`dispatch`)                                                                | Os dois laços que gravam comandos (os três passes do filtro; um despacho por classe de material na onda de raios) e o repasse de 4 bytes da contagem de quadros da série das sondas             | passes do filtro, classes de material   |
 | `RefractionFlow`                    | `src/elements/lighting/refraction/RefractionFlow.ts` (`writeParams`, `measureQueue`, `syncPaths`, `syncEnds`)    | Contador de quadros; a borda do corte de câmera; a leitura de volta da fila e das rodadas para dimensionar o quadro seguinte                                                                    | constante                               |
-| `CausticsFlow`                      | `src/elements/lighting/caustics/CausticsFlow.ts` (`dispatch`)                                                    | Os laços dos passes (rebotes × blocos de fótons), a conferência da prontidão dos kernels e o resto do quadro do relógio pelo intervalo das emissões                                             | rebotes, blocos, kernels                |
+| `CausticsFlow`                      | `src/elements/lighting/caustics/CausticsFlow.ts` (`dispatch`)                                                    | Os laços dos passes (rebotes × blocos de fótons), a conferência da prontidão dos kernels                                                                                                        | rebotes, blocos, kernels                |
 | `PostFlow`                          | `src/presentation/flows/PostFlow.ts:561-583`, `736-757`, `786-789`                                               | Escrita incondicional da apresentação, de cada efeito e do antisserrilhado; religação sem comparar                                                                                              | efeitos                                 |
 | `UIFlow`                            | `src/presentation/flows/UIFlow.ts:158-162`                                                                       | Achata a árvore da interface e envia todo quadro                                                                                                                                                | elementos                               |
 | `DiffuseFlow`, `PBFFlow`, `LCPFlow` | `DiffuseFlow.ts:387-466`; `PBFFlow.ts:333-413`; `LCPFlow.ts:831-900`                                             | Os parâmetros inteiros por iteração, quase todos constantes                                                                                                                                     | corpos × passos                         |
@@ -279,11 +279,11 @@ Corrigidos na 042 até aqui:
   pelos kernels (`time.frame`, `time.simulated`) — saíram o contador de emissões e o de quadros guardados na CPU; os
   parâmetros só com o que vem da cena, escritos quando mudam (o envio deles a cada quadro também acordava o estágio das
   sondas todo quadro); as ligações, os tamanhos e o plano por evento. Restam os laços dos passes (item M1), a
-  conferência da prontidão (item M2). O intervalo das emissões (`interval`) é decidido na GPU: o kernel
-  `caustics_gate.wgsl` grava os argumentos de despacho de todos os passes pelo relógio da cena (zero grupos fora do
-  quadro da emissão) e a CPU grava sempre os mesmos comandos, por despacho indireto. **Custo conhecido**: o quadro sem
-  emissão deixou de custar zero — com 1 048 576 fótons são perto de mil despachos vazios, ~2 ms (intervalo 8: 7,4 ms
-  por quadro medidos contra 5,1 ms do ideal; intervalo 1: igual a antes). Só cai com o item M1;
+  conferência da prontidão (item M2). O intervalo das emissões (`interval`) é o estado do estágio (`emit` ou
+  `hold`), mudado pela tabela de transições: enviado o quadro da emissão, o estágio pede a espera ao relógio da cena
+  (`ctx.timer`) e não grava nada até ela vencer. Uma primeira versão (registro `a355cd7b`) decidia o intervalo num
+  kernel e a CPU gravava sempre todos os passes, com ~2 ms de despachos vazios por quadro sem emissão: era
+  gerenciamento, e foi desfeita (com intervalo 4 e 1 048 576 fótons, 10,0 ms por quadro contra 38,9 ms com intervalo 1);
 - **um defeito meu corrigido nos planos de despacho** (sombra por páginas, luz das nuvens, sondas, refração,
   cáusticas): eu guardava no plano os pipelines prontos, e o motor não avisa quando um deixa de estar pronto nem
   quando o objeto é trocado. O plano agora guarda só os nomes e as contagens, e o `dispatch` busca e confere a cada

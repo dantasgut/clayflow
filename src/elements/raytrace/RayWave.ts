@@ -236,34 +236,20 @@ export class RayWave implements WorkPart {
         return true;
     }
 
-    /**
-     * Zera as contagens (antes do traçado da rodada). Com `gate`, despacha os grupos lidos dele (argumentos indiretos que
-     * quem traça gravou na GPU para `resetInvocations()` invocações; nenhum, com o quadro sem traçado).
-     */
-    reset(
-        pass: ComputePass,
-        bound: BoundFlow,
-        gate?: { readonly args: IndirectBufferSpec; readonly at: number },
-    ): void {
+    /** Zera as contagens (antes do traçado da rodada). */
+    reset(pass: ComputePass, bound: BoundFlow): void {
         const p = bound.pipelines.get(this.resetId) as Compute;
         pass.bind.setPipeline(p.spec);
         p.bindTo(pass.bind);
-        if (gate === undefined) pass.dispatch.invocations(this.resetCount, WORKGROUP_SIZE.value);
-        else pass.dispatch.workgroupsIndirect(gate.args, gate.at);
-    }
-
-    /** Invocações do zeramento das contagens (para quem grava os argumentos indiretos dele). */
-    resetInvocations(): number {
-        return this.resetCount;
+        pass.dispatch.invocations(this.resetCount, WORKGROUP_SIZE.value);
     }
 
     /**
      * Depois do traçado da rodada: as faixas, o espalhamento e o material de cada classe (o kernel dela pronto, senão o
      * das constantes). Com `groups`, o espalhamento e o material despacham os grupos lidos dele (argumentos indiretos que
-     * quem traça gravou na GPU pelos raios da rodada; nenhum, sem raio) em vez da grade inteira; com `scanAt` também, as
-     * faixas despacham o grupo do byte `scanAt` dele (um, ou nenhum com o quadro sem traçado).
+     * quem traça gravou na GPU pelos raios da rodada; nenhum, sem raio) em vez da grade inteira.
      */
-    shade(pass: ComputePass, bound: BoundFlow, groups?: IndirectBufferSpec, scanAt?: number): void {
+    shade(pass: ComputePass, bound: BoundFlow, groups?: IndirectBufferSpec): void {
         const grid = (): void => {
             if (groups === undefined)
                 pass.dispatch.invocations(this.gridCount, WORKGROUP_SIZE.value);
@@ -272,8 +258,7 @@ export class RayWave implements WorkPart {
         const scan = bound.pipelines.get(this.scanId) as Compute;
         pass.bind.setPipeline(scan.spec);
         scan.bindTo(pass.bind);
-        if (groups === undefined || scanAt === undefined) pass.dispatch.workgroups(1);
-        else pass.dispatch.workgroupsIndirect(groups, scanAt);
+        pass.dispatch.workgroups(1);
         const scatter = bound.pipelines.get(this.scatterId) as Compute;
         pass.bind.setPipeline(scatter.spec);
         scatter.bindTo(pass.bind);

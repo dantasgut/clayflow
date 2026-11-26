@@ -32,28 +32,6 @@ export const CausticsSchema = new StructSchema(
 /** Palavra de 32 bits (o tamanho do descritor do hash). */
 export const CausticsWordSchema = new StructSchema('CausticsWord', { value: FieldType.u32 });
 
-/**
- * Os parâmetros do portão das emissões (`caustics_gate.wgsl`), escritos por evento: (o intervalo das emissões em
- * quadros, o teto de grupos por eixo do adaptador, os baldes do hash, o zeramento da onda) e as invocações dos passes (o passo de grade
- * da onda, as instâncias da estrutura de raios, os fótons, as vagas da fila).
- */
-export const CausticsGateParamsSchema = new StructSchema(
-    'CausticsGateParams',
-    { head: FieldType.vec4u, counts: FieldType.vec4u },
-    { addressSpace: 'uniform' },
-);
-/** Registros dos argumentos de despacho do portão (quatro palavras cada) e o byte de cada um. */
-export const CAUSTICS_GATE_RECORDS = 7;
-export const CAUSTICS_GATE = Object.freeze({
-    grid: 0,
-    one: 16,
-    instances: 32,
-    photons: 48,
-    slots: 64,
-    hash: 80,
-    waveReset: 96,
-});
-
 /** Rebotes dos fótons: as rodadas da onda (cada uma traça, avalia o material e segue os fótons vivos). */
 export const CAUSTICS_BOUNCES = 6;
 

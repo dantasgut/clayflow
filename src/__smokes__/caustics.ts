@@ -303,7 +303,7 @@ async function caseEngine(): Promise<void> {
     renderer.caustics.cellSize = cellSize;
     renderer.caustics.photons = photons;
     const caustics = renderer.causticsResource;
-    // `interval=`: uma emissão a cada tantos quadros (o portão das emissões, decidido na GPU pelo relógio da cena);
+    // `interval=`: uma emissão a cada tantos quadros (o estado do estágio das cáusticas, pelo relógio da cena);
     // a imagem parada é a mesma, pela média móvel do hash.
     const interval = Number(query.get('interval') ?? '1');
     if (interval > 1) caustics.interval = interval;
