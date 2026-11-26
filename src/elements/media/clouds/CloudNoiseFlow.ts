@@ -143,6 +143,8 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
     /** O registro do quadro (escrito pelo kernel) e o uniforme para onde ele é copiado. */
     private frame: AnyBufferSpec | undefined;
     private target: AnyBufferSpec | undefined;
+    /** O uniforme dos shaders que já recebeu o que vem da cena (antes do primeiro registro do kernel). */
+    private seeded: AnyBufferSpec | undefined;
     /** Os cancelamentos das escutas do barramento. */
     private readonly offs: readonly (() => void)[];
 
@@ -418,11 +420,15 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
         if (text === this.written) return;
         this.written = text;
         d.params = [record];
-        // Na GPU já neste quadro (o envio da camada é do quadro seguinte): a entrada do kernel e, até o primeiro
-        // registro dele chegar, o uniforme dos shaders com o que vem da cena.
+        // Na GPU já neste quadro (o envio da camada é do quadro seguinte): a entrada do kernel.
         const bytes = CloudSchema.pack(record);
         this.resources.writeNow(cloud, 'params', bytes);
-        this.resources.writeNow(cloud, 'frameParams', bytes);
+        // O uniforme dos shaders só antes do primeiro registro do kernel (sem isso, zerado): depois, quem lê antes deste
+        // estágio no quadro (a tabela aérea do céu) segue com o registro do quadro anterior, inteiro.
+        if (this.target !== this.seeded) {
+            this.seeded = this.target;
+            this.resources.writeNow(cloud, 'frameParams', bytes);
+        }
     }
 
     /**
