@@ -76,6 +76,11 @@ O caso `glint` entrou falhando por uma regressão da retomada da 011, achada por
 toda cena passava os primeiros 12 quadros na reconstrução no lugar do valor exato. Corrigido na 042 (o primeiro
 retrato não é mudança): 0,021 % de vagalumes, como antes do `e05490e3`.
 
+Depois do estado das fontes (T011–T015, a refração e a GI lendo o detector único): `refraction` `sphere` 0,72 % e
+`glint` 0,021 % de vagalumes; `globalIllumination` `cornell` 0,0–0,6 % por região; `lighting` `rect-travel` 0,57 %.
+A vitrine das gemas no app: 20 quadros por segundo, sem erro de shader, a imagem com a luz girando como antes da fase
+(as facetas firmes; o pente e os pontos coloridos seguem, para as fases 5 e 6).
+
 O caso `rect-travel` do `lighting` alargava a luz escrevendo em `cones`; passou a escrever em `source`.
 
 ## Tetos de valor (T005)

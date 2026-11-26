@@ -170,7 +170,13 @@ declaradas, e é medida antes de ligar por padrão.
 
 **Decisão**: o Resource `LightState` — a contagem, a lista compacta das fontes visíveis, e por fonte o quadro da
 última mudança — calculado na GPU por um Flow, com o retrato anterior numa série 037. Compara todos os campos
-(também `source` e `cones`). `gi_change` e `refraction_lights_track` passam a lê-lo; as contagens próprias saem.
+(também `source` e `cones`). `gi_change` e `refraction_lights_track` passam a lê-lo.
+
+**Feito (fase 2)**: a série `LightState.state` (duas fatias) com dois retratos por luz — a folga fina (0,5 %, 0,02°,
+1 mm: o que muda a imagem; a refração a usa) e a larga (3 %, 1°, 1 cm: a que a GI já usava, para não abrir a resposta
+dela com o sol que anda devagar). **A contagem**: a origem já era uma (`poolCount('Light')` da C2); as cópias no
+uniform de cada sistema ficam, porque lê-la da série custaria uma ligação de storage em kernels que estão em 8–9 de 10. O detector da sombra de área (uma chave de texto por luz montada na CPU a cada quadro, em `AreaShadowFlow.ts`)
+sai na T051.
 
 ### R11 — Uma fase e uma luz no meio
 
