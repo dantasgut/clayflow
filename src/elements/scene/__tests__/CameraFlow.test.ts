@@ -92,6 +92,31 @@ describe('CameraFlow — deslocamento da amostra (spec 034; na GPU desde a spec 
         },
     );
 
+    it('o modo do antisserrilhado trocado em execução reescreve a sequência no quadro seguinte', async () => {
+        // Arrange
+        const s = await renderScene();
+        registerStages(s.scene, {});
+        const aa = new TemporalAntialiasing({ mode: 'temporal', sequence: 8 });
+        s.scene.world.insert(aa);
+        s.scene.world.insert(new Camera().add(new Transform({ position: [0, 0, 5, 1] })));
+        for (let frame = 0; frame < 3; frame++) s.step();
+        expect(lastParam(s, 'sequence', 'u32')).toBe(8);
+
+        // Act
+        aa.mode = 'msaa';
+        s.step();
+
+        // Assert
+        expect(lastParam(s, 'sequence', 'u32')).toBe(0);
+
+        // Act
+        aa.mode = 'accumulate';
+        s.step();
+
+        // Assert
+        expect(lastParam(s, 'sequence', 'u32')).toBe(8);
+    });
+
     it('o kernel tira o deslocamento de Halton (2, 3) dos quadros desde o corte, guardados nas matrizes', () => {
         // Assert: o que o kernel faz.
         expect(cameraCompose.source).toContain('let i = n % compose.sequence + 1u;');

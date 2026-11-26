@@ -143,8 +143,8 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
             work: slot.work(() => work),
         };
-        // O modo ou a sequência do antisserrilhado mudou: os parâmetros são reescritos.
-        this.offAntialiasing = ctx.events.on('resourceDirty', (e) => {
+        // O antisserrilhado da cena foi enviado (o modo ou a sequência mudou): os parâmetros são reescritos.
+        this.offAntialiasing = ctx.events.on('resourceReady', (e) => {
             if (e.payload.resource instanceof TemporalAntialiasing) this.paramsDirty = true;
         });
         const changed = {

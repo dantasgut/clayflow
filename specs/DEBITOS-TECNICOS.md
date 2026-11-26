@@ -29,9 +29,9 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **46 processam na CPU por quadro**, somando **3018 construções** (eram 3203 antes das
+50 estágios lidos; **45 processam na CPU por quadro**, somando **3006 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
-`LightStateFlow`, `ShadowMatrixFlow`, `DebugFlow` e a base `RenderFlow`.
+`LightStateFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `DebugFlow` e a base `RenderFlow`.
 
 | Estágio                       | Arquivo                                                 | Construções por quadro |
 | ----------------------------- | ------------------------------------------------------- | ---------------------- |
@@ -62,7 +62,6 @@ primeiras correções; o que só roda quando um evento marcou o estágio — `if
 | `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
 | `SkyFlow`                     | `src/elements/scene/sky/SkyFlow.ts`                     | 18                     |
 | `AreaShadowFlow`              | `src/presentation/flows/AreaShadowFlow.ts`              | 17                     |
-| `ShadowRequestFlow`           | `src/presentation/flows/ShadowRequestFlow.ts`           | 12                     |
 | `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 12                     |
 | `RefractionDenoiseFlow`       | `src/presentation/flows/RefractionDenoiseFlow.ts`       | 12                     |
 | `TransformFlow`               | `src/elements/scene/flows/TransformFlow.ts`             | 11                     |
@@ -119,7 +118,6 @@ por quadro, num lugar só — o uniform `Time`, que desde a 042 leva também o q
 | `CameraFlow`                        | `src/elements/scene/flows/CameraFlow.ts:218-229`, `338-391`                                                                                   | Percorre as câmeras; contador de quadros; a sequência de Halton; chave de texto; escrita todo quadro                                                                                                    | câmeras                                    |
 | `ProbeFlow`                         | `src/elements/lighting/ProbeFlow.ts:348-350`, `628-726`, `823-942`                                                                            | As cascatas recentradas pela posição da câmera lida na CPU; a rotação do quadro; os passos do filtro (constantes) reenviados                                                                            | constante                                  |
 | `SkyFlow`                           | `src/elements/scene/sky/SkyFlow.ts:140-194`                                                                                                   | Copia do sol a direção, a iluminância e o slot; compara a atmosfera em texto                                                                                                                            | constante                                  |
-| `ShadowRequestFlow`                 | `src/presentation/flows/ShadowRequestFlow.ts:150-174`                                                                                         | A lista das vistas, um mapa e `JSON.stringify`                                                                                                                                                          | vistas                                     |
 | `RefractionFlow`                    | `src/elements/lighting/refraction/RefractionFlow.ts` (`writeParams`, `measureQueue`, `syncPaths`, `syncEnds`)                                 | Contador de quadros; a borda do corte de câmera; a leitura de volta da fila e das rodadas para dimensionar o quadro seguinte                                                                            | constante                                  |
 | `CausticsFlow`                      | `src/elements/lighting/caustics/CausticsFlow.ts:197`, `250`, `326-338`                                                                        | Contadores `tick` e `frame`; o uniforme reatribuído                                                                                                                                                     | constante                                  |
 | `AreaShadowFlow`                    | `src/presentation/flows/AreaShadowFlow.ts` (`prepare`)                                                                                        | O laço das luzes do canal; contador de quadros; `pack` e escrita incondicional                                                                                                                          | até 4 luzes                                |
@@ -173,7 +171,14 @@ Corrigidos na 042 até aqui:
 - a matriz de sombra (`ShadowMatrixFlow`), de 19 para 0: a posição da sequência da amostra (Halton pelo quadro do
   relógio), a lente da câmera (o plano distante e o pixel, dos parâmetros dela e da altura do alvo) e a continuidade da
   série (um carimbo do quadro no próprio referencial) calculadas no kernel; os parâmetros escritos só em evento. A
-  sequência de Halton passou a ser uma só (`sample_halton`, em `sampling.wgsl`), usada também pela câmera.
+  sequência de Halton passou a ser uma só (`sample_halton`, em `sampling.wgsl`), usada também pela câmera;
+- os pedidos de sombra (`ShadowRequestFlow`), de 12 para 0: as vistas vivas e os parâmetros refeitos só por evento (o
+  pool dos mapas ou o atlas enviados, um recurso que entra ou sai, um pool realocado) e a profundidade religada só
+  quando é outra.
+
+Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
+`poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não
+o emite — a escuta do antisserrilhado posta na câmera em `23041ac7` estava nele e foi corrigida aqui, com teste.
 
 ## D2. Código repetido sem reuso
 

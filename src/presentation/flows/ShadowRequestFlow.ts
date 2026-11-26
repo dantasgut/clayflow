@@ -84,10 +84,22 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
     private clear: string | undefined;
     /** A profundidade e os parâmetros ligados (outros = religa). */
     private boundDepth: unknown;
-    private written = '';
     private active = false;
-    /** Palavras esvaziadas por quadro: as faixas das vistas até a última viva. */
-    private clearWords = 0;
+    /** Há vistas de sombra vivas (com o referencial no pool). */
+    private live = false;
+    /** Palavras esvaziadas por quadro: as faixas das vistas até a última viva (uma, pelo menos). */
+    private clearWords = 1;
+    /** Os grupos de 8 × 8 pixels da profundidade ligada. */
+    private groups: readonly [number, number] = [0, 0];
+    /**
+     * As vistas vivas e os parâmetros esperam escrita: só os eventos os marcam (um mapa ou o atlas mudados, um recurso
+     * que entra ou sai, um pool realocado).
+     */
+    private viewsDirty = true;
+    /** A profundidade da cena é outra: os grupos, a ligação e os pipelines das amostras dela. */
+    private depthDirty = true;
+    /** Os cancelamentos das escutas dos mapas e do atlas. */
+    private readonly offs: readonly (() => void)[];
 
     constructor(ctx: FlowContext) {
         super();
@@ -103,23 +115,59 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
             work: slot.work(() => work),
         };
+        // As vistas vivas mudam com a cena: o pool dos mapas enviado (a faixa dada ou tirada), o atlas enviado (o tamanho
+        // das faixas) e um recurso que entra ou sai (a luz retirada). Os envios são anteriores ao preparo do quadro.
+        this.offs = [
+            ctx.events.on('poolWritten', (e) => {
+                if (e.schema.name === ShadowMap.schema.name) this.viewsDirty = true;
+            }),
+            ctx.events.on('resourceReady', (e) => {
+                if (e.payload.resource instanceof ShadowAtlas) this.viewsDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', () => {
+                this.viewsDirty = true;
+            }),
+        ];
+        const changed = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.viewsDirty = true;
+                this.depthDirty = true;
+            },
+        };
         this.transitions = {
             '*': {
-                slotsResolved: 'ignore',
-                slotChanged: 'ignore',
-                poolReallocated: 'ignore',
-                slotLost: 'ignore',
+                slotsResolved: changed,
+                slotChanged: changed,
+                poolReallocated: changed,
+                slotLost: changed,
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
-                canvasReconfigured: 'ignore',
+                canvasReconfigured: changed,
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.prepare(c);
+                        // Nada por quadro: as vistas e os parâmetros só com um evento; a profundidade só quando é outra.
+                        if (this.viewsDirty) this.syncViews(c);
+                        const depth = c.bound.slots.sceneDepth;
+                        if (depth?.view !== this.boundDepth) this.depthDirty = true;
+                        if (this.depthDirty) this.syncDepth(c);
+                        // A câmera ativa é do uniform dela (`active_camera`): o estágio só vê se há uma.
+                        this.active =
+                            this.live
+                            && depth !== undefined
+                            && this.boundDepth === depth.view
+                            && c.bound.slots.camera !== undefined;
                     },
                 },
             },
         };
+    }
+
+    /** Solta as escutas. */
+    override dispose(): void {
+        for (const off of this.offs) off();
+        super.dispose();
     }
 
     /** Zera os pedidos de agora e marca os da profundidade da cena. */
@@ -135,61 +183,62 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
         frame.compute('ShadowRequestFlow', (pass) => {
             pass.bind.setPipeline(clear.spec);
             clear.bindTo(pass.bind);
-            pass.dispatch.invocations(Math.max(1, this.clearWords), WORKGROUP_SIZE);
+            pass.dispatch.invocations(this.clearWords, WORKGROUP_SIZE);
             pass.bind.setPipeline(mark.spec);
             mark.bindTo(pass.bind);
-            pass.dispatch.workgroups(
-                Math.ceil(depth.texture.width / 8),
-                Math.ceil(depth.texture.height / 8),
-            );
+            pass.dispatch.workgroups(this.groups[0], this.groups[1]);
         });
         bound.slots.requests.written();
     }
 
-    /** Com câmera e profundidade: os parâmetros, a profundidade ligada e os pipelines das amostras dela. */
-    private prepare(c: Ctx): void {
+    /**
+     * As vistas de sombra vivas e os parâmetros, quando um evento os marca: o slot do referencial de cada vista, a
+     * máscara das vivas e as palavras das faixas.
+     */
+    private syncViews(c: Ctx): void {
+        this.viewsDirty = false;
         const s = c.bound.slots;
-        const sceneDepth = s.sceneDepth;
         const atlas = s.shadowAtlas.resource as ShadowAtlas;
         const slots = new Map<number, { slot: number; face: number }>();
         for (const live of liveShadowViews(this.world, atlas)) {
             const matrix = s.matrices.slotOf(live.entity);
-            if (matrix !== undefined) slots.set(live.view, { slot: matrix, face: live.face });
+            // O referencial ainda sem slot no pool: a vista entra no quadro em que ele existir.
+            if (matrix === undefined) this.viewsDirty = true;
+            else slots.set(live.view, { slot: matrix, face: live.face });
         }
-        // A câmera ativa é do uniform dela (`active_camera`): o estágio só vê se há uma.
-        this.active = sceneDepth !== undefined && slots.size > 0 && s.camera !== undefined;
-        if (!this.active || sceneDepth === undefined) return;
+        this.live = slots.size > 0;
+        if (!this.live) return;
         const values = {
             stripWords: atlas.data.stripRequestWords,
             ...shadowViewSlots(slots),
         };
-        this.clearWords = values.viewSpan * values.stripWords;
-        const key = JSON.stringify(values);
-        if (key !== this.written) {
-            this.resources.writeNow(this.work, PARAMS, ShadowRequestParamsSchema.pack(values));
-            this.written = key;
-        }
-        const multisampled = (sceneDepth.texture.sampleCount ?? 1) > 1;
+        this.clearWords = Math.max(1, values.viewSpan * values.stripWords);
+        this.resources.writeNow(this.work, PARAMS, ShadowRequestParamsSchema.pack(values));
+    }
+
+    /** A profundidade da cena (quando é outra): os grupos do despacho, a ligação e os pipelines das amostras dela. */
+    private syncDepth(c: Ctx): void {
+        const sceneDepth = c.bound.slots.sceneDepth;
         const params = this.resources.bufferOf(this.work, PARAMS);
-        if (params === undefined) {
-            this.active = false;
-            return;
-        }
-        if (sceneDepth.view !== this.boundDepth) {
-            c.bind(
-                new Map<WgslResource, BindingSource>([
-                    [
-                        multisampled
-                            ? shadowRequestResources.depthMs
-                            : shadowRequestResources.depth,
-                        sceneDepth.view,
-                    ],
-                    [shadowRequestResources.params, params as BindingSource],
-                ]),
-            );
-            this.boundDepth = sceneDepth.view;
-        }
-        const id = `shadow_request:${multisampled ? 'ms' : '1'}`;
+        // Sem a profundidade ou sem os parâmetros alocados: fica por fazer.
+        if (sceneDepth === undefined || params === undefined) return;
+        this.depthDirty = false;
+        const multisampled = (sceneDepth.texture.sampleCount ?? 1) > 1;
+        this.groups = [
+            Math.ceil(sceneDepth.texture.width / 8),
+            Math.ceil(sceneDepth.texture.height / 8),
+        ];
+        c.bind(
+            new Map<WgslResource, BindingSource>([
+                [
+                    multisampled ? shadowRequestResources.depthMs : shadowRequestResources.depth,
+                    sceneDepth.view,
+                ],
+                [shadowRequestResources.params, params as BindingSource],
+            ]),
+        );
+        this.boundDepth = sceneDepth.view;
+        const id = multisampled ? 'shadow_request:ms' : 'shadow_request:1';
         if (id === this.mark) return;
         if (this.mark !== undefined) c.release(this.mark);
         this.mark = id;

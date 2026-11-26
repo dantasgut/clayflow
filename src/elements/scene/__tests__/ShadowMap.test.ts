@@ -185,4 +185,31 @@ describe('ShadowMap', () => {
         expect(sent.length).toBeGreaterThan(0);
         for (const v of sent) expect(v).toBe(0);
     });
+
+    it('o modo do antisserrilhado trocado em execução reescreve a sequência da sombra no quadro seguinte', async () => {
+        // Arrange
+        const s = await renderScene();
+        registerStages(s.scene, { shadow: true });
+        const aa = new TemporalAntialiasing({ mode: 'temporal', sequence: 8 });
+        s.scene.world.insert(aa);
+        s.scene.world.insert(new DirectionalLight({ direction: [0, -1, 0, 0], castShadow: true }));
+        s.scene.world.insert(new BoxGeometry().add(new Transform()));
+        for (let i = 0; i < 3; i++) s.step();
+        const last = (): number => {
+            const [, data] = vi
+                .mocked(s.core.write)
+                .mock.calls.filter(([spec]) => discOf(spec).startsWith('shadow_matrix_params:'))
+                .at(-1)!;
+            const u32 = new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4);
+            return u32[ShadowMatrixParamsSchema.offsetOf('sequence') / 4]!;
+        };
+        expect(last()).toBe(8);
+
+        // Act
+        aa.mode = 'msaa';
+        s.step();
+
+        // Assert
+        expect(last()).toBe(0);
+    });
 });

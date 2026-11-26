@@ -173,8 +173,8 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
             antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
             work: slot.work(() => work),
         };
-        // O modo ou a sequência do antisserrilhado mudou: os parâmetros do estágio são reescritos.
-        this.offAntialiasing = ctx.events.on('resourceDirty', (e) => {
+        // O antisserrilhado da cena foi enviado (o modo ou a sequência mudou): os parâmetros do estágio são reescritos.
+        this.offAntialiasing = ctx.events.on('resourceReady', (e) => {
             if (e.payload.resource instanceof TemporalAntialiasing) this.paramsDirty = true;
         });
         const fnChanged = {
