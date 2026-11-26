@@ -7,16 +7,16 @@
 A primeira execução parou no lint: um erro em `src/elements/geometry/MeshGeometry.ts:144` (`let` que nunca é
 reatribuído, da 011). Corrigido em `c4441342`. O resultado da segunda execução fica registrado abaixo.
 
-| Etapa                     | Resultado |
-| ------------------------- | --------- |
-| lint                      | pendente  |
-| formato                   | pendente  |
-| dependências circulares   | pendente  |
-| código morto              | pendente  |
-| tipos                     | pendente  |
-| testes de unidade         | pendente  |
-| cobertura da documentação | pendente  |
-| build da biblioteca       | pendente  |
+| Etapa                     | Resultado                                                                                                                                       |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| lint                      | passa (0 erros) depois de `c4441342`                                                                                                            |
+| formato                   | passa depois de `6abb2b22` (três arquivos da 011 estavam fora do formato)                                                                       |
+| dependências circulares   | passa                                                                                                                                           |
+| código morto              | passa                                                                                                                                           |
+| tipos                     | passa                                                                                                                                           |
+| testes de unidade         | sem medida limpa: rodaram enquanto as luzes já eram editadas (2 falhas não atribuídas); a medida é refeita com a árvore parada no fim da fase 2 |
+| cobertura da documentação | passa                                                                                                                                           |
+| build da biblioteca       | passa                                                                                                                                           |
 
 ## Ligações por estágio (T002)
 
@@ -63,9 +63,19 @@ quadros inteiros por segundo.
 A medida de cada sistema é tirada logo antes da fase que o altera (só os casos do que vai mudar), para não rodar o
 que não muda. Registro por fase:
 
-| Fase | Smoke e casos | Resultado de partida |
-| ---- | ------------- | -------------------- |
-| 2    | pendente      | pendente             |
+| Fase               | Smoke e casos                   | Resultado                                                                                                                                    |
+| ------------------ | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2 (depois da T010) | `lighting`, todos os casos      | passa; `rect-shadow` erro médio 1,16 % (maior 1,94 %); `rect-travel` 0,59 %; `penumbra` 1,3–12,2 % do disco; `spot-shadow` borda a 3,7 mm    |
+| 2 (depois da T010) | `refraction`: `sphere`, `lit`   | passam; pior erro 0,72 % e 2,09 % (limite 3 %)                                                                                               |
+| 2 (depois da T010) | `refraction`: `glint`           | **falha, e já falhava no `develop` (`4cb18458`)**: 0,061 % de vagalumes contra o limite de 0,05 %; pior erro por região 5,07 % (limite 10 %) |
+| 2 (depois da T010) | `globalIllumination`: `cornell` | passa; luz indireta a 0,5–1,1 % da referência por região                                                                                     |
+| 2 (depois da T010) | `caustics`: `engine`            | passa; fluxo 0,9999× a referência, erro do padrão 3,0 %                                                                                      |
+
+O caso `glint` entrou falhando: a regressão é da retomada da 011 (entre o #54 e o #59), ainda sem o registro
+identificado. A medida dele (os vagalumes do sinal traçado) é o que a regra de dividir ou sortear da 042 ataca
+(T042, T044); fica como falha conhecida até lá.
+
+O caso `rect-travel` do `lighting` alargava a luz escrevendo em `cones`; passou a escrever em `source`.
 
 ## Tetos de valor (T005)
 
