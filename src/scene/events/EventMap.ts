@@ -63,6 +63,18 @@ export interface ResourceDirtyPayload {
 }
 
 /**
+ * Payload do evento `resourceAllocated` — emitido pelo ResourceSystem quando um descritor próprio sob demanda
+ * (`allocation: 'onDemand'`) é alocado depois da inserção (`ResourceDirectory.ensureAllocated`). Quem guarda os buffers
+ * de um recurso num plano montado por evento (os desenhos do quadro) o refaz por este evento, não conferindo a cada
+ * quadro. Os alocados na inserção chegam por `resourceReady`; os que mudam de forma, por `entitiesRecomposed`.
+ */
+export interface ResourceAllocatedPayload {
+    readonly resource: Resource;
+    /** O descritor alocado. */
+    readonly descId: string;
+}
+
+/**
  * Payload do evento `producedChanged` — emitido pelo ResourceSystem quando a marca de produção de um descritor muda
  * (spec 031, R5; `TransitionContext.produced`): o produtor passou a escrevê-lo no quadro, ou deixou de escrever. Só na
  * mudança — o descritor escrito todo quadro não repete o evento. Quem lê a marca (`ResourceDirectory.isProduced`) a
@@ -425,6 +437,8 @@ export interface EventMap {
     poolWritten: PoolWrittenEvent;
     /** A marca de produção de um descritor mudou (o produtor passou a escrevê-lo no quadro, ou parou). */
     producedChanged: ProducedChangedPayload;
+    /** Um descritor próprio sob demanda de um Resource foi alocado depois da inserção. */
+    resourceAllocated: ResourceAllocatedPayload;
     /** App marcou Resource como modificado — re-upload pendente. */
     resourceDirty: ReadyEvent<ResourceDirtyPayload>;
     /** A C2 deixou um Flow pronto (slots resolvidos, pipelines compilados) — entra no quadro. */

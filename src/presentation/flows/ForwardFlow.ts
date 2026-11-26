@@ -456,9 +456,11 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
     /** Os grupos do descarte, os grupos do slot de que vieram e se uma geometria mudou desde então. */
     private cullGroups: CullGroup[] = [];
     private cullSource: unknown = undefined;
+    private cullDepth: TextureViewSpec | undefined;
+    private cullWithoutStats = true;
     private cullDirty = true;
     /** Deixa de ouvir os envios de geometria (no descarte). */
-    private readonly stopWatching: () => void;
+    private readonly offs: (() => void)[];
     /** Quando true, o passe grava os timestamps do profiler (`timestamp-query`); sem a feature, nada muda. */
     profileTimestamps = false;
     /** Descritor de cada pipeline de material de triângulos (base das variantes de projeção). */
@@ -793,12 +795,34 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             work: this.work,
         });
         // Os vértices de uma geometria enviados de novo pela CPU: a caixa dela é refeita no descarte.
-        this.stopWatching = ctx.events.on('resourceReady', (e) => {
-            const r = e.payload.resource;
-            if (!(r instanceof Geometry)) return;
-            this.culling.geometryChanged(this.resources.bufferOf(r, 'vertices'));
-            this.cullDirty = true;
-        });
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                // O descarte ligado ou desligado nos alvos do quadro.
+                if (r instanceof FrameTargets) this.cullDirty = true;
+                if (!(r instanceof Geometry)) return;
+                this.culling.geometryChanged(this.resources.bufferOf(r, 'vertices'));
+                this.cullDirty = true;
+            }),
+            // Um buffer de uma geometria alocado sob demanda (as arestas, a contagem da malha adaptativa), refeito com
+            // outra forma, ou que um estágio passou a escrever no quadro (a caixa refeita a cada quadro).
+            ctx.events.on('resourceAllocated', (e) => {
+                if (e.resource instanceof Geometry) this.cullDirty = true;
+            }),
+            ctx.events.on('entitiesRecomposed', () => {
+                this.cullDirty = true;
+            }),
+            // Um estágio entrou ou saiu do quadro: os vértices que ele escreve passam a ser (ou deixam de ser) refeitos.
+            ctx.events.on('flowReady', () => {
+                this.cullDirty = true;
+            }),
+            ctx.events.on('flowSuspended', () => {
+                this.cullDirty = true;
+            }),
+            ctx.events.on('producedChanged', (e) => {
+                if (e.resource instanceof Geometry) this.cullDirty = true;
+            }),
+        ];
         this.slots = slotsOf(options.output ?? 'scene', this.work);
         const diffs = {
             to: 'idle' as const,
@@ -832,6 +856,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                     to: 'idle',
                     run: (e, c) => {
                         this.bindDiff(c);
+                        this.cullDirty = true;
                         // A refração entrou ou saiu: as variantes dos transmissivos ganham ou perdem o pedido.
                         if (
                             e.type === 'slotChanged'
@@ -1506,26 +1531,38 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
      */
     private prepareCulling(ctx: Ctx): void {
         const slots = ctx.bound.slots;
+        // O modo pedido pela política que chegou da GPU (a leitura de volta): aplicado antes de preparar.
+        this.culling.decide();
+        // Nada por quadro: os grupos, a profundidade e as séries só por comparação; o resto chega por evento.
+        if (
+            this.culling.pending
+            || slots.renderables.groups !== this.cullSource
+            || slots.target.depth !== this.cullDepth
+            || (slots.cullStats === undefined) !== this.cullWithoutStats
+        )
+            this.cullDirty = true;
+        if (this.cullDirty) this.syncCulling(ctx);
+        this.culling.sync(slots.hzb, slots.cullStats);
+    }
+
+    /** A preparação do descarte (marcada por evento): os grupos, o que o quadro pede e a lista ligada ao desenho. */
+    private syncCulling(ctx: Ctx): void {
+        const slots = ctx.bound.slots;
         const source = slots.renderables.groups;
-        // A lista dos grupos refeita só quando os grupos ou uma geometria mudam (ou falta um buffer ainda).
-        if (source !== this.cullSource || this.cullDirty) {
-            this.cullGroups = this.cullGroupsOf(source);
-            this.cullSource = source;
-            this.cullDirty = this.cullGroups.some(
-                (g) => g.vertices === undefined || g.drawCount === 0,
-            );
-        }
-        const depth = slots.target.depth;
+        this.cullGroups = this.cullGroupsOf(source);
+        this.cullSource = source;
+        this.cullDepth = slots.target.depth;
+        this.cullWithoutStats = slots.cullStats === undefined;
+        this.cullDirty = false;
         const targets = slots.targets?.resource as FrameTargets | undefined;
         this.culling.prepare(
             this.cullGroups,
             {
                 // A projeção por função não é a `viewProjection` do tronco e da hierarquia: sem descarte.
                 enabled: this.projection === undefined && targets?.data.culling !== 0,
-                depth,
+                depth: slots.target.depth,
                 multisampled: slots.target.sampleCount > 1,
             },
-            slots.hzb,
             slots.cullStats,
         );
         this.bindVisible(ctx);
@@ -1611,7 +1648,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
 
     /** Os parâmetros, o substituto e o descarte são do `ForwardWork` (a C2 os libera com ele). */
     override dispose(): void {
-        this.stopWatching();
+        for (const off of this.offs) off();
         this.culling.dispose();
     }
 

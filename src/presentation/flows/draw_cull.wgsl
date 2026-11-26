@@ -26,11 +26,23 @@
 /** Bits de `dc.counts.w`: o descarte ligado; as séries (a hierarquia e as medidas) continuam do quadro anterior. */
 const DC_ENABLED: u32 = 1u;
 const DC_CONTINUOUS: u32 = 2u;
+/** Bit de `dc.counts.w`: a série das medidas continua do quadro anterior (o modo pedido e a espera dele valem). */
+const DC_KEPT: u32 = 4u;
 /** As medidas do quadro (`dc_stats`): as escondidas na fase 2, as candidatas a ela, as desenhadas na fase 1 e o estado. */
 const DC_STAT_OCCLUDED: u32 = 0u;
 const DC_STAT_CANDIDATES: u32 = 1u;
 const DC_STAT_DRAWN: u32 = 2u;
 const DC_STAT_STATE: u32 = 3u;
+/** O modo do desenho pedido à CPU e os quadros de espera dele (o relógio do modo, na série). */
+const DC_STAT_MODE: u32 = 4u;
+const DC_STAT_WAIT: u32 = 5u;
+/** Os modos: as listas montadas pela GPU; o desenho direto da lista de instâncias. */
+const DC_MODE_CULL: u32 = 0u;
+const DC_MODE_DIRECT: u32 = 1u;
+/** Quadros descartando antes da primeira medida, entre medidas, e no desenho direto antes de descartar de novo. */
+const DC_MODE_SETTLE: u32 = 8u;
+const DC_MODE_MEASURE: u32 = 64u;
+const DC_MODE_DIRECT_FRAMES: u32 = 512u;
 /** Bits do estado: a hierarquia montada neste quadro; o teste contra a do anterior; o descarte ligado (`cullPolicy`). */
 const DC_BUILD: u32 = 1u;
 const DC_TEST: u32 = 2u;
@@ -136,7 +148,9 @@ fn dc_policy_main(@builtin(local_invocation_index) lid: u32) {
     let occluded = dc_stats_previous[DC_STAT_OCCLUDED];
     let useful = tested && occluded > 0u
         && occluded * DC_USEFUL_DIVISOR >= dc_stats_previous[DC_STAT_DRAWN] + dc_stats_previous[DC_STAT_CANDIDATES];
-    let enabled = (dc_flags() & DC_ENABLED) != 0u;
+    // No desenho direto (o modo em vigor) nada do descarte roda: a oclusão fica desligada no estado.
+    let direct = dc.counts.x != 0u;
+    let enabled = (dc_flags() & DC_ENABLED) != 0u && !direct;
     let probe = counter % DC_PROBE_PERIOD == 0u || !was_on;
     let build = enabled && (useful || probe || (built && !tested));
     let test = enabled && (dc_flags() & DC_CONTINUOUS) != 0u && built;
@@ -147,6 +161,41 @@ fn dc_policy_main(@builtin(local_invocation_index) lid: u32) {
         let bits = select(0u, DC_BUILD, build) | select(0u, DC_TEST, test) | select(0u, DC_ON, enabled);
         let state = bits | (((counter + 1u) & 0xFFFFFFu) << 8u);
         atomicStore(&dc_stats[DC_STAT_STATE], state);
+        // O modo do desenho pedido (a CPU o lê de volta e o aplica; `direct` é o em vigor). A espera só conta com o modo
+        // pedido em vigor. Descartando: depois de assentar, as medidas do quadro anterior a cada `DC_MODE_MEASURE`
+        // quadros — descartando menos de 1/`DC_USEFUL_DIVISOR` das instâncias, as listas custam mais que o que poupam
+        // e o desenho fica direto por `DC_MODE_DIRECT` quadros; depois descarta de novo e mede.
+        var mode = dc_stats_previous[DC_STAT_MODE];
+        var wait = dc_stats_previous[DC_STAT_WAIT];
+        if ((dc_flags() & DC_KEPT) == 0u) {
+            mode = DC_MODE_CULL;
+            wait = DC_MODE_SETTLE;
+        } else if (mode == DC_MODE_DIRECT) {
+            if (direct) {
+                if (wait == 0u) {
+                    mode = DC_MODE_CULL;
+                    wait = DC_MODE_SETTLE;
+                } else {
+                    wait -= 1u;
+                }
+            }
+        } else if (!direct) {
+            if (wait > 0u) {
+                wait -= 1u;
+            } else {
+                let total = dc.hzb.w;
+                let kept = dc_stats_previous[DC_STAT_DRAWN] + dc_stats_previous[DC_STAT_CANDIDATES] - occluded;
+                let culled = total - min(total, kept);
+                if (culled * DC_USEFUL_DIVISOR < total) {
+                    mode = DC_MODE_DIRECT;
+                    wait = DC_MODE_DIRECT_FRAMES;
+                } else {
+                    wait = DC_MODE_MEASURE;
+                }
+            }
+        }
+        atomicStore(&dc_stats[DC_STAT_MODE], mode);
+        atomicStore(&dc_stats[DC_STAT_WAIT], wait);
     }
     let words = arrayLength(&dc_dispatch_template);
     for (var i = lid; i < words; i += WORKGROUP_SIZE) {
