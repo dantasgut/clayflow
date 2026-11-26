@@ -162,6 +162,22 @@ interface ChainBuffers {
     readonly args: IndirectBufferSpec;
 }
 
+type Compute = ReturnType<BoundFlow['compute']>;
+
+/**
+ * O que o `dispatch` grava, montado quando um evento marca o estágio: os kernels prontos (os da fila, os da câmera e
+ * os da cadeia no tamanho de bloco atual), os argumentos indiretos das rodadas e as invocações do passo de grade.
+ */
+interface TracePlan {
+    readonly cameraHits: Compute;
+    readonly camera: Compute;
+    readonly chainArgs: Compute;
+    readonly gradient: Compute | undefined;
+    readonly kernels: Readonly<Record<ChainKernel, Compute>>;
+    readonly args: IndirectBufferSpec;
+    readonly grid: number;
+}
+
 /** O kernel da mudança da cena por bloco (só lê as marcas de movimento do traçado anterior). */
 const GRADIENT = compute('refraction_gradient', refractionGradient, 'refraction_gradient_main');
 
@@ -203,8 +219,9 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
     private prepared = false;
     /** Fontes ligadas (outras = religa). */
     private bound: readonly unknown[] = [];
-    /** A contagem da fila, quando ligada. */
+    /** A contagem da fila, quando ligada, e o lugar da conversão dela em argumentos de despacho. */
     private queueCount: IndirectBufferSpec | undefined;
+    private queueArgs = 0;
     /** Pixels do pedido (o despacho da fila). */
     private pixels = 0;
     /** Blocos 2×2 do pedido: o teto da fila (um representante por bloco no quadro). */
@@ -223,6 +240,40 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
     private strata = 0;
     /** O kernel do gradiente temporal, depois que um consumidor o alocou. */
     private gradient: string | undefined;
+    /**
+     * As ligações, os tamanhos, os kernels e o plano do despacho esperam ser refeitos: só os eventos os marcam (a
+     * refração ou a estrutura de raios enviadas, os slots, um pipeline pronto, um recurso que entra ou sai) — e o alvo do
+     * pedido ou o do gradiente trocados (quem os aloca é o desenho) e a revisão dos materiais, vistos por comparação.
+     */
+    private setupDirty = true;
+    /** O alvo do pedido, o do gradiente e a revisão dos materiais da última vez. */
+    private seenRequest: unknown;
+    private seenGradient: unknown;
+    private seenRevision: number | undefined;
+    /**
+     * Uma leitura de volta chegou (a contagem da fila e das rodadas): as medidas guardadas e o que sai delas (os blocos
+     * e as rodadas do quadro, o tamanho das vagas e das páginas) são refeitos — quando a leitura chega, não por quadro.
+     */
+    private measureDirty = false;
+    private measured:
+        | {
+              readonly queue: Record<string, unknown> | undefined;
+              readonly rounds: Record<string, unknown> | undefined;
+              readonly given: number;
+          }
+        | undefined;
+    /** A maior contagem da fila e das rodadas nas leituras guardadas (o que dimensiona). */
+    private queueMax = 0;
+    private roundsMax = Infinity;
+    /** Blocos e rodadas a despachar no quadro. */
+    private chunkCount = 0;
+    private roundCount = 0;
+    /** Os kernels da fila e os do traçado prontos, e se o traçado escreve as radiâncias no quadro. */
+    private queuePlan: { readonly queue: Compute; readonly count: Compute } | undefined;
+    private plan: TracePlan | undefined;
+    private producing = false;
+    /** Os cancelamentos das escutas do barramento. */
+    private readonly offs: readonly (() => void)[];
 
     constructor(ctx: FlowContext) {
         super();
@@ -244,30 +295,52 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
         work.use({ descriptors: () => this.ownDescriptors() });
         this.countToArgs = new CountToArgs(this.work, { discriminator: 'refraction_queue' });
         this.wave = new RayWave(this.work, 'refraction');
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (r instanceof Refraction || r instanceof RayScene) this.setupDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', () => {
+                this.setupDirty = true;
+            }),
+        ];
+        const changed = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.setupDirty = true;
+            },
+        };
         this.transitions = {
             '*': {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.prepare(c);
+                        // Nada por quadro: só com um evento, com uma leitura de volta que chegou, ou com o alvo do
+                        // pedido, o do gradiente ou a revisão dos materiais trocados.
+                        const s = c.bound.slots;
+                        const refraction = s.refraction.resource;
+                        if (this.measureDirty) this.applyMeasure();
+                        if (
+                            this.resources.textureOf(refraction, 'request') !== this.seenRequest
+                            || this.resources.textureOf(refraction, 'gradient')
+                                !== this.seenGradient
+                            || (s.rays?.resource as RayScene | undefined)?.materialRevision
+                                !== this.seenRevision
+                        )
+                            this.setupDirty = true;
+                        if (this.setupDirty) this.prepare(c);
                         // A composição lê as radiâncias só no quadro em que o traçado as escreve.
-                        c.produced(
-                            c.bound.slots.refraction.resource,
-                            'radiance',
-                            this.tracing
-                                && this.pixels > 0
-                                && this.queueReady(c.bound)
-                                && this.waveReady(c.bound),
-                        );
+                        c.produced(refraction, 'radiance', this.producing);
                     },
                 },
-                slotsResolved: 'ignore',
-                slotChanged: 'ignore',
-                slotLost: 'ignore',
-                pipelinesCompiled: 'ignore',
+                slotsResolved: changed,
+                slotChanged: changed,
+                slotLost: changed,
+                // Um kernel pronto: o plano do despacho o inclui.
+                pipelinesCompiled: changed,
                 bindGroupReplaced: 'ignore',
                 // Pools realocados (a arena da GPU que se move, T060i): a C2 religa.
-                poolReallocated: 'ignore',
+                poolReallocated: changed,
             },
         };
     }
@@ -278,101 +351,81 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
      */
     dispatch(frame: Frame, bound: BoundFlow<RefractionSlots>): void {
         const count = this.queueCount;
-        const queue = bound.pipelines.get(QUEUE.id);
-        const queueCount = bound.pipelines.get(QUEUE_COUNT.id);
-        if (
-            count === undefined
-            || this.pixels === 0
-            || !this.queueReady(bound)
-            || queue?.role !== 'compute'
-            || queueCount?.role !== 'compute'
-        )
-            return;
+        const q = this.queuePlan;
+        if (count === undefined || this.pixels === 0 || q === undefined) return;
         frame.clear(count, 0, 4);
         frame.compute('RefractionFlow.queue', (pass) => {
-            pass.bind.setPipeline(queue.spec);
-            queue.bindTo(pass.bind);
+            pass.bind.setPipeline(q.queue.spec);
+            q.queue.bindTo(pass.bind);
             pass.dispatch.invocations(this.pixels, WORKGROUP_SIZE.value);
-            pass.bind.setPipeline(queueCount.spec);
-            queueCount.bindTo(pass.bind);
+            pass.bind.setPipeline(q.count.spec);
+            q.count.bindTo(pass.bind);
             pass.dispatch.workgroups(1);
         });
-        this.countToArgs.record(frame, {
-            counts: count,
-            index: 0,
-            workgroupSize: WORKGROUP_SIZE.value,
-        });
+        this.countToArgs.recordFixed(frame, this.queueArgs);
         this.measureQueue(bound.slots.refraction.resource as Refraction);
-        const b = this.paths;
-        if (!this.tracing || b === undefined || !this.waveReady(bound)) return;
-        type Compute = ReturnType<BoundFlow['compute']>;
-        const at = (d: PipelineDescriptor): Compute => bound.pipelines.get(d.id) as Compute;
-        const kernel = (k: ChainKernel): Compute =>
-            bound.pipelines.get(this.chainId(b, k)) as Compute;
+        const plan = this.plan;
+        if (!this.tracing || plan === undefined) return;
         const W = WORKGROUP_SIZE.value;
         const bind = (pass: ComputePass, k: Compute): void => {
             pass.bind.setPipeline(k.spec);
             k.bindTo(pass.bind);
         };
-        const gradient =
-            this.gradient === undefined ? undefined : bound.pipelines.get(this.gradient);
-        const measures = gradient?.role === 'compute' && gradient.ready;
-        const chunks = this.chunks(b);
-        // Rodadas por bloco: um acerto por vaga em cada uma — a câmera e as interfaces seguintes até o teto da cena
+        const k = plan.kernels;
+        const gradient = plan.gradient;
+        // Os blocos e as rodadas do quadro (pelas contagens lidas de volta, refeitos quando a leitura chega). Rodadas
+        // por bloco: um acerto por vaga em cada uma — a câmera e as interfaces seguintes até o teto da cena
         // (`Refraction.maxInterfaces`); a vaga que ainda segue depois conta como truncada.
-        const rounds = this.roundsOf(
-            (bound.slots.refraction.resource as Refraction).maxInterfaces + 1,
-        );
+        const chunks = this.chunkCount;
+        const rounds = this.roundCount;
         frame.compute('RefractionFlow.trace', (pass) => {
             this.wave.reset(pass, bound);
-            bind(pass, at(CAMERA_HITS));
+            bind(pass, plan.cameraHits);
             pass.dispatch.workgroups(1);
             this.wave.shade(pass, bound);
-            bind(pass, at(CAMERA));
+            bind(pass, plan.camera);
             pass.dispatch.workgroups(1);
             // A mudança por bloco lê as marcas do traçado anterior, antes que este as reescreva.
-            if (measures) {
-                pass.bind.setPipeline(gradient.spec);
-                gradient.bindTo(pass.bind);
+            if (gradient !== undefined) {
+                bind(pass, gradient);
                 pass.dispatch.invocations(this.strata, W);
             }
             // Os blocos de pixels da fila: as vagas, as rodadas fixas (um acerto por vaga, o material por classe e a
             // continuação) e o fechamento por pixel. O bloco além da fila do quadro só passa pelos laços vazios.
-            bind(pass, kernel('reset'));
+            bind(pass, k.reset);
             pass.dispatch.workgroups(1);
-            const grid = this.wave.gridInvocations();
-            for (let k = 0; k < chunks; k++) {
-                bind(pass, kernel('chunk'));
+            for (let c = 0; c < chunks; c++) {
+                bind(pass, k.chunk);
                 pass.dispatch.workgroups(1);
-                bind(pass, kernel('roots'));
-                pass.dispatch.invocations(grid, W);
-                bind(pass, at(CHAIN_ARGS));
+                bind(pass, k.roots);
+                pass.dispatch.invocations(plan.grid, W);
+                bind(pass, plan.chainArgs);
                 pass.dispatch.workgroups(1);
                 // Cada rodada despacha os grupos das vagas vivas (argumentos gravados na GPU): a rodada vazia não custa a
                 // grade.
                 for (let r = 0; r < rounds; r++) {
                     this.wave.reset(pass, bound);
-                    bind(pass, kernel('hit'));
-                    pass.dispatch.workgroupsIndirect(b.args, 0);
-                    this.wave.shade(pass, bound, b.args);
+                    bind(pass, k.hit);
+                    pass.dispatch.workgroupsIndirect(plan.args, 0);
+                    this.wave.shade(pass, bound, plan.args);
                     // A luz dos pontos opacos atingidos (spec 034 T078), fora da continuação.
-                    bind(pass, kernel('light'));
-                    pass.dispatch.workgroupsIndirect(b.args, 0);
-                    bind(pass, kernel('follow'));
-                    pass.dispatch.workgroupsIndirect(b.args, 0);
-                    bind(pass, kernel('swap'));
+                    bind(pass, k.light);
+                    pass.dispatch.workgroupsIndirect(plan.args, 0);
+                    bind(pass, k.follow);
+                    pass.dispatch.workgroupsIndirect(plan.args, 0);
+                    bind(pass, k.swap);
                     pass.dispatch.workgroups(1);
-                    bind(pass, at(CHAIN_ARGS));
+                    bind(pass, plan.chainArgs);
                     pass.dispatch.workgroups(1);
                 }
-                bind(pass, kernel('resolve'));
-                pass.dispatch.invocations(grid, W);
+                bind(pass, k.resolve);
+                pass.dispatch.invocations(plan.grid, W);
             }
             // A mudança de cada bloco traçado (o gradiente temporal da reconstrução), com todos os blocos fechados.
-            bind(pass, kernel('change'));
+            bind(pass, k.change);
             pass.dispatch.invocations(this.blocks, W);
             // A meia resolução: cada pixel pedido pelos representantes do quadro em volta.
-            bind(pass, kernel('upsample'));
+            bind(pass, k.upsample);
             pass.dispatch.invocations(this.pixels, W);
         });
         this.written(bound);
@@ -393,11 +446,10 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
      * bloco 2×2 da tela). Sem leitura ainda, esses. O bloco vazio paga só os despachos pequenos (as rodadas despacham os
      * grupos das vagas vivas).
      */
-    private chunks(b: ChainBuffers): number {
-        const all = Math.ceil(this.blocks / b.pixels);
-        const seen = Math.max(0, ...this.queueSeen);
+    private chunks(pixels: number): number {
+        const all = Math.ceil(this.blocks / pixels);
         if (this.queueSeen.length === 0) return all;
-        return Math.max(1, Math.min(all, Math.ceil((1.25 * seen) / b.pixels)));
+        return Math.max(1, Math.min(all, Math.ceil((1.25 * this.queueMax) / pixels)));
     }
 
     /**
@@ -409,45 +461,76 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
      * leituras guardadas (um transmissivo que entrou no caminho), o teto.
      */
     private roundsOf(full: number): number {
-        const seen = this.roundsSeen.length === 0 ? Infinity : Math.max(...this.roundsSeen);
-        this.roundsGiven = Math.min(full, seen + 1 + ROUND_MARGIN);
+        this.roundsGiven = Math.min(full, this.roundsMax + 1 + ROUND_MARGIN);
         return this.roundsGiven;
     }
 
     /**
-     * Lê de volta a contagem da fila (uma leitura em voo por vez) pela C2 (`read`, spec 007): o lote sai depois do envio
-     * do quadro, sem bloquear; guarda as últimas `QUEUE_HISTORY`.
+     * Pede a leitura de volta da contagem da fila e das rodadas (uma em voo por vez) pela C2 (`read`, spec 007): o lote
+     * sai depois do envio do quadro, sem bloquear. A chegada só guarda o que veio e marca o estágio: as medidas são
+     * aplicadas no preparo do quadro seguinte (`applyMeasure`).
      */
     private measureQueue(refraction: Refraction): void {
         if (this.queueReading) return;
         this.queueReading = true;
         const given = this.roundsGiven;
-        Promise.all([
-            this.resources.read(refraction, 'queueCount'),
-            this.resources.read(refraction, 'roundCount'),
-        ])
-            .then(([record, depth]) => {
-                if (depth !== undefined) {
-                    // As rodadas ao fim das quais ainda havia caminho vivo: com vivo depois da última dada, o teto.
-                    const alive = countOf(depth);
-                    this.roundsSeen.push(alive >= given ? Infinity : alive);
-                    if (this.roundsSeen.length > QUEUE_HISTORY) this.roundsSeen.shift();
-                }
-                if (record === undefined) return;
-                this.queueSeen.push(countOf(record));
-                if (this.queueSeen.length > QUEUE_HISTORY) this.queueSeen.shift();
-            })
-            .catch(() => {
-                /* device perdido ou cena descartada: a leitura é descartada */
-            })
-            .finally(() => {
-                this.queueReading = false;
-            });
+        const queue = this.resources.read(refraction, 'queueCount');
+        const rounds = this.resources.read(refraction, 'roundCount');
+        void this.awaitMeasure(queue, rounds, given);
+    }
+
+    /** A chegada da leitura de volta (device perdido ou cena descartada: a leitura é descartada). */
+    private async awaitMeasure(
+        queue: Promise<Record<string, unknown> | undefined>,
+        rounds: Promise<Record<string, unknown> | undefined>,
+        given: number,
+    ): Promise<void> {
+        try {
+            const [q, r] = await Promise.all([queue, rounds]);
+            this.measured = { queue: q, rounds: r, given };
+            this.measureDirty = true;
+        } catch {
+            this.measured = undefined;
+        } finally {
+            this.queueReading = false;
+        }
+    }
+
+    /**
+     * As medidas de uma leitura que chegou: guarda as últimas `QUEUE_HISTORY` contagens da fila e das rodadas com
+     * caminho vivo (com vivo depois da última dada, o teto) e, se a maior delas mudou, marca o estágio — os blocos, as
+     * rodadas e os tamanhos das vagas e das páginas saem delas.
+     */
+    private applyMeasure(): void {
+        this.measureDirty = false;
+        const m = this.measured;
+        if (m === undefined) return;
+        this.measured = undefined;
+        const first = this.queueSeen.length === 0;
+        if (m.rounds !== undefined) {
+            const alive = countOf(m.rounds);
+            this.roundsSeen.push(alive >= m.given ? Infinity : alive);
+            if (this.roundsSeen.length > QUEUE_HISTORY) this.roundsSeen.shift();
+        }
+        if (m.queue !== undefined) {
+            this.queueSeen.push(countOf(m.queue));
+            if (this.queueSeen.length > QUEUE_HISTORY) this.queueSeen.shift();
+        }
+        const queueMax = Math.max(0, ...this.queueSeen);
+        const roundsMax = this.roundsSeen.length === 0 ? Infinity : Math.max(...this.roundsSeen);
+        if (first || queueMax !== this.queueMax || roundsMax !== this.roundsMax)
+            this.setupDirty = true;
+        this.queueMax = queueMax;
+        this.roundsMax = roundsMax;
     }
 
     /** Libera os kernels da contagem (os buffers são do `RefractionWork` e saem da cena com ele). */
     override dispose(): void {
+        for (const off of this.offs) off();
+        this.plan = undefined;
+        this.queuePlan = undefined;
         this.countToArgs.destroy();
+        super.dispose();
     }
 
     private get core(): EngineCore {
@@ -529,24 +612,6 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
         return this.blocksAllocated > 0 ? this.own('refraction_stamps') : undefined;
     }
 
-    /** Os kernels da fila prontos. */
-    private queueReady(bound: BoundFlow<RefractionSlots>): boolean {
-        return [QUEUE.id, QUEUE_COUNT.id].every((id) => bound.pipelines.get(id)?.ready === true);
-    }
-
-    /** Os kernels da onda prontos. */
-    private waveReady(bound: BoundFlow<RefractionSlots>): boolean {
-        const b = this.paths;
-        if (b === undefined || !this.wave.ready(bound)) return false;
-        return [
-            ...CHAIN_FIXED.map((d) => d.id),
-            ...CHAIN_KERNELS.map((k) => this.chainId(b, k)),
-        ].every((id) => {
-            const p = bound.pipelines.get(id);
-            return p?.role === 'compute' && p.ready;
-        });
-    }
-
     /** O kernel `k` da cadeia para o tamanho de bloco de `b`. */
     private chainId(b: ChainBuffers, k: ChainKernel): string {
         return `refraction_chain_${k}:${b.pixels}`;
@@ -557,8 +622,16 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
      * radiâncias, liga-os (religa quando mudam: redimensionamento), prepara os kernels e escreve o uniform do quadro.
      */
     private prepare(c: Ctx): void {
+        this.setupDirty = false;
+        this.plan = undefined;
+        this.queuePlan = undefined;
+        this.producing = false;
         const refraction = c.bound.slots.refraction.resource as Refraction;
-        if (this.resources.textureOf(refraction, 'request') === undefined) {
+        const scene = c.bound.slots.rays?.resource as RayScene | undefined;
+        this.seenRequest = this.resources.textureOf(refraction, 'request');
+        this.seenGradient = this.resources.textureOf(refraction, 'gradient');
+        this.seenRevision = scene?.materialRevision;
+        if (this.seenRequest === undefined) {
             this.pixels = 0;
             return;
         }
@@ -591,7 +664,9 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
             || depth?.subkind !== 'indirect'
             || views.some((v) => v === undefined)
         ) {
+            // Os alvos ainda por alocar: tenta de novo no próximo quadro.
             this.pixels = 0;
+            this.setupDirty = true;
             return;
         }
         const sources = [...views, count, depth];
@@ -608,7 +683,12 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
                 c.prepare(QUEUE);
                 c.prepare(QUEUE_COUNT);
             }
-            this.countToArgs.prepare(count, 1);
+            // Os argumentos da fila não mudam de um quadro para o outro: escritos aqui, uma vez.
+            this.queueArgs = this.countToArgs.prepareFixed({
+                counts: count,
+                index: 0,
+                workgroupSize: WORKGROUP_SIZE.value,
+            });
             this.bound = sources;
         }
         this.queueCount = count;
@@ -635,6 +715,57 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
             c.prepare(GRADIENT);
         }
         this.writeParams(c, refraction);
+        this.buildPlans(c, refraction);
+    }
+
+    /**
+     * Os kernels prontos e as contagens do quadro: a fila; e, com o que traçar, os da câmera, os da cadeia no tamanho de
+     * bloco atual e a onda. Com algum ainda por ficar pronto, o estágio segue marcado.
+     */
+    private buildPlans(c: Ctx, refraction: Refraction): void {
+        const ready = (id: string): Compute | undefined => {
+            const p = c.bound.pipelines.get(id);
+            return p?.role === 'compute' && p.ready ? p : undefined;
+        };
+        const queue = ready(QUEUE.id);
+        const count = ready(QUEUE_COUNT.id);
+        if (queue === undefined || count === undefined) {
+            this.setupDirty = true;
+            return;
+        }
+        this.queuePlan = { queue, count };
+        const b = this.paths;
+        if (!this.tracing || b === undefined) return;
+        const cameraHits = ready(CAMERA_HITS.id);
+        const camera = ready(CAMERA.id);
+        const chainArgs = ready(CHAIN_ARGS.id);
+        const kernels: Partial<Record<ChainKernel, Compute>> = {};
+        for (const k of CHAIN_KERNELS) {
+            const p = ready(this.chainId(b, k));
+            if (p !== undefined) kernels[k] = p;
+        }
+        if (
+            cameraHits === undefined
+            || camera === undefined
+            || chainArgs === undefined
+            || CHAIN_KERNELS.some((k) => kernels[k] === undefined)
+            || !this.wave.ready(c.bound)
+        ) {
+            this.setupDirty = true;
+            return;
+        }
+        this.chunkCount = this.chunks(b.pixels);
+        this.roundCount = this.roundsOf(refraction.maxInterfaces + 1);
+        this.plan = {
+            cameraHits,
+            camera,
+            chainArgs,
+            gradient: this.gradient === undefined ? undefined : ready(this.gradient),
+            kernels: kernels as Record<ChainKernel, Compute>,
+            args: b.args,
+            grid: this.wave.gridInvocations(),
+        };
+        this.producing = this.pixels > 0;
     }
 
     /**
@@ -649,7 +780,7 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
         const binding =
             limits.maxStorageBufferBindingSize
             ?? CHAIN_PIXELS_FIRST * CHAIN_SLOTS * 2 * RayWaveEntrySchema.stride;
-        const seen = Math.max(0, ...this.queueSeen);
+        const seen = this.queueMax;
         const wanted =
             this.queueSeen.length === 0
                 ? CHAIN_PIXELS_FIRST
@@ -712,7 +843,7 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
      */
     private syncEnds(c: Ctx, width: number, height: number): void {
         const tiles = Math.ceil(width / ENDS_TILE) * Math.ceil(height / ENDS_TILE);
-        const seen = Math.max(0, ...this.queueSeen);
+        const seen = this.queueMax;
         const binding = this.core.capabilities().limits.maxStorageBufferBindingSize;
         const fits =
             binding === undefined

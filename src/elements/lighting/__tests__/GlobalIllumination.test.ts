@@ -191,6 +191,11 @@ describe('GlobalIllumination (spec 033, T024)', () => {
 
         // Assert: um repasse de 4 bytes por quadro, nenhum registro inteiro.
         expect(sizes()).toEqual([4, 4, 4, 4]);
+        // O preparo não roda (os passos do filtro, escritos com ele, não são regravados).
+        expect(
+            calls.slice(from).filter(([spec]) => discOf(spec).startsWith('gi_screen_filter_step')),
+        ).toHaveLength(0);
+        expect(s.scene.resourceSystem.readiness.pending).toEqual([]);
         expect(changed()).toBe(0);
 
         // Act: um objeto se move (o envio do pool das transformações marca a cena mudada por um quadro).

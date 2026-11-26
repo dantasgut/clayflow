@@ -32,7 +32,6 @@ const KNOWN_PER_FRAME_WRITES: readonly string[] = [
     'ray_build_params:RayBuildParams',
     'ray_scene_sort:radix:GpuWord',
     'ray_scene_sort:radix_scan:scan:GpuWord',
-    'refraction_queue:count_to_args:GpuWord',
     'time:Time',
 ];
 

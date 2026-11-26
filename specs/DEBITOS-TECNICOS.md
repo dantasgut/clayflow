@@ -29,7 +29,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **2398 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **2279 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `CloudLightFlow`, `FroxelReachFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -43,7 +43,7 @@ base `RenderFlow`.
 | `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 160                    |
 | `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 156                    |
 | `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 2                      |
-| `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 124                    |
+| `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 5                      |
 | `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
 | `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 110                    |
 | `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 119                    |
@@ -77,7 +77,7 @@ base `RenderFlow`.
 
 ### O que a CPU escreve na GPU a cada quadro numa cena parada (2026-11-25)
 
-11 buffers (eram 15; saíram os parâmetros da câmera, os da refração, os da matriz de sombra e os da névoa):
+10 buffers (eram 15; saíram os parâmetros da câmera, os da refração, os da matriz de sombra, os da névoa e os argumentos da fila da refração):
 
 | Buffer                                                                                                      | De quem              |
 | ----------------------------------------------------------------------------------------------------------- | -------------------- |
@@ -85,7 +85,6 @@ base `RenderFlow`.
 | `forward_frame_params:ForwardFrameParams`                                                                   | o desenho            |
 | `area_shadow_params:AreaShadowParams`                                                                       | a sombra de área     |
 | `params:GlobalIllumination`, `gi_screen_filter_step:GiScreenFilterStep`                                     | a iluminação global  |
-| `refraction_queue:count_to_args:GpuWord`                                                                    | a refração           |
 | `params:Caustics`                                                                                           | as cáusticas         |
 | `ray_build_params:RayBuildParams`, `ray_scene_sort:radix:GpuWord`, `ray_scene_sort:radix_scan:scan:GpuWord` | a estrutura de raios |
 | `post_present_params:TemporalResolveParams`                                                                 | o pós                |
@@ -140,12 +139,13 @@ e `PostFlow`.
 Estes restos não se resolvem dentro de um estágio: pedem uma peça nova no motor (`src/scene`). Enquanto ela não
 existir, o portão não chega a zero nos estágios afetados.
 
-| Débito                                                      | O que falta no motor                                                                                                                                                                                                                                        | Quem fica preso                                                                                                                                                                               |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **M1. Os comandos do quadro são regravados todo quadro**    | Guardar a lista de comandos de um estágio entre quadros e só refazê-la por evento (no desenho, os pacotes de desenho do WebGPU; no cálculo não há equivalente pronto: a lista tem de ser do motor). Hoje o `dispatch` percorre o plano e grava item a item. | `ShadowFlow` (os 8 que restam: um despacho ou desenho por grupo, aglomerado ou fonte de sprites) e todo estágio com um comando por item.                                                      |
-| **M2. O pronto de um kernel de trabalho não avisa**         | Um evento quando um kernel de `FlowWork` (`work.pipelines.kernel`) fica pronto ou é rejeitado. Sem ele, o estágio que espera um kernel se mantém marcado e refaz a cena a cada quadro até ficar; se o pipeline for rejeitado de vez, isso não termina.      | `ShadowFlow` (kernels das caixas dos aglomerados e dos sprites); o mesmo vale para qualquer estágio que venha a esperar um kernel assim.                                                      |
-| **M3. A marca de produção vive na CPU**                     | Um carimbo do quadro por geometria, escrito pela GPU, no lugar de `isProduced`/`producedChanged`; os consumidores passam a ler o carimbo nos kernels e a despachar de forma indireta.                                                                       | `SurfaceFlow` (o limiar da câmera, `refreshDistance`), `RaySceneFlow`, `MotionHistoryFlow`, `ShadowFlow` (o bit de malha que se deforma).                                                     |
-| **M4. A contagem de quadros de uma série só existe na CPU** | A série temporal expor à GPU a contagem de quadros e a idade das fatias (`frames`, `age`), num lugar só, escrito pelo motor. Hoje quem precisa delas num kernel as repassa por conta própria: uma palavra por quadro ou um bit reescrito quando muda.       | `ProbeFlow` (as sementes, o rodízio e a rotação saem da contagem da série das sondas: 4 bytes por quadro), `ShadowMatrixFlow`, `FroxelFlow`, `CloudNoiseFlow`, `ShadowFlow` (o bit da idade). |
+| Débito                                                        | O que falta no motor                                                                                                                                                                                                                                                                                                                                                       | Quem fica preso                                                                                                                                                                               |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **M1. Os comandos do quadro são regravados todo quadro**      | Guardar a lista de comandos de um estágio entre quadros e só refazê-la por evento (no desenho, os pacotes de desenho do WebGPU; no cálculo não há equivalente pronto: a lista tem de ser do motor). Hoje o `dispatch` percorre o plano e grava item a item.                                                                                                                | `ShadowFlow` (os 8 que restam: um despacho ou desenho por grupo, aglomerado ou fonte de sprites) e todo estágio com um comando por item.                                                      |
+| **M2. O pronto de um kernel de trabalho não avisa**           | Um evento quando um kernel de `FlowWork` (`work.pipelines.kernel`) fica pronto ou é rejeitado. Sem ele, o estágio que espera um kernel se mantém marcado e refaz a cena a cada quadro até ficar; se o pipeline for rejeitado de vez, isso não termina.                                                                                                                     | `ShadowFlow` (kernels das caixas dos aglomerados e dos sprites); o mesmo vale para qualquer estágio que venha a esperar um kernel assim.                                                      |
+| **M3. A marca de produção vive na CPU**                       | Um carimbo do quadro por geometria, escrito pela GPU, no lugar de `isProduced`/`producedChanged`; os consumidores passam a ler o carimbo nos kernels e a despachar de forma indireta.                                                                                                                                                                                      | `SurfaceFlow` (o limiar da câmera, `refreshDistance`), `RaySceneFlow`, `MotionHistoryFlow`, `ShadowFlow` (o bit de malha que se deforma).                                                     |
+| **M4. A contagem de quadros de uma série só existe na CPU**   | A série temporal expor à GPU a contagem de quadros e a idade das fatias (`frames`, `age`), num lugar só, escrito pelo motor. Hoje quem precisa delas num kernel as repassa por conta própria: uma palavra por quadro ou um bit reescrito quando muda.                                                                                                                      | `ProbeFlow` (as sementes, o rodízio e a rotação saem da contagem da série das sondas: 4 bytes por quadro), `ShadowMatrixFlow`, `FroxelFlow`, `CloudNoiseFlow`, `ShadowFlow` (o bit da idade). |
+| **M5. As peças de cálculo escrevem um uniforme por gravação** | `FrameUniforms` (uma região de uniform escrita a cada `record`) é o molde de `PrefixSum`, `RadixSort`, `Compaction`, `Reduce` e `CountToArgs`: os argumentos quase nunca mudam de um quadro para o outro e são reescritos todo quadro. O `CountToArgs` ganhou a preparação de argumentos fixos (`prepareFixed`/`recordFixed`); falta o mesmo nas outras e migrar quem usa. | `RaySceneFlow` (a ordenação), `FluidFieldFlow`, `ParticleCulling`, os nós de conjuntos.                                                                                                       |
 
 ### Ordem de correção
 
@@ -237,6 +237,17 @@ Corrigidos na 042 até aqui:
   contagem de quadros da série das sondas, que só existe na CPU (item M4). Os 2 que restam são laços de comandos
   (item M1). A onda de raios (`RayWave`, usada também pela refração, pelas cáusticas e pelo campo dos fluidos) deixou
   de montar nomes de pipeline e contar invocações a cada quadro;
+
+- a refração (`RefractionFlow`), de 124 para 5: as ligações, os tamanhos, os kernels e o plano do despacho refeitos só
+  por evento, ou quando o alvo do pedido ou o do gradiente são outros (quem os aloca é o desenho; a comparação é de
+  identidade). As contagens lidas de volta da GPU (a fila e as rodadas com caminho vivo) continuam decidindo quantos
+  blocos e rodadas despachar e o tamanho das vagas, mas a conta roda quando a leitura chega, não a cada quadro. Saíram
+  os nomes de pipeline montados e as listas de prontidão refeitas a cada quadro. Os 5 que restam são os laços dos
+  passes (item M1). **Fica na CPU**: o histórico das 30 últimas leituras (a maior delas dimensiona) é estado guardado
+  na CPU entre quadros — a medida vem da GPU e a decisão de alocar é da CPU;
+- os argumentos de despacho pela contagem (`CountToArgs`): com argumentos fixos, o uniform é escrito na preparação e
+  gravar só despacha (`prepareFixed`/`recordFixed`); a fila da refração usa. As demais peças de cálculo seguem com o
+  uniforme por gravação (item M5);
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não
