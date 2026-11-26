@@ -46,6 +46,8 @@ import { RaySceneFlow } from '../../elements/raytrace/RaySceneFlow';
 import { FluidField } from '../../elements/fields/FluidField';
 import { FluidFieldFlow } from '../../elements/fields/FluidFieldFlow';
 import { Froxels } from '../../elements/media/Froxels';
+import { LightState } from '../../elements/scene/LightState';
+import { LightStateFlow } from '../../elements/scene/LightStateFlow';
 import { FroxelFlow } from '../../elements/media/FroxelFlow';
 import { EnergyFlow } from '../../elements/physics/energy/EnergyFlow';
 import { SoftEnergyFlow } from '../../elements/physics/energy/SoftEnergyFlow';
@@ -132,6 +134,7 @@ interface RegisteredDefaults {
     readonly frameTargets: FrameTargets;
     readonly fluidField: FluidField;
     readonly froxels: Froxels;
+    readonly lightState: LightState;
     readonly renderer: SceneRenderer;
     readonly pbrTables: PbrTables;
     readonly ambient: HemisphereLight;
@@ -174,6 +177,9 @@ export function registerPresentationDefaults(
     // Froxels dos meios participantes (spec 033, R12): a névoa dos `FogVolume`, sem nada a fazer enquanto não há.
     const froxels = new Froxels();
     options.world.insert(froxels);
+    // O estado das fontes de luz (spec 042, R10): a contagem, as visíveis a raios e a mudança de cada luz, na GPU.
+    const lightState = new LightState();
+    options.world.insert(lightState);
     // O renderizador (spec 039): numa entidade, a saída (lida pelo pós), o antisserrilhado (o estágio de câmera desloca
     // a amostra, o pós resolve o histórico), a refração traçada (os alvos só com um transmissivo desenhado) e o filtro
     // do sinal traçado; as cáusticas entram com o primeiro transmissivo.
@@ -224,6 +230,7 @@ export function registerPresentationDefaults(
         frameTargets,
         fluidField,
         froxels,
+        lightState,
         renderer,
         pbrTables,
         ambient,
@@ -256,6 +263,7 @@ export function releasePresentationDefaults(flows: FlowRegistry): boolean {
     if (entry.world.entityIdOfResource(subsurface) !== undefined) entry.world.remove(subsurface);
     entry.world.remove(entry.fluidField);
     entry.world.remove(entry.froxels);
+    entry.world.remove(entry.lightState);
     entry.world.remove(entry.frameTargets);
     return true;
 }
@@ -535,6 +543,12 @@ function createPresentationDefaults(flows: FlowRegistry): {
         phase: 'transform',
         priority: -60,
     });
+    // O estado das fontes (spec 042): antes do mapa de sombra e de todo estágio que ilumina ou guarda histórico.
+    const lightStateRegistration = flows.register((ctx) => new LightStateFlow(ctx), {
+        type: 'lightState',
+        phase: 'shadow',
+        priority: 10,
+    });
     const shadowRegistration = flows.register((ctx) => new ShadowFlow(ctx), {
         type: 'shadow',
         phase: 'shadow',
@@ -749,6 +763,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
             cloudLightRegistration,
             skyAerialRegistration,
             skyAmbientRegistration,
+            lightStateRegistration,
             probeRegistration,
             causticsRegistration,
             froxelRegistration,

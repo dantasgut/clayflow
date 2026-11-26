@@ -2,7 +2,6 @@ import { poolArenaLiveReader } from '../../../scene/shaders/poolArena';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
-import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { poolLive } from '../../gpu/compute/shaders';
 import { constants } from '../../gpu/shaders/math';
@@ -10,6 +9,7 @@ import { closure, closureArea, closureEval, subsurface } from '../../material/pb
 import { HemisphereLightSchema } from '../HemisphereLightSchema';
 import { Light } from '../Light';
 import { lightIncoming } from './lightSource';
+import { LIGHT_LIMIT } from '../lightLimit';
 import { lightsResource } from '../resources';
 import {
     lightThicknessReady,
@@ -23,11 +23,7 @@ import {
 } from './lighting';
 import { sceneAmbientPoint } from './media';
 
-/**
- * Teto de luzes do laço por pixel (spec 011, R7): slots do pool `Light` acima dele não iluminam (aviso único). A 013 troca
- * o laço pela lista por cluster.
- */
-export const LIGHT_LIMIT = sharedConstant('LIGHT_LIMIT', 1024, 'u32');
+export { LIGHT_LIMIT };
 
 /** Bitset de slots vivos do pool `Light` (resolver `Light.live`). */
 export const lightLiveResource = poolArenaLiveReader({
