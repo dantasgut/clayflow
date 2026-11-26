@@ -41,7 +41,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **852 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **839 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -59,7 +59,7 @@ base `RenderFlow`.
 | `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 6                      |
 | `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
 | `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 40                     |
-| `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 38                     |
+| `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 25                     |
 | `VirtualTextureFlow`          | `src/elements/material/virtual/VirtualTextureFlow.ts`   | 70                     |
 | `EmitterFlow`                 | `src/elements/particles/EmitterFlow.ts`                 | 19                     |
 | `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 20                     |
@@ -430,6 +430,12 @@ Corrigidos na 042 até aqui:
   - Uma referência regravada: `rates/emit` do smoke `extensionPoints` (a posição de nascimento é `sin(tempo)`, e o
     tempo do passo, agora calculado em precisão simples no kernel, muda no último dígito). O estado segue igual nas
     três taxas de quadro;
+
+- **as partículas secundárias (`DiffuseFlow`), de 38 para 25**: os ~40 parâmetros por entidade, mais uma cópia por
+  passo, eram remontados a cada quadro, e um contador de quadros próprio servia de semente da geração. A duração, o
+  tempo de cada passo e a semente (os passos da física dados, `time.stepCount`) saem do relógio da cena nos kernels;
+  os parâmetros são escritos quando um evento marca (as entidades e os slots, as secundárias, a física ou a gravidade
+  enviadas) ou quando as partículas do fluido no pool ou o teto de passos do relógio são outros;
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não

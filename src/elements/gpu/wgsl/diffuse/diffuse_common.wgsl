@@ -30,3 +30,16 @@ fn diffuse_rand(a: u32, b: u32, k: u32) -> f32 {
 fn diffuse_clamp(i: f32, lo: f32, hi: f32) -> f32 {
     return (min(i, hi) - min(i, lo)) / max(hi - lo, 1e-9);
 }
+
+/**
+ * A semente da geração do quadro: os passos da física dados (o relógio da cena) — quadros sem passo não a avançam, e a
+ * trajetória das secundárias depende só dos passos dados (spec 034, FR-024).
+ */
+fn diffuse_frame() -> u32 {
+    return time.stepCount + 1u;
+}
+
+/** O tempo simulado que o quadro avança (s): a geração é uma por quadro. */
+fn diffuse_frame_dt() -> f32 {
+    return f32(time.steps) * time.stepDt;
+}

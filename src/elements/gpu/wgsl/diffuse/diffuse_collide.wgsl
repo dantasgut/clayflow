@@ -8,7 +8,7 @@ const DIFFUSE_FAR: f32 = 1.0e9;
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn diffuse_collide_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    collider_time = diffuse_params.time;
+    collider_time = time_step(diffuse_params.step) + time.stepDt;
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= diffuse_params.capacity) { return; }
     var d = diffuse[i];
