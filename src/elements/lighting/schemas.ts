@@ -1,6 +1,5 @@
 import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
-import { LIGHT_LIMIT } from '../scene/points/lightContributions';
 
 /** Sondas por cascata em cada eixo (x, y, z). */
 export const GI_GRID = [16, 8, 16] as const;
@@ -42,8 +41,8 @@ export const GI_CACHE_RAYS = 8;
  * esperar a detecção delas; as sondas do mundo da qualidade média são atualizadas a cada 8.
  */
 export const GI_CHANGE_FRAMES = 16;
-/** Palavras do canal da mudança (`GlobalIllumination.change`): o cabeçalho (8) e 16 por luz guardada, até `LIGHT_LIMIT`. */
-export const GI_CHANGE_WORDS = 8 + 16 * LIGHT_LIMIT.value;
+/** Palavras do canal da mudança (`GlobalIllumination.change`): os quadros de resposta (as luzes vêm do `LightState`). */
+export const GI_CHANGE_WORDS = 8;
 
 /** Um vec4f do histórico das sondas de tela (o canal temporal `GlobalIllumination.screenHistory`, spec 037). */
 export const GiScreenRecordSchema = new StructSchema('GiScreenRecord', { value: FieldType.vec4f });

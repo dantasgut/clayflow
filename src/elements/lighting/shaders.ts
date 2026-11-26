@@ -29,6 +29,7 @@ import giWaveDirectSource from '../gpu/wgsl/gi/gi_wave_direct.wgsl?raw';
 import giWaveThroughSource from '../gpu/wgsl/gi/gi_wave_through.wgsl?raw';
 import giCacheSource from '../gpu/wgsl/gi/gi_cache.wgsl?raw';
 import giCacheTraceSource from '../gpu/wgsl/gi/gi_cache_trace.wgsl?raw';
+import { lightStateRead } from '../scene/points/lightState';
 import giChangeSource from '../gpu/wgsl/gi/gi_change.wgsl?raw';
 import { closure, closureEval } from '../material/pbr/shaders';
 import { causticsCapable } from './caustics/shaders';
@@ -37,8 +38,7 @@ import { RayWaveEntrySchema, rayWave, rayWaveResources } from '../raytrace/wave/
 import { cameraSpace } from '../scene/flows/shaders';
 import { sceneEnvironmentReady } from '../scene/points/lighting';
 import { rayVolumeScatterReady, rayVolumeTransmittanceReady } from '../raytrace/points';
-import { camerasResource, lightsResource } from '../scene/resources';
-import { LIGHT_LIMIT } from '../scene/points/lightContributions';
+import { camerasResource } from '../scene/resources';
 import { sharedConstant } from '../../scene/shaders/SharedConstant';
 import {
     GI_CHANGE_FRAMES,
@@ -272,10 +272,8 @@ export const giChange = wgslModule({
     source: giChangeSource,
     requires: [
         WORKGROUP_SIZE.module,
-        constants,
         giParamsResource,
-        lightsResource,
-        LIGHT_LIMIT.module,
+        lightStateRead,
         sharedConstant('GI_CHANGE_FRAMES', GI_CHANGE_FRAMES, 'u32').module,
         giResources.change,
         giResources.changePrevious,

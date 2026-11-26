@@ -38,6 +38,7 @@ import {
     xformAffine,
 } from '../../gpu/shaders/math';
 import { temporalFilterResources } from '../temporal/shaders';
+import { lightStateRead } from '../../scene/points/lightState';
 import { closure, closureEval } from '../../material/pbr/shaders';
 import { rayDirect, rayHit, rayScene } from '../../raytrace/shaders';
 import { rayWave } from '../../raytrace/wave/shaders';
@@ -357,6 +358,7 @@ export const refractionChain = wgslModule({
         R.request,
         refractionBlock,
         refractionEnds,
+        lightStateRead,
         camerasResource,
         rayVolumeBeginReady,
         NONE.module,

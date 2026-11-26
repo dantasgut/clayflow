@@ -1,3 +1,4 @@
+import { lightStateSlot } from '../scene/points/lightState';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
 import type {
     EngineCore,
@@ -98,6 +99,8 @@ export interface ProbeSlots extends SlotMap {
      * série — o Flow só passa o envio dos pools do quadro.
      */
     readonly giChange: ChannelSlot<false>;
+    /** O estado das fontes da cena (spec 042): a mudança das luzes, lida pelo kernel da mudança. */
+    readonly lightState: ChannelSlot<false>;
     /** As cáusticas (spec 034): com elas ativas, as sondas não leem o especular direto de vidro e metal liso. */
     readonly caustics: SingletonSlot<true>;
     /** O espaço de trabalho das sondas: raios, gerações, radiância, visibilidade, a coleta de tela, a onda (spec 039). */
@@ -335,6 +338,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             ...giScreenHistorySlot,
             ...giProbesSlot,
             ...giChangeSlot,
+            ...lightStateSlot,
             caustics: slot.singleton(Caustics.schema, { optional: true }),
             work: slot.work(() => work),
         };

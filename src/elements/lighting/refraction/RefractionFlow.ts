@@ -46,6 +46,7 @@ import {
     refractionChain,
     refractionChainArgs,
 } from './shaders';
+import { lightStateSlot } from '../../scene/points/lightState';
 import { RefractionBlockSchema, RefractionChainSchema, RefractionSplitSchema } from './schemas';
 
 /** Slots do estágio da refração. */
@@ -68,11 +69,11 @@ export interface RefractionSlots extends SlotMap {
     readonly refractionHit: ChannelSlot<true>;
     /** O ponto do último traçado de cada pixel, série temporal (spec 037). */
     readonly refractionTrace: ChannelSlot<true>;
+    /** O estado das fontes da cena (spec 042): a mudança das luzes que a reconstrução lê. */
+    readonly lightState: ChannelSlot<false>;
 }
 
 /** Resource de trabalho do `RefractionFlow` (spec 039). */
-/** As palavras (`vec4u`) do retrato das luzes no fim de `refraction_stamps`: 1 + 3 × 32 (as de `refraction_chain.wgsl`). */
-const REFRACTION_LIGHT_WORDS = 97;
 /** Os fins de caminho guardados (`refraction_ends.wgsl`): o cabeçalho, o lado do ladrilho e as palavras de uma página. */
 const ENDS_HEADER = 4;
 const ENDS_TILE = 8;
@@ -240,6 +241,7 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
             work: slot.work(() => work),
             ...refractionHitSlots,
             ...refractionTraceSlots,
+            ...lightStateSlot,
         };
         this.resources = ctx.resources;
         this.world = ctx.world;
@@ -490,13 +492,10 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
                     upload: 'never',
                     count: this.blocksAllocated,
                 },
-                // O carimbo de cada pixel e, no fim, o retrato das luzes (`REFRACTION_LIGHT_WORDS` em
-                // `refraction_chain.wgsl`: o quadro da última mudança e 3 palavras por luz acompanhada).
+                // O carimbo de cada pixel (o quadro, a distância do pedido, a luminância e a energia truncada).
                 wordBuffer(
                     'refraction_stamps',
-                    (this.pixelsAllocated + REFRACTION_LIGHT_WORDS)
-                        * 4
-                        * Uint32Array.BYTES_PER_ELEMENT,
+                    this.pixelsAllocated * 4 * Uint32Array.BYTES_PER_ELEMENT,
                 ),
             );
         // Os fins de caminho: o cabeçalho, a entrada de cada ladrilho e as páginas.
