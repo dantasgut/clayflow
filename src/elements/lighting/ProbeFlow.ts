@@ -1,4 +1,4 @@
-import { lightStateSlot } from '../scene/points/lightState';
+import { lightStateSlot } from '../scene/lightState/shaders';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
 import type {
     EngineCore,

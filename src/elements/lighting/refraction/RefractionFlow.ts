@@ -46,7 +46,7 @@ import {
     refractionChain,
     refractionChainArgs,
 } from './shaders';
-import { lightStateSlot } from '../../scene/points/lightState';
+import { lightStateSlot } from '../../scene/lightState/shaders';
 import { RefractionBlockSchema, RefractionChainSchema, RefractionSplitSchema } from './schemas';
 
 /** Slots do estágio da refração. */

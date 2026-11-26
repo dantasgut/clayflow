@@ -14,7 +14,7 @@ import {
     LIGHT_STATE_WORDS,
 } from '../LightState';
 import { lightsResource } from '../resources';
-import { lightIncoming } from './lightSource';
+import { lightIncoming } from '../lightSource/shaders';
 
 /** O slot do canal do estado das fontes (spec 042, R10; constituição VII): quem o grava e quem o lê. */
 export const lightStateSlot = Object.freeze({

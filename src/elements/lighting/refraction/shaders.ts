@@ -38,7 +38,7 @@ import {
     xformAffine,
 } from '../../gpu/shaders/math';
 import { temporalFilterResources } from '../temporal/shaders';
-import { lightStateRead } from '../../scene/points/lightState';
+import { lightStateRead } from '../../scene/lightState/shaders';
 import { closure, closureEval } from '../../material/pbr/shaders';
 import { rayDirect, rayHit, rayScene } from '../../raytrace/shaders';
 import { rayWave } from '../../raytrace/wave/shaders';

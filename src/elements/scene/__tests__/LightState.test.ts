@@ -7,7 +7,7 @@ import {
     LIGHT_STATE_WORDS,
 } from '../LightState';
 import { LIGHT_LIMIT } from '../lightLimit';
-import { lightStateKernel, lightStateRead } from '../points/lightState';
+import { lightStateKernel, lightStateRead } from '../lightState/shaders';
 
 describe('LightState (spec 042, R10)', () => {
     it('a série do estado das fontes é um canal temporal de duas fatias, com o tamanho do layout', () => {

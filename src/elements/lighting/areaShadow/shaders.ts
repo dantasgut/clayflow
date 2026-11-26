@@ -15,7 +15,7 @@ import { random, viewSpace } from '../../gpu/shaders/math';
 import { rayScene } from '../../raytrace/shaders';
 import { Camera } from '../../scene/Camera';
 import { Light } from '../../scene/Light';
-import { lightIncoming } from '../../scene/points/lightSource';
+import { lightIncoming } from '../../scene/lightSource/shaders';
 import { camerasResource, lightsResource } from '../../scene/resources';
 import { AREA_SHADOW_FORMAT, AREA_SHADOW_POINT_FORMAT, AreaShadowSchema } from './areaShadowSchema';
 

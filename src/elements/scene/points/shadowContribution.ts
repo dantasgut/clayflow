@@ -3,7 +3,7 @@ import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
 import { shadowVirtualRead, shadowVirtualThickness } from './shaders';
 import { Light } from '../Light';
-import { lightIncoming } from './lightSource';
+import { lightIncoming } from '../lightSource/shaders';
 import { ShadowMap } from '../ShadowMap';
 import { lightsResource, shadowMapsResource, shadowMatricesResource } from '../resources';
 import {

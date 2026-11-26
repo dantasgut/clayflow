@@ -8,7 +8,7 @@ import { constants } from '../../gpu/shaders/math';
 import { closure, closureArea, closureEval, subsurface } from '../../material/pbr/shaders';
 import { HemisphereLightSchema } from '../HemisphereLightSchema';
 import { Light } from '../Light';
-import { lightIncoming } from './lightSource';
+import { lightIncoming } from '../lightSource/shaders';
 import { LIGHT_LIMIT } from '../lightLimit';
 import { lightsResource } from '../resources';
 import {

@@ -10,7 +10,7 @@ import type { WgslResource } from '../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import { Light } from './Light';
 import { LightState } from './LightState';
-import { lightStateKernel, lightStateSlot } from './points/lightState';
+import { lightStateKernel, lightStateSlot } from './lightState/shaders';
 
 /** Slots do estágio do estado das fontes. */
 export interface LightStateSlots extends SlotMap {
