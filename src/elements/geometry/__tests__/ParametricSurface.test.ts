@@ -15,7 +15,14 @@ import { Camera } from '../../scene/Camera';
 import { DirectionalLight } from '../../scene/DirectionalLight';
 import { Displacements } from '../../material/Displacements';
 import { relief } from '../../nodes/material';
-import { displacementPoint, surfaceAdapt, surfaceEval, surfaceEvalDiff } from '../shaders';
+import {
+    displacementPoint,
+    surfaceAdapt,
+    surfaceAdaptCamera,
+    surfaceEval,
+    surfaceEvalDiff,
+} from '../shaders';
+import { SurfaceAdaptParamsSchema } from '../SurfaceSchemas';
 import { bindPoints, type BindablePoint } from '../../../scene/shaders/bindPoints';
 import { composeWgsl } from '../../../scene/shaders/composeWgsl';
 import type { WgslModule } from '../../../scene/shaders/WgslModule';
@@ -334,6 +341,16 @@ describe('deslocamento (spec 011, T115)', () => {
             expect.arrayContaining(['leather', 'woodRough', 'wool', 'woodPineFine']),
         );
         expect(() => Displacements.wool({ crack_depth: 1 })).toThrow(/crack_depth/);
+    });
+
+    it('a malha adaptativa tira a câmera ativa de `active_camera`: o estágio não passa o slot dela (spec 042)', () => {
+        // Assert
+        expect([...SurfaceAdaptParamsSchema.fields.keys()]).not.toContain('camera_slot');
+        expect(surfaceAdaptCamera.source).toContain(
+            'adapt_camera_segments(idx, active_camera.slot)',
+        );
+        expect(surfaceAdapt.source).toContain('adapt_camera_segments(idx, ADAPT_NONE)');
+        expect(composeWgsl(surfaceAdapt).spec.source).not.toContain('active_camera');
     });
 
     it('os kernels da superfície (grade, geometria diferencial, adaptativa) montam com a função no lugar da pronta', () => {

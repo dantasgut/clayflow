@@ -123,7 +123,8 @@ fn surface_adapt_level_main(
     if (idx >= count) { return; }
     var level = adapt.max_level;
     if (adapt.force_max == 0u) {
-        level = adapt_level_of(adapt_camera_segments(idx, adapt.camera_slot), level);
+        // Sem câmera na cena: só a curvatura (com ela, `surface_adapt_camera_level_main`).
+        level = adapt_level_of(adapt_camera_segments(idx, ADAPT_NONE), level);
     }
     adapt_patches[idx] = vec4u(level, 0u, 0u, 0u);
     atomicAdd(&adapt_hist[level], 1u);

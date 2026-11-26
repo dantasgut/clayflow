@@ -53,6 +53,7 @@ import {
     displacementPoint,
     SURFACE_VIEW_LEVELS_SLOT,
     surfaceAdapt,
+    surfaceAdaptCamera,
     surfaceAdaptLight,
     surfaceAdaptViewCamera,
     surfaceEval,
@@ -673,8 +674,10 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
     private sync(ctx: Ctx): void {
         if (!this.dirty) return;
         this.dirty = false;
-        const { surfaces, functions, displacements, spaces, diffs } = ctx.bound.slots;
+        const { surfaces, functions, displacements, spaces, diffs, camera } = ctx.bound.slots;
         const spaced = spaces.entries.length > 0;
+        // A câmera ativa é do uniform dela (`active_camera`): o estágio só vê se há uma (a variante do nível).
+        const viewed = camera !== undefined;
         const present = new Set<EntityId>();
         for (const entry of surfaces.entries) {
             const id = entry.entityId;
@@ -726,8 +729,8 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                     : fn.analytic2
                       ? surfaceJetAnalytic
                       : undefined;
-            const key = `${module?.name ?? 'preset'}|${surface.differential ? (jet?.name ?? 'numeric') : '-'}|${displaced?.module.name ?? '-'}`;
             const adaptive = surface.adaptive !== undefined;
+            const key = `${module?.name ?? 'preset'}|${surface.differential ? (jet?.name ?? 'numeric') : '-'}|${displaced?.module.name ?? '-'}${adaptive && viewed ? '|camera' : ''}`;
             const emitId = `surface_eval:${id}:${key}${adaptive ? '#emit' : ''}`;
             const next: PipelineVariant = {
                 key,
@@ -752,7 +755,9 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
             }
             this.evalPipelines.select(id, next, ({ id: pipelineId }) => {
                 const base = adaptive
-                    ? surfaceAdapt
+                    ? viewed
+                        ? surfaceAdaptCamera
+                        : surfaceAdapt
                     : surface.differential
                       ? surfaceEvalDiff
                       : surfaceEval;
@@ -776,7 +781,11 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                                 id: adaptId(pipelineId, e),
                                 role: 'compute',
                                 shader,
-                                entryPoints: [`surface_adapt_${e}_main`],
+                                entryPoints: [
+                                    e === 'level' && viewed
+                                        ? 'surface_adapt_camera_level_main'
+                                        : `surface_adapt_${e}_main`,
+                                ],
                                 ...extra,
                             }).ready,
                     ).every(Boolean);
@@ -886,7 +895,7 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
 
     /** Decide quem avalia neste quadro e escreve os parâmetros deles. */
     private writeParams(ctx: Ctx): void {
-        const { surfaces, functions, displacements, spaces, time, diffs, camera, cameras, worlds } =
+        const { surfaces, functions, displacements, spaces, time, diffs, camera, worlds } =
             ctx.bound.slots;
         const cameraId =
             camera === undefined ? undefined : this.world.entityIdOfResource(camera.resource);
@@ -926,8 +935,6 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                         patches_v: pv,
                         max_level: a.maxLevel,
                         budget: a.budget,
-                        camera_slot:
-                            cameraId === undefined ? NONE : (cameras?.slotOf(cameraId) ?? NONE),
                         transform_slot: worlds?.slotOf(st.id) ?? NONE,
                         diff_first: diffs?.slotOf(st.id) ?? 0,
                         force_max: indirect ? 0 : 1,
@@ -1044,7 +1051,6 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                     patches_v: pv,
                     max_level: a.maxLevel,
                     budget: a.viewBudget,
-                    camera_slot: NONE,
                     transform_slot: worlds?.slotOf(st.id) ?? NONE,
                     diff_first: 0,
                     force_max: indirect ? 0 : 1,

@@ -135,9 +135,9 @@ e `PostFlow`.
    `CameraFlow`, `AreaShadowFlow`, `RefractionFlow`, `CausticsFlow`, `FroxelFlow`, `DiffuseFlow`, `DrawCulling`.
 2. **Mudança detectada por texto na CPU** (`JSON.stringify`, `join`, chaves guardadas em campo privado), em vez de
    evento ou de série temporal: cerca de dez estágios.
-3. **A posição da câmera ativa lida do `Transform` na CPU** (`ProbeFlow`, `FroxelFlow`, `CloudNoiseFlow`). Com a câmera
+3. **A posição da câmera ativa lida do `Transform` na CPU** (`ProbeFlow`, `FroxelFlow`, `CloudNoiseFlow`, `SurfaceFlow`). Com a câmera
    movida por hierarquia ou por função essa posição pode não ser a de mundo — por conferir. (O slot da câmera ativa,
-   que cada estágio resolvia todo quadro, saiu: ver os corrigidos. Resta o da `SurfaceFlow`, que roda sem câmera.)
+   que cada estágio resolvia todo quadro, saiu de todos: ver os corrigidos.)
 4. **Estado guardado na CPU entre quadros** (contadores, valores anteriores, estado de simulação), que também contraria
    o princípio VII da constituição (a série temporal).
 
@@ -200,7 +200,7 @@ funções.
 | A regra de escolher entre muitas luzes                      | 4             | `ray_direct`, o meio da GI, o meio da refração, a névoa                                              | 042 T062                                        |
 | A estrutura de páginas de "quanta luz chega aqui"           | 3             | a sombra dos opacos, a das nuvens, o mapa de luz da água                                             | 042 T085, T089, T090                            |
 | O contador de quadros na CPU                                | 8             | ver D1, causa 1                                                                                      | D1                                              |
-| A resolução da câmera ativa                                 | 1             | `SurfaceFlow` (adaptação sem câmera)                                                                 | D1                                              |
+| A posição da câmera lida na CPU (limiar de refazer a malha) | 1             | `SurfaceFlow`                                                                                        | D1                                              |
 | A detecção de mudança por texto                             | ~10           | ver D1, causa 2                                                                                      | D1                                              |
 | A média do céu e do chão                                    | 2             | `sky_ambient.wgsl`, `cloud_ambient.wgsl`                                                             | aberta                                          |
 | O integrando da atmosfera                                   | 3             | `sky_view`, `sky_aerial`, `scene/sky/points.ts`                                                      | aberta                                          |

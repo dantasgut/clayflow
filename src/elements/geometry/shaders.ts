@@ -15,11 +15,12 @@ import displacementFnReadySource from '../gpu/wgsl/kernels/displacement_fn_ready
 import surfaceEvalSource from '../gpu/wgsl/kernels/surface_eval.wgsl?raw';
 import surfaceEvalDiffSource from '../gpu/wgsl/kernels/surface_eval_diff.wgsl?raw';
 import surfaceAdaptSource from '../gpu/wgsl/kernels/surface_adapt.wgsl?raw';
+import surfaceAdaptCameraSource from '../gpu/wgsl/kernels/surface_adapt_camera.wgsl?raw';
 import surfaceAdaptViewSource from '../gpu/wgsl/kernels/surface_adapt_view.wgsl?raw';
 import surfaceAdaptViewCameraSource from '../gpu/wgsl/kernels/surface_adapt_view_camera.wgsl?raw';
 import surfaceAdaptLightSource from '../gpu/wgsl/kernels/surface_adapt_light.wgsl?raw';
 import { shadowVirtual } from '../gpu/shaders/math';
-import { shadowMatricesResource } from '../scene/resources';
+import { activeCameraResource, shadowMatricesResource } from '../scene/resources';
 import { ShadowMap } from '../scene/ShadowMap';
 import { Camera } from '../scene/Camera';
 import { Transform } from '../scene/Transform';
@@ -275,6 +276,13 @@ export const surfaceAdapt = wgslModule({
     ],
 });
 
+/** A malha adaptativa com a câmera ativa (spec 042): o nível pelo tamanho na imagem da câmera de `active_camera`. */
+export const surfaceAdaptCamera = wgslModule({
+    name: 'surface_adapt_camera',
+    source: surfaceAdaptCameraSource,
+    requires: [surfaceAdapt, activeCameraResource],
+});
+
 /** A marcação dos retalhos e o despacho da emissão de uma vista (spec 041, R20), sobre a malha adaptativa. */
 export const surfaceAdaptView = wgslModule({
     name: 'surface_adapt_view',
@@ -324,6 +332,7 @@ export const surfacePoint = wgslPoint({
         surfaceEval,
         surfaceEvalDiff,
         surfaceAdapt,
+        surfaceAdaptCamera,
         surfaceAdaptView,
         surfaceAdaptViewCamera,
         surfaceAdaptLight,
@@ -347,7 +356,7 @@ export const displacementPoint = wgslPoint({
     },
     paramsAlias: 'DisplacementFnParams',
     ready: displacementFnReady,
-    hosts: () => [surfaceEval, surfaceEvalDiff, surfaceAdapt],
+    hosts: () => [surfaceEval, surfaceEvalDiff, surfaceAdapt, surfaceAdaptCamera],
 });
 
 /**
