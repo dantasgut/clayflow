@@ -18,6 +18,15 @@ reatribuído, da 011). Corrigido em `c4441342`. O resultado da segunda execuçã
 | cobertura da documentação | passa                                                                                                                                           |
 | build da biblioteca       | passa                                                                                                                                           |
 
+**No fim da fase 2, com a árvore parada** (a medida limpa dos testes de unidade): lint, formato, dependências
+circulares, código morto, tipos, documentação e build passam; nos testes de unidade, 2458 de 2461. As três falhas,
+tratadas:
+
+- só arquivos `shaders.ts` importam `.wgsl`: os dois módulos novos estavam fora dessa convenção — movidos;
+- as duas variantes de `area_shadow_depth` (spec 013, com e sem amostras) sem a exceção registrada no teste de
+  símbolos — já falhava no `develop`; registrada;
+- `cloudWeather` por prazo: 154 s contra o limite de 120 s sob a cobertura; sozinho passa em 48 s.
+
 ## Ligações por estágio (T002)
 
 Pela composição real (o layout que a C2 confere contra os limites do adaptador), numa cena com céu, sol com sombra,
