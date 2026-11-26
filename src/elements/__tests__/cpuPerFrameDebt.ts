@@ -32,7 +32,7 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'elements/scene/flows/CameraFlow.ts#CameraFlow': 2,
     'elements/scene/flows/MotionHistoryFlow.ts#MotionHistoryFlow': 4,
     'elements/scene/flows/TransformFlow.ts#TransformFlow': 11,
-    'presentation/flows/ForwardFlow.ts#ForwardFlow': 62,
+    'presentation/flows/ForwardFlow.ts#ForwardFlow': 9,
     'presentation/flows/ParticleFlow.ts#ParticleFlow': 68,
     'presentation/flows/PostFlow.ts#PostFlow': 55,
     'presentation/flows/RefractionCompositeFlow.ts#RefractionCompositeFlow': 10,

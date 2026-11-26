@@ -4,6 +4,7 @@ import type {
     EngineCore,
     Frame,
     IndexBufferSpec,
+    IndirectBufferSpec,
     RenderPass,
     RenderTarget,
     StorageBufferSpec,
@@ -342,6 +343,66 @@ function slotsOf(output: ForwardOutput, work: ForwardWork): ForwardSlots {
 type Ctx = TransitionContext<ForwardSlots>;
 
 /** Pipeline por geometria (sprites e arame): o de cor, o de movimento (sprites sem MSAA) e os vértices anteriores ligados. */
+/**
+ * Um desenho do quadro, montado quando um evento marca o estágio: os nomes dos pipelines (buscados e conferidos na
+ * gravação — o motor não avisa quando um perde as fontes), a malha e o desenho (indireto pelo byte dos argumentos, ou
+ * direto pelas contagens). `fn` é a variante da função `material` (a base desenha até ela ficar pronta); `projected` e
+ * `fnProjected`, as variantes de projeção da câmera por função.
+ */
+interface DrawStep {
+    readonly pipeline: string;
+    readonly projected: string | undefined;
+    readonly fn: string | undefined;
+    readonly fnProjected: string | undefined;
+    /** Quads de sprites ou de arame (os vértices são fontes do pipeline): sem malha. */
+    readonly quads: boolean;
+    readonly vertices: VertexBufferSpec | undefined;
+    readonly previous: VertexBufferSpec | undefined;
+    readonly indices: IndexBufferSpec | undefined;
+    readonly offset: number;
+    readonly count: number;
+    readonly instances: number;
+    readonly first: number;
+}
+
+/** Os desenhos de cada passe do quadro (por registro de argumentos: a lista 1, a 2, as duas). */
+interface DrawPlan {
+    readonly args: IndirectBufferSpec | undefined;
+    readonly prepass: boolean;
+    readonly depth: readonly (readonly DrawStep[])[];
+    readonly color: readonly (readonly DrawStep[])[];
+    readonly motion: readonly DrawStep[];
+    readonly surfaceMotion: readonly DrawStep[];
+    readonly reflection: readonly DrawStep[];
+    readonly refraction: readonly DrawStep[];
+    readonly irradiance: readonly DrawStep[];
+    readonly gather: readonly DrawStep[];
+    readonly apply: readonly DrawStep[];
+    /** Grupos com pedido de reflexo, com subsuperfície e transmissivos (os passes deles só existem com algum). */
+    readonly mirrors: number;
+    readonly scattering: number;
+    readonly transmissive: number;
+}
+
+const NO_DRAWS: readonly DrawStep[] = Object.freeze([]);
+/** Sem as listas do descarte prontas, nenhum grupo desenha (os passes limpam e o fundo desenha). */
+const NO_PLAN: DrawPlan = Object.freeze({
+    args: undefined,
+    prepass: false,
+    depth: [NO_DRAWS, NO_DRAWS, NO_DRAWS],
+    color: [NO_DRAWS, NO_DRAWS, NO_DRAWS],
+    motion: NO_DRAWS,
+    surfaceMotion: NO_DRAWS,
+    reflection: NO_DRAWS,
+    refraction: NO_DRAWS,
+    irradiance: NO_DRAWS,
+    gather: NO_DRAWS,
+    apply: NO_DRAWS,
+    mirrors: 0,
+    scattering: 0,
+    transmissive: 0,
+});
+
 interface GeometryPipeline {
     readonly id: string;
     users: number;
@@ -453,12 +514,34 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
     private readonly culling: DrawCulling;
     /** A lista das instâncias desenhadas ligada ao `draw_visible` (a chave da fonte). */
     private boundVisible = '';
-    /** Os grupos do descarte, os grupos do slot de que vieram e se uma geometria mudou desde então. */
+    /**
+     * Os grupos do descarte (refeitos na preparação), os grupos do slot de que vieram e se a lista de instâncias foi
+     * enviada de novo desde então.
+     */
     private cullGroups: CullGroup[] = [];
     private cullSource: unknown = undefined;
-    private cullDepth: TextureViewSpec | undefined;
-    private cullWithoutStats = true;
-    private cullDirty = true;
+    private regrouped = true;
+    /**
+     * A cena do desenho mudou (um evento): a preparação inteira e o plano dos desenhos são refeitos no `framePrepare`.
+     */
+    private sceneDirty = true;
+    /** O plano dos desenhos do quadro (montado por evento). */
+    private plan: DrawPlan = NO_PLAN;
+    /** Os grupos de ligação postos no passe em gravação (reaproveitado entre passes). */
+    private readonly boundNow: (BindGroupSpec | undefined)[] = [];
+    /** O que a preparação leu e o motor não avisa quando muda: comparado a cada quadro (sem processar). */
+    private seenGroups: unknown = undefined;
+    private seenDepth: TextureViewSpec | undefined;
+    private seenFormat: GPUTextureFormat | undefined;
+    private seenSamples = 0;
+    private seenLightTarget = false;
+    private seenStats = false;
+    private seenSubsurface: boolean | undefined;
+    private seenSubsurfaceSamples: number | undefined;
+    private seenReflection = false;
+    private seenMode: string | undefined;
+    private seenPrepass: number | undefined;
+    private seenCulling: number | undefined;
     /** Deixa de ouvir os envios de geometria (no descarte). */
     private readonly offs: (() => void)[];
     /** Quando true, o passe grava os timestamps do profiler (`timestamp-query`); sem a feature, nada muda. */
@@ -474,14 +557,12 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
         if (!this.materialFnDirty) return;
         this.materialFnDirty = false;
         const present: EntityId[] = [];
-        let any = false;
         for (const entry of ctx.bound.slots.renderables.entries) {
             const fn = materialFunctionOf(entry);
             if (fn === undefined) continue;
-            any = true;
             const draw = this.materialDraw.get(entry.get(Material));
             if (draw?.pipelines === undefined) {
-                // O pipeline do material ainda não foi preparado (pool por criar): tenta de novo no próximo quadro.
+                // O pipeline do material ainda não foi preparado (pool por criar): de novo quando o pool for criado.
                 this.materialFnDirty = true;
                 continue;
             }
@@ -721,22 +802,14 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             });
         }
         this.materialFns.retain(ctx, present);
-        this.usesTime = any;
     }
 
-    /** O pipeline da função `material` da entidade para o pipeline base `id`, se pronto. */
-    private materialFnPipelineOf(
-        bound: BoundFlow<ForwardSlots>,
-        entry: EntityEntry,
-        id: string,
-    ): string | undefined {
+    /** O pipeline da função `material` da entidade para o pipeline base `id` (a gravação confere se está pronto). */
+    private materialFnOf(entry: EntityEntry, id: string): string | undefined {
         if (materialFunctionOf(entry) === undefined) return undefined;
         const v = this.materialFns.active(entry.entityId);
         if (v === undefined) return undefined;
-        const fnId = id === v.base.cw ? v.cw : id === v.base.ccw ? v.ccw : undefined;
-        if (fnId === undefined) return undefined;
-        const prepared = bound.pipelines.get(fnId);
-        return prepared?.role === 'render' && prepared.ready ? fnId : undefined;
+        return id === v.base.cw ? v.cw : id === v.base.ccw ? v.ccw : undefined;
     }
 
     /**
@@ -753,8 +826,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
         | undefined;
     /** Slot do registro da função da câmera ativa (0 sem função). */
     private cameraFnSlot = 0;
-    /** Há função `material` na cena: o tempo simulado vai aos parâmetros do quadro. */
-    private usesTime = false;
     /**
      * Pipelines das funções `material` (spec 009), por entidade: as duas orientações do pipeline base com o adaptador
      * da função (compartilhadas por (pipeline base, código)), ativas ao compilar; até a primeira compilar, a entidade
@@ -798,36 +869,46 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
         this.offs = [
             ctx.events.on('resourceReady', (e) => {
                 const r = e.payload.resource;
-                // O descarte ligado ou desligado nos alvos do quadro.
-                if (r instanceof FrameTargets) this.cullDirty = true;
                 if (!(r instanceof Geometry)) return;
                 this.culling.geometryChanged(this.resources.bufferOf(r, 'vertices'));
-                this.cullDirty = true;
+                this.sceneDirty = true;
             }),
             // Um buffer de uma geometria alocado sob demanda (as arestas, a contagem da malha adaptativa), refeito com
             // outra forma, ou que um estágio passou a escrever no quadro (a caixa refeita a cada quadro).
-            ctx.events.on('resourceAllocated', (e) => {
-                if (e.resource instanceof Geometry) this.cullDirty = true;
+            // Também os alvos sob demanda do pedido da refração e da subsuperfície.
+            ctx.events.on('resourceAllocated', () => {
+                this.sceneDirty = true;
             }),
             ctx.events.on('entitiesRecomposed', () => {
-                this.cullDirty = true;
+                this.sceneDirty = true;
+            }),
+            // A lista de instâncias enviada de novo (um registro que mudou de lugar): a lista direta é refeita.
+            ctx.events.on('poolWritten', (e) => {
+                if (e.schema.name !== RenderInstanceSchema.name) return;
+                this.regrouped = true;
+                this.sceneDirty = true;
+            }),
+            // O pool de um material criado: os pipelines dele (e as funções `material` sobre eles) podem ser preparados.
+            ctx.events.on('poolCreated', () => {
+                this.sceneDirty = true;
             }),
             // Um estágio entrou ou saiu do quadro: os vértices que ele escreve passam a ser (ou deixam de ser) refeitos.
             ctx.events.on('flowReady', () => {
-                this.cullDirty = true;
+                this.sceneDirty = true;
             }),
             ctx.events.on('flowSuspended', () => {
-                this.cullDirty = true;
+                this.sceneDirty = true;
             }),
-            ctx.events.on('producedChanged', (e) => {
-                if (e.resource instanceof Geometry) this.cullDirty = true;
+            // Uma geometria que um estágio passou a refazer no quadro (ou parou), e a radiância do traçado produzida.
+            ctx.events.on('producedChanged', () => {
+                this.sceneDirty = true;
             }),
         ];
         this.slots = slotsOf(options.output ?? 'scene', this.work);
-        const diffs = {
+        const changed = {
             to: 'idle' as const,
-            run: (_e: unknown, c: Ctx) => {
-                this.bindDiff(c);
+            run: (): void => {
+                this.sceneDirty = true;
             },
         };
         this.transitions = {
@@ -850,13 +931,14 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                         this.bindDiff(c);
                         this.bindVisible(c);
                         this.prepareMaterials(c);
+                        this.sceneDirty = true;
                     },
                 },
                 slotChanged: {
                     to: 'idle',
                     run: (e, c) => {
                         this.bindDiff(c);
-                        this.cullDirty = true;
+                        this.sceneDirty = true;
                         // A refração entrou ou saiu: as variantes dos transmissivos ganham ou perdem o pedido.
                         if (
                             e.type === 'slotChanged'
@@ -867,7 +949,13 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                             this.materialFnDirty = true;
                     },
                 },
-                poolReallocated: diffs,
+                poolReallocated: {
+                    to: 'idle',
+                    run: (_e, c) => {
+                        this.bindDiff(c);
+                        this.sceneDirty = true;
+                    },
+                },
                 entitiesChanged: {
                     to: 'idle',
                     run: (e, c) => {
@@ -876,7 +964,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                         this.releaseGeometryPipelines(c, e.removed);
                         this.prepareMaterials(c, e.added);
                         this.materialFnDirty = true;
-                        this.cullDirty = true;
+                        this.sceneDirty = true;
                     },
                 },
                 resourceReady: 'ignore',
@@ -885,15 +973,17 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                     to: 'idle',
                     run: () => {
                         this.materialFnDirty = true;
+                        this.sceneDirty = true;
                     },
                 },
-                slotLost: 'ignore',
+                slotLost: changed,
                 // Variante de função `material` compilada: passa a valer.
                 pipelinesCompiled: {
                     to: 'idle',
                     run: (e, c) => {
                         if (e.type === 'pipelinesCompiled' && e.pipeline !== undefined)
                             this.materialFns.compiled(e.pipeline, c);
+                        this.sceneDirty = true;
                     },
                 },
                 // Variante de função `material` rejeitada: a entidade segue com a anterior (ou a base). Variante de
@@ -902,6 +992,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                     to: 'idle',
                     run: (e, c) => {
                         if (e.type !== 'pipelineRejected') return;
+                        this.sceneDirty = true;
                         this.materialFns.rejected(e.pipeline, c);
                         if (this.projection === undefined) return;
                         if ([...this.projection.variants.values()].includes(e.pipeline))
@@ -909,27 +1000,274 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                     },
                 },
                 bindGroupReplaced: 'ignore',
-                canvasReconfigured: 'ignore',
+                // O alvo com outro tamanho: os parâmetros (o tamanho em pixels) e os alvos religados.
+                canvasReconfigured: changed,
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        if (this.pendingMaterials.size > 0)
-                            this.prepareMaterials(c, [...this.pendingMaterials]);
-                        this.checkWriters();
-                        this.watchSubsurface(c);
-                        this.watchReflection(c);
-                        this.syncMaterialFunctions(c);
-                        this.bindSceneDepth(c);
-                        this.bindSubsurface(c);
-                        this.syncProjection(c);
-                        this.prepareBackground(c);
-                        this.prepareCulling(c);
-                        this.bindPreviousVertices(c);
-                        this.writeFrameParams(c);
+                        // Nada por quadro: a cena só com um evento; o que o motor não avisa, por comparação.
+                        const s = c.bound.slots;
+                        const subsurface = s.subsurface?.resource as Subsurface | undefined;
+                        const refraction = s.refraction?.resource as Refraction | undefined;
+                        const aa = s.antialiasing?.resource as TemporalAntialiasing | undefined;
+                        const targets = s.targets?.resource as FrameTargets | undefined;
+                        if (
+                            s.renderables.groups !== this.seenGroups
+                            || s.target.depth !== this.seenDepth
+                            || s.target.format !== this.seenFormat
+                            || s.target.sampleCount !== this.seenSamples
+                            || (s.light !== undefined) !== this.seenLightTarget
+                            || (s.cullStats !== undefined) !== this.seenStats
+                            || subsurface?.enabled !== this.seenSubsurface
+                            || subsurface?.samples !== this.seenSubsurfaceSamples
+                            || (refraction?.reflection === true) !== this.seenReflection
+                            || aa?.mode !== this.seenMode
+                            || targets?.data.depthPrepass !== this.seenPrepass
+                            || targets?.data.culling !== this.seenCulling
+                        )
+                            this.sceneDirty = true;
+                        if (this.sceneDirty) this.syncScene(c);
+                        this.culling.sync(s.hzb, s.cullStats);
                     },
                 },
             },
         };
+    }
+
+    /**
+     * A preparação do desenho, só quando um evento marca o estágio: os pipelines dos materiais que faltavam, as funções
+     * `material`, as ligações privadas, a projeção da câmera, o fundo, o descarte, os parâmetros e o plano dos desenhos.
+     */
+    private syncScene(ctx: Ctx): void {
+        this.sceneDirty = false;
+        const s = ctx.bound.slots;
+        const subsurface = s.subsurface?.resource as Subsurface | undefined;
+        const refraction = s.refraction?.resource as Refraction | undefined;
+        const targets = s.targets?.resource as FrameTargets | undefined;
+        this.seenGroups = s.renderables.groups;
+        this.seenDepth = s.target.depth;
+        this.seenFormat = s.target.format;
+        this.seenSamples = s.target.sampleCount;
+        this.seenLightTarget = s.light !== undefined;
+        this.seenStats = s.cullStats !== undefined;
+        this.seenSubsurface = subsurface?.enabled;
+        this.seenSubsurfaceSamples = subsurface?.samples;
+        this.seenReflection = refraction?.reflection === true;
+        this.seenMode = (s.antialiasing?.resource as TemporalAntialiasing | undefined)?.mode;
+        this.seenPrepass = targets?.data.depthPrepass;
+        this.seenCulling = targets?.data.culling;
+        if (this.pendingMaterials.size > 0) this.prepareMaterials(ctx, [...this.pendingMaterials]);
+        this.checkWriters();
+        this.watchSubsurface(ctx);
+        this.watchReflection(ctx);
+        this.syncMaterialFunctions(ctx);
+        this.bindSceneDepth(ctx);
+        this.bindSubsurface(ctx);
+        this.syncProjection(ctx);
+        this.prepareBackground(ctx);
+        this.syncCulling(ctx);
+        this.bindPreviousVertices(ctx);
+        this.writeFrameParams();
+        this.plan = this.buildPlan(ctx);
+    }
+
+    /**
+     * O plano dos desenhos: os grupos de cada passe com os nomes dos pipelines, a malha e os argumentos — os opacos
+     * (a profundidade e a cor, por registro), o movimento, os pedidos de reflexo e de refração e a subsuperfície.
+     */
+    private buildPlan(ctx: Ctx): DrawPlan {
+        const groups = ctx.bound.slots.renderables.groups;
+        const transmissive = groups.filter(
+            (g) => this.transmissionOf(g.representative) !== undefined,
+        );
+        const opaque =
+            transmissive.length === 0 ? groups : groups.filter((g) => !transmissive.includes(g));
+        const active = (entry: EntityEntry): MaterialFnVariant | undefined =>
+            this.materialFns.active(entry.entityId);
+        const mirrors = opaque.filter((g) => active(g.representative)?.reflection !== undefined);
+        const scattering = opaque.filter((g) => active(g.representative)?.subsurface !== undefined);
+        const side = (
+            entry: EntityEntry,
+            id: string,
+            pair: { readonly ccw: string; readonly cw: string } | undefined,
+        ): string | undefined => {
+            const v = active(entry);
+            if (v === undefined || pair === undefined) return undefined;
+            return id === v.base.cw ? pair.cw : pair.ccw;
+        };
+        const records: readonly CullRecord[] = [0, 1, 2];
+        const depthOf = (_entry: EntityEntry, id: string): string | undefined =>
+            this.depthPipelines.get(id);
+        return {
+            args: this.culling.indirect ? this.culling.args : undefined,
+            prepass: this.prepassActive(ctx.bound),
+            depth: records.map((r) => this.stepsOf(opaque, r, depthOf)),
+            color: records.map((r) => this.stepsOf(opaque, r, (_e, id) => id, true)),
+            motion: this.stepsOf(opaque, 2, (_e, id) => this.motionPipelines.get(id)),
+            surfaceMotion: this.stepsOf(transmissive, 2, (_e, id) =>
+                this.surfaceMotionPipelines.get(id),
+            ),
+            reflection: this.stepsOf(mirrors, 2, (e, id) =>
+                side(e, id, active(e)?.reflection?.request),
+            ),
+            refraction: this.stepsOf(transmissive, 2, (e, id) =>
+                side(e, id, this.transmissionOf(e)?.request),
+            ),
+            irradiance: this.stepsOf(scattering, 2, (e, id) =>
+                side(e, id, active(e)?.subsurface?.irradiance),
+            ),
+            gather: this.stepsOf(scattering, 2, (e, id) =>
+                side(e, id, active(e)?.subsurface?.gather),
+            ),
+            apply: this.stepsOf(scattering, 2, (e, id) =>
+                side(e, id, active(e)?.subsurface?.apply),
+            ),
+            mirrors: mirrors.length,
+            scattering: scattering.length,
+            transmissive: transmissive.length,
+        };
+    }
+
+    /**
+     * Os desenhos de um passe: um por grupo de instâncias, com o pipeline escolhido por `pipelineFor` a partir do pipeline
+     * base do grupo (`undefined`: o grupo não desenha neste passe). Com o descarte pela GPU, o desenho indireto do
+     * registro `record` do grupo (a lista 1, a 2 ou as duas); sem `indirect-first-instance`, o direto de todas as
+     * instâncias (a lista nas mesmas posições), só nos registros que as incluem. Com `fns`, a variante da função
+     * `material` da entidade entra no desenho (vale quando pronta).
+     */
+    private stepsOf(
+        groups: BoundFlow<ForwardSlots>['slots']['renderables']['groups'],
+        record: CullRecord,
+        pipelineFor: (entry: EntityEntry, baseId: string) => string | undefined,
+        fns = false,
+    ): DrawStep[] {
+        const indirect = this.culling.indirect;
+        const args = indirect ? this.culling.args : undefined;
+        if (indirect ? args === undefined : record === 1) return [];
+        const projection = this.projection?.rejected === false ? this.projection : undefined;
+        const out: DrawStep[] = [];
+        for (const group of groups) {
+            const entry = group.representative;
+            const draw = this.materialDraw.get(entry.get(Material));
+            if (draw === undefined) continue;
+            const topology = draw.topology;
+            const id =
+                draw.pipelines !== undefined
+                    ? entry.get(Transform).mirrored
+                        ? draw.pipelines.cw
+                        : draw.pipelines.ccw
+                    : this.geometryPipelineOf(entry);
+            if (id === undefined) continue;
+            const chosen = pipelineFor(entry, id);
+            if (chosen === undefined) continue;
+            const fn = fns ? this.materialFnOf(entry, id) : undefined;
+            // A geometria do grupo é a mesma cópia para todos os membros (mesma chave de conteúdo).
+            const geometry = entry.get(Geometry);
+            const vertices = this.resources.bufferOf(geometry, 'vertices');
+            if (vertices?.subkind !== 'vertex') continue;
+            const edges =
+                topology === 'line-list'
+                    ? this.resources.bufferOf(geometry, 'wireEdges')
+                    : undefined;
+            if (topology === 'line-list' && edges?.subkind !== 'index') continue;
+            const offset = args === undefined ? 0 : this.culling.argsOffset(group.key, record);
+            if (offset === undefined) continue;
+            const common = {
+                pipeline: chosen,
+                projected: projection?.variants.get(chosen),
+                fn,
+                fnProjected: fn === undefined ? undefined : projection?.variants.get(fn),
+                offset,
+                instances: group.count,
+                first: group.first,
+            };
+            if (topology === 'point-list' || edges?.subkind === 'index') {
+                // Sprites: um quad (6 vértices) por vértice da geometria, lida como storage pelo shader. Arame: um quad
+                // por aresta da geometria (`wireEdges`, aos pares).
+                const quads = edges?.subkind === 'index' ? edges.count >> 1 : geometry.vertexCount;
+                out.push({
+                    ...common,
+                    quads: true,
+                    vertices: undefined,
+                    previous: undefined,
+                    indices: undefined,
+                    count: 6 * quads,
+                });
+                continue;
+            }
+            const previous = this.resources.bufferOf(geometry, 'previousVertices');
+            const indices = this.resources.bufferOf(geometry, 'indices');
+            const indexed = indices?.subkind === 'index' ? indices : undefined;
+            out.push({
+                ...common,
+                quads: false,
+                vertices,
+                previous: previous?.subkind === 'vertex' ? previous : vertices,
+                indices: indexed,
+                // Geometria sem índices (ex.: escrita por um estágio): o desenho pela contagem de vértices.
+                count: indexed?.count ?? geometry.vertexCount,
+            });
+        }
+        return out;
+    }
+
+    /** O pipeline pronto de `id` agora (o motor não avisa quando um perde as fontes). */
+    private readyRender(
+        bound: BoundFlow<ForwardSlots>,
+        id: string | undefined,
+    ): PreparedRender | undefined {
+        if (id === undefined) return undefined;
+        const prepared = bound.pipelines.get(id);
+        return prepared?.role === 'render' && prepared.ready ? prepared : undefined;
+    }
+
+    /**
+     * Grava os desenhos de um passe do plano: o pipeline pelo nome (a variante da função `material` quando pronta,
+     * senão a base; sobre ela, a variante de projeção quando pronta), os grupos de ligação só quando mudam e o desenho.
+     */
+    private recordSteps(
+        pass: RenderPass,
+        bound: BoundFlow<ForwardSlots>,
+        plan: DrawPlan,
+        steps: readonly DrawStep[],
+    ): void {
+        const args = plan.args;
+        let current: PreparedRender | undefined;
+        // Bind group atual de cada índice: só o que muda é religado ao trocar de pipeline (spec 031).
+        const boundGroups = this.boundNow;
+        boundGroups.length = 0;
+        for (const s of steps) {
+            const fn = this.readyRender(bound, s.fn);
+            const prepared =
+                fn !== undefined
+                    ? (this.readyRender(bound, s.fnProjected) ?? fn)
+                    : (this.readyRender(bound, s.projected) ?? this.readyRender(bound, s.pipeline));
+            if (prepared === undefined) continue; // compilando em segundo plano
+            if (prepared !== current) {
+                pass.bind.setPipeline(prepared.spec);
+                for (const frequency of BINDING_FREQUENCIES) {
+                    for (const g of prepared.groupsOf(frequency)) {
+                        if (sameBindGroup(boundGroups[g.index], g.spec)) continue;
+                        pass.bind.setBindGroup(g.index, g.spec);
+                        boundGroups[g.index] = g.spec;
+                    }
+                }
+                current = prepared;
+            }
+            if (s.quads || s.vertices === undefined || s.previous === undefined) {
+                if (args !== undefined) pass.draw.indirect(args, s.offset);
+                else pass.draw.vertices(s.count, s.instances, 0, s.first);
+                continue;
+            }
+            pass.geometry.vertex(0, s.vertices);
+            pass.geometry.vertex(1, s.previous);
+            if (s.indices !== undefined) {
+                pass.geometry.index(s.indices);
+                if (args !== undefined) pass.draw.indexedIndirect(args, s.offset);
+                else pass.draw.indexed(s.count, s.instances, 0, 0, s.first);
+            } else if (args !== undefined) pass.draw.indirect(args, s.offset);
+            else pass.draw.vertices(s.count, s.instances, 0, s.first);
+        }
     }
 
     /**
@@ -990,17 +1328,9 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             ...(ts !== undefined ? { timestampWrites: ts } : {}),
         });
         const culled = this.culling.ready;
-        const groups = culled ? bound.slots.renderables.groups : [];
-        const transmissive = groups.filter(
-            (g) => this.transmissionOf(g.representative) !== undefined,
-        );
-        const opaque =
-            transmissive.length === 0 ? groups : groups.filter((g) => !transmissive.includes(g));
-        const prepass = this.prepassActive(bound);
-        const depthOf = (_entry: EntityEntry, id: string): string | undefined =>
-            this.depthPipelines.get(id);
-        const colorOf = (entry: EntityEntry, id: string): string =>
-            this.materialFnPipelineOf(bound, entry, id) ?? id;
+        const plan = culled ? this.plan : NO_PLAN;
+        const depth = plan.depth;
+        const colors = plan.color;
         if (culled) this.culling.recordEarly(frame, bound.slots.cullStats);
         const hzb = bound.slots.hzb;
         if (culled && this.culling.twoPhase && hzb !== undefined) {
@@ -1018,32 +1348,32 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                 targetOf('clear', half('beginningOfPassWriteIndex')),
                 'ForwardFlow',
                 (pass) => {
-                    if (prepass) this.recordGroups(pass, bound, opaque, 0, depthOf);
-                    else this.recordGroups(pass, bound, opaque, 0, colorOf);
+                    this.recordSteps(pass, bound, plan, plan.prepass ? depth[0]! : colors[0]!);
                 },
             );
             this.culling.recordLate(frame, hzb);
             // Fase 2: o que esta hierarquia não esconde; depois a cor de todas (com o passe de profundidade).
             frame.render(targetOf('load', half('endOfPassWriteIndex')), 'ForwardFlow', (pass) => {
-                if (prepass) {
-                    this.recordGroups(pass, bound, opaque, 1, depthOf);
-                    this.recordGroups(pass, bound, opaque, 2, colorOf);
-                } else this.recordGroups(pass, bound, opaque, 1, colorOf);
+                if (plan.prepass) {
+                    this.recordSteps(pass, bound, plan, depth[1]!);
+                    this.recordSteps(pass, bound, plan, colors[2]!);
+                } else this.recordSteps(pass, bound, plan, colors[1]!);
                 this.recordBackground(pass, bound);
             });
         } else {
             frame.render(targetOf('clear', tsWrites), 'ForwardFlow', (pass) => {
                 // A profundidade dos opacos primeiro (só o vértice); a cor depois, um fragmento por pixel.
-                if (prepass) this.recordGroups(pass, bound, opaque, 2, depthOf);
-                this.recordGroups(pass, bound, opaque, 2, colorOf);
+                if (plan.prepass) this.recordSteps(pass, bound, plan, depth[2]!);
+                this.recordSteps(pass, bound, plan, colors[2]!);
                 this.recordBackground(pass, bound);
             });
         }
-        this.recordMotion(frame, bound, opaque, 'clear');
-        const reflected = this.recordReflectionRequest(frame, bound, opaque);
-        this.recordRefractionRequest(frame, bound, transmissive, reflected);
-        if (transmissive.length > 0) this.recordMotion(frame, bound, transmissive, 'load');
-        this.recordSubsurface(frame, bound, opaque);
+        this.recordMotion(frame, bound, plan, plan.motion, 'clear');
+        const reflected = this.recordReflectionRequest(frame, bound, plan);
+        this.recordRefractionRequest(frame, bound, plan, reflected);
+        if (plan.transmissive > 0)
+            this.recordMotion(frame, bound, plan, plan.surfaceMotion, 'load');
+        this.recordSubsurface(frame, bound, plan);
     }
 
     /**
@@ -1053,18 +1383,11 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
      * pelo perfil do material, sem amostras; e a soma da luz difundida à cor da cena na profundidade do passe principal
      * (teste igual; com MSAA, nas amostras). Sem entidade com o lobo, nenhum passe.
      */
-    private recordSubsurface(
-        frame: Frame,
-        bound: BoundFlow<ForwardSlots>,
-        groups: BoundFlow<ForwardSlots>['slots']['renderables']['groups'],
-    ): void {
+    private recordSubsurface(frame: Frame, bound: BoundFlow<ForwardSlots>, plan: DrawPlan): void {
         const subsurface = bound.slots.subsurface;
         const target = bound.slots.target;
         if (subsurface === undefined || target.depth === undefined) return;
-        const scattering = groups.filter(
-            (g) => this.materialFns.active(g.representative.entityId)?.subsurface !== undefined,
-        );
-        if (scattering.length === 0) return;
+        if (plan.scattering === 0) return;
         const irradiance = subsurface.textureViewOf('irradiance');
         const local = subsurface.textureViewOf('local');
         const exit = subsurface.textureViewOf('exit');
@@ -1078,14 +1401,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             || diffused === undefined
         )
             return;
-        const pipelineOf =
-            (pass: 'irradiance' | 'gather' | 'apply') =>
-            (entry: EntityEntry, id: string): string | undefined => {
-                const v = this.materialFns.active(entry.entityId);
-                const pipelines = v?.subsurface?.[pass];
-                if (v === undefined || pipelines === undefined) return undefined;
-                return id === v.base.cw ? pipelines.cw : pipelines.ccw;
-            };
         const cleared = (view: TextureViewSpec) => ({
             view,
             loadOp: 'clear' as const,
@@ -1104,7 +1419,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             },
             'ForwardFlow.subsurfaceIrradiance',
             (pass) => {
-                this.recordGroups(pass, bound, scattering, 2, pipelineOf('irradiance'));
+                this.recordSteps(pass, bound, plan, plan.irradiance);
             },
         );
         frame.render(
@@ -1115,7 +1430,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             },
             'ForwardFlow.subsurfaceGather',
             (pass) => {
-                this.recordGroups(pass, bound, scattering, 2, pipelineOf('gather'));
+                this.recordSteps(pass, bound, plan, plan.gather);
             },
         );
         const color = this.colorAttachment(frame, target, { loadOp: 'load' });
@@ -1143,7 +1458,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             },
             'ForwardFlow.subsurfaceDiffusion',
             (pass) => {
-                this.recordGroups(pass, bound, scattering, 2, pipelineOf('apply'));
+                this.recordSteps(pass, bound, plan, plan.apply);
             },
         );
     }
@@ -1209,7 +1524,8 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
     private recordMotion(
         frame: Frame,
         bound: BoundFlow<ForwardSlots>,
-        groups: BoundFlow<ForwardSlots>['slots']['renderables']['groups'],
+        plan: DrawPlan,
+        steps: readonly DrawStep[],
         load: 'clear' | 'load',
     ): void {
         const motion = bound.slots.motion;
@@ -1232,12 +1548,11 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             ],
             depthStencilAttachment: { view: depth, depthLoadOp: 'load', depthStoreOp: 'store' },
         };
-        const pipelines = load === 'clear' ? this.motionPipelines : this.surfaceMotionPipelines;
         frame.render(
             target,
             load === 'clear' ? 'ForwardFlow.motion' : 'ForwardFlow.surfaceMotion',
             (pass) => {
-                this.recordGroups(pass, bound, groups, 2, (_entry, id) => pipelines.get(id));
+                this.recordSteps(pass, bound, plan, steps);
             },
         );
     }
@@ -1307,7 +1622,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
     private recordRefractionRequest(
         frame: Frame,
         bound: BoundFlow<ForwardSlots>,
-        groups: BoundFlow<ForwardSlots>['slots']['renderables']['groups'],
+        plan: DrawPlan,
         reflected: boolean,
     ): void {
         const refraction = bound.slots.refraction;
@@ -1334,12 +1649,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             },
             'ForwardFlow.refractionRequest',
             (pass) => {
-                this.recordGroups(pass, bound, groups, 2, (entry, id) => {
-                    const request = this.transmissionOf(entry)?.request;
-                    if (request === undefined) return undefined;
-                    const v = this.materialFns.active(entry.entityId)!;
-                    return id === v.base.cw ? request.cw : request.ccw;
-                });
+                this.recordSteps(pass, bound, plan, plan.refraction);
             },
         );
     }
@@ -1352,17 +1662,14 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
     private recordReflectionRequest(
         frame: Frame,
         bound: BoundFlow<ForwardSlots>,
-        groups: BoundFlow<ForwardSlots>['slots']['renderables']['groups'],
+        plan: DrawPlan,
     ): boolean {
         const refraction = bound.slots.refraction;
         const view = refraction?.textureViewOf('request');
         const depth = refraction?.textureViewOf('requestDepth');
         const reflectance = refraction?.textureViewOf('reflectance');
         if (view === undefined || depth === undefined || reflectance === undefined) return false;
-        const mirrors = groups.filter(
-            (g) => this.materialFns.active(g.representative.entityId)?.reflection !== undefined,
-        );
-        if (mirrors.length === 0) return false;
+        if (plan.mirrors === 0) return false;
         const cleared = (target: TextureViewSpec) => ({
             view: target,
             loadOp: 'clear' as const,
@@ -1381,12 +1688,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             },
             'ForwardFlow.reflectionRequest',
             (pass) => {
-                this.recordGroups(pass, bound, mirrors, 2, (entry, id) => {
-                    const v = this.materialFns.active(entry.entityId);
-                    const request = v?.reflection?.request;
-                    if (v === undefined || request === undefined) return undefined;
-                    return id === v.base.cw ? request.cw : request.ccw;
-                });
+                this.recordSteps(pass, bound, plan, plan.reflection);
             },
         );
         return true;
@@ -1441,119 +1743,19 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
     }
 
     /**
-     * Um desenho por grupo de instâncias, com o pipeline escolhido por `pipelineFor` a partir do pipeline base do grupo
-     * (`undefined`: o grupo não desenha neste passe); bind groups religados só quando mudam. Com o descarte pela GPU, o
-     * desenho indireto do registro `record` do grupo (a lista 1, a 2 ou as duas); sem `indirect-first-instance`, o direto
-     * de todas as instâncias (a lista nas mesmas posições), só nos registros que as incluem.
+     * A preparação do descarte (spec 034, T060d), marcada por evento: cada grupo com a caixa da geometria, o desenho
+     * (indexado ou por vértices, a contagem de uma instância e, na malha adaptativa, o registro da geometria com a
+     * contagem da GPU) e se descarta — triângulos sim; sprites e arame (do tamanho em pixels) desenham sempre. Sem função
+     * de projeção da câmera e com o descarte ligado nos `FrameTargets`, o tronco e a oclusão valem. A lista das
+     * instâncias desenhadas liga ao `draw_visible` quando muda.
      */
-    private recordGroups(
-        pass: RenderPass,
-        bound: BoundFlow<ForwardSlots>,
-        groups: BoundFlow<ForwardSlots>['slots']['renderables']['groups'],
-        record: CullRecord,
-        pipelineFor: (entry: EntityEntry, baseId: string) => string | undefined,
-    ): void {
-        const args = this.culling.indirect ? this.culling.args : undefined;
-        if (this.culling.indirect ? args === undefined : record === 1) return;
-        let current: PreparedRender | undefined;
-        // Bind group atual de cada índice: só o que muda é religado ao trocar de pipeline (spec 031).
-        const boundGroups: (BindGroupSpec | undefined)[] = [];
-        for (const group of groups) {
-            const entry = group.representative;
-            const draw = this.materialDraw.get(entry.get(Material));
-            if (draw === undefined) continue;
-            const topology = draw.topology;
-            const id =
-                draw.pipelines !== undefined
-                    ? entry.get(Transform).mirrored
-                        ? draw.pipelines.cw
-                        : draw.pipelines.ccw
-                    : this.geometryPipelineOf(entry);
-            if (id === undefined) continue;
-            const chosen = pipelineFor(entry, id);
-            if (chosen === undefined) continue;
-            const prepared = this.projected(bound, chosen) ?? bound.pipelines.get(chosen);
-            if (prepared?.role !== 'render' || !prepared.ready) continue; // compilando em segundo plano
-            // A geometria do grupo é a mesma cópia para todos os membros (mesma chave de conteúdo).
-            const geometry = entry.get(Geometry);
-            const vertices = this.resources.bufferOf(geometry, 'vertices');
-            if (vertices?.subkind !== 'vertex') continue;
-            const edges =
-                topology === 'line-list'
-                    ? this.resources.bufferOf(geometry, 'wireEdges')
-                    : undefined;
-            if (topology === 'line-list' && edges?.subkind !== 'index') continue;
-            if (prepared !== current) {
-                pass.bind.setPipeline(prepared.spec);
-                for (const frequency of BINDING_FREQUENCIES) {
-                    for (const g of prepared.groupsOf(frequency)) {
-                        if (sameBindGroup(boundGroups[g.index], g.spec)) continue;
-                        pass.bind.setBindGroup(g.index, g.spec);
-                        boundGroups[g.index] = g.spec;
-                    }
-                }
-                current = prepared;
-            }
-            const offset =
-                args === undefined ? undefined : this.culling.argsOffset(group.key, record);
-            if (args !== undefined && offset === undefined) continue;
-            if (topology === 'point-list' || edges?.subkind === 'index') {
-                // Sprites: um quad (6 vértices) por vértice da geometria, lida como storage pelo shader. Arame: um quad
-                // por aresta da geometria (`wireEdges`, aos pares).
-                if (args !== undefined) pass.draw.indirect(args, offset!);
-                else {
-                    const quads =
-                        edges?.subkind === 'index' ? edges.count >> 1 : geometry.vertexCount;
-                    pass.draw.vertices(6 * quads, group.count, 0, group.first);
-                }
-                continue;
-            }
-            pass.geometry.vertex(0, vertices);
-            const previous = this.resources.bufferOf(geometry, 'previousVertices');
-            pass.geometry.vertex(1, previous?.subkind === 'vertex' ? previous : vertices);
-            const indices = this.resources.bufferOf(geometry, 'indices');
-            if (indices?.subkind === 'index') {
-                pass.geometry.index(indices);
-                if (args !== undefined) pass.draw.indexedIndirect(args, offset!);
-                else pass.draw.indexed(indices.count, group.count, 0, 0, group.first);
-            } else if (args !== undefined) pass.draw.indirect(args, offset!);
-            // Geometria sem índices (ex.: escrita por um estágio): desenho direto pela contagem de vértices.
-            else pass.draw.vertices(geometry.vertexCount, group.count, 0, group.first);
-        }
-    }
-
-    /**
-     * O descarte do quadro (spec 034, T060d): cada grupo com a caixa da geometria, o desenho (indexado ou por vértices,
-     * a contagem de uma instância e, na malha adaptativa, o registro da geometria com a contagem da GPU) e se descarta —
-     * triângulos sim; sprites e arame (do tamanho em pixels) desenham sempre. Sem função de projeção da câmera e com o
-     * descarte ligado nos `FrameTargets`, o tronco e a oclusão valem. A lista das instâncias desenhadas liga ao
-     * `draw_visible` quando muda.
-     */
-    private prepareCulling(ctx: Ctx): void {
-        const slots = ctx.bound.slots;
-        // O modo pedido pela política que chegou da GPU (a leitura de volta): aplicado antes de preparar.
-        this.culling.decide();
-        // Nada por quadro: os grupos, a profundidade e as séries só por comparação; o resto chega por evento.
-        if (
-            this.culling.pending
-            || slots.renderables.groups !== this.cullSource
-            || slots.target.depth !== this.cullDepth
-            || (slots.cullStats === undefined) !== this.cullWithoutStats
-        )
-            this.cullDirty = true;
-        if (this.cullDirty) this.syncCulling(ctx);
-        this.culling.sync(slots.hzb, slots.cullStats);
-    }
-
-    /** A preparação do descarte (marcada por evento): os grupos, o que o quadro pede e a lista ligada ao desenho. */
     private syncCulling(ctx: Ctx): void {
         const slots = ctx.bound.slots;
         const source = slots.renderables.groups;
-        this.cullGroups = this.cullGroupsOf(source);
+        const regrouped = this.regrouped || source !== this.cullSource;
+        this.regrouped = false;
         this.cullSource = source;
-        this.cullDepth = slots.target.depth;
-        this.cullWithoutStats = slots.cullStats === undefined;
-        this.cullDirty = false;
+        this.cullGroups = this.cullGroupsOf(source);
         const targets = slots.targets?.resource as FrameTargets | undefined;
         this.culling.prepare(
             this.cullGroups,
@@ -1564,6 +1766,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
                 multisampled: slots.target.sampleCount > 1,
             },
             slots.cullStats,
+            regrouped,
         );
         this.bindVisible(ctx);
     }
@@ -2042,18 +2245,13 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
     }
 
     /**
-     * Parâmetros do quadro (a câmera ativa é do uniform dela, `active_camera`): tamanho do alvo, slot da função de projeção e tempo — escritos só
-     * quando mudam. A luz, a sombra e a água chegam pelos pontos de cena dos shaders (spec 031).
+     * Os parâmetros do desenho (a câmera ativa é do uniform dela, `active_camera`; o tempo, do relógio da cena): o
+     * tamanho do alvo e o slot da função de projeção — escritos por evento, quando mudam.
      */
-    private writeFrameParams(ctx: Ctx): void {
-        const slots = ctx.bound.slots;
+    private writeFrameParams(): void {
         // Tamanho do alvo em pixels: a espessura das linhas do arame é em pixels de tela.
         const { width, height } = this.core.canvasSize() ?? { width: 1, height: 1 };
-        // O tempo só vai ao shader com funções `material` na cena (sem elas, nenhuma escrita por quadro).
-        const time = this.usesTime
-            ? ((slots.time?.resource as Time | undefined)?.simulated ?? 0)
-            : 0;
-        const key = `${width}x${height}:${this.cameraFnSlot}:${time}`;
+        const key = `${width}x${height}:${this.cameraFnSlot}`;
         if (key === this.writtenFrame) return;
         this.resources.writeNow(
             this.work,
@@ -2061,7 +2259,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, 'idle'> {
             ForwardFrameParamsSchema.pack({
                 cameraFnSlot: this.cameraFnSlot,
                 viewport: [width, height],
-                time,
             }),
         );
         this.writtenFrame = key;

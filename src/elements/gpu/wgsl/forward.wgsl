@@ -154,7 +154,7 @@ fn forward_surface(in: VsOut, front: bool) -> ForwardSurface {
         in.world_position,
         n,
         in.uv,
-        forward_frame.time,
+        time.simulated,
         in.metric,
         in.curvature,
         in.principal,

@@ -13,6 +13,7 @@ import {
     activeCameraResource,
     camerasResource,
     renderablesResource,
+    timeResource,
     worldsResource,
     previousWorldsResource,
 } from '../scene/resources';
@@ -134,6 +135,7 @@ export const forward = wgslModule({
         surfaceDiffReadResource,
         standardMaterialsResource,
         forwardFrameResource,
+        timeResource,
     ],
     structs: [
         Camera.matricesSchema,
