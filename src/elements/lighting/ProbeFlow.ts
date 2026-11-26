@@ -273,11 +273,18 @@ export function screenTile(authored: number, height: number): number {
     return Math.max(GI_SCREEN_TILE_MIN, authored * scale);
 }
 
-/** As invocações de cada passe das sondas, montadas com os tamanhos (nada disso é refeito por quadro). */
+/** Os nomes dos kernels dos raios e dos fixos, na ordem de `TRACES` e de `FIXED`. */
+const TRACE_IDS: readonly string[] = TRACES.map((d) => d.id);
+const FIXED_IDS: readonly string[] = FIXED.map((d) => d.id);
+
+/**
+ * As invocações de cada passe das sondas, montadas com os tamanhos (nada disso é refeito por quadro). Os pipelines não
+ * ficam guardados: o motor não avisa quando um perde as fontes ou é trocado, então o `dispatch` os busca pelo nome e
+ * confere a prontidão a cada quadro.
+ */
 interface ProbePlan {
-    readonly traces: readonly PreparedCompute[];
-    readonly fixed: readonly PreparedCompute[];
-    readonly frame: PreparedCompute;
+    /** Há câmera ativa: o kernel do registro do quadro com ela (quando pronto; senão o da origem). */
+    readonly camera: boolean;
     /** O registro do quadro (escrito pelo kernel) e o uniforme para onde ele é copiado. */
     readonly record: AnyBufferSpec;
     readonly target: AnyBufferSpec;
@@ -364,6 +371,9 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     /** O que o `dispatch` grava. */
     private plan: ProbePlan | undefined;
     private cameraPrepared = false;
+    /** Os kernels dos raios e os fixos prontos no quadro (buscados pelo nome a cada `dispatch`). */
+    private readonly tracesNow: PreparedCompute[] = [];
+    private readonly fixedNow: PreparedCompute[] = [];
     /** Os cancelamentos das escutas do barramento. */
     private readonly offs: readonly (() => void)[];
 
@@ -474,8 +484,18 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         const buffers = this.buffers;
         if (!this.active || plan === undefined || buffers === undefined) return;
         if (!this.wave.ready(bound)) return;
+        const traces = this.tracesNow;
+        const fixed = this.fixedNow;
+        if (!this.resolve(bound, TRACE_IDS, traces) || !this.resolve(bound, FIXED_IDS, fixed))
+            return;
+        // Com a câmera, o kernel do registro com ela assim que compila; até lá (e sem câmera), o da origem.
+        const withCamera = plan.camera ? bound.pipelines.get(FRAME_CAMERA.id) : undefined;
+        const frameKernel =
+            withCamera?.role === 'compute' && withCamera.ready
+                ? withCamera
+                : bound.pipelines.get(FRAME_ORIGIN.id);
+        if (frameKernel?.role !== 'compute' || !frameKernel.ready) return;
         const W = WORKGROUP_SIZE.value;
-        const { traces, fixed } = plan;
         const args = buffers.screenArgs;
         type Pass = Parameters<Parameters<Frame['compute']>[1]>[0];
         const run = (pass: Pass, p: PreparedCompute, count: number): void => {
@@ -499,8 +519,8 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         // O registro do quadro (as cascatas pela câmera, o rodízio, a rotação, o tempo) e a cópia dele para o uniforme
         // que os shaders leem.
         frame.compute('ProbeFlow.frame', (pass) => {
-            pass.bind.setPipeline(plan.frame.spec);
-            plan.frame.bindTo(pass.bind);
+            pass.bind.setPipeline(frameKernel.spec);
+            frameKernel.bindTo(pass.bind);
             pass.dispatch.workgroups(1);
         });
         frame.copy(plan.record, plan.target, FRAME_BYTES);
@@ -591,33 +611,30 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         if (change !== undefined) bound.slots.giChange.written();
     }
 
+    /** Os pipelines de `ids` prontos agora, em `into` (na ordem); `false` se algum não está. */
+    private resolve(
+        bound: BoundFlow<ProbeSlots>,
+        ids: readonly string[],
+        into: PreparedCompute[],
+    ): boolean {
+        into.length = 0;
+        for (const id of ids) {
+            const p = bound.pipelines.get(id);
+            if (p?.role !== 'compute' || !p.ready) return false;
+            into.push(p);
+        }
+        return true;
+    }
+
     /**
-     * O plano do despacho com os pipelines prontos e as invocações de cada passe pelos tamanhos: `undefined` enquanto
-     * algum pipeline não está pronto ou o registro do quadro não foi alocado.
+     * O plano do despacho: as invocações de cada passe pelos tamanhos; `undefined` enquanto o registro do quadro não foi
+     * alocado.
      */
     private buildPlan(c: Ctx, sizes: Sizes, camera: boolean): ProbePlan | undefined {
-        const ready = (id: string): PreparedCompute | undefined => {
-            const p = c.bound.pipelines.get(id);
-            return p?.role === 'compute' && p.ready ? p : undefined;
-        };
-        const traces: PreparedCompute[] = [];
-        for (const d of TRACES) {
-            const p = ready(d.id);
-            if (p === undefined) return undefined;
-            traces.push(p);
-        }
-        const fixed: PreparedCompute[] = [];
-        for (const d of FIXED) {
-            const p = ready(d.id);
-            if (p === undefined) return undefined;
-            fixed.push(p);
-        }
-        // Com a câmera, o kernel com ela assim que compila; até lá (e sem câmera), o da origem.
-        const frame = (camera ? ready(FRAME_CAMERA.id) : undefined) ?? ready(FRAME_ORIGIN.id);
         const gi = c.bound.slots.gi.resource;
         const record = this.resources.bufferOf(gi, 'frame');
         const target = this.resources.bufferOf(gi, 'frameParams');
-        if (frame === undefined || record === undefined || target === undefined) return undefined;
+        if (record === undefined || target === undefined) return undefined;
         const { updated, rays, tilesX, tilesY, screenRays, adaptive, cacheBudget, cacheRays } =
             sizes;
         const tiles = this.screenActive ? tilesX * tilesY : 0;
@@ -626,9 +643,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         // As sondas de tela: as dos ladrilhos e as vagas das extras (T058).
         const probes = tiles > 0 ? tiles + adaptive : 0;
         return {
-            traces,
-            fixed,
-            frame,
+            camera,
             record,
             target,
             adaptive: adaptive > 0,

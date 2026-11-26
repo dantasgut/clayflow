@@ -8,9 +8,10 @@
 export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'elements/fields/FluidFieldFlow.ts#FluidFieldFlow': 266,
     'elements/geometry/SurfaceFlow.ts#SurfaceFlow': 110,
-    'elements/lighting/caustics/CausticsFlow.ts#CausticsFlow': 48,
-    'elements/lighting/ProbeFlow.ts#ProbeFlow': 2,
-    'elements/lighting/refraction/RefractionFlow.ts#RefractionFlow': 5,
+    'elements/lighting/caustics/CausticsFlow.ts#CausticsFlow': 7,
+    'elements/lighting/ProbeFlow.ts#ProbeFlow': 3,
+    'elements/media/clouds/CloudLightFlow.ts#CloudLightFlow': 1,
+    'elements/lighting/refraction/RefractionFlow.ts#RefractionFlow': 6,
     'elements/material/pbr/PbrTablesFlow.ts#PbrTablesFlow': 2,
     'elements/material/virtual/VirtualTextureFlow.ts#VirtualTextureFlow': 116,
 
@@ -39,7 +40,7 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'presentation/flows/RefractionDenoiseFlow.ts#RefractionDenoiseFlow': 12,
     'presentation/flows/RefractionMotionFlow.ts#RefractionMotionFlow': 3,
     'presentation/flows/RefractionVolumeRequestFlow.ts#RefractionVolumeRequestFlow': 3,
-    'presentation/flows/ShadowFlow.ts#ShadowFlow': 8,
+    'presentation/flows/ShadowFlow.ts#ShadowFlow': 9,
     'presentation/flows/SkyCompositeFlow.ts#SkyCompositeFlow': 11,
     'presentation/flows/SkyOverflowFlow.ts#SkyOverflowFlow': 2,
     'presentation/flows/SkyReactiveFlow.ts#SkyReactiveFlow': 8,

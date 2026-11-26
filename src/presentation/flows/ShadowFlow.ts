@@ -163,10 +163,12 @@ interface SpriteSource {
     readonly radius: number;
 }
 
-/** Um desenho do quadro: o pipeline (posto quando é outro), as regiões e a malha (nos aglomerados, sem buffers). */
+/**
+ * Um desenho do quadro: o nome do pipeline (buscado a cada quadro e posto quando é outro), as regiões e a malha (nos
+ * aglomerados, sem buffers).
+ */
 interface DrawStep {
-    readonly pipeline: PreparedRender;
-    readonly set: boolean;
+    readonly pipeline: string;
     readonly region: number;
     readonly args: number;
     readonly vertices: VertexBufferSpec | undefined;
@@ -174,12 +176,12 @@ interface DrawStep {
 }
 
 /**
- * O que o `dispatch` grava, montado quando um evento marca o estágio (nada disso é refeito por quadro): as etapas das
- * páginas com as invocações de cada uma, as caixas das geometrias e dos aglomerados, as fontes de sprites, as cópias
- * das contagens de índices e os desenhos.
+ * O que o `dispatch` grava, montado quando um evento marca o estágio (nada disso é refeito por quadro): as invocações
+ * de cada etapa das páginas, as caixas das geometrias e dos aglomerados, as fontes de sprites, as cópias das contagens
+ * de índices e os desenhos. Os pipelines do estágio não ficam guardados: o motor não avisa quando um perde as fontes ou
+ * é trocado, então o `dispatch` os busca pelo nome e confere a prontidão a cada quadro.
  */
 interface FramePlan {
-    readonly steps: readonly PreparedCompute[];
     readonly target: RenderTarget;
     readonly args: IndirectBufferSpec;
     readonly dispatch: IndirectBufferSpec;
@@ -200,7 +202,8 @@ interface FramePlan {
         readonly region: number;
         readonly count: number;
     }[];
-    readonly spriteDraw: PreparedRender | undefined;
+    /** Há sprites que projetam (o desenho deles, `SPRITE_PIPELINE`). */
+    readonly spriteDraw: boolean;
     readonly spriteArgs: number;
     readonly copies: readonly {
         readonly source: AnyBufferSpec;
@@ -655,6 +658,8 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
     private resetMask = 0;
     /** O que o `dispatch` grava (sem ele, o quadro fica com o atlas de antes). */
     private plan: FramePlan | undefined;
+    /** As etapas das páginas prontas no quadro (buscadas pelo nome a cada `dispatch`). */
+    private readonly stepsNow: PreparedCompute[] = [];
     /** Os cancelamentos das escutas do barramento. */
     private readonly offs: readonly (() => void)[];
     /** Há o que desenhar neste quadro (vistas vivas, grupos). */
@@ -810,7 +815,16 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
     dispatch(frame: Frame, bound: BoundFlow<ShadowSlots>): void {
         const plan = this.plan;
         if (!this.active || plan === undefined) return;
-        const steps = plan.steps;
+        // As etapas das páginas prontas agora, pelo nome.
+        const steps = this.stepsNow;
+        steps.length = 0;
+        for (const id of PAGE_STEPS) {
+            const p = bound.pipelines.get(id);
+            if (p?.role !== 'compute' || !p.ready) return;
+            steps.push(p);
+        }
+        const spriteDraw = plan.spriteDraw ? bound.pipelines.get(SPRITE_PIPELINE) : undefined;
+        if (plan.spriteDraw && (spriteDraw?.role !== 'render' || !spriteDraw.ready)) return;
         const work = this.work.pipelines;
         // A contagem de índices do quadro da malha adaptativa (o registro indireto da geometria, escrito pela GPU).
         for (const copy of plan.copies) frame.copy(copy.source, copy.target, 4, 0, copy.offset);
@@ -884,9 +898,16 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         // desenho para todas as vistas: o par (instância × página suja) leva a vista da página.
         frame.render(plan.target, 'ShadowFlow', (pass) => {
             // Os grupos nas páginas sujas; as demais seguem no atlas (a série por páginas).
+            let current: PreparedRender | undefined;
             for (const d of plan.draws) {
-                if (d.set) pass.bind.setPipeline(d.pipeline.spec);
-                d.pipeline.bindTo(pass.bind, { draw: [d.region] });
+                // O pipeline ainda sem compilar (ou sem as fontes): o grupo fica fora do quadro.
+                const pipeline = bound.pipelines.get(d.pipeline);
+                if (pipeline?.role !== 'render' || !pipeline.ready) continue;
+                if (pipeline !== current) {
+                    pass.bind.setPipeline(pipeline.spec);
+                    current = pipeline;
+                }
+                pipeline.bindTo(pass.bind, { draw: [d.region] });
                 // A malha grande: um desenho só, os vértices pelos índices (o pipeline da geometria).
                 if (d.vertices === undefined) {
                     pass.draw.indirect(plan.args, d.args);
@@ -901,9 +922,9 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                 pass.draw.indexedIndirect(plan.args, d.args);
             }
             // Os sprites: um desenho só, um par da lista por instância (o registro depois dos grupos).
-            if (plan.spriteDraw !== undefined) {
-                pass.bind.setPipeline(plan.spriteDraw.spec);
-                plan.spriteDraw.bindTo(pass.bind);
+            if (spriteDraw?.role === 'render') {
+                pass.bind.setPipeline(spriteDraw.spec);
+                spriteDraw.bindTo(pass.bind);
                 pass.draw.indirect(plan.args, plan.spriteArgs);
             }
         });
@@ -924,12 +945,6 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
      */
     private buildPlan(ctx: Ctx): FramePlan | undefined {
         const bound = ctx.bound;
-        const steps: PreparedCompute[] = [];
-        for (const id of PAGE_STEPS) {
-            const p = bound.pipelines.get(id);
-            if (p?.role !== 'compute' || !p.ready) return undefined;
-            steps.push(p);
-        }
         const view = this.resources.textureViewOf(this.work, RASTER);
         const args = this.resources.bufferOf(this.work, ARGS);
         const dispatch = this.resources.bufferOf(this.work, DISPATCH);
@@ -976,11 +991,8 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         }
         // Os sprites que projetam: o desenho e, por fonte, os kernels e os pontos.
         const sprites: { rect: string; pairs: string; region: number; count: number }[] = [];
-        let spriteDraw: PreparedRender | undefined;
-        if (this.spriteSources.length > 0) {
-            const draw = bound.pipelines.get(SPRITE_PIPELINE);
-            if (draw?.role !== 'render' || !draw.ready) return undefined;
-            spriteDraw = draw;
+        const spriteDraw = this.spriteSources.length > 0;
+        if (spriteDraw) {
             for (let i = 0; i < this.spriteSources.length; i++) {
                 const src = this.spriteSources[i]!;
                 const k = this.spriteKernels.get(src.points);
@@ -1000,11 +1012,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                 });
             }
         }
-        const ccw = bound.render('shadow_depth:ccw');
-        const cw = bound.render('shadow_depth:cw');
-        const two = bound.render('shadow_depth:two');
         const draws: DrawStep[] = [];
-        let current: PreparedRender | undefined;
         this.units.forEach((unit, index) => {
             const group = unit.group;
             if (!drawsTriangles(group.key)) return;
@@ -1014,39 +1022,31 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             const at = index * INDIRECT_WORDS * 4;
             const plan = this.clusterPlans.get(index);
             if (plan?.ready === true) {
-                const clustered = bound.render(plan.pipeline);
                 draws.push({
-                    pipeline: clustered,
-                    set: true,
+                    pipeline: plan.pipeline,
                     region,
                     args: at,
                     vertices: undefined,
                     indices: undefined,
                 });
-                current = clustered;
                 return;
             }
-            const pipeline = group.key.endsWith('|two')
-                ? two
-                : group.representative.get(Transform).mirrored
-                  ? cw
-                  : ccw;
-            if (!pipeline.ready) return;
             const indices = this.unitBuffer(unit, 'indices');
             draws.push({
-                pipeline,
-                set: pipeline !== current,
+                pipeline: group.key.endsWith('|two')
+                    ? 'shadow_depth:two'
+                    : group.representative.get(Transform).mirrored
+                      ? 'shadow_depth:cw'
+                      : 'shadow_depth:ccw',
                 region,
                 args: at,
                 vertices,
                 indices: indices?.subkind === 'index' ? indices : undefined,
             });
-            current = pipeline;
         });
         const span = this.viewSpan;
         const entries = span * SHADOW_MAX_LEVELS * c.pagesPerLevel * c.pagesPerLevel;
         return {
-            steps,
             target: { colorAttachments: [{ view, loadOp: 'clear', storeOp: 'discard' }] },
             args,
             dispatch,

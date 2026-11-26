@@ -181,34 +181,42 @@ const WEATHER_TEXELS = CLOUD_WEATHER_SIZE * CLOUD_WEATHER_SIZE;
 const SHADOW_FINISH_INVOCATIONS = CLOUD_SHADOW_SLOT_COUNT * CLOUD_SHADOW_PAGE_GROUP.value;
 const SUN_VOLUME_DRAW_INVOCATIONS = CLOUD_SUN_VOLUME_BUDGET * CLOUD_SUN_VOLUME_DRAW_GROUP.value;
 
+/** Um kernel do plano: o nome e o pipeline pronto no quadro (buscado a cada `dispatch`). */
+interface Kernel {
+    readonly id: string;
+    pipeline: PreparedCompute | undefined;
+}
+
 /**
- * O que o `dispatch` grava, montado quando um evento marca o estágio: os pipelines prontos de cada passe, os buffers
- * dos despachos indiretos e as invocações que dependem do perfil.
+ * O que o `dispatch` grava, montado quando um evento marca o estágio: os nomes dos kernels de cada passe, os buffers
+ * dos despachos indiretos e as invocações que dependem do perfil. Os pipelines não ficam guardados: o motor não avisa
+ * quando um perde as fontes ou é trocado, então o `dispatch` os busca pelo nome e confere a prontidão a cada quadro.
  */
 interface LightPlan {
-    readonly weather: PreparedCompute | undefined;
-    readonly coverageSelect: PreparedCompute;
-    readonly coverageDraw: PreparedCompute;
+    readonly all: readonly Kernel[];
+    readonly weather: Kernel | undefined;
+    readonly coverageSelect: Kernel;
+    readonly coverageDraw: Kernel;
     readonly coverageInvocations: number;
-    readonly ambient: PreparedCompute;
+    readonly ambient: Kernel;
     readonly shadow:
         | {
-              readonly select: PreparedCompute;
-              readonly args: PreparedCompute;
-              readonly draw: PreparedCompute;
-              readonly finish: PreparedCompute;
+              readonly select: Kernel;
+              readonly args: Kernel;
+              readonly draw: Kernel;
+              readonly finish: Kernel;
               readonly indirect: IndirectBufferSpec;
           }
         | undefined;
-    readonly volumeKeys: PreparedCompute;
-    readonly volumeSelect: PreparedCompute;
-    readonly volumeDraw: PreparedCompute;
-    readonly scatterSelect: PreparedCompute;
-    readonly scatterArgs: PreparedCompute;
-    readonly scatter: PreparedCompute;
-    readonly scatterFilter: PreparedCompute;
+    readonly volumeKeys: Kernel;
+    readonly volumeSelect: Kernel;
+    readonly volumeDraw: Kernel;
+    readonly scatterSelect: Kernel;
+    readonly scatterArgs: Kernel;
+    readonly scatter: Kernel;
+    readonly scatterFilter: Kernel;
     readonly scatterIndirect: IndirectBufferSpec;
-    readonly panorama: PreparedCompute;
+    readonly panorama: Kernel;
     readonly panoramaTexels: number;
 }
 
@@ -311,7 +319,7 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
                         this.setupDirty = true;
                     },
                 },
-                pipelinesCompiled: changed,
+                pipelinesCompiled: 'ignore',
                 pipelineRejected: 'ignore',
                 bindGroupReplaced: 'ignore',
                 poolReallocated: changed,
@@ -327,14 +335,21 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
         const plan = this.plan;
         if (!this.active || plan === undefined) return;
         const slots = bound.slots;
-        const one = (label: string, p: PreparedCompute): void => {
+        for (const k of plan.all) {
+            const p = bound.pipelines.get(k.id);
+            if (p?.role !== 'compute' || !p.ready) return;
+            k.pipeline = p;
+        }
+        const one = (label: string, k: Kernel): void => {
+            const p = k.pipeline!;
             frame.compute(label, (pass) => {
                 pass.bind.setPipeline(p.spec);
                 p.bindTo(pass.bind);
                 pass.dispatch.workgroups(1);
             });
         };
-        const many = (label: string, p: PreparedCompute, count: number, group: number): void => {
+        const many = (label: string, k: Kernel, count: number, group: number): void => {
+            const p = k.pipeline!;
             frame.compute(label, (pass) => {
                 pass.bind.setPipeline(p.spec);
                 p.bindTo(pass.bind);
@@ -343,10 +358,11 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
         };
         const indirect = (
             label: string,
-            p: PreparedCompute,
+            k: Kernel,
             args: IndirectBufferSpec,
             offset: number,
         ): void => {
+            const p = k.pipeline!;
             frame.compute(label, (pass) => {
                 pass.bind.setPipeline(p.spec);
                 p.bindTo(pass.bind);
@@ -377,12 +393,14 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
         // registro das desenhadas e prova as demais.
         const shadow = plan.shadow;
         if (shadow !== undefined) {
+            const select = shadow.select.pipeline!;
+            const selectArgs = shadow.args.pipeline!;
             frame.compute('CloudLightFlow.shadowSelect', (pass) => {
-                pass.bind.setPipeline(shadow.select.spec);
-                shadow.select.bindTo(pass.bind);
+                pass.bind.setPipeline(select.spec);
+                select.bindTo(pass.bind);
                 pass.dispatch.workgroups(1);
-                pass.bind.setPipeline(shadow.args.spec);
-                shadow.args.bindTo(pass.bind);
+                pass.bind.setPipeline(selectArgs.spec);
+                selectArgs.bindTo(pass.bind);
                 pass.dispatch.workgroups(1);
             });
             // O desenho: as linhas das páginas da lista que a escolha gravou.
@@ -411,12 +429,14 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
         // A escolha das páginas do cache (um grupo, e os argumentos dos dois despachos seguintes), os caminhos das
         // escolhidas e o filtro das sondas cuja vizinhança caminhou — os dois por despacho indireto (T074: sem página a
         // caminhar nem marcada, nenhum grupo).
+        const scatterSelect = plan.scatterSelect.pipeline!;
+        const scatterArgs = plan.scatterArgs.pipeline!;
         frame.compute('CloudLightFlow.scatterSelect', (pass) => {
-            pass.bind.setPipeline(plan.scatterSelect.spec);
-            plan.scatterSelect.bindTo(pass.bind);
+            pass.bind.setPipeline(scatterSelect.spec);
+            scatterSelect.bindTo(pass.bind);
             pass.dispatch.workgroups(1);
-            pass.bind.setPipeline(plan.scatterArgs.spec);
-            plan.scatterArgs.bindTo(pass.bind);
+            pass.bind.setPipeline(scatterArgs.spec);
+            scatterArgs.bindTo(pass.bind);
             pass.dispatch.workgroups(1);
         });
         indirect('CloudLightFlow.scatter', plan.scatter, plan.scatterIndirect, 0);
@@ -437,68 +457,52 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
     }
 
     /**
-     * O plano do quadro com os pipelines prontos: `undefined` enquanto algum não está (o estágio fica marcado e tenta de
-     * novo no próximo quadro).
+     * O plano do quadro: os nomes dos kernels e as contagens; `undefined` sem a cobertura, o mapa visto do sol ou os
+     * argumentos do cache.
      */
-    private buildPlan(c: Ctx, cloud: CloudLayer): LightPlan | undefined {
-        const get = (id: string | undefined): PreparedCompute | undefined => {
-            const p = id === undefined ? undefined : c.bound.pipelines.get(id);
-            return p?.role === 'compute' && p.ready ? p : undefined;
-        };
+    private buildPlan(cloud: CloudLayer): LightPlan | undefined {
+        const kernel = (id: string): Kernel => ({ id, pipeline: undefined });
         const q = cloud.quality;
-        const [coverageSelect, coverageDraw] = coverageParts(this.coverage).map((d) => get(d.id));
-        const [select, args, draw, finish] = (this.shadow ?? []).map((d) => get(d.id));
-        const weather = get(this.weather);
-        const ambient = get(AMBIENT.id);
-        const volumeKeys = get(SUN_VOLUME_KEYS.id);
-        const volumeSelect = get(SUN_VOLUME_SELECT.id);
-        const volumeDraw = get(SUN_VOLUME_DRAW.id);
-        const scatterSelect = get(SCATTER_SELECT.id);
-        const scatterArgs = get(SCATTER_ARGS.id);
-        const scatter = get(SCATTER.id);
-        const scatterFilter = get(SCATTER_FILTER.id);
-        const panorama = get(PANORAMA.id);
+        const coverage = coverageParts(this.coverage);
+        const parts = this.shadow ?? [];
         const scatterIndirect = this.resources.bufferOf(cloud, 'scatterArgs');
         const shadowIndirect = this.resources.bufferOf(cloud, 'shadowArgs');
-        if (
-            (this.weather !== undefined && weather === undefined)
-            || coverageSelect === undefined
-            || coverageDraw === undefined
-            || ambient === undefined
-            || select === undefined
-            || args === undefined
-            || draw === undefined
-            || finish === undefined
-            || volumeKeys === undefined
-            || volumeSelect === undefined
-            || volumeDraw === undefined
-            || scatterSelect === undefined
-            || scatterArgs === undefined
-            || scatter === undefined
-            || scatterFilter === undefined
-            || panorama === undefined
-            || scatterIndirect?.subkind !== 'indirect'
-        )
+        if (coverage.length < 2 || parts.length < 4 || scatterIndirect?.subkind !== 'indirect')
             return undefined;
+        const shadow = {
+            select: kernel(parts[0]!.id),
+            args: kernel(parts[1]!.id),
+            draw: kernel(parts[2]!.id),
+            finish: kernel(parts[3]!.id),
+        };
+        const fixed = {
+            coverageSelect: kernel(coverage[0]!.id),
+            coverageDraw: kernel(coverage[1]!.id),
+            ambient: kernel(AMBIENT.id),
+            volumeKeys: kernel(SUN_VOLUME_KEYS.id),
+            volumeSelect: kernel(SUN_VOLUME_SELECT.id),
+            volumeDraw: kernel(SUN_VOLUME_DRAW.id),
+            scatterSelect: kernel(SCATTER_SELECT.id),
+            scatterArgs: kernel(SCATTER_ARGS.id),
+            scatter: kernel(SCATTER.id),
+            scatterFilter: kernel(SCATTER_FILTER.id),
+            panorama: kernel(PANORAMA.id),
+        };
+        const weather = this.weather === undefined ? undefined : kernel(this.weather);
         return {
+            ...fixed,
             weather,
-            coverageSelect,
-            coverageDraw,
+            all: [
+                ...Object.values(fixed),
+                ...Object.values(shadow),
+                ...(weather === undefined ? [] : [weather]),
+            ],
             coverageInvocations: Math.max(1, q.coverage.budget) * CLOUD_COVERAGE_PAGE_GROUP.value,
-            ambient,
             shadow:
                 shadowIndirect?.subkind === 'indirect'
-                    ? { select, args, draw, finish, indirect: shadowIndirect }
+                    ? { ...shadow, indirect: shadowIndirect }
                     : undefined,
-            volumeKeys,
-            volumeSelect,
-            volumeDraw,
-            scatterSelect,
-            scatterArgs,
-            scatter,
-            scatterFilter,
             scatterIndirect,
-            panorama,
             panoramaTexels: q.panorama[0] * q.panorama[1],
         };
     }
@@ -611,8 +615,9 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
             for (const p of coverageParts(id, shader)) c.prepare(p);
             this.coverage = id;
         }
-        // O que o `dispatch` grava; com algum pipeline ainda por ficar pronto, o estágio segue marcado.
-        this.plan = this.buildPlan(c, cloud);
+        // O que o `dispatch` grava (os nomes e as contagens; a prontidão dos kernels é conferida a cada quadro). Sem os
+        // argumentos do cache alocados, o estágio segue marcado.
+        this.plan = this.buildPlan(cloud);
         if (this.plan === undefined) this.setupDirty = true;
     }
 

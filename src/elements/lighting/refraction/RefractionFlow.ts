@@ -164,16 +164,24 @@ interface ChainBuffers {
 
 type Compute = ReturnType<BoundFlow['compute']>;
 
+/** Um kernel do plano: o nome e o pipeline pronto no quadro (buscado a cada `dispatch`). */
+interface Kernel {
+    readonly id: string;
+    pipeline: Compute | undefined;
+}
+
 /**
- * O que o `dispatch` grava, montado quando um evento marca o estágio: os kernels prontos (os da fila, os da câmera e
- * os da cadeia no tamanho de bloco atual), os argumentos indiretos das rodadas e as invocações do passo de grade.
+ * O que o `dispatch` grava, montado quando um evento marca o estágio: os nomes dos kernels (os da câmera e os da
+ * cadeia no tamanho de bloco atual), os argumentos indiretos das rodadas e as invocações do passo de grade. Os
+ * pipelines não ficam guardados: o motor não avisa quando um perde as fontes ou é trocado, então o `dispatch` os busca
+ * pelo nome e confere a prontidão a cada quadro.
  */
 interface TracePlan {
-    readonly cameraHits: Compute;
-    readonly camera: Compute;
-    readonly chainArgs: Compute;
-    readonly gradient: Compute | undefined;
-    readonly kernels: Readonly<Record<ChainKernel, Compute>>;
+    readonly all: readonly Kernel[];
+    readonly cameraHits: Kernel;
+    readonly camera: Kernel;
+    readonly chainArgs: Kernel;
+    readonly kernels: Readonly<Record<ChainKernel, Kernel>>;
     readonly args: IndirectBufferSpec;
     readonly grid: number;
 }
@@ -269,7 +277,7 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
     private chunkCount = 0;
     private roundCount = 0;
     /** Os kernels da fila e os do traçado prontos, e se o traçado escreve as radiâncias no quadro. */
-    private queuePlan: { readonly queue: Compute; readonly count: Compute } | undefined;
+    private queuePlan = false;
     private plan: TracePlan | undefined;
     private producing = false;
     /** Os cancelamentos das escutas do barramento. */
@@ -329,15 +337,16 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
                         )
                             this.setupDirty = true;
                         if (this.setupDirty) this.prepare(c);
-                        // A composição lê as radiâncias só no quadro em que o traçado as escreve.
+                        // Os kernels prontos agora (o motor não avisa quando um perde as fontes): a composição lê as
+                        // radiâncias só no quadro em que o traçado as escreve.
+                        this.producing = this.resolveKernels(c.bound);
                         c.produced(refraction, 'radiance', this.producing);
                     },
                 },
                 slotsResolved: changed,
                 slotChanged: changed,
                 slotLost: changed,
-                // Um kernel pronto: o plano do despacho o inclui.
-                pipelinesCompiled: changed,
+                pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
                 // Pools realocados (a arena da GPU que se move, T060i): a C2 religa.
                 poolReallocated: changed,
@@ -351,28 +360,40 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
      */
     dispatch(frame: Frame, bound: BoundFlow<RefractionSlots>): void {
         const count = this.queueCount;
-        const q = this.queuePlan;
-        if (count === undefined || this.pixels === 0 || q === undefined) return;
+        if (count === undefined || this.pixels === 0 || !this.queuePlan) return;
+        const queue = bound.pipelines.get(QUEUE.id);
+        const queueCount = bound.pipelines.get(QUEUE_COUNT.id);
+        if (
+            queue?.role !== 'compute'
+            || !queue.ready
+            || queueCount?.role !== 'compute'
+            || !queueCount.ready
+        )
+            return;
         frame.clear(count, 0, 4);
         frame.compute('RefractionFlow.queue', (pass) => {
-            pass.bind.setPipeline(q.queue.spec);
-            q.queue.bindTo(pass.bind);
+            pass.bind.setPipeline(queue.spec);
+            queue.bindTo(pass.bind);
             pass.dispatch.invocations(this.pixels, WORKGROUP_SIZE.value);
-            pass.bind.setPipeline(q.count.spec);
-            q.count.bindTo(pass.bind);
+            pass.bind.setPipeline(queueCount.spec);
+            queueCount.bindTo(pass.bind);
             pass.dispatch.workgroups(1);
         });
         this.countToArgs.recordFixed(frame, this.queueArgs);
         this.measureQueue(bound.slots.refraction.resource as Refraction);
         const plan = this.plan;
-        if (!this.tracing || plan === undefined) return;
+        if (plan === undefined || !this.producing) return;
         const W = WORKGROUP_SIZE.value;
-        const bind = (pass: ComputePass, k: Compute): void => {
-            pass.bind.setPipeline(k.spec);
-            k.bindTo(pass.bind);
+        const bind = (pass: ComputePass, kernel: Kernel): void => {
+            const p = kernel.pipeline!;
+            pass.bind.setPipeline(p.spec);
+            p.bindTo(pass.bind);
         };
         const k = plan.kernels;
-        const gradient = plan.gradient;
+        // O gradiente temporal, quando um consumidor o alocou e o kernel dele está pronto.
+        const measure =
+            this.gradient === undefined ? undefined : bound.pipelines.get(this.gradient);
+        const gradient = measure?.role === 'compute' && measure.ready ? measure : undefined;
         // Os blocos e as rodadas do quadro (pelas contagens lidas de volta, refeitos quando a leitura chega). Rodadas
         // por bloco: um acerto por vaga em cada uma — a câmera e as interfaces seguintes até o teto da cena
         // (`Refraction.maxInterfaces`); a vaga que ainda segue depois conta como truncada.
@@ -387,7 +408,8 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
             pass.dispatch.workgroups(1);
             // A mudança por bloco lê as marcas do traçado anterior, antes que este as reescreva.
             if (gradient !== undefined) {
-                bind(pass, gradient);
+                pass.bind.setPipeline(gradient.spec);
+                gradient.bindTo(pass.bind);
                 pass.dispatch.invocations(this.strata, W);
             }
             // Os blocos de pixels da fila: as vagas, as rodadas fixas (um acerto por vaga, o material por classe e a
@@ -528,7 +550,7 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
     override dispose(): void {
         for (const off of this.offs) off();
         this.plan = undefined;
-        this.queuePlan = undefined;
+        this.queuePlan = false;
         this.countToArgs.destroy();
         super.dispose();
     }
@@ -624,7 +646,7 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
     private prepare(c: Ctx): void {
         this.setupDirty = false;
         this.plan = undefined;
-        this.queuePlan = undefined;
+        this.queuePlan = false;
         this.producing = false;
         const refraction = c.bound.slots.refraction.resource as Refraction;
         const scene = c.bound.slots.rays?.resource as RayScene | undefined;
@@ -715,57 +737,53 @@ export class RefractionFlow extends Flow<RefractionSlots, 'idle'> {
             c.prepare(GRADIENT);
         }
         this.writeParams(c, refraction);
-        this.buildPlans(c, refraction);
+        this.buildPlans(refraction);
     }
 
     /**
-     * Os kernels prontos e as contagens do quadro: a fila; e, com o que traçar, os da câmera, os da cadeia no tamanho de
-     * bloco atual e a onda. Com algum ainda por ficar pronto, o estágio segue marcado.
+     * O plano do despacho: a fila; e, com o que traçar, os nomes dos kernels da câmera e da cadeia no tamanho de bloco
+     * atual, os blocos e as rodadas do quadro. A prontidão dos kernels é conferida a cada quadro (`resolveKernels`).
      */
-    private buildPlans(c: Ctx, refraction: Refraction): void {
-        const ready = (id: string): Compute | undefined => {
-            const p = c.bound.pipelines.get(id);
-            return p?.role === 'compute' && p.ready ? p : undefined;
-        };
-        const queue = ready(QUEUE.id);
-        const count = ready(QUEUE_COUNT.id);
-        if (queue === undefined || count === undefined) {
-            this.setupDirty = true;
-            return;
-        }
-        this.queuePlan = { queue, count };
+    private buildPlans(refraction: Refraction): void {
+        this.queuePlan = true;
         const b = this.paths;
         if (!this.tracing || b === undefined) return;
-        const cameraHits = ready(CAMERA_HITS.id);
-        const camera = ready(CAMERA.id);
-        const chainArgs = ready(CHAIN_ARGS.id);
-        const kernels: Partial<Record<ChainKernel, Compute>> = {};
-        for (const k of CHAIN_KERNELS) {
-            const p = ready(this.chainId(b, k));
-            if (p !== undefined) kernels[k] = p;
-        }
-        if (
-            cameraHits === undefined
-            || camera === undefined
-            || chainArgs === undefined
-            || CHAIN_KERNELS.some((k) => kernels[k] === undefined)
-            || !this.wave.ready(c.bound)
-        ) {
-            this.setupDirty = true;
-            return;
-        }
+        const kernel = (id: string): Kernel => ({ id, pipeline: undefined });
+        const cameraHits = kernel(CAMERA_HITS.id);
+        const camera = kernel(CAMERA.id);
+        const chainArgs = kernel(CHAIN_ARGS.id);
+        const kernels = Object.fromEntries(
+            CHAIN_KERNELS.map((k) => [k, kernel(this.chainId(b, k))]),
+        ) as Record<ChainKernel, Kernel>;
         this.chunkCount = this.chunks(b.pixels);
         this.roundCount = this.roundsOf(refraction.maxInterfaces + 1);
+        const all = [cameraHits, camera, chainArgs, ...Object.values(kernels)];
         this.plan = {
+            all,
             cameraHits,
             camera,
             chainArgs,
-            gradient: this.gradient === undefined ? undefined : ready(this.gradient),
-            kernels: kernels as Record<ChainKernel, Compute>,
+            kernels,
             args: b.args,
             grid: this.wave.gridInvocations(),
         };
-        this.producing = this.pixels > 0;
+    }
+
+    /**
+     * Os kernels do traçado prontos no quadro, buscados pelo nome (os da fila, os do plano e a onda): com todos, o traçado
+     * roda e escreve as radiâncias.
+     */
+    private resolveKernels(bound: BoundFlow<RefractionSlots>): boolean {
+        const plan = this.plan;
+        if (!this.tracing || this.pixels === 0 || plan === undefined) return false;
+        if (bound.pipelines.get(QUEUE.id)?.ready !== true) return false;
+        if (bound.pipelines.get(QUEUE_COUNT.id)?.ready !== true) return false;
+        for (const kernel of plan.all) {
+            const p = bound.pipelines.get(kernel.id);
+            if (p?.role !== 'compute' || !p.ready) return false;
+            kernel.pipeline = p;
+        }
+        return this.wave.ready(bound);
     }
 
     /**

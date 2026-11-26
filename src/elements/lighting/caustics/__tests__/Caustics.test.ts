@@ -71,7 +71,7 @@ describe('Caustics (spec 034, T067c)', () => {
         // O mesmo acerto da refração (a malha ou a superfície do volume), gravado na onda; o fechamento avaliado fora
         // (spec 039): nenhum kernel dos fótons leva função `material` nem o seletor composto.
         expect(trace).toContain('let hit = refraction_scene_hit(ph.origin, ph.dir, 1e6, ph.side);');
-        expect(trace).toContain('refraction_wave_put(j, hit, caustics.extra.y,');
+        expect(trace).toContain('refraction_wave_put(j, hit, time.simulated,');
         for (const entry of [
             'caustics_photon_hit_main',
             'caustics_photon_follow_main',

@@ -577,7 +577,7 @@ fn caustics_point_dir(uv: vec2f) -> vec3f {
 
 /** O deslocamento da grade do segmento `seg` no quadro (o mesmo para todos os fótons dele: a vizinhança fica). */
 fn caustics_grid_jitter(seg: u32) -> vec2f {
-    let h = pcg_hash((caustics.counts.w * 0x9E3779B9u) ^ (seg * 0x85EBCA6Bu + 0x2545F491u));
+    let h = pcg_hash((time.frame * 0x9E3779B9u) ^ (seg * 0x85EBCA6Bu + 0x2545F491u));
     return vec2f(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
 }
 
@@ -621,7 +621,7 @@ fn caustics_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     let cell = vec2f(f32(local % seg.w), f32(local / seg.w)) + caustics_grid_jitter(segment);
     let src = lights[seg.light];
     let color = src.color.rgb / max(max(src.color.r, src.color.g), max(src.color.b, 1e-6));
-    let seed = random_seed(RANDOM_STREAM_CAUSTICS, i, caustics.counts.w);
+    let seed = random_seed(RANDOM_STREAM_CAUSTICS, i, time.frame);
     if (src.kind != 0u) {
         let size = vec2f(f32(seg.w), f32(seg.h));
         let uv = cell / size;
@@ -731,7 +731,7 @@ fn caustics_photon_hit_one(j: u32) {
     caustics_photons[slot].throughput = ph.throughput * exp(-sigma * hit.t);
     caustics_photons[slot].travel = ph.travel + hit.t;
     // A instância na carga: a assinatura do caminho (`caustics_photon_step`).
-    refraction_wave_put(j, hit, caustics.extra.y, 0.0,
+    refraction_wave_put(j, hit, time.simulated, 0.0,
         vec4f(hit.face, select(0.0, 1.0, refraction_is_volume(hit.instance)), bitcast<f32>(hit.instance), 1.0));
 }
 
