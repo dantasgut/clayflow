@@ -6,11 +6,11 @@
  * que entra pelo JavaScript. Cada número só pode cair; o estágio que chega a zero sai da tabela; estágio novo não entra.
  */
 export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
-    'elements/fields/FluidFieldFlow.ts#FluidFieldFlow': 267,
+    'elements/fields/FluidFieldFlow.ts#FluidFieldFlow': 266,
     'elements/geometry/SurfaceFlow.ts#SurfaceFlow': 110,
-    'elements/lighting/caustics/CausticsFlow.ts#CausticsFlow': 49,
-    'elements/lighting/ProbeFlow.ts#ProbeFlow': 138,
-    'elements/lighting/refraction/RefractionFlow.ts#RefractionFlow': 125,
+    'elements/lighting/caustics/CausticsFlow.ts#CausticsFlow': 48,
+    'elements/lighting/ProbeFlow.ts#ProbeFlow': 2,
+    'elements/lighting/refraction/RefractionFlow.ts#RefractionFlow': 124,
     'elements/material/pbr/PbrTablesFlow.ts#PbrTablesFlow': 2,
     'elements/material/virtual/VirtualTextureFlow.ts#VirtualTextureFlow': 116,
 

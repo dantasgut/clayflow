@@ -102,6 +102,8 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     ...(
         [
             'params',
+            'frameParams',
+            'frame',
             'probes',
             'probeTexture',
             'irradiance',

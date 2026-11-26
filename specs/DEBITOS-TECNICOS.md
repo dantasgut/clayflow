@@ -29,21 +29,21 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **2537 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **2398 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `CloudLightFlow`, `FroxelReachFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
 
 | Estágio                       | Arquivo                                                 | Construções por quadro |
 | ----------------------------- | ------------------------------------------------------- | ---------------------- |
-| `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 267                    |
+| `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 266                    |
 | `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 231                    |
 | `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 205                    |
 | `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 8                      |
 | `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 160                    |
 | `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 156                    |
-| `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 138                    |
-| `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 125                    |
+| `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 2                      |
+| `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 124                    |
 | `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
 | `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 110                    |
 | `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 119                    |
@@ -56,7 +56,7 @@ base `RenderFlow`.
 | `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 68                     |
 | `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 67                     |
 | `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 55                     |
-| `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 49                     |
+| `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 48                     |
 | `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
 | `AreaShadowFlow`              | `src/presentation/flows/AreaShadowFlow.ts`              | 17                     |
 | `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 12                     |
@@ -108,7 +108,7 @@ por quadro, num lugar só — o uniform `Time`, que desde a 042 leva também o q
 | `FluidFieldFlow`                    | `src/elements/fields/FluidFieldFlow.ts:735-901`                                                                                               | `filter` e `reduce` dos corpos; o uniforme inteiro com as tabelas; `JSON.stringify` como detector                                                                                               | corpos, superfícies colisoras           |
 | `ParticleFlow`                      | `src/presentation/flows/ParticleFlow.ts:428-471`, `513-528`                                                                                   | Um objeto por corpo e uma chave de texto por corpo                                                                                                                                              | corpos de partículas                    |
 | `CameraFlow`                        | `src/elements/scene/flows/CameraFlow.ts:218-229`, `338-391`                                                                                   | Percorre as câmeras; contador de quadros; a sequência de Halton; chave de texto; escrita todo quadro                                                                                            | câmeras                                 |
-| `ProbeFlow`                         | `src/elements/lighting/ProbeFlow.ts:348-350`, `628-726`, `823-942`                                                                            | As cascatas recentradas pela posição da câmera lida na CPU; a rotação do quadro; os passos do filtro (constantes) reenviados                                                                    | constante                               |
+| `ProbeFlow`                         | `src/elements/lighting/ProbeFlow.ts` (`dispatch`)                                                                                             | Os dois laços que gravam comandos (os três passes do filtro; um despacho por classe de material na onda de raios) e o repasse de 4 bytes da contagem de quadros da série das sondas             | passes do filtro, classes de material   |
 | `RefractionFlow`                    | `src/elements/lighting/refraction/RefractionFlow.ts` (`writeParams`, `measureQueue`, `syncPaths`, `syncEnds`)                                 | Contador de quadros; a borda do corte de câmera; a leitura de volta da fila e das rodadas para dimensionar o quadro seguinte                                                                    | constante                               |
 | `CausticsFlow`                      | `src/elements/lighting/caustics/CausticsFlow.ts:197`, `250`, `326-338`                                                                        | Contadores `tick` e `frame`; o uniforme reatribuído                                                                                                                                             | constante                               |
 | `AreaShadowFlow`                    | `src/presentation/flows/AreaShadowFlow.ts` (`prepare`)                                                                                        | O laço das luzes do canal; contador de quadros; `pack` e escrita incondicional                                                                                                                  | até 4 luzes                             |
@@ -129,7 +129,7 @@ e `PostFlow`.
    `CameraFlow`, `AreaShadowFlow`, `RefractionFlow`, `CausticsFlow`, `FroxelFlow`, `DiffuseFlow`, `DrawCulling`.
 2. **Mudança detectada por texto na CPU** (`JSON.stringify`, `join`, chaves guardadas em campo privado), em vez de
    evento ou de série temporal: cerca de dez estágios.
-3. **A posição da câmera ativa lida do `Transform` na CPU** (`ProbeFlow`, `SurfaceFlow`). Com a câmera
+3. **A posição da câmera ativa lida do `Transform` na CPU** (`SurfaceFlow`). Com a câmera
    movida por hierarquia ou por função essa posição pode não ser a de mundo — por conferir. (O slot da câmera ativa,
    que cada estágio resolvia todo quadro, saiu de todos: ver os corrigidos.)
 4. **Estado guardado na CPU entre quadros** (contadores, valores anteriores, estado de simulação), que também contraria
@@ -140,11 +140,12 @@ e `PostFlow`.
 Estes restos não se resolvem dentro de um estágio: pedem uma peça nova no motor (`src/scene`). Enquanto ela não
 existir, o portão não chega a zero nos estágios afetados.
 
-| Débito                                                   | O que falta no motor                                                                                                                                                                                                                                        | Quem fica preso                                                                                                                           |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| **M1. Os comandos do quadro são regravados todo quadro** | Guardar a lista de comandos de um estágio entre quadros e só refazê-la por evento (no desenho, os pacotes de desenho do WebGPU; no cálculo não há equivalente pronto: a lista tem de ser do motor). Hoje o `dispatch` percorre o plano e grava item a item. | `ShadowFlow` (os 8 que restam: um despacho ou desenho por grupo, aglomerado ou fonte de sprites) e todo estágio com um comando por item.  |
-| **M2. O pronto de um kernel de trabalho não avisa**      | Um evento quando um kernel de `FlowWork` (`work.pipelines.kernel`) fica pronto ou é rejeitado. Sem ele, o estágio que espera um kernel se mantém marcado e refaz a cena a cada quadro até ficar; se o pipeline for rejeitado de vez, isso não termina.      | `ShadowFlow` (kernels das caixas dos aglomerados e dos sprites); o mesmo vale para qualquer estágio que venha a esperar um kernel assim.  |
-| **M3. A marca de produção vive na CPU**                  | Um carimbo do quadro por geometria, escrito pela GPU, no lugar de `isProduced`/`producedChanged`; os consumidores passam a ler o carimbo nos kernels e a despachar de forma indireta.                                                                       | `SurfaceFlow` (o limiar da câmera, `refreshDistance`), `RaySceneFlow`, `MotionHistoryFlow`, `ShadowFlow` (o bit de malha que se deforma). |
+| Débito                                                      | O que falta no motor                                                                                                                                                                                                                                        | Quem fica preso                                                                                                                                                                               |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **M1. Os comandos do quadro são regravados todo quadro**    | Guardar a lista de comandos de um estágio entre quadros e só refazê-la por evento (no desenho, os pacotes de desenho do WebGPU; no cálculo não há equivalente pronto: a lista tem de ser do motor). Hoje o `dispatch` percorre o plano e grava item a item. | `ShadowFlow` (os 8 que restam: um despacho ou desenho por grupo, aglomerado ou fonte de sprites) e todo estágio com um comando por item.                                                      |
+| **M2. O pronto de um kernel de trabalho não avisa**         | Um evento quando um kernel de `FlowWork` (`work.pipelines.kernel`) fica pronto ou é rejeitado. Sem ele, o estágio que espera um kernel se mantém marcado e refaz a cena a cada quadro até ficar; se o pipeline for rejeitado de vez, isso não termina.      | `ShadowFlow` (kernels das caixas dos aglomerados e dos sprites); o mesmo vale para qualquer estágio que venha a esperar um kernel assim.                                                      |
+| **M3. A marca de produção vive na CPU**                     | Um carimbo do quadro por geometria, escrito pela GPU, no lugar de `isProduced`/`producedChanged`; os consumidores passam a ler o carimbo nos kernels e a despachar de forma indireta.                                                                       | `SurfaceFlow` (o limiar da câmera, `refreshDistance`), `RaySceneFlow`, `MotionHistoryFlow`, `ShadowFlow` (o bit de malha que se deforma).                                                     |
+| **M4. A contagem de quadros de uma série só existe na CPU** | A série temporal expor à GPU a contagem de quadros e a idade das fatias (`frames`, `age`), num lugar só, escrito pelo motor. Hoje quem precisa delas num kernel as repassa por conta própria: uma palavra por quadro ou um bit reescrito quando muda.       | `ProbeFlow` (as sementes, o rodízio e a rotação saem da contagem da série das sondas: 4 bytes por quadro), `ShadowMatrixFlow`, `FroxelFlow`, `CloudNoiseFlow`, `ShadowFlow` (o bit da idade). |
 
 ### Ordem de correção
 
@@ -227,6 +228,16 @@ Corrigidos na 042 até aqui:
   media a borda do feixe num quadro só da grade, e o resultado dependia da fase da sequência (falhava com outro tempo
   de assentamento também antes): passou a medir a média de 16 quadros;
 
+- a iluminação global (`ProbeFlow`), de 138 para 2: o registro do quadro montado na GPU pelo kernel `gi_frame.wgsl` —
+  o canto de cada cascata em volta da câmera ativa (ou do centro da autoria), a primeira sonda do rodízio, a rotação
+  dos raios e o tempo — e copiado para o uniforme que os shaders leem (`GlobalIllumination.frameParams`). Saíram a
+  leitura da posição da câmera no `Transform`, a rotação e o rodízio calculados na CPU, a montagem do uniforme inteiro
+  a cada quadro e as listas e contas do `dispatch` (um plano montado por evento). A marca "a cena mudou" continua
+  vindo do envio dos pools e só reescreve os parâmetros quando o valor muda. Por quadro a CPU repassa 4 bytes: a
+  contagem de quadros da série das sondas, que só existe na CPU (item M4). Os 2 que restam são laços de comandos
+  (item M1). A onda de raios (`RayWave`, usada também pela refração, pelas cáusticas e pelo campo dos fluidos) deixou
+  de montar nomes de pipeline e contar invocações a cada quadro;
+
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não
 o emite — a escuta do antisserrilhado posta na câmera em `23041ac7` estava nele e foi corrigida aqui, com teste.
@@ -273,3 +284,10 @@ Em 2026-11-25 o `develop` tinha a verificação geral (`npm run ci`) quebrada: u
 formato (da retomada da 011, PRs #58 e #59) e um teste de estrutura falhando (da 013). Corrigidos na 042 (`c4441342`,
 `6abb2b22`, `2617bf0a`). O caso `glint` do smoke `refraction` também entrou falhando pelo #58 (`e05490e3`); corrigido
 em `293b5511`. **Prática**: a verificação geral inteira antes de todo pedido de integração.
+
+**Smoke do campo dos fluidos quebrado desde 2026-11-22** (achado em 2026-11-26, ao conferir a onda de raios): o caso
+`rays` do `fluidField` lê o alvo do pedido da refração como 8 bytes por texel, e o formato passou a `rgba32uint` (16
+bytes) no registro `dd9ff84c` (011, já integrado) sem o smoke acompanhar — a cópia é rejeitada pela GPU e a medida dá
+"0 pixels". No mesmo smoke falham também `caustics` (borda), `contact` (a água na caixa) e os três tempos (46,8 / 31,8
+/ 30,6 ms contra 45 / 30 / 28): não conferido se já falhavam antes daquele registro. É o smoke da água: não foi
+corrigido aqui.

@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { composeWgsl } from '../../../scene/shaders/composeWgsl';
-import { renderScene } from '../../../presentation/flows/__tests__/helpers/renderHarness';
+import { discOf, renderScene } from '../../../presentation/flows/__tests__/helpers/renderHarness';
 import { registerPresentationDefaults } from '../../../presentation/flows/defaults';
 import { BoxGeometry } from '../../geometry/BoxGeometry';
 import { StandardMaterial } from '../../material/StandardMaterial';
@@ -11,7 +11,7 @@ import { HemisphereLight } from '../../scene/HemisphereLight';
 import { Transform } from '../../scene/Transform';
 import { GI_QUALITY, GlobalIllumination } from '../GlobalIllumination';
 import { screenTile } from '../ProbeFlow';
-import { giProbeTrace, giScreenTrace } from '../shaders';
+import { giFrame, giProbeTrace, giScreenTrace } from '../shaders';
 import { hitShade } from '../../raytrace/hitShade';
 import { MaterialFunction } from '../../extension/MaterialFunction';
 import { GI_SCREEN_TILE_MIN } from '../schemas';
@@ -161,6 +161,75 @@ describe('GlobalIllumination (spec 033, T024)', () => {
         expect(s.computes().filter((c) => c === 'ProbeFlow.trace')).toHaveLength(1);
     });
 
+    it('parada, a CPU só repassa a contagem de quadros da série das sondas (4 bytes); a cena mudada reescreve os parâmetros e volta', async () => {
+        // Arrange
+        const s = await renderScene();
+        registerPresentationDefaults(s.scene.flows, {
+            world: s.scene.world,
+            events: s.scene.events,
+        });
+        const world = s.scene.world;
+        world.insert(new Camera().add(new Transform({ position: [0, 1, 5, 1] })));
+        world.insert(new DirectionalLight({ direction: [0, -1, 0, 0] }));
+        const box = new Transform();
+        world.insert(new BoxGeometry().add(new StandardMaterial()).add(box));
+        const gi = new GlobalIllumination();
+        world.insert(gi);
+        for (let i = 0; i < 6; i++) s.step();
+        const calls = vi.mocked(s.core.write).mock.calls;
+        let from = 0;
+        const sizes = (): number[] =>
+            calls
+                .slice(from)
+                .filter(([spec]) => discOf(spec).startsWith('params:GlobalIllumination'))
+                .map(([, data]) => data.byteLength);
+        const changed = (): number => gi.data.params[0]!.bounces![2]!;
+
+        // Act
+        from = calls.length;
+        for (let i = 0; i < 4; i++) s.step();
+
+        // Assert: um repasse de 4 bytes por quadro, nenhum registro inteiro.
+        expect(sizes()).toEqual([4, 4, 4, 4]);
+        expect(changed()).toBe(0);
+
+        // Act: um objeto se move (o envio do pool das transformações marca a cena mudada por um quadro).
+        box.data.position = [1, 0, 0, 1];
+        s.step();
+        const during = changed();
+        s.step();
+
+        // Assert
+        expect(during).toBe(1);
+        expect(changed()).toBe(0);
+    });
+
+    it('o kernel do quadro: o rodízio das sondas sem estourar 32 bits, igual a (quadros × atualizadas) mod sondas', () => {
+        // Arrange: o espelho de `gi_frame_mulmod` (os produtos parciais em u32).
+        const mulmod = (a: number, b: number, p: number): number => {
+            const x = a % p;
+            const y = b % p;
+            const high = (Math.imul(x, y >>> 9) >>> 0) % p;
+            return ((Math.imul(high, 512) >>> 0) + (Math.imul(x, y & 511) >>> 0)) % p;
+        };
+        const probes = 16 * 8 * 16 * 4;
+
+        // Act + Assert
+        for (const [frames, updated] of [
+            [0, 512],
+            [1, 512],
+            [7, 1024],
+            [123_456, 2048],
+            [4_000_000_000, 8191],
+        ] as const) {
+            const exact = Number((BigInt(frames) * BigInt(updated)) % BigInt(probes));
+            expect(mulmod(frames, updated, probes)).toBe(exact);
+        }
+        const common = giFrame.origin.requires.map((m) => m.source ?? '').join('\n');
+        expect(common).toContain('return ((x * (y >> 9u)) % p * 512u + x * (y & 511u)) % p;');
+        expect(common).toContain('let n = g.rays.y;');
+    });
+
     it('o estágio das sondas grava os passes das etapas uma vez por quadro (traçado, guia, traçado de tela, transmitância, sombreamento, luz direta, acúmulo, atlas, tela)', async () => {
         const s = await renderScene();
         registerPresentationDefaults(s.scene.flows, {
@@ -175,6 +244,7 @@ describe('GlobalIllumination (spec 033, T024)', () => {
         s.step();
         s.step();
         expect(s.computes().filter((c) => c.startsWith('ProbeFlow.'))).toEqual([
+            'ProbeFlow.frame',
             'ProbeFlow.change',
             'ProbeFlow.trace',
             'ProbeFlow.guide',
@@ -191,8 +261,15 @@ describe('GlobalIllumination (spec 033, T024)', () => {
             .queryBySchemaName(GlobalIllumination.schema.name)
             .flatMap((id) => world.resourcesOf(id))
             .find((r) => r instanceof GlobalIllumination)!;
-        // Cascatas centradas na câmera: o canto da mais fina meia grade antes dela.
-        expect(gi.data.params[0].cascade0).toEqual([-8, -3, -3, 1]);
+        // Cascatas centradas na câmera, na GPU (spec 042): a CPU só passa o espaçamento das sondas; o kernel põe o canto
+        // de cada cascata meia grade antes da célula da câmera ativa.
+        expect(gi.data.params[0].cascade0).toEqual([0, 0, 0, 1]);
+        expect(giFrame.camera.source).toContain(
+            'gi_frame_write(cameras[active_camera.slot].position.xyz);',
+        );
+        const common = giFrame.camera.requires.map((m) => m.source ?? '').join('\n');
+        expect(common).toContain('g.cascade0 = vec4f(floor(center / spacing) - half, spacing);');
+        expect(common).toContain('g.extra = vec4f(g.extra.xyz, time.simulated);');
         gi.data.enabled = false;
         s.step();
         expect(s.computes().filter((c) => c === 'ProbeFlow.trace')).toHaveLength(0);

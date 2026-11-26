@@ -31,6 +31,9 @@ import giCacheSource from '../gpu/wgsl/gi/gi_cache.wgsl?raw';
 import giCacheTraceSource from '../gpu/wgsl/gi/gi_cache_trace.wgsl?raw';
 import { lightStateRead } from '../scene/lightState/shaders';
 import giChangeSource from '../gpu/wgsl/gi/gi_change.wgsl?raw';
+import giFrameSource from '../gpu/wgsl/gi/gi_frame.wgsl?raw';
+import giFrameCameraSource from '../gpu/wgsl/gi/gi_frame_camera.wgsl?raw';
+import giFrameOriginSource from '../gpu/wgsl/gi/gi_frame_origin.wgsl?raw';
 import { closure, closureEval } from '../material/pbr/shaders';
 import { causticsCapable } from './caustics/shaders';
 import { rayDirect, rayHit, rayScene } from '../raytrace/shaders';
@@ -38,7 +41,7 @@ import { RayWaveEntrySchema, rayWave, rayWaveResources } from '../raytrace/wave/
 import { cameraSpace } from '../scene/flows/shaders';
 import { sceneEnvironmentReady } from '../scene/points/lighting';
 import { rayVolumeScatterReady, rayVolumeTransmittanceReady } from '../raytrace/points';
-import { activeCameraResource, camerasResource } from '../scene/resources';
+import { activeCameraResource, camerasResource, timeResource } from '../scene/resources';
 import { sharedConstant } from '../../scene/shaders/SharedConstant';
 import {
     GI_CHANGE_FRAMES,
@@ -64,14 +67,59 @@ import {
 // para o desenho. Os descritores da `GlobalIllumination` vêm dos resolvers `GlobalIllumination.*`; os buffers dos raios
 // e dos rebatimentos são privados do `ProbeFlow`.
 
-/** Parâmetros da iluminação global (resolver `GlobalIllumination.params`). */
+/**
+ * Parâmetros da iluminação global no quadro (resolver `GlobalIllumination.frameParams`): o uniforme montado na GPU pelo
+ * estágio das sondas (`gi_frame.wgsl`).
+ */
 export const giParamsResource = wgslResource({
     name: 'gi',
     binding: { uniform: true },
     type: { schema: GlobalIlluminationSchema },
     frequency: 'frame',
-    provider: { consumer: 'GlobalIllumination.params' },
+    provider: { consumer: 'GlobalIllumination.frameParams' },
 });
+
+/**
+ * Os parâmetros montados na GPU (spec 042): o que vem da cena (`GlobalIllumination.params`, enviado quando muda, com a
+ * contagem de quadros da série das sondas repassada) e o registro do quadro (escrito pelo kernel).
+ */
+const giFrameResources = Object.freeze({
+    inputs: wgslResource({
+        name: 'gi_inputs',
+        binding: { uniform: true },
+        type: { schema: GlobalIlluminationSchema },
+        frequency: 'stage',
+        provider: { consumer: 'GlobalIllumination.params' },
+    }),
+    record: wgslResource({
+        name: 'gi_frame',
+        binding: { storage: 'read_write' },
+        type: { schema: GlobalIlluminationSchema, array: true },
+        frequency: 'stage',
+        provider: { consumer: 'GlobalIllumination.frame' },
+    }),
+});
+
+/** O registro do quadro: as cascatas em volta do centro, o rodízio, a rotação dos raios e o tempo. */
+const giFrameCommon = wgslModule({
+    name: 'gi_frame_common',
+    source: giFrameSource,
+    requires: [constants, random, giFrameResources.inputs, giFrameResources.record, timeResource],
+});
+
+/** As entradas do registro do quadro: com a câmera ativa (`camera`) e sem câmera (`origin`, em volta da origem). */
+export const giFrame = {
+    camera: wgslModule({
+        name: 'gi_frame_camera',
+        source: giFrameCameraSource,
+        requires: [giFrameCommon, camerasResource, activeCameraResource],
+    }),
+    origin: wgslModule({
+        name: 'gi_frame_origin',
+        source: giFrameOriginSource,
+        requires: [giFrameCommon],
+    }),
+} as const;
 
 const probes = (access: 'read' | 'read_write'): WgslResource =>
     wgslResource({

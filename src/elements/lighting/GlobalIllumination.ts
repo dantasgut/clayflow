@@ -388,6 +388,22 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
             // A luz e a cena que mudaram (spec 034, T060e; constituição VII): as luzes guardadas e os quadros de resposta,
             // canal temporal (a fatia do anterior lida, a do quadro escrita por `gi_change_main`).
             { ...wordBuffer('change', GI_CHANGE_WORDS * 4), history: { depth: 2 } },
+            // Os parâmetros do quadro (spec 042): `params` é o que vem da cena (enviado quando muda); o estágio das sondas
+            // monta na GPU o registro do quadro (`frame`: as cascatas pela câmera, o rodízio, a rotação, o tempo) e o
+            // copia para `frameParams`, o uniforme que os shaders leem (`gi`).
+            {
+                id: 'frameParams',
+                role: 'uniform',
+                schema: GlobalIllumination.schema,
+                upload: 'never',
+            },
+            {
+                id: 'frame',
+                role: 'storage-rw',
+                schema: GlobalIllumination.schema,
+                count: 1,
+                upload: 'never',
+            },
             {
                 id: 'sampler',
                 role: 'sampler',
