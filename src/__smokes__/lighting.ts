@@ -1112,8 +1112,8 @@ async function rectTravelImage(moving: boolean, frames: number): Promise<HdrImag
         const left = frames - i;
         if (moving) {
             light.data.position = centre(left);
-            const c = light.data.cones;
-            light.data.cones = [half(left), c[1] ?? 0.35, c[2] ?? 0, c[3] ?? 0];
+            const c = light.data.source;
+            light.data.source = [half(left), c[1] ?? 0.35, c[2] ?? 0, c[3] ?? 0];
         }
         if (i > 1) await nextGpuFrame(app);
         app.step(1 / 60);
