@@ -1,0 +1,203 @@
+# Débitos técnicos do motor
+
+**Estado em**: 2026-11-25 · levantados na spec `042-transporte-de-luz-unificado`
+
+Cada débito tem a regra que ele contraria, a medida de hoje e o teste que impede que cresça. A tabela só encolhe: o
+débito sai daqui quando o teste dele passa a exigir zero para aquele item.
+
+## D1. Processamento na CPU por quadro
+
+**Regra** (do projeto, desde o início): a CPU só repassa à GPU o que entra pelo JavaScript; nenhum processamento é
+feito na CPU. Dado que muda por quadro se calcula na GPU; o que muda por evento (um recurso entrou, um pool foi
+escrito, a tela mudou de tamanho) se escreve no evento.
+
+**Como entrou**: sem justificativa válida. Os comentários que existem defendem o custo ("sem bloquear", "cópias de
+buffer, sem kernel"), não a regra. Foi escrito nas specs 033, 034, 041 e 013 (de 2026-10-17 a 2026-11-20), várias
+vezes depois de "nada na CPU por quadro" já constar como restrição no plano da própria spec. Não havia teste que
+barrasse.
+
+### Os portões
+
+| Teste                                                  | O que mede                                                                                                                                                                                                                                                                                                                                                                                                                     | Regra                                                                                                            |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `src/elements/__tests__/noCpuPerFrame.test.ts`         | Lê o código de todo estágio (classe que estende `Flow` ou `RenderFlow`) e conta as construções de processamento no que roda a cada quadro: o `dispatch`, o manipulador de `framePrepare`, os métodos que eles chamam e os das classes do motor chamadas pelos campos do estágio. Conta laços, percursos de coleção, aritmética, `Math`, montagem de texto, `JSON.stringify`, vetores e mapas novos, `pack` e consulta ao mundo | Estágio novo: zero. Estágio da tabela: não piora, e a tabela (`cpuPerFrameDebt.ts`) acompanha quando ele melhora |
+| `src/presentation/flows/__tests__/cpuPerFrame.test.ts` | Roda uma cena parada (sol e luz de área com sombra, céu, névoa, vidro, iluminação global) e lista os buffers que a CPU escreve na GPU a cada quadro                                                                                                                                                                                                                                                                            | Nenhuma escrita nova; a lista do teste só encolhe                                                                |
+
+Limites dos portões: o primeiro conta construções, não custo (um laço sobre 4 luzes e um sobre 14 mil instâncias
+contam igual), não entra em funções soltas de outros arquivos, e conta também o laço que só grava comandos da GPU; o
+segundo usa uma cena só, sem nuvens, partículas, física nem superfícies animadas.
+
+### A medida por estágio (2026-11-25)
+
+50 estágios lidos; **47 processam na CPU por quadro**, somando **3203 construções**. Limpos: `LightStateFlow`,
+`DebugFlow` e a base `RenderFlow`.
+
+| Estágio                       | Arquivo                                                 | Construções por quadro |
+| ----------------------------- | ------------------------------------------------------- | ---------------------- |
+| `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 267                    |
+| `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 238                    |
+| `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 231                    |
+| `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 179                    |
+| `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 160                    |
+| `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 156                    |
+| `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 139                    |
+| `CloudNoiseFlow`              | `src/elements/media/clouds/CloudNoiseFlow.ts`           | 130                    |
+| `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 127                    |
+| `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
+| `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 119                    |
+| `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 119                    |
+| `VirtualTextureFlow`          | `src/elements/material/virtual/VirtualTextureFlow.ts`   | 116                    |
+| `EmitterFlow`                 | `src/elements/particles/EmitterFlow.ts`                 | 114                    |
+| `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 99                     |
+| `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 96                     |
+| `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 94                     |
+| `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 83                     |
+| `FroxelFlow`                  | `src/elements/media/FroxelFlow.ts`                      | 78                     |
+| `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 67                     |
+| `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 56                     |
+| `TransformFlow`               | `src/elements/scene/flows/TransformFlow.ts`             | 55                     |
+| `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 49                     |
+| `CameraFlow`                  | `src/elements/scene/flows/CameraFlow.ts`                | 49                     |
+| `CloudFlow`                   | `src/elements/media/clouds/CloudFlow.ts`                | 32                     |
+| `CloudLightFlow`              | `src/elements/media/clouds/CloudLightFlow.ts`           | 30                     |
+| `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
+| `ShadowMatrixFlow`            | `src/elements/scene/flows/ShadowMatrixFlow.ts`          | 20                     |
+| `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 18                     |
+| `SkyFlow`                     | `src/elements/scene/sky/SkyFlow.ts`                     | 18                     |
+| `AreaShadowFlow`              | `src/presentation/flows/AreaShadowFlow.ts`              | 18                     |
+| `ShadowRequestFlow`           | `src/presentation/flows/ShadowRequestFlow.ts`           | 13                     |
+| `RefractionDenoiseFlow`       | `src/presentation/flows/RefractionDenoiseFlow.ts`       | 12                     |
+| `SoftEnergyFlow`              | `src/elements/physics/energy/SoftEnergyFlow.ts`         | 11                     |
+| `SkyCompositeFlow`            | `src/presentation/flows/SkyCompositeFlow.ts`            | 11                     |
+| `RefractionCompositeFlow`     | `src/presentation/flows/RefractionCompositeFlow.ts`     | 10                     |
+| `SkyReactiveFlow`             | `src/presentation/flows/SkyReactiveFlow.ts`             | 8                      |
+| `SkyAerialFlow`               | `src/elements/scene/sky/SkyAerialFlow.ts`               | 8                      |
+| `FroxelReachFlow`             | `src/presentation/flows/FroxelReachFlow.ts`             | 7                      |
+| `GraphFlow`                   | `src/scene/graph/GraphFlow.ts`                          | 6                      |
+| `MotionHistoryFlow`           | `src/elements/scene/flows/MotionHistoryFlow.ts`         | 4                      |
+| `RefractionVolumeRequestFlow` | `src/presentation/flows/RefractionVolumeRequestFlow.ts` | 3                      |
+| `RefractionMotionFlow`        | `src/presentation/flows/RefractionMotionFlow.ts`        | 3                      |
+| `SkyOverflowFlow`             | `src/presentation/flows/SkyOverflowFlow.ts`             | 2                      |
+| `PbrTablesFlow`               | `src/elements/material/pbr/PbrTablesFlow.ts`            | 2                      |
+| `SkyAmbientFlow`              | `src/elements/scene/sky/SkyAmbientFlow.ts`              | 1                      |
+| `EnergyFlow`                  | `src/elements/physics/energy/EnergyFlow.ts`             | 1                      |
+
+### O que a CPU escreve na GPU a cada quadro numa cena parada (2026-11-25)
+
+15 buffers:
+
+| Buffer                                                                                                      | De quem                                   |
+| ----------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `time:Time`                                                                                                 | o relógio da cena                         |
+| `camera_compose:CameraComposeParams`                                                                        | a câmera (a sequência do antisserrilhado) |
+| `shadow_matrix_params:ShadowMatrixParams`                                                                   | a sombra por páginas                      |
+| `forward_frame_params:ForwardFrameParams`                                                                   | o desenho                                 |
+| `area_shadow_params:AreaShadowParams`                                                                       | a sombra de área                          |
+| `params:GlobalIllumination`, `gi_screen_filter_step:GiScreenFilterStep`                                     | a iluminação global                       |
+| `params:Refraction`, `refraction_queue:count_to_args:GpuWord`                                               | a refração                                |
+| `params:Caustics`                                                                                           | as cáusticas                              |
+| `params:Froxels`                                                                                            | a névoa                                   |
+| `ray_build_params:RayBuildParams`, `ray_scene_sort:radix:GpuWord`, `ray_scene_sort:radix_scan:scan:GpuWord` | a estrutura de raios                      |
+| `post_present_params:TemporalResolveParams`                                                                 | o pós                                     |
+
+O relógio é a única entrada que a GPU não tem como obter sozinha (ela não tem relógio); proposta: fica como a única
+escrita por quadro, num lugar só, e todo o resto deriva dele dentro da GPU.
+
+### O que roda, por estágio (leitura do código, 2026-11-25)
+
+| Estágio                             | Onde                                                                                                                                          | O que roda na CPU a cada quadro                                                                                                                                                                         | Cresce com                                 |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `ShadowFlow`                        | `src/presentation/flows/ShadowFlow.ts:931-982`, `991-1038`, `1045-1069`, `1094-1150`, `1229-1270`, `1565-1643`, `1695-1750`                   | A lista das vistas; um objeto por sprite e por corpo; três chaves de texto (`content`, `moving`, `plans`) para detectar mudança; `JSON.stringify` de ~35 parâmetros; estado anterior em campos privados | grupos de desenho, sprites, corpos, vistas |
+| `SurfaceFlow`                       | `src/elements/geometry/SurfaceFlow.ts:463-469`, `888-978`, `984-997`, `1004-1068`                                                             | Chave de texto por superfície; por vista, procura a luz e o mapa de sombra no mundo e compara em texto com o anterior; câmera comparada com a guardada; `pack` e escrita por superfície animada         | superfícies × vistas                       |
+| `RaySceneFlow`                      | `src/elements/raytrace/RaySceneFlow.ts:695-750`, `860-871`, `922-937`, `1067-1070`, `1145-1199`                                               | Percorre o material de cada entidade com expressão regular; decide por hierarquia; reescreve todas as regiões; contadores de idade                                                                      | entidades, hierarquias                     |
+| `CloudNoiseFlow`                    | `src/elements/media/clouds/CloudNoiseFlow.ts:185-211`, `238-533`, `602-610`                                                                   | O uniforme inteiro das nuvens com a posição da câmera lida na CPU, o vento, o plano do sol e os centros; cinco `JSON.stringify`                                                                         | constante, pesado                          |
+| `FroxelFlow`                        | `src/elements/media/FroxelFlow.ts:251-476`                                                                                                    | O vetor de todos os volumes; busca quadrática; a distância da câmera a cada volume; a validade do histórico por chaves guardadas; a sequência de Halton                                                 | volumes de névoa                           |
+| `ForwardFlow` e `DrawCulling`       | `src/presentation/flows/ForwardFlow.ts:859-905`, `969-973`, `1507-1535`; `DrawCulling.ts:313-349`, `428-458`, `692-714`, `774-784`, `858-868` | O laço dos grupos comparando campo a campo; chaves de texto; `JSON.stringify` dos parâmetros; relógio próprio para escolher o modo, com leitura de volta                                                | grupos de desenho; entidades               |
+| `MotionHistoryFlow`                 | `src/elements/scene/flows/MotionHistoryFlow.ts:87-119`                                                                                        | Cópia manual dos vértices para os anteriores, por geometria (a constituição VII proíbe por nome)                                                                                                        | geometrias                                 |
+| `EmitterFlow`                       | `src/elements/particles/EmitterFlow.ts:170-171`, `316-370`                                                                                    | O estado da simulação guardado na CPU (`accumulator`, `head`, `emitted`); os parâmetros por passo                                                                                                       | emissores × passos                         |
+| `FluidFieldFlow`                    | `src/elements/fields/FluidFieldFlow.ts:735-901`                                                                                               | `filter` e `reduce` dos corpos; o uniforme inteiro com as tabelas; `JSON.stringify` como detector                                                                                                       | corpos, superfícies colisoras              |
+| `ParticleFlow`                      | `src/presentation/flows/ParticleFlow.ts:428-471`, `513-528`                                                                                   | Um objeto por corpo e uma chave de texto por corpo                                                                                                                                                      | corpos de partículas                       |
+| `CameraFlow`                        | `src/elements/scene/flows/CameraFlow.ts:218-229`, `338-391`                                                                                   | Percorre as câmeras; contador de quadros; a sequência de Halton; chave de texto; escrita todo quadro                                                                                                    | câmeras                                    |
+| `ProbeFlow`                         | `src/elements/lighting/ProbeFlow.ts:348-350`, `628-726`, `823-942`                                                                            | As cascatas recentradas pela posição da câmera lida na CPU; a rotação do quadro; os passos do filtro (constantes) reenviados                                                                            | constante                                  |
+| `SkyFlow`                           | `src/elements/scene/sky/SkyFlow.ts:140-194`                                                                                                   | Copia do sol a direção, a iluminância e o slot; compara a atmosfera em texto                                                                                                                            | constante                                  |
+| `ShadowRequestFlow`                 | `src/presentation/flows/ShadowRequestFlow.ts:150-174`                                                                                         | A lista das vistas, um mapa e `JSON.stringify`                                                                                                                                                          | vistas                                     |
+| `ShadowMatrixFlow`                  | `src/elements/scene/flows/ShadowMatrixFlow.ts:182-254`                                                                                        | Contador de quadros, Halton e rotação; `pack` e escrita todo quadro                                                                                                                                     | constante                                  |
+| `RefractionFlow`                    | `src/elements/lighting/refraction/RefractionFlow.ts` (`writeParams`, `measureQueue`, `syncPaths`, `syncEnds`)                                 | Contador de quadros; a borda do corte de câmera; a leitura de volta da fila e das rodadas para dimensionar o quadro seguinte                                                                            | constante                                  |
+| `CausticsFlow`                      | `src/elements/lighting/caustics/CausticsFlow.ts:197`, `250`, `326-338`                                                                        | Contadores `tick` e `frame`; o uniforme reatribuído                                                                                                                                                     | constante                                  |
+| `AreaShadowFlow`                    | `src/presentation/flows/AreaShadowFlow.ts` (`prepare`)                                                                                        | O laço das luzes do canal; contador de quadros; `pack` e escrita incondicional                                                                                                                          | até 4 luzes                                |
+| `PostFlow`                          | `src/presentation/flows/PostFlow.ts:561-583`, `736-757`, `786-789`                                                                            | Escrita incondicional da apresentação, de cada efeito e do antisserrilhado; religação sem comparar                                                                                                      | efeitos                                    |
+| `UIFlow`                            | `src/presentation/flows/UIFlow.ts:158-162`                                                                                                    | Achata a árvore da interface e envia todo quadro                                                                                                                                                        | elementos                                  |
+| `DiffuseFlow`, `PBFFlow`, `LCPFlow` | `DiffuseFlow.ts:387-466`; `PBFFlow.ts:333-413`; `LCPFlow.ts:831-900`                                                                          | Os parâmetros inteiros por iteração, quase todos constantes                                                                                                                                             | corpos × passos                            |
+| `SurfaceColliderFlow`               | `src/elements/physics/flows/SurfaceColliderFlow.ts:378-450`                                                                                   | Por colisor animado: `pack`, escrita e vetor novo                                                                                                                                                       | colisores                                  |
+| `TransformFlow`                     | `src/elements/scene/flows/TransformFlow.ts:267-309`, `437-445`                                                                                | O tempo por grupo de função; refaz os pares em toda escrita de registro                                                                                                                                 | grupos                                     |
+| `GraphFlow`                         | `src/scene/graph/GraphFlow.ts:142-154`                                                                                                        | Por grafo ativo: procura nos descritores                                                                                                                                                                | grafos                                     |
+
+Não lidos por inteiro no levantamento (a contagem do portão os cobre; a descrição acima não): `SPHFlow`, `MPMFlow`,
+`XPBDFlow`, `FEMFlow`, `EnergyFlow`, `SoftEnergyFlow`, `VirtualTextureFlow`, e partes de `ForwardFlow`, `ShadowFlow`
+e `PostFlow`.
+
+### As causas que se repetem
+
+1. **Não há relógio de quadro na GPU.** Cada estágio conta os quadros na CPU e escreve num uniforme: `ShadowMatrixFlow`,
+   `CameraFlow`, `AreaShadowFlow`, `RefractionFlow`, `CausticsFlow`, `FroxelFlow`, `DiffuseFlow`, `DrawCulling`.
+2. **Mudança detectada por texto na CPU** (`JSON.stringify`, `join`, chaves guardadas em campo privado), em vez de
+   evento ou de série temporal: cerca de dez estágios.
+3. **A câmera ativa resolvida em cada estágio, todo quadro**, e a posição dela lida do `Transform` na CPU (11
+   estágios). Com a câmera movida por hierarquia ou por função essa posição pode não ser a de mundo — por conferir.
+4. **Estado guardado na CPU entre quadros** (contadores, valores anteriores, estado de simulação), que também contraria
+   o princípio VII da constituição (a série temporal).
+
+### Ordem de correção
+
+1. O relógio único na GPU (a única escrita por quadro), com os contadores e as sequências derivados dele.
+2. A câmera ativa num lugar só.
+3. A mudança por evento ou pela série, no lugar das chaves de texto.
+4. Os estágios de luz (a spec 042 já mexe neles): sombra, céu, nuvens, névoa, iluminação global, refração,
+   cáusticas, sombra de área.
+5. O resto: desenho, estrutura de raios, superfícies, física, partículas, interface, pós.
+
+Corrigidos na 042 até aqui: o detector de mudança das luzes da sombra de área (uma chave de texto por luz, `61e2fd69`)
+e a contagem das luzes do estado das fontes (`6b6333ce`).
+
+## D2. Código repetido sem reuso
+
+**Regra**: o que já existe se reusa; capacidade nova só quando não há equivalente.
+
+**O portão que existe** (`src/elements/__tests__/wgslSymbols.test.ts`) só acusa dois símbolos WGSL com o mesmo nome em
+arquivos diferentes; duas funções iguais com nomes diferentes passam. **Falta**: um teste que compare o corpo das
+funções.
+
+| O que se repete                                             | Quantas vezes | Onde                                                                                                 | Situação                                        |
+| ----------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| A codificação octaédrica de direção                         | 4             | `gi_common.wgsl`, `forward_reflection_request.wgsl`, `refraction_chain.wgsl`, `refraction_ends.wgsl` | **corrigido** (`1d6b3df3`): módulo `octahedral` |
+| A amostragem em cone e a base ortonormal                    | 2             | `light_source.wgsl` (escritas em 2026-11-25) contra `sampling.wgsl` e `basis.wgsl`                   | **corrigido** (`1d6b3df3`)                      |
+| O detector de mudança das luzes                             | 3             | a iluminação global, a refração, a sombra de área                                                    | **corrigido**: `LightState`                     |
+| A função de fase de Henyey-Greenstein                       | 4             | `froxel_phase`, `gi_scatter_phase`, `refraction_phase_hg`, `cloud_hg`                                | 042 T061                                        |
+| O laço "luz das fontes num ponto do meio"                   | 3             | `refraction_inscatter`/`refraction_fog_inscatter`, `gi_scatter_lights`, a injeção dos froxels        | 042 T063                                        |
+| A regra de escolher entre muitas luzes                      | 4             | `ray_direct`, o meio da GI, o meio da refração, a névoa                                              | 042 T062                                        |
+| A estrutura de páginas de "quanta luz chega aqui"           | 3             | a sombra dos opacos, a das nuvens, o mapa de luz da água                                             | 042 T085, T089, T090                            |
+| O contador de quadros na CPU                                | 8             | ver D1, causa 1                                                                                      | D1                                              |
+| A resolução da câmera ativa                                 | 11            | ver D1, causa 3                                                                                      | D1                                              |
+| A detecção de mudança por texto                             | ~10           | ver D1, causa 2                                                                                      | D1                                              |
+| A média do céu e do chão                                    | 2             | `sky_ambient.wgsl`, `cloud_ambient.wgsl`                                                             | aberta                                          |
+| O integrando da atmosfera                                   | 3             | `sky_view`, `sky_aerial`, `scene/sky/points.ts`                                                      | aberta                                          |
+| A soma do espalhamento dos volumes                          | 2             | `media_froxel_inject.wgsl`, `media/shaders.ts`                                                       | aberta                                          |
+| `mediaLightTransmission` e `mediaVolumeVisibility` (iguais) | 2             | `media/shaders.ts:396-412`                                                                           | aberta                                          |
+| O número de vagas por pixel da refração                     | 3             | `refraction_chain.wgsl`, `RefractionFlow.ts`, `refraction_ends.wgsl`                                 | 042 T068                                        |
+
+## D3. Estado entre quadros fora da série temporal (constituição VII)
+
+| O quê                                                           | Onde                                                    | Situação |
+| --------------------------------------------------------------- | ------------------------------------------------------- | -------- |
+| Os carimbos, os blocos e os fins de caminho da refração         | `RefractionFlow.ts` (buffers de trabalho sem `history`) | 042 T047 |
+| Os alvos `radiance`, `albedo` e `noise` da refração             | `Refraction.ts:275-287`                                 | 042 T047 |
+| O `hash` das cáusticas                                          | `Caustics.ts`                                           | 042 T050 |
+| A cópia manual dos vértices anteriores                          | `MotionHistoryFlow.ts:87-119`                           | D1       |
+| Contadores e valores anteriores em campos privados dos estágios | ver D1, causa 4                                         | D1       |
+
+## D4. A verificação geral não era rodada antes de integrar
+
+Em 2026-11-25 o `develop` tinha a verificação geral (`npm run ci`) quebrada: um erro de lint e três arquivos fora do
+formato (da retomada da 011, PRs #58 e #59) e um teste de estrutura falhando (da 013). Corrigidos na 042 (`c4441342`,
+`6abb2b22`, `2617bf0a`). O caso `glint` do smoke `refraction` também entrou falhando pelo #58 (`e05490e3`); corrigido
+em `293b5511`. **Prática**: a verificação geral inteira antes de todo pedido de integração.

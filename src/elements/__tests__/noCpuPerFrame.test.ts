@@ -12,7 +12,8 @@ import { KNOWN_CPU_PER_FRAME } from './cpuPerFrameDebt';
 // mapas novos, empacotamento (`pack`) e consulta ao mundo. O estágio novo tem de ter zero. Os que já existiam estão em
 // `cpuPerFrameDebt.ts` com a contagem de quando o teste entrou (2026-11-25): ela só pode cair, e quando cai a tabela
 // tem de acompanhar.
-// Limite do teste: segue as chamadas `this.método()` dentro da classe; não entra em funções de outros arquivos.
+// Segue as chamadas `this.método()` da classe e as dos campos dela que guardam outra classe do motor
+// (`this.campo.método()`). Limite: não entra em funções soltas de outros arquivos.
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -112,15 +113,65 @@ function isProcessing(node: ts.Node): boolean {
     return false;
 }
 
-/** As chamadas `this.método(...)` dentro de `node`. */
-function ownCalls(node: ts.Node, into: Set<string>): void {
-    if (
-        ts.isCallExpression(node)
-        && ts.isPropertyAccessExpression(node.expression)
-        && node.expression.expression.kind === ts.SyntaxKind.ThisKeyword
-    )
-        into.add(node.expression.name.text);
-    ts.forEachChild(node, (child) => ownCalls(child, into));
+/** Uma classe do motor: os corpos dos métodos e, por campo, a classe do objeto que ele guarda. */
+interface ClassInfo {
+    readonly methods: Map<string, ts.Node>;
+    readonly fields: Map<string, string>;
+    /** O manipulador de `framePrepare` (nos estágios). */
+    readonly roots: ts.Node[];
+}
+
+/** Os métodos, os campos com a classe deles (`campo: Classe`, `campo = new Classe(`) e as raízes por quadro de `cls`. */
+function describeClass(cls: ts.ClassDeclaration): ClassInfo {
+    const info: ClassInfo = { methods: new Map(), fields: new Map(), roots: [] };
+    const walk = (node: ts.Node): void => {
+        if (ts.isPropertyAssignment(node) && node.name.getText() === 'framePrepare')
+            info.roots.push(node.initializer);
+        // `this.campo = new Classe(...)`.
+        if (
+            ts.isBinaryExpression(node)
+            && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+            && ts.isPropertyAccessExpression(node.left)
+            && node.left.expression.kind === ts.SyntaxKind.ThisKeyword
+            && ts.isNewExpression(node.right)
+            && ts.isIdentifier(node.right.expression)
+        )
+            info.fields.set(node.left.name.text, node.right.expression.text);
+        ts.forEachChild(node, walk);
+    };
+    for (const member of cls.members) {
+        if (
+            (ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member))
+            && member.body !== undefined
+        ) {
+            info.methods.set(member.name.getText(), member.body);
+            if (member.name.getText() === 'dispatch') info.roots.push(member.body);
+        }
+        if (ts.isPropertyDeclaration(member)) {
+            const type = member.type;
+            if (type !== undefined && ts.isTypeReferenceNode(type))
+                info.fields.set(member.name.getText(), type.typeName.getText());
+            const init = member.initializer;
+            if (init !== undefined && ts.isNewExpression(init) && ts.isIdentifier(init.expression))
+                info.fields.set(member.name.getText(), init.expression.text);
+        }
+        walk(member);
+    }
+    return info;
+}
+
+/** As chamadas em `node`: `this.método(...)` (`''` como campo) e `this.campo.método(...)`. */
+function calls(node: ts.Node, into: [string, string][]): void {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const target = node.expression.expression;
+        if (target.kind === ts.SyntaxKind.ThisKeyword) into.push(['', node.expression.name.text]);
+        else if (
+            ts.isPropertyAccessExpression(target)
+            && target.expression.kind === ts.SyntaxKind.ThisKeyword
+        )
+            into.push([target.name.text, node.expression.name.text]);
+    }
+    ts.forEachChild(node, (child) => calls(child, into));
 }
 
 function countProcessing(node: ts.Node): number {
@@ -131,35 +182,24 @@ function countProcessing(node: ts.Node): number {
     return n;
 }
 
-/** O que roda a cada quadro no estágio: o `dispatch`, o manipulador de `framePrepare` e o que eles chamam na classe. */
-function perFrameCount(cls: ts.ClassDeclaration): number {
-    const methods = new Map<string, ts.Node>();
-    const roots: ts.Node[] = [];
-    const collect = (node: ts.Node): void => {
-        if (ts.isPropertyAssignment(node) && node.name.getText() === 'framePrepare')
-            roots.push(node.initializer);
-        ts.forEachChild(node, collect);
-    };
-    for (const member of cls.members) {
-        if (
-            (ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member))
-            && member.body !== undefined
-        ) {
-            methods.set(member.name.getText(), member.body);
-            if (member.name.getText() === 'dispatch') roots.push(member.body);
-        }
-        collect(member);
-    }
-    const reached = new Set<ts.Node>(roots);
-    const pending = [...roots];
+/**
+ * O que roda a cada quadro no estágio `name`: o `dispatch`, o manipulador de `framePrepare`, os métodos da classe que
+ * eles chamam e os métodos das outras classes do motor chamados pelos campos dela (`this.campo.método()`).
+ */
+function perFrameCount(name: string, classes: Map<string, ClassInfo>): number {
+    const start = classes.get(name)!;
+    const reached = new Set<ts.Node>(start.roots);
+    const pending: [ts.Node, ClassInfo][] = start.roots.map((r) => [r, start]);
     while (pending.length > 0) {
-        const calls = new Set<string>();
-        ownCalls(pending.pop()!, calls);
-        for (const name of calls) {
-            const body = methods.get(name);
-            if (body !== undefined && !reached.has(body)) {
+        const [node, owner] = pending.pop()!;
+        const found: [string, string][] = [];
+        calls(node, found);
+        for (const [field, method] of found) {
+            const cls = field === '' ? owner : classes.get(owner.fields.get(field) ?? '');
+            const body = cls?.methods.get(method);
+            if (cls !== undefined && body !== undefined && !reached.has(body)) {
                 reached.add(body);
-                pending.push(body);
+                pending.push([body, cls]);
             }
         }
     }
@@ -168,9 +208,10 @@ function perFrameCount(cls: ts.ClassDeclaration): number {
     return total;
 }
 
-/** Todo estágio do motor com a contagem de processamento por quadro na CPU. */
+/** Todo estágio do motor (classe que estende `Flow` ou `RenderFlow`) com a contagem de processamento por quadro na CPU. */
 function scan(): Map<string, number> {
-    const out = new Map<string, number>();
+    const classes = new Map<string, ClassInfo>();
+    const flows: [string, string][] = [];
     for (const file of tsFiles(SRC)) {
         const source = ts.createSourceFile(
             file,
@@ -179,29 +220,27 @@ function scan(): Map<string, number> {
             true,
         );
         const visit = (node: ts.Node): void => {
-            if (
-                ts.isClassDeclaration(node)
-                && node.name !== undefined
-                && node.heritageClauses?.some((h) =>
-                    h.types.some((t) => /^Flow\b/.test(t.expression.getText())),
-                ) === true
-            )
-                out.set(
-                    `${relative(SRC, file).replace(/\\/g, '/')}#${node.name.text}`,
-                    perFrameCount(node),
-                );
+            if (ts.isClassDeclaration(node) && node.name !== undefined) {
+                classes.set(node.name.text, describeClass(node));
+                if (
+                    node.heritageClauses?.some((h) =>
+                        h.types.some((t) => /^(Render)?Flow$/.test(t.expression.getText())),
+                    ) === true
+                )
+                    flows.push([node.name.text, relative(SRC, file).replace(/\\/g, '/')]);
+            }
             ts.forEachChild(node, visit);
         };
         visit(source);
     }
-    return out;
+    return new Map(flows.map(([name, file]) => [`${file}#${name}`, perFrameCount(name, classes)]));
 }
 
 describe('nada na CPU por quadro: os estágios só repassam à GPU', () => {
     const found = scan();
 
     it('acha os estágios do motor', () => {
-        expect(found.size).toBeGreaterThan(40);
+        expect(found.size).toBeGreaterThan(48);
     });
 
     it('nenhum estágio novo processa na CPU por quadro', () => {
