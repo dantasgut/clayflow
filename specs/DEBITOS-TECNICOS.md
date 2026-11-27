@@ -147,7 +147,7 @@ gravado em campos); os estágios de composição do céu e da refração (religa
 
 ### O que a CPU escreve na GPU a cada quadro numa cena parada (2026-11-25)
 
-5 buffers (eram 15; saíram os parâmetros das hierarquias da estrutura de raios, os do desenho, os da câmera, os da refração, os da matriz de sombra, os da névoa, os argumentos da fila da refração, os das cáusticas, os passos do filtro da iluminação global e os da sombra de área):
+3 buffers (eram 15; saíram os dois uniformes da ordenação da estrutura de raios, os parâmetros das hierarquias dela, os do desenho, os da câmera, os da refração, os da matriz de sombra, os da névoa, os argumentos da fila da refração, os das cáusticas, os passos do filtro da iluminação global e os da sombra de área):
 
 | Buffer                                                                  | De quem             |
 | ----------------------------------------------------------------------- | ------------------- |
@@ -472,6 +472,13 @@ Corrigidos na 042 até aqui:
   evento marca (os corpos e os slots, um pool ou um recurso realocado) ou quando ele é ligado ou desligado nos alvos;
   a conversão usa os argumentos fixos (`prepareFixed` / `recordFixed`); o sprite lê o avanço do quadro do relógio da
   cena, e o uniforme `ParticleFrameParams` deixou de existir;
+
+- **as peças de cálculo que escreviam um uniforme a cada gravação** (item M5: a soma de prefixos, a ordenação, a
+  compactação, a redução e a conversão da contagem em argumentos, todas sobre `FrameUniforms`): os argumentos quase
+  nunca mudam de um quadro para o outro e eram reescritos em todo quadro. A peça passa a guardar o que escreveu em cada
+  região e não reescreve a que recebe os mesmos valores; o que foi escrito vale enquanto o buffer for o mesmo. Com
+  isso a ordenação da estrutura de raios deixou de escrever dois buffers por quadro numa cena parada. A comparação dos
+  valores continua na CPU a cada gravação (é parâmetro de comando, não conteúdo de cena);
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não
