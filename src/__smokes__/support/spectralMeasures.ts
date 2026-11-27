@@ -117,6 +117,36 @@ export function silhouetteRows(
     return rows;
 }
 
+/**
+ * A luminância no degrau mais íngreme de uma borda horizontal: a média, entre as duas linhas da região em que a
+ * luminância média mais cai (`bright`: de cima para baixo) ou mais sobe (`dark`). É o limiar com que `silhouetteRows`
+ * acha a borda no meio do degrau, e não num patamar onde 1 % de diferença de nível desloca a linha achada.
+ */
+export function edgeThreshold(
+    img: ImageData,
+    rect: Rect,
+    above: 'dark' | 'bright' = 'dark',
+): number {
+    const mean = (y: number): number => {
+        let sum = 0;
+        for (let x = rect.x; x < rect.x + rect.w; x++) sum += lum8(img, x, y);
+        return sum / rect.w;
+    };
+    let steepest = 0;
+    let threshold = 0;
+    let prev = mean(rect.y);
+    for (let y = rect.y + 1; y < rect.y + rect.h; y++) {
+        const cur = mean(y);
+        const step = above === 'bright' ? prev - cur : cur - prev;
+        if (step > steepest) {
+            steepest = step;
+            threshold = (prev + cur) / 2;
+        }
+        prev = cur;
+    }
+    return threshold;
+}
+
 /** Ondulação de uma silhueta: o desvio RMS (pixels) sem a reta e a fração de energia na faixa de períodos dada. */
 export function contourRipple(
     rows: readonly number[],

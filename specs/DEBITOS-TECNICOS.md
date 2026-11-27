@@ -662,10 +662,21 @@ o `refraction` passou de 11 minutos com o processo da página a mais de 600 % de
 de falha (prazo de 1100 s). Rodado sozinho em seguida, com o mesmo código, passou em 332 s. Não capturei a saída da
 execução que travou; não sei se foi o prazo ou a máquina. Se repetir, guardar a saída inteira.
 
-**Smoke do campo dos fluidos: dois casos consertados, dois critérios ainda reprovam** (2026-11-27). O caso `rays` lia o
-alvo do pedido da refração como 8 bytes por texel e o formato é `rgba32uint` (16 bytes) desde `dd9ff84c` (011): a
-cópia era rejeitada pela GPU e a medida dava zero. Corrigido no smoke; com isso `rays` e `contact` passam e o erro de
-cópia sumiu. Ainda reprovam: `caustics` (a borda da cáustica com ondulação das partículas: 0,072 p contra o limite de
-0,05 p) e os três tempos da água pelo campo (49,9 / 31,8 / 31,5 ms contra 45 / 30 / 28). A construção do campo passa
-(7,4 a 7,5 ms contra 8,5). Não sei desde quando os dois reprovam: o smoke ficou quebrado no `rays` desde 22/11 e
-ninguém via o resto.
+**Smoke do campo dos fluidos volta a passar inteiro** (2026-11-27). Estava quebrado desde 22/11 e eram três
+problemas, todos do smoke, achados por bisseção até o registro `dd9ff84c` (011, o reflexo traçado dos opacos):
+
+- o caso `rays` lia o alvo do pedido da refração como 8 bytes por texel e o formato passou a `rgba32uint` (16): a cópia
+  era rejeitada pela GPU e a medida dava zero. Corrigido; `rays` e `contact` passam;
+- o caso `caustics` achava a borda da sombra da placa no cruzamento de um limiar fixo de 0,55, que cai no patamar plano
+  da penumbra (0,545 a 0,555 em 22/11; 0,556 a 0,565 hoje): 1 % de diferença de nível deslocava a linha achada em
+  vários pixels sem a borda mudar de lugar (as duas imagens diferem no máximo 1,1 % ali). O limiar passou a ser o do
+  degrau mais íngreme da própria imagem (`edgeThreshold`); a ondulação mede 0,009 p contra o limite de 0,05 p;
+- o caso `timing` cobrava da água o reflexo traçado dos opacos: ele liga com a estrutura de raios, que na cena só
+  existe com a água, e custa ~6 ms nas paredes do tanque. O caso passou a medir com o reflexo desligado: 36,4 / 26,0 /
+  24,8 ms contra 45 / 30 / 28, os valores de 22/11.
+
+Ficam por investigar, vistos nesta análise: **o reflexo traçado custa ~6 ms em 1280 × 720 numa cena cujas paredes
+quase não espelham** (o passe do pedido redesenha todos os opacos com lobo especular e o traçado sobe de 8 para 12 ms);
+**uma linha pontilhada de pixels escuros no começo da sombra da placa no fundo** (um a cada ~4 pixels, ~2 % de
+contraste, já presente em 22/11); e **uma linha em xadrez de um pixel na borda da água** (alternância de 2,4 % entre
+vizinhos, que em 22/11 era de 1,2 %).

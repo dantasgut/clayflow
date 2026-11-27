@@ -100,6 +100,7 @@ import {
     bandAmplitude,
     isolatedHighlights,
     neighborSteps,
+    edgeThreshold,
     silhouetteRows,
     type Rect,
 } from './support/spectralMeasures';
@@ -878,7 +879,10 @@ async function caseCaustics(): Promise<void> {
         w: Math.round(W * 0.16),
         h: Math.round(H * 0.4),
     };
-    const rows = silhouetteRows(img, rect, 0.55, 'bright');
+    // O limiar é o do degrau mais íngreme da própria imagem (o fim do fundo aceso). Um valor fixo de 0,55 caía no
+    // patamar plano da penumbra (0,545 a 0,565), e 1 % de diferença de nível deslocava a linha achada em vários pixels.
+    const level = edgeThreshold(img, rect, 'bright');
+    const rows = silhouetteRows(img, rect, level, 'bright');
     const ripple = bandAmplitude(rows, 0.5 * p, 2 * p);
     const inner: Rect = {
         x: Math.round(W * 0.45),
@@ -888,7 +892,7 @@ async function caseCaustics(): Promise<void> {
     };
     const steps = neighborSteps(img, inner, 0.06);
     log(
-        `caustics: borda no fundo em ${rows.length} colunas, p = ${p.toFixed(1)} px, ondulação ${ripple.toFixed(3)} px (${(ripple / p).toFixed(4)} p); degraus no padrão ${(steps * 100).toFixed(2)} %`,
+        `caustics: borda no fundo (limiar ${level.toFixed(3)}) em ${rows.length} colunas, p = ${p.toFixed(1)} px, ondulação ${ripple.toFixed(3)} px (${(ripple / p).toFixed(4)} p); degraus no padrão ${(steps * 100).toFixed(2)} %`,
     );
     check(
         rows.length > 0.9 * rect.w,
@@ -998,6 +1002,9 @@ async function damCost(
     });
     app.events.on('engineError', (e) => engineErrors.push(`timing: ${e.stage}: ${e.message}`));
     app.defaults.renderer.profile = profile;
+    // Só a água: o reflexo traçado dos opacos (spec 011) liga com a estrutura de raios, que nesta cena só existe com a
+    // água, e os ~6 ms dele nas paredes do tanque entravam na conta dela (medido em 2026-11-27).
+    app.defaults.renderer.lightPaths.reflection = false;
     const body = waterScene(app, {
         width: W,
         height: H,
