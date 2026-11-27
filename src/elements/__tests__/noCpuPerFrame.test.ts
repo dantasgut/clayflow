@@ -10,7 +10,8 @@ import { KNOWN_CPU_PER_FRAME } from './cpuPerFrameDebt';
 // `dispatch`, o manipulador de `framePrepare` e os métodos da classe que eles chamam —, as construções de
 // processamento: laços, percursos de coleção, aritmética, `Math`, montagem de texto, `JSON.stringify`, vetores e
 // mapas novos, empacotamento (`pack`) e consulta ao mundo. O que só roda quando um evento marcou o estágio
-// (`if (this.xDirty)`) não conta: é trabalho do evento, não do quadro. O estágio novo tem de ter zero. Os que já existiam estão em
+// (`if (this.xDirty)`) não conta: é trabalho do evento, não do quadro. A gravação dos passes (a função passada a
+// `frame.compute`/`frame.render`) também não: gravar comandos é gerenciamento, da CPU. O estágio novo tem de ter zero. Os que já existiam estão em
 // `cpuPerFrameDebt.ts` com a contagem de quando o teste entrou (2026-11-25): ela só pode cair, e quando cai a tabela
 // tem de acompanhar.
 // Segue as chamadas `this.método()` da classe e as dos campos dela que guardam outra classe do motor
@@ -208,9 +209,26 @@ function eventMarked(node: ts.Node): ts.Node | undefined {
     return exits ? node.parent : undefined;
 }
 
-/** As construções de processamento em `node`, fora do que só roda marcado por evento. */
+/**
+ * A gravação de um passe: a função passada a `frame.compute(…)` ou `frame.render(…)`. Gravar comandos (ligar, despachar,
+ * percorrer os grupos a desenhar) é gerenciamento, trabalho da CPU pelo limite da regra (2026-11-26) — não é
+ * processamento de conteúdo de cena e não conta.
+ */
+function isPassRecording(node: ts.Node): boolean {
+    if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return false;
+    const call = node.parent;
+    return (
+        ts.isCallExpression(call)
+        && ts.isPropertyAccessExpression(call.expression)
+        && ts.isIdentifier(call.expression.expression)
+        && call.expression.expression.text === 'frame'
+        && (call.expression.name.text === 'compute' || call.expression.name.text === 'render')
+    );
+}
+
+/** As construções de processamento em `node`, fora do que só roda marcado por evento e da gravação dos passes. */
 function countProcessing(node: ts.Node, skip = new Set<ts.Node>()): number {
-    if (skip.has(node)) return 0;
+    if (skip.has(node) || isPassRecording(node)) return 0;
     if (ts.isBlock(node))
         for (const statement of node.statements) {
             const marked = eventMarked(statement);
@@ -233,7 +251,7 @@ function countProcessing(node: ts.Node, skip = new Set<ts.Node>()): number {
 
 /** As chamadas em `node` fora do que só roda marcado por evento (o mesmo critério de `countProcessing`). */
 function liveCalls(node: ts.Node, into: [string, string][], skip = new Set<ts.Node>()): void {
-    if (skip.has(node)) return;
+    if (skip.has(node) || isPassRecording(node)) return;
     if (ts.isBlock(node))
         for (const statement of node.statements) {
             const marked = eventMarked(statement);

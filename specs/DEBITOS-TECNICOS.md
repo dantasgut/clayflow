@@ -41,40 +41,44 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **744 construções** (eram 3203 antes das
-primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
+50 estágios lidos; **38 processam na CPU por quadro**, somando **675 construções** (eram 3203 antes das
+primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta, nem a gravação dos
+passes, a função passada a `frame.compute`/`frame.render`, desde 2026-11-27: gravar comandos é gerenciamento). O número
+não chega a zero: a escolha de passes e as comparações de prontidão no `dispatch` são gerenciamento e a leitura do
+código não as separa de processamento de conteúdo. A medida da dívida de fato é o que a CPU escreve na GPU por quadro
+numa cena parada, que está em um buffer, o relógio. Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
 
 | Estágio                       | Arquivo                                                 | Construções por quadro |
 | ----------------------------- | ------------------------------------------------------- | ---------------------- |
-| `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 77                     |
+| `FluidFieldFlow`              | `src/elements/fields/FluidFieldFlow.ts`                 | 68                     |
 | `LCPFlow`                     | `src/elements/physics/flows/LCPFlow.ts`                 | 71                     |
-| `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 9                      |
-| `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 9                      |
+| `ForwardFlow`                 | `src/presentation/flows/ForwardFlow.ts`                 | 2                      |
+| `ShadowFlow`                  | `src/presentation/flows/ShadowFlow.ts`                  | 2                      |
 | `CloudLightFlow`              | `src/elements/media/clouds/CloudLightFlow.ts`           | 1                      |
 | `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 26                     |
 | `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 24                     |
-| `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 5                      |
-| `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 6                      |
-| `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 112                    |
+| `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 3                      |
+| `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 1                      |
+| `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 103                    |
 | `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 40                     |
 | `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 25                     |
-| `VirtualTextureFlow`          | `src/elements/material/virtual/VirtualTextureFlow.ts`   | 70                     |
+| `VirtualTextureFlow`          | `src/elements/material/virtual/VirtualTextureFlow.ts`   | 62                     |
 | `EmitterFlow`                 | `src/elements/particles/EmitterFlow.ts`                 | 19                     |
-| `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 20                     |
+| `XPBDFlow`                    | `src/elements/physics/flows/XPBDFlow.ts`                | 17                     |
 | `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 16                     |
 | `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 18                     |
 | `FroxelFlow`                  | `src/elements/media/FroxelFlow.ts`                      | 1                      |
-| `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 13                     |
-| `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 14                     |
+| `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 8                      |
+| `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 13                     |
 | `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 55                     |
-| `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 6                      |
-| `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
+| `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 1                      |
+| `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 19                     |
 | `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 12                     |
-| `RefractionDenoiseFlow`       | `src/presentation/flows/RefractionDenoiseFlow.ts`       | 12                     |
-| `TransformFlow`               | `src/elements/scene/flows/TransformFlow.ts`             | 4                      |
-| `SoftEnergyFlow`              | `src/elements/physics/energy/SoftEnergyFlow.ts`         | 7                      |
+| `RefractionDenoiseFlow`       | `src/presentation/flows/RefractionDenoiseFlow.ts`       | 11                     |
+| `TransformFlow`               | `src/elements/scene/flows/TransformFlow.ts`             | 3                      |
+| `SoftEnergyFlow`              | `src/elements/physics/energy/SoftEnergyFlow.ts`         | 4                      |
 | `SkyCompositeFlow`            | `src/presentation/flows/SkyCompositeFlow.ts`            | 11                     |
 | `RefractionCompositeFlow`     | `src/presentation/flows/RefractionCompositeFlow.ts`     | 10                     |
 | `SkyReactiveFlow`             | `src/presentation/flows/SkyReactiveFlow.ts`             | 8                      |
@@ -83,8 +87,8 @@ base `RenderFlow`.
 | `RefractionVolumeRequestFlow` | `src/presentation/flows/RefractionVolumeRequestFlow.ts` | 3                      |
 | `RefractionMotionFlow`        | `src/presentation/flows/RefractionMotionFlow.ts`        | 3                      |
 | `SkyOverflowFlow`             | `src/presentation/flows/SkyOverflowFlow.ts`             | 2                      |
-| `PbrTablesFlow`               | `src/elements/material/pbr/PbrTablesFlow.ts`            | 2                      |
-| `CameraFlow`                  | `src/elements/scene/flows/CameraFlow.ts`                | 2                      |
+| `PbrTablesFlow`               | `src/elements/material/pbr/PbrTablesFlow.ts`            | 1                      |
+| `CameraFlow`                  | `src/elements/scene/flows/CameraFlow.ts`                | 1                      |
 | `EnergyFlow`                  | `src/elements/physics/energy/EnergyFlow.ts`             | 1                      |
 
 ### A contagem separada: o que é dívida (2026-11-26)
