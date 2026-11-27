@@ -147,12 +147,11 @@ gravado em campos); os estágios de composição do céu e da refração (religa
 
 ### O que a CPU escreve na GPU a cada quadro numa cena parada (2026-11-25)
 
-2 buffers (eram 15; saíram os parâmetros da iluminação global, os dois uniformes da ordenação da estrutura de raios, os parâmetros das hierarquias dela, os do desenho, os da câmera, os da refração, os da matriz de sombra, os da névoa, os argumentos da fila da refração, os das cáusticas, os passos do filtro da iluminação global e os da sombra de área):
+1 buffer, o relógio (eram 15; saíram os parâmetros da apresentação, os da iluminação global, os dois uniformes da ordenação da estrutura de raios, os parâmetros das hierarquias dela, os do desenho, os da câmera, os da refração, os da matriz de sombra, os da névoa, os argumentos da fila da refração, os das cáusticas, os passos do filtro da iluminação global e os da sombra de área):
 
-| Buffer                                      | De quem           |
-| ------------------------------------------- | ----------------- |
-| `time:Time`                                 | o relógio da cena |
-| `post_present_params:TemporalResolveParams` | o pós             |
+| Buffer      | De quem           |
+| ----------- | ----------------- |
+| `time:Time` | o relógio da cena |
 
 O relógio é a única entrada que a GPU não tem como obter sozinha (ela não tem relógio): fica como a única escrita
 por quadro, num lugar só — o uniform `Time`, que desde a 042 leva também o quadro (`time.frame`) e o tempo simulado
@@ -496,6 +495,11 @@ Corrigidos na 042 até aqui:
   um quadro sem gravar. Os parâmetros da iluminação global saíram da lista dos buffers escritos por quadro (restam
   dois: o relógio e os parâmetros da apresentação). O número do portão subiu de 3 para 5: são a subtração e a
   comparação da base, por quadro, no lugar de uma escrita na GPU por quadro;
+
+- **otimização do pós-processamento (`PostFlow`; não era dívida)**: os parâmetros da apresentação, os de cada efeito
+  e o modo da resolução temporal eram escritos a cada quadro. Passam a ser comparados com o que foi escrito e só vão à
+  GPU quando mudam (ou quando o buffer é outro). A forma de uso não mudou. Com isso, numa cena parada a CPU escreve por
+  quadro só o relógio;
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não

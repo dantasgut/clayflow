@@ -228,6 +228,16 @@ interface EffectPass {
     prepared: boolean;
     /** A variante dos passes preparada (com ou sem o excesso), ou `undefined` antes da primeira. */
     stagesOverflow: boolean | undefined;
+    /** Os parâmetros do efeito escritos e o buffer em que estão (escritos de novo só quando mudam). */
+    written: Uint8Array | undefined;
+    writtenBuffer: unknown;
+}
+
+/** Os mesmos bytes? */
+function sameBytes(a: Uint8Array | undefined, b: Uint8Array): boolean {
+    if (a?.length !== b.length) return false;
+    for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false;
+    return true;
 }
 
 /** Apresentação padrão sem `ToneMapping` na cena. */
@@ -275,6 +285,20 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
     private historyFormat: GPUTextureFormat = SCENE_COLOR_FORMAT;
     /** A resolução temporal grava neste quadro. */
     private taaActive = false;
+    /**
+     * O que foi escrito nos parâmetros da apresentação e nos da resolução temporal, e os buffers em que estão: as
+     * escritas só se repetem quando um valor muda (a aplicação mexeu na apresentação, num efeito ou no modo) ou quando o
+     * buffer é outro.
+     */
+    private writtenPresent: {
+        operator?: number;
+        exposure?: number;
+        dither?: boolean;
+        extended?: boolean;
+    } = {};
+    private writtenPresentBuffer: unknown = undefined;
+    private writtenMode: number | undefined;
+    private writtenModeBuffer: unknown = undefined;
     /**
      * O passe depois da resolução: a nitidez para os efeitos (`post:taa_sharpen`, no HDR) ou, sem efeitos, a nitidez
      * já apresentada no canvas (`post:taa_present:*`, G2).
@@ -554,11 +578,16 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         }
         this.historyFormat = series.format;
         this.taaActive = true;
-        this.resources.writeNow(
-            this.work,
-            TAA_PARAMS,
-            TemporalResolveParamsSchema.pack({ mode: aa.data.mode }),
-        );
+        const modeBuffer = this.resources.bufferOf(this.work, TAA_PARAMS);
+        if (aa.data.mode !== this.writtenMode || modeBuffer !== this.writtenModeBuffer) {
+            this.writtenMode = aa.data.mode;
+            this.writtenModeBuffer = modeBuffer;
+            this.resources.writeNow(
+                this.work,
+                TAA_PARAMS,
+                TemporalResolveParamsSchema.pack({ mode: aa.data.mode }),
+            );
+        }
         const id = `post:taa:${this.historyFormat}`;
         // O que cada passe lê do quadro (as séries vêm dos slots: a resolução lê as anteriores, a nitidez as do quadro).
         const frameInputs = (pipeline: string): [BindingKey, BindingSource][] => [
@@ -677,6 +706,8 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
             effect,
             prepared: false,
             stagesOverflow: undefined,
+            written: undefined,
+            writtenBuffer: undefined,
         };
         this.passes.set(effect, pass);
         return pass;
@@ -729,16 +760,34 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         const data = presentation.data;
         this.applyOutput(data.output);
         const extended = this.core.canvasOutput.toneMapping === 'extended';
-        this.resources.writeNow(
-            this.work,
-            PRESENT_PARAMS,
-            PresentationParamsSchema.pack({
-                toneOperator: operatorIndex(data.operator),
-                exposure: Math.pow(2, data.exposure),
-                dither: data.dither ? 1 : 0,
-                output: extended ? 1 : 0,
-            }),
-        );
+        const operator = operatorIndex(data.operator);
+        const presentBuffer = this.resources.bufferOf(this.work, PRESENT_PARAMS);
+        const w = this.writtenPresent;
+        if (
+            presentBuffer !== this.writtenPresentBuffer
+            || w.operator !== operator
+            || w.exposure !== data.exposure
+            || w.dither !== data.dither
+            || w.extended !== extended
+        ) {
+            this.writtenPresent = {
+                operator,
+                exposure: data.exposure,
+                dither: data.dither,
+                extended,
+            };
+            this.writtenPresentBuffer = presentBuffer;
+            this.resources.writeNow(
+                this.work,
+                PRESENT_PARAMS,
+                PresentationParamsSchema.pack({
+                    toneOperator: operator,
+                    exposure: Math.pow(2, data.exposure),
+                    dither: data.dither ? 1 : 0,
+                    output: extended ? 1 : 0,
+                }),
+            );
+        }
 
         const enabled = this.effects.filter((e) => e.isEnabled);
         // Um efeito de vários passes entra quando as texturas de trabalho dele existem (a C2 as aloca depois do pedido).
@@ -749,8 +798,14 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
                     (t) => t === 'source' || this.workView(t) !== undefined,
                 ),
             );
-        for (const pass of chain)
-            this.resources.writeNow(this.work, pass.params, pass.effect.paramsBytes());
+        for (const pass of chain) {
+            const bytes = pass.effect.paramsBytes();
+            const buffer = this.resources.bufferOf(this.work, pass.params);
+            if (buffer === pass.writtenBuffer && sameBytes(pass.written, bytes)) continue;
+            pass.written = bytes;
+            pass.writtenBuffer = buffer;
+            this.resources.writeNow(this.work, pass.params, bytes);
+        }
         // O excesso da radiância (o disco do sol acima do teto da cor) só existe quando um efeito ativo o lê: sem ele, o
         // `SkyOverflowFlow` não desenha nem guarda nada.
         const targets = ctx.bound.slots.targets?.resource as FrameTargets | undefined;
