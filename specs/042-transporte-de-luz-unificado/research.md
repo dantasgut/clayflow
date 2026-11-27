@@ -312,6 +312,55 @@ estrutura paralela que o projeto proíbe.
    sumia atrás do vidro e nos reflexos. A T031 (o disco em `scene_environment`) tira o motivo.
 5. **Ligações por estágio** (T002): em `baseline.md`.
 
+## O que tapa luz em cada método (T083, leitura, 2026-11-27)
+
+Os dois métodos: as **páginas** do mapa de sombra (rasterização vista da luz, `ShadowFlow`) e a **estrutura de raios**
+(`RaySceneFlow`; os raios de sombra de `ray_direct`, da sombra de área, da luz rebatida e da refração).
+
+Quem usa qual: no desenho e na névoa, a direcional, a pontual e a de foco com `castShadow` leem as páginas
+(`shadowContribution.ts`), e a de área com `castShadow` lê a fração por raios (`area_shadow_read.wgsl`). Nos acertos
+de raio (`ray_direct.wgsl`, `gi_wave_direct.wgsl`, `refraction_path.wgsl`) toda luz tem sombra por raio, de qualquer
+tipo.
+
+| Coisa                                             | Páginas                                                    | Estrutura de raios                        |
+| ------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------- |
+| Malha de triângulos com material                  | sim, se `castsShadow` do material (padrão: sim)            | sim, sempre (não consulta `castsShadow`)  |
+| Malha sem material (só geometria e transformação) | sim                                                        | não                                       |
+| Triângulos sem índices                            | sim                                                        | não (`indexCount < 3`)                    |
+| Faces de trás de material de um lado              | não (descarte da face de trás)                             | sim (a interseção não descarta face)      |
+| Arame e linhas                                    | só com `castsShadow = true`, como triângulos               | nunca                                     |
+| Superfície paramétrica, com ou sem deslocamento   | sim; malha própria por vista da luz nas 4 primeiras vistas | sim, pela malha da câmera                 |
+| Corpo de partículas desenhado como sprites        | só com `castsShadow = true` (padrão: não), como esferas    | sempre, como esferas                      |
+| Sprites sobre os vértices de uma malha            | só com `castsShadow = true`                                | nunca                                     |
+| Corpo mole ou pano com superfície, corpo rígido   | sim, como malha                                            | sim, como malha                           |
+| Vidro (material transmissivo)                     | tapa por inteiro                                           | tapa por inteiro                          |
+| Água pelo campo dos fluidos                       | não tapa: atenua (`light_transmission`)                    | não tapa: atenua (`light_transmission`)   |
+| Nuvens e névoa                                    | não tapam: atenuam (`light_transmission`)                  | não tapam: atenuam (`light_transmission`) |
+
+Divergências (tapa num método e não no outro), que a T084 iguala:
+
+1. `castsShadow` falso no material: some das páginas e continua tapando nos raios (`ShadowFlow.ts:452` contra
+   `RaySceneFlow.ts:633-640`).
+2. Partículas como sprites (padrão `castsShadow` falso): não tapam nas páginas e tapam sempre nos raios
+   (`PointSpriteMaterial.ts:62-63` contra `RaySceneFlow.ts:688-712`).
+3. Sprites sobre os vértices de uma malha com `castsShadow = true`: tapam nas páginas e não nos raios.
+4. Arame com `castsShadow = true`: tapa nas páginas e nunca nos raios.
+5. Malha sem material e triângulos sem índices: tapam nas páginas e ficam fora dos raios.
+6. Faces de trás de material de um lado: não tapam nas páginas e tapam nos raios.
+7. Malha adaptativa: a forma das páginas é a da malha por vista da luz, a dos raios é a da câmera (diferença de
+   silhueta, não de presença).
+8. `castShadow` da luz: no desenho decide se há sombra; nos acertos de raio toda luz tem sombra, também a que foi
+   declarada sem ela. O mesmo com a luz acima do teto de vistas (`renderer.shadows.views`): sem sombra no desenho, com
+   sombra nos raios.
+
+Sem divergência: a água, as nuvens e a névoa entram só como atenuação nos dois; o vidro tapa por inteiro nos dois, e a
+luz que o atravessa só volta pelas cáusticas (o que a referência dos smokes também não tem na luz direta — ver o caso
+`source-through-glass`). Não existe opção de sombra por objeto, só por material e por luz. Nenhum código grava hoje
+uma instância do tipo volume na estrutura de raios: o salto em `ray_scene.wgsl:126` não pega nada.
+
+Contra a spec: o cenário 6 da história 1 pede que toda coisa que tapa luz tape, "sem opção por objeto para entrar na
+sombra de um método e não do outro" — as divergências 1 a 6 e 8 são exatamente isso.
+
 ## Correções à spec que o levantamento trouxe
 
 - "Dois caminhos para a cáustica" não vale mais: vidro e água já passam pelo mesmo `Caustics`. O defeito real é a
