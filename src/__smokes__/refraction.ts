@@ -59,6 +59,12 @@
 //     fonte vista nele) e através do vidro, contra a referência — ≤ 3 %.
 //   - rough-source (spec 042, R5): o painel de luz refletido por um bloco de vidro de rugosidade 0,3 — a luz dele na
 //     interface áspera pela amostragem da fonte e pelo ramo refletido, com os pesos que somam 1 — ≤ 5 %.
+//   - gems-still, gems-turning (spec 042, T039; SC-002): três gemas lapidadas sob três luzes pequenas e fortes e um
+//     painel, no modo temporal, com a câmera parada. `gems-still`: tudo parado, a fração dos pixels das gemas que muda
+//     mais de 2 % entre quadros seguidos depois de a imagem assentar (< 0,1 %). `gems-turning`: as luzes pequenas
+//     girando devagar, a fração dos pixels das gemas que treme — a mudança de um quadro para o outro que não segue a do
+//     quadro anterior (a segunda diferença acima de 2 %): o movimento liso das faíscas não conta, o ponto que acende e
+//     apaga conta.
 // Em todas: nenhum quadro com o passe de cópia da tela (`sceneCopy`): 0 leituras dela pelos transmissivos (SC-001).
 // Diagnóstico: `--query dump=1` grava a referência, o motor e a diferença de cada cena (`zz-refraction-*.png`).
 // Para rodar: `npm run smoke -- refraction [--query case=sphere]`. Resultado: `REFRACTION SMOKE PASSED` ou `FAIL: …`.
@@ -66,6 +72,7 @@ import {
     Application,
     AreaLight,
     BoxGeometry,
+    MeshGeometry,
     Camera,
     createScene,
     DirectionalLight,
@@ -1900,6 +1907,252 @@ async function lensFrameMs(on: boolean, profile: RenderProfile): Promise<number>
     return blocks[1]!;
 }
 
+// ── As gemas (spec 042, T039) ────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Uma gema lapidada simples de raio `r` na cintura, de faces planas (cada triângulo com os seus vértices): a mesa
+ * octogonal, as 16 facetas da coroa e as 8 do pavilhão, que fecham na culaça.
+ */
+function gemGeometry(r: number): MeshGeometry {
+    const N = 8;
+    const ring = (radius: number, y: number, phase: number): Vec3[] =>
+        Array.from({ length: N }, (_, k) => {
+            const a = ((k + phase) * 2 * Math.PI) / N;
+            return [radius * Math.cos(a), y, radius * Math.sin(a)] as Vec3;
+        });
+    const table = ring(0.55 * r, 0.3 * r, 0);
+    const girdle = ring(r, 0, 0.5);
+    const top: Vec3 = [0, 0.3 * r, 0];
+    const culet: Vec3 = [0, -0.86 * r, 0];
+    const inside: Vec3 = [0, -0.2 * r, 0];
+    const positions: number[] = [];
+    const indices: number[] = [];
+    // O triângulo no sentido anti-horário visto de fora (a normal para longe do interior da pedra).
+    const face = (a: Vec3, b: Vec3, c: Vec3): void => {
+        const u = sub3(b, a);
+        const v = sub3(c, a);
+        const n: Vec3 = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        const out = sub3(a, inside);
+        const outward = n[0] * out[0] + n[1] * out[1] + n[2] * out[2] > 0;
+        const base = positions.length / 3;
+        positions.push(...a, ...(outward ? b : c), ...(outward ? c : b));
+        indices.push(base, base + 1, base + 2);
+    };
+    for (let k = 0; k < N; k++) {
+        const k1 = (k + 1) % N;
+        face(top, table[k]!, table[k1]!);
+        face(table[k]!, girdle[k]!, table[k1]!);
+        face(table[k1]!, girdle[k]!, girdle[k1]!);
+        face(girdle[k]!, culet, girdle[k1]!);
+    }
+    return new MeshGeometry({ positions, indices });
+}
+
+const GEMS_W = 640;
+const GEMS_H = 360;
+/** As luzes pequenas das gemas: esferas de 3 cm a 1 m de altura, num círculo de 0,9 m em volta das pedras. */
+const GEMS_SPARKS = 3;
+/** Quadros até a imagem assentar e quadros seguidos medidos. */
+const GEMS_SETTLE = 240;
+const GEMS_FRAMES = 12;
+
+/**
+ * A cena das gemas no modo temporal: três pedras (diamante; a do meio com dispersão) num chão difuso, sob um painel e
+ * três luzes pequenas e fortes com sombra. `turn(angle)` põe as luzes pequenas no ângulo dado do círculo delas.
+ */
+async function gemsStage(name: string): Promise<{
+    app: Application;
+    canvas: HTMLCanvasElement;
+    turn: (angle: number) => void;
+}> {
+    const canvas = document.createElement('canvas');
+    canvas.width = GEMS_W;
+    canvas.height = GEMS_H;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+        antialias: 'temporal',
+    });
+    app.events.on('engineError', (e) => engineErrors.push(`${name}: ${e.stage}: ${e.message}`));
+    app.defaults.ambient.data.intensity = 0;
+    buildEngine(
+        app,
+        {
+            name,
+            solids: [
+                {
+                    id: 1,
+                    shape: { kind: 'box', min: [-3, -0.1, -3], max: [3, 0, 3] },
+                    albedo: [0.4, 0.4, 0.4],
+                },
+            ],
+            areas: [
+                {
+                    center: [0, 1.6, 0.4],
+                    direction: [0, -1, 0],
+                    right: [1, 0, 0],
+                    size: [1.0, 0.6],
+                    luminance: 3,
+                },
+            ],
+            camera: { position: [0, 0.75, 1.5], target: [0, 0.12, 0], fovY: 0.6 },
+        },
+        GEMS_W / GEMS_H,
+    );
+    const stones: readonly { x: number; glass: PtDielectric; yaw: number }[] = [
+        { x: -0.42, glass: { ior: 2.42 }, yaw: 0.2 },
+        { x: 0, glass: { ior: 2.42, abbe: 55 }, yaw: 0.7 },
+        { x: 0.42, glass: { ior: 1.77 }, yaw: 1.3 },
+    ];
+    for (const stone of stones)
+        app.world.insert(
+            gemGeometry(0.16)
+                .add(
+                    new Transform({
+                        position: [stone.x, 0.14, 0, 1],
+                        // A mesa inclinada para a câmera.
+                        rotation: quatMul(quatAxis([1, 0, 0], 0.5), quatAxis([0, 1, 0], stone.yaw)),
+                    }),
+                )
+                .add(new StandardMaterial({ albedo: [1, 1, 1, 1], roughness: 1 }))
+                .add(
+                    materialOf({
+                        id: 10,
+                        shape: { kind: 'sphere', center: [0, 0, 0], radius: 1 },
+                        glass: stone.glass,
+                    }),
+                ),
+        );
+    const sparks = Array.from(
+        { length: GEMS_SPARKS },
+        () =>
+            new AreaLight({
+                shape: 'sphere',
+                radius: 0.03,
+                intensity: 2500,
+                castShadow: true,
+            }),
+    );
+    const turn = (angle: number): void => {
+        sparks.forEach((light, k) => {
+            const a = angle + (k * 2 * Math.PI) / GEMS_SPARKS;
+            light.data.position = [0.9 * Math.cos(a), 1.0, 0.9 * Math.sin(a), 1];
+        });
+    };
+    turn(0.4);
+    for (const light of sparks) app.world.insert(light);
+    await app.whenReady({ timeoutMs: 120_000 });
+    return { app, canvas, turn };
+}
+
+/** Os pixels das gemas: os que têm pedido de transmissivo no alvo do pedido da refração. */
+async function gemPixels(app: Application): Promise<number[]> {
+    const request = app.resources.textureOf(app.defaults.renderer.refractionResource, 'request');
+    if (request === undefined) throw new Error('pedido da refração não alocado');
+    const { data, bytesPerRow } = await readBack(app, {
+        kind: 'texture',
+        spec: request,
+        rowBytes: request.width * 16,
+    });
+    const words = new Uint32Array(data);
+    const pixels: number[] = [];
+    for (let y = 0; y < GEMS_H; y++)
+        for (let x = 0; x < GEMS_W; x++) {
+            const marks = words[(y * bytesPerRow) / 4 + x * 4 + 1]!;
+            if ((marks & 1) !== 0 && (marks & 4) === 0) pixels.push(y * GEMS_W + x);
+        }
+    return pixels;
+}
+
+/**
+ * As gemas com a câmera parada (spec 042, T039). Parado (`turning` falso): a fração dos pixels das gemas que muda mais de
+ * 2 % entre quadros seguidos, depois de a imagem assentar — SC-002: < 0,1 %. Com as luzes pequenas girando 0,5° por
+ * quadro: a fração dos que tremem (a segunda diferença no tempo acima de 2 %). A medida é na imagem apresentada (8
+ * bits); 2 % conta sobre o maior dos valores comparados, com piso de meia escala (a oscilação de um nível do
+ * pontilhado não conta).
+ */
+async function caseGems(turning: boolean): Promise<void> {
+    const name = turning ? 'gems-turning' : 'gems-still';
+    const { app, canvas, turn } = await gemsStage(name);
+    const ctx = new OffscreenCanvas(GEMS_W, GEMS_H).getContext('2d', { willReadFrequently: true })!;
+    let angle = 0.4;
+    const frame = (): Uint8ClampedArray => {
+        if (turning) {
+            angle += (0.5 * Math.PI) / 180;
+            turn(angle);
+        }
+        app.step(1 / 60);
+        // Logo depois do quadro: o canvas só guarda a imagem até ela ser apresentada.
+        ctx.drawImage(canvas, 0, 0);
+        return ctx.getImageData(0, 0, GEMS_W, GEMS_H).data;
+    };
+    for (let i = 0; i < GEMS_SETTLE; i++) {
+        if (turning) {
+            angle += (0.5 * Math.PI) / 180;
+            turn(angle);
+        }
+        app.step(1 / 60);
+        if (i % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+    }
+    const pixels = await gemPixels(app);
+    const frames: Uint8ClampedArray[] = [];
+    for (let i = 0; i < GEMS_FRAMES; i++) frames.push(frame());
+    app.dispose();
+    canvas.remove();
+    // A mudança de um pixel entre `a` e `b` (e, girando, o desvio de `b` da reta de `a` a `c`) passa de 2 %?
+    const moved = (
+        a: Uint8ClampedArray,
+        b: Uint8ClampedArray,
+        c: Uint8ClampedArray | undefined,
+        px: number,
+    ): boolean => {
+        for (let k = 0; k < 3; k++) {
+            const i = px * 4 + k;
+            const delta = c === undefined ? b[i]! - a[i]! : b[i]! - 0.5 * (a[i]! + c[i]!);
+            const scale = Math.max(a[i]!, b[i]!, c?.[i] ?? 0, 128);
+            if (Math.abs(delta) > 0.02 * scale) return true;
+        }
+        return false;
+    };
+    let worst = 0;
+    let sum = 0;
+    let pairs = 0;
+    for (let f = turning ? 1 : 0; f + 1 < frames.length; f++) {
+        let count = 0;
+        for (const px of pixels)
+            if (
+                moved(
+                    turning ? frames[f - 1]! : frames[f]!,
+                    turning ? frames[f]! : frames[f + 1]!,
+                    turning ? frames[f + 1] : undefined,
+                    px,
+                )
+            )
+                count++;
+        const fraction = count / Math.max(pixels.length, 1);
+        worst = Math.max(worst, fraction);
+        sum += fraction;
+        pairs++;
+    }
+    const mean = sum / Math.max(pairs, 1);
+    log(
+        `${name}: ${pixels.length} pixels das gemas em ${GEMS_W} × ${GEMS_H}; ${turning ? 'tremem (segunda diferença > 2 %)' : 'mudam mais de 2 % entre quadros seguidos'}: média ${pct(mean)}, pior ${pct(worst)} (${pairs} comparações)`,
+    );
+    check(pixels.length > 2000, `${name}: só ${pixels.length} pixels das gemas`);
+    if (!turning)
+        check(
+            worst < 0.001,
+            `${name}: ${pct(worst)} dos pixels das gemas mudam entre quadros seguidos (< 0,1 %)`,
+        );
+}
+
 /** O custo da refração na cena da lente a 1280 × 720 no modo temporal, por perfil do renderizador (spec 039, T106). */
 async function caseCost(): Promise<void> {
     for (const profile of ['high', 'medium', 'low'] as const) {
@@ -2710,6 +2963,12 @@ async function main(): Promise<void> {
         if (only !== null && only !== name) continue;
         section(name);
         await run();
+    }
+    for (const turning of [false, true]) {
+        const name = turning ? 'gems-turning' : 'gems-still';
+        if (only !== null && only !== name) continue;
+        section(name);
+        await caseGems(turning);
     }
     if (only === null || only === 'cost') {
         section('cost');
