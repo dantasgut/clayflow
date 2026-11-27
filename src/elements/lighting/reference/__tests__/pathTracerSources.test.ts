@@ -94,7 +94,13 @@ describe('traçador de referência — a luz de área (spec 042, T017)', () => {
             ...FLOOR,
             material: { albedo: [0, 0, 0], mirror: [0.9, 0.8, 0.7] },
         };
-        // O espelho conta como um rebatimento do caminho.
+        // O espelho conta como um rebatimento do caminho, a não ser pelas reflexões livres (`mirrors`).
+        expect(radianceAt(lit([mirror]), [0.3, 0.5, 0], [0, -1, 0], opts(1))).toEqual([0, 0, 0]);
+        const free = radianceAt(lit([mirror]), [0.3, 0.5, 0], [0, -1, 0], {
+            ...opts(1),
+            mirrors: 1,
+        });
+        expect(free[0]).toBeCloseTo(0.9 * L[0], 12);
         const l = radianceAt(lit([mirror]), [0.3, 0.5, 0], [0, -1, 0], opts(1, 1));
         expect(l[0]).toBeCloseTo(0.9 * L[0], 12);
         expect(l[1]).toBeCloseTo(0.8 * L[1], 12);

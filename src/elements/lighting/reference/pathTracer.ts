@@ -274,6 +274,11 @@ export interface PtOptions {
     readonly firstSample?: number;
     /** Interfaces dielétricas por caminho (padrão 64); no limite o caminho termina (a energia conta como absorvida). */
     readonly interfaces?: number;
+    /**
+     * Reflexões em espelho que não contam como rebatimento (padrão 0: toda reflexão conta): com `bounces: 0` e
+     * `mirrors: n`, a luz direta vista por até `n` espelhos, sem a luz rebatida entre as superfícies difusas.
+     */
+    readonly mirrors?: number;
 }
 
 /** Imagem HDR e a instância vista por pixel (−1 = nada). */
@@ -905,6 +910,7 @@ function radiance(
     let channel = -1;
     let interfaces = 0;
     const maxInterfaces = opts.interfaces ?? 64;
+    let mirrors = opts.mirrors ?? 0;
     let depth = 0;
     while (depth <= opts.bounces) {
         const hit = intersect(scene, o, d, Infinity);
@@ -995,7 +1001,8 @@ function radiance(
             d = sub(d, scale(n, 2 * dot(d, n)));
             o = add(p, scale(n, EPS * 10));
             countEmission = true;
-            depth++;
+            if (mirrors > 0) mirrors--;
+            else depth++;
             continue;
         }
         const brdf = scale(surf.albedo, 1 / Math.PI);

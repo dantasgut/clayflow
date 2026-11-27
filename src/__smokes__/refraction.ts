@@ -48,6 +48,9 @@
 //     `closure.mediumScatter`) sob o sol a pino, fundo preto: a luz que o meio espalha para a câmera (a imagem com o
 //     espalhamento menos a sem ele) contra a referência f64 (`reference/mediumScatter`: a forma fechada do espalhamento
 //     simples com a refração exata) — ≤ 3 % por canal.
+//   - source-seen, source-through-glass (spec 042, SC-001): um painel de luz sobre um chão difuso com um anteparo; a
+//     luz e a penumbra no chão vistas direto e num espelho (`source-seen`: o painel também aparece no espelho) e
+//     através de uma placa de vidro (`source-through-glass`), contra a referência com a fonte amostrada pela área — ≤ 3 %.
 // Em todas: nenhum quadro com o passe de cópia da tela (`sceneCopy`): 0 leituras dela pelos transmissivos (SC-001).
 // Diagnóstico: `--query dump=1` grava a referência, o motor e a diferença de cada cena (`zz-refraction-*.png`).
 // Para rodar: `npm run smoke -- refraction [--query case=sphere]`. Resultado: `REFRACTION SMOKE PASSED` ou `FAIL: …`.
@@ -60,6 +63,7 @@ import {
     GlobalIllumination,
     PlaneGeometry,
     PointLight,
+    RectLight,
     FluidBody,
     ParticlePhysics,
     SphereGeometry,
@@ -140,6 +144,8 @@ interface Solid {
     readonly id: number;
     readonly shape: Shape;
     readonly glass?: PtDielectric;
+    /** Espelho perfeito desta cor (um condutor liso). */
+    readonly mirror?: Vec3;
     readonly emission?: Vec3;
     readonly albedo?: Vec3;
     readonly checker?: Checker;
@@ -156,6 +162,14 @@ interface RefractionScene {
     readonly camera: { readonly position: Vec3; readonly target: Vec3; readonly fovY: number };
     /** Luzes pontuais (posição, candela). */
     readonly points?: readonly { readonly position: Vec3; readonly intensity: number }[];
+    /** Luzes de área retangulares, com sombra: o centro, para onde emitem, o eixo da largura, o tamanho e a luminância. */
+    readonly areas?: readonly {
+        readonly center: Vec3;
+        readonly direction: Vec3;
+        readonly right: Vec3;
+        readonly size: readonly [number, number];
+        readonly luminance: number;
+    }[];
     /** Limite do erro por região (padrão 3 %). */
     readonly limit?: number;
     /** As regiões comparadas (padrão: todas). */
@@ -342,6 +356,65 @@ const SCENES: readonly RefractionScene[] = [
         points: [{ position: [1.8, 1, -0.5], intensity: 4 }],
     },
 ];
+
+/** O chão difuso, o anteparo que faz a penumbra e o painel de luz das cenas da fonte vista (spec 042, SC-001). */
+const SOURCE_STAGE = {
+    solids: [
+        {
+            id: 1,
+            shape: { kind: 'box', min: [-2, -0.1, -2], max: [2, 0, 2] },
+            albedo: [0.8, 0.8, 0.8],
+        },
+        {
+            id: 4,
+            shape: { kind: 'box', min: [0.25, 0, -0.5], max: [0.55, 0.4, 0.1] },
+            albedo: [0.5, 0.5, 0.5],
+        },
+    ],
+    areas: [
+        {
+            center: [0, 1.2, 0],
+            direction: [0, -1, 0],
+            right: [1, 0, 0],
+            size: [0.8, 0.5],
+            luminance: 6,
+        },
+    ],
+} as const satisfies Pick<RefractionScene, 'solids' | 'areas'>;
+
+/** O chão sob o painel visto direto e num espelho de pé ao fundo, em que o painel também aparece. */
+const SOURCE_SEEN: RefractionScene = {
+    name: 'source-seen',
+    solids: [
+        ...SOURCE_STAGE.solids,
+        {
+            id: 3,
+            shape: { kind: 'box', min: [-2, 0, -1.3], max: [2, 2.5, -1.2] },
+            mirror: [1, 1, 1],
+        },
+    ],
+    areas: SOURCE_STAGE.areas,
+    // O painel fica acima do campo de visão: só o espelho o mostra.
+    camera: { position: [-0.3, 0.8, 1.6], target: [0, 0.1, -2], fovY: 0.7 },
+};
+
+/**
+ * O mesmo chão visto através de uma placa de vidro de pé, que não fica entre o painel e o chão medido: a metade direita
+ * da imagem (com a sombra do anteparo) pelo vidro, a esquerda direto.
+ */
+const SOURCE_THROUGH_GLASS: RefractionScene = {
+    name: 'source-through-glass',
+    solids: [
+        ...SOURCE_STAGE.solids,
+        {
+            id: 10,
+            shape: { kind: 'box', min: [0, 0.05, 0.9], max: [1.2, 0.9, 0.94] },
+            glass: { ior: 1.5 },
+        },
+    ],
+    areas: SOURCE_STAGE.areas,
+    camera: { position: [0, 0.7, 1.8], target: [0, 0.2, 0], fovY: 0.7 },
+};
 
 const LENS: RefractionScene = {
     name: 'lens',
@@ -663,6 +736,12 @@ function materialOf(s: Solid): MaterialFunction {
         }
         return materialGraph(graph, links, out);
     }
+    if (s.mirror !== undefined)
+        return materialGraph(
+            { metal: nodes.bsdf.conductor.with({ color: [...s.mirror], roughness: 0 }) },
+            [],
+            'metal.value',
+        );
     const graph: Record<string, GraphNode> = {
         diffuse: nodes.bsdf.diffuse.with({ color: [...(s.albedo ?? [0, 0, 0])], roughness: 0 }),
     };
@@ -773,6 +852,17 @@ function buildEngine(app: Application, scene: RefractionScene, aspect = W / H): 
     for (const p of scene.points ?? [])
         app.world.insert(
             new PointLight({ position: [...p.position, 1], intensity: p.intensity, range: 0 }),
+        );
+    for (const a of scene.areas ?? [])
+        app.world.insert(
+            new RectLight({
+                position: [...a.center, 1],
+                direction: [...a.direction, 0],
+                right: [...a.right],
+                size: [...a.size],
+                intensity: a.luminance,
+                castShadow: true,
+            }),
         );
     const c = scene.camera;
     const camera = new Camera({
@@ -974,6 +1064,7 @@ function referenceScene(scene: RefractionScene): { scene: PtScene; camera: PtCam
                 albedo: s.albedo ?? [0, 0, 0],
                 ...(s.emission !== undefined ? { emission: s.emission } : {}),
                 ...(s.glass !== undefined ? { dielectric: s.glass } : {}),
+                ...(s.mirror !== undefined ? { mirror: s.mirror } : {}),
                 ...(s.checker !== undefined ? { checker: s.checker } : {}),
             },
         };
@@ -981,11 +1072,25 @@ function referenceScene(scene: RefractionScene): { scene: PtScene; camera: PtCam
     return {
         scene: {
             objects,
-            lights: (scene.points ?? []).map((p) => ({
-                kind: 'point' as const,
-                position: p.position,
-                intensity: [p.intensity, p.intensity, p.intensity] as Vec3,
-            })),
+            lights: [
+                ...(scene.points ?? []).map((p) => ({
+                    kind: 'point' as const,
+                    position: p.position,
+                    intensity: [p.intensity, p.intensity, p.intensity] as Vec3,
+                })),
+                ...(scene.areas ?? []).map((a) => ({
+                    kind: 'area' as const,
+                    source: {
+                        shape: 'rect' as const,
+                        center: a.center,
+                        normal: a.direction,
+                        axis: a.right,
+                        a: a.size[0] / 2,
+                        b: a.size[1] / 2,
+                    },
+                    radiance: [a.luminance, a.luminance, a.luminance] as Vec3,
+                })),
+            ],
         },
         camera: {
             position: scene.camera.position,
@@ -1007,6 +1112,8 @@ async function renderReference(
         height: H,
         samples,
         bounces: 0,
+        // A luz direta vista pelos espelhos, sem a luz rebatida entre as superfícies difusas (o motor aqui não a tem).
+        mirrors: 4,
         firstSample,
     });
 }
@@ -1076,7 +1183,7 @@ function regionErrors(
         const errs = parts.map((p) => relError(meanOf(img, p), meanOf(ref, p)));
         const e = Math.max(...errs);
         lines.push(
-            `região ${id} (${pixels.length} px): ${pct(errs[0]!)}; quadrantes até ${pct(e)}`,
+            `região ${id} (${pixels.length} px): ${pct(errs[0]!)}; quadrantes até ${pct(e)}; luminância média ${luminanceLinear(meanOf(img, pixels)).toFixed(4)} (referência ${luminanceLinear(meanOf(ref, pixels)).toFixed(4)})`,
         );
         if (e > worst) {
             worst = e;
@@ -2296,6 +2403,12 @@ async function main(): Promise<void> {
         engine.close();
     }
     for (const scene of FIELD_SCENES) {
+        if (only !== null && only !== scene.name) continue;
+        section(scene.name);
+        const { engine } = await compareScene(scene);
+        engine.close();
+    }
+    for (const scene of [SOURCE_SEEN, SOURCE_THROUGH_GLASS]) {
         if (only !== null && only !== scene.name) continue;
         section(scene.name);
         const { engine } = await compareScene(scene);
