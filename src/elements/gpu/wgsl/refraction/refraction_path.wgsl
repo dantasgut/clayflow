@@ -131,7 +131,10 @@ fn refraction_light_in_medium(i: u32, x: vec3f, m: RefractionMedium, l: vec3f, d
             left = max(left - exit.t, 0.0);
         }
     }
-    if (ray_scene_trace(start, l, left, true, NONE).instance != NONE) { return vec3f(0.0); }
+    // A luz declarada sem sombra não a tem aqui também (spec 042, T084).
+    if (lights[i].castShadow != 0u && ray_scene_trace(start, l, left, true, NONE).instance != NONE) {
+        return vec3f(0.0);
+    }
     return e;
 }
 
@@ -237,7 +240,10 @@ fn refraction_glint(c: Closure, p: vec3f, nf: vec3f, v: vec3f) -> vec4f {
         let dfg = closure_dfg(nv, sqrt(sqrt(a2)));
         let response = f * bsdf_d_ggx(max(dot(nb, h), 0.0), a2) * bsdf_v_smith_correlated(nv, nl, a2) * nl
             * bsdf_multiscatter(f0, dfg.x + dfg.y) * inc.radiance * light_transmission(i, p);
-        let blocker = ray_scene_trace(p + n * 1e-3, inc.l, min(inc.dist, 1e6), true, NONE).instance;
+        var blocker = NONE;
+        if (lights[i].castShadow != 0u) {
+            blocker = ray_scene_trace(p + n * 1e-3, inc.l, min(inc.dist, 1e6), true, NONE).instance;
+        }
         if (blocker != NONE) {
             let moved = ray_instance_moved_at(ray_scene_info.instanceFirst + blocker * RAY_INSTANCE_WORDS);
             sum.w += select(0.0, luminance(response), moved);

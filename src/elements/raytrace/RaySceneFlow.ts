@@ -132,6 +132,8 @@ interface SphereSource {
     readonly body: ParticleBody;
     readonly poolKey: string;
     readonly material: PointSpriteMaterial;
+    /** As marcas da instância das esferas: a cor constante e, se o material não projeta sombra, `MATERIAL_NO_SHADOW`. */
+    readonly marks: number;
 }
 
 /** Hierarquia de baixo de um conteúdo de geometria ou de um corpo de partículas (esferas). */
@@ -234,6 +236,8 @@ interface Instance {
 /** Material de uma entidade: `StandardMaterial` (o slot aponta o pool dele) e a função `material`, se houver. */
 interface EntityMaterial {
     readonly standard: boolean;
+    /** As marcas do material na instância: `MATERIAL_STANDARD` e, se ele não projeta sombra, `MATERIAL_NO_SHADOW`. */
+    readonly marks: number;
     readonly fn: MaterialFunction | undefined;
 }
 
@@ -241,6 +245,25 @@ interface EntityMaterial {
 const MATERIAL_STANDARD = 0x80000000;
 /** Bit das instâncias de cor constante (o `RAY_MATERIAL_CONSTANT` do WGSL): as esferas dos sprites. */
 const MATERIAL_CONSTANT = 0x40000000;
+/**
+ * Bit das instâncias que não projetam sombra (o `RAY_INSTANCE_NO_SHADOW` do WGSL; `Material.castsShadow` falso): os
+ * raios de sombra passam por elas, os outros as atingem.
+ */
+const MATERIAL_NO_SHADOW = 0x20000000;
+/** As marcas da instância de uma malha com o material `material` (lidas na inserção, como os grupos de desenho). */
+function materialMarks(material: Material): number {
+    return (
+        ((material instanceof StandardMaterial ? MATERIAL_STANDARD : 0)
+            | (material.castsShadow ? 0 : MATERIAL_NO_SHADOW))
+        >>> 0
+    );
+}
+
+/** As marcas da instância das esferas de um corpo de partículas desenhado com `material`. */
+function sphereMarks(material: PointSpriteMaterial): number {
+    return (MATERIAL_CONSTANT | (material.castsShadow ? 0 : MATERIAL_NO_SHADOW)) >>> 0;
+}
+
 /** Funções que leem derivadas de tela só valem no desenho (nos acertos, as constantes). */
 const FRAGMENT_ONLY = /\b(dpdx|dpdy|fwidth)\w*\s*\(/;
 
@@ -673,6 +696,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             this.blasOf.set(entry.entityId, b);
             this.materialOf.set(entry.entityId, {
                 standard: entry.get(Material) instanceof StandardMaterial,
+                marks: materialMarks(entry.get(Material)),
                 fn: entry.resources.find(
                     (r): r is MaterialFunction => r instanceof MaterialFunction,
                 ),
@@ -703,7 +727,13 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 key: `particles:${id}`,
                 kind: KIND_SPHERES,
                 geometry: undefined,
-                particles: { entity: id, body, poolKey, material: entry.get(PointSpriteMaterial) },
+                particles: {
+                    entity: id,
+                    body,
+                    poolKey,
+                    material: entry.get(PointSpriteMaterial),
+                    marks: sphereMarks(entry.get(PointSpriteMaterial)),
+                },
                 count: body.count,
                 leaves: body.count,
                 leafSize: 1,
@@ -845,7 +875,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             const m = this.materialOf.get(id);
             const composite = m?.fn?.composite?.module;
             const index = composite === undefined ? -1 : functions.indexOf(composite);
-            const material = (m?.standard === true ? MATERIAL_STANDARD : 0) | (index + 1);
+            const material = (m?.marks ?? 0) | (index + 1);
             this.instances.push({
                 blas: b,
                 renderable,
@@ -862,7 +892,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 blas: b,
                 renderable: NONE.value,
                 world: NONE.value,
-                material: MATERIAL_CONSTANT,
+                material: b.particles!.marks,
                 color: [c[0]!, c[1]!, c[2]!],
             });
         }

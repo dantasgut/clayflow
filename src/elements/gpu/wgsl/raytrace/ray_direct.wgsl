@@ -47,7 +47,8 @@ fn ray_light_response(c: Closure, i: u32, p: vec3f, n: vec3f, v: vec3f, shadow: 
         let front = dot(n, inc.l) > 0.0;
         if (all(inc.radiance <= vec3f(0.0)) || (!front && !back_lobes)) { continue; }
         let response = closure_eval(c, n, v, inc.l, inc.radiance * transmission);
-        if (shadow) {
+        // A luz declarada sem sombra não a tem aqui também (spec 042, T084: o desenho já não a tinha).
+        if (shadow && light.castShadow != 0u) {
             let side = select(-n, n, front);
             let blocker = ray_scene_trace(p + side * 1e-3, inc.l, min(inc.dist, 1e6) * 0.999, true, NONE).instance;
             if (blocker != NONE) {

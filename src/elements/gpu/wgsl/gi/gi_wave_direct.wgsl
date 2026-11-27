@@ -43,7 +43,10 @@ fn gi_scatter_lights(p: vec3f, dir: vec3f, g: f32, seed: u32) -> vec3f {
         let i = (first + k) % count;
         let inc = light_incoming(lights[i], p);
         if (all(inc.radiance <= vec3f(0.0))) { continue; }
-        if (ray_scene_trace(p, inc.l, min(inc.dist, 1e6), true, NONE).instance != NONE) { continue; }
+        // A luz declarada sem sombra não a tem aqui também (spec 042, T084).
+        if (lights[i].castShadow != 0u && ray_scene_trace(p, inc.l, min(inc.dist, 1e6), true, NONE).instance != NONE) {
+            continue;
+        }
         sum += inc.radiance * light_transmission(i, p) * gi_scatter_phase(dot(inc.l, dir), g);
     }
     return sum * scale;

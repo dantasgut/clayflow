@@ -504,8 +504,9 @@ function depthPipeline(faces: GPUFrontFace | 'two', preferAsync: boolean): Pipel
         entryPoints: ['shadow_depth_vs', 'shadow_depth_fs'],
         colorTargets: [{ format: 'r8unorm', writeMask: 0 }],
         topology: 'triangle-list',
-        // As duas faces do material de dois lados (T061a).
-        cullMode: faces === 'two' ? 'none' : 'back',
+        // As duas faces de todo material (spec 042, T084): a face de trás de um material de um lado tapa luz como a da
+        // frente, e é assim nos raios de sombra — com o descarte, uma placa de costas para a luz não fazia sombra aqui.
+        cullMode: 'none',
         frontFace: faces === 'two' ? 'ccw' : faces,
         vertexBuffers: VERTEX_LAYOUT,
         ...(preferAsync ? { preferAsync: true } : {}),
@@ -528,7 +529,7 @@ function clusterPipeline(
         entryPoints: ['shadow_cluster_vs', 'shadow_depth_fs'],
         colorTargets: [{ format: 'r8unorm', writeMask: 0 }],
         topology: 'triangle-list',
-        cullMode: faces === 'two' ? 'none' : 'back',
+        cullMode: 'none',
         frontFace: faces === 'two' ? 'ccw' : faces,
         ...(preferAsync ? { preferAsync: true } : {}),
     };
