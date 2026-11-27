@@ -183,7 +183,16 @@ export interface PtObject {
  */
 export type PtLight =
     | { readonly kind: 'directional'; readonly direction: Vec3; readonly illuminance: Vec3 }
-    | { readonly kind: 'point'; readonly position: Vec3; readonly intensity: Vec3 }
+    | {
+          readonly kind: 'point';
+          readonly position: Vec3;
+          readonly intensity: Vec3;
+          /**
+           * O raio da fonte (m; padrão 0): a luz chega como a do ponto, e a sombra é a da esfera — o raio de sombra vai a
+           * uma direção do cone que ela ocupa (a penumbra pelo tamanho). Vale também na de foco.
+           */
+          readonly radius?: number;
+      }
     | {
           /** De foco (candela no eixo): a transição entre os cones (rad) como a do motor, t² com t linear no cosseno. */
           readonly kind: 'spot';
@@ -192,6 +201,7 @@ export type PtLight =
           readonly intensity: Vec3;
           readonly innerCone: number;
           readonly outerCone: number;
+          readonly radius?: number;
       }
     | {
           readonly kind: 'area';
@@ -859,6 +869,24 @@ function directLight(
                     Math.max(0, (along - cosOut) / Math.max(cosIn - cosOut, 1e-4)),
                 );
                 radiance = scale(radiance, t * t);
+            }
+            const radius = light.radius ?? 0;
+            if (radius > 0) {
+                // A esfera da fonte: a direção e a distância do raio de sombra (e da resposta) são as de um ponto dela.
+                const sample = sourceSample(
+                    {
+                        shape: 'sphere',
+                        center: light.position,
+                        normal: [0, 1, 0],
+                        axis: [1, 0, 0],
+                        a: radius,
+                        b: 0,
+                    },
+                    p,
+                    [rng.next(), rng.next()],
+                );
+                l = sample.l;
+                dist = sample.dist;
             }
         }
         if (surfaceNormal !== null && dot(surfaceNormal, l) <= 0) continue;

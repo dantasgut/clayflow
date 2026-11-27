@@ -170,7 +170,12 @@ interface RefractionScene {
     readonly solids: readonly Solid[];
     readonly camera: { readonly position: Vec3; readonly target: Vec3; readonly fovY: number };
     /** Luzes pontuais (posição, candela). */
-    readonly points?: readonly { readonly position: Vec3; readonly intensity: number }[];
+    readonly points?: readonly {
+        readonly position: Vec3;
+        readonly intensity: number;
+        /** O raio da fonte (m): a penumbra da sombra. A fonte com raio fica não visível a raios nestas cenas. */
+        readonly radius?: number;
+    }[];
     /** Luzes direcionais (direção de propagação, lux). */
     readonly suns?: readonly { readonly direction: Vec3; readonly illuminance: number }[];
     /** Luzes de foco (candela no eixo; os cones em radianos). */
@@ -180,6 +185,7 @@ interface RefractionScene {
         readonly intensity: number;
         readonly innerCone: number;
         readonly outerCone: number;
+        readonly radius?: number;
     }[];
     /** As luzes pontuais, direcionais e de foco projetam sombra (padrão: não). */
     readonly shadows?: boolean;
@@ -519,6 +525,30 @@ function shapeScenes(shape: 'disc' | 'sphere'): RefractionScene[] {
 }
 
 const SHAPE_LIGHTS: readonly RefractionScene[] = [...shapeScenes('disc'), ...shapeScenes('sphere')];
+
+/**
+ * A penumbra das fontes locais com raio (spec 042, T030): as cenas da sombra com a pontual e a de foco de 8 cm de raio —
+ * no desenho a penumbra sai das páginas (o filtro pelo tamanho da fonte), no espelho e pelo vidro dos raios a pontos da
+ * esfera. `case=penumbra-lights` roda as quatro.
+ */
+const PENUMBRA_LIGHTS: readonly RefractionScene[] = [
+    ...shadowScenes('point-radius', {
+        // Fora do plano da face da frente do anteparo (z = 0,1): ali a luz pelo centro dá zero e a pela esfera não.
+        points: [{ position: [-0.2, 0.9, 0.35], intensity: 1, radius: 0.08 }],
+    }),
+    ...shadowScenes('spot-radius', {
+        spots: [
+            {
+                position: [-0.3, 0.9, 0.2],
+                direction: [0.45, -0.85, -0.25],
+                intensity: 1.5,
+                innerCone: 0.7,
+                outerCone: 1.0,
+                radius: 0.08,
+            },
+        ],
+    }),
+];
 
 const SHADOW_EVERYWHERE: readonly RefractionScene[] = [
     ...shadowScenes('directional', { suns: [{ direction: [1, -0.5, 0.2], illuminance: 1.2 }] }),
@@ -982,6 +1012,7 @@ function buildEngine(app: Application, scene: RefractionScene, aspect = W / H): 
                 intensity: p.intensity,
                 range: 0,
                 castShadow,
+                ...(p.radius !== undefined ? { radius: p.radius, visible: false } : {}),
             }),
         );
     for (const sun of scene.suns ?? [])
@@ -1002,6 +1033,7 @@ function buildEngine(app: Application, scene: RefractionScene, aspect = W / H): 
                 innerCone: spot.innerCone,
                 outerCone: spot.outerCone,
                 castShadow,
+                ...(spot.radius !== undefined ? { radius: spot.radius, visible: false } : {}),
             }),
         );
     for (const a of scene.areas ?? [])
@@ -1239,6 +1271,7 @@ function referenceScene(scene: RefractionScene): { scene: PtScene; camera: PtCam
                     kind: 'point' as const,
                     position: p.position,
                     intensity: [p.intensity, p.intensity, p.intensity] as Vec3,
+                    ...(p.radius !== undefined ? { radius: p.radius } : {}),
                 })),
                 ...(scene.suns ?? []).map((sun) => ({
                     kind: 'directional' as const,
@@ -1252,6 +1285,7 @@ function referenceScene(scene: RefractionScene): { scene: PtScene; camera: PtCam
                     intensity: [spot.intensity, spot.intensity, spot.intensity] as Vec3,
                     innerCone: spot.innerCone,
                     outerCone: spot.outerCone,
+                    ...(spot.radius !== undefined ? { radius: spot.radius } : {}),
                 })),
                 ...(scene.areas ?? []).map((a) => ({
                     kind: 'area' as const,
@@ -2589,11 +2623,15 @@ async function main(): Promise<void> {
         SOURCE_THROUGH_GLASS,
         ...SHAPE_LIGHTS,
         ...SHADOW_EVERYWHERE,
+        ...PENUMBRA_LIGHTS,
     ]) {
         // `case=shadow-everywhere` roda as seis cenas da sombra.
         const wanted =
             only === scene.name
-            || (only === 'shadow-everywhere' && scene.name.startsWith('shadow-'))
+            || (only === 'shadow-everywhere'
+                && scene.name.startsWith('shadow-')
+                && !scene.name.includes('-radius-'))
+            || (only === 'penumbra-lights' && scene.name.includes('-radius-'))
             // `case=disc-light` e `case=sphere-light` rodam as duas cenas da forma.
             || (only !== null && only.endsWith('-light') && scene.name.startsWith(only + '-'));
         if (only !== null && !wanted) continue;
