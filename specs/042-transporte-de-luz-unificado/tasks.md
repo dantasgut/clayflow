@@ -99,8 +99,11 @@ direto, pelo espelho e pelo vidro, contra a referência f64.
 
 ## Phase 4: User Story 2 - Tipos de luz declarados por parâmetros (Priority: P1)
 
-**Goal**: disco e esfera em toda luz de área, o raio da pontual e da de foco, o disco do sol, `visible`, a superfície
-emissora como fonte, e o aviso do que não é atendido.
+**Goal**: os tipos de luz são os de qualquer motor — direcional, pontual, de foco, de área e de ambiente — e cada um é
+declarado pelos seus parâmetros: o disco angular da direcional (o sol), o raio da pontual e da de foco, a forma
+(retângulo, disco, esfera) e as medidas da de área, `visible`, e o aviso do que não é atendido. **A emissão não é tipo
+de luz: é do material.** A superfície cujo material emite ilumina pelo mesmo transporte, sem luz declarada (as tarefas
+T027 e T033 a T035, abaixo, sob "Emissão do material").
 
 **Independent Test**: a mesma cena iluminada por cada forma com o mesmo fluxo; iluminação, sombra, reflexo e imagem
 através do vidro contra a referência.
@@ -119,12 +122,15 @@ através do vidro contra a referência.
 - [ ] T081 [GPU] [US2] A sombra pelo contrato único para toda forma e para a superfície emissora: a fonte pequena pela página (com a penumbra de `source`), a fonte extensa e o emissor pela fração visível por raio até o ponto amostrado (`src/elements/scene/points/shadowContribution.ts`, `src/elements/gpu/wgsl/area_shadow/area_shadow_read.wgsl`, `raytrace/ray_direct.wgsl`)
 - [ ] T031 [GPU] [US2] O disco do sol em `scene_environment` para raios (`src/elements/scene/sky/points.ts`, `src/elements/gpu/wgsl/sky/sky.wgsl`), com o raio angular da luz; `visible: false` tira a fonte da lista das visíveis
 - [ ] T032 [US2] Emitir `lightUnavailable` quando a fonte fica fora de um teto do perfil (`src/elements/lighting/LightStateFlow.ts`) e documentar os tetos em `contracts/light-transport.md`
+
+#### Emissão do material (não é tipo de luz; FR-001a)
+
 - [ ] T033 [US2] Marcar na estrutura de raios as instâncias cujo material emite e criar o Resource `src/elements/lighting/emitters/Emitters.ts` (a lista, a área e a potência por triângulo), com teste dos descritores
 - [ ] T034 [GPU] [US2] Montar a lista de emissores e a distribuição por potência na GPU, por evento de geometria e de material (`src/elements/lighting/emitters/EmittersFlow.ts`, `src/elements/gpu/wgsl/lighting/emitters_build.wgsl`)
 - [ ] T035 [GPU] [US2] Amostrar um emissor na luz direta (`src/elements/gpu/wgsl/lighting/light_direct.wgsl`): o emissor e o triângulo pela potência, o ponto, o raio de sombra, a emissão pelo kernel da classe na onda
 - [ ] T036 [GPU] [US2] Rodar `disc-light`, `sphere-light`, `emitter-direct` e medir o custo dos emissores; registrar erro, ligações e tempo; se o custo ou as ligações não fecharem, parar e reportar com os números (R9)
 
-**Checkpoint**: toda forma de fonte e a superfície emissora valem em todo sistema.
+**Checkpoint**: todo tipo de luz, com os parâmetros dele, e a superfície de material emissor valem em todo sistema.
 
 ---
 
