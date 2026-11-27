@@ -12,10 +12,14 @@ fn as_block_pixel(frame: u32) -> vec2i {
     return vec2i(i32(t & 1u), i32((t >> 1u) ^ (t & 1u)));
 }
 
-/** O ponto de mundo do pixel `px` (o centro dele, sem o deslocamento da amostra) na profundidade `depth`. */
+/**
+ * O ponto de mundo que a profundidade `depth` do pixel `px` guarda. A cena é desenhada com o deslocamento da amostra do
+ * antisserrilhado (`jitter`, em NDC): o centro do pixel no desenho é o ponto `ndc − jitter` da projeção sem deslocamento.
+ * Sem tirar o deslocamento, num chão visto em ângulo rasante o ponto caía abaixo da superfície e ela tapava os raios.
+ */
 fn as_world(px: vec2i, size: vec2f, depth: f32) -> vec3f {
     let cam = cameras[active_camera.slot];
-    let h = cam.inverseUnjitteredViewProjection * vec4f(pixel_to_ndc(vec2f(px) + 0.5, size), depth, 1.0);
+    let h = cam.inverseUnjitteredViewProjection * vec4f(pixel_to_ndc(vec2f(px) + 0.5, size) - cam.jitter.xy, depth, 1.0);
     return h.xyz / h.w;
 }
 
