@@ -88,10 +88,12 @@ export interface RefractionSlots extends SlotMap {
 }
 
 /** Resource de trabalho do `RefractionFlow` (spec 039). */
+/** Vagas por pixel (`REFRACTION_CHAIN_SLOTS`). */
+const CHAIN_SLOTS = 8;
 /** Os fins de caminho guardados (`refraction_ends.wgsl`): o cabeçalho, o lado do ladrilho e as palavras de uma página. */
 const ENDS_HEADER = 4;
 const ENDS_TILE = 8;
-const ENDS_PAGE_WORDS = 1536;
+const ENDS_PAGE_WORDS = 64 * (4 * CHAIN_SLOTS + 4);
 /** As páginas crescem em passos destes. */
 const ENDS_PAGE_STEP = 256;
 
@@ -162,8 +164,6 @@ const MEASURE_PARAMS = 'refraction_measure_params';
 const ROUND_MARGIN = 2;
 /** Palavras do cabeçalho da cadeia (`REFRACTION_CHAIN_HEADER`). */
 const CHAIN_HEADER = 8;
-/** Vagas por pixel (`REFRACTION_CHAIN_SLOTS`). */
-const CHAIN_SLOTS = 5;
 /** Pixels do bloco antes de a fila ser lida (depois, o bloco segue a fila medida). */
 const CHAIN_PIXELS_FIRST = 1 << 16;
 
@@ -592,8 +592,11 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                     upload: 'never',
                     count: px * CHAIN_SLOTS,
                 },
-                // O cabeçalho e as duas listas das vagas vivas.
-                wordBuffer('refraction_chain_header', (CHAIN_HEADER + 2 * CHAIN_SLOTS * px) * 4),
+                // O cabeçalho, as duas listas das vagas vivas e o contador de vagas de lobo menor por pixel.
+                wordBuffer(
+                    'refraction_chain_header',
+                    (CHAIN_HEADER + 2 * CHAIN_SLOTS * px + px) * 4,
+                ),
                 wordBuffer('refraction_chain_args', 16, 'indirect'),
             );
         if (this.blocksAllocated > 0)

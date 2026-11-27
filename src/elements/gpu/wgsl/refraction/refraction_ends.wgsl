@@ -17,11 +17,11 @@ const REFRACTION_ENDS_HEADER: u32 = 4u;
 /** O lado do ladrilho (pixels). */
 const REFRACTION_ENDS_TILE: u32 = 8u;
 /** Fins guardados por pixel (as vagas da cadeia, `REFRACTION_CHAIN_SLOTS`). */
-const REFRACTION_ENDS_SLOTS: u32 = 5u;
+const REFRACTION_ENDS_SLOTS: u32 = 8u;
 /** Palavras do registro de um pixel: 4 por fim e 4 do resto (a luz que fica, rgb, e o quadro + 1 do traçado). */
-const REFRACTION_ENDS_WORDS: u32 = 24u;
+const REFRACTION_ENDS_WORDS: u32 = 36u;
 /** Palavras de uma página (64 registros). */
-const REFRACTION_ENDS_PAGE: u32 = 1536u;
+const REFRACTION_ENDS_PAGE: u32 = 2304u;
 /** A entrada do ladrilho pedido sem página livre (ou com a página a caminho). */
 const REFRACTION_ENDS_FULL: u32 = 0xFFFFFu;
 /** Quadros entre duas voltas das páginas. */

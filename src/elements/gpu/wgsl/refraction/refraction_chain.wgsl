@@ -19,11 +19,14 @@
 // refraction_stamps, refraction_splits, refraction_ends, cameras, light_state_read.
 
 /** Vagas por pixel. */
-const REFRACTION_CHAIN_SLOTS: u32 = 5u;
+const REFRACTION_CHAIN_SLOTS: u32 = 8u;
 /** As vagas: a reflexão da primeira interface, a transmissão (canal 0 na dispersão), os canais 1 e 2. */
 const REFRACTION_SLOT_REFLECT: u32 = 0u;
 const REFRACTION_SLOT_MAIN: u32 = 1u;
-/** A vaga do lobo menor da interface lisa (a 4): fora das dos canais da dispersão, que ela deixa livres. */
+/**
+ * As vagas dos lobos menores das interfaces lisas (da 4 em diante): fora das dos canais da dispersão, tomadas por
+ * qualquer caminho do pixel num contador atômico dele (`refraction_chain_spare`; spec 042, R6).
+ */
 const REFRACTION_SLOT_LOBE: u32 = 4u;
 /** Marcas do estado: o caminho tocou algo em movimento; o caminho ainda está na primeira interface (a da câmera). */
 const REFRACTION_CHAIN_MOVED: u32 = 1u;
@@ -52,7 +55,7 @@ const REFRACTION_SMOOTH_ALPHA: f32 = 0.01;
 /** Pixels por bloco (as vagas e a onda de um bloco). */
 override REFRACTION_CHAIN_PIXELS: u32 = 65536u;
 
-/** Palavras do cabeçalho; as duas listas das vagas vivas vêm depois. */
+/** Palavras do cabeçalho; as duas listas das vagas vivas vêm depois e, depois delas, o contador de vagas por pixel. */
 const REFRACTION_CHAIN_HEADER: u32 = 8u;
 
 /** Vagas de um bloco (o tamanho de cada lista). */
@@ -209,6 +212,8 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
             if (k != REFRACTION_SLOT_MAIN) { refraction_paths[REFRACTION_CHAIN_SLOTS * i + k].pixel = NONE; }
         }
+        // Nenhuma vaga de lobo menor tomada ainda neste pixel.
+        atomicStore(&refraction_path_queue[refraction_chain_pool(i)], 0u);
         let pixel = textureLoad(refraction_queue_in, vec2u(q % size.x, q / size.x), 0).x;
         let px = vec2u(pixel % size.x, pixel / size.x);
         let ray = camera_ray(active_camera.slot, vec2f(px) + 0.5, vec2f(size));
@@ -708,19 +713,44 @@ fn refraction_chain_follow_one(j: u32) {
     // começando nesta interface sem todos os canais passarem, um lobo pela roleta de Fresnel (sem viés; cada canal
     // aberto com o próprio sorteio), com a probabilidade de cada lobo de ao menos `REFRACTION_ROULETTE_FLOOR` quando os dois
     // levam luz.
-    let polished = n.alpha <= REFRACTION_SMOOTH_ALPHA && !disperse;
-    let lobes_exact = replaying_exact
-        || (p.channel < 0 && (!carry || refraction_chain_spare(s) != NONE
-            || all(min(reflect_weight, transmit_weight) <= vec3f(0.0))));
-    if (polished && lobes_exact) {
+    // A regra de vagas (spec 042, R6): nenhum lobo delta por sorteio. A interface lisa em que a dispersão começa sem
+    // todos os canais passarem abre os canais sem roleta — a reflexão vai à vaga do lobo menor, se livre, ou é cortada
+    // (truncada); com a reflexão total de todos os canais, segue a reflexão pela regra da interface lisa.
+    let smooth_node = n.alpha <= REFRACTION_SMOOTH_ALPHA;
+    if (disperse && smooth_node && s % REFRACTION_CHAIN_SLOTS == REFRACTION_SLOT_MAIN
+        && refraction_chain_channels_free(s) && any(f < vec3f(1.0 - 1e-6))) {
+        if (any(reflect_weight > vec3f(0.0))) {
+            let spare = refraction_chain_spare(s);
+            if (spare != NONE) {
+                var o = refraction_chain_continue(p, n, reflect_dir, p.stack, reflect_weight);
+                o.radiance = vec3f(0.0);
+                o.moving = vec3f(0.0);
+                o.truncated = vec3f(0.0);
+                o.state = pcg_hash(p.state ^ 0x27d4eb2fu);
+                o.alive = 1u;
+                refraction_paths[spare] = o;
+                refraction_chain_keep(spare);
+            } else {
+                p.truncated += p.weight * reflect_weight;
+            }
+        }
+        refraction_chain_disperse(p, s, n, f, 1.0);
+        return;
+    }
+    // A interface lisa segue sempre sem sorteio — também o canal da dispersão já aberto e a dispersão adiada sem a vaga
+    // do lobo menor, que antes iam pela roleta (os pontos coloridos que trocavam de um quadro para o outro): o lobo de
+    // mais energia segue, o outro vai à vaga livre ou é cortado, e a energia cortada é medida (`truncated`).
+    let polished = smooth_node && !disperse;
+    if (polished) {
         let reflects_major = luminance(reflect_weight) > luminance(transmit_weight);
         let major_dir = select(transmit_dir, reflect_dir, reflects_major);
         let major_weight = select(transmit_weight, reflect_weight, reflects_major);
         let minor_dir = select(reflect_dir, transmit_dir, reflects_major);
         let minor_weight = select(reflect_weight, transmit_weight, reflects_major);
-        let spare = refraction_chain_spare(s);
         var cut = vec3f(0.0);
         if (any(minor_weight > vec3f(0.0)) && !replaying_exact) {
+            // A vaga só é tomada quando há lobo para ela.
+            let spare = refraction_chain_spare(s);
             if (spare != NONE) {
                 var o = refraction_chain_continue(p, n, minor_dir, refraction_stack_pick(p.stack, after, reflects_major),
                     minor_weight);
@@ -791,16 +821,22 @@ fn refraction_chain_follow_one(j: u32) {
     refraction_chain_keep(s);
 }
 
+/** A palavra do contador de vagas de lobo menor do pixel `i` do bloco (depois das duas listas das vagas vivas). */
+fn refraction_chain_pool(i: u32) -> u32 {
+    return REFRACTION_CHAIN_HEADER + 2u * refraction_chain_capacity() + i;
+}
+
 /**
- * A vaga livre do pixel para o lobo menor da vaga `s`, ou `NONE`: só a da transmissão (a 1) divide, na vaga 4 — a única
- * que escreve nela, sem disputa entre caminhos do mesmo pixel na mesma rodada; as dos canais da dispersão (2 e 3) ficam
- * livres para ela.
+ * Uma vaga livre do pixel da vaga `s` para um lobo menor, ou `NONE` (spec 042, R6: qualquer caminho do pixel divide,
+ * não só o da transmissão): as vagas da 4 em diante saem em ordem de um contador atômico do pixel, que só cresce dentro
+ * do bloco — dois caminhos do mesmo pixel na mesma rodada nunca tomam a mesma. Chamar só quando há lobo a seguir: a
+ * chamada toma a vaga. O espelho f64 é `takeSlots` (`reference/slots.ts`).
  */
 fn refraction_chain_spare(s: u32) -> u32 {
-    if (s % REFRACTION_CHAIN_SLOTS != REFRACTION_SLOT_MAIN) { return NONE; }
-    let spare = s - REFRACTION_SLOT_MAIN + REFRACTION_SLOT_LOBE;
-    if (refraction_paths[spare].pixel != NONE) { return NONE; }
-    return spare;
+    let i = s / REFRACTION_CHAIN_SLOTS;
+    let k = atomicAdd(&refraction_path_queue[refraction_chain_pool(i)], 1u);
+    if (k >= REFRACTION_CHAIN_SLOTS - REFRACTION_SLOT_LOBE) { return NONE; }
+    return i * REFRACTION_CHAIN_SLOTS + REFRACTION_SLOT_LOBE + k;
 }
 
 /** As vagas dos canais da dispersão (2 e 3) do pixel da vaga `s` estão livres. */
