@@ -20,6 +20,13 @@ const QUADS = 'ui_quads';
 const SAMPLER = 'ui_atlas_sampler';
 const ATLAS = 'ui_atlas';
 
+/** Os mesmos bytes? */
+function sameBytes(a: Uint8Array | undefined, b: Uint8Array): boolean {
+    if (a?.length !== b.length) return false;
+    for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+}
+
 /**
  * Recursos de GPU da UI: parâmetros de tela, buffer de quads e sampler — descritores do Resource de trabalho do
  * `UIFlow` (spec 039: a C2 aloca, envia e libera), com o atlas da fonte (ou um texel branco enquanto não há fonte):
@@ -116,6 +123,10 @@ export class UiGpuPipeline implements WorkPart {
         this.atlasDirty = true;
     }
 
+    /** Os quads do último envio e o buffer em que estão. */
+    private sent: Uint8Array | undefined;
+    private sentBuffer: unknown = undefined;
+
     /** Envia os quads (até `MAX_QUADS`) e, quando a tela muda, o tamanho dela. */
     upload(quads: readonly UiQuadCpu[], size: readonly [number, number]): void {
         if (size[0] !== this.screenSize[0] || size[1] !== this.screenSize[1]) {
@@ -138,7 +149,13 @@ export class UiGpuPipeline implements WorkPart {
                 textured: [q.textured, 0, 0, 0],
             });
         }
-        this.work.resources.writeNow(this.work.work, QUADS, new Uint8Array(buf));
+        // Os mesmos quads do envio anterior, no mesmo buffer: nada a escrever (a interface parada não reenvia).
+        const bytes = new Uint8Array(buf);
+        const target = this.work.resources.bufferOf(this.work.work, QUADS);
+        if (target === this.sentBuffer && sameBytes(this.sent, bytes)) return;
+        this.sent = bytes;
+        this.sentBuffer = target;
+        this.work.resources.writeNow(this.work.work, QUADS, bytes);
     }
 
     /** Quads enviados no último `upload`. */

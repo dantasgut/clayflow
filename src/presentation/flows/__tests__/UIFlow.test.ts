@@ -31,16 +31,23 @@ describe('UIFlow — slots', () => {
         expect(pass!.fullscreen).toBe(1);
     });
 
-    it('quadros estáveis só reenviam os quads; a tela é escrita só quando muda', async () => {
+    it('quadros estáveis não escrevem nada; os quads vão de novo quando a árvore muda, a tela só quando muda', async () => {
         const s = await scene();
-        s.ui.ui.add(Object.assign(new UiPanel(), { bounds: { x: 0, y: 0, width: 5, height: 5 } }));
+        const panel = Object.assign(new UiPanel(), { bounds: { x: 0, y: 0, width: 5, height: 5 } });
+        s.ui.ui.add(panel);
         s.step();
         s.resetCounts();
         s.step();
         expect(s.creates()).toEqual([]);
         // Tela e quads são do trabalho do UIFlow (spec 039): discriminadores `id:identidade` da C2.
-        const written = s.writes().map((w) => discOf(w).split(':')[0]);
-        expect(written).toContain('ui_quads');
-        expect(written).not.toContain('ui_screen');
+        const written = (): string[] => s.writes().map((w) => discOf(w).split(':')[0]!);
+        expect(written()).not.toContain('ui_quads');
+        expect(written()).not.toContain('ui_screen');
+        // A árvore mudou: os quads são enviados de novo.
+        panel.bounds = { x: 2, y: 0, width: 5, height: 5 };
+        s.resetCounts();
+        s.step();
+        expect(written()).toContain('ui_quads');
+        expect(written()).not.toContain('ui_screen');
     });
 });

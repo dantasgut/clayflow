@@ -501,6 +501,11 @@ Corrigidos na 042 até aqui:
   GPU quando mudam (ou quando o buffer é outro). A forma de uso não mudou. Com isso, numa cena parada a CPU escreve por
   quadro só o relógio;
 
+- **otimização da interface (`UIFlow`; não era dívida)**: os quads eram reenviados a cada quadro. O envio compara
+  com o anterior e não escreve quando são os mesmos, no mesmo buffer. O achatamento da árvore continua rodando a cada
+  quadro: evitar isso exigiria a árvore avisar quando muda (os elementos são objetos comuns que a aplicação altera
+  direto), o que seria peça nova e mudaria a forma de uso. Não foi criada;
+
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não
 o emite — a escuta do antisserrilhado posta na câmera em `23041ac7` estava nele e foi corrigida aqui, com teste.
