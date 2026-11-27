@@ -41,7 +41,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **808 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **753 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -66,7 +66,7 @@ base `RenderFlow`.
 | `FEMFlow`                     | `src/elements/physics/flows/FEMFlow.ts`                 | 16                     |
 | `MPMFlow`                     | `src/elements/physics/flows/MPMFlow.ts`                 | 18                     |
 | `FroxelFlow`                  | `src/elements/media/FroxelFlow.ts`                      | 1                      |
-| `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 68                     |
+| `ParticleFlow`                | `src/presentation/flows/ParticleFlow.ts`                | 13                     |
 | `SurfaceColliderFlow`         | `src/elements/physics/flows/SurfaceColliderFlow.ts`     | 14                     |
 | `PostFlow`                    | `src/presentation/flows/PostFlow.ts`                    | 55                     |
 | `CausticsFlow`                | `src/elements/lighting/caustics/CausticsFlow.ts`        | 6                      |
@@ -466,6 +466,13 @@ Corrigidos na 042 até aqui:
   - Restam no portão as conferências de buffers e de kernels por quadro e a decisão construir / reajustar por
     hierarquia, que depende da marca de produção das geometrias (item M3);
 
+- **as partículas (`ParticleFlow` com o descarte, `ParticleCulling`), de 68 para 13**: o registro de cada corpo
+  para o descarte era remontado a cada quadro, o uniforme da conversão da contagem em argumentos era reescrito igual
+  por corpo a cada gravação, e o avanço do quadro ia num uniforme próprio. O descarte só é sincronizado quando um
+  evento marca (os corpos e os slots, um pool ou um recurso realocado) ou quando ele é ligado ou desligado nos alvos;
+  a conversão usa os argumentos fixos (`prepareFixed` / `recordFixed`); o sprite lê o avanço do quadro do relógio da
+  cena, e o uniforme `ParticleFrameParams` deixou de existir;
+
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não
 o emite — a escuta do antisserrilhado posta na câmera em `23041ac7` estava nele e foi corrigida aqui, com teste.
@@ -610,6 +617,11 @@ raio e de normal passam). Já falha antes das mudanças da 042 na malha adaptati
 sem, com 20 mil caixas escondidas) falhou em três execuções de 2026-11-26 no código registrado (0,73 a 2,6 ms contra
 0,23 a 1,0 ms). Com o desenho convertido os dois lados ficam quase iguais (0,48 a 0,51 ms) e o caso ora passa, ora
 falha por centésimos. Não expliquei a variação nem por que o descarte não fica mais barato nessa cena.
+
+**Smoke da estrutura de raios com dois critérios de tempo no limite** (achado em 2026-11-26): no `rayScene`, a
+hierarquia de cima com 10 mil instâncias mede de 0,26 a 0,34 ms contra o limite de 0,3 ms, e o reajuste de 1 milhão de
+triângulos chegou a 1,005 ms contra 1 ms. Em 13 execuções seguidas, 6 reprovaram; com o código de antes da conversão da
+estrutura de raios, 2 de 6 (0,315 e 0,318 ms). A variação é da medida, não da mudança; os limites não foram mexidos.
 
 **Smoke do campo dos fluidos quebrado desde 2026-11-22** (achado em 2026-11-26, ao conferir a onda de raios): o caso
 `rays` do `fluidField` lê o alvo do pedido da refração como 8 bytes por texel, e o formato passou a `rgba32uint` (16

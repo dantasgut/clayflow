@@ -5,7 +5,6 @@ import type {
     IndirectBufferSpec,
     RenderPass,
     RenderTarget,
-    UniformBufferSpec,
 } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
@@ -42,14 +41,10 @@ import { PointSpriteMaterial } from '../../elements/material/PointSpriteMaterial
 import { Geometry } from '../../elements/geometry/Geometry';
 import {
     particleDrawResource,
-    particleFrameResource,
     particleListResource,
     particlePoolResource,
 } from '../../elements/material/renderResources';
-import {
-    ParticleFrameParamsSchema,
-    ParticleDrawParamsSchema,
-} from '../../elements/material/forwardSchemas';
+import { ParticleDrawParamsSchema } from '../../elements/material/forwardSchemas';
 import { particleSprite } from '../../elements/material/shaders';
 import { ParticleBody } from '../../elements/physics/bodies/ParticleBody';
 import { Camera } from '../../elements/scene/Camera';
@@ -90,26 +85,10 @@ export interface ParticleSlots extends SlotMap {
 }
 
 /** Id dos parâmetros do quadro no trabalho. */
-const FRAME_PARAMS = 'particle_frame_params';
 
-/** Resource de trabalho do `ParticleFlow` (spec 039): `ParticleFrameParams` e as regiões `ParticleDrawParams`. */
+/** Resource de trabalho do `ParticleFlow` (spec 039): as regiões `ParticleDrawParams` e o descarte. */
 class ParticleWork extends FlowWork {
     static readonly schema = new StructSchema('ParticleWork', {});
-
-    constructor() {
-        super();
-        this.use({
-            descriptors: () => [
-                // Escritos da CPU só quando mudam (`writeNow`).
-                {
-                    id: FRAME_PARAMS,
-                    role: 'uniform',
-                    schema: ParticleFrameParamsSchema,
-                    upload: 'never',
-                },
-            ],
-        });
-    }
 }
 
 const baseSlots = {
@@ -181,7 +160,14 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     private readonly pending = new Map<EntityId, PipelineDescriptor[]>();
     private readonly warned = new Set<EntityId>();
     private drawsDirty = false;
-    private writtenFrame = -1;
+    /**
+     * O descarte espera ser sincronizado: só um evento o marca (os corpos e os slots, um pool ou um recurso realocado) —
+     * e o descarte ligado ou desligado nos alvos, visto por comparação. Uma sincronização que mudou alguma coisa roda de
+     * novo no quadro seguinte.
+     */
+    private cullDirty = true;
+    private seenCulling: number | undefined;
+    private readonly offs: readonly (() => void)[];
     /** Ordem de desenho (a região de cada corpo é o índice dele aqui). */
     private order: DrawnBody[] = [];
 
@@ -199,6 +185,15 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         });
         this.draws.reserve(1);
         this.culling = new ParticleCulling(this.work);
+        const mark = (): void => {
+            this.cullDirty = true;
+        };
+        // Um buffer do descarte ou um pool realocado pela C2 (depois da preparação que o pediu).
+        this.offs = [
+            ctx.events.on('entitiesRecomposed', mark),
+            ctx.events.on('resourceAllocated', mark),
+            ctx.events.on('poolCreated', mark),
+        ];
         this.transitions = {
             '*': {
                 slotsResolved: {
@@ -207,16 +202,10 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                         // O trabalho já está na cena: as fontes privadas ligam ao que a C2 alocou.
                         c.bind(
                             new Map<BindingKey, BindingSource>([
-                                [
-                                    particleFrameResource,
-                                    this.resources.bufferOf(
-                                        work,
-                                        FRAME_PARAMS,
-                                    ) as UniformBufferSpec,
-                                ],
                                 [particleDrawResource, this.draws.source()],
                             ]),
                         );
+                        this.cullDirty = true;
                         this.track(
                             c,
                             c.bound.slots.bodies.entries.map((e) => e.entityId),
@@ -224,8 +213,19 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                         );
                     },
                 },
-                slotChanged: 'ignore',
-                poolReallocated: 'ignore',
+                slotChanged: {
+                    to: 'idle',
+                    run: () => {
+                        this.cullDirty = true;
+                    },
+                },
+                poolReallocated: {
+                    to: 'idle',
+                    run: () => {
+                        this.cullDirty = true;
+                        this.drawsDirty = true;
+                    },
+                },
                 entitiesChanged: {
                     to: 'idle',
                     run: (e, c) => {
@@ -241,7 +241,9 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                     to: 'idle',
                     run: (_e, c) => {
                         this.writeDraws(c);
-                        this.writeFrameParams(c);
+                        // Nada por quadro: o descarte só com um evento, ou ligado ou desligado nos alvos.
+                        const targets = c.bound.slots.targets?.resource as FrameTargets | undefined;
+                        if (targets?.data.culling !== this.seenCulling) this.cullDirty = true;
                         this.syncCulling(c);
                     },
                 },
@@ -338,7 +340,9 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     }
 
     /** Os parâmetros são do `ParticleWork` (a C2 os libera com ele). */
-    override dispose(): void {}
+    override dispose(): void {
+        for (const off of this.offs) off();
+    }
 
     /** Corpos que entraram (pipeline do pool preparado) e saíram do conjunto. */
     private track(ctx: Ctx, added: readonly EntityId[], removed: readonly EntityId[]): void {
@@ -426,7 +430,10 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
      * argumentos (`ParticleCulling.sync`); o pool e a lista religados aos pipelines do corpo quando mudam.
      */
     private syncCulling(ctx: Ctx): void {
+        if (!this.cullDirty) return;
+        this.cullDirty = false;
         const targets = ctx.bound.slots.targets?.resource as FrameTargets | undefined;
+        this.seenCulling = targets?.data.culling;
         const enabled = targets?.data.culling !== 0;
         const inputs = [];
         for (const drawn of this.order) {
@@ -446,11 +453,15 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 enabled,
             });
         }
-        this.culling.sync(inputs);
+        // O que mudou ou ainda falta (uma lista realocada pela C2 depois desta chamada) é conferido no quadro seguinte.
+        if (this.culling.sync(inputs) || inputs.length !== this.order.length) this.cullDirty = true;
         for (const input of inputs) {
             const drawn = this.bodies.get(input.entity)!;
             const list = this.culling.list(input.entity);
-            if (list === undefined) continue;
+            if (list === undefined) {
+                this.cullDirty = true;
+                continue;
+            }
             const key = `${this.idOf(input.pool)}:${this.idOf(list)}`;
             if (this.boundSources.get(input.entity) === key) continue;
             const sources = new Map<BindingKey, BindingSource>();
@@ -503,22 +514,5 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             });
         });
         this.draws.flush(this.order.length);
-    }
-
-    /**
-     * O tempo simulado no quadro (os passos da física dados nele: o movimento dos sprites), escrito quando muda (a luz
-     * dos sprites vem do ponto `scene_lighting`; a câmera ativa, do uniform dela, `active_camera`).
-     */
-    private writeFrameParams(ctx: Ctx): void {
-        const slots = ctx.bound.slots;
-        const time = slots.time?.resource as Time | undefined;
-        const dt = time === undefined ? 0 : time.steps * time.stepDt;
-        if (dt === this.writtenFrame) return;
-        this.resources.writeNow(
-            this.work.work,
-            FRAME_PARAMS,
-            ParticleFrameParamsSchema.pack({ dt }),
-        );
-        this.writtenFrame = dt;
     }
 }

@@ -49,6 +49,8 @@ interface BodyState {
     /** Os buffers e o pool a que a compactação está ligada. */
     boundKey: string;
     wordsKey: string;
+    /** O lugar da conversão da contagem em argumentos (de argumentos fixos: `CountToArgs.prepareFixed`). */
+    argsPlace: number | undefined;
 }
 
 /**
@@ -89,9 +91,10 @@ export class ParticleCulling implements WorkPart {
     /**
      * Os corpos do quadro (em `framePrepare`): os que saíram soltam a compactação; a capacidade de cada lista dobra
      * quando o corpo passa dela (a C2 realoca); a compactação é refeita quando o pool ou os buffers dela mudam; as
-     * palavras do corpo são escritas quando mudam.
+     * palavras do corpo são escritas quando mudam. Devolve se alguma coisa mudou ou ainda falta (uma lista que cresceu é
+     * realocada pela C2 depois: quem chama sincroniza de novo no quadro seguinte).
      */
-    sync(bodies: readonly CullBodyInput[]): void {
+    sync(bodies: readonly CullBodyInput[]): boolean {
         const keep = new Set(bodies.map((b) => b.entity));
         let reshaped = false;
         for (const [entity, s] of this.states) {
@@ -104,7 +107,14 @@ export class ParticleCulling implements WorkPart {
             let s = this.states.get(b.entity);
             const need = Math.max(1, b.count);
             if (s === undefined) {
-                s = { capacity: 0, serial: 0, compaction: undefined, boundKey: '', wordsKey: '' };
+                s = {
+                    capacity: 0,
+                    serial: 0,
+                    compaction: undefined,
+                    boundKey: '',
+                    wordsKey: '',
+                    argsPlace: undefined,
+                };
                 this.states.set(b.entity, s);
             }
             if (need > s.capacity) {
@@ -120,8 +130,9 @@ export class ParticleCulling implements WorkPart {
             }
         }
         if (reshaped) this.ctx.work.refresh();
+        let unsettled = reshaped;
         const one = this.buffer(ONE);
-        if (one === undefined) return;
+        if (one === undefined) return true;
         if (!this.oneWritten) {
             this.ctx.resources.writeNow(this.ctx.work, ONE, new Uint32Array([1, 0, 0, 0]));
             this.oneWritten = true;
@@ -134,8 +145,15 @@ export class ParticleCulling implements WorkPart {
             const list = this.buffer(`${p}:list`);
             const counter = this.buffer(`${p}:counter`);
             const args = this.buffer(`${p}:args`);
-            if (body === undefined || list === undefined || counter === undefined) continue;
-            if (args?.subkind !== 'indirect') continue;
+            if (
+                body === undefined
+                || list === undefined
+                || counter === undefined
+                || args?.subkind !== 'indirect'
+            ) {
+                unsettled = true;
+                continue;
+            }
             const words = [
                 b.first,
                 b.strideVec4,
@@ -170,9 +188,18 @@ export class ParticleCulling implements WorkPart {
                 ]),
             });
             s.compaction.prepare(list as StorageBufferSpec, counter as StorageBufferSpec, 1);
-            this.toArgs.prepare(args, bodies.length);
+            // Os argumentos da conversão não mudam de um quadro para o outro: a região de uniform é escrita aqui.
+            s.argsPlace = this.toArgs.prepareFixed({
+                counts: args,
+                index: 0,
+                workgroupSize: WORKGROUP_SIZE.value,
+                perElement: 6,
+                instanced: true,
+            });
             s.boundKey = boundKey;
+            unsettled = true;
         }
+        return unsettled;
     }
 
     /** A lista do corpo (o `particle_list` do sprite dele), ou `undefined` antes da alocação. */
@@ -203,7 +230,12 @@ export class ParticleCulling implements WorkPart {
         const args = this.buffer(`${p}:args`);
         if (body === undefined || one === undefined || list === undefined || counter === undefined)
             return undefined;
-        if (args?.subkind !== 'indirect' || !this.toArgs.ready(args)) return undefined;
+        if (
+            args?.subkind !== 'indirect'
+            || s.argsPlace === undefined
+            || !this.toArgs.fixedReady(s.argsPlace)
+        )
+            return undefined;
         // `hzb`: o desenho principal gravou a hierarquia neste quadro (a série dele) — a palavra do corpo vale 1, copiada
         // no fluxo de comandos; senão 0 (só o tronco).
         if (hzb) frame.copy(one, body, 4, 0, HZB_VALID_BYTE);
@@ -215,13 +247,7 @@ export class ParticleCulling implements WorkPart {
         });
         // O contador da compactação (aceitos) é a contagem do registro `SetCount`; os argumentos saem dela na GPU.
         frame.copy(counter, args, 4);
-        this.toArgs.record(frame, {
-            counts: args,
-            index: 0,
-            workgroupSize: WORKGROUP_SIZE.value,
-            perElement: 6,
-            instanced: true,
-        });
+        this.toArgs.recordFixed(frame, s.argsPlace);
         return args;
     }
 

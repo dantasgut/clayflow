@@ -50,7 +50,8 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     if (particle_draw.velOffsetVec4 != NONE) {
         velocity = particles[slot * particle_draw.strideVec4 + particle_draw.velOffsetVec4].xyz;
     }
-    let previous = center - velocity * particle_frame.dt;
+    // O tempo simulado que o quadro avançou: os passos da física dados nele (o relógio da cena, spec 042).
+    let previous = center - velocity * (f32(time.steps) * time.stepDt);
     let offset = vec4f(corner * material.radius, 0.0, 0.0);
     out.motion_current = camera.unjitteredViewProjection * vec4f(center, 1.0)
         + camera.projection * offset;

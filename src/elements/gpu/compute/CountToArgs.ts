@@ -237,6 +237,12 @@ export class CountToArgs {
         return id !== undefined && this.ctx.work.pipelines.compute(id) !== undefined;
     }
 
+    /** O kernel da conversão de argumentos fixos do lugar `place` está compilado (sem ele, `recordFixed` não grava). */
+    fixedReady(place: number): boolean {
+        const entry = this.fixed[place];
+        return entry !== undefined && this.ctx.work.pipelines.compute(entry.id) !== undefined;
+    }
+
     /** Libera os pipelines (as regiões de uniform são do Resource de trabalho). */
     destroy(): void {
         for (const id of this.kernels.values()) this.ctx.work.pipelines.release(id);

@@ -2,11 +2,7 @@ import { poolArenaReader, type ArenaReader } from '../../scene/shaders/poolArena
 import { wgslResource } from '../../scene/shaders/WgslResource';
 import { SurfaceDiffSchema } from '../geometry/SurfaceSchemas';
 import { DiffuseMaterialSchema } from './DiffuseMaterialSchema';
-import {
-    ForwardFrameParamsSchema,
-    ParticleDrawParamsSchema,
-    ParticleFrameParamsSchema,
-} from './forwardSchemas';
+import { ForwardFrameParamsSchema, ParticleDrawParamsSchema } from './forwardSchemas';
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
 import { StandardMaterialSchema } from './StandardMaterialSchema';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
@@ -85,15 +81,6 @@ export const wireEdgesResource = wgslResource({
     binding: { storage: 'read' },
     type: { wgsl: 'u32', array: true },
     frequency: 'draw',
-    provider: 'private',
-});
-
-/** Parâmetros do quadro do desenho de partículas (câmera ativa e a primeira luz viva). */
-export const particleFrameResource = wgslResource({
-    name: 'particle_frame',
-    binding: { uniform: true },
-    type: { schema: ParticleFrameParamsSchema },
-    frequency: 'stage',
     provider: 'private',
 });
 
