@@ -276,6 +276,7 @@ export const transformComposeFn = wgslModule({
         worldsWriteResource,
         transformResources.fnPairs,
         transformResources.fnGroup,
+        timeResource,
     ],
     structs: [
         Transform.schema,

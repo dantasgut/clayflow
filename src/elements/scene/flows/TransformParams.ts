@@ -31,11 +31,12 @@ export const TransformFnPairSchema = new StructSchema('TransformFnPair', {
 });
 
 /**
- * Trecho de um grupo de função na lista de pares (slot do Transform, slot do registro) e o tempo simulado — uma região
- * por grupo, com offset dinâmico (spec 009).
+ * Trecho de um grupo de função na lista de pares (slot do Transform, slot do registro) — uma região por grupo, com
+ * offset dinâmico (spec 009), escrita quando os grupos mudam. O tempo simulado que a função recebe é o do relógio da
+ * cena no kernel (spec 042).
  */
 export const TransformFnGroupSchema = new StructSchema(
     'TransformFnGroup',
-    { first: FieldType.u32, count: FieldType.u32, time: FieldType.f32, _pad0: FieldType.u32 },
+    { first: FieldType.u32, count: FieldType.u32, _pad1: FieldType.f32, _pad0: FieldType.u32 },
     { addressSpace: 'uniform' },
 );

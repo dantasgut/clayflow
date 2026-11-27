@@ -15,7 +15,7 @@ fn transform_compose_fn_main(
     if (k >= transform_fn_group.count) { return; }
     let pair = transform_fn_pairs[transform_fn_group.first + k];
     let data = transform_fn_params(pair.record);
-    let m = transform_fn(pair.transform, transforms[pair.transform], data, transform_fn_group.time);
+    let m = transform_fn(pair.transform, transforms[pair.transform], data, time.simulated);
     if (!finite_mat4(m)) { return; }
     worlds[pair.transform].world = m;
     let b = mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz);

@@ -41,7 +41,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **753 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **746 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -73,7 +73,7 @@ base `RenderFlow`.
 | `UIFlow`                      | `src/presentation/flows/UIFlow.ts`                      | 20                     |
 | `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 12                     |
 | `RefractionDenoiseFlow`       | `src/presentation/flows/RefractionDenoiseFlow.ts`       | 12                     |
-| `TransformFlow`               | `src/elements/scene/flows/TransformFlow.ts`             | 11                     |
+| `TransformFlow`               | `src/elements/scene/flows/TransformFlow.ts`             | 4                      |
 | `SoftEnergyFlow`              | `src/elements/physics/energy/SoftEnergyFlow.ts`         | 11                     |
 | `SkyCompositeFlow`            | `src/presentation/flows/SkyCompositeFlow.ts`            | 11                     |
 | `RefractionCompositeFlow`     | `src/presentation/flows/RefractionCompositeFlow.ts`     | 10                     |
@@ -479,6 +479,13 @@ Corrigidos na 042 até aqui:
   região e não reescreve a que recebe os mesmos valores; o que foi escrito vale enquanto o buffer for o mesmo. Com
   isso a ordenação da estrutura de raios deixou de escrever dois buffers por quadro numa cena parada. A comparação dos
   valores continua na CPU a cada gravação (é parâmetro de comando, não conteúdo de cena);
+
+- **as transformações com função (`TransformFlow`), de 11 para 4**: o trecho e o tempo de cada grupo de função eram
+  reescritos a cada quadro só por causa do tempo. O kernel lê `time.simulated` e o trecho é escrito quando os grupos
+  mudam;
+- **as tabelas do PBR (`PbrTablesFlow`)**: o "pendente / gravado" estava em dois campos soltos mexidos no preparo e na
+  gravação. Passou a ser o estado do estágio (`pending`, `built`): outra textura ligada volta a `pending`; enviado o
+  quadro que gravou a integração (`frameRecorded`), `built`;
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não

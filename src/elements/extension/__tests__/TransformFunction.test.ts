@@ -3,6 +3,7 @@
  * continua para as demais, a função só vale depois de compilada, a rejeitada mantém a anterior, o tempo simulado vai
  * para o grupo, e o filho com função compõe sobre o pai (bit no elo).
  */
+import { transformComposeFn } from '../../scene/flows/shaders';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BoxGeometry } from '../../geometry/BoxGeometry';
 import type { EntityId } from '../../../scene/world/EntityId';
@@ -109,7 +110,7 @@ describe('TransformFunction (spec 009)', () => {
         expect(s.fnDispatches()).toBe(2);
     });
 
-    it('grupo: pares TransformFnPair (slot do Transform, slot do registro no pool da forma) e tempo do grupo', async () => {
+    it('grupo: pares TransformFnPair (slot do Transform, slot do registro no pool da forma) e o trecho do grupo; o tempo é o do relógio da cena no kernel', async () => {
         const s = await scene();
         const fa = orbit(1);
         const a = s.insert(fa);
@@ -129,7 +130,19 @@ describe('TransformFunction (spec 009)', () => {
         const g = new DataView(groups!.buffer, groups!.byteOffset, groups!.byteLength);
         expect(g.getUint32(0, true)).toBe(0);
         expect(g.getUint32(4, true)).toBe(2);
-        expect(g.getFloat32(8, true)).toBeGreaterThan(0);
+        // O tempo simulado que a função recebe sai do relógio da cena no kernel (spec 042): o trecho do grupo é escrito
+        // quando os grupos mudam, não a cada quadro.
+        expect(transformComposeFn.source).toContain('transform_fn_group.first + k');
+        expect(transformComposeFn.source).toContain('data, time.simulated);');
+        const written = (): number =>
+            vi
+                .mocked(s.core.write)
+                .mock.calls.filter(([spec]) => discOf(spec).startsWith('transform_fn_group:'))
+                .length;
+        const before = written();
+        s.step();
+        s.step();
+        expect(written()).toBe(before);
     });
 
     it('setCode: o código novo vale ao compilar; rejeitado, a função anterior continua e a cena anuncia', async () => {
