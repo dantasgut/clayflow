@@ -49,6 +49,11 @@ const REFRACTION_CHAIN_ESCAPED: u32 = 32u;
  * → 0,010 % e 3,2×.
  */
 const REFRACTION_ROULETTE_FLOOR: f32 = 0.06;
+/**
+ * A energia mínima (o maior canal do peso desde a câmera: o caminho de um canal da dispersão só tem um) com que o lobo menor de uma interface lisa toma uma vaga
+ * (spec 042, T043): abaixo dela ele é truncado.
+ */
+override REFRACTION_MINOR_CUT: f32 = 0.005;
 /** α da microfaceta até o qual a interface é lisa (rugosidade 0,1): os lobos seguidos sem sorteio. */
 const REFRACTION_SMOOTH_ALPHA: f32 = 0.01;
 
@@ -749,8 +754,13 @@ fn refraction_chain_follow_one(j: u32) {
         let minor_weight = select(reflect_weight, transmit_weight, reflects_major);
         var cut = vec3f(0.0);
         if (any(minor_weight > vec3f(0.0)) && !replaying_exact) {
-            // A vaga só é tomada quando há lobo para ela.
-            let spare = refraction_chain_spare(s);
+            // A vaga só é tomada quando há lobo para ela, e só para o lobo que leva luz que se veja: abaixo de
+            // `REFRACTION_MINOR_CUT` do pixel, ele é truncado sem gastar a vaga nem as rodadas de um caminho.
+            var spare = NONE;
+            let minor_energy = p.weight * minor_weight;
+            if (max(minor_energy.r, max(minor_energy.g, minor_energy.b)) >= REFRACTION_MINOR_CUT) {
+                spare = refraction_chain_spare(s);
+            }
             if (spare != NONE) {
                 var o = refraction_chain_continue(p, n, minor_dir, refraction_stack_pick(p.stack, after, reflects_major),
                     minor_weight);
