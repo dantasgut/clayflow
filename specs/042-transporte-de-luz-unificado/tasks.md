@@ -143,7 +143,7 @@ tudo parado e com as fontes girando.
 
 ### Testes da US3
 
-- [ ] T037 [P] [US3] Teste de unidade dos pesos da amostragem múltipla (somam 1; o lobo estreito pesa o ramo, o largo pesa a fonte) em `src/elements/lighting/__tests__/lightDirect.test.ts`
+- [x] T037 [P] [US3] Teste de unidade dos pesos da amostragem múltipla (somam 1; o lobo estreito pesa o ramo, o largo pesa a fonte) em `src/elements/lighting/__tests__/lightDirect.test.ts`. Feito em 2026-11-27: a regra em f64 em `src/elements/lighting/reference/lightDirect.ts` (`directWeights`, `lobeSolidAngle`) e o teste em `src/elements/lighting/reference/__tests__/lightDirect.test.ts` (junto dos outros testes da referência; 5 testes). A regra: peso da fonte = Ω_lobo / (Ω_lobo + Ω_fonte), peso do ramo = Ω_fonte / (Ω_lobo + Ω_fonte), com Ω_lobo = 4π · αx · αy · n·v (o inverso do pico da densidade do lobo GGX refletido) e π no difuso — sem sorteio
 - [ ] T038 [P] [US3] Teste de unidade da regra de vagas (o espelho da tomada de vaga: qualquer vaga divide, sem vaga o lobo menor é truncado, nenhum lobo delta por sorteio) em `src/elements/lighting/refraction/__tests__/slots.test.ts`
 - [ ] T039 [P] [US3] Escrever os casos `gems-still` e `gems-turning` em `src/__smokes__/refraction.ts` (a fração de pixels que muda mais de 2 % entre quadros; SC-002), falhando antes da implementação
 
