@@ -41,7 +41,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **820 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **808 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -57,7 +57,7 @@ base `RenderFlow`.
 | `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 24                     |
 | `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 3                      |
 | `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 6                      |
-| `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 124                    |
+| `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 112                    |
 | `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 40                     |
 | `DiffuseFlow`                 | `src/elements/particles/DiffuseFlow.ts`                 | 25                     |
 | `VirtualTextureFlow`          | `src/elements/material/virtual/VirtualTextureFlow.ts`   | 70                     |
@@ -143,14 +143,13 @@ gravado em campos); os estágios de composição do céu e da refração (religa
 
 ### O que a CPU escreve na GPU a cada quadro numa cena parada (2026-11-25)
 
-6 buffers (eram 15; saíram os parâmetros do desenho, os da câmera, os da refração, os da matriz de sombra, os da névoa, os argumentos da fila da refração, os das cáusticas, os passos do filtro da iluminação global e os da sombra de área):
+5 buffers (eram 15; saíram os parâmetros das hierarquias da estrutura de raios, os do desenho, os da câmera, os da refração, os da matriz de sombra, os da névoa, os argumentos da fila da refração, os das cáusticas, os passos do filtro da iluminação global e os da sombra de área):
 
-| Buffer                                                                                                      | De quem              |
-| ----------------------------------------------------------------------------------------------------------- | -------------------- |
-| `time:Time`                                                                                                 | o relógio da cena    |
-| `params:GlobalIllumination`, `gi_screen_filter_step:GiScreenFilterStep`                                     | a iluminação global  |
-| `ray_build_params:RayBuildParams`, `ray_scene_sort:radix:GpuWord`, `ray_scene_sort:radix_scan:scan:GpuWord` | a estrutura de raios |
-| `post_present_params:TemporalResolveParams`                                                                 | o pós                |
+| Buffer                                                                  | De quem             |
+| ----------------------------------------------------------------------- | ------------------- |
+| `time:Time`                                                             | o relógio da cena   |
+| `params:GlobalIllumination`, `gi_screen_filter_step:GiScreenFilterStep` | a iluminação global |
+| `post_present_params:TemporalResolveParams`                             | o pós               |
 
 O relógio é a única entrada que a GPU não tem como obter sozinha (ela não tem relógio): fica como a única escrita
 por quadro, num lugar só — o uniform `Time`, que desde a 042 leva também o quadro (`time.frame`) e o tempo simulado
@@ -450,6 +449,18 @@ Corrigidos na 042 até aqui:
   cena (`time.simulated`: o mesmo valor de antes, bit a bit) e os parâmetros só são escritos para a superfície que um
   evento marcou ou cuja câmera andou além do limiar. O número do portão ficou em 40: ele não reconhece a marca por
   superfície (`st.stale`) e segue contando o bloco;
+
+- **a estrutura de raios (`RaySceneFlow`), de 124 para 112**, e um buffer a menos escrito por quadro:
+  - os parâmetros das hierarquias (uma região por hierarquia de baixo e a de cima) eram reescritos iguais a cada
+    quadro: agora só quando o leiaute é refeito ou o material dos sprites é enviado;
+  - as funções `material` de todas as entidades eram percorridas a cada quadro para ver se o código mudou: agora só
+    quando um evento as marca (uma função enviada, um registro do ponto `material` escrito, as entidades);
+  - **a idade das hierarquias saiu dos campos próprios** (`tlasAge` e a `age` de cada hierarquia de esferas,
+    contadas a cada quadro): gravada uma topologia nova, o estágio pede a espera ao relógio da cena (`ctx.timer`, no
+    `frameRecorded`) e a seguinte fica marcada quando ela vence (`timerElapsed`). A cadência é a mesma — oito quadros
+    de reajuste entre duas topologias — e o teste de unidade dela passa sem mudança.
+  - Restam no portão as conferências de buffers e de kernels por quadro e a decisão construir / reajustar por
+    hierarquia, que depende da marca de produção das geometrias (item M3);
 
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não

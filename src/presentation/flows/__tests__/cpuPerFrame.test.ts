@@ -25,7 +25,6 @@ fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) ->
 const KNOWN_PER_FRAME_WRITES: readonly string[] = [
     'params:GlobalIllumination',
     'post_present_params:TemporalResolveParams',
-    'ray_build_params:RayBuildParams',
     'ray_scene_sort:radix:GpuWord',
     'ray_scene_sort:radix_scan:scan:GpuWord',
     'time:Time',

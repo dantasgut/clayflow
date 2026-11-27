@@ -37,6 +37,7 @@ import { ParticleBody } from '../physics/bodies/ParticleBody';
 import { FluidBody } from '../physics/bodies/FluidBody';
 import { isFieldBody } from '../fields/fieldBody';
 import { StandardMaterial } from '../material/StandardMaterial';
+import { materialPoint } from '../material/point/shaders';
 import { MaterialFunction } from '../extension/MaterialFunction';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import { renderableRecord } from '../scene/Renderable';
@@ -74,10 +75,13 @@ const TLAS_KEY_BITS = 24;
  * triângulo, menos memória e menos reajuste (1 milhão de triângulos em ≤ 1 ms), com caixas justas (vizinhos).
  */
 const LEAF_SIZE = 8;
-/** Quadros entre topologias novas da hierarquia de cima (nos outros, só as caixas são reajustadas). */
-const TLAS_REBUILD_FRAMES = 8;
-/** Quadros entre topologias novas das hierarquias de esferas (as partículas andam; nos outros, só o reajuste). */
-const SPHERE_REBUILD_FRAMES = 8;
+/**
+ * Quadros só de reajuste entre topologias novas da hierarquia de cima e das hierarquias de esferas (as instâncias e as
+ * partículas andam; nos outros quadros só as caixas são reajustadas).
+ */
+const REFIT_FRAMES = 8;
+/** A espera, em quadros do relógio da cena, entre uma topologia nova e a seguinte (os reajustes e a construção). */
+const REBUILD_WAIT = REFIT_FRAMES + 1;
 
 /** Slots do estágio da estrutura de raios. */
 export interface RaySceneSlots extends SlotMap {
@@ -162,8 +166,11 @@ interface Blas {
     built: boolean;
     /** O que gravar neste quadro (decidido no `framePrepare`). */
     action: 'build' | 'refit' | 'none';
-    /** Quadros desde a última construção (esferas: topologia nova a cada `SPHERE_REBUILD_FRAMES`). */
-    age: number;
+    /**
+     * Topologia nova no próximo quadro (esferas: marcada quando a espera do relógio vence, a cada
+     * `REFIT_FRAMES` reajustes).
+     */
+    rebuild: boolean;
     /** Buffers ligados aos kernels de cópia. */
     sources: SourceBuffers | undefined;
     gatherVertices: string | undefined;
@@ -308,6 +315,20 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         this.resources = ctx.resources;
         this.world = ctx.world;
         this.events = ctx.events;
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (r instanceof MaterialFunction) this.functionsDirty = true;
+                if (r instanceof PointSpriteMaterial) this.paramsDirty = true;
+            }),
+            ctx.events.on('poolWritten', (e) => {
+                if (materialPoint.isRecord(e.schema)) this.functionsDirty = true;
+                if (e.schema.name === PointSpriteMaterial.schema.name) this.paramsDirty = true;
+            }),
+            ctx.events.on('entitiesRecomposed', () => {
+                this.functionsDirty = true;
+            }),
+        ];
         work.use({ descriptors: () => this.scratchDescriptors() });
         this.params = new PerStepUniforms(this.work, {
             id: 'ray_build_params',
@@ -322,6 +343,9 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                         this.track(c.bound.slots.renderables.entries, []);
                         this.trackParticles(c.bound.slots.particles.entries, []);
                         this.trackFluids(c.bound.slots.fluids.entries, []);
+                        this.functionsDirty = true;
+                        // Uma espera pedida antes se perdeu.
+                        this.timerArmed = false;
                     },
                 },
                 entitiesChanged: {
@@ -340,6 +364,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                         if (e.slot === 'particles') this.trackParticles(added, e.removed);
                         else if (e.slot === 'fluids') this.trackFluids(added, e.removed);
                         else this.track(added, e.removed);
+                        this.functionsDirty = true;
                     },
                 },
                 slotChanged: 'ignore',
@@ -351,6 +376,26 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     to: 'idle',
                     run: (_e, c) => {
                         this.prepare(c.bound.slots.scene.resource as RayScene);
+                    },
+                },
+                // Gravada uma topologia nova (a hierarquia de cima, as esferas), a seguinte fica marcada para daqui a
+                // `REBUILD_WAIT` quadros do relógio da cena — nos de entremeio, só os reajustes.
+                frameRecorded: {
+                    to: 'idle',
+                    run: (_e, c) => {
+                        if (this.rebuiltNow && !this.timerArmed) {
+                            c.timer(REBUILD_WAIT);
+                            this.timerArmed = true;
+                        }
+                        this.rebuiltNow = false;
+                    },
+                },
+                timerElapsed: {
+                    to: 'idle',
+                    run: () => {
+                        this.timerArmed = false;
+                        this.tlasStale = true;
+                        for (const b of this.blas.values()) b.rebuild = true;
                     },
                 },
             },
@@ -417,9 +462,9 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         const n = this.instances.length;
         if (n === 0) return;
         const offset = [this.params.offset(this.order.length)];
-        // Topologia nova quando o conjunto muda e a cada `TLAS_REBUILD_FRAMES` quadros (as instâncias que andam muito
+        // Topologia nova quando o conjunto muda e a cada `REFIT_FRAMES` quadros de reajuste (as instâncias que andam muito
         // afrouxam as caixas); nos outros, só as caixas são reajustadas.
-        const rebuild = this.tlasStale || this.tlasAge >= TLAS_REBUILD_FRAMES;
+        const rebuild = this.tlasStale;
         frame.compute('RaySceneFlow.tlas', (pass) => {
             this.run(pass, shared.instances, offset, n);
             if (rebuild)
@@ -428,8 +473,10 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             this.run(pass, shared.leavesAabbs, offset, n);
             this.run(pass, shared.climb, offset, n);
         });
-        this.tlasStale = rebuild ? false : this.tlasStale;
-        this.tlasAge = rebuild ? 0 : this.tlasAge + 1;
+        if (rebuild) {
+            this.tlasStale = false;
+            this.rebuiltNow = true;
+        }
         this.lastFrame.tlasRebuilt = rebuild;
     }
 
@@ -440,13 +487,26 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         instances: 0,
         tlasRebuilt: false,
     };
-    /** A topologia da hierarquia de cima não vale (o conjunto de instâncias mudou). */
+    /**
+     * A topologia da hierarquia de cima não vale (o conjunto de instâncias mudou, ou a espera do relógio venceu: as
+     * instâncias que andam muito afrouxam as caixas).
+     */
     private tlasStale = true;
-    /** Quadros desde a última topologia nova da hierarquia de cima. */
-    private tlasAge = 0;
+    /** Uma topologia nova foi gravada neste quadro; a espera da seguinte está pedida ao relógio da cena. */
+    private rebuiltNow = false;
+    private timerArmed = false;
+    /**
+     * As funções `material` da cena podem ter mudado (um evento) e os parâmetros das hierarquias esperam ser escritos
+     * (o leiaute refeito, o material dos sprites enviado).
+     */
+    private functionsDirty = true;
+    private paramsDirty = true;
+    /** Os cancelamentos das escutas do barramento. */
+    private readonly offs: readonly (() => void)[];
 
     /** Libera kernels, temporários, a ordenação e os parâmetros. */
     override dispose(): void {
+        for (const off of this.offs) off();
         for (const b of this.blas.values()) this.releaseGather(b);
         this.blas.clear();
         this.blasOf.clear();
@@ -525,7 +585,10 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         this.run(pass, shared.clear, offset, b.leaves - 1);
         this.run(pass, shared.climb, offset, b.leaves);
         b.built = true;
-        b.age = build ? 0 : b.age + 1;
+        if (build) {
+            b.rebuild = false;
+            this.rebuiltNow = true;
+        }
         if (build) this.lastFrame.built++;
         else this.lastFrame.refit++;
     }
@@ -597,7 +660,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     index: 0,
                     built: false,
                     action: 'none',
-                    age: 0,
+                    rebuild: false,
                     sources: undefined,
                     gatherVertices: undefined,
                     gatherTriangles: undefined,
@@ -654,7 +717,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 index: 0,
                 built: false,
                 action: 'none',
-                age: 0,
+                rebuild: false,
                 sources: undefined,
                 gatherVertices: undefined,
                 gatherTriangles: undefined,
@@ -699,7 +762,11 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             this.layoutDirty = true;
             this.rebuildAll = true;
         }
-        if (this.functionsChanged()) this.layoutDirty = true;
+        // As funções `material` só são percorridas quando um evento as marca.
+        if (this.functionsDirty) {
+            this.functionsDirty = false;
+            if (this.functionsChanged()) this.layoutDirty = true;
+        }
         if (this.layoutDirty) this.layout(scene);
         const pools = POOLS.map((s) => this.resources.poolBufferSpec(s.name));
         if (pools.some((p) => p === undefined)) return;
@@ -732,7 +799,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             if (b.kind === KIND_SPHERES) {
                 // As partículas andam a cada quadro: reajuste sempre, topologia nova de tempos em tempos.
                 if (b.gatherSpheres === undefined) b.action = 'none';
-                else b.action = !b.built || b.age >= SPHERE_REBUILD_FRAMES ? 'build' : 'refit';
+                else b.action = !b.built || b.rebuild ? 'build' : 'refit';
                 if ((b.built || b.action === 'build') !== wasReady) changed = true;
                 continue;
             }
@@ -752,6 +819,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     /** Faixas das hierarquias, capacidades, uniform da estrutura, registros de hierarquia e origens das instâncias. */
     private layout(scene: RayScene): void {
         this.layoutDirty = false;
+        this.paramsDirty = true;
         this.order = [...this.blas.values()];
         let vertices = 0;
         let triangles = 0;
@@ -1141,8 +1209,13 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         return { vertices, indices, indirect };
     }
 
-    /** Uma região por hierarquia de baixo (faixas) e a da hierarquia de cima, escritas a cada quadro. */
+    /**
+     * Uma região por hierarquia de baixo (faixas) e a da hierarquia de cima, escritas quando o leiaute é refeito ou o
+     * material dos sprites é enviado.
+     */
     private writeParams(scene: RayScene): void {
+        if (!this.paramsDirty) return;
+        this.paramsDirty = false;
         const info = scene.data;
         this.order.forEach((b, region) => {
             if (b.kind === KIND_SPHERES) {
