@@ -142,10 +142,24 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
     private readonly active = new Map<Algorithm, PipelineDescriptor>();
     /** Passos de física no quadro (0: nada a gravar). */
     private steps = 0;
+    /**
+     * Os parâmetros esperam ser escritos: só um evento os marca (os slots, a gravidade ou a física enviadas) — e o que o
+     * motor não avisa, visto por comparação (os blocos e as faixas dos pools, e se a série já tem a fatia anterior e a
+     * mais antiga).
+     */
+    private paramsDirty = true;
+    private seenChunks = -1;
+    private seenRanges = -1;
+    private seenFrames = -1;
+    private readonly stopListening: () => void;
 
     constructor(ctx: FlowContext) {
         super();
         this.resources = ctx.resources;
+        this.stopListening = ctx.events.on('resourceReady', (e) => {
+            const r = e.payload.resource;
+            if (r instanceof GravityField || r instanceof ParticlePhysics) this.paramsDirty = true;
+        });
         this.params = new PerStepUniforms(
             { core: ctx.core, resources: ctx.resources, work: this.work },
             { id: 'soft_energy_params', schema: SoftEnergyParamsSchema },
@@ -155,6 +169,7 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
             to: 'idle' as const,
             run: (_e: unknown, c: Ctx) => {
                 this.reconcile(c);
+                this.paramsDirty = true;
             },
         };
         this.transitions = {
@@ -165,6 +180,7 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
                         this.resources.ensurePoolAllocated(SoftBodyEnergySchema.name);
                         this.resources.ensurePoolAllocated(SoftBodyPartialSchema.name);
                         this.reconcile(c);
+                        this.paramsDirty = true;
                     },
                 },
                 slotChanged: reconcile,
@@ -227,12 +243,37 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
         }
     }
 
-    /** Os passos do quadro e uma região de parâmetros por algoritmo (uma escrita). */
+    /** Solta a escuta do barramento. */
+    override dispose(): void {
+        this.stopListening();
+    }
+
+    /**
+     * Por quadro: os passos a gravar. Os parâmetros só são escritos quando um evento marca, ou com outras contagens dos
+     * pools ou outra contagem da série — que para na profundidade: o kernel só pergunta se a série já tem a fatia
+     * anterior e a mais antiga. O tempo que o quadro avança sai do relógio da cena no kernel.
+     */
     private prepare(c: Ctx): void {
         const s = c.bound.slots;
-        const time = s.time.resource as Time;
-        this.steps = time.data.steps;
-        if (this.steps === 0) return;
+        this.steps = (s.time.resource as Time).data.steps;
+        const frames = Math.min(s.softEnergy.frames, BODY_ENERGY_HISTORY);
+        if (
+            s.chunks.count !== this.seenChunks
+            || s.ranges.count !== this.seenRanges
+            || frames !== this.seenFrames
+        )
+            this.paramsDirty = true;
+        this.seenChunks = s.chunks.count;
+        this.seenRanges = s.ranges.count;
+        this.seenFrames = frames;
+        this.writeParams(c);
+    }
+
+    /** Uma região de parâmetros por algoritmo e a da soma (uma escrita). */
+    private writeParams(c: Ctx): void {
+        if (!this.paramsDirty) return;
+        this.paramsDirty = false;
+        const s = c.bound.slots;
         const g = (s.gravity?.resource as GravityField | undefined)?.uniformAcceleration() ?? [
             0, -9.81, 0, 0,
         ];
@@ -240,8 +281,8 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
             (s.physics?.resource as ParticlePhysics | undefined) ?? ParticlePhysics.defaults;
         const { mu, lambda } = physics.lame;
         const region = (records: number, algorithm: number) => ({
-            gravity: [g[0] ?? 0, g[1] ?? 0, g[2] ?? 0, time.data.stepDt * time.data.steps],
-            counts: [records, s.softEnergy.frames, BODY_ENERGY_HISTORY, algorithm],
+            gravity: [g[0] ?? 0, g[1] ?? 0, g[2] ?? 0, 0],
+            counts: [records, this.seenFrames, BODY_ENERGY_HISTORY, algorithm],
             material: [physics.particleMass, physics.particleVolume, mu, lambda],
         });
         // Passada 1: os blocos, filtrados pelo algoritmo; passada 2: as faixas.

@@ -1,4 +1,5 @@
 import { wgslModule } from '../../../scene/shaders/WgslModule';
+import { timeResource } from '../../scene/resources';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { slot } from '../../../scene/flows/slots';
@@ -72,6 +73,7 @@ export const bodyEnergy = wgslModule({
     name: 'body_energy_kernel',
     source: bodyEnergySource,
     requires: [
+        timeResource,
         WORKGROUP_SIZE.module,
         quat,
         bodyEnergyResources.meter,
@@ -202,6 +204,7 @@ export const softEnergySeriesKernel = wgslModule({
     name: 'soft_energy_series_kernel',
     source: softEnergySource,
     requires: [
+        timeResource,
         WORKGROUP_SIZE.module,
         SR.params,
         SR.ranges,

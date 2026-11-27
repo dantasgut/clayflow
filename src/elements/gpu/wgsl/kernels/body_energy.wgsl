@@ -24,7 +24,7 @@ fn body_energy_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     var window = 0.0;
     if (energy_meter.counts.y >= 1u) {
         let p = body_energy_previous[i];
-        power = (p.kinetic + p.potential - e) / energy_meter.gravity.w;
+        power = (p.kinetic + p.potential - e) / (f32(time.steps) * time.stepDt);
     }
     if (energy_meter.counts.y >= energy_meter.counts.z - 1u) {
         let o = body_energy_oldest[i];
