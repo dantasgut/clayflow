@@ -9,6 +9,8 @@ export { PointLight } from './PointLight';
 export type { PointLightValues } from './PointLight';
 export { SpotLight } from './SpotLight';
 export type { SpotLightValues } from './SpotLight';
+export { AreaLight } from './AreaLight';
+export type { AreaLightValues } from './AreaLight';
 export { RectLight } from './RectLight';
 export type { RectLightValues } from './RectLight';
 export { HemisphereLight } from './HemisphereLight';

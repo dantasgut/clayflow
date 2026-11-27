@@ -681,6 +681,12 @@ superfícies com deslocamento ainda compilando). Rodado sozinho (`case=gallery&f
 do acerto da luz rebatida (`ProbeFlow/gi:hit_shade`). As famílias da galeria depois do relevo não rodam quando ele
 falha.
 
+**O smoke da refração inteiro passa do prazo de 1100 s com a máquina lenta** (2026-11-27): com os doze casos novos da
+042 (a fonte vista, as formas, a sombra em todo lugar: uns 150 s com a máquina descansada) o inteiro chega perto de
+920 s; com ela 2,5 vezes mais lenta estourou no caso `ripple`, com tudo antes passando. Os casos de luz deviam ir para
+um smoke próprio, o que pede levar a descrição de cena, a referência e a comparação por região de `refraction.ts` para
+`support/`.
+
 **Uma execução do smoke da refração sem resultado** (2026-11-27): rodando em sequência depois do `giNoise` (717 s),
 o `refraction` passou de 11 minutos com o processo da página a mais de 600 % de CPU e terminou sem linha de sucesso nem
 de falha (prazo de 1100 s). Rodado sozinho em seguida, com o mesmo código, passou em 332 s. Não capturei a saída da

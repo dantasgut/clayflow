@@ -63,7 +63,8 @@ export const closureEval = wgslModule({
 /**
  * A resposta do fechamento a uma luz de área retangular (spec 011, R19): `closure_area_eval` — cada lobo integrado sobre
  * o retângulo emissor, por pixel e sem sorteio (os especulares pelas células de uma grade polar do lobo recortadas pelo
- * retângulo; os largos por Gauss-Legendre). Espelho f64 da quadratura em `material/reference/areaLight.ts`.
+ * retângulo; os largos por Gauss-Legendre). A fonte pode ser o retângulo, o disco ou — como o disco que mostra ao
+ * ponto — a esfera (spec 042). Espelho f64 da quadratura em `material/reference/areaLight.ts`.
  */
 export const closureArea = wgslModule({
     name: 'closure_area',

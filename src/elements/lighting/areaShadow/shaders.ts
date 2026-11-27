@@ -136,6 +136,7 @@ const traceOf = (multisampled: boolean) =>
             random,
             camerasResource,
             lightsResource,
+            lightIncoming,
             rayScene,
             R.params,
             depthOf(multisampled),

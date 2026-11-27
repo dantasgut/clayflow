@@ -18,13 +18,43 @@
 const CLOSURE_AREA_RINGS: u32 = 5u;
 const CLOSURE_AREA_SPOKES: u32 = 8u;
 
-// O retângulo emissor: o centro, os dois eixos unitários, a normal (o lado que emite) e as meias medidas.
+// A fonte de área plana: o centro, os dois eixos unitários, a normal (o lado que emite) e as meias medidas do retângulo
+// — ou, no disco (`disc`; spec 042, T029), o raio nas duas (o retângulo é então a caixa do disco). A esfera entra como o
+// disco que ela mostra a quem a vê do ponto (`closure_area_sphere`): de luminância uniforme, é o que ela é para ele.
 struct ClosureAreaRect {
     center: vec3f,
     ax: vec3f,
     ay: vec3f,
     normal: vec3f,
     half: vec2f,
+    disc: bool,
+}
+
+// O disco que a esfera de centro `center` e raio `radius` mostra ao ponto `p`: o círculo em que os raios de `p` a
+// tangenciam, voltado para `p`. `half` zero com o ponto dentro da esfera (nada a integrar).
+fn closure_area_sphere(center: vec3f, radius: f32, p: vec3f) -> ClosureAreaRect {
+    let to = p - center;
+    let d = length(to);
+    let n = to / max(d, 1e-9);
+    let away = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.x) < 0.5);
+    let ax = normalize(cross(away, n));
+    let k = radius / max(d, 1e-9);
+    let r = radius * sqrt(max(1.0 - k * k, 0.0));
+    return ClosureAreaRect(center + n * (radius * k), ax, cross(n, ax), n,
+        vec2f(select(r, 0.0, d <= radius)), true);
+}
+
+// A fração do pedaço de centroide `at` de uma célula de cantos `cell` (em volta do centroide `whole` dela) que cai no
+// disco de raio `radius`: o centroide e os quatro pontos a meio caminho dos cantos. O recorte exato é o do retângulo; o
+// do disco é esta fração — a parte lisa do lobo, onde a borda da fonte se vê nítida, é do raio refletido.
+fn closure_area_disc_cover(cell: array<vec2f, 8>, whole: vec2f, at: vec2f, radius: f32) -> f32 {
+    let r2 = radius * radius;
+    var inside = select(0.0, 1.0, dot(at, at) <= r2);
+    for (var k = 0u; k < 4u; k++) {
+        let s = at + 0.5 * (cell[k] - whole);
+        inside += select(0.0, 1.0, dot(s, s) <= r2);
+    }
+    return inside / 5.0;
 }
 
 // Um pedaço do retângulo visto de um ponto: a direção para ele e o ângulo sólido.
@@ -152,6 +182,7 @@ fn closure_area_lobe(c: Closure, rect: ClosureAreaRect, p: vec3f, v: vec3f, m: v
                 // A célula toda dentro do retângulo: ela mesma; senão, o recorte.
                 var part = whole;
                 if (any(lo < -rect.half) || any(hi > rect.half)) { part = closure_area_clip(cell, rect.half); }
+                if (rect.disc) { part.z *= closure_area_disc_cover(cell, whole.xy, part.xy, rect.half.x); }
                 let inside = min(part.z / whole.z, 1.0);
                 if (inside <= 0.0) { continue; }
                 // O integrando no meio do pedaço vezes o ângulo sólido dele; com a célula quase toda dentro, a massa
@@ -192,7 +223,8 @@ fn closure_area_wide(rect: ClosureAreaRect, p: vec3f, alpha: vec2f) -> bool {
 // horizonte, onde o integrando é zero, e a soma errava (12 % numa face de pé sob o painel); na caixa da parte de cima o
 // corte paralelo a um eixo do retângulo fica exato.
 fn closure_area_window(rect: ClosureAreaRect, p: vec3f, nb: vec3f, clip: bool) -> vec4f {
-    if (!clip) { return vec4f(0.0, 0.0, rect.half); }
+    // O disco: os pontos dele são polares e o horizonte entra no arco de cada raio (`closure_area_point`).
+    if (!clip || rect.disc) { return vec4f(0.0, 0.0, rect.half); }
     let h0 = dot(nb, rect.center - p);
     let g = vec2f(dot(nb, rect.ax), dot(nb, rect.ay));
     let corners = array<vec2f, 4>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
@@ -217,14 +249,37 @@ fn closure_area_window(rect: ClosureAreaRect, p: vec3f, nb: vec3f, clip: bool) -
     return vec4f(0.5 * (lo + hi), 0.5 * (hi - lo));
 }
 
+// O ponto de Gauss `g` (em [−1, 1]²) na janela `window` da fonte, nas coordenadas dela (xy), e a área que ele
+// representa por unidade de peso (z). No retângulo, o ponto da janela. No disco, o polar de mesma área — o raio pela raiz
+// (área uniforme) e o ângulo na parte da volta que fica acima do horizonte do lobo: `horizon` é a altura do ponto do
+// disco sobre o plano do lobo, linear nas coordenadas dele (xy a inclinação, z a altura do centro); em cada raio, o arco
+// acima do plano é centrado na direção da inclinação, com a meia abertura acos(−altura / (raio · inclinação)). Sem
+// `clip`, a volta inteira.
+fn closure_area_point(rect: ClosureAreaRect, window: vec4f, g: vec2f, horizon: vec3f, clip: bool) -> vec3f {
+    if (!rect.disc) { return vec3f(window.xy + g * window.zw, window.z * window.w); }
+    let r = rect.half.x * sqrt(0.5 * (g.x + 1.0));
+    var half_turn = PI;
+    var mid = 0.0;
+    if (clip) {
+        let slope = length(horizon.xy) * r;
+        if (slope > 1e-9) {
+            half_turn = acos(clamp(-horizon.z / slope, -1.0, 1.0));
+            mid = atan2(horizon.y, horizon.x);
+        } else if (horizon.z <= 0.0) {
+            half_turn = 0.0;
+        }
+    }
+    let phi = mid + g.y * half_turn;
+    return vec3f(r * cos(phi), r * sin(phi), 0.25 * rect.half.x * rect.half.x * half_turn);
+}
+
 // Resposta do fechamento, para `v`, à luz de um retângulo de radiância uniforme `radiance` (W/(m²·sr), a do lado que
 // emite), no ponto `p` de normal `n`: as mesmas camadas de `closure_eval`, com cada lobo integrado sobre o retângulo.
-// `seen`: a fonte aparece aos raios (spec 042). No pipeline com o reflexo traçado (`CLOSURE_TRACED`), a parte lisa dos
-// lobos especulares fica então com o raio refletido, que vê a fonte — somá-la aqui também punha a imagem dela duas vezes
-// no espelho; a fonte que os raios não veem fica inteira aqui.
-fn closure_area_eval(c: Closure, n: vec3f, v: vec3f, p: vec3f, rect: ClosureAreaRect, radiance: vec3f,
-    seen: bool) -> vec3f {
-    if (dot(p - rect.center, rect.normal) <= 0.0) { return vec3f(0.0); }
+// No pipeline com o reflexo traçado (`CLOSURE_TRACED`, spec 042), a parte lisa dos lobos especulares é do raio
+// refletido: ele vê a fonte visível (somá-la aqui também punha a imagem dela duas vezes no espelho) e não vê a que foi
+// declarada não visível, que então não aparece no espelho (G4). Sem o reflexo traçado, tudo fica aqui.
+fn closure_area_eval(c: Closure, n: vec3f, v: vec3f, p: vec3f, rect: ClosureAreaRect, radiance: vec3f) -> vec3f {
+    if (dot(p - rect.center, rect.normal) <= 0.0 || rect.half.x <= 0.0) { return vec3f(0.0); }
     let nb = closure_lobe_normal(c.normal, n, v);
     let nv = max(dot(nb, v), 1e-4);
     let nc = closure_lobe_normal(c.coat_normal, n, v);
@@ -246,11 +301,11 @@ fn closure_area_eval(c: Closure, n: vec3f, v: vec3f, p: vec3f, rect: ClosureArea
     // parte do retângulo acima do horizonte do lobo.
     let clip = c.translucent_weight <= 0.0 && (!has_coat || dot(nc, nb) > 0.999);
     let window = closure_area_window(rect, p, nb, clip);
-    let quarter = window.z * window.w;
+    let horizon = vec3f(dot(nb, rect.ax), dot(nb, rect.ay), dot(nb, rect.center - p));
     for (var i = 0u; i < 4u; i++) {
         for (var j = 0u; j < 4u; j++) {
-            let piece = closure_area_piece(rect, p, window.xy + vec2f(gauss[i].x, gauss[j].x) * window.zw,
-                gauss[i].y * gauss[j].y * quarter);
+            let at = closure_area_point(rect, window, vec2f(gauss[i].x, gauss[j].x), horizon, clip);
+            let piece = closure_area_piece(rect, p, at.xy, gauss[i].y * gauss[j].y * at.z);
             if (piece.omega <= 0.0) { continue; }
             under += closure_under_lobes(c, nb, v, piece.l) * piece.omega;
             sheen += closure_sheen_lobe(c, nb, v, piece.l) * piece.omega;
@@ -266,17 +321,15 @@ fn closure_area_eval(c: Closure, n: vec3f, v: vec3f, p: vec3f, rect: ClosureArea
             spec = closure_area_lobe(c, rect, p, v, nb, t, frame[2].xy, frame, false);
         }
         spec *= closure_base_boost(c, nv);
-        if (seen) {
-            let a = c.specular_roughness * c.specular_roughness;
-            spec *= 1.0 - (1.0 - a) * closure_traced(closure_base_mirror(c));
-        }
+        let a = c.specular_roughness * c.specular_roughness;
+        spec *= 1.0 - (1.0 - a) * closure_traced(closure_base_mirror(c));
     }
     if (has_coat) {
         if (!coat_wide) {
             coat = closure_area_lobe(c, rect, p, v, nc, closure_default_tangent(nc), vec2f(rc * rc), mat3x3f(), true);
         }
         coat *= closure_coat_boost(c, max(dot(nc, v), 1e-4));
-        if (seen) { coat *= 1.0 - (1.0 - rc * rc) * closure_traced(closure_mirror(c.coat_roughness)); }
+        coat *= 1.0 - (1.0 - rc * rc) * closure_traced(closure_mirror(c.coat_roughness));
     }
 
     let base = spec + closure_under_dielectric(c, nv) * under;

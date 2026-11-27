@@ -54,11 +54,15 @@
 //   - shadow-everywhere (spec 042, T082): a sombra do anteparo no chão para a direcional, a pontual e a de foco (a de
 //     área é a dos dois casos acima), vista direto e num espelho (`shadow-<tipo>-mirror`) e através de uma placa de vidro
 //     (`shadow-<tipo>-glass`), contra a referência — ≤ 3 % por região e por quadrante.
+//   - disc-light, sphere-light (spec 042, T026): as cenas da fonte vista com um disco e com uma esfera no lugar do
+//     painel (`<forma>-light-mirror`, `<forma>-light-glass`): a luz e a sombra da forma no desenho, num espelho (com a
+//     fonte vista nele) e através do vidro, contra a referência — ≤ 3 %.
 // Em todas: nenhum quadro com o passe de cópia da tela (`sceneCopy`): 0 leituras dela pelos transmissivos (SC-001).
 // Diagnóstico: `--query dump=1` grava a referência, o motor e a diferença de cada cena (`zz-refraction-*.png`).
 // Para rodar: `npm run smoke -- refraction [--query case=sphere]`. Resultado: `REFRACTION SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
+    AreaLight,
     BoxGeometry,
     Camera,
     createScene,
@@ -179,13 +183,24 @@ interface RefractionScene {
     }[];
     /** As luzes pontuais, direcionais e de foco projetam sombra (padrão: não). */
     readonly shadows?: boolean;
-    /** Luzes de área retangulares, com sombra: o centro, para onde emitem, o eixo da largura, o tamanho e a luminância. */
+    /**
+     * Sem as cáusticas do renderizador: a referência só tem a luz direta, e uma fonte que ilumina uma superfície lisa (a
+     * esfera, que emite também para a placa de vidro acima dela) manda luz ao chão por reflexo, que o motor calcula.
+     */
+    readonly directOnly?: boolean;
+    /**
+     * Luzes de área, com sombra: o centro, para onde emitem, o eixo da largura, a luminância e a forma — o retângulo de
+     * `size` (padrão) ou, com `round`, o disco ou a esfera de raio `radius`.
+     */
     readonly areas?: readonly {
         readonly center: Vec3;
         readonly direction: Vec3;
         readonly right: Vec3;
         readonly size: readonly [number, number];
         readonly luminance: number;
+        readonly round?: { readonly shape: 'disc' | 'sphere'; readonly radius: number };
+        /** Aparece aos raios que a atingem (padrão `true`). */
+        readonly visible?: boolean;
     }[];
     /** Limite do erro por região (padrão 3 %). */
     readonly limit?: number;
@@ -468,6 +483,42 @@ function shadowScenes(
         },
     ];
 }
+
+/**
+ * As cenas da forma da fonte (spec 042, T026): as da fonte vista com um disco ou uma esfera de 30 cm de raio no lugar do
+ * painel. A esfera emite para todo lado: fica abaixo da placa de vidro, como o painel.
+ */
+function shapeScenes(shape: 'disc' | 'sphere'): RefractionScene[] {
+    const round = { shape, radius: 0.3 };
+    // A esfera emite para todo lado e fica à vista direta da câmera, que a referência mostra e o desenho não (ele não
+    // desenha fontes a quem as olha direto): não visível a raios aqui — a fonte vista é a dos casos do painel e do disco.
+    const visible = shape !== 'sphere';
+    return [
+        {
+            ...SOURCE_SEEN,
+            name: `${shape}-light-mirror`,
+            // A esfera: 4 % — a face de pé do anteparo que a corta pelo horizonte recebe 3 % da luz do chão; nela os 16
+            // pontos da integral ficam 2,4 % abaixo e a sombra sorteada soma 1 % (0,0005 de luminância ao todo).
+            ...(shape === 'sphere' ? { limit: 0.04 } : {}),
+            areas: [{ ...SOURCE_STAGE.areas[0], round, visible }],
+        },
+        {
+            ...SOURCE_THROUGH_GLASS,
+            name: `${shape}-light-glass`,
+            directOnly: shape === 'sphere',
+            areas: [
+                {
+                    ...SOURCE_STAGE.areas[0],
+                    center: [0, shape === 'sphere' ? 0.65 : 0.9, 0],
+                    round,
+                    visible,
+                },
+            ],
+        },
+    ];
+}
+
+const SHAPE_LIGHTS: readonly RefractionScene[] = [...shapeScenes('disc'), ...shapeScenes('sphere')];
 
 const SHADOW_EVERYWHERE: readonly RefractionScene[] = [
     ...shadowScenes('directional', { suns: [{ direction: [1, -0.5, 0.2], illuminance: 1.2 }] }),
@@ -922,6 +973,7 @@ function buildEngine(app: Application, scene: RefractionScene, aspect = W / H): 
     // transmissivo ou uma luz de área com sombra.
     if (scene.solids.some((x) => x.mirror !== undefined) && (scene.areas ?? []).length === 0)
         app.world.insert(new RayScene());
+    if (scene.directOnly === true) app.defaults.renderer.caustics.enabled = false;
     const castShadow = scene.shadows === true;
     for (const p of scene.points ?? [])
         app.world.insert(
@@ -954,14 +1006,25 @@ function buildEngine(app: Application, scene: RefractionScene, aspect = W / H): 
         );
     for (const a of scene.areas ?? [])
         app.world.insert(
-            new RectLight({
-                position: [...a.center, 1],
-                direction: [...a.direction, 0],
-                right: [...a.right],
-                size: [...a.size],
-                intensity: a.luminance,
-                castShadow: true,
-            }),
+            a.round === undefined
+                ? new RectLight({
+                      position: [...a.center, 1],
+                      direction: [...a.direction, 0],
+                      right: [...a.right],
+                      size: [...a.size],
+                      intensity: a.luminance,
+                      castShadow: true,
+                      visible: a.visible !== false,
+                  })
+                : new AreaLight({
+                      shape: a.round.shape,
+                      radius: a.round.radius,
+                      position: [...a.center, 1],
+                      direction: [...a.direction, 0],
+                      intensity: a.luminance,
+                      castShadow: true,
+                      visible: a.visible !== false,
+                  }),
         );
     const c = scene.camera;
     const camera = new Camera({
@@ -1193,14 +1256,15 @@ function referenceScene(scene: RefractionScene): { scene: PtScene; camera: PtCam
                 ...(scene.areas ?? []).map((a) => ({
                     kind: 'area' as const,
                     source: {
-                        shape: 'rect' as const,
+                        shape: a.round?.shape ?? ('rect' as const),
                         center: a.center,
                         normal: a.direction,
                         axis: a.right,
-                        a: a.size[0] / 2,
-                        b: a.size[1] / 2,
+                        a: a.round?.radius ?? a.size[0] / 2,
+                        b: a.round === undefined ? a.size[1] / 2 : 0,
                     },
                     radiance: [a.luminance, a.luminance, a.luminance] as Vec3,
+                    visible: a.visible !== false,
                 })),
             ],
         },
@@ -2520,11 +2584,18 @@ async function main(): Promise<void> {
         const { engine } = await compareScene(scene);
         engine.close();
     }
-    for (const scene of [SOURCE_SEEN, SOURCE_THROUGH_GLASS, ...SHADOW_EVERYWHERE]) {
+    for (const scene of [
+        SOURCE_SEEN,
+        SOURCE_THROUGH_GLASS,
+        ...SHAPE_LIGHTS,
+        ...SHADOW_EVERYWHERE,
+    ]) {
         // `case=shadow-everywhere` roda as seis cenas da sombra.
         const wanted =
             only === scene.name
-            || (only === 'shadow-everywhere' && scene.name.startsWith('shadow-'));
+            || (only === 'shadow-everywhere' && scene.name.startsWith('shadow-'))
+            // `case=disc-light` e `case=sphere-light` rodam as duas cenas da forma.
+            || (only !== null && only.endsWith('-light') && scene.name.startsWith(only + '-'));
         if (only !== null && !wanted) continue;
         section(scene.name);
         const { engine } = await compareScene(scene);

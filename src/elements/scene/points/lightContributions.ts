@@ -79,8 +79,8 @@ const poolLights = wgslModule({
 /**
  * As luzes de área retangulares do pool (`RectLight`, spec 011, R19) num laço sobre os slots vivos: a resposta do
  * fechamento com cada lobo integrado sobre o retângulo (`closure_area_eval`), a radiância do painel (a luminância pela
- * cor) com a janela do alcance pelo centro dele, e a sombra e o meio pelos pontos por luz. A parte lisa do especular de
- * uma fonte visível aos raios fica com o reflexo traçado, quando o pipeline o tem (spec 042).
+ * cor) com a janela do alcance pelo centro dele, e a sombra e o meio pelos pontos por luz. A parte lisa do especular
+ * fica com o reflexo traçado, quando o pipeline o tem (spec 042).
  */
 const rectLights = wgslModule({
     name: 'scene_lighting_rect',
@@ -110,9 +110,13 @@ const rectLights = wgslModule({
         if (all(radiance <= vec3f(0.0))) { continue; }
         let normal = normalize(light.direction.xyz);
         let ax = normalize(light.axis.xyz - normal * dot(normal, light.axis.xyz));
-        let rect = ClosureAreaRect(light.position.xyz, ax, cross(normal, ax), normal, light.source.xy);
-        sum += closure_area_eval(c, n, v, p, rect, radiance * light_visibility(i, p, n) * light_transmission(i, p),
-            light_source_visible(light));
+        // A fonte pela forma (spec 042, T029): o retângulo, o disco (o raio nas duas meias medidas) ou a esfera, que
+        // entra como o disco que ela mostra ao ponto.
+        let shape = light_source_shape(light);
+        var rect = ClosureAreaRect(light.position.xyz, ax, cross(normal, ax), normal, light.source.xy, false);
+        if (shape == LIGHT_SHAPE_DISC) { rect.half = vec2f(light.source.x); rect.disc = true; }
+        if (shape == LIGHT_SHAPE_SPHERE) { rect = closure_area_sphere(light.position.xyz, light.source.x, p); }
+        sum += closure_area_eval(c, n, v, p, rect, radiance * light_visibility(i, p, n) * light_transmission(i, p));
     }
     return sum;
 }`,
