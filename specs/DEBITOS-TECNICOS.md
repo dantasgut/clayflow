@@ -672,7 +672,12 @@ morto, tipos, cobertura de documentação, build).
 o código de um registro de ontem (`16412399`) em que passava, e o do antisserrilhado passou duas vezes hoje com o mesmo
 código: é a medida que está mais lenta agora, não o código. Medir de novo com a máquina descansada antes de fechar a fase. Às 04h30 a máquina media cerca de duas vezes mais lento que de manhã (o `globalIllumination`
 inteiro em 919 s contra 443 s) e reprovaram também o `cost` do `antialiasing` (2,18 ms contra 1,5) e, de novo, o
-critério (c) do `drawCulling`.
+critério (c) do `drawCulling`. **Causa achada às 06h50**: uma instância do Chrome aberta
+desde ~21h20 de 26/11 com abas do app (abertas por mim para conferir cenas) ficou viva a noite toda; o servidor do app
+recarrega a página a cada edição de `src`, e a memória presa do sistema chegou a 22 GB, com 100 MB livres e 1,3 GB de
+swap. Às 06h50 o `timing` da névoa dava 14,5 ms e o `refraction` inteiro levava 1937 s (332 s no começo). Nenhuma
+medida de tempo desta madrugada vale; os erros contra a referência não dependem disso. Refazer as medidas de tempo com
+essas abas fechadas.
 
 **O smoke de materiais inteiro parou no relevo da galeria** (2026-11-27): rodado inteiro, o `materials` falhou em
 382 s na família `relevo` da galeria com "o motor não ficou pronto no prazo" (pendentes: os kernels de avaliação das
