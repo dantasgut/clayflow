@@ -186,9 +186,44 @@ fn closure_area_wide(rect: ClosureAreaRect, p: vec3f, alpha: vec2f) -> bool {
     return min(alpha.x, alpha.y) * distance(rect.center, p) > 0.35 * length(rect.half);
 }
 
+// A janela dos pontos de Gauss no retângulo, nas coordenadas dele (xy o centro, zw as meias medidas; zw = 0: nada a
+// integrar): o retângulo inteiro ou, com `clip`, a caixa da parte dele acima do horizonte do lobo (o plano de normal
+// `nb` em `p`). Com o horizonte cortando o retângulo, os pontos espalhados nele inteiro caíam em parte abaixo do
+// horizonte, onde o integrando é zero, e a soma errava (12 % numa face de pé sob o painel); na caixa da parte de cima o
+// corte paralelo a um eixo do retângulo fica exato.
+fn closure_area_window(rect: ClosureAreaRect, p: vec3f, nb: vec3f, clip: bool) -> vec4f {
+    if (!clip) { return vec4f(0.0, 0.0, rect.half); }
+    let h0 = dot(nb, rect.center - p);
+    let g = vec2f(dot(nb, rect.ax), dot(nb, rect.ay));
+    let corners = array<vec2f, 4>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
+    var lo = vec2f(1e30);
+    var hi = vec2f(-1e30);
+    for (var k = 0u; k < 4u; k++) {
+        let a = corners[k] * rect.half;
+        let b = corners[(k + 1u) & 3u] * rect.half;
+        let ha = h0 + dot(g, a);
+        let hb = h0 + dot(g, b);
+        if (ha > 0.0) {
+            lo = min(lo, a);
+            hi = max(hi, a);
+        }
+        if ((ha > 0.0) != (hb > 0.0)) {
+            let cut = mix(a, b, ha / (ha - hb));
+            lo = min(lo, cut);
+            hi = max(hi, cut);
+        }
+    }
+    if (any(hi <= lo)) { return vec4f(0.0); }
+    return vec4f(0.5 * (lo + hi), 0.5 * (hi - lo));
+}
+
 // Resposta do fechamento, para `v`, à luz de um retângulo de radiância uniforme `radiance` (W/(m²·sr), a do lado que
 // emite), no ponto `p` de normal `n`: as mesmas camadas de `closure_eval`, com cada lobo integrado sobre o retângulo.
-fn closure_area_eval(c: Closure, n: vec3f, v: vec3f, p: vec3f, rect: ClosureAreaRect, radiance: vec3f) -> vec3f {
+// `seen`: a fonte aparece aos raios (spec 042). No pipeline com o reflexo traçado (`CLOSURE_TRACED`), a parte lisa dos
+// lobos especulares fica então com o raio refletido, que vê a fonte — somá-la aqui também punha a imagem dela duas vezes
+// no espelho; a fonte que os raios não veem fica inteira aqui.
+fn closure_area_eval(c: Closure, n: vec3f, v: vec3f, p: vec3f, rect: ClosureAreaRect, radiance: vec3f,
+    seen: bool) -> vec3f {
     if (dot(p - rect.center, rect.normal) <= 0.0) { return vec3f(0.0); }
     let nb = closure_lobe_normal(c.normal, n, v);
     let nv = max(dot(nb, v), 1e-4);
@@ -207,10 +242,14 @@ fn closure_area_eval(c: Closure, n: vec3f, v: vec3f, p: vec3f, rect: ClosureArea
     var coat = vec3f(0.0);
     let gauss = array<vec2f, 4>(vec2f(-0.8611363116, 0.3478548451), vec2f(-0.3399810436, 0.6521451549),
         vec2f(0.3399810436, 0.6521451549), vec2f(0.8611363116, 0.3478548451));
-    let quarter = rect.half.x * rect.half.y;
+    // Sem lobo que receba luz de trás (o translúcido da parede fina) nem verniz de outra normal, os pontos ficam na
+    // parte do retângulo acima do horizonte do lobo.
+    let clip = c.translucent_weight <= 0.0 && (!has_coat || dot(nc, nb) > 0.999);
+    let window = closure_area_window(rect, p, nb, clip);
+    let quarter = window.z * window.w;
     for (var i = 0u; i < 4u; i++) {
         for (var j = 0u; j < 4u; j++) {
-            let piece = closure_area_piece(rect, p, vec2f(gauss[i].x, gauss[j].x) * rect.half,
+            let piece = closure_area_piece(rect, p, window.xy + vec2f(gauss[i].x, gauss[j].x) * window.zw,
                 gauss[i].y * gauss[j].y * quarter);
             if (piece.omega <= 0.0) { continue; }
             under += closure_under_lobes(c, nb, v, piece.l) * piece.omega;
@@ -227,12 +266,17 @@ fn closure_area_eval(c: Closure, n: vec3f, v: vec3f, p: vec3f, rect: ClosureArea
             spec = closure_area_lobe(c, rect, p, v, nb, t, frame[2].xy, frame, false);
         }
         spec *= closure_base_boost(c, nv);
+        if (seen) {
+            let a = c.specular_roughness * c.specular_roughness;
+            spec *= 1.0 - (1.0 - a) * closure_traced(closure_base_mirror(c));
+        }
     }
     if (has_coat) {
         if (!coat_wide) {
             coat = closure_area_lobe(c, rect, p, v, nc, closure_default_tangent(nc), vec2f(rc * rc), mat3x3f(), true);
         }
         coat *= closure_coat_boost(c, max(dot(nc, v), 1e-4));
+        if (seen) { coat *= 1.0 - (1.0 - rc * rc) * closure_traced(closure_mirror(c.coat_roughness)); }
     }
 
     let base = spec + closure_under_dielectric(c, nv) * under;

@@ -77,7 +77,8 @@ const poolLights = wgslModule({
 /**
  * As luzes de área retangulares do pool (`RectLight`, spec 011, R19) num laço sobre os slots vivos: a resposta do
  * fechamento com cada lobo integrado sobre o retângulo (`closure_area_eval`), a radiância do painel (a luminância pela
- * cor) com a janela do alcance pelo centro dele, e a sombra e o meio pelos pontos por luz.
+ * cor) com a janela do alcance pelo centro dele, e a sombra e o meio pelos pontos por luz. A parte lisa do especular de
+ * uma fonte visível aos raios fica com o reflexo traçado, quando o pipeline o tem (spec 042).
  */
 const rectLights = wgslModule({
     name: 'scene_lighting_rect',
@@ -88,6 +89,7 @@ const rectLights = wgslModule({
         LIGHT_LIMIT.module,
         lightsResource,
         lightLiveResource,
+        lightIncoming,
         lightVisibilityReady,
         lightTransmissionReady,
     ],
@@ -107,7 +109,8 @@ const rectLights = wgslModule({
         let normal = normalize(light.direction.xyz);
         let ax = normalize(light.axis.xyz - normal * dot(normal, light.axis.xyz));
         let rect = ClosureAreaRect(light.position.xyz, ax, cross(normal, ax), normal, light.source.xy);
-        sum += closure_area_eval(c, n, v, p, rect, radiance * light_visibility(i, p, n) * light_transmission(i, p));
+        sum += closure_area_eval(c, n, v, p, rect, radiance * light_visibility(i, p, n) * light_transmission(i, p),
+            light_source_visible(light));
     }
     return sum;
 }`,

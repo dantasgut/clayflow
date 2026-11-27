@@ -399,8 +399,10 @@ const SOURCE_SEEN: RefractionScene = {
 };
 
 /**
- * O mesmo chão visto através de uma placa de vidro de pé, que não fica entre o painel e o chão medido: a metade direita
- * da imagem (com a sombra do anteparo) pelo vidro, a esquerda direto.
+ * O mesmo chão visto de cima através de uma placa de vidro deitada (a metade direita da imagem, com a sombra do
+ * anteparo; a esquerda direto). O painel fica abaixo da placa: o vidro não está entre ele e nada que se veja — a
+ * referência trata o vidro como opaco para a luz direta (a sombra de vidro sem cáusticas), e o reflexo na face de cima
+ * da placa só vê o escuro.
  */
 const SOURCE_THROUGH_GLASS: RefractionScene = {
     name: 'source-through-glass',
@@ -408,12 +410,12 @@ const SOURCE_THROUGH_GLASS: RefractionScene = {
         ...SOURCE_STAGE.solids,
         {
             id: 10,
-            shape: { kind: 'box', min: [0, 0.05, 0.9], max: [1.2, 0.9, 0.94] },
+            shape: { kind: 'box', min: [0, 1.0, -0.8], max: [1.4, 1.04, 1.2] },
             glass: { ior: 1.5 },
         },
     ],
-    areas: SOURCE_STAGE.areas,
-    camera: { position: [0, 0.7, 1.8], target: [0, 0.2, 0], fovY: 0.7 },
+    areas: [{ ...SOURCE_STAGE.areas[0], center: [0, 0.9, 0] }],
+    camera: { position: [0, 1.9, 1.5], target: [0, 0, 0.1], fovY: 0.7 },
 };
 
 const LENS: RefractionScene = {

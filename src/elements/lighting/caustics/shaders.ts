@@ -12,7 +12,7 @@ import {
     rayVolumeOccupiedReady,
 } from '../../raytrace/points';
 import { lightTransmissionReady } from '../../scene/points/lighting';
-import { LIGHT_LIMIT } from '../../scene/points/lightContributions';
+import { LIGHT_LIMIT, lightIncoming } from '../../scene/points/lightContributions';
 import { lightsResource, timeResource } from '../../scene/resources';
 import { refractionScene } from '../refraction/shaders';
 import causticsCapableSource from '../../gpu/wgsl/caustics/caustics_capable.wgsl?raw';
@@ -169,6 +169,7 @@ export const causticsTrace = wgslModule({
         rayWave,
         LIGHT_LIMIT.module,
         lightsResource,
+        lightIncoming,
         lightTransmissionReady,
         rayScene,
         rayHit,

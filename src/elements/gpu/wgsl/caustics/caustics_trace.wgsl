@@ -626,8 +626,29 @@ fn caustics_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
         let size = vec2f(f32(seg.w), f32(seg.h));
         let uv = cell / size;
         let d = caustics_point_dir(uv);
-        let o = src.position.xyz;
-        let rgb = color * seg.flux;
+        var o = src.position.xyz;
+        var rgb = color * seg.flux;
+        if (src.kind == 3u) {
+            // A luz de área (spec 042): a intensidade na direção do fóton é a luminância pela área que a fonte mostra
+            // (com o cosseno no disco e no retângulo; nada por trás do lado que emite), e o fóton sai de um ponto dela.
+            let shape = light_source_shape(src);
+            let nl = normalize(src.direction.xyz);
+            let facing = select(max(dot(d, nl), 0.0), 1.0, shape == LIGHT_SHAPE_SPHERE);
+            if (facing <= 0.0) { return; }
+            rgb *= light_source_area(src) * facing;
+            if (shape == LIGHT_SHAPE_SPHERE) {
+                o += d * src.source.x;
+            } else {
+                var at = random_seed(RANDOM_STREAM_CAUSTICS, i ^ 0x68E31DA4u, time.frame);
+                let u = vec2f(random_unit(random_next(&at)), random_unit(random_next(&at)));
+                let ax = normalize(src.axis.xyz - nl * dot(nl, src.axis.xyz));
+                var q = (2.0 * u - 1.0) * src.source.xy;
+                if (shape == LIGHT_SHAPE_DISC) {
+                    q = src.source.x * sqrt(u.x) * vec2f(cos(TAU * u.y), sin(TAU * u.y));
+                }
+                o += ax * q.x + cross(nl, ax) * q.y;
+            }
+        }
         caustics_straight(seg.light, o, d, rgb, vec3f(0.0), vec3f(0.0),
             caustics_point_dir(uv + vec2f(1.0 / size.x, 0.0)) - d, caustics_point_dir(uv + vec2f(0.0, 1.0 / size.y)) - d);
         caustics_photon_start(i, seed, o, d, rgb * light_transmission(seg.light, o));
