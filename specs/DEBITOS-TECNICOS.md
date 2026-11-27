@@ -667,6 +667,11 @@ CPU) passou do prazo de 120 s com os 319 arquivos rodando em paralelo e a cobert
 passa em 47 s. O resto da verificação passou (2492 de 2493 testes; lint sem erros, formatação, circulares, código
 morto, tipos, cobertura de documentação, build).
 
+**O smoke de materiais inteiro parou no relevo da galeria** (2026-11-27): rodado inteiro, o `materials` falhou em
+382 s na família `relevo` da galeria com "o motor não ficou pronto no prazo" (pendentes: os kernels de avaliação das
+superfícies com deslocamento ainda compilando). Rodado sozinho (`case=gallery&family=relevo`), passa em 63 s, pronto em
+30 s. Não sei se o inteiro já falhava antes desta sessão; os casos anteriores ao relevo passaram.
+
 **Uma execução do smoke da refração sem resultado** (2026-11-27): rodando em sequência depois do `giNoise` (717 s),
 o `refraction` passou de 11 minutos com o processo da página a mais de 600 % de CPU e terminou sem linha de sucesso nem
 de falha (prazo de 1100 s). Rodado sozinho em seguida, com o mesmo código, passou em 332 s. Não capturei a saída da
