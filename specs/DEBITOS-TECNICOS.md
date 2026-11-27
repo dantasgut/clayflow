@@ -641,10 +641,11 @@ formato (da retomada da 011, PRs #58 e #59) e um teste de estrutura falhando (da
 `6abb2b22`, `2617bf0a`). O caso `glint` do smoke `refraction` também entrou falhando pelo #58 (`e05490e3`); corrigido
 em `293b5511`. **Prática**: a verificação geral inteira antes de todo pedido de integração.
 
-**Smoke dos pontos de extensão falhando** (achado em 2026-11-26, ao conferir o desenho): no `extensionPoints`, o
-caso `surfaces` dá `sphere: estado 62b135d5 ≠ fixture a51e8b55` (o hash dos vértices da esfera paramétrica; os erros de
-raio e de normal passam). Já falha antes das mudanças da 042 na malha adaptativa (conferido com os arquivos de
-`94d94802~1`); não sei desde quando nem por quê. Não regravei a referência.
+**Smoke dos pontos de extensão: a referência da esfera regravada** (2026-11-27). No `extensionPoints`, o caso
+`surfaces` dava `sphere: estado 62b135d5 ≠ fixture a51e8b55`. A causa é o registro `81826739` (011, 2026-11-22): a
+avaliação das superfícies passou pelo caminho com deslocamento (`surface_displaced_at`), que sem deslocamento dá o
+mesmo ponto em valor, não bit a bit, e a referência não foi regravada na época. Os erros de raio e de normal da esfera
+passam e o hash novo é estável. O smoke volta a passar inteiro.
 
 **Smoke do descarte com um critério instável**: no `drawCulling`, o caso (c) (o desenho com o descarte mais barato que
 sem, com 20 mil caixas escondidas) falhou em três execuções de 2026-11-26 no código registrado (0,73 a 2,6 ms contra
@@ -661,9 +662,10 @@ o `refraction` passou de 11 minutos com o processo da página a mais de 600 % de
 de falha (prazo de 1100 s). Rodado sozinho em seguida, com o mesmo código, passou em 332 s. Não capturei a saída da
 execução que travou; não sei se foi o prazo ou a máquina. Se repetir, guardar a saída inteira.
 
-**Smoke do campo dos fluidos quebrado desde 2026-11-22** (achado em 2026-11-26, ao conferir a onda de raios): o caso
-`rays` do `fluidField` lê o alvo do pedido da refração como 8 bytes por texel, e o formato passou a `rgba32uint` (16
-bytes) no registro `dd9ff84c` (011, já integrado) sem o smoke acompanhar — a cópia é rejeitada pela GPU e a medida dá
-"0 pixels". No mesmo smoke falham também `caustics` (borda), `contact` (a água na caixa) e os três tempos (46,8 / 31,8
-/ 30,6 ms contra 45 / 30 / 28): não conferido se já falhavam antes daquele registro. É o smoke da água: não foi
-corrigido aqui.
+**Smoke do campo dos fluidos: dois casos consertados, dois critérios ainda reprovam** (2026-11-27). O caso `rays` lia o
+alvo do pedido da refração como 8 bytes por texel e o formato é `rgba32uint` (16 bytes) desde `dd9ff84c` (011): a
+cópia era rejeitada pela GPU e a medida dava zero. Corrigido no smoke; com isso `rays` e `contact` passam e o erro de
+cópia sumiu. Ainda reprovam: `caustics` (a borda da cáustica com ondulação das partículas: 0,072 p contra o limite de
+0,05 p) e os três tempos da água pelo campo (49,9 / 31,8 / 31,5 ms contra 45 / 30 / 28). A construção do campo passa
+(7,4 a 7,5 ms contra 8,5). Não sei desde quando os dois reprovam: o smoke ficou quebrado no `rays` desde 22/11 e
+ninguém via o resto.

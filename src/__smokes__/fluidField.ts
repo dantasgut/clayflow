@@ -310,17 +310,22 @@ async function read(app: Application, descId: string): Promise<ArrayBuffer> {
     return readSpec(app, spec, descId);
 }
 
-/** Lê uma textura de 32 bits por texel (`r32float`/`r32uint`) de volta. */
+/** Bytes de um texel do pedido da refração (`REFRACTION_REQUEST_FORMAT`, `rgba32uint`). */
+const REQUEST_TEXEL_BYTES = 16;
+
 /**
  * O pedido da refração do último quadro (spec 034, T065f): por pixel, a distância da câmera até a interface mais
  * próxima (a superfície da água, sem vidro nestas cenas) e as marcas (bit 0: há pedido) — o que a câmera vê da água,
- * achado pelo ponto `ray_volume_hit` como os raios do traçado.
+ * achado pelo ponto `ray_volume_hit` como os raios do traçado. O alvo é `rgba32uint`: quatro palavras por pixel (`texel`),
+ * a distância na primeira (os bits de um f32) e as marcas na segunda.
  */
-async function readRequest(app: Application): Promise<{ words: Uint32Array; stride: number }> {
+async function readRequest(
+    app: Application,
+): Promise<{ words: Uint32Array; stride: number; texel: number }> {
     const texture = app.resources.textureOf(app.defaults.renderer.refractionResource, 'request');
     if (texture === undefined) throw new Error('pedido da refração não alocado');
     const { width, height } = texture;
-    const bytesPerRow = Math.ceil((width * 8) / 256) * 256;
+    const bytesPerRow = Math.ceil((width * REQUEST_TEXEL_BYTES) / 256) * 256;
     const staging = app.core.create<StagingBufferSpec>({
         kind: 'buffer',
         subkind: 'staging',
@@ -336,7 +341,11 @@ async function readRequest(app: Application): Promise<{ words: Uint32Array; stri
     app.core.submit();
     const data = await app.core.readback(staging);
     app.core.destroy(staging);
-    return { words: new Uint32Array(data), stride: bytesPerRow / 4 };
+    return {
+        words: new Uint32Array(data),
+        stride: bytesPerRow / 4,
+        texel: REQUEST_TEXEL_BYTES / 4,
+    };
 }
 
 /** O raio (unitário) do centro do pixel (px, py) da câmera de 45° em `eye` olhando `target`, com o y para cima. */
@@ -600,7 +609,7 @@ async function caseRays(): Promise<void> {
     const depthErrors: number[] = [];
     for (let py = 4; py < H; py += 8)
         for (let px = 4; px < W; px += 8) {
-            const k = py * request.stride + 2 * px;
+            const k = py * request.stride + request.texel * px;
             if ((request.words[k + 1]! & 1) === 0) continue;
             const ref = marchField(grid, BALL_EYE, ray(px, py), 5);
             if (ref === null) continue;
@@ -925,7 +934,7 @@ async function caseContact(): Promise<void> {
             const d = Math.hypot(dx, dy);
             if (d === 0 || !ring(d)) continue;
             inRing++;
-            if ((request.words[y * request.stride + 2 * x + 1]! & 1) !== 0) wet++;
+            if ((request.words[y * request.stride + request.texel * x + 1]! & 1) !== 0) wet++;
         }
     log(
         `contact: anel em volta da caixa ${inRing} px, com água ${((wet / Math.max(1, inRing)) * 100).toFixed(1)} %`,
