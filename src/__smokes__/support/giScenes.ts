@@ -21,6 +21,7 @@ import {
     createScene,
     DirectionalLight,
     MaterialFunction,
+    RectLight,
     StandardMaterial,
     Transform,
     type AntialiasingMode,
@@ -59,6 +60,16 @@ export interface GiScene {
     readonly slabs: readonly Slab[];
     /** O sol (direção de propagação e iluminância); sem ele, a cena só tem as placas emissoras. */
     readonly sun?: { readonly direction: Vec3; readonly illuminance: number };
+    /** Um painel de luz (luz de área retangular, com sombra): o centro, para onde emite, o eixo da largura e a luminância. */
+    readonly panel?: {
+        readonly center: Vec3;
+        readonly direction: Vec3;
+        readonly right: Vec3;
+        readonly size: readonly [number, number];
+        readonly luminance: Vec3;
+        /** Aparece nos raios que a atingem (padrão `true`). */
+        readonly visible?: boolean;
+    };
     readonly camera: { readonly position: Vec3; readonly target: Vec3; readonly fovY: number };
     /** Regiões medidas (id → nome). */
     readonly regions: ReadonlyMap<number, string>;
@@ -127,6 +138,27 @@ export function emissiveCornell(): GiScene {
                 emission: [40, 38, 34],
             },
         ],
+        camera: CORNELL_CAMERA,
+        probeCenter: [0, 1, 0],
+        regions: CORNELL_REGIONS,
+    };
+}
+
+/**
+ * Caixa de Cornell sem sol, iluminada por uma luz de área de 1,2 m sob o teto (spec 042): um painel declarado como luz,
+ * não como material emissor, grande diante das distâncias da caixa — pelo centro dele a luz nas paredes e nos blocos
+ * sai diferente da amostrada pela área.
+ */
+export function panelCornell(): GiScene {
+    return {
+        slabs: cornellSlabs(),
+        panel: {
+            center: [0, 1.9, 0],
+            direction: [0, -1, 0],
+            right: [1, 0, 0],
+            size: [1.2, 1.2],
+            luminance: [8, 7.6, 6.8],
+        },
         camera: CORNELL_CAMERA,
         probeCenter: [0, 1, 0],
         regions: CORNELL_REGIONS,
@@ -321,6 +353,23 @@ export function buildGiScene(
                   shadow: { size: [2048, 2048] },
               });
     if (sun !== undefined) app.world.insert(sun);
+    const panel = scene.panel;
+    if (panel !== undefined) {
+        // A luminância é a cor (pela maior componente) vezes a intensidade.
+        const peak = Math.max(...panel.luminance);
+        app.world.insert(
+            new RectLight({
+                position: [...panel.center, 1],
+                direction: [...panel.direction, 0],
+                right: [...panel.right],
+                size: [...panel.size],
+                color: [...panel.luminance.map((v) => v / peak), 1],
+                intensity: peak,
+                castShadow: true,
+                visible: panel.visible !== false,
+            }),
+        );
+    }
     if (scene.sky === true && sun !== undefined)
         app.world.insert(new Sky({ sun, sunDisk: false, night: [0, 0, 0] }));
     // Sem o céu, o ambiente da referência é preto: o hemisfério dos estágios padrão (que, com a iluminação global, fica
@@ -360,7 +409,7 @@ export function pathTracedScene(scene: GiScene): { scene: PtScene; camera: PtCam
         scene.sky === true && toSun !== undefined
             ? sunTransmittance(atm, SKY_ALTITUDE, toSun)
             : [1, 1, 1];
-    const lights: PtScene['lights'] =
+    const lights: NonNullable<PtScene['lights']>[number][] =
         sun === undefined || direction === undefined
             ? []
             : [
@@ -372,6 +421,21 @@ export function pathTracedScene(scene: GiScene): { scene: PtScene; camera: PtCam
               ];
     const skyTable =
         scene.sky === true && toSun !== undefined ? skyTableOf(toSun, sun!.illuminance) : undefined;
+    const panel = scene.panel;
+    if (panel !== undefined)
+        lights.push({
+            kind: 'area',
+            source: {
+                shape: 'rect',
+                center: panel.center,
+                normal: panel.direction,
+                axis: panel.right,
+                a: panel.size[0] / 2,
+                b: panel.size[1] / 2,
+            },
+            radiance: panel.luminance,
+            visible: panel.visible !== false,
+        });
     return {
         scene: { objects, lights, ...(skyTable !== undefined ? { skyTable } : {}) },
         camera: {

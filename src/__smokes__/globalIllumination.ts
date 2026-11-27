@@ -10,6 +10,9 @@
 //     iluminação global.
 //   - emissive: a mesma caixa sem sol, iluminada por um painel emissor — o emissivo ilumina o cômodo como na referência
 //     (≤ 10 % por região).
+//   - area-by-area (spec 042, SC-001): a mesma caixa iluminada por uma luz de área retangular (o painel declarado como
+//     luz, não como material), de 1,2 m: a luz rebatida com a fonte amostrada pela área nos acertos, contra a referência
+//     (≤ 5 % por região; pelo centro do painel os blocos ficam a 10 %).
 //   - window: cômodo fechado com uma janela sob o céu físico e o sol entrando por ela — ≤ 10 % por região, nenhuma
 //     parede preta, o canto côncavo contra o chão aberto na proporção da referência.
 //   - skyfloor: chão aberto sob o céu físico — a luz do céu nos acertos contra a mesma atmosfera na referência.
@@ -36,6 +39,7 @@ import {
     cornellBox,
     darkCornell,
     emissiveCornell,
+    panelCornell,
     FURNACE,
     giApp,
     pathTracedScene,
@@ -295,6 +299,11 @@ async function compareScene(
     spp: number,
     tolerance: number,
     extra?: (engine: HdrImage, ref: PtImage) => void,
+    /**
+     * A luz direta tem sorteio (a sombra da luz de área: 4 raios por quadro, filtrada no tempo): duas imagens da mesma
+     * luz direta diferem por ruído na penumbra, pixel a pixel. O "só soma" é conferido então pela média de cada região.
+     */
+    sampledDirect = false,
 ): Promise<void> {
     const { indirect: engine, total, direct } = await engineIndirect(scene, size);
     const pt = pathTracedScene(scene);
@@ -330,6 +339,29 @@ async function compareScene(
     // Só soma: nenhuma região fica mais escura com a iluminação global — até a precisão do alvo da cena (meio-float: 11
     // bits de mantissa, 2⁻¹⁰ do valor; spec 041, R21: o ar perto da câmera no céu da janela vem dos froxels, e as duas
     // montagens arredondam diferente — 8 nits a 10 952, um passo do meio-float ali).
+    // Valores não finitos não entram em comparação nenhuma (toda comparação com eles é falsa): contados à parte.
+    const broken = (img: HdrImage): { count: number; at: number } => {
+        let count = 0;
+        let at = -1;
+        img.data.forEach((v, k) => {
+            if (k % 4 !== 3 && !Number.isFinite(v)) {
+                count++;
+                if (at < 0) at = k;
+            }
+        });
+        return { count, at };
+    };
+    for (const [what, img] of [
+        ['com a iluminação global', total],
+        ['sem a iluminação global', direct],
+    ] as const) {
+        const b = broken(img);
+        if (b.count > 0)
+            log(
+                `${name}: ${b.count} valores não finitos ${what} (o primeiro no pixel ${Math.floor(b.at / 4) % img.width}, ${Math.floor(b.at / 4 / img.width)})`,
+            );
+        check(b.count === 0, `${name}: ${b.count} valores não finitos ${what}`);
+    }
     let darkest = 0;
     let darkAt = 0;
     total.data.forEach((v, k) => {
@@ -341,12 +373,24 @@ async function compareScene(
     log(
         `${name}: maior queda com a iluminação global ${darkest.toExponential(2)} (pixel ${Math.floor(darkAt / 4) % total.width}, ${Math.floor(darkAt / 4 / total.width)}: direta ${direct.data[darkAt]!.toFixed(4)}, total ${total.data[darkAt]!.toFixed(4)})`,
     );
-    check(
-        [...total.data].every(
-            (v, k) => k % 4 === 3 || v >= direct.data[k]! - Math.max(1e-3, direct.data[k]! / 1024),
-        ),
-        `${name}: alguma superfície ficou mais escura com a iluminação global`,
-    );
+    if (sampledDirect) {
+        const lit = regionPairs(total, ref, scene.regions);
+        const plain = regionPairs(direct, ref, scene.regions);
+        for (const [id, e] of lit) {
+            const before = lum(plain.get(id)!.engine);
+            check(
+                lum(e.engine) >= before * (1 - 1 / 1024),
+                `${name}: ${scene.regions.get(id)} ficou mais escura com a iluminação global (${lum(e.engine).toFixed(4)} < ${before.toFixed(4)})`,
+            );
+        }
+    } else
+        check(
+            [...total.data].every(
+                (v, k) =>
+                    k % 4 === 3 || v >= direct.data[k]! - Math.max(1e-3, direct.data[k]! / 1024),
+            ),
+            `${name}: alguma superfície ficou mais escura com a iluminação global`,
+        );
     if (extra !== undefined) extra(engine, ref);
 }
 
@@ -1250,6 +1294,17 @@ const CASES: Record<string, () => Promise<void>> = {
             512,
             0.1,
             cornellTint('emissive', 0.1),
+        ),
+    'area-by-area': () =>
+        compareScene(
+            'area-by-area',
+            panelCornell(),
+            { width: 640, height: 480 },
+            512,
+            // 5 %: pelo centro do painel (antes da 042) os blocos ficam a 9,9 % e 6,0 %; o painel emissor fecha a 1,7 %.
+            0.05,
+            cornellTint('area-by-area', 0.1),
+            true,
         ),
     window: () =>
         compareScene('window', windowRoom(), { width: 640, height: 480 }, 512, 0.1, windowChecks),
