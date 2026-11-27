@@ -203,8 +203,9 @@ fn light_source_luminance(light: Light) -> vec3f {
 const LIGHT_SOURCES_SEEN_LIMIT: u32 = 256u;
 
 /**
- * A luminância das fontes de área visíveis aos raios que o trecho `(o, d)` (unitário) atinge antes de `tmax`, entre os
- * `count` primeiros slots do pool (spec 042, G3 e G4): a fonte vista por um raio — de frente, no disco e no retângulo; a
+ * A luminância das fontes com tamanho visíveis aos raios (as de área; a pontual e a de foco com raio) que o trecho
+ * `(o, d)` (unitário) atinge antes de `tmax`, entre os `count` primeiros slots do pool (spec 042, G3 e G4): a fonte vista
+ * por um raio — de frente, no disco e no retângulo; a
  * fonte não é geometria e não tapa o que está atrás dela, e quem chama limita `tmax` ao acerto do raio (a geometria tapa
  * a fonte). A direcional com disco (o sol) não entra aqui: é do ambiente dos raios (`scene_environment`).
  */
@@ -214,8 +215,17 @@ fn light_sources_seen(o: vec3f, d: vec3f, tmax: f32, count: u32) -> vec3f {
     for (var i = 0u; i < LIGHT_SOURCES_SEEN_LIMIT; i++) {
         if (i >= n) { break; }
         let light = lights[i];
-        if (light.kind != 3u || !light_source_visible(light)) { continue; }
-        if (light_source_hit(light, o, d, tmax) >= 0.0) { sum += light_source_luminance(light); }
+        if (light.kind == 0u || !light_source_visible(light)) { continue; }
+        if (light_source_hit(light, o, d, tmax) < 0.0) { continue; }
+        if (light.kind == 3u) {
+            sum += light_source_luminance(light);
+        } else {
+            // A pontual e a de foco com raio: a esfera de intensidade I (cd) tem a luminância I / (π r²); a de foco,
+            // com a transição dos cones na direção de quem a vê.
+            var seen = light.color.rgb * light.intensity / (PI * light.source.x * light.source.x);
+            if (light.kind == 2u) { seen *= light_source_cone(light, d); }
+            sum += seen;
+        }
     }
     return sum;
 }

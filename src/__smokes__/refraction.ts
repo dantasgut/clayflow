@@ -51,6 +51,9 @@
 //   - source-seen, source-through-glass (spec 042, SC-001): um painel de luz sobre um chão difuso com um anteparo; a
 //     luz e a penumbra no chão vistas direto e num espelho (`source-seen`: o painel também aparece no espelho) e
 //     através de uma placa de vidro (`source-through-glass`), contra a referência com a fonte amostrada pela área — ≤ 3 %.
+//   - shadow-everywhere (spec 042, T082): a sombra do anteparo no chão para a direcional, a pontual e a de foco (a de
+//     área é a dos dois casos acima), vista direto e num espelho (`shadow-<tipo>-mirror`) e através de uma placa de vidro
+//     (`shadow-<tipo>-glass`), contra a referência — ≤ 3 % por região e por quadrante.
 // Em todas: nenhum quadro com o passe de cópia da tela (`sceneCopy`): 0 leituras dela pelos transmissivos (SC-001).
 // Diagnóstico: `--query dump=1` grava a referência, o motor e a diferença de cada cena (`zz-refraction-*.png`).
 // Para rodar: `npm run smoke -- refraction [--query case=sphere]`. Resultado: `REFRACTION SMOKE PASSED` ou `FAIL: …`.
@@ -63,7 +66,9 @@ import {
     GlobalIllumination,
     PlaneGeometry,
     PointLight,
+    RayScene,
     RectLight,
+    SpotLight,
     FluidBody,
     ParticlePhysics,
     SphereGeometry,
@@ -162,6 +167,18 @@ interface RefractionScene {
     readonly camera: { readonly position: Vec3; readonly target: Vec3; readonly fovY: number };
     /** Luzes pontuais (posição, candela). */
     readonly points?: readonly { readonly position: Vec3; readonly intensity: number }[];
+    /** Luzes direcionais (direção de propagação, lux). */
+    readonly suns?: readonly { readonly direction: Vec3; readonly illuminance: number }[];
+    /** Luzes de foco (candela no eixo; os cones em radianos). */
+    readonly spots?: readonly {
+        readonly position: Vec3;
+        readonly direction: Vec3;
+        readonly intensity: number;
+        readonly innerCone: number;
+        readonly outerCone: number;
+    }[];
+    /** As luzes pontuais, direcionais e de foco projetam sombra (padrão: não). */
+    readonly shadows?: boolean;
     /** Luzes de área retangulares, com sombra: o centro, para onde emitem, o eixo da largura, o tamanho e a luminância. */
     readonly areas?: readonly {
         readonly center: Vec3;
@@ -424,6 +441,49 @@ const SOURCE_THROUGH_GLASS: RefractionScene = {
     areas: [{ ...SOURCE_STAGE.areas[0], center: [0, 0.9, 0] }],
     camera: { position: [0, 1.9, 1.5], target: [0, 0, 0.1], fovY: 0.7 },
 };
+
+/**
+ * As cenas da sombra em todo lugar (spec 042, T082): o palco das cenas da fonte vista com a luz `light` no lugar do
+ * painel, com sombra — vista direto e num espelho (`mirror`) e de cima através da placa de vidro (`glass`). As luzes
+ * ficam abaixo da placa ou entram de lado: o vidro não fica entre a luz e nada que se veja.
+ */
+function shadowScenes(
+    kind: string,
+    light: Pick<RefractionScene, 'points' | 'suns' | 'spots'>,
+): RefractionScene[] {
+    return [
+        {
+            name: `shadow-${kind}-mirror`,
+            solids: SOURCE_SEEN.solids,
+            camera: SOURCE_SEEN.camera,
+            shadows: true,
+            ...light,
+        },
+        {
+            name: `shadow-${kind}-glass`,
+            solids: SOURCE_THROUGH_GLASS.solids,
+            camera: SOURCE_THROUGH_GLASS.camera,
+            shadows: true,
+            ...light,
+        },
+    ];
+}
+
+const SHADOW_EVERYWHERE: readonly RefractionScene[] = [
+    ...shadowScenes('directional', { suns: [{ direction: [1, -0.5, 0.2], illuminance: 1.2 }] }),
+    ...shadowScenes('point', { points: [{ position: [-0.2, 0.9, 0.1], intensity: 1 }] }),
+    ...shadowScenes('spot', {
+        spots: [
+            {
+                position: [-0.3, 0.9, 0.2],
+                direction: [0.45, -0.85, -0.25],
+                intensity: 1.5,
+                innerCone: 0.7,
+                outerCone: 1.0,
+            },
+        ],
+    }),
+];
 
 const LENS: RefractionScene = {
     name: 'lens',
@@ -858,9 +918,39 @@ function buildEngine(app: Application, scene: RefractionScene, aspect = W / H): 
                 .add(materialOf(s)),
         );
     }
+    // O espelho pede a estrutura de raios para o reflexo traçado; ela só entra sozinha com a luz rebatida, um
+    // transmissivo ou uma luz de área com sombra.
+    if (scene.solids.some((x) => x.mirror !== undefined) && (scene.areas ?? []).length === 0)
+        app.world.insert(new RayScene());
+    const castShadow = scene.shadows === true;
     for (const p of scene.points ?? [])
         app.world.insert(
-            new PointLight({ position: [...p.position, 1], intensity: p.intensity, range: 0 }),
+            new PointLight({
+                position: [...p.position, 1],
+                intensity: p.intensity,
+                range: 0,
+                castShadow,
+            }),
+        );
+    for (const sun of scene.suns ?? [])
+        app.world.insert(
+            new DirectionalLight({
+                direction: [...sun.direction, 0],
+                intensity: sun.illuminance,
+                castShadow,
+            }),
+        );
+    for (const spot of scene.spots ?? [])
+        app.world.insert(
+            new SpotLight({
+                position: [...spot.position, 1],
+                direction: [...spot.direction, 0],
+                intensity: spot.intensity,
+                range: 0,
+                innerCone: spot.innerCone,
+                outerCone: spot.outerCone,
+                castShadow,
+            }),
         );
     for (const a of scene.areas ?? [])
         app.world.insert(
@@ -1086,6 +1176,19 @@ function referenceScene(scene: RefractionScene): { scene: PtScene; camera: PtCam
                     kind: 'point' as const,
                     position: p.position,
                     intensity: [p.intensity, p.intensity, p.intensity] as Vec3,
+                })),
+                ...(scene.suns ?? []).map((sun) => ({
+                    kind: 'directional' as const,
+                    direction: sun.direction,
+                    illuminance: [sun.illuminance, sun.illuminance, sun.illuminance] as Vec3,
+                })),
+                ...(scene.spots ?? []).map((spot) => ({
+                    kind: 'spot' as const,
+                    position: spot.position,
+                    direction: spot.direction,
+                    intensity: [spot.intensity, spot.intensity, spot.intensity] as Vec3,
+                    innerCone: spot.innerCone,
+                    outerCone: spot.outerCone,
                 })),
                 ...(scene.areas ?? []).map((a) => ({
                     kind: 'area' as const,
@@ -2417,8 +2520,12 @@ async function main(): Promise<void> {
         const { engine } = await compareScene(scene);
         engine.close();
     }
-    for (const scene of [SOURCE_SEEN, SOURCE_THROUGH_GLASS]) {
-        if (only !== null && only !== scene.name) continue;
+    for (const scene of [SOURCE_SEEN, SOURCE_THROUGH_GLASS, ...SHADOW_EVERYWHERE]) {
+        // `case=shadow-everywhere` roda as seis cenas da sombra.
+        const wanted =
+            only === scene.name
+            || (only === 'shadow-everywhere' && scene.name.startsWith('shadow-'));
+        if (only !== null && !wanted) continue;
         section(scene.name);
         const { engine } = await compareScene(scene);
         engine.close();

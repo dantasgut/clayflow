@@ -68,7 +68,9 @@ const poolLights = wgslModule({
         let inc = light_incoming(lights[i], p);
         if (all(inc.radiance <= vec3f(0.0))) { continue; }
         let radiance = inc.radiance * light_visibility(i, p, n) * light_transmission(i, p);
-        sum = sum + closure_eval(c, n, v, inc.l, radiance);
+        // A pontual e a de foco: a parte lisa do especular é do raio refletido, onde ele existe. A direcional fica
+        // inteira aqui até o disco dela entrar no ambiente dos raios (T031).
+        sum = sum + closure_eval_source(c, n, v, inc.l, radiance, lights[i].kind != 0u);
     }
     return sum;
 }`,

@@ -185,6 +185,15 @@ export type PtLight =
     | { readonly kind: 'directional'; readonly direction: Vec3; readonly illuminance: Vec3 }
     | { readonly kind: 'point'; readonly position: Vec3; readonly intensity: Vec3 }
     | {
+          /** De foco (candela no eixo): a transição entre os cones (rad) como a do motor, t² com t linear no cosseno. */
+          readonly kind: 'spot';
+          readonly position: Vec3;
+          readonly direction: Vec3;
+          readonly intensity: Vec3;
+          readonly innerCone: number;
+          readonly outerCone: number;
+      }
+    | {
           readonly kind: 'area';
           readonly source: SourceShape;
           readonly radiance: Vec3;
@@ -841,6 +850,16 @@ function directLight(
             dist = length(dv);
             l = scale(dv, 1 / dist);
             radiance = scale(light.intensity, 1 / (dist * dist));
+            if (light.kind === 'spot') {
+                const cosIn = Math.cos(light.innerCone);
+                const cosOut = Math.cos(light.outerCone);
+                const along = dot(scale(l, -1), normalize(light.direction));
+                const t = Math.min(
+                    1,
+                    Math.max(0, (along - cosOut) / Math.max(cosIn - cosOut, 1e-4)),
+                );
+                radiance = scale(radiance, t * t);
+            }
         }
         if (surfaceNormal !== null && dot(surfaceNormal, l) <= 0) continue;
         const origin = surfaceNormal === null ? p : add(p, scale(surfaceNormal, EPS * 10));

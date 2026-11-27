@@ -677,7 +677,9 @@ critério (c) do `drawCulling`.
 **O smoke de materiais inteiro parou no relevo da galeria** (2026-11-27): rodado inteiro, o `materials` falhou em
 382 s na família `relevo` da galeria com "o motor não ficou pronto no prazo" (pendentes: os kernels de avaliação das
 superfícies com deslocamento ainda compilando). Rodado sozinho (`case=gallery&family=relevo`), passa em 63 s, pronto em
-30 s. Não sei se o inteiro já falhava antes desta sessão; os casos anteriores ao relevo passaram.
+30 s. Não sei se o inteiro já falhava antes desta sessão; os casos anteriores ao relevo passaram. Repetiu às 05h40 (612 s): além dos kernels das superfícies, ficaram pendentes os
+do acerto da luz rebatida (`ProbeFlow/gi:hit_shade`). As famílias da galeria depois do relevo não rodam quando ele
+falha.
 
 **Uma execução do smoke da refração sem resultado** (2026-11-27): rodando em sequência depois do `giNoise` (717 s),
 o `refraction` passou de 11 minutos com o processo da página a mais de 600 % de CPU e terminou sem linha de sucesso nem

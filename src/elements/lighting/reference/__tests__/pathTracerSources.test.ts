@@ -119,6 +119,39 @@ describe('traçador de referência — a luz de área (spec 042, T017)', () => {
             expect(Math.abs(l[c]! / (((1 - r) / (1 + r)) * L[c]!) - 1)).toBeLessThan(0.015);
     });
 
+    it('luz de foco: a candela do eixo pelo inverso do quadrado, com a transição t² entre os cones', () => {
+        const spot = (innerCone: number, outerCone: number): PtScene => ({
+            objects: [FLOOR],
+            lights: [
+                {
+                    kind: 'spot',
+                    position: [0, 2, 0],
+                    direction: [0, -1, 0],
+                    intensity: [100, 100, 100],
+                    innerCone,
+                    outerCone,
+                },
+            ],
+        });
+        // No eixo (o ponto sob a luz, a 2 m): albedo/π · I / d².
+        const axis = radianceAt(spot(0.3, 0.5), [0.5, 0.5, 0], [-1, -1, 0], opts(1));
+        expect(axis[0]).toBeCloseTo((1 / Math.PI) * (100 / 4), 9);
+        // A 0,4 rad do eixo, entre os cones de 0,3 e 0,5: t = (cos 0,4 − cos 0,5) / (cos 0,3 − cos 0,5).
+        const x = 2 * Math.tan(0.4);
+        const d2 = 4 + x * x;
+        const t = (Math.cos(0.4) - Math.cos(0.5)) / (Math.cos(0.3) - Math.cos(0.5));
+        const mid = radianceAt(spot(0.3, 0.5), [x + 0.5, 0.5, 0], [-1, -1, 0], opts(1));
+        expect(mid[0]).toBeCloseTo((1 / Math.PI) * (100 / d2) * Math.cos(0.4) * t * t, 9);
+        // Fora do cone externo: nada.
+        const out = radianceAt(
+            spot(0.3, 0.5),
+            [2 * Math.tan(0.6) + 0.5, 0.5, 0],
+            [-1, -1, 0],
+            opts(1),
+        );
+        expect(out[0]).toBe(0);
+    });
+
     it('sem contar duas vezes: o rebatimento difuso que atinge a fonte não soma a luminância de novo', () => {
         // Só o chão e o painel: com um rebatimento, o raio rebatido ou escapa ou atinge o painel, já amostrado.
         const direct = radianceAt(lit([FLOOR]), [0.5, 0.5, 0], [-1, -1, 0], opts(2000, 0));

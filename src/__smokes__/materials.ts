@@ -2250,7 +2250,7 @@ interface GalleryShot {
 
 /**
  * Parede vertical em z = `z` voltada para a câmera, com o material do grafo dado: neutra (o fundo) ou xadrez (atrás do
- * vidro) — o padrão é material.
+ * vidro) — o padrão é material. Não projeta sombra (`castsShadow` falso).
  */
 function galleryWall(
     app: Application,
@@ -2258,9 +2258,13 @@ function galleryWall(
     size: readonly [number, number],
     fn: MaterialFunction,
 ): void {
+    // A parede é cenário e não projeta sombra: a contraluz das galerias vem de trás dela. Antes da spec 042 (T084) isso
+    // acontecia por acaso — as páginas de sombra não desenhavam a face de trás de um plano de uma face.
+    const backdrop = new StandardMaterial();
+    backdrop.castsShadow = false;
     app.world.insert(
         new PlaneGeometry({ size: [...size] })
-            .add(new StandardMaterial())
+            .add(backdrop)
             .add(
                 new Transform({
                     position: [...center, 1],
