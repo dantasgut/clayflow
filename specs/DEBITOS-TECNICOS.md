@@ -661,6 +661,12 @@ hierarquia de cima com 10 mil instâncias mede de 0,26 a 0,34 ms contra o limite
 triângulos chegou a 1,005 ms contra 1 ms. Em 13 execuções seguidas, 6 reprovaram; com o código de antes da conversão da
 estrutura de raios, 2 de 6 (0,315 e 0,318 ms). A variação é da medida, não da mudança; os limites não foram mexidos.
 
+**Um teste de unidade estoura o prazo na bateria com cobertura** (2026-11-27): na `npm run ci`, o caso "a base da
+torre de 10 km" de `src/elements/media/clouds/reference/__tests__/cloudWeather.test.ts` (a referência das nuvens na
+CPU) passou do prazo de 120 s com os 319 arquivos rodando em paralelo e a cobertura ligada; sozinho, o arquivo inteiro
+passa em 47 s. O resto da verificação passou (2492 de 2493 testes; lint sem erros, formatação, circulares, código
+morto, tipos, cobertura de documentação, build).
+
 **Uma execução do smoke da refração sem resultado** (2026-11-27): rodando em sequência depois do `giNoise` (717 s),
 o `refraction` passou de 11 minutos com o processo da página a mais de 600 % de CPU e terminou sem linha de sucesso nem
 de falha (prazo de 1100 s). Rodado sozinho em seguida, com o mesmo código, passou em 332 s. Não capturei a saída da

@@ -22,9 +22,7 @@ fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) ->
  * 042). A regra do projeto é nada na CPU por quadro: esta lista só pode encolher. Cada entrada sai quando o dado passa
  * a ser calculado na GPU ou escrito por evento; entrada nova faz o teste falhar.
  */
-const KNOWN_PER_FRAME_WRITES: readonly string[] = [
-    'time:Time',
-];
+const KNOWN_PER_FRAME_WRITES: readonly string[] = ['time:Time'];
 
 /** Os buffers escritos pela CPU em algum de `frames` quadros seguidos de uma cena parada, depois do aquecimento. */
 async function writtenPerFrame(frames: number): Promise<string[]> {
