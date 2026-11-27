@@ -667,6 +667,11 @@ CPU) passou do prazo de 120 s com os 319 arquivos rodando em paralelo e a cobert
 passa em 47 s. O resto da verificação passou (2492 de 2493 testes; lint sem erros, formatação, circulares, código
 morto, tipos, cobertura de documentação, build).
 
+**Dois critérios de tempo reprovam com a máquina há horas sob carga** (2026-11-27, 02h50): o `timing` do smoke `fog`
+(1,50 a 1,64 ms contra 1,05) e o `presentCost` do `antialiasing` (0,334 ms contra 0,3). O da névoa dá o mesmo valor com
+o código de um registro de ontem (`16412399`) em que passava, e o do antisserrilhado passou duas vezes hoje com o mesmo
+código: é a medida que está mais lenta agora, não o código. Medir de novo com a máquina descansada antes de fechar a fase.
+
 **O smoke de materiais inteiro parou no relevo da galeria** (2026-11-27): rodado inteiro, o `materials` falhou em
 382 s na família `relevo` da galeria com "o motor não ficou pronto no prazo" (pendentes: os kernels de avaliação das
 superfícies com deslocamento ainda compilando). Rodado sozinho (`case=gallery&family=relevo`), passa em 63 s, pronto em

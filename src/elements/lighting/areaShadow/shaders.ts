@@ -200,6 +200,8 @@ export const areaShadowRead = wgslModule({
     requires: [
         activeCameraResource,
         viewSpace,
+        random,
+        timeResource,
         camerasResource,
         lightsResource,
         lightIncoming,

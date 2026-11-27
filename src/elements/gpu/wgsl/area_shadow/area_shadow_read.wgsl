@@ -2,9 +2,11 @@
 // que o `AreaShadowFlow` calculou no quadro anterior. O ponto de mundo volta à tela daquele quadro (a vista-projeção de
 // antes) e os quatro texels em volta entram pelo peso bilinear, só os do mesmo ponto da superfície (o plano da normal
 // `n` e a distância): a sombra de um ponto parado não depende do quadro, então a leitura não fica atrás da câmera. Sem
-// texel que valha (o que acabou de aparecer, o primeiro quadro), um raio ao centro da fonte. A luz sem sombra (o canal
-// em `cones.z`: 0), 1.
-// Requer: view_space, cameras, lights, ray_scene, area_shadow, area_shadow_output, area_shadow_point.
+// texel que valha (o que acabou de aparecer, o primeiro quadro, o ponto no ar da névoa), um raio a um ponto da fonte
+// sorteado pelo ponto e pelo quadro (spec 042: a média dos quadros é a fração da fonte que se vê, não a sombra dura do
+// centro dela). A luz sem sombra (o canal em `cones.z`: 0), 1.
+// Requer: view_space, random, time, cameras, lights, light_source_point, ray_scene, area_shadow, area_shadow_output,
+// area_shadow_point.
 
 fn light_visibility(light: u32, p: vec3f, n: vec3f) -> f32 {
     let emitter = lights[light];
@@ -35,9 +37,10 @@ fn light_visibility(light: u32, p: vec3f, n: vec3f) -> f32 {
         }
     }
     if (weight > 0.0) { return sum / weight; }
-    let to = emitter.position.xyz - p;
-    let reach = length(to);
-    if (reach <= 0.0) { return 1.0; }
+    var state = random_seed(RANDOM_STREAM_USER + 29u + light, bitcast<u32>(p.x) ^ (bitcast<u32>(p.y) * 0x9E3779B9u)
+        ^ (bitcast<u32>(p.z) * 0x85EBCA6Bu), time.frame);
+    let aim = light_source_point(emitter, p, vec2f(random_unit(random_next(&state)), random_unit(random_next(&state))));
+    if (aim.dist <= 0.0) { return 1.0; }
     let origin = p + n * (1.0e-3 * far + 1.0e-5);
-    return select(1.0, 0.0, ray_scene_occluded(origin, to / reach, reach * 0.999));
+    return select(1.0, 0.0, ray_scene_occluded(origin, aim.l, aim.dist * 0.999));
 }
