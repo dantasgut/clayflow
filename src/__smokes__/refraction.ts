@@ -57,6 +57,8 @@
 //   - disc-light, sphere-light (spec 042, T026): as cenas da fonte vista com um disco e com uma esfera no lugar do
 //     painel (`<forma>-light-mirror`, `<forma>-light-glass`): a luz e a sombra da forma no desenho, num espelho (com a
 //     fonte vista nele) e através do vidro, contra a referência — ≤ 3 %.
+//   - rough-source (spec 042, R5): o painel de luz refletido por um bloco de vidro de rugosidade 0,3 — a luz dele na
+//     interface áspera pela amostragem da fonte e pelo ramo refletido, com os pesos que somam 1 — ≤ 5 %.
 // Em todas: nenhum quadro com o passe de cópia da tela (`sceneCopy`): 0 leituras dela pelos transmissivos (SC-001).
 // Diagnóstico: `--query dump=1` grava a referência, o motor e a diferença de cada cena (`zz-refraction-*.png`).
 // Para rodar: `npm run smoke -- refraction [--query case=sphere]`. Resultado: `REFRACTION SMOKE PASSED` ou `FAIL: …`.
@@ -524,7 +526,43 @@ function shapeScenes(shape: 'disc' | 'sphere'): RefractionScene[] {
     ];
 }
 
-const SHAPE_LIGHTS: readonly RefractionScene[] = [...shapeScenes('disc'), ...shapeScenes('sphere')];
+/**
+ * O painel refletido por um bloco de vidro áspero (spec 042, R5: a regra da luz direta num nó): no topo do bloco, a luz
+ * do painel chega pela amostragem da fonte na interface e pelo ramo refletido que o atinge, com os pesos que somam 1.
+ * Sem as cáusticas: a luz do painel que atravessa o bloco até o chão não está na referência de luz direta.
+ */
+const ROUGH_SOURCE: RefractionScene = {
+    name: 'rough-source',
+    solids: [
+        ...SOURCE_STAGE.solids,
+        // O pedestal preto sob o bloco: o que se vê através do vidro é escuro (a referência deixa na sombra do vidro o
+        // chão sob ele, que o motor ilumina através da face).
+        {
+            id: 6,
+            shape: { kind: 'box', min: [-1.0, 0, 0.2], max: [0.0, 0.1, 1.1] },
+            albedo: [0, 0, 0],
+        },
+        {
+            id: 10,
+            // 1 cm acima do pedestal: faces coincidentes seriam resolvidas de um jeito por cada lado da comparação.
+            shape: { kind: 'box', min: [-0.9, 0.11, 0.3], max: [-0.1, 0.36, 1.0] },
+            glass: { ior: 1.5, roughness: 0.3 },
+        },
+    ],
+    areas: SOURCE_STAGE.areas,
+    camera: { position: [-0.4, 0.9, 2.0], target: [-0.45, 0.15, 0.6], fovY: 0.7 },
+    directOnly: true,
+    limit: 0.05,
+    // O bloco de vidro, o anteparo e o pedestal. O chão fica de fora: um trecho dele está na sombra só do vidro, que a
+    // referência trata como opaco para a luz direta.
+    compare: [10, 4, 6],
+};
+
+const SHAPE_LIGHTS: readonly RefractionScene[] = [
+    ...shapeScenes('disc'),
+    ...shapeScenes('sphere'),
+    ROUGH_SOURCE,
+];
 
 /**
  * A penumbra das fontes locais com raio (spec 042, T030): as cenas da sombra com a pontual e a de foco de 8 cm de raio —

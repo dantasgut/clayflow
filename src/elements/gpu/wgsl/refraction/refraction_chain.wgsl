@@ -140,6 +140,8 @@ fn refraction_chain_continue(p0: RefractionChainState, n: RefractionNode, dir: v
     p.origin = refraction_departure(n.p, n.nf, dir);
     p.side = refraction_side_after(n, dir);
     p.flags &= ~(REFRACTION_CHAIN_CAMERA | REFRACTION_CHAIN_SPLIT);
+    // O lobo do nó: delta até quem cria o ramo dizer outra coisa (o refletido de uma interface áspera).
+    p.lobe = 0.0;
     return p;
 }
 
@@ -201,6 +203,7 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         p.interfaces = 0u;
         p.flags = 0u;
         p.replay = 0u;
+        p.lobe = 0.0;
         p.pixel = NONE;
         // As outras vagas do pixel só marcadas vazias (o estado inteiro tem centenas de bytes).
         for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
@@ -498,6 +501,7 @@ fn refraction_chain_follow_one(j: u32) {
     // A área da amostra no acerto: o traçado tem uma amostra por bloco 2 × 2 (a distância entre elas, dois pixels), a
     // largura dela é a de quatro — o ângulo do pixel vezes o caminho desde a câmera.
     refraction_wet_footprint = 4.0 * p.spread * (p.travelled + p.hit_t);
+    refraction_lobe_from = p.lobe;
     var n = refraction_node_at(p.origin, p.dir, refraction_chain_hit_of(p), ray_wave_entries[2u * j].closure,
         refraction_chain_other_of(p), c2, p.stack, p.channel, p.interfaces, &state, ray_wave_entries[2u * j].hit.payload);
     refraction_chain_lens(&p);
@@ -547,7 +551,7 @@ fn refraction_chain_follow_one(j: u32) {
     // vem com o fim do caminho), com o peso de antes dele e o meio até o acerto. O trecho da câmera fica de fora, como o
     // desenho, que não mostra a fonte.
     if (p.hit_instance != NONE && (p.flags & REFRACTION_CHAIN_CAMERA) == 0u && !replaying) {
-        let seen = refraction_sources_seen(p.origin, p.dir, p.hit_t);
+        let seen = refraction_sources_seen(p.origin, p.dir, p.hit_t, p.lobe);
         if (any(seen > vec3f(0.0))) { p.radiance += p.weight * n.through * seen; }
     }
     // A luz das fontes espalhada no meio ao longo deste trecho (T067e), com o peso de antes dele.
@@ -585,9 +589,24 @@ fn refraction_chain_follow_one(j: u32) {
         p.radiance += p.weight * glint.xyz;
         p.moving += p.weight * glint.w;
     }
+    // A interface áspera (spec 042, R5): o lobo refletido dela e a luz das fontes com tamanho amostrada aqui, com o peso
+    // da amostragem; o ramo refletido leva o lobo e a fonte que ele atingir entra com o peso do ramo.
+    var lobe = 0.0;
+    if (rough) {
+        lobe = light_lobe_solid_angle(vec2f(n.alpha), abs(dot(n.ns, p.dir)));
+        if (!replaying) {
+            let direct = refraction_direct_sources(n.p, n.nf, n.ns, -p.dir, n.alpha, n.ior_before.y, n.ior_next.y, lobe,
+                pcg_hash(state ^ 0x51ed270bu));
+            p.radiance += p.weight * direct.xyz;
+            p.moving += p.weight * direct.w;
+        }
+    }
     if (n.passes) {
         let camera = p.flags & REFRACTION_CHAIN_CAMERA;
+        // A passagem não espalha: o lobo do nó anterior segue.
+        let lobe_before = p.lobe;
         p = refraction_chain_continue(p, n, p.dir, refraction_after_node(p.stack, n), vec3f(1.0));
+        p.lobe = lobe_before;
         p.flags |= camera;
         if (carry) { p.flags |= REFRACTION_CHAIN_SPLIT; }
         refraction_paths[s] = p;
@@ -657,6 +676,7 @@ fn refraction_chain_follow_one(j: u32) {
         r.truncated = vec3f(0.0);
         r.state = pcg_hash(p.state ^ 0x68bc21ebu);
         r.alive = 1u;
+        r.lobe = lobe;
         if (any(reflect_weight > vec3f(0.0))) {
             refraction_paths[reflection_slot] = r;
             refraction_chain_keep(reflection_slot);
@@ -765,6 +785,8 @@ fn refraction_chain_follow_one(j: u32) {
         let gain = select(refraction_spread_gain(p.dir, dir, n.nf), 1.0, reflects);
         c = refraction_chain_carry(c, s, gain, select(extra, 0.0, reflects), false);
     }
+    // O ramo refletido leva o lobo da interface; o transmitido não tem a amostragem da fonte no nó (peso do ramo 1).
+    c.lobe = select(0.0, lobe, reflects);
     refraction_paths[s] = c;
     refraction_chain_keep(s);
 }
@@ -941,7 +963,8 @@ fn refraction_pixel_depth_step(q: vec2u, size: vec2u, flags: u32, d: f32) -> f32
 
 /** A luz que o caminho que escapa por (o, d) encontra: o ambiente e as luzes de área vistas de frente. */
 fn refraction_escape_light(o: vec3f, d: vec3f) -> vec3f {
-    return scene_environment(d) + refraction_sources_seen(o, d, REFRACTION_FAR);
+    // Os fins guardados são de caminhos sem sorteio (interfaces lisas: o lobo delta, o peso do ramo inteiro).
+    return scene_environment(d) + refraction_sources_seen(o, d, REFRACTION_FAR, 0.0);
 }
 
 /** A luz dos caminhos sem sorteio do registro em `at` com as luzes de agora: a que fica mais a de cada fim que escapa. */

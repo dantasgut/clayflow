@@ -201,8 +201,64 @@ const REFRACTION_FOG_REACH: f32 = 1.0e3;
  * luzes não são geometria da cena — sem isto o caminho que sai na direção de um painel só via o que está atrás dele. As
  * direcionais com disco (o sol) seguem pelo `refraction_glint`; as sem área não têm imagem.
  */
-fn refraction_sources_seen(o: vec3f, d: vec3f, tmax: f32) -> vec3f {
-    return light_sources_seen(o, d, tmax, min(refraction.light_count, LIGHT_LIMIT));
+fn refraction_sources_seen(o: vec3f, d: vec3f, tmax: f32, lobe: f32) -> vec3f {
+    return light_sources_seen(o, d, tmax, min(refraction.light_count, LIGHT_LIMIT), lobe);
+}
+
+/** O ângulo sólido do lobo do nó de onde saiu o trecho que `refraction_node_at` resolve (o do registro do caminho). */
+var<private> refraction_lobe_from: f32 = 0.0;
+
+/**
+ * A luz das fontes com tamanho (as de área; a pontual e a de foco com raio) refletida por uma interface áspera para
+ * quem vê de `v` (spec 042, R5: a amostragem da fonte no nó): no ponto `p` de normal de face `nf` e de sombreamento
+ * `ns`, com o lobo GGX de α `alpha` e o Fresnel exato entre os índices `n1` e `n2` — o lobo que o ramo refletido
+ * sorteia. Cada fonte por pontos dela (`light_source_point`: a grade da de área), com o raio de sombra até o ponto e o
+ * peso da amostragem, `light_source_weight`; o resto da luz dela chega pelo ramo refletido que a atinge
+ * (`light_sources_seen`). No w, a luminância da luz tapada por instâncias que se moveram. As direcionais com disco
+ * seguem pelo `refraction_glint`.
+ */
+fn refraction_direct_sources(p: vec3f, nf: vec3f, ns: vec3f, v: vec3f, alpha: f32, n1: f32, n2: f32, lobe: f32,
+    seed: u32) -> vec4f {
+    let n = select(nf, -nf, dot(nf, v) < 0.0);
+    let nb = select(ns, -ns, dot(ns, v) < 0.0);
+    let nv = max(dot(nb, v), 1e-4);
+    let a2 = max(alpha * alpha, 1e-8);
+    let count = min(min(refraction.light_count, arrayLength(&lights)), LIGHT_LIMIT);
+    var sum = vec4f(0.0);
+    for (var i = 0u; i < count; i++) {
+        let light = lights[i];
+        if (light.kind == 0u || light_source_shape(light) == LIGHT_SHAPE_NONE || light.source.x <= 0.0) { continue; }
+        let weight = light_source_weight(light_source_solid_angle(light, p), lobe);
+        if (weight <= 0.0) { continue; }
+        let samples = ray_light_samples(light);
+        let h0 = pcg_hash(seed ^ (i * 0x9E3779B9u));
+        let turn = vec2f(f32(h0 & 0xFFFFu), f32(h0 >> 16u)) / 65536.0;
+        let through = light_transmission(i, p);
+        var part = vec4f(0.0);
+        for (var k = 0u; k < RAY_SOURCE_SAMPLES; k++) {
+            if (k >= samples) { break; }
+            let u = select(turn, (vec2f(f32(k & 1u), f32(k >> 1u)) + turn) * 0.5, samples > 1u);
+            let inc = light_source_point(light, p, u);
+            let nl = dot(nb, inc.l);
+            if (nl <= 0.0 || dot(n, inc.l) <= 0.0 || all(inc.radiance <= vec3f(0.0))) { continue; }
+            let h = normalize(v + inc.l);
+            let f = refraction_fresnel(max(dot(v, h), 0.0), n1, n2);
+            let response = f * bsdf_d_ggx(max(dot(nb, h), 0.0), a2) * bsdf_v_smith_correlated(nv, nl, a2) * nl
+                * inc.radiance * through;
+            var blocker = NONE;
+            if (light.castShadow != 0u) {
+                blocker = ray_scene_trace(p + n * 1e-3, inc.l, min(inc.dist, 1e6) * 0.999, true, NONE).instance;
+            }
+            if (blocker != NONE) {
+                let moved = ray_instance_moved_at(ray_scene_info.instanceFirst + blocker * RAY_INSTANCE_WORDS);
+                part.w += select(0.0, luminance(response), moved);
+                continue;
+            }
+            part += vec4f(response, 0.0);
+        }
+        sum += part * (weight / f32(samples));
+    }
+    return sum;
 }
 
 /**
@@ -633,7 +689,7 @@ fn refraction_node_at(o: vec3f, d: vec3f, hit: RayHit, c: Closure, other: RayHit
     refraction_wet_trapped = false;
     n.through = refraction_absorb(vec3f(1.0), refraction_current(stack), min(hit.t, REFRACTION_FAR));
     if (hit.instance == NONE) {
-        n.radiance = scene_environment(d) + refraction_sources_seen(o, d, REFRACTION_FAR);
+        n.radiance = scene_environment(d) + refraction_sources_seen(o, d, REFRACTION_FAR, refraction_lobe_from);
         n.end = refraction_end(o + d * REFRACTION_FAR, NONE);
         return n;
     }
@@ -731,6 +787,10 @@ fn refraction_node_at(o: vec3f, d: vec3f, hit: RayHit, c: Closure, other: RayHit
     // áspera (a microfaceta sorteada: a roleta e a marca de sorteio). Sem isto ela ficava em zero fora da dispersão, e
     // a interface áspera era tratada como lisa.
     n.alpha = alpha;
+    // A normal de sombreamento e os índices, para a luz das fontes amostrada no nó (`refraction_direct_sources`).
+    n.ns = x.ns;
+    n.ior_before = vec3f(n1);
+    n.ior_next = vec3f(n2);
     let u = vec2f(refraction_random(state), refraction_random(state));
     let m = refraction_microfacet(d, x.ns, alpha, u);
     let f = refraction_fresnel(dot(-d, m), n1, n2);

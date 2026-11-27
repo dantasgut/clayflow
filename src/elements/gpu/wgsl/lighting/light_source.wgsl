@@ -199,6 +199,27 @@ fn light_source_luminance(light: Light) -> vec3f {
     return light.color.rgb * light.intensity;
 }
 
+/**
+ * O ângulo sólido (sr) do lobo especular GGX de α `alpha` (ao longo da tangente e da bitangente) refletido para quem vê
+ * com o cosseno `nv` contra a normal do lobo (spec 042, R5): o inverso do pico da densidade das direções refletidas,
+ * 4π · αx · αy · n·v, limitado ao hemisfério. O espelho f64 é `lighting/reference/lightDirect.ts`.
+ */
+fn light_lobe_solid_angle(alpha: vec2f, nv: f32) -> f32 {
+    return min(4.0 * PI * max(alpha.x, 0.0) * max(alpha.y, 0.0) * max(nv, 0.0), TAU);
+}
+
+/**
+ * O peso da amostragem da fonte na luz direta de um nó (spec 042, R5): a luz de uma fonte que ocupa `source` sr vista do
+ * nó, com o lobo de `lobe` sr, é a soma da estimativa que amostra a fonte, com este peso, e da do ramo seguido que a
+ * atinge, com o que falta para 1 — Ω_lobo / (Ω_lobo + Ω_fonte). O lobo delta (0) é todo do ramo; a fonte sem tamanho,
+ * toda da amostragem. Sem sorteio.
+ */
+fn light_source_weight(source: f32, lobe: f32) -> f32 {
+    let total = max(source, 0.0) + max(lobe, 0.0);
+    if (total <= 0.0) { return 1.0; }
+    return max(lobe, 0.0) / total;
+}
+
 /** Teto de slots do pool percorridos por raio em `light_sources_seen` (o laço tem teto constante). */
 const LIGHT_SOURCES_SEEN_LIMIT: u32 = 256u;
 
@@ -207,9 +228,11 @@ const LIGHT_SOURCES_SEEN_LIMIT: u32 = 256u;
  * `(o, d)` (unitário) atinge antes de `tmax`, entre os `count` primeiros slots do pool (spec 042, G3 e G4): a fonte vista
  * por um raio — de frente, no disco e no retângulo; a
  * fonte não é geometria e não tapa o que está atrás dela, e quem chama limita `tmax` ao acerto do raio (a geometria tapa
- * a fonte). A direcional com disco (o sol) não entra aqui: é do ambiente dos raios (`scene_environment`).
+ * a fonte). A direcional com disco (o sol) não entra aqui: é do ambiente dos raios (`scene_environment`). `lobe`: o
+ * ângulo sólido do lobo do nó de onde o trecho saiu (0: a câmera, o espelho, a interface lisa) — cada fonte entra com o
+ * peso do ramo, 1 − `light_source_weight`, e o resto dela é da amostragem feita naquele nó.
  */
-fn light_sources_seen(o: vec3f, d: vec3f, tmax: f32, count: u32) -> vec3f {
+fn light_sources_seen(o: vec3f, d: vec3f, tmax: f32, count: u32, lobe: f32) -> vec3f {
     var sum = vec3f(0.0);
     let n = min(count, arrayLength(&lights));
     for (var i = 0u; i < LIGHT_SOURCES_SEEN_LIMIT; i++) {
@@ -217,14 +240,15 @@ fn light_sources_seen(o: vec3f, d: vec3f, tmax: f32, count: u32) -> vec3f {
         let light = lights[i];
         if (light.kind == 0u || !light_source_visible(light)) { continue; }
         if (light_source_hit(light, o, d, tmax) < 0.0) { continue; }
+        let branch = 1.0 - light_source_weight(light_source_solid_angle(light, o), lobe);
         if (light.kind == 3u) {
-            sum += light_source_luminance(light);
+            sum += light_source_luminance(light) * branch;
         } else {
             // A pontual e a de foco com raio: a esfera de intensidade I (cd) tem a luminância I / (π r²); a de foco,
             // com a transição dos cones na direção de quem a vê.
             var seen = light.color.rgb * light.intensity / (PI * light.source.x * light.source.x);
             if (light.kind == 2u) { seen *= light_source_cone(light, d); }
-            sum += seen;
+            sum += seen * branch;
         }
     }
     return sum;

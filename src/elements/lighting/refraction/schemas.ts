@@ -85,6 +85,11 @@ export const RefractionChainSchema = new StructSchema('RefractionChainState', {
     spread: FieldType.f32,
     travelled: FieldType.f32,
     stack: fieldStruct(RefractionStackSchema),
+    /**
+     * O ângulo sólido (sr) do lobo do nó de onde este trecho saiu (spec 042, R5): 0 na câmera, na interface lisa e na
+     * transmissão; o do lobo refletido de uma interface áspera. A fonte que o trecho atinge entra com o peso do ramo.
+     */
+    lobe: FieldType.f32,
 });
 
 /**
