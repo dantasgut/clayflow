@@ -41,7 +41,7 @@ segundo usa uma cena só, sem nuvens, partículas, física nem superfícies anim
 
 ### A medida por estágio (2026-11-25)
 
-50 estágios lidos; **38 processam na CPU por quadro**, somando **746 construções** (eram 3203 antes das
+50 estágios lidos; **38 processam na CPU por quadro**, somando **744 construções** (eram 3203 antes das
 primeiras correções; o que só roda quando um evento marcou o estágio — `if (this.xDirty)` — não conta). Limpos:
 `LightStateFlow`, `CloudNoiseFlow`, `CloudFlow`, `FroxelReachFlow`, `AreaShadowFlow`, `ShadowMatrixFlow`, `ShadowRequestFlow`, `SkyFlow`, `SkyAerialFlow`, `SkyAmbientFlow`, `DebugFlow` e a
 base `RenderFlow`.
@@ -55,7 +55,7 @@ base `RenderFlow`.
 | `CloudLightFlow`              | `src/elements/media/clouds/CloudLightFlow.ts`           | 1                      |
 | `PBFFlow`                     | `src/elements/physics/flows/PBFFlow.ts`                 | 26                     |
 | `SPHFlow`                     | `src/elements/physics/flows/SPHFlow.ts`                 | 24                     |
-| `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 3                      |
+| `ProbeFlow`                   | `src/elements/lighting/ProbeFlow.ts`                    | 5                      |
 | `RefractionFlow`              | `src/elements/lighting/refraction/RefractionFlow.ts`    | 6                      |
 | `RaySceneFlow`                | `src/elements/raytrace/RaySceneFlow.ts`                 | 112                    |
 | `SurfaceFlow`                 | `src/elements/geometry/SurfaceFlow.ts`                  | 40                     |
@@ -74,7 +74,7 @@ base `RenderFlow`.
 | `SoftSurfaceFlow`             | `src/elements/physics/flows/SoftSurfaceFlow.ts`         | 12                     |
 | `RefractionDenoiseFlow`       | `src/presentation/flows/RefractionDenoiseFlow.ts`       | 12                     |
 | `TransformFlow`               | `src/elements/scene/flows/TransformFlow.ts`             | 4                      |
-| `SoftEnergyFlow`              | `src/elements/physics/energy/SoftEnergyFlow.ts`         | 11                     |
+| `SoftEnergyFlow`              | `src/elements/physics/energy/SoftEnergyFlow.ts`         | 7                      |
 | `SkyCompositeFlow`            | `src/presentation/flows/SkyCompositeFlow.ts`            | 11                     |
 | `RefractionCompositeFlow`     | `src/presentation/flows/RefractionCompositeFlow.ts`     | 10                     |
 | `SkyReactiveFlow`             | `src/presentation/flows/SkyReactiveFlow.ts`             | 8                      |
@@ -147,13 +147,12 @@ gravado em campos); os estágios de composição do céu e da refração (religa
 
 ### O que a CPU escreve na GPU a cada quadro numa cena parada (2026-11-25)
 
-3 buffers (eram 15; saíram os dois uniformes da ordenação da estrutura de raios, os parâmetros das hierarquias dela, os do desenho, os da câmera, os da refração, os da matriz de sombra, os da névoa, os argumentos da fila da refração, os das cáusticas, os passos do filtro da iluminação global e os da sombra de área):
+2 buffers (eram 15; saíram os parâmetros da iluminação global, os dois uniformes da ordenação da estrutura de raios, os parâmetros das hierarquias dela, os do desenho, os da câmera, os da refração, os da matriz de sombra, os da névoa, os argumentos da fila da refração, os das cáusticas, os passos do filtro da iluminação global e os da sombra de área):
 
-| Buffer                                                                  | De quem             |
-| ----------------------------------------------------------------------- | ------------------- |
-| `time:Time`                                                             | o relógio da cena   |
-| `params:GlobalIllumination`, `gi_screen_filter_step:GiScreenFilterStep` | a iluminação global |
-| `post_present_params:TemporalResolveParams`                             | o pós               |
+| Buffer                                      | De quem           |
+| ------------------------------------------- | ----------------- |
+| `time:Time`                                 | o relógio da cena |
+| `post_present_params:TemporalResolveParams` | o pós             |
 
 O relógio é a única entrada que a GPU não tem como obter sozinha (ela não tem relógio): fica como a única escrita
 por quadro, num lugar só — o uniform `Time`, que desde a 042 leva também o quadro (`time.frame`) e o tempo simulado
@@ -487,6 +486,17 @@ Corrigidos na 042 até aqui:
   gravação. Passou a ser o estado do estágio (`pending`, `built`): outra textura ligada volta a `pending`; enviado o
   quadro que gravou a integração (`frameRecorded`), `built`;
 
+- **os medidores de energia (`EnergyFlow`, `SoftEnergyFlow`)**: a gravidade, o avanço do quadro e as contagens eram
+  reescritos a cada quadro. O avanço do quadro sai do relógio da cena nos kernels; a contagem da série para na
+  profundidade (o kernel só pergunta se ela já tem a fatia anterior e a mais antiga) e deixa de mudar a cada quadro; o
+  resto é escrito quando um evento marca. No portão: corpos moles 11 → 7;
+- **a contagem de quadros da série das sondas (`ProbeFlow`; era o item M4 para elas)**: a CPU repassava 4 bytes por
+  quadro, porque a contagem da série só existia na CPU. Os parâmetros levam agora o quadro do relógio da cena em que a
+  série começou a contar, e o kernel faz `time.frame − base`; a CPU só reescreve a base quando a série quebra ou fica
+  um quadro sem gravar. Os parâmetros da iluminação global saíram da lista dos buffers escritos por quadro (restam
+  dois: o relógio e os parâmetros da apresentação). O número do portão subiu de 3 para 5: são a subtração e a
+  comparação da base, por quadro, no lugar de uma escrita na GPU por quadro;
+
 Uma lição desta leva: quem reage a "o dado de um recurso mudou" escuta `resourceReady` (recurso próprio enviado) ou
 `poolWritten` (pool enviado), que saem antes do preparo do quadro. `resourceDirty` é sinal manual do app e o motor não
 o emite — a escuta do antisserrilhado posta na câmera em `23041ac7` estava nele e foi corrigida aqui, com teste.
@@ -636,6 +646,11 @@ falha por centésimos. Não expliquei a variação nem por que o descarte não f
 hierarquia de cima com 10 mil instâncias mede de 0,26 a 0,34 ms contra o limite de 0,3 ms, e o reajuste de 1 milhão de
 triângulos chegou a 1,005 ms contra 1 ms. Em 13 execuções seguidas, 6 reprovaram; com o código de antes da conversão da
 estrutura de raios, 2 de 6 (0,315 e 0,318 ms). A variação é da medida, não da mudança; os limites não foram mexidos.
+
+**Uma execução do smoke da refração sem resultado** (2026-11-27): rodando em sequência depois do `giNoise` (717 s),
+o `refraction` passou de 11 minutos com o processo da página a mais de 600 % de CPU e terminou sem linha de sucesso nem
+de falha (prazo de 1100 s). Rodado sozinho em seguida, com o mesmo código, passou em 332 s. Não capturei a saída da
+execução que travou; não sei se foi o prazo ou a máquina. Se repetir, guardar a saída inteira.
 
 **Smoke do campo dos fluidos quebrado desde 2026-11-22** (achado em 2026-11-26, ao conferir a onda de raios): o caso
 `rays` do `fluidField` lê o alvo do pedido da refração como 8 bytes por texel, e o formato passou a `rgba32uint` (16

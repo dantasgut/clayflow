@@ -1,4 +1,5 @@
 import { lightStateSlot } from '../scene/lightState/shaders';
+import { Time } from '../../scene/time/Time';
 import type {
     BindingSource,
     BoundFlow,
@@ -82,6 +83,8 @@ import {
 export interface ProbeSlots extends SlotMap {
     /** A iluminação global da cena. */
     readonly gi: SingletonSlot<false>;
+    /** O relógio da cena (a base da contagem de quadros da série das sondas). */
+    readonly time: SingletonSlot<false>;
     /** A estrutura de raios (os raios das sondas). */
     readonly rays: SingletonSlot<false>;
     /** A câmera ativa (o centro das cascatas). */
@@ -368,6 +371,8 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     private seeded: AnyBufferSpec | undefined;
     /** A contagem de quadros da série das sondas, repassada à GPU (4 bytes; a série a guarda na CPU). */
     private readonly frameWord = new Uint32Array(1);
+    /** A base da contagem da série escrita nos parâmetros (`undefined`: por escrever). */
+    private writtenBase: number | undefined;
     /** O que o `dispatch` grava. */
     private plan: ProbePlan | undefined;
     private cameraPrepared = false;
@@ -383,6 +388,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
             gi: slot.singleton(GlobalIllumination.schema),
+            time: slot.singleton(Time.schema),
             rays: slot.singleton(RayScene.schema),
             camera: slot.singleton(Camera.schema, { optional: true }),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
@@ -448,17 +454,25 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
                                 !== this.materialRevision
                         )
                             this.setupDirty = true;
+                        // O registro inteiro reescrito: a base da contagem vai de novo.
+                        if (this.setupDirty) this.writtenBase = undefined;
                         if (this.setupDirty) this.prepare(c, changed);
                         // A contagem de quadros da série das sondas (as sementes, o rodízio e a rotação saem dela na
-                        // GPU): a série a guarda na CPU, e o estágio só a repassa.
+                        // GPU) é o relógio da cena menos o quadro em que ela começou a contar: a base só é reescrita
+                        // quando a série quebra ou fica um quadro sem gravar.
                         if (this.active && this.inputs !== undefined) {
-                            this.frameWord[0] = s.giProbes.frames;
-                            this.resources.writeNow(
-                                s.gi.resource,
-                                'params',
-                                this.frameWord,
-                                RAYS_Y_OFFSET,
-                            );
+                            const base =
+                                ((s.time.resource as Time).frame - s.giProbes.frames) >>> 0;
+                            if (base !== this.writtenBase) {
+                                this.writtenBase = base;
+                                this.frameWord[0] = base;
+                                this.resources.writeNow(
+                                    s.gi.resource,
+                                    'params',
+                                    this.frameWord,
+                                    RAYS_Y_OFFSET,
+                                );
+                            }
                         }
                     },
                 },

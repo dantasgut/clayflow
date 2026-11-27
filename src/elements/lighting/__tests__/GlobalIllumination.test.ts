@@ -161,7 +161,7 @@ describe('GlobalIllumination (spec 033, T024)', () => {
         expect(s.computes().filter((c) => c === 'ProbeFlow.trace')).toHaveLength(1);
     });
 
-    it('parada, a CPU só repassa a contagem de quadros da série das sondas (4 bytes); a cena mudada reescreve os parâmetros e volta', async () => {
+    it('parada, a CPU não escreve nada (a contagem da série das sondas é o relógio da cena menos a base dela); a cena mudada reescreve os parâmetros e volta', async () => {
         // Arrange
         const s = await renderScene();
         registerPresentationDefaults(s.scene.flows, {
@@ -189,8 +189,8 @@ describe('GlobalIllumination (spec 033, T024)', () => {
         from = calls.length;
         for (let i = 0; i < 4; i++) s.step();
 
-        // Assert: um repasse de 4 bytes por quadro, nenhum registro inteiro.
-        expect(sizes()).toEqual([4, 4, 4, 4]);
+        // Assert: nenhuma escrita — a base da contagem só é reescrita quando a série quebra ou pula um quadro.
+        expect(sizes()).toEqual([]);
         // O preparo não roda (os passos do filtro, escritos com ele, não são regravados).
         expect(
             calls.slice(from).filter(([spec]) => discOf(spec).startsWith('gi_screen_filter_step')),
@@ -232,7 +232,7 @@ describe('GlobalIllumination (spec 033, T024)', () => {
         }
         const common = giFrame.origin.requires.map((m) => m.source ?? '').join('\n');
         expect(common).toContain('return ((x * (y >> 9u)) % p * 512u + x * (y & 511u)) % p;');
-        expect(common).toContain('let n = g.rays.y;');
+        expect(common).toContain('let n = time.frame - g.rays.y;');
     });
 
     it('o estágio das sondas grava os passes das etapas uma vez por quadro (traçado, guia, traçado de tela, transmitância, sombreamento, luz direta, acúmulo, atlas, tela)', async () => {

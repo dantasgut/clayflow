@@ -1,6 +1,7 @@
 // Os parâmetros da iluminação global do quadro, montados na GPU (spec 033, R2/R5; spec 042: nada na CPU por quadro). A
 // CPU envia, quando a cena muda, o registro `gi_inputs` (a grade, o espaçamento das sondas, os raios, o ajuste, as
-// sondas de tela, o cache) e repassa a contagem de quadros da série das sondas (`rays.y`, que a série temporal guarda);
+// sondas de tela, o cache) e, em `rays.y`, o quadro do relógio da cena em que a série das sondas começou a contar (a
+// contagem de quadros dela é `time.frame − rays.y`: a CPU só reescreve essa base quando a série quebra ou pula um quadro);
 // este kernel acrescenta o que muda a cada quadro e grava o registro em `gi_frame`, que o estágio copia para o uniforme
 // `gi`:
 //   - o canto de cada cascata em volta do centro (a câmera ativa, ou o centro da autoria em `cascade0.xyz` com
@@ -32,8 +33,9 @@ fn gi_frame_write(eye: vec3f) {
     g.cascade1 = vec4f(floor(center / (spacing * 2.0)) - half, spacing * 2.0);
     g.cascade2 = vec4f(floor(center / (spacing * 4.0)) - half, spacing * 4.0);
     g.cascade3 = vec4f(floor(center / (spacing * 8.0)) - half, spacing * 8.0);
-    // A contagem de quadros da série das sondas: o rodízio das sondas atualizadas e a rotação dos raios.
-    let n = g.rays.y;
+    // A contagem de quadros da série das sondas (o relógio da cena menos a base dela): o rodízio das sondas
+    // atualizadas e a rotação dos raios.
+    let n = time.frame - g.rays.y;
     let probes = g.grid.x * g.grid.y * g.grid.z * g.grid.w;
     g.rays = vec4u(g.rays.x, n, gi_frame_mulmod(n, g.rays.w, max(probes, 1u)), g.rays.w);
     let u1 = gi_frame_random(n * 3u + 1u);
