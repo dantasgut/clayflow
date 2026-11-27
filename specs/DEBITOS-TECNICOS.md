@@ -123,7 +123,6 @@ trabalho por quadro: 669 construções em 11 estágios. O portão passou a recon
 | O uniform do campo dos fluidos e as tabelas por corpo e por superfície (`FluidFieldFlow`)                  | ~63      | o tempo e o avanço; o resto é reescrito igual        |
 | `SurfaceColliderFlow.plan`: por colisor, a busca nos recursos e os parâmetros do cozimento                 | ~20      | os tempos das cópias, nas superfícies animadas       |
 | `EmitterFlow.writeSteps`: quantas partículas nascem, o anel e o total emitido, na CPU                      | ~16      | tudo (é estado de simulação guardado na CPU)         |
-| `UIFlow`: a árvore da interface achatada e todos os quads empacotados e reescritos                         | 16       | nada, com a interface parada                         |
 | `SurfaceFlow`: os parâmetros por superfície ou vista avaliada                                              | ~15      | o tempo, nas superfícies animadas                    |
 | `DiffuseFlow.writeParams`: ~40 campos por entidade e uma cópia por passo                                   | ~14      | o relógio, a semente e a contagem do fluido          |
 | A tabela de ancoramento e a consulta ao mundo das superfícies no PBF e no SPH                              | ~14      | nada entre eventos                                   |
@@ -131,6 +130,11 @@ trabalho por quadro: 669 construções em 11 estágios. O portão passou a recon
 | `RaySceneFlow`: os parâmetros das hierarquias e a varredura das funções `material`                         | ~13      | nada entre eventos                                   |
 | `ParticleFlow`: o registro por corpo e o uniform da conversão em argumentos                                | 12       | o passo do quadro; o resto é reescrito igual         |
 | `PostFlow`, `TransformFlow`, `SoftEnergyFlow`, `EnergyFlow`, `VirtualTextureFlow`                          | ~16      | o tempo, a exposição e as contagens das séries       |
+
+**A interface não é dívida.** A leitura tinha posto na coluna C os 16 do `UIFlow` (a árvore achatada e os quads
+reescritos a cada quadro). Está errado pelo limite da regra: a interface não é conteúdo de cena (materiais, partículas,
+corpos, física); é entrada da aplicação pelo JavaScript, e montar o desenho dela é da CPU. Refazer o achatamento com a
+interface parada é desperdício, não violação — fica como otimização possível, fora desta lista.
 
 Fora da contagem, achados na leitura: `ProbeFlow` escreve a cada quadro a contagem de quadros da série das sondas
 (item M4); `UiTextLayout.layout` e algumas funções soltas chamadas por quadro não são seguidas pelo portão.
