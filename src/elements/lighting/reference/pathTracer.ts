@@ -16,6 +16,7 @@
 
 import { surfaceRipple } from '../../nodes/reference/surface';
 import { pcgHash } from '../../math/reference/random';
+import { sourceHit, sourceSample, type SourceShape } from '../../scene/reference/lightSource';
 
 export type Vec3 = readonly [number, number, number];
 
@@ -175,10 +176,20 @@ export interface PtObject {
     readonly material: PtMaterial;
 }
 
-/** Luzes da 011: direcional (direção de propagação, lux) e pontual (candela). */
+/**
+ * Luzes da 011: direcional (direção de propagação, lux) e pontual (candela). Luz de área (spec 042): a forma
+ * (retângulo, disco, esfera) e a luminância que ela emite; é amostrada pela área na luz direta e, com `visible`
+ * (padrão `true`), aparece em todo raio que a atinge — com oclusão pela geometria, sem tapar nada (não é geometria).
+ */
 export type PtLight =
     | { readonly kind: 'directional'; readonly direction: Vec3; readonly illuminance: Vec3 }
-    | { readonly kind: 'point'; readonly position: Vec3; readonly intensity: Vec3 };
+    | { readonly kind: 'point'; readonly position: Vec3; readonly intensity: Vec3 }
+    | {
+          readonly kind: 'area';
+          readonly source: SourceShape;
+          readonly radiance: Vec3;
+          readonly visible?: boolean;
+      };
 
 /** Meio participante numa caixa: coeficientes na densidade 1 e a densidade em [0, 1] por ponto (padrão 1). */
 export interface PtMedium {
@@ -801,6 +812,21 @@ function directLight(
         let l: Vec3;
         let dist: number;
         let radiance: Vec3;
+        if (light.kind === 'area') {
+            // Uma amostra da fonte pela área: a luminância pelo ângulo sólido que a amostra representa, com o raio de
+            // sombra até o ponto amostrado.
+            const sample = sourceSample(light.source, p, [rng.next(), rng.next()]);
+            if (sample.weight <= 0) continue;
+            if (surfaceNormal !== null && dot(surfaceNormal, sample.l) <= 0) continue;
+            const from = surfaceNormal === null ? p : add(p, scale(surfaceNormal, EPS * 10));
+            if (intersect(scene, from, sample.l, sample.dist - EPS * 20) !== null) continue;
+            const through = mediaTransmittance(scene, from, sample.l, sample.dist);
+            sum = add(
+                sum,
+                mul(mul(scale(light.radiance, sample.weight), through), respond(sample.l)),
+            );
+            continue;
+        }
         if (light.kind === 'directional') {
             l = normalize(scale(light.direction, -1));
             dist = Infinity;
@@ -841,6 +867,25 @@ function directLight(
     return sum;
 }
 
+/**
+ * A luminância das luzes de área visíveis que o raio `(o, d)` atinge antes de `tMax` (a superfície ou o evento de
+ * espalhamento seguinte): a fonte vista por raio (spec 042, G3 e G4). Disco e retângulo só pelo lado que emite.
+ */
+function sourcesSeen(
+    scene: PtScene,
+    o: Vec3,
+    d: Vec3,
+    tMax: number,
+): { t: number; radiance: Vec3 }[] {
+    const seen: { t: number; radiance: Vec3 }[] = [];
+    for (const light of scene.lights ?? []) {
+        if (light.kind !== 'area' || light.visible === false) continue;
+        const t = sourceHit(light.source, o, d, tMax);
+        if (t !== undefined) seen.push({ t, radiance: light.radiance });
+    }
+    return seen;
+}
+
 /** Radiância que chega à origem do raio `d` (caminho completo com o número de rebatimentos dado). */
 function radiance(
     scene: PtScene,
@@ -873,6 +918,20 @@ function radiance(
         // Meio: amostragem de voo livre por rastreamento delta (majorante = coeficiente na densidade 1).
         // Sem espalhamento (modo simples): o meio só atenua, aplicado por quem chama e nas luzes diretas.
         const scatterEvent = scatter ? sampleMedia(scene, o, d, tSurf, rng, channel) : null;
+        // As luzes de área vistas neste trecho (antes da superfície e do evento de espalhamento), quando a luz direta
+        // não as amostrou no nó anterior (a câmera, o espelho, a interface): com a amostragem direta, contá-las aqui
+        // seria contar duas vezes. No modo simples o primeiro trecho é de quem chama (`singleScatter`, com o meio).
+        const firstSegment = depth === 0 && interfaces === 0;
+        if (
+            countEmission
+            && (scatter || !firstSegment)
+            && !(opts.indirectOnly === true && depth === 0)
+        )
+            for (const seen of sourcesSeen(scene, o, d, scatterEvent?.t ?? tSurf))
+                sum = add(
+                    sum,
+                    mul(absorbed(throughput, currentMedium(stack), seen.t), seen.radiance),
+                );
         // Beer–Lambert no meio dielétrico corrente pelo trecho percorrido: até o evento de espalhamento, se houver
         // (T067a: antes ia até a superfície e o caminho que espalhava absorvia de novo a partir do evento).
         throughput = absorbed(throughput, currentMedium(stack), scatterEvent?.t ?? tSurf);
@@ -1165,6 +1224,9 @@ function singleScatter(scene: PtScene, o: Vec3, d: Vec3, opts: PtOptions, rng: R
             sum = add(sum, mul(mul(tr, sigma), inscatter));
         }
     }
+    // As luzes de área vistas pelo raio da câmera antes da superfície, atenuadas pelo meio até elas.
+    for (const seen of sourcesSeen(scene, o, d, tSurf))
+        sum = add(sum, mul(mediaTransmittance(scene, o, d, seen.t), seen.radiance));
     if (hit !== null) {
         const surf = radiance(scene, o, d, opts, rng, false);
         sum = add(sum, mul(mediaTransmittance(scene, o, d, tSurf), surf));

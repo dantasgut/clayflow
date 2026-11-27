@@ -73,7 +73,7 @@ direto, pelo espelho e pelo vidro, contra a referência f64.
 
 ### Testes da US1
 
-- [ ] T017 [P] [US1] Estender a referência `src/elements/lighting/reference/pathTracer.ts` com a fonte de área amostrada pela área e vista por raio (retângulo), e o teste dela em `src/elements/lighting/__tests__/pathTracerSources.test.ts`
+- [x] T017 [P] [US1] Estender a referência `src/elements/lighting/reference/pathTracer.ts` com a fonte de área amostrada pela área e vista por raio (retângulo), e o teste dela em `src/elements/lighting/reference/__tests__/pathTracerSources.test.ts` (junto dos outros testes da referência). Feito em 2026-11-27: `PtLight` ganhou `kind: 'area'` (a forma de `lightSource.ts`, a luminância, `visible`); 8 testes — o fator de forma (1 %), igual ao quadrilátero emissor, vista só pelo lado que emite, `visible: false`, a oclusão pela geometria, pelo espelho, pelo vidro ((1 − R)/(1 + R)), sem contar duas vezes
 - [ ] T018 [P] [US1] Escrever o caso `source-seen` em `src/__smokes__/lighting.ts` e `source-through-glass` em `src/__smokes__/refraction.ts` (o chão visto direto, por espelho e por vidro contra a referência; SC-001), falhando antes da implementação
 - [ ] T019 [P] [US1] Escrever o caso `area-by-area` em `src/__smokes__/globalIllumination.ts` e `area-beam` em `src/__smokes__/fog.ts` contra a referência
 
