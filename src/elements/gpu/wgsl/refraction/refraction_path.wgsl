@@ -727,6 +727,10 @@ fn refraction_node_at(o: vec3f, d: vec3f, hit: RayHit, c: Closure, other: RayHit
     let n1 = refraction_ior(x.before, n.channel);
     let n2 = refraction_ior(x.next, n.channel);
     let alpha = x.alpha;
+    // A rugosidade no nó: quem segue o caminho decide por ela se a interface é lisa (os dois lobos sem sorteio) ou
+    // áspera (a microfaceta sorteada: a roleta e a marca de sorteio). Sem isto ela ficava em zero fora da dispersão, e
+    // a interface áspera era tratada como lisa.
+    n.alpha = alpha;
     let u = vec2f(refraction_random(state), refraction_random(state));
     let m = refraction_microfacet(d, x.ns, alpha, u);
     let f = refraction_fresnel(dot(-d, m), n1, n2);
