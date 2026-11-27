@@ -21,7 +21,9 @@ import {
     createScene,
     DirectionalLight,
     MaterialFunction,
+    PointLight,
     RectLight,
+    SpotLight,
     StandardMaterial,
     Transform,
     type AntialiasingMode,
@@ -55,6 +57,18 @@ export interface Slab {
     readonly emission?: Vec3;
 }
 
+/** Uma luz local da cena das medidas. */
+export type GiLamp =
+    | { readonly kind: 'point'; readonly position: Vec3; readonly intensity: number }
+    | {
+          readonly kind: 'spot';
+          readonly position: Vec3;
+          readonly direction: Vec3;
+          readonly intensity: number;
+          readonly innerCone: number;
+          readonly outerCone: number;
+      };
+
 /** Cena das medidas: placas, o sol (direção de propagação e iluminância) e a câmera. */
 export interface GiScene {
     readonly slabs: readonly Slab[];
@@ -70,6 +84,8 @@ export interface GiScene {
         /** Aparece nos raios que a atingem (padrão `true`). */
         readonly visible?: boolean;
     };
+    /** Luzes locais com sombra: a pontual e a de foco (candela; os cones em radianos). */
+    readonly lamps?: readonly GiLamp[];
     readonly camera: { readonly position: Vec3; readonly target: Vec3; readonly fovY: number };
     /** Regiões medidas (id → nome). */
     readonly regions: ReadonlyMap<number, string>;
@@ -159,6 +175,32 @@ export function panelCornell(): GiScene {
             size: [1.2, 1.2],
             luminance: [8, 7.6, 6.8],
         },
+        camera: CORNELL_CAMERA,
+        probeCenter: [0, 1, 0],
+        regions: CORNELL_REGIONS,
+    };
+}
+
+/**
+ * Caixa de Cornell sem sol, iluminada por uma luz local com sombra sob o teto (spec 042, T082): a sombra dos blocos
+ * entra na luz rebatida pelos raios de sombra dos acertos.
+ */
+export function lampCornell(kind: GiLamp['kind']): GiScene {
+    const position: Vec3 = [0.2, 1.8, 0.1];
+    return {
+        slabs: cornellSlabs(),
+        lamps: [
+            kind === 'point'
+                ? { kind, position, intensity: 30 }
+                : {
+                      kind,
+                      position,
+                      direction: [-0.15, -1, -0.1],
+                      intensity: 40,
+                      innerCone: 0.6,
+                      outerCone: 0.95,
+                  },
+        ],
         camera: CORNELL_CAMERA,
         probeCenter: [0, 1, 0],
         regions: CORNELL_REGIONS,
@@ -353,6 +395,25 @@ export function buildGiScene(
                   shadow: { size: [2048, 2048] },
               });
     if (sun !== undefined) app.world.insert(sun);
+    for (const lamp of scene.lamps ?? [])
+        app.world.insert(
+            lamp.kind === 'point'
+                ? new PointLight({
+                      position: [...lamp.position, 1],
+                      intensity: lamp.intensity,
+                      range: 0,
+                      castShadow: true,
+                  })
+                : new SpotLight({
+                      position: [...lamp.position, 1],
+                      direction: [...lamp.direction, 0],
+                      intensity: lamp.intensity,
+                      range: 0,
+                      innerCone: lamp.innerCone,
+                      outerCone: lamp.outerCone,
+                      castShadow: true,
+                  }),
+        );
     const panel = scene.panel;
     if (panel !== undefined) {
         // A luminância é a cor (pela maior componente) vezes a intensidade.
@@ -421,6 +482,21 @@ export function pathTracedScene(scene: GiScene): { scene: PtScene; camera: PtCam
               ];
     const skyTable =
         scene.sky === true && toSun !== undefined ? skyTableOf(toSun, sun!.illuminance) : undefined;
+    for (const lamp of scene.lamps ?? []) {
+        const intensity: Vec3 = [lamp.intensity, lamp.intensity, lamp.intensity];
+        lights.push(
+            lamp.kind === 'point'
+                ? { kind: 'point', position: lamp.position, intensity }
+                : {
+                      kind: 'spot',
+                      position: lamp.position,
+                      direction: lamp.direction,
+                      intensity,
+                      innerCone: lamp.innerCone,
+                      outerCone: lamp.outerCone,
+                  },
+        );
+    }
     const panel = scene.panel;
     if (panel !== undefined)
         lights.push({

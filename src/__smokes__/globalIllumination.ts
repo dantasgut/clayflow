@@ -13,6 +13,8 @@
 //   - area-by-area (spec 042, SC-001): a mesma caixa iluminada por uma luz de área retangular (o painel declarado como
 //     luz, não como material), de 1,2 m: a luz rebatida com a fonte amostrada pela área nos acertos, contra a referência
 //     (≤ 5 % por região; pelo centro do painel os blocos ficam a 10 %).
+//   - shadow-bounce-point, shadow-bounce-spot (spec 042, T082): a caixa iluminada por uma luz pontual e por uma de
+//     foco com sombra — a sombra dos blocos na luz rebatida, contra a referência (≤ 10 % por região).
 //   - window: cômodo fechado com uma janela sob o céu físico e o sol entrando por ela — ≤ 10 % por região, nenhuma
 //     parede preta, o canto côncavo contra o chão aberto na proporção da referência.
 //   - skyfloor: chão aberto sob o céu físico — a luz do céu nos acertos contra a mesma atmosfera na referência.
@@ -39,6 +41,7 @@ import {
     cornellBox,
     darkCornell,
     emissiveCornell,
+    lampCornell,
     panelCornell,
     FURNACE,
     giApp,
@@ -1305,6 +1308,22 @@ const CASES: Record<string, () => Promise<void>> = {
             0.05,
             cornellTint('area-by-area', 0.1),
             true,
+        ),
+    'shadow-bounce-point': () =>
+        compareScene(
+            'shadow-bounce-point',
+            lampCornell('point'),
+            { width: 640, height: 480 },
+            512,
+            0.1,
+        ),
+    'shadow-bounce-spot': () =>
+        compareScene(
+            'shadow-bounce-spot',
+            lampCornell('spot'),
+            { width: 640, height: 480 },
+            512,
+            0.1,
         ),
     window: () =>
         compareScene('window', windowRoom(), { width: 640, height: 480 }, 512, 0.1, windowChecks),

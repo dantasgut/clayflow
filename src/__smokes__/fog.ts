@@ -11,6 +11,8 @@
 //     escuro.
 //   - area-beam (spec 042, SC-001): o mesmo cômodo sem sol, com um painel de luz (luz de área) dentro da névoa — o
 //     feixe no ar com a forma que a área da fonte dá, por região a ≤ 10 % do traçador com a fonte amostrada pela área.
+//   - shadow-beam-point, shadow-beam-spot (spec 042, T082): o cômodo sem sol com uma luz pontual e com uma de foco
+//     com sombra do lado de fora da janela — o feixe que passa pela abertura, por região a ≤ 10 % do traçador.
 //   - gi: o cômodo com o céu físico e paredes claras — com a iluminação global a névoa recebe a luz rebatida (mais clara
 //     que sem ela, e mais perto das paredes acesas).
 //   - noise: densidade por função de ruído — a névoa segue a densidade sem degraus nem blocos entre pixels vizinhos.
@@ -412,6 +414,37 @@ async function areaBeam(): Promise<void> {
         },
         // A fonte amostrada pela área: uma amostra por passo da marcha e por amostra do pixel.
         8,
+    );
+}
+
+/**
+ * O feixe de uma luz local com sombra na névoa (spec 042, T082): o cômodo de paredes pretas sem o sol, com a luz do lado
+ * de fora da janela, acima dela — só o que passa pela abertura acende o ar, e a parede da janela faz a sombra do resto.
+ */
+async function shadowBeam(kind: 'point' | 'spot'): Promise<void> {
+    const room = blackRoom();
+    const position: Vec3 = [3.0, 2.0, 0];
+    await beamAgainstReference(
+        `shadow-beam-${kind}`,
+        {
+            slabs: room.slabs,
+            camera: room.camera,
+            regions: room.regions,
+            probeCenter: room.probeCenter,
+            lamps: [
+                kind === 'point'
+                    ? { kind, position, intensity: 400 }
+                    : {
+                          kind,
+                          position,
+                          direction: [-1, -0.45, 0],
+                          intensity: 500,
+                          innerCone: 0.5,
+                          outerCone: 0.8,
+                      },
+            ],
+        },
+        1,
     );
 }
 
@@ -871,6 +904,8 @@ const CASES: Record<string, CaseFn> = {
     glass,
     beam,
     'area-beam': areaBeam,
+    'shadow-beam-point': () => shadowBeam('point'),
+    'shadow-beam-spot': () => shadowBeam('spot'),
     gi,
     noise,
     walk,
