@@ -542,8 +542,15 @@ fn refraction_chain_follow_one(j: u32) {
     let rough = !n.done && !n.passes && n.alpha > REFRACTION_SMOOTH_ALPHA;
     let many_lights = n.done && p.hit_instance != NONE && refraction.light_count > RAY_EXACT_LIGHTS;
     if (partial || rough || many_lights) { p.flags |= REFRACTION_CHAIN_SAMPLED; }
-    // A luz das fontes espalhada no meio ao longo deste trecho (T067e), com o peso de antes dele.
     let segment = refraction_current(p.stack);
+    // As luzes de área vistas neste trecho antes do acerto (spec 042, G3: a fonte na frente de um objeto; a do escape
+    // vem com o fim do caminho), com o peso de antes dele e o meio até o acerto. O trecho da câmera fica de fora, como o
+    // desenho, que não mostra a fonte.
+    if (p.hit_instance != NONE && (p.flags & REFRACTION_CHAIN_CAMERA) == 0u && !replaying) {
+        let seen = refraction_sources_seen(p.origin, p.dir, p.hit_t);
+        if (any(seen > vec3f(0.0))) { p.radiance += p.weight * n.through * seen; }
+    }
+    // A luz das fontes espalhada no meio ao longo deste trecho (T067e), com o peso de antes dele.
     if (any(refraction_medium_scatter(segment) > vec3f(0.0))) {
         let reach = select(p.hit_t, REFRACTION_FAR, p.hit_instance == NONE);
         let scattered = refraction_inscatter(segment, p.origin, p.dir, reach, &state);
@@ -934,7 +941,7 @@ fn refraction_pixel_depth_step(q: vec2u, size: vec2u, flags: u32, d: f32) -> f32
 
 /** A luz que o caminho que escapa por (o, d) encontra: o ambiente e as luzes de área vistas de frente. */
 fn refraction_escape_light(o: vec3f, d: vec3f) -> vec3f {
-    return scene_environment(d) + refraction_lights_seen(o, d, REFRACTION_FAR);
+    return scene_environment(d) + refraction_sources_seen(o, d, REFRACTION_FAR);
 }
 
 /** A luz dos caminhos sem sorteio do registro em `at` com as luzes de agora: a que fica mais a de cada fim que escapa. */

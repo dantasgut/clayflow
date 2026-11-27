@@ -194,29 +194,12 @@ fn refraction_fog_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, sta
 const REFRACTION_FOG_REACH: f32 = 1.0e3;
 
 /**
- * A luminância das luzes de área (os painéis retangulares, cd/m²) que o raio de origem `o` e direção `d` encontra de
- * frente antes de `tmax`: a fonte vista diretamente pelo caminho que escapa — depois de qualquer número de reflexões
- * e refrações, é a imagem dela através da peça (a faísca numa faceta da gema lapidada, o reflexo do painel no vidro).
- * As luzes não são geometria da cena: sem isto o caminho que sai na direção de um painel só via o ambiente. As
+ * As luzes de área visíveis que o trecho (o, d) do caminho atinge antes de `tmax` (`light_sources_seen`, spec 042): as
+ * luzes não são geometria da cena — sem isto o caminho que sai na direção de um painel só via o que está atrás dele. As
  * direcionais com disco (o sol) seguem pelo `refraction_glint`; as sem área não têm imagem.
  */
-fn refraction_lights_seen(o: vec3f, d: vec3f, tmax: f32) -> vec3f {
-    var sum = vec3f(0.0);
-    let count = min(min(refraction.light_count, arrayLength(&lights)), LIGHT_LIMIT);
-    for (var i = 0u; i < count; i++) {
-        let light = lights[i];
-        if (light.kind != 3u) { continue; }
-        let nl = normalize(light.direction.xyz);
-        let facing = dot(d, nl);
-        if (facing >= -1e-4) { continue; }
-        let t = dot(light.position.xyz - o, nl) / facing;
-        if (t <= 1e-4 || t >= tmax) { continue; }
-        let q = o + d * t - light.position.xyz;
-        let ax = normalize(light.axis.xyz - nl * dot(nl, light.axis.xyz));
-        if (abs(dot(q, ax)) > light.source.x || abs(dot(q, cross(nl, ax))) > light.source.y) { continue; }
-        sum += light.color.rgb * light.intensity;
-    }
-    return sum;
+fn refraction_sources_seen(o: vec3f, d: vec3f, tmax: f32) -> vec3f {
+    return light_sources_seen(o, d, tmax, min(refraction.light_count, LIGHT_LIMIT));
 }
 
 /**
@@ -644,7 +627,7 @@ fn refraction_node_at(o: vec3f, d: vec3f, hit: RayHit, c: Closure, other: RayHit
     refraction_wet_trapped = false;
     n.through = refraction_absorb(vec3f(1.0), refraction_current(stack), min(hit.t, REFRACTION_FAR));
     if (hit.instance == NONE) {
-        n.radiance = scene_environment(d) + refraction_lights_seen(o, d, REFRACTION_FAR);
+        n.radiance = scene_environment(d) + refraction_sources_seen(o, d, REFRACTION_FAR);
         n.end = refraction_end(o + d * REFRACTION_FAR, NONE);
         return n;
     }

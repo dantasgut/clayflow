@@ -392,6 +392,13 @@ const SOURCE_SEEN: RefractionScene = {
             shape: { kind: 'box', min: [-2, 0, -1.3], max: [2, 2.5, -1.2] },
             mirror: [1, 1, 1],
         },
+        // A parede atrás da câmera (fora da vista direta): no espelho, o raio que vê o painel acerta essa parede atrás
+        // dele — a fonte na frente de um objeto, não só contra o vazio.
+        {
+            id: 5,
+            shape: { kind: 'box', min: [-2, 0, 2], max: [2, 2.5, 2.1] },
+            albedo: [0.5, 0.5, 0.5],
+        },
     ],
     areas: SOURCE_STAGE.areas,
     // O painel fica acima do campo de visão: só o espelho o mostra.

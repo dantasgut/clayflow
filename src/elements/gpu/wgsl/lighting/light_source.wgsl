@@ -1,6 +1,7 @@
 // A fonte de uma luz (spec 042, R1 e R2): tudo o que depende da forma dela num lugar só — a luz que chega pelo centro
 // (`light_incoming`), a amostra de um ponto da fonte (`light_source_point`), o ângulo sólido dela vista de um ponto
-// (`light_source_solid_angle`) e a interseção de um raio com ela (`light_source_hit`). `Light.source` =
+// (`light_source_solid_angle`), a interseção de um raio com ela (`light_source_hit`) e as fontes que um raio vê
+// (`light_sources_seen`). `Light.source` =
 // `[a, b, forma, marcas]`: a medida `a` (o raio angular do disco da direcional, rad; o raio da pontual e da de foco, m;
 // a meia largura ou o raio da de área), a meia altura `b` do retângulo, a forma e as marcas (o bit 0: visível aos raios;
 // do bit 8 para cima, o canal da sombra de área + 1). Forma nova = um ramo aqui. O espelho f64 é
@@ -196,4 +197,25 @@ fn light_source_hit(light: Light, o: vec3f, d: vec3f, tmax: f32) -> f32 {
 /** A luminância que a fonte de área emite (cd/m²), a que um raio que a atinge recebe. */
 fn light_source_luminance(light: Light) -> vec3f {
     return light.color.rgb * light.intensity;
+}
+
+/** Teto de slots do pool percorridos por raio em `light_sources_seen` (o laço tem teto constante). */
+const LIGHT_SOURCES_SEEN_LIMIT: u32 = 256u;
+
+/**
+ * A luminância das fontes de área visíveis aos raios que o trecho `(o, d)` (unitário) atinge antes de `tmax`, entre os
+ * `count` primeiros slots do pool (spec 042, G3 e G4): a fonte vista por um raio — de frente, no disco e no retângulo; a
+ * fonte não é geometria e não tapa o que está atrás dela, e quem chama limita `tmax` ao acerto do raio (a geometria tapa
+ * a fonte). A direcional com disco (o sol) não entra aqui: é do ambiente dos raios (`scene_environment`).
+ */
+fn light_sources_seen(o: vec3f, d: vec3f, tmax: f32, count: u32) -> vec3f {
+    var sum = vec3f(0.0);
+    let n = min(count, arrayLength(&lights));
+    for (var i = 0u; i < LIGHT_SOURCES_SEEN_LIMIT; i++) {
+        if (i >= n) { break; }
+        let light = lights[i];
+        if (light.kind != 3u || !light_source_visible(light)) { continue; }
+        if (light_source_hit(light, o, d, tmax) >= 0.0) { sum += light_source_luminance(light); }
+    }
+    return sum;
 }
