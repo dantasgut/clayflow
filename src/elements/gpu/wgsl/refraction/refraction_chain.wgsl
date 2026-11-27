@@ -900,8 +900,9 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
         var exact = vec3f(0.0);
         let anchor = cameras[active_camera.slot].position.xyz;
         for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
+            // A vaga vazia sai pelo campo dela, sem carregar o registro inteiro (centenas de bytes por vaga).
+            if (refraction_paths[REFRACTION_CHAIN_SLOTS * i + k].pixel == NONE) { continue; }
             let p = refraction_paths[REFRACTION_CHAIN_SLOTS * i + k];
-            if (p.pixel == NONE) { continue; }
             pixel = p.pixel;
             var tr = p.truncated;
             var rad = p.radiance;
