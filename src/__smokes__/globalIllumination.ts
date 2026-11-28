@@ -15,6 +15,9 @@
 //     (≤ 5 % por região; pelo centro do painel os blocos ficam a 10 %).
 //   - shadow-bounce-point, shadow-bounce-spot (spec 042, T082): a caixa iluminada por uma luz pontual e por uma de
 //     foco com sombra — a sombra dos blocos na luz rebatida, contra a referência (≤ 10 % por região).
+//   - lights-turning (spec 042, T045; SC-003): a caixa sob uma luz pontual com sombra que gira num círculo sob o teto
+//     (1° por quadro) — em quatro quadros, a luz rebatida (com menos sem a iluminação global, nas duas cenas com a
+//     mesma luz) contra a da cena parada com a luz naquele ponto, assentada: ≤ 3 % por região.
 //   - window: cômodo fechado com uma janela sob o céu físico e o sol entrando por ela — ≤ 10 % por região, nenhuma
 //     parede preta, o canto côncavo contra o chão aberto na proporção da referência.
 //   - skyfloor: chão aberto sob o céu físico — a luz do céu nos acertos contra a mesma atmosfera na referência.
@@ -27,6 +30,7 @@
 import {
     BoxGeometry,
     GlobalIllumination,
+    PointLight,
     SphereGeometry,
     StandardMaterial,
     Transform,
@@ -581,6 +585,87 @@ async function stabilityScene(): Promise<void> {
  * Câmera andando devagar (US4): a cintilação — a segunda diferença temporal da luz indireta, |x₁ − (x₀ + x₂)/2|, que
  * ignora a mudança suave do movimento — fica abaixo de 2 % da luz média, em três trechos do caminho.
  */
+/** A posição da luz da `lights-turning` no ângulo `a`: um círculo de 0,5 m sob o teto da caixa. */
+function turningLamp(a: number): Vec3 {
+    return [0.5 * Math.cos(a), 1.8, 0.5 * Math.sin(a)];
+}
+
+/** Põe a primeira luz pontual da cena aberta em `position`. */
+function placeLamp(session: EngineSession, position: Vec3): void {
+    const lamp = session.app.world
+        .queryBySchemaName(PointLight.schema.name)
+        .flatMap((id) => session.app.world.resourcesOf(id))
+        .find((r): r is PointLight => r instanceof PointLight);
+    if (lamp === undefined) throw new Error('lights-turning: a luz pontual não está na cena');
+    lamp.data.position = [...position, 1];
+}
+
+/**
+ * A luz rebatida com a luz girando (spec 042, T045; SC-003): a caixa de Cornell sob uma luz pontual com sombra que anda
+ * 1° por quadro num círculo sob o teto. Em quatro quadros, a luz rebatida (a imagem com a iluminação global menos a
+ * sem ela, as duas com a luz no mesmo ponto) contra a da cena parada com a luz ali, assentada — por região, ≤ 3 %.
+ */
+async function lightsTurningScene(): Promise<void> {
+    const name = 'lights-turning';
+    const size = { width: 320, height: 240 };
+    const scene = lampCornell('point');
+    const step = Math.PI / 180;
+    const checks = [300, 310, 320, 330];
+    const lit = await openEngine(scene, size, true);
+    const plain = await openEngine(scene, size, false);
+    const pt = pathTracedScene(scene);
+    const ids = await renderPathTracedParallel(pt.scene, pt.camera, {
+        width: size.width,
+        height: size.height,
+        samples: 1,
+        bounces: 0,
+    });
+    const moving = new Map<number, HdrImage>();
+    for (let f = 0; f <= checks[checks.length - 1]!; f++) {
+        for (const s of [lit, plain]) {
+            placeLamp(s, turningLamp(f * step));
+            await s.step(1);
+        }
+        if (checks.includes(f)) moving.set(f, minus(await lit.read(), await plain.read()));
+    }
+    lit.close();
+    plain.close();
+    let worst = 0;
+    let where = '';
+    for (const f of checks) {
+        const still = await openEngine(scene, size, true);
+        const flat = await openEngine(scene, size, false);
+        for (const s of [still, flat]) {
+            placeLamp(s, turningLamp(f * step));
+            await s.step(300);
+        }
+        const reference = minus(await still.read(), await flat.read());
+        still.close();
+        flat.close();
+        const pairs = regionPairs(moving.get(f)!, ids, scene.regions);
+        const refPairs = regionPairs(reference, ids, scene.regions);
+        const lines: string[] = [];
+        for (const [id, e] of pairs) {
+            const a = lum(e.engine);
+            const b = lum(refPairs.get(id)!.engine);
+            const err = Math.abs(a - b) / Math.max(b, 1e-4);
+            lines.push(`${scene.regions.get(id)} ${a.toFixed(3)}/${b.toFixed(3)}`);
+            if (err > worst) {
+                worst = err;
+                where = `quadro ${f}, ${scene.regions.get(id)}`;
+            }
+        }
+        log(`${name}: quadro ${f} — luz rebatida girando/parada: ${lines.join(', ')}`);
+    }
+    log(
+        `${name}: pior diferença contra a cena parada ${(worst * 100).toFixed(1)} % (${where}; limite 3 %)`,
+    );
+    check(
+        worst <= 0.03,
+        `${name}: ${(worst * 100).toFixed(1)} % contra a cena parada em ${where} (≤ 3 %)`,
+    );
+}
+
 async function movingScene(): Promise<void> {
     const size = { width: 320, height: 240 };
     const scene = cornellBox();
@@ -1325,6 +1410,7 @@ const CASES: Record<string, () => Promise<void>> = {
             512,
             0.1,
         ),
+    'lights-turning': lightsTurningScene,
     window: () =>
         compareScene('window', windowRoom(), { width: 640, height: 480 }, 512, 0.1, windowChecks),
     skyfloor: () => compareScene('skyfloor', skyFloor(), { width: 320, height: 240 }, 256, 0.1),
