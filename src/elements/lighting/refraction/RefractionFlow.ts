@@ -667,7 +667,10 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                     upload: 'never',
                     count: this.blocksAllocated,
                     // Série por páginas do canal 037, uma página por bloco (spec 042, T047).
-                    history: { depth: 1, pages: { record: RefractionBlockSchema.stride } },
+                    history: {
+                        depth: 1,
+                        pages: { record: RefractionBlockSchema.stride, arena: BLOCKS_SERIES },
+                    },
                 },
                 // O carimbo de cada pixel (o quadro, a distância do pedido, a luminância e a energia truncada): série por
                 // páginas do canal 037, uma página por pixel (spec 042, T047).
@@ -678,7 +681,11 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                     ),
                     history: {
                         depth: 1,
-                        pages: { record: STAMP_WORDS * Uint32Array.BYTES_PER_ELEMENT },
+                        // Os carimbos das páginas na arena da GPU (spec 042, D8).
+                        pages: {
+                            record: STAMP_WORDS * Uint32Array.BYTES_PER_ELEMENT,
+                            arena: STAMPS_SERIES,
+                        },
                     },
                 },
             );
@@ -696,6 +703,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                     pages: {
                         record: ENDS_PAGE_WORDS * Uint32Array.BYTES_PER_ELEMENT,
                         offset: (ENDS_HEADER + this.endTiles) * Uint32Array.BYTES_PER_ELEMENT,
+                        arena: ENDS_SERIES,
                     },
                 },
             });

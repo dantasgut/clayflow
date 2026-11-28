@@ -22,8 +22,11 @@ export const POOL_ARENA_HEADER_WORDS = 2 * POOL_ARENA_SLOTS;
 /** Alinhamento das regiões em bytes (o de uma ligação de storage com deslocamento, `minStorageBufferOffsetAlignment`). */
 export const POOL_ARENA_ALIGN = 256;
 
-/** Chave de uma região: o pool (os elementos) ou os vivos dele. */
-export type PoolArenaRegion = `pool:${string}` | `live:${string}`;
+/**
+ * Chave de uma região: o pool (os elementos), os vivos dele, ou os carimbos de uma série por páginas (`stamps:`, na
+ * arena da GPU; spec 042 D8: a época em que cada página foi escrita, lida e escrita pelos estágios).
+ */
+export type PoolArenaRegion = `pool:${string}` | `live:${string}` | `stamps:${string}`;
 
 /** A arena: a dos pools que a CPU envia ou a dos que a GPU produz. */
 export type PoolArenaKind = 'cpu' | 'gpu';
@@ -268,6 +271,42 @@ export function poolArenaLiveReader(options: {
             at: `${name}_at`,
             len: `${name}_len`,
             kind: 'cpu' as const,
+        }),
+    });
+}
+
+/**
+ * Os carimbos da série por páginas `series` na arena da GPU (spec 042, D8; a série declara `pages.arena`): `name_at(i)`
+ * é o carimbo da página `i`, `name_store(i, x)` o grava e `name_len()` é o número de páginas — quem usa escreve
+ * `name[i]`, `name[i] = x` e `arrayLength(&name)`, e a montagem reescreve. As séries de um kernel ligam a arena uma vez
+ * só, no lugar de um buffer de carimbos por série.
+ */
+export function pagedStampsArena(options: {
+    readonly name: string;
+    readonly series: string;
+}): ArenaReader {
+    const k = poolArenaSlot(`stamps:${options.series}`, 'gpu');
+    const v = ARENA_VAR.gpu;
+    const { name } = options;
+    const source = [
+        `/** ${name}: os carimbos da série por páginas ${options.series} na arena da GPU (região ${k}). */`,
+        `fn ${name}_len() -> u32 { return ${v}[${POOL_ARENA_SLOTS + k}u]; }`,
+        `fn ${name}_at(i: u32) -> u32 { return ${v}[${v}[${k}u] + i]; }`,
+        `fn ${name}_store(i: u32, x: u32) { ${v}[${v}[${k}u] + i] = x; }`,
+    ].join('\n');
+    const m = wgslModule({
+        name: `pool_arena_stamps_${name}`,
+        source,
+        requires: [poolArenaGpuWriteResource],
+    });
+    return Object.freeze({
+        ...m,
+        arenaRead: Object.freeze({
+            name,
+            at: `${name}_at`,
+            len: `${name}_len`,
+            kind: 'gpu' as const,
+            store: `${name}_store`,
         }),
     });
 }

@@ -36,6 +36,12 @@ export interface HistoryPages {
     readonly tile?: readonly [number, number] | readonly [number, number, number];
     readonly record?: number;
     readonly offset?: number;
+    /**
+     * Os carimbos das páginas na arena da GPU, na região `stamps:<arena>` (spec 042, D8), no lugar de um buffer próprio:
+     * quem os acessa declara `pagedStampsArena({ name, series: arena })` e liga a arena (uma ligação para todas as
+     * séries do kernel). Sem ele, o buffer próprio (a parte `stamps` do slot).
+     */
+    readonly arena?: string;
 }
 
 /** Precisão de uma série temporal. */

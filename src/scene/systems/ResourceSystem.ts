@@ -1169,23 +1169,53 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         return [width / tile[0], height / tile[1], depth / d];
     }
 
-    /** Os carimbos (zerados: nenhuma página escrita) e o relógio de uma série por páginas, recriados com o alvo. */
+    /**
+     * Os carimbos (zerados: nenhuma página escrita) e o relógio de uma série por páginas, recriados com o alvo. Com
+     * `arena` (spec 042, D8), os carimbos moram na região `stamps:<arena>` da arena da GPU, zerada na GPU; se a arena
+     * se moveu, os estágios religam.
+     */
     private pagedBuffers(
         channel: TemporalChannel,
         disc: string,
         tiles: readonly [number, number, number],
+        arena?: string,
     ): void {
         const paged = channel.paged;
         if (paged === undefined) return;
         paged.tiles = tiles;
         if (paged.stamps !== undefined) this.core.destroy(paged.stamps);
         if (paged.clock !== undefined) this.core.destroy(paged.clock);
-        paged.stamps = this.core.create<StorageBufferSpec>({
-            kind: 'buffer',
-            subkind: 'storage',
-            discriminator: `${disc}:stamps:${tiles.join('x')}`,
-            byteSize: Math.max(16, tiles[0] * tiles[1] * tiles[2] * 4),
-        });
+        const pages = tiles[0] * tiles[1] * tiles[2];
+        if (arena !== undefined) {
+            paged.stamps = undefined;
+            const key = `stamps:${arena}` as const;
+            poolArenaSlot(key, 'gpu');
+            const gpu = this.arenas.gpu;
+            const oldByteSize = gpu.buffer.byteSize;
+            const moved = gpu.ensure(key, Math.max(4, pages * 4), pages);
+            const target = gpu.buffer;
+            const offset = gpu.offsetOf(key);
+            this.core.record(`paged_stamps_clear:${disc}`, (frame) => {
+                frame.clear(target, offset, Math.max(4, pages * 4));
+            });
+            this.core.submit();
+            if (moved) {
+                this.arenaMoved('gpu');
+                // Nenhum pool precisa morar na arena para ela se mover: todos os estágios religam pelo aviso dela.
+                this.events.emit('poolReallocated', {
+                    poolKey: 'pool_arena_gpu',
+                    oldByteSize,
+                    newByteSize: target.byteSize,
+                });
+            }
+        } else {
+            paged.stamps = this.core.create<StorageBufferSpec>({
+                kind: 'buffer',
+                subkind: 'storage',
+                discriminator: `${disc}:stamps:${tiles.join('x')}`,
+                byteSize: Math.max(16, pages * 4),
+            });
+        }
         paged.clock = this.core.create<UniformBufferSpec>({
             kind: 'buffer',
             subkind: 'uniform',
@@ -2031,7 +2061,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                         byteSize,
                     });
                     allocation.channel ??= this.openChannel(disc, 1, pages);
-                    this.pagedBuffers(allocation.channel, disc, pages);
+                    this.pagedBuffers(allocation.channel, disc, pages, desc.history.pages?.arena);
                     allocation.channel.replaceSlices([{ buffer }]);
                     this.writeClock(allocation.channel);
                     allocation.buffer = buffer;
