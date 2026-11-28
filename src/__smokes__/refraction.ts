@@ -65,6 +65,8 @@
 //     girando devagar, a fração dos pixels das gemas que treme — a mudança de um quadro para o outro que não segue a do
 //     quadro anterior (a segunda diferença acima de 2 %): o movimento liso das faíscas não conta, o ponto que acende e
 //     apaga conta.
+//   - lights-turning (spec 042, T045; SC-003): as gemas com as luzes pequenas girando 0,5° por quadro — em quatro
+//     quadros, a imagem apresentada contra a da cena parada no mesmo ângulo, assentada: ≤ 3 % por gema e por quadrante.
 // Em todas: nenhum quadro com o passe de cópia da tela (`sceneCopy`): 0 leituras dela pelos transmissivos (SC-001).
 // Diagnóstico: `--query dump=1` grava a referência, o motor e a diferença de cada cena (`zz-refraction-*.png`).
 // Para rodar: `npm run smoke -- refraction [--query case=sphere]`. Resultado: `REFRACTION SMOKE PASSED` ou `FAIL: …`.
@@ -2153,6 +2155,105 @@ async function caseGems(turning: boolean): Promise<void> {
         );
 }
 
+/** A imagem apresentada logo depois de um quadro (o canvas só a guarda até ela ser apresentada), em 8 bits. */
+function presented(
+    app: Application,
+    canvas: HTMLCanvasElement,
+    ctx: OffscreenCanvasRenderingContext2D,
+): Uint8ClampedArray {
+    app.step(0);
+    ctx.drawImage(canvas, 0, 0);
+    return ctx.getImageData(0, 0, GEMS_W, GEMS_H).data;
+}
+
+/** As regiões das gemas: cada pedra (pelo terço da tela) e os quatro quadrantes dela. */
+function gemRegions(pixels: readonly number[]): Map<string, number[]> {
+    const out = new Map<string, number[]>();
+    for (let stone = 0; stone < 3; stone++) {
+        const own = pixels.filter(
+            (q) => Math.min(2, Math.floor(((q % GEMS_W) / GEMS_W) * 3)) === stone,
+        );
+        if (own.length === 0) continue;
+        out.set(`pedra ${stone}`, own);
+        const xs = own.map((q) => q % GEMS_W);
+        const ys = own.map((q) => Math.floor(q / GEMS_W));
+        const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+        const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+        own.forEach((q, i) => {
+            const key = `pedra ${stone} q${(xs[i]! < cx ? 0 : 1) + (ys[i]! < cy ? 0 : 2)}`;
+            let list = out.get(key);
+            if (list === undefined) out.set(key, (list = []));
+            list.push(q);
+        });
+    }
+    return out;
+}
+
+/** A luminância média (8 bits, 0–1, sem desfazer a curva) dos pixels dados. */
+function meanLuma(img: Uint8ClampedArray, pixels: readonly number[]): number {
+    let sum = 0;
+    for (const q of pixels)
+        sum += 0.2126 * img[q * 4]! + 0.7152 * img[q * 4 + 1]! + 0.0722 * img[q * 4 + 2]!;
+    return sum / Math.max(pixels.length, 1) / 255;
+}
+
+/**
+ * As gemas com as luzes pequenas girando (spec 042, T045; SC-003): cada um de quatro quadros contra a cena parada no
+ * mesmo ângulo das luzes, assentada (240 quadros). A comparação é na imagem apresentada, por gema e por quadrante dela
+ * (≥ 200 pixels), com piso de 2 % da escala para as regiões escuras.
+ */
+async function caseLightsTurning(): Promise<void> {
+    const name = 'lights-turning';
+    const step = (0.5 * Math.PI) / 180;
+    const checks = [GEMS_SETTLE, GEMS_SETTLE + 10, GEMS_SETTLE + 20, GEMS_SETTLE + 30];
+    const moving = await gemsStage(name);
+    const ctx = new OffscreenCanvas(GEMS_W, GEMS_H).getContext('2d', { willReadFrequently: true })!;
+    const shots = new Map<number, Uint8ClampedArray>();
+    let regions = new Map<string, number[]>();
+    for (let f = 0; f <= checks[checks.length - 1]!; f++) {
+        moving.turn(0.4 + f * step);
+        moving.app.step(1 / 60);
+        // A imagem antes de qualquer leitura de volta (a leitura espera a GPU, e o canvas já foi apresentado).
+        if (checks.includes(f)) {
+            ctx.drawImage(moving.canvas, 0, 0);
+            shots.set(f, ctx.getImageData(0, 0, GEMS_W, GEMS_H).data);
+        }
+        if (f === GEMS_SETTLE) regions = gemRegions(await gemPixels(moving.app));
+        if (f % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+    }
+    moving.app.dispose();
+    moving.canvas.remove();
+    let worst = 0;
+    let where = '';
+    for (const f of checks) {
+        const still = await gemsStage(name);
+        still.turn(0.4 + f * step);
+        for (let i = 0; i < GEMS_SETTLE; i++) {
+            still.app.step(1 / 60);
+            if (i % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+        }
+        const reference = presented(still.app, still.canvas, ctx);
+        still.app.dispose();
+        still.canvas.remove();
+        const shot = shots.get(f)!;
+        const lines: string[] = [];
+        for (const [key, pixels] of regions) {
+            if (pixels.length < 200) continue;
+            const a = meanLuma(shot, pixels);
+            const b = meanLuma(reference, pixels);
+            const err = Math.abs(a - b) / Math.max(b, 0.02);
+            if (!key.includes(' q')) lines.push(`${key} ${a.toFixed(3)}/${b.toFixed(3)}`);
+            if (err > worst) {
+                worst = err;
+                where = `quadro ${f}, ${key}`;
+            }
+        }
+        log(`${name}: quadro ${f} — girando/parado: ${lines.join(', ')}`);
+    }
+    log(`${name}: pior diferença contra a cena parada ${pct(worst)} (${where}; limite 3 %)`);
+    check(worst <= 0.03, `${name}: ${pct(worst)} contra a cena parada em ${where} (≤ 3 %)`);
+}
+
 /** O custo da refração na cena da lente a 1280 × 720 no modo temporal, por perfil do renderizador (spec 039, T106). */
 async function caseCost(): Promise<void> {
     for (const profile of ['high', 'medium', 'low'] as const) {
@@ -2972,6 +3073,10 @@ async function main(): Promise<void> {
         if (only !== null && only !== name) continue;
         section(name);
         await caseGems(turning);
+    }
+    if (only === null || only === 'lights-turning') {
+        section('lights-turning');
+        await caseLightsTurning();
     }
     if (only === null || only === 'cost') {
         section('cost');
