@@ -16,8 +16,8 @@
 // o leve até lá: acima de ¾ (o conteúdo visto pelo vidro, cuja imagem a lente desloca e inverte; o fundo que o disco do
 // sol acabou de deixar, spec 041) o histórico recomeça; entre ¼ e ¾ (o disco do sol de agora) ele é tratado como em movimento — recortado pela caixa da
 // vizinhança, o quadro novo entrando depressa — sem recomeçar. Com as fontes da cena mudando (`lights_changed`, spec
-// 042), toda superfície é tratada como em movimento e o quadro novo entra com pelo menos `TAA_MIN_ALPHA_LIGHTS`: o
-// histórico parado guardava a luz de quadros atrás.
+// 042), o histórico segue a luz direta de agora; o que a máscara reativa marca entra com pelo menos
+// `TAA_MIN_ALPHA_LIGHTS`: o histórico parado guardava a luz de quadros atrás.
 // Requer: fullscreen, CameraMatrices (cameras), taa_params, src_tex (cor), taa_light (r direta, g total), taa_history,
 // taa_history_distance, taa_history_light, taa_depth, taa_motion, taa_reactive, src_smp, light_state_read.
 
@@ -53,12 +53,12 @@ const TAA_LIGHT_CHANGE: f32 = 0.1;
  */
 const TAA_LIGHT_TOLERANCE: f32 = 0.02;
 /**
- * Quadros desde a última mudança das fontes da cena (`lights_changed`, spec 042) em que o histórico da superfície é o de
- * algo em movimento: a luz que muda é a das fontes, não a variação da amostra deslocada. Parado, o histórico de ~64
- * quadros só era reiluminado quando a luz acumulada saía da faixa 3 × 3 (com a folga): a luz que anda pouco por quadro
- * fica dentro dela e o histórico ficava para trás — com a luz girando 1° por quadro, o chão visto direto 1,6–2 % mais
- * claro que a cena parada naquele estado e o chão visto pelo vidro até 3,7 % (`lights-turning-glass`). Então a folga
- * sai, a caixa da vizinhança recorta e o quadro novo entra com pelo menos `TAA_MIN_ALPHA_LIGHTS`.
+ * Quadros desde a última mudança das fontes da cena (`lights_changed`, spec 042) em que o histórico segue a luz direta de
+ * agora: parado, o histórico de ~64 quadros só era reiluminado quando a luz acumulada saía da faixa 3 × 3 (com a folga),
+ * e a luz que anda pouco por quadro fica dentro dela — com a luz girando 1° por quadro, o chão visto direto 1,6–2 % mais
+ * claro que a cena parada naquele estado (`lights-turning-glass`). Encurtar o histórico de toda superfície tirava o
+ * atraso mas deixava o ruído da luz rebatida (a caixa de Cornell girando 9,8 % contra 4,4 %). Na refração (a máscara
+ * reativa), cuja luz não está no alvo da luz, o quadro novo entra com pelo menos `TAA_MIN_ALPHA_LIGHTS`.
  */
 const TAA_LIGHT_FRAMES: u32 = 2u;
 /**
@@ -287,6 +287,9 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     var wsum = 0.0;
     var light_lo = light;
     var light_hi = light;
+    // A luz direta de agora no pixel, filtrada como a amostra (a gaussiana do deslocamento, todos os vizinhos).
+    var direct_sum = 0.0;
+    var direct_weight = 0.0;
     for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
             let q = clamp(pixel + vec2i(dx, dy), vec2i(0), vec2i(dims) - 1);
@@ -296,6 +299,10 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
             // outra, e a luz acumulada é a mistura das duas.
             light_lo = min(light_lo, lq);
             light_hi = max(light_hi, lq);
+            let ol = vec2f(f32(dx), f32(dy)) - cam.jitter.zw;
+            let wl = exp(-TAA_FILTER_SHARPNESS * dot(ol, ol));
+            direct_sum += lq.r * wl;
+            direct_weight += wl;
             // Só em movimento a reconstrução vale: parado, sem as leituras da profundidade.
             let c = ycocg(rgb);
             m1 += c;
@@ -331,10 +338,18 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     let beyond = max(prev_light.r - light_hi.r, light_lo.r - prev_light.r) / max(max(light_hi.r, prev_light.r), 1e-4);
     let relit = select(0.0, smoothstep(TAA_LIGHT_CHANGE, 2.0 * TAA_LIGHT_CHANGE, beyond), frames > 0.0);
     let background = depth >= 1.0;
-    let light_tolerance = select(TAA_LIGHT_TOLERANCE, 0.0, lights_changed(TAA_LIGHT_FRAMES));
-    let kept = clamp(prev_light, light_lo * (1.0 - light_tolerance), light_hi * (1.0 + light_tolerance));
+    let kept = clamp(prev_light, light_lo * (1.0 - TAA_LIGHT_TOLERANCE), light_hi * (1.0 + TAA_LIGHT_TOLERANCE));
     // A luz acumulada depois da reiluminação (direta, total).
-    let relight_to = select(mix(kept, light, relit), vec2f(kept.r), background);
+    var relight_to = select(mix(kept, light, relit), vec2f(kept.r), background);
+    // Com as fontes mudando (spec 042), a luz acumulada vai à direta de agora filtrada no pixel, e a total muda pela mesma
+    // diferença: o histórico acompanha a luz direta a cada quadro (sem ruído) e guarda a luz rebatida com a memória dele
+    // (a da iluminação global tem ruído, que ele integra).
+    let lights_now = lights_changed(TAA_LIGHT_FRAMES) && !background && frames > 0.0;
+    if (lights_now) {
+        let direct_now = direct_sum / max(direct_weight, 1e-6);
+        let followed = vec2f(direct_now, max(prev_light.g + direct_now - prev_light.r, 0.0));
+        relight_to = mix(followed, light, relit);
+    }
     // A razão contínua só com luz acumulada mensurável (a de um ponto sem luz, ~0, não diz quanto a luz mudou: dividir pelo
     // piso escureceria o histórico a cada quadro); sem ela, só a mudança grande reilumina, como antes.
     let raw_ratio = clamp(relight_to.y / max(prev_light.g, 1e-4), 0.0, 16.0);
@@ -348,8 +363,9 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
         relighted = ycocg_inverse(vec3f(h.x, mix(h.yz, h.x * now, relit)));
     }
     stirred = max(stirred, select(relit, 0.0, background));
-    // Com as fontes mudando, a superfície como em movimento (o fundo só reiluminado, como acima).
-    let lights_moving = lights_changed(TAA_LIGHT_FRAMES) && !background;
+    // Com as fontes mudando, o que a máscara reativa marca (a refração, cuja luz não está no alvo da luz da cena) como em
+    // movimento.
+    let lights_moving = lights_now && reactive > 0.25;
     stirred = max(stirred, select(0.0, 1.0, lights_moving));
     let reconstructed = mix(current, filtered / wsum, stirred);
     let mean = m1 / count;

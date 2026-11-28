@@ -88,6 +88,9 @@ fn refraction_motion_fs(@builtin(position) frag: vec4f) -> RefractionMotionOut {
     // A cena em volta mudou: recomeça; se as luzes mudaram há pouco e o ponto mostrado não andou além da amostra
     // deslocada, a mudança é da luz — o meio da máscara (em movimento, sem recomeçar).
     let lit = lights_changed(REFRACTION_MOTION_LIGHT_FRAMES) && shown <= 0.0;
-    out.reactive = select(0.0, select(1.0, 0.5, lit), change > REFRACTION_REACTIVE_CHANGE);
+    // A luz da refração não está no alvo da luz da cena (com que a resolução temporal reilumina o histórico): com as
+    // luzes mudando, todo pixel dela vai ao meio, também o que muda pouco por quadro — senão ele guardava a luz de
+    // quadros atrás (o chão visto pelo vidro 3,4 % atrás da cena parada num quadrante, `lights-turning-glass`).
+    out.reactive = select(select(0.0, 1.0, change > REFRACTION_REACTIVE_CHANGE), 0.5, lit);
     return out;
 }
