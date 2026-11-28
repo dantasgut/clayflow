@@ -657,6 +657,29 @@ async function lightsTurningScene(): Promise<void> {
         }
         log(`${name}: quadro ${f} — luz rebatida girando/parada: ${lines.join(', ')}`);
     }
+    // O controle: duas cenas paradas iguais, comparadas da mesma forma — o ruído da própria medida.
+    const controlOf = async (): Promise<HdrImage> => {
+        const still = await openEngine(scene, size, true);
+        const flat = await openEngine(scene, size, false);
+        for (const s of [still, flat]) {
+            placeLamp(s, turningLamp(checks[0]! * step));
+            await s.step(300);
+        }
+        const img = minus(await still.read(), await flat.read());
+        still.close();
+        flat.close();
+        return img;
+    };
+    const ca = regionPairs(await controlOf(), ids, scene.regions);
+    const cb = regionPairs(await controlOf(), ids, scene.regions);
+    let noise = 0;
+    for (const [id, e] of ca) {
+        const b = lum(cb.get(id)!.engine);
+        noise = Math.max(noise, Math.abs(lum(e.engine) - b) / Math.max(b, 1e-4));
+    }
+    log(
+        `${name}: controle — duas cenas paradas iguais diferem até ${(noise * 100).toFixed(1)} % por região`,
+    );
     log(
         `${name}: pior diferença contra a cena parada ${(worst * 100).toFixed(1)} % (${where}; limite 3 %)`,
     );
