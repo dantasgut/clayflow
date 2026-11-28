@@ -13,7 +13,10 @@
 // e as páginas. A entrada: a época nos 12 bits de cima e a página + 1 nos 20 de baixo (0: nenhuma; `FULL`: pedida sem
 // página livre). Sem páginas livres, a época avança e todas voltam (no máximo a cada `REFRACTION_ENDS_RESET_FRAMES`): o
 // pixel sem registro segue pela reconstrução.
-// Requer: refraction, refraction_ends, octahedral.
+// A memória é uma série por páginas do canal 037 (spec 042, T047): a página pedida no quadro é carimbada com a época da
+// série (`refraction_end_stamps`, `refraction_end_clock`); a de outra época não vale para quem lê até ser pedida de novo
+// (a época própria acima é a das voltas das páginas, a alocação; a da série é a continuidade).
+// Requer: refraction, refraction_ends, refraction_end_stamps, refraction_end_clock, octahedral.
 
 /** Palavras do cabeçalho: a época, as páginas dadas, o quadro da última volta das páginas, o bloco do recálculo. */
 const REFRACTION_ENDS_HEADER: u32 = 4u;
@@ -64,11 +67,15 @@ fn refraction_ends_epoch() -> u32 {
     return atomicLoad(&refraction_ends[0]) & 0xFFFu;
 }
 
-/** A entrada do ladrilho do pixel `p` quando ele tem página na época corrente (senão 0). */
+/**
+ * A entrada do ladrilho do pixel `p` quando ele tem página na época corrente das voltas e a página foi carimbada na da
+ * série (senão 0).
+ */
 fn refraction_ends_entry(p: vec2u, size: vec2u) -> u32 {
     let e = atomicLoad(&refraction_ends[refraction_ends_tile(p, size)]);
     let page = e & 0xFFFFFu;
     if ((e >> 20u) != refraction_ends_epoch() || page == 0u || page == REFRACTION_ENDS_FULL) { return 0u; }
+    if (refraction_end_stamps[page - 1u] != refraction_end_clock.x) { return 0u; }
     return e;
 }
 
@@ -100,10 +107,18 @@ fn refraction_ends_claim(p: vec2u, size: vec2u) {
     let t = refraction_ends_tile(p, size);
     let epoch = refraction_ends_epoch();
     let e = atomicLoad(&refraction_ends[t]);
-    if ((e >> 20u) == epoch && (e & 0xFFFFFu) != 0u) { return; }
+    if ((e >> 20u) == epoch && (e & 0xFFFFFu) != 0u) {
+        // A página já dada: carimbada na época da série (depois de uma quebra da série ela volta a valer).
+        let given = e & 0xFFFFFu;
+        if (given != REFRACTION_ENDS_FULL) { refraction_end_stamps[given - 1u] = refraction_end_clock.x; }
+        return;
+    }
     if (!atomicCompareExchangeWeak(&refraction_ends[t], e, (epoch << 20u) | REFRACTION_ENDS_FULL).exchanged) { return; }
     let page = atomicAdd(&refraction_ends[1], 1u);
-    if (page < refraction_ends_capacity(size)) { atomicStore(&refraction_ends[t], (epoch << 20u) | (page + 1u)); }
+    if (page < refraction_ends_capacity(size)) {
+        refraction_end_stamps[page] = refraction_end_clock.x;
+        atomicStore(&refraction_ends[t], (epoch << 20u) | (page + 1u));
+    }
 }
 
 /**

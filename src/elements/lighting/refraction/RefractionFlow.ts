@@ -92,6 +92,8 @@ export interface RefractionSlots extends SlotMap {
     readonly refractionStamps: ChannelSlot<true>;
     /** O registro de cada bloco 2 × 2, série por páginas do canal 037 (spec 042, T047): uma página por bloco. */
     readonly refractionBlocks: ChannelSlot<true>;
+    /** Os fins de caminho guardados, série por páginas do canal 037 (spec 042, T047): uma página por ladrilho 8 × 8. */
+    readonly refractionEnds: ChannelSlot<true>;
 }
 
 /** Resource de trabalho do `RefractionFlow` (spec 039). */
@@ -176,6 +178,8 @@ const MEASURE_PARAMS = 'refraction_measure_params';
 const STAMPS_SERIES = 'refraction_stamps';
 /** A série por páginas do registro dos blocos 2 × 2 (spec 042, T047). */
 const BLOCKS_SERIES = 'refraction_blocks';
+/** A série por páginas dos fins de caminho guardados (spec 042, T047). */
+const ENDS_SERIES = 'refraction_ends';
 /** Palavras do carimbo de um pixel (`vec4u`): uma página da série. */
 const STAMP_WORDS = 4;
 
@@ -347,6 +351,9 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                 optional: true,
             }),
             refractionBlocks: slot.channel(RefractionWork.schema, BLOCKS_SERIES, {
+                optional: true,
+            }),
+            refractionEnds: slot.channel(RefractionWork.schema, ENDS_SERIES, {
                 optional: true,
             }),
         };
@@ -566,6 +573,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         bound.slots.refractionTrace?.written();
         bound.slots.refractionStamps?.written();
         bound.slots.refractionBlocks?.written();
+        bound.slots.refractionEnds?.written();
     }
 
     /**
@@ -669,14 +677,22 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                 },
             );
         // Os fins de caminho: o cabeçalho, a entrada de cada ladrilho e as páginas.
+        // Série por páginas do canal 037 (spec 042, T047): o cabeçalho e a tabela antes da primeira página.
         if (this.endTiles > 0)
-            out.push(
-                wordBuffer(
-                    'refraction_ends',
+            out.push({
+                ...wordBuffer(
+                    ENDS_SERIES,
                     (ENDS_HEADER + this.endTiles + this.endPages * ENDS_PAGE_WORDS)
                         * Uint32Array.BYTES_PER_ELEMENT,
                 ),
-            );
+                history: {
+                    depth: 1,
+                    pages: {
+                        record: ENDS_PAGE_WORDS * Uint32Array.BYTES_PER_ELEMENT,
+                        offset: (ENDS_HEADER + this.endTiles) * Uint32Array.BYTES_PER_ELEMENT,
+                    },
+                },
+            });
         return out;
     }
 
@@ -986,12 +1002,8 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         if (this.endTiles === tiles && this.endPages >= pages) return;
         this.endPages = pages;
         this.endTiles = tiles;
+        // A C2 realoca no tamanho novo e liga a série pelo slot (o Resource de trabalho se redescreve).
         this.work.work.refresh();
-        c.bind(
-            new Map<WgslResource, BindingSource>([
-                [refractionResources.ends, this.own('refraction_ends')],
-            ]),
-        );
     }
 
     /** Os kernels da cadeia do tamanho de bloco atual, depois que a onda está ligada (eles a leem). */

@@ -275,8 +275,33 @@ export const refractionResources = Object.freeze({
         frequency: 'stage',
         provider: { slot: 'refractionStamps', part: 'clock' },
     }),
-    /** Os fins de caminho guardados por pixel, em páginas por ladrilho (`refraction_ends.wgsl`). */
-    ends: priv('refraction_ends', 'read_write', { wgsl: 'atomic<u32>', array: true }),
+    /**
+     * Os fins de caminho guardados por pixel, em páginas por ladrilho (`refraction_ends.wgsl`) — série por páginas do
+     * canal 037 (spec 042, T047), pelo slot `refractionEnds`.
+     */
+    ends: wgslResource({
+        name: 'refraction_ends',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'atomic<u32>', array: true },
+        frequency: 'stage',
+        provider: { slot: 'refractionEnds', lag: 0 },
+    }),
+    /** Os carimbos das páginas da série dos fins (a época em que cada página foi pedida). */
+    endStamps: wgslResource({
+        name: 'refraction_end_stamps',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'refractionEnds', part: 'stamps' },
+    }),
+    /** O relógio da série dos fins (`vec4u`: a época). */
+    endClock: wgslResource({
+        name: 'refraction_end_clock',
+        binding: { uniform: true },
+        type: { wgsl: 'vec4u' },
+        frequency: 'stage',
+        provider: { slot: 'refractionEnds', part: 'clock' },
+    }),
 });
 
 const R = refractionResources;
@@ -301,7 +326,7 @@ const refractionBlock = wgslModule({
 const refractionEnds = wgslModule({
     name: 'refraction_end_pages',
     source: refractionEndsSource,
-    requires: [octahedral, timeResource, refractionParamsResource, R.ends],
+    requires: [octahedral, timeResource, refractionParamsResource, R.ends, R.endStamps, R.endClock],
 });
 
 /** Kernels da fila compacta dos pixels com pedido e da contagem no estado do quadro. */
