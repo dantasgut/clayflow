@@ -40,7 +40,6 @@ import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory'
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import type { EffectRead, PostProcessEffect } from '../resources/PostProcessEffect';
 import { ToneMapping, operatorIndex } from '../resources/ToneMapping';
-import { LightState } from '../../elements/scene/LightState';
 import { FrameTargets, SCENE_COLOR_FORMAT } from '../app/FrameTargets';
 import {
     EffectParamsSchema,
@@ -94,8 +93,6 @@ export interface PostSlots extends SlotMap {
     readonly taaHistory: ChannelSlot<true>;
     readonly taaState: ChannelSlot<true>;
     readonly taaLight: ChannelSlot<true>;
-    /** O estado das fontes da cena (spec 042): a resolução temporal sabe quando as luzes mudam. */
-    readonly lightState: ChannelSlot<true>;
     /** O espaço de trabalho da cadeia: pingue-pongue, sampler, parâmetros (spec 039). */
     readonly work: WorkSlot<PostWork>;
 }
@@ -204,7 +201,6 @@ const baseSlots = {
     camera: slot.singleton(Camera.schema, { optional: true }),
     cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
     ...temporalSlots,
-    lightState: slot.channel(LightState.schema, 'state', { optional: true }),
 } as const;
 
 type Ctx = TransitionContext<PostSlots>;
