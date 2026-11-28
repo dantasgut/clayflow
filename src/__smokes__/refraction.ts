@@ -65,6 +65,10 @@
 //     girando devagar, a fração dos pixels das gemas que treme — a mudança de um quadro para o outro que não segue a do
 //     quadro anterior (a segunda diferença acima de 2 %): o movimento liso das faíscas não conta, o ponto que acende e
 //     apaga conta.
+//   - lights-turning-glass (spec 042, T048): o chão com o anteparo visto de cima através da placa de vidro, sob uma luz
+//     pontual com sombra que gira 1° por quadro por baixo da placa — o que se vê pelo vidro são fins opacos iluminados
+//     pela luz que anda; em quatro quadros, contra a cena parada no mesmo ponto, no modo temporal e com MSAA: ≤ 3 %
+//     por região e por quadrante.
 //   - lights-turning (spec 042, T045; SC-003): as gemas com as luzes pequenas girando 0,5° por quadro — em quatro
 //     quadros, a imagem apresentada contra a da cena parada no mesmo ângulo, assentada: ≤ 3 % por gema e por quadrante.
 // Em todas: nenhum quadro com o passe de cópia da tela (`sceneCopy`): 0 leituras dela pelos transmissivos (SC-001).
@@ -2253,6 +2257,129 @@ async function caseLightsTurning(): Promise<void> {
     check(worst <= 0.03, `${name}: ${pct(worst)} contra a cena parada em ${where} (≤ 3 %)`);
 }
 
+/** A posição da luz do `lights-turning-glass` no ângulo `a`: um círculo de 0,35 m sob a placa de vidro. */
+function glassLamp(a: number): Vec3 {
+    return [0.35 * Math.cos(a), 0.85, 0.1 + 0.35 * Math.sin(a)];
+}
+
+/** A cena do `lights-turning-glass` com a luz no ângulo `a`. */
+function glassTurningScene(a: number): RefractionScene {
+    return {
+        ...SOURCE_THROUGH_GLASS,
+        name: 'lights-turning-glass',
+        areas: [],
+        points: [{ position: glassLamp(a), intensity: 1 }],
+        shadows: true,
+    };
+}
+
+/** Uma cena do motor no modo `aa`, montada como as da comparação, sem acumular: avança e captura o canvas. */
+async function glassStage(
+    scene: RefractionScene,
+    aa: AntialiasingMode,
+): Promise<{
+    app: Application;
+    canvas: HTMLCanvasElement;
+    lamp: PointLight;
+}> {
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+        antialias: aa,
+    });
+    app.events.on('engineError', (e) =>
+        engineErrors.push(`${scene.name}: ${e.stage}: ${e.message}`),
+    );
+    app.defaults.ambient.data.intensity = 0;
+    buildEngine(app, scene);
+    await app.whenReady({ timeoutMs: 120_000 });
+    const lamp = app.world
+        .queryBySchemaName(PointLight.schema.name)
+        .flatMap((id) => app.world.resourcesOf(id))
+        .find((r): r is PointLight => r instanceof PointLight);
+    if (lamp === undefined) throw new Error(`${scene.name}: sem a luz pontual`);
+    return { app, canvas, lamp };
+}
+
+/**
+ * Os fins opacos com a luz que anda (spec 042, T048): o chão visto pelo vidro, iluminado por uma luz pontual com sombra
+ * que gira 1° por quadro. Em quatro quadros, a imagem apresentada contra a cena parada no mesmo ponto (240 quadros),
+ * por região (o vidro, o chão visto direto) e por quadrante — no modo temporal e com MSAA.
+ */
+async function caseLightsTurningGlass(): Promise<void> {
+    const name = 'lights-turning-glass';
+    const step = Math.PI / 180;
+    const checks = [240, 250, 260, 270];
+    const ref = await renderReference(glassTurningScene(0), 0, 1);
+    const regions = new Map<string, number[]>();
+    for (const [id, pixels] of interiorRegions(ref.ids)) {
+        if (pixels.length < 400) continue;
+        regions.set(`região ${id}`, pixels);
+        quadrants(pixels).forEach((q, k) => regions.set(`região ${id} q${k}`, q));
+    }
+    const ctx = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true })!;
+    const luma = (img: Uint8ClampedArray, pixels: readonly number[]): number => {
+        let sum = 0;
+        for (const q of pixels)
+            sum += luminanceLinear([img[q * 4]!, img[q * 4 + 1]!, img[q * 4 + 2]!]);
+        return sum / Math.max(pixels.length, 1) / 255;
+    };
+    let worstAll = 0;
+    for (const aa of ['temporal', 'msaa'] as const) {
+        const moving = await glassStage(glassTurningScene(0), aa);
+        const shots = new Map<number, Uint8ClampedArray>();
+        for (let f = 0; f <= checks[checks.length - 1]!; f++) {
+            moving.lamp.data.position = [...glassLamp(f * step), 1];
+            moving.app.step(1 / 60);
+            if (checks.includes(f)) {
+                ctx.drawImage(moving.canvas, 0, 0);
+                shots.set(f, ctx.getImageData(0, 0, W, H).data);
+            }
+            if (f % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+        }
+        moving.app.dispose();
+        moving.canvas.remove();
+        let worst = 0;
+        let where = '';
+        for (const f of checks) {
+            const still = await glassStage(glassTurningScene(f * step), aa);
+            for (let i = 0; i < 240; i++) {
+                still.app.step(1 / 60);
+                if (i % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+            }
+            still.app.step(0);
+            ctx.drawImage(still.canvas, 0, 0);
+            const reference = ctx.getImageData(0, 0, W, H).data;
+            still.app.dispose();
+            still.canvas.remove();
+            const shot = shots.get(f)!;
+            const lines: string[] = [];
+            for (const [key, pixels] of regions) {
+                const a = luma(shot, pixels);
+                const b = luma(reference, pixels);
+                const err = Math.abs(a - b) / Math.max(b, 0.02);
+                if (!key.includes(' q')) lines.push(`${key} ${a.toFixed(3)}/${b.toFixed(3)}`);
+                if (err > worst) {
+                    worst = err;
+                    where = `quadro ${f}, ${key}`;
+                }
+            }
+            log(`${name} ${aa}: quadro ${f} — girando/parado: ${lines.join(', ')}`);
+        }
+        log(
+            `${name} ${aa}: pior diferença contra a cena parada ${pct(worst)} (${where}; limite 3 %)`,
+        );
+        worstAll = Math.max(worstAll, worst);
+    }
+    check(worstAll <= 0.03, `${name}: ${pct(worstAll)} contra a cena parada (≤ 3 %)`);
+}
+
 /** O custo da refração na cena da lente a 1280 × 720 no modo temporal, por perfil do renderizador (spec 039, T106). */
 async function caseCost(): Promise<void> {
     for (const profile of ['high', 'medium', 'low'] as const) {
@@ -3076,6 +3203,10 @@ async function main(): Promise<void> {
     if (only === null || only === 'lights-turning') {
         section('lights-turning');
         await caseLightsTurning();
+    }
+    if (only === null || only === 'lights-turning-glass') {
+        section('lights-turning-glass');
+        await caseLightsTurningGlass();
     }
     if (only === null || only === 'cost') {
         section('cost');
