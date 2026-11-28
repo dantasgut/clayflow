@@ -665,5 +665,6 @@ export const refractionMotion = wgslModule({
         R.request,
         R.hit,
         R.hitPrevious,
+        lightStateRead,
     ],
 });

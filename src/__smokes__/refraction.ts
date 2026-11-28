@@ -2192,8 +2192,7 @@ function gemRegions(pixels: readonly number[]): Map<string, number[]> {
 /** A luminância média (8 bits, 0–1, sem desfazer a curva) dos pixels dados. */
 function meanLuma(img: Uint8ClampedArray, pixels: readonly number[]): number {
     let sum = 0;
-    for (const q of pixels)
-        sum += 0.2126 * img[q * 4]! + 0.7152 * img[q * 4 + 1]! + 0.0722 * img[q * 4 + 2]!;
+    for (const q of pixels) sum += luminanceLinear([img[q * 4]!, img[q * 4 + 1]!, img[q * 4 + 2]!]);
     return sum / Math.max(pixels.length, 1) / 255;
 }
 

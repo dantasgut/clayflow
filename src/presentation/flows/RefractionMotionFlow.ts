@@ -19,6 +19,7 @@ import {
     refractionResources as R,
 } from '../../elements/lighting/refraction/shaders';
 import { TemporalAntialiasing } from '../../elements/scene/TemporalAntialiasing';
+import { lightStateSlot } from '../../elements/scene/lightState/shaders';
 import { FrameTargets } from '../app/FrameTargets';
 
 /** Slots do movimento da refração. */
@@ -36,6 +37,8 @@ export interface RefractionMotionSlots extends SlotMap {
     readonly antialiasing: SingletonSlot<true>;
     /** O ponto mostrado, série temporal (spec 037): o de agora e o do quadro anterior. */
     readonly refractionHit: ChannelSlot<true>;
+    /** O estado das fontes da cena (spec 042): se as luzes mudaram há pouco. */
+    readonly lightState: ChannelSlot<false>;
 }
 
 type Ctx = TransitionContext<RefractionMotionSlots>;
@@ -64,6 +67,7 @@ export class RefractionMotionFlow extends Flow<RefractionMotionSlots, 'idle'> {
         reactive: slot.texture(FrameTargets.schema, 'reactive', { optional: true }),
         antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
         ...refractionHitSlots,
+        ...lightStateSlot,
     };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'idle' as const;
