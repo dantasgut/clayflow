@@ -135,6 +135,35 @@ const storageTexture = (name: string, format: GPUTextureFormat): ReturnType<type
         provider: 'private',
     });
 
+/**
+ * Os canais temporais do sinal da refração (spec 037; spec 042, T047): a radiância, o albedo e a fração com ruído de
+ * cada pixel — a fatia de agora (escrita pelo traçado, lida pelo filtro e pela composição) e a do quadro anterior.
+ */
+export const refractionSignalSlots = Object.freeze({
+    refractionRadiance: slot.channel(Refraction.schema, 'radiance', { optional: true }),
+    refractionAlbedo: slot.channel(Refraction.schema, 'albedo', { optional: true }),
+    refractionNoise: slot.channel(Refraction.schema, 'noise', { optional: true }),
+});
+
+/** Uma fatia do sinal da refração pelo canal `slotName`: escrita (`format`), ou lida com o atraso `lag`. */
+const signalSeries = (
+    name: string,
+    slotName: keyof typeof refractionSignalSlots,
+    lag: 0 | 1,
+    format?: GPUTextureFormat,
+): ReturnType<typeof wgslResource> =>
+    wgslResource({
+        name,
+        binding:
+            format === undefined
+                ? { texture: { sample: 'f32' } }
+                : { storageTexture: { format, access: 'write' } },
+        // Noutro grupo que os canais do estágio (o ponto mostrado, os do filtro): as fases dos anéis se multiplicam
+        // por grupo.
+        frequency: 'frame',
+        provider: { slot: slotName, lag },
+    });
+
 /** O canal temporal do ponto mostrado (spec 037): a fatia de agora e a do quadro anterior. */
 export const refractionHitSlots = Object.freeze({
     refractionHit: slot.channel(Refraction.schema, 'hit', { optional: true }),
@@ -203,18 +232,31 @@ export const refractionResources = Object.freeze({
     }),
     frameOut: storageTexture('refraction_frame_out', 'rgba32uint'),
     frame: texture('refraction_frame'),
-    radianceOut: storageTexture('refraction_radiance_out', REFRACTION_RADIANCE_FORMAT),
-    radiance: texture('refraction_radiance', 'f32'),
+    radianceOut: signalSeries(
+        'refraction_radiance_out',
+        'refractionRadiance',
+        0,
+        REFRACTION_RADIANCE_FORMAT,
+    ),
+    radiance: signalSeries('refraction_radiance', 'refractionRadiance', 0),
+    radiancePrevious: signalSeries('refraction_radiance_previous', 'refractionRadiance', 1),
     hitOut: hitSeries('refraction_hit_out', 0, true),
     hit: hitSeries('refraction_hit', 0),
     hitPrevious: hitSeries('refraction_hit_previous', 1),
     /** O ponto do último traçado de cada pixel: a fatia de agora (escrita) e a do quadro anterior. */
     traceOut: traceSeries('refraction_trace_out', 0),
     tracePrevious: traceSeries('refraction_trace_previous', 1),
-    albedoOut: storageTexture('refraction_albedo_out', REFRACTION_ALBEDO_FORMAT),
-    albedo: texture('refraction_albedo', 'f32'),
-    noiseOut: storageTexture('refraction_noise_out', 'r32float'),
-    noise: texture('refraction_noise', 'f32'),
+    albedoOut: signalSeries(
+        'refraction_albedo_out',
+        'refractionAlbedo',
+        0,
+        REFRACTION_ALBEDO_FORMAT,
+    ),
+    albedo: signalSeries('refraction_albedo', 'refractionAlbedo', 0),
+    albedoPrevious: signalSeries('refraction_albedo_previous', 'refractionAlbedo', 1),
+    noiseOut: signalSeries('refraction_noise_out', 'refractionNoise', 0, 'r32float'),
+    noise: signalSeries('refraction_noise', 'refractionNoise', 0),
+    noisePrevious: signalSeries('refraction_noise_previous', 'refractionNoise', 1),
     gradientOut: storageTexture('refraction_gradient_out', REFRACTION_GRADIENT_FORMAT),
     gradient: texture('refraction_gradient', 'f32'),
     requestDepth: texture('refraction_request_depth', 'depth'),
@@ -460,6 +502,9 @@ export const refractionChain = wgslModule({
         R.tracePrevious,
         R.albedoOut,
         R.noiseOut,
+        R.radiancePrevious,
+        R.albedoPrevious,
+        R.noisePrevious,
         R.paths,
         R.splits,
         R.pathQueue,

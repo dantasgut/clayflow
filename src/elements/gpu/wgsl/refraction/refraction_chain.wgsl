@@ -15,7 +15,8 @@
 // `REFRACTION_CHAIN_HEADER`.
 // Requer: WORKGROUP_SIZE, NONE, REFRACTION_FRAME_COUNT, refraction, refraction_path, refraction_queue_in,
 // refraction_frame, refraction_request, REFRACTION_REQUEST_VALID, REFRACTION_REQUEST_REFLECT, refraction_block, ray_volume_begin, ray_wave, RefractionChainState, refraction_paths, refraction_path_queue, refraction_round_count, refraction_radiance_out,
-// refraction_hit_out, refraction_hit_previous, refraction_albedo_out, refraction_noise_out, refraction_blocks,
+// refraction_hit_out, refraction_hit_previous, refraction_albedo_out, refraction_noise_out, refraction_radiance_previous,
+// refraction_albedo_previous, refraction_noise_previous, refraction_blocks,
 // refraction_stamps (série por páginas: refraction_stamp_pages, refraction_stamp_clock), refraction_splits,
 // refraction_ends, cameras, light_state_read.
 
@@ -1445,6 +1446,10 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
     let q = vec2u(i % size.x, i / size.x);
     // O último traçado é uma série temporal (spec 037): o pixel não traçado agora leva o anterior à fatia de agora.
     textureStore(refraction_trace_out, q, textureLoad(refraction_trace_previous, q, 0));
+    // O sinal também (spec 042, T047): o pixel que guarda o valor exato fica com o do quadro anterior.
+    textureStore(refraction_radiance_out, q, textureLoad(refraction_radiance_previous, q, 0));
+    textureStore(refraction_albedo_out, q, textureLoad(refraction_albedo_previous, q, 0));
+    textureStore(refraction_noise_out, q, textureLoad(refraction_noise_previous, q, 0));
     let own = textureLoad(refraction_request, q, 0);
     if ((own.y & REFRACTION_REQUEST_VALID) == 0u) { return; }
     let d = bitcast<f32>(own.x);

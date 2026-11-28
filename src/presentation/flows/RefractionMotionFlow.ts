@@ -15,6 +15,7 @@ import type { WgslResource } from '../../scene/shaders/WgslResource';
 import { Refraction } from '../../elements/lighting/refraction/Refraction';
 import {
     refractionHitSlots,
+    refractionSignalSlots,
     refractionMotion,
     refractionResources as R,
 } from '../../elements/lighting/refraction/shaders';
@@ -39,6 +40,10 @@ export interface RefractionMotionSlots extends SlotMap {
     readonly refractionHit: ChannelSlot<true>;
     /** O estado das fontes da cena (spec 042): se as luzes mudaram há pouco. */
     readonly lightState: ChannelSlot<false>;
+    /** O sinal da refração, séries temporais (spec 037; spec 042, T047): a fatia de agora pelo canal. */
+    readonly refractionRadiance: ChannelSlot<true>;
+    readonly refractionAlbedo: ChannelSlot<true>;
+    readonly refractionNoise: ChannelSlot<true>;
 }
 
 type Ctx = TransitionContext<RefractionMotionSlots>;
@@ -67,6 +72,7 @@ export class RefractionMotionFlow extends Flow<RefractionMotionSlots, 'idle'> {
         reactive: slot.texture(FrameTargets.schema, 'reactive', { optional: true }),
         antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
         ...refractionHitSlots,
+        ...refractionSignalSlots,
         ...lightStateSlot,
     };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
@@ -148,18 +154,17 @@ export class RefractionMotionFlow extends Flow<RefractionMotionSlots, 'idle'> {
         // A máscara lê a mudança da cena: com o gradiente alocado, o traçado o mede. O ponto mostrado, o de agora e o
         // anterior, vem pelo canal dele.
         this.resources.ensureAllocated(refraction, 'gradient');
-        const views = (['request', 'gradient', 'albedo'] as const).map((id) =>
+        // A marca de movimento de agora (alfa do albedo) vem pelo canal do sinal.
+        const views = (['request', 'gradient'] as const).map((id) =>
             this.resources.textureViewOf(refraction, id),
         );
-        const [request, gradient, albedo] = views;
-        if (request === undefined || gradient === undefined || albedo === undefined) return;
+        const [request, gradient] = views;
+        if (request === undefined || gradient === undefined) return;
         if (views.some((v, k) => v !== this.bound[k])) {
             c.bind(
                 new Map<WgslResource, BindingSource>([
                     [R.request, request],
                     [R.gradient, gradient],
-                    // A marca de movimento de agora (alfa do albedo).
-                    [R.albedo, albedo],
                 ]),
             );
             this.bound = views;

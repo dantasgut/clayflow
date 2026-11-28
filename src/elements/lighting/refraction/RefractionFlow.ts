@@ -42,6 +42,7 @@ import {
     refractionQueue,
     refractionResources,
     refractionHitSlots,
+    refractionSignalSlots,
     refractionTraceSlots,
     refractionChain,
     refractionChainArgs,
@@ -94,6 +95,10 @@ export interface RefractionSlots extends SlotMap {
     readonly refractionBlocks: ChannelSlot<true>;
     /** Os fins de caminho guardados, série por páginas do canal 037 (spec 042, T047): uma página por ladrilho 8 × 8. */
     readonly refractionEnds: ChannelSlot<true>;
+    /** O sinal de cada pixel, séries temporais (spec 037; spec 042, T047): a radiância, o albedo e a fração com ruído. */
+    readonly refractionRadiance: ChannelSlot<true>;
+    readonly refractionAlbedo: ChannelSlot<true>;
+    readonly refractionNoise: ChannelSlot<true>;
 }
 
 /** Resource de trabalho do `RefractionFlow` (spec 039). */
@@ -347,6 +352,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             work: slot.work(() => work),
             ...refractionHitSlots,
             ...refractionTraceSlots,
+            ...refractionSignalSlots,
             ...lightStateSlot,
             refractionMeasure: slot.channel(RefractionWork.schema, MEASURE_SERIES, {
                 optional: true,
@@ -580,6 +586,9 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         bound.slots.refractionStamps?.written();
         bound.slots.refractionBlocks?.written();
         bound.slots.refractionEnds?.written();
+        bound.slots.refractionRadiance?.written();
+        bound.slots.refractionAlbedo?.written();
+        bound.slots.refractionNoise?.written();
     }
 
     /**
@@ -769,14 +778,13 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             ['request', [R.request]],
             ['queue', [R.queueOut, R.queueIn]],
             ['frame', [R.frameOut, R.frame]],
-            ['radiance', [R.radianceOut]],
-            ['albedo', [R.albedoOut, R.albedo]],
-            ['noise', [R.noiseOut]],
             ...(measures ? ([['gradient', [R.gradientOut]]] as const) : []),
         ] as const;
         for (const [id] of textures.slice(1)) this.resources.ensureAllocated(refraction, id);
-        // O ponto mostrado: ligado pelo canal (a fatia de agora e a anterior giram a cada quadro).
+        // O ponto mostrado e o sinal: ligados pelo canal (a fatia de agora e a anterior giram a cada quadro).
         this.resources.ensureAllocated(refraction, 'hit');
+        for (const id of ['radiance', 'albedo', 'noise'] as const)
+            this.resources.ensureAllocated(refraction, id);
         this.resources.ensureAllocated(refraction, 'trace');
         // As inversas de mundo (spec 037): o histórico leva o ponto atingido ao espaço do objeto por elas.
         this.resources.ensurePoolAllocated(Transform.worldInverseSchema.name);

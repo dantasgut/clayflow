@@ -62,12 +62,15 @@ describe('Refraction (spec 034, T040)', () => {
             role: 'uniform',
             schema: Refraction.schema,
         });
+        // O sinal (a radiância, o albedo, a fração com ruído) é série temporal de duas fatias (spec 042, T047).
+        const signal = new Set(['radiance', 'albedo', 'noise']);
         for (const [id, format] of TARGETS)
             expect(byId.get(id)).toEqual({
                 id,
                 role: 'storage-texture',
                 allocation: 'onDemand',
                 textureShape: { format, sizeFromCanvas: true, access: 'write-only' },
+                ...(signal.has(id) ? { history: { depth: 2 } } : {}),
             });
         expect(byId.get('request')).toEqual({
             id: 'request',
