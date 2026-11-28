@@ -68,9 +68,11 @@ const poolLights = wgslModule({
         let inc = light_incoming(lights[i], p);
         if (all(inc.radiance <= vec3f(0.0))) { continue; }
         let radiance = inc.radiance * light_visibility(i, p, n) * light_transmission(i, p);
-        // A pontual e a de foco: a parte lisa do especular é do raio refletido, onde ele existe. A direcional fica
-        // inteira aqui até o disco dela entrar no ambiente dos raios (T031).
-        sum = sum + closure_eval_source(c, n, v, inc.l, radiance, lights[i].kind != 0u);
+        // A parte lisa do especular é do raio refletido, onde ele existe: a pontual e a de foco (o raio as vê quando
+        // têm tamanho), e a direcional com disco visível (o raio vê o sol no escape, spec 042 T031). A direcional sem
+        // disco fica inteira aqui: sem imagem, o ramo não a acha.
+        let owned = lights[i].kind != 0u || (light_source_size(lights[i]) > 0.0 && light_source_visible(lights[i]));
+        sum = sum + closure_eval_source(c, n, v, inc.l, radiance, owned);
     }
     return sum;
 }`,

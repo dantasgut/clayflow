@@ -228,7 +228,7 @@ const LIGHT_SOURCES_SEEN_LIMIT: u32 = 256u;
  * `(o, d)` (unitário) atinge antes de `tmax`, entre os `count` primeiros slots do pool (spec 042, G3 e G4): a fonte vista
  * por um raio — de frente, no disco e no retângulo; a
  * fonte não é geometria e não tapa o que está atrás dela, e quem chama limita `tmax` ao acerto do raio (a geometria tapa
- * a fonte). A direcional com disco (o sol) não entra aqui: é do ambiente dos raios (`scene_environment`). `lobe`: o
+ * a fonte). A direcional com disco (o sol) não entra aqui: quem traça a soma no escape, com o meio até ela. `lobe`: o
  * ângulo sólido do lobo do nó de onde o trecho saiu (0: a câmera, o espelho, a interface lisa) — cada fonte entra com o
  * peso do ramo, 1 − `light_source_weight`, e o resto dela é da amostragem feita naquele nó.
  */

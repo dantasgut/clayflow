@@ -197,25 +197,39 @@ fn refraction_fog_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, sta
 const REFRACTION_FOG_REACH: f32 = 1.0e3;
 
 /**
- * As luzes de área visíveis que o trecho (o, d) do caminho atinge antes de `tmax` (`light_sources_seen`, spec 042): as
- * luzes não são geometria da cena — sem isto o caminho que sai na direção de um painel só via o que está atrás dele. As
- * direcionais com disco (o sol) seguem pelo `refraction_glint`; as sem área não têm imagem.
+ * As fontes com tamanho visíveis que o trecho (o, d) do caminho atinge antes de `tmax` (`light_sources_seen`, spec 042):
+ * as luzes não são geometria da cena — sem isto o caminho que sai na direção de um painel só via o que está atrás dele.
+ * No escape (`tmax` no alcance do caminho), também o disco das direcionais (o sol; spec 042, T031): a iluminância sobre
+ * o ângulo sólido do disco, com o meio até ele (`light_transmission`: a atmosfera, as nuvens, a água). Cada fonte com o
+ * peso do ramo pelo lobo `lobe` do nó de onde o trecho saiu; as sem tamanho não têm imagem.
  */
 fn refraction_sources_seen(o: vec3f, d: vec3f, tmax: f32, lobe: f32) -> vec3f {
-    return light_sources_seen(o, d, tmax, min(refraction.light_count, LIGHT_LIMIT), lobe);
+    let count = min(min(refraction.light_count, arrayLength(&lights)), LIGHT_LIMIT);
+    var sum = light_sources_seen(o, d, tmax, count, lobe);
+    if (tmax < REFRACTION_FAR) { return sum; }
+    for (var i = 0u; i < count; i++) {
+        let light = lights[i];
+        if (light.kind != 0u || !light_source_visible(light) || light.source.x <= 0.0) { continue; }
+        if (light_source_hit(light, o, d, tmax) < 0.0) { continue; }
+        let omega = light_source_solid_angle(light, o);
+        let branch = 1.0 - light_source_weight(omega, lobe);
+        sum += light.color.rgb * light.intensity / max(omega, 1e-12) * light_transmission(i, o) * branch;
+    }
+    return sum;
 }
 
 /** O ângulo sólido do lobo do nó de onde saiu o trecho que `refraction_node_at` resolve (o do registro do caminho). */
 var<private> refraction_lobe_from: f32 = 0.0;
 
 /**
- * A luz das fontes com tamanho (as de área; a pontual e a de foco com raio) refletida por uma interface áspera para
- * quem vê de `v` (spec 042, R5: a amostragem da fonte no nó): no ponto `p` de normal de face `nf` e de sombreamento
+ * A luz das fontes com tamanho (as de área; a pontual e a de foco com raio; o disco das direcionais, o sol) refletida
+ * por uma interface para quem vê de `v` (spec 042, R5: a amostragem da fonte no nó): no ponto `p` de normal de face `nf` e de sombreamento
  * `ns`, com o lobo GGX de α `alpha` e o Fresnel exato entre os índices `n1` e `n2` — o lobo que o ramo refletido
  * sorteia. Cada fonte por pontos dela (`light_source_point`: a grade da de área), com o raio de sombra até o ponto e o
  * peso da amostragem, `light_source_weight`; o resto da luz dela chega pelo ramo refletido que a atinge
- * (`light_sources_seen`). No w, a luminância da luz tapada por instâncias que se moveram. As direcionais com disco
- * seguem pelo `refraction_glint`.
+ * (`light_sources_seen`, `refraction_sources_seen`). No w, a luminância da luz tapada por instâncias que se moveram.
+ * Substitui o brilho próprio da refração (`refraction_glint`, só do sol, com a rugosidade alargada pelo disco): a mesma
+ * regra para toda fonte com tamanho.
  */
 fn refraction_direct_sources(p: vec3f, nf: vec3f, ns: vec3f, v: vec3f, alpha: f32, n1: f32, n2: f32, lobe: f32,
     seed: u32) -> vec4f {
@@ -227,7 +241,7 @@ fn refraction_direct_sources(p: vec3f, nf: vec3f, ns: vec3f, v: vec3f, alpha: f3
     var sum = vec4f(0.0);
     for (var i = 0u; i < count; i++) {
         let light = lights[i];
-        if (light.kind == 0u || light_source_shape(light) == LIGHT_SHAPE_NONE || light.source.x <= 0.0) { continue; }
+        if (light_source_shape(light) == LIGHT_SHAPE_NONE || light.source.x <= 0.0) { continue; }
         let weight = light_source_weight(light_source_solid_angle(light, p), lobe);
         if (weight <= 0.0) { continue; }
         let samples = ray_light_samples(light);
@@ -257,55 +271,6 @@ fn refraction_direct_sources(p: vec3f, nf: vec3f, ns: vec3f, v: vec3f, alpha: f3
             part += vec4f(response, 0.0);
         }
         sum += part * (weight / f32(samples));
-    }
-    return sum;
-}
-
-/**
- * O brilho das luzes de disco (as direcionais com raio angular, `source.x`: o sol) refletido por uma interface dielétrica
- * (a água, o vidro) para quem vê de `v`, no ponto `p` de normal de face `nf` (rgb; no w, a luminância do brilho tapado
- * por instâncias que se moveram): o lobo refletido da interface — o GGX na normal do fechamento `c` (a ondulação, o
- * relevo), a rugosidade somada à do disco (as larguras em quadratura), com o Fresnel exato do dielétrico como o do
- * caminho refletido (não o Schlick da camada do `closure_eval`, que fecha o forno da 011 pela tabela DFG) e o F82 do
- * condutor —, com sombra; a transmissão não entra (só a luz do lado de quem vê). A luz sem disco (uma direção, um ponto)
- * não tem reflexo visível na superfície lisa, como na referência; o caminho refletido nunca acerta a luz: este é o único
- * termo dela ali, sem contagem dupla.
- */
-fn refraction_glint(c: Closure, p: vec3f, nf: vec3f, v: vec3f) -> vec4f {
-    let n = select(nf, -nf, dot(nf, v) < 0.0);
-    let nb = closure_lobe_normal(c.normal, n, v);
-    let nv = max(dot(nb, v), 1e-4);
-    let count = min(min(refraction.light_count, arrayLength(&lights)), LIGHT_LIMIT);
-    let r = max(c.specular_roughness, BSDF_MIN_ROUGHNESS);
-    let f0d = vec3f(bsdf_f0_from_ior(c.dielectric_ior));
-    let ws = max(c.dielectric_weight + c.conductor_weight, 1e-6);
-    let f0 = (c.dielectric_weight * f0d * c.dielectric_tint + c.conductor_weight * c.conductor_f0) / ws;
-    var sum = vec4f(0.0);
-    for (var i = 0u; i < count; i++) {
-        let light = lights[i];
-        let disc = light_source_size(light);
-        if (light.kind != 0u || disc <= 0.0) { continue; }
-        let inc = light_incoming(light, p);
-        let nl = dot(nb, inc.l);
-        if (nl <= 0.0 || dot(n, inc.l) <= 0.0 || all(inc.radiance <= vec3f(0.0))) { continue; }
-        let h = normalize(v + inc.l);
-        let vh = max(dot(v, h), 0.0);
-        let a2 = r * r * r * r + disc * disc;
-        let f = c.dielectric_weight * c.dielectric_tint * bsdf_f_dielectric(vh, c.dielectric_ior)
-            + c.conductor_weight * bsdf_f82(c.conductor_f0, c.conductor_tint, vh);
-        let dfg = closure_dfg(nv, sqrt(sqrt(a2)));
-        let response = f * bsdf_d_ggx(max(dot(nb, h), 0.0), a2) * bsdf_v_smith_correlated(nv, nl, a2) * nl
-            * bsdf_multiscatter(f0, dfg.x + dfg.y) * inc.radiance * light_transmission(i, p);
-        var blocker = NONE;
-        if (lights[i].castShadow != 0u) {
-            blocker = ray_scene_trace(p + n * 1e-3, inc.l, min(inc.dist, 1e6), true, NONE).instance;
-        }
-        if (blocker != NONE) {
-            let moved = ray_instance_moved_at(ray_scene_info.instanceFirst + blocker * RAY_INSTANCE_WORDS);
-            sum.w += select(0.0, luminance(response), moved);
-            continue;
-        }
-        sum += vec4f(response, 0.0);
     }
     return sum;
 }

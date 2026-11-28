@@ -593,16 +593,13 @@ fn refraction_chain_follow_one(j: u32) {
         return;
     }
     p.interfaces = n.interfaces;
-    if (!n.passes && !replaying) {
-        // O brilho das luzes refletido pela interface (o realce do sol na água e no vidro), antes da escolha do lobo.
-        let glint = refraction_glint(ray_wave_entries[2u * j].closure, n.p, n.nf, -p.dir);
-        p.radiance += p.weight * glint.xyz;
-        p.moving += p.weight * glint.w;
-    }
     // A interface áspera (spec 042, R5): o lobo refletido dela e a luz das fontes com tamanho amostrada aqui, com o peso
     // da amostragem; o ramo refletido leva o lobo e a fonte que ele atingir entra com o peso do ramo.
     var lobe = 0.0;
-    if (rough) {
+    // Toda interface com rugosidade (também a lisa da água e do vidro, de α pequeno): a luz das fontes com tamanho
+    // amostrada aqui com o peso da amostragem, e o ramo refletido leva o lobo. A interface sem rugosidade (o espelho
+    // perfeito, a parede fina) fica toda com o ramo.
+    if (!n.done && !n.passes && n.alpha > 0.0) {
         lobe = light_lobe_solid_angle(vec2f(n.alpha), abs(dot(n.ns, p.dir)));
         if (!replaying) {
             let direct = refraction_direct_sources(n.p, n.nf, n.ns, -p.dir, n.alpha, n.ior_before.y, n.ior_next.y, lobe,
@@ -733,6 +730,7 @@ fn refraction_chain_follow_one(j: u32) {
                 o.truncated = vec3f(0.0);
                 o.state = pcg_hash(p.state ^ 0x27d4eb2fu);
                 o.alive = 1u;
+                o.lobe = lobe;
                 refraction_paths[spare] = o;
                 refraction_chain_keep(spare);
             } else {
@@ -769,6 +767,8 @@ fn refraction_chain_follow_one(j: u32) {
                 o.truncated = vec3f(0.0);
                 o.state = pcg_hash(p.state ^ 0x27d4eb2fu);
                 o.alive = 1u;
+                // O lobo menor é a reflexão quando o maior é a transmissão.
+                o.lobe = select(lobe, 0.0, reflects_major);
                 refraction_paths[spare] = o;
                 refraction_chain_keep(spare);
             } else {
@@ -794,6 +794,7 @@ fn refraction_chain_follow_one(j: u32) {
             c = refraction_chain_carry(c, s, gain, select(extra, 0.0, reflects_major), true);
         }
         c.truncated += cut;
+        c.lobe = select(0.0, lobe, reflects_major);
         refraction_paths[s] = c;
         refraction_chain_keep(s);
         return;

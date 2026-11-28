@@ -2631,9 +2631,12 @@ async function caseWaterHighlight(): Promise<void> {
         }),
     );
     app.world.insert(
-        new BoxGeometry({ size: [6, 0.5, 6] })
+        // Funda (5 m): a medida é a do reflexo na face de cima. Numa placa fina, o sol também se vê pela reflexão na face
+        // de baixo (a luz que atravessa, reflete embaixo e volta: quase o mesmo tanto, numa segunda imagem uns 60 pixels
+        // ao lado) — real, desde que os ramos do caminho veem o sol (spec 042, T041); com 5 m ela sai do quadro.
+        new BoxGeometry({ size: [6, 5, 6] })
             .add(new StandardMaterial())
-            .add(new Transform({ position: [0, -0.25, 0, 1] }))
+            .add(new Transform({ position: [0, -2.5, 0, 1] }))
             .add(waterLook({ ripple: false })),
     );
     // A câmera no espelho do sol: o reflexo no centro da imagem.
