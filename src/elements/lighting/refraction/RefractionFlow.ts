@@ -704,6 +704,8 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                         record: ENDS_PAGE_WORDS * Uint32Array.BYTES_PER_ELEMENT,
                         offset: (ENDS_HEADER + this.endTiles) * Uint32Array.BYTES_PER_ELEMENT,
                         arena: ENDS_SERIES,
+                        // O registro dos fins usa atômicos: ele fica no buffer próprio (D8).
+                        atomics: true,
                     },
                 },
             });

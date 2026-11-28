@@ -1,6 +1,8 @@
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { slot } from '../../../scene/flows/slots';
-import { pagedStampsArena } from '../../../scene/shaders/poolArena';
+import { pagedSeriesArena } from '../../../scene/shaders/poolArena';
+import { FieldType } from '../../../scene/descriptors/FieldType';
+import { fieldStruct } from '../../../scene/descriptors/StructSchema';
 import {
     wgslResource,
     type WgslResource,
@@ -226,15 +228,18 @@ export const refractionResources = Object.freeze({
     /** Os argumentos do despacho indireto da rodada (grupos x, y, z). */
     pathArgs: priv('refraction_path_args', 'read_write', { wgsl: 'u32', array: true }),
     /** O registro de cada bloco 2×2 traçado no quadro (o representante), para a reconstrução. */
-    blocks: wgslResource({
+    blocks: pagedSeriesArena({
         name: 'refraction_blocks',
-        binding: { storage: 'read_write' },
-        type: { schema: RefractionBlockSchema, array: true },
-        frequency: 'stage',
-        provider: { slot: 'refractionBlocks', lag: 0 },
+        series: 'refraction_blocks',
+        part: 'content',
+        element: fieldStruct(RefractionBlockSchema),
     }),
     /** Os carimbos das páginas da série dos blocos (a época em que cada bloco foi escrito). */
-    blockPages: pagedStampsArena({ name: 'refraction_block_pages', series: 'refraction_blocks' }),
+    blockPages: pagedSeriesArena({
+        name: 'refraction_block_pages',
+        series: 'refraction_blocks',
+        part: 'stamps',
+    }),
     /** O relógio da série dos blocos (`vec4u`: a época). */
     blockClock: wgslResource({
         name: 'refraction_block_clock',
@@ -247,15 +252,18 @@ export const refractionResources = Object.freeze({
      * Por pixel: o quadro (+ 1; 0 = nenhum), a distância do pedido e a luminância do último valor exato dele — série por
      * páginas do canal 037 (spec 042, T047; uma página por pixel), pelo slot `refractionStamps`.
      */
-    stamps: wgslResource({
+    stamps: pagedSeriesArena({
         name: 'refraction_stamps',
-        binding: { storage: 'read_write' },
-        type: { wgsl: 'vec4u', array: true },
-        frequency: 'stage',
-        provider: { slot: 'refractionStamps', lag: 0 },
+        series: 'refraction_stamps',
+        part: 'content',
+        element: FieldType.vec4u,
     }),
     /** Os carimbos das páginas da série dos carimbos (a época em que cada pixel foi escrito). */
-    stampPages: pagedStampsArena({ name: 'refraction_stamp_pages', series: 'refraction_stamps' }),
+    stampPages: pagedSeriesArena({
+        name: 'refraction_stamp_pages',
+        series: 'refraction_stamps',
+        part: 'stamps',
+    }),
     /** O relógio da série dos carimbos (`vec4u`: a época). */
     stampClock: wgslResource({
         name: 'refraction_stamp_clock',
@@ -276,7 +284,11 @@ export const refractionResources = Object.freeze({
         provider: { slot: 'refractionEnds', lag: 0 },
     }),
     /** Os carimbos das páginas da série dos fins (a época em que cada página foi pedida). */
-    endStamps: pagedStampsArena({ name: 'refraction_end_stamps', series: 'refraction_ends' }),
+    endStamps: pagedSeriesArena({
+        name: 'refraction_end_stamps',
+        series: 'refraction_ends',
+        part: 'stamps',
+    }),
     /** O relógio da série dos fins (`vec4u`: a época). */
     endClock: wgslResource({
         name: 'refraction_end_clock',

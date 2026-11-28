@@ -1199,15 +1199,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 frame.clear(target, offset, Math.max(4, pages * 4));
             });
             this.core.submit();
-            if (moved) {
-                this.arenaMoved('gpu');
-                // Nenhum pool precisa morar na arena para ela se mover: todos os estágios religam pelo aviso dela.
-                this.events.emit('poolReallocated', {
-                    poolKey: 'pool_arena_gpu',
-                    oldByteSize,
-                    newByteSize: target.byteSize,
-                });
-            }
+            if (moved) this.gpuArenaMoved(oldByteSize);
         } else {
             paged.stamps = this.core.create<StorageBufferSpec>({
                 kind: 'buffer',
@@ -1221,6 +1213,29 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             subkind: 'uniform',
             discriminator: `${disc}:clock`,
             byteSize: 16,
+        });
+    }
+
+    /**
+     * O conteúdo da série por páginas `arena` na região `series:<arena>` da arena da GPU (spec 042, D8), com `bytes`
+     * bytes e `elements` elementos; devolve o buffer da arena. Se ela se moveu, os estágios religam.
+     */
+    private seriesInArena(arena: string, bytes: number, elements: number): StorageBufferSpec {
+        const key = `series:${arena}` as const;
+        poolArenaSlot(key, 'gpu');
+        const gpu = this.arenas.gpu;
+        const oldByteSize = gpu.buffer.byteSize;
+        if (gpu.ensure(key, bytes, elements)) this.gpuArenaMoved(oldByteSize);
+        return gpu.buffer;
+    }
+
+    /** A arena da GPU se moveu: os pools dela e todos os estágios religam (nenhum pool precisa morar nela). */
+    private gpuArenaMoved(oldByteSize: number): void {
+        this.arenaMoved('gpu');
+        this.events.emit('poolReallocated', {
+            poolKey: 'pool_arena_gpu',
+            oldByteSize,
+            newByteSize: this.arenas.gpu.buffer.byteSize,
         });
     }
 
@@ -2054,14 +2069,19 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                         );
                     }
                     const pages: readonly [number, number, number] = [paged / record, 1, 1];
-                    const buffer = this.core.create<StorageBufferSpec>({
-                        kind: 'buffer',
-                        subkind: 'storage',
-                        discriminator: `${disc}:h0`,
-                        byteSize,
-                    });
+                    const arena = desc.history.pages?.arena;
+                    // Na arena da GPU (spec 042, D8): o conteúdo numa região dela (sem atômicos), sem buffer próprio.
+                    const inArena = arena !== undefined && desc.history.pages?.atomics !== true;
+                    const buffer = inArena
+                        ? this.seriesInArena(arena, byteSize, desc.count ?? 1)
+                        : this.core.create<StorageBufferSpec>({
+                              kind: 'buffer',
+                              subkind: 'storage',
+                              discriminator: `${disc}:h0`,
+                              byteSize,
+                          });
                     allocation.channel ??= this.openChannel(disc, 1, pages);
-                    this.pagedBuffers(allocation.channel, disc, pages, desc.history.pages?.arena);
+                    this.pagedBuffers(allocation.channel, disc, pages, arena);
                     allocation.channel.replaceSlices([{ buffer }]);
                     this.writeClock(allocation.channel);
                     allocation.buffer = buffer;
