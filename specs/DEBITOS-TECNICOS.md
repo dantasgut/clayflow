@@ -743,4 +743,3 @@ separadas (042 T047, decisão do usuário), o kernel do recálculo dos fins (`re
 **O que falta**: estender a arena às regiões escritas pela GPU (leitura e escrita, os acessores gerados também para
 gravar, o crescimento pela cópia na GPU como hoje) e aos carimbos das séries por páginas; depois, levar a ela os
 carimbos das séries da refração, da GI e das nuvens. Peça de motor: desenhar e reportar ao usuário antes de criar.
-
