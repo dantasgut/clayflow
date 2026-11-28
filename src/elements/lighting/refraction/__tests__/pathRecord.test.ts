@@ -52,7 +52,7 @@ describe('registro do caminho (refraction_ends)', () => {
         const [, perEnd, tail, counter, perNode] = m!.map(Number);
         const flowSlots = Number(/const CHAIN_SLOTS = (\d+);/.exec(flowSource)![1]);
         const flowNodes = Number(/const ENDS_NODES = (\d+);/.exec(flowSource)![1]);
-        const flowRecords = /const ENDS_PAGE_RECORDS = ENDS_TILE \* ENDS_TILE;/.test(flowSource)
+        const flowRecords = flowSource.includes('const ENDS_PAGE_RECORDS = ENDS_TILE * ENDS_TILE;')
             ? Number(/const ENDS_TILE = (\d+);/.exec(flowSource)![1]) ** 2
             : NaN;
         expect(flowRecords).toBe(records);
