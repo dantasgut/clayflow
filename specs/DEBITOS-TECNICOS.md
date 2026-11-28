@@ -686,6 +686,17 @@ superfícies com deslocamento ainda compilando). Rodado sozinho (`case=gallery&f
 do acerto da luz rebatida (`ProbeFlow/gi:hit_shade`). As famílias da galeria depois do relevo não rodam quando ele
 falha.
 
+**O critério `cost` do smoke `antialiasing` oscila entre execuções** (2026-11-28, com a máquina descansada). O caso
+desliga a refração, mas o reflexo traçado dos opacos lisos usa o mesmo traçado e fica ligado. Conforme a órbita da
+câmera mostra ou não uma superfície lisa, o traçado vai de 0,7 ms a 12 ms: quando há reflexo, algum caminho atravessa
+vidro até o teto de interfaces, e o estágio despacha as 17 rodadas (registrado pelas leituras das medidas: rodadas com
+caminho vivo até a 16). O antisserrilhado sai então de −9 a +12 ms. Estável até `1ddb9f8f~1`; oscila desde a
+conversão das medidas da refração para a tabela de transições (26/11), que passou a aplicar as medidas com mais
+fidelidade. Desligar também o reflexo no caso deixa o traçado em zero, mas o quadro do modo temporal passa a 16 ms
+contra 5,7 sem, sem passe que explique a diferença (a soma dos passes do temporal dá uns 3 ms): outro efeito, não
+investigado. Dois pontos em aberto: o custo de 12 ms das rodadas quando um caminho só vai até o teto (cada rodada
+despacha pela contagem de vivos, então o custo devia ser pequeno; não localizado) e o quadro de 16 ms sem traçado.
+
 **O smoke da refração inteiro passa do prazo de 1100 s com a máquina lenta** (2026-11-27): com os doze casos novos da
 042 (a fonte vista, as formas, a sombra em todo lugar: uns 150 s com a máquina descansada) o inteiro chega perto de
 920 s; com ela 2,5 vezes mais lenta estourou no caso `ripple`, com tudo antes passando. Os casos de luz deviam ir para
