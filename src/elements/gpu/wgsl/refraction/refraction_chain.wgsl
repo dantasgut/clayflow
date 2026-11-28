@@ -31,6 +31,19 @@ fn refraction_stamp_get(i: u32) -> vec4u {
     return refraction_stamps[i];
 }
 
+/** O registro do bloco `b`: vazio (o quadro 0) quando a página dele não é da época corrente da série. */
+fn refraction_block_get(b: u32) -> RefractionBlock {
+    var empty: RefractionBlock;
+    if (refraction_block_pages[b] != refraction_block_clock.x) { return empty; }
+    return refraction_blocks[b];
+}
+
+/** Grava o registro `v` do bloco `b` e carimba a página dele com a época corrente. */
+fn refraction_block_set(b: u32, v: RefractionBlock) {
+    refraction_blocks[b] = v;
+    refraction_block_pages[b] = refraction_block_clock.x;
+}
+
 /** Grava o carimbo `v` do pixel `i` e carimba a página dele com a época corrente. */
 fn refraction_stamp_set(i: u32, v: vec4u) {
     refraction_stamps[i] = v;
@@ -1026,8 +1039,8 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
             }
             refraction_ends_close(at, exact - escaped - opaque - nodes, opaque + nodes, pixel);
         }
-        refraction_blocks[refraction_blocks_index(px, size)] = RefractionBlock(vec4f(radiance, truncated), end,
-            vec4f(a, moved), vec4u(time.frame, px.x | (px.y << 16u), request.x, request.y), noisy, width, 0.0);
+        refraction_block_set(refraction_blocks_index(px, size), RefractionBlock(vec4f(radiance, truncated), end,
+            vec4f(a, moved), vec4u(time.frame, px.x | (px.y << 16u), request.x, request.y), noisy, width, 0.0));
     }
 }
 
@@ -1351,7 +1364,7 @@ fn refraction_chain_change_main(@builtin(global_invocation_id) gid3: vec3u, @bui
     let blocks = vec2i((size + vec2u(1u)) / 2u);
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= u32(blocks.x * blocks.y)) { return; }
-    let block = refraction_blocks[i];
+    let block = refraction_block_get(i);
     if (block.tag.x != time.frame || !refraction_camera_still()) { return; }
     let rep = vec2u(block.tag.y & 0xFFFFu, block.tag.y >> 16u);
     let d = bitcast<f32>(block.tag.z);
@@ -1362,7 +1375,7 @@ fn refraction_chain_change_main(@builtin(global_invocation_id) gid3: vec3u, @bui
         for (var dx = -1; dx <= 1; dx++) {
             let n = c + vec2i(dx, dy);
             if ((dx == 0 && dy == 0) || any(n < vec2i(0)) || any(n >= blocks)) { continue; }
-            let other = refraction_blocks[u32(n.x + n.y * blocks.x)];
+            let other = refraction_block_get(u32(n.x + n.y * blocks.x));
             if (other.tag.x != time.frame || other.tag.w != block.tag.w
                 || abs(bitcast<f32>(other.tag.z) - d) > 0.02 * d + 1e-3 || bitcast<u32>(other.end.w) != id) {
                 continue;
@@ -1428,9 +1441,10 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
         let c = center + array<vec2i, 5>(vec2i(0, 0), vec2i(1, 0), vec2i(-1, 0), vec2i(0, 1), vec2i(0, -1))[k];
         if (any(c < vec2i(0)) || any(c >= blocks)) { continue; }
         let b = u32(c.x + c.y * blocks.x);
-        let tag = refraction_blocks[b].tag;
+        let neighbour = refraction_block_get(b);
+        let tag = neighbour.tag;
         if (tag.x != time.frame || tag.w != own.y || abs(bitcast<f32>(tag.z) - d) > 0.02 * d + 1e-3) { continue; }
-        changed = changed || refraction_blocks[b].change > 1.5;
+        changed = changed || neighbour.change > 1.5;
         // O próprio bloco traçado agora basta.
         if (k == 0u) { break; }
     }
@@ -1454,7 +1468,7 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
         for (var dx = -1; dx <= 1; dx++) {
             let c = center + vec2i(dx, dy);
             if (any(c < vec2i(0)) || any(c >= blocks)) { continue; }
-            let block = refraction_blocks[u32(c.x + c.y * blocks.x)];
+            let block = refraction_block_get(u32(c.x + c.y * blocks.x));
             let tag = block.tag;
             // Em xadrez (Opção B2) a vizinhança tem os blocos deste quadro e os do anterior (a outra metade).
             let fresh = tag.x == time.frame
