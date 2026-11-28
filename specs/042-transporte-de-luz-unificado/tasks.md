@@ -169,7 +169,7 @@ quadro contra a cena parada naquele estado.
 ### Testes da US4
 
 - [x] T045 [P] [US4] Escrever o caso `lights-turning` em `src/__smokes__/refraction.ts` e em `src/__smokes__/globalIllumination.ts` (cada quadro contra a cena parada naquele estado; SC-003), falhando antes da implementação. **Parte da refração feita em 2026-11-28** (`case=lights-turning` no smoke `refraction`): as gemas com as três luzes pequenas girando 0,5° por quadro; em quatro quadros, a imagem apresentada contra a cena parada no mesmo ângulo, assentada (240 quadros), por pedra e por quadrante. Medido antes da implementação: as pedras ficam de 10 a 15 % mais escuras que a cena parada, em todos os quadros (pior 15,6 %; limite 3 %) — não é atraso, é energia que falta. A parte da luz rebatida (`case=lights-turning` no `globalIllumination`): a caixa de Cornell sob uma luz pontual com sombra que anda 1° por quadro sob o teto; a luz rebatida (com menos sem a iluminação global) contra a da cena parada com a luz no mesmo ponto: pior região 4,5 % (limite 3 %), oscilando para os dois lados — reprova por pouco
-- [ ] T046 [P] [US4] Teste de unidade do registro do caminho (o empacotamento dos pontos de luz, sem teto de valor nos pesos) em `src/elements/lighting/refraction/__tests__/pathRecord.test.ts`
+- [X] T046 [P] [US4] Teste de unidade do registro do caminho (o empacotamento dos pontos de luz, sem teto de valor nos pesos) em `src/elements/lighting/refraction/__tests__/pathRecord.test.ts` **Feito (2026-11-28)**: as palavras do registro e da página iguais no WGSL e no que o `RefractionFlow` aloca; todo `min` do empacotamento no alcance da meia precisão (nenhum teto de valor); o peso volta com o erro dela de 1e-4 a 1e4.
 
 ### Implementação da US4
 
