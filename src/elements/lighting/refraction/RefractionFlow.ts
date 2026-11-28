@@ -85,6 +85,11 @@ export interface RefractionSlots extends SlotMap {
      * a fatia de agora escrita e a do quadro anterior lida pelo kernel das medidas.
      */
     readonly refractionMeasure: ChannelSlot<true>;
+    /**
+     * O carimbo de cada pixel, série por páginas do canal 037 (spec 042, T047): uma página por pixel, válida na época
+     * corrente da série.
+     */
+    readonly refractionStamps: ChannelSlot<true>;
 }
 
 /** Resource de trabalho do `RefractionFlow` (spec 039). */
@@ -165,6 +170,10 @@ function wordOf(value: unknown): number {
 const MEASURE_SERIES = 'refraction_measure';
 const MEASURE_DECISION = 'refraction_decision';
 const MEASURE_PARAMS = 'refraction_measure_params';
+/** A série por páginas dos carimbos por pixel (spec 042, T047). */
+const STAMPS_SERIES = 'refraction_stamps';
+/** Palavras do carimbo de um pixel (`vec4u`): uma página da série. */
+const STAMP_WORDS = 4;
 
 /** Rodadas além da mais funda com caminho vivo nas últimas leituras. */
 const ROUND_MARGIN = 2;
@@ -328,6 +337,9 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             ...refractionTraceSlots,
             ...lightStateSlot,
             refractionMeasure: slot.channel(RefractionWork.schema, MEASURE_SERIES, {
+                optional: true,
+            }),
+            refractionStamps: slot.channel(RefractionWork.schema, STAMPS_SERIES, {
                 optional: true,
             }),
         };
@@ -545,6 +557,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
     private written(bound: BoundFlow<RefractionSlots>): void {
         bound.slots.refractionHit?.written();
         bound.slots.refractionTrace?.written();
+        bound.slots.refractionStamps?.written();
     }
 
     /**
@@ -632,11 +645,18 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                     upload: 'never',
                     count: this.blocksAllocated,
                 },
-                // O carimbo de cada pixel (o quadro, a distância do pedido, a luminância e a energia truncada).
-                wordBuffer(
-                    'refraction_stamps',
-                    this.pixelsAllocated * 4 * Uint32Array.BYTES_PER_ELEMENT,
-                ),
+                // O carimbo de cada pixel (o quadro, a distância do pedido, a luminância e a energia truncada): série por
+                // páginas do canal 037, uma página por pixel (spec 042, T047).
+                {
+                    ...wordBuffer(
+                        STAMPS_SERIES,
+                        this.pixelsAllocated * STAMP_WORDS * Uint32Array.BYTES_PER_ELEMENT,
+                    ),
+                    history: {
+                        depth: 1,
+                        pages: { record: STAMP_WORDS * Uint32Array.BYTES_PER_ELEMENT },
+                    },
+                },
             );
         // Os fins de caminho: o cabeçalho, a entrada de cada ladrilho e as páginas.
         if (this.endTiles > 0)
@@ -668,10 +688,6 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
 
     private get blockRecords(): StorageBufferSpec | undefined {
         return this.blocksAllocated > 0 ? this.own('refraction_blocks') : undefined;
-    }
-
-    private get stamps(): StorageBufferSpec | undefined {
-        return this.blocksAllocated > 0 ? this.own('refraction_stamps') : undefined;
     }
 
     /** O kernel `k` da cadeia para o tamanho de bloco de `b`. */
@@ -933,7 +949,6 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         c.bind(
             new Map<WgslResource, BindingSource>([
                 [refractionResources.blocks, this.blockRecords!],
-                [refractionResources.stamps, this.stamps!],
             ]),
         );
     }

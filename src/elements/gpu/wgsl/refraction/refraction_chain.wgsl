@@ -16,10 +16,26 @@
 // Requer: WORKGROUP_SIZE, NONE, REFRACTION_FRAME_COUNT, refraction, refraction_path, refraction_queue_in,
 // refraction_frame, refraction_request, REFRACTION_REQUEST_VALID, REFRACTION_REQUEST_REFLECT, refraction_block, ray_volume_begin, ray_wave, RefractionChainState, refraction_paths, refraction_path_queue, refraction_round_count, refraction_radiance_out,
 // refraction_hit_out, refraction_hit_previous, refraction_albedo_out, refraction_noise_out, refraction_blocks,
-// refraction_stamps, refraction_splits, refraction_ends, cameras, light_state_read.
+// refraction_stamps (série por páginas: refraction_stamp_pages, refraction_stamp_clock), refraction_splits,
+// refraction_ends, cameras, light_state_read.
 
 /** Vagas por pixel. */
 const REFRACTION_CHAIN_SLOTS: u32 = 8u;
+
+/**
+ * O carimbo do pixel `i` (o quadro + 1 do último valor exato, a distância do pedido, a luminância, a energia truncada):
+ * zero quando a página dele não é da época corrente da série (spec 037; spec 042, T047).
+ */
+fn refraction_stamp_get(i: u32) -> vec4u {
+    if (refraction_stamp_pages[i] != refraction_stamp_clock.x) { return vec4u(0u); }
+    return refraction_stamps[i];
+}
+
+/** Grava o carimbo `v` do pixel `i` e carimba a página dele com a época corrente. */
+fn refraction_stamp_set(i: u32, v: vec4u) {
+    refraction_stamps[i] = v;
+    refraction_stamp_pages[i] = refraction_stamp_clock.x;
+}
 /** As vagas: a reflexão da primeira interface, a transmissão (canal 0 na dispersão), os canais 1 e 2. */
 const REFRACTION_SLOT_REFLECT: u32 = 0u;
 const REFRACTION_SLOT_MAIN: u32 = 1u;
@@ -1112,7 +1128,7 @@ fn refraction_relight_record(g: u32, size: vec2u) -> u32 {
     if (pixel >= size.x * size.y) { return NONE; }
     let q = vec2u(pixel % size.x, pixel / size.x);
     let entry = refraction_ends_entry(q, size);
-    if (entry == 0u || refraction_ends_at(entry, q, size) != at || refraction_stamps[pixel].x != tag) { return NONE; }
+    if (entry == 0u || refraction_ends_at(entry, q, size) != at || refraction_stamp_get(pixel).x != tag) { return NONE; }
     return at;
 }
 
@@ -1388,7 +1404,7 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
     let own = textureLoad(refraction_request, q, 0);
     if ((own.y & REFRACTION_REQUEST_VALID) == 0u) { return; }
     let d = bitcast<f32>(own.x);
-    let stamp = refraction_stamps[i];
+    let stamp = refraction_stamp_get(i);
     let blocks = vec2i((size + vec2u(1u)) / 2u);
     let center = vec2i(q / 2u);
     var sum = vec4f(0.0);
@@ -1502,8 +1518,8 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
         textureStore(refraction_albedo_out, q, vec4f(own_block.albedo.rgb, select(own_block.albedo.a, 1.0, lit)));
         textureStore(refraction_noise_out, q, vec4f(own_block.noise));
         // O carimbo: o quadro, a distância do pedido, a luminância e a energia truncada do valor exato.
-        refraction_stamps[i] = vec4u(time.frame + 1u, own.x, bitcast<u32>(luminance(shown.rgb)),
-            bitcast<u32>(shown.a));
+        refraction_stamp_set(i, vec4u(time.frame + 1u, own.x, bitcast<u32>(luminance(shown.rgb)),
+            bitcast<u32>(shown.a)));
         return;
     }
     // A mesma superfície de quando foi traçado (na volta corrente, a distância do pedido não mudou): o valor exato fica.
@@ -1538,11 +1554,11 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
             // O caminho do último traçado do pixel com as luzes de agora.
             let radiance = refraction_ends_light(at) + sampled / weight;
             textureStore(refraction_radiance_out, q, vec4f(radiance, bitcast<f32>(stamp.w)));
-            refraction_stamps[i] = vec4u(stamp.x, stamp.y, bitcast<u32>(luminance(radiance)), stamp.w);
+            refraction_stamp_set(i, vec4u(stamp.x, stamp.y, bitcast<u32>(luminance(radiance)), stamp.w));
         }
         return;
     }
-    refraction_stamps[i] = vec4u(0u);
+    refraction_stamp_set(i, vec4u(0u));
     if (weight <= 0.0) {
         textureStore(refraction_hit_out, q, kept);
         if (near_any < 1e9) {

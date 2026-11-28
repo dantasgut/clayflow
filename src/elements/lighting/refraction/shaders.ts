@@ -226,8 +226,33 @@ export const refractionResources = Object.freeze({
     pathArgs: priv('refraction_path_args', 'read_write', { wgsl: 'u32', array: true }),
     /** O registro de cada bloco 2×2 traçado no quadro (o representante), para a reconstrução. */
     blocks: priv('refraction_blocks', 'read_write', { schema: RefractionBlockSchema, array: true }),
-    /** Por pixel: o quadro (+ 1; 0 = nenhum), a distância do pedido e a luminância do último valor exato dele. */
-    stamps: priv('refraction_stamps', 'read_write', { wgsl: 'vec4u', array: true }),
+    /**
+     * Por pixel: o quadro (+ 1; 0 = nenhum), a distância do pedido e a luminância do último valor exato dele — série por
+     * páginas do canal 037 (spec 042, T047; uma página por pixel), pelo slot `refractionStamps`.
+     */
+    stamps: wgslResource({
+        name: 'refraction_stamps',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'vec4u', array: true },
+        frequency: 'stage',
+        provider: { slot: 'refractionStamps', lag: 0 },
+    }),
+    /** Os carimbos das páginas da série dos carimbos (a época em que cada pixel foi escrito). */
+    stampPages: wgslResource({
+        name: 'refraction_stamp_pages',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'refractionStamps', part: 'stamps' },
+    }),
+    /** O relógio da série dos carimbos (`vec4u`: a época). */
+    stampClock: wgslResource({
+        name: 'refraction_stamp_clock',
+        binding: { uniform: true },
+        type: { wgsl: 'vec4u' },
+        frequency: 'stage',
+        provider: { slot: 'refractionStamps', part: 'clock' },
+    }),
     /** Os fins de caminho guardados por pixel, em páginas por ladrilho (`refraction_ends.wgsl`). */
     ends: priv('refraction_ends', 'read_write', { wgsl: 'atomic<u32>', array: true }),
 });
@@ -399,6 +424,8 @@ export const refractionChain = wgslModule({
         R.roundCount,
         R.blocks,
         R.stamps,
+        R.stampPages,
+        R.stampClock,
     ],
 });
 
