@@ -90,6 +90,11 @@ export const RefractionChainSchema = new StructSchema('RefractionChainState', {
      * transmissão; o do lobo refletido de uma interface áspera. A fonte que o trecho atinge entra com o peso do ramo.
      */
     lobe: FieldType.f32,
+    /**
+     * A luz do ponto opaco em que o caminho terminou, com o peso (spec 042, T048; com a marca `REFRACTION_CHAIN_OPAQUE`):
+     * a parte que o registro dos fins recalcula com as luzes mudando.
+     */
+    opaque: FieldType.vec3f,
 });
 
 /**

@@ -4,6 +4,7 @@ import { sky, skySunTrack, skySunVisibility } from '../../elements/scene/sky/sha
 import { CLOUD_TILE, cloudResources, cloudTiles } from '../../elements/media/clouds/shaders';
 import { SCENE_FOG_BACKGROUND, sceneFogReady } from '../../elements/scene/points/media';
 import { refractionScreen } from '../../elements/lighting/refraction/shaders';
+import { lightStateRead } from '../../elements/scene/lightState/shaders';
 import skyCompositeSource from './sky_composite.wgsl?raw';
 import skyCompositeCommonSource from './sky_composite_common.wgsl?raw';
 import skyCompositeTilesSource from './sky_composite_tiles.wgsl?raw';
@@ -779,6 +780,7 @@ export const temporalResolve = wgslModule({
         temporalResources.motion,
         temporalResources.reactive,
         effectResources.sampler,
+        lightStateRead,
     ],
 });
 
@@ -804,6 +806,7 @@ export const temporalSharpen = wgslModule({
         temporalResources.motion,
         temporalResources.reactive,
         effectResources.sampler,
+        lightStateRead,
     ],
 });
 

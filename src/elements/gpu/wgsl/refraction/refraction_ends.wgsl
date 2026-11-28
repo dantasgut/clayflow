@@ -1,9 +1,12 @@
-// Os fins de caminho guardados por pixel (spec 011, a retomada): de cada caminho traçado, o que não depende das luzes —
-// onde cada vaga escapa da cena (a origem e a direção do último trecho) e com que peso, e a luz do resto do caminho (os
-// pontos opacos, os brilhos nas interfaces, os meios). Com a câmera e a cena paradas e as luzes mudando, o pixel que não
-// foi traçado no quadro recalcula a luz dos fins guardados com as luzes de agora (`refraction_chain_upsample_main`), em
-// vez de mostrar a de quadros atrás (a grade de pontos) ou a média dos representantes em volta (a imagem que vibra com
-// a vez do representante).
+// Os fins de caminho guardados por pixel (spec 011, a retomada; spec 042, T048): de cada caminho traçado sem sorteio, o
+// que não depende das luzes — onde a vaga escapa da cena (a origem e a direção do último trecho), ou o ponto opaco em
+// que ela termina (o objeto, o triângulo, o ponto, a normal, a direção de chegada e a largura do cone), e com que peso —,
+// a luz dos pontos opacos no traçado e a luz do resto do caminho (os brilhos nas interfaces, os meios). Com a câmera e a
+// cena paradas e as luzes mudando, o pixel que não foi traçado no quadro recalcula a luz dos fins guardados com as luzes
+// de agora: a dos que escapam na reconstrução (`refraction_chain_upsample_main`), a dos opacos no passe de recálculo
+// (`refraction_chain_relight_put_main`: o material na onda, a luz do ponto opaco, a soma no registro) — em vez de
+// mostrar a de quadros atrás (a grade de pontos, o pente) ou a média dos representantes em volta (a imagem que vibra
+// com a vez do representante).
 //
 // A memória é por páginas: a tela em ladrilhos de 8 × 8 pixels, e só o ladrilho com pixel traçado recebe uma página (os
 // registros dos 64 pixels dele). `refraction_ends` (palavras atômicas): o cabeçalho, a tabela (uma entrada por ladrilho)
@@ -12,16 +15,23 @@
 // pixel sem registro segue pela reconstrução.
 // Requer: refraction, refraction_ends, octahedral.
 
-/** Palavras do cabeçalho: a época, as páginas dadas, o quadro da última volta das páginas. */
+/** Palavras do cabeçalho: a época, as páginas dadas, o quadro da última volta das páginas, o bloco do recálculo. */
 const REFRACTION_ENDS_HEADER: u32 = 4u;
 /** O lado do ladrilho (pixels). */
 const REFRACTION_ENDS_TILE: u32 = 8u;
 /** Fins guardados por pixel (as vagas da cadeia, `REFRACTION_CHAIN_SLOTS`). */
 const REFRACTION_ENDS_SLOTS: u32 = 8u;
-/** Palavras do registro de um pixel: 4 por fim e 4 do resto (a luz que fica, rgb, e o quadro + 1 do traçado). */
-const REFRACTION_ENDS_WORDS: u32 = 36u;
-/** Palavras de uma página (64 registros). */
-const REFRACTION_ENDS_PAGE: u32 = 2304u;
+/** Palavras de um fim guardado (`RefractionEnd`). */
+const REFRACTION_ENDS_END_WORDS: u32 = 9u;
+/**
+ * Palavras do registro de um pixel: as dos fins e 8 do fecho (a luz que fica, rgb; o quadro + 1 do traçado; a luz dos
+ * fins opacos, rgb; o pixel).
+ */
+const REFRACTION_ENDS_WORDS: u32 = 80u;
+/** Registros de uma página (os pixels do ladrilho). */
+const REFRACTION_ENDS_RECORDS: u32 = 64u;
+/** Palavras de uma página. */
+const REFRACTION_ENDS_PAGE: u32 = 5120u;
 /** A entrada do ladrilho pedido sem página livre (ou com a página a caminho). */
 const REFRACTION_ENDS_FULL: u32 = 0xFFFFFu;
 /** Quadros entre duas voltas das páginas. */
@@ -105,57 +115,103 @@ fn refraction_ends_turn(size: vec2u) {
     atomicStore(&refraction_ends[2], time.frame);
 }
 
-/** Um fim que escapa: a origem relativa a `anchor` (a câmera), a direção e o peso (meias precisões; a direção em 32 bits). */
-struct RefractionEscape {
-    offset: vec3f,
+/**
+ * Um fim guardado: o que escapa (`instance` `NONE`: a origem e a direção do último trecho) ou o ponto opaco em que o
+ * caminho termina (o objeto e o triângulo do acerto, o ponto, a normal, a direção de chegada, a largura do cone); o peso
+ * desde a câmera (0: a vaga sem fim guardado). O ponto em 32 bits; a direção e a normal em octaedro, o peso e a largura
+ * em meia precisão.
+ */
+struct RefractionEnd {
+    position: vec3f,
     dir: vec3f,
     weight: vec3f,
+    width: f32,
+    instance: u32,
+    primitive: u32,
+    normal: vec3f,
 }
 
 /** O fim como fica guardado (o que `refraction_ends_get` devolve): a luz do traçado se calcula com ele. */
-fn refraction_ends_stored(e: RefractionEscape) -> RefractionEscape {
-    let a = unpack2x16float(pack2x16float(clamp(e.offset.xy, vec2f(-65000.0), vec2f(65000.0))));
-    let b = unpack2x16float(pack2x16float(vec2f(clamp(e.offset.z, -65000.0, 65000.0), min(e.weight.r, 65000.0))));
-    let c = unpack2x16float(pack2x16float(min(e.weight.gb, vec2f(65000.0))));
-    return RefractionEscape(vec3f(a, b.x), oct_unpack(oct_pack(e.dir)), vec3f(b.y, c));
+fn refraction_ends_stored(e: RefractionEnd) -> RefractionEnd {
+    let w = unpack2x16float(pack2x16float(min(e.weight.rg, vec2f(65000.0))));
+    let b = unpack2x16float(pack2x16float(vec2f(min(e.weight.b, 65000.0), min(e.width, 65000.0))));
+    return RefractionEnd(e.position, oct_unpack(oct_pack(e.dir)), vec3f(w, b.x), b.y, e.instance, e.primitive,
+        oct_unpack(oct_pack(e.normal)));
 }
 
-/** Guarda o fim `e` na vaga `k` do registro em `at` (peso 0: a vaga sem fim que escapa). */
-fn refraction_ends_put(at: u32, k: u32, e: RefractionEscape) {
-    let w = at + 4u * k;
-    atomicStore(&refraction_ends[w], pack2x16float(clamp(e.offset.xy, vec2f(-65000.0), vec2f(65000.0))));
-    atomicStore(&refraction_ends[w + 1u],
-        pack2x16float(vec2f(clamp(e.offset.z, -65000.0, 65000.0), min(e.weight.r, 65000.0))));
-    atomicStore(&refraction_ends[w + 2u], pack2x16float(min(e.weight.gb, vec2f(65000.0))));
+/** Guarda o fim `e` na vaga `k` do registro em `at`. */
+fn refraction_ends_put(at: u32, k: u32, e: RefractionEnd) {
+    let w = at + REFRACTION_ENDS_END_WORDS * k;
+    atomicStore(&refraction_ends[w], bitcast<u32>(e.position.x));
+    atomicStore(&refraction_ends[w + 1u], bitcast<u32>(e.position.y));
+    atomicStore(&refraction_ends[w + 2u], bitcast<u32>(e.position.z));
     atomicStore(&refraction_ends[w + 3u], oct_pack(e.dir));
+    atomicStore(&refraction_ends[w + 4u], pack2x16float(min(e.weight.rg, vec2f(65000.0))));
+    atomicStore(&refraction_ends[w + 5u], pack2x16float(vec2f(min(e.weight.b, 65000.0), min(e.width, 65000.0))));
+    atomicStore(&refraction_ends[w + 6u], e.instance);
+    atomicStore(&refraction_ends[w + 7u], e.primitive);
+    atomicStore(&refraction_ends[w + 8u], oct_pack(e.normal));
 }
 
 /** O fim da vaga `k` do registro em `at`. */
-fn refraction_ends_get(at: u32, k: u32) -> RefractionEscape {
-    let w = at + 4u * k;
-    let a = unpack2x16float(atomicLoad(&refraction_ends[w]));
-    let b = unpack2x16float(atomicLoad(&refraction_ends[w + 1u]));
-    let c = unpack2x16float(atomicLoad(&refraction_ends[w + 2u]));
-    return RefractionEscape(vec3f(a, b.x), oct_unpack(atomicLoad(&refraction_ends[w + 3u])), vec3f(b.y, c));
+fn refraction_ends_get(at: u32, k: u32) -> RefractionEnd {
+    let w = at + REFRACTION_ENDS_END_WORDS * k;
+    let position = vec3f(bitcast<f32>(atomicLoad(&refraction_ends[w])), bitcast<f32>(atomicLoad(&refraction_ends[w + 1u])),
+        bitcast<f32>(atomicLoad(&refraction_ends[w + 2u])));
+    let rg = unpack2x16float(atomicLoad(&refraction_ends[w + 4u]));
+    let b = unpack2x16float(atomicLoad(&refraction_ends[w + 5u]));
+    return RefractionEnd(position, oct_unpack(atomicLoad(&refraction_ends[w + 3u])), vec3f(rg, b.x), b.y,
+        atomicLoad(&refraction_ends[w + 6u]), atomicLoad(&refraction_ends[w + 7u]),
+        oct_unpack(atomicLoad(&refraction_ends[w + 8u])));
 }
 
-/** Fecha o registro em `at`: a luz que fica (`rest`, a do caminho menos a dos fins que escapam) e o quadro do traçado. */
-fn refraction_ends_close(at: u32, rest: vec3f) {
-    let w = at + 4u * REFRACTION_ENDS_SLOTS;
+/** A primeira palavra do fecho do registro em `at`. */
+fn refraction_ends_tail(at: u32) -> u32 {
+    return at + REFRACTION_ENDS_END_WORDS * REFRACTION_ENDS_SLOTS;
+}
+
+/**
+ * Fecha o registro em `at` do pixel `pixel`: a luz que fica (`rest`: a do caminho menos a dos fins que escapam e a dos
+ * opacos), a luz dos fins opacos (`opaque`) e o quadro do traçado.
+ */
+fn refraction_ends_close(at: u32, rest: vec3f, opaque: vec3f, pixel: u32) {
+    let w = refraction_ends_tail(at);
     atomicStore(&refraction_ends[w], bitcast<u32>(rest.r));
     atomicStore(&refraction_ends[w + 1u], bitcast<u32>(rest.g));
     atomicStore(&refraction_ends[w + 2u], bitcast<u32>(rest.b));
     atomicStore(&refraction_ends[w + 3u], time.frame + 1u);
+    refraction_ends_set_opaque(at, opaque);
+    atomicStore(&refraction_ends[w + 7u], pixel);
+}
+
+/** A luz dos fins opacos do registro em `at`, recalculada (`refraction_chain_relight_gather_main`). */
+fn refraction_ends_set_opaque(at: u32, opaque: vec3f) {
+    let w = refraction_ends_tail(at);
+    atomicStore(&refraction_ends[w + 4u], bitcast<u32>(opaque.r));
+    atomicStore(&refraction_ends[w + 5u], bitcast<u32>(opaque.g));
+    atomicStore(&refraction_ends[w + 6u], bitcast<u32>(opaque.b));
 }
 
 /** A luz que fica do registro em `at`. */
 fn refraction_ends_rest(at: u32) -> vec3f {
-    let w = at + 4u * REFRACTION_ENDS_SLOTS;
+    let w = refraction_ends_tail(at);
+    return vec3f(bitcast<f32>(atomicLoad(&refraction_ends[w])), bitcast<f32>(atomicLoad(&refraction_ends[w + 1u])),
+        bitcast<f32>(atomicLoad(&refraction_ends[w + 2u])));
+}
+
+/** A luz dos fins opacos do registro em `at` (a do traçado, ou a do último recálculo). */
+fn refraction_ends_opaque(at: u32) -> vec3f {
+    let w = refraction_ends_tail(at) + 4u;
     return vec3f(bitcast<f32>(atomicLoad(&refraction_ends[w])), bitcast<f32>(atomicLoad(&refraction_ends[w + 1u])),
         bitcast<f32>(atomicLoad(&refraction_ends[w + 2u])));
 }
 
 /** O quadro + 1 do traçado do registro em `at` (o do carimbo do pixel quando o registro é o dele). */
 fn refraction_ends_tag(at: u32) -> u32 {
-    return atomicLoad(&refraction_ends[at + 4u * REFRACTION_ENDS_SLOTS + 3u]);
+    return atomicLoad(&refraction_ends[refraction_ends_tail(at) + 3u]);
+}
+
+/** O pixel (o índice na tela) do registro em `at`. */
+fn refraction_ends_pixel(at: u32) -> u32 {
+    return atomicLoad(&refraction_ends[refraction_ends_tail(at) + 7u]);
 }

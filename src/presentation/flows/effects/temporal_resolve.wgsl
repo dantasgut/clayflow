@@ -15,9 +15,11 @@
 // A máscara reativa (`taa_reactive`, no modo temporal) marca onde o que o pixel mostra mudou sem que o vetor de movimento
 // o leve até lá: acima de ¾ (o conteúdo visto pelo vidro, cuja imagem a lente desloca e inverte; o fundo que o disco do
 // sol acabou de deixar, spec 041) o histórico recomeça; entre ¼ e ¾ (o disco do sol de agora) ele é tratado como em movimento — recortado pela caixa da
-// vizinhança, o quadro novo entrando depressa — sem recomeçar.
+// vizinhança, o quadro novo entrando depressa — sem recomeçar. Com as fontes da cena mudando (`lights_changed`, spec
+// 042), toda superfície é tratada como em movimento e o quadro novo entra com pelo menos `TAA_MIN_ALPHA_LIGHTS`: o
+// histórico parado guardava a luz de quadros atrás.
 // Requer: fullscreen, CameraMatrices (cameras), taa_params, src_tex (cor), taa_light (r direta, g total), taa_history,
-// taa_history_distance, taa_history_light, taa_depth, taa_motion, taa_reactive, src_smp.
+// taa_history_distance, taa_history_light, taa_depth, taa_motion, taa_reactive, src_smp, light_state_read.
 
 const TAA_ACCUMULATE: u32 = 3u;
 /**
@@ -50,6 +52,20 @@ const TAA_LIGHT_CHANGE: f32 = 0.1;
  * reiluminado continuamente até a borda da faixa.
  */
 const TAA_LIGHT_TOLERANCE: f32 = 0.02;
+/**
+ * Quadros desde a última mudança das fontes da cena (`lights_changed`, spec 042) em que o histórico da superfície é o de
+ * algo em movimento: a luz que muda é a das fontes, não a variação da amostra deslocada. Parado, o histórico de ~64
+ * quadros só era reiluminado quando a luz acumulada saía da faixa 3 × 3 (com a folga): a luz que anda pouco por quadro
+ * fica dentro dela e o histórico ficava para trás — com a luz girando 1° por quadro, o chão visto direto 1,6–2 % mais
+ * claro que a cena parada naquele estado e o chão visto pelo vidro até 3,7 % (`lights-turning-glass`). Então a folga
+ * sai, a caixa da vizinhança recorta e o quadro novo entra com pelo menos `TAA_MIN_ALPHA_LIGHTS`.
+ */
+const TAA_LIGHT_FRAMES: u32 = 2u;
+/**
+ * Peso mínimo do quadro novo com as fontes mudando: com o de movimento (¼, ~3 quadros de atraso), o chão visto pelo vidro
+ * ainda ficava 3,3 % atrás num quadrante; com ½, 2,3 % no pior quadrante da cena (medido no `lights-turning-glass`).
+ */
+const TAA_MIN_ALPHA_LIGHTS: f32 = 0.5;
 /** Quadros máximos do histórico no modo de acumulação. */
 const TAA_MAX_FRAMES: f32 = 4096.0;
 
@@ -315,7 +331,8 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     let beyond = max(prev_light.r - light_hi.r, light_lo.r - prev_light.r) / max(max(light_hi.r, prev_light.r), 1e-4);
     let relit = select(0.0, smoothstep(TAA_LIGHT_CHANGE, 2.0 * TAA_LIGHT_CHANGE, beyond), frames > 0.0);
     let background = depth >= 1.0;
-    let kept = clamp(prev_light, light_lo * (1.0 - TAA_LIGHT_TOLERANCE), light_hi * (1.0 + TAA_LIGHT_TOLERANCE));
+    let light_tolerance = select(TAA_LIGHT_TOLERANCE, 0.0, lights_changed(TAA_LIGHT_FRAMES));
+    let kept = clamp(prev_light, light_lo * (1.0 - light_tolerance), light_hi * (1.0 + light_tolerance));
     // A luz acumulada depois da reiluminação (direta, total).
     let relight_to = select(mix(kept, light, relit), vec2f(kept.r), background);
     // A razão contínua só com luz acumulada mensurável (a de um ponto sem luz, ~0, não diz quanto a luz mudou: dividir pelo
@@ -331,6 +348,9 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
         relighted = ycocg_inverse(vec3f(h.x, mix(h.yz, h.x * now, relit)));
     }
     stirred = max(stirred, select(relit, 0.0, background));
+    // Com as fontes mudando, a superfície como em movimento (o fundo só reiluminado, como acima).
+    let lights_moving = lights_changed(TAA_LIGHT_FRAMES) && !background;
+    stirred = max(stirred, select(0.0, 1.0, lights_moving));
     let reconstructed = mix(current, filtered / wsum, stirred);
     let mean = m1 / count;
     let sigma = sqrt(max(m2 / count - mean * mean, vec3f(0.0)));
@@ -340,7 +360,9 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     let scale = max(abs(d) / extent, vec3f(1.0));
     let clipped = mix(relighted, ycocg_inverse(mean + d / max(scale.x, max(scale.y, scale.z))), stirred);
     // Média exponencial na radiância linear (sem peso por luminância: a média fica sem viés).
-    let alpha = max(1.0 / (frames + 1.0), mix(TAA_MIN_ALPHA_STILL, TAA_MIN_ALPHA_MOVING, stirred));
+    let alpha = max(max(1.0 / (frames + 1.0), mix(TAA_MIN_ALPHA_STILL, TAA_MIN_ALPHA_MOVING, stirred)),
+        select(0.0, mix(TAA_MIN_ALPHA_LIGHTS, TAA_MIN_ALPHA_MOVING, smoothstep(0.1, 0.3, sigma.x / max(mean.x, 1e-4))),
+            lights_moving));
     out.color = vec4f(taa_finite(select(reconstructed, mix(clipped, reconstructed, alpha), frames > 0.0)), 1.0);
     out.state.z = min(frames + 1.0, TAA_MAX_FRAMES);
     // A luz acumulada como a cor: reiluminada, ela é a de agora.

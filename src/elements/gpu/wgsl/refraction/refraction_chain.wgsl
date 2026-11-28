@@ -41,6 +41,11 @@ const REFRACTION_CHAIN_SAMPLED: u32 = 16u;
 /** O caminho terminou escapando da cena (sem acerto): o fim dele se guarda (`refraction_ends.wgsl`). */
 const REFRACTION_CHAIN_ESCAPED: u32 = 32u;
 /**
+ * O caminho terminou num ponto opaco iluminado (não no limite de interfaces nem num volume): o fim dele se guarda e a
+ * luz dele (`opaque`) se recalcula com as luzes mudando (spec 042, T048).
+ */
+const REFRACTION_CHAIN_OPAQUE: u32 = 64u;
+/**
  * A probabilidade mínima de cada lobo na roleta de Fresnel quando os dois levam luz (T075): pela probabilidade de Fresnel,
  * a reflexão de ~4 % ia numa amostra em 25 com o peso 25 — onde ela vê algo claro (o teto 10× mais claro visto pela
  * esfera que dispersa, na `glint`), um vagalume (0,128 % das amostras). Com o piso, o lobo raro pesa até F/0,06: sem viés
@@ -162,6 +167,7 @@ fn refraction_chain_reset_main() {
     // O complemento de dois (−N em u32) sem a subtração, que o avaliador de constantes do naga recusa por transbordar.
     atomicStore(&refraction_path_queue[1], ~REFRACTION_CHAIN_PIXELS + 1u);
     atomicStore(&refraction_round_count[0], 0u);
+    atomicStore(&refraction_ends[3], 0u);
 }
 
 /** O bloco seguinte, com as listas vazias. */
@@ -212,6 +218,7 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         p.flags = 0u;
         p.replay = 0u;
         p.lobe = 0.0;
+        p.opaque = vec3f(0.0);
         p.pixel = NONE;
         // As outras vagas do pixel só marcadas vazias (o estado inteiro tem centenas de bytes).
         for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
@@ -589,6 +596,10 @@ fn refraction_chain_follow_one(j: u32) {
         // A luz que a sombra de quem se moveu tapa conta como mudança, além da que sobra no ponto.
         p.moving += p.weight * n.blocked;
         if (p.hit_instance == NONE) { p.flags |= REFRACTION_CHAIN_ESCAPED; }
+        if (p.hit_instance != NONE && n.truncated == 0.0 && !n.vol) {
+            p.flags |= REFRACTION_CHAIN_OPAQUE;
+            p.opaque = p.weight * n.radiance;
+        }
         refraction_paths[s] = refraction_chain_end(p, p.weight * n.radiance, n.end, n.albedo, false);
         return;
     }
@@ -908,12 +919,13 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
         // A largura do cone do pixel no fim de maior luz.
         var width = 0.0;
         var pixel = NONE;
-        // Os fins que escapam (como ficam guardados) e a luz deles: o registro do pixel (`refraction_ends.wgsl`).
-        // Só dos caminhos sem sorteio: a luz dos sorteados é ruído, e sai da reconstrução (a média dos representantes).
-        var escapes: array<RefractionEscape, REFRACTION_CHAIN_SLOTS>;
+        // Os fins que escapam e os opacos (como ficam guardados) e a luz deles: o registro do pixel
+        // (`refraction_ends.wgsl`). Só dos caminhos sem sorteio: a luz dos sorteados é ruído, e sai da reconstrução (a
+        // média dos representantes).
+        var ends: array<RefractionEnd, REFRACTION_CHAIN_SLOTS>;
         var escaped = vec3f(0.0);
+        var opaque = vec3f(0.0);
         var exact = vec3f(0.0);
-        let anchor = cameras[active_camera.slot].position.xyz;
         for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
             // A vaga vazia sai pelo campo dela, sem carregar o registro inteiro (centenas de bytes por vaga).
             if (refraction_paths[REFRACTION_CHAIN_SLOTS * i + k].pixel == NONE) { continue; }
@@ -933,9 +945,17 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
             if ((p.flags & REFRACTION_CHAIN_SAMPLED) != 0u) { sampled += luminance(p.radiance); } else { exact += rad; }
             if (p.alive != 0u) { continue; }
             if ((p.flags & (REFRACTION_CHAIN_ESCAPED | REFRACTION_CHAIN_SAMPLED)) == REFRACTION_CHAIN_ESCAPED) {
-                let e = refraction_ends_stored(RefractionEscape(p.origin - anchor, p.dir, p.weight));
-                escapes[k] = e;
-                escaped += e.weight * refraction_escape_light(anchor + e.offset, e.dir);
+                let e = refraction_ends_stored(RefractionEnd(p.origin, p.dir, p.weight, 0.0, NONE, 0u,
+                    vec3f(0.0, 1.0, 0.0)));
+                ends[k] = e;
+                escaped += e.weight * refraction_escape_light(e.position, e.dir);
+            }
+            if ((p.flags & (REFRACTION_CHAIN_OPAQUE | REFRACTION_CHAIN_SAMPLED)) == REFRACTION_CHAIN_OPAQUE) {
+                // A largura do cone no acerto, como no traçado (`refraction_chain_hit_one`).
+                let width = 2.0 * p.spread * max(p.travelled + p.hit_t, 0.0);
+                ends[k] = refraction_ends_stored(RefractionEnd(p.hit_position, p.dir, p.weight, width, p.hit_instance,
+                    p.hit_primitive, p.hit_normal));
+                opaque += p.opaque;
             }
             let l = luminance(p.radiance);
             albedo += l * p.albedo;
@@ -956,13 +976,13 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
         // O representante do bloco 2×2 (meia resolução): o resultado vai ao registro do bloco; a reconstrução
         // (`refraction_chain_upsample_main`) o leva aos pixels pedidos.
         let request = textureLoad(refraction_request, px, 0);
-        // O registro dos fins do pixel traçado, com a luz dos caminhos sem sorteio menos a deles (a que não se
-        // recalcula): a soma das duas, com as luzes do traçado, é a parte sem ruído da radiância dele.
+        // O registro dos fins do pixel traçado, com a luz dos opacos e a dos caminhos sem sorteio menos a dos fins (a
+        // que não se recalcula): a soma das três, com as luzes do traçado, é a parte sem ruído da radiância dele.
         let entry = refraction_ends_entry(px, size);
         if (entry != 0u) {
             let at = refraction_ends_at(entry, px, size);
-            for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) { refraction_ends_put(at, k, escapes[k]); }
-            refraction_ends_close(at, exact - escaped);
+            for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) { refraction_ends_put(at, k, ends[k]); }
+            refraction_ends_close(at, exact - escaped - opaque, opaque, pixel);
         }
         refraction_blocks[refraction_blocks_index(px, size)] = RefractionBlock(vec4f(radiance, truncated), end,
             vec4f(a, moved), vec4u(time.frame, px.x | (px.y << 16u), request.x, request.y), noisy, width, 0.0);
@@ -1019,16 +1039,112 @@ fn refraction_escape_light(o: vec3f, d: vec3f) -> vec3f {
     return scene_environment(d) + refraction_sources_seen(o, d, REFRACTION_FAR, 0.0);
 }
 
-/** A luz dos caminhos sem sorteio do registro em `at` com as luzes de agora: a que fica mais a de cada fim que escapa. */
+/**
+ * A luz dos caminhos sem sorteio do registro em `at` com as luzes de agora: a que fica, a dos fins opacos (recalculada
+ * no quadro pelo passe de recálculo) e a de cada fim que escapa.
+ */
 fn refraction_ends_light(at: u32) -> vec3f {
-    let anchor = cameras[active_camera.slot].position.xyz;
-    var sum = refraction_ends_rest(at);
+    var sum = refraction_ends_rest(at) + refraction_ends_opaque(at);
     for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
         let e = refraction_ends_get(at, k);
-        if (all(e.weight <= vec3f(0.0))) { continue; }
-        sum += e.weight * refraction_escape_light(anchor + e.offset, e.dir);
+        if (e.instance != NONE || all(e.weight <= vec3f(0.0))) { continue; }
+        sum += e.weight * refraction_escape_light(e.position, e.dir);
     }
     return max(sum, vec3f(0.0));
+}
+
+// ---- O recálculo dos fins opacos (spec 042, T048/T049) ----
+//
+// Com as luzes mudando e a câmera parada, o registro de cada pixel que não foi traçado no quadro (o do último traçado
+// dele, o do carimbo) recalcula a luz dos fins opacos com as luzes de agora, pelas peças do traçado: os acertos guardados
+// na onda (o material avaliado por classe), a luz do ponto opaco (`refraction_chain_light_main`, a mesma do traçado) e a
+// soma pelo peso de cada fim no registro. Em blocos de `REFRACTION_CHAIN_PIXELS` registros pelas páginas dadas (duas
+// entradas da onda por fim, como as vagas do traçado: cabem na onda do bloco); o bloco corrente no cabeçalho dos fins.
+// Sem luz mudando, os kernels saem sem gravar nada (a onda fica vazia).
+
+/** O primeiro registro do bloco corrente do recálculo. */
+fn refraction_relight_base() -> u32 {
+    return atomicLoad(&refraction_ends[3]) * REFRACTION_CHAIN_PIXELS;
+}
+
+/** O recálculo vale neste quadro: as luzes mudaram há pouco e a câmera está parada (a condição da reconstrução). */
+fn refraction_relight_on() -> bool {
+    return refraction_lights_changed() && refraction_camera_still();
+}
+
+/**
+ * O registro `g` das páginas a recalcular agora (a primeira palavra dele), ou `NONE`: numa página dada, com pixel, é o
+ * registro do ladrilho do pixel na época corrente e o do último traçado dele (o carimbo) — não o traçado agora.
+ */
+fn refraction_relight_record(g: u32, size: vec2u) -> u32 {
+    let page = g / REFRACTION_ENDS_RECORDS;
+    if (page >= min(atomicLoad(&refraction_ends[1]), refraction_ends_capacity(size))) { return NONE; }
+    let at = REFRACTION_ENDS_HEADER + refraction_ends_tiles(size) + g * REFRACTION_ENDS_WORDS;
+    let tag = refraction_ends_tag(at);
+    if (tag == 0u || tag == time.frame + 1u) { return NONE; }
+    let pixel = refraction_ends_pixel(at);
+    if (pixel >= size.x * size.y) { return NONE; }
+    let q = vec2u(pixel % size.x, pixel / size.x);
+    let entry = refraction_ends_entry(q, size);
+    if (entry == 0u || refraction_ends_at(entry, q, size) != at || refraction_stamps[pixel].x != tag) { return NONE; }
+    return at;
+}
+
+/** Os fins opacos dos registros do bloco na onda (a entrada par de cada fim; a ímpar e as sem fim opaco vazias). */
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn refraction_chain_relight_put_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    if (!refraction_relight_on()) { return; }
+    ray_volume_begin();
+    let size = textureDimensions(refraction_request);
+    let base = refraction_relight_base();
+    for (var i = gid.x; i < REFRACTION_CHAIN_PIXELS; i += nwg.x * WORKGROUP_SIZE) {
+        let at = refraction_relight_record(base + i, size);
+        for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
+            let j = 2u * (REFRACTION_CHAIN_SLOTS * i + k);
+            ray_wave_put_empty(j + 1u, vec4f(0.0));
+            if (at == NONE) {
+                ray_wave_put_empty(j, vec4f(0.0));
+                continue;
+            }
+            let e = refraction_ends_get(at, k);
+            if (e.instance == NONE || all(e.weight <= vec3f(0.0))) {
+                ray_wave_put_empty(j, vec4f(0.0));
+                continue;
+            }
+            let hit = RayHit(0.0, e.instance, e.primitive, NONE, vec2f(0.0), 1.0, e.position, e.normal, vec2f(0.0));
+            // A direção do raio na carga e o estado do sorteio na etiqueta, como no traçado.
+            refraction_wave_put(j, hit, time.simulated, e.width, vec4f(e.dir, 0.0));
+            ray_wave_tag(j, pcg_hash(refraction_seed(refraction_ends_pixel(at), time.frame) ^ (k * 0x9e3779b9u)));
+        }
+    }
+}
+
+/** A luz dos fins opacos de cada registro do bloco, com as luzes de agora, no registro. */
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn refraction_chain_relight_gather_main(@builtin(global_invocation_id) gid: vec3u,
+    @builtin(num_workgroups) nwg: vec3u) {
+    if (!refraction_relight_on()) { return; }
+    let size = textureDimensions(refraction_request);
+    let base = refraction_relight_base();
+    for (var i = gid.x; i < REFRACTION_CHAIN_PIXELS; i += nwg.x * WORKGROUP_SIZE) {
+        let at = refraction_relight_record(base + i, size);
+        if (at == NONE) { continue; }
+        var sum = vec3f(0.0);
+        for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
+            let e = refraction_ends_get(at, k);
+            if (e.instance == NONE || all(e.weight <= vec3f(0.0))) { continue; }
+            let h = ray_wave_entries[2u * (REFRACTION_CHAIN_SLOTS * i + k)].hit;
+            if (h.cls == NONE) { continue; }
+            sum += e.weight * h.payload.xyz;
+        }
+        refraction_ends_set_opaque(at, sum);
+    }
+}
+
+/** O bloco seguinte do recálculo. */
+@compute @workgroup_size(1)
+fn refraction_chain_relight_next_main() {
+    atomicAdd(&refraction_ends[3], 1u);
 }
 
 /**

@@ -19,6 +19,8 @@ import { ForwardFlow, type ForwardOutput } from '../../ForwardFlow';
 import { ParticleFlow } from '../../ParticleFlow';
 import { SoftSurfaceFlow } from '../../../../elements/physics/flows/SoftSurfaceFlow';
 import { PostFlow } from '../../PostFlow';
+import { LightState } from '../../../../elements/scene/LightState';
+import { LightStateFlow } from '../../../../elements/scene/LightStateFlow';
 import { ShadowFlow } from '../../ShadowFlow';
 import { FluidField } from '../../../../elements/fields/FluidField';
 import { FluidFieldFlow } from '../../../../elements/fields/FluidFieldFlow';
@@ -460,6 +462,15 @@ export function registerStages(
             type: 'fluidField',
             phase: 'transform',
             priority: -50,
+        });
+    }
+    // O estado das fontes (spec 042), como no motor: a resolução temporal sabe quando as luzes mudam.
+    if (options.post === true) {
+        scene.world.insert(new LightState());
+        scene.flows.register((ctx) => new LightStateFlow(ctx), {
+            type: 'lightState',
+            phase: 'shadow',
+            priority: 10,
         });
     }
     const post =

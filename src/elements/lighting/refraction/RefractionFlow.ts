@@ -93,7 +93,9 @@ const CHAIN_SLOTS = 8;
 /** Os fins de caminho guardados (`refraction_ends.wgsl`): o cabeçalho, o lado do ladrilho e as palavras de uma página. */
 const ENDS_HEADER = 4;
 const ENDS_TILE = 8;
-const ENDS_PAGE_WORDS = 64 * (4 * CHAIN_SLOTS + 4);
+/** Registros de uma página (os pixels do ladrilho); cada um com 9 palavras por fim e 8 do fecho. */
+const ENDS_PAGE_RECORDS = ENDS_TILE * ENDS_TILE;
+const ENDS_PAGE_WORDS = ENDS_PAGE_RECORDS * (9 * CHAIN_SLOTS + 8);
 /** As páginas crescem em passos destes. */
 const ENDS_PAGE_STEP = 256;
 
@@ -145,6 +147,9 @@ const CHAIN_KERNELS = [
     'swap',
     'resolve',
     'change',
+    'relight_put',
+    'relight_gather',
+    'relight_next',
     'upsample',
 ] as const;
 type ChainKernel = (typeof CHAIN_KERNELS)[number];
@@ -200,6 +205,8 @@ interface TracePlan {
     readonly kernels: Readonly<Record<ChainKernel, Kernel>>;
     readonly args: IndirectBufferSpec;
     readonly grid: number;
+    /** Os blocos do recálculo dos fins opacos: os registros das páginas, tantos por bloco quantos pixels a cadeia tem. */
+    readonly relights: number;
 }
 
 /** As medidas do traçado na janela da série e as decisões que saem delas (uma invocação). */
@@ -460,6 +467,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         // (`Refraction.maxInterfaces`); a vaga que ainda segue depois conta como truncada.
         const chunks = this.chunkCount;
         const rounds = this.roundCount;
+        const relights = plan.relights;
         frame.compute('RefractionFlow.trace', (pass) => {
             this.wave.reset(pass, bound);
             bind(pass, plan.cameraHits);
@@ -507,6 +515,21 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             // A mudança de cada bloco traçado (o gradiente temporal da reconstrução), com todos os blocos fechados.
             bind(pass, k.change);
             pass.dispatch.invocations(this.blocks, W);
+            // O recálculo dos fins opacos guardados (spec 042, T049), com todos os registros do quadro fechados: em
+            // blocos de registros pelas páginas, os acertos na onda, o material, a luz do ponto opaco e a soma no
+            // registro. Sem as luzes mudando, os kernels saem sem gravar (a onda fica vazia).
+            for (let c = 0; c < relights; c++) {
+                this.wave.reset(pass, bound);
+                bind(pass, k.relight_put);
+                pass.dispatch.invocations(plan.grid, W);
+                this.wave.shade(pass, bound);
+                bind(pass, k.light);
+                pass.dispatch.invocations(plan.grid, W);
+                bind(pass, k.relight_gather);
+                pass.dispatch.invocations(plan.grid, W);
+                bind(pass, k.relight_next);
+                pass.dispatch.workgroups(1);
+            }
             // A meia resolução: cada pixel pedido pelos representantes do quadro em volta.
             bind(pass, k.upsample);
             pass.dispatch.invocations(this.pixels, W);
@@ -826,6 +849,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             kernels,
             args: b.args,
             grid: this.wave.gridInvocations(),
+            relights: Math.ceil((this.endPages * ENDS_PAGE_RECORDS) / b.pixels),
         };
     }
 
