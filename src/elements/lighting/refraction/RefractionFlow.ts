@@ -102,10 +102,13 @@ const CHAIN_SLOTS = 8;
 /** Os fins de caminho guardados (`refraction_ends.wgsl`): o cabeçalho, o lado do ladrilho e as palavras de uma página. */
 const ENDS_HEADER = 4;
 const ENDS_TILE = 8;
-/** Registros de uma página (os pixels do ladrilho); cada um com 9 palavras por fim, 8 do fecho, 1 e 12 por nó. */
+/**
+ * Registros de uma página (os pixels do ladrilho); cada um com 9 palavras por fim, 8 do fecho, a marca do recálculo, o
+ * contador dos nós e 12 por nó.
+ */
 const ENDS_PAGE_RECORDS = ENDS_TILE * ENDS_TILE;
 const ENDS_NODES = 8;
-const ENDS_PAGE_WORDS = ENDS_PAGE_RECORDS * (9 * CHAIN_SLOTS + 8 + 1 + 12 * ENDS_NODES);
+const ENDS_PAGE_WORDS = ENDS_PAGE_RECORDS * (9 * CHAIN_SLOTS + 8 + 2 + 12 * ENDS_NODES);
 /** As páginas crescem em passos destes. */
 const ENDS_PAGE_STEP = 256;
 
@@ -157,6 +160,7 @@ const CHAIN_KERNELS = [
     'swap',
     'resolve',
     'change',
+    'relight_mark',
     'relight_put',
     'relight_gather',
     'relight_next',
@@ -546,6 +550,8 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             // blocos de registros pelas páginas, os acertos na onda, o material, a luz do ponto opaco e a soma no
             // registro. Sem as luzes mudando, os kernels saem sem gravar (a onda fica vazia).
             for (let c = 0; c < relights; c++) {
+                bind(pass, k.relight_mark);
+                pass.dispatch.invocations(plan.grid, W);
                 this.wave.reset(pass, bound);
                 bind(pass, k.relight_put);
                 pass.dispatch.invocations(plan.grid, W);

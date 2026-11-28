@@ -32,13 +32,13 @@ const REFRACTION_ENDS_NODES: u32 = 8u;
 const REFRACTION_ENDS_NODE_WORDS: u32 = 12u;
 /**
  * Palavras do registro de um pixel: as dos fins, 8 do fecho (a luz que fica, rgb; o quadro + 1 do traçado; a luz que se
- * recalcula, rgb; o pixel), o contador dos nós e os nós.
+ * recalcula, rgb; o pixel), a marca do recálculo, o contador dos nós e os nós.
  */
-const REFRACTION_ENDS_WORDS: u32 = 177u;
+const REFRACTION_ENDS_WORDS: u32 = 178u;
 /** Registros de uma página (os pixels do ladrilho). */
 const REFRACTION_ENDS_RECORDS: u32 = 64u;
 /** Palavras de uma página. */
-const REFRACTION_ENDS_PAGE: u32 = 11328u;
+const REFRACTION_ENDS_PAGE: u32 = 11392u;
 /** A entrada do ladrilho pedido sem página livre (ou com a página a caminho). */
 const REFRACTION_ENDS_FULL: u32 = 0xFFFFFu;
 /** Quadros entre duas voltas das páginas. */
@@ -68,8 +68,19 @@ fn refraction_ends_epoch() -> u32 {
 }
 
 /**
- * A entrada do ladrilho do pixel `p` quando ele tem página na época corrente das voltas e a página foi carimbada na da
- * série (senão 0).
+ * A entrada do ladrilho do pixel `p` quando ele tem página na época corrente das voltas (senão 0), para quem escreve no
+ * traçado do quadro: a fila do quadro já carimbou a página na época da série (`refraction_ends_claim`).
+ */
+fn refraction_ends_entry_given(p: vec2u, size: vec2u) -> u32 {
+    let e = atomicLoad(&refraction_ends[refraction_ends_tile(p, size)]);
+    let page = e & 0xFFFFFu;
+    if ((e >> 20u) != refraction_ends_epoch() || page == 0u || page == REFRACTION_ENDS_FULL) { return 0u; }
+    return e;
+}
+
+/**
+ * A entrada do ladrilho do pixel `p` para quem lê: com página na época corrente das voltas e carimbada na da série
+ * (senão 0).
  */
 fn refraction_ends_entry(p: vec2u, size: vec2u) -> u32 {
     let e = atomicLoad(&refraction_ends[refraction_ends_tile(p, size)]);
@@ -245,9 +256,17 @@ struct RefractionLitNode {
     light: vec3f,
 }
 
+/**
+ * A marca do recálculo do registro em `at`: o quadro + 1 em que ele foi escolhido para recalcular
+ * (`refraction_chain_relight_mark_main`).
+ */
+fn refraction_ends_mark_at(at: u32) -> u32 {
+    return refraction_ends_tail(at) + 8u;
+}
+
 /** A palavra do contador dos nós do registro em `at`. */
 fn refraction_ends_node_counter(at: u32) -> u32 {
-    return refraction_ends_tail(at) + 8u;
+    return refraction_ends_tail(at) + 9u;
 }
 
 /** Os nós do registro em `at` voltam a zero (o pixel começa a ser traçado). */

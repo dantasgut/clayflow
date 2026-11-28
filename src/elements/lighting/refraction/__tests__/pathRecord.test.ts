@@ -37,9 +37,9 @@ describe('registro do caminho (refraction_ends)', () => {
     const records = wgslConstant(endsSource, 'REFRACTION_ENDS_RECORDS');
     const page = wgslConstant(endsSource, 'REFRACTION_ENDS_PAGE');
 
-    it('as palavras do registro: os fins, o fecho (8), o contador e os nós', () => {
+    it('as palavras do registro: os fins, o fecho (8), a marca, o contador e os nós', () => {
         expect(slots).toBe(wgslConstant(chainSource, 'REFRACTION_CHAIN_SLOTS'));
-        expect(words).toBe(endWords * slots + 8 + 1 + nodeWords * nodes);
+        expect(words).toBe(endWords * slots + 8 + 2 + nodeWords * nodes);
         expect(page).toBe(records * words);
     });
 
