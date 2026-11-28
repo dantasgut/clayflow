@@ -743,3 +743,15 @@ separadas (042 T047, decisão do usuário), o kernel do recálculo dos fins (`re
 **O que falta**: estender a arena às regiões escritas pela GPU (leitura e escrita, os acessores gerados também para
 gravar, o crescimento pela cópia na GPU como hoje) e aos carimbos das séries por páginas; depois, levar a ela os
 carimbos das séries da refração, da GI e das nuvens. Peça de motor: desenhar e reportar ao usuário antes de criar.
+
+**Feito em 2026-11-28 (`feat(motor)`, os carimbos):** a série declara `pages.arena` e os carimbos moram na região
+`stamps:<série>` da arena da GPU; a refração liga as três séries por ela (a cena com o campo dos fluidos voltou a
+compilar no Chrome). **Generalização pedida pelo usuário** ("Não ficou uma solução um pouco específica?"): o conteúdo
+das páginas também na arena, quando o registro não usa atômicos.
+
+**Avaliação posterior — os atômicos na arena** (o usuário: "Pode manter os atômicos fora por enquanto mais registre como
+avaliação posterior os atômicos"): a arena é `array<u32>` e o WGSL não faz operações atômicas nele; o registro dos fins
+da refração (o pedido da página, o contador dos nós, o bloco do recálculo) fica com o buffer próprio e só os carimbos
+na arena. A avaliar: uma arena `array<atomic<u32>>` (os acessores por `atomicLoad`/`atomicStore`, o custo disso nos
+leitores) ou uma variante atômica à parte. Pesa também o tamanho: a arena é uma ligação só, limitada por
+`maxStorageBufferBindingSize`, e as páginas dos fins são dimensionadas para ocupar esse limite sozinhas.
