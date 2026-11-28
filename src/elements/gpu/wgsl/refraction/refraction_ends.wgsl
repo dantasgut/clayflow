@@ -23,15 +23,19 @@ const REFRACTION_ENDS_TILE: u32 = 8u;
 const REFRACTION_ENDS_SLOTS: u32 = 8u;
 /** Palavras de um fim guardado (`RefractionEnd`). */
 const REFRACTION_ENDS_END_WORDS: u32 = 9u;
+/** Nós de interface com luz direta guardados por pixel (os primeiros do traçado; os seguintes ficam no resto). */
+const REFRACTION_ENDS_NODES: u32 = 8u;
+/** Palavras de um nó guardado (`RefractionLitNode`). */
+const REFRACTION_ENDS_NODE_WORDS: u32 = 12u;
 /**
- * Palavras do registro de um pixel: as dos fins e 8 do fecho (a luz que fica, rgb; o quadro + 1 do traçado; a luz dos
- * fins opacos, rgb; o pixel).
+ * Palavras do registro de um pixel: as dos fins, 8 do fecho (a luz que fica, rgb; o quadro + 1 do traçado; a luz que se
+ * recalcula, rgb; o pixel), o contador dos nós e os nós.
  */
-const REFRACTION_ENDS_WORDS: u32 = 80u;
+const REFRACTION_ENDS_WORDS: u32 = 177u;
 /** Registros de uma página (os pixels do ladrilho). */
 const REFRACTION_ENDS_RECORDS: u32 = 64u;
 /** Palavras de uma página. */
-const REFRACTION_ENDS_PAGE: u32 = 5120u;
+const REFRACTION_ENDS_PAGE: u32 = 11328u;
 /** A entrada do ladrilho pedido sem página livre (ou com a página a caminho). */
 const REFRACTION_ENDS_FULL: u32 = 0xFFFFFu;
 /** Quadros entre duas voltas das páginas. */
@@ -204,6 +208,89 @@ fn refraction_ends_opaque(at: u32) -> vec3f {
     let w = refraction_ends_tail(at) + 4u;
     return vec3f(bitcast<f32>(atomicLoad(&refraction_ends[w])), bitcast<f32>(atomicLoad(&refraction_ends[w + 1u])),
         bitcast<f32>(atomicLoad(&refraction_ends[w + 2u])));
+}
+
+/**
+ * Um nó de interface com luz direta (spec 042, T048): onde as fontes com tamanho deixam luz no caminho (o brilho nas
+ * facetas, `refraction_direct_sources`) — o ponto, as normais geométrica e de sombreamento, a direção de quem vê, a
+ * rugosidade, o ângulo sólido do lobo, os índices dos dois lados, o peso desde a câmera e a vaga do caminho; e a luz que
+ * ele deu no traçado (com o peso). Peso 0: o nó fora da conta (o caminho dele passou por um sorteio).
+ */
+struct RefractionLitNode {
+    p: vec3f,
+    nf: vec3f,
+    ns: vec3f,
+    v: vec3f,
+    alpha: f32,
+    lobe: f32,
+    ior_before: f32,
+    ior_next: f32,
+    weight: vec3f,
+    slot: u32,
+    light: vec3f,
+}
+
+/** A palavra do contador dos nós do registro em `at`. */
+fn refraction_ends_node_counter(at: u32) -> u32 {
+    return refraction_ends_tail(at) + 8u;
+}
+
+/** Os nós do registro em `at` voltam a zero (o pixel começa a ser traçado). */
+fn refraction_ends_nodes_begin(at: u32) {
+    atomicStore(&refraction_ends[refraction_ends_node_counter(at)], 0u);
+}
+
+/** Os nós guardados no registro em `at`. */
+fn refraction_ends_node_count(at: u32) -> u32 {
+    return min(atomicLoad(&refraction_ends[refraction_ends_node_counter(at)]), REFRACTION_ENDS_NODES);
+}
+
+/** A primeira palavra do nó `m` do registro em `at`. */
+fn refraction_ends_node_at(at: u32, m: u32) -> u32 {
+    return refraction_ends_node_counter(at) + 1u + REFRACTION_ENDS_NODE_WORDS * m;
+}
+
+/** Guarda o nó `n` no registro em `at`, se cabe (senão a luz dele fica no resto). */
+fn refraction_ends_node_add(at: u32, n: RefractionLitNode) -> bool {
+    let m = atomicAdd(&refraction_ends[refraction_ends_node_counter(at)], 1u);
+    if (m >= REFRACTION_ENDS_NODES) { return false; }
+    let w = refraction_ends_node_at(at, m);
+    atomicStore(&refraction_ends[w], bitcast<u32>(n.p.x));
+    atomicStore(&refraction_ends[w + 1u], bitcast<u32>(n.p.y));
+    atomicStore(&refraction_ends[w + 2u], bitcast<u32>(n.p.z));
+    atomicStore(&refraction_ends[w + 3u], oct_pack(n.nf));
+    atomicStore(&refraction_ends[w + 4u], oct_pack(n.ns));
+    atomicStore(&refraction_ends[w + 5u], oct_pack(n.v));
+    atomicStore(&refraction_ends[w + 6u], pack2x16float(vec2f(n.alpha, min(n.lobe, 65000.0))));
+    atomicStore(&refraction_ends[w + 7u], pack2x16float(vec2f(n.ior_before, n.ior_next)));
+    atomicStore(&refraction_ends[w + 8u], pack2x16float(min(n.weight.rg, vec2f(65000.0))));
+    atomicStore(&refraction_ends[w + 9u], pack2x16float(vec2f(min(n.weight.b, 65000.0), f32(n.slot))));
+    atomicStore(&refraction_ends[w + 10u], pack2x16float(min(n.light.rg, vec2f(65000.0))));
+    atomicStore(&refraction_ends[w + 11u], pack2x16float(vec2f(min(n.light.b, 65000.0), 0.0)));
+    return true;
+}
+
+/** O nó `m` do registro em `at`. */
+fn refraction_ends_node_get(at: u32, m: u32) -> RefractionLitNode {
+    let w = refraction_ends_node_at(at, m);
+    let p = vec3f(bitcast<f32>(atomicLoad(&refraction_ends[w])), bitcast<f32>(atomicLoad(&refraction_ends[w + 1u])),
+        bitcast<f32>(atomicLoad(&refraction_ends[w + 2u])));
+    let al = unpack2x16float(atomicLoad(&refraction_ends[w + 6u]));
+    let ior = unpack2x16float(atomicLoad(&refraction_ends[w + 7u]));
+    let wrg = unpack2x16float(atomicLoad(&refraction_ends[w + 8u]));
+    let wb = unpack2x16float(atomicLoad(&refraction_ends[w + 9u]));
+    let lrg = unpack2x16float(atomicLoad(&refraction_ends[w + 10u]));
+    let lb = unpack2x16float(atomicLoad(&refraction_ends[w + 11u]));
+    return RefractionLitNode(p, oct_unpack(atomicLoad(&refraction_ends[w + 3u])),
+        oct_unpack(atomicLoad(&refraction_ends[w + 4u])), oct_unpack(atomicLoad(&refraction_ends[w + 5u])), al.x, al.y,
+        ior.x, ior.y, vec3f(wrg, wb.x), u32(round(wb.y)), vec3f(lrg, lb.x));
+}
+
+/** Tira o nó `m` do registro em `at` da conta (peso 0). */
+fn refraction_ends_node_drop(at: u32, m: u32) {
+    let w = refraction_ends_node_at(at, m);
+    atomicStore(&refraction_ends[w + 8u], 0u);
+    atomicStore(&refraction_ends[w + 9u], 0u);
 }
 
 /** O quadro + 1 do traçado do registro em `at` (o do carimbo do pixel quando o registro é o dele). */

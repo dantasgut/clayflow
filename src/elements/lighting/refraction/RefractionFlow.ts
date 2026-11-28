@@ -93,9 +93,10 @@ const CHAIN_SLOTS = 8;
 /** Os fins de caminho guardados (`refraction_ends.wgsl`): o cabeçalho, o lado do ladrilho e as palavras de uma página. */
 const ENDS_HEADER = 4;
 const ENDS_TILE = 8;
-/** Registros de uma página (os pixels do ladrilho); cada um com 9 palavras por fim e 8 do fecho. */
+/** Registros de uma página (os pixels do ladrilho); cada um com 9 palavras por fim, 8 do fecho, 1 e 12 por nó. */
 const ENDS_PAGE_RECORDS = ENDS_TILE * ENDS_TILE;
-const ENDS_PAGE_WORDS = ENDS_PAGE_RECORDS * (9 * CHAIN_SLOTS + 8);
+const ENDS_NODES = 8;
+const ENDS_PAGE_WORDS = ENDS_PAGE_RECORDS * (9 * CHAIN_SLOTS + 8 + 1 + 12 * ENDS_NODES);
 /** As páginas crescem em passos destes. */
 const ENDS_PAGE_STEP = 256;
 

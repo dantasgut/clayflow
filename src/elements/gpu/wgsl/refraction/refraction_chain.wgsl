@@ -239,6 +239,9 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         }
         p.pixel = pixel;
         p.alive = 1u;
+        // Os nós com luz direta do registro do pixel recomeçam com o traçado dele (spec 042, T048).
+        let ends_entry = refraction_ends_entry(px, size);
+        if (ends_entry != 0u) { refraction_ends_nodes_begin(refraction_ends_at(ends_entry, px, size)); }
         // O ângulo do pixel (entre os raios dele e do vizinho): a medida da separação dos canais da dispersão.
         let side = camera_ray(active_camera.slot, vec2f(px) + vec2f(1.5, 0.5), vec2f(size));
         p.spread = length(side.dir - ray.dir);
@@ -617,6 +620,15 @@ fn refraction_chain_follow_one(j: u32) {
                 pcg_hash(state ^ 0x51ed270bu));
             p.radiance += p.weight * direct.xyz;
             p.moving += p.weight * direct.w;
+            // O nó no registro do pixel (spec 042, T048): a luz dele se recalcula com as luzes mudando.
+            let size = textureDimensions(refraction_queue_in);
+            let px = vec2u(p.pixel % size.x, p.pixel / size.x);
+            let entry = refraction_ends_entry(px, size);
+            if (entry != 0u) {
+                _ = refraction_ends_node_add(refraction_ends_at(entry, px, size), RefractionLitNode(n.p, n.nf,
+                    n.ns, -p.dir, n.alpha, lobe, n.ior_before.y, n.ior_next.y, p.weight, s % REFRACTION_CHAIN_SLOTS,
+                    p.weight * direct.xyz));
+            }
         }
     }
     if (n.passes) {
@@ -982,7 +994,21 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
         if (entry != 0u) {
             let at = refraction_ends_at(entry, px, size);
             for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) { refraction_ends_put(at, k, ends[k]); }
-            refraction_ends_close(at, exact - escaped - opaque, opaque, pixel);
+            // Os nós com luz direta dos caminhos sem sorteio: a luz deles entra na que se recalcula; os dos sorteados
+            // saem da conta (a luz deles é da parte com ruído).
+            var nodes = vec3f(0.0);
+            let node_count = refraction_ends_node_count(at);
+            for (var m = 0u; m < REFRACTION_ENDS_NODES; m++) {
+                if (m >= node_count) { break; }
+                let node = refraction_ends_node_get(at, m);
+                let owner = refraction_paths[REFRACTION_CHAIN_SLOTS * i + node.slot];
+                if (owner.pixel != pixel || (owner.flags & REFRACTION_CHAIN_SAMPLED) != 0u) {
+                    refraction_ends_node_drop(at, m);
+                    continue;
+                }
+                nodes += node.light;
+            }
+            refraction_ends_close(at, exact - escaped - opaque - nodes, opaque + nodes, pixel);
         }
         refraction_blocks[refraction_blocks_index(px, size)] = RefractionBlock(vec4f(radiance, truncated), end,
             vec4f(a, moved), vec4u(time.frame, px.x | (px.y << 16u), request.x, request.y), noisy, width, 0.0);
@@ -1136,6 +1162,17 @@ fn refraction_chain_relight_gather_main(@builtin(global_invocation_id) gid: vec3
             let h = ray_wave_entries[2u * (REFRACTION_CHAIN_SLOTS * i + k)].hit;
             if (h.cls == NONE) { continue; }
             sum += e.weight * h.payload.xyz;
+        }
+        // Os nós com luz direta, com as luzes de agora (a mesma luz do traçado, `refraction_direct_sources`).
+        let seed = refraction_seed(refraction_ends_pixel(at), time.frame);
+        let node_count = refraction_ends_node_count(at);
+        for (var m = 0u; m < REFRACTION_ENDS_NODES; m++) {
+            if (m >= node_count) { break; }
+            let node = refraction_ends_node_get(at, m);
+            if (all(node.weight <= vec3f(0.0))) { continue; }
+            let direct = refraction_direct_sources(node.p, node.nf, node.ns, node.v, node.alpha, node.ior_before,
+                node.ior_next, node.lobe, pcg_hash(seed ^ (m * 0x85ebca6bu)));
+            sum += node.weight * direct.xyz;
         }
         refraction_ends_set_opaque(at, sum);
     }
