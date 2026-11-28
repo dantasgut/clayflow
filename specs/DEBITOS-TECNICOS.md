@@ -726,3 +726,21 @@ quase não espelham** (o passe do pedido redesenha todos os opacos com lobo espe
 **uma linha pontilhada de pixels escuros no começo da sombra da placa no fundo** (um a cada ~4 pixels, ~2 % de
 contraste, já presente em 22/11); e **uma linha em xadrez de um pixel na borda da água** (alternância de 2,4 % entre
 vizinhos, que em 22/11 era de 1,2 %).
+
+## D8. A arena para buffers escritos pela GPU
+
+**Pedido do usuário (2026-11-28)**: "registre entre as pendências arena para aceitar buffers escritos pela GPU também".
+
+**Hoje**: a arena de pools da C2 (spec 034, T060i; `pool_arena`) junta numa ligação só os pools que a CPU envia e que
+os kernels só leem (`arena: true`). O estado que a GPU escreve — os buffers de trabalho dos estágios e os carimbos das
+séries por páginas do canal 037 — fica cada um na sua ligação.
+
+**Por que importa**: cada série por páginas acrescenta um buffer de carimbos a quem a lê. Com a refração em três séries
+separadas (042 T047, decisão do usuário), o kernel do recálculo dos fins (`refraction_chain_relight_put_main`) fica em
+10 ligações de storage e a continuação do caminho (`refraction_chain_follow_main`) em 9, medidos no Chrome 157
+(2026-11-28): uma leitura a mais no recálculo não compila no navegador.
+
+**O que falta**: estender a arena às regiões escritas pela GPU (leitura e escrita, os acessores gerados também para
+gravar, o crescimento pela cópia na GPU como hoje) e aos carimbos das séries por páginas; depois, levar a ela os
+carimbos das séries da refração, da GI e das nuvens. Peça de motor: desenhar e reportar ao usuário antes de criar.
+
