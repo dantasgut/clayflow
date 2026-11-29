@@ -632,8 +632,8 @@ funções.
 
 | O quê                                                           | Onde                                                    | Situação |
 | --------------------------------------------------------------- | ------------------------------------------------------- | -------- |
-| Os carimbos, os blocos e os fins de caminho da refração         | `RefractionFlow.ts` (buffers de trabalho sem `history`) | 042 T047 |
-| Os alvos `radiance`, `albedo` e `noise` da refração             | `Refraction.ts:275-287`                                 | 042 T047 |
+| Os carimbos, os blocos e os fins de caminho da refração         | `RefractionFlow.ts` (buffers de trabalho sem `history`) | Feito    |
+| Os alvos `radiance`, `albedo` e `noise` da refração             | `Refraction.ts:275-287`                                 | Feito    |
 | O `hash` das cáusticas                                          | `Caustics.ts`                                           | 042 T050 |
 | A cópia manual dos vértices anteriores                          | `MotionHistoryFlow.ts:87-119`                           | D1       |
 | Contadores e valores anteriores em campos privados dos estágios | ver D1, causa 4                                         | D1       |
