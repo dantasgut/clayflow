@@ -95,6 +95,19 @@ export const RefractionChainSchema = new StructSchema('RefractionChainState', {
      * a parte que o registro dos fins recalcula com as luzes mudando.
      */
     opaque: FieldType.vec3f,
+    /**
+     * O vértice de religação da vaga (spec 042, T048; como o do ReSTIR PT): o nó de interface com luz direta de maior
+     * peso no trecho dela — o ponto, a normal geométrica (oct), a rugosidade, o ângulo sólido do lobo e os índices dos
+     * dois lados, o peso desde a câmera, a normal de sombreamento (oct), a luz que ele deu no traçado (com o peso) e a
+     * direção de quem vê (oct). Peso 0: nenhum. O ramo filho começa sem; o fechamento o leva ao registro do pixel.
+     */
+    lit_p: FieldType.vec3f,
+    lit_nf: FieldType.u32,
+    lit_shape: FieldType.vec4f,
+    lit_weight: FieldType.vec3f,
+    lit_ns: FieldType.u32,
+    lit_light: FieldType.vec3f,
+    lit_v: FieldType.u32,
 });
 
 /**

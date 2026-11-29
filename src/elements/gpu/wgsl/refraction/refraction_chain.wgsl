@@ -249,6 +249,7 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         p.replay = 0u;
         p.lobe = 0.0;
         p.opaque = vec3f(0.0);
+        p.lit_weight = vec3f(0.0);
         p.pixel = NONE;
         // As outras vagas do pixel só marcadas vazias (o estado inteiro tem centenas de bytes).
         for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
@@ -269,9 +270,6 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         }
         p.pixel = pixel;
         p.alive = 1u;
-        // Os nós com luz direta do registro do pixel recomeçam com o traçado dele (spec 042, T048).
-        let ends_entry = refraction_ends_entry_given(px, size);
-        if (ends_entry != 0u) { refraction_ends_nodes_begin(refraction_ends_at(ends_entry, px, size)); }
         // O ângulo do pixel (entre os raios dele e do vizinho): a medida da separação dos canais da dispersão.
         let side = camera_ray(active_camera.slot, vec2f(px) + vec2f(1.5, 0.5), vec2f(size));
         p.spread = length(side.dir - ray.dir);
@@ -392,6 +390,7 @@ fn refraction_chain_disperse(p: RefractionChainState, s: u32, n: RefractionNode,
         c.radiance = vec3f(0.0);
         c.moving = vec3f(0.0);
         c.truncated = vec3f(0.0);
+        c.lit_weight = vec3f(0.0);
         // O mesmo sorteio nos três canais: as mesmas escolhas de lobo (a fração refletida quase não muda com a cor) — a
         // cor só aparece onde as direções se separam, não como ruído de escolhas independentes. Cada canal segue sem viés.
         c.state = p.state;
@@ -404,6 +403,7 @@ fn refraction_chain_disperse(p: RefractionChainState, s: u32, n: RefractionNode,
             c.radiance = p.radiance;
             c.moving = p.moving;
             c.truncated = p.truncated;
+            c.lit_weight = p.lit_weight;
         }
         refraction_paths[at] = c;
         if (c.alive != 0u) { refraction_chain_keep(at); }
@@ -504,6 +504,7 @@ fn refraction_chain_open(p0: RefractionChainState, s: u32) -> RefractionChainSta
         c.radiance = vec3f(0.0);
         c.moving = vec3f(0.0);
         c.truncated = vec3f(0.0);
+        c.lit_weight = vec3f(0.0);
         // O mesmo sorteio do verde nas interfaces que ele resolveu sem sorteio do lobo desde o começo da dispersão.
         c.state = refraction_chain_split_state(p.pixel);
         c.replay = split.steps;
@@ -650,14 +651,16 @@ fn refraction_chain_follow_one(j: u32) {
                 pcg_hash(state ^ 0x51ed270bu));
             p.radiance += p.weight * direct.xyz;
             p.moving += p.weight * direct.w;
-            // O nó no registro do pixel (spec 042, T048): a luz dele se recalcula com as luzes mudando.
-            let size = textureDimensions(refraction_queue_in);
-            let px = vec2u(p.pixel % size.x, p.pixel / size.x);
-            let entry = refraction_ends_entry_given(px, size);
-            if (entry != 0u) {
-                _ = refraction_ends_node_add(refraction_ends_at(entry, px, size), RefractionLitNode(n.p, n.nf,
-                    n.ns, -p.dir, n.alpha, lobe, n.ior_before.y, n.ior_next.y, p.weight, s % REFRACTION_CHAIN_SLOTS,
-                    p.weight * direct.xyz));
+            // O vértice de religação da vaga (spec 042, T048): o nó de maior peso, no estado dela; o fechamento o leva
+            // ao registro do pixel, e a luz dele se recalcula com as luzes mudando.
+            if (luminance(p.weight) > luminance(p.lit_weight)) {
+                p.lit_p = n.p;
+                p.lit_nf = oct_pack(n.nf);
+                p.lit_ns = oct_pack(n.ns);
+                p.lit_v = oct_pack(-p.dir);
+                p.lit_shape = vec4f(n.alpha, lobe, n.ior_before.y, n.ior_next.y);
+                p.lit_weight = p.weight;
+                p.lit_light = p.weight * direct.xyz;
             }
         }
     }
@@ -734,6 +737,7 @@ fn refraction_chain_follow_one(j: u32) {
         r.radiance = vec3f(0.0);
         r.moving = vec3f(0.0);
         r.truncated = vec3f(0.0);
+        r.lit_weight = vec3f(0.0);
         r.state = pcg_hash(p.state ^ 0x68bc21ebu);
         r.alive = 1u;
         r.lobe = lobe;
@@ -781,6 +785,7 @@ fn refraction_chain_follow_one(j: u32) {
                 o.radiance = vec3f(0.0);
                 o.moving = vec3f(0.0);
                 o.truncated = vec3f(0.0);
+                o.lit_weight = vec3f(0.0);
                 o.state = pcg_hash(p.state ^ 0x27d4eb2fu);
                 o.alive = 1u;
                 o.lobe = lobe;
@@ -818,6 +823,7 @@ fn refraction_chain_follow_one(j: u32) {
                 o.radiance = vec3f(0.0);
                 o.moving = vec3f(0.0);
                 o.truncated = vec3f(0.0);
+                o.lit_weight = vec3f(0.0);
                 o.state = pcg_hash(p.state ^ 0x27d4eb2fu);
                 o.alive = 1u;
                 // O lobo menor é a reflexão quando o maior é a transmissão.
@@ -1024,19 +1030,22 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
         if (entry != 0u) {
             let at = refraction_ends_at(entry, px, size);
             for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) { refraction_ends_put(at, k, ends[k]); }
-            // Os nós com luz direta dos caminhos sem sorteio: a luz deles entra na que se recalcula; os dos sorteados
-            // saem da conta (a luz deles é da parte com ruído).
+            // O vértice de religação de cada vaga sem sorteio: a luz dele entra na que se recalcula; o das vagas
+            // sorteadas e das vazias fica fora (peso 0; a luz dos sorteados é da parte com ruído).
             var nodes = vec3f(0.0);
-            let node_count = refraction_ends_node_count(at);
-            for (var m = 0u; m < REFRACTION_ENDS_NODES; m++) {
-                if (m >= node_count) { break; }
-                let node = refraction_ends_node_get(at, m);
-                let owner = refraction_paths[REFRACTION_CHAIN_SLOTS * i + node.slot];
-                if (owner.pixel != pixel || (owner.flags & REFRACTION_CHAIN_SAMPLED) != 0u) {
-                    refraction_ends_node_drop(at, m);
-                    continue;
+            for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
+                var node = RefractionLitNode(vec3f(0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 1.0, 0.0),
+                    vec3f(0.0, 1.0, 0.0), 0.0, 0.0, 1.0, 1.0, vec3f(0.0), vec3f(0.0));
+                if (refraction_paths[REFRACTION_CHAIN_SLOTS * i + k].pixel == pixel) {
+                    let p = refraction_paths[REFRACTION_CHAIN_SLOTS * i + k];
+                    if ((p.flags & REFRACTION_CHAIN_SAMPLED) == 0u && any(p.lit_weight > vec3f(0.0))) {
+                        node = RefractionLitNode(p.lit_p, oct_unpack(p.lit_nf), oct_unpack(p.lit_ns),
+                            oct_unpack(p.lit_v), p.lit_shape.x, p.lit_shape.y, p.lit_shape.z, p.lit_shape.w,
+                            p.lit_weight, p.lit_light);
+                        nodes += p.lit_light;
+                    }
                 }
-                nodes += node.light;
+                refraction_ends_node_put(at, k, node);
             }
             refraction_ends_close(at, exact - escaped - opaque - nodes, opaque + nodes, pixel);
         }
@@ -1226,9 +1235,7 @@ fn refraction_chain_relight_gather_main(@builtin(global_invocation_id) gid: vec3
         }
         // Os nós com luz direta, com as luzes de agora (a mesma luz do traçado, `refraction_direct_sources`).
         let seed = refraction_seed(refraction_ends_pixel(at), time.frame);
-        let node_count = refraction_ends_node_count(at);
         for (var m = 0u; m < REFRACTION_ENDS_NODES; m++) {
-            if (m >= node_count) { break; }
             let node = refraction_ends_node_get(at, m);
             if (all(node.weight <= vec3f(0.0))) { continue; }
             let direct = refraction_direct_sources(node.p, node.nf, node.ns, node.v, node.alpha, node.ior_before,

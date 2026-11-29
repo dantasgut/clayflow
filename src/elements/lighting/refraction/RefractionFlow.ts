@@ -113,7 +113,7 @@ const ENDS_TILE = 8;
  */
 const ENDS_PAGE_RECORDS = ENDS_TILE * ENDS_TILE;
 const ENDS_NODES = 8;
-const ENDS_PAGE_WORDS = ENDS_PAGE_RECORDS * (9 * CHAIN_SLOTS + 8 + 2 + 12 * ENDS_NODES);
+const ENDS_PAGE_WORDS = ENDS_PAGE_RECORDS * (9 * CHAIN_SLOTS + 8 + 1 + 12 * ENDS_NODES);
 /** As páginas crescem em passos destes. */
 const ENDS_PAGE_STEP = 256;
 

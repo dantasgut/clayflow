@@ -37,9 +37,10 @@ describe('registro do caminho (refraction_ends)', () => {
     const records = wgslConstant(endsSource, 'REFRACTION_ENDS_RECORDS');
     const page = wgslConstant(endsSource, 'REFRACTION_ENDS_PAGE');
 
-    it('as palavras do registro: os fins, o fecho (8), a marca, o contador e os nós', () => {
+    it('as palavras do registro: os fins, o fecho (8), a marca e os nós (um por vaga)', () => {
         expect(slots).toBe(wgslConstant(chainSource, 'REFRACTION_CHAIN_SLOTS'));
-        expect(words).toBe(endWords * slots + 8 + 2 + nodeWords * nodes);
+        expect(nodes).toBe(slots);
+        expect(words).toBe(endWords * slots + 8 + 1 + nodeWords * nodes);
         expect(page).toBe(records * words);
     });
 
@@ -49,14 +50,14 @@ describe('registro do caminho (refraction_ends)', () => {
                 flowSource,
             );
         expect(m).not.toBeNull();
-        const [, perEnd, tail, counter, perNode] = m!.map(Number);
+        const [, perEnd, tail, mark, perNode] = m!.map(Number);
         const flowSlots = Number(/const CHAIN_SLOTS = (\d+);/.exec(flowSource)![1]);
         const flowNodes = Number(/const ENDS_NODES = (\d+);/.exec(flowSource)![1]);
         const flowRecords = flowSource.includes('const ENDS_PAGE_RECORDS = ENDS_TILE * ENDS_TILE;')
             ? Number(/const ENDS_TILE = (\d+);/.exec(flowSource)![1]) ** 2
             : NaN;
         expect(flowRecords).toBe(records);
-        expect(flowRecords * (perEnd! * flowSlots + tail! + counter! + perNode! * flowNodes)).toBe(
+        expect(flowRecords * (perEnd! * flowSlots + tail! + mark! + perNode! * flowNodes)).toBe(
             page,
         );
     });
