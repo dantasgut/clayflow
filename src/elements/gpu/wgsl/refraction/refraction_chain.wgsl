@@ -973,6 +973,7 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
         var ends: array<RefractionEnd, REFRACTION_CHAIN_SLOTS>;
         var escaped = vec3f(0.0);
         var opaque = vec3f(0.0);
+        var fronted = vec3f(0.0);
         var exact = vec3f(0.0);
         for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
             // A vaga vazia sai pelo campo dela, sem carregar o registro inteiro (centenas de bytes por vaga).
@@ -994,16 +995,19 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
             if (p.alive != 0u) { continue; }
             if ((p.flags & (REFRACTION_CHAIN_ESCAPED | REFRACTION_CHAIN_SAMPLED)) == REFRACTION_CHAIN_ESCAPED) {
                 let e = refraction_ends_stored(RefractionEnd(p.origin, p.dir, p.weight, 0.0, NONE, 0u,
-                    vec3f(0.0, 1.0, 0.0)));
+                    vec3f(0.0, 1.0, 0.0), 0.0));
                 ends[k] = e;
                 escaped += e.weight * refraction_escape_light(e.position, e.dir);
             }
             if ((p.flags & (REFRACTION_CHAIN_OPAQUE | REFRACTION_CHAIN_SAMPLED)) == REFRACTION_CHAIN_OPAQUE) {
                 // A largura do cone no acerto, como no traçado (`refraction_chain_hit_one`).
                 let width = 2.0 * p.spread * max(p.travelled + p.hit_t, 0.0);
+                // O trecho da câmera não mostra a fonte (como o desenho): sem o comprimento.
+                let reach = select(p.hit_t, 0.0, (p.flags & REFRACTION_CHAIN_CAMERA) != 0u);
                 ends[k] = refraction_ends_stored(RefractionEnd(p.hit_position, p.dir, p.weight, width, p.hit_instance,
-                    p.hit_primitive, p.hit_normal));
+                    p.hit_primitive, p.hit_normal, reach));
                 opaque += p.opaque;
+                fronted += ends[k].weight * refraction_end_fronted(ends[k]);
             }
             let l = luminance(p.radiance);
             albedo += l * p.albedo;
@@ -1047,7 +1051,7 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
                 }
                 refraction_ends_node_put(at, k, node);
             }
-            refraction_ends_close(at, exact - escaped - opaque - nodes, opaque + nodes, pixel);
+            refraction_ends_close(at, exact - escaped - opaque - nodes - fronted, opaque + nodes, pixel);
         }
         refraction_block_set(refraction_blocks_index(px, size), RefractionBlock(vec4f(radiance, truncated), end,
             vec4f(a, moved), vec4u(time.frame, px.x | (px.y << 16u), request.x, request.y), noisy, width, 0.0));
@@ -1105,14 +1109,27 @@ fn refraction_escape_light(o: vec3f, d: vec3f) -> vec3f {
 }
 
 /**
+ * As fontes com tamanho vistas no último trecho do caminho que termina no ponto opaco `e`, na frente dele (o painel com
+ * a parede atrás): a parcela do traçado (`refraction_chain_hit_one`) que muda com as luzes, com as de agora.
+ */
+fn refraction_end_fronted(e: RefractionEnd) -> vec3f {
+    if (e.reach <= 0.0) { return vec3f(0.0); }
+    return refraction_sources_seen(e.position - e.dir * e.reach, e.dir, e.reach, 0.0);
+}
+
+/**
  * A luz dos caminhos sem sorteio do registro em `at` com as luzes de agora: a que fica, a dos fins opacos (recalculada
- * no quadro pelo passe de recálculo) e a de cada fim que escapa.
+ * no quadro pelo passe de recálculo), a das fontes vistas na frente deles e a de cada fim que escapa.
  */
 fn refraction_ends_light(at: u32) -> vec3f {
     var sum = refraction_ends_rest(at) + refraction_ends_opaque(at);
     for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
         let e = refraction_ends_get(at, k);
-        if (e.instance != NONE || all(e.weight <= vec3f(0.0))) { continue; }
+        if (all(e.weight <= vec3f(0.0))) { continue; }
+        if (e.instance != NONE) {
+            sum += e.weight * refraction_end_fronted(e);
+            continue;
+        }
         sum += e.weight * refraction_escape_light(e.position, e.dir);
     }
     return max(sum, vec3f(0.0));

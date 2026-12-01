@@ -25,7 +25,7 @@ const REFRACTION_ENDS_TILE: u32 = 8u;
 /** Fins guardados por pixel (as vagas da cadeia, `REFRACTION_CHAIN_SLOTS`). */
 const REFRACTION_ENDS_SLOTS: u32 = 8u;
 /** Palavras de um fim guardado (`RefractionEnd`). */
-const REFRACTION_ENDS_END_WORDS: u32 = 9u;
+const REFRACTION_ENDS_END_WORDS: u32 = 10u;
 /**
  * Nós de interface com luz direta guardados por pixel: o vértice de religação de cada vaga (o de maior peso; os outros
  * nós ficam no resto).
@@ -37,11 +37,11 @@ const REFRACTION_ENDS_NODE_WORDS: u32 = 12u;
  * Palavras do registro de um pixel: as dos fins, 8 do fecho (a luz que fica, rgb; o quadro + 1 do traçado; a luz que se
  * recalcula, rgb; o pixel), a marca do recálculo e os nós (um por vaga).
  */
-const REFRACTION_ENDS_WORDS: u32 = 177u;
+const REFRACTION_ENDS_WORDS: u32 = 185u;
 /** Registros de uma página (os pixels do ladrilho). */
 const REFRACTION_ENDS_RECORDS: u32 = 64u;
 /** Palavras de uma página. */
-const REFRACTION_ENDS_PAGE: u32 = 11328u;
+const REFRACTION_ENDS_PAGE: u32 = 11840u;
 /** A entrada do ladrilho pedido sem página livre (ou com a página a caminho). */
 const REFRACTION_ENDS_FULL: u32 = 0xFFFFFu;
 /** Quadros entre duas voltas das páginas. */
@@ -151,7 +151,9 @@ fn refraction_ends_turn(size: vec2u) {
 /**
  * Um fim guardado: o que escapa (`instance` `NONE`: a origem e a direção do último trecho) ou o ponto opaco em que o
  * caminho termina (o objeto e o triângulo do acerto, o ponto, a normal, a direção de chegada, a largura do cone); o peso
- * desde a câmera (0: a vaga sem fim guardado). O ponto em 32 bits; a direção e a normal em octaedro, o peso e a largura
+ * desde a câmera (0: a vaga sem fim guardado). No ponto opaco, também o comprimento do último trecho (`reach`; 0: sem
+ * ele): as fontes com tamanho vistas nesse trecho, na frente do ponto, mudam com as luzes como a luz do que escapa
+ * (`refraction_end_fronted`). O ponto e o comprimento em 32 bits; a direção e a normal em octaedro, o peso e a largura
  * em meia precisão.
  */
 struct RefractionEnd {
@@ -162,6 +164,7 @@ struct RefractionEnd {
     instance: u32,
     primitive: u32,
     normal: vec3f,
+    reach: f32,
 }
 
 /** O fim como fica guardado (o que `refraction_ends_get` devolve): a luz do traçado se calcula com ele. */
@@ -169,7 +172,7 @@ fn refraction_ends_stored(e: RefractionEnd) -> RefractionEnd {
     let w = unpack2x16float(pack2x16float(min(e.weight.rg, vec2f(65000.0))));
     let b = unpack2x16float(pack2x16float(vec2f(min(e.weight.b, 65000.0), min(e.width, 65000.0))));
     return RefractionEnd(e.position, oct_unpack(oct_pack(e.dir)), vec3f(w, b.x), b.y, e.instance, e.primitive,
-        oct_unpack(oct_pack(e.normal)));
+        oct_unpack(oct_pack(e.normal)), e.reach);
 }
 
 /** Guarda o fim `e` na vaga `k` do registro em `at`. */
@@ -184,6 +187,7 @@ fn refraction_ends_put(at: u32, k: u32, e: RefractionEnd) {
     atomicStore(&refraction_ends[w + 6u], e.instance);
     atomicStore(&refraction_ends[w + 7u], e.primitive);
     atomicStore(&refraction_ends[w + 8u], oct_pack(e.normal));
+    atomicStore(&refraction_ends[w + 9u], bitcast<u32>(e.reach));
 }
 
 /** O fim da vaga `k` do registro em `at`. */
@@ -195,7 +199,7 @@ fn refraction_ends_get(at: u32, k: u32) -> RefractionEnd {
     let b = unpack2x16float(atomicLoad(&refraction_ends[w + 5u]));
     return RefractionEnd(position, oct_unpack(atomicLoad(&refraction_ends[w + 3u])), vec3f(rg, b.x), b.y,
         atomicLoad(&refraction_ends[w + 6u]), atomicLoad(&refraction_ends[w + 7u]),
-        oct_unpack(atomicLoad(&refraction_ends[w + 8u])));
+        oct_unpack(atomicLoad(&refraction_ends[w + 8u])), bitcast<f32>(atomicLoad(&refraction_ends[w + 9u])));
 }
 
 /** A primeira palavra do fecho do registro em `at`. */
