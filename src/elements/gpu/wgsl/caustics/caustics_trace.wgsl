@@ -88,7 +88,21 @@ fn caustics_footprint(d: vec3f, lo: vec3f, hi: vec3f) -> vec4f {
     return r;
 }
 
-/** Potência da luz `i` que os fótons levam (direcional: irradiância × área das projeções dos alvos; pontual: × 4π). */
+/**
+ * Potência que uma luz local `i` emite, no canal mais forte: a intensidade × 4π na pontual e na de foco; na de área, a
+ * luminância pela área — × π no retângulo e no disco (um lado, com o cosseno), × 4π na esfera. É o que os fótons dela
+ * levam (`caustics_trace_main`), e por ela se repartem os fótons entre as luzes: repartidos pela luminância × 4π, as
+ * luzes pequenas e fortes ficavam com quase todos e a direcional, sem nenhum.
+ */
+fn caustics_local_power(i: u32) -> f32 {
+    let light = lights[i];
+    let e = light.intensity * max(max(light.color.r, light.color.g), light.color.b);
+    if (light.kind != 3u) { return e * 4.0 * PI; }
+    let sphere = light_source_shape(light) == LIGHT_SHAPE_SPHERE;
+    return e * light_source_area(light) * select(PI, 4.0 * PI, sphere);
+}
+
+/** Potência da luz `i` que os fótons levam (direcional: irradiância × área das projeções dos alvos; local: a emitida). */
 fn caustics_power(i: u32) -> f32 {
     let light = lights[i];
     let e = light.intensity * max(max(light.color.r, light.color.g), light.color.b);
@@ -97,7 +111,7 @@ fn caustics_power(i: u32) -> f32 {
         if (count == 0u || i >= CAUSTICS_TARGET_LIGHTS) { return 0.0; }
         return e * caustics_targets[CAUSTICS_AREAS + i * CAUSTICS_TARGETS + count - 1u];
     }
-    return e * 4.0 * PI;
+    return caustics_local_power(i);
 }
 
 fn caustics_target_box(k: u32) -> array<vec3f, 2> {
@@ -272,7 +286,7 @@ fn caustics_segments_build(targets: u32, directional_lights: u32) {
         let e = caustics_light_irradiance(l);
         if (e <= 0.0) { continue; }
         if (lights[l].kind != 0u) {
-            weights += e * 4.0 * PI;
+            weights += caustics_local_power(l);
             continue;
         }
         if (l >= directional_lights) { continue; }
@@ -295,7 +309,7 @@ fn caustics_segments_build(targets: u32, directional_lights: u32) {
         if (e <= 0.0 || weights <= 0.0) { continue; }
         if (lights[l].kind != 0u) {
             if (n >= CAUSTICS_MAX_SEGMENTS) { break; }
-            let photons = u32(floor(f32(count) * e * 4.0 * PI / weights));
+            let photons = u32(floor(f32(count) * caustics_local_power(l) / weights));
             let w = max(1u, u32(round(sqrt(f32(photons) * 0.5))));
             let h = photons / w;
             if (h == 0u) { continue; }
