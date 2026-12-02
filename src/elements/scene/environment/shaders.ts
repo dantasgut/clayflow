@@ -79,7 +79,7 @@ const environmentBackground = wgslModule({
 
 /** A base da luz preparada: a imagem reduzida, em texels (a panorâmica 2 × 1). */
 export const ENVIRONMENT_BASE_SIZE = [128, 64] as const;
-/** Faixas da radiância filtrada pela rugosidade (a faixa k: rugosidade (k + 1)/níveis). */
+/** Faixas da radiância média num cone (a abertura da faixa k: a máxima vezes ((k + 1)/níveis)²). */
 export const ENVIRONMENT_SPECULAR_LEVELS = 5;
 /** Tamanho da textura da luz preparada: as faixas especulares e a da irradiância, empilhadas na vertical. */
 export const ENVIRONMENT_LIGHT_SIZE = [
@@ -92,7 +92,9 @@ const environmentLightLayout = wgslModule({
     name: 'environment_light_layout',
     source: `const ENVIRONMENT_BASE: vec2u = vec2u(${ENVIRONMENT_BASE_SIZE[0]}u, ${ENVIRONMENT_BASE_SIZE[1]}u);
 const ENVIRONMENT_BASE_TAPS: u32 = 16u;
-const ENVIRONMENT_SPECULAR_LEVELS: u32 = ${ENVIRONMENT_SPECULAR_LEVELS}u;`,
+const ENVIRONMENT_SPECULAR_LEVELS: u32 = ${ENVIRONMENT_SPECULAR_LEVELS}u;
+/** A maior abertura de cone guardada (rad). */
+const ENVIRONMENT_CONE_MAX: f32 = 1.4142135;`,
 });
 
 /** A luz preparada da imagem (resolver `EnvironmentMap.light`): as faixas especulares e a irradiância. */
@@ -146,7 +148,7 @@ export const environmentBaseKernel = wgslModule({
     ],
 });
 
-/** As faixas da luz: a radiância filtrada por rugosidade e a irradiância (`environment_light_main`). */
+/** As faixas da luz: a radiância média em cones de várias aberturas e a irradiância (`environment_light_main`). */
 export const environmentLightKernel = wgslModule({
     name: 'environment_light_prefilter',
     source: environmentPrefilterSource,
@@ -176,7 +178,8 @@ const environmentLight = wgslModule({
 
 /**
  * A luz da imagem numa superfície (spec 042, T055): a irradiância nas direções dos lobos difusos e a radiância
- * filtrada pela rugosidade nas dos lobos especulares, pelo `closure_indirect`, atenuadas pelo meio da luz ambiente.
+ * média no cone de cada lobo especular (a abertura pelo `closure_lobe_angle` do material), pelo `closure_indirect`,
+ * atenuadas pelo meio da luz ambiente.
  */
 const environmentSurfaceLighting = wgslModule({
     name: 'environment_surface_lighting',
@@ -187,8 +190,8 @@ const environmentSurfaceLighting = wgslModule({
     let light = IndirectLight(
         environment_irradiance(nb),
         environment_irradiance(-nb),
-        environment_specular(closure_specular_dir(c, n, v), c.specular_roughness),
-        environment_specular(closure_coat_dir(c, n, v), c.coat_roughness),
+        environment_cone(closure_specular_dir(c, n, v), closure_lobe_angle(c.specular_roughness)),
+        environment_cone(closure_coat_dir(c, n, v), closure_lobe_angle(c.coat_roughness)),
         environment_irradiance(nc),
     );
     return closure_indirect(c, n, v, light) * light_transmission(NONE, p);

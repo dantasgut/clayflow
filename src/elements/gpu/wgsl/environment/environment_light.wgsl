@@ -1,4 +1,4 @@
-// A imagem do mundo como fonte de luz (spec 042, T055): a irradiância e a radiância filtrada pela rugosidade, lidas das
+// A imagem do mundo como fonte de luz (spec 042, T055): a irradiância e a radiância média num cone, lidas das
 // faixas preparadas na GPU (`environment_prefilter`), com o giro e a intensidade da imagem.
 // Requer: constants, environment, environment_map, environment_light_tex, environment_sampler,
 // environment_light_layout.
@@ -19,11 +19,12 @@ fn environment_irradiance(n: vec3f) -> vec3f {
 }
 
 /**
- * A radiância em volta de `dir` filtrada pelo lobo de rugosidade `roughness`: entre a imagem nítida (0) e a primeira
- * faixa, e depois entre duas faixas vizinhas.
+ * A radiância média no cone de abertura `angle` (rad; a largura de uma gaussiana esférica) em volta de `dir`: entre a
+ * imagem nítida (0) e a primeira faixa, e depois entre duas faixas vizinhas. Quem lê converte o lobo do material na
+ * abertura (`closure_lobe_angle`).
  */
-fn environment_specular(dir: vec3f, roughness: f32) -> vec3f {
-    let f = clamp(roughness, 0.0, 1.0) * f32(ENVIRONMENT_SPECULAR_LEVELS);
+fn environment_cone(dir: vec3f, angle: f32) -> vec3f {
+    let f = sqrt(clamp(angle / ENVIRONMENT_CONE_MAX, 0.0, 1.0)) * f32(ENVIRONMENT_SPECULAR_LEVELS);
     if (f < 1.0) {
         return mix(environment_radiance(dir), environment_light_tile(dir, 0u) * environment_gain(), f);
     }

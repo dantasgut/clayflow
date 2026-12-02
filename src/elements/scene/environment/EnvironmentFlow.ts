@@ -44,7 +44,7 @@ const LIGHT_TEXELS = BASE_TEXELS * (ENVIRONMENT_SPECULAR_LEVELS + 1);
 /**
  * EnvironmentFlow — a luz da imagem do mundo preparada na GPU (spec 042, T055; fase `shadow`, antes do desenho): quando
  * o `EnvironmentMap` ilumina as superfícies (`setAmbient`, pelos estágios padrão: sem `GlobalIllumination`) e a imagem é
- * alocada ou enviada, reduz a imagem à base e grava as faixas da radiância filtrada pela rugosidade e a da irradiância
+ * alocada ou enviada, reduz a imagem à base e grava as faixas da radiância média em cones de várias aberturas e a da irradiância
  * — uma vez por imagem, nada por quadro. Com as faixas gravadas, marca a imagem (`setPrepared`) e ela entra na luz das
  * superfícies.
  */

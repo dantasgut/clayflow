@@ -367,6 +367,13 @@ struct IndirectLight {
     coat_diffuse: vec3f,
 }
 
+// A abertura (rad) do cone de luz que um lobo especular de rugosidade `roughness` lê em volta da direção dominante: a
+// largura da gaussiana esférica do lobo refletido de GGX na incidência normal, √2 α com α = rugosidade². Quem guarda luz
+// por direção (a imagem do mundo) a filtra por abertura, sem conhecer o material.
+fn closure_lobe_angle(roughness: f32) -> f32 {
+    return 1.4142135 * roughness * roughness;
+}
+
 // Direção especular dominante dos lobos de base (Frostbite): a refletida alargada para a normal com a rugosidade.
 fn closure_specular_dir(c: Closure, n: vec3f, v: vec3f) -> vec3f {
     let nb = closure_lobe_normal(c.normal, n, v);

@@ -51,7 +51,7 @@ export interface EnvironmentMapData {
  * aplicação uma vez, pela C2 (o conteúdo do descritor `image`, spec 039). Um `Sky` faz o mesmo papel calculado; numa cena, um dos dois.
  *
  * A imagem é também uma fonte de luz (spec 042): sem iluminação global na cena, ilumina as superfícies com a
- * irradiância e a radiância filtrada pela rugosidade dela, preparadas na GPU quando a imagem muda (`EnvironmentFlow`) —
+ * irradiância e a radiância média em cones de várias aberturas, preparadas na GPU quando a imagem muda (`EnvironmentFlow`) —
  * a proporção entre o sol e o céu é a da imagem, sem sombra nítida. Com a iluminação global, a luz dela chega pelos
  * raios que escapam.
  */
