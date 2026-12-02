@@ -24,8 +24,9 @@ new Sky({ sun });
 entity.add(new Material({ graph: /* um grafo com emissão */ }));
 
 // A exposição automática.
-app.defaults.output.auto = true;
-app.defaults.output.compensation = 0; // EV somado à medida
+app.defaults.renderer.output.data.auto = true;
+app.defaults.renderer.output.data.compensation = 0; // EV somado à medida
+app.defaults.renderer.output.data.range = [-20, 20]; // a faixa da exposição automática, em EV
 
 // Os orçamentos pelo perfil; a cena só diverge declarando.
 app.defaults.renderer.profile = 'high';

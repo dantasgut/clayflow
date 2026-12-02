@@ -40,6 +40,7 @@ import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory'
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import type { EffectRead, PostProcessEffect } from '../resources/PostProcessEffect';
 import { ToneMapping, operatorIndex } from '../resources/ToneMapping';
+import { wordBuffer } from '../../elements/gpu/compute/schemas';
 import { FrameTargets, SCENE_COLOR_FORMAT } from '../app/FrameTargets';
 import {
     EffectParamsSchema,
@@ -49,6 +50,8 @@ import {
 import {
     effectResources,
     effectsBase,
+    exposureMeter,
+    exposureResources,
     presentMultisampled,
     presentResources,
     presentSingle,
@@ -93,6 +96,8 @@ export interface PostSlots extends SlotMap {
     readonly taaHistory: ChannelSlot<true>;
     readonly taaState: ChannelSlot<true>;
     readonly taaLight: ChannelSlot<true>;
+    /** A série da exposição adaptada (spec 042): escrita pela medida, lida pela apresentação. */
+    readonly exposure: ChannelSlot<true>;
     /** O espaço de trabalho da cadeia: pingue-pongue, sampler, parâmetros (spec 039). */
     readonly work: WorkSlot<PostWork>;
 }
@@ -101,6 +106,8 @@ export interface PostSlots extends SlotMap {
 const TAA_PARAMS = 'post_taa_params';
 const SAMPLER = 'post_sampler';
 const PRESENT_PARAMS = 'post_present_params';
+/** A série da exposição adaptada (spec 042, T057). */
+const EXPOSURE = 'post_exposure';
 const PINGPONG = ['post_pp_a', 'post_pp_b'] as const;
 const TAA_OUT = 'post_pp_taa_out';
 const effectParamsId = (effect: PostProcessEffect): string => `post_params:${effect.name}`;
@@ -147,6 +154,8 @@ class PostWork extends FlowWork {
                     schema: PresentationParamsSchema,
                     upload: 'never',
                 },
+                // A exposição adaptada (linear, EV, a marca de escrita, a média medida), série temporal da 037.
+                { ...wordBuffer(EXPOSURE, 16), history: { depth: 2 } },
                 ...this.effects.map(
                     (e): GPUDescriptor => ({
                         id: effectParamsId(e),
@@ -240,6 +249,14 @@ function sameBytes(a: Uint8Array | undefined, b: Uint8Array): boolean {
     return true;
 }
 
+/** A medida e a adaptação da exposição automática (spec 042, T057). */
+const EXPOSURE_METER: PipelineDescriptor = {
+    id: 'post:exposure',
+    role: 'compute',
+    shader: exposureMeter,
+    entryPoints: ['exposure_meter_main'],
+};
+
 /** Apresentação padrão sem `ToneMapping` na cena. */
 const DEFAULT_PRESENTATION = new ToneMapping();
 
@@ -293,6 +310,9 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
     private writtenPresent: {
         operator?: number;
         exposure?: number;
+        auto?: boolean;
+        evMin?: number;
+        evMax?: number;
         dither?: boolean;
         extended?: boolean;
     } = {};
@@ -309,6 +329,11 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
     private readonly stagePrepared = new Set<string>();
     /** O excesso da radiância existe neste quadro: os passes que o leem usam a variante com ele. */
     private overflowActive = false;
+    /** A exposição automática mede neste quadro. */
+    private metering = false;
+    /** A cor da cena ligada à medida da exposição (outra = religa) e o pipeline dela preparado. */
+    private meterScene: TextureViewSpec | undefined;
+    private meterPrepared = false;
 
     constructor(ctx: FlowContext) {
         super();
@@ -318,7 +343,11 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         this.resources = ctx.resources;
         const work = new PostWork();
         this.work = work;
-        this.slots = { ...baseSlots, work: slot.work(() => work) };
+        this.slots = {
+            ...baseSlots,
+            exposure: slot.channel(PostWork.schema, EXPOSURE, { optional: true }),
+            work: slot.work(() => work),
+        };
         this.transitions = {
             '*': {
                 slotsResolved: {
@@ -383,6 +412,17 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
     private record(frame: Frame, bound: BoundFlow<PostSlots>): void {
         const canvas = this.colorView(frame, bound.slots.target);
         if (canvas === undefined || this.presentPipeline === '') return;
+        // A exposição automática: a medida da cor da cena e a adaptação, antes de quem apresenta.
+        const meter = bound.pipelines.get(EXPOSURE_METER.id);
+        const exposure = bound.slots.exposure;
+        if (this.metering && meter?.role === 'compute' && meter.ready && exposure !== undefined) {
+            frame.compute('PostFlow.exposure', (pass) => {
+                pass.bind.setPipeline(meter.spec);
+                meter.bindTo(pass.bind);
+                pass.dispatch.workgroups(1);
+            });
+            exposure.written();
+        }
         const { taaHistory, taaState, taaLight } = bound.slots;
         if (
             this.taaActive
@@ -761,18 +801,27 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         this.applyOutput(data.output);
         const extended = this.core.canvasOutput.toneMapping === 'extended';
         const operator = operatorIndex(data.operator);
+        // A automática só com o `ToneMapping` na cena; com ela, o uniforme leva a compensação no lugar da exposição.
+        const auto = data.auto && ctx.bound.slots.presentation !== undefined;
+        const ev = auto ? data.compensation : data.exposure;
         const presentBuffer = this.resources.bufferOf(this.work, PRESENT_PARAMS);
         const w = this.writtenPresent;
         if (
             presentBuffer !== this.writtenPresentBuffer
             || w.operator !== operator
-            || w.exposure !== data.exposure
+            || w.exposure !== ev
+            || w.auto !== auto
+            || w.evMin !== data.range[0]
+            || w.evMax !== data.range[1]
             || w.dither !== data.dither
             || w.extended !== extended
         ) {
             this.writtenPresent = {
                 operator,
-                exposure: data.exposure,
+                exposure: ev,
+                auto,
+                evMin: data.range[0],
+                evMax: data.range[1],
                 dither: data.dither,
                 extended,
             };
@@ -782,11 +831,28 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
                 PRESENT_PARAMS,
                 PresentationParamsSchema.pack({
                     toneOperator: operator,
-                    exposure: Math.pow(2, data.exposure),
+                    exposure: Math.pow(2, ev),
                     dither: data.dither ? 1 : 0,
                     output: extended ? 1 : 0,
+                    automatic: auto ? 1 : 0,
+                    evMin: data.range[0],
+                    evMax: data.range[1],
+                    _pad0: 0,
                 }),
             );
+        }
+        // A medida da exposição lê a cor da cena (antes dos efeitos); o pipeline é preparado quando ela é pedida.
+        this.metering = auto;
+        if (auto) {
+            const view = ctx.bound.slots.scene.view;
+            if (view !== this.meterScene) {
+                ctx.bind(new Map<WgslResource, BindingSource>([[exposureResources.scene, view]]));
+                this.meterScene = view;
+            }
+            if (!this.meterPrepared) {
+                ctx.prepare(EXPOSURE_METER);
+                this.meterPrepared = true;
+            }
         }
 
         const enabled = this.effects.filter((e) => e.isEnabled);

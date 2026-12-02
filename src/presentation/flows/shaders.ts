@@ -35,6 +35,7 @@ import shadowRequestMsSource from './shadow_request_ms.wgsl?raw';
 import effectsSource from './effects/effects.wgsl?raw';
 import fullscreenSource from './effects/fullscreen.wgsl?raw';
 import presentSource from './effects/present.wgsl?raw';
+import exposureMeterSource from './effects/exposure_meter.wgsl?raw';
 import presentSingleSource from './effects/present_single.wgsl?raw';
 import presentMsSource from './effects/present_ms.wgsl?raw';
 import uiSource from './ui.wgsl?raw';
@@ -61,6 +62,7 @@ import {
     instancesResource,
     renderablesResource,
     shadowMatricesResource,
+    timeResource,
     worldsResource,
 } from '../../elements/scene/resources';
 import { RenderableSchema, RenderInstanceSchema } from '../../elements/scene/Renderable';
@@ -668,11 +670,61 @@ export const presentResources = {
     }),
 } as const;
 
+/**
+ * A exposição automática (spec 042, T057): a série `exposure` do trabalho do `PostFlow` (spec 037) — a escrita do
+ * quadro (pela medida), a do quadro lida pela apresentação e a do quadro anterior (a adaptação) —, e a cor da cena
+ * que a medida lê.
+ */
+export const exposureResources = Object.freeze({
+    out: wgslResource({
+        name: 'exposure_out',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'exposure', lag: 0 },
+    }),
+    now: wgslResource({
+        name: 'exposure_now',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'exposure', lag: 0 },
+    }),
+    previous: wgslResource({
+        name: 'exposure_prev',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'exposure', lag: 1 },
+    }),
+    scene: wgslResource({
+        name: 'exposure_scene',
+        binding: { texture: { sample: 'f32' } },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+});
+
 /** Mapeamento e saída da apresentação (comum às duas entradas). */
 const presentCommon = wgslModule({
     name: 'present_common',
     source: presentSource,
-    requires: [present, presentResources.params],
+    requires: [present, presentResources.params, exposureResources.now],
+});
+
+/** A medida e a adaptação da exposição automática (`exposure_meter_main`). */
+export const exposureMeter = wgslModule({
+    name: 'exposure_meter',
+    source: exposureMeterSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        color,
+        presentResources.params,
+        timeResource,
+        exposureResources.scene,
+        exposureResources.out,
+        exposureResources.previous,
+    ],
 });
 
 /** Apresentação de uma imagem resolvida (a cor da cena sem MSAA, ou a saída do último efeito). */

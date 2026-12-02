@@ -19,8 +19,17 @@ export interface ToneMappingOptions {
      * `neutral` (Khronos PBR Neutral — identidade até ~0,76) ou `linear` (sem compressão, para depuração).
      */
     readonly operator?: ToneOperator;
-    /** Exposição em EV, como numa câmera: 0 = ×1, +1 dobra a luz. Default 0. */
+    /** Exposição em EV, como numa câmera: 0 = ×1, +1 dobra a luz. Default 0. Com `auto`, não vale. */
     readonly exposure?: number;
+    /**
+     * Exposição automática (spec 042): o motor mede a luminância média logarítmica da cena a cada quadro e adapta a
+     * exposição para levá-la ao cinza médio, de modo contínuo. Default `false`.
+     */
+    readonly auto?: boolean;
+    /** EV somado à exposição medida (com `auto`): +1 deixa a imagem um ponto mais clara. Default 0. */
+    readonly compensation?: number;
+    /** A faixa da exposição automática em EV, `[mínima, máxima]`. Default `[-20, 20]`. */
+    readonly range?: readonly [number, number];
     /** Pontilhamento de ±1 nível de código na saída de 8 bits, contra faixas. Default `true`. */
     readonly dither?: boolean;
     /**
@@ -37,6 +46,12 @@ export interface ToneMappingData {
     operator: ToneOperator;
     /** Exposição em EV. */
     exposure: number;
+    /** Exposição automática. */
+    auto: boolean;
+    /** EV somado à exposição medida. */
+    compensation: number;
+    /** A faixa da exposição automática em EV. */
+    range: [number, number];
     /** Pontilhamento na saída de 8 bits. */
     dither: boolean;
     /** Saída pedida. */
@@ -53,7 +68,7 @@ export function operatorIndex(operator: ToneOperator): number {
 /**
  * Apresentação da cena (Camada 4, spec 011): o último passo do quadro, do HDR linear para a tela — exposição,
  * mapeamento de tons, codificação sRGB e pontilhamento. Um por cena, inserido pelos estágios padrão e exposto em
- * `defaults.presentation`; o `PostFlow` o lê pelo slot e o aplica no fim da cadeia (com MSAA e sem efeitos, mapeia cada
+ * `defaults.presentation`; com `auto`, a exposição é medida e adaptada na GPU (spec 042). O `PostFlow` o lê pelo slot e o aplica no fim da cadeia (com MSAA e sem efeitos, mapeia cada
  * amostra antes da média — bordas de alto contraste suaves). Mudar `data` vale no quadro seguinte, sem recompilar.
  */
 export class ToneMapping extends Entity<ToneMappingData> implements Resource {
@@ -70,9 +85,18 @@ export class ToneMapping extends Entity<ToneMappingData> implements Resource {
         const exposure = options.exposure ?? 0;
         if (!Number.isFinite(exposure))
             throw new Error(`ToneMapping: exposição não finita (${exposure}).`);
+        const compensation = options.compensation ?? 0;
+        if (!Number.isFinite(compensation))
+            throw new Error(`ToneMapping: compensação não finita (${compensation}).`);
+        const range = options.range ?? [-20, 20];
+        if (!(Number.isFinite(range[0]) && Number.isFinite(range[1]) && range[0] <= range[1]))
+            throw new Error(`ToneMapping: faixa inválida ([${range[0]}, ${range[1]}]).`);
         this.data = {
             operator,
             exposure,
+            auto: options.auto ?? false,
+            compensation,
+            range: [range[0], range[1]],
             dither: options.dither ?? true,
             output: options.output ?? 'sdr',
         };

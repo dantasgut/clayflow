@@ -206,7 +206,8 @@ export const EffectParamsSchema = new StructSchema(
 
 /**
  * Parâmetros da apresentação (spec 011): operador (`toneOperator`: 0 AgX, 1 ACES, 2 neutro, 3 linear), exposição linear (2^EV),
- * pontilhamento (0/1) e saída (0 padrão, 1 HDR estendido).
+ * pontilhamento (0/1), saída (0 padrão, 1 HDR estendido), exposição automática (0/1; com ela `exposure` leva a
+ * compensação) e a faixa dela em EV.
  */
 export const PresentationParamsSchema = new StructSchema(
     'PresentationParams',
@@ -215,6 +216,10 @@ export const PresentationParamsSchema = new StructSchema(
         exposure: FieldType.f32,
         dither: FieldType.u32,
         output: FieldType.u32,
+        automatic: FieldType.u32,
+        evMin: FieldType.f32,
+        evMax: FieldType.f32,
+        _pad0: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
