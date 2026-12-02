@@ -355,6 +355,8 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
      */
     private fieldDirty = true;
     private seenRevision = -1;
+    /** A revisão das luzes das vistas de meio do atlas já vista (`ShadowAtlas.mediumRevision`). */
+    private seenLights = -1;
     /** Os cancelamentos das escutas do barramento. */
     private readonly offs: readonly (() => void)[];
     /**
@@ -782,6 +784,10 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             (ctx.bound.slots.rays?.resource as RayScene | undefined)?.materialRevision ?? 0;
         if (revision !== this.seenRevision || this.colliderSet.pending) this.fieldDirty = true;
         this.seenRevision = revision;
+        const lit =
+            (ctx.bound.slots.shadowAtlas?.resource as ShadowAtlas | undefined)?.mediumRevision ?? -1;
+        if (lit !== this.seenLights) this.fieldDirty = true;
+        this.seenLights = lit;
         // Os buffers dos pools dos colliders trocados (realocação): as ligações da película são refeitas.
         if (this.colliderSet.refresh()) this.fieldDirty = true;
         this.syncField(ctx, field);
@@ -834,6 +840,15 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         this.args.prepare(counts);
         this.writeDraws();
         const layout = fieldDataLayout(field.capacity);
+        // As luzes dos mapas da luz pela água: as que o atlas deu à vista de meio do campo, pelo slot no pool.
+        const lightSlots = [NONE.value, NONE.value, NONE.value, NONE.value];
+        let lightsPending = false;
+        (atlas?.mediumLights(field) ?? []).slice(0, FIELD_LIGHT_MAPS).forEach((light, k) => {
+            const id = this.world.entityIdOfResource(light);
+            const at = id === undefined ? undefined : this.resources.poolSlotOf(Light.schema.name, id);
+            if (at === undefined) lightsPending = true;
+            else lightSlots[k] = at;
+        });
         const params: [Record<string, number[] | number[][]>] = [
             {
                 sizes: [this.particles, capacity, field.capacity.table - 1, FIELD.iterations],
@@ -847,6 +862,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                 time: [0, 0, 0, 0],
                 media: [fieldMediaOffset(field.capacity), FIELD_MAX_BODIES, 0, 0],
                 lights: [0, FIELD_LIGHT_RES, FIELD_LIGHT_MAPS, 0],
+                lightSlots,
                 contact: [...fieldContactShape(physics?.contactAngle ?? 90), 0, 0],
                 film: [fieldFilmOffset(field.capacity), FIELD_FILM_CELLS - 1, 0, 0],
                 filmFlow: [
@@ -890,6 +906,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         if (
             rebound
             || gridRebuilt
+            || lightsPending
             || this.scratchSize !== sizeBefore
             || field.capacity.bricks !== bricksBefore
         )

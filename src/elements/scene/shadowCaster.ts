@@ -35,12 +35,15 @@ export function shadowViewsByEvent(
     const warned = new Set<Light>();
     /** Os recursos com vistas de meio (as nuvens, a água; spec 042, R17), na ordem de entrada. */
     const media: (Resource & ShadowMediumSource)[] = [];
+    /** As luzes da cena, na ordem de entrada (as direcionais vão às vistas de meio que as pedem). */
+    const lights: Light[] = [];
     const isMedium = (r: Resource): r is Resource & ShadowMediumSource => isShadowMediumSource(r);
     let atlas: ShadowAtlas | undefined;
     for (const record of world.allRecords())
         for (const r of record.resources) {
             if (r instanceof ShadowAtlas) atlas = r;
             else if (r instanceof ShadowMap) maps.push(r);
+            else if (r instanceof Light) lights.push(r);
             else if (isMedium(r)) media.push(r);
         }
     /** A luz do mapa (a da mesma entidade). */
@@ -99,9 +102,16 @@ export function shadowViewsByEvent(
                 warned.delete(light);
             }
             // As vistas de meio, cada uma com o reservatório que declara (não disputam as páginas dos opacos).
-            for (const source of media)
-                for (const view of source.shadowMediumViews())
+            // As luzes direcionais que cada uma atende: as primeiras da cena, na ordem de entrada (como as dos opacos).
+            const directional = lights.filter((l) => l.data.kind === 0);
+            for (const source of media) {
+                let wanted = 0;
+                for (const view of source.shadowMediumViews()) {
                     target.assignMedium(view.kind, source, view.reservoir, view.descriptors);
+                    wanted = Math.max(wanted, view.directionalLights ?? 0);
+                }
+                target.assignMediumLights(source, directional.slice(0, wanted));
+            }
             // Depois das vistas dadas: a C2 aloca o atlas já no tamanho delas.
             if (created) world.insert(target);
             for (const { light } of casting.slice(fit)) {
@@ -126,11 +136,20 @@ export function shadowViewsByEvent(
                 atlas?.releaseMedium(source);
             }
             media.push(...mediaAdded.filter((m) => !media.includes(m)));
+            const isLight = (r: Resource): r is Light => r instanceof Light;
+            const lightsRemoved = e.removed.filter(isLight);
+            const lightsAdded = e.added.filter(isLight);
+            for (const light of lightsRemoved) {
+                const i = lights.indexOf(light);
+                if (i >= 0) lights.splice(i, 1);
+            }
+            lights.push(...lightsAdded.filter((l) => !lights.includes(l)));
             if (
                 removed.length === 0
                 && added.length === 0
                 && mediaRemoved.length === 0
                 && mediaAdded.length === 0
+                && (media.length === 0 || lightsRemoved.length + lightsAdded.length === 0)
             )
                 return;
             for (const map of removed) {
@@ -144,9 +163,11 @@ export function shadowViewsByEvent(
         }),
         // O pool das luzes foi enviado: alguma ligou ou desligou a sombra?
         events.on('poolWritten', (e) => {
-            if (e.schema.name !== Light.schema.name || maps.length === 0) return;
-            if (e.fields !== undefined && !e.fields.includes('castShadow')) return;
-            settle();
+            if (e.schema.name !== Light.schema.name) return;
+            const casts = e.fields === undefined || e.fields.includes('castShadow');
+            // O tipo da luz mudou: as direcionais das vistas de meio são outras.
+            const kinds = e.fields === undefined || e.fields.includes('kind');
+            if ((maps.length > 0 && casts) || (media.length > 0 && kinds)) settle();
         }),
     ];
     return () => {

@@ -3,6 +3,7 @@ import { DefaultEventBus } from '../../../scene/events/DefaultEventBus';
 import type { ShadowUnavailablePayload } from '../../../scene/events/EventMap';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { World } from '../../../scene/world/World';
+import { FluidField } from '../../fields/FluidField';
 import { DirectionalLight } from '../DirectionalLight';
 import { Light } from '../Light';
 import { PointLight } from '../PointLight';
@@ -184,6 +185,30 @@ describe('vistas de sombra por evento (spec 013, R8)', () => {
         // A luz local sem sombra não tem mapa.
         expect(new SpotLight().shadowMap).toBeUndefined();
         expect(new PointLight().shadowMap).toBeUndefined();
+    });
+
+    it('a vista de meio recebe as luzes direcionais da cena na ordem de entrada, até o que declara, com ou sem sombra (spec 042)', () => {
+        // Arrange
+        const s = scene(4);
+        const first = s.add(false);
+        s.world.insert(new PointLight());
+        const field = new FluidField();
+        // Act
+        s.world.insert(field);
+        // Assert
+        const atlas = s.atlas()!;
+        expect(atlas.mediumLights(field)).toEqual([first]);
+        const revision = atlas.mediumRevision;
+        const second = s.add();
+        const third = s.add();
+        expect(atlas.mediumLights(field)).toEqual([first, second]);
+        expect(atlas.mediumRevision).toBeGreaterThan(revision);
+        s.world.remove(first);
+        expect(atlas.mediumLights(field)).toEqual([second, third]);
+        // A luz que deixa de ser direcional sai das luzes da vista quando o pool é enviado.
+        second.data.kind = 1;
+        s.lightsWritten(['kind']);
+        expect(atlas.mediumLights(field)).toEqual([third]);
     });
 
     it('cancelado, deixa de acompanhar a cena', () => {

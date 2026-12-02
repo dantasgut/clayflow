@@ -215,7 +215,7 @@ export class FluidField extends Entity<FluidFieldData> implements Resource {
     /**
      * A vista de meio em intervalos do campo no atlas de sombra da cena (spec 042, R17): o mapa da luz pela água — por
      * texel, a entrada e a saída da água em duas camadas e o Fresnel —, um mapa de `FIELD_LIGHT_RES`² por luz direcional
-     * (até `FIELD_LIGHT_MAPS`), refeito a cada quadro pela marcha do campo. O descritor (`intervals`) é declarado pelo
+     * (até `FIELD_LIGHT_MAPS`: as que o atlas dá à vista, `ShadowAtlas.mediumLights`), refeito a cada quadro pela marcha do campo. O descritor (`intervals`) é declarado pelo
      * `ShadowAtlas` e alocado nele quando há fluido na cena.
      */
     shadowMediumViews(): readonly Omit<ShadowMediumView, 'owner'>[] {
@@ -228,6 +228,7 @@ export class FluidField extends Entity<FluidFieldData> implements Resource {
                     budget: FIELD_LIGHT_MAPS,
                 },
                 descriptors: FIELD_INTERVAL_DESCRIPTORS,
+                directionalLights: FIELD_LIGHT_MAPS,
             },
         ];
     }

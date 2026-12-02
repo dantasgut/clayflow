@@ -43,7 +43,7 @@ import fieldLightFrameSource from '../gpu/wgsl/fields/field_light_frame.wgsl?raw
 import fieldMeshSource from '../gpu/wgsl/fields/field_mesh.wgsl?raw';
 import { rayVolumeMaterial, rayVolumeScatterTypes, rayVolumeTypes } from '../raytrace/points';
 import { rayWave } from '../raytrace/wave/shaders';
-import { LIGHT_LIMIT, lightIncoming } from '../scene/points/lightContributions';
+import { lightIncoming } from '../scene/points/lightContributions';
 import { lightsResource, timeResource } from '../scene/resources';
 import { closure } from '../material/pbr/shaders';
 import {
@@ -704,7 +704,7 @@ export const fieldMesh = wgslModule({
 const fieldLightFrame = wgslModule({
     name: 'field_light_frame',
     source: fieldLightFrameSource,
-    requires: [NONE.module, LIGHT_LIMIT.module, fields, lightsResource],
+    requires: [NONE.module, fields, lightsResource],
 });
 
 /**

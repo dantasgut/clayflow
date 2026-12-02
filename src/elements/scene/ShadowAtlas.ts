@@ -13,6 +13,7 @@ import {
     shadowTableWords,
     type ShadowMap,
 } from './ShadowMap';
+import type { Light } from './Light';
 
 /**
  * Vistas de sombra no máximo (spec 013, R3): o teto constante dos laços da GPU que percorrem as vistas (`SV_MAX_VIEWS`
@@ -96,6 +97,11 @@ export interface ShadowMediumView {
     readonly owner: object;
     readonly reservoir: ShadowMediumReservoir;
     readonly descriptors: readonly GPUDescriptor[];
+    /**
+     * Quantas luzes direcionais a vista atende, no máximo (um mapa por luz): quem mantém as vistas vivas dá a ela as
+     * primeiras da cena, na ordem de entrada — a mesma regra das vistas dos opacos (`ShadowAtlas.mediumLights`).
+     */
+    readonly directionalLights?: number;
 }
 
 /** O que um recurso com vistas de meio declara (as nuvens, a água): quem mantém as vistas vivas as leva ao atlas. */
@@ -276,6 +282,9 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
     private limitsListener: (() => void) | undefined;
     /** As vistas de meio vivas (spec 042, R17), na ordem de entrada. */
     private media: ShadowMediumView[] = [];
+    /** As luzes dadas a cada dono de vista de meio (as que o reservatório dele atende), na ordem de entrada. */
+    private readonly mediumLit = new Map<object, readonly Light[]>();
+    private mediumLightsRevision = 0;
 
     constructor(options: ShadowAtlasOptions = {}) {
         super();
@@ -341,8 +350,31 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
         this.redescribe(previous, { ...this.rawData });
     }
 
+    /**
+     * Dá às vistas de meio de `owner` as luzes que elas atendem (as da cena, na ordem de entrada, até o que a vista
+     * declarou em `directionalLights`).
+     */
+    assignMediumLights(owner: object, lights: readonly Light[]): void {
+        const before = this.mediumLit.get(owner) ?? [];
+        if (before.length === lights.length && before.every((l, k) => l === lights[k])) return;
+        if (lights.length === 0) this.mediumLit.delete(owner);
+        else this.mediumLit.set(owner, [...lights]);
+        this.mediumLightsRevision++;
+    }
+
+    /** As luzes que as vistas de meio de `owner` atendem, na ordem dos mapas dele. */
+    mediumLights(owner: object): readonly Light[] {
+        return this.mediumLit.get(owner) ?? [];
+    }
+
+    /** Muda quando as luzes de alguma vista de meio mudam (quem as lê refaz o que depende delas). */
+    get mediumRevision(): number {
+        return this.mediumLightsRevision;
+    }
+
     /** Tira a vista de meio de `owner` das vistas vivas (todas as dele, ou só as do tipo `kind`). */
     releaseMedium(owner: object, kind?: ShadowMediumView['kind']): void {
+        if (kind === undefined) this.assignMediumLights(owner, []);
         const previous = this.getDescriptors();
         this.media = this.media.filter(
             (v) => v.owner !== owner || (kind !== undefined && v.kind !== kind),

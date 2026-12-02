@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { GpuWordSchema } from '../../gpu/compute/schemas';
+import { DirectionalLight } from '../DirectionalLight';
 import {
     SHADOW_MAX_VIEWS,
     SHADOW_VIEW_TYPES,
@@ -319,6 +320,25 @@ describe('ShadowAtlas — os tipos de vista (spec 042, R17)', () => {
         expect(atlas.mediumViews).toHaveLength(1);
         atlas.releaseMedium(water, 'mediumIntervals');
         expect(atlas.mediumViews).toHaveLength(0);
+    });
+
+    it('guarda as luzes de cada dono de vista de meio e avisa pela revisão só quando mudam', () => {
+        // Arrange
+        const atlas = new ShadowAtlas();
+        const water = {};
+        const sun = new DirectionalLight();
+        const moon = new DirectionalLight();
+        atlas.assignMedium('mediumIntervals', water, { pageStride: 64, pages: 2, budget: 2 });
+        const start = atlas.mediumRevision;
+        // Act + Assert
+        atlas.assignMediumLights(water, [sun, moon]);
+        expect(atlas.mediumLights(water)).toEqual([sun, moon]);
+        expect(atlas.mediumRevision).toBe(start + 1);
+        atlas.assignMediumLights(water, [sun, moon]);
+        expect(atlas.mediumRevision).toBe(start + 1);
+        atlas.releaseMedium(water);
+        expect(atlas.mediumLights(water)).toEqual([]);
+        expect(atlas.mediumRevision).toBe(start + 2);
     });
 
     it('recusa o reservatório sem páginas, sem tamanho de página ou sem orçamento', () => {
