@@ -1,4 +1,5 @@
-// Leitura da perspectiva aérea (spec 041, R10): a luz espalhada (por unidade de iluminância do sol) e a transmitância
+// Leitura da perspectiva aérea (spec 041, R10): a luz espalhada (a soma das luzes direcionais do céu, cada uma com o
+// peso `sky_light_weight` — quem lê multiplica por `sky_lights_scale`; spec 042) e a transmitância
 // da câmera até a distância `d` (m) na direção de tela `uv` — a tabela 32³ até `SKY_AERIAL_RANGE` km (interpolada na
 // fatia pela raiz da distância; antes da primeira fatia, linear desde (0, 1)); além, o trecho que falta integrado como
 // a tabela (`sky_aerial_far`, que também serve sem a tabela às direções fora da tela: o panorama das nuvens).
@@ -29,16 +30,18 @@ fn sky_aerial_far(dir: vec3f, start_km: f32, start: SkyAerial, d_km: f32) -> Sky
     let a = min(start_km, seg);
     let b = min(d_km, seg);
     if (b <= a) { return start; }
-    // O sol no plano x-y e a direção com o mesmo azimute relativo (como a tabela).
-    let sun_cos = clamp(sky_sun_direction().y, -1.0, 1.0);
-    let sun = vec3f(sqrt(max(0.0, 1.0 - sun_cos * sun_cos)), sun_cos, 0.0);
-    let h = length(dir.xz);
-    let lb = length(sky_sun_direction().xz);
-    let cos_az = select(1.0, dot(dir.xz, sky_sun_direction().xz) / (h * lb), h > 1e-6 && lb > 1e-6);
-    let v = vec3f(h * cos_az, mu, h * sqrt(max(0.0, 1.0 - cos_az * cos_az)));
-    let c = dot(v, sun);
-    let pr = sky_rayleigh_phase(c);
-    let pm = sky_mie_phase(c);
+    // A direção do mundo (o planeta é simétrico em torno do eixo y); por luz direcional do céu, a direção, o peso e as
+    // fases (como a tabela).
+    let v = dir;
+    var toward: array<vec3f, SKY_LIGHTS>;
+    var weight: array<vec3f, SKY_LIGHTS>;
+    var phase: array<vec2f, SKY_LIGHTS>;
+    for (var l = 0u; l < SKY_LIGHTS; l++) {
+        toward[l] = sky_light_direction(l);
+        weight[l] = sky_light_weight(l);
+        let c = dot(v, toward[l]);
+        phase[l] = vec2f(sky_rayleigh_phase(c), sky_mie_phase(c));
+    }
     let pos = vec3f(0.0, r0, 0.0);
     var lum = start.scattered;
     var throughput = start.transmittance;
@@ -49,12 +52,17 @@ fn sky_aerial_far(dir: vec3f, start_km: f32, start: SkyAerial, d_km: f32) -> Sky
         let m = sky_medium(rx - sky_bottom());
         let step_t = exp(-m.extinction * dt);
         let integ = select(vec3f(dt), (1.0 - step_t) / max(m.extinction, vec3f(1e-12)), m.extinction > vec3f(0.0));
-        let mu_s = dot(x, sun) / rx;
-        // A luz simples × a visibilidade do sol ali (a sombra das nuvens no ar, como na tabela; pronta, 1).
+        // A luz simples do sol do céu × a visibilidade dele ali (a sombra das nuvens no ar, como na tabela; pronta, 1).
         let vis = sky_aerial_far_visibility(dir, a + (f32(k) + 0.5) * dt);
-        let single = (m.rayleigh * pr + vec3f(m.mie * pm)) * sky_transmittance(rx, mu_s) * vis;
-        let multi = m.scattering * sky_multiscatter(rx, mu_s);
-        lum += throughput * (single + multi) * integ;
+        var lit = vec3f(0.0);
+        for (var l = 0u; l < SKY_LIGHTS; l++) {
+            if (all(weight[l] <= vec3f(0.0))) { continue; }
+            let mu_s = dot(x, toward[l]) / rx;
+            let single = (m.rayleigh * phase[l].x + vec3f(m.mie * phase[l].y)) * sky_transmittance(rx, mu_s)
+                * weight[l] * select(1.0, vis, l == 0u);
+            lit += single + m.scattering * sky_multiscatter(rx, mu_s) * weight[l];
+        }
+        lum += throughput * lit * integ;
         throughput *= step_t;
     }
     return SkyAerial(lum, throughput);

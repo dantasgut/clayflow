@@ -3,21 +3,31 @@
 // chão); e o fundo visível com o disco do sol. Fonte dos raios que escapam da iluminação global e o fundo da cena.
 // Requer: sky_atmosphere, sky_lookup, sky, sky_view_lut, sky_sampler.
 
-/** Radiância do céu (sem o disco do sol) vinda da direção `dir` (unitária, mundo). */
+/**
+ * Radiância do céu (sem o disco do sol) vinda da direção `dir` (unitária, mundo): a soma do que cada luz direcional do
+ * céu espalha na atmosfera (spec 042: a faixa de cada uma na tabela × a iluminância dela), mais o piso noturno.
+ */
 fn sky_radiance(dir: vec3f) -> vec3f {
     let r = sky_bottom() + max(sky.radii.w, 0.001);
     let zenith = acos(clamp(dir.y, -1.0, 1.0));
-    let sun = sky_sun_direction();
     let a = dir.xz;
-    let b = sun.xz;
     let la = length(a);
-    let lb = length(b);
-    // Azimute relativo ao sol (simétrico): o do sol no zênite ou da vista no zênite é indiferente.
-    let cos_az = select(1.0, dot(a, b) / (la * lb), la > 1e-6 && lb > 1e-6);
-    let azimuth = acos(clamp(cos_az, -1.0, 1.0));
-    let uv = sky_view_uv(zenith, azimuth, r);
-    let lum = textureSampleLevel(sky_view_lut, sky_sampler, uv, 0.0).rgb;
-    return lum * sky_sun_illuminance() + sky.night.rgb;
+    let band = f32(textureDimensions(sky_view_lut).y / SKY_LIGHTS);
+    var sum = vec3f(0.0);
+    for (var k = 0u; k < SKY_LIGHTS; k++) {
+        let lux = sky_light_illuminance(k);
+        if (all(lux <= vec3f(0.0))) { continue; }
+        let b = sky_light_direction(k).xz;
+        let lb = length(b);
+        // Azimute relativo à luz (simétrico): o da luz no zênite ou da vista no zênite é indiferente.
+        let cos_az = select(1.0, dot(a, b) / (la * lb), la > 1e-6 && lb > 1e-6);
+        let azimuth = acos(clamp(cos_az, -1.0, 1.0));
+        let uv = sky_view_uv(zenith, azimuth, r);
+        // Dentro da faixa da luz: o filtro não mistura a faixa vizinha.
+        let v = (f32(k) + clamp(uv.y, 0.5 / band, 1.0 - 0.5 / band)) / f32(SKY_LIGHTS);
+        sum += textureSampleLevel(sky_view_lut, sky_sampler, vec2f(uv.x, v), 0.0).rgb * lux;
+    }
+    return sum + sky.night.rgb;
 }
 
 /**

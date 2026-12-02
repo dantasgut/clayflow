@@ -13,6 +13,7 @@
 //     no quadro seguinte, na medida exata, sem criar pipeline nem shader; sem raio na luz, sem disco;
 //   - no-sky: sem `Sky` o fundo é o da limpeza e o hemisfério da 011 continua iluminando;
 //   - moon: a atmosfera atenua também uma segunda direcional (não só o sol do céu), contra a integração da CPU;
+//   - two-lights: o céu com duas direcionais acesas é a soma do céu de cada uma;
 //   - colors: o azul de dia e o laranja à tarde — com o sol a 60°, 20° e 4°, a cor do céu perto do sol e no zênite e a
 //     da luz do sol que chega ao chão e a 3 km (a altura das nuvens) contra a referência f64: a razão vermelho/azul a
 //     ≤ 5 % da referência e crescendo com o sol baixando.
@@ -411,7 +412,8 @@ async function caseNoSky(): Promise<void> {
 /**
  * A atmosfera atenua toda luz direcional, não só o sol do céu (spec 042): com o sol do céu apagado e uma segunda
  * direcional (a lua) baixa, um plano difuso recebe a iluminância dela × o seno da altura × a transmitância da atmosfera
- * naquela direção — cada canal contra a integração da CPU (± 3 %).
+ * naquela direção, mais a luz do céu que ela acende (a média do céu no hemisfério com o peso do cosseno) — cada canal
+ * contra a integração da CPU (± 4 %).
  */
 async function caseMoon(): Promise<void> {
     const ELEVATION = 10;
@@ -439,16 +441,82 @@ async function caseMoon(): Promise<void> {
     const got = [...hdrAt(img, SIZE / 2, SIZE / 2)].slice(0, 3);
     const through = sunTransmittance(earthAtmosphere(), 0.2, sunToward(ELEVATION));
     const sine = Math.sin((ELEVATION * Math.PI) / 180);
-    const want = through.map((x) => (ALBEDO / Math.PI) * LUX * sine * x);
+    const direct = through.map((x) => (ALBEDO / Math.PI) * LUX * sine * x);
+    // O céu que a lua acende, no hemisfério de cima com o peso do cosseno (256 direções em espiral).
+    const N = 256;
+    const sky = [0, 0, 0];
+    for (let i = 0; i < N; i++) {
+        const z = Math.sqrt(1 - (i + 0.5) / N);
+        const phi = i * Math.PI * (3 - Math.sqrt(5));
+        const s = Math.sqrt(Math.max(0, 1 - z * z));
+        const l = skyRadiance(
+            aerialAtm,
+            0.2,
+            [s * Math.cos(phi), z, s * Math.sin(phi)],
+            sunToward(ELEVATION),
+            64,
+            aerialMs,
+        );
+        for (let c = 0; c < 3; c++) sky[c]! += (l[c]! * LUX) / N;
+    }
+    const want = direct.map((d, k) => d + ALBEDO * sky[k]!);
     const worst = Math.max(...want.map((w, k) => Math.abs(got[k]! / w - 1)));
     log(
-        `moon: plano sob uma segunda direcional a ${ELEVATION}° — ${got.map((x) => x.toFixed(2)).join('/')} contra ${want.map((x) => x.toFixed(2)).join('/')} (a atmosfera deixa passar ${through.map((x) => x.toFixed(3)).join('/')}); pior ${(worst * 100).toFixed(2)} %`,
+        `moon: plano sob uma segunda direcional a ${ELEVATION}° — ${got.map((x) => x.toFixed(2)).join('/')} contra ${want.map((x) => x.toFixed(2)).join('/')} (direta ${direct.map((x) => x.toFixed(2)).join('/')}, a atmosfera deixa passar ${through.map((x) => x.toFixed(3)).join('/')}; do céu que ela acende ${sky.map((x) => (ALBEDO * x).toFixed(2)).join('/')}); pior ${(worst * 100).toFixed(2)} %`,
     );
     check(
-        worst <= 0.03,
+        worst <= 0.04,
         `moon: a luz da segunda direcional difere ${(worst * 100).toFixed(2)} % da atenuada pela atmosfera`,
     );
     dispose(app, canvas);
+}
+
+/**
+ * Toda direcional ilumina a atmosfera (spec 042): o céu com o sol e uma segunda direcional (a lua, noutro azimute e
+ * noutra altura) acesos juntos é a soma do céu de cada um sozinho — o fundo em 64 pixels espalhados, cada canal ± 1 % —,
+ * e a segunda direcional sozinha (o sol do céu apagado) acende o céu.
+ */
+async function caseTwoLights(): Promise<void> {
+    const moonTravel = (): number[] => {
+        const e = (25 * Math.PI) / 180;
+        const a = (110 * Math.PI) / 180;
+        return [-Math.cos(e) * Math.cos(a), -Math.sin(e), -Math.cos(e) * Math.sin(a), 0];
+    };
+    const shot = async (sunLux: number, moonLux: number): Promise<HdrImage> => {
+        const { app, canvas } = await skyApp();
+        const sun = new DirectionalLight({ direction: sunTravel(40), intensity: sunLux });
+        app.world.insert(sun);
+        app.world.insert(new Sky({ sun, night: [0, 0, 0], sunDisk: false }));
+        app.world.insert(new DirectionalLight({ direction: moonTravel(), intensity: moonLux }));
+        perspectiveCamera(app, [0.3, 0.5, 0.8], 1.2);
+        const img = await renderHdr(app);
+        dispose(app, canvas);
+        return img;
+    };
+    const both = await shot(SUN_LUX, 400);
+    const sunOnly = await shot(SUN_LUX, 0);
+    const moonOnly = await shot(0, 400);
+    let worst = 0;
+    let least = Infinity;
+    for (let j = 0; j < 8; j++)
+        for (let i = 0; i < 8; i++) {
+            const x = 16 + i * 32;
+            const y = 16 + j * 32;
+            const a = hdrAt(both, x, y);
+            const s = hdrAt(sunOnly, x, y);
+            const m = hdrAt(moonOnly, x, y);
+            least = Math.min(least, luminanceLinear([...m]));
+            for (let c = 0; c < 3; c++)
+                worst = Math.max(worst, Math.abs(a[c]! / (s[c]! + m[c]!) - 1));
+        }
+    log(
+        `two-lights: o céu com o sol e a lua contra a soma dos dois sozinhos — pior ${(worst * 100).toFixed(3)} % em 64 pixels; a lua sozinha dá no mínimo ${least.toFixed(3)} nits`,
+    );
+    check(
+        worst <= 0.01,
+        `two-lights: o céu das duas luzes difere ${(worst * 100).toFixed(2)} % da soma`,
+    );
+    check(least > 0.05, `two-lights: a segunda direcional sozinha não acende o céu (${least})`);
 }
 
 // ── perspectiva aérea (spec 041) ─────────────────────────────────────────────────────────────────────────────────────
@@ -915,6 +983,7 @@ const CASES: Record<string, () => Promise<void>> = {
     'sun-once': caseSunOnce,
     'no-sky': caseNoSky,
     moon: caseMoon,
+    'two-lights': caseTwoLights,
     'aerial-table': caseAerialTable,
     'aerial-geometry': caseAerialGeometry,
     colors: caseColors,

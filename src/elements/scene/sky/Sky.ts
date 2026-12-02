@@ -13,6 +13,8 @@ import { skyContributions } from './points';
 export const SKY_TRANSMITTANCE_SIZE = [256, 64] as const;
 export const SKY_MULTISCATTER_SIZE = [32, 32] as const;
 export const SKY_VIEW_SIZE = [192, 108] as const;
+/** Luzes direcionais que iluminam a atmosfera, no máximo (o sol do céu e mais três): uma faixa da tabela da vista cada. */
+export const SKY_LIGHTS = 4;
 /** Tabela da perspectiva aérea (spec 041, R10): colunas na tela × fatias de distância. */
 export const SKY_AERIAL_SIZE = [32, 32, 32] as const;
 import { SKY_AERIAL_RANGE_KM } from './SkySchema';
@@ -66,6 +68,8 @@ export interface SkyData {
     /** 1 com uma `CloudLayer` na cena: o ambiente dos raios lê `sky_cover` (spec 041). */
     cover: number;
     _pad0: number;
+    /** Os slots das direcionais que iluminam a atmosfera: o sol no x, as outras da cena depois (`NONE` sem luz). */
+    lights: number[];
     /**
      * 1 quando o céu ilumina as superfícies (sem iluminação global na cena: a luz do céu no lugar do hemisfério, spec
      * 041); fora do uniforme, escrito só quando muda.
@@ -144,6 +148,7 @@ export class Sky extends Entity<SkyData> implements Resource {
             sunDisk: values.sunDisk === false ? 0 : 1,
             cover: 0,
             _pad0: 0,
+            lights: [NONE.value, NONE.value, NONE.value, NONE.value],
             ambient: 0,
             aerial: 0,
             shadowed: 0,
@@ -203,7 +208,8 @@ export class Sky extends Entity<SkyData> implements Resource {
             { id: 'params', role: 'uniform', schema: Sky.schema },
             table('transmittance', SKY_TRANSMITTANCE_SIZE),
             table('multiscatter', SKY_MULTISCATTER_SIZE),
-            table('view', SKY_VIEW_SIZE),
+            // Uma faixa por luz direcional do céu, empilhadas na altura.
+            table('view', [SKY_VIEW_SIZE[0], SKY_VIEW_SIZE[1] * SKY_LIGHTS]),
             // A perspectiva aérea (spec 041, R10): a luz espalhada e a transmitância da câmera até cada fatia, para toda a
             // geometria da cena; alocada quando o estágio do céu a pede (com câmera).
             // A luz do céu nas superfícies (spec 041): o céu e o chão médios, sem iluminação global.

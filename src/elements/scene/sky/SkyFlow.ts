@@ -15,7 +15,13 @@ import {
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { World } from '../../../scene/world/World';
 import { Light } from '../Light';
-import { Sky, SKY_MULTISCATTER_SIZE, SKY_TRANSMITTANCE_SIZE, SKY_VIEW_SIZE } from './Sky';
+import {
+    Sky,
+    SKY_LIGHTS,
+    SKY_MULTISCATTER_SIZE,
+    SKY_TRANSMITTANCE_SIZE,
+    SKY_VIEW_SIZE,
+} from './Sky';
 import {
     skyMultiscatterKernel,
     skyOutputs,
@@ -73,7 +79,7 @@ const RUNS = {
     view: {
         descriptor: VIEW,
         label: 'SkyFlow.sky_view',
-        count: SKY_VIEW_SIZE[0] * SKY_VIEW_SIZE[1],
+        count: SKY_VIEW_SIZE[0] * SKY_VIEW_SIZE[1] * SKY_LIGHTS,
     },
 } as const;
 
@@ -249,5 +255,16 @@ export class SkyFlow extends Flow<SkySlots, 'idle'> {
             id === undefined ? undefined : this.resources.poolSlotOf(Light.schema.name, id);
         const sunSlot = slotOf ?? NONE.value;
         if (sunSlot !== sky.data.sunSlot) sky.data.sunSlot = sunSlot;
+        // As direcionais que iluminam a atmosfera: o sol e as outras da cena, na ordem de entrada, até o teto.
+        const lights = [sunSlot];
+        for (const other of this.world.queryBySchemaName(Light.schema.name)) {
+            if (lights.length >= SKY_LIGHTS) break;
+            if (other === id) continue;
+            const light = this.world.resourcesOf(other).find((r): r is Light => r instanceof Light);
+            const at = this.resources.poolSlotOf(Light.schema.name, other);
+            if (light?.data.kind === 0 && at !== undefined) lights.push(at);
+        }
+        while (lights.length < SKY_LIGHTS) lights.push(NONE.value);
+        if (lights.some((slot, k) => slot !== sky.data.lights[k])) sky.data.lights = lights;
     }
 }

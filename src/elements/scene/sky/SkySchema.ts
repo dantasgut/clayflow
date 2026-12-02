@@ -22,6 +22,11 @@ export const SkySchema = new StructSchema(
         sunDisk: FieldType.u32,
         cover: FieldType.u32,
         _pad0: FieldType.u32,
+        /**
+         * Os slots no pool `Light` das luzes direcionais que iluminam a atmosfera (spec 042): o sol do céu no x e as
+         * outras direcionais da cena, na ordem de entrada (`NONE` sem luz no lugar).
+         */
+        lights: FieldType.vec4u,
     },
     { addressSpace: 'uniform' },
 );

@@ -93,7 +93,7 @@ const skyBackgroundShadowed = wgslModule({
     let outside = max(max(-uv.x, uv.x - 1.0), max(-uv.y, uv.y - 1.0));
     let fade = 1.0 - smoothstep(0.0, 0.5, outside);
     let deficit = textureSampleLevel(sky_aerial_shadow_lut, sky_sampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0).rgb;
-    return max(l - deficit * sky_sun_illuminance() * fade, vec3f(0.0));
+    return max(l - deficit * sky_lights_scale() * fade, vec3f(0.0));
 }`,
 });
 
@@ -121,7 +121,7 @@ const skyBackgroundShadowedFar = wgslModule({
     let outside = max(max(-uv.x, uv.x - 1.0), max(-uv.y, uv.y - 1.0));
     let fade = 1.0 - smoothstep(0.0, 0.5, outside);
     let deficit = textureSampleLevel(sky_aerial_shadow_far_lut, sky_sampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0).rgb;
-    return max(l - deficit * sky_sun_illuminance() * fade, vec3f(0.0));
+    return max(l - deficit * sky_lights_scale() * fade, vec3f(0.0));
 }`,
 });
 
@@ -176,7 +176,7 @@ const skyFog = wgslModule({
     // coluna dele termina — as colunas vizinhas, que a leitura interpola, terminam em outras distâncias.
     let r0 = sky_bottom() + max(sky.radii.w + cam.position.y * 0.001, 0.001);
     let a = sky_aerial(uv, v / d, min(d, sky_segment(r0, v.y / d) * 1000.0));
-    return SceneFog(a.scattered * sky_sun_illuminance(), a.transmittance);
+    return SceneFog(a.scattered * sky_lights_scale(), a.transmittance);
 }`,
 });
 
@@ -234,21 +234,32 @@ const skyMedium = wgslModule({
     if (f.w == 0.0) { return SceneMedium(vec3f(0.0), vec3f(0.0), NONE, 1.0); }
     let rx = length(f.xyz);
     let m = sky_medium(rx - sky_bottom());
-    let mu_s = dot(f.xyz, sky_sun_direction()) / rx;
-    let c = dot(view, sky_sun_direction());
-    let free = (m.rayleigh * sky_rayleigh_phase(c) + vec3f(m.mie * sky_mie_phase(c))) * sky_transmittance(rx, mu_s);
-    // A sombra do terreno e dos objetos primeiro; a das nuvens (a coluna no mapa visto do sol) só onde o sol chega. A do
-    // terreno volta com o meio: a névoa dos volumes no mesmo ponto não a refaz para o sol.
-    var single = vec3f(0.0);
+    // A luz de cada direcional do céu (spec 042), com a sombra dela: a do terreno e dos objetos primeiro; a das nuvens
+    // (a coluna no mapa visto da luz) só onde a luz chega. A sombra do terreno para o sol do céu (a primeira luz) volta
+    // com o meio: a névoa dos volumes no mesmo ponto não a refaz para ele.
+    var lit = vec3f(0.0);
     var light = NONE;
     var terrain = 1.0;
-    if (any(free > vec3f(0.0))) {
-        terrain = light_visibility(sky.sunSlot, p, vec3f(0.0));
-        light = sky.sunSlot;
-        if (terrain > 0.0) { single = free * terrain * light_volume_visibility(sky.sunSlot, p); }
+    for (var k = 0u; k < SKY_LIGHTS; k++) {
+        let lux = sky_light_illuminance(k);
+        if (all(lux <= vec3f(0.0))) { continue; }
+        let toward = sky_light_direction(k);
+        let slot = sky_light_slot(k);
+        let mu_s = dot(f.xyz, toward) / rx;
+        let c = dot(view, toward);
+        let free = (m.rayleigh * sky_rayleigh_phase(c) + vec3f(m.mie * sky_mie_phase(c))) * sky_transmittance(rx, mu_s);
+        var single = vec3f(0.0);
+        if (any(free > vec3f(0.0))) {
+            let shadow = light_visibility(slot, p, vec3f(0.0));
+            if (k == 0u) {
+                terrain = shadow;
+                light = slot;
+            }
+            if (shadow > 0.0) { single = free * shadow * light_volume_visibility(slot, p); }
+        }
+        lit += (single + m.scattering * sky_multiscatter(rx, mu_s)) * lux;
     }
-    let multi = m.scattering * sky_multiscatter(rx, mu_s);
-    return SceneMedium(m.extinction * 0.001, (single + multi) * sky_sun_illuminance() * 0.001, light, terrain);
+    return SceneMedium(m.extinction * 0.001, lit * 0.001, light, terrain);
 }`,
 });
 
@@ -272,11 +283,17 @@ const skyMediumOpen = wgslModule({
     if (f.w == 0.0) { return SceneMedium(vec3f(0.0), vec3f(0.0), NONE, 1.0); }
     let rx = length(f.xyz);
     let m = sky_medium(rx - sky_bottom());
-    let mu_s = dot(f.xyz, sky_sun_direction()) / rx;
-    let c = dot(view, sky_sun_direction());
-    let free = (m.rayleigh * sky_rayleigh_phase(c) + vec3f(m.mie * sky_mie_phase(c))) * sky_transmittance(rx, mu_s);
-    let multi = m.scattering * sky_multiscatter(rx, mu_s);
-    return SceneMedium(m.extinction * 0.001, (free + multi) * sky_sun_illuminance() * 0.001, NONE, 1.0);
+    var lit = vec3f(0.0);
+    for (var k = 0u; k < SKY_LIGHTS; k++) {
+        let lux = sky_light_illuminance(k);
+        if (all(lux <= vec3f(0.0))) { continue; }
+        let toward = sky_light_direction(k);
+        let mu_s = dot(f.xyz, toward) / rx;
+        let c = dot(view, toward);
+        let free = (m.rayleigh * sky_rayleigh_phase(c) + vec3f(m.mie * sky_mie_phase(c))) * sky_transmittance(rx, mu_s);
+        lit += (free + m.scattering * sky_multiscatter(rx, mu_s)) * lux;
+    }
+    return SceneMedium(m.extinction * 0.001, lit * 0.001, NONE, 1.0);
 }`,
 });
 
@@ -322,7 +339,7 @@ const skyFogFar = wgslModule({
     let to = min(d, end);
     let a = sky_aerial(uv, v / d, to);
     let start = sky_aerial(uv, v / d, min(reach, to));
-    return SceneFog(max(a.scattered - start.scattered, vec3f(0.0)) * sky_sun_illuminance(), a.transmittance);
+    return SceneFog(max(a.scattered - start.scattered, vec3f(0.0)) * sky_lights_scale(), a.transmittance);
 }`,
 });
 
