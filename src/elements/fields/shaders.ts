@@ -123,9 +123,24 @@ export const fieldResources = Object.freeze({
         frequency: 'stage',
         provider: 'private',
     }),
-    /** O mapa da luz pela água (spec 039 refeita): o que `light_transmission` lê, e a escrita dele. */
-    lightMap: consumer('field_light_map', 'lightMap', 'read', f32s),
-    lightMapOut: consumer('field_light_map_out', 'lightMap', 'read_write', f32s),
+    /**
+     * O mapa da luz pela água (spec 039 refeita): o que `light_transmission` lê, e a escrita dele — o reservatório da
+     * vista de meio em intervalos do atlas de sombra da cena (spec 042, R17).
+     */
+    lightMap: wgslResource({
+        name: 'field_light_map',
+        binding: { storage: 'read' },
+        type: f32s,
+        frequency: 'frame',
+        provider: { consumer: 'ShadowAtlas.intervals' },
+    }),
+    lightMapOut: wgslResource({
+        name: 'field_light_map_out',
+        binding: { storage: 'read_write' },
+        type: f32s,
+        frequency: 'frame',
+        provider: { consumer: 'ShadowAtlas.intervals' },
+    }),
     /** A malha da superfície (spec 039 refeita): a escrita, os argumentos e a leitura de quem a desenha. */
     meshOut: consumer('field_mesh', 'mesh', 'read_write', u32s),
     meshArgs: consumer('field_mesh_args', 'meshArgs', 'read_write', {

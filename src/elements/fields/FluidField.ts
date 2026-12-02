@@ -1,3 +1,4 @@
+import type { ShadowMediumView } from '../scene/ShadowAtlas';
 import { Entity } from '../../scene/contracts/Entity';
 import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { Resource } from '../../scene/contracts/Resource';
@@ -115,6 +116,21 @@ function grow(current: number, needed: number): number {
 }
 
 /**
+ * O descritor do reservatório da vista de meio em intervalos (o mapa da luz pela água), alocado no `ShadowAtlas` da
+ * cena (spec 042, R17).
+ */
+const FIELD_INTERVAL_DESCRIPTORS: readonly GPUDescriptor[] = [
+    {
+        id: 'intervals',
+        role: 'storage-rw',
+        schema: FieldWordSchema,
+        count: FIELD_LIGHT_MAPS * FIELD_LIGHT_RES * FIELD_LIGHT_RES * FIELD_LIGHT_WORDS,
+        upload: 'never',
+        allocation: 'onDemand',
+    },
+];
+
+/**
  * Campo dos fluidos (Camada 3, spec 033, R11): a superfície contínua dos corpos de fluido (`isFieldBody`: o `FluidBody`
  * com a função `material` — a aparência pelo grafo, spec 034 T065d) como distância com sinal no espaço, construída na GPU a cada quadro pelo `FluidFieldFlow` (sem
  * mudança de autoria: o material na entidade basta). Grade esparsa em blocos de 8³ voxels de ½ espaçamento de partícula, só onde há
@@ -180,14 +196,8 @@ export class FluidField extends Entity<FluidFieldData> implements Resource {
                 count: FIELD_MESH_ARGS_WORDS,
                 upload: 'never',
             },
-            {
-                id: 'lightMap',
-                role: 'storage-rw',
-                schema: FieldWordSchema,
-                count: FIELD_LIGHT_MAPS * FIELD_LIGHT_RES * FIELD_LIGHT_RES * FIELD_LIGHT_WORDS,
-                upload: 'never',
-                allocation: 'onDemand',
-            },
+            // O mapa da luz pela água é uma vista de meio do atlas de sombra da cena (spec 042, R17): o reservatório dele
+            // é declarado em `shadowMediumViews` e alocado no `ShadowAtlas`.
             // O estado entre quadros (T060f; constituição VII), canais temporais da spec 037: o nível da superfície e o
             // volume somado (`state`), e a película de água nos sólidos (`film`: a tabela que o passo lê do anterior e
             // escreve no quadro; a do quadro vai ao `data`, que quem sombreia lê).
@@ -196,6 +206,26 @@ export class FluidField extends Entity<FluidFieldData> implements Resource {
                 ...wordBuffer('film', FIELD_FILM_SLICE_WORDS * 4),
                 history: { depth: 2 },
                 allocation: 'onDemand',
+            },
+        ];
+    }
+
+    /**
+     * A vista de meio em intervalos do campo no atlas de sombra da cena (spec 042, R17): o mapa da luz pela água — por
+     * texel, a entrada e a saída da água em duas camadas e o Fresnel —, um mapa de `FIELD_LIGHT_RES`² por luz direcional
+     * (até `FIELD_LIGHT_MAPS`), refeito a cada quadro pela marcha do campo. O descritor (`intervals`) é declarado pelo
+     * `ShadowAtlas` e alocado nele quando há fluido na cena.
+     */
+    shadowMediumViews(): readonly Omit<ShadowMediumView, 'owner'>[] {
+        return [
+            {
+                kind: 'mediumIntervals',
+                reservoir: {
+                    pageStride: FIELD_LIGHT_RES,
+                    pages: FIELD_LIGHT_MAPS,
+                    budget: FIELD_LIGHT_MAPS,
+                },
+                descriptors: FIELD_INTERVAL_DESCRIPTORS,
             },
         ];
     }

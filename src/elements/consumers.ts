@@ -33,9 +33,9 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     new SingletonResolver(ParticlePhysics.schema, 'physics'),
     // O atlas único dos mapas de sombra virtuais (spec 013): as tabelas das vistas e as páginas físicas.
     new SingletonResolver(ShadowAtlas.schema, 'atlas', { name: 'ShadowAtlas.atlas' }),
-    // O reservatório da vista de meio em coluna (spec 042, R17: o mapa das nuvens visto do sol): as páginas, o
-    // registro delas e o trabalho do quadro.
-    ...(['column', 'columnPages', 'columnWork', 'columnArgs'] as const).map(
+    // Os reservatórios das vistas de meio (spec 042, R17): o da vista em coluna (o mapa das nuvens visto do sol: as
+    // páginas, o registro delas e o trabalho do quadro) e o da vista em intervalos (o mapa da luz pela água).
+    ...(['column', 'columnPages', 'columnWork', 'columnArgs', 'intervals'] as const).map(
         (id) => new SingletonResolver(ShadowAtlas.schema, id, { name: `ShadowAtlas.${id}` }),
     ),
     // Tabelas do sombreamento físico (spec 011): a DFG e o seu amostrador, lidos pelo avaliador do fechamento.
@@ -130,7 +130,7 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     ),
     // O campo dos fluidos (spec 033, R11): parâmetros, o buffer das consultas (limites, tabela, blocos) e a contagem; o
     // mapa da luz pela água e a malha da superfície com os argumentos do desenho (spec 039 refeita).
-    ...(['params', 'data', 'counts', 'lightMap', 'mesh', 'meshArgs'] as const).map(
+    ...(['params', 'data', 'counts', 'mesh', 'meshArgs'] as const).map(
         (id) => new SingletonResolver(FluidFieldSchema, id, { name: `FluidField.${id}` }),
     ),
     // A câmera ativa (spec 042): o slot dela nos pools, um uniform da primeira câmera da cena.

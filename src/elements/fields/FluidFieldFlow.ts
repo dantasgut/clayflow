@@ -1,3 +1,4 @@
+import { ShadowAtlas } from '../scene/ShadowAtlas';
 import type {
     BindingKey,
     BindingSource,
@@ -102,6 +103,8 @@ import {
 export interface FluidFieldSlots extends SlotMap {
     /** O campo da cena (inserido pelos estágios padrão). */
     readonly field: SingletonSlot<false>;
+    /** O atlas de sombra da cena: o mapa da luz pela água é uma vista de meio dele (spec 042, R17). */
+    readonly shadowAtlas: SingletonSlot<true>;
     /** Os corpos de partículas (os de superfície de fluido, `isFieldBody`, entram no campo). */
     readonly bodies: EntitiesSlot;
     /** A estrutura de raios: a composição das funções `material` dos acertos, onde a do corpo tem o seu índice. */
@@ -183,7 +186,7 @@ const BODY_CLOSURE: PipelineDescriptor = {
 
 /** O mapa da luz pela água (spec 039 refeita): uma marcha por texel de cada luz direcional com mapa. */
 /** Os descritores do campo alocados só quando há fluido na cena (`FluidField`, `allocation: 'onDemand'`). */
-const FIELD_ON_DEMAND = ['data', 'mesh', 'lightMap', 'film'] as const;
+const FIELD_ON_DEMAND = ['data', 'mesh', 'film'] as const;
 
 const LIGHT_MAP: PipelineDescriptor = {
     id: 'field_light_map',
@@ -373,6 +376,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
             field: slot.singleton(FluidField.schema),
+            shadowAtlas: slot.singleton(ShadowAtlas.schema, { optional: true }),
             bodies: slot.entities({ all: [ParticleBody] }),
             rays: slot.singleton(RayScene.schema, { optional: true }),
             particlePhysics: slot.singleton(ParticlePhysics.schema, { optional: true }),
@@ -810,6 +814,9 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         // Os buffers grandes só com fluido na cena (T075; `allocation: 'onDemand'`): a película nos sólidos e a tabela
         // dela no buffer das consultas somavam ~210 MiB numa cena sem água (smoke `scale1m`).
         for (const id of FIELD_ON_DEMAND) this.resources.ensureAllocated(field, id);
+        // O mapa da luz pela água, no atlas de sombra da cena (a vista de meio em intervalos).
+        const atlas = ctx.bound.slots.shadowAtlas?.resource as ShadowAtlas | undefined;
+        if (atlas !== undefined) this.resources.ensureAllocated(atlas, 'intervals');
         const capacity = field.capacity.bricks;
         const counts = this.counts(field);
         const data = this.buffer(field, 'data');
