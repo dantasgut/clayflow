@@ -42,6 +42,7 @@ import { MaterialFunction } from '../extension/MaterialFunction';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import { renderableRecord } from '../scene/Renderable';
 import { Transform } from '../scene/Transform';
+import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
 import { RayScene, type RaySceneCapacity } from './RayScene';
 import {
     RayAabbSchema,
@@ -126,11 +127,19 @@ interface SourceBuffers {
     readonly indirect: AnyBufferSpec | undefined;
 }
 
-/** Corpo de partículas de uma hierarquia de esferas: a faixa no pool, o raio e a cor do sprite. */
+/**
+ * A origem de uma hierarquia de esferas: um corpo de partículas (a faixa dele no pool) ou os vértices de uma geometria
+ * desenhada como sprites (spec 042, T084: `vertices` — as esferas no espaço do objeto, a instância com a matriz dele);
+ * o raio e a cor do sprite.
+ */
 interface SphereSource {
     readonly entity: EntityId;
-    readonly body: ParticleBody;
-    readonly poolKey: string;
+    readonly body: ParticleBody | undefined;
+    readonly poolKey: string | undefined;
+    /** A geometria cujos vértices são os centros (sem corpo de partículas). */
+    readonly vertices: Geometry | undefined;
+    /** A escala uniforme do objeto (o raio do sprite é de mundo: no espaço do objeto, dividido por ela). */
+    readonly scale: number;
     readonly material: PointSpriteMaterial;
     /** As marcas da instância das esferas: a cor constante e, se o material não projeta sombra, `MATERIAL_NO_SHADOW`. */
     readonly marks: number;
@@ -648,6 +657,12 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     /** Entidades que entraram (hierarquia do conteúdo criada ou compartilhada) e saíram (liberada sem usuários). */
     private track(added: readonly EntityEntry[], removed: readonly EntityId[]): void {
         for (const id of removed) {
+            const spheres = this.sphereOf.get(id);
+            if (spheres?.particles?.vertices !== undefined) {
+                this.sphereOf.delete(id);
+                this.releaseGather(spheres);
+                this.blas.delete(spheres.key);
+            }
             const b = this.blasOf.get(id);
             if (b === undefined) continue;
             this.blasOf.delete(id);
@@ -664,6 +679,17 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             // a malha desenhada como sprites pelo material também não — a esfera de sprites não é uma bola). O arame com
             // `castsShadow` entra só para os raios de sombra, como a malha cheia que as páginas desenham (T084).
             const material = entry.get(Material);
+            // A malha desenhada como sprites que projetam (T084): uma esfera por vértice, como as páginas a desenham.
+            if (
+                material instanceof PointSpriteMaterial
+                && material.castsShadow
+                && geometry.vertexCount > 0
+                && !this.sphereOf.has(entry.entityId)
+                && !entry.resources.some((r) => r instanceof ParticleBody)
+            ) {
+                this.trackVertexSprites(entry, geometry, material);
+                continue;
+            }
             const shadowOnly = material.topology === 'line-list' && material.castsShadow;
             if (
                 geometry.indexCount < 3
@@ -714,6 +740,52 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         this.layoutDirty = true;
     }
 
+    /** A hierarquia de esferas dos vértices de uma geometria desenhada como sprites (uma por entidade). */
+    private trackVertexSprites(
+        entry: EntityEntry,
+        geometry: Geometry,
+        material: PointSpriteMaterial,
+    ): void {
+        const id = entry.entityId;
+        const s = entry.get(Transform).data.scale;
+        const scale = Math.cbrt(Math.abs((s[0] ?? 1) * (s[1] ?? 1) * (s[2] ?? 1))) || 1;
+        const b: Blas = {
+            key: `sprites:${id}`,
+            kind: KIND_SPHERES,
+            geometry: undefined,
+            particles: {
+                entity: id,
+                body: undefined,
+                poolKey: undefined,
+                vertices: geometry,
+                scale,
+                material,
+                marks: sphereMarks(material),
+            },
+            count: geometry.vertexCount,
+            leaves: geometry.vertexCount,
+            leafSize: 1,
+            vertexCount: 0,
+            u16: false,
+            indirect: false,
+            users: new Set([id]),
+            nodeBase: 0,
+            primBase: 0,
+            vertexBase: 0,
+            index: 0,
+            built: false,
+            action: 'none',
+            rebuild: false,
+            sources: undefined,
+            gatherVertices: undefined,
+            gatherTriangles: undefined,
+            gatherSpheres: undefined,
+            particlePool: undefined,
+        };
+        this.blas.set(b.key, b);
+        this.sphereOf.set(id, b);
+    }
+
     /**
      * Corpos de partículas desenhados como sprites que entraram (uma hierarquia de esferas cada, do raio e da cor do
      * `PointSpriteMaterial`) e saíram. Os corpos da superfície de água ficam de fora: entram como volume pelo campo.
@@ -721,7 +793,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     private trackParticles(added: readonly EntityEntry[], removed: readonly EntityId[]): void {
         for (const id of removed) {
             const b = this.sphereOf.get(id);
-            if (b === undefined) continue;
+            if (b === undefined || b.particles?.vertices !== undefined) continue;
             this.sphereOf.delete(id);
             this.releaseGather(b);
             this.blas.delete(b.key);
@@ -740,6 +812,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     entity: id,
                     body,
                     poolKey,
+                    vertices: undefined,
+                    scale: 1,
                     material: entry.get(PointSpriteMaterial),
                     marks: sphereMarks(entry.get(PointSpriteMaterial)),
                 },
@@ -893,14 +967,20 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 color: [0, 0, 0],
             });
         }
-        // As esferas já estão em mundo (sem matriz) e sem registro de desenho: a cor do sprite como albedo.
+        // As esferas dos corpos já estão em mundo (sem matriz); as dos vértices de uma geometria, no espaço do objeto (a
+        // matriz dele). Sem registro de desenho: a cor do sprite como albedo.
         for (const b of this.sphereOf.values()) {
             if (!b.built && b.action !== 'build') continue;
             const c = b.particles!.material.data.color;
+            const world =
+                b.particles!.vertices === undefined
+                    ? NONE.value
+                    : (this.resources.poolSlotOf(Transform.worldSchema.name, b.particles!.entity)
+                      ?? NONE.value);
             this.instances.push({
                 blas: b,
                 renderable: NONE.value,
-                world: NONE.value,
+                world,
                 material: b.particles!.marks,
                 color: [c[0]!, c[1]!, c[2]!],
             });
@@ -1179,7 +1259,17 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
 
     /** Cópia das esferas de um corpo (refeita quando o pool dele é realocado: a hierarquia é reconstruída). */
     private ensureGatherSpheres(b: Blas, build: BindingSource): void {
-        const pool = this.resources.poolBufferSpec(b.particles!.poolKey);
+        const source = b.particles!;
+        const vertices =
+            source.vertices === undefined
+                ? undefined
+                : this.resources.bufferOf(source.vertices, 'vertices');
+        const pool =
+            source.poolKey !== undefined
+                ? this.resources.poolBufferSpec(source.poolKey)
+                : vertices === undefined || vertices.subkind === 'staging'
+                  ? undefined
+                  : (vertices as Exclude<AnyBufferSpec, StagingBufferSpec>);
         if (pool === undefined) return;
         if (pool === b.particlePool && b.gatherSpheres !== undefined) return;
         this.releaseGather(b);
@@ -1259,7 +1349,9 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         this.order.forEach((b, region) => {
             if (b.kind === KIND_SPHERES) {
                 const p = b.particles!;
-                const schema = p.body.particleSchema;
+                // O corpo: a faixa dele no pool, pelo registro da partícula. Os vértices de uma geometria: o registro do
+                // vértice (a posição na primeira palavra) e o raio de mundo levado ao espaço do objeto.
+                const schema = p.body?.particleSchema;
                 this.params.write(region, {
                     count: b.count,
                     slot: region,
@@ -1267,10 +1359,13 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     nodeBase: b.nodeBase,
                     primFirst: info.sphereFirst,
                     primBase: b.primBase,
-                    first: this.resources.poolRangeOf(p.poolKey, p.entity)?.first ?? 0,
-                    strideVec4: schema.stride / 16,
-                    posOffsetVec4: schema.offsetOf('pos') / 16,
-                    radius: p.material.data.radius,
+                    first:
+                        p.poolKey === undefined
+                            ? 0
+                            : (this.resources.poolRangeOf(p.poolKey, p.entity)?.first ?? 0),
+                    strideVec4: (schema?.stride ?? MeshVertexSchema.stride) / 16,
+                    posOffsetVec4: schema === undefined ? 0 : schema.offsetOf('pos') / 16,
+                    radius: p.material.data.radius / p.scale,
                     kind: KIND_SPHERES,
                     keyShift: 0,
                     leaves: b.leaves,

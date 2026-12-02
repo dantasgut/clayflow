@@ -64,6 +64,7 @@ import {
     SurfaceFunction,
     Transform,
     WireframeMaterial,
+    MeshGeometry,
 } from 'clayflow/web';
 import { capture, nextGpuFrame, settle } from './support/extensionScenes';
 import { hdrAt, readHdrTexture, temporalVariance, type HdrImage } from './support/imageMeasures';
@@ -1173,6 +1174,7 @@ async function caseRectShadow(): Promise<void> {
         over = false,
         frames = 1,
         wire = false,
+        sprites = false,
     ): Promise<HdrImage> => {
         const { app, canvas } = await createApp(W, H);
         noAmbient(app);
@@ -1196,11 +1198,28 @@ async function caseRectShadow(): Promise<void> {
             ? new WireframeMaterial({ color: [0, 0, 0, 1] })
             : new StandardMaterial({ albedo: [0, 0, 0, 1] });
         if (wire) plate.castsShadow = true;
-        app.world.insert(
-            new BoxGeometry({ size: [4, 0.01, 4] })
-                .add(plate)
-                .add(new Transform({ position: [edge - 2, screenY, 0, 1] })),
-        );
+        if (sprites) {
+            // O anteparo como sprites sobre os vértices de uma malha (spec 042, T084): uma grade de 2 cm de esferas de
+            // 2 cm de raio — uma folha fechada com a borda em x = `edge`.
+            const R = 0.02;
+            const NX = 100;
+            const NZ = 150;
+            const positions: number[] = [];
+            for (let j = 0; j <= NZ; j++)
+                for (let i = 0; i <= NX; i++) positions.push(-R - i * 0.02, 0, -1.5 + j * 0.02);
+            const sheet = new PointSpriteMaterial({ radius: R, color: [0, 0, 0, 1] });
+            sheet.castsShadow = true;
+            app.world.insert(
+                new MeshGeometry({ positions, indices: [0, 1, NX + 1] })
+                    .add(sheet)
+                    .add(new Transform({ position: [edge, screenY, 0, 1] })),
+            );
+        } else
+            app.world.insert(
+                new BoxGeometry({ size: [4, 0.01, 4] })
+                    .add(plate)
+                    .add(new Transform({ position: [edge - 2, screenY, 0, 1] })),
+            );
         app.world.insert(
             new RectLight({
                 position: [...source.center, 1],
@@ -1234,6 +1253,7 @@ async function caseRectShadow(): Promise<void> {
     const shadowed = await shot(true);
     const beyond = await shot(true, true, 48);
     const wired = await shot(true, false, 1, true);
+    const dotted = await shot(true, false, 1, false, true);
     const row = Math.floor(H / 2);
     let worst = 0;
     let at = 0;
@@ -1322,6 +1342,26 @@ async function caseRectShadow(): Promise<void> {
     check(
         worstWire <= 0.03,
         `rect-shadow: a sombra do arame difere ${(100 * worstWire).toFixed(2)} % da da placa cheia (≤ 3 %)`,
+    );
+    // O anteparo como sprites sobre os vértices de uma malha, com `castsShadow`: a penumbra da placa cheia (a borda das
+    // esferas não é reta: a tolerância é maior).
+    let worstDots = 0;
+    for (let px = 0; px < W; px++) {
+        const x = topWorldX(px, height, W, H);
+        if (x < edge + 0.03 || x > 1.15) continue;
+        const base = hdrAt(lit, px, row)[0];
+        if (base <= 1e-6) continue;
+        worstDots = Math.max(
+            worstDots,
+            Math.abs(hdrAt(dotted, px, row)[0] - hdrAt(shadowed, px, row)[0]) / base,
+        );
+    }
+    log(
+        `rect-shadow: o anteparo de sprites sobre os vértices de uma malha — a fração visível difere até ${(100 * worstDots).toFixed(2)} % da do anteparo cheio`,
+    );
+    check(
+        worstDots <= 0.06,
+        `rect-shadow: a sombra dos sprites difere ${(100 * worstDots).toFixed(2)} % da da placa cheia (≤ 6 %)`,
     );
     check(bands >= 8, `rect-shadow: só ${bands} faixas medidas na luz além do teto`);
     check(
