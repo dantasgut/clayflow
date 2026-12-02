@@ -7,6 +7,7 @@ import { LightViewAtlas } from '../../../elements/scene/LightViewAtlas';
 import { Transform } from '../../../elements/scene/Transform';
 import { ShadowPagesParamsSchema } from '../renderSchemas';
 import { discOf, registerStages, renderScene } from './helpers/renderHarness';
+import { StandardMaterial } from '../../../elements/material/StandardMaterial';
 
 type Scene = Awaited<ReturnType<typeof renderScene>>;
 
@@ -42,7 +43,7 @@ async function scene(lights: number) {
         const light = new DirectionalLight({ direction: [i - 1, -1, 0, 0], castShadow: true });
         return { light, id: s.scene.world.insert(light) };
     });
-    s.scene.world.insert(new BoxGeometry().add(new Transform()));
+    s.scene.world.insert(new BoxGeometry().add(new StandardMaterial()).add(new Transform()));
     return { ...s, added };
 }
 
@@ -123,7 +124,7 @@ describe('ShadowFlow — as vistas de sombra no atlas único (spec 013)', () => 
         const point = new PointLight({ position: [1, 2, 0, 1], castShadow: true });
         const spotId = s.scene.world.insert(spot);
         const pointId = s.scene.world.insert(point);
-        s.scene.world.insert(new BoxGeometry().add(new Transform()));
+        s.scene.world.insert(new BoxGeometry().add(new StandardMaterial()).add(new Transform()));
         // Act
         s.step();
         s.step();

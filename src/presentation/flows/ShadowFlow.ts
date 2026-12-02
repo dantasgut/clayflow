@@ -442,14 +442,15 @@ function drawsTriangles(key: string): boolean {
 /**
  * Chave do grupo de profundidade: geometria (chave de conteúdo) e orientação das faces — `two` para o material de dois
  * lados (as duas faces projetam sombra; T061a). A entidade cujo material não projeta sombra (spec 008: linhas e
- * sprites, salvo opção do material) vai para um grupo `no-shadow`, não desenhado; sem material, projeta.
+ * sprites, salvo opção do material) vai para um grupo `no-shadow`, não desenhado; a entidade sem material também (spec
+ * 042, T084: ela não é desenhada nem entra na estrutura de raios — o que não é superfície visível não tapa luz).
  */
 export function shadowGroupKey(entry: EntityEntry, world: World): string {
     const geometry = entry.get(Geometry).contentKey ?? `entity:${entry.entityId}`;
     const material = world.resourcesOf(entry.entityId).find((r) => r instanceof Material) as
         | Material
         | undefined;
-    const casts = material === undefined || material.castsShadow;
+    const casts = material?.castsShadow === true;
     const faces =
         material?.doubleSided === true ? 'two' : entry.get(Transform).mirrored ? 'cw' : 'ccw';
     // Os vértices como sprites que projetam: o raio na chave (as instâncias de um grupo dividem o raio).

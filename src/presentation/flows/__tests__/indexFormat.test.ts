@@ -46,7 +46,7 @@ async function drawnIndexBuffer(
     } else {
         registerStages(s.scene, { shadow: true });
         s.scene.world.insert(new DirectionalLight({ direction: [0, -1, 0, 0], castShadow: true }));
-        s.scene.world.insert(geometry.add(new Transform()));
+        s.scene.world.insert(geometry.add(new StandardMaterial()).add(new Transform()));
     }
     s.step();
     const [draw] = s.draws(stage);

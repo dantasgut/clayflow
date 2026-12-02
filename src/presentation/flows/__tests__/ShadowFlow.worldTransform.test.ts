@@ -4,14 +4,15 @@ import { SphereGeometry } from '../../../elements/geometry/SphereGeometry';
 import { DirectionalLight } from '../../../elements/scene/DirectionalLight';
 import { Transform } from '../../../elements/scene/Transform';
 import { discOf, registerStages, renderScene, type DrawCall } from './helpers/renderHarness';
+import { StandardMaterial } from '../../../elements/material/StandardMaterial';
 
 async function scene(scale: [number, number, number, number] = [1, 1, 1, 1]) {
     const s = await renderScene();
     registerStages(s.scene, { shadow: true });
     s.scene.world.insert(new DirectionalLight({ direction: [0, -1, 0, 0], castShadow: true }));
-    const box = new BoxGeometry({ size: [1, 1, 1] }).add(
-        new Transform({ position: [2, 0, 0, 1], scale }),
-    );
+    const box = new BoxGeometry({ size: [1, 1, 1] })
+        .add(new StandardMaterial())
+        .add(new Transform({ position: [2, 0, 0, 1], scale }));
     const id = s.scene.world.insert(box);
     return { ...s, id, box };
 }
@@ -77,7 +78,9 @@ describe('ShadowFlow — matriz de mundo por slot', () => {
 
         // Act
         s.scene.world.insert(
-            new SphereGeometry({ radius: 0.5 }).add(new Transform({ position: [-2, 0, 0, 1] })),
+            new SphereGeometry({ radius: 0.5 })
+                .add(new StandardMaterial())
+                .add(new Transform({ position: [-2, 0, 0, 1] })),
         );
         s.step();
         s.step();
@@ -109,7 +112,10 @@ describe('ShadowFlow — matriz de mundo por slot', () => {
         const s = await scene();
         s.step();
         const before = s.scene.resourceSystem.poolBufferSpec('WorldTransform');
-        for (let i = 0; i < 300; i++) s.scene.world.insert(new BoxGeometry().add(new Transform()));
+        for (let i = 0; i < 300; i++)
+            s.scene.world.insert(
+                new BoxGeometry().add(new StandardMaterial()).add(new Transform()),
+            );
         s.step();
         const after = s.scene.resourceSystem.poolBufferSpec('WorldTransform');
         expect(after).not.toBe(before);
@@ -120,7 +126,7 @@ describe('ShadowFlow — matriz de mundo por slot', () => {
         const s = await renderScene();
         registerStages(s.scene, { shadow: true });
         s.scene.world.insert(new DirectionalLight({ castShadow: false }));
-        s.scene.world.insert(new BoxGeometry().add(new Transform()));
+        s.scene.world.insert(new BoxGeometry().add(new StandardMaterial()).add(new Transform()));
         expect(s.step().filter((p) => p.label === 'ShadowFlow')).toHaveLength(0);
     });
 });
