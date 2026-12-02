@@ -20,9 +20,17 @@ fn sky_radiance(dir: vec3f) -> vec3f {
     return lum * sky_sun_illuminance() + sky.night.rgb;
 }
 
+/**
+ * Transmitância da atmosfera do topo até o ponto `p` (metros da cena) para a luz que chega de `to_light` (a direção do
+ * ponto para a fonte, unitária): a de qualquer luz direcional (spec 042), não só a do sol do céu.
+ */
+fn sky_transmittance_toward(p: vec3f, to_light: vec3f) -> vec3f {
+    return sky_transmittance(sky_radius_at(p), clamp(to_light.y, -1.0, 1.0));
+}
+
 /** Transmitância da atmosfera do topo até o ponto `p` (metros da cena) na direção do sol. */
 fn sky_sun_transmittance(p: vec3f) -> vec3f {
-    return sky_transmittance(sky_radius_at(p), clamp(sky_sun_direction().y, -1.0, 1.0));
+    return sky_transmittance_toward(p, sky_sun_direction());
 }
 
 /** Teto da radiância do disco do sol no fundo: o alvo da cena é meio-float (máx. 65504). */

@@ -19,7 +19,7 @@ import {
     skySun,
     skySampler,
 } from './shaders';
-import { activeCameraResource, camerasResource } from '../resources';
+import { activeCameraResource, camerasResource, lightsResource } from '../resources';
 import { viewSpace } from '../../gpu/shaders/math';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { closure, closureEval } from '../../material/pbr/shaders';
@@ -41,13 +41,19 @@ import {
     sceneNearFogReady,
 } from '../points/media';
 
-/** A luz do sol atenuada pela atmosfera (as outras luzes passam sem mudança). */
+/**
+ * A luz de toda direcional atenuada pela atmosfera que ela atravessa (spec 042: o sol do céu e qualquer outra — a lua
+ * —, pela direção de cada uma); as luzes locais passam sem mudança.
+ */
 const skyLightTransmission = wgslModule({
     name: 'sky_light_transmission',
-    requires: [sky, skyParamsResource, skySun],
+    requires: [sky, skyParamsResource, lightsResource],
     source: `fn light_transmission(light: u32, p: vec3f) -> vec3f {
-    if (light == sky.sunSlot) { return sky_sun_transmittance(p); }
-    return vec3f(1.0);
+    if (light >= arrayLength(&lights) || lights[light].kind != 0u) { return vec3f(1.0); }
+    let d = lights[light].direction.xyz;
+    let n = length(d);
+    if (n <= 0.0) { return vec3f(1.0); }
+    return sky_transmittance_toward(p, -d / n);
 }`,
 });
 

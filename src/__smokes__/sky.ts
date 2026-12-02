@@ -12,6 +12,7 @@
 //   - sun-once (spec 042, T054): a intensidade, a cor e o raio angular mudados só na luz do sol mudam o céu e o disco
 //     no quadro seguinte, na medida exata, sem criar pipeline nem shader; sem raio na luz, sem disco;
 //   - no-sky: sem `Sky` o fundo é o da limpeza e o hemisfério da 011 continua iluminando;
+//   - moon: a atmosfera atenua também uma segunda direcional (não só o sol do céu), contra a integração da CPU;
 //   - colors: o azul de dia e o laranja à tarde — com o sol a 60°, 20° e 4°, a cor do céu perto do sol e no zênite e a
 //     da luz do sol que chega ao chão e a 3 km (a altura das nuvens) contra a referência f64: a razão vermelho/azul a
 //     ≤ 5 % da referência e crescendo com o sol baixando.
@@ -404,6 +405,49 @@ async function caseNoSky(): Promise<void> {
     );
     check(clearErr < 2e-3, `no-sky: fundo ${corner.join(',')} não é a cor da limpeza`);
     check(center[1] > 0.02, `no-sky: o hemisfério não ilumina o plano (${center.join(',')})`);
+    dispose(app, canvas);
+}
+
+/**
+ * A atmosfera atenua toda luz direcional, não só o sol do céu (spec 042): com o sol do céu apagado e uma segunda
+ * direcional (a lua) baixa, um plano difuso recebe a iluminância dela × o seno da altura × a transmitância da atmosfera
+ * naquela direção — cada canal contra a integração da CPU (± 3 %).
+ */
+async function caseMoon(): Promise<void> {
+    const ELEVATION = 10;
+    const LUX = 1000;
+    const ALBEDO = 0.8;
+    const { app, canvas } = await skyApp();
+    const sun = new DirectionalLight({ direction: sunTravel(40), intensity: 0 });
+    app.world.insert(sun);
+    app.world.insert(new Sky({ sun, night: [0, 0, 0] }));
+    app.world.insert(new DirectionalLight({ direction: sunTravel(ELEVATION), intensity: LUX }));
+    app.world.insert(
+        new PlaneGeometry({ size: [1, 1] })
+            .add(new StandardMaterial({ albedo: [ALBEDO, ALBEDO, ALBEDO, 1], roughness: 1 }))
+            .add(new Transform()),
+    );
+    app.world.insert(
+        new Camera({ projection: 'orthographic', orthoHeight: 2, near: 0.1, far: 20 }).add(
+            new Transform({
+                position: [0, 5, 0, 1],
+                rotation: Transform.lookRotation([0, 5, 0], [0, 0, 0], [0, 0, -1]),
+            }),
+        ),
+    );
+    const img = await renderHdr(app);
+    const got = [...hdrAt(img, SIZE / 2, SIZE / 2)].slice(0, 3);
+    const through = sunTransmittance(earthAtmosphere(), 0.2, sunToward(ELEVATION));
+    const sine = Math.sin((ELEVATION * Math.PI) / 180);
+    const want = through.map((x) => (ALBEDO / Math.PI) * LUX * sine * x);
+    const worst = Math.max(...want.map((w, k) => Math.abs(got[k]! / w - 1)));
+    log(
+        `moon: plano sob uma segunda direcional a ${ELEVATION}° — ${got.map((x) => x.toFixed(2)).join('/')} contra ${want.map((x) => x.toFixed(2)).join('/')} (a atmosfera deixa passar ${through.map((x) => x.toFixed(3)).join('/')}); pior ${(worst * 100).toFixed(2)} %`,
+    );
+    check(
+        worst <= 0.03,
+        `moon: a luz da segunda direcional difere ${(worst * 100).toFixed(2)} % da atenuada pela atmosfera`,
+    );
     dispose(app, canvas);
 }
 
@@ -870,6 +914,7 @@ const CASES: Record<string, () => Promise<void>> = {
     update: caseUpdate,
     'sun-once': caseSunOnce,
     'no-sky': caseNoSky,
+    moon: caseMoon,
     'aerial-table': caseAerialTable,
     'aerial-geometry': caseAerialGeometry,
     colors: caseColors,

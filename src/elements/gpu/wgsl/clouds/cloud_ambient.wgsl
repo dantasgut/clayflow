@@ -29,7 +29,7 @@ fn cloud_ambient_main(@builtin(local_invocation_index) li: u32) {
     if (li == 0u) {
         let up = cloud_ambient_sum[0] / n;
         let mu = max(clouds.sunDir.xyz.y, 0.0);
-        let sun = clouds.sunLux.rgb * sky_sun_transmittance(vec3f(0.0)) * mu;
+        let sun = clouds.sunLux.rgb * sky_transmittance_toward(vec3f(0.0), clouds.sunDir.xyz) * mu;
         let down = sky.ground.rgb * (sun / PI + up);
         textureStore(cloud_ambient_out, vec2u(0u, 0u), vec4f(up, 1.0));
         textureStore(cloud_ambient_out, vec2u(1u, 0u), vec4f(down, 1.0));

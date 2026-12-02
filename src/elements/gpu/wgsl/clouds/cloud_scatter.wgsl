@@ -79,7 +79,7 @@ struct CloudScatterLight {
 fn cloud_scatter_ground(l: CloudScatterLight, pg: vec3f, k_t: f32, thr: f32) -> CloudScatterLight {
     let sun = clouds.sunDir.xyz;
     let t = exp(-cloud_shadow_depth(pg) * k_t);
-    let e = clouds.sunLux.rgb * sky_sun_transmittance(pg) * max(sun.y, 0.0) * t;
+    let e = clouds.sunLux.rgb * sky_transmittance_toward(pg, sun) * max(sun.y, 0.0) * t;
     let up = textureLoad(cloud_ambient_tex, vec2u(0u, 0u), 0).rgb;
     return CloudScatterLight(l.sun + thr * sky.ground.rgb * e / PI, l.sky + thr * sky.ground.rgb * up);
 }

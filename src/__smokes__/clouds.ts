@@ -2095,7 +2095,8 @@ async function caseLocalLight(): Promise<void> {
 /**
  * A luz direcional das nuvens é a que a camada indica (spec 042, T089): com o sol do céu quase apagado e uma segunda
  * direcional (a lua) indicada na camada, a direção que os kernels usam é a dela e a luz da nuvem cresce na proporção da
- * intensidade dela (± 3 %); sem a indicação, a camada segue o sol do céu.
+ * intensidade dela (± 3 %); sem a indicação, a camada segue o sol do céu e a lua a ilumina mesmo assim, pela regra
+ * comum das outras fontes (`medium_light`) — sem a lua, a camada fica escura.
  */
 async function caseOtherLight(): Promise<void> {
     const moonTravel = sunTravel(50, 120);
@@ -2138,6 +2139,7 @@ async function caseOtherLight(): Promise<void> {
     const one = await measure(100, true);
     const two = await measure(200, true);
     const sky = await measure(100, false);
+    const dark = await measure(0, false);
     const toMoon = moonTravel.slice(0, 3).map((x) => -x);
     const toSun = sunTravel(30, 0)
         .slice(0, 3)
@@ -2145,7 +2147,7 @@ async function caseOtherLight(): Promise<void> {
     const off = (d: readonly number[], want: readonly number[]): number =>
         Math.hypot(d[0]! - want[0]!, d[1]! - want[1]!, d[2]! - want[2]!);
     log(
-        `other-light: com a lua indicada, a direção das nuvens a ${off(one.dir, toMoon).toExponential(1)} da dela; luz ${one.light.toFixed(4)} com 100 lux e ${two.light.toFixed(4)} com 200 (× ${(two.light / one.light).toFixed(3)}); sem a indicação, a direção a ${off(sky.dir, toSun).toExponential(1)} da do sol e a luz ${sky.light.toExponential(2)}`,
+        `other-light: com a lua indicada, a direção das nuvens a ${off(one.dir, toMoon).toExponential(1)} da dela; luz ${one.light.toFixed(4)} com 100 lux e ${two.light.toFixed(4)} com 200 (× ${(two.light / one.light).toFixed(3)}); sem a indicação, a direção a ${off(sky.dir, toSun).toExponential(1)} da do sol e a luz ${sky.light.toFixed(4)} (pela regra das outras fontes); sem a lua ${dark.light.toExponential(2)}`,
     );
     check(off(one.dir, toMoon) < 1e-4, `other-light: as nuvens não seguem a luz indicada`);
     check(
@@ -2156,7 +2158,11 @@ async function caseOtherLight(): Promise<void> {
         Math.abs(two.light / one.light - 2) <= 0.06,
         `other-light: a luz × ${two.light / one.light}`,
     );
-    check(one.light > 100 * sky.light, `other-light: a lua indicada não ilumina a camada`);
+    check(one.light > 100 * dark.light, `other-light: a lua indicada não ilumina a camada`);
+    check(
+        sky.light > 100 * dark.light,
+        `other-light: a lua sem indicação não ilumina a camada (${sky.light} contra ${dark.light})`,
+    );
 }
 
 async function caseCoverageMask(): Promise<void> {
