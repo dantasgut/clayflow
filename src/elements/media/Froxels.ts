@@ -10,6 +10,7 @@ import { bindPoints } from '../../scene/shaders/bindPoints';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import type { SceneContribution } from '../../scene/shaders/WgslPoint';
 import {
+    rayMediaScatterPoint,
     rayMediaTransmittancePoint,
     rayVolumeScatterPoint,
     rayVolumeTransmittancePoint,
@@ -26,6 +27,7 @@ import {
     mediaNearFog,
     mediaNearFogMedium,
     mediaNearMediumDepth,
+    mediaRayMediaScatter,
     mediaRayMediaTransmittance,
     mediaRayScatter,
     mediaRayTransmittance,
@@ -350,6 +352,14 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
             pools: [],
             build: () =>
                 this.rawData.active === 1 ? this.withDensity(mediaRayScatter) : undefined,
+        },
+        {
+            // Só a névoa, para quem espalha no meio próprio (a pilha da refração; spec 042, T090).
+            point: rayMediaScatterPoint,
+            order: 10,
+            pools: [],
+            build: () =>
+                this.rawData.active === 1 ? this.withDensity(mediaRayMediaScatter) : undefined,
         },
         {
             point: lightTransmissionPoint,

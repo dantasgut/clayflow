@@ -65,7 +65,7 @@ import {
     rayMediaTransmittanceReady,
     rayVolumeBeginReady,
     rayVolumeHitReady,
-    rayVolumeScatterReady,
+    rayMediaScatterReady,
     rayVolumeMaterial,
     rayVolumeSurfaceReady,
     rayVolumeTypes,
@@ -468,7 +468,7 @@ export const refractionPath = wgslModule({
         sceneWetnessSlopeReady,
         sceneWetnessMovingReady,
         rayMediaTransmittanceReady,
-        rayVolumeScatterReady,
+        rayMediaScatterReady,
         R.frame,
     ],
 });

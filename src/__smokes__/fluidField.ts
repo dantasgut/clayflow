@@ -67,6 +67,7 @@ import {
     PlaneGeometry,
     rayVolumeMaterial,
     rayVolumeHitReady,
+    rayVolumeScatterReady,
     rayVolumeTransmittanceReady,
     RayScene,
     nodes,
@@ -1122,7 +1123,10 @@ async function caseTiming(): Promise<void> {
     }
 }
 
-/** Fechamento no acerto dos raios: o acerto, o fechamento, a saída do corpo e a transmitância (6 `vec4f` por raio). */
+/**
+ * Fechamento no acerto dos raios: o acerto, o fechamento, a saída do corpo, a transmitância e o espalhamento do meio (8
+ * `vec4f` por raio).
+ */
 const closureOut = wgslResource({
     name: 'smoke_closures',
     binding: { storage: 'read_write' },
@@ -1138,6 +1142,7 @@ const closureQuery = wgslModule({
         rayVolumeHitReady,
         rayVolumeMaterial,
         rayVolumeTransmittanceReady,
+        rayVolumeScatterReady,
         queryRays,
         closureOut,
         rayWave,
@@ -1173,13 +1178,18 @@ fn smoke_closure_query_main(@builtin(global_invocation_id) gid: vec3u) {
     let out = ray_volume_hit(start, d, 10.0, -1);
     let exit = h.t + 0.01 + out.t;
     let tr = ray_volume_transmittance(o, d, exit + 0.02, 0.0);
-    let b = i * 6u;
+    // O que o corpo espalha (spec 042, T090): no meio da corda (dentro da água) e na origem do raio (fora dela).
+    let sc = ray_volume_scatter(o + d * (0.5 * (h.t + exit)));
+    let air = ray_volume_scatter(o);
+    let b = i * 8u;
     smoke_closures[b] = vec4f(h.t, select(0.0, 1.0, h.hit), f32(h.material), c.transmission_ior);
     smoke_closures[b + 1u] = vec4f(c.transmission_color, c.transmission_depth);
     smoke_closures[b + 2u] = vec4f(c.dielectric_ior, c.transmission_weight, c.dielectric_weight, c.transmission_abbe);
     smoke_closures[b + 3u] = vec4f(h.position, exit);
     smoke_closures[b + 4u] = vec4f(h.normal, select(0.0, 1.0, out.hit && out.inside));
     smoke_closures[b + 5u] = vec4f(tr, 0.0);
+    smoke_closures[b + 6u] = vec4f(sc.scatter, sc.albedo);
+    smoke_closures[b + 7u] = vec4f(air.scatter, sc.phase.g);
 }`,
 });
 
@@ -1336,11 +1346,34 @@ async function caseClosure(): Promise<void> {
             ),
         ),
     );
-    // B: a água pelo grafo da cena dos smokes (a absorção da água por metro, o Abbe; sem ondulações).
+    // B: a água (a absorção por metro, o Abbe; sem ondulações) com o meio que espalha (spec 042, T090).
     const WATER_ABSORPTION = [0.45, 0.09, 0.06] as const;
+    const WATER_SCATTER = [0.3, 0.5, 0.8] as const;
+    const WATER_ANISOTROPY = 0.6;
     s.app.world.insert(
         new FluidBody({ algorithm: 'SPH', position: ball(centers[1]!, radius, 5) }).add(
-            waterLook({ absorption: WATER_ABSORPTION, abbe: 55.7, ripple: false }),
+            materialGraph(
+                {
+                    reflect: nodes.bsdf.dielectric.with({ ior: 1.333, roughness: 0.02 }),
+                    transmit: nodes.bsdf.transmission.with({
+                        ior: 1.333,
+                        abbe: 55.7,
+                        color: WATER_ABSORPTION.map((a) => Math.exp(-a)),
+                        depth: 1,
+                    }),
+                    sum: nodes.closure.add,
+                    medium: nodes.closure.mediumScatter.with({
+                        scatter: [...WATER_SCATTER],
+                        anisotropy: WATER_ANISOTROPY,
+                    }),
+                },
+                [
+                    ['reflect.value', 'sum.a'],
+                    ['transmit.value', 'sum.b'],
+                    ['sum.value', 'medium.c'],
+                ],
+                'medium.value',
+            ),
         ),
     );
     // Raios de fora para o centro de cada corpo, em direções variadas.
@@ -1376,7 +1409,7 @@ async function caseClosure(): Promise<void> {
             byteSize: bytes,
         });
     const raysBuf = storage('rays', count * 32);
-    const outBuf = storage('out', count * 96);
+    const outBuf = storage('out', count * 128);
     const data = new Float32Array(count * 8);
     rays.forEach((ray, i) => {
         data.set([...ray.o, 0, ...ray.d, 0], i * 8);
@@ -1390,8 +1423,8 @@ async function caseClosure(): Promise<void> {
     });
     await settle(s.app, 1500);
     // A consulta roda quando o kernel (com a função do corpo A e a contribuição do campo) estiver pronto.
-    let out = new Float32Array(count * 24);
-    const ready = (): boolean => out.some((v, i) => i % 24 === 1 && v > 0.5) && query.functions > 0;
+    let out = new Float32Array(count * 32);
+    const ready = (): boolean => out.some((v, i) => i % 32 === 1 && v > 0.5) && query.functions > 0;
     for (let attempt = 0; attempt < 60 && !ready(); attempt++) {
         query.pending = 1;
         s.app.step(0);
@@ -1405,9 +1438,10 @@ async function caseClosure(): Promise<void> {
     // A maior razão entre |Δ ln T| e o limite σ · voxel, por canal.
     let worstRatio = 0;
     let crossed = 0;
+    let worstScatter = 0;
     const ids = new Set<number>();
     rays.forEach((ray, i) => {
-        const v = (k: number): number => out[i * 24 + k]!;
+        const v = (k: number): number => out[i * 32 + k]!;
         if (v(1) < 0.5) {
             missed++;
             return;
@@ -1453,17 +1487,30 @@ async function caseClosure(): Promise<void> {
             crossed++;
             const chord = v(15) - v(0);
             const medium: Vec3 = ray.body === 0 ? [0.5, 0.75, 0.5] : expected.color;
-            const sigma = medium.map((col) => -Math.log(col) / expected.depth);
+            // A extinção: a absorção mais o espalhamento do meio (o corpo B).
+            const scatter: readonly number[] = ray.body === 0 ? [0, 0, 0] : WATER_SCATTER;
+            const sigma = medium.map((col, k) => -Math.log(col) / expected.depth + scatter[k]!);
             for (let k = 0; k < 3; k++) {
                 const err = Math.abs(Math.log(Math.max(v(20 + k), 1e-30)) + sigma[k]! * chord);
                 worstRatio = Math.max(worstRatio, err / (sigma[k]! * voxel));
             }
+            // O que o corpo espalha no meio da corda: o coeficiente, o albedo e a anisotropia do meio dele; fora, nada.
+            const albedo =
+                (scatter[0]! + scatter[1]! + scatter[2]!) / (sigma[0]! + sigma[1]! + sigma[2]!);
+            const g = ray.body === 0 ? 0 : WATER_ANISOTROPY;
+            for (let k = 0; k < 3; k++)
+                worstScatter = Math.max(worstScatter, Math.abs(v(24 + k) - scatter[k]!), Math.abs(v(28 + k)));
+            worstScatter = Math.max(worstScatter, Math.abs(v(27) - albedo), Math.abs(v(31) - g));
         }
     });
     log(
         `closure: ${hits} acertos de ${count} (${query.functions} função material na composição); maior diferença do fechamento ${worstClosure.toExponential(2)}; transmitância em ${crossed} cordas: |Δ ln T| até ${worstRatio.toFixed(3)} × σ·voxel (limite 1)`,
     );
     check(hits === count && missed === 0, `closure: ${hits} de ${count} raios acertam os corpos`);
+    check(
+        crossed > 0 && worstScatter <= 1e-5,
+        `closure: o espalhamento do meio no ponto (ray_volume_scatter: coeficiente, albedo e anisotropia do corpo; 0 fora da água) a ${worstScatter.toExponential(2)} do declarado (limite 1e-5)`,
+    );
     check(
         ids.size === 2,
         `closure: cada corpo com o seu índice na tabela (${[...ids].join(', ')})`,

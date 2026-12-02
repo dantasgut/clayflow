@@ -27,7 +27,7 @@
 // Os acertos são os de `refraction_scene` (a malha ou a superfície de um volume, a água das partículas: T065e).
 // Requer: NONE, refraction, refraction_interface, refraction_media, refraction_scene, ray_scene, ray_hit, camera_space,
 // ray_direct, closure_eval, scene_environment, scene_indirect_lighting, scene_ambient_lighting, scene_ambient, ray_media_transmittance,
-// ray_volume_scatter, refraction_frame.
+// ray_media_scatter, refraction_frame.
 
 /** Distância máxima dos raios. */
 const REFRACTION_FAR: f32 = 1.0e6;
@@ -178,17 +178,20 @@ fn refraction_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, state: 
 /**
  * A névoa no trecho de `o` na direção `d`, de comprimento `t`, de um caminho depois da primeira interface (T075; a do
  * trecho da câmera vem dos froxels na composição): no xyz a luz das fontes que ela espalha para o caminho — um ponto
- * sorteado no trecho (`ray_volume_scatter`: a transmitância até ele × σs × o comprimento), uma fonte sorteada, a luz até
- * o ponto pelo meio `m` —; no w, nada. A transmitância do trecho é `ray_media_transmittance`. O trecho que escapa vai até
+ * sorteado no trecho (`ray_media_scatter`: σs da névoa nele, × a transmitância dela até ele × o comprimento), uma fonte
+ * sorteada, a luz até o ponto pelo meio `m` —; no w, nada. A transmitância do trecho é `ray_media_transmittance`; o
+ * espalhamento do meio do trecho (a água, o vidro turvo) é o de `refraction_inscatter`. O trecho que escapa vai até
  * `REFRACTION_FOG_REACH`: a névoa é local (as caixas e esferas dos volumes); o céu visto pela névoa ao longe é o dos
  * froxels no trecho da câmera.
  */
 fn refraction_fog_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, state: ptr<function, u32>) -> vec3f {
     let count = min(min(refraction.light_count, arrayLength(&lights)), LIGHT_LIMIT);
     if (count == 0u || t <= 0.0) { return vec3f(0.0); }
-    let s = ray_volume_scatter(o, d, t, refraction_random(state));
-    if (all(s.weight <= vec3f(0.0))) { return vec3f(0.0); }
-    return s.weight * refraction_medium_light(m, s.position, d, s.phase, state);
+    let at = t * refraction_random(state);
+    let x = o + d * at;
+    let s = ray_media_scatter(x);
+    if (all(s.scatter <= vec3f(0.0))) { return vec3f(0.0); }
+    return s.scatter * ray_media_transmittance(o, d, at) * t * refraction_medium_light(m, x, d, s.phase, state);
 }
 
 /** Alcance do trecho que escapa para a névoa dos caminhos depois da primeira interface. */

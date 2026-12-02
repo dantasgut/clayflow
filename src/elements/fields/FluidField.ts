@@ -7,6 +7,7 @@ import {
     rayVolumeBoundsPoint,
     rayVolumeBeginPoint,
     rayVolumeLightPoint,
+    rayVolumeScatterPoint,
     rayVolumeOccupiedPoint,
     rayVolumeSurfacePoint,
     rayVolumeHitPoint,
@@ -18,6 +19,7 @@ import {
     fieldRayHit,
     fieldRayBegin,
     fieldRayLight,
+    fieldRayScatter,
     fieldRayOccupied,
     fieldRaySurface,
     fieldRayTransmittance,
@@ -322,6 +324,13 @@ export class FluidField extends Entity<FluidFieldData> implements Resource {
             order: 0,
             pools: [],
             build: () => (this.rawData.volume === 1 ? fieldRayBegin : undefined),
+        },
+        {
+            // O que o corpo da água espalha, para quem transporta luz por raios (a luz global; spec 042, T090).
+            point: rayVolumeScatterPoint,
+            order: 0,
+            pools: [],
+            build: () => (this.rawData.volume === 1 ? fieldRayScatter : undefined),
         },
     ];
 

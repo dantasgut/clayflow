@@ -379,16 +379,12 @@ export const mediaRayMediaTransmittance = wgslModule({
 });
 
 /**
- * Espalhamento dos volumes nos raios (\`ray_volume_scatter\`, spec 034 T058): no ponto sorteado do trecho, os
- * coeficientes de todos os volumes (o de espalhamento pelo albedo de cada um, a fase de Henyey-Greenstein com a
- * anisotropia pesada pelo espalhamento) e
- * a transmitância da origem até ele.
+ * O que a névoa espalha num ponto: os coeficientes de todos os volumes (o de espalhamento pelo albedo de cada um, a fase
+ * de Henyey-Greenstein com a anisotropia pesada pelo espalhamento).
  */
-export const mediaRayScatter = wgslModule({
-    name: 'media_ray_scatter',
-    source: `fn ray_volume_scatter(origin: vec3f, dir: vec3f, t_max: f32, u: f32) -> RayVolumeScatter {
-    let t = u * t_max;
-    let p = origin + dir * t;
+export const mediaScatterAt = wgslModule({
+    name: 'media_scatter_at',
+    source: `fn fog_scatter_at(p: vec3f) -> RayVolumeScatter {
     var sigma_t = 0.0;
     var sigma_s = vec3f(0.0);
     var g_sum = 0.0;
@@ -403,12 +399,25 @@ export const mediaRayScatter = wgslModule({
         sigma_s += s;
         g_sum += v.optics.y * (s.r + s.g + s.b);
     }
-    if (sigma_t <= 0.0) { return RayVolumeScatter(p, vec3f(0.0), 0.0, medium_phase_of_hg(0.0)); }
+    if (sigma_t <= 0.0) { return RayVolumeScatter(vec3f(0.0), 0.0, medium_phase_of_hg(0.0)); }
     let s_sum = max(sigma_s.r + sigma_s.g + sigma_s.b, 1e-12);
-    return RayVolumeScatter(p, fog_transmittance(origin, dir, t) * sigma_s * t_max, s_sum / (3.0 * sigma_t),
-        medium_phase_of_hg(g_sum / s_sum));
+    return RayVolumeScatter(sigma_s, s_sum / (3.0 * sigma_t), medium_phase_of_hg(g_sum / s_sum));
 }`,
     requires: [rayVolumeScatterTypes, mediaVolumes],
+});
+
+/** Espalhamento da névoa num ponto para os raios (\`ray_volume_scatter\`, spec 034 T058). */
+export const mediaRayScatter = wgslModule({
+    name: 'media_ray_scatter',
+    source: 'fn ray_volume_scatter(p: vec3f) -> RayVolumeScatter {\n    return fog_scatter_at(p);\n}',
+    requires: [mediaScatterAt],
+});
+
+/** O mesmo para quem conta os outros volumes como meio próprio (\`ray_media_scatter\`: a pilha da refração). */
+export const mediaRayMediaScatter = wgslModule({
+    name: 'media_ray_media_scatter',
+    source: 'fn ray_media_scatter(p: vec3f) -> RayVolumeScatter {\n    return fog_scatter_at(p);\n}',
+    requires: [mediaScatterAt],
 });
 
 /**

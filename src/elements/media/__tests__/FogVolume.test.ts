@@ -5,6 +5,7 @@ import { composeWgsl } from '../../../scene/shaders/composeWgsl';
 import { BoxGeometry } from '../../geometry/BoxGeometry';
 import { StandardMaterial } from '../../material/StandardMaterial';
 import {
+    rayMediaScatterPoint,
     rayMediaTransmittancePoint,
     rayVolumeScatterPoint,
     rayVolumeTransmittancePoint,
@@ -124,11 +125,13 @@ describe('FogVolume (spec 033, T055)', () => {
             rayVolumeTransmittancePoint,
             rayMediaTransmittancePoint,
             rayVolumeScatterPoint,
+            rayMediaScatterPoint,
             lightTransmissionPoint,
             lightVolumeVisibilityPoint,
             sceneNearMediumDepthPoint,
         ]);
         expect(contributions.map((c) => c.build(() => undefined))).toEqual([
+            undefined,
             undefined,
             undefined,
             undefined,
@@ -156,15 +159,19 @@ describe('FogVolume (spec 033, T055)', () => {
             'fn ray_media_transmittance(origin: vec3f, dir: vec3f, t_max: f32) -> vec3f',
         );
         expect(composeWgsl(modules[4]!).spec.source).toContain(
-            'fn ray_volume_scatter(origin: vec3f, dir: vec3f, t_max: f32, u: f32) -> RayVolumeScatter',
+            'fn ray_volume_scatter(p: vec3f) -> RayVolumeScatter',
         );
+        // O mesmo só da névoa, para quem espalha no meio próprio (spec 042, T090).
         expect(composeWgsl(modules[5]!).spec.source).toContain(
+            'fn ray_media_scatter(p: vec3f) -> RayVolumeScatter',
+        );
+        expect(composeWgsl(modules[6]!).spec.source).toContain(
             'fn light_transmission(light: u32, p: vec3f) -> vec3f',
         );
         // Até onde a grade integra o meio contínuo no quadro (spec 041, T074): só com ele na grade.
-        expect(contributions[7]!.build(() => undefined)).toBeUndefined();
+        expect(contributions[8]!.build(() => undefined)).toBeUndefined();
         froxels.setMedium(true);
-        expect(composeWgsl(contributions[7]!.build(() => undefined)!).spec.source).toContain(
+        expect(composeWgsl(contributions[8]!.build(() => undefined)!).spec.source).toContain(
             'fn scene_near_medium_depth(camera: u32) -> f32',
         );
         froxels.setMedium(false);

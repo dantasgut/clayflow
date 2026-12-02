@@ -8,7 +8,7 @@
 // estágio. Uma rodada leva os raios das sondas do mundo, os do cache de irradiância nas superfícies (T059, na sequência
 // da luz das do mundo) e, por último, os das sondas de tela (`gi_wave_screen_first`), com a sequência da luz delas.
 // Requer: WORKGROUP_SIZE, NONE, gi, gi_common, gi_shade, random, RayWaveEntry, ray_wave_entries_in, ray_wave_counts,
-// gi_wave_light, gi_wave_scatter_read, ray_volume_scatter.
+// gi_wave_light, gi_wave_scatter_read, ray_volume_scatter, ray_volume_transmittance.
 
 /**
  * Pontos do espalhamento por raio: um, no ponto sorteado do trecho (spec 034, T060e) — a média sem viés vem dos raios da
@@ -72,10 +72,16 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
             var albedo = 0.0;
             var mass = 0.0;
             for (var k = 0u; k < GI_SCATTER_SAMPLES; k++) {
-                let sc = ray_volume_scatter(trace.xyz, dir, seg, (f32(k) + shift) / f32(GI_SCATTER_SAMPLES));
-                let m = sc.weight.r + sc.weight.g + sc.weight.b;
+                // O ponto sorteado no trecho: o que os meios espalham nele (a névoa, o corpo da água), pesado pela
+                // transmitância de todos os volumes da origem até ele e pelo comprimento do trecho.
+                let t = seg * (f32(k) + shift) / f32(GI_SCATTER_SAMPLES);
+                let at = trace.xyz + dir * t;
+                let sc = ray_volume_scatter(at);
+                if (all(sc.scatter <= vec3f(0.0))) { continue; }
+                let weight = sc.scatter * ray_volume_transmittance(trace.xyz, dir, t, gi.extra.w) * seg;
+                let m = weight.r + weight.g + weight.b;
                 if (m <= 0.0) { continue; }
-                scattered += vec4f(sc.weight * gi_medium_light(sc.position, dir, sc.phase, seed + k), 0.0);
+                scattered += vec4f(weight * gi_medium_light(at, dir, sc.phase, seed + k), 0.0);
                 albedo += sc.albedo * m;
                 mass += m;
             }

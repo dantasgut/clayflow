@@ -436,6 +436,7 @@ export const giWaveDirect = wgslModule({
         R.waveDirect,
         R.waveScatterRead,
         rayVolumeScatterReady,
+        rayVolumeTransmittanceReady,
     ],
     structs: [RayWaveEntrySchema],
 });

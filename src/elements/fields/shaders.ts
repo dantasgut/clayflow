@@ -41,7 +41,7 @@ import fieldLightTransmissionSource from '../gpu/wgsl/fields/field_light_transmi
 import fieldLightMapSource from '../gpu/wgsl/fields/field_light_map.wgsl?raw';
 import fieldLightFrameSource from '../gpu/wgsl/fields/field_light_frame.wgsl?raw';
 import fieldMeshSource from '../gpu/wgsl/fields/field_mesh.wgsl?raw';
-import { rayVolumeMaterial, rayVolumeTypes } from '../raytrace/points';
+import { rayVolumeMaterial, rayVolumeScatterTypes, rayVolumeTypes } from '../raytrace/points';
 import { rayWave } from '../raytrace/wave/shaders';
 import { LIGHT_LIMIT, lightIncoming } from '../scene/points/lightContributions';
 import { lightsResource, timeResource } from '../scene/resources';
@@ -750,6 +750,23 @@ export const fieldRayLight = wgslModule({
     name: 'field_ray_light',
     source: 'fn ray_volume_light(light: u32, p: vec3f) -> vec3f {\n    return field_light_through(light, p);\n}',
     requires: [fieldLightThrough],
+});
+
+/**
+ * Contribuição do campo ao ponto `ray_volume_scatter` (spec 042, T090): o que o corpo da água espalha no ponto — o meio
+ * do corpo ali (`field_medium`: o espalhamento e a anisotropia do fechamento dele); fora da água, nada.
+ */
+export const fieldRayScatter = wgslModule({
+    name: 'field_ray_scatter',
+    source: `fn ray_volume_scatter(p: vec3f) -> RayVolumeScatter {
+    if (field_phi_at(p) >= 0.0) { return RayVolumeScatter(vec3f(0.0), 0.0, medium_phase_of_hg(0.0)); }
+    let c = field_medium(field_body_at(p));
+    let s = c.transmission_scatter;
+    let e = closure_extinction(c);
+    return RayVolumeScatter(s, (s.r + s.g + s.b) / max(e.r + e.g + e.b, 1e-12),
+        medium_phase_of_hg(c.transmission_anisotropy));
+}`,
+    requires: [rayVolumeScatterTypes, fields, fieldSurface],
 });
 
 /** Os canais temporais do campo (T060f; constituição VII): o nível e o volume, e a película nos sólidos. */

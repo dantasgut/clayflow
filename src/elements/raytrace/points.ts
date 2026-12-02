@@ -89,33 +89,60 @@ export const rayMediaTransmittanceReady = wgslModule({
 }`,
 });
 
-/** O ponto sorteado no trecho de um raio dentro dos meios que espalham (`ray_volume_scatter`). */
+/** O espalhamento dos meios num ponto (`ray_volume_scatter`, `ray_media_scatter`). */
 export const rayVolumeScatterTypes = wgslModule({
     name: 'ray_volume_scatter_types',
     source: `/**
- * Uma amostra do espalhamento no trecho de um raio: o ponto, o peso (a transmitância da origem até ele × o coeficiente
- * de espalhamento nele × o comprimento do trecho — a luz que chega ao ponto vezes a fase e o peso é a estimativa da luz
- * espalhada para a origem ao longo do trecho), o albedo e a fase do meio nele (MediumPhase). Peso 0: nada espalha.
+ * O que os meios espalham num ponto (spec 042, T090): o coeficiente de espalhamento por canal (por metro), o albedo
+ * (espalhamento sobre extinção) e a fase do meio nele (MediumPhase). Quem lê sorteia o ponto no trecho do raio e pesa
+ * pela transmitância da origem até ele e pelo comprimento do trecho — a luz que chega ao ponto vezes a fase e esse peso
+ * é a estimativa da luz espalhada para a origem ao longo do trecho. Coeficiente 0: nada espalha.
  */
 struct RayVolumeScatter {
-    position: vec3f,
-    weight: vec3f,
+    scatter: vec3f,
     albedo: f32,
     phase: MediumPhase,
+}
+
+/** A soma de dois meios no mesmo ponto: os coeficientes, o albedo pesado pelo espalhamento e a fase do que espalha mais. */
+fn ray_volume_scatter_sum(a: RayVolumeScatter, b: RayVolumeScatter) -> RayVolumeScatter {
+    let ma = a.scatter.r + a.scatter.g + a.scatter.b;
+    let mb = b.scatter.r + b.scatter.g + b.scatter.b;
+    if (mb <= 0.0) { return a; }
+    if (ma <= 0.0) { return b; }
+    var out = b;
+    if (ma >= mb) { out = a; }
+    out.scatter = a.scatter + b.scatter;
+    out.albedo = (a.albedo * ma + b.albedo * mb) / (ma + mb);
+    return out;
 }`,
     requires: [mediumPhase],
 });
 
 /**
- * \`fn ray_volume_scatter(origin: vec3f, dir: vec3f, t_max: f32, u: f32) -> RayVolumeScatter\` — uma amostra do
- * espalhamento dos meios participantes no segmento (spec 034, T058), no ponto \`u · t_max\` (\`u\` uniforme em [0, 1)):
- * quem transporta luz por raios soma a das fontes que chega ao ponto e a luz que o meio devolve; pronto: peso 0.
+ * \`fn ray_volume_scatter(p: vec3f) -> RayVolumeScatter\` — o que os meios da cena espalham no ponto \`p\` (spec 034,
+ * T058; spec 042, T090): a névoa e o corpo dos volumes (a água do campo dos fluidos). Quem transporta luz por raios
+ * sorteia o ponto no trecho, pesa pela \`ray_volume_transmittance\` até ele e soma a luz das fontes que chega ao ponto;
+ * pronto: nada espalha.
  */
 export const rayVolumeScatterReady = wgslModule({
     name: 'ray_volume_scatter_ready',
     requires: [rayVolumeScatterTypes],
-    source: `fn ray_volume_scatter(origin: vec3f, dir: vec3f, t_max: f32, u: f32) -> RayVolumeScatter {
-    return RayVolumeScatter(origin, vec3f(0.0), 0.0, medium_phase_of_hg(0.0));
+    source: `fn ray_volume_scatter(p: vec3f) -> RayVolumeScatter {
+    return RayVolumeScatter(vec3f(0.0), 0.0, medium_phase_of_hg(0.0));
+}`,
+});
+
+/**
+ * \`fn ray_media_scatter(p: vec3f) -> RayVolumeScatter\` — o mesmo, só dos meios participantes (a névoa), sem os volumes
+ * que quem traça já conta como meio próprio (a água do campo na pilha da refração, que espalha no trecho dela); o par
+ * da \`ray_media_transmittance\`; pronto: nada espalha.
+ */
+export const rayMediaScatterReady = wgslModule({
+    name: 'ray_media_scatter_ready',
+    requires: [rayVolumeScatterTypes],
+    source: `fn ray_media_scatter(p: vec3f) -> RayVolumeScatter {
+    return RayVolumeScatter(vec3f(0.0), 0.0, medium_phase_of_hg(0.0));
 }`,
 });
 
@@ -325,7 +352,14 @@ export const rayMediaTransmittancePoint: ContributionPoint = {
         ),
 };
 
-/** Espalhamento dos meios: o do primeiro contribuinte (os meios participantes são um recurso só, os `Froxels`). */
+/** Soma dos contribuintes de um ponto de espalhamento (`ray_volume_scatter_sum`, na ordem deles). */
+function scatterSum(name: string, count: number): string {
+    let sum = `${name}_0(p)`;
+    for (let k = 1; k < count; k++) sum = `ray_volume_scatter_sum(${sum}, ${name}_${k}(p))`;
+    return `fn ${name}(p: vec3f) -> RayVolumeScatter {\n    return ${sum};\n}`;
+}
+
+/** Espalhamento dos meios num ponto: a soma dos contribuintes (a névoa, o corpo da água). */
 export const rayVolumeScatterPoint: ContributionPoint = {
     name: 'ray_volume_scatter',
     ready: rayVolumeScatterReady,
@@ -335,9 +369,22 @@ export const rayVolumeScatterPoint: ContributionPoint = {
             wgslModule({
                 name: `ray_volume_scatter:${modules.map((m) => m.name).join('+')}`,
                 requires: [rayVolumeScatterTypes, ...modules],
-                source: `fn ray_volume_scatter(origin: vec3f, dir: vec3f, t_max: f32, u: f32) -> RayVolumeScatter {
-    return ray_volume_scatter_0(origin, dir, t_max, u);
-}`,
+                source: scatterSum('ray_volume_scatter', modules.length),
+            }),
+        ),
+};
+
+/** Espalhamento só dos meios participantes num ponto: a soma dos contribuintes. */
+export const rayMediaScatterPoint: ContributionPoint = {
+    name: 'ray_media_scatter',
+    ready: rayMediaScatterReady,
+    functionName: 'ray_media_scatter',
+    combine: (modules) =>
+        memo(`rms:${modules.map((m) => m.name).join('+')}`, () =>
+            wgslModule({
+                name: `ray_media_scatter:${modules.map((m) => m.name).join('+')}`,
+                requires: [rayVolumeScatterTypes, ...modules],
+                source: scatterSum('ray_media_scatter', modules.length),
             }),
         ),
 };
