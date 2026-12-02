@@ -1341,7 +1341,9 @@ function referenceScene(scene: RefractionScene): { scene: PtScene; camera: PtCam
                     kind: 'directional' as const,
                     direction: sun.direction,
                     illuminance: [sun.illuminance, sun.illuminance, sun.illuminance] as Vec3,
-                    ...(sun.angularRadius !== undefined ? { angularRadius: sun.angularRadius } : {}),
+                    ...(sun.angularRadius !== undefined
+                        ? { angularRadius: sun.angularRadius }
+                        : {}),
                 })),
                 ...(scene.spots ?? []).map((spot) => ({
                     kind: 'spot' as const,
