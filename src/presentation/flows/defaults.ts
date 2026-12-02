@@ -37,6 +37,7 @@ import { RefractionVolumeRequestFlow } from './RefractionVolumeRequestFlow';
 import { ShadowRequestFlow } from './ShadowRequestFlow';
 import { AreaShadowFlow } from './AreaShadowFlow';
 import { areaShadowsByEvent } from '../../elements/lighting/areaShadow/areaShadowsByEvent';
+import { rayShadowsByEvent } from '../../elements/lighting/rayShadow/rayShadowsByEvent';
 import { EmitterFlow } from '../../elements/particles/EmitterFlow';
 import { DiffuseFlow } from '../../elements/particles/DiffuseFlow';
 import { SurfaceFlow } from '../../elements/geometry/SurfaceFlow';
@@ -214,6 +215,8 @@ export function registerPresentationDefaults(
         })),
         // As luzes de área com sombra (spec 013, R5): um canal do `AreaShadow` para cada uma, até o teto do perfil.
         areaShadowsByEvent(options.world, events, () => renderer.shadows.areaLights),
+        // A luz com sombra pedida além de um desses tetos (spec 042, T084): no desenho, a sombra de um raio por pixel.
+        rayShadowsByEvent(options.world, events),
         warnShadowUnavailable(events),
     ];
     const unsubscribe = (): void => {
@@ -399,7 +402,7 @@ function warnShadowUnavailable(events: EventBus): () => void {
         warned.add(light);
         console.warn(
             reason === 'limit'
-                ? `clayflow: ${light.constructor.name} com castShadow ficou sem sombra — passou do teto de luzes com sombra do perfil (renderer.shadows.views); a ordem é a de entrada na cena.`
+                ? `clayflow: ${light.constructor.name} com castShadow passou do teto de luzes com sombra do perfil (renderer.shadows.views; a ordem é a de entrada na cena) — no desenho ela fica com a sombra de um raio por pixel, sem o filtro.`
                 : `clayflow: ${light.constructor.name} com castShadow ficou sem sombra — o motor não faz sombra para esse tipo de luz.`,
         );
     });

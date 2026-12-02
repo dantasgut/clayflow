@@ -1655,13 +1655,14 @@ async function caseShadowLimit(): Promise<void> {
         unavailable
             .map((e) => `${s.lights.indexOf(e.light as DirectionalLight)}:${e.reason}`)
             .join(' ');
-    // SC-006: a terceira luz (a última a entrar) é nomeada e ilumina sem sombra.
+    // SC-006: a terceira luz (a última a entrar) é nomeada; no desenho ela tem a sombra de um raio por pixel (spec 042,
+    // T084: a mesma dos acertos de raio), e a imagem é a das três com sombra.
     log(`${name}: teto 2, três luzes com sombra — avisos: ${names()}`);
     check(names() === '2:limit', `${name}: avisos '${names()}' (esperado '2:limit')`);
     shadowSumCheck(
         name,
-        'a luz além do teto sem sombra, as outras com a delas',
-        await shadowSumError(await s.read(), ['shadow', 'shadow', 'plain']),
+        'a luz além do teto com a sombra por raio, as outras com a das páginas',
+        await shadowSumError(await s.read(), ['shadow', 'shadow', 'shadow']),
     );
     // O teto sobe para três: a terceira ganha a sombra, sem aviso novo.
     s.app.defaults.renderer.shadows.views = 3;
@@ -1693,8 +1694,8 @@ async function caseShadowLimit(): Promise<void> {
     );
     shadowSumCheck(
         name,
-        'o teto em 1: só a primeira com sombra',
-        await shadowSumError(await s.read(), ['shadow', 'plain', 'plain']),
+        'o teto em 1: a primeira com a sombra das páginas, as outras com a sombra por raio',
+        await shadowSumError(await s.read(), ['shadow', 'shadow', 'shadow']),
     );
     dispose(s.app, s.canvas);
 }

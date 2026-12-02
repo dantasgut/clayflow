@@ -11,7 +11,7 @@ import { AREA_SHADOW_MAX_LIGHTS } from './areaShadowSchema';
  * A sombra das luzes de área por evento (spec 013, R5 e R8): as `AreaLight` (de qualquer forma) com `castShadow`, na ordem de entrada, até
  * o teto (`limit`, e no máximo `AREA_SHADOW_MAX_LIGHTS`), recebem cada uma um canal do `AreaShadow` da cena (o canal
  * mais um em `cones.z`; 0 sem canal); as demais são avisadas uma vez (`shadowUnavailable`, `limit`) e têm no desenho a
- * sombra de um raio por pixel e por quadro, sem o filtro do canal (spec 042; `area_shadow_read.wgsl`). O `AreaShadow` entra com a primeira e sai sem nenhuma; com ele entra a estrutura de raios da cena, se não
+ * sombra de um raio por pixel e por quadro, sem o filtro do canal (spec 042; o `RayShadow`, `rayShadowsByEvent`). O `AreaShadow` entra com a primeira e sai sem nenhuma; com ele entra a estrutura de raios da cena, se não
  * há. Reavalia quando luzes entram ou saem e quando o pool das luzes é escrito com `castShadow`. Devolve o
  * cancelamento.
  */

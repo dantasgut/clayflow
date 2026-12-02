@@ -20,7 +20,8 @@ import { ShadowMap } from './ShadowMap';
  * liga ou desliga `castShadow` em execução ganha ou libera a faixa) e a mudança dos tetos do atlas (o perfil do
  * renderizador).
  *
- * A luz que pede sombra e fica além do teto ilumina sem sombra e gera `shadowUnavailable` (motivo `'limit'`), uma vez
+ * A luz que pede sombra e fica além do teto não tem vista (no desenho, a sombra dela é a de um raio por pixel: o
+ * `RayShadow`, spec 042 T084) e gera `shadowUnavailable` (motivo `'limit'`), uma vez
  * enquanto espera; a faixa que outra libera é dela, na mesma ordem. `limits` dá os tetos com que o atlas é criado (os do
  * perfil do renderizador, o limite do adaptador). Devolve o cancelamento.
  */

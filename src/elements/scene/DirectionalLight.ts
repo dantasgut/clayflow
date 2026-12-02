@@ -42,7 +42,7 @@ export class DirectionalLight extends Light {
                 ? [poolLightContribution]
                 : [
                       poolLightContribution,
-                      // Só com a sombra ligada e uma vista no atlas único (acima do teto, a luz ilumina sem sombra).
+                      // Só com a sombra ligada e uma vista no atlas único (acima do teto, a sombra é a do `RayShadow`).
                       ...shadowCasterContributions(
                           () =>
                               this.data.castShadow === 1
