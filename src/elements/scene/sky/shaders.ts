@@ -19,7 +19,7 @@ import { lightTransmissionReady, sceneEnvironmentReady } from '../points/lightin
 import { sceneNearMediumDepthReady } from '../points/media';
 import { activeCameraResource, camerasResource, lightsResource } from '../resources';
 import { NONE } from '../../../scene/shaders/engineConstants';
-import { constants, viewSpace } from '../../gpu/shaders/math';
+import { constants, mediumPhase, viewSpace } from '../../gpu/shaders/math';
 
 // Módulos do céu físico (spec 033, R4): a atmosfera, a leitura das tabelas, os três kernels das tabelas (saídas
 // privadas do `SkyFlow`) e a consulta `sky` (radiância, transmitância do sol, fundo). Os descritores do `Sky` são
@@ -175,7 +175,7 @@ export const skyOutputs = Object.freeze({
 export const skyAtmosphere = wgslModule({
     name: 'sky_atmosphere',
     source: skyAtmosphereSource,
-    requires: [skyParamsResource, constants],
+    requires: [skyParamsResource, constants, mediumPhase],
 });
 
 /** Leitura da transmitância e do múltiplo espalhamento. */

@@ -42,6 +42,7 @@ import {
     viewSpace,
     xformAffine,
     octahedral,
+    mediumPhase,
 } from '../../gpu/shaders/math';
 import { temporalFilterResources } from '../temporal/shaders';
 import { lightStateRead } from '../../scene/lightState/shaders';
@@ -445,6 +446,7 @@ export const refractionPath = wgslModule({
     source: refractionPathSource,
     requires: [
         random,
+        mediumPhase,
         color,
         NONE.module,
         REFRACTION_MAX_MEDIA.module,

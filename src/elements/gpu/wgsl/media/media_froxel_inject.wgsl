@@ -19,12 +19,6 @@
  */
 const FROXEL_SOURCE_SAMPLES: u32 = 16u;
 
-/** Fase de Henyey-Greenstein (cosseno entre a direção para a luz e a do raio da câmera). */
-fn froxel_phase(cos_theta: f32, g: f32) -> f32 {
-    let d = 1.0 + g * g - 2.0 * g * cos_theta;
-    return (1.0 - g * g) / (4.0 * PI * d * sqrt(max(d, 1e-8)));
-}
-
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn froxel_inject_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
@@ -91,12 +85,12 @@ fn froxel_inject_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
             if (area) {
                 for (var k = 0u; k < FROXEL_SOURCE_SAMPLES; k++) {
                     let inc = light_source_point(light, p, (vec2f(f32(k & 3u), f32(k >> 2u)) + turn) * 0.25);
-                    phased += inc.radiance * froxel_phase(dot(inc.l, ray), g);
+                    phased += inc.radiance * medium_phase_hg(dot(inc.l, ray), g);
                 }
                 phased /= f32(FROXEL_SOURCE_SAMPLES);
             } else {
                 let inc = light_incoming(light, p);
-                phased = inc.radiance * froxel_phase(dot(inc.l, ray), g);
+                phased = inc.radiance * medium_phase_hg(dot(inc.l, ray), g);
             }
             if (all(phased <= vec3f(0.0))) { continue; }
             // A sombra da fonte que o meio já leu neste ponto (o sol da atmosfera) não é refeita.

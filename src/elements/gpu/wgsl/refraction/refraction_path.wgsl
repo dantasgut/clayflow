@@ -102,13 +102,6 @@ fn refraction_shade(c: Closure, hit: RayHit, v: vec3f, seed: u32) -> vec4f {
 /** Pontos do espalhamento simples por trecho do caminho no meio (orçamento fixo por trecho). */
 const REFRACTION_SCATTER_STEPS: u32 = 4u;
 
-/** A fase de Henyey–Greenstein (por esferorradiano) no cosseno `cos_theta` entre a luz que chega e a que segue. */
-fn refraction_phase_hg(cos_theta: f32, g: f32) -> f32 {
-    let g2 = g * g;
-    let denom = max(1.0 + g2 - 2.0 * g * cos_theta, 1e-6);
-    return (1.0 - g2) / (4.0 * PI * denom * sqrt(denom));
-}
-
 /**
  * A luz da fonte `i` que chega ao ponto `x` dentro do meio `m` (rgb), vinda pela direção `l`: a dela (`light_incoming`)
  * pela transmitância das contribuições da cena (`light_transmission`: a atmosfera, a água do campo dos fluidos) e pela
@@ -168,7 +161,7 @@ fn refraction_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, state: 
         let inc = light_incoming(lights[i], x);
         if (all(inc.radiance <= vec3f(0.0))) { continue; }
         let light = refraction_light_in_medium(i, x, m, inc.l, inc.dist, inc.radiance);
-        sum += w * light * (refraction_phase_hg(dot(inc.l, d), refraction_medium_anisotropy(m)) * f32(count));
+        sum += w * light * (medium_phase_hg(dot(inc.l, d), refraction_medium_anisotropy(m)) * f32(count));
     }
     return sum / f32(REFRACTION_SCATTER_STEPS);
 }
@@ -190,7 +183,7 @@ fn refraction_fog_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, sta
     let inc = light_incoming(lights[i], s.position);
     if (all(inc.radiance <= vec3f(0.0))) { return vec3f(0.0); }
     let light = refraction_light_in_medium(i, s.position, m, inc.l, inc.dist, inc.radiance);
-    return s.weight * light * (refraction_phase_hg(dot(inc.l, d), s.anisotropy) * f32(count));
+    return s.weight * light * (medium_phase(s.phase, dot(inc.l, d)) * f32(count));
 }
 
 /** Alcance do trecho que escapa para a névoa dos caminhos depois da primeira interface. */

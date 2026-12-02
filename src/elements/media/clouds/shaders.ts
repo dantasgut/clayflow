@@ -14,7 +14,14 @@ import {
 } from '../../scene/sky/shaders';
 import { bindPoints } from '../../../scene/shaders/bindPoints';
 import { sceneNearFogReady } from '../../scene/points/media';
-import { color, constants, random, viewSpace, xformRigid } from '../../gpu/shaders/math';
+import {
+    color,
+    constants,
+    mediumPhase,
+    random,
+    viewSpace,
+    xformRigid,
+} from '../../gpu/shaders/math';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import {
@@ -752,7 +759,7 @@ export const cloudCommon = wgslModule({
 export const cloudPhase = wgslModule({
     name: 'cloud_phase',
     source: cloudPhaseSource,
-    requires: [constants, cloudParamsResource],
+    requires: [constants, mediumPhase, cloudParamsResource],
 });
 
 /** O endereçamento do mapa de cobertura em níveis (os níveis, a janela, o atlas; R21 rodada 19). */

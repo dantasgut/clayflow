@@ -1,3 +1,4 @@
+import { mediumPhase } from '../gpu/shaders/math';
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
 import type { ContributionPoint } from '../../scene/shaders/WgslPoint';
 import { closure } from '../material/pbr/shaders';
@@ -94,14 +95,15 @@ export const rayVolumeScatterTypes = wgslModule({
     source: `/**
  * Uma amostra do espalhamento no trecho de um raio: o ponto, o peso (a transmitância da origem até ele × o coeficiente
  * de espalhamento nele × o comprimento do trecho — a luz que chega ao ponto vezes a fase e o peso é a estimativa da luz
- * espalhada para a origem ao longo do trecho), o albedo e a anisotropia do meio nele. Peso 0: nada espalha.
+ * espalhada para a origem ao longo do trecho), o albedo e a fase do meio nele (MediumPhase). Peso 0: nada espalha.
  */
 struct RayVolumeScatter {
     position: vec3f,
     weight: vec3f,
     albedo: f32,
-    anisotropy: f32,
+    phase: MediumPhase,
 }`,
+    requires: [mediumPhase],
 });
 
 /**
@@ -113,7 +115,7 @@ export const rayVolumeScatterReady = wgslModule({
     name: 'ray_volume_scatter_ready',
     requires: [rayVolumeScatterTypes],
     source: `fn ray_volume_scatter(origin: vec3f, dir: vec3f, t_max: f32, u: f32) -> RayVolumeScatter {
-    return RayVolumeScatter(origin, vec3f(0.0), 0.0, 0.0);
+    return RayVolumeScatter(origin, vec3f(0.0), 0.0, medium_phase_of_hg(0.0));
 }`,
 });
 

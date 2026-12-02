@@ -43,6 +43,7 @@ import {
     sampling,
     temporal as temporalPieces,
     viewSpace,
+    mediumPhase,
 } from '../gpu/shaders/math';
 
 // Meios participantes (spec 033, R12): os recursos dos froxels e dos volumes, o ponto `fog_density` das funções de
@@ -378,7 +379,8 @@ export const mediaRayMediaTransmittance = wgslModule({
 
 /**
  * Espalhamento dos volumes nos raios (\`ray_volume_scatter\`, spec 034 T058): no ponto sorteado do trecho, os
- * coeficientes de todos os volumes (o de espalhamento pelo albedo de cada um, a anisotropia pesada pelo espalhamento) e
+ * coeficientes de todos os volumes (o de espalhamento pelo albedo de cada um, a fase de Henyey-Greenstein com a
+ * anisotropia pesada pelo espalhamento) e
  * a transmitância da origem até ele.
  */
 export const mediaRayScatter = wgslModule({
@@ -400,9 +402,10 @@ export const mediaRayScatter = wgslModule({
         sigma_s += s;
         g_sum += v.optics.y * (s.r + s.g + s.b);
     }
-    if (sigma_t <= 0.0) { return RayVolumeScatter(p, vec3f(0.0), 0.0, 0.0); }
+    if (sigma_t <= 0.0) { return RayVolumeScatter(p, vec3f(0.0), 0.0, medium_phase_of_hg(0.0)); }
     let s_sum = max(sigma_s.r + sigma_s.g + sigma_s.b, 1e-12);
-    return RayVolumeScatter(p, fog_transmittance(origin, dir, t) * sigma_s * t_max, s_sum / (3.0 * sigma_t), g_sum / s_sum);
+    return RayVolumeScatter(p, fog_transmittance(origin, dir, t) * sigma_s * t_max, s_sum / (3.0 * sigma_t),
+        medium_phase_of_hg(g_sum / s_sum));
 }`,
     requires: [rayVolumeScatterTypes, mediaVolumes],
 });
@@ -439,6 +442,7 @@ export const froxelInject = wgslModule({
     requires: [
         activeCameraResource,
         constants,
+        mediumPhase,
         WORKGROUP_SIZE.module,
         mediaCommon,
         mediaVolumes,

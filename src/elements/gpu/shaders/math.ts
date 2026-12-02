@@ -1,5 +1,6 @@
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import quatSource from '../wgsl/math/quat.wgsl?raw';
+import mediumPhaseSource from '../wgsl/media/medium_phase.wgsl?raw';
 import matSource from '../wgsl/math/mat.wgsl?raw';
 import linalgSource from '../wgsl/math/linalg.wgsl?raw';
 import sdfSource from '../wgsl/math/sdf.wgsl?raw';
@@ -257,6 +258,16 @@ export const noise = wgslModule({ name: 'noise', source: noiseSource, requires: 
 
 /** Cor (spec 037): luminância Rec.709, maior canal, YCoCg, curva sRGB, gradação gama, RGB em meia precisão. */
 export const color = wgslModule({ name: 'color', source: colorSource });
+
+/**
+ * A função de fase dos meios participantes (spec 042, R11): Henyey-Greenstein, a mistura com Draine, Rayleigh e
+ * Cornette-Shanks, e `MediumPhase` (a fase que um meio declara num ponto).
+ */
+export const mediumPhase = wgslModule({
+    name: 'medium_phase',
+    source: mediumPhaseSource,
+    requires: [constants],
+});
 
 /** Apresentação (spec 011): AgX, ACES, neutro, sRGB (padrão e estendido) e pontilhamento. */
 export const present = wgslModule({ name: 'present', source: presentSource, requires: [color] });

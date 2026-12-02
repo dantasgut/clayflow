@@ -60,6 +60,7 @@ import {
     viewSpace,
     xformRigid,
     octahedral,
+    mediumPhase,
 } from '../gpu/shaders/math';
 
 // Módulos da iluminação global (spec 033, R2/R5/R6/R7): as sondas (endereçamento, pesos, leitura dos atlas e dos
@@ -422,6 +423,7 @@ export const giWaveDirect = wgslModule({
     source: giWaveDirectSource,
     requires: [
         random,
+        mediumPhase,
         WORKGROUP_SIZE.module,
         NONE.module,
         R.params,

@@ -16,18 +16,12 @@
  */
 const GI_SCATTER_SAMPLES: u32 = 1u;
 
-/** Fase de Henyey-Greenstein (cosseno entre a direção para a luz e a do raio, da origem para o meio). */
-fn gi_scatter_phase(cos_theta: f32, g: f32) -> f32 {
-    let d = 1.0 + g * g - 2.0 * g * cos_theta;
-    return (1.0 - g * g) / (4.0 * PI * d * sqrt(max(d, 1e-8)));
-}
-
 /**
- * A luz das fontes que chega ao ponto `p` do meio e é espalhada para a origem do raio de direção `dir` (anisotropia
- * `g`): cada fonte com o raio de sombra pela estrutura de raios e o meio até ela; acima de `RAY_EXACT_LIGHTS` luzes, uma
+ * A luz das fontes que chega ao ponto `p` do meio e é espalhada para a origem do raio de direção `dir` (a fase
+ * `phase` do meio no ponto): cada fonte com o raio de sombra pela estrutura de raios e o meio até ela; acima de `RAY_EXACT_LIGHTS` luzes, uma
  * sorteada (vezes a contagem, sem viés).
  */
-fn gi_scatter_lights(p: vec3f, dir: vec3f, g: f32, seed: u32) -> vec3f {
+fn gi_scatter_lights(p: vec3f, dir: vec3f, phase: MediumPhase, seed: u32) -> vec3f {
     let count = min(min(gi.counts.x, arrayLength(&lights)), LIGHT_LIMIT);
     if (count == 0u) { return vec3f(0.0); }
     var first = 0u;
@@ -47,7 +41,7 @@ fn gi_scatter_lights(p: vec3f, dir: vec3f, g: f32, seed: u32) -> vec3f {
         if (lights[i].castShadow != 0u && ray_scene_trace(p, inc.l, min(inc.dist, 1e6), true, NONE).instance != NONE) {
             continue;
         }
-        sum += inc.radiance * light_transmission(i, p) * gi_scatter_phase(dot(inc.l, dir), g);
+        sum += inc.radiance * light_transmission(i, p) * medium_phase(phase, dot(inc.l, dir));
     }
     return sum * scale;
 }
@@ -77,7 +71,7 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
                 let sc = ray_volume_scatter(trace.xyz, dir, seg, (f32(k) + shift) / f32(GI_SCATTER_SAMPLES));
                 let m = sc.weight.r + sc.weight.g + sc.weight.b;
                 if (m <= 0.0) { continue; }
-                scattered += vec4f(sc.weight * gi_scatter_lights(sc.position, dir, sc.anisotropy, seed + k), 0.0);
+                scattered += vec4f(sc.weight * gi_scatter_lights(sc.position, dir, sc.phase, seed + k), 0.0);
                 albedo += sc.albedo * m;
                 mass += m;
             }
