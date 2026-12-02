@@ -1665,6 +1665,9 @@ async function caseShadowLimit(): Promise<void> {
     );
     // O teto sobe para três: a terceira ganha a sombra, sem aviso novo.
     s.app.defaults.renderer.shadows.views = 3;
+    // O shader com a sombra nova compila em segundo plano: a espera é por ele, não por um número de quadros.
+    s.app.step(1 / 60);
+    await s.app.whenReady({ timeoutMs: 60_000 });
     for (let i = 0; i < 8; i++) {
         await nextGpuFrame(s.app);
         s.app.step(1 / 60);
@@ -1677,6 +1680,8 @@ async function caseShadowLimit(): Promise<void> {
     check(names() === '2:limit', `${name}: avisos '${names()}' depois de o teto subir`);
     // O teto baixa para um (o que a troca de perfil faz): a segunda e a terceira saem, com o evento.
     s.app.defaults.renderer.shadows.views = 1;
+    s.app.step(1 / 60);
+    await s.app.whenReady({ timeoutMs: 60_000 });
     for (let i = 0; i < 8; i++) {
         await nextGpuFrame(s.app);
         s.app.step(1 / 60);
