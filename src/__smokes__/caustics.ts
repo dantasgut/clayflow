@@ -28,7 +28,11 @@
 // Para rodar: `npm run smoke -- caustics [--query case=reference]`. Resultado: `CAUSTICS SMOKE PASSED` ou `FAIL: …`.
 import {
     BoxGeometry,
+    DirectionalLight,
+    PointLight,
+    RectLight,
     SphereGeometry,
+    SpotLight,
     StandardMaterial,
     Transform,
     type StagingBufferSpec,
@@ -497,6 +501,174 @@ async function caseEngine(): Promise<void> {
  * hash guarda a correção): o fundo é a soma — a pino a correção é ~0; a 30° ela leva o trecho mais curto da luz
  * refratada na água.
  */
+/**
+ * O fluxo que a cáustica da esfera de vidro da US5 leva ao chão sob a luz que `light` põe na cena (spec 042, T065): a
+ * soma do hash (irradiância × área da célula, canal verde) a menos de 1 m do eixo e a maior irradiância de uma célula.
+ */
+async function sphereFlux(
+    light: (app: Awaited<ReturnType<typeof giApp>>['app']) => void,
+): Promise<{ flux: number; peak: number }> {
+    const errors: string[] = [];
+    const { app, canvas } = await giApp(320, 200, errors);
+    const renderer = app.defaults.renderer;
+    renderer.caustics.photons = 262144;
+    const caustics = renderer.causticsResource;
+    app.world.insert(caustics);
+    buildGiScene(
+        app,
+        {
+            slabs: [{ id: 1, min: [-2, -0.05, -2], max: [2, 0, 2], color: [0.8, 0.8, 0.8] }],
+            camera: { position: [0, 0.12, 1.6], target: [0, 0.01, 0], fovY: Math.PI / 5 },
+            probeCenter: [0, 0.5, 0],
+            regions: new Map([[1, 'chão']]),
+        },
+        320 / 200,
+    );
+    light(app);
+    const { radius, ior, focal } = CAUSTIC_SPHERE;
+    app.world.insert(
+        new SphereGeometry({ radius, latSegments: 96, lonSegments: 192 })
+            .add(new StandardMaterial())
+            .add(new Transform({ position: [0, focal, 0, 1] }))
+            .add(closureFn(GLASS, ['specular', 'transmission'], { ior: 'f32' }, { ior })),
+    );
+    await settle(app, 4000);
+    for (let i = 0; i < 150; i++) {
+        app.step(1 / 60);
+        if (i % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+    }
+    const hash = await readCausticsHash(app, caustics);
+    let flux = 0;
+    let peak = 0;
+    for (const b of hash.buckets) {
+        const r = Math.hypot(b.center[0], b.center[2]);
+        // As células do chão em todos os níveis (o centro da de um nível grosso fica a meia célula do chão).
+        if (r >= 1 || Math.abs(b.center[1]) > b.size) continue;
+        const f = b.rgb[1] * b.size * b.size;
+        flux += f;
+        peak = Math.max(peak, b.rgb[1]);
+    }
+    failures.push(...errors.map((e) => `sphereFlux: ${e}`));
+    app.dispose();
+    canvas.remove();
+    return { flux, peak };
+}
+
+/** O ângulo sólido da esfera da US5 vista de um ponto a `height` do chão, a pino sobre ela. */
+function sphereSolidAngle(height: number): number {
+    const d = height - CAUSTIC_SPHERE.focal;
+    return 2 * Math.PI * (1 - Math.sqrt(1 - (CAUSTIC_SPHERE.radius / d) ** 2));
+}
+
+/** A fração da luz que entra na esfera e chega ao chão, medida com a direcional (o que a esfera deixa passar). */
+async function sphereThrough(): Promise<number> {
+    const sun = await sphereFlux((app) => {
+        app.world.insert(
+            new DirectionalLight({ direction: [0, -1, 0, 0], intensity: CAUSTIC_SUN }),
+        );
+    });
+    return sun.flux / (CAUSTIC_SUN * Math.PI * CAUSTIC_SPHERE.radius ** 2);
+}
+
+/** Confere o fluxo de uma luz local contra a intensidade dela para a esfera pelo ângulo sólido e pelo que passa. */
+function checkFlux(
+    name: string,
+    flux: number,
+    intensity: number,
+    height: number,
+    through: number,
+    tolerance: number,
+): void {
+    const want = intensity * sphereSolidAngle(height) * through;
+    log(
+        `${name}: fluxo ${flux.toFixed(4)}, esperado ${want.toFixed(4)} (${((flux / want - 1) * 100).toFixed(2)} %)`,
+    );
+    check(
+        Math.abs(flux / want - 1) <= tolerance,
+        `${name}: fluxo a ${(flux / want).toFixed(4)} do esperado`,
+    );
+}
+
+/**
+ * A cáustica sob a luz de foco (spec 042, T065): longe e com a esfera dentro do cone, o fluxo é o da direcional de mesma
+ * irradiância (± 3 %); perto, a intensidade pelo ângulo sólido da esfera (± 10 %, SC-008); com o cone para o lado, nada.
+ */
+async function caseSpot(): Promise<void> {
+    const through = await sphereThrough();
+    log(`spot: a esfera deixa passar ${(through * 100).toFixed(1)} % do que entra (direcional)`);
+    const spot = (height: number, intensity: number, direction: number[], cone: number) =>
+        sphereFlux((app) => {
+            app.world.insert(
+                new SpotLight({
+                    position: [0, height, 0, 1],
+                    direction,
+                    intensity,
+                    range: 0,
+                    innerCone: cone,
+                    outerCone: 1.5 * cone,
+                }),
+            );
+        });
+    const far = await spot(50, CAUSTIC_SUN * 50 * 50, [0, -1, 0, 0], 0.03);
+    checkFlux('spot longe', far.flux, CAUSTIC_SUN * 50 * 50, 50, through, 0.03);
+    const near = await spot(1.5, 200, [0, -1, 0, 0], 0.5);
+    checkFlux('spot perto', near.flux, 200, 1.5, through, 0.1);
+    const away = await spot(1.5, 200, [1, 0, 0, 0], 0.3);
+    log(`spot para o lado: fluxo ${away.flux.toFixed(5)} (o de frente: ${near.flux.toFixed(4)})`);
+    check(Math.abs(away.flux) <= 0.01 * near.flux, `spot para o lado: fluxo ${away.flux}`);
+}
+
+/**
+ * A cáustica sob a luz de área (spec 042, T065): o painel longe dá o fluxo da direcional de mesma irradiância (± 3 %);
+ * perto, a luminância pela área e pelo ângulo sólido da esfera (± 10 %, SC-008); de costas para a esfera, nada.
+ */
+async function caseArea(): Promise<void> {
+    const through = await sphereThrough();
+    const panel = (height: number, size: number, luminance: number, direction: number[]) =>
+        sphereFlux((app) => {
+            app.world.insert(
+                new RectLight({
+                    position: [0, height, 0, 1],
+                    direction,
+                    right: [1, 0, 0],
+                    size: [size, size],
+                    intensity: luminance,
+                }),
+            );
+        });
+    const far = await panel(50, 1, CAUSTIC_SUN * 50 * 50, [0, -1, 0, 0]);
+    checkFlux('area longe', far.flux, CAUSTIC_SUN * 50 * 50, 50, through, 0.03);
+    const near = await panel(1.5, 0.3, 2000, [0, -1, 0, 0]);
+    checkFlux('area perto', near.flux, 2000 * 0.09, 1.5, through, 0.1);
+    const small = await panel(1.5, 0.03, 200000, [0, -1, 0, 0]);
+    checkFlux('area perto pequena', small.flux, 200000 * 0.0009, 1.5, through, 0.03);
+    const back = await panel(1.5, 0.3, 2000, [0, 1, 0, 0]);
+    log(`area de costas: fluxo ${back.flux.toFixed(5)}`);
+    check(Math.abs(back.flux) <= 0.01 * near.flux, `area de costas: fluxo ${back.flux}`);
+}
+
+/**
+ * A cáustica sob a pontual com raio (spec 042, T065): o mesmo fluxo da pontual sem raio (± 3 %), a intensidade pelo
+ * ângulo sólido da esfera (± 10 %), e o pico da mancha no chão mais baixo (o borrão pelo tamanho da fonte).
+ */
+async function casePointRadius(): Promise<void> {
+    const through = await sphereThrough();
+    const point = (radius: number) =>
+        sphereFlux((app) => {
+            app.world.insert(
+                new PointLight({ position: [0, 1.5, 0, 1], intensity: 200, range: 0, radius }),
+            );
+        });
+    const sharp = await point(0);
+    const wide = await point(0.05);
+    checkFlux('point-radius sem raio', sharp.flux, 200, 1.5, through, 0.1);
+    log(
+        `point-radius: raio 5 cm — fluxo ${wide.flux.toFixed(4)} (× ${(wide.flux / sharp.flux).toFixed(4)} o sem raio); pico da mancha ${sharp.peak.toFixed(1)} → ${wide.peak.toFixed(1)}`,
+    );
+    check(Math.abs(wide.flux / sharp.flux - 1) <= 0.03, `point-radius: o fluxo muda com o raio`);
+    check(wide.peak < sharp.peak, `point-radius: o pico da mancha não baixou com o raio`);
+}
+
 async function caseWater(): Promise<void> {
     for (const deg of [0, 30]) await waterAt(deg);
 }
@@ -824,6 +996,9 @@ async function caseRipple(): Promise<void> {
 const CASES: Record<string, () => Promise<void>> = {
     reference: caseReference,
     engine: caseEngine,
+    spot: caseSpot,
+    area: caseArea,
+    'point-radius': casePointRadius,
     water: caseWater,
     shadow: caseShadow,
     ripple: caseRipple,
