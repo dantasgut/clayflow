@@ -378,9 +378,9 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
             // Do kernel: a célula do pivô (zw).
             sunPages: [shadowMap.budget, shadowMap.signature, 0, 0],
             // Do kernel: o quadro do relógio (z).
-            // As luzes do pool quando há fonte local (pontual, de foco, de área) na cena — 0 sem nenhuma: a marcha só
+            // As luzes do pool quando há na cena outra fonte acesa além da luz da camada — 0 sem nenhuma: a marcha só
             // paga pela luz delas quando existem (spec 042, T064).
-            march: [q.steps, q.lightSteps, 0, this.localLights()],
+            march: [q.steps, q.lightSteps, 0, this.otherLights(cloud, sky)],
             flags: [
                 valid ? 1 : 0,
                 shapeSlot,
@@ -491,11 +491,15 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
         return slotOf ?? NONE.value;
     }
 
-    /** Os slots usados do pool `Light` quando a cena tem ao menos uma fonte local acesa; 0 sem nenhuma. */
-    private localLights(): number {
+    /**
+     * Os slots usados do pool `Light` quando a cena tem ao menos uma fonte acesa além da luz da camada (as locais e as
+     * outras direcionais); 0 sem nenhuma.
+     */
+    private otherLights(cloud: CloudLayer, sky: Sky): number {
+        const own = this.lightOf(cloud, sky);
         for (const id of this.world.queryBySchemaName(Light.schema.name))
             for (const r of this.world.resourcesOf(id))
-                if (r instanceof Light && r.data.kind !== 0 && r.data.intensity > 0)
+                if (r instanceof Light && r !== own && r.data.intensity > 0)
                     return this.resources.poolCount(Light.schema.name);
         return 0;
     }

@@ -38,13 +38,13 @@ fn gi_medium_light(p: vec3f, dir: vec3f, phase: MediumPhase, seed: u32) -> vec3f
     let turn = vec2f(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
     let count = medium_light_count(gi.counts.x);
     if (count > RAY_EXACT_LIGHTS) {
-        let s = medium_light_choose(p, dir, phase, gi.counts.x, turn, 1u, seed, false);
+        let s = medium_light_choose(p, dir, phase, gi.counts.x, turn, 1u, seed, NONE);
         return s.radiance * gi_medium_visibility(s, p);
     }
     var sum = vec3f(0.0);
     for (var i = 0u; i < RAY_EXACT_LIGHTS; i++) {
         if (i >= count) { break; }
-        let s = medium_light_sample(i, p, dir, phase, turn, 1u, false);
+        let s = medium_light_sample(i, p, dir, phase, turn, 1u, NONE);
         sum += s.radiance * gi_medium_visibility(s, p);
     }
     return sum;

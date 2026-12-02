@@ -138,7 +138,7 @@ fn refraction_medium_light(m: RefractionMedium, x: vec3f, d: vec3f, phase: Mediu
     state: ptr<function, u32>) -> vec3f {
     let turn = vec2f(refraction_random(state), refraction_random(state));
     let s = medium_light_choose(x, d, phase, refraction.light_count, turn, 1u,
-        u32(refraction_random(state) * 16777216.0), false);
+        u32(refraction_random(state) * 16777216.0), NONE);
     if (all(s.radiance <= vec3f(0.0))) { return vec3f(0.0); }
     return s.radiance * refraction_light_through(s.light, x, m, s.l, s.dist);
 }

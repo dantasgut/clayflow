@@ -2021,10 +2021,11 @@ async function caseOvercastStratus(): Promise<void> {
 /**
  * As fontes locais nas nuvens (spec 042, T064): um encoberto de estratos de noite (o sol quase apagado) visto de baixo,
  * com uma luz pontual sob a camada — a luz da nuvem acima dela cresce na proporção da intensidade (± 5 %), cai com a
- * distância da fonte à base (perto do inverso do quadrado) e some com a fonte apagada.
+ * distância da fonte à base (perto do inverso do quadrado) e some com a fonte apagada. E uma segunda direcional, que não
+ * é a da camada, ilumina a nuvem pela mesma regra: a luz cresce na proporção da intensidade dela (± 5 %).
  */
 async function caseLocalLight(): Promise<void> {
-    const measure = async (height: number, intensity: number): Promise<number> => {
+    const measure = async (height: number, intensity: number, lux = 0): Promise<number> => {
         const s = await cloudScene({
             width: 160,
             height: 160,
@@ -2039,6 +2040,9 @@ async function caseLocalLight(): Promise<void> {
             s.app.world.insert(
                 new PointLight({ position: [0, height, 0, 1], intensity, range: 0 }),
             );
+        // De baixo para cima, sobre a base da camada: não é a luz da camada (o sol do céu, quase apagado).
+        if (lux > 0)
+            s.app.world.insert(new DirectionalLight({ direction: [0, 1, 0, 0], intensity: lux }));
         await settleFrames(s.app, 60);
         const v = await cloudView(s);
         let sum = 0;
@@ -2071,6 +2075,20 @@ async function caseLocalLight(): Promise<void> {
     check(
         falloff >= 3 && falloff <= 5,
         `local-light: a queda com a distância × ${falloff.toFixed(2)}`,
+    );
+    const beam = await measure(300, 0, 1000);
+    const beamTwo = await measure(300, 0, 2000);
+    const beamLinear = (beamTwo - off) / (beam - off);
+    log(
+        `local-light: a nuvem sob uma segunda direcional de 1000 lx ${beam.toFixed(3)}, de 2000 lx ${beamTwo.toFixed(3)} (× ${beamLinear.toFixed(3)})`,
+    );
+    check(
+        beam > 100 * Math.max(off, 1e-9),
+        `local-light: a segunda direcional não ilumina a nuvem (${beam} contra ${off})`,
+    );
+    check(
+        Math.abs(beamLinear - 2) <= 0.1,
+        `local-light: a luz da segunda direcional × ${beamLinear.toFixed(3)} com a intensidade × 2`,
     );
 }
 

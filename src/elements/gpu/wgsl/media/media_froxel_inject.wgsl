@@ -80,7 +80,7 @@ fn froxel_inject_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
         let phase = medium_phase_of_hg(g);
         let lights_n = medium_light_count(froxels.counts.y);
         for (var l = 0u; l < lights_n; l++) {
-            let s = medium_light_sample(l, p, ray, phase, turn, FROXEL_SOURCE_SIDE, false);
+            let s = medium_light_sample(l, p, ray, phase, turn, FROXEL_SOURCE_SIDE, NONE);
             if (all(s.radiance <= vec3f(0.0))) { continue; }
             // A sombra da fonte que o meio já leu neste ponto (o sol da atmosfera) não é refeita.
             var visibility = medium.visibility;
