@@ -18,7 +18,7 @@ import {
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import type { World } from '../../scene/world/World';
 import { Camera } from '../../elements/scene/Camera';
-import { ShadowAtlas } from '../../elements/scene/ShadowAtlas';
+import { LightViewAtlas } from '../../elements/scene/LightViewAtlas';
 import { ShadowMap } from '../../elements/scene/ShadowMap';
 import { liveShadowViews } from '../../elements/scene/shadowCaster';
 import { FrameTargets } from '../app/FrameTargets';
@@ -28,7 +28,7 @@ import { shadowRequest, shadowRequestResources } from './shaders';
 /** Slots dos pedidos de páginas. */
 export interface ShadowRequestSlots extends SlotMap {
     /** O atlas único da cena (spec 013): as vistas de sombra vivas. */
-    readonly shadowAtlas: SingletonSlot<false>;
+    readonly lightViewAtlas: SingletonSlot<false>;
     /** Pool `ShadowMatrix` (o referencial do quadro). */
     readonly matrices: PoolSlot<false>;
     /** A série dos pedidos do atlas (a fatia de agora, escrita; uma faixa por vista). */
@@ -102,9 +102,9 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
         this.world = ctx.world;
         const work = this.work;
         this.slots = {
-            shadowAtlas: slot.singleton(ShadowAtlas.schema),
+            lightViewAtlas: slot.singleton(LightViewAtlas.schema),
             matrices: slot.pool(ShadowMap.matrixSchema.name),
-            requests: slot.channel(ShadowAtlas.schema, 'requests'),
+            requests: slot.channel(LightViewAtlas.schema, 'requests'),
             sceneDepth: slot.texture(FrameTargets.schema, 'depth', { optional: true }),
             camera: slot.singleton(Camera.schema, { optional: true }),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
@@ -117,7 +117,7 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
                 if (e.schema.name === ShadowMap.schema.name) this.viewsDirty = true;
             }),
             ctx.events.on('resourceReady', (e) => {
-                if (e.payload.resource instanceof ShadowAtlas) this.viewsDirty = true;
+                if (e.payload.resource instanceof LightViewAtlas) this.viewsDirty = true;
             }),
             ctx.events.on('resourcesChanged', () => {
                 this.viewsDirty = true;
@@ -188,7 +188,7 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
     private syncViews(c: Ctx): void {
         this.viewsDirty = false;
         const s = c.bound.slots;
-        const atlas = s.shadowAtlas.resource as ShadowAtlas;
+        const atlas = s.lightViewAtlas.resource as LightViewAtlas;
         const slots = new Map<number, { slot: number; face: number }>();
         for (const live of liveShadowViews(this.world, atlas)) {
             const matrix = s.matrices.slotOf(live.entity);

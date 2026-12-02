@@ -19,11 +19,11 @@ export type { EnvironmentMapData, EnvironmentMapValues } from './environment/Env
 export type { HemisphereLightData, HemisphereLightValues } from './HemisphereLight';
 export { ShadowMap, type ShadowMapData } from './ShadowMap';
 export {
-    ShadowAtlas,
+    LightViewAtlas,
     SHADOW_MAX_VIEWS,
-    type ShadowAtlasData,
-    type ShadowAtlasOptions,
-} from './ShadowAtlas';
+    type LightViewAtlasData,
+    type LightViewAtlasOptions,
+} from './LightViewAtlas';
 export { shadowViewsByEvent } from './shadowCaster';
 export {
     TemporalAntialiasing,

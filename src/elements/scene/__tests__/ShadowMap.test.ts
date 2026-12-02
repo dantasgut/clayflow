@@ -4,7 +4,7 @@ import { DirectionalLight } from '../DirectionalLight';
 import { PointLight } from '../PointLight';
 import { SpotLight } from '../SpotLight';
 import { NONE } from '../../../scene/shaders/engineConstants';
-import { SHADOW_MAX_VIEWS, ShadowAtlas, shadowAtlasLayout } from '../ShadowAtlas';
+import { SHADOW_MAX_VIEWS, LightViewAtlas, lightViewAtlasLayout } from '../LightViewAtlas';
 import { SHADOW_MAX_LEVELS, ShadowMap, shadowTableWords } from '../ShadowMap';
 import { TemporalAntialiasing, type AntialiasingMode } from '../TemporalAntialiasing';
 import { Transform } from '../Transform';
@@ -30,7 +30,7 @@ describe('ShadowMap', () => {
         expect(() => new ShadowMap({ firstLevelRadius: 0 })).toThrow(RangeError);
     });
 
-    it('descritores: parâmetros em pool e o referencial só na GPU (mesmo slot); o atlas e os pedidos são do ShadowAtlas (spec 013)', () => {
+    it('descritores: parâmetros em pool e o referencial só na GPU (mesmo slot); o atlas e os pedidos são do LightViewAtlas (spec 013)', () => {
         // O maior lado vale: 512 → 4 páginas por nível.
         const map = new ShadowMap({ size: [512, 256] });
         expect(map.data).not.toHaveProperty('lightViewProj');
@@ -107,14 +107,14 @@ describe('ShadowMap', () => {
         const rs = s.scene.resourceSystem;
         // A luz com sombra pôs o atlas único na cena, por evento, e o mapa dela tem a primeira vista.
         const resource = s.scene.world
-            .resourcesOf(s.scene.world.queryBySchemaName(ShadowAtlas.schema.name)[0]!)
-            .find((r): r is ShadowAtlas => r instanceof ShadowAtlas)!;
+            .resourcesOf(s.scene.world.queryBySchemaName(LightViewAtlas.schema.name)[0]!)
+            .find((r): r is LightViewAtlas => r instanceof LightViewAtlas)!;
         expect(resource.views[0]).toBe(light.shadowMap);
         expect(light.shadowMap!.data.view).toBe(0);
         // 256² → 4 páginas por nível (o mínimo); o atlas com as tabelas das faixas e 16 × 16 páginas físicas depois, em
         // série por página.
         const atlas = rs.bufferOf(resource, 'atlas')!;
-        expect(atlas.byteSize).toBe(shadowAtlasLayout(SHADOW_MAX_VIEWS, 4, 16).atlasWords * 4);
+        expect(atlas.byteSize).toBe(lightViewAtlasLayout(SHADOW_MAX_VIEWS, 4, 16).atlasWords * 4);
         expect(rs.channelOf(resource, 'atlas')?.paged?.tiles[0]).toBe(16 * 16);
         expect(rs.textureOf(resource, 'atlas')).toBeUndefined();
         expect(rs.bufferOf(light.shadowMap!, 'atlas')).toBeUndefined();

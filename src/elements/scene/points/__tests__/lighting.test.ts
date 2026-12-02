@@ -7,7 +7,7 @@ import { HemisphereLight } from '../../HemisphereLight';
 import { Light } from '../../Light';
 import { PointLight } from '../../PointLight';
 import { RectLight } from '../../RectLight';
-import { ShadowAtlas } from '../../ShadowAtlas';
+import { LightViewAtlas } from '../../LightViewAtlas';
 import { ShadowMap } from '../../ShadowMap';
 import { SpotLight } from '../../SpotLight';
 import {
@@ -109,7 +109,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
     it('toda luz do pool contribui o mesmo laço; a que projeta sombra, o mapa dela e a leitura da sombra, a mesma para todas', () => {
         const casting = new DirectionalLight({ castShadow: true });
         // Com a vista dela no atlas único (spec 013): sem vista, a luz não tem contribuição de sombra.
-        new ShadowAtlas().assign(casting.shadowMap!);
+        new LightViewAtlas().assign(casting.shadowMap!);
         const [pool, view, visibility, thickness, transmitted] = casting.getSceneContributions();
         expect(pool).toBe(poolLightContribution);
         expect(pool!.point).toBe(sceneDirectLightingPoint);
@@ -163,7 +163,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
 
     /** As luzes com sombra de `kinds`, com vista no atlas: a luz `k` no slot `3 + k` do pool `Light`, o mapa no `k`. */
     function casters(kinds: readonly ('directional' | 'spot' | 'point')[]) {
-        const atlas = new ShadowAtlas();
+        const atlas = new LightViewAtlas();
         return kinds.map((kind, k) => {
             const light =
                 kind === 'directional'
@@ -215,7 +215,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
     );
 
     it('a luz com sombra sem vista no atlas (acima do teto) não tem contribuição de sombra (spec 013)', () => {
-        const atlas = new ShadowAtlas({ views: 1 });
+        const atlas = new LightViewAtlas({ views: 1 });
         const [first, second] = [
             new DirectionalLight({ castShadow: true }),
             new DirectionalLight({ castShadow: true }),

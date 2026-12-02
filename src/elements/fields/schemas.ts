@@ -111,8 +111,8 @@ export const FluidFieldSchema = new StructSchema(
         /** O mapa da luz pela água (spec 039 refeita): x 0; y texels por lado; z mapas (luzes direcionais com mapa). */
         lights: FieldType.vec4u,
         /**
-         * O slot no pool `Light` da luz de cada mapa (`NONE` sem ela): as luzes direcionais que o atlas de sombra deu à
-         * vista de meio do campo (`ShadowAtlas.mediumLights`).
+         * O slot no pool `Light` da luz de cada mapa (`NONE` sem ela): as luzes direcionais que o atlas das vistas da luz deu à
+         * vista de meio do campo (`LightViewAtlas.mediumLights`).
          */
         lightSlots: FieldType.vec4u,
         /**

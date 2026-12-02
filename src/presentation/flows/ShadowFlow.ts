@@ -45,7 +45,7 @@ import {
 import { Material } from '../../elements/material/Material';
 import { PointSpriteMaterial } from '../../elements/material/PointSpriteMaterial';
 import { ParticleBody } from '../../elements/physics/bodies/ParticleBody';
-import { ShadowAtlas } from '../../elements/scene/ShadowAtlas';
+import { LightViewAtlas } from '../../elements/scene/LightViewAtlas';
 import { SHADOW_MAX_LEVELS, SHADOW_PAGE_STRIDE, ShadowMap } from '../../elements/scene/ShadowMap';
 import { liveShadowViews, type LiveShadowView } from '../../elements/scene/shadowCaster';
 import { Transform } from '../../elements/scene/Transform';
@@ -67,7 +67,7 @@ const WORKGROUP_SIZE = ENGINE_WORKGROUP_SIZE.value;
 /** Slots do estágio de sombra. */
 export interface ShadowSlots extends SlotMap {
     /** O atlas único da cena (spec 013): as vistas de sombra vivas, as faixas e o reservatório. */
-    readonly shadowAtlas: SingletonSlot<false>;
+    readonly lightViewAtlas: SingletonSlot<false>;
     /** Pool `WorldTransform` (matriz de mundo pelo slot da entidade). */
     readonly world: PoolSlot<false>;
     /** Pool `ShadowMatrix` (o referencial do quadro, produzido na GPU pelo `ShadowMatrixFlow`). */
@@ -461,7 +461,7 @@ export function shadowGroupKey(entry: EntityEntry, world: World): string {
 function slotsOf(world: World, work: ShadowWork): ShadowSlots {
     return {
         work: slot.work(() => work),
-        shadowAtlas: slot.singleton(ShadowAtlas.schema),
+        lightViewAtlas: slot.singleton(LightViewAtlas.schema),
         world: slot.pool(Transform.worldSchema.name),
         matrices: slot.pool(ShadowMap.matrixSchema.name),
         matricesSeries: slot.poolChannel(ShadowMap.matrixSchema.name),
@@ -474,8 +474,8 @@ function slotsOf(world: World, work: ShadowWork): ShadowSlots {
                 rekeyOn: { [Transform.schema.name]: ['scale'] },
             },
         }),
-        requests: slot.channel(ShadowAtlas.schema, 'requests'),
-        atlas: slot.channel(ShadowAtlas.schema, 'atlas'),
+        requests: slot.channel(LightViewAtlas.schema, 'requests'),
+        atlas: slot.channel(LightViewAtlas.schema, 'atlas'),
         rects: slot.channel(ShadowWork.schema, RECTS, { optional: true }),
         clusterBoxes: slot.channel(ShadowWork.schema, CLUSTER_BOXES, { optional: true }),
         sprites: slot.entities({ all: [ParticleBody, PointSpriteMaterial] }),
@@ -747,7 +747,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             ctx.events.on('resourceReady', (e) => {
                 const r = e.payload.resource;
                 if (
-                    r instanceof ShadowAtlas
+                    r instanceof LightViewAtlas
                     || r instanceof Geometry
                     || r instanceof PointSpriteMaterial
                     || r instanceof ParticleBody
@@ -1096,7 +1096,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         this.paramsDirty = true;
         this.plan = undefined;
         const s = ctx.bound.slots;
-        const atlas = s.shadowAtlas.resource as ShadowAtlas;
+        const atlas = s.lightViewAtlas.resource as LightViewAtlas;
         // As vistas de sombra vivas (a ordem das faixas) com o referencial alocado.
         const live: LiveShadowView[] = [];
         const slots = new Map<number, { slot: number; face: number }>();
@@ -1874,7 +1874,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         this.writtenRequestsValid = requestsValid;
         const views = this.views;
         if (!this.active || views === undefined) return;
-        const atlas = s.shadowAtlas.resource as ShadowAtlas;
+        const atlas = s.lightViewAtlas.resource as LightViewAtlas;
         const c = this.work.capacity;
         const layout = layoutOf(c);
         // As vistas cuja faixa mudou de dono (ou cujo atlas foi refeito) desde o último desenho.

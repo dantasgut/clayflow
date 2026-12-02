@@ -62,7 +62,7 @@ não dispare com o ruído numérico.
 
 ## Vistas da fonte (a sombra)
 
-Uma estrutura só de páginas por fonte (o `ShadowAtlas`): a tabela, a série 037, a alocação, o orçamento por quadro e
+Uma estrutura só de páginas por fonte (o `LightViewAtlas`): a tabela, a série 037, a alocação, o orçamento por quadro e
 os pedidos são comuns. Cada vista declara o seu tipo:
 
 | Tipo de vista      | Dado por texel                                | Quem produz            | Residência                         | Fontes                                      |

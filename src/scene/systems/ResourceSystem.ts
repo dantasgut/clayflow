@@ -3081,7 +3081,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         else if (resource.state === ResourceState.Ready && managed)
             this.transition(resource, ResourceState.GpuManaged);
         // O dado é outro: os descritores próprios que não mudaram de forma (não foram realocados) o recebem no próximo
-        // envio — sem isso ficavam com o dado de antes (o uniforme das faixas do `ShadowAtlas` que se redescreve já
+        // envio — sem isso ficavam com o dado de antes (o uniforme das faixas do `LightViewAtlas` que se redescreve já
         // alocado: spec 042, T090).
         const before = new Map(previous.map((d) => [d.id, d]));
         const stayed = current.some((d) => {

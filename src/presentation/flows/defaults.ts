@@ -64,7 +64,7 @@ import { SkyOverflowFlow } from './SkyOverflowFlow';
 import { SkyAmbientFlow } from '../../elements/scene/sky/SkyAmbientFlow';
 import { EnvironmentFlow } from '../../elements/scene/environment/EnvironmentFlow';
 import { VirtualTextureFlow } from '../../elements/material/virtual/VirtualTextureFlow';
-import { ShadowAtlas } from '../../elements/scene/ShadowAtlas';
+import { LightViewAtlas } from '../../elements/scene/LightViewAtlas';
 import { ShadowMap } from '../../elements/scene/ShadowMap';
 import { shadowViewsByEvent } from '../../elements/scene/shadowCaster';
 import type { AntialiasingMode } from '../../elements/scene/TemporalAntialiasing';
@@ -373,10 +373,12 @@ function warnRaySceneUnsupported(
  * deixam de segui-lo. Devolve o cancelamento.
  */
 function followRenderer(world: World, events: EventBus, renderer: SceneRenderer): () => void {
-    const follows = (r: Resource): r is GlobalIllumination | ShadowMap | ShadowAtlas | CloudLayer =>
+    const follows = (
+        r: Resource,
+    ): r is GlobalIllumination | ShadowMap | LightViewAtlas | CloudLayer =>
         r instanceof GlobalIllumination
         || r instanceof ShadowMap
-        || r instanceof ShadowAtlas
+        || r instanceof LightViewAtlas
         || r instanceof CloudLayer;
     for (const record of world.allRecords())
         for (const r of record.resources) if (follows(r)) renderer.adopt(r);

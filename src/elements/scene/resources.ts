@@ -159,21 +159,21 @@ export const instancesResource = poolArenaReader({
 });
 
 /**
- * O atlas único dos mapas de sombra virtuais da cena (resolver `ShadowAtlas.atlas`, registrado pelos elementos; spec
+ * O atlas único dos mapas de sombra virtuais da cena (resolver `LightViewAtlas.atlas`, registrado pelos elementos; spec
  * 013): as tabelas de páginas das vistas (uma faixa por vista, a partir de `ShadowMatrix.tableBase`) e as páginas
  * físicas depois (as profundidades em bits de `f32`, a partir de `ShadowMatrix.pagesBase`). Uma ligação só, qualquer que
  * seja o número de luzes com sombra. Lido pelas contribuições de sombra (`light_visibility`, `light_thickness`).
  */
-export const shadowAtlasResource = wgslResource({
-    name: 'shadow_atlas',
+export const lightViewAtlasResource = wgslResource({
+    name: 'light_view_atlas',
     binding: { storage: 'read' },
     type: { wgsl: 'u32', array: true },
     frequency: 'frame',
-    provider: { consumer: 'ShadowAtlas.atlas' },
+    provider: { consumer: 'LightViewAtlas.atlas' },
 });
 
 /**
- * Os pedidos de páginas do atlas das sombras (resolver `ShadowAtlas.requests`: a fatia de agora da série, spec 037),
+ * Os pedidos de páginas do atlas das sombras (resolver `LightViewAtlas.requests`: a fatia de agora da série, spec 037),
  * escrita atômica: uma faixa por vista a partir de `ShadowMatrix.requestBase`, duas palavras por página virtual. Quem
  * vai ler a sombra de um ponto pede as páginas dele (`shadow_virtual_request`; spec 042, T086).
  */
@@ -182,5 +182,5 @@ export const shadowRequestsResource = wgslResource({
     binding: { storage: 'read_write' },
     type: { wgsl: 'atomic<u32>', array: true },
     frequency: 'frame',
-    provider: { consumer: 'ShadowAtlas.requests' },
+    provider: { consumer: 'LightViewAtlas.requests' },
 });

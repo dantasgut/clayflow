@@ -49,7 +49,7 @@ const CLOUD_SHADOW_SLOT_COUNT: u32 = 2944u;
  */
 const CLOUD_SHADOW_STATE_SLOT: u32 = 2944u;
 /** Lado do atlas em texels. */
-const CLOUD_SHADOW_ATLAS: f32 = 935.0;
+const CLOUD_LIGHT_VIEW_ATLAS: f32 = 935.0;
 /** Colunas de prova de uma página no quadro em que ela prova. */
 const CLOUD_SHADOW_PROBES: u32 = 4u;
 /**

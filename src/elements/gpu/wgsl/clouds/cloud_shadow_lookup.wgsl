@@ -13,7 +13,7 @@
 
 const CLOUD_SHADOW_LOOKUP_KNOTS: f32 = 16.0;
 /** As camadas do atlas: as 4 dos nós da coluna (4 por camada). */
-const CLOUD_SHADOW_ATLAS_LAYERS: f32 = 4.0;
+const CLOUD_LIGHT_VIEW_ATLAS_LAYERS: f32 = 4.0;
 
 /**
  * A página de um ponto num nível de um degrau: a física, a global, o sol com que foi desenhada e a razão do texel à
@@ -86,7 +86,7 @@ fn cloud_shadow_page_uv(p: vec3f, pg: CloudShadowPageAt, k: u32, offset: vec2f) 
     let P = f32(CLOUD_SHADOW_PAGE);
     let lo = vec2f(pg.g) * P;
     let X = clamp(x / cloud_shadow_texel_aspect(k, pg.aspect), lo + 0.5, lo + P + 0.5);
-    return (vec2f(cloud_shadow_slot_origin(pg.slot)) + X - lo) / CLOUD_SHADOW_ATLAS;
+    return (vec2f(cloud_shadow_slot_origin(pg.slot)) + X - lo) / CLOUD_LIGHT_VIEW_ATLAS;
 }
 
 /**
@@ -150,7 +150,7 @@ fn cloud_shadow_column(p: vec3f) -> CloudShadowColumnAt {
 fn cloud_shadow_knot_uv(uv: vec2f, k: u32) -> f32 {
     if (k == 0u) { return 0.0; }
     let j = min(k, 16u) - 1u;
-    let layer = (f32(j / 4u) + 0.5) / CLOUD_SHADOW_ATLAS_LAYERS;
+    let layer = (f32(j / 4u) + 0.5) / CLOUD_LIGHT_VIEW_ATLAS_LAYERS;
     return textureSampleLevel(cloud_shadow_tex, cloud_clamp_sampler, vec3f(uv, layer), 0.0)[j % 4u];
 }
 
@@ -162,11 +162,11 @@ fn cloud_shadow_knot_uv(uv: vec2f, k: u32) -> f32 {
 fn cloud_shadow_knot_pair_uv(uv: vec2f, k: u32) -> vec2f {
     let c = k % 4u;
     let hi = textureSampleLevel(cloud_shadow_tex, cloud_clamp_sampler,
-        vec3f(uv, (f32(k / 4u) + 0.5) / CLOUD_SHADOW_ATLAS_LAYERS), 0.0);
+        vec3f(uv, (f32(k / 4u) + 0.5) / CLOUD_LIGHT_VIEW_ATLAS_LAYERS), 0.0);
     if (k == 0u) { return vec2f(0.0, hi.x); }
     if (c != 0u) { return vec2f(hi[c - 1u], hi[c]); }
     let lo = textureSampleLevel(cloud_shadow_tex, cloud_clamp_sampler,
-        vec3f(uv, (f32(k / 4u) - 0.5) / CLOUD_SHADOW_ATLAS_LAYERS), 0.0);
+        vec3f(uv, (f32(k / 4u) - 0.5) / CLOUD_LIGHT_VIEW_ATLAS_LAYERS), 0.0);
     return vec2f(lo.w, hi.x);
 }
 
@@ -221,7 +221,7 @@ fn cloud_shadow_knot_pair_texel(t: vec2i, k: u32) -> vec2f {
  * física. Teto: 8 leituras (4 com os dois nós na mesma camada).
  */
 fn cloud_shadow_transmittance_uv(uv: vec2f, k: u32, f: f32) -> f32 {
-    let p = uv * CLOUD_SHADOW_ATLAS - 0.5;
+    let p = uv * CLOUD_LIGHT_VIEW_ATLAS - 0.5;
     let b = vec2i(floor(p));
     let w = p - floor(p);
     var t = 0.0;
@@ -261,7 +261,7 @@ const CLOUD_SHADOW_BLOCKER_PRIOR: f32 = 0.1;
 fn cloud_shadow_layers(uv: vec2f) -> array<vec4f, 4> {
     var v: array<vec4f, 4>;
     for (var l = 0u; l < 4u; l++) {
-        v[l] = textureSampleLevel(cloud_shadow_tex, cloud_clamp_sampler, vec3f(uv, (f32(l) + 0.5) / CLOUD_SHADOW_ATLAS_LAYERS), 0.0);
+        v[l] = textureSampleLevel(cloud_shadow_tex, cloud_clamp_sampler, vec3f(uv, (f32(l) + 0.5) / CLOUD_LIGHT_VIEW_ATLAS_LAYERS), 0.0);
     }
     return v;
 }

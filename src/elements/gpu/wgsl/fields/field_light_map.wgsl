@@ -1,4 +1,4 @@
-// O mapa da luz pela água (spec 039 refeita): por luz direcional que o atlas de sombra deu à vista do campo (até `fluid_field.lights.z`,
+// O mapa da luz pela água (spec 039 refeita): por luz direcional que o atlas das vistas da luz deu à vista do campo (até `fluid_field.lights.z`,
 // `field_light_slot`), um texel por raio paralelo à luz sobre a projeção da caixa do campo no plano dela, numa grade de
 // `fluid_field.lights.y`² texels. Cada texel marcha o campo uma vez por quadro e guarda as duas primeiras camadas de
 // água no raio (a entrada e a saída de cada uma, em distância desde o plano da luz), a fração que a primeira superfície

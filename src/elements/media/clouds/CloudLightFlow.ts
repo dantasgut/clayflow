@@ -20,7 +20,7 @@ import { bindPoints } from '../../../scene/shaders/bindPoints';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Sky } from '../../scene/sky/Sky';
-import { ShadowAtlas } from '../../scene/ShadowAtlas';
+import { LightViewAtlas } from '../../scene/LightViewAtlas';
 import { CloudLayer } from './CloudLayer';
 import {
     CLOUD_SHADOW_SLOT_COUNT,
@@ -59,8 +59,8 @@ import {
 export interface CloudLightSlots extends SlotMap {
     readonly cloud: SingletonSlot<false>;
     readonly sky: SingletonSlot<true>;
-    /** O atlas de sombra da cena: o reservatório do mapa visto do sol é uma vista de meio dele (spec 042, R17). */
-    readonly shadowAtlas: SingletonSlot<false>;
+    /** O atlas das vistas da luz da cena: o reservatório do mapa visto do sol é uma vista de meio dele (spec 042, R17). */
+    readonly lightViewAtlas: SingletonSlot<false>;
     /** O cache de espalhamento por páginas (T023; série por páginas: os registros e as sondas, os carimbos). */
     readonly cloudScatter: ChannelSlot<false>;
     /** O cache filtrado (série por páginas: os carimbos). */
@@ -178,7 +178,7 @@ const LIGHT_PIPELINES = [
 
 /** Ids dos alvos que o estágio escreve, na ordem das saídas. */
 const TARGETS = ['coverage', 'ambient', 'panorama'] as const;
-/** Os descritores do reservatório do mapa visto do sol no atlas de sombra da cena (a vista de meio em coluna). */
+/** Os descritores do reservatório do mapa visto do sol no atlas das vistas da luz da cena (a vista de meio em coluna). */
 const COLUMN = ['column', 'columnPages', 'columnWork', 'columnArgs'] as const;
 
 /** As invocações fixas dos passes. */
@@ -238,7 +238,7 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
     readonly slots: CloudLightSlots = {
         cloud: slot.singleton(CloudLayer.schema),
         sky: slot.singleton(Sky.schema, { optional: true }),
-        shadowAtlas: slot.singleton(ShadowAtlas.schema),
+        lightViewAtlas: slot.singleton(LightViewAtlas.schema),
         ...cloudScatterSlots,
         ...cloudWeatherSlots,
         ...cloudShadowSlots,
@@ -250,8 +250,8 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
     protected readonly transitions: FlowTransitions<'idle', Ctx>;
 
     private readonly resources: ResourceDirectory;
-    /** O atlas de sombra da cena (o dono do reservatório do mapa visto do sol). */
-    private atlas: ShadowAtlas | undefined;
+    /** O atlas das vistas da luz da cena (o dono do reservatório do mapa visto do sol). */
+    private atlas: LightViewAtlas | undefined;
     private views: readonly (TextureViewSpec | undefined)[] = [];
     /** O id da variante do mapa de cobertura preparada (pelo tempo, pela função ou a pronta), ou `undefined`. */
     private coverage: string | undefined;
@@ -562,7 +562,7 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
         }
         this.active = true;
         for (const id of TARGETS) this.resources.ensureAllocated(cloud, id);
-        const atlas = c.bound.slots.shadowAtlas.resource as ShadowAtlas;
+        const atlas = c.bound.slots.lightViewAtlas.resource as LightViewAtlas;
         this.atlas = atlas;
         for (const id of COLUMN) this.resources.ensureAllocated(atlas, id);
         this.resources.ensureAllocated(cloud, 'scatter');
@@ -576,7 +576,7 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
         this.resources.ensureAllocated(cloud, 'sunVolumeWork');
         const views = [
             ...TARGETS.map((id) => c.bound.slots.cloud.textureViewOf(id)),
-            c.bound.slots.shadowAtlas.textureViewOf('column'),
+            c.bound.slots.lightViewAtlas.textureViewOf('column'),
         ];
         if (views.some((v) => v === undefined)) {
             // Os alvos ainda por alocar: tenta de novo no próximo quadro.

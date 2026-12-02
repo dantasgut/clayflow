@@ -5,16 +5,16 @@ import type { World } from '../../scene/world/World';
 import { Light } from './Light';
 import {
     isShadowMediumSource,
-    ShadowAtlas,
-    type ShadowAtlasOptions,
+    LightViewAtlas,
+    type LightViewAtlasOptions,
     type ShadowMediumSource,
-} from './ShadowAtlas';
+} from './LightViewAtlas';
 import { ShadowMap } from './ShadowMap';
 
 /**
  * As vistas de sombra da cena por evento (spec 013, R2/R3/R8): cada `ShadowMap` de uma luz que projeta (`castShadow`
  * ligado) vai para as vistas vivas do atlas único na ordem de entrada na cena, até o teto de vistas; o primeiro insere o
- * `ShadowAtlas` da cena e a saída do último o retira. As luzes não chamam nada: anexam o seu mapa e os eventos fazem o
+ * `LightViewAtlas` da cena e a saída do último o retira. As luzes não chamam nada: anexam o seu mapa e os eventos fazem o
  * resto (as vistas de meio — as nuvens, a água — entram do mesmo jeito, pelo que o recurso delas declara, e o atlas
  * vive enquanto houver vista de qualquer tipo; spec 042, R17) — a entrada e a saída de recursos (`resourcesChanged`), o envio do pool das luzes (`poolWritten`: a luz que
  * liga ou desliga `castShadow` em execução ganha ou libera a faixa) e a mudança dos tetos do atlas (o perfil do
@@ -27,7 +27,7 @@ import { ShadowMap } from './ShadowMap';
 export function shadowViewsByEvent(
     world: World,
     events: EventBus,
-    limits: () => ShadowAtlasOptions = () => ({}),
+    limits: () => LightViewAtlasOptions = () => ({}),
 ): () => void {
     /** Os mapas da cena, na ordem de entrada. */
     const maps: ShadowMap[] = [];
@@ -38,10 +38,10 @@ export function shadowViewsByEvent(
     /** As luzes da cena, na ordem de entrada (as direcionais vão às vistas de meio que as pedem). */
     const lights: Light[] = [];
     const isMedium = (r: Resource): r is Resource & ShadowMediumSource => isShadowMediumSource(r);
-    let atlas: ShadowAtlas | undefined;
+    let atlas: LightViewAtlas | undefined;
     for (const record of world.allRecords())
         for (const r of record.resources) {
-            if (r instanceof ShadowAtlas) atlas = r;
+            if (r instanceof LightViewAtlas) atlas = r;
             else if (r instanceof ShadowMap) maps.push(r);
             else if (r instanceof Light) lights.push(r);
             else if (isMedium(r)) media.push(r);
@@ -83,7 +83,7 @@ export function shadowViewsByEvent(
                 continue;
             }
             const created = atlas === undefined;
-            const target = atlas ?? new ShadowAtlas(limits());
+            const target = atlas ?? new LightViewAtlas(limits());
             atlas = target;
             target.watch(settle);
             // As primeiras, na ordem de entrada, cujas vistas somadas cabem no teto (o mapa de uma luz de foco conta uma
@@ -192,7 +192,7 @@ export interface LiveShadowView {
  * os estágios de sombra e dos pedidos percorrem, no lugar de "o primeiro mapa que projeta". O mapa fora da cena (a luz
  * retirada neste quadro) não entra.
  */
-export function liveShadowViews(world: World, atlas: ShadowAtlas): readonly LiveShadowView[] {
+export function liveShadowViews(world: World, atlas: LightViewAtlas): readonly LiveShadowView[] {
     const out: LiveShadowView[] = [];
     atlas.views.forEach((map, view) => {
         if (map === undefined) return;

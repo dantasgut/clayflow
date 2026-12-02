@@ -1,4 +1,4 @@
-import { ShadowAtlas } from '../scene/ShadowAtlas';
+import { LightViewAtlas } from '../scene/LightViewAtlas';
 import type {
     BindingKey,
     BindingSource,
@@ -103,8 +103,8 @@ import {
 export interface FluidFieldSlots extends SlotMap {
     /** O campo da cena (inserido pelos estágios padrão). */
     readonly field: SingletonSlot<false>;
-    /** O atlas de sombra da cena: o mapa da luz pela água é uma vista de meio dele (spec 042, R17). */
-    readonly shadowAtlas: SingletonSlot<true>;
+    /** O atlas das vistas da luz da cena: o mapa da luz pela água é uma vista de meio dele (spec 042, R17). */
+    readonly lightViewAtlas: SingletonSlot<true>;
     /** Os corpos de partículas (os de superfície de fluido, `isFieldBody`, entram no campo). */
     readonly bodies: EntitiesSlot;
     /** A estrutura de raios: a composição das funções `material` dos acertos, onde a do corpo tem o seu índice. */
@@ -355,7 +355,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
      */
     private fieldDirty = true;
     private seenRevision = -1;
-    /** A revisão das luzes das vistas de meio do atlas já vista (`ShadowAtlas.mediumRevision`). */
+    /** A revisão das luzes das vistas de meio do atlas já vista (`LightViewAtlas.mediumRevision`). */
     private seenLights = -1;
     /** Os cancelamentos das escutas do barramento. */
     private readonly offs: readonly (() => void)[];
@@ -378,7 +378,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
             field: slot.singleton(FluidField.schema),
-            shadowAtlas: slot.singleton(ShadowAtlas.schema, { optional: true }),
+            lightViewAtlas: slot.singleton(LightViewAtlas.schema, { optional: true }),
             bodies: slot.entities({ all: [ParticleBody] }),
             rays: slot.singleton(RayScene.schema, { optional: true }),
             particlePhysics: slot.singleton(ParticlePhysics.schema, { optional: true }),
@@ -785,7 +785,8 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         if (revision !== this.seenRevision || this.colliderSet.pending) this.fieldDirty = true;
         this.seenRevision = revision;
         const lit =
-            (ctx.bound.slots.shadowAtlas?.resource as ShadowAtlas | undefined)?.mediumRevision ?? -1;
+            (ctx.bound.slots.lightViewAtlas?.resource as LightViewAtlas | undefined)?.mediumRevision
+            ?? -1;
         if (lit !== this.seenLights) this.fieldDirty = true;
         this.seenLights = lit;
         // Os buffers dos pools dos colliders trocados (realocação): as ligações da película são refeitas.
@@ -820,8 +821,8 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         // Os buffers grandes só com fluido na cena (T075; `allocation: 'onDemand'`): a película nos sólidos e a tabela
         // dela no buffer das consultas somavam ~210 MiB numa cena sem água (smoke `scale1m`).
         for (const id of FIELD_ON_DEMAND) this.resources.ensureAllocated(field, id);
-        // O mapa da luz pela água, no atlas de sombra da cena (a vista de meio em intervalos).
-        const atlas = ctx.bound.slots.shadowAtlas?.resource as ShadowAtlas | undefined;
+        // O mapa da luz pela água, no atlas das vistas da luz da cena (a vista de meio em intervalos).
+        const atlas = ctx.bound.slots.lightViewAtlas?.resource as LightViewAtlas | undefined;
         if (atlas !== undefined) this.resources.ensureAllocated(atlas, 'intervals');
         const capacity = field.capacity.bricks;
         const counts = this.counts(field);
@@ -845,7 +846,8 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         let lightsPending = false;
         (atlas?.mediumLights(field) ?? []).slice(0, FIELD_LIGHT_MAPS).forEach((light, k) => {
             const id = this.world.entityIdOfResource(light);
-            const at = id === undefined ? undefined : this.resources.poolSlotOf(Light.schema.name, id);
+            const at =
+                id === undefined ? undefined : this.resources.poolSlotOf(Light.schema.name, id);
             if (at === undefined) lightsPending = true;
             else lightSlots[k] = at;
         });

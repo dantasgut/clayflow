@@ -3,13 +3,13 @@ import { constants, shadowVirtual } from '../../gpu/shaders/math';
 import shadowVirtualReadSource from '../../gpu/wgsl/math/shadow_virtual_read.wgsl?raw';
 import shadowVirtualThicknessSource from '../../gpu/wgsl/math/shadow_virtual_thickness.wgsl?raw';
 import shadowVirtualRequestSource from '../../gpu/wgsl/math/shadow_virtual_request.wgsl?raw';
-import { shadowAtlasResource, shadowRequestsResource } from '../resources';
+import { lightViewAtlasResource, shadowRequestsResource } from '../resources';
 
-/** A leitura do mapa que projeta (T060h): a tabela e a penumbra pelo atlas em buffer (`shadow_atlas`). */
+/** A leitura do mapa que projeta (T060h): a tabela e a penumbra pelo atlas em buffer (`light_view_atlas`). */
 export const shadowVirtualRead = wgslModule({
     name: 'shadow_virtual_read',
     source: shadowVirtualReadSource,
-    requires: [constants, shadowVirtual, shadowAtlasResource],
+    requires: [constants, shadowVirtual, lightViewAtlasResource],
 });
 
 /**

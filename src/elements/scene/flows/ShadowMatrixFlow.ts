@@ -20,7 +20,7 @@ import {
 import type { World } from '../../../scene/world/World';
 import { Camera } from '../Camera';
 import { Light } from '../Light';
-import { ShadowAtlas } from '../ShadowAtlas';
+import { LightViewAtlas } from '../LightViewAtlas';
 import { ShadowMap } from '../ShadowMap';
 import { TemporalAntialiasing } from '../TemporalAntialiasing';
 import {
@@ -139,7 +139,7 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
                     instance: 'record',
                 },
             }),
-            atlas: slot.singleton(ShadowAtlas.schema),
+            atlas: slot.singleton(LightViewAtlas.schema),
             antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
             camera: slot.singleton(Camera.schema, { optional: true }),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),

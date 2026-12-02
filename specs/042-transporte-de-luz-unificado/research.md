@@ -293,7 +293,7 @@ estrutura paralela que o projeto proíbe.
 1. **A série por páginas da 037** (T003): o descritor `storage-rw` com `history: { depth: 1, pages: { record } }`
    (`GlobalIllumination.ts:350-358`; em buffers de trabalho, `paged(wordBuffer(...), record)`,
    `ProbeFlow.ts:543-588`). Vale para buffer de palavras e para textura; aceita `offset` para um cabeçalho
-   (precedente: `ShadowAtlas.ts:396`). A C2 dá um carimbo por página e um relógio com a época: a página vale quando o
+   (precedente: `LightViewAtlas.ts:396`). A C2 dá um carimbo por página e um relógio com a época: a página vale quando o
    carimbo é igual à época; `slot.invalidate()` sobe a época; a realocação invalida. Não há fatia anterior: o kernel
    lê e escreve o mesmo buffer. A alocação ladrilho → página continua do produtor. **Consequência**: os registros dos
    caminhos da refração já têm a forma certa (páginas por ladrilho num buffer de palavras); a migração é declarar o

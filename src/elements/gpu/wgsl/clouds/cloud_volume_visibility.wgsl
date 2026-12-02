@@ -32,7 +32,7 @@ fn light_volume_visibility(light: u32, p: vec3f) -> vec3f {
     }
     var uv = cloud_shadow_page_uv(p, pa, c.level, o);
     if (c.blend > 0.0 && h2.x < c.blend) { uv = cloud_shadow_page_uv(p, pb, c.level + 1u, o); }
-    let t = vec2i(floor(uv * CLOUD_SHADOW_ATLAS - 0.5 + h2));
+    let t = vec2i(floor(uv * CLOUD_LIGHT_VIEW_ATLAS - 0.5 + h2));
     let v = cloud_shadow_knot_pair_texel(t, k);
     return vec3f(exp(-mix(v.x, v.y, f)));
 }

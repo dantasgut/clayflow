@@ -12,7 +12,11 @@ import {
 import { Froxels } from '../media/Froxels';
 import { CloudLayer } from '../media/clouds/CloudLayer';
 import type { CloudQuality } from '../media/clouds/schemas';
-import { SHADOW_ATLAS_PAGES_MAX, SHADOW_MAX_VIEWS, ShadowAtlas } from '../scene/ShadowAtlas';
+import {
+    LIGHT_VIEW_ATLAS_PAGES_MAX,
+    SHADOW_MAX_VIEWS,
+    LightViewAtlas,
+} from '../scene/LightViewAtlas';
 import { SHADOW_PENUMBRA_SAMPLES, type ShadowMap } from '../scene/ShadowMap';
 import { Refraction } from '../lighting/refraction/Refraction';
 import { Subsurface } from '../lighting/subsurface/Subsurface';
@@ -310,7 +314,7 @@ export class Renderer extends Entity {
     #clouds: CloudQuality = RENDER_PROFILES.high.clouds;
     /** Os recursos da cena que seguem o renderizador (os estágios padrão adotam os que entram). */
     readonly #adopted = new Set<
-        GlobalIllumination | Froxels | ShadowMap | ShadowAtlas | CloudLayer
+        GlobalIllumination | Froxels | ShadowMap | LightViewAtlas | CloudLayer
     >();
 
     constructor(options: RendererOptions = {}) {
@@ -437,9 +441,9 @@ export class Renderer extends Entity {
                 return self.#shadowLimits.atlasPages;
             },
             set atlasPages(n: number) {
-                if (!Number.isInteger(n) || n < 1 || n > SHADOW_ATLAS_PAGES_MAX)
+                if (!Number.isInteger(n) || n < 1 || n > LIGHT_VIEW_ATLAS_PAGES_MAX)
                     throw new RangeError(
-                        `Renderer: shadows.atlasPages ${n} fora de 1–${SHADOW_ATLAS_PAGES_MAX}`,
+                        `Renderer: shadows.atlasPages ${n} fora de 1–${LIGHT_VIEW_ATLAS_PAGES_MAX}`,
                     );
                 self.#shadowLimits = { ...self.#shadowLimits, atlasPages: n };
                 self.push();
@@ -536,13 +540,15 @@ export class Renderer extends Entity {
      * nuvens da cena recebem os
      * valores dele agora e a cada mudança (o perfil, um ajuste). Os estágios padrão adotam os que entram na cena.
      */
-    adopt(resource: GlobalIllumination | Froxels | ShadowMap | ShadowAtlas | CloudLayer): void {
+    adopt(resource: GlobalIllumination | Froxels | ShadowMap | LightViewAtlas | CloudLayer): void {
         this.#adopted.add(resource);
         this.pushTo(resource);
     }
 
     /** Deixa de seguir (o recurso saiu da cena). */
-    release(resource: GlobalIllumination | Froxels | ShadowMap | ShadowAtlas | CloudLayer): void {
+    release(
+        resource: GlobalIllumination | Froxels | ShadowMap | LightViewAtlas | CloudLayer,
+    ): void {
         this.#adopted.delete(resource);
     }
 
@@ -550,11 +556,13 @@ export class Renderer extends Entity {
         for (const r of this.#adopted) this.pushTo(r);
     }
 
-    private pushTo(r: GlobalIllumination | Froxels | ShadowMap | ShadowAtlas | CloudLayer): void {
+    private pushTo(
+        r: GlobalIllumination | Froxels | ShadowMap | LightViewAtlas | CloudLayer,
+    ): void {
         if (r instanceof GlobalIllumination) r.fromRenderer(this.#gi, this.#giOn);
         else if (r instanceof Froxels) r.grid = this.#froxels;
         else if (r instanceof CloudLayer) r.fromRenderer(this.#clouds);
-        else if (r instanceof ShadowAtlas)
+        else if (r instanceof LightViewAtlas)
             r.fromRenderer(this.#shadowLimits.views, this.#shadowLimits.atlasPages);
         else r.fromRenderer(this.#shadowResolution, this.#penumbraSamples);
     }

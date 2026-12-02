@@ -8,7 +8,7 @@ import { World } from '../../../scene/world/World';
 import { GI_QUALITY, GlobalIllumination } from '../../lighting/GlobalIllumination';
 import { Froxels } from '../../media/Froxels';
 import { FROXEL_GRID } from '../../media/schemas';
-import { SHADOW_MAX_VIEWS, ShadowAtlas } from '../../scene/ShadowAtlas';
+import { SHADOW_MAX_VIEWS, LightViewAtlas } from '../../scene/LightViewAtlas';
 import { SHADOW_MAX_LEVELS, ShadowMap, shadowTableWords } from '../../scene/ShadowMap';
 import { shadowViewsByEvent } from '../../scene/shadowCaster';
 import { DirectionalLight } from '../../scene/DirectionalLight';
@@ -188,7 +188,7 @@ describe('Renderer (spec 039, FR-010)', () => {
         const unavailable: unknown[] = [];
         events.on('shadowUnavailable', (e) => unavailable.push(e.light));
         events.on('resourcesChanged', (e) => {
-            for (const x of e.added) if (x instanceof ShadowAtlas) r.adopt(x);
+            for (const x of e.added) if (x instanceof LightViewAtlas) r.adopt(x);
         });
         shadowViewsByEvent(world, events, () => ({
             views: r.shadows.views,
@@ -203,8 +203,8 @@ describe('Renderer (spec 039, FR-010)', () => {
         expect(lights.map((l) => l.shadowMap!.data.view)).toEqual([0, 1, 2, 3, NONE.value]);
         expect(unavailable).toEqual([lights[4]]);
         const atlas = world
-            .resourcesOf(world.queryBySchemaName(ShadowAtlas.schema.name)[0]!)
-            .find((x): x is ShadowAtlas => x instanceof ShadowAtlas)!;
+            .resourcesOf(world.queryBySchemaName(LightViewAtlas.schema.name)[0]!)
+            .find((x): x is LightViewAtlas => x instanceof LightViewAtlas)!;
         expect(atlas.data).toMatchObject({ views: 4, live: 4 });
         expect(atlas.data.atlasPages).toBeLessThanOrEqual(16);
         // De volta ao alto, ela recupera a sombra.
@@ -229,8 +229,8 @@ describe('Renderer (spec 039, FR-010)', () => {
         // O perfil baixo: 8 páginas por nível; as faixas dos pedidos e das tabelas no atlas único acompanham o mapa (no
         // mínimo 16 × 16 páginas físicas).
         const shadows = world
-            .resourcesOf(world.queryBySchemaName(ShadowAtlas.schema.name)[0]!)
-            .find((x): x is ShadowAtlas => x instanceof ShadowAtlas)!;
+            .resourcesOf(world.queryBySchemaName(LightViewAtlas.schema.name)[0]!)
+            .find((x): x is LightViewAtlas => x instanceof LightViewAtlas)!;
         expect(shadows.data).toMatchObject({ pagesPerLevel: 8, atlasPages: 16, live: 1 });
         const requests = shadows.getDescriptors().find((d) => d.id === 'requests');
         // Duas palavras por página: a menor e a maior profundidade de quem pediu; uma faixa por vista.

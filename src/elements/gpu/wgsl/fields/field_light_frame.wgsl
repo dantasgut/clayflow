@@ -64,7 +64,7 @@ fn field_light_origin(f: FieldLightFrame, uv: vec2f) -> vec3f {
 }
 
 /**
- * O slot no pool da luz do mapa `k` (`NONE` sem ela): as luzes direcionais que o atlas de sombra deu à vista de meio do
+ * O slot no pool da luz do mapa `k` (`NONE` sem ela): as luzes direcionais que o atlas das vistas da luz deu à vista de meio do
  * campo, na ordem de entrada na cena (`fluid_field.lightSlots`; spec 042) — a água não escolhe luz por conta própria.
  */
 fn field_light_slot(k: u32) -> u32 {

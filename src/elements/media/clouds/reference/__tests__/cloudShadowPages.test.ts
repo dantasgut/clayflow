@@ -8,7 +8,7 @@ import {
     type Vec3,
 } from '../cloudModel';
 import {
-    CLOUD_SHADOW_ATLAS,
+    CLOUD_LIGHT_VIEW_ATLAS,
     CLOUD_SHADOW_KEY_MANDATORY,
     CLOUD_SHADOW_MAX_AGE,
     CLOUD_SHADOW_PROBES,
@@ -22,7 +22,7 @@ import {
     CLOUD_SHADOW_STEP_FRAMES,
     CLOUD_SHADOW_STEP_NONE,
     shadowAspect,
-    shadowAtlasTexel,
+    lightViewAtlasTexel,
     shadowBasis,
     shadowContinuous,
     shadowLevel,
@@ -261,7 +261,7 @@ describe('mapa visto do sol por páginas: endereçamento', () => {
         expect(shadowStepBase(0) + shadowStepPages(0)).toBeLessThanOrEqual(shadowStepBase(1));
         // O registro de estado logo depois das páginas, num lugar do atlas que nenhuma página usa.
         expect(CLOUD_SHADOW_SLOT_COUNT + 1).toBeLessThanOrEqual(
-            (CLOUD_SHADOW_ATLAS / CLOUD_SHADOW_STRIDE) ** 2,
+            (CLOUD_LIGHT_VIEW_ATLAS / CLOUD_SHADOW_STRIDE) ** 2,
         );
     });
 
@@ -480,7 +480,7 @@ describe('mapa visto do sol por páginas: endereçamento', () => {
                 const [k, blend] = shadowLevel(f, x);
                 maxLevelUsed = Math.max(maxLevelUsed, k);
                 for (const level of blend > 0 ? [k, k + 1] : [k]) {
-                    const p = shadowAtlasTexel(f, x, level);
+                    const p = lightViewAtlasTexel(f, x, level);
                     // Assert: os dois texels do filtro (floor(p − ½) e +1) na mesma página física.
                     const lx =
                         p[0] - 0.5 - Math.floor(p[0] / CLOUD_SHADOW_STRIDE) * CLOUD_SHADOW_STRIDE;
@@ -509,7 +509,7 @@ describe('mapa visto do sol por páginas: endereçamento', () => {
             expect(maxLevelUsed).toBe(CLOUD_SHADOW_LEVELS - 1);
             expect(shadowUsable(50, CLOUD_SHADOW_LEVELS - 1)).toBeGreaterThan(190_000);
             expect(shadowSlotOrigin(CLOUD_SHADOW_SLOT_COUNT - 1)[1]).toBeLessThan(
-                CLOUD_SHADOW_ATLAS,
+                CLOUD_LIGHT_VIEW_ATLAS,
             );
         },
     );

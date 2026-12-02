@@ -9,7 +9,7 @@ import { Light } from '../Light';
 import { PointLight } from '../PointLight';
 import { SpotLight } from '../SpotLight';
 import { lightVisibilityPoint } from '../points/lighting';
-import { ShadowAtlas } from '../ShadowAtlas';
+import { LightViewAtlas } from '../LightViewAtlas';
 import { liveShadowViews, shadowViewsByEvent } from '../shadowCaster';
 
 /** Uma cena com as vistas de sombra por evento, o teto `views` e os avisos recebidos. */
@@ -19,11 +19,11 @@ function scene(views: number) {
     const unavailable: ShadowUnavailablePayload[] = [];
     events.on('shadowUnavailable', (e) => unavailable.push(e));
     const off = shadowViewsByEvent(world, events, () => ({ views }));
-    const atlas = (): ShadowAtlas | undefined => {
-        const id = world.queryBySchemaName(ShadowAtlas.schema.name)[0];
+    const atlas = (): LightViewAtlas | undefined => {
+        const id = world.queryBySchemaName(LightViewAtlas.schema.name)[0];
         return id === undefined
             ? undefined
-            : world.resourcesOf(id).find((r): r is ShadowAtlas => r instanceof ShadowAtlas);
+            : world.resourcesOf(id).find((r): r is LightViewAtlas => r instanceof LightViewAtlas);
     };
     const add = (castShadow = true): DirectionalLight => {
         const light = new DirectionalLight({ castShadow });

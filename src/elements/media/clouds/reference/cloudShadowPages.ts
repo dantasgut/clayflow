@@ -29,7 +29,7 @@ import {
 } from '../schemas';
 
 export {
-    CLOUD_SHADOW_ATLAS,
+    CLOUD_LIGHT_VIEW_ATLAS,
     CLOUD_SHADOW_LEVELS,
     CLOUD_SHADOW_PAGE,
     CLOUD_SHADOW_PAGES,
@@ -326,7 +326,7 @@ export function shadowLevel(f: ShadowFrame, x: readonly [number, number]): [numb
  * ele): o texel global preso à janela, a página pela posição do par do filtro (os dois texels do filtro na mesma página
  * física, o segundo podendo ser a coluna da vizinha) e o canto da página física.
  */
-export function shadowAtlasTexel(
+export function lightViewAtlasTexel(
     f: ShadowFrame,
     x: readonly [number, number],
     k: number,
@@ -350,10 +350,10 @@ export function shadowAtlasTexel(
 }
 
 /**
- * O mapa lido de volta: `rgba16float` de `CLOUD_SHADOW_ATLAS²` × 4 camadas (4 nós por camada) e, opcionais, o sol do
+ * O mapa lido de volta: `rgba16float` de `CLOUD_LIGHT_VIEW_ATLAS²` × 4 camadas (4 nós por camada) e, opcionais, o sol do
  * desenho de cada página física (3 por página; o registro da série) e os mapas do quadro (o registro de estado).
  */
-export interface ShadowAtlas {
+export interface LightViewAtlas {
     readonly width: number;
     readonly height: number;
     readonly depth: number;
@@ -363,7 +363,11 @@ export interface ShadowAtlas {
 }
 
 /** O nó `n` (1…16; 0 é a entrada: τ 0) do atlas no texel contínuo `p`, bilinear. */
-export function shadowAtlasKnot(map: ShadowAtlas, p: readonly [number, number], n: number): number {
+export function lightViewAtlasKnot(
+    map: LightViewAtlas,
+    p: readonly [number, number],
+    n: number,
+): number {
     if (n <= 0) return 0;
     const j = Math.min(n, 16) - 1;
     const z = Math.floor(j / 4);
@@ -389,7 +393,7 @@ export function shadowAtlasKnot(map: ShadowAtlas, p: readonly [number, number], 
 }
 
 /** O sol do desenho da página física `slot` (o do quadro, sem o registro ou se ela ainda não foi desenhada). */
-export function shadowPageSun(map: ShadowAtlas, f: ShadowFrame, slot: number): Vec3 {
+export function shadowPageSun(map: LightViewAtlas, f: ShadowFrame, slot: number): Vec3 {
     const s = map.suns;
     if (s === undefined) return f.sun;
     const v: Vec3 = [s[slot * 3]!, s[slot * 3 + 1]!, s[slot * 3 + 2]!];
@@ -397,7 +401,7 @@ export function shadowPageSun(map: ShadowAtlas, f: ShadowFrame, slot: number): V
 }
 
 /** Os mapas do quadro como a GPU os leu (o registro de estado lido; sem ele, os do quadro ou parados no degrau do sol). */
-function mapsOf(map: ShadowAtlas, f: ShadowFrame): ShadowMaps {
+function mapsOf(map: LightViewAtlas, f: ShadowFrame): ShadowMaps {
     return map.maps ?? f.maps ?? shadowMapsOf(f.sun);
 }
 
@@ -406,7 +410,7 @@ function mapsOf(map: ShadowAtlas, f: ShadowFrame): ShadowMaps {
  * `cloud_shadow_page_uv`): a página escolhida pelo plano do quadro, o ponto lido pelo plano do sol do desenho dela.
  */
 export function shadowPageTexel(
-    map: ShadowAtlas,
+    map: LightViewAtlas,
     f: ShadowFrame,
     p: Vec3,
     k: number,
@@ -435,18 +439,24 @@ export function shadowPageTexel(
 }
 
 /** O nó `n` em `p` num degrau: os dois níveis misturados na faixa de transição, cada página pelo sol dela. */
-function shadowKnotStep(map: ShadowAtlas, f: ShadowFrame, p: Vec3, n: number, m: number): number {
+function shadowKnotStep(
+    map: LightViewAtlas,
+    f: ShadowFrame,
+    p: Vec3,
+    n: number,
+    m: number,
+): number {
     const [k, b] = shadowLevel(f, shadowPlane(f, p));
-    const a = shadowAtlasKnot(map, shadowPageTexel(map, f, p, k, m).texel, n);
+    const a = lightViewAtlasKnot(map, shadowPageTexel(map, f, p, k, m).texel, n);
     if (b <= 0) return a;
-    return a + (shadowAtlasKnot(map, shadowPageTexel(map, f, p, k + 1, m).texel, n) - a) * b;
+    return a + (lightViewAtlasKnot(map, shadowPageTexel(map, f, p, k + 1, m).texel, n) - a) * b;
 }
 
 /**
  * O nó `n` em `p` como a GPU o lê (espelho de `cloud_shadow_knot`): os dois níveis misturados na faixa de transição e,
  * na troca de degrau, os dois mapas pelo peso.
  */
-export function shadowKnotAt(map: ShadowAtlas, f: ShadowFrame, p: Vec3, n: number): number {
+export function shadowKnotAt(map: LightViewAtlas, f: ShadowFrame, p: Vec3, n: number): number {
     const maps = mapsOf(map, f);
     const a = shadowKnotStep(map, f, p, n, maps.entering);
     if (maps.leaving === maps.entering || maps.weight >= 1) return a;
@@ -455,7 +465,7 @@ export function shadowKnotAt(map: ShadowAtlas, f: ShadowFrame, p: Vec3, n: numbe
 }
 
 /** O sol da página do primeiro nível da mistura em `p` (a posição ao longo da coluna é medida por ele). */
-export function shadowColumnSun(map: ShadowAtlas, f: ShadowFrame, p: Vec3): Vec3 {
+export function shadowColumnSun(map: LightViewAtlas, f: ShadowFrame, p: Vec3): Vec3 {
     const [k] = shadowLevel(f, shadowPlane(f, p));
     return shadowPageTexel(map, f, p, k).sun;
 }

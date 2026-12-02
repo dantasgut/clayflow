@@ -7,13 +7,13 @@
 // páginas vale: a luz na direção do cache (até `SHADOW_CACHE_TURN`), o primeiro nível, as páginas por nível e o atlas
 // iguais, e a série contínua (a idade dela, em `shadow_params.continuous`) — senão `direction.w` = 1 e o estágio de sombra recomeça as páginas. Enquanto vale, o
 // referencial é o da direção do cache.
-// A vista no atlas único (spec 013): o mapa traz o índice da faixa dele (`view`) e o atlas, as faixas (`shadow_atlas_params`);
+// A vista no atlas único (spec 013): o mapa traz o índice da faixa dele (`view`) e o atlas, as faixas (`light_view_atlas_params`);
 // o referencial leva a primeira palavra da tabela e dos pedidos da vista e a das páginas físicas. A faixa ou o
 // reservatório mudados também recomeçam o cache. A luz com `castShadow` desligado, ou o mapa sem vista (acima do teto),
 // fica com o referencial vazio (nenhum nível): nada é pedido, alocado nem lido.
 // As entradas estão em `shadow_matrix_eye.wgsl` (a câmera ativa, pelo pool das matrizes) e `shadow_matrix_origin.wgsl`
 // (sem câmera: os níveis em volta da origem e a vista-projeção zero).
-// Requer: structs Light, ShadowMap, ShadowMatrix, ShadowRecord, ShadowMatrixInstance, ShadowMatrixParams, ShadowAtlas;
+// Requer: structs Light, ShadowMap, ShadowMatrix, ShadowRecord, ShadowMatrixInstance, ShadowMatrixParams, LightViewAtlas;
 // constants, sampling, time.
 
 /**
@@ -50,7 +50,7 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     let r = shadow_records[shadow_list[shadow_params.first + i].record];
     let map = shadow_maps[r.shadowSlot];
     let emitter = lights[r.lightSlot];
-    if (emitter.castShadow == 0u || map.view >= shadow_atlas_params.views) {
+    if (emitter.castShadow == 0u || map.view >= light_view_atlas_params.views) {
         // Fora das vistas vivas: o referencial vazio, com o cache por recomeçar quando voltar.
         var none: ShadowMatrix;
         none.direction = vec4f(0.0, 0.0, 0.0, 1.0);
@@ -58,8 +58,8 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
         return;
     }
     let previous = shadow_matrices_previous[r.shadowSlot];
-    let table_base = map.view * shadow_atlas_params.stripTableWords;
-    let request_base = map.view * shadow_atlas_params.stripRequestWords;
+    let table_base = map.view * light_view_atlas_params.stripTableWords;
+    let request_base = map.view * light_view_atlas_params.stripRequestWords;
     if (emitter.kind != 0u) {
         shadow_matrices[r.shadowSlot] = shadow_matrix_local(emitter, map, previous, eye, view_projection, lens, table_base, request_base);
         return;
@@ -73,10 +73,10 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
         && dot(turn, turn) < SHADOW_CACHE_TURN * SHADOW_CACHE_TURN
         && previous.firstLevelRadius == map.firstLevelRadius
         && previous.pagesPerLevel == map.pagesPerLevel
-        && previous.atlasPages == shadow_atlas_params.atlasPages
+        && previous.atlasPages == light_view_atlas_params.atlasPages
         && previous.tableBase == table_base
         && previous.requestBase == request_base
-        && previous.pagesBase == shadow_atlas_params.pagesBase
+        && previous.pagesBase == light_view_atlas_params.pagesBase
         && sv_levels(previous) != 0u;
     // Enquanto o cache vale, o referencial é o das páginas dele: as páginas, os retângulos das instâncias e a leitura da
     // imagem no mesmo plano da luz (com o da direção de agora, cada quadro abaixo do limiar moveria todos os retângulos
@@ -107,10 +107,10 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     m.firstLevelRadius = map.firstLevelRadius;
     m.depthRange = far;
     m.pagesPerLevel = map.pagesPerLevel;
-    m.atlasPages = shadow_atlas_params.atlasPages;
+    m.atlasPages = light_view_atlas_params.atlasPages;
     m.tableBase = table_base;
     m.requestBase = request_base;
-    m.pagesBase = shadow_atlas_params.pagesBase;
+    m.pagesBase = light_view_atlas_params.pagesBase;
     // A vista ortográfica da luz direcional (as vistas em perspectiva, de foco e pontual, têm a origem e os planos).
     m.kind = 0u;
     m.origin = vec4f(0.0);
@@ -119,7 +119,7 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     m.eye = vec4f(eye, lens.z);
     m.pixel = lens.y;
     m.views = 1u;
-    m.stripWords = shadow_atlas_params.stripTableWords;
+    m.stripWords = light_view_atlas_params.stripTableWords;
     m.bias = map.bias;
     m.normalBias = map.normalBias;
     m.penumbraSamples = map.penumbraSamples;
@@ -163,11 +163,11 @@ fn shadow_matrix_local(
         && previous.far == far
         && previous.views == views
         && previous.pagesPerLevel == map.pagesPerLevel
-        && previous.atlasPages == shadow_atlas_params.atlasPages
+        && previous.atlasPages == light_view_atlas_params.atlasPages
         && previous.tableBase == table_base
         && previous.requestBase == request_base
-        && previous.pagesBase == shadow_atlas_params.pagesBase
-        && previous.stripWords == shadow_atlas_params.stripTableWords
+        && previous.pagesBase == light_view_atlas_params.pagesBase
+        && previous.stripWords == light_view_atlas_params.stripTableWords
         && sv_levels(previous) != 0u;
     let levels = max(u32(floor(log2(f32(max(map.pagesPerLevel, 2u))))), 1u);
     var m: ShadowMatrix;
@@ -184,10 +184,10 @@ fn shadow_matrix_local(
     m.firstLevelRadius = 1.0;
     m.depthRange = 0.5 * (far - near);
     m.pagesPerLevel = map.pagesPerLevel;
-    m.atlasPages = shadow_atlas_params.atlasPages;
+    m.atlasPages = light_view_atlas_params.atlasPages;
     m.tableBase = table_base;
     m.requestBase = request_base;
-    m.pagesBase = shadow_atlas_params.pagesBase;
+    m.pagesBase = light_view_atlas_params.pagesBase;
     m.kind = 1u;
     m.origin = vec4f(origin, tan_half);
     m.near = near;
@@ -195,7 +195,7 @@ fn shadow_matrix_local(
     m.eye = vec4f(eye, lens.z);
     m.pixel = lens.y;
     m.views = views;
-    m.stripWords = shadow_atlas_params.stripTableWords;
+    m.stripWords = light_view_atlas_params.stripTableWords;
     m.bias = map.bias;
     m.normalBias = map.normalBias;
     m.penumbraSamples = map.penumbraSamples;

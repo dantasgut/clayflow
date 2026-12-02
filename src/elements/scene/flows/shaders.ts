@@ -47,7 +47,7 @@ import shadowMatrixEyeSource from '../../gpu/wgsl/kernels/shadow_matrix_eye.wgsl
 import shadowMatrixOriginSource from '../../gpu/wgsl/kernels/shadow_matrix_origin.wgsl?raw';
 import { Camera } from '../Camera';
 import { Light } from '../Light';
-import { ShadowAtlas } from '../ShadowAtlas';
+import { LightViewAtlas } from '../LightViewAtlas';
 import { ShadowMap } from '../ShadowMap';
 import {
     CameraComposeParamsSchema,
@@ -176,9 +176,9 @@ export const shadowMatrixResources = Object.freeze({
     cameras: poolRead('shadow_cameras', { schema: Camera.matricesSchema, array: true }),
     /** As faixas e o reservatório do atlas único (spec 013): a base da vista de cada mapa. */
     atlas: wgslResource({
-        name: 'shadow_atlas_params',
+        name: 'light_view_atlas_params',
         binding: { uniform: true },
-        type: { schema: ShadowAtlas.schema },
+        type: { schema: LightViewAtlas.schema },
         frequency: 'stage',
         provider: { slot: 'atlas', descriptor: 'params' },
     }),
@@ -417,7 +417,7 @@ const shadowMatrixCommon = wgslModule({
         Light.schema,
         ShadowMap.schema,
         ShadowMap.matrixSchema,
-        ShadowAtlas.schema,
+        LightViewAtlas.schema,
         ShadowRecordSchema,
         ShadowMatrixInstanceSchema,
         ShadowMatrixParamsSchema,

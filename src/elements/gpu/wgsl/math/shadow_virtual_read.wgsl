@@ -1,13 +1,13 @@
-// A visibilidade da luz pelo mapa de sombra virtual (spec 034, T060), lida do atlas único da cena (`shadow_atlas`, spec
+// A visibilidade da luz pelo mapa de sombra virtual (spec 034, T060), lida do atlas único da cena (`light_view_atlas`, spec
 // 013: as tabelas das vistas, cada uma na sua faixa, e as páginas físicas depois; a vista pela `ShadowMatrix`). A penumbra pela comparação bilinear com a profundidade guardada
 // (a do amostrador de comparação `less` com filtragem linear: as quatro profundidades em volta do ponto, cada uma 0 ou 1,
 // pesadas pela posição).
-// Requer: constants, shadow_virtual, shadow_atlas (leitura).
+// Requer: constants, shadow_virtual, light_view_atlas (leitura).
 
 /** A entrada `slot` (de `sv_slot`) da tabela da vista `m`. */
 fn shadow_table_entry(m: ShadowMatrix, slot: vec2u) -> vec4u {
     let w = sv_table_word(m, slot);
-    return vec4u(shadow_atlas[w], shadow_atlas[w + 1u], shadow_atlas[w + 2u], shadow_atlas[w + 3u]);
+    return vec4u(light_view_atlas[w], light_view_atlas[w + 1u], light_view_atlas[w + 2u], light_view_atlas[w + 3u]);
 }
 
 /**
@@ -24,7 +24,7 @@ fn shadow_page_compare(m: ShadowMatrix, phys: u32, p: vec2f, reference: f32) -> 
     for (var k = 0u; k < 4u; k++) {
         let o = vec2i(i32(k & 1u), i32(k >> 1u));
         let t = vec2u(clamp(b + o, vec2i(0), vec2i(i32(SV_STRIDE) - 1)));
-        let depth = bitcast<f32>(shadow_atlas[sv_page_word(m, phys, t)]);
+        let depth = bitcast<f32>(light_view_atlas[sv_page_word(m, phys, t)]);
         let w = mix(vec2f(1.0) - f, f, vec2f(o));
         lit += select(0.0, 1.0, reference < depth) * w.x * w.y;
     }
@@ -45,7 +45,7 @@ fn shadow_page_compare_blocker(m: ShadowMatrix, phys: u32, p: vec2f, reference: 
     for (var k = 0u; k < 4u; k++) {
         let o = vec2i(i32(k & 1u), i32(k >> 1u));
         let t = vec2u(clamp(b + o, vec2i(0), vec2i(i32(SV_STRIDE) - 1)));
-        let depth = bitcast<f32>(shadow_atlas[sv_page_word(m, phys, t)]);
+        let depth = bitcast<f32>(light_view_atlas[sv_page_word(m, phys, t)]);
         let w = mix(vec2f(1.0) - f, f, vec2f(o));
         lit += select(0.0, 1.0, reference < depth) * w.x * w.y;
         nearest = min(nearest, depth);
@@ -203,7 +203,7 @@ fn sv_blockers(m: ShadowMatrix, k: u32, pl: vec3f, slope: vec2f, spread: f32, re
         let e = shadow_table_entry(m, sv_slot(m, k, g));
         if (!sv_readable(e, g)) { continue; }
         let tx = vec2u(clamp(vec2i(floor(1.0 + (q - vec2f(g) * page) / t)), vec2i(0), vec2i(i32(SV_STRIDE) - 1)));
-        let d = bitcast<f32>(shadow_atlas[sv_page_word(m, e.z & SV_PHYS_MASK, tx)]);
+        let d = bitcast<f32>(light_view_atlas[sv_page_word(m, e.z & SV_PHYS_MASK, tx)]);
         let blocker = (d - 0.5) * 2.0 * m.depthRange + bitcast<f32>(e.w);
         let gap = pl.z + dot(slope, o) - bias_texels * t * scale - blocker;
         if (gap > 0.0 && length(o) <= sv_cone(m, spread, gap, pl.z, blocker) + t) {

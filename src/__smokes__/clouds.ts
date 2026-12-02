@@ -57,7 +57,7 @@ import {
     readShadowMap,
     readTexture,
     type CloudScene,
-    sceneShadowAtlas,
+    sceneLightViewAtlas,
 } from './support/cloudScenes';
 import { readHdrTexture } from './support/imageMeasures';
 import { luminanceLinear } from './support/images';
@@ -118,7 +118,7 @@ import {
     shadowLevel,
     shadowPlane,
     shadowKnotAt,
-    type ShadowAtlas,
+    type LightViewAtlas,
 } from '../elements/media/clouds/reference/cloudShadowPages';
 import {
     coriolis,
@@ -1366,11 +1366,11 @@ async function cloudCost(
                         (await readBuffer(s.app, wb, 'cloud_scatter_work')).buffer,
                     );
                     const f = new Float32Array(words.buffer);
-                    const shadowAtlas = sceneShadowAtlas(s.app);
+                    const lightViewAtlas = sceneLightViewAtlas(s.app);
                     const sb =
-                        shadowAtlas === undefined
+                        lightViewAtlas === undefined
                             ? undefined
-                            : s.app.resources.bufferOf(shadowAtlas, 'columnWork');
+                            : s.app.resources.bufferOf(lightViewAtlas, 'columnWork');
                     // As páginas do mapa visto do sol desenhadas no quadro e quantas por nível (a marca de cada página
                     // física em `4 + slot`; 46 × 8 páginas físicas por nível, `CLOUD_SHADOW_LEVEL_SLOTS`) e a demanda: as
                     // acima de 4, 16 e 64 tolerâncias (`d`, `m`, `x`).
@@ -2544,7 +2544,7 @@ function shadowLevelOf(f: ReturnType<typeof shadowFrameOf>, p: Vec3): [number, n
 }
 
 /** A transmitância do mapa visto do sol no ponto do chão `q`, lida como a GPU a lê (o último nó, bilinear, os níveis). */
-function groundMapT(map: ShadowAtlas, p: CloudLayer['data']['params'][number], q: Vec3): number {
+function groundMapT(map: LightViewAtlas, p: CloudLayer['data']['params'][number], q: Vec3): number {
     const f = shadowFrameOf(p);
     return Math.exp(-shadowKnotAt(map, f, q, 16));
 }
@@ -2554,7 +2554,7 @@ function groundMapT(map: ShadowAtlas, p: CloudLayer['data']['params'][number], q
  * ponto do plano do mapa de `q`, com a origem na saída do topo da casca do lado do sol (`cloud_sun_entry`).
  */
 function mapDepthAt(
-    map: ShadowAtlas,
+    map: LightViewAtlas,
     p: CloudLayer['data']['params'][number],
     model: CloudModel,
     q: Vec3,

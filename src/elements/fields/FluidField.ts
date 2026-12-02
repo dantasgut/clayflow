@@ -1,4 +1,4 @@
-import type { ShadowMediumView } from '../scene/ShadowAtlas';
+import type { ShadowMediumView } from '../scene/LightViewAtlas';
 import { Entity } from '../../scene/contracts/Entity';
 import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { Resource } from '../../scene/contracts/Resource';
@@ -118,7 +118,7 @@ function grow(current: number, needed: number): number {
 }
 
 /**
- * O descritor do reservatório da vista de meio em intervalos (o mapa da luz pela água), alocado no `ShadowAtlas` da
+ * O descritor do reservatório da vista de meio em intervalos (o mapa da luz pela água), alocado no `LightViewAtlas` da
  * cena (spec 042, R17).
  */
 const FIELD_INTERVAL_DESCRIPTORS: readonly GPUDescriptor[] = [
@@ -198,8 +198,8 @@ export class FluidField extends Entity<FluidFieldData> implements Resource {
                 count: FIELD_MESH_ARGS_WORDS,
                 upload: 'never',
             },
-            // O mapa da luz pela água é uma vista de meio do atlas de sombra da cena (spec 042, R17): o reservatório dele
-            // é declarado em `shadowMediumViews` e alocado no `ShadowAtlas`.
+            // O mapa da luz pela água é uma vista de meio do atlas das vistas da luz da cena (spec 042, R17): o reservatório dele
+            // é declarado em `shadowMediumViews` e alocado no `LightViewAtlas`.
             // O estado entre quadros (T060f; constituição VII), canais temporais da spec 037: o nível da superfície e o
             // volume somado (`state`), e a película de água nos sólidos (`film`: a tabela que o passo lê do anterior e
             // escreve no quadro; a do quadro vai ao `data`, que quem sombreia lê).
@@ -213,10 +213,10 @@ export class FluidField extends Entity<FluidFieldData> implements Resource {
     }
 
     /**
-     * A vista de meio em intervalos do campo no atlas de sombra da cena (spec 042, R17): o mapa da luz pela água — por
+     * A vista de meio em intervalos do campo no atlas das vistas da luz da cena (spec 042, R17): o mapa da luz pela água — por
      * texel, a entrada e a saída da água em duas camadas e o Fresnel —, um mapa de `FIELD_LIGHT_RES`² por luz direcional
-     * (até `FIELD_LIGHT_MAPS`: as que o atlas dá à vista, `ShadowAtlas.mediumLights`), refeito a cada quadro pela marcha do campo. O descritor (`intervals`) é declarado pelo
-     * `ShadowAtlas` e alocado nele quando há fluido na cena.
+     * (até `FIELD_LIGHT_MAPS`: as que o atlas dá à vista, `LightViewAtlas.mediumLights`), refeito a cada quadro pela marcha do campo. O descritor (`intervals`) é declarado pelo
+     * `LightViewAtlas` e alocado nele quando há fluido na cena.
      */
     shadowMediumViews(): readonly Omit<ShadowMediumView, 'owner'>[] {
         return [

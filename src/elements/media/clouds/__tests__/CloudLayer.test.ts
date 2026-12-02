@@ -39,7 +39,7 @@ describe('CloudLayer', () => {
         const byId = new Map(d.map((x) => [x.id, x]));
         for (const id of ['shape', 'detail', 'coverage', 'panorama', 'march', 'view'])
             expect(byId.get(id)?.allocation).toBe('onDemand');
-        // O mapa visto do sol é uma vista de meio do atlas de sombra (spec 042, R17): fora dos descritores da camada.
+        // O mapa visto do sol é uma vista de meio do atlas das vistas da luz (spec 042, R17): fora dos descritores da camada.
         for (const id of ['shadow', 'shadowPages', 'shadowWork', 'shadowArgs'])
             expect(byId.has(id)).toBe(false);
         const [view] = new CloudLayer().shadowMediumViews();

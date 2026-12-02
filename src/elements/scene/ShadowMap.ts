@@ -54,7 +54,7 @@ export interface ShadowMapData {
     /** Páginas por lado de um nível (par, 4–64): `size` / 128. */
     pagesPerLevel: number;
     /**
-     * A vista de sombra do mapa no atlas único da cena (spec 013): o índice da faixa dele (`ShadowAtlas`; a primeira das
+     * A vista de sombra do mapa no atlas único da cena (spec 013): o índice da faixa dele (`LightViewAtlas`; a primeira das
      * faixas seguidas dele, no mapa de várias vistas); `NONE` fora das vistas vivas (sem atlas, ou acima do teto de
      * vistas) — a luz não tem sombra.
      */
@@ -88,7 +88,7 @@ export const POINT_SHADOW_VIEWS: readonly ShadowViewDeclaration[] = Object.freez
     Array.from({ length: 6 }, () => Object.freeze({ projection: 'perspective' as const })),
 );
 
-/** O que o mapa avisa ao atlas onde está (o `ShadowAtlas`): o tamanho dele mudou. */
+/** O que o mapa avisa ao atlas onde está (o `LightViewAtlas`): o tamanho dele mudou. */
 export interface ShadowMapHost {
     /** Ajusta as faixas e o reservatório aos mapas vivos. */
     fit(): void;
@@ -110,9 +110,9 @@ export function shadowPagesPerLevel(size: readonly [number, number]): number {
 /**
  * Páginas físicas por lado que uma vista pede ao atlas (o atlas tem o quadrado delas): tantas quanto as de um nível (o
  * que a tela pede por nível cabe com folga; os níveis seguintes pedem uma fração), no mínimo 16 e no máximo 48 por lado.
- * Com mais vistas vivas, `shadowAtlasPagesFor` (`ShadowAtlas`).
+ * Com mais vistas vivas, `lightViewAtlasPagesFor` (`LightViewAtlas`).
  */
-export function shadowAtlasPages(pagesPerLevel: number): number {
+export function lightViewAtlasPages(pagesPerLevel: number): number {
     return Math.min(48, Math.max(16, pagesPerLevel));
 }
 
@@ -132,7 +132,7 @@ export const SHADOW_PAGE_WORDS = SHADOW_PAGE_STRIDE * SHADOW_PAGE_STRIDE;
  * as novas e as tocadas por quem se moveu ou se deformou — as demais seguem do quadro anterior.
  *
  * O mapa guarda os parâmetros da sombra da luz e a **vista** dela (spec 013, R3); as páginas, a tabela e os pedidos são
- * do atlas único da cena (`ShadowAtlas`), onde cada vista tem a sua faixa. Uma luz direcional tem uma vista
+ * do atlas único da cena (`LightViewAtlas`), onde cada vista tem a sua faixa. Uma luz direcional tem uma vista
  * (ortográfica, os níveis em volta da câmera).
  *
  * Os vieses, o tamanho, o primeiro nível e a vista em pool (`array<ShadowMap>`); o referencial do quadro (a base da luz,
@@ -239,7 +239,7 @@ export class ShadowMap extends Entity<ShadowMapData> implements Resource {
 
     /**
      * A vista do mapa no atlas único: `host` com a faixa `view` ao entrar nas vistas vivas; `undefined` ao sair. Chamado
-     * pelo `ShadowAtlas`.
+     * pelo `LightViewAtlas`.
      */
     place(host: ShadowMapHost | undefined, view: number): void {
         this.host = host;

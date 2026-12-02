@@ -3,7 +3,7 @@ import { BoxGeometry } from '../../../elements/geometry/BoxGeometry';
 import { DirectionalLight } from '../../../elements/scene/DirectionalLight';
 import { PointLight } from '../../../elements/scene/PointLight';
 import { SpotLight } from '../../../elements/scene/SpotLight';
-import { ShadowAtlas } from '../../../elements/scene/ShadowAtlas';
+import { LightViewAtlas } from '../../../elements/scene/LightViewAtlas';
 import { Transform } from '../../../elements/scene/Transform';
 import { ShadowPagesParamsSchema } from '../renderSchemas';
 import { discOf, registerStages, renderScene } from './helpers/renderHarness';
@@ -28,11 +28,11 @@ function lastGroups(s: Scene): Uint32Array {
     return new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4);
 }
 
-function atlasOf(s: Scene): ShadowAtlas {
+function atlasOf(s: Scene): LightViewAtlas {
     const world = s.scene.world;
     return world
-        .resourcesOf(world.queryBySchemaName(ShadowAtlas.schema.name)[0]!)
-        .find((r): r is ShadowAtlas => r instanceof ShadowAtlas)!;
+        .resourcesOf(world.queryBySchemaName(LightViewAtlas.schema.name)[0]!)
+        .find((r): r is LightViewAtlas => r instanceof LightViewAtlas)!;
 }
 
 async function scene(lights: number) {
@@ -149,7 +149,7 @@ describe('ShadowFlow — as vistas de sombra no atlas único (spec 013)', () => 
         expect(s.computes()).toContain('ShadowFlow.pages');
         s.scene.world.remove(s.added[0]!.light);
         s.step();
-        expect(s.scene.world.queryBySchemaName(ShadowAtlas.schema.name)).toHaveLength(0);
+        expect(s.scene.world.queryBySchemaName(LightViewAtlas.schema.name)).toHaveLength(0);
         expect(s.computes()).not.toContain('ShadowFlow.pages');
         expect(s.draws('ShadowFlow')).toHaveLength(0);
     });

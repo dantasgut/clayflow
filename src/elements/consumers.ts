@@ -2,7 +2,7 @@ import type { ConsumerResolver } from '../scene/consumers/ConsumerResolver';
 import { SingletonResolver } from '../scene/consumers/strategies/SingletonResolver';
 import { GravityField } from './physics/forcefields/GravityField';
 import { ParticlePhysics } from './physics/ParticlePhysics';
-import { ShadowAtlas } from './scene/ShadowAtlas';
+import { LightViewAtlas } from './scene/LightViewAtlas';
 import { PbrTablesResolver } from './material/pbr/PbrTablesResolver';
 import { HemisphereLightSchema } from './scene/HemisphereLightSchema';
 import { RaySceneSchema } from './raytrace/schemas';
@@ -23,7 +23,7 @@ import { VirtualTexturesResolver } from './material/virtual/VirtualTexturesResol
 
 /**
  * Resolvers (fornecedores `{ consumer }`) dos Resources únicos da Camada 3, registrados pela aplicação na cena (sem substituir os da
- * aplicação): `GravityField`, `ParticlePhysics` e o atlas único das sombras (`ShadowAtlas.atlas`: as
+ * aplicação): `GravityField`, `ParticlePhysics` e o atlas único das sombras (`LightViewAtlas.atlas`: as
  * tabelas das vistas e as páginas, spec 013) as tabelas do sombreamento físico (`PbrTables.dfg`, `PbrTables.sampler`, spec 011), a estrutura de raios (`RayScene.info`), o céu físico (`Sky.*`), as nuvens (`CloudLayer.*`, spec 041) e a iluminação global (`GlobalIllumination.*`, spec 033). Os pools (`Camera`, `CameraMatrices`, `WorldTransform`,
  * `Transform`, `Light`, `ShadowMap`, materiais, corpos, colliders, restrições) têm o `PoolResolver` registrado pela C2
  * ao serem criados; o `Time` é registrado pela cena.
@@ -32,13 +32,13 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     new SingletonResolver(GravityField.schema, 'gravity'),
     new SingletonResolver(ParticlePhysics.schema, 'physics'),
     // O atlas único dos mapas de sombra virtuais (spec 013): as tabelas das vistas e as páginas físicas.
-    new SingletonResolver(ShadowAtlas.schema, 'atlas', { name: 'ShadowAtlas.atlas' }),
+    new SingletonResolver(LightViewAtlas.schema, 'atlas', { name: 'LightViewAtlas.atlas' }),
     // Os pedidos de páginas (spec 042, T086): a fatia de agora da série, escrita por quem vai ler a sombra de um ponto.
-    new SingletonResolver(ShadowAtlas.schema, 'requests', { name: 'ShadowAtlas.requests' }),
+    new SingletonResolver(LightViewAtlas.schema, 'requests', { name: 'LightViewAtlas.requests' }),
     // Os reservatórios das vistas de meio (spec 042, R17): o da vista em coluna (o mapa das nuvens visto do sol: as
     // páginas, o registro delas e o trabalho do quadro) e o da vista em intervalos (o mapa da luz pela água).
     ...(['column', 'columnPages', 'columnWork', 'columnArgs', 'intervals'] as const).map(
-        (id) => new SingletonResolver(ShadowAtlas.schema, id, { name: `ShadowAtlas.${id}` }),
+        (id) => new SingletonResolver(LightViewAtlas.schema, id, { name: `LightViewAtlas.${id}` }),
     ),
     // Tabelas do sombreamento físico (spec 011): a DFG e o seu amostrador, lidos pelo avaliador do fechamento.
     new PbrTablesResolver('dfg', 'texture_2d<f32>'),

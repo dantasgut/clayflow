@@ -4,7 +4,7 @@ import type { Resource } from '../../../scene/contracts/Resource';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
-import type { ShadowMediumView } from '../../scene/ShadowAtlas';
+import type { ShadowMediumView } from '../../scene/LightViewAtlas';
 import type { DirectionalLight } from '../../scene/DirectionalLight';
 import {
     lightTransmissionPoint,
@@ -27,14 +27,14 @@ import {
     CLOUD_COVERAGE_RECORD_WORDS,
     CLOUD_COVERAGE_SIDE,
     CLOUD_DETAIL_SIZE,
-    CLOUD_SHADOW_ATLAS,
+    CLOUD_LIGHT_VIEW_ATLAS,
     CLOUD_SHADOW_SLOT_COUNT,
     CLOUD_SHADOW_STRIDE,
     CLOUD_SCATTER_GLOBAL_WORDS,
     CLOUD_SCATTER_HEADER_WORDS,
     CLOUD_SCATTER_PAGE,
     CLOUD_SCATTER_PROBE_WORDS,
-    CLOUD_SHADOW_ATLAS_LAYERS,
+    CLOUD_LIGHT_VIEW_ATLAS_LAYERS,
     CLOUD_SHAPE_SIZE,
     CLOUD_SUN_VOLUME_LEVELS,
     CLOUD_SUN_VOLUME_PAGE_COUNT,
@@ -235,7 +235,7 @@ export interface CloudWindOffsets {
 }
 
 /**
- * Os descritores do reservatório da vista de meio em coluna (o mapa visto do sol por páginas), alocados no `ShadowAtlas`
+ * Os descritores do reservatório da vista de meio em coluna (o mapa visto do sol por páginas), alocados no `LightViewAtlas`
  * da cena (spec 042, R17).
  */
 const CLOUD_COLUMN_DESCRIPTORS: readonly GPUDescriptor[] = [
@@ -249,9 +249,9 @@ const CLOUD_COLUMN_DESCRIPTORS: readonly GPUDescriptor[] = [
         textureShape: {
             format: 'rgba16float',
             dimension: '3d',
-            width: CLOUD_SHADOW_ATLAS,
-            height: CLOUD_SHADOW_ATLAS,
-            depthOrArrayLayers: CLOUD_SHADOW_ATLAS_LAYERS,
+            width: CLOUD_LIGHT_VIEW_ATLAS,
+            height: CLOUD_LIGHT_VIEW_ATLAS,
+            depthOrArrayLayers: CLOUD_LIGHT_VIEW_ATLAS_LAYERS,
             access: 'write-only',
         },
         history: { depth: 1, pages: { tile: [CLOUD_SHADOW_STRIDE, CLOUD_SHADOW_STRIDE] } },
@@ -666,8 +666,8 @@ export class CloudLayer extends Entity<CloudLayerData> implements Resource {
                 upload: 'never',
             },
             target('ambient', 'rgba16float', [2, 1]),
-            // O mapa visto do sol por páginas é uma vista de meio do atlas de sombra da cena (spec 042, R17): o
-            // reservatório dele é declarado em `shadowMediumViews` e alocado no `ShadowAtlas`.
+            // O mapa visto do sol por páginas é uma vista de meio do atlas das vistas da luz da cena (spec 042, R17): o
+            // reservatório dele é declarado em `shadowMediumViews` e alocado no `LightViewAtlas`.
             // O panorama, série por páginas de uma página só (T074): refeito no quadro em que o que ele mostra muda.
             target('panorama', 'rgba16float', q.panorama, {
                 depth: 1,
@@ -840,9 +840,9 @@ export class CloudLayer extends Entity<CloudLayerData> implements Resource {
     }
 
     /**
-     * A vista de meio em coluna da camada no atlas de sombra da cena (spec 042, R17): o mapa visto do sol por páginas —
+     * A vista de meio em coluna da camada no atlas das vistas da luz da cena (spec 042, R17): o mapa visto do sol por páginas —
      * o reservatório (as páginas de `CLOUD_SHADOW_STRIDE`² texels, as refeitas por quadro pela qualidade) e os
-     * descritores dele, que o `ShadowAtlas` declara e a C2 aloca nele (`column`, `columnPages`, `columnWork`,
+     * descritores dele, que o `LightViewAtlas` declara e a C2 aloca nele (`column`, `columnPages`, `columnWork`,
      * `columnArgs`).
      */
     shadowMediumViews(): readonly Omit<ShadowMediumView, 'owner'>[] {

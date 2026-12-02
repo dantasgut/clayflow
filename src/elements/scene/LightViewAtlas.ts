@@ -9,7 +9,7 @@ import { GpuWordSchema } from '../gpu/compute/schemas';
 import {
     SHADOW_MAX_LEVELS,
     SHADOW_PAGE_WORDS,
-    shadowAtlasPages,
+    lightViewAtlasPages,
     shadowTableWords,
     type ShadowMap,
 } from './ShadowMap';
@@ -25,7 +25,7 @@ export const SHADOW_MAX_VIEWS = 16;
  * Páginas físicas por lado do atlas, no máximo: 64² = 4096 páginas — as que as etapas das livres e da alocação percorrem
  * num quadro (`SP_FREE_CHUNK`, `SP_ALLOCATE_CHUNK`) e o que o índice da página suja num par comporta (12 bits).
  */
-export const SHADOW_ATLAS_PAGES_MAX = 64;
+export const LIGHT_VIEW_ATLAS_PAGES_MAX = 64;
 
 /**
  * Páginas desenhadas por quadro, no máximo, entre todas as vistas cujo cache segue (a fila das sujas; o resto fica para
@@ -99,7 +99,7 @@ export interface ShadowMediumView {
     readonly descriptors: readonly GPUDescriptor[];
     /**
      * Quantas luzes direcionais a vista atende, no máximo (um mapa por luz): quem mantém as vistas vivas dá a ela as
-     * primeiras da cena, na ordem de entrada — a mesma regra das vistas dos opacos (`ShadowAtlas.mediumLights`).
+     * primeiras da cena, na ordem de entrada — a mesma regra das vistas dos opacos (`LightViewAtlas.mediumLights`).
      */
     readonly directionalLights?: number;
 }
@@ -118,7 +118,7 @@ export function isShadowMediumSource(r: object): r is ShadowMediumSource {
 const BINDING_SIZE_FLOOR = 134_217_728;
 
 /** As seções do atlas único e dos pedidos (em palavras). */
-export interface ShadowAtlasLayout {
+export interface LightViewAtlasLayout {
     /** Faixas (vistas no máximo). */
     readonly views: number;
     /** Páginas por lado de um nível na faixa (as do maior mapa vivo). */
@@ -138,11 +138,11 @@ export interface ShadowAtlasLayout {
 }
 
 /** As seções do atlas de `views` faixas de `pagesPerLevel` páginas por nível e `atlasPages`² páginas físicas. */
-export function shadowAtlasLayout(
+export function lightViewAtlasLayout(
     views: number,
     pagesPerLevel: number,
     atlasPages: number,
-): ShadowAtlasLayout {
+): LightViewAtlasLayout {
     const stripTableWords = shadowTableWords(pagesPerLevel);
     const stripRequestWords = SHADOW_MAX_LEVELS * pagesPerLevel * pagesPerLevel * 2;
     const pagesBase = views * stripTableWords;
@@ -164,11 +164,11 @@ export function shadowAtlasLayout(
  * @throws RangeError com a vista fora das faixas.
  */
 export function shadowViewBases(
-    layout: ShadowAtlasLayout,
+    layout: LightViewAtlasLayout,
     view: number,
 ): { tableBase: number; requestBase: number } {
     if (!(Number.isInteger(view) && view >= 0 && view < layout.views))
-        throw new RangeError(`ShadowAtlas: vista ${view} fora das ${layout.views} faixas.`);
+        throw new RangeError(`LightViewAtlas: vista ${view} fora das ${layout.views} faixas.`);
     return {
         tableBase: view * layout.stripTableWords,
         requestBase: view * layout.stripRequestWords,
@@ -176,19 +176,19 @@ export function shadowViewBases(
 }
 
 /**
- * Páginas físicas por lado do atlas (spec 013, R7): com uma vista, as de antes (`shadowAtlasPages`: as de um nível, de
+ * Páginas físicas por lado do atlas (spec 013, R7): com uma vista, as de antes (`lightViewAtlasPages`: as de um nível, de
  * 16 a 48); com mais vistas vivas a área cresce com elas (o lado, com a raiz), até o teto `ceiling` (o do perfil) e até
  * o maior lado cujo buffer — as tabelas das `views` faixas e as páginas — cabe numa ligação de storage do adaptador
  * (`maxBindingSize`, bytes). O reservatório é comum: o que uma vista não pede fica para as outras.
  */
-export function shadowAtlasPagesFor(o: {
+export function lightViewAtlasPagesFor(o: {
     readonly pagesPerLevel: number;
     readonly liveViews: number;
     readonly views: number;
     readonly ceiling: number;
     readonly maxBindingSize: number;
 }): number {
-    const one = shadowAtlasPages(o.pagesPerLevel);
+    const one = lightViewAtlasPages(o.pagesPerLevel);
     const wanted = Math.min(o.ceiling, Math.ceil(one * Math.sqrt(Math.max(1, o.liveViews))));
     const tables = o.views * shadowTableWords(o.pagesPerLevel);
     const fit = Math.floor(
@@ -197,11 +197,11 @@ export function shadowAtlasPagesFor(o: {
     return Math.max(1, Math.min(wanted, fit));
 }
 
-/** Opções do `ShadowAtlas`. */
-export interface ShadowAtlasOptions {
+/** Opções do `LightViewAtlas`. */
+export interface LightViewAtlasOptions {
     /** Faixas: vistas de sombra no máximo (1 a `SHADOW_MAX_VIEWS`). Padrão `SHADOW_MAX_VIEWS`. */
     readonly views?: number;
-    /** Teto das páginas físicas por lado (1 a `SHADOW_ATLAS_PAGES_MAX`). Padrão `SHADOW_ATLAS_PAGES_MAX`. */
+    /** Teto das páginas físicas por lado (1 a `LIGHT_VIEW_ATLAS_PAGES_MAX`). Padrão `LIGHT_VIEW_ATLAS_PAGES_MAX`. */
     readonly atlasPagesMax?: number;
     /** O `maxStorageBufferBindingSize` do adaptador (bytes). Padrão: o mínimo do WebGPU. */
     readonly maxBindingSize?: number;
@@ -209,8 +209,8 @@ export interface ShadowAtlasOptions {
     readonly budget?: number;
 }
 
-/** Dado do `ShadowAtlas` (layout de `ShadowAtlas.schema`). */
-export interface ShadowAtlasData {
+/** Dado do `LightViewAtlas` (layout de `LightViewAtlas.schema`). */
+export interface LightViewAtlasData {
     /** Faixas (vistas no máximo). */
     views: number;
     /** Páginas por lado de um nível na faixa. */
@@ -249,10 +249,10 @@ export interface ShadowAtlasData {
  * coluna, a água em intervalos) entram nas vistas vivas com o reservatório que declaram (`assignMedium`) — as páginas
  * delas não disputam as dos opacos — e o orçamento do quadro é lido daqui por tipo (`frameBudget`).
  */
-export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
+export class LightViewAtlas extends Entity<LightViewAtlasData> implements Resource {
     /** As faixas e o reservatório (uniform). */
     static readonly schema = new StructSchema(
-        'ShadowAtlas',
+        'LightViewAtlas',
         {
             views: FieldType.u32,
             pagesPerLevel: FieldType.u32,
@@ -286,14 +286,16 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
     private readonly mediumLit = new Map<object, readonly Light[]>();
     private mediumLightsRevision = 0;
 
-    constructor(options: ShadowAtlasOptions = {}) {
+    constructor(options: LightViewAtlasOptions = {}) {
         super();
         const views = options.views ?? SHADOW_MAX_VIEWS;
-        const ceiling = options.atlasPagesMax ?? SHADOW_ATLAS_PAGES_MAX;
+        const ceiling = options.atlasPagesMax ?? LIGHT_VIEW_ATLAS_PAGES_MAX;
         checkLimits(views, ceiling);
         const budget = options.budget ?? SHADOW_PAGE_BUDGET;
         if (!(Number.isInteger(budget) && budget >= 1))
-            throw new RangeError(`ShadowAtlas: budget ${budget} precisa ser um inteiro positivo.`);
+            throw new RangeError(
+                `LightViewAtlas: budget ${budget} precisa ser um inteiro positivo.`,
+            );
         this.ceiling = ceiling;
         this.maxBindingSize = options.maxBindingSize ?? BINDING_SIZE_FLOOR;
         this.placed = Array.from({ length: views }, () => undefined);
@@ -333,7 +335,7 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
         for (const [name, value] of Object.entries(reservoir))
             if (!(Number.isInteger(value) && value >= 1))
                 throw new RangeError(
-                    `ShadowAtlas: ${name} ${value} precisa ser um inteiro positivo.`,
+                    `LightViewAtlas: ${name} ${value} precisa ser um inteiro positivo.`,
                 );
         const view: ShadowMediumView = { kind, owner, reservoir: { ...reservoir }, descriptors };
         const at = this.media.findIndex((v) => v.kind === kind && v.owner === owner);
@@ -525,20 +527,20 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
         pagesPerLevel: number,
         maps: number,
         live: number,
-    ): Omit<ShadowAtlasData, 'budget'> {
+    ): Omit<LightViewAtlasData, 'budget'> {
         // Sem vista opaca viva (o atlas só com vistas de meio: uma cena só de nuvens), uma página: o reservatório dos
         // opacos cresce quando a primeira luz com sombra entra.
         const atlasPages =
             maps === 0
                 ? 1
-                : shadowAtlasPagesFor({
+                : lightViewAtlasPagesFor({
                       pagesPerLevel,
                       liveViews: maps,
                       views,
                       ceiling: this.ceiling,
                       maxBindingSize: this.maxBindingSize,
                   });
-        const layout = shadowAtlasLayout(views, pagesPerLevel, atlasPages);
+        const layout = lightViewAtlasLayout(views, pagesPerLevel, atlasPages);
         return {
             views,
             pagesPerLevel,
@@ -556,9 +558,9 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
      */
     getDescriptors(): readonly GPUDescriptor[] {
         const { views, pagesPerLevel, atlasPages } = this.rawData;
-        const layout = shadowAtlasLayout(views, pagesPerLevel, atlasPages);
+        const layout = lightViewAtlasLayout(views, pagesPerLevel, atlasPages);
         return [
-            { id: 'params', role: 'uniform', schema: ShadowAtlas.schema },
+            { id: 'params', role: 'uniform', schema: LightViewAtlas.schema },
             {
                 id: 'atlas',
                 role: 'storage-rw',
@@ -595,15 +597,15 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
 /** @throws RangeError com as faixas ou o teto de páginas fora da faixa. */
 function checkLimits(views: number, atlasPagesMax: number): void {
     if (!(Number.isInteger(views) && views >= 1 && views <= SHADOW_MAX_VIEWS))
-        throw new RangeError(`ShadowAtlas: views ${views} fora de 1–${SHADOW_MAX_VIEWS}.`);
+        throw new RangeError(`LightViewAtlas: views ${views} fora de 1–${SHADOW_MAX_VIEWS}.`);
     if (
         !(
             Number.isInteger(atlasPagesMax)
             && atlasPagesMax >= 1
-            && atlasPagesMax <= SHADOW_ATLAS_PAGES_MAX
+            && atlasPagesMax <= LIGHT_VIEW_ATLAS_PAGES_MAX
         )
     )
         throw new RangeError(
-            `ShadowAtlas: atlasPagesMax ${atlasPagesMax} fora de 1–${SHADOW_ATLAS_PAGES_MAX}.`,
+            `LightViewAtlas: atlasPagesMax ${atlasPagesMax} fora de 1–${LIGHT_VIEW_ATLAS_PAGES_MAX}.`,
         );
 }
