@@ -44,6 +44,7 @@ import {
     CloudLayer as CloudLayerClass,
     Sky as SkyClass,
     type Sky,
+    PointLight,
 } from 'clayflow/web';
 import { froxelDepth, nextGpuFrame, readBuffer, settleFrames } from './support/extensionScenes';
 import {
@@ -2011,6 +2012,62 @@ async function caseOvercastStratus(): Promise<void> {
     finish(s);
 }
 
+/**
+ * As fontes locais nas nuvens (spec 042, T064): um encoberto de estratos de noite (o sol quase apagado) visto de baixo,
+ * com uma luz pontual sob a camada — a luz da nuvem acima dela cresce na proporção da intensidade (± 5 %), cai com a
+ * distância da fonte à base (perto do inverso do quadrado) e some com a fonte apagada.
+ */
+async function caseLocalLight(): Promise<void> {
+    const measure = async (height: number, intensity: number): Promise<number> => {
+        const s = await cloudScene({
+            width: 160,
+            height: 160,
+            sunElevation: 30,
+            sunLux: 0.001,
+            clouds: { coverage: 1, type: 0, base: 600, top: 1400, wind: [0, 0] },
+            eye: [0, 2, 0],
+            target: [0, 900, 1],
+            fov: Math.PI / 6,
+        });
+        if (intensity > 0)
+            s.app.world.insert(
+                new PointLight({ position: [0, height, 0, 1], intensity, range: 0 }),
+            );
+        await settleFrames(s.app, 60);
+        const v = await cloudView(s);
+        let sum = 0;
+        let n = 0;
+        for (let y = v.height / 2 - 12; y < v.height / 2 + 12; y++)
+            for (let x = v.width / 2 - 12; x < v.width / 2 + 12; x++) {
+                sum += v.data[(y * v.width + x) * 4 + 1]!;
+                n++;
+            }
+        finish(s);
+        return sum / n;
+    };
+    const off = await measure(300, 0);
+    const one = await measure(300, 1e8);
+    const two = await measure(300, 2e8);
+    const far = await measure(0, 1e8);
+    const linear = (two - off) / (one - off);
+    const falloff = (one - off) / (far - off);
+    log(
+        `local-light: a nuvem acima da fonte — apagada ${off.toExponential(2)}, 1e8 cd a 300 m da base ${one.toFixed(3)}, 2e8 cd ${two.toFixed(3)} (× ${linear.toFixed(3)}), a 600 m ${far.toFixed(3)} (× ${falloff.toFixed(2)} de perto para longe; o inverso do quadrado dá 4)`,
+    );
+    check(
+        one > 100 * Math.max(off, 1e-9),
+        `local-light: a fonte não ilumina a nuvem (${one} contra ${off})`,
+    );
+    check(
+        Math.abs(linear - 2) <= 0.1,
+        `local-light: a luz × ${linear.toFixed(3)} com a intensidade × 2`,
+    );
+    check(
+        falloff >= 3 && falloff <= 5,
+        `local-light: a queda com a distância × ${falloff.toFixed(2)}`,
+    );
+}
+
 async function caseCoverageMask(): Promise<void> {
     // Um mapa de cobertura (função WGSL do usuário) com a metade x > 0 vazia: nenhuma nuvem ali (US2 cenário 3).
     const code = /* wgsl */ `fn coverage_fn(xz: vec2f, time: f32, data: CoverageFnParams) -> vec3f {
@@ -3875,6 +3932,7 @@ const CASES: Record<string, () => Promise<void>> = {
     'beam-gap': caseBeamGap,
     'overcast-stratus': caseOvercastStratus,
     'coverage-mask': caseCoverageMask,
+    'local-light': caseLocalLight,
     wind: caseWind,
     'wind-wrap': caseWindWrap,
     'user-graph': caseUserGraph,

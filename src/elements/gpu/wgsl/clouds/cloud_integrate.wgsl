@@ -78,6 +78,7 @@ fn cloud_integrate(o: vec3f, d: vec3f, t_max: f32, steps: u32, light_steps: u32,
     let base = cloud_layer_thickness() / 64.0;
     let floor_step = occupied / f32(n);
     let cos_theta = dot(d, sky_sun_direction());
+    cloud_light_view = d;
     // A grade dos passos deslocada de `jitter` passo para trás da entrada da casca (com o primeiro passo começando em
     // `entrada + jitter·passo`, o trecho antes dele nunca era amostrado). Fora da casca a densidade é zero.
     var t = segs.x - (1.0 - jitter) * max(base, floor_step);

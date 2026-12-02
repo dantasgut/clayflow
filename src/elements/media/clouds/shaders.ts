@@ -1,3 +1,4 @@
+import { mediumLight } from '../../scene/lightSource/mediumLight';
 import { POINT_PARAMS, wgslPoint } from '../../../scene/shaders/WgslPoint';
 import type { BindablePoint } from '../../../scene/shaders/bindPoints';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
@@ -885,6 +886,8 @@ export const cloudLight = wgslModule({
     source: cloudLightSource,
     requires: [
         skySun,
+        mediumLight,
+        random,
         cloudCommon,
         cloudDensity,
         cloudPhase,

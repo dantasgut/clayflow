@@ -169,7 +169,7 @@ fn refraction_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, state: 
         // Uma fonte escolhida pela regra comum (`medium_light`), a de área por um ponto sorteado dela.
         let turn = vec2f(refraction_random(state), refraction_random(state));
         sum += w * medium_light(x, d, phase, refraction.light_count, 0u, turn, 1u,
-            u32(refraction_random(state) * 16777216.0));
+            u32(refraction_random(state) * 16777216.0), false);
     }
     return sum / f32(REFRACTION_SCATTER_STEPS);
 }
@@ -190,7 +190,7 @@ fn refraction_fog_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, sta
     refraction_scatter_medium = m;
     let turn = vec2f(refraction_random(state), refraction_random(state));
     return s.weight * medium_light(s.position, d, s.phase, refraction.light_count, 0u, turn, 1u,
-        u32(refraction_random(state) * 16777216.0));
+        u32(refraction_random(state) * 16777216.0), false);
 }
 
 /** Alcance do trecho que escapa para a névoa dos caminhos depois da primeira interface. */

@@ -374,7 +374,9 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
             // Do kernel: a célula do pivô (zw).
             sunPages: [shadowMap.budget, shadowMap.signature, 0, 0],
             // Do kernel: o quadro do relógio (z).
-            march: [q.steps, q.lightSteps, 0, 0],
+            // As luzes do pool quando há fonte local (pontual, de foco, de área) na cena — 0 sem nenhuma: a marcha só
+            // paga pela luz delas quando existem (spec 042, T064).
+            march: [q.steps, q.lightSteps, 0, this.localLights()],
             flags: [
                 valid ? 1 : 0,
                 shapeSlot,
@@ -472,6 +474,15 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
      * tempo (T074; FNV-1a): o conteúdo do mapa visto do sol, a luz das gotículas (o albedo, o diâmetro), a qualidade e a
      * atmosfera sem a direção do sol. Outra assinatura, a página caminha e o panorama é refeito.
      */
+    /** Os slots usados do pool `Light` quando a cena tem ao menos uma fonte local acesa; 0 sem nenhuma. */
+    private localLights(): number {
+        for (const id of this.world.queryBySchemaName(Light.schema.name))
+            for (const r of this.world.resourcesOf(id))
+                if (r instanceof Light && r.data.kind !== 0 && r.data.intensity > 0)
+                    return this.resources.poolCount(Light.schema.name);
+        return 0;
+    }
+
     private scatterSignature(cloud: CloudLayer, sky: Sky, shadow: number): number {
         const d = cloud.data;
         const s = sky.data;

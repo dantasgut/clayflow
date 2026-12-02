@@ -91,7 +91,7 @@ fn froxel_inject_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
         froxel_known_visibility = medium.visibility;
         let turn = fract(jitter.xy * vec2f(7.0, 11.0) + jitter.z);
         incoming += medium_light(p, ray, medium_phase_of_hg(g), froxels.counts.y, 0xFFFFFFFFu, turn, FROXEL_SOURCE_SIDE,
-            0u);
+            0u, false);
         scattered += sigma_s * incoming + emission;
     }
     textureStore(froxel_current_out, cell, vec4f(scattered, sigma_t));

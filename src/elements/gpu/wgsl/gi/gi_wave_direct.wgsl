@@ -57,7 +57,7 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
                 let h = pcg_hash(seed + k);
                 let turn = vec2f(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
                 scattered += vec4f(sc.weight * medium_light(sc.position, dir, sc.phase, gi.counts.x, RAY_EXACT_LIGHTS,
-                    turn, 1u, seed + k), 0.0);
+                    turn, 1u, seed + k, false), 0.0);
                 albedo += sc.albedo * m;
                 mass += m;
             }

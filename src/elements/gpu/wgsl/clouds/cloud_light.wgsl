@@ -9,10 +9,63 @@
 // pelo ponto `cloud_sample_light`) e o passe da luz das amostras da marcha da tela (`cloud_light_samples.wgsl`).
 // Espelho da luz de `marchCloud` em `cloudModel.ts`.
 // Requer: cloud_common, cloud_sun, cloud_density, cloud_phase, cloud_shadow_lookup, cloud_scatter_lookup,
-// cloud_sun_rest, cloud_sun_volume_lookup, sky_query, clouds, cloud_ambient_tex.
+// cloud_sun_rest, cloud_sun_volume_lookup, sky_query, clouds, cloud_ambient_tex, medium_light, random.
 
 const CLOUD_MAX_LIGHT_STEPS: u32 = 6u;
 const CLOUD_MAX_OCTAVES: u32 = 3u;
+
+/**
+ * A direção de quem vê o ponto da marcha (da câmera para ele) e os passos de luz do ponto: o que a luz das fontes locais
+ * usa (`cloud_local_light`); quem marcha os grava antes de pedir a luz do ponto.
+ */
+var<private> cloud_light_view: vec3f = vec3f(0.0, 0.0, 1.0);
+var<private> cloud_local_steps: u32 = 0u;
+
+/**
+ * A sombra da nuvem para a luz de uma fonte local (spec 042, T064; a sombra de `medium_light`): a profundidade ótica do
+ * ponto até a fonte pelo cone curto de passos crescentes (o do sol, parado na fonte) e, com ela, o feixe direto mais
+ * as oitavas do espalhamento múltiplo (a energia de cada uma pela atenuação dela; a anisotropia das oitavas não entra).
+ */
+fn medium_light_visibility(i: u32, p: vec3f, l: vec3f, dist: f32) -> vec3f {
+    let base = cloud_layer_thickness() / 48.0;
+    let n = min(cloud_local_steps, CLOUD_MAX_LIGHT_STEPS);
+    var rho = 0.0;
+    var t = 0.0;
+    for (var k = 0u; k < CLOUD_MAX_LIGHT_STEPS; k++) {
+        if (k >= n) { break; }
+        let len = min(base * 0.5 * pow(1.5, f32(k)), dist - t);
+        if (len <= 0.0) { break; }
+        rho += cloud_density(p + l * (t + 0.5 * len), true) * len;
+        t += len;
+    }
+    let tau = rho * clouds.layer.z;
+    let o = clouds.octaves;
+    let count = min(u32(o.x), CLOUD_MAX_OCTAVES);
+    var v = exp(-(1.0 - clouds.layer.w * clouds.phaseCut.y) * tau);
+    var energy = o.z;
+    var attenuation = o.y;
+    for (var k = 1u; k < CLOUD_MAX_OCTAVES; k++) {
+        if (k >= count) { break; }
+        v += energy * exp(-attenuation * tau);
+        energy *= o.z;
+        attenuation *= o.y;
+    }
+    return vec3f(v);
+}
+
+/**
+ * A luz das fontes locais (pontual, de foco, de área) espalhada em `p` para quem vê (spec 042, T064), pela regra comum
+ * (`medium_light`): uma fonte escolhida por ponto (o teto: `RAY_LIGHT_CANDIDATES` candidatas e uma sombra), a fase das
+ * gotículas e a sombra da nuvem até ela. Sem fonte local na cena (`clouds.march.w` = 0), nada — e nenhum custo.
+ */
+fn cloud_local_light(p: vec3f) -> vec3f {
+    if (clouds.march.w == 0u) { return vec3f(0.0); }
+    let phase = MediumPhase(MEDIUM_PHASE_DRAINE, clouds.phase.x, clouds.phase.y, clouds.phase.z, clouds.phase.w);
+    let h = pcg_hash(bitcast<u32>(p.x) ^ (bitcast<u32>(p.y) * 0x9E3779B9u) ^ (bitcast<u32>(p.z) * 0x85EBCA6Bu)
+        ^ (clouds.march.z * 0xC2B2AE35u));
+    let turn = vec2f(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
+    return medium_light(p, cloud_light_view, phase, clouds.march.w, 0u, turn, 1u, h, true);
+}
 
 /**
  * Profundidade ótica da nuvem de `p` até o sol: o cone curto; do fim dele, o pedaço do trecho do mapa até o nó do lado
@@ -99,11 +152,12 @@ fn cloud_ambient_local(p: vec3f, tau_sun: f32, occ: f32) -> vec3f {
 }
 
 /**
- * Luz espalhada para a câmera em `p` por unidade de profundidade ótica (o sol e o ambiente; × a extinção, a luz por
+ * Luz espalhada para a câmera em `p` por unidade de profundidade ótica (o sol, o ambiente e as fontes locais; × a extinção, a luz por
  * unidade de comprimento). `occ` é a coluna do ambiente local (`cloud_ambient_occlusion`); a pegada do pixel da marcha no
  * ponto vem em `cloud_light_footprint`.
  */
 fn cloud_radiance(p: vec3f, cos_theta: f32, light_steps: u32, occ: f32) -> vec3f {
+    cloud_local_steps = light_steps;
     let tau = cloud_sun_depth(p, light_steps);
     let o = clouds.octaves;
     let count = min(u32(o.x), CLOUD_MAX_OCTAVES);
@@ -126,7 +180,7 @@ fn cloud_radiance(p: vec3f, cos_theta: f32, light_steps: u32, occ: f32) -> vec3f
     let atm = cloud_sun_atmosphere(p);
     let sun = sky_sun_illuminance() * atm;
     let multiple = cloud_scatter_light(p, s * sun + cloud_ambient_local(p, tau, occ), atm);
-    return clouds.layer.w * (single * sun + multiple);
+    return clouds.layer.w * (single * sun + multiple + cloud_local_light(p));
 }
 
 /**

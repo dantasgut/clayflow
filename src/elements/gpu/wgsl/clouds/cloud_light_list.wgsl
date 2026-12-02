@@ -54,6 +54,7 @@ fn cloud_light_flush() {
             if (k >= n) { break; }
             let s = cloud_light_pending[k];
             cloud_light_footprint = s.x * cloud_light_pixel;
+            cloud_light_view = cloud_light_dir;
             cloud_light_unlisted += s.y * cloud_radiance(
                 cloud_light_origin + cloud_light_dir * s.x,
                 cos_theta,
