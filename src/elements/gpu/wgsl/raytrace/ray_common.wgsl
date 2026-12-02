@@ -21,6 +21,11 @@ const RAY_BLAS_WORDS: u32 = 2u;
 const RAY_INSTANCE_WORDS: u32 = 11u;
 /** Marca da instância (`ids.w`): o material não projeta sombra — os raios de sombra passam por ela (spec 042, T084). */
 const RAY_INSTANCE_NO_SHADOW: u32 = 0x20000000u;
+/**
+ * Marca da instância (`ids.w`): só tapa luz — os raios de sombra a atingem, os outros passam por ela (spec 042, T084: o
+ * arame com `castsShadow`, que projeta como a malha cheia e não é uma superfície para o reflexo nem para a refração).
+ */
+const RAY_INSTANCE_SHADOW_ONLY: u32 = 0x10000000u;
 /** Distância de "sem acerto". */
 const RAY_MISS: f32 = 3.0e38;
 

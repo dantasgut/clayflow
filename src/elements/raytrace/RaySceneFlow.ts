@@ -250,11 +250,17 @@ const MATERIAL_CONSTANT = 0x40000000;
  * raios de sombra passam por elas, os outros as atingem.
  */
 const MATERIAL_NO_SHADOW = 0x20000000;
+/**
+ * Bit das instâncias que só tapam luz (o `RAY_INSTANCE_SHADOW_ONLY` do WGSL): o material desenhado como linhas com
+ * `castsShadow` — os raios de sombra as atingem como a malha cheia (o que as páginas desenham), os outros passam.
+ */
+const MATERIAL_SHADOW_ONLY = 0x10000000;
 /** As marcas da instância de uma malha com o material `material` (lidas na inserção, como os grupos de desenho). */
 function materialMarks(material: Material): number {
     return (
         ((material instanceof StandardMaterial ? MATERIAL_STANDARD : 0)
-            | (material.castsShadow ? 0 : MATERIAL_NO_SHADOW))
+            | (material.castsShadow ? 0 : MATERIAL_NO_SHADOW)
+            | (material.topology === 'triangle-list' ? 0 : MATERIAL_SHADOW_ONLY))
         >>> 0
     );
 }
@@ -655,10 +661,13 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         for (const entry of added) {
             const geometry = entry.get(Geometry);
             // Só triângulos indexados desenhados como triângulos entram (nuvens de pontos e arames não são superfícies;
-            // a malha desenhada como sprites ou linhas pelo material também não — a esfera de sprites não é uma bola).
+            // a malha desenhada como sprites pelo material também não — a esfera de sprites não é uma bola). O arame com
+            // `castsShadow` entra só para os raios de sombra, como a malha cheia que as páginas desenham (T084).
+            const material = entry.get(Material);
+            const shadowOnly = material.topology === 'line-list' && material.castsShadow;
             if (
                 geometry.indexCount < 3
-                || entry.get(Material).topology !== 'triangle-list'
+                || (material.topology !== 'triangle-list' && !shadowOnly)
                 || this.blasOf.has(entry.entityId)
             )
                 continue;

@@ -128,6 +128,7 @@ fn ray_scene_trace(origin: vec3f, dir: vec3f, t_max: f32, first: bool, exclude: 
             let ids = ray_instance_ids_at(iw);
             if (ids.z == RAY_KIND_VOLUME || right == exclude) { continue; }
             if (first && (ids.w & RAY_INSTANCE_NO_SHADOW) != 0u) { continue; }
+            if (!first && (ids.w & RAY_INSTANCE_SHADOW_ONLY) != 0u) { continue; }
             let bw = ray_scene_info.blasFirst + ids.x * RAY_BLAS_WORDS;
             let to_object = ray_instance_to_object_at(iw);
             let o = (to_object * vec4f(origin, 1.0)).xyz;

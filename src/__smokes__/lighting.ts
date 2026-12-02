@@ -63,6 +63,7 @@ import {
     StandardMaterial,
     SurfaceFunction,
     Transform,
+    WireframeMaterial,
 } from 'clayflow/web';
 import { capture, nextGpuFrame, settle } from './support/extensionScenes';
 import { hdrAt, readHdrTexture, temporalVariance, type HdrImage } from './support/imageMeasures';
@@ -1167,7 +1168,12 @@ async function caseRectShadow(): Promise<void> {
      * `over`: quatro luzes de área com sombra (quase apagadas, longe) entram antes e ocupam os canais do filtro — a luz
      * medida fica além do teto e a sombra dela é a de um raio por pixel e por quadro; devolve a média de `frames` quadros.
      */
-    const shot = async (castShadow: boolean, over = false, frames = 1): Promise<HdrImage> => {
+    const shot = async (
+        castShadow: boolean,
+        over = false,
+        frames = 1,
+        wire = false,
+    ): Promise<HdrImage> => {
         const { app, canvas } = await createApp(W, H);
         noAmbient(app);
         topCamera(app, height);
@@ -1184,10 +1190,15 @@ async function caseRectShadow(): Promise<void> {
                         castShadow: true,
                     }),
                 );
-        // O anteparo: uma placa fina com a borda em x = `edge`.
+        // O anteparo: uma placa fina com a borda em x = `edge`. `wire`: desenhada em arame com `castsShadow` — tapa a
+        // luz como a placa cheia (spec 042, T084: nos raios de sombra também).
+        const plate = wire
+            ? new WireframeMaterial({ color: [0, 0, 0, 1] })
+            : new StandardMaterial({ albedo: [0, 0, 0, 1] });
+        if (wire) plate.castsShadow = true;
         app.world.insert(
             new BoxGeometry({ size: [4, 0.01, 4] })
-                .add(new StandardMaterial({ albedo: [0, 0, 0, 1] }))
+                .add(plate)
                 .add(new Transform({ position: [edge - 2, screenY, 0, 1] })),
         );
         app.world.insert(
@@ -1222,6 +1233,7 @@ async function caseRectShadow(): Promise<void> {
     const lit = await shot(false);
     const shadowed = await shot(true);
     const beyond = await shot(true, true, 48);
+    const wired = await shot(true, false, 1, true);
     const row = Math.floor(H / 2);
     let worst = 0;
     let at = 0;
@@ -1291,6 +1303,25 @@ async function caseRectShadow(): Promise<void> {
     }
     log(
         `rect-shadow: a luz além do teto de canais — a fração visível em ${bands} faixas difere até ${(100 * worstBeyond).toFixed(2)} % da sombra filtrada`,
+    );
+    // O anteparo em arame com `castsShadow`: a mesma penumbra da placa cheia.
+    let worstWire = 0;
+    for (let px = 0; px < W; px++) {
+        const x = topWorldX(px, height, W, H);
+        if (x < edge + 0.03 || x > 1.15) continue;
+        const base = hdrAt(lit, px, row)[0];
+        if (base <= 1e-6) continue;
+        worstWire = Math.max(
+            worstWire,
+            Math.abs(hdrAt(wired, px, row)[0] - hdrAt(shadowed, px, row)[0]) / base,
+        );
+    }
+    log(
+        `rect-shadow: o anteparo em arame com castsShadow — a fração visível difere até ${(100 * worstWire).toFixed(2)} % da do anteparo cheio`,
+    );
+    check(
+        worstWire <= 0.03,
+        `rect-shadow: a sombra do arame difere ${(100 * worstWire).toFixed(2)} % da da placa cheia (≤ 3 %)`,
     );
     check(bands >= 8, `rect-shadow: só ${bands} faixas medidas na luz além do teto`);
     check(
