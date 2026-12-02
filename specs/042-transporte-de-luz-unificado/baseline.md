@@ -115,3 +115,9 @@ formato** = o teto está na escrita de um alvo meio-float (65 504) ou num sinal 
 Cinco cortam energia no transporte e entram na T058: a emissão no fechamento, os pesos dos fins de caminho (saem com
 a T048, em palavras de 32 bits), o empacotamento das sondas da GI, a conversão do mapa de ambiente e o primeiro teto
 da subsuperfície. Só o disco do sol tem a energia acima do teto guardada à parte.
+
+**Depois da T058 (2026-12-01)**: a emissão do fechamento não tem mais teto (o do formato fica na escrita da cor da
+cena); a luz dos nós do registro dos fins é guardada com escala (até 60 000²) e os pesos seguem em meia precisão,
+por serem frações do caminho; a imagem do mundo acima de 65 504 é guardada dividida por uma escala que a leitura
+devolve; o primeiro teto da subsuperfície saiu. O empacotamento das sondas da GI fica como limite do formato: os
+mapas são copiados para atlas `rgba16float` lidos com filtro, e um valor com escala à parte não se filtra.
