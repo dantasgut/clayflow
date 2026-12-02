@@ -1,3 +1,4 @@
+import { mediumLight } from '../scene/lightSource/mediumLight';
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
 import { slot } from '../../scene/flows/slots';
 import { wgslResource, type WgslResource } from '../../scene/shaders/WgslResource';
@@ -443,6 +444,7 @@ export const froxelInject = wgslModule({
         activeCameraResource,
         constants,
         mediumPhase,
+        mediumLight,
         WORKGROUP_SIZE.module,
         mediaCommon,
         mediaVolumes,

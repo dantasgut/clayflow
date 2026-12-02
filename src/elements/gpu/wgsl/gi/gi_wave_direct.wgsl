@@ -17,33 +17,14 @@
 const GI_SCATTER_SAMPLES: u32 = 1u;
 
 /**
- * A luz das fontes que chega ao ponto `p` do meio e é espalhada para a origem do raio de direção `dir` (a fase
- * `phase` do meio no ponto): cada fonte com o raio de sombra pela estrutura de raios e o meio até ela; acima de `RAY_EXACT_LIGHTS` luzes, uma
- * sorteada (vezes a contagem, sem viés).
+ * A sombra da luz das fontes no meio (`medium_light`): pela estrutura de raios; a luz declarada sem sombra não a tem aqui
+ * também (spec 042, T084).
  */
-fn gi_scatter_lights(p: vec3f, dir: vec3f, phase: MediumPhase, seed: u32) -> vec3f {
-    let count = min(min(gi.counts.x, arrayLength(&lights)), LIGHT_LIMIT);
-    if (count == 0u) { return vec3f(0.0); }
-    var first = 0u;
-    var n = count;
-    var scale = 1.0;
-    if (count > RAY_EXACT_LIGHTS) {
-        first = pcg_hash(seed ^ 0x5bd1e995u) % count;
-        n = 1u;
-        scale = f32(count);
+fn medium_light_visibility(i: u32, p: vec3f, l: vec3f, dist: f32) -> vec3f {
+    if (lights[i].castShadow != 0u && ray_scene_trace(p, l, min(dist, 1e6), true, NONE).instance != NONE) {
+        return vec3f(0.0);
     }
-    var sum = vec3f(0.0);
-    for (var k = 0u; k < n; k++) {
-        let i = (first + k) % count;
-        let inc = light_incoming(lights[i], p);
-        if (all(inc.radiance <= vec3f(0.0))) { continue; }
-        // A luz declarada sem sombra não a tem aqui também (spec 042, T084).
-        if (lights[i].castShadow != 0u && ray_scene_trace(p, inc.l, min(inc.dist, 1e6), true, NONE).instance != NONE) {
-            continue;
-        }
-        sum += inc.radiance * light_transmission(i, p) * medium_phase(phase, dot(inc.l, dir));
-    }
-    return sum * scale;
+    return vec3f(1.0);
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -71,7 +52,12 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
                 let sc = ray_volume_scatter(trace.xyz, dir, seg, (f32(k) + shift) / f32(GI_SCATTER_SAMPLES));
                 let m = sc.weight.r + sc.weight.g + sc.weight.b;
                 if (m <= 0.0) { continue; }
-                scattered += vec4f(sc.weight * gi_scatter_lights(sc.position, dir, sc.phase, seed + k), 0.0);
+                // A luz das fontes no ponto (`medium_light`): até `RAY_EXACT_LIGHTS` todas, acima uma escolhida; a de área
+                // por um ponto sorteado dela.
+                let h = pcg_hash(seed + k);
+                let turn = vec2f(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
+                scattered += vec4f(sc.weight * medium_light(sc.position, dir, sc.phase, gi.counts.x, RAY_EXACT_LIGHTS,
+                    turn, 1u, seed + k), 0.0);
                 albedo += sc.albedo * m;
                 mass += m;
             }

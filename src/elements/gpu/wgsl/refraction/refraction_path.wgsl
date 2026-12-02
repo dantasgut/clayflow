@@ -103,15 +103,14 @@ fn refraction_shade(c: Closure, hit: RayHit, v: vec3f, seed: u32) -> vec4f {
 const REFRACTION_SCATTER_STEPS: u32 = 4u;
 
 /**
- * A luz da fonte `i` que chega ao ponto `x` dentro do meio `m` (rgb), vinda pela direção `l`: a dela (`light_incoming`)
- * pela transmitância das contribuições da cena (`light_transmission`: a atmosfera, a água do campo dos fluidos) e pela
- * sombra; quando o meio é o de uma malha, pela superfície dela que o raio da luz cruza — o Fresnel exato na entrada da
+ * A fração da luz da fonte `i` que chega ao ponto `x` dentro do meio `m` (rgb), vinda pela direção `l` — a sombra, para
+ * a luz das fontes no meio (`medium_light`, que leva a luz da fonte e o `light_transmission`); quando o meio é o de uma
+ * malha, pela superfície dela que o raio da luz cruza — o Fresnel exato na entrada da
  * luz e a extinção do meio até lá. Em linha reta, como a luz das fontes pela água do campo (`field_light_through`): o
  * desvio da luz na superfície (o foco) é o das cáusticas, que o corrigem nas superfícies, não no meio.
  */
-fn refraction_light_in_medium(i: u32, x: vec3f, m: RefractionMedium, l: vec3f, dist: f32, radiance: vec3f) -> vec3f {
-    var e = radiance * light_transmission(i, x);
-    if (all(e <= vec3f(0.0))) { return vec3f(0.0); }
+fn refraction_light_through(i: u32, x: vec3f, m: RefractionMedium, l: vec3f, dist: f32) -> vec3f {
+    var e = vec3f(1.0);
     var start = x;
     var left = min(dist, 1e6);
     if (m.instance != NONE && !refraction_is_volume(m.instance)) {
@@ -129,6 +128,14 @@ fn refraction_light_in_medium(i: u32, x: vec3f, m: RefractionMedium, l: vec3f, d
         return vec3f(0.0);
     }
     return e;
+}
+
+/** O meio do trecho cuja luz espalhada se calcula (`refraction_inscatter`, `refraction_fog_inscatter`). */
+var<private> refraction_scatter_medium: RefractionMedium;
+
+/** A sombra da luz das fontes no meio (`medium_light`): a luz até o ponto pelo meio do trecho. */
+fn medium_light_visibility(i: u32, p: vec3f, l: vec3f, dist: f32) -> vec3f {
+    return refraction_light_through(i, p, refraction_scatter_medium, l, dist);
 }
 
 /**
@@ -150,6 +157,8 @@ fn refraction_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, state: 
     let span = min(t, REFRACTION_FAR);
     let uniform = sigma * span < 1e-4;
     let mass = select((1.0 - exp(-sigma * span)) / max(sigma, 1e-30), span, uniform);
+    refraction_scatter_medium = m;
+    let phase = medium_phase_of_hg(refraction_medium_anisotropy(m));
     var sum = vec3f(0.0);
     for (var k = 0u; k < REFRACTION_SCATTER_STEPS; k++) {
         let u = (f32(k) + refraction_random(state)) / f32(REFRACTION_SCATTER_STEPS);
@@ -157,11 +166,10 @@ fn refraction_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, state: 
         // σs e^(−σt s) / pdf(s), pdf = e^(−σ s) / mass.
         let w = scatter * exp(-(ext - vec3f(select(sigma, 0.0, uniform))) * s) * mass;
         let x = o + d * s;
-        let i = min(u32(refraction_random(state) * f32(count)), count - 1u);
-        let inc = light_incoming(lights[i], x);
-        if (all(inc.radiance <= vec3f(0.0))) { continue; }
-        let light = refraction_light_in_medium(i, x, m, inc.l, inc.dist, inc.radiance);
-        sum += w * light * (medium_phase_hg(dot(inc.l, d), refraction_medium_anisotropy(m)) * f32(count));
+        // Uma fonte escolhida pela regra comum (`medium_light`), a de área por um ponto sorteado dela.
+        let turn = vec2f(refraction_random(state), refraction_random(state));
+        sum += w * medium_light(x, d, phase, refraction.light_count, 0u, turn, 1u,
+            u32(refraction_random(state) * 16777216.0));
     }
     return sum / f32(REFRACTION_SCATTER_STEPS);
 }
@@ -179,11 +187,10 @@ fn refraction_fog_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, sta
     if (count == 0u || t <= 0.0) { return vec3f(0.0); }
     let s = ray_volume_scatter(o, d, t, refraction_random(state));
     if (all(s.weight <= vec3f(0.0))) { return vec3f(0.0); }
-    let i = min(u32(refraction_random(state) * f32(count)), count - 1u);
-    let inc = light_incoming(lights[i], s.position);
-    if (all(inc.radiance <= vec3f(0.0))) { return vec3f(0.0); }
-    let light = refraction_light_in_medium(i, s.position, m, inc.l, inc.dist, inc.radiance);
-    return s.weight * light * (medium_phase(s.phase, dot(inc.l, d)) * f32(count));
+    refraction_scatter_medium = m;
+    let turn = vec2f(refraction_random(state), refraction_random(state));
+    return s.weight * medium_light(s.position, d, s.phase, refraction.light_count, 0u, turn, 1u,
+        u32(refraction_random(state) * 16777216.0));
 }
 
 /** Alcance do trecho que escapa para a névoa dos caminhos depois da primeira interface. */

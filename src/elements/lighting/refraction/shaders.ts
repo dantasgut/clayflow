@@ -1,3 +1,4 @@
+import { mediumLight } from '../../scene/lightSource/mediumLight';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { slot } from '../../../scene/flows/slots';
 import { pagedSeriesArena } from '../../../scene/shaders/poolArena';
@@ -447,6 +448,7 @@ export const refractionPath = wgslModule({
     requires: [
         random,
         mediumPhase,
+        mediumLight,
         color,
         NONE.module,
         REFRACTION_MAX_MEDIA.module,

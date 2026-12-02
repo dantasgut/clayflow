@@ -1,3 +1,4 @@
+import { mediumLight } from '../scene/lightSource/mediumLight';
 import { wgslModule } from '../../scene/shaders/WgslModule';
 import {
     wgslResource,
@@ -424,6 +425,7 @@ export const giWaveDirect = wgslModule({
     requires: [
         random,
         mediumPhase,
+        mediumLight,
         WORKGROUP_SIZE.module,
         NONE.module,
         R.params,
