@@ -33,6 +33,8 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     new SingletonResolver(ParticlePhysics.schema, 'physics'),
     // O atlas único dos mapas de sombra virtuais (spec 013): as tabelas das vistas e as páginas físicas.
     new SingletonResolver(ShadowAtlas.schema, 'atlas', { name: 'ShadowAtlas.atlas' }),
+    // Os pedidos de páginas (spec 042, T086): a fatia de agora da série, escrita por quem vai ler a sombra de um ponto.
+    new SingletonResolver(ShadowAtlas.schema, 'requests', { name: 'ShadowAtlas.requests' }),
     // Os reservatórios das vistas de meio (spec 042, R17): o da vista em coluna (o mapa das nuvens visto do sol: as
     // páginas, o registro delas e o trabalho do quadro) e o da vista em intervalos (o mapa da luz pela água).
     ...(['column', 'columnPages', 'columnWork', 'columnArgs', 'intervals'] as const).map(

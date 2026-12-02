@@ -164,17 +164,26 @@ fn sv_level(m: ShadowMatrix, q: vec2f) -> u32 {
 }
 
 /**
- * Nível do ponto do mundo `world` (`l` = `sv_light` dele). Na vista ortográfica, `sv_level`. Na em perspectiva, pela
- * resolução na tela: o mais fino cujo texel, no ponto, não é menor que o pixel da câmera lá (`m.eye`: a posição da
- * câmera e, em w, o tamanho do pixel da câmera ortográfica; `m.pixel`: o ângulo de um pixel da câmera em perspectiva) —
- * o texel da sombra perto do pixel da tela.
+ * Nível pela largura de quem pergunta (spec 042, T086): o mais fino cujo texel, no ponto `l` (`sv_light` dele), não é
+ * menor que `footprint` (m) — a largura do cone de um raio no ponto, ou a do pixel da câmera. Na vista ortográfica,
+ * nunca abaixo do nível cuja janela contém o ponto (`sv_level`).
+ */
+fn sv_level_for(m: ShadowMatrix, l: vec3f, footprint: f32) -> u32 {
+    let texel = sv_texel(m, 0u) * sv_metres(m, l.z);
+    let k = u32(clamp(floor(log2(max(footprint / max(texel, 1.0e-12), 1.0))), 0.0, f32(max(sv_levels(m), 1u) - 1u)));
+    if (m.kind == 0u) { return max(k, sv_level(m, l.xy)); }
+    return k;
+}
+
+/**
+ * Nível do ponto do mundo `world` (`l` = `sv_light` dele) para a câmera. Na vista ortográfica, `sv_level`. Na em
+ * perspectiva, pela resolução na tela (`sv_level_for` com o pixel da câmera no ponto — `m.eye`: a posição da câmera e,
+ * em w, o tamanho do pixel da câmera ortográfica; `m.pixel`: o ângulo de um pixel da câmera em perspectiva): o texel
+ * da sombra perto do pixel da tela.
  */
 fn sv_level_at(m: ShadowMatrix, world: vec3f, l: vec3f) -> u32 {
     if (m.kind == 0u) { return sv_level(m, l.xy); }
-    let footprint = m.eye.w + distance(world, m.eye.xyz) * m.pixel;
-    let texel = sv_texel(m, 0u) * sv_metres(m, l.z);
-    let k = floor(log2(max(footprint / max(texel, 1.0e-12), 1.0)));
-    return u32(clamp(k, 0.0, f32(max(sv_levels(m), 1u) - 1u)));
+    return sv_level_for(m, l, m.eye.w + distance(world, m.eye.xyz) * m.pixel);
 }
 
 /** Primeira palavra da entrada `slot` (de `sv_slot`) da tabela da vista, na faixa dela no atlas. */

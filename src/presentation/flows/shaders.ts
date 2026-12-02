@@ -46,6 +46,7 @@ import { pageAlloc } from '../../elements/gpu/shaders/pageAlloc';
 import { vertexBounds } from '../../elements/gpu/shaders/vertexBounds';
 import { Camera } from '../../elements/scene/Camera';
 import { ShadowMap } from '../../elements/scene/ShadowMap';
+import { shadowVirtualRequest } from '../../elements/scene/points/shaders';
 import {
     color,
     constants,
@@ -180,6 +181,14 @@ export const shadowResources = {
         frequency: 'stage',
         provider: { slot: shadowPageChannels.atlas, lag: 0 },
     }),
+    /** Os pedidos de agora (a fatia que o quadro escreve): esvaziados no começo do quadro (spec 042, T086). */
+    requestsNow: wgslResource({
+        name: 'sp_requests_now',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'atomic<u32>', array: true },
+        frequency: 'stage',
+        provider: { slot: shadowPageChannels.requests, lag: 0 },
+    }),
     /** Os pedidos do quadro anterior (duas palavras por página virtual: a faixa de profundidade de quem pediu). */
     requestsPrevious: wgslResource({
         name: 'sp_requests_previous',
@@ -300,6 +309,7 @@ export const shadowPages = wgslModule({
         shadowResources.clusterIndices,
         shadowResources.geometry,
         shadowResources.atlas,
+        shadowResources.requestsNow,
         shadowResources.requestsPrevious,
         shadowResources.matricesPrevious,
         shadowResources.rects,
@@ -529,14 +539,6 @@ export const shadowDepth = wgslModule({
 /** Recursos dos pedidos de páginas (o `ShadowRequestFlow`). */
 export const shadowRequestResources = {
     params: privateUniform('sr', ShadowRequestParamsSchema, 'stage'),
-    /** Os pedidos de agora (escritos; duas palavras por página virtual: a faixa de profundidade de quem pediu). */
-    requests: wgslResource({
-        name: 'sr_requests',
-        binding: { storage: 'read_write' },
-        type: { wgsl: 'atomic<u32>', array: true },
-        frequency: 'stage',
-        provider: { slot: 'requests', lag: 0 },
-    }),
     cameras: wgslResource({
         name: 'sr_cameras',
         binding: { storage: 'read' },
@@ -565,17 +567,16 @@ const shadowRequestCommon = wgslModule({
     requires: [
         activeCameraResource,
         shadowVirtual,
+        shadowVirtualRequest,
         viewSpace,
-        WORKGROUP_SIZE.module,
         shadowMatricesResource,
         shadowRequestResources.params,
-        shadowRequestResources.requests,
         shadowRequestResources.cameras,
     ],
     structs: [ShadowMap.matrixSchema, Camera.matricesSchema],
 });
 
-/** Pedidos de páginas pela profundidade da cena (sem e com amostras); `shadow_request_clear_main` zera. */
+/** Pedidos de páginas pela profundidade da cena (sem e com amostras). */
 export const shadowRequest = {
     single: wgslModule({
         name: 'shadow_request_single',

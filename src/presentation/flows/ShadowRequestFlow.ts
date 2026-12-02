@@ -1,4 +1,3 @@
-import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type { Frame } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
@@ -25,8 +24,6 @@ import { liveShadowViews } from '../../elements/scene/shadowCaster';
 import { FrameTargets } from '../app/FrameTargets';
 import { ShadowRequestParamsSchema, shadowViewSlots } from './renderSchemas';
 import { shadowRequest, shadowRequestResources } from './shaders';
-
-const WORKGROUP_SIZE = ENGINE_WORKGROUP_SIZE.value;
 
 /** Slots dos pedidos de páginas. */
 export interface ShadowRequestSlots extends SlotMap {
@@ -66,8 +63,9 @@ type Ctx = TransitionContext<ShadowRequestSlots>;
 /**
  * ShadowRequestFlow — os pedidos de páginas do mapa de sombra virtual (spec 034, T060): depois do desenho principal, a
  * profundidade da cena deste quadro marca as páginas que a imagem usa (`shadow_request.wgsl`), na fatia de agora da
- * série dos pedidos; o `ShadowFlow` do quadro seguinte as lê pelo atraso 1. Sem câmera ou sem profundidade, nada é
- * gravado — a série para e o estágio de sombra recorre à reserva grossa no frustum. Os pedidos de todas as vistas de
+ * série dos pedidos (esvaziada no começo do quadro pelo `ShadowFlow`; os acertos de raio e os meios pedem na mesma
+ * fatia, spec 042 T086); o `ShadowFlow` do quadro seguinte as lê pelo atraso 1. Sem câmera ou sem profundidade, nada é
+ * gravado — a série para e o estágio de sombra recorre à reserva grossa. Os pedidos de todas as vistas de
  * sombra vivas num passe só (spec 013): cada pixel pede as páginas dele em cada vista, na faixa dela.
  */
 export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
@@ -81,14 +79,11 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
     private readonly work = new ShadowRequestWork();
     /** Os pipelines preparados (pelas amostras da profundidade). */
     private mark: string | undefined;
-    private clear: string | undefined;
     /** A profundidade e os parâmetros ligados (outros = religa). */
     private boundDepth: unknown;
     private active = false;
     /** Há vistas de sombra vivas (com o referencial no pool). */
     private live = false;
-    /** Palavras esvaziadas por quadro: as faixas das vistas até a última viva (uma, pelo menos). */
-    private clearWords = 1;
     /** Os grupos de 8 × 8 pixels da profundidade ligada. */
     private groups: readonly [number, number] = [0, 0];
     /**
@@ -170,20 +165,15 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
         super.dispose();
     }
 
-    /** Zera os pedidos de agora e marca os da profundidade da cena. */
+    /** Marca os pedidos da profundidade da cena (a série já foi esvaziada no começo do quadro pelo `ShadowFlow`). */
     dispatch(frame: Frame, bound: BoundFlow<ShadowRequestSlots>): void {
-        if (!this.active || this.mark === undefined || this.clear === undefined) return;
+        if (!this.active || this.mark === undefined) return;
         const mark = bound.pipelines.get(this.mark);
-        const clear = bound.pipelines.get(this.clear);
         if (mark?.role !== 'compute' || !mark.ready) return;
-        if (clear?.role !== 'compute' || !clear.ready) return;
         const depth = bound.slots.sceneDepth;
         const requests = bound.slots.requests.buffer(0);
         if (depth === undefined || requests === undefined) return;
         frame.compute('ShadowRequestFlow', (pass) => {
-            pass.bind.setPipeline(clear.spec);
-            clear.bindTo(pass.bind);
-            pass.dispatch.invocations(this.clearWords, WORKGROUP_SIZE);
             pass.bind.setPipeline(mark.spec);
             mark.bindTo(pass.bind);
             pass.dispatch.workgroups(this.groups[0], this.groups[1]);
@@ -193,7 +183,7 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
 
     /**
      * As vistas de sombra vivas e os parâmetros, quando um evento os marca: o slot do referencial de cada vista, a
-     * máscara das vivas e as palavras das faixas.
+     * máscara das vivas.
      */
     private syncViews(c: Ctx): void {
         this.viewsDirty = false;
@@ -208,11 +198,7 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
         }
         this.live = slots.size > 0;
         if (!this.live) return;
-        const values = {
-            stripWords: atlas.data.stripRequestWords,
-            ...shadowViewSlots(slots),
-        };
-        this.clearWords = Math.max(1, values.viewSpan * values.stripWords);
+        const values = { ...shadowViewSlots(slots) };
         this.resources.writeNow(this.work, PARAMS, ShadowRequestParamsSchema.pack(values));
     }
 
@@ -245,14 +231,5 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
         const module = multisampled ? shadowRequest.multisampled : shadowRequest.single;
         const entry = multisampled ? 'shadow_request_ms_main' : 'shadow_request_single_main';
         c.prepare({ id, role: 'compute', shader: module, entryPoints: [entry] });
-        if (this.clear === undefined) {
-            this.clear = 'shadow_request_clear';
-            c.prepare({
-                id: this.clear,
-                role: 'compute',
-                shader: shadowRequest.single,
-                entryPoints: ['shadow_request_clear_main'],
-            });
-        }
     }
 }

@@ -120,6 +120,9 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     m.pixel = lens.y;
     m.views = 1u;
     m.stripWords = shadow_atlas_params.stripTableWords;
+    m.bias = map.bias;
+    m.normalBias = map.normalBias;
+    m.penumbraSamples = map.penumbraSamples;
     shadow_matrices[r.shadowSlot] = m;
 }
 
@@ -193,5 +196,8 @@ fn shadow_matrix_local(
     m.pixel = lens.y;
     m.views = views;
     m.stripWords = shadow_atlas_params.stripTableWords;
+    m.bias = map.bias;
+    m.normalBias = map.normalBias;
+    m.penumbraSamples = map.penumbraSamples;
     return m;
 }

@@ -171,3 +171,16 @@ export const shadowAtlasResource = wgslResource({
     frequency: 'frame',
     provider: { consumer: 'ShadowAtlas.atlas' },
 });
+
+/**
+ * Os pedidos de páginas do atlas das sombras (resolver `ShadowAtlas.requests`: a fatia de agora da série, spec 037),
+ * escrita atômica: uma faixa por vista a partir de `ShadowMatrix.requestBase`, duas palavras por página virtual. Quem
+ * vai ler a sombra de um ponto pede as páginas dele (`shadow_virtual_request`; spec 042, T086).
+ */
+export const shadowRequestsResource = wgslResource({
+    name: 'shadow_requests',
+    binding: { storage: 'read_write' },
+    type: { wgsl: 'atomic<u32>', array: true },
+    frequency: 'frame',
+    provider: { consumer: 'ShadowAtlas.requests' },
+});

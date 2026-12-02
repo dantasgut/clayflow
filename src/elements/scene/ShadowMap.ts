@@ -169,7 +169,8 @@ export class ShadowMap extends Entity<ShadowMapData> implements Resource {
      * perspectiva (zero na ortográfica), com a tangente do meio ângulo em `origin.w`. `eye` e `pixel`: a câmera para o
      * nível pela resolução na tela (a posição dela e, em `eye.w`, o tamanho do pixel da câmera ortográfica; o ângulo de
      * um pixel da em perspectiva). `views` e `stripWords`: as vistas do mapa (6 na pontual: as faces do cubo, em faixas
-     * seguidas a partir de `tableBase`) e as palavras da tabela de uma faixa (as dos pedidos: metade).
+     * seguidas a partir de `tableBase`) e as palavras da tabela de uma faixa (as dos pedidos: metade). `bias`,
+     * `normalBias` e `penumbraSamples`: os do mapa (spec 042, T088) — quem lê a sombra liga só o referencial e o atlas.
      */
     static readonly matrixSchema = new StructSchema('ShadowMatrix', {
         lightView: FieldType.mat4x4f,
@@ -194,6 +195,9 @@ export class ShadowMap extends Entity<ShadowMapData> implements Resource {
         pixel: FieldType.f32,
         views: FieldType.u32,
         stripWords: FieldType.u32,
+        bias: FieldType.f32,
+        normalBias: FieldType.f32,
+        penumbraSamples: FieldType.u32,
     });
 
     state: ResourceState = ResourceState.Uninitialized;

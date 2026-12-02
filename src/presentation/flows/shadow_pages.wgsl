@@ -93,6 +93,25 @@ fn sp_overlap(a: vec4f, b: vec4f) -> bool {
     return a.x <= b.z && b.x <= a.z && a.y <= b.w && b.y <= a.w;
 }
 
+/** Une o retângulo `rect` (no plano da vista `v`) ao de tudo o que projeta nela no quadro (`SPV_CASTERS`); o vazio não entra. */
+fn sp_cast(v: u32, rect: vec4f) {
+    if (rect.x > rect.z || rect.y > rect.w) { return; }
+    let base = sp_vb(v) + SPV_CASTERS;
+    atomicMin(&sp_scratch[base], sv_order(rect.x));
+    atomicMin(&sp_scratch[base + 1u], sv_order(rect.y));
+    atomicMax(&sp_scratch[base + 2u], sv_order(rect.z));
+    atomicMax(&sp_scratch[base + 3u], sv_order(rect.w));
+}
+
+/** O retângulo de tudo o que projeta na vista `v` no quadro (vazio — x0 > x1 — sem ninguém). */
+fn sp_casters(v: u32) -> vec4f {
+    let base = sp_vb(v) + SPV_CASTERS;
+    let hi = vec2u(atomicLoad(&sp_scratch[base + 2u]), atomicLoad(&sp_scratch[base + 3u]));
+    if (any(hi == vec2u(0u))) { return vec4f(3.0e38, 3.0e38, -3.0e38, -3.0e38); }
+    return vec4f(sv_unorder(atomicLoad(&sp_scratch[base])), sv_unorder(atomicLoad(&sp_scratch[base + 1u])),
+        sv_unorder(hi.x), sv_unorder(hi.y));
+}
+
 /**
  * Põe o retângulo `u` (o de antes unido ao de agora, no plano da luz da vista `v`) na lista das dinâmicas da vista;
  * cheia, fica o aviso `overflow` (`SP_OVERFLOW_*`: o que responde pelo que não coube).
@@ -129,6 +148,23 @@ fn sp_bounds_main(@builtin(local_invocation_index) lid: u32) {
 
 // ---- 2. o início do quadro ----
 
+/**
+ * Esvazia o pedido da página virtual `e` da vista `v` na fatia de agora da série dos pedidos (spec 042, T086): o estágio
+ * de sombra é o primeiro do quadro a tocar nela, e quem pede páginas depois — a névoa, os acertos de raio, a
+ * profundidade da cena — acumula na mesma fatia, que o quadro seguinte lê. A menor profundidade no topo da ordem, a
+ * maior no fundo (0: sem pedido).
+ */
+fn sp_requests_clear(v: u32, e: u32) {
+    if (!sp_view_live(v)) { return; }
+    let m = sp_view_matrix(v);
+    // A vista sem níveis (a luz com a sombra desligada) não tem faixa a esvaziar.
+    if (sv_levels(m) == 0u || e >= SV_MAX_LEVELS * m.pagesPerLevel * m.pagesPerLevel) { return; }
+    let w = m.requestBase + e * 2u;
+    if (w + 1u >= arrayLength(&sp_requests_now)) { return; }
+    atomicStore(&sp_requests_now[w], 0xFFFFFFFFu);
+    atomicStore(&sp_requests_now[w + 1u], 0u);
+}
+
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn sp_clear_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
@@ -139,7 +175,16 @@ fn sp_clear_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgr
         let ve = sp_split(i, sp.entries);
         let base = sp_vb(ve.x);
         atomicStore(&sp_scratch[base + sp.requestBase + ve.y], 0u);
-        if (ve.y < SPV_STATE) { atomicStore(&sp_scratch[base + ve.y], 0u); }
+        // O retângulo de quem projeta vazio: os mínimos no topo da ordem, os máximos no fundo.
+        let low = ve.y == SPV_CASTERS || ve.y == SPV_CASTERS + 1u;
+        if (ve.y < SPV_STATE) {
+            if (low) {
+                atomicStore(&sp_scratch[base + ve.y], 0xFFFFFFFFu);
+            } else {
+                atomicStore(&sp_scratch[base + ve.y], 0u);
+            }
+        }
+        sp_requests_clear(ve.x, ve.y);
     }
     if (i < sp.groupCount) {
         // A caixa vazia até o kernel da geometria escrever a do quadro.
@@ -195,6 +240,7 @@ fn sp_instances_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
         let hi = vec3f(sp_f(b + 3u), sp_f(b + 4u), sp_f(b + 5u));
         if (all(lo <= hi)) { rect = sp_box_rect(m, worlds[instances[j].world].world, lo, hi); }
     }
+    sp_cast(v, rect);
     let r = sp_vb(v) + sp.rectsBase + j * 4u;
     sp_set_f(r, rect.x);
     sp_set_f(r + 1u, rect.y);
@@ -241,8 +287,8 @@ fn sp_view_matrix_previous(v: u32) -> ShadowMatrix {
  * referencial, a mesma página. Com a luz em outra direção, a página pedida é um prisma do mundo — o retângulo dela no
  * plano da luz de antes pela faixa de profundidade dos pontos que a pediram: os oito cantos vão ao plano da luz de agora
  * (as duas bases são rotações em volta da origem do mundo) e as páginas do mesmo nível que o retângulo deles toca ficam
- * pedidas (até `SP_REQUEST_SPAN` por eixo; a luz que salta de direção passa disso e o quadro fica com a reserva grossa
- * no frustum). Sem isso, a luz que gira a cada quadro desenharia as páginas que os pontos vistos ocupavam no referencial
+ * pedidas (até `SP_REQUEST_SPAN` por eixo; a luz que salta de direção passa disso e o quadro fica com a reserva
+ * grossa). Sem isso, a luz que gira a cada quadro desenharia as páginas que os pontos vistos ocupavam no referencial
  * de antes, não as que ocupam agora.
  */
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -326,6 +372,24 @@ fn sp_in_frustum(m: ShadowMatrix, rect: vec4f) -> bool {
 }
 
 /**
+ * A página de retângulo `rect` do nível mais grosso `k` da vista `v` entra na reserva grossa (spec 042,
+ * T087)? As páginas onde alguém projeta sombra (o retângulo de quem projeta, `sp_casters`), na cena inteira e não só no
+ * frustum: o ponto fora da tela (o acerto de um raio, o que aparece num corte) tem página. Quando elas passam da fração
+ * do reservatório que cabe a uma vista (`SP_RESERVE_SHARE`, repartida entre as vivas — a cena maior que a janela do
+ * nível), só as do frustum, como antes. Onde ninguém projeta não há o que desenhar: a página não entra.
+ */
+fn sp_reserved(v: u32, m: ShadowMatrix, k: u32, rect: vec4f) -> bool {
+    let casters = sp_casters(v);
+    if (!sp_overlap(rect, casters)) { return false; }
+    let first = sv_window(m, k);
+    let last = first + vec2i(i32(m.pagesPerLevel) - 1);
+    let span = max(min(sv_page_of(m, k, casters.zw), last) - max(sv_page_of(m, k, casters.xy), first) + vec2i(1), vec2i(0));
+    let share = sp.physical / (SP_RESERVE_SHARE * max(countOneBits(sp.liveMask), 1u));
+    if (u32(span.x) * u32(span.y) <= share) { return true; }
+    return sp_in_frustum(m, rect);
+}
+
+/**
  * Alguma dinâmica da vista `v` tocou a página? Com a lista cheia, o que não coube responde pelo retângulo da instância
  * que mudou (`SP_OVERFLOW_INSTANCES`: a malha em aglomerados refeita com a câmera põe um retângulo por aglomerado e
  * enche a lista — tocadas são as páginas dela, não as da cena inteira) ou, sem retângulo por instância
@@ -394,10 +458,10 @@ fn sp_update_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workg
     let valid = (old.z & SV_ALLOCATED) != 0u && old.x == gx && old.y == gy;
     let rect = sp_page_rect(m, k, g);
     var requested = atomicLoad(&sp_scratch[section + sp.requestBase + i]) != 0u;
-    // O nível mais grosso no frustum, sempre: a reserva do que não está numa superfície vista no quadro anterior (os
-    // pontos do volume da névoa, o primeiro quadro, um corte, a borda que aparece).
-    // Na vista em perspectiva, só as páginas do tronco existem.
-    if (k + 1u == sv_levels(m)) { requested = requested || (sp_in_frustum(m, rect) && sv_in_window(m, k, g)); }
+    // O nível mais grosso onde alguém projeta sombra, sempre (`sp_reserved`): a reserva do que não está numa superfície
+    // vista no quadro anterior (os pontos do volume da névoa, o primeiro quadro, um corte, a borda que aparece, o
+    // acerto de um raio fora da tela). Na vista em perspectiva, só as páginas do tronco existem.
+    if (k + 1u == sv_levels(m)) { requested = requested || (sv_in_window(m, k, g) && sp_reserved(v, m, k, rect)); }
     let age = select(min(((old.z >> SV_AGE_SHIFT) & SV_AGE_MASK) + 1u, 255u), 0u, requested);
     if (valid && age <= SP_MAX_AGE) {
         let phys = old.z & SV_PHYS_MASK;
@@ -1101,6 +1165,7 @@ fn ss_rect_main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_ind
     let r = select(ss_source.radius, 0.0, m.kind == 1u);
     var rect = vec4f(3.0e38, 3.0e38, -3.0e38, -3.0e38);
     if (all(ss_lo[0] <= ss_hi[0])) { rect = vec4f(ss_lo[0] - vec2f(r), ss_hi[0] + vec2f(r)); }
+    sp_cast(v, rect);
     let slot = v * sp.rectStride + ss_source.rectSlot;
     sp_rects_out[slot] = rect;
     if (sp_view_reset(v, m)) { return; }
