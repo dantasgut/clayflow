@@ -23,6 +23,7 @@ import rayDirectSource from '../gpu/wgsl/raytrace/ray_direct.wgsl?raw';
 import { closure, closureEval } from '../material/pbr/shaders';
 import { lightTransmissionReady, sceneCausticLightingReady } from '../scene/points/lighting';
 import { LIGHT_LIMIT, lightIncoming } from '../scene/points/lightContributions';
+import { lightChoose } from '../scene/lightSource/shaders';
 import { materialPointTypes } from '../material/point/types/shaders';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
 import { lightsResource, worldInversesResource, worldsResource } from '../scene/resources';
@@ -305,6 +306,7 @@ export const rayDirect = wgslModule({
         lightsResource,
         LIGHT_LIMIT.module,
         lightIncoming,
+        lightChoose,
         lightTransmissionReady,
         sceneCausticLightingReady,
     ],

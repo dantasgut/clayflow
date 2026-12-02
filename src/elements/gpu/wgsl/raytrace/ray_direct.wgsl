@@ -2,17 +2,14 @@
 // — pela área dela (spec 042: `light_source_point`, um ponto da fonte por amostra, com o raio de sombra até ele; a de
 // área com `RAY_SOURCE_SAMPLES` amostras, uma por célula de uma grade 2 × 2 da fonte) —, o meio que ela atravessa (`light_transmission`: a atmosfera para o sol, a água) e a sombra pela
 // estrutura de raios (não pelo mapa de sombra: o ponto pode estar fora da vista). Até `RAY_EXACT_LIGHTS` luzes, todas;
-// acima, uma escolhida entre `RAY_LIGHT_CANDIDATES` candidatas pelo peso da resposta sem sombra (amostragem por
-// importância reamostrada) — custo fixo com qualquer número de luzes, sem viés. Os slots liberados do pool `Light` são
+// acima, uma escolhida pela regra comum (`light_choose`), com o peso da resposta sem sombra. Os slots liberados do pool `Light` são
 // zerados (intensidade 0): sem o bitset de vivos, uma ligação de storage a menos. Quem consome: a iluminação global e a
 // refração, cada uma com a contagem de slots usados do pool que escreve no próprio uniform. `ray_direct_marked` dá
 // também a luz que raios de sombra acharam tapada por uma instância que se moveu desde o quadro anterior (a sombra pode
 // mudar sem que nada mude no ponto: quem guarda histórico — o filtro da refração — encurta-o na medida dessa luz).
 // Requer: NONE, closure, closure_eval, ray_scene, ray_bvh_read, lights, LIGHT_LIMIT, light_incoming,
-// light_source_point, light_transmission.
+// light_source_point, light_transmission, light_choose.
 
-const RAY_EXACT_LIGHTS: u32 = 8u;
-const RAY_LIGHT_CANDIDATES: u32 = 8u;
 /** Amostras de uma fonte de área por acerto (uma por célula de uma grade 2 × 2 dela). */
 const RAY_SOURCE_SAMPLES: u32 = 4u;
 
@@ -85,25 +82,15 @@ fn ray_direct_lights(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: 
         }
         return sum;
     }
-    // Reamostragem: candidatas uniformes nos slots, peso = luminância da resposta sem sombra.
-    var chosen = NONE;
-    var chosen_w = 0.0;
-    var total = 0.0;
-    var h = pcg_hash(seed);
+    // A escolha comum (`light_choose`): o peso é a luminância da resposta sem sombra.
+    var choice = light_choice_begin(seed, count);
     for (var k = 0u; k < RAY_LIGHT_CANDIDATES; k++) {
-        h = pcg_hash(h + k);
-        let i = h % count;
-        let w = luminance(ray_light_response(c, i, p, n, v, false, seed).xyz) * f32(count);
-        total += w;
-        h = pcg_hash(h);
-        if (w > 0.0 && f32(h & 0xFFFFu) / 65536.0 * total < w) {
-            chosen = i;
-            chosen_w = w / f32(count);
-        }
+        let i = light_choice_candidate(&choice, k);
+        light_choice_offer(&choice, i, luminance(ray_light_response(c, i, p, n, v, false, seed).xyz));
     }
-    if (chosen == NONE || chosen_w <= 0.0) { return vec4f(0.0); }
+    let scale = light_choice_scale(choice);
+    if (scale <= 0.0) { return vec4f(0.0); }
     // As mesmas amostras da fonte do peso (a semente é a do ponto): a razão entre a resposta com sombra e o peso só
     // leva a sombra.
-    let r = ray_light_response(c, chosen, p, n, v, true, seed);
-    return r / chosen_w * (total / f32(RAY_LIGHT_CANDIDATES));
+    return ray_light_response(c, choice.light, p, n, v, true, seed) * scale;
 }
