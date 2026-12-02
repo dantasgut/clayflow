@@ -22,11 +22,11 @@ var<private> cloud_light_view: vec3f = vec3f(0.0, 0.0, 1.0);
 var<private> cloud_local_steps: u32 = 0u;
 
 /**
- * A sombra da nuvem para a luz de uma fonte local (spec 042, T064; a sombra de `medium_light`): a profundidade ótica do
+ * A sombra da nuvem para a luz de uma fonte local (spec 042, T064): a profundidade ótica do
  * ponto até a fonte pelo cone curto de passos crescentes (o do sol, parado na fonte) e, com ela, o feixe direto mais
  * as oitavas do espalhamento múltiplo (a energia de cada uma pela atenuação dela; a anisotropia das oitavas não entra).
  */
-fn medium_light_visibility(i: u32, p: vec3f, l: vec3f, dist: f32) -> vec3f {
+fn cloud_local_visibility(p: vec3f, l: vec3f, dist: f32) -> f32 {
     let base = cloud_layer_thickness() / 48.0;
     let n = min(cloud_local_steps, CLOUD_MAX_LIGHT_STEPS);
     var rho = 0.0;
@@ -50,7 +50,7 @@ fn medium_light_visibility(i: u32, p: vec3f, l: vec3f, dist: f32) -> vec3f {
         energy *= o.z;
         attenuation *= o.y;
     }
-    return vec3f(v);
+    return v;
 }
 
 /**
@@ -64,7 +64,9 @@ fn cloud_local_light(p: vec3f) -> vec3f {
     let h = pcg_hash(bitcast<u32>(p.x) ^ (bitcast<u32>(p.y) * 0x9E3779B9u) ^ (bitcast<u32>(p.z) * 0x85EBCA6Bu)
         ^ (clouds.march.z * 0xC2B2AE35u));
     let turn = vec2f(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
-    return medium_light(p, cloud_light_view, phase, clouds.march.w, 0u, turn, 1u, h, true);
+    let s = medium_light_choose(p, cloud_light_view, phase, clouds.march.w, turn, 1u, h, true);
+    if (all(s.radiance <= vec3f(0.0))) { return vec3f(0.0); }
+    return s.radiance * cloud_local_visibility(p, s.l, s.dist);
 }
 
 /**

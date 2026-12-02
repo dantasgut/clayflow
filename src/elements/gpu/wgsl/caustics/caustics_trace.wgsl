@@ -262,9 +262,9 @@ fn caustics_targets_main(@builtin(local_invocation_index) lid: u32) {
     let targets = atomicLoad(&caustics_wg_count);
     // A lista das direcionais acesas (em qualquer slot): as que levam fótons aos alvos e o mapa dos ladrilhos da água.
     if (lid == 0u) {
-        let all = min(min(caustics.counts.x, arrayLength(&lights)), LIGHT_LIMIT);
+        let lightCount = min(min(caustics.counts.x, arrayLength(&lights)), LIGHT_LIMIT);
         var n = 0u;
-        for (var l = 0u; l < all; l++) {
+        for (var l = 0u; l < lightCount; l++) {
             if (n >= CAUSTICS_TARGET_LIGHTS) { break; }
             if (lights[l].kind != 0u || caustics_light_irradiance(l) <= 0.0) { continue; }
             caustics_wg_dirs[n] = l;
@@ -370,7 +370,8 @@ fn caustics_segments_build(targets: u32, directional_lights: u32) {
         }
         for (var j = 0u; j < targets; j++) { weights += caustics_aim_weight(l, j); }
     }
-    for (var a = 0u; a < directional_lights; a++) {
+    for (var a = 0u; a < CAUSTICS_TARGET_LIGHTS; a++) {
+        if (a >= directional_lights) { break; }
         let l = caustics_wg_dirs[a];
         let e = caustics_light_irradiance(l);
         let d = normalize(lights[l].direction.xyz);
@@ -420,7 +421,8 @@ fn caustics_segments_build(targets: u32, directional_lights: u32) {
             n++;
         }
     }
-    for (var a = 0u; a < directional_lights; a++) {
+    for (var a = 0u; a < CAUSTICS_TARGET_LIGHTS; a++) {
+        if (a >= directional_lights) { break; }
         let l = caustics_wg_dirs[a];
         let e = caustics_light_irradiance(l);
         if (weights <= 0.0) { break; }

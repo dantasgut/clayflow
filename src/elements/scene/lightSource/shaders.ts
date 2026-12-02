@@ -1,7 +1,10 @@
 import { wgslModule } from '../../../scene/shaders/WgslModule';
-import { basis, constants, random, sampling } from '../../gpu/shaders/math';
+import { basis, color, constants, mediumPhase, random, sampling } from '../../gpu/shaders/math';
 import lightSourceSource from '../../gpu/wgsl/lighting/light_source.wgsl?raw';
 import lightChooseSource from '../../gpu/wgsl/lighting/light_choose.wgsl?raw';
+import mediumLightSource from '../../gpu/wgsl/media/medium_light.wgsl?raw';
+import { LIGHT_LIMIT } from '../lightLimit';
+import { lightTransmissionReady } from '../points/lighting';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { lightsResource } from '../resources';
 
@@ -29,4 +32,25 @@ export const lightIncoming = wgslModule({
     name: 'light_incoming',
     requires: [constants, basis, sampling, lightsResource],
     source: lightSourceSource,
+});
+
+/**
+ * A luz das fontes num ponto de um meio participante (spec 042, R11): a amostra de uma fonte pela fase do meio
+ * (`medium_light_sample`: a de área pelos pontos dela, o meio até o ponto) e a escolha entre muitas
+ * (`medium_light_choose`). A sombra é de quem chama: por raio, pelo mapa de sombra, atravessando a borda de um meio ou
+ * pela nuvem até a fonte.
+ */
+export const mediumLight = wgslModule({
+    name: 'medium_light',
+    source: mediumLightSource,
+    requires: [
+        lightsResource,
+        LIGHT_LIMIT.module,
+        NONE.module,
+        lightIncoming,
+        mediumPhase,
+        lightChoose,
+        color,
+        lightTransmissionReady,
+    ],
 });

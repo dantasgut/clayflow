@@ -19,16 +19,6 @@
  */
 const FROXEL_SOURCE_SIDE: u32 = 4u;
 
-/** A fonte cuja sombra o meio contínuo já leu no ponto do froxel, e a visibilidade lida. */
-var<private> froxel_known_light: u32 = 0xFFFFFFFFu;
-var<private> froxel_known_visibility: f32 = 1.0;
-
-/** A sombra da luz das fontes no meio (`medium_light`): pelo mapa de sombra de cada fonte. */
-fn medium_light_visibility(i: u32, p: vec3f, l: vec3f, dist: f32) -> vec3f {
-    if (i == froxel_known_light) { return vec3f(froxel_known_visibility); }
-    return vec3f(light_visibility(i, p, vec3f(0.0)));
-}
-
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn froxel_inject_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
@@ -85,13 +75,18 @@ fn froxel_inject_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
         var incoming = textureSampleLevel(froxel_ambient, froxel_sampler,
             vec3f(uv, (f32(cell.z) + jitter.z) / f32(dims.z)), 0.0).rgb;
         // A luz das fontes pela regra comum (`medium_light`): todas as fontes (a grade não tem ruído de escolha), a de
-        // área em `FROXEL_SOURCE_SIDE`² pontos deslocados por froxel e por quadro. A sombra da fonte que o meio já leu
-        // neste ponto (o sol da atmosfera) não é refeita.
-        froxel_known_light = medium.light;
-        froxel_known_visibility = medium.visibility;
+        // área em `FROXEL_SOURCE_SIDE`² pontos deslocados por froxel e por quadro; a sombra pelo mapa de cada fonte.
         let turn = fract(jitter.xy * vec2f(7.0, 11.0) + jitter.z);
-        incoming += medium_light(p, ray, medium_phase_of_hg(g), froxels.counts.y, 0xFFFFFFFFu, turn, FROXEL_SOURCE_SIDE,
-            0u, false);
+        let phase = medium_phase_of_hg(g);
+        let lights_n = medium_light_count(froxels.counts.y);
+        for (var l = 0u; l < lights_n; l++) {
+            let s = medium_light_sample(l, p, ray, phase, turn, FROXEL_SOURCE_SIDE, false);
+            if (all(s.radiance <= vec3f(0.0))) { continue; }
+            // A sombra da fonte que o meio já leu neste ponto (o sol da atmosfera) não é refeita.
+            var visibility = medium.visibility;
+            if (l != medium.light) { visibility = light_visibility(l, p, vec3f(0.0)); }
+            incoming += s.radiance * visibility;
+        }
         scattered += sigma_s * incoming + emission;
     }
     textureStore(froxel_current_out, cell, vec4f(scattered, sigma_t));

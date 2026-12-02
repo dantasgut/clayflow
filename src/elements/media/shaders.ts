@@ -1,4 +1,4 @@
-import { mediumLight } from '../scene/lightSource/mediumLight';
+import { mediumLight } from '../scene/lightSource/shaders';
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
 import { slot } from '../../scene/flows/slots';
 import { wgslResource, type WgslResource } from '../../scene/shaders/WgslResource';

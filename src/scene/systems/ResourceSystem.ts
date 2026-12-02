@@ -3053,7 +3053,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
      * Descritores em pool trocados junto com o dado (`Entity.redescribe`; spec 031, R8 — ex.: o registro tipado de uma
      * função de ponto que mudou de forma): libera os slots nos pools de `previous`, troca o dado e ocupa os pools dos
      * descritores atuais (criando os que faltam), realoca os próprios que mudaram de forma (`reallocateOwn`: a
-     * capacidade que cresceu) e recompõe a entidade (`entitiesRecomposed`) — os registros de entidade e os conjuntos dos
+     * capacidade que cresceu), marca o dado novo para o envio (os próprios que ficaram no lugar o recebem) e recompõe a
+     * entidade (`entitiesRecomposed`) — os registros de entidade e os conjuntos dos
      * estágios passam a ver os slots e buffers novos. Fora da cena (não alocado), só troca o dado.
      */
     private redescribe(
@@ -3079,6 +3080,22 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             this.transition(resource, ResourceState.Ready);
         else if (resource.state === ResourceState.Ready && managed)
             this.transition(resource, ResourceState.GpuManaged);
+        // O dado é outro: os descritores próprios que não mudaram de forma (não foram realocados) o recebem no próximo
+        // envio — sem isso ficavam com o dado de antes (o uniforme das faixas do `ShadowAtlas` que se redescreve já
+        // alocado: spec 042, T090).
+        const before = new Map(previous.map((d) => [d.id, d]));
+        const stayed = current.some((d) => {
+            const old = before.get(d.id);
+            return (
+                d.storage !== 'pool'
+                && d.upload !== 'never'
+                && d.schema !== undefined
+                && old !== undefined
+                && sameShape(old, d)
+            );
+        });
+        if (stayed && resource.state !== ResourceState.GpuManaged)
+            this.markDirty(resource, undefined);
         for (const entry of this.createdPools.splice(0)) {
             this.events.emit('poolCreated', { poolKey: entry.poolKey, schema: entry.schema });
         }

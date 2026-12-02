@@ -334,6 +334,8 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
     /** A cor da cena ligada à medida da exposição (outra = religa) e o pipeline dela preparado. */
     private meterScene: TextureViewSpec | undefined;
     private meterPrepared = false;
+    /** A medida espera ligação: a cor da cena é outra, ou a primeira vez. */
+    private meterDirty = true;
 
     constructor(ctx: FlowContext) {
         super();
@@ -753,6 +755,18 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         return pass;
     }
 
+    /** Liga a cor da cena à medida da exposição e pede o pipeline dela na primeira vez. */
+    private bindMeter(ctx: Ctx): void {
+        this.meterDirty = false;
+        const view = ctx.bound.slots.scene.view;
+        ctx.bind(new Map<WgslResource, BindingSource>([[exposureResources.scene, view]]));
+        this.meterScene = view;
+        if (!this.meterPrepared) {
+            ctx.prepare(EXPOSURE_METER);
+            this.meterPrepared = true;
+        }
+    }
+
     /** Pipeline da apresentação para a origem (multiamostrada ou resolvida) e o formato atual do canvas. */
     private presentDescriptor(multisampled: boolean): PipelineDescriptor {
         const format = this.core.canvasFormat;
@@ -844,15 +858,8 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         // A medida da exposição lê a cor da cena (antes dos efeitos); o pipeline é preparado quando ela é pedida.
         this.metering = auto;
         if (auto) {
-            const view = ctx.bound.slots.scene.view;
-            if (view !== this.meterScene) {
-                ctx.bind(new Map<WgslResource, BindingSource>([[exposureResources.scene, view]]));
-                this.meterScene = view;
-            }
-            if (!this.meterPrepared) {
-                ctx.prepare(EXPOSURE_METER);
-                this.meterPrepared = true;
-            }
+            if (ctx.bound.slots.scene.view !== this.meterScene) this.meterDirty = true;
+            if (this.meterDirty) this.bindMeter(ctx);
         }
 
         const enabled = this.effects.filter((e) => e.isEnabled);

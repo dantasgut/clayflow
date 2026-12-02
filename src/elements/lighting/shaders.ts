@@ -1,4 +1,4 @@
-import { mediumLight } from '../scene/lightSource/mediumLight';
+import { mediumLight } from '../scene/lightSource/shaders';
 import { wgslModule } from '../../scene/shaders/WgslModule';
 import {
     wgslResource,

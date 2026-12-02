@@ -130,12 +130,17 @@ fn refraction_light_through(i: u32, x: vec3f, m: RefractionMedium, l: vec3f, dis
     return e;
 }
 
-/** O meio do trecho cuja luz espalhada se calcula (`refraction_inscatter`, `refraction_fog_inscatter`). */
-var<private> refraction_scatter_medium: RefractionMedium;
-
-/** A sombra da luz das fontes no meio (`medium_light`): a luz até o ponto pelo meio do trecho. */
-fn medium_light_visibility(i: u32, p: vec3f, l: vec3f, dist: f32) -> vec3f {
-    return refraction_light_through(i, p, refraction_scatter_medium, l, dist);
+/**
+ * A luz de uma fonte escolhida pela regra comum (`medium_light`) espalhada no ponto `x` do meio `m` para o caminho de
+ * direção `d`: a de área por um ponto sorteado dela, a sombra pelo meio do trecho (`refraction_light_through`).
+ */
+fn refraction_medium_light(m: RefractionMedium, x: vec3f, d: vec3f, phase: MediumPhase,
+    state: ptr<function, u32>) -> vec3f {
+    let turn = vec2f(refraction_random(state), refraction_random(state));
+    let s = medium_light_choose(x, d, phase, refraction.light_count, turn, 1u,
+        u32(refraction_random(state) * 16777216.0), false);
+    if (all(s.radiance <= vec3f(0.0))) { return vec3f(0.0); }
+    return s.radiance * refraction_light_through(s.light, x, m, s.l, s.dist);
 }
 
 /**
@@ -157,7 +162,6 @@ fn refraction_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, state: 
     let span = min(t, REFRACTION_FAR);
     let uniform = sigma * span < 1e-4;
     let mass = select((1.0 - exp(-sigma * span)) / max(sigma, 1e-30), span, uniform);
-    refraction_scatter_medium = m;
     let phase = medium_phase_of_hg(refraction_medium_anisotropy(m));
     var sum = vec3f(0.0);
     for (var k = 0u; k < REFRACTION_SCATTER_STEPS; k++) {
@@ -166,10 +170,7 @@ fn refraction_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, state: 
         // σs e^(−σt s) / pdf(s), pdf = e^(−σ s) / mass.
         let w = scatter * exp(-(ext - vec3f(select(sigma, 0.0, uniform))) * s) * mass;
         let x = o + d * s;
-        // Uma fonte escolhida pela regra comum (`medium_light`), a de área por um ponto sorteado dela.
-        let turn = vec2f(refraction_random(state), refraction_random(state));
-        sum += w * medium_light(x, d, phase, refraction.light_count, 0u, turn, 1u,
-            u32(refraction_random(state) * 16777216.0), false);
+        sum += w * refraction_medium_light(m, x, d, phase, state);
     }
     return sum / f32(REFRACTION_SCATTER_STEPS);
 }
@@ -187,10 +188,7 @@ fn refraction_fog_inscatter(m: RefractionMedium, o: vec3f, d: vec3f, t: f32, sta
     if (count == 0u || t <= 0.0) { return vec3f(0.0); }
     let s = ray_volume_scatter(o, d, t, refraction_random(state));
     if (all(s.weight <= vec3f(0.0))) { return vec3f(0.0); }
-    refraction_scatter_medium = m;
-    let turn = vec2f(refraction_random(state), refraction_random(state));
-    return s.weight * medium_light(s.position, d, s.phase, refraction.light_count, 0u, turn, 1u,
-        u32(refraction_random(state) * 16777216.0), false);
+    return s.weight * refraction_medium_light(m, s.position, d, s.phase, state);
 }
 
 /** Alcance do trecho que escapa para a névoa dos caminhos depois da primeira interface. */

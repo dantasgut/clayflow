@@ -1,7 +1,7 @@
 import { lightsResource } from '../../scene/resources';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { ShadowAtlas } from '../../scene/ShadowAtlas';
-import { mediumLight } from '../../scene/lightSource/mediumLight';
+import { mediumLight } from '../../scene/lightSource/shaders';
 import { POINT_PARAMS, wgslPoint } from '../../../scene/shaders/WgslPoint';
 import type { BindablePoint } from '../../../scene/shaders/bindPoints';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
