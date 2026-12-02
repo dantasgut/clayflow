@@ -62,6 +62,7 @@ import { SkyReactiveFlow } from './SkyReactiveFlow';
 import { FroxelReachFlow } from './FroxelReachFlow';
 import { SkyOverflowFlow } from './SkyOverflowFlow';
 import { SkyAmbientFlow } from '../../elements/scene/sky/SkyAmbientFlow';
+import { EnvironmentFlow } from '../../elements/scene/environment/EnvironmentFlow';
 import { VirtualTextureFlow } from '../../elements/material/virtual/VirtualTextureFlow';
 import { ShadowAtlas } from '../../elements/scene/ShadowAtlas';
 import { ShadowMap } from '../../elements/scene/ShadowMap';
@@ -427,6 +428,10 @@ function swapAmbientForGi(
     const skyLights = (gi: boolean): void => {
         for (const id of world.queryBySchemaName(Sky.schema.name))
             for (const r of world.resourcesOf(id)) if (r instanceof Sky) r.setAmbient(!gi);
+        // A imagem do mundo também (spec 042): sem GI, a irradiância e a radiância filtrada dela nas superfícies.
+        for (const id of world.queryBySchemaName(EnvironmentMap.schema.name))
+            for (const r of world.resourcesOf(id))
+                if (r instanceof EnvironmentMap) r.setAmbient(!gi);
     };
     return events.on('resourcesChanged', (e) => {
         const touched = [...e.added, ...e.removed].some(
@@ -563,6 +568,12 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // A luz do céu nas superfícies sem GI (spec 041), depois da luz das nuvens (o céu coberto) e antes do desenho.
     const skyAmbientRegistration = flows.register((ctx) => new SkyAmbientFlow(ctx), {
         type: 'skyAmbient',
+        phase: 'shadow',
+        priority: -2,
+    });
+    // A luz da imagem do mundo (spec 042, T055), preparada quando a imagem muda, antes do desenho.
+    const environmentRegistration = flows.register((ctx) => new EnvironmentFlow(ctx), {
+        type: 'environment',
         phase: 'shadow',
         priority: -2,
     });
@@ -763,6 +774,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
             cloudLightRegistration,
             skyAerialRegistration,
             skyAmbientRegistration,
+            environmentRegistration,
             lightStateRegistration,
             probeRegistration,
             causticsRegistration,

@@ -4,7 +4,7 @@ import type { Resource } from '../../../scene/contracts/Resource';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
-import { environmentContributions } from './shaders';
+import { ENVIRONMENT_BASE_SIZE, ENVIRONMENT_LIGHT_SIZE, environmentContributions } from './shaders';
 import { EnvironmentMapSchema } from './schema';
 
 /** Valores de um `EnvironmentMap`. */
@@ -34,6 +34,13 @@ export interface EnvironmentMapData {
     _pad0: number;
     /** A imagem em meia precisão (RGBA), conteúdo do descritor `image`. */
     image: Uint16Array;
+    /**
+     * 1 quando a imagem ilumina as superfícies (sem iluminação global na cena, spec 042); fora do uniforme, escrito só
+     * quando muda.
+     */
+    ambient?: number;
+    /** 1 quando a luz preparada (`light`) foi escrita pelo `EnvironmentFlow`; fora do uniforme. */
+    prepared?: number;
 }
 
 /**
@@ -41,6 +48,11 @@ export interface EnvironmentMapData {
  * refletem e o que os raios que escapam veem (contribuição a `scene_environment`) e, com `background`, o fundo visível
  * (`scene_background`). A textura (`rgba16float`, amostrada com filtro, repetida na horizontal) recebe os pixels da
  * aplicação uma vez, pela C2 (o conteúdo do descritor `image`, spec 039). Um `Sky` faz o mesmo papel calculado; numa cena, um dos dois.
+ *
+ * A imagem é também uma fonte de luz (spec 042): sem iluminação global na cena, ilumina as superfícies com a
+ * irradiância e a radiância filtrada pela rugosidade dela, preparadas na GPU quando a imagem muda (`EnvironmentFlow`) —
+ * a proporção entre o sol e o céu é a da imagem, sem sombra nítida. Com a iluminação global, a luz dela chega pelos
+ * raios que escapam.
  */
 export class EnvironmentMap extends Entity<EnvironmentMapData> implements Resource {
     static readonly schema = EnvironmentMapSchema;
@@ -72,7 +84,39 @@ export class EnvironmentMap extends Entity<EnvironmentMapData> implements Resour
             _pad0: 0,
             // A imagem em meia precisão: a C2 a envia à textura na alocação (spec 039).
             image: this.halfPixels,
+            ambient: 0,
+            prepared: 0,
         };
+    }
+
+    /**
+     * Liga ou desliga a luz da imagem nas superfícies (os estágios padrão: ligada sem iluminação global). Escrito só
+     * quando muda.
+     */
+    setAmbient(on: boolean): void {
+        const ambient = on ? 1 : 0;
+        if ((this.rawData.ambient ?? 0) !== ambient) this.data.ambient = ambient;
+    }
+
+    /** Marca a luz preparada como escrita (o `EnvironmentFlow`). Escrito só quando muda. */
+    setPrepared(on: boolean): void {
+        const prepared = on ? 1 : 0;
+        if ((this.rawData.prepared ?? 0) !== prepared) this.data.prepared = prepared;
+    }
+
+    /** Se a imagem ilumina as superfícies. */
+    get lightsSurfaces(): boolean {
+        return this.rawData.ambient === 1;
+    }
+
+    /** O conteúdo da imagem (meia precisão) que está no descritor `image`. */
+    get image(): Uint16Array {
+        return this.rawData.image;
+    }
+
+    /** Se a luz preparada foi escrita. */
+    get prepared(): boolean {
+        return this.rawData.prepared === 1;
     }
 
     getDescriptors(): readonly GPUDescriptor[] {
@@ -85,6 +129,30 @@ export class EnvironmentMap extends Entity<EnvironmentMapData> implements Resour
                     format: 'rgba16float',
                     width: this.width,
                     height: this.height,
+                    access: 'write-only',
+                },
+            },
+            // A luz preparada (spec 042): a imagem reduzida e as faixas da radiância filtrada e da irradiância,
+            // alocadas quando a imagem ilumina as superfícies.
+            {
+                id: 'base',
+                role: 'storage-texture',
+                allocation: 'onDemand',
+                textureShape: {
+                    format: 'rgba16float',
+                    width: ENVIRONMENT_BASE_SIZE[0],
+                    height: ENVIRONMENT_BASE_SIZE[1],
+                    access: 'write-only',
+                },
+            },
+            {
+                id: 'light',
+                role: 'storage-texture',
+                allocation: 'onDemand',
+                textureShape: {
+                    format: 'rgba16float',
+                    width: ENVIRONMENT_LIGHT_SIZE[0],
+                    height: ENVIRONMENT_LIGHT_SIZE[1],
                     access: 'write-only',
                 },
             },
@@ -105,12 +173,15 @@ export class EnvironmentMap extends Entity<EnvironmentMapData> implements Resour
         return [];
     }
 
-    /** O ambiente dos raios e, com `background`, o fundo visível. */
+    /** O ambiente dos raios, com `background` o fundo visível e, iluminando as superfícies, a luz da imagem. */
     getSceneContributions(): readonly SceneContribution[] {
         return this.contributions;
     }
 
-    private readonly contributions = environmentContributions(() => this.rawData.background === 1);
+    private readonly contributions = environmentContributions(
+        () => this.rawData.background === 1,
+        () => this.rawData.ambient === 1 && this.rawData.prepared === 1,
+    );
 }
 
 /** Meia precisão IEEE (round-to-nearest) de cada valor. */

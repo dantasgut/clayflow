@@ -94,8 +94,8 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     new VirtualTexturesResolver('requests', 'array<atomic<u32>>'),
     new VirtualTexturesResolver('atlas', 'texture_2d<f32>'),
     new VirtualTexturesResolver('sampler', 'sampler'),
-    // A imagem do mundo (spec 039 refeita): parâmetros, a imagem e o amostrador.
-    ...(['params', 'image', 'sampler'] as const).map(
+    // A imagem do mundo (spec 039 refeita): parâmetros, a imagem, o amostrador e a luz preparada (spec 042).
+    ...(['params', 'image', 'sampler', 'light'] as const).map(
         (id) => new SingletonResolver(EnvironmentMapSchema, id, { name: `EnvironmentMap.${id}` }),
     ),
     // A iluminação global (spec 033): parâmetros, estado das sondas, atlas, amostrador e as sondas de tela.

@@ -5,6 +5,9 @@
 //   - brdf-reference: grade 5×5 rugosidade × metalicidade sob uma direcional, contra a base do OpenPBR avaliada na CPU
 //     (erro ≤ 2 %);
 //   - furnace: esferas brancas num hemisfério branco uniforme, rugosidade 0→1, dielétricas e metálicas (≤ 3 % de 1);
+//   - environment-light (spec 042, T055): a imagem do mundo como fonte de luz, sem o hemisfério — numa imagem uniforme
+//     as esferas devolvem a radiância dela (≤ 3 %); numa de dois tons a esfera difusa tem a média pelo cosseno exata
+//     (≤ 2 %); com um sol de poucos pixels o plano recebe a soma da imagem (≤ 3 %);
 //   - point-falloff: luz pontual sobre um plano difuso — inverso do quadrado com a janela até o alcance (≤ 2 %);
 //   - rect-light: luz de área retangular — o difuso e o lobo especular de um plano sob o painel contra a integral densa;
 //   - spot-cones: luz spot — plena dentro do cone interno, zero fora do externo, transição suave;
@@ -48,6 +51,7 @@ import {
     Camera,
     createScene,
     DirectionalLight,
+    EnvironmentMap,
     MaterialFunction,
     ParametricSurface,
     PlaneGeometry,
@@ -273,6 +277,172 @@ async function caseFurnace(): Promise<void> {
         worst <= 0.03,
         `furnace: desvio de ${(100 * worst).toFixed(2)} % da radiância do ambiente`,
     );
+}
+
+/** Imagem do mundo de teste (panorâmica `width × height`): a radiância (cinza) de cada pixel pela direção dele. */
+function testEnvironment(
+    width: number,
+    height: number,
+    radiance: (dir: Vec3, x: number, y: number) => number,
+): { width: number; height: number; pixels: Float32Array } {
+    const pixels = new Float32Array(width * height * 4);
+    for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++) {
+            const theta = ((y + 0.5) / height) * Math.PI;
+            const phi = ((x + 0.5) / width - 0.5) * 2 * Math.PI;
+            const s = Math.sin(theta);
+            const l = radiance([s * Math.sin(phi), Math.cos(theta), -s * Math.cos(phi)], x, y);
+            pixels.set([l, l, l, 1], (y * width + x) * 4);
+        }
+    return { width, height, pixels };
+}
+
+/**
+ * A imagem do mundo como fonte de luz (spec 042, T055), sem o hemisfério e sem iluminação global: (a) numa imagem
+ * uniforme, esferas de rugosidade 0 a 1, dielétricas e metálicas, devolvem a radiância dela; (b) numa imagem de dois
+ * tons (céu 1, chão 0,2), uma esfera só difusa tem em cada normal a média pelo cosseno exata; (c) com um sol de poucos
+ * pixels, a irradiância num plano é a soma dos pixels da imagem pelo cosseno e pelo ângulo sólido.
+ */
+async function caseEnvironmentLight(): Promise<void> {
+    // (a) O forno: a imagem uniforme.
+    {
+        const W = 500;
+        const H = 200;
+        const height = 2;
+        const { app, canvas } = await createApp(W, H);
+        topCamera(app, height);
+        noAmbient(app);
+        app.world.insert(new EnvironmentMap(testEnvironment(64, 32, () => 1)));
+        const spheres: { x: number; z: number; r: number; m: number }[] = [];
+        for (let m = 0; m < 2; m++)
+            for (let i = 0; i < 5; i++) {
+                const sp = { x: -2 + i, z: -0.5 + m, r: i / 4, m };
+                spheres.push(sp);
+                app.world.insert(
+                    new SphereGeometry({ radius: 0.4, latSegments: 48, lonSegments: 96 })
+                        .add(
+                            new StandardMaterial({
+                                albedo: [1, 1, 1, 1],
+                                roughness: sp.r,
+                                metallic: sp.m,
+                            }),
+                        )
+                        .add(new Transform({ position: [sp.x, 0, sp.z, 1] })),
+                );
+            }
+        await renderHdr(app);
+        const hdr = await renderHdr(app);
+        dispose(app, canvas);
+        let worst = 0;
+        for (const sp of spheres) {
+            const [cx, cy] = topPixel(sp.x, sp.z, height, W, H);
+            const radiusPx = (0.4 / height) * H;
+            let sum = 0;
+            let n = 0;
+            for (let dy = -radiusPx; dy <= radiusPx; dy++)
+                for (let dx = -radiusPx; dx <= radiusPx; dx++) {
+                    if (dx * dx + dy * dy > (0.7 * radiusPx) ** 2) continue;
+                    const c = hdrAt(hdr, Math.round(cx + dx), Math.round(cy + dy));
+                    sum += (c[0] + c[1] + c[2]) / 3;
+                    n++;
+                }
+            const mean = sum / n;
+            worst = Math.max(worst, Math.abs(mean - 1));
+            log(
+                `environment-light: imagem uniforme, rugosidade ${sp.r.toFixed(2)} ${sp.m === 1 ? 'metal' : 'dielétrico'} → ${mean.toFixed(4)}`,
+            );
+        }
+        check(
+            worst <= 0.03,
+            `environment-light: desvio de ${(100 * worst).toFixed(2)} % da radiância da imagem uniforme`,
+        );
+    }
+    // (b) Dois tons: a média pelo cosseno em cada normal de uma esfera só difusa.
+    {
+        const W = 256;
+        const H = 256;
+        const height = 2;
+        const R = 0.8;
+        const SKY = 1;
+        const GROUND = 0.2;
+        const { app, canvas } = await createApp(W, H);
+        topCamera(app, height);
+        noAmbient(app);
+        app.world.insert(
+            new EnvironmentMap(testEnvironment(256, 128, (d) => (d[1] > 0 ? SKY : GROUND))),
+        );
+        app.world.insert(
+            new SphereGeometry({ radius: R, latSegments: 64, lonSegments: 128 })
+                .add(new StandardMaterial())
+                .add(new Transform())
+                .add(new MaterialFunction({ code: DIFFUSE_ONLY, lobes: ['diffuse'] })),
+        );
+        await renderHdr(app);
+        const hdr = await renderHdr(app);
+        dispose(app, canvas);
+        let worst = 0;
+        let n = 0;
+        const rows: string[] = [];
+        for (let py = 0; py < H; py += 4)
+            for (let px = 0; px < W; px += 4) {
+                const x = topWorldX(px, height, W, H);
+                const z = topWorldZ(py, height, H);
+                const r2 = (x * x + z * z) / (R * R);
+                if (r2 > 0.9 * 0.9) continue;
+                const ny = Math.sqrt(1 - r2);
+                const want = GROUND + (SKY - GROUND) * (0.5 + 0.5 * ny);
+                const got = hdrAt(hdr, px, py)[1];
+                const err = Math.abs(got / want - 1);
+                if (err > worst) worst = err;
+                if (px === W / 2 && py % 32 === 0)
+                    rows.push(`n.y ${ny.toFixed(2)}: ${got.toFixed(4)} × ${want.toFixed(4)}`);
+                n++;
+            }
+        log(
+            `environment-light: dois tons, esfera difusa — ${n} pontos, pior erro ${(worst * 100).toFixed(2)} % (${rows.join('; ')})`,
+        );
+        check(n > 500, `environment-light: só ${n} pontos na esfera`);
+        check(
+            worst <= 0.02,
+            `environment-light: média pelo cosseno a ${(worst * 100).toFixed(2)} %`,
+        );
+    }
+    // (c) Um sol de poucos pixels: a irradiância do plano é a soma dos pixels pelo cosseno e pelo ângulo sólido.
+    {
+        const W = 64;
+        const H = 64;
+        const MW = 256;
+        const MH = 128;
+        const sunY = Math.round(((90 - 50) / 180) * MH);
+        const sunX = Math.round(0.3 * MW);
+        const map = testEnvironment(MW, MH, (_d, x, y) =>
+            Math.abs(x - sunX) <= 1 && Math.abs(y - sunY) <= 1 ? 20000 : 0.1,
+        );
+        let e = 0;
+        for (let y = 0; y < MH; y++) {
+            const theta = ((y + 0.5) / MH) * Math.PI;
+            const solid = Math.sin(theta) * (Math.PI / MH) * ((2 * Math.PI) / MW);
+            for (let x = 0; x < MW; x++)
+                e += map.pixels[(y * MW + x) * 4]! * Math.max(Math.cos(theta), 0) * solid;
+        }
+        const want = e / Math.PI;
+        const { app, canvas } = await createApp(W, H);
+        topCamera(app, 2);
+        noAmbient(app);
+        app.world.insert(new EnvironmentMap(map));
+        diffusePlane(app);
+        await renderHdr(app);
+        const hdr = await renderHdr(app);
+        dispose(app, canvas);
+        const got = hdrAt(hdr, W / 2, H / 2)[1];
+        log(
+            `environment-light: sol de 3 × 3 pixels a 50° — plano difuso ${got.toFixed(4)}, a soma da imagem ${want.toFixed(4)} (${((got / want - 1) * 100).toFixed(2)} %)`,
+        );
+        check(
+            Math.abs(got / want - 1) <= 0.03,
+            `environment-light: o sol da imagem a ${got / want}`,
+        );
+    }
 }
 
 /** Janela suave do alcance `(1 − (d/r)⁴)²`. */
@@ -643,6 +813,7 @@ async function caseSpritesLit(): Promise<void> {
 const CASES: Record<string, () => Promise<void>> = {
     'brdf-reference': caseBrdfReference,
     furnace: caseFurnace,
+    'environment-light': caseEnvironmentLight,
     'point-falloff': casePointFalloff,
     'rect-light': caseRectLight,
     'spot-cones': caseSpotCones,
