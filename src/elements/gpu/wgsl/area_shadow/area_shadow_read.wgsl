@@ -4,20 +4,23 @@
 // `n` e a distância): a sombra de um ponto parado não depende do quadro, então a leitura não fica atrás da câmera. Sem
 // texel que valha (o que acabou de aparecer, o primeiro quadro, o ponto no ar da névoa), um raio a um ponto da fonte
 // sorteado pelo ponto e pelo quadro (spec 042: a média dos quadros é a fração da fonte que se vê, não a sombra dura do
-// centro dela). A luz sem sombra (o canal em `cones.z`: 0), 1.
+// centro dela). A luz de área com sombra pedida que ficou além do teto de canais (spec 042) não fica sem sombra: usa
+// esse mesmo raio por pixel e por quadro, sem o filtro — a mesma sombra que os acertos de raio dão a ela. A luz sem
+// sombra pedida (`castShadow` 0), 1.
 // Requer: view_space, random, time, cameras, lights, light_source_point, ray_scene, area_shadow, area_shadow_output,
 // area_shadow_point.
 
 fn light_visibility(light: u32, p: vec3f, n: vec3f) -> f32 {
     let emitter = lights[light];
-    if (emitter.kind != 3u || light_source_shadow_channel(emitter) == 0u) { return 1.0; }
-    let channel = light_source_shadow_channel(emitter) - 1u;
+    if (emitter.kind != 3u || emitter.castShadow == 0u) { return 1.0; }
+    let filtered = light_source_shadow_channel(emitter) != 0u;
+    let channel = max(light_source_shadow_channel(emitter), 1u) - 1u;
     let cam = cameras[active_camera.slot];
     let far = distance(p, cam.position.xyz);
     let clip = cam.previousViewProjection * vec4f(p, 1.0);
     var sum = 0.0;
     var weight = 0.0;
-    if (clip.w > 0.0) {
+    if (filtered && clip.w > 0.0) {
         let dim = vec2i(textureDimensions(area_shadow_output));
         let x = ndc_to_uv(clip.xy / clip.w) * vec2f(dim) - 0.5;
         let base = floor(x);

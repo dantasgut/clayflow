@@ -1163,11 +1163,27 @@ async function caseRectShadow(): Promise<void> {
     };
     const edge = 0.4;
     const screenY = 0.6;
-    const shot = async (castShadow: boolean): Promise<HdrImage> => {
+    /**
+     * `over`: quatro luzes de área com sombra (quase apagadas, longe) entram antes e ocupam os canais do filtro — a luz
+     * medida fica além do teto e a sombra dela é a de um raio por pixel e por quadro; devolve a média de `frames` quadros.
+     */
+    const shot = async (castShadow: boolean, over = false, frames = 1): Promise<HdrImage> => {
         const { app, canvas } = await createApp(W, H);
         noAmbient(app);
         topCamera(app, height);
         diffusePlane(app);
+        if (over)
+            for (let k = 0; k < 4; k++)
+                app.world.insert(
+                    new RectLight({
+                        position: [50 + k, 30, 50, 1],
+                        direction: [0, -1, 0, 0],
+                        right: [1, 0, 0],
+                        size: [0.1, 0.1],
+                        intensity: 1e-6,
+                        castShadow: true,
+                    }),
+                );
         // O anteparo: uma placa fina com a borda em x = `edge`.
         app.world.insert(
             new BoxGeometry({ size: [4, 0.01, 4] })
@@ -1193,11 +1209,19 @@ async function caseRectShadow(): Promise<void> {
         const texture = app.resources.textureOf(app.defaults.targets, 'color');
         if (texture === undefined) throw new Error('alvo HDR não alocado');
         const hdr = await readHdrTexture(app, texture);
+        for (let i = 1; i < frames; i++) {
+            await nextGpuFrame(app);
+            app.step(1 / 60);
+            const next = await readHdrTexture(app, texture);
+            for (let k = 0; k < hdr.data.length; k++) hdr.data[k]! += next.data[k]!;
+        }
+        for (let k = 0; k < hdr.data.length; k++) hdr.data[k]! /= frames;
         dispose(app, canvas);
         return hdr;
     };
     const lit = await shot(false);
     const shadowed = await shot(true);
+    const beyond = await shot(true, true, 48);
     const row = Math.floor(H / 2);
     let worst = 0;
     let at = 0;
@@ -1241,6 +1265,37 @@ async function caseRectShadow(): Promise<void> {
     check(
         worst <= 0.05,
         `rect-shadow: a fração visível difere ${(100 * worst).toFixed(2)} % da referência em x = ${at.toFixed(2)} m (≤ 5 %)`,
+    );
+    // A luz além do teto de canais (spec 042): a mesma penumbra, por um raio por pixel e por quadro — a média de 48
+    // quadros e de faixas de 12 pixels contra a sombra filtrada da mesma luz.
+    let worstBeyond = 0;
+    let bands = 0;
+    for (let px0 = 0; px0 + 12 <= W; px0 += 12) {
+        let a = 0;
+        let b = 0;
+        let n = 0;
+        for (let px = px0; px < px0 + 12; px++) {
+            const x = topWorldX(px, height, W, H);
+            if (x < edge + 0.03 || x > 1.15) continue;
+            const base = hdrAt(lit, px, row)[0];
+            if (base <= 1e-6) continue;
+            for (let dy = -4; dy <= 4; dy++) {
+                a += hdrAt(shadowed, px, row + dy)[0] / base;
+                b += hdrAt(beyond, px, row + dy)[0] / base;
+                n++;
+            }
+        }
+        if (n < 9 * 12) continue;
+        bands++;
+        worstBeyond = Math.max(worstBeyond, Math.abs(a - b) / n);
+    }
+    log(
+        `rect-shadow: a luz além do teto de canais — a fração visível em ${bands} faixas difere até ${(100 * worstBeyond).toFixed(2)} % da sombra filtrada`,
+    );
+    check(bands >= 8, `rect-shadow: só ${bands} faixas medidas na luz além do teto`);
+    check(
+        worstBeyond <= 0.05,
+        `rect-shadow: a sombra da luz além do teto difere ${(100 * worstBeyond).toFixed(2)} % da filtrada (≤ 5 %)`,
     );
 }
 
