@@ -192,7 +192,12 @@ interface RefractionScene {
         readonly radius?: number;
     }[];
     /** Luzes direcionais (direção de propagação, lux). */
-    readonly suns?: readonly { readonly direction: Vec3; readonly illuminance: number }[];
+    readonly suns?: readonly {
+        readonly direction: Vec3;
+        readonly illuminance: number;
+        /** O raio angular do disco (rad): a penumbra do sol; a fonte não aparece aos raios (como a pontual com raio). */
+        readonly angularRadius?: number;
+    }[];
     /** Luzes de foco (candela no eixo; os cones em radianos). */
     readonly spots?: readonly {
         readonly position: Vec3;
@@ -586,6 +591,11 @@ const PENUMBRA_LIGHTS: readonly RefractionScene[] = [
     ...shadowScenes('point-radius', {
         // Fora do plano da face da frente do anteparo (z = 0,1): ali a luz pelo centro dá zero e a pela esfera não.
         points: [{ position: [-0.2, 0.9, 0.35], intensity: 1, radius: 0.08 }],
+    }),
+    // O disco da direcional (T082): 0,05 rad — a penumbra do sol no desenho pelas páginas, no espelho e pelo vidro
+    // pelos raios a direções do cone do disco.
+    ...shadowScenes('directional-radius', {
+        suns: [{ direction: [1, -0.5, 0.2], illuminance: 1.2, angularRadius: 0.05 }],
     }),
     ...shadowScenes('spot-radius', {
         spots: [
@@ -1072,6 +1082,9 @@ function buildEngine(app: Application, scene: RefractionScene, aspect = W / H): 
                 direction: [...sun.direction, 0],
                 intensity: sun.illuminance,
                 castShadow,
+                ...(sun.angularRadius !== undefined
+                    ? { angularRadius: sun.angularRadius, visible: false }
+                    : {}),
             }),
         );
     for (const spot of scene.spots ?? [])
@@ -1328,6 +1341,7 @@ function referenceScene(scene: RefractionScene): { scene: PtScene; camera: PtCam
                     kind: 'directional' as const,
                     direction: sun.direction,
                     illuminance: [sun.illuminance, sun.illuminance, sun.illuminance] as Vec3,
+                    ...(sun.angularRadius !== undefined ? { angularRadius: sun.angularRadius } : {}),
                 })),
                 ...(scene.spots ?? []).map((spot) => ({
                     kind: 'spot' as const,

@@ -182,7 +182,16 @@ export interface PtObject {
  * (padrão `true`), aparece em todo raio que a atinge — com oclusão pela geometria, sem tapar nada (não é geometria).
  */
 export type PtLight =
-    | { readonly kind: 'directional'; readonly direction: Vec3; readonly illuminance: Vec3 }
+    | {
+          readonly kind: 'directional';
+          readonly direction: Vec3;
+          readonly illuminance: Vec3;
+          /**
+           * O raio angular do disco (rad; padrão 0): a luz chega com a iluminância inteira, e a sombra é a do disco — o
+           * raio de sombra vai a uma direção uniforme do cone que ele ocupa (a penumbra do sol; spec 042, T082).
+           */
+          readonly angularRadius?: number;
+      }
     | {
           readonly kind: 'point';
           readonly position: Vec3;
@@ -855,6 +864,20 @@ function directLight(
             l = normalize(scale(light.direction, -1));
             dist = Infinity;
             radiance = light.illuminance;
+            const angular = light.angularRadius ?? 0;
+            if (angular > 0) {
+                // Uma direção uniforme no cone do disco, em volta da direção para a luz.
+                const [bu, bv] = basis(l);
+                const cosT = 1 - rng.next() * (1 - Math.cos(angular));
+                const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+                const phi = 2 * Math.PI * rng.next();
+                l = normalize(
+                    add(
+                        add(scale(bu, sinT * Math.cos(phi)), scale(bv, sinT * Math.sin(phi))),
+                        scale(l, cosT),
+                    ),
+                );
+            }
         } else {
             const dv = sub(light.position, p);
             dist = length(dv);
