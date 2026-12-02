@@ -16,6 +16,7 @@ import { halfToFloat } from './imageMeasures';
 import { readBuffer } from './extensionScenes';
 import type { CloudVolume } from '../../elements/media/clouds/reference/cloudModel';
 import type { ShadowAtlas } from '../../elements/media/clouds/reference/cloudShadowPages';
+import { ShadowAtlas as SceneShadowAtlas } from '../../elements/scene/ShadowAtlas';
 import {
     CLOUD_SCATTER_GLOBAL_WORDS,
     CLOUD_SCATTER_HEADER_WORDS,
@@ -178,9 +179,18 @@ export async function readTexture(
  * (os campos `sun_*` do registro da série `shadowPages`) e os mapas do quadro (o registro de estado
  * `CLOUD_SHADOW_STATE_SLOT`: o degrau de onde, o para onde e o peso).
  */
+/** O atlas de sombra da cena (o dono do reservatório do mapa das nuvens visto do sol), ou `undefined` sem ele. */
+export function sceneShadowAtlas(app: Application): SceneShadowAtlas | undefined {
+    for (const record of app.world.allRecords())
+        for (const r of record.resources) if (r instanceof SceneShadowAtlas) return r;
+    return undefined;
+}
+
 export async function readShadowMap(app: Application, layer: CloudLayer): Promise<ShadowAtlas> {
-    const t = app.resources.textureOf(layer, 'shadow');
-    const b = app.resources.bufferOf(layer, 'shadowPages');
+    // O reservatório do mapa visto do sol é uma vista de meio do atlas de sombra da cena (spec 042, R17).
+    const owner = sceneShadowAtlas(app);
+    const t = owner === undefined ? undefined : app.resources.textureOf(owner, 'column');
+    const b = owner === undefined ? undefined : app.resources.bufferOf(owner, 'columnPages');
     if (t === undefined || b === undefined) throw new Error('mapa visto do sol não alocado');
     const atlas = await readTexture(app, t, 'rgba16float');
     const raw = await readBuffer(app, b, 'cloud_shadow_pages');

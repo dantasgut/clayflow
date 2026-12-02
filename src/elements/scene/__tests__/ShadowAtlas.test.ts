@@ -261,10 +261,33 @@ describe('ShadowAtlas — os tipos de vista (spec 042, R17)', () => {
                 kind: 'mediumColumn',
                 owner: clouds,
                 reservoir: { pageStride: 17, pages: 2944, budget: 128 },
+                descriptors: [],
             },
         ]);
         expect(atlas.views.every((m) => m === undefined)).toBe(true);
         expect(atlas.data).toEqual(before);
+    });
+
+    it('o atlas declara os descritores do reservatório da vista de meio, depois dos dele, e os tira com ela', () => {
+        const atlas = new ShadowAtlas();
+        const clouds = {};
+        const pages = {
+            id: 'columnPages',
+            role: 'storage-rw',
+            schema: GpuWordSchema,
+            count: 8,
+        } as const;
+        atlas.assignMedium('mediumColumn', clouds, { pageStride: 17, pages: 2944, budget: 128 }, [
+            pages,
+        ]);
+        expect(atlas.getDescriptors().map((d) => d.id)).toEqual([
+            'params',
+            'atlas',
+            'requests',
+            'columnPages',
+        ]);
+        atlas.releaseMedium(clouds);
+        expect(atlas.getDescriptors().map((d) => d.id)).toEqual(['params', 'atlas', 'requests']);
     });
 
     it('o orçamento do quadro por tipo: o dos opacos e a soma do que as vistas de meio declararam', () => {

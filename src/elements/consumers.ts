@@ -33,6 +33,11 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     new SingletonResolver(ParticlePhysics.schema, 'physics'),
     // O atlas único dos mapas de sombra virtuais (spec 013): as tabelas das vistas e as páginas físicas.
     new SingletonResolver(ShadowAtlas.schema, 'atlas', { name: 'ShadowAtlas.atlas' }),
+    // O reservatório da vista de meio em coluna (spec 042, R17: o mapa das nuvens visto do sol): as páginas, o
+    // registro delas e o trabalho do quadro.
+    ...(['column', 'columnPages', 'columnWork', 'columnArgs'] as const).map(
+        (id) => new SingletonResolver(ShadowAtlas.schema, id, { name: `ShadowAtlas.${id}` }),
+    ),
     // Tabelas do sombreamento físico (spec 011): a DFG e o seu amostrador, lidos pelo avaliador do fechamento.
     new PbrTablesResolver('dfg', 'texture_2d<f32>'),
     new PbrTablesResolver('sampler', 'sampler'),
@@ -67,7 +72,6 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
             'detail',
             'coverage',
             'ambient',
-            'shadow',
             'panorama',
             'trace',
             'traceDepth',
@@ -77,9 +81,6 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
             'scatterFiltered',
             'weatherWind',
             'coverageWork',
-            'shadowWork',
-            'shadowArgs',
-            'shadowPages',
             'scatterWork',
             'scatterArgs',
             'sunVolume',

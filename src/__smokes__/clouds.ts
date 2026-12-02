@@ -56,6 +56,7 @@ import {
     readShadowMap,
     readTexture,
     type CloudScene,
+    sceneShadowAtlas,
 } from './support/cloudScenes';
 import { readHdrTexture } from './support/imageMeasures';
 import { luminanceLinear } from './support/images';
@@ -1364,7 +1365,11 @@ async function cloudCost(
                         (await readBuffer(s.app, wb, 'cloud_scatter_work')).buffer,
                     );
                     const f = new Float32Array(words.buffer);
-                    const sb = s.app.resources.bufferOf(layer, 'shadowWork');
+                    const shadowAtlas = sceneShadowAtlas(s.app);
+                    const sb =
+                        shadowAtlas === undefined
+                            ? undefined
+                            : s.app.resources.bufferOf(shadowAtlas, 'columnWork');
                     // As páginas do mapa visto do sol desenhadas no quadro e quantas por nível (a marca de cada página
                     // física em `4 + slot`; 46 × 8 páginas físicas por nível, `CLOUD_SHADOW_LEVEL_SLOTS`) e a demanda: as
                     // acima de 4, 16 e 64 tolerâncias (`d`, `m`, `x`).

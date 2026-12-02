@@ -3,14 +3,20 @@ import type { EventBus } from '../../scene/events/EventBus';
 import type { EntityId } from '../../scene/world/EntityId';
 import type { World } from '../../scene/world/World';
 import { Light } from './Light';
-import { ShadowAtlas, type ShadowAtlasOptions } from './ShadowAtlas';
+import {
+    isShadowMediumSource,
+    ShadowAtlas,
+    type ShadowAtlasOptions,
+    type ShadowMediumSource,
+} from './ShadowAtlas';
 import { ShadowMap } from './ShadowMap';
 
 /**
  * As vistas de sombra da cena por evento (spec 013, R2/R3/R8): cada `ShadowMap` de uma luz que projeta (`castShadow`
  * ligado) vai para as vistas vivas do atlas único na ordem de entrada na cena, até o teto de vistas; o primeiro insere o
  * `ShadowAtlas` da cena e a saída do último o retira. As luzes não chamam nada: anexam o seu mapa e os eventos fazem o
- * resto — a entrada e a saída de recursos (`resourcesChanged`), o envio do pool das luzes (`poolWritten`: a luz que
+ * resto (as vistas de meio — as nuvens, a água — entram do mesmo jeito, pelo que o recurso delas declara, e o atlas
+ * vive enquanto houver vista de qualquer tipo; spec 042, R17) — a entrada e a saída de recursos (`resourcesChanged`), o envio do pool das luzes (`poolWritten`: a luz que
  * liga ou desliga `castShadow` em execução ganha ou libera a faixa) e a mudança dos tetos do atlas (o perfil do
  * renderizador).
  *
@@ -27,11 +33,15 @@ export function shadowViewsByEvent(
     const maps: ShadowMap[] = [];
     /** As luzes já avisadas de que estão sem sombra (enquanto esperam). */
     const warned = new Set<Light>();
+    /** Os recursos com vistas de meio (as nuvens, a água; spec 042, R17), na ordem de entrada. */
+    const media: (Resource & ShadowMediumSource)[] = [];
+    const isMedium = (r: Resource): r is Resource & ShadowMediumSource => isShadowMediumSource(r);
     let atlas: ShadowAtlas | undefined;
     for (const record of world.allRecords())
         for (const r of record.resources) {
             if (r instanceof ShadowAtlas) atlas = r;
             else if (r instanceof ShadowMap) maps.push(r);
+            else if (isMedium(r)) media.push(r);
         }
     /** A luz do mapa (a da mesma entidade). */
     const lightOf = (map: ShadowMap): Light | undefined => {
@@ -59,7 +69,7 @@ export function shadowViewsByEvent(
                 .filter(
                     (c): c is { map: ShadowMap; light: Light } => c.light?.data.castShadow === 1,
                 );
-            if (casting.length === 0) {
+            if (casting.length === 0 && media.length === 0) {
                 for (const map of maps) atlas?.release(map);
                 if (atlas !== undefined) {
                     atlas.watch(undefined);
@@ -88,6 +98,10 @@ export function shadowViewsByEvent(
                 target.assign(map);
                 warned.delete(light);
             }
+            // As vistas de meio, cada uma com o reservatório que declara (não disputam as páginas dos opacos).
+            for (const source of media)
+                for (const view of source.shadowMediumViews())
+                    target.assignMedium(view.kind, source, view.reservoir, view.descriptors);
             // Depois das vistas dadas: a C2 aloca o atlas já no tamanho delas.
             if (created) world.insert(target);
             for (const { light } of casting.slice(fit)) {
@@ -104,7 +118,21 @@ export function shadowViewsByEvent(
         events.on('resourcesChanged', (e) => {
             const removed = e.removed.filter(isMap);
             const added = e.added.filter(isMap);
-            if (removed.length === 0 && added.length === 0) return;
+            const mediaRemoved = e.removed.filter(isMedium);
+            const mediaAdded = e.added.filter(isMedium);
+            for (const source of mediaRemoved) {
+                const i = media.indexOf(source);
+                if (i >= 0) media.splice(i, 1);
+                atlas?.releaseMedium(source);
+            }
+            media.push(...mediaAdded.filter((m) => !media.includes(m)));
+            if (
+                removed.length === 0
+                && added.length === 0
+                && mediaRemoved.length === 0
+                && mediaAdded.length === 0
+            )
+                return;
             for (const map of removed) {
                 const i = maps.indexOf(map);
                 if (i >= 0) maps.splice(i, 1);

@@ -1,3 +1,4 @@
+import { ShadowAtlas } from '../../scene/ShadowAtlas';
 import { mediumLight } from '../../scene/lightSource/mediumLight';
 import { POINT_PARAMS, wgslPoint } from '../../../scene/shaders/WgslPoint';
 import type { BindablePoint } from '../../../scene/shaders/bindPoints';
@@ -132,11 +133,11 @@ export const cloudHistorySlots = Object.freeze({
 
 /**
  * Slots das séries por páginas do mapa visto do sol (spec 034 T060a; R11 revisto): o atlas (os carimbos e o relógio) e o
- * registro das páginas.
+ * registro das páginas — o reservatório da vista de meio em coluna do `ShadowAtlas` (spec 042, R17).
  */
 export const cloudShadowSlots = Object.freeze({
-    cloudShadow: slot.channel(CloudSchema, 'shadow'),
-    cloudShadowPages: slot.channel(CloudSchema, 'shadowPages'),
+    cloudShadow: slot.channel(ShadowAtlas.schema, 'column'),
+    cloudShadowPages: slot.channel(ShadowAtlas.schema, 'columnPages'),
 });
 
 /**
@@ -177,7 +178,13 @@ export const cloudResources = Object.freeze({
     detail: sampled('cloud_detail_tex', 'detail', '3d'),
     coverage: sampled('cloud_coverage_tex', 'coverage', '2d_array'),
     ambient: sampled('cloud_ambient_tex', 'ambient'),
-    shadow: sampled('cloud_shadow_tex', 'shadow', '3d'),
+    /** O mapa visto do sol: o reservatório da vista de meio em coluna do atlas de sombra (spec 042, R17). */
+    shadow: wgslResource({
+        name: 'cloud_shadow_tex',
+        binding: { texture: { sample: 'f32', dimension: '3d' } },
+        frequency: 'frame',
+        provider: { consumer: 'ShadowAtlas.column' },
+    }),
     panorama: sampled('cloud_panorama_tex', 'panorama'),
     view: sampled('cloud_view_tex', 'view'),
     /** O cache de espalhamento filtrado no espaço (o que a marcha e o panorama leem). */
@@ -440,7 +447,7 @@ export const cloudResources = Object.freeze({
         binding: { storage: 'read' },
         type: { schema: CloudShadowPageViewSchema, array: true },
         frequency: 'frame',
-        provider: { consumer: 'CloudLayer.shadowPages' },
+        provider: { consumer: 'ShadowAtlas.columnPages' },
     }),
     /** As marcas das páginas do quadro (a contagem e uma palavra por página física). */
     shadowWork: wgslResource({
@@ -448,7 +455,7 @@ export const cloudResources = Object.freeze({
         binding: { storage: 'read_write' },
         type: { wgsl: 'atomic<u32>', array: true },
         frequency: 'frame',
-        provider: { consumer: 'CloudLayer.shadowWork' },
+        provider: { consumer: 'ShadowAtlas.columnWork' },
     }),
     /** Os argumentos do despacho indireto do desenho do mapa visto do sol (T074). */
     shadowArgs: wgslResource({
@@ -456,7 +463,7 @@ export const cloudResources = Object.freeze({
         binding: { storage: 'read_write' },
         type: { wgsl: 'u32', array: true },
         frequency: 'frame',
-        provider: { consumer: 'CloudLayer.shadowArgs' },
+        provider: { consumer: 'ShadowAtlas.columnArgs' },
     }),
     /** A profundidade da cena (sem e com amostras), privada do estágio da marcha. */
     sceneDepth: wgslResource({

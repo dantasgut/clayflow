@@ -87,11 +87,25 @@ export interface ShadowMediumReservoir {
     readonly budget: number;
 }
 
-/** Uma vista de meio viva no atlas: o tipo, quem a mantém e o reservatório dela. */
+/**
+ * Uma vista de meio viva no atlas: o tipo, quem a mantém, o reservatório dela e os descritores dele (os buffers e as
+ * texturas das páginas, do registro delas e do trabalho do quadro), que o atlas declara e a C2 aloca nele.
+ */
 export interface ShadowMediumView {
     readonly kind: Exclude<ShadowViewKind, 'opaque'>;
     readonly owner: object;
     readonly reservoir: ShadowMediumReservoir;
+    readonly descriptors: readonly GPUDescriptor[];
+}
+
+/** O que um recurso com vistas de meio declara (as nuvens, a água): quem mantém as vistas vivas as leva ao atlas. */
+export interface ShadowMediumSource {
+    shadowMediumViews(): readonly Omit<ShadowMediumView, 'owner'>[];
+}
+
+/** O recurso declara vistas de meio? */
+export function isShadowMediumSource(r: object): r is ShadowMediumSource {
+    return typeof (r as Partial<ShadowMediumSource>).shadowMediumViews === 'function';
 }
 
 /** O `maxStorageBufferBindingSize` mínimo do WebGPU (o que todo adaptador concede). */
@@ -305,23 +319,35 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
         kind: ShadowMediumView['kind'],
         owner: object,
         reservoir: ShadowMediumReservoir,
+        descriptors: readonly GPUDescriptor[] = [],
     ): void {
         for (const [name, value] of Object.entries(reservoir))
             if (!(Number.isInteger(value) && value >= 1))
                 throw new RangeError(
                     `ShadowAtlas: ${name} ${value} precisa ser um inteiro positivo.`,
                 );
-        const view: ShadowMediumView = { kind, owner, reservoir: { ...reservoir } };
+        const view: ShadowMediumView = { kind, owner, reservoir: { ...reservoir }, descriptors };
         const at = this.media.findIndex((v) => v.kind === kind && v.owner === owner);
+        const previous = this.getDescriptors();
         if (at < 0) this.media = [...this.media, view];
         else this.media = this.media.map((v, k) => (k === at ? view : v));
+        this.redescribeMedia(previous);
+    }
+
+    /** Os descritores dos reservatórios de meio mudaram (uma vista entrou, saiu ou trocou os dela): a C2 os realoca. */
+    private redescribeMedia(previous: readonly GPUDescriptor[]): void {
+        const ids = (list: readonly GPUDescriptor[]): string => list.map((d) => d.id).join(',');
+        if (ids(previous) === ids(this.getDescriptors())) return;
+        this.redescribe(previous, { ...this.rawData });
     }
 
     /** Tira a vista de meio de `owner` das vistas vivas (todas as dele, ou só as do tipo `kind`). */
     releaseMedium(owner: object, kind?: ShadowMediumView['kind']): void {
+        const previous = this.getDescriptors();
         this.media = this.media.filter(
             (v) => v.owner !== owner || (kind !== undefined && v.kind !== kind),
         );
+        this.redescribeMedia(previous);
     }
 
     /**
@@ -468,13 +494,18 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
         maps: number,
         live: number,
     ): Omit<ShadowAtlasData, 'budget'> {
-        const atlasPages = shadowAtlasPagesFor({
-            pagesPerLevel,
-            liveViews: maps,
-            views,
-            ceiling: this.ceiling,
-            maxBindingSize: this.maxBindingSize,
-        });
+        // Sem vista opaca viva (o atlas só com vistas de meio: uma cena só de nuvens), uma página: o reservatório dos
+        // opacos cresce quando a primeira luz com sombra entra.
+        const atlasPages =
+            maps === 0
+                ? 1
+                : shadowAtlasPagesFor({
+                      pagesPerLevel,
+                      liveViews: maps,
+                      views,
+                      ceiling: this.ceiling,
+                      maxBindingSize: this.maxBindingSize,
+                  });
         const layout = shadowAtlasLayout(views, pagesPerLevel, atlasPages);
         return {
             views,
@@ -487,7 +518,10 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
         };
     }
 
-    /** Os parâmetros (a CPU envia a cada mutação), o atlas (série por páginas) e os pedidos (série de duas fatias). */
+    /**
+     * Os parâmetros (a CPU envia a cada mutação), o atlas (série por páginas), os pedidos (série de duas fatias) e os
+     * reservatórios das vistas de meio vivas.
+     */
     getDescriptors(): readonly GPUDescriptor[] {
         const { views, pagesPerLevel, atlasPages } = this.rawData;
         const layout = shadowAtlasLayout(views, pagesPerLevel, atlasPages);
@@ -515,6 +549,9 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
                 upload: 'never',
                 history: { depth: 2 },
             },
+            // Os reservatórios das vistas de meio (spec 042, R17), cada um com a forma que a vista declarou: não mudam
+            // quando as faixas dos opacos mudam.
+            ...this.media.flatMap((v) => v.descriptors),
         ];
     }
 

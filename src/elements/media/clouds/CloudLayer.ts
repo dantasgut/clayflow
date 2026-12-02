@@ -4,6 +4,7 @@ import type { Resource } from '../../../scene/contracts/Resource';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
+import type { ShadowMediumView } from '../../scene/ShadowAtlas';
 import {
     lightTransmissionPoint,
     lightVolumeVisibilityPoint,
@@ -226,6 +227,60 @@ export interface CloudWindOffsets {
     /** A bigorna (com o tempo): o vento da alta troposfera `cisalhamento·vento·t` (x, z), módulo o período da forma. */
     readonly anvil: readonly [number, number];
 }
+
+/**
+ * Os descritores do reservatório da vista de meio em coluna (o mapa visto do sol por páginas), alocados no `ShadowAtlas`
+ * da cena (spec 042, R17).
+ */
+const CLOUD_COLUMN_DESCRIPTORS: readonly GPUDescriptor[] = [
+    // O mapa visto do sol por páginas (spec 041, R11 revisto): 16 nós de profundidade ótica por coluna, 4 por
+    // camada, no atlas das páginas dos níveis — série por páginas (o alvo só; a C2 guarda o carimbo de cada
+    // página física e a época): só as páginas inválidas são refeitas, as demais seguem onde estão.
+    {
+        id: 'column',
+        role: 'storage-texture',
+        allocation: 'onDemand',
+        textureShape: {
+            format: 'rgba16float',
+            dimension: '3d',
+            width: CLOUD_SHADOW_ATLAS,
+            height: CLOUD_SHADOW_ATLAS,
+            depthOrArrayLayers: CLOUD_SHADOW_ATLAS_LAYERS,
+            access: 'write-only',
+        },
+        history: { depth: 1, pages: { tile: [CLOUD_SHADOW_STRIDE, CLOUD_SHADOW_STRIDE] } },
+    },
+    // O registro de cada página física do mapa (o sol, o tempo e o quadro do desenho, a página global, a
+    // assinatura do conteúdo, a célula do pivô, o degrau, as medidas e os nós que as provas comparam —
+    // `cloud_shadow.wgsl`) e o estado dos mapas na troca de degrau (o de onde, o para onde e o peso), série por
+    // páginas: o estado entre quadros da mistura dos dois mapas é dela.
+    {
+        id: 'columnPages',
+        role: 'storage-rw',
+        schema: CloudShadowPageSchema,
+        // As páginas e o registro do estado dos mapas (`CLOUD_SHADOW_STATE_SLOT`).
+        count: CLOUD_SHADOW_SLOT_COUNT + 1,
+        upload: 'never',
+        history: { depth: 1, pages: { record: CloudShadowPageSchema.stride } },
+    },
+    // As páginas do quadro, refeitas a cada quadro: a contagem, a marca de cada página física e a lista compacta
+    // das marcadas.
+    {
+        id: 'columnWork',
+        role: 'storage-rw',
+        schema: GpuWordSchema,
+        count: 4 + 2 * CLOUD_SHADOW_SLOT_COUNT,
+        upload: 'never',
+    },
+    // Os argumentos do despacho indireto do desenho das páginas do quadro (T074).
+    {
+        id: 'columnArgs',
+        role: 'indirect',
+        schema: GpuWordSchema,
+        count: 4,
+        upload: 'never',
+    },
+];
 
 /**
  * Camada de nuvens volumétricas (Camada 3, spec 041): um meio participante entre duas altitudes sobre o planeta do
@@ -601,53 +656,8 @@ export class CloudLayer extends Entity<CloudLayerData> implements Resource {
                 upload: 'never',
             },
             target('ambient', 'rgba16float', [2, 1]),
-            // O mapa visto do sol por páginas (spec 041, R11 revisto): 16 nós de profundidade ótica por coluna, 4 por
-            // camada, no atlas das páginas dos níveis — série por páginas (o alvo só; a C2 guarda o carimbo de cada
-            // página física e a época): só as páginas inválidas são refeitas, as demais seguem onde estão.
-            {
-                id: 'shadow',
-                role: 'storage-texture',
-                allocation: 'onDemand',
-                textureShape: {
-                    format: 'rgba16float',
-                    dimension: '3d',
-                    width: CLOUD_SHADOW_ATLAS,
-                    height: CLOUD_SHADOW_ATLAS,
-                    depthOrArrayLayers: CLOUD_SHADOW_ATLAS_LAYERS,
-                    access: 'write-only',
-                },
-                history: { depth: 1, pages: { tile: [CLOUD_SHADOW_STRIDE, CLOUD_SHADOW_STRIDE] } },
-            },
-            // O registro de cada página física do mapa (o sol, o tempo e o quadro do desenho, a página global, a
-            // assinatura do conteúdo, a célula do pivô, o degrau, as medidas e os nós que as provas comparam —
-            // `cloud_shadow.wgsl`) e o estado dos mapas na troca de degrau (o de onde, o para onde e o peso), série por
-            // páginas: o estado entre quadros da mistura dos dois mapas é dela.
-            {
-                id: 'shadowPages',
-                role: 'storage-rw',
-                schema: CloudShadowPageSchema,
-                // As páginas e o registro do estado dos mapas (`CLOUD_SHADOW_STATE_SLOT`).
-                count: CLOUD_SHADOW_SLOT_COUNT + 1,
-                upload: 'never',
-                history: { depth: 1, pages: { record: CloudShadowPageSchema.stride } },
-            },
-            // As páginas do quadro, refeitas a cada quadro: a contagem, a marca de cada página física e a lista compacta
-            // das marcadas.
-            {
-                id: 'shadowWork',
-                role: 'storage-rw',
-                schema: GpuWordSchema,
-                count: 4 + 2 * CLOUD_SHADOW_SLOT_COUNT,
-                upload: 'never',
-            },
-            // Os argumentos do despacho indireto do desenho das páginas do quadro (T074).
-            {
-                id: 'shadowArgs',
-                role: 'indirect',
-                schema: GpuWordSchema,
-                count: 4,
-                upload: 'never',
-            },
+            // O mapa visto do sol por páginas é uma vista de meio do atlas de sombra da cena (spec 042, R17): o
+            // reservatório dele é declarado em `shadowMediumViews` e alocado no `ShadowAtlas`.
             // O panorama, série por páginas de uma página só (T074): refeito no quadro em que o que ele mostra muda.
             target('panorama', 'rgba16float', q.panorama, {
                 depth: 1,
@@ -816,6 +826,26 @@ export class CloudLayer extends Entity<CloudLayerData> implements Resource {
             target('weatherWind', 'rgba16float', [CLOUD_WEATHER_SIZE, CLOUD_WEATHER_SIZE]),
             sampler('noiseSampler', 'repeat'),
             sampler('clampSampler', 'clamp-to-edge'),
+        ];
+    }
+
+    /**
+     * A vista de meio em coluna da camada no atlas de sombra da cena (spec 042, R17): o mapa visto do sol por páginas —
+     * o reservatório (as páginas de `CLOUD_SHADOW_STRIDE`² texels, as refeitas por quadro pela qualidade) e os
+     * descritores dele, que o `ShadowAtlas` declara e a C2 aloca nele (`column`, `columnPages`, `columnWork`,
+     * `columnArgs`).
+     */
+    shadowMediumViews(): readonly Omit<ShadowMediumView, 'owner'>[] {
+        return [
+            {
+                kind: 'mediumColumn',
+                reservoir: {
+                    pageStride: CLOUD_SHADOW_STRIDE,
+                    pages: CLOUD_SHADOW_SLOT_COUNT,
+                    budget: this.quality.shadow.budget,
+                },
+                descriptors: CLOUD_COLUMN_DESCRIPTORS,
+            },
         ];
     }
 
