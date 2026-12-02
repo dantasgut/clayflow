@@ -3,6 +3,7 @@ import { NONE } from '../../../scene/shaders/engineConstants';
 import { GpuWordSchema } from '../../gpu/compute/schemas';
 import {
     SHADOW_MAX_VIEWS,
+    SHADOW_VIEW_TYPES,
     ShadowAtlas,
     shadowAtlasLayout,
     shadowAtlasPagesFor,
@@ -220,5 +221,91 @@ describe('ShadowAtlas — o Resource', () => {
         // O mapa que muda de tamanho (o perfil do renderizador) leva o atlas junto.
         small.fromRenderer(2048, 4);
         expect(atlas.data).toMatchObject({ pagesPerLevel: 16, atlasPages: 16 });
+    });
+});
+
+describe('ShadowAtlas — os tipos de vista (spec 042, R17)', () => {
+    it('declara os três tipos: o dado, quem produz, a residência e de onde saem as páginas', () => {
+        expect(Object.keys(SHADOW_VIEW_TYPES).sort()).toEqual([
+            'mediumColumn',
+            'mediumIntervals',
+            'opaque',
+        ]);
+        expect(SHADOW_VIEW_TYPES.opaque).toMatchObject({
+            producer: 'rasterization',
+            residency: 'requested',
+            shared: true,
+        });
+        expect(SHADOW_VIEW_TYPES.mediumColumn).toMatchObject({
+            producer: 'integration',
+            residency: 'window',
+            shared: false,
+        });
+        expect(SHADOW_VIEW_TYPES.mediumIntervals).toMatchObject({
+            producer: 'march',
+            residency: 'volume',
+            shared: false,
+        });
+    });
+
+    it('a vista de meio entra com o reservatório dela, sem ocupar faixa nem página dos opacos', () => {
+        // Arrange
+        const atlas = new ShadowAtlas();
+        const before = { ...atlas.data };
+        const clouds = {};
+        // Act
+        atlas.assignMedium('mediumColumn', clouds, { pageStride: 17, pages: 2944, budget: 128 });
+        // Assert
+        expect(atlas.mediumViews).toEqual([
+            {
+                kind: 'mediumColumn',
+                owner: clouds,
+                reservoir: { pageStride: 17, pages: 2944, budget: 128 },
+            },
+        ]);
+        expect(atlas.views.every((m) => m === undefined)).toBe(true);
+        expect(atlas.data).toEqual(before);
+    });
+
+    it('o orçamento do quadro por tipo: o dos opacos e a soma do que as vistas de meio declararam', () => {
+        const atlas = new ShadowAtlas({ budget: 200 });
+        const clouds = {};
+        const water = {};
+        expect(atlas.frameBudget()).toEqual({ opaque: 200, mediumColumn: 0, mediumIntervals: 0 });
+        atlas.assignMedium('mediumColumn', clouds, { pageStride: 17, pages: 2944, budget: 128 });
+        atlas.assignMedium('mediumIntervals', water, { pageStride: 64, pages: 64, budget: 64 });
+        expect(atlas.frameBudget()).toEqual({
+            opaque: 200,
+            mediumColumn: 128,
+            mediumIntervals: 64,
+        });
+    });
+
+    it('a mesma vista declarada de novo troca o reservatório; a que sai libera só a dela', () => {
+        const atlas = new ShadowAtlas();
+        const clouds = {};
+        const water = {};
+        atlas.assignMedium('mediumColumn', clouds, { pageStride: 17, pages: 2944, budget: 128 });
+        atlas.assignMedium('mediumColumn', clouds, { pageStride: 17, pages: 2944, budget: 32 });
+        atlas.assignMedium('mediumIntervals', water, { pageStride: 64, pages: 64, budget: 64 });
+        expect(atlas.mediumViews).toHaveLength(2);
+        expect(atlas.frameBudget().mediumColumn).toBe(32);
+        atlas.releaseMedium(clouds);
+        expect(atlas.mediumViews.map((v) => v.kind)).toEqual(['mediumIntervals']);
+        atlas.releaseMedium(water, 'mediumColumn');
+        expect(atlas.mediumViews).toHaveLength(1);
+        atlas.releaseMedium(water, 'mediumIntervals');
+        expect(atlas.mediumViews).toHaveLength(0);
+    });
+
+    it('recusa o reservatório sem páginas, sem tamanho de página ou sem orçamento', () => {
+        const atlas = new ShadowAtlas();
+        for (const reservoir of [
+            { pageStride: 0, pages: 8, budget: 1 },
+            { pageStride: 17, pages: 0, budget: 1 },
+            { pageStride: 17, pages: 8, budget: 0 },
+            { pageStride: 17.5, pages: 8, budget: 1 },
+        ])
+            expect(() => atlas.assignMedium('mediumColumn', {}, reservoir)).toThrow(RangeError);
     });
 });

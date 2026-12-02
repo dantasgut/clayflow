@@ -33,6 +33,67 @@ export const SHADOW_ATLAS_PAGES_MAX = 64;
  */
 export const SHADOW_PAGE_BUDGET = 256;
 
+/**
+ * Os tipos de vista de uma fonte (spec 042, R17): a mesma pergunta — quanta luz desta fonte chega aqui — com o dado, o
+ * produtor e a residência que cada tipo declara. A tabela das vistas, a série por páginas (spec 037), a alocação e o
+ * orçamento por quadro são do atlas; o que muda por tipo está aqui, não em outra máquina.
+ */
+export type ShadowViewKind = 'opaque' | 'mediumColumn' | 'mediumIntervals';
+
+/** O que um tipo de vista declara. */
+export interface ShadowViewType {
+    /** O dado por texel. */
+    readonly texel: string;
+    /** Quem produz as páginas. */
+    readonly producer: 'rasterization' | 'integration' | 'march';
+    /**
+     * A residência: `requested` — só as páginas que alguém pediu, tiradas do reservatório comum dos opacos; `window` — a
+     * janela inteira em volta da câmera residente, refeita pelo erro medido; `volume` — a janela do volume do meio.
+     */
+    readonly residency: 'requested' | 'window' | 'volume';
+    /** As páginas saem do reservatório dos opacos (`true`) ou de um reservatório do tipo (`false`). */
+    readonly shared: boolean;
+}
+
+/** Os tipos de vista (R17): o opaco, o meio em coluna (as nuvens) e o meio em intervalos (a água). */
+export const SHADOW_VIEW_TYPES: Readonly<Record<ShadowViewKind, ShadowViewType>> = Object.freeze({
+    opaque: {
+        texel: 'a profundidade do primeiro opaco',
+        producer: 'rasterization',
+        residency: 'requested',
+        shared: true,
+    },
+    mediumColumn: {
+        texel: 'os nós de espessura óptica da coluna',
+        producer: 'integration',
+        residency: 'window',
+        shared: false,
+    },
+    mediumIntervals: {
+        texel: 'a entrada e a saída do meio e o Fresnel',
+        producer: 'march',
+        residency: 'volume',
+        shared: false,
+    },
+});
+
+/** O reservatório que uma vista de meio declara ao entrar no atlas (as páginas dela não saem do dos opacos). */
+export interface ShadowMediumReservoir {
+    /** Texels por lado da página física (com a borda). */
+    readonly pageStride: number;
+    /** Páginas físicas do reservatório. */
+    readonly pages: number;
+    /** Páginas refeitas por quadro, no máximo. */
+    readonly budget: number;
+}
+
+/** Uma vista de meio viva no atlas: o tipo, quem a mantém e o reservatório dela. */
+export interface ShadowMediumView {
+    readonly kind: Exclude<ShadowViewKind, 'opaque'>;
+    readonly owner: object;
+    readonly reservoir: ShadowMediumReservoir;
+}
+
 /** O `maxStorageBufferBindingSize` mínimo do WebGPU (o que todo adaptador concede). */
 const BINDING_SIZE_FLOOR = 134_217_728;
 
@@ -163,6 +224,10 @@ export interface ShadowAtlasData {
  * As vistas vivas ficam na ordem de entrada, cada uma na faixa livre de menor índice; a que sai libera a faixa (as
  * páginas dela voltam ao reservatório no quadro seguinte: nenhuma tabela viva as segura). O mapa recebe a sua vista
  * (`ShadowMap.data.view`).
+ *
+ * As vistas têm tipo (spec 042, R17; `SHADOW_VIEW_TYPES`): as dos opacos são as faixas acima; as de meio (as nuvens em
+ * coluna, a água em intervalos) entram nas vistas vivas com o reservatório que declaram (`assignMedium`) — as páginas
+ * delas não disputam as dos opacos — e o orçamento do quadro é lido daqui por tipo (`frameBudget`).
  */
 export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
     /** As faixas e o reservatório (uniform). */
@@ -195,6 +260,8 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
     private epoch = 0;
     /** Quem acompanha os tetos (as vistas vivas da cena: `shadowViewsByEvent`). */
     private limitsListener: (() => void) | undefined;
+    /** As vistas de meio vivas (spec 042, R17), na ordem de entrada. */
+    private media: ShadowMediumView[] = [];
 
     constructor(options: ShadowAtlasOptions = {}) {
         super();
@@ -222,6 +289,49 @@ export class ShadowAtlas extends Entity<ShadowAtlasData> implements Resource {
     /** Geração da faixa `view`: muda quando ela ganha outro dono ou o atlas é refeito — o cache dela recomeça. */
     generationOf(view: number): number {
         return this.epoch + (this.generations[view] ?? 0);
+    }
+
+    /** As vistas de meio vivas (as nuvens, a água), na ordem de entrada. */
+    get mediumViews(): readonly ShadowMediumView[] {
+        return this.media;
+    }
+
+    /**
+     * Põe uma vista de meio nas vistas vivas (spec 042, R17): o tipo, quem a mantém e o reservatório dela. A mesma
+     * vista (o mesmo dono e tipo) entra uma vez só; outra declaração dela troca o reservatório.
+     * @throws RangeError com um reservatório sem páginas, sem tamanho de página ou sem orçamento.
+     */
+    assignMedium(
+        kind: ShadowMediumView['kind'],
+        owner: object,
+        reservoir: ShadowMediumReservoir,
+    ): void {
+        for (const [name, value] of Object.entries(reservoir))
+            if (!(Number.isInteger(value) && value >= 1))
+                throw new RangeError(
+                    `ShadowAtlas: ${name} ${value} precisa ser um inteiro positivo.`,
+                );
+        const view: ShadowMediumView = { kind, owner, reservoir: { ...reservoir } };
+        const at = this.media.findIndex((v) => v.kind === kind && v.owner === owner);
+        if (at < 0) this.media = [...this.media, view];
+        else this.media = this.media.map((v, k) => (k === at ? view : v));
+    }
+
+    /** Tira a vista de meio de `owner` das vistas vivas (todas as dele, ou só as do tipo `kind`). */
+    releaseMedium(owner: object, kind?: ShadowMediumView['kind']): void {
+        this.media = this.media.filter(
+            (v) => v.owner !== owner || (kind !== undefined && v.kind !== kind),
+        );
+    }
+
+    /**
+     * O orçamento do quadro por tipo de vista (as páginas refeitas, no máximo): o dos opacos, comum às vistas deles, e o
+     * que cada vista de meio declarou, somado por tipo.
+     */
+    frameBudget(): Readonly<Record<ShadowViewKind, number>> {
+        const budget = { opaque: this.rawData.budget, mediumColumn: 0, mediumIntervals: 0 };
+        for (const v of this.media) budget[v.kind] += v.reservoir.budget;
+        return budget;
     }
 
     /** Passa a avisar `listener` quando os tetos mudam (`limit`); um só ouvinte, o que mantém as vistas vivas da cena. */
