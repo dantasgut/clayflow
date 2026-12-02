@@ -76,28 +76,6 @@ export const lightThicknessReady = wgslModule({
 });
 
 /**
- * `fn light_page_visibility(light: u32, p: vec3f, n: vec3f, footprint: f32) -> vec2f` — a visibilidade da luz `light`
- * no ponto `p` de normal `n` pelas páginas do mapa de sombra dela, para quem pergunta com a largura `footprint` (m: o
- * cone do raio que atingiu o ponto) e sabe calcular a sombra de outro jeito (spec 042, T087 e T088): x a visibilidade,
- * y 1 quando ela veio de uma página do nível dessa largura e 0 sem página (a luz sem mapa, a página por desenhar ou só
- * mais grossa) — aí quem chama traça o raio de sombra. Pronto: sem página.
- */
-export const lightPageVisibilityReady = wgslModule({
-    name: 'light_page_visibility_ready',
-    source: 'fn light_page_visibility(light: u32, p: vec3f, n: vec3f, footprint: f32) -> vec2f {\n    return vec2f(1.0, 0.0);\n}',
-});
-
-/**
- * `fn light_page_request(light: u32, p: vec3f, footprint: f32)` — o ponto `p`, de largura `footprint` (m), pede as
- * páginas dele no mapa de sombra da luz `light` para o quadro seguinte (spec 042, T086: o pedido de qualquer ponto, não
- * só dos que a câmera vê). Pronto: nada.
- */
-export const lightPageRequestReady = wgslModule({
-    name: 'light_page_request_ready',
-    source: 'fn light_page_request(light: u32, p: vec3f, footprint: f32) {\n}',
-});
-
-/**
  * `fn scene_lighting(c: Closure, p: vec3f, n: vec3f, v: vec3f) -> vec3f` — a radiância refletida para `v` sob toda a
  * luz da cena: a direta mais a rebatida. O desenho com o antisserrilhado temporal lê as duas em separado (spec 034: a
  * luz que muda sobre a superfície parada é a direta; o ruído da rebatida tem o acúmulo próprio).
@@ -258,46 +236,6 @@ ${modules
     )
     .join('\n')}
     return vec2f(-1.0, 0.0);
-}`,
-            }),
-        ),
-};
-
-/** A sombra pelas páginas: a do primeiro contribuinte que tem página para o ponto. */
-export const lightPageVisibilityPoint: ContributionPoint = {
-    name: 'light_page_visibility',
-    ready: lightPageVisibilityReady,
-    functionName: 'light_page_visibility',
-    combine: (modules) =>
-        memo(`page-visibility:${modules.map((m) => m.name).join('+')}`, () =>
-            wgslModule({
-                name: `light_page_visibility:${modules.map((m) => m.name).join('+')}`,
-                requires: modules,
-                source: `fn light_page_visibility(light: u32, p: vec3f, n: vec3f, footprint: f32) -> vec2f {
-${modules
-    .map(
-        (_, k) => `    let v${k} = light_page_visibility_${k}(light, p, n, footprint);
-    if (v${k}.y > 0.5) { return v${k}; }`,
-    )
-    .join('\n')}
-    return vec2f(1.0, 0.0);
-}`,
-            }),
-        ),
-};
-
-/** O pedido de páginas: todos os contribuintes recebem. */
-export const lightPageRequestPoint: ContributionPoint = {
-    name: 'light_page_request',
-    ready: lightPageRequestReady,
-    functionName: 'light_page_request',
-    combine: (modules) =>
-        memo(`page-request:${modules.map((m) => m.name).join('+')}`, () =>
-            wgslModule({
-                name: `light_page_request:${modules.map((m) => m.name).join('+')}`,
-                requires: modules,
-                source: `fn light_page_request(light: u32, p: vec3f, footprint: f32) {
-${modules.map((_, k) => `    light_page_request_${k}(light, p, footprint);`).join('\n')}
 }`,
             }),
         ),

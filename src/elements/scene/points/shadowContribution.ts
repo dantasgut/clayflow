@@ -1,14 +1,12 @@
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
-import { shadowVirtualRead, shadowVirtualRequest, shadowVirtualThickness } from './shaders';
+import { shadowVirtualRead, shadowVirtualThickness } from './shaders';
 import { Light } from '../Light';
 import { lightIncoming } from '../lightSource/shaders';
 import { ShadowMap } from '../ShadowMap';
 import { lightsResource, shadowMatricesResource } from '../resources';
 import {
-    lightPageRequestPoint,
-    lightPageVisibilityPoint,
     lightShadowViewPoint,
     lightShadowViewReady,
     lightThicknessPoint,
@@ -65,38 +63,6 @@ const visibility = wgslModule({
     let directional = emitter.kind == 0u;
     let l = select(normalize(emitter.position.xyz - p), -normalize(emitter.direction.xyz), directional);
     return shadow_light_visibility(m, p, n, l, m.bias, m.normalBias, m.penumbraSamples, light_source_size(emitter));
-}`,
-});
-
-/** Amostras da leitura das páginas para quem pergunta se o ponto está aceso (a grade 2 × 2: um texel em volta dele). */
-const PAGE_SAMPLES = 4;
-
-/**
- * A sombra da luz `light` pelas páginas para quem pergunta com a largura `footprint` (spec 042, T088: os acertos de
- * raio): a leitura sem a penumbra da fonte (o tamanho 0 — quem chama só pergunta pelas fontes sem tamanho), na grade de
- * um texel em volta do ponto, com a marca "com página" (`shadow_light_lookup`). Sem mapa, sem página.
- */
-const pageVisibility = wgslModule({
-    name: 'light_page_visibility_shadow',
-    requires: [NONE.module, shadowVirtualRead, lightsResource, shadowMatricesResource, lightShadowViewReady],
-    source: `fn light_page_visibility(light: u32, p: vec3f, n: vec3f, footprint: f32) -> vec2f {
-    let view = light_shadow_view(light);
-    if (view == NONE) { return vec2f(1.0, 0.0); }
-    let m = shadow_matrices[view];
-    let emitter = lights[light];
-    let l = select(normalize(emitter.position.xyz - p), -normalize(emitter.direction.xyz), emitter.kind == 0u);
-    return shadow_light_lookup(m, p, n, l, m.bias, m.normalBias, ${PAGE_SAMPLES}u, 0.0, footprint);
-}`,
-});
-
-/** O pedido das páginas do ponto no mapa de sombra da luz `light` (spec 042, T086; sem mapa, nada). */
-const pageRequest = wgslModule({
-    name: 'light_page_request_shadow',
-    requires: [NONE.module, shadowVirtualRequest, shadowMatricesResource, lightShadowViewReady],
-    source: `fn light_page_request(light: u32, p: vec3f, footprint: f32) {
-    let view = light_shadow_view(light);
-    if (view == NONE) { return; }
-    sv_request_point(shadow_matrices[view], p, footprint);
 }`,
 });
 
@@ -164,30 +130,6 @@ export function shadowCasterContributions(casting: () => boolean): readonly Scen
                 || slotOf(ShadowMap.schema) === undefined
                     ? undefined
                     : thickness,
-        },
-        // A sombra pelas páginas para quem pergunta com a largura dele e o pedido de páginas de qualquer ponto (spec
-        // 042, T086 a T088): os acertos de raio, os pontos dos meios.
-        {
-            point: lightPageVisibilityPoint,
-            order: 0,
-            pools: [Light.schema, ShadowMap.schema],
-            build: (slotOf) =>
-                !casting()
-                || slotOf(Light.schema) === undefined
-                || slotOf(ShadowMap.schema) === undefined
-                    ? undefined
-                    : pageVisibility,
-        },
-        {
-            point: lightPageRequestPoint,
-            order: 0,
-            pools: [Light.schema, ShadowMap.schema],
-            build: (slotOf) =>
-                !casting()
-                || slotOf(Light.schema) === undefined
-                || slotOf(ShadowMap.schema) === undefined
-                    ? undefined
-                    : pageRequest,
         },
     ];
 }

@@ -111,9 +111,6 @@ fn shadow_virtual_volume(
     return 1.0;
 }
 
-/** Níveis acima do pedido pela largura de quem pergunta que ainda valem como página (o texel até 2 × o pedido). */
-const SV_LEVEL_SLACK: u32 = 1u;
-
 /** Primeiro nível desde `first` com a página de `q` desenhada (na janela); `levels` se nenhum. */
 fn sv_readable_level(m: ShadowMatrix, first: u32, q: vec2f) -> u32 {
     let levels = sv_levels(m);
@@ -240,12 +237,9 @@ fn sv_grain(c: vec2f) -> f32 {
  * texel em metros é o do plano pela profundidade e a tangente; `angular_radius` é o raio da fonte em metros — 0: a borda
  * do texel). Fora do tronco (antes do plano próximo, além do alcance, fora da abertura), 1.
  *
- * Devolve (x) a visibilidade e (y) se ela veio de uma página: 1 com página (ou fora do alcance da vista: aceso com
- * certeza), 0 sem página — a vista sem níveis, o ponto sem página desenhada, ou só com página mais grossa que o pedido
- * (spec 042, T087): quem pode calcular de outro jeito (o raio de sombra dos acertos de raio) o faz; a visibilidade
- * nesse caso é 1. `footprint` é a largura de quem pergunta no ponto (m; `sv_level_for`: o cone de um raio) — o nível
- * pedido, com até `SV_LEVEL_SLACK` níveis acima valendo como página; negativo: o nível da câmera (`sv_level_at`),
- * qualquer página desenhada acima dele valendo.
+ * Devolve (x) a visibilidade e (y) se ela veio de uma página (spec 042, T087): 1 com página (ou fora do alcance da
+ * vista: aceso com certeza), 0 sem página — a vista sem níveis, ou o ponto sem página desenhada em nenhum nível —, e aí
+ * a visibilidade é 1 e quem sabe calcular a sombra de outro jeito pode fazê-lo.
  */
 fn shadow_virtual_lookup(
     m: ShadowMatrix,
@@ -256,7 +250,6 @@ fn shadow_virtual_lookup(
     normal_texels: f32,
     samples: u32,
     angular_radius: f32,
-    footprint: f32,
 ) -> vec2f {
     let levels = sv_levels(m);
     if (levels == 0u) { return vec2f(1.0, 0.0); }
@@ -268,9 +261,8 @@ fn shadow_virtual_lookup(
     if (m.kind == 1u && (l0.z < m.near || l0.z > m.far)) { return vec2f(1.0); }
     // Na vista em perspectiva o ponto na borda do tronco (a aresta entre duas faces do cubo) conta como dentro dele.
     let q0 = select(l0.xy, clamp(l0.xy, vec2f(-0.99999), vec2f(0.99999)), m.kind == 1u);
-    let wanted = select(sv_level_for(m, l0, footprint), sv_level_at(m, world_pos, l0), footprint < 0.0);
-    let k0 = sv_readable_level(m, wanted, q0);
-    if (k0 >= levels || (footprint >= 0.0 && k0 > wanted + SV_LEVEL_SLACK)) { return vec2f(1.0, 0.0); }
+    let k0 = sv_readable_level(m, sv_level_at(m, world_pos, l0), q0);
+    if (k0 >= levels) { return vec2f(1.0, 0.0); }
     let t0 = sv_texel(m, k0);
     let n_dot_l = clamp(dot(normal, light_dir), 0.0, 1.0);
     let sin_l = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
@@ -345,7 +337,7 @@ fn shadow_virtual_lookup(
     return select(vec2f(1.0, 0.0), vec2f(sum / count, 1.0), count > 0.0);
 }
 
-/** A visibilidade de `shadow_virtual_lookup` para a câmera (sem página, 1). */
+/** A visibilidade de `shadow_virtual_lookup` (sem página, 1). */
 fn shadow_virtual_visibility(
     m: ShadowMatrix,
     world_pos: vec3f,
@@ -356,8 +348,7 @@ fn shadow_virtual_visibility(
     samples: u32,
     angular_radius: f32,
 ) -> f32 {
-    return shadow_virtual_lookup(m, world_pos, normal, light_dir, bias_texels, normal_texels, samples, angular_radius,
-        -1.0).x;
+    return shadow_virtual_lookup(m, world_pos, normal, light_dir, bias_texels, normal_texels, samples, angular_radius).x;
 }
 
 /**
@@ -391,26 +382,8 @@ fn shadow_light_visibility(
     samples: u32,
     size: f32,
 ) -> f32 {
-    return shadow_light_lookup(base, world_pos, normal, light_dir, bias_texels, normal_texels, samples, size, -1.0).x;
-}
-
-/**
- * Como `shadow_light_visibility`, com a largura de quem pergunta e a marca "com página" (`shadow_virtual_lookup`): a
- * leitura dos acertos de raio (spec 042, T088).
- */
-fn shadow_light_lookup(
-    base: ShadowMatrix,
-    world_pos: vec3f,
-    normal: vec3f,
-    light_dir: vec3f,
-    bias_texels: f32,
-    normal_texels: f32,
-    samples: u32,
-    size: f32,
-    footprint: f32,
-) -> vec2f {
-    if (sv_levels(base) == 0u) { return vec2f(1.0, 0.0); }
+    if (sv_levels(base) == 0u) { return 1.0; }
     // O afastamento da consulta: até 1,5 texel do nível do ponto, pela normal.
     let m = sv_point_view(base, world_pos, normal * (normal_texels * 1.5));
-    return shadow_virtual_lookup(m, world_pos, normal, light_dir, bias_texels, normal_texels, samples, size, footprint);
+    return shadow_virtual_visibility(m, world_pos, normal, light_dir, bias_texels, normal_texels, samples, size);
 }

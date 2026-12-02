@@ -12,8 +12,6 @@ import { ShadowMap } from '../../ShadowMap';
 import { SpotLight } from '../../SpotLight';
 import {
     lightShadowViewPoint,
-    lightPageRequestPoint,
-    lightPageVisibilityPoint,
     lightThicknessPoint,
     lightTransmissionPoint,
     lightTransmissionReady,
@@ -112,8 +110,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
         const casting = new DirectionalLight({ castShadow: true });
         // Com a vista dela no atlas único (spec 013): sem vista, a luz não tem contribuição de sombra.
         new ShadowAtlas().assign(casting.shadowMap!);
-        const [pool, view, visibility, thickness, paged, request, transmitted] =
-            casting.getSceneContributions();
+        const [pool, view, visibility, thickness, transmitted] = casting.getSceneContributions();
         expect(pool).toBe(poolLightContribution);
         expect(pool!.point).toBe(sceneDirectLightingPoint);
         const slots = (light?: number, shadow?: number) => (p: { name: string }) =>
@@ -139,19 +136,6 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
         expect(through.source).toContain('shadow_light_thickness(shadow_matrices[view], p, n, l)');
         expect(() => composeWgsl(through)).not.toThrow();
         expect(thickness!.build(slots(undefined, 1))).toBeUndefined();
-        // A sombra pelas páginas para quem pergunta com a largura dele (os acertos de raio) e o pedido de páginas de
-        // qualquer ponto (spec 042, T086 a T088).
-        expect(paged!.point).toBe(lightPageVisibilityPoint);
-        const lookup = paged!.build(slots(3, 1))!;
-        expect(lookup.source).toContain('if (view == NONE) { return vec2f(1.0, 0.0); }');
-        expect(lookup.source).toContain('shadow_light_lookup(m, p, n, l, m.bias, m.normalBias, 4u, 0.0, footprint)');
-        expect(() => composeWgsl(lookup)).not.toThrow();
-        expect(request!.point).toBe(lightPageRequestPoint);
-        const asked = request!.build(slots(3, 1))!;
-        expect(asked.source).toContain('sv_request_point(shadow_matrices[view], p, footprint);');
-        expect(() => composeWgsl(asked)).not.toThrow();
-        expect(paged!.build(slots(undefined, 1))).toBeUndefined();
-        expect(request!.build(slots(undefined, 1))).toBeUndefined();
         expect(transmitted).toBe(poolTransmittedContribution);
         expect(transmitted!.point).toBe(sceneTransmittedLightingPoint);
         expect(transmitted!.build(() => 0)!.source).toContain(
@@ -222,11 +206,11 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
             expect(readers.size).toBe(1);
             const [reader] = [...readers];
             expect(reader!.source.match(/shadow_light_visibility\(/g)).toHaveLength(1);
-            // A leitura com a marca "com página" (spec 042, T087): a definição, a chamada da leitura das luzes e a da
-            // leitura para a câmera.
-            expect(
-                composeWgsl(reader!).spec.source.match(/shadow_virtual_lookup\(/g),
-            ).toHaveLength(3);
+            // A leitura com a marca "com página" (spec 042, T087): a definição e a chamada de quem só quer a
+            // visibilidade.
+            expect(composeWgsl(reader!).spec.source.match(/shadow_virtual_lookup\(/g)).toHaveLength(
+                2,
+            );
         },
     );
 

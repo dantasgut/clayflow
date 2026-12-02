@@ -1,10 +1,10 @@
 // Pedidos de páginas do mapa de sombra virtual (spec 034, T060; spec 042, T086): qualquer ponto que vai ler a sombra pede
 // as páginas dele na fatia de agora da série dos pedidos do atlas (`shadow_requests`: uma faixa por vista a partir de
 // `m.requestBase`, duas palavras por página virtual — a menor e a maior profundidade dos pontos que a pediram,
-// `sv_request_word`); o estágio de sombra do quadro seguinte as aloca e desenha. Quem pede: a profundidade da cena depois
-// do desenho (`shadow_request.wgsl`, o nível da câmera), os acertos de raio e os pontos dos meios (`light_page_request`,
-// o nível pela largura de quem pergunta). A série é esvaziada no começo do quadro pelo estágio de sombra
-// (`sp_requests_clear_main`): os pedidos de todos acumulam na mesma fatia.
+// `sv_request_word`); o estágio de sombra do quadro seguinte as aloca e desenha. Quem pede hoje: a profundidade da cena
+// depois do desenho (`shadow_request.wgsl`, o nível da câmera); qualquer kernel pode pedir pelo mesmo módulo, com o nível
+// pela largura dele (`sv_level_for`). A série é esvaziada no começo do quadro pelo estágio de sombra
+// (`sp_requests_clear`): os pedidos de todos acumulam na mesma fatia.
 // Requer: shadow_virtual, shadow_requests.
 
 /** As páginas do nível `k` em volta de `q` (± `margin`) pedidas por um ponto de profundidade `z` (na ordem de `sv_order`). */
@@ -35,18 +35,4 @@ fn sv_request_at(m: ShadowMatrix, l: vec3f, k: u32) {
     sv_request_page(m, k, l.xy, 2.0 * sv_texel(m, k), z);
     let coarse = min(k + 2u, sv_levels(m) - 1u);
     if (coarse != k) { sv_request_page(m, coarse, l.xy, 2.0 * sv_texel(m, coarse), z); }
-}
-
-/**
- * O ponto do mundo `world`, de largura `footprint` (m: o cone do raio que o atingiu, o lado do froxel), pede as páginas
- * dele no mapa de referencial `base` (de qualquer tipo de vista; na pontual, a face da direção da luz ao ponto), no
- * nível dessa largura (`sv_level_for`). Fora do tronco da vista em perspectiva, nada.
- */
-fn sv_request_point(base: ShadowMatrix, world: vec3f, footprint: f32) {
-    if (sv_levels(base) == 0u) { return; }
-    var m = base;
-    if (base.views > 1u) { m = sv_face(base, sv_cube_face(world - base.origin.xyz)); }
-    let l = sv_light(m, world);
-    if (m.kind == 1u && (l.z < m.near || l.z > m.far || any(abs(l.xy) > vec2f(1.25)))) { return; }
-    sv_request_at(m, l, sv_level_for(m, l, footprint));
 }
