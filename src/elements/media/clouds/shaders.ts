@@ -819,6 +819,7 @@ export const cloudShadowLookup = wgslModule({
         cloudCommon,
         cloudShadowPages,
         cloudParamsResource,
+        lightsResource,
         R.shadow,
         R.clampSampler,
         R.shadowRecords,
@@ -1702,7 +1703,10 @@ export const cloudVolumeVisibility = wgslModule({
     ],
 });
 
-/** `light_transmission` pela sombra das nuvens (só a luz do sol do `Sky`). */
+/**
+ * `light_transmission` pela sombra das nuvens: a luz da camada pelo mapa visto dela; as outras direcionais, pela
+ * extinção lida do mesmo mapa.
+ */
 export const cloudLightTransmission = wgslModule({
     name: 'cloud_light_transmission',
     source: cloudTransmissionSource,

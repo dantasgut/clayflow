@@ -2040,9 +2040,12 @@ async function caseLocalLight(): Promise<void> {
             s.app.world.insert(
                 new PointLight({ position: [0, height, 0, 1], intensity, range: 0 }),
             );
-        // De baixo para cima, sobre a base da camada: não é a luz da camada (o sol do céu, quase apagado).
+        // Outra direcional, de cima (a 50° de altura, noutro azimute): não é a luz da camada (o sol do céu, quase
+        // apagado).
         if (lux > 0)
-            s.app.world.insert(new DirectionalLight({ direction: [0, 1, 0, 0], intensity: lux }));
+            s.app.world.insert(
+                new DirectionalLight({ direction: sunTravel(50, 120), intensity: lux }),
+            );
         await settleFrames(s.app, 60);
         const v = await cloudView(s);
         let sum = 0;
@@ -2103,6 +2106,7 @@ async function caseOtherLight(): Promise<void> {
     const measure = async (
         lux: number,
         indicated: boolean,
+        cumulus = false,
     ): Promise<{ light: number; dir: readonly number[] }> => {
         const moon = new DirectionalLight({ direction: moonTravel, intensity: lux });
         const s = await cloudScene({
@@ -2111,24 +2115,25 @@ async function caseOtherLight(): Promise<void> {
             sunElevation: 30,
             sunLux: 0.001,
             clouds: {
-                coverage: 1,
-                type: 0,
-                base: 600,
-                top: 1400,
+                ...(cumulus
+                    ? { coverage: 0.4, type: 0.5, density: 0.08 }
+                    : { coverage: 1, type: 0, base: 600, top: 1400 }),
                 wind: [0, 0],
                 ...(indicated ? { light: moon } : {}),
             },
             eye: [0, 2, 0],
-            target: [0, 900, 1],
-            fov: Math.PI / 6,
+            target: cumulus ? [3000, 1500, 1000] : [0, 900, 1],
+            fov: cumulus ? Math.PI / 3 : Math.PI / 6,
         });
         s.app.world.insert(moon);
-        await settleFrames(s.app, 60);
+        await settleFrames(s.app, cumulus ? 180 : 60);
         const v = await cloudView(s);
         let sum = 0;
         let n = 0;
-        for (let y = v.height / 2 - 12; y < v.height / 2 + 12; y++)
-            for (let x = v.width / 2 - 12; x < v.width / 2 + 12; x++) {
+        // Os estratos: o meio da vista; os cúmulos: a vista inteira (a luz que as nuvens mandam à câmera).
+        const half = cumulus ? v.height / 2 : 12;
+        for (let y = v.height / 2 - half; y < v.height / 2 + half; y++)
+            for (let x = v.width / 2 - half; x < v.width / 2 + half; x++) {
                 sum += v.data[(y * v.width + x) * 4 + 1]!;
                 n++;
             }
@@ -2158,12 +2163,129 @@ async function caseOtherLight(): Promise<void> {
         Math.abs(two.light / one.light - 2) <= 0.06,
         `other-light: a luz × ${two.light / one.light}`,
     );
+    const cumulusOwn = await measure(100, true, true);
+    const cumulusOther = await measure(100, false, true);
+    log(
+        `other-light: a mesma lua sem indicação sobre indicada — estratos vistos de baixo × ${(sky.light / one.light).toFixed(3)}; cúmulos vistos de lado × ${(cumulusOther.light / cumulusOwn.light).toFixed(3)} (${cumulusOther.light.toFixed(4)} contra ${cumulusOwn.light.toFixed(4)})`,
+    );
     check(one.light > 100 * dark.light, `other-light: a lua indicada não ilumina a camada`);
     check(
         sky.light > 100 * dark.light,
         `other-light: a lua sem indicação não ilumina a camada (${sky.light} contra ${dark.light})`,
     );
 }
+
+/**
+ * A sombra das nuvens no chão para uma direcional que não é a da camada (spec 042): o chão sob cúmulos partidos,
+ * iluminado por uma segunda direcional (a lua), com a sombra lida (a) do mapa visto dela — a lua indicada na camada, o
+ * caminho já conferido —, (b) da extinção lida do mapa de outra luz na mesma direção e (c) do mapa de outra luz noutra
+ * direção. As imagens (b) e (c) contra a (a): a correlação do padrão de sombra e a razão do contraste (a média não
+ * serve: o chão recebe também a luz das próprias nuvens, mais claras com a lua indicada na camada).
+ */
+async function caseOtherShadow(): Promise<void> {
+    const W = 192;
+    const H = 108;
+    const MOON = [55, 30] as const;
+    const shot = async (
+        indicated: boolean,
+        sun: readonly [number, number],
+        clouds = true,
+    ): Promise<Float32Array> => {
+        const moon = new DirectionalLight({
+            direction: sunTravel(MOON[0], MOON[1]),
+            intensity: 500,
+        });
+        const s = await cloudScene({
+            width: W,
+            height: H,
+            sunElevation: sun[0],
+            sunAzimuth: sun[1],
+            sunLux: 0.001,
+            clouds: clouds
+                ? {
+                      coverage: 0.4,
+                      type: 0.5,
+                      wind: [0, 0],
+                      density: 0.08,
+                      ...(indicated ? { light: moon } : {}),
+                  }
+                : false,
+            eye: [0, 600, 0],
+            target: [1500, 0, 900],
+        });
+        s.app.world.insert(moon);
+        s.app.world.insert(
+            new BoxGeometry({ size: [40000, 1, 40000] })
+                .add(new StandardMaterial({ albedo: [0.8, 0.8, 0.8, 1], roughness: 1 }))
+                .add(new Transform({ position: [0, -0.5, 0, 1] })),
+        );
+        await settleFrames(s.app, 120);
+        const color = await sceneColor(s);
+        finish(s);
+        const lum = new Float32Array(W * H);
+        for (let k = 0; k < W * H; k++)
+            lum[k] = luminanceLinear([color[k * 4]!, color[k * 4 + 1]!, color[k * 4 + 2]!]);
+        return lum;
+    };
+    const own = await shot(true, [60, 0]);
+    const same = await shot(false, MOON);
+    const other = await shot(false, [35, 110]);
+    const open = await shot(false, MOON, false);
+    /** Só o chão (as linhas de baixo), a fração da luz sem nuvens que chega a cada pixel. */
+    const rows = (lum: Float32Array): number[] => {
+        const out: number[] = [];
+        for (let y = Math.floor(H * 0.35); y < H; y++)
+            for (let x = 0; x < W; x++)
+                out.push(lum[y * W + x]! / Math.max(open[y * W + x]!, 1e-9));
+        return out;
+    };
+    const mean = (v: number[]): number => v.reduce((a, x) => a + x, 0) / v.length;
+    const compare = (
+        a: number[],
+        b: number[],
+    ): { corr: number; diff: number; contrast: number } => {
+        const ma = mean(a);
+        const mb = mean(b);
+        const cov = mean(a.map((x, k) => (x - ma) * (b[k]! - mb)));
+        const sa = Math.sqrt(mean(a.map((x) => (x - ma) ** 2)));
+        const sb = Math.sqrt(mean(b.map((x) => (x - mb) ** 2)));
+        return {
+            corr: cov / Math.max(sa * sb, 1e-12),
+            diff: mean(a.map((x, k) => Math.abs(x - b[k]!))),
+            contrast: sb / Math.max(sa, 1e-12),
+        };
+    };
+    const a = rows(own);
+    const b = rows(same);
+    const c = rows(other);
+    const sorted = [...a].sort((x, y) => x - y);
+    const ab = compare(a, b);
+    const ac = compare(a, c);
+    log(
+        `other-shadow: a fração da luz da lua no chão sob as nuvens — pelo mapa dela: média ${mean(a).toFixed(3)}, p10 ${sorted[Math.floor(sorted.length * 0.1)]!.toFixed(3)}, p90 ${sorted[Math.floor(sorted.length * 0.9)]!.toFixed(3)}; pela extinção do mapa de outra luz na mesma direção: média ${mean(b).toFixed(3)}, correlação ${ab.corr.toFixed(3)}, contraste × ${ab.contrast.toFixed(3)}, |Δ| médio ${ab.diff.toFixed(3)}; de outra luz noutra direção: média ${mean(c).toFixed(3)}, correlação ${ac.corr.toFixed(3)}, contraste × ${ac.contrast.toFixed(3)}, |Δ| médio ${ac.diff.toFixed(3)} (a média difere pela luz das próprias nuvens no chão, mais claras com a lua indicada na camada)`,
+    );
+    check(mean(b) < 0.97, `other-shadow: as nuvens não fazem sombra para a outra direcional`);
+    check(
+        ab.corr >= OTHER_SHADOW.same.corr
+            && Math.abs(Math.log(ab.contrast)) <= OTHER_SHADOW.contrast,
+        `other-shadow: na mesma direção, correlação ${ab.corr.toFixed(3)} e contraste × ${ab.contrast.toFixed(3)}`,
+    );
+    check(
+        ac.corr >= OTHER_SHADOW.other.corr
+            && Math.abs(Math.log(ac.contrast)) <= OTHER_SHADOW.contrast,
+        `other-shadow: noutra direção, correlação ${ac.corr.toFixed(3)} e contraste × ${ac.contrast.toFixed(3)}`,
+    );
+}
+
+/**
+ * Critérios do `other-shadow`: a correlação mínima do padrão de sombra (com o mapa de outra luz na mesma direção e
+ * noutra) e o quanto o contraste da sombra pode diferir (o logaritmo da razão dos desvios: × 0,8 a × 1,25).
+ */
+const OTHER_SHADOW = {
+    same: { corr: 0.98 },
+    other: { corr: 0.95 },
+    contrast: Math.log(1.25),
+} as const;
 
 async function caseCoverageMask(): Promise<void> {
     // Um mapa de cobertura (função WGSL do usuário) com a metade x > 0 vazia: nenhuma nuvem ali (US2 cenário 3).
@@ -4031,6 +4153,7 @@ const CASES: Record<string, () => Promise<void>> = {
     'coverage-mask': caseCoverageMask,
     'local-light': caseLocalLight,
     'other-light': caseOtherLight,
+    'other-shadow': caseOtherShadow,
     wind: caseWind,
     'wind-wrap': caseWindWrap,
     'user-graph': caseUserGraph,

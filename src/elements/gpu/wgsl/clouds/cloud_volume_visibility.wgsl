@@ -7,7 +7,8 @@
 // Requer: sky, clouds, random, cloud_shadow_lookup.
 
 fn light_volume_visibility(light: u32, p: vec3f) -> vec3f {
-    if (light != clouds.sunLight.x) { return vec3f(1.0); }
+    // Outra direcional (spec 042): a extinção das nuvens na direção dela, lida do mesmo mapa.
+    if (light != clouds.sunLight.x) { return vec3f(cloud_shadow_other_light(light, p)); }
     let c = cloud_shadow_column_far(p);
     if (c.len <= 0.0) { return vec3f(1.0); }
     let kn = clamp(c.knot, 0.0, CLOUD_SHADOW_LOOKUP_KNOTS);

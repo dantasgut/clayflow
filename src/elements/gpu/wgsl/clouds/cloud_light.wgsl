@@ -21,10 +21,14 @@ const CLOUD_MAX_OCTAVES: u32 = 3u;
 var<private> cloud_light_view: vec3f = vec3f(0.0, 0.0, 1.0);
 var<private> cloud_local_steps: u32 = 0u;
 
+/** Distância (m) acima da qual a fonte está no infinito (a luz direcional). */
+const CLOUD_LOCAL_FAR: f32 = 1.0e9;
+
 /**
  * A sombra da nuvem para a luz de uma fonte que não é a da camada (spec 042, T064): a profundidade ótica do
  * ponto até a fonte pelo cone curto de passos crescentes (o do sol, parado na fonte) e, com ela, o feixe direto mais
- * as oitavas do espalhamento múltiplo (a energia de cada uma pela atenuação dela; a anisotropia das oitavas não entra).
+ * as oitavas do espalhamento múltiplo (a energia de cada uma pela atenuação dela; a anisotropia das oitavas não entra:
+ * medido na spec 042, com ela a estimativa sem o cache de espalhamento exagera a luz nas direções opostas à fonte).
  */
 fn cloud_local_visibility(p: vec3f, l: vec3f, dist: f32) -> f32 {
     let base = cloud_layer_thickness() / 48.0;
@@ -38,7 +42,10 @@ fn cloud_local_visibility(p: vec3f, l: vec3f, dist: f32) -> f32 {
         rho += cloud_density(p + l * (t + 0.5 * len), true) * len;
         t += len;
     }
-    let tau = rho * clouds.layer.z;
+    var tau = rho * clouds.layer.z;
+    // A fonte no infinito (outra direcional; spec 042): o cone curto não chega ao fim da nuvem — o resto do caminho até
+    // a luz pela extinção lida do mapa visto da luz da camada (como o resto do sol, `cloud_sun_rest`).
+    if (dist > CLOUD_LOCAL_FAR) { tau += cloud_shadow_depth_toward(p + l * t, l); }
     let o = clouds.octaves;
     let count = min(u32(o.x), CLOUD_MAX_OCTAVES);
     var v = exp(-(1.0 - clouds.layer.w * clouds.phaseCut.y) * tau);
@@ -65,7 +72,10 @@ fn cloud_local_light(p: vec3f) -> vec3f {
     let h = pcg_hash(bitcast<u32>(p.x) ^ (bitcast<u32>(p.y) * 0x9E3779B9u) ^ (bitcast<u32>(p.z) * 0x85EBCA6Bu)
         ^ (clouds.march.z * 0xC2B2AE35u));
     let turn = vec2f(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
+    // A sombra da própria nuvem até a fonte é a da marcha (`cloud_local_visibility`), não a de `light_transmission`.
+    cloud_shadow_inside = true;
     let s = medium_light_choose(p, cloud_light_view, phase, clouds.march.w, turn, 1u, h, clouds.sunLight.x);
+    cloud_shadow_inside = false;
     if (all(s.radiance <= vec3f(0.0))) { return vec3f(0.0); }
     return s.radiance * cloud_local_visibility(p, s.l, s.dist);
 }
