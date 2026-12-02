@@ -18,6 +18,8 @@ const impl: SceneImplementation<ClayflowHandle> = {
         const sun = new DirectionalLight({
             direction: [-Math.cos(e) * 0.8, -Math.sin(e), -Math.cos(e) * 0.6, 0],
             intensity: 100000,
+            // O disco do sol visto da Terra (rad): o céu e o disco no fundo leem o da luz.
+            angularRadius: 0.004675,
             castShadow: true,
         });
         world.insert(sun);

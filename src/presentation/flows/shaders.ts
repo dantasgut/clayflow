@@ -1,6 +1,6 @@
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResource } from '../../scene/shaders/WgslResource';
-import { sky, skySunTrack, skySunVisibility } from '../../elements/scene/sky/shaders';
+import { sky, skySun, skySunTrack, skySunVisibility } from '../../elements/scene/sky/shaders';
 import { CLOUD_TILE, cloudResources, cloudTiles } from '../../elements/media/clouds/shaders';
 import { SCENE_FOG_BACKGROUND, sceneFogReady } from '../../elements/scene/points/media';
 import { refractionScreen } from '../../elements/lighting/refraction/shaders';
@@ -916,6 +916,7 @@ function skyCompositeModule(multisampled: boolean): WgslModule {
         name: `sky_composite${multisampled ? '_ms' : ''}`,
         source: skyCompositeSource,
         requires: [
+            skySun,
             refractionScreen,
             SKY_COMPOSITE_COMMON,
             SKY_COMPOSITE_CLOUD,
@@ -954,7 +955,7 @@ const SKY_COMPOSITE_TILE = {
 fn sky_composite_tile(px: vec2u, size: vec2i, cloud: vec4f, color: vec3f) -> vec3f {
     var c = color;
     if (cloud.a <= 1.0 - SKY_COMPOSITE_EPS) { c *= cloud.a; }
-    let white = max(max(sky.sunIlluminance.r, sky.sunIlluminance.g), sky.sunIlluminance.b) / PI;
+    let white = max(max(sky_sun_illuminance().r, sky_sun_illuminance().g), sky_sun_illuminance().b) / PI;
     if (any(abs(cloud.rgb) >= vec3f(SKY_COMPOSITE_EPS * white))) { c += cloud.rgb; }
     return c;
 }`,
@@ -1080,6 +1081,7 @@ const skyReactiveCommon = [false, true].map((clouds) =>
             viewSpace,
             color,
             sky,
+            skySun,
             skySunTrack.previous,
             camerasResource,
             skyReactiveDepth,
@@ -1159,6 +1161,7 @@ const skyOverflowCommon = [false, true].map((multisampled) =>
         name: multisampled ? 'sky_overflow_common_ms' : 'sky_overflow_common',
         source: skyOverflowCommonSource,
         requires: [
+            skySun,
             activeCameraResource,
             viewSpace,
             constants,
@@ -1174,6 +1177,7 @@ const skyOverflowModules = [false, true].map((multisampled) =>
         name: `sky_overflow${multisampled ? '_ms' : ''}`,
         source: skyOverflowSource,
         requires: [
+            skySun,
             activeCameraResource,
             skyOverflowCommon[multisampled ? 1 : 0]!,
             sceneFogReady,

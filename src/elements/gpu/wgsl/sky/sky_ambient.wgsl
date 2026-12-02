@@ -29,8 +29,8 @@ fn sky_ambient_main(@builtin(local_invocation_index) li: u32) {
     }
     if (li == 0u) {
         let up = sky_ambient_sum[0] / n;
-        let mu = max(sky.sunDirection.y, 0.0);
-        let sun = sky.sunIlluminance.rgb * sky_sun_transmittance(vec3f(0.0)) * mu;
+        let mu = max(sky_sun_direction().y, 0.0);
+        let sun = sky_sun_illuminance() * sky_sun_transmittance(vec3f(0.0)) * mu;
         let down = sky.ground.rgb * (sun / PI + up);
         textureStore(sky_ambient_out, vec2u(0u, 0u), vec4f(up, 1.0));
         textureStore(sky_ambient_out, vec2u(1u, 0u), vec4f(down, 1.0));

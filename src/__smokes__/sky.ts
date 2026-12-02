@@ -9,6 +9,8 @@
 //   - sunset: um plano branco iluminado só pelo sol (sem o hemisfério) com o sol descendo de 60° a 3°: a razão
 //     vermelho/azul da luz cresce sem voltar e a intensidade cai (a atmosfera filtra o sol pela altura);
 //   - update: mudar a direção do sol muda o céu no mesmo quadro, sem criar pipeline nem shader;
+//   - sun-once (spec 042, T054): a intensidade, a cor e o raio angular mudados só na luz do sol mudam o céu e o disco
+//     no quadro seguinte, na medida exata, sem criar pipeline nem shader; sem raio na luz, sem disco;
 //   - no-sky: sem `Sky` o fundo é o da limpeza e o hemisfério da 011 continua iluminando;
 //   - colors: o azul de dia e o laranja à tarde — com o sol a 60°, 20° e 4°, a cor do céu perto do sol e no zênite e a
 //     da luz do sol que chega ao chão e a 3 km (a altura das nuvens) contra a referência f64: a razão vermelho/azul a
@@ -271,6 +273,108 @@ async function caseUpdate(): Promise<void> {
     );
     check(changed > 0.2, `update: o céu não mudou no quadro seguinte (Δ ${changed})`);
     check(compiled === 0, `update: ${compiled} pipelines/shaders criados ao mover o sol`);
+    dispose(app, canvas);
+}
+
+/**
+ * O sol declarado uma vez (spec 042, T054): o céu e o disco leem a direcional do `Sky` — a intensidade, a cor e o raio
+ * angular mudados só na luz mudam o céu e o disco no quadro seguinte, na medida exata, sem pipeline novo.
+ */
+async function caseSunOnce(): Promise<void> {
+    const { app, canvas } = await skyApp();
+    const RADIUS = 0.02;
+    const LUX = 20;
+    const fov = 0.2;
+    const sun = new DirectionalLight({
+        direction: sunTravel(40),
+        intensity: LUX,
+        angularRadius: RADIUS,
+    });
+    app.world.insert(sun);
+    app.world.insert(new Sky({ sun, night: [0, 0, 0] }));
+    perspectiveCamera(app, sunToward(40), fov);
+    const texture = (): NonNullable<ReturnType<typeof app.resources.textureOf>> => {
+        const t = app.resources.textureOf(app.defaults.targets, 'color');
+        if (t === undefined) throw new Error('alvo HDR não alocado');
+        return t;
+    };
+    const shot = async (): Promise<HdrImage> => {
+        app.step(1 / 60);
+        return readHdrTexture(app, texture());
+    };
+    /** O raio angular do disco na imagem: a área dos pixels acima de metade do centro. */
+    const diskRadius = (img: HdrImage): number => {
+        const half = 0.5 * luminanceLinear(hdrAt(img, SIZE / 2, SIZE / 2));
+        let n = 0;
+        for (let y = 0; y < SIZE; y++)
+            for (let x = 0; x < SIZE; x++) if (luminanceLinear(hdrAt(img, x, y)) > half) n++;
+        return Math.sqrt(n / Math.PI) * ((2 * Math.tan(fov / 2)) / SIZE);
+    };
+    const first = await renderHdr(app);
+    const core = app.core as unknown as { create: (spec: { kind?: string }) => unknown };
+    const create = core.create.bind(core);
+    let compiled = 0;
+    core.create = (spec) => {
+        if (spec.kind === 'pipeline' || spec.kind === 'shader') compiled++;
+        return create(spec);
+    };
+    const center = (img: HdrImage): number[] => [...hdrAt(img, SIZE / 2, SIZE / 2)];
+    const corner = (img: HdrImage): number[] => [...hdrAt(img, 8, 8)];
+    const r0 = diskRadius(first);
+    log(
+        `sun-once: disco de ${(r0 * 1000).toFixed(2)} mrad (a luz: ${RADIUS * 1000}); centro ${luminanceLinear(center(first)).toFixed(0)} nits, céu ao lado ${luminanceLinear(corner(first)).toFixed(3)}`,
+    );
+    check(
+        Math.abs(r0 / RADIUS - 1) <= 0.04,
+        `sun-once: o disco tem ${(r0 * 1000).toFixed(2)} mrad, a luz ${RADIUS * 1000}`,
+    );
+    // A intensidade dobrada na luz: o disco e o céu dobram.
+    sun.data.intensity = 2 * LUX;
+    const bright = await shot();
+    const kDisk = luminanceLinear(center(bright)) / luminanceLinear(center(first));
+    const kSky = luminanceLinear(corner(bright)) / luminanceLinear(corner(first));
+    log(`sun-once: intensidade × 2 — disco × ${kDisk.toFixed(3)}, céu × ${kSky.toFixed(3)}`);
+    check(Math.abs(kDisk - 2) <= 0.02, `sun-once: o disco × ${kDisk.toFixed(3)} com a luz × 2`);
+    check(Math.abs(kSky - 2) <= 0.02, `sun-once: o céu × ${kSky.toFixed(3)} com a luz × 2`);
+    // A cor na luz: cada canal do céu e do disco na proporção dela.
+    sun.data.color = [1, 0.5, 0.25, 1];
+    const tinted = await shot();
+    const ratios = [1, 2].map((k) => [
+        corner(tinted)[k]! / corner(bright)[k]!,
+        center(tinted)[k]! / center(bright)[k]!,
+    ]);
+    log(
+        `sun-once: cor (1; 0,5; 0,25) — céu G × ${ratios[0]![0]!.toFixed(3)}, B × ${ratios[1]![0]!.toFixed(3)}; disco G × ${ratios[0]![1]!.toFixed(3)}, B × ${ratios[1]![1]!.toFixed(3)}`,
+    );
+    for (const [k, want] of [0.5, 0.25].entries())
+        for (const got of ratios[k]!)
+            check(
+                Math.abs(got / want - 1) <= 0.02,
+                `sun-once: canal × ${got.toFixed(3)} (cor ${want})`,
+            );
+    // O raio dobrado na luz: o disco com o dobro do raio e um quarto da radiância (a mesma iluminância).
+    const source = sun.data.source;
+    sun.data.color = [1, 1, 1, 1];
+    sun.data.source = [2 * RADIUS, source[1] ?? 0, source[2] ?? 0, source[3] ?? 0];
+    const wide = await shot();
+    const r1 = diskRadius(wide);
+    const kWide = luminanceLinear(center(wide)) / luminanceLinear(center(bright));
+    log(
+        `sun-once: raio × 2 — disco de ${(r1 * 1000).toFixed(2)} mrad, radiância × ${kWide.toFixed(3)}`,
+    );
+    check(
+        Math.abs(r1 / (2 * RADIUS) - 1) <= 0.04,
+        `sun-once: o disco tem ${(r1 * 1000).toFixed(2)} mrad`,
+    );
+    check(Math.abs(kWide - 0.25) <= 0.01, `sun-once: a radiância do disco × ${kWide.toFixed(3)}`);
+    // Sem disco na luz: nenhum disco no fundo.
+    sun.data.source = [0, 0, 0, 0];
+    const none = await shot();
+    const left = luminanceLinear(center(none)) / luminanceLinear(center(wide));
+    log(`sun-once: sem raio na luz, o centro fica com ${(left * 100).toFixed(2)} % do disco`);
+    check(left < 0.01, `sun-once: sobra disco sem raio na luz (${(left * 100).toFixed(2)} %)`);
+    core.create = create;
+    check(compiled === 0, `sun-once: ${compiled} pipelines/shaders criados ao mudar a luz`);
     dispose(app, canvas);
 }
 
@@ -764,6 +868,7 @@ const CASES: Record<string, () => Promise<void>> = {
     reference: caseReference,
     sunset: caseSunset,
     update: caseUpdate,
+    'sun-once': caseSunOnce,
     'no-sky': caseNoSky,
     'aerial-table': caseAerialTable,
     'aerial-geometry': caseAerialGeometry,

@@ -109,11 +109,11 @@ fn sky_aerial_main(
     let near = cam.inverseUnjitteredViewProjection * vec4f(ndc, 0.0, 1.0);
     let view = normalize(far.xyz / far.w - near.xyz / near.w);
     let r0 = sky_bottom() + max(sky.radii.w + cam.position.y * 0.001, 0.001);
-    let sun_cos = clamp(sky.sunDirection.y, -1.0, 1.0);
+    let sun_cos = clamp(sky_sun_direction().y, -1.0, 1.0);
     // O sol no plano x-y, a vista girada com o mesmo azimute relativo (como na vista do céu).
     let sun = vec3f(sqrt(max(0.0, 1.0 - sun_cos * sun_cos)), sun_cos, 0.0);
     let a = view.xz;
-    let b = sky.sunDirection.xz;
+    let b = sky_sun_direction().xz;
     let cos_az = select(1.0, dot(a, b) / (length(a) * length(b)), length(a) > 1e-6 && length(b) > 1e-6);
     let sin_az = sqrt(max(0.0, 1.0 - cos_az * cos_az));
     let h = length(a);

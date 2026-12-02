@@ -21,10 +21,10 @@ fn sky_overflow_dir(px: vec2f, size: vec2f) -> vec3f {
 /** O centro do disco e o raio dele em pixels (z < 0: atrás da câmera ou sem disco). */
 fn sky_overflow_disk(size: vec2f) -> vec4f {
     let vp = cameras[active_camera.slot].unjitteredViewProjection;
-    let sun = sky.sunDirection.xyz;
+    let sun = sky_sun_direction();
     let p = sky_overflow_project(vp, sun, size);
-    if (sky.sunDisk == 0u || p.z < 0.0) { return vec4f(0.0, 0.0, -1.0, 0.0); }
-    let r = sky.sunIlluminance.w;
+    if (!sky_sun_disk() || p.z < 0.0) { return vec4f(0.0, 0.0, -1.0, 0.0); }
+    let r = sky_sun_radius();
     let a = normalize(select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(sun.y) > 0.9));
     let u = normalize(cross(sun, a));
     let v = cross(sun, u);

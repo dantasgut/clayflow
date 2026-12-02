@@ -18,7 +18,7 @@ const CLOUD_SHADOW_PARTIAL_STEPS: u32 = 3u;
 fn cloud_sun_rest(q: vec3f, light_steps: u32) -> f32 {
     let c = cloud_shadow_column(q);
     if (c.len <= 0.0) { return 0.0; }
-    let sun = sky.sunDirection.xyz;
+    let sun = sky_sun_direction();
     let k = u32(floor(c.knot));
     let m = clamp(light_steps, 4u, 6u) - 3u;
     let dt = (c.knot - f32(k)) / CLOUD_SHADOW_LOOKUP_KNOTS * c.len / f32(m);

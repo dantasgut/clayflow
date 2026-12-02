@@ -25,7 +25,7 @@ const CLOUD_MAX_OCTAVES: u32 = 3u;
  * densidade e oito leituras do volume no lugar de seis amostras.
  */
 fn cloud_sun_depth(p: vec3f, light_steps: u32) -> f32 {
-    let sun = sky.sunDirection.xyz;
+    let sun = sky_sun_direction();
     let base = cloud_layer_thickness() / 48.0;
     let n = min(light_steps, CLOUD_MAX_LIGHT_STEPS);
     // O volume (os passos dele são os da marcha do perfil): a primeira amostra do cone no ponto (a borda escura, que os
@@ -124,7 +124,7 @@ fn cloud_radiance(p: vec3f, cos_theta: f32, light_steps: u32, occ: f32) -> vec3f
         anisotropy *= o.w;
     }
     let atm = cloud_sun_atmosphere(p);
-    let sun = sky.sunIlluminance.rgb * atm;
+    let sun = sky_sun_illuminance() * atm;
     let multiple = cloud_scatter_light(p, s * sun + cloud_ambient_local(p, tau, occ), atm);
     return clouds.layer.w * (single * sun + multiple);
 }

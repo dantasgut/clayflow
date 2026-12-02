@@ -231,6 +231,8 @@ function cloudSky(
     const sun = new clayflow.DirectionalLight({
         direction: [-Math.cos(e) * 0.8, -Math.sin(e), -Math.cos(e) * 0.6, 0],
         intensity: 100_000,
+        // O disco do sol visto da Terra (rad): o céu e o disco no fundo leem o da luz.
+        angularRadius: 0.004675,
         castShadow: true,
     });
     app.world.insert(sun);
@@ -508,6 +510,8 @@ const SHOTS: Record<string, Shot> = {
             const sun = new clayflow.DirectionalLight({
                 direction: [...sunFrom(35, 40), 0],
                 intensity: 100000,
+                // O disco do sol visto da Terra (rad): o céu e o disco no fundo leem o da luz.
+                angularRadius: 0.004675,
                 castShadow: true,
                 shadow: { size: [4096, 4096] },
             });

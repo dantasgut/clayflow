@@ -4,6 +4,6 @@
 // Requer: sky, cloud_shadow_lookup.
 
 fn light_transmission(light: u32, p: vec3f) -> vec3f {
-    if (light == sky.sunSlot) { return vec3f(cloud_shadow_transmittance_disk(p, sky.sunIlluminance.w)); }
+    if (light == sky.sunSlot) { return vec3f(cloud_shadow_transmittance_disk(p, sky_sun_radius())); }
     return vec3f(1.0);
 }

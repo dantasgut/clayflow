@@ -48,7 +48,7 @@ fn cloud_upsample_at(g: vec2u, size: vec2u) -> vec4f {
 
 /** A composição do valor `v` muda a cor do pixel (a transmitância ou a luz acima da precisão). */
 fn cloud_composes(v: vec4f) -> bool {
-    let white = max(max(sky.sunIlluminance.r, sky.sunIlluminance.g), sky.sunIlluminance.b) / PI;
+    let white = max(max(sky_sun_illuminance().r, sky_sun_illuminance().g), sky_sun_illuminance().b) / PI;
     return v.a <= 1.0 - CLOUD_COMPOSE_EPS || any(abs(v.rgb) >= vec3f(CLOUD_COMPOSE_EPS * white));
 }
 

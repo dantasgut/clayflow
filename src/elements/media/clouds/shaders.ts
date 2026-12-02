@@ -10,6 +10,7 @@ import {
     skyAerialFarVisibilityPoint,
     skyAerialLookup,
     skyParamsResource,
+    skySun,
 } from '../../scene/sky/shaders';
 import { bindPoints } from '../../../scene/shaders/bindPoints';
 import { sceneNearFogReady } from '../../scene/points/media';
@@ -811,7 +812,7 @@ export const cloudShadowLookup = wgslModule({
 export const cloudSun = wgslModule({
     name: 'cloud_sun',
     source: cloudSunSource,
-    requires: [cloudCommon, sky, cloudParamsResource],
+    requires: [skySun, cloudCommon, sky, cloudParamsResource],
 });
 
 /** A grade do cache de espalhamento (T023). */
@@ -833,6 +834,7 @@ export const cloudScatterLookup = wgslModule({
     name: 'cloud_scatter_lookup',
     source: cloudScatterLookupSource,
     requires: [
+        skySun,
         cloudScatterGrid,
         sky,
         cloudParamsResource,
@@ -867,7 +869,7 @@ export const cloudSunVolumeLookup = wgslModule({
 export const cloudSunRest = wgslModule({
     name: 'cloud_sun_rest',
     source: cloudSunRestSource,
-    requires: [cloudDensity, cloudShadowLookup, sky, cloudParamsResource],
+    requires: [skySun, cloudDensity, cloudShadowLookup, sky, cloudParamsResource],
 });
 
 /** A luz e a marcha (teto constante de passos). */
@@ -875,6 +877,7 @@ export const cloudLight = wgslModule({
     name: 'cloud_light',
     source: cloudLightSource,
     requires: [
+        skySun,
         cloudCommon,
         cloudDensity,
         cloudPhase,
@@ -912,6 +915,7 @@ export const cloudIntegrate = wgslModule({
     name: 'cloud_integrate',
     source: cloudIntegrateSource,
     requires: [
+        skySun,
         cloudCommon,
         cloudDensity,
         cloudLight,
@@ -985,6 +989,7 @@ const cloudLightListModule = wgslModule({
     name: 'cloud_light_list',
     source: cloudLightListSource,
     requires: [
+        skySun,
         CLOUD_LIGHT_LIST_MAX.module,
         CLOUD_LIGHT_CHUNK.module,
         CLOUD_LIGHT_LINKED.module,
@@ -1188,7 +1193,14 @@ export const cloudCoverageWeatherKernel = wgslModule({
 export const cloudAmbientKernel = wgslModule({
     name: 'cloud_ambient',
     source: cloudAmbientSource,
-    requires: [WORKGROUP_SIZE.module, constants, sky, skyParamsResource, cloudOutputs.ambient],
+    requires: [
+        skySun,
+        WORKGROUP_SIZE.module,
+        constants,
+        sky,
+        skyParamsResource,
+        cloudOutputs.ambient,
+    ],
 });
 
 /**
@@ -1319,6 +1331,7 @@ const lightSamplesModule = (ms: boolean): WgslModule =>
         name: ms ? 'cloud_light_samples_ms' : 'cloud_light_samples',
         source: cloudLightSamplesSource,
         requires: [
+            skySun,
             WORKGROUP_SIZE.module,
             CLOUD_LIGHT_LINK.module,
             ms ? marchRay.multisampled : marchRay.single,
@@ -1358,6 +1371,7 @@ const composeModule = (ms: boolean): WgslModule =>
             name: ms ? 'cloud_march_compose_ms' : 'cloud_march_compose',
             source: cloudMarchComposeSource,
             requires: [
+                skySun,
                 WORKGROUP_SIZE.module,
                 CLOUD_LIGHT_CHUNK.module,
                 CLOUD_LIGHT_LINKED.module,
@@ -1484,6 +1498,7 @@ export const cloudUpsampleKernel = {
         name: 'cloud_upsample',
         source: cloudUpsampleSource,
         requires: [
+            skySun,
             activeCameraResource,
             cloudCommon,
             bayer,
@@ -1507,6 +1522,7 @@ export const cloudUpsampleKernel = {
         name: 'cloud_upsample_ms',
         source: cloudUpsampleSource,
         requires: [
+            skySun,
             activeCameraResource,
             cloudCommon,
             bayer,
@@ -1533,6 +1549,7 @@ export const cloudScatterKernel = wgslModule({
     name: 'cloud_scatter',
     source: cloudScatterSource,
     requires: [
+        skySun,
         activeCameraResource,
         WORKGROUP_SIZE.module,
         constants,
@@ -1594,6 +1611,7 @@ export const cloudPanoramaKernel = withFarShadow(
         name: 'cloud_panorama',
         source: cloudPanoramaSource,
         requires: [
+            skySun,
             WORKGROUP_SIZE.module,
             constants,
             random,
@@ -1622,6 +1640,7 @@ export const cloudSunVolumeKernel = wgslModule({
     name: 'cloud_sun_volume',
     source: cloudSunVolumeSource,
     requires: [
+        skySun,
         CLOUD_SUN_VOLUME_DRAW_GROUP.module,
         cloudSunVolumeGrid,
         cloudSunRest,
@@ -1651,12 +1670,19 @@ export const cloudSkyCover = wgslModule({
 export const cloudVolumeVisibility = wgslModule({
     name: 'cloud_volume_visibility',
     source: cloudVolumeVisibilitySource,
-    requires: [constants, random, skyParamsResource, cloudParamsResource, cloudShadowLookup],
+    requires: [
+        skySun,
+        constants,
+        random,
+        skyParamsResource,
+        cloudParamsResource,
+        cloudShadowLookup,
+    ],
 });
 
 /** `light_transmission` pela sombra das nuvens (só a luz do sol do `Sky`). */
 export const cloudLightTransmission = wgslModule({
     name: 'cloud_light_transmission',
     source: cloudTransmissionSource,
-    requires: [skyParamsResource, cloudShadowLookup],
+    requires: [skySun, skyParamsResource, cloudShadowLookup],
 });

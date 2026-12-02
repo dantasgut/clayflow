@@ -7,7 +7,7 @@
 fn sky_radiance(dir: vec3f) -> vec3f {
     let r = sky_bottom() + max(sky.radii.w, 0.001);
     let zenith = acos(clamp(dir.y, -1.0, 1.0));
-    let sun = sky.sunDirection.xyz;
+    let sun = sky_sun_direction();
     let a = dir.xz;
     let b = sun.xz;
     let la = length(a);
@@ -17,12 +17,12 @@ fn sky_radiance(dir: vec3f) -> vec3f {
     let azimuth = acos(clamp(cos_az, -1.0, 1.0));
     let uv = sky_view_uv(zenith, azimuth, r);
     let lum = textureSampleLevel(sky_view_lut, sky_sampler, uv, 0.0).rgb;
-    return lum * sky.sunIlluminance.rgb + sky.night.rgb;
+    return lum * sky_sun_illuminance() + sky.night.rgb;
 }
 
 /** Transmitância da atmosfera do topo até o ponto `p` (metros da cena) na direção do sol. */
 fn sky_sun_transmittance(p: vec3f) -> vec3f {
-    return sky_transmittance(sky_radius_at(p), clamp(sky.sunDirection.y, -1.0, 1.0));
+    return sky_transmittance(sky_radius_at(p), clamp(sky_sun_direction().y, -1.0, 1.0));
 }
 
 /** Teto da radiância do disco do sol no fundo: o alvo da cena é meio-float (máx. 65504). */
@@ -37,10 +37,10 @@ const SKY_SUN_DISK_MAX: f32 = 60000.0;
  */
 fn sky_background(dir: vec3f) -> vec3f {
     var l = sky_radiance(dir);
-    let radius = sky.sunIlluminance.w;
-    if (sky.sunDisk != 0u && dot(dir, sky.sunDirection.xyz) > cos(radius)) {
+    let radius = sky_sun_radius();
+    if (sky_sun_disk() && dot(dir, sky_sun_direction()) > cos(radius)) {
         let solid = PI * radius * radius;
-        l += min(sky.sunIlluminance.rgb * sky_sun_transmittance(vec3f(0.0)) / solid, vec3f(SKY_SUN_DISK_MAX));
+        l += min(sky_sun_illuminance() * sky_sun_transmittance(vec3f(0.0)) / solid, vec3f(SKY_SUN_DISK_MAX));
     }
     return l;
 }

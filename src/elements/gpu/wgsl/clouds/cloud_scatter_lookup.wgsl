@@ -29,7 +29,7 @@ fn cloud_scatter_light(p: vec3f, prior: vec3f, atm: vec3f) -> vec3f {
     let xz = clamp(uvw.xz, vec2f(0.0), vec2f(1.0));
     let qs = textureSampleLevel(cloud_scatter_filtered_tex, cloud_clamp_sampler, vec3f(xz.x, y, xz.y), 0.0);
     let qk = textureSampleLevel(cloud_scatter_filtered_tex, cloud_clamp_sampler, vec3f(xz.x, y + 0.5, xz.y), 0.0);
-    let sun = sky.sunIlluminance.rgb * max(atm, vec3f(CLOUD_SCATTER_SUN_FLOOR));
+    let sun = sky_sun_illuminance() * max(atm, vec3f(CLOUD_SCATTER_SUN_FLOOR));
     let n0 = clouds.scatterParams.x;
     return (qs.rgb * sun + qk.rgb * cloud_scatter_sky_unit() + n0 * prior) / (max(qs.a, 0.0) + n0);
 }

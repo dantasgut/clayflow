@@ -81,8 +81,8 @@ const RUNS = {
 const ATMOSPHERE_FIELDS = ['rayleigh', 'mie', 'ozone', 'radii', 'ground', 'haze'] as const;
 
 /**
- * Estágio do céu físico (spec 033, R4): quando as luzes ou o céu são enviados, copia do sol (`DirectionalLight` do
- * `Sky`) a direção (para ele), a iluminância e o slot no pool `Light` para os parâmetros do céu; regenera a transmitância e o múltiplo espalhamento
+ * Estágio do céu físico (spec 033, R4): quando um recurso entra ou sai, leva aos parâmetros do céu o slot do sol
+ * (`DirectionalLight` do `Sky`) no pool `Light` — o resto do sol os kernels leem da luz; regenera a transmitância e o múltiplo espalhamento
  * quando a atmosfera muda (e na primeira vez) e a vista do céu a cada quadro (o sol se move sem recompilar nada); com a
  * vista, a direção do sol na série `Sky.sunTrack` (spec 041, a máscara reativa do disco). Fase `transform`, depois da
  * câmera, antes da iluminação global e do desenho. A perspectiva aérea da câmera é do `SkyAerialFlow` (fase `shadow`,
@@ -106,7 +106,7 @@ export class SkyFlow extends Flow<SkySlots, 'idle'> {
     private ready = false;
     /** As saídas esperam ligação: o céu alocado ou enviado, os slots mudados. */
     private outputsDirty = true;
-    /** O sol espera cópia: o pool das luzes enviado ou realocado, o céu enviado, um recurso que entra ou sai. */
+    /** O slot do sol espera conferência: o pool das luzes realocado, o céu enviado, um recurso que entra ou sai. */
     private sunDirty = true;
     /** A atmosfera espera conferência: o céu enviado. */
     private atmosphereDirty = true;
@@ -124,9 +124,6 @@ export class SkyFlow extends Flow<SkySlots, 'idle'> {
                 this.outputsDirty = true;
                 this.sunDirty = true;
                 this.atmosphereDirty = true;
-            }),
-            ctx.events.on('poolWritten', (e) => {
-                if (e.schema.name === Light.schema.name) this.sunDirty = true;
             }),
             ctx.events.on('poolReallocated', () => {
                 this.sunDirty = true;
@@ -240,32 +237,17 @@ export class SkyFlow extends Flow<SkySlots, 'idle'> {
     }
 
     /**
-     * Direção para o sol, iluminância (cor × lux) e slot da luz, copiados para os parâmetros do céu quando as luzes ou
-     * o céu foram enviados — e escritos só se mudaram.
+     * O slot da luz do sol no pool `Light`, levado aos parâmetros do céu quando um recurso entra ou sai ou o pool é
+     * realocado — e escrito só se mudou. A direção, a cor, a intensidade e o disco o céu lê da luz na GPU (`sky_sun`,
+     * spec 042 T054).
      */
     private syncSun(ctx: Ctx): void {
         this.sunDirty = false;
         const sky = ctx.bound.slots.sky.resource as Sky;
-        const light = sky.sun.data;
-        const d = light.direction;
-        const len = Math.hypot(d[0] ?? 0, d[1] ?? 0, d[2] ?? 0) || 1;
-        const direction = [-(d[0] ?? 0) / len, -(d[1] ?? -1) / len, -(d[2] ?? 0) / len, 0];
-        const c = light.color;
-        const raw = sky.data;
-        const illuminance = [
-            (c[0] ?? 1) * light.intensity,
-            (c[1] ?? 1) * light.intensity,
-            (c[2] ?? 1) * light.intensity,
-            raw.sunIlluminance[3] ?? 0,
-        ];
         const id = this.world.entityIdOfResource(sky.sun);
         const slotOf =
             id === undefined ? undefined : this.resources.poolSlotOf(Light.schema.name, id);
         const sunSlot = slotOf ?? NONE.value;
-        const same = (a: readonly number[], b: readonly number[]): boolean =>
-            a.every((v, k) => v === b[k]);
-        if (!same(direction, raw.sunDirection)) sky.data.sunDirection = direction;
-        if (!same(illuminance, raw.sunIlluminance)) sky.data.sunIlluminance = illuminance;
-        if (sunSlot !== raw.sunSlot) sky.data.sunSlot = sunSlot;
+        if (sunSlot !== sky.data.sunSlot) sky.data.sunSlot = sunSlot;
     }
 }

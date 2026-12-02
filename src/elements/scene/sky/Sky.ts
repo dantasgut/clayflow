@@ -19,9 +19,6 @@ import { SKY_AERIAL_RANGE_KM } from './SkySchema';
 import { wordBuffer } from '../../gpu/compute/schemas';
 export { SKY_AERIAL_RANGE_KM };
 
-/** Raio angular do sol visto da Terra (rad). */
-const SUN_ANGULAR_RADIUS = 0.004675;
-
 /** Valores de um `Sky`. */
 export interface SkyValues {
     /** A luz direcional que faz o papel de sol: a direção e a iluminância (lux, fora da atmosfera) vêm dela. */
@@ -56,8 +53,6 @@ export interface SkyHaze {
 
 /** Dado de um `Sky` (layout de `Sky.schema`). */
 export interface SkyData {
-    sunDirection: number[];
-    sunIlluminance: number[];
     rayleigh: number[];
     mie: number[];
     ozone: number[];
@@ -113,8 +108,9 @@ const MIE_EXTINCTION = 4.44e-3;
 
 /**
  * Céu físico (Camada 3, spec 033, R4): a atmosfera de Hillaire (2020) — Rayleigh, Mie e ozônio, com o múltiplo
- * espalhamento por tabela — calculada pela posição do sol. O sol é uma `DirectionalLight` da cena: a direção e a
- * iluminância vêm dela a cada quadro (o céu acompanha no mesmo quadro, sem recompilar), e a luz dele chega às
+ * espalhamento por tabela — calculada pela posição do sol. O sol é uma `DirectionalLight` da cena, declarado uma vez: a
+ * direção, a cor, a intensidade e o disco (`angularRadius`; 0: sem disco no fundo e a sombra das nuvens sem penumbra) os
+ * kernels leem dela na GPU (`sky_sun`, spec 042), e a luz dele chega às
  * superfícies atenuada pela atmosfera (contribuição a `light_transmission`). O céu é o fundo visível (contribuição a
  * `scene_background`) e a fonte dos raios que escapam da iluminação global (`sky_radiance`). As tabelas
  * (`rgba16float`) são geradas na GPU pelo `SkyFlow`: transmitância e múltiplo espalhamento quando a atmosfera muda, a
@@ -137,8 +133,6 @@ export class Sky extends Entity<SkyData> implements Resource {
         const turbidity = values.turbidity ?? 1;
         const ground = values.groundAlbedo ?? [0.3, 0.3, 0.3];
         this.data = {
-            sunDirection: [0, 1, 0, 0],
-            sunIlluminance: [0, 0, 0, SUN_ANGULAR_RADIUS],
             rayleigh: [5.802e-3, 13.558e-3, 33.1e-3, 8],
             mie: [MIE_SCATTERING * turbidity, MIE_EXTINCTION * turbidity, 1.2, 0.8],
             ozone: [0.65e-3, 1.881e-3, 0.085e-3, 25],
@@ -166,6 +160,25 @@ export class Sky extends Entity<SkyData> implements Resource {
     set turbidity(value: number) {
         const mie = this.data.mie;
         this.data.mie = [MIE_SCATTERING * value, MIE_EXTINCTION * value, mie[2]!, mie[3]!];
+    }
+
+    /** A direção para o sol (unitária), da luz dele. */
+    get sunDirection(): [number, number, number] {
+        const d = this.sun.data.direction;
+        const len = Math.hypot(d[0] ?? 0, d[1] ?? 0, d[2] ?? 0);
+        if (len <= 0) return [0, 1, 0];
+        return [-(d[0] ?? 0) / len, -(d[1] ?? 0) / len, -(d[2] ?? 0) / len];
+    }
+
+    /** A iluminância do sol no topo da atmosfera (cor × lux), da luz dele. */
+    get sunIlluminance(): [number, number, number] {
+        const light = this.sun.data;
+        const c = light.color;
+        return [
+            (c[0] ?? 1) * light.intensity,
+            (c[1] ?? 1) * light.intensity,
+            (c[2] ?? 1) * light.intensity,
+        ];
     }
 
     /** A névoa seca perto do chão (`undefined` sem ela). */

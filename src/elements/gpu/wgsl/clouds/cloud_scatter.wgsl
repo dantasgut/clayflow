@@ -77,9 +77,9 @@ struct CloudScatterLight {
 
 /** A radiância do chão no ponto `pg` (Lambert) × `thr` somada a `l`: o sol com a sombra das nuvens (meio truncado) e o céu. */
 fn cloud_scatter_ground(l: CloudScatterLight, pg: vec3f, k_t: f32, thr: f32) -> CloudScatterLight {
-    let sun = sky.sunDirection.xyz;
+    let sun = sky_sun_direction();
     let t = exp(-cloud_shadow_depth(pg) * k_t);
-    let e = sky.sunIlluminance.rgb * sky_sun_transmittance(pg) * max(sun.y, 0.0) * t;
+    let e = sky_sun_illuminance() * sky_sun_transmittance(pg) * max(sun.y, 0.0) * t;
     let up = textureLoad(cloud_ambient_tex, vec2u(0u, 0u), 0).rgb;
     return CloudScatterLight(l.sun + thr * sky.ground.rgb * e / PI, l.sky + thr * sky.ground.rgb * up);
 }
@@ -99,7 +99,7 @@ fn cloud_scatter_walk(x0: vec3f, dcam: vec3f, collisions: u32, state: ptr<functi
     let r = clouds.shell.x;
     let top = clouds.shell.z;
     let base = clouds.shell.y;
-    let sun = sky.sunDirection.xyz;
+    let sun = sky_sun_direction();
     var d = dcam;
     if (cloud_scatter_rand(state) >= cut.y) { d = cloud_scatter_direction(dcam, state); }
     var x = x0;
@@ -137,7 +137,7 @@ fn cloud_scatter_walk(x0: vec3f, dcam: vec3f, collisions: u32, state: ptr<functi
         thr *= albedo_t;
         let ph = cloud_phase_truncated(dot(d, sun));
         if (ph > 0.0) {
-            let sun_light = sky.sunIlluminance.rgb * cloud_sun_atmosphere(x);
+            let sun_light = sky_sun_illuminance() * cloud_sun_atmosphere(x);
             light.sun += thr * sun_light * exp(-cloud_shadow_depth(x) * k_t) * ph;
         }
         d = cloud_scatter_direction(d, state);
@@ -248,7 +248,7 @@ fn cloud_scatter_seen(w0: u32) -> CloudScatterSeen {
 
 /** Grava no registro a partir da palavra `w0` o que o quadro vê (o sol, a câmera, o tempo, a assinatura). */
 fn cloud_scatter_see(w0: u32) {
-    let sun = sky.sunDirection.xyz;
+    let sun = sky_sun_direction();
     for (var c = 0u; c < 3u; c++) {
         atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_SUN + c], bitcast<u32>(sun[c]));
         atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE + c], bitcast<u32>(clouds.eye[c]));
@@ -262,7 +262,7 @@ fn cloud_scatter_see(w0: u32) {
  * `e^(−(Δθ_sol/M_sol + Δθ_câmera/M_câmera))`, as memórias pela sensibilidade medida da luz guardada (`clouds.scatterMemory.xy`).
  */
 fn cloud_scatter_forget(seen: CloudScatterSeen, at: vec3f) -> f32 {
-    let sun = cloud_scatter_angle(seen.sun, sky.sunDirection.xyz);
+    let sun = cloud_scatter_angle(seen.sun, sky_sun_direction());
     let view = cloud_scatter_angle(normalize(at - seen.eye), normalize(at - clouds.eye.xyz));
     let m = clouds.scatterMemory;
     return exp(-(sun / m.x + view / m.y));
@@ -338,7 +338,7 @@ fn cloud_scatter_panorama_change(lid: u32) -> f32 {
         let drawn = textureLoad(cloud_panorama_tex, vec2u(t % size.x, t / size.x), 0);
         let probe = vec2f(cloud_scatter_word_f(w + 1u), cloud_scatter_word_f(w + 2u));
         // As somas em unidades fixas (a luz pela iluminância do sol em 2⁻¹⁶; a transmitância em 2⁻¹⁶): atômicas inteiras.
-        let unit = 65536.0 / max(sky.sunIlluminance.g, 1e-20);
+        let unit = 65536.0 / max(sky_sun_illuminance().g, 1e-20);
         atomicAdd(&cloud_scatter_wg_lum, u32(clamp(max(probe.x, 0.0) * unit, 0.0, 1e6)));
         atomicAdd(&cloud_scatter_wg_change, u32(clamp(abs(probe.x - max(luminance(drawn.rgb), 0.0)) * unit, 0.0, 1e6)));
         atomicAdd(&cloud_scatter_wg_trans, u32(clamp(abs(probe.y - drawn.a) * 65536.0, 0.0, 1e6)));
@@ -597,7 +597,7 @@ fn cloud_scatter_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
         let s = cloud_scatter_walk(x, dcam, clouds.scatterWork.y, &state);
         // As partes guardadas pela luz de cada uma (espelho de `scatterNormalize`): o sol pela iluminância que chega à
         // sonda (a transmitância da atmosfera até ela, com o piso), o céu pela irradiância do céu de cima.
-        let e_sun = max(sky.sunIlluminance.rgb, vec3f(1e-20)) * max(cloud_sun_atmosphere(x), vec3f(CLOUD_SCATTER_SUN_FLOOR));
+        let e_sun = max(sky_sun_illuminance(), vec3f(1e-20)) * max(cloud_sun_atmosphere(x), vec3f(CLOUD_SCATTER_SUN_FLOOR));
         let ns = s.sun / e_sun;
         let nk = s.sky / cloud_scatter_sky_unit();
         // A média com janela: as somas e a contagem escaladas para a contagem não passar do teto.

@@ -97,6 +97,8 @@ export async function cloudScene(o: CloudSceneOptions = {}): Promise<CloudScene>
     const sun = new DirectionalLight({
         direction: sunTravel(o.sunElevation ?? 60, o.sunAzimuth ?? 0),
         intensity: o.sunLux ?? 1000,
+        // O disco do sol visto da Terra (rad): o céu, o disco e a penumbra das nuvens leem o da luz (spec 042, T054).
+        angularRadius: 0.004675,
     });
     app.world.insert(sun);
     const sky = new Sky({ sun });

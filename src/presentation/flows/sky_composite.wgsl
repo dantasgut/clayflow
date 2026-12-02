@@ -48,7 +48,7 @@ fn sky_composite_multiply(frag: vec4f) -> vec4f {
 
 fn sky_composite_add(frag: vec4f) -> vec4f {
     let cloud = sky_composite_cloud(vec2u(frag.xy));
-    let white = max(max(sky.sunIlluminance.r, sky.sunIlluminance.g), sky.sunIlluminance.b) / PI;
+    let white = max(max(sky_sun_illuminance().r, sky_sun_illuminance().g), sky_sun_illuminance().b) / PI;
     if (all(abs(cloud.rgb) < vec3f(SKY_COMPOSITE_EPS * white))) {
         // Nenhuma luz da nuvem no pixel (abaixo da precisão).
         discard;

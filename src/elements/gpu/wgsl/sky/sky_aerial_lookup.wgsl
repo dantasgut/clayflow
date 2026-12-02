@@ -30,11 +30,11 @@ fn sky_aerial_far(dir: vec3f, start_km: f32, start: SkyAerial, d_km: f32) -> Sky
     let b = min(d_km, seg);
     if (b <= a) { return start; }
     // O sol no plano x-y e a direção com o mesmo azimute relativo (como a tabela).
-    let sun_cos = clamp(sky.sunDirection.y, -1.0, 1.0);
+    let sun_cos = clamp(sky_sun_direction().y, -1.0, 1.0);
     let sun = vec3f(sqrt(max(0.0, 1.0 - sun_cos * sun_cos)), sun_cos, 0.0);
     let h = length(dir.xz);
-    let lb = length(sky.sunDirection.xz);
-    let cos_az = select(1.0, dot(dir.xz, sky.sunDirection.xz) / (h * lb), h > 1e-6 && lb > 1e-6);
+    let lb = length(sky_sun_direction().xz);
+    let cos_az = select(1.0, dot(dir.xz, sky_sun_direction().xz) / (h * lb), h > 1e-6 && lb > 1e-6);
     let v = vec3f(h * cos_az, mu, h * sqrt(max(0.0, 1.0 - cos_az * cos_az)));
     let c = dot(v, sun);
     let pr = sky_rayleigh_phase(c);

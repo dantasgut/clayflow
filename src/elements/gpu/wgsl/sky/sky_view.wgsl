@@ -11,13 +11,13 @@ fn sky_view_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgr
     let size = textureDimensions(sky_view_out);
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= size.x * size.y) { return; }
-    if (i == 0u) { textureStore(sky_sun_track_out, vec2u(0u), vec4f(sky.sunDirection.xyz, 1.0)); }
+    if (i == 0u) { textureStore(sky_sun_track_out, vec2u(0u), vec4f(sky_sun_direction(), 1.0)); }
     let texel = vec2u(i % size.x, i / size.x);
     let uv = (vec2f(texel) + 0.5) / vec2f(size);
     let r = sky_bottom() + max(sky.radii.w, 0.001);
     let angles = sky_view_angles(uv, r);
     // Sol no plano x-y; a vista com o azimute relativo a ele.
-    let sun_zenith_cos = clamp(sky.sunDirection.y, -1.0, 1.0);
+    let sun_zenith_cos = clamp(sky_sun_direction().y, -1.0, 1.0);
     let sun = vec3f(sqrt(max(0.0, 1.0 - sun_zenith_cos * sun_zenith_cos)), sun_zenith_cos, 0.0);
     let sz = sin(angles.x);
     let view = vec3f(sz * cos(angles.y), cos(angles.x), sz * sin(angles.y));

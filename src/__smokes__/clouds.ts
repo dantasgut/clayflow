@@ -424,10 +424,10 @@ async function scatterLookupOf(
     const grid = await readTexture(s.app, tex, 'rgba16float');
     // As duas partes (T074): a do sol por unidade da luz do sol que chega ao ponto e a contagem na metade de baixo, a do
     // céu por unidade da irradiância do céu na de cima; de volta à unidade da cena pelo sol e o céu do quadro.
-    const E = s.sky.data.sunIlluminance;
+    const E = s.sky.sunIlluminance;
     const amb = s.app.resources.textureOf(layer, 'ambient');
     const up = amb === undefined ? [0, 0, 0] : (await readTexture(s.app, amb, 'rgba16float')).data;
-    const sd = s.sky.data.sunDirection;
+    const sd = s.sky.sunDirection;
     const sl = Math.hypot(sd[0] ?? 0, sd[1] ?? 1, sd[2] ?? 0);
     const sunDir: Vec3 = [(sd[0] ?? 0) / sl, (sd[1] ?? 1) / sl, (sd[2] ?? 0) / sl];
     const R = model.groundRadius;
@@ -973,7 +973,7 @@ async function caseScatterCache(): Promise<void> {
     const picks: { x: Vec3; n: number; v: number }[] = [];
     const total = size[0] * size[1] * size[2];
     const W = CLOUD_SCATTER_PROBE_WORDS;
-    const Es = s.sky.data.sunIlluminance;
+    const Es = s.sky.sunIlluminance;
     {
         let walked = 0;
         let full = 0;

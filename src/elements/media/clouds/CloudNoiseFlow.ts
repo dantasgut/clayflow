@@ -168,8 +168,7 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
                 if (r instanceof CloudLayer || r instanceof Sky) this.inputsDirty = true;
             }),
             ctx.events.on('poolWritten', (e) => {
-                // Uma função da camada, ou as luzes: o estágio do céu copia o sol no mesmo quadro (ele vem antes), e a
-                // direção nova entra aqui sem esperar o envio do céu no quadro seguinte.
+                // Uma função da camada, ou as luzes: a direção nova do sol entra aqui no mesmo quadro.
                 if (e.schema.name === Light.schema.name || this.functionPools.has(e.schema.name))
                     this.inputsDirty = true;
             }),
@@ -370,7 +369,7 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
             sunFrame: [0, 0, 0, 0],
             sunRight: [0, 0, 0, 0],
             sunUp: [0, 0, 0, 0],
-            sunDir: [s.sunDirection[0] ?? 0, s.sunDirection[1] ?? 0, s.sunDirection[2] ?? 0, 0],
+            sunDir: [...sky.sunDirection, 0],
             sunMap: shadowMap.map,
             // Do kernel: a célula do pivô (zw).
             sunPages: [shadowMap.budget, shadowMap.signature, 0, 0],
@@ -482,7 +481,7 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
                 d.albedo,
                 d.dropletDiameter,
                 d.quality,
-                s.sunIlluminance,
+                sky.sunIlluminance,
                 s.rayleigh,
                 s.mie,
                 s.ozone,
