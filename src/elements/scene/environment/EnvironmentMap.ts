@@ -31,7 +31,8 @@ export interface EnvironmentMapData {
     intensity: number;
     yaw: number;
     background: number;
-    _pad0: number;
+    /** O que devolve aos texels guardados o valor da imagem (1, ou o maior valor dela sobre o da meia precisão). */
+    scale: number;
     /** A imagem em meia precisão (RGBA), conteúdo do descritor `image`. */
     image: Uint16Array;
     /**
@@ -76,12 +77,19 @@ export class EnvironmentMap extends Entity<EnvironmentMapData> implements Resour
             );
         this.width = width;
         this.height = height;
-        this.halfPixels = toHalf(pixels);
+        // A imagem acima da meia precisão (o sol de um HDR) guardada dividida pela escala: a energia fica inteira.
+        let peak = 0;
+        for (let i = 0; i < pixels.length; i++) {
+            const value = pixels[i]!;
+            if (i % 4 !== 3 && Number.isFinite(value) && value > peak) peak = value;
+        }
+        const scale = Math.max(1, peak / HALF_MAX);
+        this.halfPixels = toHalf(pixels, 1 / scale);
         this.data = {
             intensity: values.intensity ?? 1,
             yaw: values.yaw ?? 0,
             background: values.background === false ? 0 : 1,
-            _pad0: 0,
+            scale,
             // A imagem em meia precisão: a C2 a envia à textura na alocação (spec 039).
             image: this.halfPixels,
             ambient: 0,
@@ -184,13 +192,18 @@ export class EnvironmentMap extends Entity<EnvironmentMapData> implements Resour
     );
 }
 
-/** Meia precisão IEEE (round-to-nearest) de cada valor. */
-function toHalf(values: Float32Array): Uint16Array {
+/** O maior valor finito da meia precisão. */
+const HALF_MAX = 65504;
+
+/** Meia precisão IEEE (round-to-nearest) de cada valor vezes `gain`. */
+function toHalf(values: Float32Array, gain: number): Uint16Array {
     const out = new Uint16Array(values.length);
     const f = new Float32Array(1);
     const u = new Uint32Array(f.buffer);
     for (let i = 0; i < values.length; i++) {
-        f[0] = Number.isFinite(values[i]!) ? Math.min(Math.max(values[i]!, -65504), 65504) : 0;
+        f[0] = Number.isFinite(values[i]!)
+            ? Math.min(Math.max(values[i]! * gain, -HALF_MAX), HALF_MAX)
+            : 0;
         const x = u[0]!;
         const sign = (x >>> 16) & 0x8000;
         const exp = ((x >>> 23) & 0xff) - 127 + 15;

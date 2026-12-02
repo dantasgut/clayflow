@@ -15,7 +15,7 @@ fn environment_light_tile(dir: vec3f, tile: u32) -> vec3f {
 
 /** A radiância média pelo cosseno em volta de `n` (a irradiância sobre π). */
 fn environment_irradiance(n: vec3f) -> vec3f {
-    return environment_light_tile(n, ENVIRONMENT_SPECULAR_LEVELS) * environment.intensity;
+    return environment_light_tile(n, ENVIRONMENT_SPECULAR_LEVELS) * environment_gain();
 }
 
 /**
@@ -25,10 +25,10 @@ fn environment_irradiance(n: vec3f) -> vec3f {
 fn environment_specular(dir: vec3f, roughness: f32) -> vec3f {
     let f = clamp(roughness, 0.0, 1.0) * f32(ENVIRONMENT_SPECULAR_LEVELS);
     if (f < 1.0) {
-        return mix(environment_radiance(dir), environment_light_tile(dir, 0u) * environment.intensity, f);
+        return mix(environment_radiance(dir), environment_light_tile(dir, 0u) * environment_gain(), f);
     }
     let k = min(u32(floor(f)), ENVIRONMENT_SPECULAR_LEVELS - 1u);
     let lower = environment_light_tile(dir, k - 1u);
     let upper = environment_light_tile(dir, k);
-    return mix(lower, upper, clamp(f - f32(k), 0.0, 1.0)) * environment.intensity;
+    return mix(lower, upper, clamp(f - f32(k), 0.0, 1.0)) * environment_gain();
 }

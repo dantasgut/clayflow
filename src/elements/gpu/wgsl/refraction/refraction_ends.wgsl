@@ -288,8 +288,10 @@ fn refraction_ends_node_put(at: u32, k: u32, n: RefractionLitNode) {
     atomicStore(&refraction_ends[w + 7u], pack2x16float(vec2f(n.ior_before, n.ior_next)));
     atomicStore(&refraction_ends[w + 8u], pack2x16float(min(n.weight.rg, vec2f(65000.0))));
     atomicStore(&refraction_ends[w + 9u], pack2x16float(vec2f(min(n.weight.b, 65000.0), 0.0)));
-    atomicStore(&refraction_ends[w + 10u], pack2x16float(min(n.light.rg, vec2f(65000.0))));
-    atomicStore(&refraction_ends[w + 11u], pack2x16float(vec2f(min(n.light.b, 65000.0), 0.0)));
+    // A luz com a escala dela na meia palavra livre (spec 042, T058): cabe até 60 000² sem corte de energia.
+    let scale = clamp(max(max(n.light.r, n.light.g), n.light.b) / 60000.0, 1.0, 60000.0);
+    atomicStore(&refraction_ends[w + 10u], pack2x16float(min(n.light.rg / scale, vec2f(65000.0))));
+    atomicStore(&refraction_ends[w + 11u], pack2x16float(vec2f(min(n.light.b / scale, 65000.0), scale)));
 }
 
 /** O nó da vaga `k` do registro em `at`. */
@@ -305,7 +307,7 @@ fn refraction_ends_node_get(at: u32, k: u32) -> RefractionLitNode {
     let lb = unpack2x16float(atomicLoad(&refraction_ends[w + 11u]));
     return RefractionLitNode(p, oct_unpack(atomicLoad(&refraction_ends[w + 3u])),
         oct_unpack(atomicLoad(&refraction_ends[w + 4u])), oct_unpack(atomicLoad(&refraction_ends[w + 5u])), al.x, al.y,
-        ior.x, ior.y, vec3f(wrg, wb.x), vec3f(lrg, lb.x));
+        ior.x, ior.y, vec3f(wrg, wb.x), vec3f(lrg, lb.x) * max(lb.y, 1.0));
 }
 
 /** O quadro + 1 do traçado do registro em `at` (o do carimbo do pixel quando o registro é o dele). */

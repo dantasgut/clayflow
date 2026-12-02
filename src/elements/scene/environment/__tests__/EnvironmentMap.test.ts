@@ -11,6 +11,11 @@ function image(): EnvironmentMap {
     return new EnvironmentMap({ width: 4, height: 2, pixels: new Float32Array(4 * 2 * 4).fill(1) });
 }
 
+/** O valor de uma meia precisão normal. */
+function halfValue(h: number): number {
+    return (1 + (h & 0x3ff) / 1024) * 2 ** (((h >> 10) & 0x1f) - 15);
+}
+
 const prefilter = (computes: readonly string[]): string[] =>
     computes.filter((c) => c.startsWith('EnvironmentFlow'));
 
@@ -39,6 +44,19 @@ describe('EnvironmentMap como fonte de luz (spec 042, T055)', () => {
                 height: ENVIRONMENT_LIGHT_SIZE[1],
             },
         });
+    });
+
+    it('a imagem acima da meia precisão é guardada com escala; a que cabe, sem (spec 042, T058)', () => {
+        expect(image().data.scale).toBe(1);
+        const pixels = new Float32Array(4 * 2 * 4).fill(1);
+        pixels[0] = 655040;
+        // O canal alfa não conta para a escala.
+        pixels[3] = 1e9;
+        const map = new EnvironmentMap({ width: 4, height: 2, pixels });
+        expect(map.data.scale).toBeCloseTo(10, 6);
+        // O maior texel fica no topo da meia precisão (0x7bff) e os demais divididos pela escala.
+        expect(map.image[0]).toBe(0x7bff);
+        expect(halfValue(map.image[1]!)).toBeCloseTo(0.1, 4);
     });
 
     it('a luz nas superfícies só entra ligada e com as faixas gravadas', () => {

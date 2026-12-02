@@ -301,7 +301,8 @@ function testEnvironment(
  * A imagem do mundo como fonte de luz (spec 042, T055), sem o hemisfério e sem iluminação global: (a) numa imagem
  * uniforme, esferas de rugosidade 0 a 1, dielétricas e metálicas, devolvem a radiância dela; (b) numa imagem de dois
  * tons (céu 1, chão 0,2), uma esfera só difusa tem em cada normal a média pelo cosseno exata; (c) com um sol de poucos
- * pixels, a irradiância num plano é a soma dos pixels da imagem pelo cosseno e pelo ângulo sólido.
+ * pixels e acima da meia precisão (200 mil), a irradiância num plano é a soma dos pixels da imagem pelo cosseno e pelo
+ * ângulo sólido — a energia da imagem inteira (T058).
  */
 async function caseEnvironmentLight(): Promise<void> {
     // (a) O forno: a imagem uniforme.
@@ -416,7 +417,7 @@ async function caseEnvironmentLight(): Promise<void> {
         const sunY = Math.round(((90 - 50) / 180) * MH);
         const sunX = Math.round(0.3 * MW);
         const map = testEnvironment(MW, MH, (_d, x, y) =>
-            Math.abs(x - sunX) <= 1 && Math.abs(y - sunY) <= 1 ? 20000 : 0.1,
+            Math.abs(x - sunX) <= 1 && Math.abs(y - sunY) <= 1 ? 200000 : 0.1,
         );
         let e = 0;
         for (let y = 0; y < MH; y++) {
