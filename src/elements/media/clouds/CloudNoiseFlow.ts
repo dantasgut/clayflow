@@ -1,3 +1,4 @@
+import type { DirectionalLight } from '../../scene/DirectionalLight';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../../scene/flows/FlowBinding';
 import type { Frame, TextureViewSpec } from '../../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../../scene/contracts/ResourceDirectory';
@@ -47,7 +48,7 @@ import {
     CLOUD_WEATHER_STENCIL,
     CloudSchema,
 } from './schemas';
-import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
     cloudFrameKernel,
     cloudHistorySlots,
@@ -369,7 +370,10 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
             sunFrame: [0, 0, 0, 0],
             sunRight: [0, 0, 0, 0],
             sunUp: [0, 0, 0, 0],
-            sunDir: [...sky.sunDirection, 0],
+            // Do kernel: a direção para a luz das nuvens e a iluminância dela, lidas da luz pelo slot (spec 042, T089).
+            sunDir: [0, 0, 0, 0],
+            sunLux: [0, 0, 0, 0],
+            sunLight: [this.lightSlot(cloud, sky), 0, 0, 0],
             sunMap: shadowMap.map,
             // Do kernel: a célula do pivô (zw).
             sunPages: [shadowMap.budget, shadowMap.signature, 0, 0],
@@ -474,6 +478,19 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
      * tempo (T074; FNV-1a): o conteúdo do mapa visto do sol, a luz das gotículas (o albedo, o diâmetro), a qualidade e a
      * atmosfera sem a direção do sol. Outra assinatura, a página caminha e o panorama é refeito.
      */
+    /** A luz direcional das nuvens: a que a camada indica, ou o sol do céu. */
+    private lightOf(cloud: CloudLayer, sky: Sky): DirectionalLight {
+        return cloud.light ?? sky.sun;
+    }
+
+    /** O slot da luz direcional das nuvens no pool `Light` (`NONE` fora da cena). */
+    private lightSlot(cloud: CloudLayer, sky: Sky): number {
+        const id = this.world.entityIdOfResource(this.lightOf(cloud, sky));
+        const slotOf =
+            id === undefined ? undefined : this.resources.poolSlotOf(Light.schema.name, id);
+        return slotOf ?? NONE.value;
+    }
+
     /** Os slots usados do pool `Light` quando a cena tem ao menos uma fonte local acesa; 0 sem nenhuma. */
     private localLights(): number {
         for (const id of this.world.queryBySchemaName(Light.schema.name))
@@ -492,7 +509,8 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
                 d.albedo,
                 d.dropletDiameter,
                 d.quality,
-                sky.sunIlluminance,
+                this.lightOf(cloud, sky).data.color,
+                this.lightOf(cloud, sky).data.intensity,
                 s.rayleigh,
                 s.mie,
                 s.ozone,

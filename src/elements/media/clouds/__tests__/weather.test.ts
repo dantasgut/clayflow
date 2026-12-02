@@ -145,7 +145,7 @@ describe('o uniforme das nuvens montado na GPU (spec 042)', () => {
         expect(sent()).toBe(0);
     });
 
-    it('o sol que anda chega às nuvens no mesmo quadro (sem esperar o envio do céu no quadro seguinte)', async () => {
+    it('o sol que anda não reenvia a camada: a CPU leva só o slot da luz, e o kernel do quadro lê a direção dela (spec 042, T089)', async () => {
         // Arrange
         const { s, world, settle, sun } = await scene();
         const clouds = new CloudLayer({ base: 1500, top: 3500 });
@@ -160,9 +160,10 @@ describe('o uniforme das nuvens montado na GPU (spec 042)', () => {
         s.step();
 
         // Assert
-        expect(sent()).toBeGreaterThan(0);
-        const dir = clouds.data.params[0]!.sunDir!;
-        expect(dir[0]! / dir[1]!).toBeCloseTo(0.5 / 0.4, 5);
+        expect(sent()).toBe(0);
+        const params = clouds.data.params[0]!;
+        expect(params.sunDir).toEqual([0, 0, 0, 0]);
+        expect(params.sunLight![0]).not.toBe(0xffffffff);
     });
 
     it('o que vem da cena fica sem o quadro: o vento, os períodos e o sol como foram dados; o resto é do kernel', async () => {

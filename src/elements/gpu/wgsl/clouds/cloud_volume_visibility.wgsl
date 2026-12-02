@@ -7,7 +7,7 @@
 // Requer: sky, clouds, random, cloud_shadow_lookup.
 
 fn light_volume_visibility(light: u32, p: vec3f) -> vec3f {
-    if (light != sky.sunSlot) { return vec3f(1.0); }
+    if (light != clouds.sunLight.x) { return vec3f(1.0); }
     let c = cloud_shadow_column_far(p);
     if (c.len <= 0.0) { return vec3f(1.0); }
     let kn = clamp(c.knot, 0.0, CLOUD_SHADOW_LOOKUP_KNOTS);
@@ -20,7 +20,7 @@ fn light_volume_visibility(light: u32, p: vec3f) -> vec3f {
     let h2 = fract(h.yx * 7.0 + h0.yx);
     // A distância ao bloqueador: do meio do trecho da casca percorrido até o ponto (o centro de τ sem os nós).
     let dist = max(c.knot - 0.5 * kn, 0.0) / CLOUD_SHADOW_LOOKUP_KNOTS * c.len;
-    let r = dist * tan(sky_sun_radius());
+    let r = dist * tan(clouds.sunLux.w);
     let o = r * sqrt(h.x) * vec2f(cos(TAU * h.y), sin(TAU * h.y));
     // Na troca de degrau, um dos dois mapas pelo peso (a média temporal mistura os dois como a superfície).
     let use_leaving = c.other > 0.0 && fract(h0.x + h0.y + n * 0.6180339887) < c.other;

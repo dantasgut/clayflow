@@ -64,6 +64,8 @@ export const CloudSchema = new StructSchema(
         anvil: FieldType.vec4f,
         sunVolume: FieldType.vec4f,
         sunVolumeGrid: FieldType.vec4u,
+        sunLight: FieldType.vec4u,
+        sunLux: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );

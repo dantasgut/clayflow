@@ -5,5 +5,5 @@
 fn cloud_sun_atmosphere(p: vec3f) -> vec3f {
     let up = normalize(vec3f(p.x, p.y + clouds.shell.x, p.z));
     let r = sky_bottom() + max(sky.radii.w + cloud_altitude(p) * 0.001, 0.001);
-    return sky_transmittance(r, clamp(dot(up, sky_sun_direction()), -1.0, 1.0));
+    return sky_transmittance(r, clamp(dot(up, clouds.sunDir.xyz), -1.0, 1.0));
 }

@@ -5,6 +5,7 @@ import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
 import type { ShadowMediumView } from '../../scene/ShadowAtlas';
+import type { DirectionalLight } from '../../scene/DirectionalLight';
 import {
     lightTransmissionPoint,
     lightVolumeVisibilityPoint,
@@ -132,6 +133,11 @@ export interface CloudLayerValues {
      * (número), `type` e `top` são o tempo bom; a casca vai da base à tropopausa. Sem ele, a camada de hoje.
      */
     readonly weather?: CloudWeatherValues;
+    /**
+     * A luz direcional das nuvens (spec 042, T089): a que as ilumina e cuja sombra elas fazem no chão e no ar, pelo mapa
+     * visto dela. Sem ela, o sol do `Sky`. Uma por camada (a lua com o sol posto, por exemplo).
+     */
+    readonly light?: DirectionalLight;
 }
 
 /** Dado de uma `CloudLayer`: os valores de autoria, a qualidade do perfil e o uniforme empacotado pelos estágios. */
@@ -302,8 +308,12 @@ export class CloudLayer extends Entity<CloudLayerData> implements Resource {
     /** A função de pressão do tempo (com a opção `weather.pressure`), anexada à entidade da camada. */
     readonly pressureFunction: CloudPressureFunction | undefined;
 
+    /** A luz direcional das nuvens indicada na criação (`undefined`: o sol do céu). */
+    readonly light: DirectionalLight | undefined;
+
     constructor(values: CloudLayerValues = {}) {
         super();
+        this.light = values.light;
         const coverage = values.coverage ?? 0.5;
         this.data = {
             params: [CloudSchema.applyDefaults({}) as Record<string, number[]>],

@@ -1,3 +1,5 @@
+import { lightsResource } from '../../scene/resources';
+import { NONE } from '../../../scene/shaders/engineConstants';
 import { ShadowAtlas } from '../../scene/ShadowAtlas';
 import { mediumLight } from '../../scene/lightSource/mediumLight';
 import { POINT_PARAMS, wgslPoint } from '../../../scene/shaders/WgslPoint';
@@ -1123,6 +1125,8 @@ export const cloudFrameKernel = wgslModule({
         CLOUD_SUN_VOLUME_PAGE_SIZE.module,
         cloudFrameResources.inputs,
         cloudFrameResources.frame,
+        lightsResource,
+        NONE.module,
         timeResource,
         camerasResource,
         activeCameraResource,
@@ -1216,6 +1220,7 @@ export const cloudAmbientKernel = wgslModule({
         constants,
         sky,
         skyParamsResource,
+        cloudParamsResource,
         cloudOutputs.ambient,
     ],
 });

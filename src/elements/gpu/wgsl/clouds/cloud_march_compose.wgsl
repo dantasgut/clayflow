@@ -60,7 +60,7 @@ fn cloud_march_compose_main(@builtin(global_invocation_id) gid3: vec3u, @builtin
         // A nuvem além do fim dos froxels: a tabela soma o trecho dele até ela (antes dele, nada a somar).
         if (reach < depth) {
             let start = sky_aerial(uv, r.ray.dir, reach);
-            front += near.fog.transmittance * max(aerial.scattered - start.scattered, vec3f(0.0)) * sky_sun_illuminance();
+            front += near.fog.transmittance * max(aerial.scattered - start.scattered, vec3f(0.0)) * clouds.sunLux.rgb;
         }
         color = color * near.fog.transmittance * aerial.transmittance + (1.0 - transmittance) * front;
     }

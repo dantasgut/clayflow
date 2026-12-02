@@ -49,7 +49,7 @@ fn cloud_light_flush() {
     let places = n + select(0u, 1u, linked);
     let first = atomicAdd(&cloud_light_args[3], places);
     if (first + places > min(size.x * size.y, CLOUD_LIGHT_LIST_MAX)) {
-        let cos_theta = dot(cloud_light_dir, sky_sun_direction());
+        let cos_theta = dot(cloud_light_dir, clouds.sunDir.xyz);
         for (var k = 0u; k < CLOUD_LIGHT_CHUNK; k++) {
             if (k >= n) { break; }
             let s = cloud_light_pending[k];

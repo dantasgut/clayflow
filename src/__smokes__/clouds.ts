@@ -44,6 +44,7 @@ import {
     CloudLayer as CloudLayerClass,
     Sky as SkyClass,
     type Sky,
+    DirectionalLight,
     PointLight,
 } from 'clayflow/web';
 import { froxelDepth, nextGpuFrame, readBuffer, settleFrames } from './support/extensionScenes';
@@ -2073,6 +2074,73 @@ async function caseLocalLight(): Promise<void> {
     );
 }
 
+/**
+ * A luz direcional das nuvens é a que a camada indica (spec 042, T089): com o sol do céu quase apagado e uma segunda
+ * direcional (a lua) indicada na camada, a direção que os kernels usam é a dela e a luz da nuvem cresce na proporção da
+ * intensidade dela (± 3 %); sem a indicação, a camada segue o sol do céu.
+ */
+async function caseOtherLight(): Promise<void> {
+    const moonTravel = sunTravel(50, 120);
+    const measure = async (
+        lux: number,
+        indicated: boolean,
+    ): Promise<{ light: number; dir: readonly number[] }> => {
+        const moon = new DirectionalLight({ direction: moonTravel, intensity: lux });
+        const s = await cloudScene({
+            width: 160,
+            height: 160,
+            sunElevation: 30,
+            sunLux: 0.001,
+            clouds: {
+                coverage: 1,
+                type: 0,
+                base: 600,
+                top: 1400,
+                wind: [0, 0],
+                ...(indicated ? { light: moon } : {}),
+            },
+            eye: [0, 2, 0],
+            target: [0, 900, 1],
+            fov: Math.PI / 6,
+        });
+        s.app.world.insert(moon);
+        await settleFrames(s.app, 60);
+        const v = await cloudView(s);
+        let sum = 0;
+        let n = 0;
+        for (let y = v.height / 2 - 12; y < v.height / 2 + 12; y++)
+            for (let x = v.width / 2 - 12; x < v.width / 2 + 12; x++) {
+                sum += v.data[(y * v.width + x) * 4 + 1]!;
+                n++;
+            }
+        const dir = (await frameParamsOf(s.app, s.layer!)).sunDir!;
+        finish(s);
+        return { light: sum / n, dir };
+    };
+    const one = await measure(100, true);
+    const two = await measure(200, true);
+    const sky = await measure(100, false);
+    const toMoon = moonTravel.slice(0, 3).map((x) => -x);
+    const toSun = sunTravel(30, 0)
+        .slice(0, 3)
+        .map((x) => -x);
+    const off = (d: readonly number[], want: readonly number[]): number =>
+        Math.hypot(d[0]! - want[0]!, d[1]! - want[1]!, d[2]! - want[2]!);
+    log(
+        `other-light: com a lua indicada, a direção das nuvens a ${off(one.dir, toMoon).toExponential(1)} da dela; luz ${one.light.toFixed(4)} com 100 lux e ${two.light.toFixed(4)} com 200 (× ${(two.light / one.light).toFixed(3)}); sem a indicação, a direção a ${off(sky.dir, toSun).toExponential(1)} da do sol e a luz ${sky.light.toExponential(2)}`,
+    );
+    check(off(one.dir, toMoon) < 1e-4, `other-light: as nuvens não seguem a luz indicada`);
+    check(
+        off(sky.dir, toSun) < 1e-4,
+        `other-light: sem a indicação, as nuvens não seguem o sol do céu`,
+    );
+    check(
+        Math.abs(two.light / one.light - 2) <= 0.06,
+        `other-light: a luz × ${two.light / one.light}`,
+    );
+    check(one.light > 100 * sky.light, `other-light: a lua indicada não ilumina a camada`);
+}
+
 async function caseCoverageMask(): Promise<void> {
     // Um mapa de cobertura (função WGSL do usuário) com a metade x > 0 vazia: nenhuma nuvem ali (US2 cenário 3).
     const code = /* wgsl */ `fn coverage_fn(xz: vec2f, time: f32, data: CoverageFnParams) -> vec3f {
@@ -3938,6 +4006,7 @@ const CASES: Record<string, () => Promise<void>> = {
     'overcast-stratus': caseOvercastStratus,
     'coverage-mask': caseCoverageMask,
     'local-light': caseLocalLight,
+    'other-light': caseOtherLight,
     wind: caseWind,
     'wind-wrap': caseWindWrap,
     'user-graph': caseUserGraph,

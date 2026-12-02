@@ -29,7 +29,7 @@ fn cloud_panorama_texel(g: vec2u, size: vec2u) -> vec4f {
     var color = s.scattered;
     if (s.transmittance < 1.0) {
         let a = sky_aerial_far(dir, 0.0, SkyAerial(vec3f(0.0), vec3f(1.0)), s.depth * 0.001);
-        color = color * a.transmittance + (1.0 - s.transmittance) * a.scattered * sky_sun_illuminance();
+        color = color * a.transmittance + (1.0 - s.transmittance) * a.scattered * clouds.sunLux.rgb;
     }
     return vec4f(color, s.transmittance);
 }
