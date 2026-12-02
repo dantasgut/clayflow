@@ -2482,7 +2482,7 @@ async function caseShadowMap(): Promise<void> {
     });
     await settleFrames(s.app, 30);
     const layer = s.layer!;
-    const map = await readShadowMap(s.app, layer);
+    const map = await readShadowMap(s.app);
     const model = await referenceModel(s, layer);
     const p = await frameParamsOf(s.app, layer);
     const sun = p.sunDir! as unknown as Vec3;
@@ -2586,7 +2586,7 @@ async function caseGroundShadow(): Promise<void> {
         await nextGpuFrame(s.app);
     }
     const time = s.app.time.simulated;
-    const map = await readShadowMap(s.app, layer);
+    const map = await readShadowMap(s.app);
     const params = await frameParamsOf(s.app, layer);
     const model = await referenceModel(s, layer, time);
     const sd = params.sunDir!;
@@ -2664,7 +2664,7 @@ async function caseSunLow(): Promise<void> {
         const el = 6 - k * 0.02;
         s.sun.data.direction = sunTravel(el, az);
         await settleFrames(s.app, 1);
-        const map = await readShadowMap(s.app, layer);
+        const map = await readShadowMap(s.app);
         gpu.push(groundMapT(map, await frameParamsOf(s.app, layer), [8, 0, 6]));
         ref.push(Math.exp(-opticalDepth(model, [8, 0, 6], sunToward(el, az), 1024)));
     }
@@ -2717,7 +2717,7 @@ async function caseSunBelow(): Promise<void> {
     for (const el of [-0.3, -0.8]) {
         s.sun.data.direction = sunTravel(el, az);
         await settleFrames(s.app, 4);
-        const map = await readShadowMap(s.app, layer);
+        const map = await readShadowMap(s.app);
         const p = await frameParamsOf(s.app, layer);
         let diff = 0;
         let empty = 0;
@@ -2768,7 +2768,7 @@ async function caseSunSweep(): Promise<void> {
         const el = 12 - k * 0.1;
         s.sun.data.direction = sunTravel(el, az);
         await settleFrames(s.app, 4);
-        const map = await readShadowMap(s.app, layer);
+        const map = await readShadowMap(s.app);
         const g = groundMapT(map, await frameParamsOf(s.app, layer), [0, 0, 0]);
         const r = Math.exp(-opticalDepth(model, [0, 0, 0], sunToward(el, az), 512));
         gpu.push(g);
@@ -3167,7 +3167,7 @@ async function caseOvercastAmbient(): Promise<void> {
     const t = s.app.resources.textureOf(layer, 'panorama');
     if (t === undefined) throw new Error('alvos das nuvens não alocados');
     const pano = await readTexture(s.app, t, 'rgba16float');
-    const shadow = await readShadowMap(s.app, layer);
+    const shadow = await readShadowMap(s.app);
     const model = await referenceModel(s, layer);
     // A luz múltipla da referência é a do panorama da GPU: o cache de espalhamento lido da GPU (a mesma representação;
     // as sondas contra os caminhos f64 no `scatter-cache`) sobre a estimativa das oitavas, como nos casos de vista. Só
@@ -3936,7 +3936,7 @@ async function caseStormGround(): Promise<void> {
         const w = windows.find(([a, b]) => frame >= a && frame <= b);
         if (w === undefined) continue;
         const time = s.app.time.simulated;
-        const map = await readShadowMap(s.app, layer);
+        const map = await readShadowMap(s.app);
         const params = await frameParamsOf(s.app, layer);
         const model = await referenceModel(s, layer, time);
         const g = groundMapT(map, params, [0, 0, 0]);

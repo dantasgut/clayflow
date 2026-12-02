@@ -186,7 +186,7 @@ export function sceneShadowAtlas(app: Application): SceneShadowAtlas | undefined
     return undefined;
 }
 
-export async function readShadowMap(app: Application, layer: CloudLayer): Promise<ShadowAtlas> {
+export async function readShadowMap(app: Application): Promise<ShadowAtlas> {
     // O reservatório do mapa visto do sol é uma vista de meio do atlas de sombra da cena (spec 042, R17).
     const owner = sceneShadowAtlas(app);
     const t = owner === undefined ? undefined : app.resources.textureOf(owner, 'column');
