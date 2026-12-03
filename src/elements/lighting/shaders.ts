@@ -1,4 +1,4 @@
-import { mediumLight } from '../scene/lightSource/shaders';
+import { lightChoose, mediumLight } from '../scene/lightSource/shaders';
 import { wgslModule } from '../../scene/shaders/WgslModule';
 import {
     wgslResource,
@@ -28,6 +28,8 @@ import giScreenSampleSource from '../gpu/wgsl/gi/gi_screen_sample.wgsl?raw';
 import giScreenReprojectSource from '../gpu/wgsl/gi/gi_screen_reproject.wgsl?raw';
 import giWaveDirectSource from '../gpu/wgsl/gi/gi_wave_direct.wgsl?raw';
 import giWaveThroughSource from '../gpu/wgsl/gi/gi_wave_through.wgsl?raw';
+import emittersBuildSource from '../gpu/wgsl/lighting/emitters_build.wgsl?raw';
+import emittersLightSource from '../gpu/wgsl/lighting/emitters_light.wgsl?raw';
 import giCacheSource from '../gpu/wgsl/gi/gi_cache.wgsl?raw';
 import giCacheTraceSource from '../gpu/wgsl/gi/gi_cache_trace.wgsl?raw';
 import { lightStateRead } from '../scene/lightState/shaders';
@@ -46,6 +48,7 @@ import { activeCameraResource, camerasResource, timeResource } from '../scene/re
 import { sharedConstant } from '../../scene/shaders/SharedConstant';
 import {
     GI_CHANGE_FRAMES,
+    GI_EMITTER_POINTS,
     GiScreenFilterStepSchema,
     GlobalIlluminationSchema,
     ProbeStateSchema,
@@ -389,7 +392,7 @@ const giScreenPlace = wgslModule({
 const giWaveScatterSample = wgslModule({
     name: 'gi_wave_scatter_sample',
     source: giWaveScatterSource,
-    requires: [R.params, giCommon, R.waveScatter],
+    requires: [NONE.module, R.params, giCommon, R.waveScatter],
 });
 
 /** Raios das sondas atualizadas no quadro. */
@@ -415,6 +418,53 @@ export const giProbeTrace = wgslModule({
     ],
 });
 
+/** O teto dos pontos de luz das superfícies emissoras por quadro (spec 042, R9). */
+const EMITTER_POINTS_LIMIT = sharedConstant('EMITTER_POINTS_LIMIT', GI_EMITTER_POINTS, 'u32');
+
+/**
+ * As superfícies emissoras como fonte (spec 042, R9): os pontos sorteados nelas a cada quadro entram na onda dos
+ * acertos da iluminação global (o material de cada um avaliado pelo kernel da classe) e viram os pontos de luz do
+ * quadro.
+ */
+export const giEmittersBuild = wgslModule({
+    name: 'emitters_build',
+    source: emittersBuildSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        NONE.module,
+        random,
+        color,
+        octahedral,
+        R.params,
+        giCommon,
+        giWaveScatterSample,
+        rayScene,
+        rayWave,
+        closureEval,
+        EMITTER_POINTS_LIMIT.module,
+    ],
+});
+
+/** A irradiância das superfícies emissoras num ponto, pelos pontos de luz do quadro (spec 042, R9). */
+const emittersLight = wgslModule({
+    name: 'emitters_light',
+    source: emittersLightSource,
+    requires: [
+        NONE.module,
+        constants,
+        random,
+        color,
+        octahedral,
+        R.params,
+        giCommon,
+        rayScene,
+        lightChoose,
+        rayWaveResources.entriesIn,
+        EMITTER_POINTS_LIMIT.module,
+    ],
+    structs: [RayWaveEntrySchema],
+});
+
 /**
  * A luz direta nos acertos da onda (spec 034 T078): o kernel que liga as luzes, a estrutura de raios e os contribuintes
  * da luz, fora dos que somam os rebatimentos.
@@ -426,6 +476,7 @@ export const giWaveDirect = wgslModule({
         random,
         mediumPhase,
         mediumLight,
+        emittersLight,
         WORKGROUP_SIZE.module,
         NONE.module,
         R.params,

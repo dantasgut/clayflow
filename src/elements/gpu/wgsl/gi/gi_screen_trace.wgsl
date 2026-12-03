@@ -127,6 +127,7 @@ fn gi_screen_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     if (ray.w <= 0.0) {
         ray_wave_put_empty(w, vec4f(0.0, 0.0, 0.0, max_dist));
         gi_wave_scatter_put(w, origin, ray.xyz, 0.0);
+        if (gi.counts.y > 0u) { gi_wave_scatter_gather(w, r.n0, NONE); }
         return;
     }
     let dir = ray.xyz;
@@ -136,6 +137,10 @@ fn gi_screen_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     let through = vec3f(1.0);
     // A amostra do espalhamento no trecho (a face de trás fica fora da média).
     gi_wave_scatter_put(w, origin, dir, select(min(hit.t, max_dist), 0.0, hit.face < 0.0 && hit.t < max_dist));
+    // O raio que entra na média junta na origem a luz das superfícies emissoras (spec 042, R9).
+    if (gi.counts.y > 0u && (hit.t >= max_dist || hit.face >= 0.0)) {
+        gi_wave_scatter_gather(w, r.n0, select(NONE, hit.instance, hit.t < max_dist && ray_scene_emitter(hit.instance)));
+    }
     if (hit.t >= max_dist || hit.face < 0.0) {
         ray_wave_put_empty(w, vec4f(through, select(-1.0, max_dist, hit.t >= max_dist)));
         return;
@@ -178,7 +183,7 @@ fn gi_screen_trace_main(
         let wi = gi_wave_screen_first() + j;
         let traced = ray_wave_entries[wi].hit.payload;
         // A luz das fontes espalhada no trecho e o albedo do meio (T058).
-        let scatter = gi_wave_light_read[4u * wi + 3u];
+        let scatter = gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 3u];
         // A transmitância dos volumes e o peso da amostragem (cos / pdf), que multiplica toda a luz do raio.
         let through = traced.rgb;
         let weight = max(ray.w, 0.0);
@@ -190,9 +195,9 @@ fn gi_screen_trace_main(
             let v = -dir;
             let h = ray_wave_entries[wi].hit;
             // A luz direta e a emissão no acerto e os fatores do fechamento, da passada da onda (`gi_wave_direct_main`).
-            let lit = gi_wave_light_read[4u * wi];
+            let lit = gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi];
             let direct = lit.rgb;
-            let f = GiShadeFactors(gi_wave_light_read[4u * wi + 1u].rgb, gi_wave_light_read[4u * wi + 2u].rgb, lit.w > 0.0);
+            let f = GiShadeFactors(gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 1u].rgb, gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 2u].rgb, lit.w > 0.0);
             sums[0] = gi_through(direct, through, scatter) * weight;
             if (bounces > 1u) {
                 let b = gi_bounce_at(f, h.position, h.normal, v, traced.w, true);
@@ -201,6 +206,12 @@ fn gi_screen_trace_main(
                         scatter) * weight;
                 }
             }
+        }
+        // A irradiância das superfícies emissoras na sonda (um ponto de luz por raio que entra na média): em todas as
+        // gerações, como a emissão que o raio trazia do acerto (spec 042, R9).
+        if (traced.w >= 0.0 && gi.counts.y > 0u) {
+            let own = gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 4u].rgb;
+            for (var g = 0u; g < bounces; g++) { sums[g] += own; }
         }
     }
     for (var g = 0u; g < bounces; g++) {

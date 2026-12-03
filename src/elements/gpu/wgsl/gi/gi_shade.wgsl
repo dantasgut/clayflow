@@ -4,17 +4,21 @@
 // Requer: gi, gi_direct, caustics_capable, gi_generation, closure, closure_eval.
 
 /**
- * A luz direta e a emissão que saem do ponto para quem vê na direção `v`. Com as cáusticas por fótons, o especular
+ * A luz direta e a emissão (a parte `emitted` dela) que saem do ponto para quem vê na direção `v`. Com as cáusticas por fótons, o especular
  * direto de vidro e metal liso fica com elas (luz → especular → difusa): o raio que o lê aqui só acharia o reflexo da
  * fonte por sorte (vaga-lumes) e contaria a mesma luz duas vezes.
  */
-fn gi_shade_direct(c: Closure, p: vec3f, n: vec3f, v: vec3f, seed: u32) -> vec3f {
+fn gi_shade_direct(c: Closure, p: vec3f, n: vec3f, v: vec3f, seed: u32, emitted: f32) -> vec3f {
     var lit = c;
     if (gi.bounces.w != 0u && caustics_capable(c)) {
         lit.dielectric_weight = 0.0;
         lit.conductor_weight = 0.0;
     }
-    return gi_direct(lit, p, n, v, seed) + closure_emitted(c, n, v);
+    let direct = gi_direct(lit, p, n, v, seed);
+    // A emissão do acerto, pela parte dela que cabe ao raio: o resto a origem do raio soma pelos pontos sorteados nas
+    // superfícies emissoras (spec 042, R9).
+    if (emitted <= 0.0) { return direct; }
+    return direct + closure_emitted(c, n, v) * emitted;
 }
 
 /**

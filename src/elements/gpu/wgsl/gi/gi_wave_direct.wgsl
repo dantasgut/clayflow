@@ -1,14 +1,17 @@
 // A luz direta nos acertos da onda (spec 034, T078): depois do material avaliado por classe, a luz das fontes (raio de
 // sombra pela estrutura de raios) mais a emissão em cada acerto da rodada e os fatores da luz rebatida do fechamento
-// (`gi_shade_factors`), gravados no índice do raio — quatro vec4f: a luz direta (w: 1 com translúcido), os fatores da
+// (`gi_shade_factors`), gravados no índice do raio — os vec4f de `GI_WAVE_LIGHT_WORDS`: a luz direta (w: 1 com translúcido), os fatores da
 // frente e do verso e a luz das fontes espalhada pelos meios no trecho do raio (w: o albedo do meio; spec 034 T058,
 // a amostra gravada pelo acerto em `gi_wave_scatter`) — para quem soma os rebatimentos (`gi_probe_trace_main`, `gi_screen_trace_main`), que não lê o
 // fechamento. A luz direta é o que liga as luzes, a estrutura de raios e os contribuintes da luz (as cáusticas, a
 // transmissão das sombras); os rebatimentos ligam só o que é deles — cada kernel cabe no que o adaptador concede por
 // estágio. Uma rodada leva os raios das sondas do mundo, os do cache de irradiância nas superfícies (T059, na sequência
 // da luz das do mundo) e, por último, os das sondas de tela (`gi_wave_screen_first`), com a sequência da luz delas.
+// Com superfícies emissoras na cena (spec 042, R9): o raio de uma sonda de tela ou de uma célula do cache leva também a
+// irradiância delas na origem dele (`emitter_irradiance`: um ponto de luz do quadro, com raio de sombra), o quinto
+// vec4f; a emissão no acerto dele numa instância de material que pode emitir leva a parte que não cabe aos pontos.
 // Requer: WORKGROUP_SIZE, NONE, gi, gi_common, gi_shade, random, RayWaveEntry, ray_wave_entries_in, ray_wave_counts,
-// gi_wave_light, gi_wave_scatter_read, ray_volume_scatter, ray_volume_transmittance.
+// gi_wave_light, gi_wave_scatter_read, ray_volume_scatter, ray_volume_transmittance, emitters_light.
 
 /**
  * Pontos do espalhamento por raio: um, no ponto sorteado do trecho (spec 034, T060e) — a média sem viés vem dos raios da
@@ -55,15 +58,19 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
     // Os registros da rodada (o maior índice gravado + 1): todos os índices abaixo foram gravados por quem traçou.
     let n = atomicLoad(&ray_wave_counts[0]);
     let first = gi_wave_screen_first();
+    let emitter_first = gi_wave_emitter_first();
     // Passo de grade: os grupos do despacho percorrem os registros (até a capacidade da onda).
     for (var j = gid.x; j < n; j += nwg.x * WORKGROUP_SIZE) {
+        // Os pontos das superfícies emissoras não são raios: nada a iluminar neles.
+        if (j >= emitter_first && j < first) { continue; }
         let h = ray_wave_entries_in[j].hit;
         let screen = j >= first;
         let seed = select(random_seed(RANDOM_STREAM_GI_WORLD, j, gi.rays.y),
             random_seed(RANDOM_STREAM_GI_SCREEN_LIGHT, j - first, gi.rays.y), screen);
         // A luz das fontes espalhada no trecho do raio pelos meios (todos os raios, também os que escapam).
         let trace = gi_wave_scatter_read[2u * j];
-        let seg = gi_wave_scatter_read[2u * j + 1u].x;
+        let own = gi_wave_scatter_read[2u * j + 1u];
+        let seg = own.x;
         var scattered = vec4f(0.0);
         if (seg > 0.0) {
             let dir = oct_decode(unpack2x16snorm(bitcast<u32>(trace.w)));
@@ -87,19 +94,33 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
             }
             scattered = vec4f(scattered.rgb / f32(GI_SCATTER_SAMPLES), select(0.0, albedo / mass, mass > 0.0));
         }
-        gi_wave_light[4u * j + 3u] = scattered;
+        gi_wave_light[GI_WAVE_LIGHT_WORDS * j + 3u] = scattered;
+        // A luz das superfícies emissoras na origem do raio que junta a luz de uma superfície (`gi_wave_scatter_gather`:
+        // a normal dela), também no raio que escapa.
+        var gathered = vec3f(0.0);
+        if (own.w > 0.0) {
+            gathered = emitter_irradiance(trace.xyz, oct_decode(own.yz), random_seed(RANDOM_STREAM_EMITTERS, j, gi.rays.y));
+        }
+        gi_wave_light[GI_WAVE_LIGHT_WORDS * j + 4u] = vec4f(gathered, 0.0);
         // Sem acerto (escape, face de trás, sonda fora da vez): nenhuma luz no ponto.
         if (h.cls == NONE || h.payload.w < 0.0) {
-            gi_wave_light[4u * j] = vec4f(0.0);
+            gi_wave_light[GI_WAVE_LIGHT_WORDS * j] = vec4f(0.0);
             continue;
         }
         // A direção do raio na etiqueta do registro (octaédrica de 16 bits por eixo, gravada por quem traçou).
         let v = -oct_decode(unpack2x16snorm(h.ray));
         let c = ray_wave_entries_in[j].closure;
         let f = gi_shade_factors(c, h.normal, v);
-        let direct = gi_shade_direct(c, h.position, h.normal, v, seed);
-        gi_wave_light[4u * j] = vec4f(direct, select(0.0, 1.0, f.translucent));
-        gi_wave_light[4u * j + 1u] = vec4f(f.front, 0.0);
-        gi_wave_light[4u * j + 2u] = vec4f(f.back, 0.0);
+        // A emissão do acerto numa instância que pode emitir, com a origem somando os pontos de luz dela: a parte que
+        // não cabe aos pontos (pela distância do acerto e pelo cosseno na origem).
+        var emitted = 1.0;
+        if (own.w > 1.5) {
+            emitted = 1.0 - emitter_sampled_weight(emitter_instance_area(u32(own.w) - 2u), h.payload.w,
+                dot(oct_decode(own.yz), -v));
+        }
+        let direct = gi_shade_direct(c, h.position, h.normal, v, seed, emitted);
+        gi_wave_light[GI_WAVE_LIGHT_WORDS * j] = vec4f(direct, select(0.0, 1.0, f.translucent));
+        gi_wave_light[GI_WAVE_LIGHT_WORDS * j + 1u] = vec4f(f.front, 0.0);
+        gi_wave_light[GI_WAVE_LIGHT_WORDS * j + 2u] = vec4f(f.back, 0.0);
     }
 }

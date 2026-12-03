@@ -136,12 +136,46 @@ fn gi_wave_cache_first() -> u32 {
 }
 
 /**
+ * Primeiro índice da onda dos pontos sorteados nas superfícies emissoras (spec 042, R9): depois dos raios do cache
+ * (com ele ligado). `gi.counts.y` pontos no quadro.
+ */
+fn gi_wave_emitter_first() -> u32 {
+    return gi_wave_cache_first() + select(0u, gi.cache.y * gi.cache.z, gi.cache.w != 0u);
+}
+
+/**
  * Primeiro índice da onda dos raios das sondas de tela (spec 034 T078): uma rodada leva os raios das sondas do mundo do
- * quadro, os do cache (com ele ligado) e, por último, os das de tela — as vagas das sondas extras vazias no quadro ficam
- * no fim, acima dos registros gravados: abaixo deles todo índice é gravado na rodada (a separação por classe lê todos).
+ * quadro, os do cache (com ele ligado), os pontos das superfícies emissoras e, por último, os raios das de tela — as
+ * vagas das sondas extras vazias no quadro ficam no fim, acima dos registros gravados: abaixo deles todo índice é
+ * gravado na rodada (a separação por classe lê todos).
  */
 fn gi_wave_screen_first() -> u32 {
-    return gi_wave_cache_first() + select(0u, gi.cache.y * gi.cache.z, gi.cache.w != 0u);
+    return gi_wave_emitter_first() + gi.counts.y;
+}
+
+/**
+ * vec4f por raio da onda em `gi_wave_light`: a luz direta no acerto (w: 1 com translúcido), os fatores da frente e do
+ * verso, a luz das fontes espalhada no trecho (w: o albedo do meio) e a irradiância das superfícies emissoras na
+ * origem do raio (spec 042, R9: só os raios das sondas de tela e do cache, que juntam a luz de uma superfície).
+ */
+const GI_WAVE_LIGHT_WORDS: u32 = 5u;
+
+/** Os pontos das superfícies emissoras na onda da iluminação global (o que `emitters_build` e `emitters_light` pedem). */
+fn emitter_points_first() -> u32 {
+    return gi_wave_emitter_first();
+}
+
+fn emitter_points_count() -> u32 {
+    return gi.counts.y;
+}
+
+/** O quadro (o sorteio dos pontos) e o tempo simulado (o material no ponto). */
+fn emitter_points_frame() -> u32 {
+    return gi.rays.y;
+}
+
+fn emitter_points_time() -> f32 {
+    return gi.extra.w;
 }
 
 /** Direção do raio `k` da sonda neste quadro (a espiral girada pela rotação do quadro). */

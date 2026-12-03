@@ -37,6 +37,21 @@ export const GI_CACHE_BUDGET = 4096;
 /** Raios por célula atualizada no máximo; metade dos raios por sonda de tela, de 2 a este. */
 export const GI_CACHE_RAYS = 8;
 /**
+ * Pontos de luz sorteados por quadro nas superfícies emissoras, no máximo (spec 042, R9; o `EMITTER_POINTS_LIMIT` do
+ * WGSL): os registros deles na onda dos acertos da iluminação global.
+ */
+export const GI_EMITTER_POINTS = 1024;
+
+/**
+ * Os pontos de luz do quadro com `emitters` instâncias de material que pode emitir: a mesma parte para cada instância
+ * (todas no quadro, até `GI_EMITTER_POINTS` delas; acima, uma janela em rodízio).
+ */
+export function giEmitterPoints(emitters: number): number {
+    if (emitters <= 0) return 0;
+    if (emitters >= GI_EMITTER_POINTS) return GI_EMITTER_POINTS;
+    return emitters * Math.floor(GI_EMITTER_POINTS / emitters);
+}
+/**
  * Quadros de resposta depois de uma luz ou da cena mudar (spec 034, T059): as sondas e o cache tomam a mudança sem
  * esperar a detecção delas; as sondas do mundo da qualidade média são atualizadas a cada 8.
  */
@@ -79,7 +94,7 @@ export const GlobalIlluminationSchema = new StructSchema(
         rotation2: FieldType.vec4f,
         /** (1, 0, 0, tempo simulado). */
         extra: FieldType.vec4f,
-        /** (slots usados do pool `Light`, 0, 0, 0). */
+        /** (slots usados do pool `Light`, pontos de luz do quadro nas superfícies emissoras, 0, 0). */
         counts: FieldType.vec4u,
         /** Coleta final na tela (R2 adendo): (ladrilhos em x, em y, raios por sonda de tela, 0). A câmera ativa é `active_camera`. */
         screen: FieldType.vec4u,

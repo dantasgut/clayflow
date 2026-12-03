@@ -16,6 +16,26 @@ fn gi_wave_scatter_put(w: u32, origin: vec3f, dir: vec3f, seg: f32) {
 }
 
 /**
+ * A origem do raio `w` junta a luz de uma superfície de normal `n` (uma sonda de tela, uma célula do cache; spec 042,
+ * R9): a luz direta da onda soma nela a das superfícies emissoras, por pontos sorteados com raio de sombra
+ * (`emitter_irradiance`) — e a emissão no acerto do raio numa instância de material que pode emitir (`emitter`, a
+ * instância; `NONE`: outra) leva só a parte que não cabe aos pontos (`emitter_sampled_weight`: as duas somam a luz
+ * uma vez). Em `w` do registro: 1, ou 2 + a instância emissora atingida. Depois de `gi_wave_scatter_put`.
+ */
+fn gi_wave_scatter_gather(w: u32, n: vec3f, emitter: u32) {
+    let seg = gi_wave_scatter[2u * w + 1u].x;
+    let o = oct_encode(n);
+    var mark = 1.0;
+    if (emitter != NONE) { mark = 2.0 + f32(emitter); }
+    gi_wave_scatter[2u * w + 1u] = vec4f(seg, o.x, o.y, mark);
+}
+
+/** O registro `w` da onda é um ponto de uma superfície emissora (`emitters_build`): sem trecho, sem origem que junta. */
+fn emitter_points_begin(w: u32) {
+    gi_wave_scatter_put(w, vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.0);
+}
+
+/**
  * A luz de um raio que atravessou os meios (T058): a do fim dele pela transmitância, a parte espalhada dela que o meio
  * devolve para o raio (o campo de luz em volta, aproximado pela do próprio raio: (1 − T) · albedo) e a das fontes
  * espalhada no trecho (`scatter`, da luz direta da onda).

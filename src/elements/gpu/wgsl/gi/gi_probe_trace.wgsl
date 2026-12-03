@@ -85,7 +85,7 @@ fn gi_probe_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     let traced = ray_wave_entries[i].hit.payload;
     let through = traced.rgb;
     // A luz das fontes espalhada no trecho e o albedo do meio (T058).
-    let scatter = gi_wave_light_read[4u * i + 3u];
+    let scatter = gi_wave_light_read[GI_WAVE_LIGHT_WORDS * i + 3u];
     if (traced.w >= max_dist) {
         let env = gi_through(scene_environment(dir), through, scatter);
         for (var b = 0u; b < bounces; b++) { gi_rays[out_base + b] = vec4f(env, max_dist); }
@@ -101,9 +101,9 @@ fn gi_probe_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     let p = h.position;
     let n = h.normal;
     // A luz direta e a emissão no acerto e os fatores do fechamento, da passada da onda (`gi_wave_direct_main`).
-    let lit = gi_wave_light_read[4u * i];
+    let lit = gi_wave_light_read[GI_WAVE_LIGHT_WORDS * i];
     let direct = lit.rgb;
-    let f = GiShadeFactors(gi_wave_light_read[4u * i + 1u].rgb, gi_wave_light_read[4u * i + 2u].rgb, lit.w > 0.0);
+    let f = GiShadeFactors(gi_wave_light_read[GI_WAVE_LIGHT_WORDS * i + 1u].rgb, gi_wave_light_read[GI_WAVE_LIGHT_WORDS * i + 2u].rgb, lit.w > 0.0);
     gi_rays[out_base] = vec4f(gi_through(direct, through, scatter), traced.w);
     if (bounces < 2u) { return; }
     // Acerto numa superfície visível: o rebatimento anterior das sondas de tela (exato de perto) pela confiança delas;

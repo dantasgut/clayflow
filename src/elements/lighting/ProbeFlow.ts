@@ -51,16 +51,19 @@ import {
     GI_CACHE_DATA,
     GI_CACHE_RAYS,
     GI_CACHE_WORDS,
+    GI_EMITTER_POINTS,
     GI_GRID,
     GI_IRRADIANCE_TEXELS,
     GI_MAX_PROBES,
     GI_SCREEN_TILE_MIN,
     GI_VISIBILITY_TEXELS,
     GiScreenFilterStepSchema,
+    giEmitterPoints,
 } from './schemas';
 import {
     giCache,
     giCacheTrace,
+    giEmittersBuild,
     giProbeAtlas,
     giProbeBlend,
     giProbeClassify,
@@ -198,6 +201,12 @@ const WAVE_THROUGH = compute('gi_wave_through', giWaveThrough, 'gi_wave_through_
 /** Os raios do cache de irradiância nas superfícies (T059): o acerto na onda e a luz que volta. */
 const CACHE_HIT = compute('gi_cache_hit', giCacheTrace, 'gi_cache_hit_main');
 const CACHE_TRACE = compute('gi_cache_trace', giCacheTrace, 'gi_cache_trace_main');
+/**
+ * As superfícies emissoras (spec 042, R9): os pontos sorteados nelas, na onda entre os raios do cache e os das sondas de
+ * tela, e — depois do material — os pontos de luz do quadro (os que emitem, juntos no começo da faixa).
+ */
+const EMITTER_POINTS = compute('gi_emitter_points', giEmittersBuild, 'emitters_points_main');
+const EMITTER_LIGHTS = compute('gi_emitter_lights', giEmittersBuild, 'emitters_lights_main');
 const TRACES = [
     PROBE_HIT,
     PROBE_TRACE,
@@ -207,6 +216,8 @@ const TRACES = [
     WAVE_THROUGH,
     CACHE_HIT,
     CACHE_TRACE,
+    EMITTER_POINTS,
+    EMITTER_LIGHTS,
 ];
 
 /** Os passes do filtro à-trous das sondas de tela (T054): passo em ladrilhos; ida e volta entre as duas metades. */
@@ -299,6 +310,8 @@ interface ProbePlan {
     readonly probes: number;
     readonly screenRays: number;
     readonly cacheRays: number;
+    /** Os pontos de luz do quadro nas superfícies emissoras (0 sem nenhuma na cena). */
+    readonly emitterPoints: number;
     readonly through: number;
     readonly direct: number;
     readonly worldRays: number;
@@ -344,6 +357,8 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     /** Os passes do filtro à-trous das sondas de tela (T054): o passo e as metades por região, por offset dinâmico. */
     private readonly filterSteps: PerStepUniforms;
     private materialRevision = -1;
+    /** As instâncias de material que pode emitir da estrutura de raios com que os parâmetros foram escritos. */
+    private emitters = 0;
     /** Revisão já anunciada pronta (`globalIlluminationReady`). */
     private announcedRevision = -1;
     private active = false;
@@ -448,10 +463,11 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
                         const s = c.bound.slots;
                         const changed = this.sceneChanged;
                         this.sceneChanged = false;
+                        const rays = s.rays.resource as RayScene;
                         if (
                             changed !== this.writtenChanged
-                            || (s.rays.resource as RayScene).materialRevision
-                                !== this.materialRevision
+                            || rays.materialRevision !== this.materialRevision
+                            || rays.data.emitterCount !== this.emitters
                         )
                             this.setupDirty = true;
                         // O registro inteiro reescrito: a base da contagem vai de novo.
@@ -573,6 +589,8 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             // Os raios do cache, na onda entre os das sondas do mundo e os de tela (as vagas vazias das extras ficam no
             // fim, acima dos registros gravados: a separação por classe lê todos os abaixo).
             run(pass, traces[6]!, plan.cacheRays);
+            // Os pontos sorteados nas superfícies emissoras, depois dos raios do cache (spec 042, R9).
+            run(pass, traces[8]!, plan.emitterPoints);
         });
         frame.compute('ProbeFlow.through', (pass) => {
             // A transmitância da água no trecho de cada raio (os acertos gravaram o trecho), num passo de grade.
@@ -582,6 +600,14 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             this.wave.shade(pass, bound);
         });
         frame.compute('ProbeFlow.direct', (pass) => {
+            // Os pontos de luz do quadro (a emissão que o material deu em cada ponto; os que emitem, juntos no começo
+            // da faixa), num grupo só.
+            if (plan.emitterPoints > 0) {
+                const lights = traces[9]!;
+                pass.bind.setPipeline(lights.spec);
+                lights.bindTo(pass.bind);
+                pass.dispatch.workgroups(1);
+            }
             // A luz direta com uma invocação por raio (os raios de sombra: o trabalho que mais pede invocações em voo;
             // passo de grade até os registros gravados).
             run(pass, traces[4]!, plan.direct);
@@ -668,6 +694,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             probes,
             screenRays: probes * screenRays,
             cacheRays: cacheRayCount,
+            emitterPoints: giEmitterPoints(this.emitters),
             through: updated * rays + probes * screenRays + cacheRayCount,
             direct: updated * rays + tiles * screenRays + cacheRayCount,
             worldRays: updated * rays,
@@ -728,9 +755,10 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             wordBuffer('gi_probes:screenAdaptCount', 16),
             // Os argumentos dos despachos indiretos das sondas de tela: por sonda e por raio (T058).
             wordBuffer('gi_probes:screenArgs', 32, 'indirect'),
-            // A luz direta nos acertos da onda, os fatores do fechamento e a luz espalhada pelos meios no trecho (quatro
-            // vec4f), por raio da rodada (spec 034 T078, T058).
-            wordBuffer('gi_probes:waveDirect', this.waveRays(sizes) * 64),
+            // A luz direta nos acertos da onda, os fatores do fechamento, a luz espalhada pelos meios no trecho e a das
+            // superfícies emissoras na origem (cinco vec4f, o `GI_WAVE_LIGHT_WORDS` do WGSL), por raio da rodada (spec
+            // 034 T078, T058; spec 042 R9).
+            wordBuffer('gi_probes:waveDirect', this.waveRays(sizes) * 80),
             // A amostra do espalhamento dos meios no trecho de cada raio (dois vec4f, T058).
             wordBuffer('gi_probes:waveScatter', this.waveRays(sizes) * 32),
             // A histerese de cada sonda atualizada no quadro (spec 034, T049).
@@ -889,6 +917,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             camera === undefined ? undefined : this.world.entityIdOfResource(camera.resource);
         this.cameraTransform =
             cameraId === undefined ? undefined : c.bound.slots.transforms?.slotOf(cameraId);
+        this.emitters = (c.bound.slots.rays.resource as RayScene).data.emitterCount;
         this.syncTrace(c, c.bound.slots.rays.resource as RayScene);
         this.screenActive =
             d.enabled && d.lightPath && d.screenGather && camera !== undefined && sizes.tilesX > 0;
@@ -960,15 +989,16 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     }
 
     /**
-     * Raios da onda: os das sondas do mundo, os do cache de irradiância nas superfícies e os das sondas de tela (uma
-     * rodada, spec 034 T078, T059).
+     * Registros da onda: os raios das sondas do mundo, os do cache de irradiância nas superfícies, os pontos das
+     * superfícies emissoras (o teto deles) e os raios das sondas de tela (uma rodada, spec 034 T078, T059; spec 042 R9).
      */
     private waveRays(sizes: Sizes): number {
         return Math.max(
             1,
             sizes.updated * sizes.rays
                 + this.screenProbes(sizes) * sizes.screenRays
-                + sizes.cacheBudget * sizes.cacheRays,
+                + sizes.cacheBudget * sizes.cacheRays
+                + GI_EMITTER_POINTS,
         );
     }
 
@@ -1054,7 +1084,13 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             rotation1: [0, 0, 0, 0],
             rotation2: [0, 0, 0, 0],
             extra: [1, centered ? 1 : 0, 0, 0],
-            counts: [this.resources.poolCount(Light.schema.name), 0, 0, 0],
+            // As luzes do pool e os pontos de luz do quadro nas superfícies emissoras (spec 042, R9).
+            counts: [
+                this.resources.poolCount(Light.schema.name),
+                giEmitterPoints(this.emitters),
+                0,
+                0,
+            ],
             screen: [sizes.tilesX, sizes.tilesY, sizes.screenRays, 0],
             screen1: [
                 Math.round(1 / d.screenFraction),
