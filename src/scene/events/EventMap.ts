@@ -211,6 +211,24 @@ export interface ShadowUnavailablePayload {
 }
 
 /**
+ * Payload do evento `lightUnavailable` (spec 042, G6): a luz fica fora de um teto de um sistema de luz e não é atendida
+ * por ele — ilumina no resto do motor. Anunciado uma vez por luz e por sistema enquanto ela fica de fora (de novo se
+ * voltar a ficar depois de ter sido atendida).
+ */
+export interface LightUnavailablePayload {
+    /** A luz que ficou de fora. */
+    readonly light: Resource;
+    /** O teto: quantas luzes o sistema atende. */
+    readonly limit: number;
+    /**
+     * O sistema que não a atende: `'sky'` — a atmosfera do céu físico, que as primeiras direcionais iluminam (o sol do
+     * céu e as outras na ordem de entrada); `'medium'` — o mapa da luz através de um meio (a água), para as primeiras
+     * direcionais da cena.
+     */
+    readonly system: 'sky' | 'medium';
+}
+
+/**
  * Payload do evento `globalIlluminationReady` (spec 033): os kernels da iluminação global da composição atual das
  * funções `material` da cena compilaram e o estágio passou a acumular luz (emitido a cada composição nova que fica
  * pronta). Antes dele, a cena não tem luz rebatida — quem mede espera por ele.
@@ -499,6 +517,8 @@ export interface EventMap {
     refractionUnsupported: RefractionUnsupportedPayload;
     /** Uma luz pede sombra e fica sem ela: acima do teto do perfil, ou de um tipo sem sombra (spec 013). */
     shadowUnavailable: ShadowUnavailablePayload;
+    /** Uma luz fica fora do teto de um sistema de luz (o céu, o mapa da luz pelo meio; spec 042). */
+    lightUnavailable: LightUnavailablePayload;
     /** As sondas da iluminação global emitem quando os kernels da composição atual ficam prontos (spec 033). */
     globalIlluminationReady: GlobalIlluminationReadyPayload;
     /** A C2 emite quando o motor passa a ter trabalho pendente (compilação, conferência, troca, fonte ausente). */

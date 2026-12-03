@@ -14,6 +14,7 @@ import {
 } from '../../../scene/flows/slots';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { World } from '../../../scene/world/World';
+import type { EventBus } from '../../../scene/events/EventBus';
 import { Light } from '../Light';
 import {
     Sky,
@@ -114,6 +115,9 @@ export class SkyFlow extends Flow<SkySlots, 'idle'> {
     private outputsDirty = true;
     /** O slot do sol espera conferência: o pool das luzes realocado, o céu enviado, um recurso que entra ou sai. */
     private sunDirty = true;
+    private readonly events: EventBus;
+    /** As direcionais além do teto do céu, já avisadas enquanto ficam de fora. */
+    private warned: ReadonlySet<Light> = new Set();
     /** A atmosfera espera conferência: o céu enviado. */
     private atmosphereDirty = true;
     /** Os cancelamentos das escutas do céu e das luzes. */
@@ -123,6 +127,7 @@ export class SkyFlow extends Flow<SkySlots, 'idle'> {
         super();
         this.resources = ctx.resources;
         this.world = ctx.world;
+        this.events = ctx.events;
         // Os envios (antes do preparo do quadro): o céu alocado ou mudado e as luzes mudadas.
         this.offs = [
             ctx.events.on('resourceReady', (e) => {
@@ -256,14 +261,23 @@ export class SkyFlow extends Flow<SkySlots, 'idle'> {
         const sunSlot = slotOf ?? NONE.value;
         if (sunSlot !== sky.data.sunSlot) sky.data.sunSlot = sunSlot;
         // As direcionais que iluminam a atmosfera: o sol e as outras da cena, na ordem de entrada, até o teto.
+        // A direcional além do teto não ilumina a atmosfera: avisada uma vez enquanto fica de fora (`lightUnavailable`).
         const lights = [sunSlot];
+        const left = new Set<Light>();
         for (const other of this.world.queryBySchemaName(Light.schema.name)) {
-            if (lights.length >= SKY_LIGHTS) break;
             if (other === id) continue;
             const light = this.world.resourcesOf(other).find((r): r is Light => r instanceof Light);
             const at = this.resources.poolSlotOf(Light.schema.name, other);
-            if (light?.data.kind === 0 && at !== undefined) lights.push(at);
+            if (light?.data.kind !== 0 || at === undefined) continue;
+            if (lights.length < SKY_LIGHTS) {
+                lights.push(at);
+                continue;
+            }
+            left.add(light);
+            if (this.warned.has(light)) continue;
+            this.events.emit('lightUnavailable', { light, limit: SKY_LIGHTS, system: 'sky' });
         }
+        this.warned = left;
         while (lights.length < SKY_LIGHTS) lights.push(NONE.value);
         if (lights.some((slot, k) => slot !== sky.data.lights[k])) sky.data.lights = lights;
     }

@@ -34,6 +34,8 @@ export function shadowViewsByEvent(
     const maps: ShadowMap[] = [];
     /** As luzes já avisadas de que estão sem sombra (enquanto esperam). */
     const warned = new Set<Light>();
+    /** As direcionais já avisadas de que ficam fora do mapa da luz pelo meio (`lightUnavailable`). */
+    const unlit = new Set<Light>();
     /** Os recursos com vistas de meio (as nuvens, a água; spec 042, R17), na ordem de entrada. */
     const media: (Resource & ShadowMediumSource)[] = [];
     /** As luzes da cena, na ordem de entrada (as direcionais vão às vistas de meio que as pedem). */
@@ -112,6 +114,15 @@ export function shadowViewsByEvent(
                     wanted = Math.max(wanted, view.directionalLights ?? 0);
                 }
                 target.assignMediumLights(source, directional.slice(0, wanted));
+                // A direcional além do que o meio atende não tem o mapa da luz através dele: avisada uma vez enquanto
+                // fica de fora.
+                if (wanted === 0) continue;
+                for (const light of directional.slice(0, wanted)) unlit.delete(light);
+                for (const light of directional.slice(wanted)) {
+                    if (unlit.has(light)) continue;
+                    unlit.add(light);
+                    events.emit('lightUnavailable', { light, limit: wanted, system: 'medium' });
+                }
             }
             // Depois das vistas dadas: a C2 aloca o atlas já no tamanho delas.
             if (created) world.insert(target);
@@ -158,7 +169,11 @@ export function shadowViewsByEvent(
                 if (i >= 0) maps.splice(i, 1);
                 atlas?.release(map);
             }
-            for (const r of e.removed) if (r instanceof Light) warned.delete(r);
+            for (const r of e.removed) {
+                if (!(r instanceof Light)) continue;
+                warned.delete(r);
+                unlit.delete(r);
+            }
             maps.push(...added.filter((m) => !maps.includes(m)));
             settle();
         }),
