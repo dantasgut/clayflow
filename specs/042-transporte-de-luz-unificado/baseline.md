@@ -92,6 +92,18 @@ A vitrine das gemas no app: 20 quadros por segundo, sem erro de shader, a imagem
 
 O caso `rect-travel` do `lighting` alargava a luz escrevendo em `cones`; passou a escrever em `source`.
 
+Fase 4, as superfícies emissoras (2026-12-02): antes da mudança, `globalIllumination` `emissive` a 1,7 % no pior
+bloco (a nota da T025 da fase 3) e `furnace` a 0,3 % da série, com o pior pixel a 53 % (medido com os pontos de luz
+desligados); depois, 1,0 % e 0,2 % (pior pixel 61 %).
+
+### O que ficou sem medida de partida
+
+A T001 pedia o resultado de partida de `giNoise`, `fog`, `sky`, `clouds`, `materials` e `hdr`. Eles não foram
+medidos antes de os sistemas deles mudarem (as fases 7 e 8 e as tarefas T091 e T092), e o estado de partida não se
+mede mais. O que há de cada um são os números registrados nas tarefas que os alteraram (`tasks.md`: T025, T060 a
+T066, T091, T092). A bateria de fechamento (T075) compara com esta tabela onde ela tem a medida e, no resto, com
+esses números.
+
 ## Tetos de valor (T005)
 
 Classificação por leitura. **Corte no transporte** = a energia some antes de chegar a um alvo de imagem; **limite do
