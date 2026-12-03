@@ -254,6 +254,8 @@ interface MaterialFnVariant extends PipelineVariant {
      * que a difundem pelo perfil e os que somam a luz difundida à cor, por orientação.
      */
     readonly subsurface?: {
+        /** A profundidade própria da subsuperfície, antes da luz que entra (spec 042, T080). */
+        readonly depth: { readonly ccw: string; readonly cw: string };
         readonly irradiance: { readonly ccw: string; readonly cw: string };
         readonly gather: { readonly ccw: string; readonly cw: string };
         readonly apply: { readonly ccw: string; readonly cw: string };
@@ -600,6 +602,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
             const subsurface =
                 samples > 0
                     ? {
+                          depth: { ccw: `${ccw}|irradianceDepth`, cw: `${cw}|irradianceDepth` },
                           irradiance: { ccw: `${ccw}|irradiance`, cw: `${cw}|irradiance` },
                           gather: { ccw: `${ccw}|gather${samples}`, cw: `${cw}|gather${samples}` },
                           apply: { ccw: `${ccw}|diffused`, cw: `${cw}|diffused` },
@@ -622,6 +625,8 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                     ...(subsurface === undefined
                         ? []
                         : [
+                              subsurface.depth.ccw,
+                              subsurface.depth.cw,
                               subsurface.irradiance.ccw,
                               subsurface.irradiance.cw,
                               subsurface.gather.ccw,
@@ -681,7 +686,29 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                     };
                     const scattering = (fromId: string, to: 'ccw' | 'cw'): void => {
                         const f = this.baseDescriptors.get(fromId)!;
-                        // A luz que entra: sem amostras, na profundidade própria.
+                        // A profundidade própria primeiro (spec 042, T080), com o fragmento vazio: a luz que entra é
+                        // calculada só na superfície que fica (o teste igual). Sem isso, cada fragmento tapado de uma
+                        // malha densa pagava a luz inteira — e a sombra de uma luz de área, que para ele é um raio:
+                        // medido na `editado-pinho` do app, o passe ia de 5 a 310 ms com um painel com sombra.
+                        ctx.prepare({
+                            ...f,
+                            id: subsurface.depth[to],
+                            entryPoints: [
+                                ...f.entryPoints.filter((e) => e.startsWith('vs_')),
+                                'fs_depth',
+                            ],
+                            colorTargets: [0, 1, 2].map(() => ({
+                                format: SUBSURFACE_IRRADIANCE_FORMAT,
+                                writeMask: 0,
+                            })),
+                            depth: {
+                                format: 'depth24plus',
+                                depthWriteEnabled: true,
+                                depthCompare: 'less',
+                            },
+                            multisample: unsampled.multisample,
+                        });
+                        // A luz que entra: sem amostras, na profundidade própria (só leitura, teste igual).
                         ctx.prepare({
                             ...f,
                             id: subsurface.irradiance[to],
@@ -699,8 +726,8 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                             ],
                             depth: {
                                 format: 'depth24plus',
-                                depthWriteEnabled: true,
-                                depthCompare: 'less',
+                                depthWriteEnabled: false,
+                                depthCompare: 'equal',
                             },
                             multisample: unsampled.multisample,
                         });
@@ -1143,9 +1170,15 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
             refraction: this.stepsOf(transmissive, 2, (e, id) =>
                 side(e, id, this.transmissionOf(e)?.request),
             ),
-            irradiance: this.stepsOf(scattering, 2, (e, id) =>
-                side(e, id, active(e)?.subsurface?.irradiance),
-            ),
+            // A profundidade de todos os grupos e, depois, a luz que entra (o teste igual: só a superfície que fica).
+            irradiance: [
+                ...this.stepsOf(scattering, 2, (e, id) =>
+                    side(e, id, active(e)?.subsurface?.depth),
+                ),
+                ...this.stepsOf(scattering, 2, (e, id) =>
+                    side(e, id, active(e)?.subsurface?.irradiance),
+                ),
+            ],
             gather: this.stepsOf(scattering, 2, (e, id) =>
                 side(e, id, active(e)?.subsurface?.gather),
             ),
