@@ -1499,7 +1499,11 @@ async function caseClosure(): Promise<void> {
                 (scatter[0]! + scatter[1]! + scatter[2]!) / (sigma[0]! + sigma[1]! + sigma[2]!);
             const g = ray.body === 0 ? 0 : WATER_ANISOTROPY;
             for (let k = 0; k < 3; k++)
-                worstScatter = Math.max(worstScatter, Math.abs(v(24 + k) - scatter[k]!), Math.abs(v(28 + k)));
+                worstScatter = Math.max(
+                    worstScatter,
+                    Math.abs(v(24 + k) - scatter[k]!),
+                    Math.abs(v(28 + k)),
+                );
             worstScatter = Math.max(worstScatter, Math.abs(v(27) - albedo), Math.abs(v(31) - g));
         }
     });
