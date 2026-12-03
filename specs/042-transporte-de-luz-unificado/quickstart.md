@@ -17,9 +17,9 @@ regra de vagas, o `LightState`, os laços com teto e as ligações por estágio.
 ## 2. A mesma fonte em todo sistema (US1, US2)
 
 ```sh
-npm run smoke -- lighting --headless --query case=disc-light
-npm run smoke -- lighting --headless --query case=sphere-light
-npm run smoke -- lighting --headless --query case=source-seen
+npm run smoke -- refraction --headless --query case=disc-light
+npm run smoke -- refraction --headless --query case=sphere-light
+npm run smoke -- refraction --headless --query case=source-seen
 npm run smoke -- refraction --headless --query case=source-through-glass
 npm run smoke -- globalIllumination --headless --query case=area-by-area
 npm run smoke -- globalIllumination --headless --query case=emitter-direct
