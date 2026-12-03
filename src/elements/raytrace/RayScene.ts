@@ -33,6 +33,8 @@ export interface RaySceneData extends RaySceneCapacity {
     instanceFirst: number;
     instanceCount: number;
     tlasRoot: number;
+    /** As primeiras instâncias, as de material que pode emitir (spec 042, R9). */
+    emitterCount: number;
 }
 
 /** Função `material` reunida nos acertos dos raios (a versão renomeada, spec 033 R3). */
@@ -101,6 +103,7 @@ export class RayScene extends Entity<RaySceneData> implements Resource {
             instanceFirst: 0,
             instanceCount: 0,
             tlasRoot: 0,
+            emitterCount: 0,
         };
     }
 

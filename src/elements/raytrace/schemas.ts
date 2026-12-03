@@ -16,8 +16,9 @@ import { StructSchema } from '../../scene/descriptors/StructSchema';
 //   - hierarquia de baixo (2): (início dos nós, início das primitivas, primitivas, tipo `RAY_KIND_*`) e (início dos
 //     vértices, volume, primitivas por folha, 0);
 //   - instância (11): mundo → objeto (4), objeto → mundo (4), (hierarquia, registro `Renderable`, tipo, material: bit 31
-//     = `StandardMaterial`, bits baixos = índice da função `material` + 1), o material — (albedo, rugosidade) e
-//     (metalicidade, slot da função, 0, 0).
+//     = `StandardMaterial`, bit 27 = o material pode emitir, bits baixos = índice da função `material` + 1), o material —
+//     (albedo, rugosidade) e (metalicidade, slot da função, 0, 0). As instâncias cujo material pode emitir vêm primeiro
+//     (`emitterCount` delas): quem sorteia pontos nas superfícies emissoras percorre só essas.
 
 /** Pool da geometria da estrutura (vértices, triângulos, esferas), em palavras `vec4u`. */
 export const RayGeometrySchema = new StructSchema('RayGeometry', { word: FieldType.vec4u });
@@ -37,8 +38,9 @@ export const RAY_WORDS = Object.freeze({
 
 /**
  * A estrutura de raios da cena (uniform): a palavra em que começa cada região da `RayScene` nos dois pools
- * (vértices, triângulos e esferas na geometria; nós, hierarquias e instâncias na hierarquia), o número de instâncias e
- * a raiz da hierarquia de cima (nó local à região de nós). Atualizada pelo estágio que constrói a estrutura.
+ * (vértices, triângulos e esferas na geometria; nós, hierarquias e instâncias na hierarquia), o número de instâncias, a
+ * raiz da hierarquia de cima (nó local à região de nós) e quantas das primeiras instâncias têm material que pode emitir
+ * (spec 042, R9). Atualizada pelo estágio que constrói a estrutura.
  */
 export const RaySceneSchema = new StructSchema(
     'RayScene',
@@ -51,6 +53,7 @@ export const RaySceneSchema = new StructSchema(
         instanceFirst: FieldType.u32,
         instanceCount: FieldType.u32,
         tlasRoot: FieldType.u32,
+        emitterCount: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

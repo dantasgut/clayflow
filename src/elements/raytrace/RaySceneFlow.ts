@@ -39,6 +39,7 @@ import { isFieldBody } from '../fields/fieldBody';
 import { StandardMaterial } from '../material/StandardMaterial';
 import { materialPoint } from '../material/point/shaders';
 import { MaterialFunction } from '../extension/MaterialFunction';
+import { LOBES } from '../material/pbr/lobes';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import { renderableRecord } from '../scene/Renderable';
 import { Transform } from '../scene/Transform';
@@ -247,6 +248,11 @@ interface EntityMaterial {
     readonly standard: boolean;
     /** As marcas do material na instância: `MATERIAL_STANDARD` e, se ele não projeta sombra, `MATERIAL_NO_SHADOW`. */
     readonly marks: number;
+    /**
+     * As marcas com `MATERIAL_EMITTER`, as da instância quando a função `material` dela pode emitir; `undefined` na que
+     * só tapa luz (o arame), que não é superfície para a luz.
+     */
+    readonly emitterMarks: number | undefined;
     readonly fn: MaterialFunction | undefined;
 }
 
@@ -264,6 +270,12 @@ const MATERIAL_NO_SHADOW = 0x20000000;
  * `castsShadow` — os raios de sombra as atingem como a malha cheia (o que as páginas desenham), os outros passam.
  */
 const MATERIAL_SHADOW_ONLY = 0x10000000;
+/**
+ * Bit das instâncias cujo material pode emitir (o `RAY_INSTANCE_EMITTER` do WGSL; spec 042, R9): a função `material`
+ * dela declara o lobo de emissão. Elas vêm primeiro na lista das instâncias (`RayScene.emitterCount`): a iluminação
+ * global sorteia pontos nelas a cada quadro e lê a emissão que o material dá em cada ponto.
+ */
+const MATERIAL_EMITTER = 0x08000000;
 /** As marcas da instância de uma malha com o material `material` (lidas na inserção, como os grupos de desenho). */
 function materialMarks(material: Material): number {
     return (
@@ -272,6 +284,19 @@ function materialMarks(material: Material): number {
             | (material.topology === 'triangle-list' ? 0 : MATERIAL_SHADOW_ONLY))
         >>> 0
     );
+}
+
+/** As marcas da instância de uma malha cuja função `material` pode emitir; `undefined` na que só tapa luz. */
+function emitterMarks(material: Material): number | undefined {
+    const marks = materialMarks(material);
+    return (marks & MATERIAL_SHADOW_ONLY) !== 0 ? undefined : (marks | MATERIAL_EMITTER) >>> 0;
+}
+
+/** As funções `material` de `functions` que declaram o lobo de emissão. */
+function emittingFunctions(functions: Iterable<MaterialFunction>): Set<MaterialFunction> {
+    const out = new Set<MaterialFunction>();
+    for (const fn of functions) if ((fn.lobeMask & LOBES.emission) !== 0) out.add(fn);
+    return out;
 }
 
 /** As marcas da instância das esferas de um corpo de partículas desenhado com `material`. */
@@ -319,6 +344,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     private readonly fluidFunctions = new Map<EntityId, MaterialFunction>();
     /** Módulos das funções na ordem dos índices gravados (outros módulos = refaz). */
     private functionModules: readonly WgslModule[] = [];
+    /** As funções `material` da cena que declaram o lobo de emissão (refeito quando um evento marca as funções). */
+    private emitting: ReadonlySet<MaterialFunction> = new Set();
     private instances: Instance[] = [];
     private order: Blas[] = [];
     private scratchSize: ScratchSize | undefined;
@@ -732,6 +759,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             this.materialOf.set(entry.entityId, {
                 standard: entry.get(Material) instanceof StandardMaterial,
                 marks: materialMarks(entry.get(Material)),
+                emitterMarks: emitterMarks(entry.get(Material)),
                 fn: entry.resources.find(
                     (r): r is MaterialFunction => r instanceof MaterialFunction,
                 ),
@@ -879,6 +907,14 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         if (this.functionsDirty) {
             this.functionsDirty = false;
             if (this.functionsChanged()) this.layoutDirty = true;
+            // As que declaram o lobo de emissão (as instâncias delas vêm primeiro, com a marca).
+            const emitting = emittingFunctions(this.sceneFunctions());
+            if (
+                emitting.size !== this.emitting.size
+                || [...emitting].some((fn) => !this.emitting.has(fn))
+            )
+                this.layoutDirty = true;
+            this.emitting = emitting;
         }
         if (this.layoutDirty) this.layout(scene);
         const pools = POOLS.map((s) => this.resources.poolBufferSpec(s.name));
@@ -949,7 +985,9 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             nodes += 2 * b.leaves - 1;
         });
         const functions = this.composeFunctions(scene);
-        this.instances = [];
+        // As instâncias cujo material pode emitir (a função dela nos acertos declara o lobo de emissão) vêm primeiro.
+        const emitters: Instance[] = [];
+        const others: Instance[] = [];
         for (const [id, b] of this.blasOf) {
             if (!b.built && b.action !== 'build') continue;
             const renderable = this.recordSlotOf(id);
@@ -958,8 +996,12 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             const m = this.materialOf.get(id);
             const composite = m?.fn?.composite?.module;
             const index = composite === undefined ? -1 : functions.indexOf(composite);
-            const material = (m?.marks ?? 0) | (index + 1);
-            this.instances.push({
+            const emitting =
+                m?.fn !== undefined && index >= 0 && this.emitting.has(m.fn)
+                    ? m.emitterMarks
+                    : undefined;
+            const material = (emitting ?? m?.marks ?? 0) | (index + 1);
+            (emitting === undefined ? others : emitters).push({
                 blas: b,
                 renderable,
                 world,
@@ -967,6 +1009,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 color: [0, 0, 0],
             });
         }
+        this.instances = [...emitters, ...others];
         // As esferas dos corpos já estão em mundo (sem matriz); as dos vértices de uma geometria, no espaço do objeto (a
         // matriz dele). Sem registro de desenho: a cor do sprite como albedo.
         for (const b of this.sphereOf.values()) {
@@ -1011,6 +1054,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         info.blasFirst = info.nodeFirst + RAY_WORDS.node * cap.nodes;
         info.instanceFirst = info.blasFirst + RAY_WORDS.blas * cap.blas;
         info.instanceCount = this.instances.length;
+        info.emitterCount = emitters.length;
         this.tlasStale = true;
         info.tlasRoot = nodes;
         this.writeRecords(scene);

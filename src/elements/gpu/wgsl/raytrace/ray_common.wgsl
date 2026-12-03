@@ -26,6 +26,11 @@ const RAY_INSTANCE_NO_SHADOW: u32 = 0x20000000u;
  * arame com `castsShadow`, que projeta como a malha cheia e não é uma superfície para o reflexo nem para a refração).
  */
 const RAY_INSTANCE_SHADOW_ONLY: u32 = 0x10000000u;
+/**
+ * Marca da instância (`ids.w`): o material dela pode emitir (spec 042, R9). Essas instâncias são as primeiras
+ * (`ray_scene_info.emitterCount`); quem sorteia pontos nas superfícies emissoras percorre só elas.
+ */
+const RAY_INSTANCE_EMITTER: u32 = 0x08000000u;
 /** Distância de "sem acerto". */
 const RAY_MISS: f32 = 3.0e38;
 

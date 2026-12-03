@@ -254,4 +254,44 @@ describe('RayScene e RaySceneFlow (spec 033, T007)', () => {
         }
         expect(composeWgsl(giProbeTrace).spec.source).not.toMatch(/\bmaterial_fn_/);
     });
+
+    it('as instâncias cujo material pode emitir são contadas e vêm primeiro (spec 042, T033)', async () => {
+        // Arrange: uma caixa só com as constantes, uma com função difusa e uma com função que declara a emissão.
+        const s = await renderScene();
+        s.scene.flows.register((ctx) => new RaySceneFlow(ctx), {
+            type: 'rayScene',
+            phase: 'transform',
+        });
+        const rayScene = new RayScene();
+        s.scene.world.insert(rayScene);
+        const fn = (body: string, lobes: readonly ('diffuse' | 'emission')[]): MaterialFunction =>
+            new MaterialFunction({
+                code: `fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) -> Closure {\n    ${body}\n}`,
+                lobes,
+            });
+        const box = (): BoxGeometry => new BoxGeometry();
+        s.scene.world.insert(box().add(new StandardMaterial()).add(new Transform()));
+        s.scene.world.insert(
+            box()
+                .add(new StandardMaterial())
+                .add(new Transform())
+                .add(fn('return closure_diffuse(m.albedo.rgb, 0.0);', ['diffuse'])),
+        );
+        s.scene.world.insert(
+            box()
+                .add(new StandardMaterial())
+                .add(new Transform())
+                .add(
+                    fn(
+                        'return closure_add(closure_diffuse(m.albedo.rgb, 0.0), closure_emission(vec3f(2.0), 1.0));',
+                        ['diffuse', 'emission'],
+                    ),
+                ),
+        );
+        // Act
+        s.step();
+        // Assert: três instâncias, uma só de material que pode emitir.
+        expect(rayScene.data.instanceCount).toBe(3);
+        expect(rayScene.data.emitterCount).toBe(1);
+    });
 });

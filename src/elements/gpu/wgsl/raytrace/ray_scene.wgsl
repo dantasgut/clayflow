@@ -230,6 +230,13 @@ fn ray_scene_hit_excluding(origin: vec3f, dir: vec3f, t_max: f32, exclude: u32) 
     return ray_scene_resolve(ray_scene_trace(origin, dir, t_max, false, exclude), origin, dir);
 }
 
+/** A instância `instance` tem material que pode emitir (spec 042, R9)? `NONE`: não. */
+fn ray_scene_emitter(instance: u32) -> bool {
+    if (instance == NONE) { return false; }
+    let ids = ray_instance_ids_at(ray_scene_info.instanceFirst + instance * RAY_INSTANCE_WORDS);
+    return (ids.w & RAY_INSTANCE_EMITTER) != 0u;
+}
+
 /** Algo bloqueia o segmento (origem, direção) até `t_max`? */
 fn ray_scene_occluded(origin: vec3f, dir: vec3f, t_max: f32) -> bool {
     return ray_scene_trace(origin, dir, t_max, true, NONE).instance != NONE;
