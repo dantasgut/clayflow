@@ -28,6 +28,19 @@ A exposição é em EV: cada unidade dobra (ou, negativa, divide por dois) a luz
 unidades físicas, a exposição é o que leva uma cena de sol (perto de 100 000 lux) e uma de interior ao mesmo brilho na
 tela. Para manter a imagem ao trocar a escala das luzes por um fator k, compense com `exposure = −log2(k)`.
 
+Com `auto` (spec 042) a exposição se ajusta sozinha: o motor mede na GPU, a cada quadro, a luminância média
+logarítmica da cena e adapta a exposição, de modo contínuo, para levá-la ao cinza médio.
+
+```ts
+const output = app.defaults.renderer.output;
+output.data.auto = true;
+output.data.compensation = 1;      // EV somado à medida: um ponto mais claro
+output.data.range = [-16, -9];     // a faixa em EV: fora dela a exposição para de acompanhar
+```
+
+Com `auto`, `exposure` não vale. A faixa serve para a cena que deve escurecer ou clarear de verdade: com o teto em −9,
+um pôr do sol escurece depois que a medida passa dele, em vez de sair com o brilho do meio dia.
+
 ### Mapeamento de tons
 
 | Operador  | O que faz                                                                                    |

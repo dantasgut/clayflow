@@ -3,13 +3,13 @@ sidebar_position: 19
 title: Luzes
 ---
 
-# Luzes — luz direta, sombras, ambiente e luz global (specs 011, 033 e 034)
+# Luzes — luz direta, sombras, ambiente e luz global (specs 011, 033, 034 e 042)
 
 A luz de uma cena vem de quatro fontes, cada uma um Resource independente:
 
 | Fonte              | Resources                                         | O que dá                                                  |
 | ------------------ | ------------------------------------------------- | --------------------------------------------------------- |
-| Luz direta         | `DirectionalLight`, `PointLight`, `SpotLight`, `RectLight` | a luz que chega em linha reta, com sombra na direcional; a de área (o painel, a janela) com o realce largo |
+| Luz direta         | `DirectionalLight`, `PointLight`, `SpotLight`, `AreaLight` | a luz que chega em linha reta, com sombra; a de área (o painel, a janela, a lâmpada) com o realce largo e a penumbra |
 | Ambiente           | `HemisphereLight`, `EnvironmentMap`, `Sky`        | o céu e o chão em volta: o que os raios que escapam veem e o fundo visível |
 | Luz rebatida       | `GlobalIllumination`                              | a luz que bate numa superfície e ilumina outra, e as cáusticas |
 | Meios              | `FogVolume`                                       | névoa iluminada ([Iluminação global](./global_illumination.md)) |
@@ -21,7 +21,7 @@ recompõe em transição, sem quadro quebrado ([Prontidão](./readiness.md)).
 ## Unidades físicas
 
 As intensidades estão em unidades de fotometria: **lux** na direcional (a iluminância numa superfície voltada para
-ela), **candela** na pontual e na spot, **nits** nas luminâncias (emissão, hemisfério). O sol ao meio-dia tem perto de
+ela), **candela** na pontual e na spot, **nits** (cd/m²) nas luminâncias (a luz de área, a emissão, o hemisfério). O sol ao meio-dia tem perto de
 100 000 lux; a exposição da saída leva a cena à tela ([Apresentação](./presentation.md)).
 
 ## Luz direcional
@@ -45,7 +45,9 @@ sun.data.direction = [-0.9, -0.1, 0, 0]; // quadro seguinte, sem recompilar
 
 - o **reflexo** da luz numa superfície quase lisa (a água, o vidro): o disco refletido, um brilho. Com 0, não há
   reflexo visível numa superfície lisa;
-- a **penumbra de contato** das sombras (PCSS): estreita onde o objeto toca o chão, larga longe dele.
+- a **penumbra de contato** das sombras (PCSS): estreita onde o objeto toca o chão, larga longe dele;
+- o **disco do sol no céu**: o `Sky` lê o raio, a cor e a intensidade da luz. O sol é declarado uma vez — a mesma
+  direcional ilumina, faz a sombra, alimenta o céu e aparece com o disco.
 
 ### Sombras: o mapa virtual
 
@@ -99,37 +101,65 @@ app.world.insert(
 A queda é pelo inverso do quadrado, indo a zero suavemente até o alcance (`range`, padrão 10; 0 = sem alcance). Na
 spot, a transição entre os cones é suave; cones fora de 0 < interno ≤ externo ≤ π/2 são presos, com aviso único.
 
-## Luz de área (painel, janela)
+## Luz de área (painel, janela, lâmpada)
 
 ```ts
-import { RectLight } from 'clayflow/web';
+import { AreaLight } from 'clayflow/web';
 
+// O painel: um retângulo que emite por um lado.
 app.world.insert(
-    new RectLight({
-        position: [-3, 4.5, 3, 1],   // o centro do painel
+    new AreaLight({
+        shape: 'rect',
+        position: [-3, 4.5, 3, 1],       // o centro
         direction: [0.5, -0.7, -0.5, 0], // a normal do lado que emite
-        right: [1, 0, -1],           // a direção da largura (a parte perpendicular à normal é a que vale)
-        size: [4, 1.8],              // largura × altura
-        intensity: 7,                // luminância do painel, cd/m²
+        right: [1, 0, -1],               // a direção da largura
+        size: [4, 1.8],                  // largura × altura
+        intensity: 7,                    // luminância, cd/m²
+        castShadow: true,
     }),
+);
+
+// A lâmpada pequena e forte: uma esfera que emite para todo lado.
+app.world.insert(
+    new AreaLight({ shape: 'sphere', radius: 0.05, position: [0, 3, 1, 1], intensity: 3000, castShadow: true }),
 );
 ```
 
-O painel emite só pelo lado da `direction`, com a mesma luminância em toda a área e em toda direção. No desenho, cada
-lobo do material é **integrado sobre o retângulo, por pixel e sem sorteio**: o realce é a imagem do painel alargada pelo
-lobo — nítida num cromado, uma mancha larga num verniz, uma mancha macia esticada através da escova num metal escovado
-—, e o difuso recebe a irradiância do painel inteiro. Não há ruído (também no MSAA) nem estado entre quadros.
+A forma é parâmetro: `'rect'` (o retângulo de `size`), `'disc'` (o disco de `radius`) ou `'sphere'` (a esfera de
+`radius`). O retângulo e o disco emitem só pelo lado da `direction`; a esfera, para todo lado. A `intensity` é a
+luminância da fonte, a mesma em toda a área e em toda direção. `RectLight` é a `AreaLight` de forma `'rect'`.
 
-Como é calculado: o lobo especular parte o retângulo pelas células de uma grade polar das inclinações da micronormal
-(5 anéis de massa conhecida da GGX por 8 raios, com os dois α no lobo anisotrópico); cada célula, refletida até o
-plano da luz e recortada pelo retângulo, entra com a BSDF exata na direção do pedaço vezes o ângulo sólido dele. Os
-lobos largos (difuso, subsuperfície, parede fina, sheen) usam 4 × 4 pontos de Gauss-Legendre. Erro contra a integral
-densa: até 3 % da energia do lobo.
+A luz e a sombra saem da **área** da fonte em todo sistema, e não do centro dela:
 
-Limites: a luz de área **não projeta sombra**; o painel não aparece no quadro nem nos reflexos traçados (é luz, não
-geometria); na luz rebatida, nos acertos dos raios e na névoa ela vale pelo centro (luminância × área × cosseno, pelo
-inverso do quadrado); não atravessa os materiais com subsuperfície. O custo é fixo por pixel alcançado, por lobo
-especular e por painel (40 células): use poucos painéis.
+- **No desenho**, cada lobo do material é integrado sobre a forma, por pixel e sem sorteio: o realce é a imagem da fonte
+  alargada pelo lobo — nítida num cromado, uma mancha larga num verniz —, e o difuso recebe a irradiância da fonte
+  inteira. Não há ruído nem estado entre quadros.
+- **Nos acertos de raio, na luz rebatida, na névoa e na refração**, pontos da fonte são amostrados: o mesmo resultado
+  do desenho, com a penumbra que o tamanho da fonte dá.
+- **A sombra** (`castShadow: true`) é a fração da fonte que cada ponto vê, por raios contra a geometria. O perfil do
+  renderizador tem um teto de luzes de área com sombra filtrada (`shadows.areaLights`: 4, 2 e 1); a que passa do teto
+  tem a sombra por um raio por pixel e por quadro, e a cena recebe o evento `shadowUnavailable`.
+- **Os raios veem a fonte** (`visible`, padrão `true`): ela aparece no espelho e através do vidro, sem tapar o que
+  está atrás (é luz, não geometria). A câmera que olha direto para ela não a vê.
+
+A luz pontual e a de foco também têm tamanho, com `radius` (uma esfera): a penumbra e a imagem dela nos reflexos.
+
+Como o desenho integra o retângulo: o lobo especular parte a fonte pelas células de uma grade polar das inclinações da
+micronormal (5 anéis de massa conhecida da GGX por 8 raios); cada célula, refletida até o plano da luz e recortada pela
+forma, entra com a BSDF exata na direção do pedaço vezes o ângulo sólido dele. Os lobos largos usam 4 × 4 pontos de
+Gauss-Legendre. Erro contra a integral densa: até 3 % da energia do lobo. O custo é fixo por pixel alcançado, por lobo
+especular e por fonte: use poucas.
+
+## Superfície emissora
+
+A emissão é do material, não um tipo de luz: um objeto cujo material emite (`closure_emission`, o nó `bsdf.emission`)
+ilumina a cena com sombra, sem luz declarada. A cada quadro o motor sorteia pontos nas superfícies emissoras; as
+sondas de tela e o cache da luz rebatida escolhem um deles e traçam um raio de sombra até ele. Precisa da
+`GlobalIllumination` na cena.
+
+- A sombra de um emissor na imagem tem a resolução das sondas de tela: é mais macia que a de uma luz declarada.
+- A névoa, a água e a refração recebem a luz dos emissores só pela luz rebatida.
+- Para a sombra nítida de uma lâmpada, declare uma `AreaLight` na forma dela.
 
 ## Ambiente
 
