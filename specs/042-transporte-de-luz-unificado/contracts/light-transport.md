@@ -72,6 +72,7 @@ app.defaults.renderer.profile = 'high';
 | `light_changed(i)` / `lights_changed()` | a fonte `i` (ou alguma) mudou na janela do perfil                            | todo sistema com histórico                           |
 | `medium_phase(fase, cos)`               | a função de fase do meio                                                     | névoa, refração, GI, nuvens                          |
 | `medium_light(p, d, fase, …)`           | a luz das fontes espalhada para `d` num ponto do meio                        | névoa, refração, GI, nuvens                          |
+| `emitter_irradiance(p, n, semente)`     | a irradiância das superfícies emissoras em `p`, com raio de sombra           | as sondas de tela e o cache da GI                    |
 | `scene_environment(d)`                  | como hoje, mais o disco do sol                                               | todo raio que escapa                                 |
 
 **Regras**:

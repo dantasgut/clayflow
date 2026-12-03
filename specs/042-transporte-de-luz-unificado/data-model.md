@@ -103,14 +103,19 @@ Os carimbos e o registro dos blocos passam a séries do mesmo canal.
 
 ## Emissores
 
-| Parte        | Conteúdo                                                                   |
-| ------------ | -------------------------------------------------------------------------- |
-| Marca        | na instância da estrutura de raios: o material dela emite                  |
-| Lista        | por instância emissora: a faixa de triângulos, a área, a potência estimada |
-| Distribuição | por triângulo: a potência acumulada (para escolher o triângulo)            |
+| Parte          | Conteúdo                                                                                            |
+| -------------- | --------------------------------------------------------------------------------------------------- |
+| Marca          | na instância da estrutura de raios: a função `material` dela declara o lobo de emissão              |
+| Lista          | as instâncias com a marca vêm primeiro na estrutura de raios (`RayScene.emitterCount` delas)        |
+| Pontos de luz  | por quadro, até 1024 pontos sorteados nas superfícies delas: posição, face, radiância, área         |
+| Área por fonte | por instância, a área que emite no quadro (o peso entre os pontos e o raio que atinge a superfície) |
 
-Montada na GPU quando a geometria ou o material muda (evento), não por quadro. Entra no mesmo buffer das fontes como
-entradas internas.
+Como ficou (2026-12-02, T033 a T035): a marca e a ordem são da CPU, no evento em que o material entra ou a função
+muda. Os pontos são da GPU, a cada quadro, sem estado entre quadros — o ponto que se move, a malha que se deforma e a
+emissão que muda no tempo valem no quadro. Eles entram como registros na onda dos acertos da iluminação global (o
+kernel de cada classe avalia o material no ponto) e ficam nela: nenhum recurso e nenhuma ligação a mais. A tabela de
+potência acumulada por triângulo não foi feita: o triângulo é escolhido pela área entre quatro sorteados, e quem
+ilumina escolhe o ponto pela regra comum das luzes (`light_choose`), pelo que cada candidato mandaria ao ponto.
 
 ## Meio
 

@@ -166,6 +166,15 @@ ponto (registros a mais na onda, avaliados pelo kernel da classe). O acerto por 
 **Risco**: é a parte de maior incerteza de custo e de ligações. Fica numa fase própria, depois das fontes
 declaradas, e é medida antes de ligar por padrão.
 
+**Como ficou** (2026-12-02): a luz de uma superfície emissora continua chegando pela iluminação global, como antes;
+o que mudou é que quem junta a luz de uma superfície (a sonda de tela, a célula do cache) sorteia pontos nas
+superfícies emissoras e traça um raio de sombra até o escolhido, em vez de depender de um raio achá-las. A mesma luz
+tem dois caminhos — os pontos e o raio que atinge a superfície —, e cada um leva um peso que soma 1 com o outro
+(`emitter_sampled_weight`): a superfície pequena ou distante fica com os pontos, a grande e próxima com o raio. Os
+pontos moram na onda dos acertos da iluminação global: nenhuma ligação nova. Não entrou: a luz direta dos acertos e a
+dos meios não amostram as superfícies emissoras (a luz delas chega ali pela irradiância guardada), e na imagem
+principal a sombra de uma superfície emissora tem a resolução das sondas de tela.
+
 ### R10 — Um estado das fontes: contagem e detector
 
 **Decisão**: o Resource `LightState` — a contagem, a lista compacta das fontes visíveis, e por fonte o quadro da
