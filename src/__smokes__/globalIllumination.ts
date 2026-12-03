@@ -10,6 +10,14 @@
 //     iluminação global.
 //   - emissive: a mesma caixa sem sol, iluminada por um painel emissor — o emissivo ilumina o cômodo como na referência
 //     (≤ 10 % por região).
+//   - emitter-direct (spec 042, T027; FR-001a): a mesma caixa sem sol e sem luz declarada, iluminada por uma esfera de
+//     8 cm de raio de material emissor — a fonte pequena, que os raios só acham por acaso: a luz dela por região contra
+//     a referência (≤ 10 %) e a sombra do bloco baixo no chão (o retalho de onde a esfera não se vê contra o retalho à
+//     vista dela) na proporção da referência (≤ 15 %: o retalho na sombra só tem luz rebatida, num canto entre o bloco
+//     e a parede).
+//   - emitter-cost (spec 042, T036): o tempo do estágio das sondas a 1280 × 720 na mesma caixa com a esfera emissora e
+//     sem ela — a diferença é o custo das superfícies emissoras (os pontos sorteados, o material neles, a distribuição
+//     e um raio de sombra por raio das sondas de tela e do cache).
 //   - area-by-area (spec 042, SC-001): a mesma caixa iluminada por uma luz de área retangular (o painel declarado como
 //     luz, não como material), de 1,2 m: a luz rebatida com a fonte amostrada pela área nos acertos, contra a referência
 //     (≤ 5 % por região; pelo centro do painel os blocos ficam a 10 %).
@@ -45,6 +53,7 @@ import {
     cornellBox,
     darkCornell,
     emissiveCornell,
+    glowCornell,
     lampCornell,
     panelCornell,
     FURNACE,
@@ -399,6 +408,130 @@ async function compareScene(
             `${name}: alguma superfície ficou mais escura com a iluminação global`,
         );
     if (extra !== undefined) extra(engine, ref);
+}
+
+/**
+ * A sombra da superfície emissora (spec 042, T027): o retalho do chão de onde a esfera não se vê (região 9) contra o
+ * retalho à vista dela (região 10) — mais escuro, e na proporção da referência.
+ */
+function emitterShadow(name: string, tolerance: number): (engine: HdrImage, ref: PtImage) => void {
+    return (engine, ref) => {
+        const pairs = regionPairs(
+            engine,
+            ref,
+            new Map([
+                [9, 'sombra'],
+                [10, 'luz'],
+            ]),
+        );
+        const shadow = pairs.get(9);
+        const lit = pairs.get(10);
+        check(
+            shadow !== undefined && lit !== undefined,
+            `${name}: os retalhos do chão não aparecem`,
+        );
+        if (shadow === undefined || lit === undefined) return;
+        const e = lum(shadow.engine) / lum(lit.engine);
+        const r = lum(shadow.reference) / lum(lit.reference);
+        log(
+            `${name}: chão na sombra do bloco sobre o chão iluminado — motor ${e.toFixed(3)}, referência ${r.toFixed(3)} (${shadow.pixels} e ${lit.pixels} pixels)`,
+        );
+        check(
+            e < 0.6,
+            `${name}: o bloco não faz sombra na luz da esfera emissora (${e.toFixed(3)})`,
+        );
+        check(
+            Math.abs(e - r) / r <= tolerance,
+            `${name}: a sombra da esfera emissora a ${((Math.abs(e - r) / r) * 100).toFixed(1)} % da referência`,
+        );
+    };
+}
+
+/**
+ * O custo das superfícies emissoras (spec 042, T036): o estágio das sondas repetido 41× contra 21× por quadro, a
+ * 1280 × 720, na caixa com a esfera emissora e na mesma caixa sem ela — (T₄₁ − T₂₁)/20 é o tempo do estágio; a diferença
+ * entre as duas cenas, o das emissoras.
+ */
+async function emitterCostScene(): Promise<void> {
+    const lib = await import('clayflow/web');
+    const size = { width: 1280, height: 720 };
+    const stage = async (scene: GiScene): Promise<number> => {
+        const session = await openEngine(scene, size, true);
+        const app = session.app;
+        const fence = async (): Promise<void> => {
+            const staging = app.core.create<StagingBufferSpec>({
+                kind: 'buffer',
+                subkind: 'staging',
+                discriminator: 'emitter_cost_fence',
+                byteSize: 16,
+            });
+            const texture = app.resources.textureOf(app.defaults.targets, 'color')!;
+            app.core.record('emitter-cost-fence', (frame) => {
+                frame.copyTextureToBuffer(
+                    texture,
+                    staging,
+                    { bytesPerRow: 256, rowsPerImage: 1 },
+                    [1, 1],
+                );
+            });
+            app.core.submit();
+            await app.core.readback(staging);
+            app.core.destroy(staging);
+        };
+        let times = 1;
+        const proto = lib.ProbeFlow.prototype as unknown as {
+            dispatch: (...args: unknown[]) => void;
+        };
+        const original = proto.dispatch;
+        proto.dispatch = function (this: unknown, ...args: unknown[]): void {
+            for (let k = 0; k < times; k++) original.apply(this, args);
+        };
+        const perFrame = async (n: number): Promise<number> => {
+            for (let i = 0; i < 10; i++) app.step(1 / 60);
+            await fence();
+            const t0 = performance.now();
+            for (let i = 0; i < n; i++) app.step(1 / 60);
+            await fence();
+            return (performance.now() - t0) / n;
+        };
+        await session.step(60);
+        times = 21;
+        const low = await perFrame(40);
+        times = 41;
+        const high = await perFrame(40);
+        proto.dispatch = original;
+        session.close();
+        return Math.max(0, (high - low) / 20);
+    };
+    const lit = glowCornell();
+    // A mesma caixa sem a esfera.
+    const dark: GiScene = {
+        slabs: lit.slabs,
+        camera: lit.camera,
+        probeCenter: lit.probeCenter,
+        regions: lit.regions,
+    };
+    // E com uma luz pontual declarada, com sombra, no lugar da esfera: a medida de comparação.
+    const lamp: GiScene = {
+        ...dark,
+        lamps: [{ kind: 'point', position: lit.glow!.center, intensity: 30 }],
+    };
+    const withEmitter = await stage(lit);
+    const without = await stage(dark);
+    const withLamp = await stage(lamp);
+    const cost = withEmitter - without;
+    const lampCost = withLamp - without;
+    log(
+        `emitter-cost: estágio das sondas a 1280×720 — com a esfera emissora ${withEmitter.toFixed(2)} ms, sem ela ${without.toFixed(2)} ms → as superfícies emissoras ${cost.toFixed(2)} ms/quadro (${((cost / (1000 / 60)) * 100).toFixed(1)} % do quadro de 60 Hz); com uma luz pontual com sombra no lugar dela ${withLamp.toFixed(2)} ms → ${lampCost.toFixed(2)} ms/quadro`,
+    );
+    check(withEmitter > 0 && without > 0, 'emitter-cost: o estágio das sondas aparece na medida');
+    // O teto: 2 ms por quadro (12 % do quadro de 60 Hz) na qualidade alta — um raio de sombra por raio das sondas de
+    // tela e do cache, mais os candidatos da escolha. A medida varia ±0,3 ms entre rodadas (1,2 a 1,7 ms; a luz
+    // pontual, que traça um raio de sombra por acerto, 0,5 a 0,8 ms).
+    check(
+        cost <= 2,
+        `emitter-cost: as superfícies emissoras custam ${cost.toFixed(2)} ms por quadro (a luz pontual, ${lampCost.toFixed(2)} ms)`,
+    );
 }
 
 /** Tingimento da caixa de Cornell: o fundo perto da parede vermelha recebe luz mais vermelha, como na referência. */
@@ -1406,6 +1539,16 @@ const CASES: Record<string, () => Promise<void>> = {
             0.1,
             cornellTint('emissive', 0.1),
         ),
+    'emitter-direct': () =>
+        compareScene(
+            'emitter-direct',
+            glowCornell(),
+            { width: 640, height: 480 },
+            512,
+            0.1,
+            emitterShadow('emitter-direct', 0.15),
+        ),
+    'emitter-cost': emitterCostScene,
     'area-by-area': () =>
         compareScene(
             'area-by-area',

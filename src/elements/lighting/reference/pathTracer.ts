@@ -42,6 +42,12 @@ export interface PtMaterial {
     readonly albedo: Vec3;
     /** Radiância emitida (dos dois lados nos quadriláteros). */
     readonly emission?: Vec3;
+    /**
+     * A emissão da caixa (sem rotação) ou da esfera entra pela amostragem da superfície dela, com raio de sombra, e não
+     * pelo acerto dos caminhos (spec 042, T027): o emissor pequeno, que os caminhos só acham por acaso. Para a face de
+     * fora. Conta como luz rebatida, não como direta (`indirectOnly` a mantém): no motor ela vem da emissão do material.
+     */
+    readonly sampledEmission?: boolean;
     /** Espelho perfeito com esta refletância (sem difuso). */
     readonly mirror?: Vec3;
     /** Dielétrico (vidro, água): sem difuso; o volume da forma é o meio. */
@@ -832,6 +838,81 @@ function iorOf(m: StackEntry | null, channel: number): number {
     return channel < 0 ? m.medium.ior : dispersionIors(m.medium)[channel]!;
 }
 
+/** A emissão do objeto entra pela amostragem da superfície dele (`sampledEmission`: a caixa sem rotação, a esfera)? */
+function surfaceSampled(object: PtObject): boolean {
+    if (object.material.sampledEmission !== true || object.material.emission === undefined)
+        return false;
+    const shape = object.shape;
+    return shape.kind === 'sphere' || (shape.kind === 'box' && (shape.rotationY ?? 0) === 0);
+}
+
+/**
+ * A luz das superfícies emissoras amostradas (`sampledEmission`) que chega a `p`, com a função de resposta: um ponto
+ * uniforme na superfície de cada uma (na esfera, na esfera inteira; na caixa, a face pela área), a face de fora, com o
+ * raio de sombra até ele — radiância × área × cosseno na fonte / d².
+ */
+function emitterLight(
+    scene: PtScene,
+    p: Vec3,
+    respond: (l: Vec3) => Vec3,
+    rng: Rng,
+    surfaceNormal: Vec3 | null,
+): Vec3 {
+    let sum: Vec3 = ZERO;
+    for (const object of scene.objects) {
+        if (!surfaceSampled(object)) continue;
+        const e = object.material.emission!;
+        const shape = object.shape;
+        let target: Vec3;
+        let outward: Vec3;
+        let area: number;
+        if (shape.kind === 'sphere') {
+            const z = 1 - 2 * rng.next();
+            const r = Math.sqrt(Math.max(0, 1 - z * z));
+            const phi = 2 * Math.PI * rng.next();
+            outward = [r * Math.cos(phi), z, r * Math.sin(phi)];
+            target = add(shape.center, scale(outward, shape.radius));
+            area = 4 * Math.PI * shape.radius * shape.radius;
+        } else if (shape.kind === 'box') {
+            const size = sub(shape.max, shape.min);
+            // As faces por eixo: duas de área igual em cada um.
+            const faces = [size[1] * size[2], size[0] * size[2], size[0] * size[1]];
+            area = 2 * (faces[0]! + faces[1]! + faces[2]!);
+            let pick = rng.next() * area;
+            let axis = 0;
+            let side = 0;
+            for (let k = 0; k < 6; k++) {
+                axis = k >> 1;
+                side = k & 1;
+                if (pick < faces[axis]!) break;
+                pick -= faces[axis]!;
+            }
+            const q: [number, number, number] = [
+                shape.min[0] + size[0] * rng.next(),
+                shape.min[1] + size[1] * rng.next(),
+                shape.min[2] + size[2] * rng.next(),
+            ];
+            q[axis] = side === 0 ? shape.min[axis]! : shape.max[axis]!;
+            const n: [number, number, number] = [0, 0, 0];
+            n[axis] = side === 0 ? -1 : 1;
+            target = q;
+            outward = n;
+        } else continue;
+        const dv = sub(target, p);
+        const dist = length(dv);
+        if (dist <= EPS * 40) continue;
+        const l = scale(dv, 1 / dist);
+        if (surfaceNormal !== null && dot(surfaceNormal, l) <= 0) continue;
+        const cosL = -dot(outward, l);
+        if (cosL <= 0) continue;
+        const origin = surfaceNormal === null ? p : add(p, scale(surfaceNormal, EPS * 10));
+        if (intersect(scene, origin, l, dist - EPS * 20) !== null) continue;
+        const tr = mediaTransmittance(scene, origin, l, dist);
+        sum = add(sum, mul(mul(scale(e, (area * cosL) / (dist * dist)), tr), respond(l)));
+    }
+    return sum;
+}
+
 /** Luz direta (luzes da 011 e emissores quadriláteros) que chega a `p` vinda de cada fonte, com a função de resposta. */
 function directLight(
     scene: PtScene,
@@ -1031,6 +1112,23 @@ function radiance(
             );
             if (!(opts.indirectOnly === true && depth === 0))
                 sum = add(sum, mul(throughput, direct));
+            // As superfícies emissoras amostradas: luz rebatida também no primeiro ponto.
+            sum = add(
+                sum,
+                mul(
+                    throughput,
+                    emitterLight(
+                        scene,
+                        p,
+                        (l) => {
+                            const ph = henyeyGreenstein(dot(l, scale(wo, -1)), medium.g);
+                            return [ph, ph, ph];
+                        },
+                        rng,
+                        null,
+                    ),
+                ),
+            );
             o = p;
             d = sampleHg(d, medium.g, rng.next(), rng.next());
             countEmission = false;
@@ -1060,8 +1158,9 @@ function radiance(
         }
         let n = hit.normal;
         if (dot(n, d) > 0) n = scale(n, -1);
-        // Quadriláteros emissores entram pela amostragem direta; as outras formas emissoras, pelo acerto.
-        const sampledEmitter = hit.object.shape.kind === 'quad';
+        // Quadriláteros emissores (e a caixa e a esfera com `sampledEmission`) entram pela amostragem direta; as outras
+        // formas emissoras, pelo acerto.
+        const sampledEmitter = hit.object.shape.kind === 'quad' || surfaceSampled(hit.object);
         const firstHitDirect = opts.indirectOnly === true && depth === 0;
         if (surf.emission !== undefined && (countEmission || !sampledEmitter) && !firstHitDirect) {
             sum = add(sum, mul(throughput, surf.emission));
@@ -1078,6 +1177,14 @@ function radiance(
         const brdf = scale(surf.albedo, 1 / Math.PI);
         const direct = directLight(scene, p, (l) => scale(brdf, Math.max(0, dot(n, l))), rng, n);
         if (!(opts.indirectOnly === true && depth === 0)) sum = add(sum, mul(throughput, direct));
+        // As superfícies emissoras amostradas: luz rebatida também no primeiro ponto.
+        sum = add(
+            sum,
+            mul(
+                throughput,
+                emitterLight(scene, p, (l) => scale(brdf, Math.max(0, dot(n, l))), rng, n),
+            ),
+        );
         // Rebatimento difuso por cosseno: o peso é o albedo.
         throughput = mul(throughput, surf.albedo);
         d = cosineSample(n, rng.next(), rng.next());

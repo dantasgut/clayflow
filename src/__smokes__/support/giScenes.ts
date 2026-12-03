@@ -6,6 +6,7 @@
 import {
     Application,
     BoxGeometry,
+    SphereGeometry,
     compileSetGraph,
     graphArgument,
     GraphGeometry,
@@ -86,6 +87,13 @@ export interface GiScene {
     };
     /** Luzes locais com sombra: a pontual e a de foco (candela; os cones em radianos). */
     readonly lamps?: readonly GiLamp[];
+    /** Uma esfera de material emissor, sem luz declarada (spec 042, T027): o id da região, o centro, o raio e a radiância. */
+    readonly glow?: {
+        readonly id: number;
+        readonly center: Vec3;
+        readonly radius: number;
+        readonly emission: Vec3;
+    };
     readonly camera: { readonly position: Vec3; readonly target: Vec3; readonly fovY: number };
     /** Regiões medidas (id → nome). */
     readonly regions: ReadonlyMap<number, string>;
@@ -157,6 +165,27 @@ export function emissiveCornell(): GiScene {
         camera: CORNELL_CAMERA,
         probeCenter: [0, 1, 0],
         regions: CORNELL_REGIONS,
+    };
+}
+
+/**
+ * Caixa de Cornell sem sol e sem luz declarada, iluminada por uma esfera de 8 cm de raio de material emissor (spec 042,
+ * T027): a fonte pequena, que os raios só acham por acaso. Dois retalhos brancos no chão (5 mm de altura) medem a
+ * sombra dela: um atrás do bloco baixo, de onde a esfera não se vê (o ponto dela mais alto ainda fica atrás do topo do
+ * bloco), e outro do lado oposto, à vista dela.
+ */
+export function glowCornell(): GiScene {
+    return {
+        slabs: [
+            ...cornellSlabs(),
+            { id: 9, min: [0.87, 0, 0.55], max: [0.99, 0.005, 0.85], color: WHITE },
+            { id: 10, min: [-0.35, 0, 0.55], max: [-0.1, 0.005, 0.85], color: WHITE },
+        ],
+        glow: { id: 8, center: [0, 1.5, 0], radius: 0.08, emission: [120, 114, 102] },
+        camera: CORNELL_CAMERA,
+        probeCenter: [0, 1, 0],
+        // As regiões da caixa e o retalho do chão à vista da esfera; o da sombra (região 9) é medido contra ele.
+        regions: new Map<number, string>([...CORNELL_REGIONS, [10, 'chão iluminado']]),
     };
 }
 
@@ -385,6 +414,14 @@ export function buildGiScene(
         if (diffuseFn || s.emission !== undefined) e.add(diffuseFunction(s.emission));
         app.world.insert(e);
     }
+    const glow = scene.glow;
+    if (glow !== undefined)
+        app.world.insert(
+            new SphereGeometry({ radius: glow.radius })
+                .add(new StandardMaterial({ albedo: [0, 0, 0, 1], roughness: 1 }))
+                .add(new Transform({ position: [...glow.center, 1] }))
+                .add(diffuseFunction(glow.emission)),
+        );
     const sun =
         scene.sun === undefined
             ? undefined
@@ -457,6 +494,13 @@ export function pathTracedScene(scene: GiScene): { scene: PtScene; camera: PtCam
                 ? { albedo: s.color }
                 : { albedo: s.color, emission: s.emission },
     }));
+    const glow = scene.glow;
+    if (glow !== undefined)
+        objects.push({
+            id: glow.id,
+            shape: { kind: 'sphere', center: glow.center, radius: glow.radius },
+            material: { albedo: [0, 0, 0], emission: glow.emission, sampledEmission: true },
+        });
     const sun = scene.sun;
     const direction =
         sun === undefined
