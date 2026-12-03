@@ -301,8 +301,8 @@ async function lakeScene(water: 'caustics' | 'plain' | 'none', steps: number) {
     );
     // A luz da cena `agua` do app (luz de um dia de sol): o sol com o disco a 4,8 e a panorâmica HDR a 0,075 como o
     // mundo que a água reflete e o fundo — o sol direto 6 a 8 vezes a luz do céu no chão (com o céu a ~80 % da luz do
-    // chão, luz de dia encoberto, não há cáustica nem sombra); a luz rebatida pela luz global; o traçado da água sem o
-    // filtro do sinal (não sorteia o lobo: o filtro só borraria o que se vê).
+    // chão, luz de dia encoberto, não há cáustica nem sombra); a luz rebatida pela luz global; o filtro do sinal traçado
+    // fica ligado, como na cena (spec 042).
     app.world.insert(
         new DirectionalLight({
             direction: [-0.25, -1, -0.35, 0],
@@ -323,7 +323,6 @@ async function lakeScene(water: 'caustics' | 'plain' | 'none', steps: number) {
         new clayflow.GlobalIllumination({ probeSpacing: 0.1, cascades: 3, center: [0, -0.2, 0] }),
     );
     app.defaults.renderer.lightPaths.transmission = 8;
-    app.defaults.renderer.temporalFilter.enabled = false;
     app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
     app.world.insert(
         new clayflow.ParticlePhysics({

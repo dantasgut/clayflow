@@ -2387,6 +2387,8 @@ function studioPanel(app: Application, panel: StudioPanel, luminance: number): v
             right: cross3(aim, [0, 1, 0]),
             size: panel.size,
             intensity: luminance,
+            // A sombra do painel (spec 042): a fração dele que cada ponto vê.
+            castShadow: true,
         }),
     );
 }
@@ -2766,10 +2768,11 @@ async function reliefShot(width: number, height: number): Promise<ReliefShot> {
     app.world.insert(
         new Camera({ projection: 'perspective', fov: GALLERY_FOV, near: 0.5, far: 60 }).add(view),
     );
-    // O sol alto e fraco (o céu e o preenchimento) e a luz rasante, a principal, com sombra.
+    // O sol alto e fraco (o céu e o preenchimento) e a luz rasante, a principal; as duas com sombra (spec 042).
     const sun = new DirectionalLight({
         direction: [...GALLERY_SUN.map((c) => -c), 0],
         intensity: 0.7,
+        castShadow: true,
     });
     app.world.insert(sun);
     app.world.insert(new Sky({ sun, sunDisk: false }));
@@ -3613,9 +3616,11 @@ async function galleryDisplaced(
             }),
         ),
     );
+    // O sol alto (o céu e o preenchimento), com sombra (spec 042).
     const sun = new DirectionalLight({
         direction: [...GALLERY_SUN.map((c) => -c), 0],
         intensity: 1.2,
+        castShadow: true,
     });
     app.world.insert(sun);
     app.world.insert(new Sky({ sun, sunDisk: false }));
@@ -3907,10 +3912,11 @@ async function galleryRoofs(width: number, height: number): Promise<void> {
         ),
     );
     // A luz de preenchimento: a do sol da galeria vinda da frente e da esquerda (a empena à vista, as paredes, o
-    // fundo), fraca — não projeta sombra: forte, apagaria a das capas e a do pé das fiadas.
+    // fundo), fraca (forte, apagaria a sombra das capas e a do pé das fiadas), com a sombra dela (spec 042).
     const sun = new DirectionalLight({
         direction: [GALLERY_SUN[0], -GALLERY_SUN[1], -GALLERY_SUN[2], 0],
         intensity: 0.7,
+        castShadow: true,
     });
     app.world.insert(sun);
     app.world.insert(new Sky({ sun, sunDisk: false }));

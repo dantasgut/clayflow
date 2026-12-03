@@ -138,14 +138,16 @@ function glassStage(app: Application, ior: number, abbe: number, priority?: numb
     const sun = new clayflow.DirectionalLight({
         direction: [...sunFrom(40, 60), 0],
         intensity: 100000,
+        // O disco do sol visto da Terra (rad): o céu, o reflexo no vidro e a sombra leem o da luz.
+        angularRadius: 0.004675,
         castShadow: true,
         shadow: { size: [2048, 2048] },
     });
     app.world.insert(sun);
-    app.world.insert(new clayflow.Sky({ sun, sunDisk: false, night: [0, 0, 0] }));
+    app.world.insert(new clayflow.Sky({ sun, night: [0, 0, 0] }));
     // A luz do céu e a rebatida nas faces e sombras do raster (o traçado do vidro já as tem): cena aberta, as cascatas
-    // acompanham a câmera.
-    app.world.insert(new GlobalIllumination({ quality: 'medium', probeSpacing: 0.5 }));
+    // acompanham a câmera. A qualidade é a do perfil do renderizador.
+    app.world.insert(new GlobalIllumination({ probeSpacing: 0.5 }));
     // Ar livre ao sol (EV100 ≈ 14–15, a regra do "sunny 16"), contra o −10 do cômodo com janela.
     app.defaults.renderer.output.data.exposure = -14;
     app.world.insert(
@@ -365,8 +367,8 @@ const SHOTS: Record<string, Shot> = {
                     slabs: [
                         { id: 1, min: [-2, -0.05, -2], max: [2, 0, 2], color: [0.8, 0.8, 0.8] },
                     ],
-                    // A cena é linear: o sol mais fraco que o da medida (100 lx) só para caber na exposição padrão.
-                    sun: { direction: [0, -1, 0], illuminance: CAUSTIC_SUN / 40 },
+                    // O sol da medida (100 lx); a exposição da cena é declarada abaixo.
+                    sun: { direction: [0, -1, 0], illuminance: CAUSTIC_SUN },
                     camera: {
                         position: [0, 0.75, 0.95],
                         target: [0, 0.05, 0],
@@ -397,13 +399,16 @@ const SHOTS: Record<string, Shot> = {
             );
             app.world.insert(
                 new GlobalIllumination({
-                    quality: 'high',
                     bounces: 1,
                     probeSpacing: 0.16,
                     cascades: 1,
                     center: [0, 0.5, 0],
                 }),
             );
+            // O chão claro sob 100 lx no brilho de antes (o sol era dividido por 40 na cena), e o ambiente (o que o
+            // vidro reflete) na mesma escala do sol.
+            app.defaults.renderer.output.data.exposure = -Math.log2(40);
+            app.defaults.ambient.data.intensity *= 40;
             return (i) => {
                 const h = focal * (1 + 0.2 * Math.sin((2 * Math.PI * i) / 360));
                 place.data.position = [0, h, 0, 1];
@@ -517,7 +522,7 @@ const SHOTS: Record<string, Shot> = {
             });
             app.world.insert(sun);
             app.world.insert(new clayflow.Sky({ sun, sunDisk: true }));
-            app.world.insert(new GlobalIllumination({ quality: 'medium', probeSpacing: 0.4 }));
+            app.world.insert(new GlobalIllumination({ probeSpacing: 0.4 }));
             app.defaults.renderer.output.data.exposure = -14;
             const half = 3;
             app.world.insert(
@@ -594,7 +599,6 @@ const SHOTS: Record<string, Shot> = {
             buildGiScene(app, scene, W / H);
             app.world.insert(
                 new GlobalIllumination({
-                    quality: 'medium',
                     probeSpacing: scene.probeSpacing ?? 0.3,
                     center: scene.probeCenter,
                 }),
@@ -609,7 +613,6 @@ const SHOTS: Record<string, Shot> = {
             const built = buildGiScene(app, scene, W / H);
             app.world.insert(
                 new GlobalIllumination({
-                    quality: 'medium',
                     probeSpacing: scene.probeSpacing ?? 0.3,
                     center: scene.probeCenter,
                 }),
@@ -702,7 +705,6 @@ const SHOTS: Record<string, Shot> = {
             const built = buildGiScene(app, scene, W / H);
             app.world.insert(
                 new GlobalIllumination({
-                    quality: 'medium',
                     probeSpacing: scene.probeSpacing ?? 0.3,
                     center: scene.probeCenter,
                 }),
