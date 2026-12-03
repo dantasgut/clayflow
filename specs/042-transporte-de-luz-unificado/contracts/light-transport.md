@@ -50,10 +50,26 @@ app.defaults.renderer.profile = 'high';
 
 ## 2. Eventos
 
-| Evento              | Quando                                                                | Carga                    |
-| ------------------- | --------------------------------------------------------------------- | ------------------------ |
-| `shadowUnavailable` | como hoje                                                             | a luz, o motivo          |
-| `lightUnavailable`  | a fonte fica fora de um teto do perfil (visíveis a raios, nas nuvens) | a luz, o teto, o sistema |
+| Evento              | Quando                                                         | Carga                    |
+| ------------------- | -------------------------------------------------------------- | ------------------------ |
+| `shadowUnavailable` | como hoje                                                      | a luz, o motivo          |
+| `lightUnavailable`  | a fonte fica fora do teto de um sistema de luz (o céu, o meio) | a luz, o teto, o sistema |
+
+Tetos que deixam uma fonte de fora (como ficou em 2026-12-02, T032), cada um com o seu aviso, uma vez por luz
+enquanto ela fica de fora:
+
+- Luzes com vista de sombra: `shadowViews` do perfil. A que passa tem a sombra por um raio por pixel
+  (`shadowUnavailable`, motivo `limit`).
+- Luzes de área com o canal filtrado da sombra: 4. A que passa tem a sombra por um raio por pixel
+  (`shadowUnavailable`, motivo `limit`).
+- Direcionais que iluminam a atmosfera do céu físico: 4, o sol do céu e as três primeiras da cena
+  (`lightUnavailable`, sistema `sky`).
+- Direcionais com o mapa da luz através de um meio (a água): as primeiras que o meio declara atender
+  (`lightUnavailable`, sistema `medium`).
+
+Sem aviso, porque nenhuma fonte fica de fora: acima de 8 luzes, os acertos de raio e os meios escolhem uma entre 8
+candidatas pela regra comum, sem viés; as fontes vistas por raios percorrem os slots do pool (até 256); as superfícies
+emissoras, até 1024 pontos de luz por quadro, em rodízio quando há mais instâncias que isso.
 
 ## 3. Pontos de cena e módulos WGSL (contrato interno da C3)
 
