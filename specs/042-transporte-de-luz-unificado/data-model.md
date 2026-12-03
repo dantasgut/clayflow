@@ -143,3 +143,12 @@ Campos novos, por perfil:
 | fontes nas nuvens                                         | 0 (só o sol)                 |
 | quadros do detector                                       | 12 (refração), 16 (GI)       |
 | GI: `bounces`, `cascades`, `probeSpacing`, `screenGather` | só pela cena                 |
+
+**Como ficou** (T013, T067, T068; 2026-12-03):
+
+- `globalIllumination` ganhou `bounces`, `cascades`, `probeSpacing` e `screenGather` (3, 3, 1 m, ligada nos três
+  perfis). A cena que fixa um deles na `GlobalIllumination` vale por cima.
+- `transport` (`TransportBudget`): `pathSlots` (8; de 5 a 8), `exactLights` (8), `lightCandidates` (8), `scatterSteps`
+  (4, a refração) e `scatterSamples` (1, a GI). São `override` no WGSL e chegam aos kernels na preparação.
+- Fora do perfil, por não terem leitor: o teto das fontes visíveis a raios, um teto de fontes nas nuvens e os quadros do
+  detector.

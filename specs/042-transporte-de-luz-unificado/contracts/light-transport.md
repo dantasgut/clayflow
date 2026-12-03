@@ -108,6 +108,9 @@ emissoras, até 1024 pontos de luz por quadro, em rodízio quando há mais inst�
 
 ## 4. Perfil
 
-`RENDER_PROFILES[perfil].transport`: vagas por caminho, fontes exatas, candidatas, fontes visíveis a raios, pontos
-de espalhamento por trecho, fontes nas nuvens, quadros do detector. `RENDER_PROFILES[perfil].globalIllumination`
-passa a incluir `bounces`, `cascades`, `probeSpacing`, `screenGather`.
+`RENDER_PROFILES[perfil].transport`: `pathSlots` (vagas por caminho, 5–8), `exactLights` (fontes somadas sem
+escolha, 1–32), `lightCandidates` (candidatas da escolha, 1–32), `scatterSteps` (pontos de espalhamento por trecho da
+refração, 1–16) e `scatterSamples` (por raio da GI, 1–8). `RENDER_PROFILES[perfil].globalIllumination` inclui
+`bounces`, `cascades`, `probeSpacing` e `screenGather`. A cena diverge por `renderer.transport` e
+`renderer.globalIllumination`, ou fixando o valor na `GlobalIllumination`. As fontes visíveis a raios, um teto de
+fontes nas nuvens e os quadros do detector não estão no perfil: nenhum sistema os lê de lá (T013).
