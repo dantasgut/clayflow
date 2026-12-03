@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { TRANSPORT_RANGES } from '../../../scene/transportBudget';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -16,7 +17,7 @@ const flowSource = readFileSync(
 );
 
 function wgslConstant(source: string, name: string): number {
-    const m = new RegExp(`const ${name}: u32 = (\\d+)u;`).exec(source);
+    const m = new RegExp(`(?:const|override) ${name}: u32 = (\\d+)u;`).exec(source);
     if (m === null) throw new Error(`${name} não encontrada`);
     return Number(m[1]);
 }
@@ -38,7 +39,9 @@ describe('registro do caminho (refraction_ends)', () => {
     const page = wgslConstant(endsSource, 'REFRACTION_ENDS_PAGE');
 
     it('as palavras do registro: os fins, o fecho (8), a marca e os nós (um por vaga)', () => {
+        // As vagas que a cadeia usa vêm do perfil (`transport.pathSlots`), até as que o registro comporta.
         expect(slots).toBe(wgslConstant(chainSource, 'REFRACTION_CHAIN_SLOTS'));
+        expect(slots).toBe(TRANSPORT_RANGES.pathSlots[1]);
         expect(nodes).toBe(slots);
         expect(words).toBe(endWords * slots + 8 + 1 + nodeWords * nodes);
         expect(page).toBe(records * words);

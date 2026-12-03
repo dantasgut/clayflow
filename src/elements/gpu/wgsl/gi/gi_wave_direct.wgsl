@@ -15,9 +15,10 @@
 
 /**
  * Pontos do espalhamento por raio: um, no ponto sorteado do trecho (spec 034, T060e) — a média sem viés vem dos raios da
- * sonda e do acúmulo; com 4 por raio (cada um com o raio de sombra), a névoa custava 0,13 ms a mais a 1280 × 720.
+ * sonda e do acúmulo; com 4 por raio (cada um com o raio de sombra), a névoa custava 0,13 ms a mais a 1280 × 720. Do
+ * perfil do renderizador (`transport.scatterSamples`; spec 042, T068), na preparação do kernel.
  */
-const GI_SCATTER_SAMPLES: u32 = 1u;
+override GI_SCATTER_SAMPLES: u32 = 1u;
 
 /**
  * A sombra da luz de uma fonte no meio: pela estrutura de raios; a luz declarada sem sombra não a tem aqui também

@@ -287,8 +287,9 @@ export function screenTile(authored: number, height: number): number {
     return Math.max(GI_SCREEN_TILE_MIN, authored * scale);
 }
 
-/** Os nomes dos kernels dos raios e dos fixos, na ordem de `TRACES` e de `FIXED`. */
-const TRACE_IDS: readonly string[] = TRACES.map((d) => d.id);
+/** O lugar do kernel da luz direta em `TRACES` (o único com os orçamentos do transporte nas constantes). */
+const WAVE_DIRECT_INDEX = TRACES.indexOf(WAVE_DIRECT);
+/** Os nomes dos kernels fixos, na ordem de `FIXED` (os dos raios são do estágio: `traceIds`). */
 const FIXED_IDS: readonly string[] = FIXED.map((d) => d.id);
 
 /**
@@ -393,6 +394,12 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     private cameraPrepared = false;
     /** Os kernels dos raios e os fixos prontos no quadro (buscados pelo nome a cada `dispatch`). */
     private readonly tracesNow: PreparedCompute[] = [];
+    /**
+     * Os nomes dos kernels dos raios, na ordem de `TRACES`: o da luz direta leva no nome os orçamentos do transporte com
+     * que foi preparado (spec 042, T068).
+     */
+    private traceIds: string[] = TRACES.map((d) => d.id);
+    private budgetKey = '';
     private readonly fixedNow: PreparedCompute[] = [];
     /** Os cancelamentos das escutas do barramento. */
     private readonly offs: readonly (() => void)[];
@@ -516,7 +523,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         if (!this.wave.ready(bound)) return;
         const traces = this.tracesNow;
         const fixed = this.fixedNow;
-        if (!this.resolve(bound, TRACE_IDS, traces) || !this.resolve(bound, FIXED_IDS, fixed))
+        if (!this.resolve(bound, this.traceIds, traces) || !this.resolve(bound, FIXED_IDS, fixed))
             return;
         // Com a câmera, o kernel do registro com ela assim que compila; até lá (e sem câmera), o da origem.
         const withCamera = plan.camera ? bound.pipelines.get(FRAME_CAMERA.id) : undefined;
@@ -1015,7 +1022,25 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             if (w.bindings !== undefined) c.bind(w.bindings);
             for (const id of w.released) c.release(id);
             for (const p of w.pipelines) c.prepare(p);
-            if (first) for (const p of TRACES) c.prepare(p);
+            if (first) for (const p of TRACES) if (p !== WAVE_DIRECT) c.prepare(p);
+        }
+        // O kernel da luz direta com os orçamentos do transporte nas constantes: outro quando eles mudam.
+        const d = (c.bound.slots.gi.resource as GlobalIllumination).data;
+        const key = `${d.scatterSamples}.${d.exactLights}.${d.lightCandidates}`;
+        if (key !== this.budgetKey) {
+            if (this.budgetKey !== '') c.release(this.traceIds[WAVE_DIRECT_INDEX]!);
+            this.budgetKey = key;
+            const id = `${WAVE_DIRECT.id}:${key}`;
+            this.traceIds[WAVE_DIRECT_INDEX] = id;
+            c.prepare({
+                ...WAVE_DIRECT,
+                id,
+                constants: {
+                    GI_SCATTER_SAMPLES: d.scatterSamples,
+                    RAY_EXACT_LIGHTS: d.exactLights,
+                    RAY_LIGHT_CANDIDATES: d.lightCandidates,
+                },
+            });
         }
         this.announceReady(c);
     }
@@ -1024,7 +1049,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     private announceReady(c: Ctx): void {
         const revision = this.materialRevision;
         if (revision < 0 || revision === this.announcedRevision) return;
-        const ids = [...TRACES, ...FIXED].map((d) => d.id);
+        const ids = [...this.traceIds, ...FIXED_IDS];
         if (!ids.every((id) => c.bound.pipelines.get(id)?.ready === true)) return;
         if (!this.wave.ready(c.bound) || !this.wave.shadeReady(c.bound)) return;
         this.announcedRevision = revision;

@@ -18,6 +18,7 @@ import {
     ProbeStateSchema,
 } from './schemas';
 import { giContributions } from './points';
+import { TRANSPORT_BUDGET, type TransportBudget } from '../scene/transportBudget';
 import { wordBuffer } from '../gpu/compute/schemas';
 
 /** Nível de qualidade (raios por sonda, fração das sondas por quadro, fótons por quadro). */
@@ -136,6 +137,13 @@ export interface GlobalIlluminationData {
     screenRays: number;
     screenTile: number;
     screenFraction: number;
+    /**
+     * Os orçamentos do transporte (do `Renderer`; spec 042, T068), constantes de preparação do kernel da luz direta: os
+     * pontos de espalhamento por raio num meio, as luzes somadas sem escolha e as candidatas.
+     */
+    scatterSamples: number;
+    exactLights: number;
+    lightCandidates: number;
     /** Centro fixo do volume de sondas, ou vazio (as cascatas acompanham a câmera). */
     center: number[];
     /**
@@ -163,21 +171,49 @@ const SCREEN_RAYS = GI_SCREEN_RAYS;
 const SCREEN_TILES = GI_SCREEN_TILES;
 const SCREEN_FRACTIONS = GI_SCREEN_FRACTIONS;
 
-/** Os valores da GI que o perfil do `Renderer` preenche (os da qualidade). */
-export type GlobalIlluminationProfileField =
-    | 'raysPerProbe'
-    | 'probeFraction'
-    | 'screenRays'
-    | 'screenTile'
-    | 'screenFraction';
+/**
+ * Os valores da GI que o perfil do `Renderer` preenche quando a cena não os fixa: os da qualidade e, desde a spec 042
+ * (T067), os rebatimentos, as cascatas, o espaçamento das sondas do mundo e a coleta final na tela.
+ */
+export interface GlobalIlluminationProfileValues {
+    raysPerProbe: number;
+    probeFraction: number;
+    screenRays: number;
+    screenTile: number;
+    screenFraction: number;
+    bounces: number;
+    cascades: number;
+    probeSpacing: number;
+    screenGather: boolean;
+}
 
-const PROFILE_FIELDS: readonly GlobalIlluminationProfileField[] = [
+/** O nome de um valor da GI que o perfil preenche. */
+export type GlobalIlluminationProfileField = keyof GlobalIlluminationProfileValues;
+
+/** Os valores que uma qualidade dá (o `quality` da autoria fixa estes, não os outros do perfil). */
+const QUALITY_FIELDS = [
     'raysPerProbe',
     'probeFraction',
     'screenRays',
     'screenTile',
     'screenFraction',
+] as const satisfies readonly GlobalIlluminationProfileField[];
+
+const PROFILE_FIELDS: readonly GlobalIlluminationProfileField[] = [
+    ...QUALITY_FIELDS,
+    'bounces',
+    'cascades',
+    'probeSpacing',
+    'screenGather',
 ];
+
+/** Os valores do perfil que não são da qualidade, iguais em todo perfil: os de antes da spec 042. */
+export const GI_PROFILE_DEFAULTS = {
+    bounces: 3,
+    cascades: 3,
+    probeSpacing: 1,
+    screenGather: true,
+} as const;
 
 /** Lado do atlas de um mapa octaédrico de `texels` com borda de 1 texel. */
 export function giAtlasSize(texels: number): readonly [number, number] {
@@ -189,7 +225,17 @@ export function giAtlasSize(texels: number): readonly [number, number] {
  * Valida os valores de autoria.
  * @throws RangeError fora dos intervalos documentados.
  */
-function validate(d: Omit<GlobalIlluminationData, 'params' | 'screenRecords' | 'lightPath'>): void {
+function validate(
+    d: Omit<
+        GlobalIlluminationData,
+        | 'params'
+        | 'screenRecords'
+        | 'lightPath'
+        | 'scatterSamples'
+        | 'exactLights'
+        | 'lightCandidates'
+    >,
+): void {
     const check = (ok: boolean, what: string): void => {
         if (!ok) throw new RangeError(`GlobalIllumination: ${what}.`);
     };
@@ -248,28 +294,31 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
 
     state: ResourceState = ResourceState.Uninitialized;
     /**
-     * Os valores da qualidade fixados pela autoria (na construção, ou todos por `quality`): o perfil do `Renderer` não
-     * os muda; os outros vêm dele (spec 034, T079).
+     * Os valores fixados pela autoria (na construção; os da qualidade, todos por `quality`): o perfil do `Renderer` não
+     * os muda; os outros vêm dele (spec 034, T079; spec 042, T067).
      */
     readonly authored: ReadonlySet<GlobalIlluminationProfileField>;
 
     constructor(values: GlobalIlluminationValues = {}) {
         super();
         this.authored = new Set(
-            values.quality !== undefined
-                ? PROFILE_FIELDS
-                : PROFILE_FIELDS.filter((k) => values[k] !== undefined),
+            PROFILE_FIELDS.filter(
+                (k) =>
+                    values[k] !== undefined
+                    || (values.quality !== undefined
+                        && (QUALITY_FIELDS as readonly string[]).includes(k)),
+            ),
         );
         const q = GI_QUALITY[values.quality ?? 'medium'];
         const data = {
             enabled: values.enabled ?? true,
-            bounces: values.bounces ?? 3,
+            bounces: values.bounces ?? GI_PROFILE_DEFAULTS.bounces,
             raysPerProbe: values.raysPerProbe ?? q.raysPerProbe,
             probeFraction: values.probeFraction ?? q.probeFraction,
             hysteresis: values.hysteresis ?? 0.97,
-            cascades: values.cascades ?? 3,
-            probeSpacing: values.probeSpacing ?? 1,
-            screenGather: values.screenGather ?? true,
+            cascades: values.cascades ?? GI_PROFILE_DEFAULTS.cascades,
+            probeSpacing: values.probeSpacing ?? GI_PROFILE_DEFAULTS.probeSpacing,
+            screenGather: values.screenGather ?? GI_PROFILE_DEFAULTS.screenGather,
             screenRays: values.screenRays ?? q.screenRays,
             screenTile: values.screenTile ?? q.screenTile,
             screenFraction: values.screenFraction ?? q.screenFraction,
@@ -279,6 +328,9 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
         this.data = {
             ...data,
             lightPath: true,
+            scatterSamples: TRANSPORT_BUDGET.scatterSamples,
+            exactLights: TRANSPORT_BUDGET.exactLights,
+            lightCandidates: TRANSPORT_BUDGET.lightCandidates,
             screenRecords: 1,
             params: [GlobalIlluminationSchema.applyDefaults({}) as Record<string, number[]>],
         };
@@ -287,7 +339,7 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
     /** Aplica uma qualidade (raios por sonda, fração por quadro, sondas de tela), fixada pela autoria. */
     set quality(q: GlobalIlluminationQuality) {
         const v = GI_QUALITY[q];
-        for (const k of PROFILE_FIELDS)
+        for (const k of QUALITY_FIELDS)
             (this.authored as Set<GlobalIlluminationProfileField>).add(k);
         this.data.raysPerProbe = v.raysPerProbe;
         this.data.probeFraction = v.probeFraction;
@@ -297,17 +349,24 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
     }
 
     /**
-     * Os valores do `Renderer` (spec 034, T079): os da qualidade que a autoria não fixou e o caminho de luz. Só escreve
-     * o que muda.
+     * Os valores do `Renderer` (spec 034, T079; spec 042, T067 e T068): os que a autoria não fixou, o caminho de luz e
+     * os orçamentos do transporte. Só escreve o que muda.
      */
     fromRenderer(
-        values: Readonly<Record<GlobalIlluminationProfileField, number>>,
+        values: Readonly<GlobalIlluminationProfileValues>,
         lightPath: boolean,
+        transport: TransportBudget,
     ): void {
         const d = this.rawData;
+        const data = this.data as Record<GlobalIlluminationProfileField, number | boolean>;
         for (const k of PROFILE_FIELDS)
-            if (!this.authored.has(k) && d[k] !== values[k]) this.data[k] = values[k];
+            if (!this.authored.has(k) && d[k] !== values[k]) data[k] = values[k];
         if (d.lightPath !== lightPath) this.data.lightPath = lightPath;
+        if (d.scatterSamples !== transport.scatterSamples)
+            this.data.scatterSamples = transport.scatterSamples;
+        if (d.exactLights !== transport.exactLights) this.data.exactLights = transport.exactLights;
+        if (d.lightCandidates !== transport.lightCandidates)
+            this.data.lightCandidates = transport.lightCandidates;
     }
 
     /** Valida os valores atuais (o estágio chama antes de usá-los; um valor inválido mantém o anterior). */

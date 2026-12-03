@@ -9,9 +9,11 @@ import { Camera } from '../../scene/Camera';
 import { DirectionalLight } from '../../scene/DirectionalLight';
 import { HemisphereLight } from '../../scene/HemisphereLight';
 import { Transform } from '../../scene/Transform';
-import { GI_QUALITY, GlobalIllumination } from '../GlobalIllumination';
+import { GI_PROFILE_DEFAULTS, GI_QUALITY, GlobalIllumination } from '../GlobalIllumination';
+import { Renderer } from '../../render/Renderer';
 import { screenTile } from '../ProbeFlow';
-import { giFrame, giProbeTrace, giScreenTrace } from '../shaders';
+import { giFrame, giProbeTrace, giScreenTrace, giWaveDirect } from '../shaders';
+import { refractionChain } from '../refraction/shaders';
 import { hitShade } from '../../raytrace/hitShade';
 import { MaterialFunction } from '../../extension/MaterialFunction';
 import { GI_SCREEN_TILE_MIN } from '../schemas';
@@ -130,6 +132,105 @@ describe('GlobalIllumination (spec 033, T024)', () => {
         expect(inWorld(defaults.ambient)).toBe(false);
         world.remove(again);
         expect(inWorld(defaults.ambient)).toBe(false);
+    });
+
+    it('os rebatimentos, as cascatas, o espaçamento e a coleta na tela vêm do renderizador quando a cena não os fixa (spec 042, T067)', () => {
+        const renderer = new Renderer();
+        const free = new GlobalIllumination();
+        const fixed = new GlobalIllumination({
+            bounces: 2,
+            cascades: 1,
+            probeSpacing: 0.25,
+            screenGather: false,
+        });
+        const byQuality = new GlobalIllumination({ quality: 'low' });
+        for (const gi of [free, fixed, byQuality]) renderer.adopt(gi);
+        // O perfil traz os valores de antes: a cena sem nada fixado não muda.
+        expect(free.data).toMatchObject(GI_PROFILE_DEFAULTS);
+        expect(fixed.authored).toEqual(
+            new Set(['bounces', 'cascades', 'probeSpacing', 'screenGather']),
+        );
+
+        renderer.globalIllumination.bounces = 5;
+        renderer.globalIllumination.cascades = 2;
+        renderer.globalIllumination.probeSpacing = 0.5;
+        renderer.globalIllumination.screenGather = false;
+        expect(free.data).toMatchObject({
+            bounces: 5,
+            cascades: 2,
+            probeSpacing: 0.5,
+            screenGather: false,
+        });
+        expect(fixed.data).toMatchObject({
+            bounces: 2,
+            cascades: 1,
+            probeSpacing: 0.25,
+            screenGather: false,
+        });
+        // A qualidade da autoria fixa só os valores da qualidade: os outros seguem o renderizador.
+        expect(byQuality.data).toMatchObject({
+            bounces: 5,
+            cascades: 2,
+            probeSpacing: 0.5,
+            raysPerProbe: GI_QUALITY.low.raysPerProbe,
+        });
+        free.validate();
+    });
+
+    it('o kernel da luz direta é preparado com os orçamentos do transporte e de novo quando eles mudam (spec 042, T068)', async () => {
+        // Arrange
+        const s = await renderScene();
+        const defaults = registerPresentationDefaults(s.scene.flows, {
+            world: s.scene.world,
+            events: s.scene.events,
+        });
+        const world = s.scene.world;
+        world.insert(new Camera().add(new Transform({ position: [0, 1, 5, 1] })));
+        world.insert(new DirectionalLight({ direction: [0, -1, 0, 0] }));
+        world.insert(new BoxGeometry().add(new StandardMaterial()).add(new Transform()));
+        world.insert(new GlobalIllumination());
+        const direct = (): (Record<string, number> | undefined)[] =>
+            s
+                .creates()
+                .filter(
+                    (spec) =>
+                        (spec as { entryPoint?: string }).entryPoint === 'gi_wave_direct_main',
+                )
+                .map((spec) => (spec as { constants?: Record<string, number> }).constants);
+        s.step();
+        s.step();
+        expect(direct()).toEqual([
+            { GI_SCATTER_SAMPLES: 1, RAY_EXACT_LIGHTS: 8, RAY_LIGHT_CANDIDATES: 8 },
+        ]);
+
+        // Act
+        s.resetCounts();
+        defaults.renderer.transport.lightCandidates = 4;
+        defaults.renderer.transport.scatterSamples = 2;
+        s.step();
+        s.step();
+
+        // Assert: um kernel novo com os valores novos; a luz direta continua rodando.
+        expect(direct().at(-1)).toEqual({
+            GI_SCATTER_SAMPLES: 2,
+            RAY_EXACT_LIGHTS: 8,
+            RAY_LIGHT_CANDIDATES: 4,
+        });
+        expect(s.computes()).toContain('ProbeFlow.direct');
+    });
+
+    it('os cinco orçamentos do transporte são constantes de preparação no WGSL, com os valores de antes', () => {
+        const sources = [giWaveDirect, refractionChain].map((m) => composeWgsl(m).spec.source);
+        expect(sources[0]).toContain('override GI_SCATTER_SAMPLES: u32 = 1u;');
+        expect(sources[0]).toContain('override RAY_EXACT_LIGHTS: u32 = 8u;');
+        expect(sources[0]).toContain('override RAY_LIGHT_CANDIDATES: u32 = 8u;');
+        expect(sources[1]).toContain('override REFRACTION_CHAIN_SLOTS: u32 = 8u;');
+        expect(sources[1]).toContain('override REFRACTION_SCATTER_STEPS: u32 = 4u;');
+        expect(sources[1]).toContain('override RAY_LIGHT_CANDIDATES: u32 = 8u;');
+        for (const source of sources)
+            expect(source).not.toMatch(
+                /const (RAY_EXACT_LIGHTS|RAY_LIGHT_CANDIDATES|REFRACTION_CHAIN_SLOTS|REFRACTION_SCATTER_STEPS|GI_SCATTER_SAMPLES)\b/,
+            );
     });
 
     it('a GI e a sombra da cena seguem o renderizador dos estágios padrão; desligada nos caminhos de luz, nada roda (T079)', async () => {

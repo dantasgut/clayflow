@@ -32,6 +32,10 @@ describe('Refraction (spec 034, T040)', () => {
             light_count: 0,
             checkerboard: 0,
             reflection: 1,
+            path_slots: 8,
+            scatter_steps: 4,
+            exact_lights: 8,
+            light_candidates: 8,
         });
         expect([r.enabled, r.maxInterfaces]).toEqual([true, REFRACTION_DEFAULT_INTERFACES]);
         // O reflexo traçado dos opacos lisos: ligado por padrão, mudado sem tocar a refração.

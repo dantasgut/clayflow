@@ -99,8 +99,11 @@ fn refraction_shade(c: Closure, hit: RayHit, v: vec3f, seed: u32) -> vec4f {
         direct.w);
 }
 
-/** Pontos do espalhamento simples por trecho do caminho no meio (orçamento fixo por trecho). */
-const REFRACTION_SCATTER_STEPS: u32 = 4u;
+/**
+ * Pontos do espalhamento simples por trecho do caminho no meio (orçamento fixo por trecho): do perfil do renderizador
+ * (`transport.scatterSteps`; spec 042, T068), na preparação do kernel.
+ */
+override REFRACTION_SCATTER_STEPS: u32 = 4u;
 
 /**
  * A fração da luz da fonte `i` que chega ao ponto `x` dentro do meio `m` (rgb), vinda pela direção `l` — a sombra, para

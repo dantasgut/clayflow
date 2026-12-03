@@ -6,6 +6,7 @@ import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDesc
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
 import type { ShadowMediumView } from '../../scene/LightViewAtlas';
 import type { DirectionalLight } from '../../scene/DirectionalLight';
+import { TRANSPORT_BUDGET, type TransportBudget } from '../../scene/transportBudget';
 import {
     lightTransmissionPoint,
     lightVolumeVisibilityPoint,
@@ -159,6 +160,12 @@ export interface CloudLayerData {
     detailScale: number;
     /** A qualidade do perfil do `Renderer` (spec 041, R15). */
     quality: CloudQuality;
+    /**
+     * Os orçamentos do transporte que as nuvens leem (do `Renderer`; spec 042, T068), constantes de preparação da
+     * marcha, das amostras de luz e do panorama: as luzes somadas sem escolha e as candidatas da fonte local.
+     */
+    exactLights: number;
+    lightCandidates: number;
     /** 1 quando os alvos que as contribuições leem existem (a sombra, o panorama); escrito só quando muda. */
     active: number;
     /** O tempo (R19), ou `undefined` sem ele. */
@@ -328,6 +335,8 @@ export class CloudLayer extends Entity<CloudLayerData> implements Resource {
             shapeScale: values.shapeScale ?? 12_000,
             detailScale: values.detailScale ?? 1800,
             quality: CLOUD_QUALITY_HIGH,
+            exactLights: TRANSPORT_BUDGET.exactLights,
+            lightCandidates: TRANSPORT_BUDGET.lightCandidates,
             active: 0,
             weather: CloudLayer.weatherOf(values.weather),
         };
@@ -522,9 +531,16 @@ export class CloudLayer extends Entity<CloudLayerData> implements Resource {
 
     /**
      * Recebe a qualidade do perfil do `Renderer` (spec 041, T034): o panorama e o mapa visto do sol com outros tamanhos
-     * são realocados pela C2.
+     * são realocados pela C2. Com os orçamentos do transporte (spec 042, T068), os que as nuvens leem.
      */
-    fromRenderer(quality: CloudQuality): void {
+    fromRenderer(quality: CloudQuality, transport?: TransportBudget): void {
+        if (transport !== undefined) {
+            const d = this.rawData;
+            if (d.exactLights !== transport.exactLights)
+                this.data.exactLights = transport.exactLights;
+            if (d.lightCandidates !== transport.lightCandidates)
+                this.data.lightCandidates = transport.lightCandidates;
+        }
         const q = this.rawData.quality;
         if (JSON.stringify(q) === JSON.stringify(quality)) return;
         const resized =

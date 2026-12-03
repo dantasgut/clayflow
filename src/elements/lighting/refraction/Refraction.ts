@@ -1,4 +1,9 @@
 import { Entity } from '../../../scene/contracts/Entity';
+import {
+    TRANSPORT_BUDGET,
+    validateTransport,
+    type TransportBudget,
+} from '../../scene/transportBudget';
 import { ResourceState } from '../../../scene/contracts/ResourceState';
 import type { Resource } from '../../../scene/contracts/Resource';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
@@ -106,6 +111,11 @@ export interface RefractionData {
     checkerboard: number;
     /** 1: o reflexo dos opacos lisos é traçado; 0: vem da luz indireta da cena. */
     reflection: number;
+    /** Os orçamentos do transporte (do `Renderer`; spec 042, T068): constantes de preparação dos kernels da cadeia. */
+    path_slots: number;
+    scatter_steps: number;
+    exact_lights: number;
+    light_candidates: number;
 }
 
 /**
@@ -150,6 +160,10 @@ export class Refraction extends Entity<RefractionData> implements Resource {
             light_count: FieldType.u32,
             checkerboard: FieldType.u32,
             reflection: FieldType.u32,
+            path_slots: FieldType.u32,
+            scatter_steps: FieldType.u32,
+            exact_lights: FieldType.u32,
+            light_candidates: FieldType.u32,
         },
         { addressSpace: 'uniform' },
     );
@@ -164,6 +178,10 @@ export class Refraction extends Entity<RefractionData> implements Resource {
             light_count: 0,
             checkerboard: 0,
             reflection: values.reflection === false ? 0 : 1,
+            path_slots: TRANSPORT_BUDGET.pathSlots,
+            scatter_steps: TRANSPORT_BUDGET.scatterSteps,
+            exact_lights: TRANSPORT_BUDGET.exactLights,
+            light_candidates: TRANSPORT_BUDGET.lightCandidates,
         };
         validate(data);
         this.data = data;
@@ -189,6 +207,22 @@ export class Refraction extends Entity<RefractionData> implements Resource {
 
     set reflection(on: boolean) {
         this.data.reflection = on ? 1 : 0;
+    }
+
+    /**
+     * Os orçamentos do transporte do `Renderer` (spec 042, T068): as vagas por pixel, os pontos de espalhamento por
+     * trecho, as luzes somadas sem escolha e as candidatas. Só escreve o que muda; o estágio prepara de novo os kernels
+     * da cadeia.
+     * @throws RangeError com um valor fora do intervalo (os anteriores ficam).
+     */
+    fromRenderer(budget: TransportBudget): void {
+        validateTransport(budget);
+        const d = this.rawData;
+        if (d.path_slots !== budget.pathSlots) this.data.path_slots = budget.pathSlots;
+        if (d.scatter_steps !== budget.scatterSteps) this.data.scatter_steps = budget.scatterSteps;
+        if (d.exact_lights !== budget.exactLights) this.data.exact_lights = budget.exactLights;
+        if (d.light_candidates !== budget.lightCandidates)
+            this.data.light_candidates = budget.lightCandidates;
     }
 
     /** Interfaces por caminho, em 1–32. */

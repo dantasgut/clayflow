@@ -20,8 +20,11 @@
 // refraction_stamps (série por páginas: refraction_stamp_pages, refraction_stamp_clock), refraction_splits,
 // refraction_ends, cameras, light_state_read.
 
-/** Vagas por pixel. */
-const REFRACTION_CHAIN_SLOTS: u32 = 8u;
+/**
+ * Vagas por pixel: do perfil do renderizador (`transport.pathSlots`; spec 042, T068), na preparação do kernel — de
+ * `REFRACTION_SLOT_LOBE` + 1 até `REFRACTION_ENDS_SLOTS` (as que o registro guardado por pixel comporta).
+ */
+override REFRACTION_CHAIN_SLOTS: u32 = 8u;
 
 /**
  * O carimbo do pixel `i` (o quadro + 1 do último valor exato, a distância do pedido, a luminância, a energia truncada):
@@ -970,7 +973,7 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
         // Os fins que escapam e os opacos (como ficam guardados) e a luz deles: o registro do pixel
         // (`refraction_ends.wgsl`). Só dos caminhos sem sorteio: a luz dos sorteados é ruído, e sai da reconstrução (a
         // média dos representantes).
-        var ends: array<RefractionEnd, REFRACTION_CHAIN_SLOTS>;
+        var ends: array<RefractionEnd, REFRACTION_ENDS_SLOTS>;
         var escaped = vec3f(0.0);
         var opaque = vec3f(0.0);
         var fronted = vec3f(0.0);
@@ -1033,7 +1036,8 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
         let entry = refraction_ends_entry_given(px, size);
         if (entry != 0u) {
             let at = refraction_ends_at(entry, px, size);
-            for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) { refraction_ends_put(at, k, ends[k]); }
+            // Todas as vagas do registro: as que o perfil não usa ficam vazias (peso 0).
+            for (var k = 0u; k < REFRACTION_ENDS_SLOTS; k++) { refraction_ends_put(at, k, ends[k]); }
             // O vértice de religação de cada vaga sem sorteio: a luz dele entra na que se recalcula; o das vagas
             // sorteadas e das vazias fica fora (peso 0; a luz dos sorteados é da parte com ruído).
             var nodes = vec3f(0.0);

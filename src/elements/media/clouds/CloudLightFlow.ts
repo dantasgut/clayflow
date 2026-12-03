@@ -173,7 +173,6 @@ const LIGHT_PIPELINES = [
     SCATTER_ARGS,
     SCATTER,
     SCATTER_FILTER,
-    PANORAMA,
 ] as const;
 
 /** Ids dos alvos que o estágio escreve, na ordem das saídas. */
@@ -257,6 +256,11 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
     private coverage: string | undefined;
     /** O pipeline do tempo (pelo módulo composto com a função de pressão), ou `undefined` sem o tempo (R19). */
     private weather: string | undefined;
+    /**
+     * O kernel do panorama, com os orçamentos do transporte nas constantes (spec 042, T068): o nome leva os valores com
+     * que foi preparado.
+     */
+    private panorama: string | undefined;
     private weatherView: TextureViewSpec | undefined;
     /** As partes do mapa visto do sol preparadas (sem ou com o tempo), ou `undefined`. */
     private shadow: readonly PipelineDescriptor[] | undefined;
@@ -497,7 +501,7 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
             scatterArgs: kernel(SCATTER_ARGS.id),
             scatter: kernel(SCATTER.id),
             scatterFilter: kernel(SCATTER_FILTER.id),
-            panorama: kernel(PANORAMA.id),
+            panorama: kernel(this.panorama ?? PANORAMA.id),
         };
         const weather = this.weather === undefined ? undefined : kernel(this.weather);
         return {
@@ -534,6 +538,8 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
         this.shadow = undefined;
         for (const p of coverageParts(this.coverage)) c.release(p.id);
         if (this.weather !== undefined) c.release(this.weather);
+        if (this.panorama !== undefined) c.release(this.panorama);
+        this.panorama = undefined;
         this.coverage = undefined;
         this.weather = undefined;
         this.weatherView = undefined;
@@ -598,6 +604,19 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
                 for (const p of LIGHT_PIPELINES) c.prepare(p);
                 this.prepared = true;
             }
+        }
+        const panorama = `${PANORAMA.id}:${cloud.data.exactLights}.${cloud.data.lightCandidates}`;
+        if (panorama !== this.panorama) {
+            if (this.panorama !== undefined) c.release(this.panorama);
+            this.panorama = panorama;
+            c.prepare({
+                ...PANORAMA,
+                id: panorama,
+                constants: {
+                    RAY_EXACT_LIGHTS: cloud.data.exactLights,
+                    RAY_LIGHT_CANDIDATES: cloud.data.lightCandidates,
+                },
+            });
         }
         this.syncWeather(c, cloud);
         // O mapa visto do sol pelo vento local das nuvens com o tempo (a escolha do quadro lê o vento que sobra).

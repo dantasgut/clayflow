@@ -102,7 +102,10 @@ export interface RefractionSlots extends SlotMap {
 }
 
 /** Resource de trabalho do `RefractionFlow` (spec 039). */
-/** Vagas por pixel (`REFRACTION_CHAIN_SLOTS`). */
+/**
+ * Vagas por pixel que os buffers comportam (`REFRACTION_ENDS_SLOTS`): o teto de `transport.pathSlots`, que diz quantas
+ * a cadeia usa (`REFRACTION_CHAIN_SLOTS`, constante de preparação dos kernels).
+ */
 const CHAIN_SLOTS = 8;
 /** Os fins de caminho guardados (`refraction_ends.wgsl`): o cabeçalho, o lado do ladrilho e as palavras de uma página. */
 const ENDS_HEADER = 4;
@@ -286,8 +289,11 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
     private readonly work: WorkContext;
     /** Pixels da cadeia alocada (0 = nenhuma). */
     private chainPixels = 0;
-    /** Os kernels da cadeia a preparar (o bloco mudou). */
+    /** Os kernels da cadeia a preparar (o bloco ou os orçamentos mudaram). */
     private chainPending = false;
+    /** Os orçamentos do transporte com que os kernels da cadeia foram nomeados (spec 042, T068). */
+    private budgetKey = '';
+    private budget: Readonly<Record<string, number>> = {};
     private prepared = false;
     /** Fontes ligadas (outras = religa). */
     private bound: readonly unknown[] = [];
@@ -739,7 +745,28 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
 
     /** O kernel `k` da cadeia para o tamanho de bloco de `b`. */
     private chainId(b: ChainBuffers, k: ChainKernel): string {
-        return `refraction_chain_${k}:${b.pixels}`;
+        return `refraction_chain_${k}:${b.pixels}:${this.budgetKey}`;
+    }
+
+    /**
+     * Os orçamentos do transporte (spec 042, T068): constantes de preparação dos kernels da cadeia. Mudaram (o perfil, um
+     * ajuste): os kernels de antes saem e os novos são preparados.
+     */
+    private syncBudget(c: Ctx, refraction: Refraction): void {
+        const d = refraction.data;
+        const key = `${d.path_slots}.${d.scatter_steps}.${d.exact_lights}.${d.light_candidates}`;
+        if (key === this.budgetKey) return;
+        const b = this.paths;
+        if (b !== undefined && this.budgetKey !== '')
+            for (const k of CHAIN_KERNELS) c.release(this.chainId(b, k));
+        this.budgetKey = key;
+        this.budget = {
+            REFRACTION_CHAIN_SLOTS: d.path_slots,
+            REFRACTION_SCATTER_STEPS: d.scatter_steps,
+            RAY_EXACT_LIGHTS: d.exact_lights,
+            RAY_LIGHT_CANDIDATES: d.light_candidates,
+        };
+        this.chainPending = true;
     }
 
     /**
@@ -844,6 +871,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         if (rays !== undefined) {
             // As luzes nos acertos: o pool existe mesmo sem nenhuma luz na cena (só emissores ou só o céu).
             this.resources.ensurePool(Light.schema);
+            this.syncBudget(c, refraction);
             this.syncPaths(c);
             this.syncWave(c, rays);
             this.prepareChain(c);
@@ -1035,7 +1063,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         const b = this.paths;
         if (!this.chainPending || b === undefined) return;
         this.chainPending = false;
-        const constants = { REFRACTION_CHAIN_PIXELS: b.pixels };
+        const constants = { REFRACTION_CHAIN_PIXELS: b.pixels, ...this.budget };
         for (const k of CHAIN_KERNELS) {
             c.prepare({
                 ...compute(this.chainId(b, k), refractionChain, `refraction_chain_${k}_main`),

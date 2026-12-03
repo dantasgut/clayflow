@@ -5,8 +5,10 @@
 // fim, a luz da escolhida vezes `light_choice_scale`.
 // Requer: NONE, random.
 
-const RAY_EXACT_LIGHTS: u32 = 8u;
-const RAY_LIGHT_CANDIDATES: u32 = 8u;
+// Os dois tetos vêm do perfil do renderizador (`transport.exactLights`, `transport.lightCandidates`; spec 042, T068),
+// na preparação de cada kernel; os valores aqui são os do perfil alto.
+override RAY_EXACT_LIGHTS: u32 = 8u;
+override RAY_LIGHT_CANDIDATES: u32 = 8u;
 
 /** O estado da escolha: a luz escolhida até aqui e o peso dela, a soma dos pesos e o do sorteio. */
 struct LightChoice {

@@ -13,6 +13,8 @@ import { SHADOW_MAX_LEVELS, ShadowMap, shadowTableWords } from '../../scene/Shad
 import { shadowViewsByEvent } from '../../scene/shadowCaster';
 import { DirectionalLight } from '../../scene/DirectionalLight';
 import { NONE } from '../../../scene/shaders/engineConstants';
+import { TRANSPORT_BUDGET } from '../../scene/transportBudget';
+import { CloudLayer } from '../../media/clouds/CloudLayer';
 
 describe('Renderer (spec 039, FR-010)', () => {
     it('padrão: perfil alto com os valores de hoje (16 interfaces, 65 536 fótons, cáusticas ligadas)', () => {
@@ -135,8 +137,89 @@ describe('Renderer (spec 039, FR-010)', () => {
         expect(one.data.screenRays).toBe(GI_QUALITY.medium.screenRays);
     });
 
+    it('os três perfis trazem os rebatimentos, as cascatas, o espaçamento e a coleta na tela de antes (spec 042, T067)', () => {
+        for (const profile of ['high', 'medium', 'low'] as const)
+            expect(RENDER_PROFILES[profile].globalIllumination).toMatchObject({
+                bounces: 3,
+                cascades: 3,
+                probeSpacing: 1,
+                screenGather: true,
+            });
+        const r = new Renderer({ profile: 'low' });
+        expect(r.globalIllumination).toMatchObject({
+            bounces: 3,
+            cascades: 3,
+            probeSpacing: 1,
+            screenGather: true,
+        });
+    });
+
+    it('os orçamentos do transporte: os de antes nos três perfis, levados à refração, à luz global e às nuvens; inválidos recusados (spec 042, T068)', () => {
+        // Arrange
+        for (const profile of ['high', 'medium', 'low'] as const)
+            expect(RENDER_PROFILES[profile].transport).toEqual({
+                pathSlots: 8,
+                exactLights: 8,
+                lightCandidates: 8,
+                scatterSteps: 4,
+                scatterSamples: 1,
+            });
+        const r = new Renderer();
+        const gi = new GlobalIllumination();
+        const clouds = new CloudLayer();
+        r.adopt(gi);
+        r.adopt(clouds);
+        expect({ ...r.transport }).toEqual(TRANSPORT_BUDGET);
+
+        // Act
+        r.transport.pathSlots = 6;
+        r.transport.scatterSteps = 2;
+        r.transport.exactLights = 4;
+        r.transport.lightCandidates = 16;
+        r.transport.scatterSamples = 2;
+
+        // Assert
+        expect(r.refractionResource.data).toMatchObject({
+            path_slots: 6,
+            scatter_steps: 2,
+            exact_lights: 4,
+            light_candidates: 16,
+        });
+        expect(gi.data).toMatchObject({ scatterSamples: 2, exactLights: 4, lightCandidates: 16 });
+        expect(clouds.data).toMatchObject({ exactLights: 4, lightCandidates: 16 });
+        // Fora do intervalo: recusado, o anterior fica (as vagas vão de 5 às 8 do registro guardado por pixel).
+        expect(() => {
+            r.transport.pathSlots = 4;
+        }).toThrow(RangeError);
+        expect(() => {
+            r.transport.pathSlots = 9;
+        }).toThrow(RangeError);
+        expect(() => {
+            r.transport.lightCandidates = 0;
+        }).toThrow(RangeError);
+        expect(() => {
+            r.transport.scatterSamples = 1.5;
+        }).toThrow(RangeError);
+        expect(r.transport.pathSlots).toBe(6);
+        expect(r.refractionResource.data.path_slots).toBe(6);
+        // O perfil repõe os dele.
+        r.profile = 'medium';
+        expect({ ...r.transport }).toEqual(TRANSPORT_BUDGET);
+        expect(gi.data.lightCandidates).toBe(8);
+    });
+
     it('valores inválidos da luz global, da névoa e da sombra recusados sem mudar o anterior', () => {
         const r = new Renderer();
+        expect(() => {
+            r.globalIllumination.bounces = 9;
+        }).toThrow(RangeError);
+        expect(() => {
+            r.globalIllumination.cascades = 0;
+        }).toThrow(RangeError);
+        expect(() => {
+            r.globalIllumination.probeSpacing = 0;
+        }).toThrow(RangeError);
+        expect(r.globalIllumination).toMatchObject({ bounces: 3, cascades: 3, probeSpacing: 1 });
         expect(() => {
             r.globalIllumination.raysPerProbe = 100;
         }).toThrow(RangeError);

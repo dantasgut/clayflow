@@ -423,7 +423,13 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
             });
         }
         const variant = multisampled ? 'ms' : '1';
-        const marchId = `cloud_march:${variant}`;
+        // Os orçamentos do transporte (spec 042, T068), constantes de preparação da marcha e das amostras de luz: outros
+        // kernels quando mudam.
+        const lights = {
+            RAY_EXACT_LIGHTS: cloud.data.exactLights,
+            RAY_LIGHT_CANDIDATES: cloud.data.lightCandidates,
+        };
+        const marchId = `cloud_march:${variant}:${lights.RAY_EXACT_LIGHTS}.${lights.RAY_LIGHT_CANDIDATES}`;
         // Com o tempo (R19), a reconstrução reprojeta pelo vento do quadrado do tempo no ponto da nuvem (o estado do tempo
         // anda com ele); sem, pelo vento uniforme da camada.
         const weather = cloud.weather !== undefined;
@@ -449,6 +455,7 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
                 role: 'compute',
                 shader: multisampled ? cloudMarchKernel.multisampled : cloudMarchKernel.single,
                 entryPoints: ['cloud_march_main'],
+                constants: lights,
             });
             c.prepare({
                 id: this.light,
@@ -457,6 +464,7 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
                     ? cloudLightSamplesKernel.multisampled
                     : cloudLightSamplesKernel.single,
                 entryPoints: ['cloud_light_samples_main'],
+                constants: lights,
             });
             c.prepare({
                 id: this.compose,
