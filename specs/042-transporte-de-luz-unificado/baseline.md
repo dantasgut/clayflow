@@ -200,3 +200,27 @@ da 042).
   raios raros que batem no teto colado à lâmpada trazem muita luz: a cena parada soma centenas de quadros e os tem, a
   cena com a luz andando quase nunca, e os dois blocos saem 2 a 3 % abaixo em toda variação (com e sem a peça, com um
   ou três rebatimentos, com e sem as sondas extras). PENDENCIAS, L11.
+- **Os pontos de luz refletida** (`emitters_build.wgsl`, `emitters_reflected_main`; 2026-12-04): a causa do item (2)
+  acima, confirmada baixando a lâmpada do `lights-turning` de 20 cm para 60 cm do teto — o caso passou (pior região
+  1,0–1,3 %), o ruído por pixel caiu de 6,4 % para 3,3 % e a diferença entre duas cenas paradas iguais de 1,1 % para
+  0,1 %. O conserto: a cada quadro, 256 raios saem das fontes pontuais, de foco e esféricas com sombra; o primeiro
+  acerto de cada um vira um ponto de luz com a luz da fonte que a superfície reflete ali, e as sondas de tela e as
+  células do cache o juntam pelo caminho das superfícies emissoras (`emitter_gather`, com raio de sombra). Para não
+  contar duas vezes, a luz direta dessas fontes no acerto de um raio de sonda leva só a parte que não cabe aos pontos
+  (`light_source_ray_part`: a mesma conta dos dois lados, pela distância do acerto à fonte e à origem do raio). As
+  fontes de área em retângulo ou disco ficam fora (a luz delas de perto não é a do centro) e as sem sombra também.
+  Com a luz mudando, o raio guardado de uma sonda lembra o ponto de luz que escolheu, e o motor lança de novo das
+  fontes os raios daquele quadro (`emitters_then_main`) para recalculá-lo com a luz de agora — sem isso a luz dos
+  pontos entrava atrasada (em blocos de 32 px, 3,2 % de erro, uma parede acima e a outra abaixo).
+  Medido no `lights-turning`, em três execuções: pior região 2,2 a 2,6 % (limite 3 %: **passa**; antes 6,3–6,9 %), erro
+  médio por região 1,2 % (antes 2,0 %), ruído por pixel 3,4 % (antes 7,8 %), duas cenas paradas iguais a 0,2 %. O
+  `response` 98 a 101 % do convergido em 0,25 s; `stability`, `moving`, `cornell` e `budget` passam. No `budget` (só o
+  sol, que não lança pontos) os kernels ficam em 19,8 / 6,3 / 4,1 ms nos três perfis, contra 18,4 / 6,1 / 4,0 de antes,
+  dentro da variação da medida; o custo numa cena com fontes pontuais (um raio de sombra a mais por raio de sonda) não
+  foi medido.
+  O que foi medido e retirado: a mesma medida da mudança nas células do cache e a média da medida entre sondas
+  vizinhas (registro `6a2901d2`). Antes dos pontos de luz baixavam o ruído por pixel de 7,8 % para 6,4 %; com eles não
+  mudam o ruído e pioram o erro por região (médio 1,2 % contra 0,9–1,0 % sem elas, com a mesma memória). A memória da
+  medida ficou em 0,7 (`GI_RESPONSE_SHIFTED`): com 0,8 a pior região chegava a 3,5 %, com 0,9 a 3,8 % — o erro cresce
+  com a memória onde a luz está chegando, junto às quinas; a causa não foi achada (com a luz parada e a medida ligada à
+  força não há desvio).
