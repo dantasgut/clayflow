@@ -328,8 +328,10 @@ fn refraction_chain_hit_one(j: u32) {
     // A largura do cone no acerto: a amostra cobre o bloco 2 × 2 do pixel (o ângulo dele vezes dois, pelo caminho desde a
     // câmera; aberto pelas lentes de água no caminho, `refraction_chain_follow_one`) — o material se filtra nela.
     let width = 2.0 * refraction_paths[s].spread * max(refraction_paths[s].travelled + hit.t, 0.0);
-    // A direção do raio na carga e o estado do sorteio na etiqueta: a luz do ponto opaco (`refraction_chain_light_main`).
-    refraction_wave_put(2u * j, hit, time.simulated, width, vec4f(dir, 0.0));
+    // A direção do raio e a fração do pixel que a vaga carrega (o maior canal do peso) na carga, e o estado do sorteio na
+    // etiqueta: a luz do ponto opaco (`refraction_chain_light_main`).
+    let weight = refraction_paths[s].weight;
+    refraction_wave_put(2u * j, hit, time.simulated, width, vec4f(dir, max(weight.x, max(weight.y, weight.z))));
     ray_wave_tag(2u * j, refraction_paths[s].state);
     let other = refraction_coincident(origin, dir, hit);
     refraction_paths[s].other_instance = other.instance;
@@ -364,7 +366,7 @@ fn refraction_chain_light_one(i: u32) {
         var hit = ray_miss();
         hit.position = h.position;
         hit.normal = h.normal;
-        lit = refraction_shade(c, hit, -h.payload.xyz, state);
+        lit = refraction_shade(c, hit, -h.payload.xyz, state, h.payload.w);
     }
     ray_wave_entries[i].hit.payload = lit;
 }
@@ -1229,8 +1231,9 @@ fn refraction_chain_relight_put_main(@builtin(global_invocation_id) gid: vec3u, 
                 continue;
             }
             let hit = RayHit(0.0, e.instance, e.primitive, NONE, vec2f(0.0), 1.0, e.position, e.normal, vec2f(0.0));
-            // A direção do raio na carga e o estado do sorteio na etiqueta, como no traçado.
-            refraction_wave_put(j, hit, time.simulated, e.width, vec4f(e.dir, 0.0));
+            // A direção do raio e a fração do pixel na carga e o estado do sorteio na etiqueta, como no traçado.
+            refraction_wave_put(j, hit, time.simulated, e.width,
+                vec4f(e.dir, max(e.weight.x, max(e.weight.y, e.weight.z))));
             ray_wave_tag(j, pcg_hash(refraction_seed(refraction_ends_pixel(at), time.frame) ^ (k * 0x9e3779b9u)));
         }
     }

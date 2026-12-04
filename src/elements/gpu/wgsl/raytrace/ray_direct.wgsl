@@ -1,6 +1,7 @@
 // Luz direta num ponto atingido por um raio (spec 033 R2, comum na spec 034): a luz que chega de cada fonte do pool
 // — pela área dela (spec 042: `light_source_point`, um ponto da fonte por amostra, com o raio de sombra até ele; a de
-// área com `RAY_SOURCE_SAMPLES` amostras, uma por célula de uma grade 2 × 2 da fonte) —, o meio que ela atravessa (`light_transmission`: a atmosfera para o sol, a água) e a sombra pela
+// área larga, num ponto que pesa no pixel, com `RAY_SOURCE_SAMPLES` amostras, uma por célula de uma grade 2 × 2 da
+// fonte: `ray_light_samples`) —, o meio que ela atravessa (`light_transmission`: a atmosfera para o sol, a água) e a sombra pela
 // estrutura de raios (não pelo mapa de sombra: o ponto pode estar fora da vista). Até `RAY_EXACT_LIGHTS` luzes, todas;
 // acima, uma escolhida pela regra comum (`light_choose`), com o peso da resposta sem sombra. Os slots liberados do pool `Light` são
 // zerados (intensidade 0): sem o bitset de vivos, uma ligação de storage a menos. Quem consome: a iluminação global e a
@@ -12,11 +13,23 @@
 
 /** Amostras de uma fonte de área por acerto (uma por célula de uma grade 2 × 2 dela). */
 const RAY_SOURCE_SAMPLES: u32 = 4u;
+/**
+ * O ângulo sólido (sr) a partir do qual a fonte de área leva a grade: abaixo dele a penumbra é estreita (um disco de
+ * 3° de raio) e um ponto sorteado por quadro basta, como no disco do sol.
+ */
+const RAY_SOURCE_WIDE: f32 = 0.01;
+/** A fração do pixel que o ponto carrega a partir da qual a fonte larga leva a grade; abaixo, um ponto sorteado. */
+const RAY_SOURCE_SHARE: f32 = 0.25;
 
-/** Amostras da fonte `light` por acerto: as da grade na de área; uma nas outras (o ponto delas, ou o do cone do disco). */
-fn ray_light_samples(light: Light) -> u32 {
-    return select(1u, RAY_SOURCE_SAMPLES,
-        light.kind == 3u && light_source_shape(light) != LIGHT_SHAPE_NONE && light.source.x > 0.0);
+/**
+ * Amostras da fonte `light` no ponto `p`, que carrega a fração `share` do pixel de quem traça: as da grade na de área
+ * larga vista de `p` quando o ponto pesa no pixel; uma nas outras (o ponto delas, ou o do cone do disco) — os raios de
+ * sombra na proporção do que mudam na imagem. Com uma amostra, a média dos quadros segue a fração da fonte que se vê.
+ */
+fn ray_light_samples(light: Light, p: vec3f, share: f32) -> u32 {
+    if (light.kind != 3u || light_source_shape(light) == LIGHT_SHAPE_NONE || light.source.x <= 0.0) { return 1u; }
+    if (share < RAY_SOURCE_SHARE || light_source_solid_angle(light, p) < RAY_SOURCE_WIDE) { return 1u; }
+    return RAY_SOURCE_SAMPLES;
 }
 
 /**
@@ -25,11 +38,11 @@ fn ray_light_samples(light: Light) -> u32 {
  * bloqueio parado, a luz segue tapada quando ela se move, e a marca não faz falta). A marca mede a mudança pela luz
  * tapada, não pela que sobra: a sombra que passa num ponto também iluminado por outro caminho muda o pixel na medida da
  * luz que ela tira. A fonte é amostrada pela área (`seed` dá o deslocamento das amostras): a média das amostras, cada
- * uma com o raio de sombra até o ponto dela.
+ * uma com o raio de sombra até o ponto dela. `share` é a fração do pixel que o ponto carrega (`ray_light_samples`).
  */
-fn ray_light_response(c: Closure, i: u32, p: vec3f, n: vec3f, v: vec3f, shadow: bool, seed: u32) -> vec4f {
+fn ray_light_response(c: Closure, i: u32, p: vec3f, n: vec3f, v: vec3f, shadow: bool, seed: u32, share: f32) -> vec4f {
     let light = lights[i];
-    let samples = ray_light_samples(light);
+    let samples = ray_light_samples(light, p, share);
     let h = pcg_hash(seed ^ (i * 0x9E3779B9u));
     let turn = vec2f(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
     let transmission = light_transmission(i, p);
@@ -61,23 +74,26 @@ fn ray_light_response(c: Closure, i: u32, p: vec3f, n: vec3f, v: vec3f, shadow: 
 
 /** Luz direta refletida para `v` pelas `used` primeiras posições do pool de luzes, com sombra. */
 fn ray_direct(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32) -> vec3f {
-    return ray_direct_marked(c, p, n, v, used, seed).xyz;
+    return ray_direct_marked(c, p, n, v, used, seed, 1.0).xyz;
 }
 
-/** A luz direta (rgb) e, no w, a luminância da luz tapada por instâncias que se moveram. */
-fn ray_direct_marked(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32) -> vec4f {
+/**
+ * A luz direta (rgb) e, no w, a luminância da luz tapada por instâncias que se moveram; `share` é a fração do pixel
+ * que o ponto carrega (1 para quem não a tem).
+ */
+fn ray_direct_marked(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32, share: f32) -> vec4f {
     // A luz das fontes mais a que chegou por caminhos especulares (as cáusticas, spec 034 T067c).
-    return ray_direct_lights(c, p, n, v, used, seed) + vec4f(scene_caustic_lighting(c, p, n, v), 0.0);
+    return ray_direct_lights(c, p, n, v, used, seed, share) + vec4f(scene_caustic_lighting(c, p, n, v), 0.0);
 }
 
 /** A luz direta das fontes do pool (rgb) e, no w, a luminância da luz tapada por instâncias que se moveram. */
-fn ray_direct_lights(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32) -> vec4f {
+fn ray_direct_lights(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32, share: f32) -> vec4f {
     // Os slots usados do pool (não a capacidade do buffer, que tem a folga do crescimento).
     let count = min(min(used, arrayLength(&lights)), LIGHT_LIMIT);
     if (count <= RAY_EXACT_LIGHTS) {
         var sum = vec4f(0.0);
         for (var i = 0u; i < count; i++) {
-            let r = ray_light_response(c, i, p, n, v, true, seed);
+            let r = ray_light_response(c, i, p, n, v, true, seed, share);
             sum += r;
         }
         return sum;
@@ -86,11 +102,11 @@ fn ray_direct_lights(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: 
     var choice = light_choice_begin(seed, count);
     for (var k = 0u; k < RAY_LIGHT_CANDIDATES; k++) {
         let i = light_choice_candidate(&choice, k);
-        light_choice_offer(&choice, i, luminance(ray_light_response(c, i, p, n, v, false, seed).xyz));
+        light_choice_offer(&choice, i, luminance(ray_light_response(c, i, p, n, v, false, seed, share).xyz));
     }
     let scale = light_choice_scale(choice);
     if (scale <= 0.0) { return vec4f(0.0); }
     // As mesmas amostras da fonte do peso (a semente é a do ponto): a razão entre a resposta com sombra e o peso só
     // leva a sombra.
-    return ray_light_response(c, choice.light, p, n, v, true, seed) * scale;
+    return ray_light_response(c, choice.light, p, n, v, true, seed, share) * scale;
 }

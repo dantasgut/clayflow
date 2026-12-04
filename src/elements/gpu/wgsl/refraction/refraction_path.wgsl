@@ -89,10 +89,11 @@ fn refraction_takes_interface(c: Closure, state: ptr<function, u32>) -> bool {
 /**
  * Luz que sai de um ponto opaco atingido para quem vê de `v` (rgb); no w, a luminância da luz que instâncias que se
  * moveram tapam nele (a luz do ponto muda sem que o ponto mude: a marca de movimento vale para ele, na medida dessa luz).
+ * `share` é a fração do pixel que o caminho carrega até o ponto (o maior canal do peso dele).
  */
-fn refraction_shade(c: Closure, hit: RayHit, v: vec3f, seed: u32) -> vec4f {
+fn refraction_shade(c: Closure, hit: RayHit, v: vec3f, seed: u32, share: f32) -> vec4f {
     let n = select(hit.normal, -hit.normal, dot(hit.normal, v) < 0.0);
-    let direct = ray_direct_marked(c, hit.position, n, v, refraction.light_count, seed);
+    let direct = ray_direct_marked(c, hit.position, n, v, refraction.light_count, seed, share);
     // A luz ambiente sem oclusão (`scene_ambient_lighting`: o hemisfério, o céu sem a iluminação global), como no desenho.
     let ambient = scene_ambient_lighting(c, hit.position, n, v);
     return vec4f(closure_emitted(c, n, v) + direct.xyz + ambient + scene_indirect_lighting(c, hit.position, n, v),
@@ -248,7 +249,7 @@ fn refraction_direct_sources(p: vec3f, nf: vec3f, ns: vec3f, v: vec3f, alpha: f3
         if (light_source_shape(light) == LIGHT_SHAPE_NONE || light.source.x <= 0.0) { continue; }
         let weight = light_source_weight(light_source_solid_angle(light, p), lobe);
         if (weight <= 0.0) { continue; }
-        let samples = ray_light_samples(light);
+        let samples = ray_light_samples(light, p, 1.0);
         let h0 = pcg_hash(seed ^ (i * 0x9E3779B9u));
         let turn = vec2f(f32(h0 & 0xFFFFu), f32(h0 >> 16u)) / 65536.0;
         let through = light_transmission(i, p);
