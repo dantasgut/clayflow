@@ -186,3 +186,17 @@ da 042).
   mesmo 0,15 %, porque o caso mede com 240 quadros acumulados.
 - **`globalIllumination` `lights-turning`**: 4,6 a 5,8 % entre execuções (limite 3 %), sem mudança — as duas tentativas
   da T051 seguem sendo o que há.
+- **Os acertos guardados das sondas de tela** (`gi_screen_kept.wgsl`, 2026-12-04): com uma luz mudando e a cena
+  parada, cada sonda de tela recalcula a luz direta nos pontos onde os raios dela bateram da última vez e soma a
+  diferença ao histórico, em vez de encurtá-lo. Medido no `lights-turning`, em três execuções de cada, contra a cena
+  parada: o erro médio por região de 2,2 % para 2,0 %; a pior região de 6,7–8,4 % (o caso sem a peça, medido no dia)
+  para 6,3–6,9 % (limite 3 %: segue falhando); com um rebatimento só, o ruído por pixel de 14 % para 9 % (o piso,
+  entre duas cenas paradas, é 1,7 %). O `response` (a luz que acende) de 98,9 % para 99,8 % do convergido em 0,25 s. `stability`,
+  `moving`, `cornell` e `budget` passam; no `budget` o tempo dos kernels com a peça recalculando todo quadro sobe de
+  6,0–6,8 para 7,2 ms no perfil médio e de 18–23 para 25 ms no alto (relógio de parede, varia com a máquina); com as
+  luzes paradas a diferença não se mede.
+  O que sobra, medido: (1) a luz do segundo rebatimento em diante vem do cache nas superfícies, que continua com
+  memória curta — com a diferença de todas as gerações o erro médio foi para 1,9 % e o pior caso não melhorou; (2) os
+  raios raros que batem no teto colado à lâmpada trazem muita luz: a cena parada soma centenas de quadros e os tem, a
+  cena com a luz andando quase nunca, e os dois blocos saem 2 a 3 % abaixo em toda variação (com e sem a peça, com um
+  ou três rebatimentos, com e sem as sondas extras). PENDENCIAS, L11.
