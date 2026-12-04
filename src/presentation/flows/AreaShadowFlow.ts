@@ -41,6 +41,7 @@ export interface AreaShadowSlots extends SlotMap {
     readonly areaShadow: SingletonSlot<true>;
     /** A média no tempo e o ponto com os quadros (canais temporais, spec 037). */
     readonly areaShadowAccumulated: ChannelSlot<true>;
+    readonly areaShadowAccumulatedB: ChannelSlot<true>;
     readonly areaShadowHistory: ChannelSlot<true>;
     /** O estado das fontes da cena (spec 042): a mudança de cada luz, lida na média temporal. */
     readonly lightState: ChannelSlot<false>;
@@ -215,6 +216,7 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
         run('AreaShadowFlow.temporal', temporal);
         // O que o quadro seguinte lê como histórico: a média sem o filtro espacial e o ponto com os quadros.
         bound.slots.areaShadowAccumulated?.written();
+        bound.slots.areaShadowAccumulatedB?.written();
         bound.slots.areaShadowHistory?.written();
         run('AreaShadowFlow.atrous_a', atrousA);
         run('AreaShadowFlow.atrous_b', atrousB);
@@ -250,13 +252,18 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
             this.resources.ensureAllocated(shadow, id);
         const view = (r: Resource, id: string): BindingSource | undefined =>
             this.resources.textureViewOf(r, id);
-        const [traced, point, work, output] = AREA_SHADOW_TARGETS.map((id) => view(shadow, id));
+        const [traced, point, work, output, tracedB, workB, outputB] = AREA_SHADOW_TARGETS.map(
+            (id) => view(shadow, id),
+        );
         const params = this.resources.bufferOf(this.work, PARAMS);
         if (
             traced === undefined
             || point === undefined
             || work === undefined
             || output === undefined
+            || tracedB === undefined
+            || workB === undefined
+            || outputB === undefined
             || params === undefined
         ) {
             // Os alvos ainda por alocar: tenta de novo no próximo quadro.
@@ -266,6 +273,7 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
         const size = this.resources.textureOf(shadow, 'traced');
         if (
             s.areaShadowAccumulated === undefined
+            || s.areaShadowAccumulatedB === undefined
             || s.areaShadowHistory === undefined
             || size === undefined
         ) {
@@ -283,13 +291,25 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
                 _pad2: 0,
                 _pad0: 0,
                 lights: [0, 1, 2, 3].map((k) => lightSlots[k] ?? 0),
+                lights_b: [4, 5, 6, 7].map((k) => lightSlots[k] ?? 0),
                 // Os quadros da média; os da luz que muda e por quantos quadros depois (a mudança de cada luz é lida na
                 // GPU, do estado das fontes: `area_shadow_temporal.wgsl`).
                 history: [shadow.data.history_max, MOVING_HISTORY, MOVING_FRAMES, 0],
             }),
         );
         const multisampled = (depth.texture.sampleCount ?? 1) > 1;
-        const sources = [depth.view, params, traced, point, work, output, multisampled];
+        const sources = [
+            depth.view,
+            params,
+            traced,
+            point,
+            work,
+            output,
+            tracedB,
+            workB,
+            outputB,
+            multisampled,
+        ];
         if (sources.some((v, k) => v !== this.bound[k])) {
             c.bind(
                 new Map<WgslResource, BindingSource>([
@@ -302,6 +322,11 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
                     [R.workOut, work],
                     [R.work, work],
                     [R.outputOut, output],
+                    [R.tracedOutB, tracedB],
+                    [R.tracedB, tracedB],
+                    [R.workOutB, workB],
+                    [R.workB, workB],
+                    [R.outputOutB, outputB],
                 ]),
             );
             this.bound = sources;

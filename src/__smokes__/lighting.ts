@@ -1166,12 +1166,13 @@ async function caseRectShadow(): Promise<void> {
     const edge = 0.4;
     const screenY = 0.6;
     /**
-     * `over`: quatro luzes de área com sombra (quase apagadas, longe) entram antes e ocupam os canais do filtro — a luz
-     * medida fica além do teto e a sombra dela é a de um raio por pixel e por quadro; devolve a média de `frames` quadros.
+     * `over`: luzes de área com sombra (quase apagadas, longe) que entram antes e ocupam canais do filtro — com quatro,
+     * a luz medida fica no segundo jogo de alvos; com oito, além do teto, e a sombra dela é a de um raio por pixel e por
+     * quadro. Devolve a média de `frames` quadros.
      */
     const shot = async (
         castShadow: boolean,
-        over = false,
+        over = 0,
         frames = 1,
         wire = false,
         sprites = false,
@@ -1180,18 +1181,17 @@ async function caseRectShadow(): Promise<void> {
         noAmbient(app);
         topCamera(app, height);
         diffusePlane(app);
-        if (over)
-            for (let k = 0; k < 4; k++)
-                app.world.insert(
-                    new RectLight({
-                        position: [50 + k, 30, 50, 1],
-                        direction: [0, -1, 0, 0],
-                        right: [1, 0, 0],
-                        size: [0.1, 0.1],
-                        intensity: 1e-6,
-                        castShadow: true,
-                    }),
-                );
+        for (let k = 0; k < over; k++)
+            app.world.insert(
+                new RectLight({
+                    position: [50 + k, 30, 50, 1],
+                    direction: [0, -1, 0, 0],
+                    right: [1, 0, 0],
+                    size: [0.1, 0.1],
+                    intensity: 1e-6,
+                    castShadow: true,
+                }),
+            );
         // O anteparo: uma placa fina com a borda em x = `edge`. `wire`: desenhada em arame com `castsShadow` — tapa a
         // luz como a placa cheia (spec 042, T084: nos raios de sombra também).
         const plate = wire
@@ -1251,9 +1251,10 @@ async function caseRectShadow(): Promise<void> {
     };
     const lit = await shot(false);
     const shadowed = await shot(true);
-    const beyond = await shot(true, true, 48);
-    const wired = await shot(true, false, 1, true);
-    const dotted = await shot(true, false, 1, false, true);
+    const second = await shot(true, 4);
+    const beyond = await shot(true, 8, 48);
+    const wired = await shot(true, 0, 1, true);
+    const dotted = await shot(true, 0, 1, false, true);
     const row = Math.floor(H / 2);
     let worst = 0;
     let at = 0;
@@ -1297,6 +1298,25 @@ async function caseRectShadow(): Promise<void> {
     check(
         worst <= 0.05,
         `rect-shadow: a fração visível difere ${(100 * worst).toFixed(2)} % da referência em x = ${at.toFixed(2)} m (≤ 5 %)`,
+    );
+    // A luz no segundo jogo de alvos do filtro (a quinta com sombra): a mesma penumbra da que fica no primeiro.
+    let worstSecond = 0;
+    for (let px = 0; px < W; px++) {
+        const x = topWorldX(px, height, W, H);
+        if (x < edge + 0.03 || x > 1.15) continue;
+        const base = hdrAt(lit, px, row)[0];
+        if (base <= 1e-6) continue;
+        worstSecond = Math.max(
+            worstSecond,
+            Math.abs(hdrAt(second, px, row)[0] - hdrAt(shadowed, px, row)[0]) / base,
+        );
+    }
+    log(
+        `rect-shadow: a quinta luz com sombra (o segundo jogo de alvos) — a fração visível difere até ${(100 * worstSecond).toFixed(2)} % da da primeira`,
+    );
+    check(
+        worstSecond <= 0.03,
+        `rect-shadow: a sombra da quinta luz difere ${(100 * worstSecond).toFixed(2)} % da da primeira (≤ 3 %)`,
     );
     // A luz além do teto de canais (spec 042): a mesma penumbra, por um raio por pixel e por quadro — a média de 48
     // quadros e de faixas de 12 pixels contra a sombra filtrada da mesma luz.

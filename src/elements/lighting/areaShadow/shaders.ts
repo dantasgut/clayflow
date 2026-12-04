@@ -37,6 +37,8 @@ export const AreaShadowParamsSchema = new StructSchema(
         _pad2: FieldType.u32,
         _pad0: FieldType.u32,
         lights: FieldType.vec4u,
+        /** As luzes do segundo jogo de alvos (da quinta à oitava). */
+        lights_b: FieldType.vec4u,
         history: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
@@ -45,6 +47,7 @@ export const AreaShadowParamsSchema = new StructSchema(
 /** Os canais temporais da sombra das luzes de área (spec 037): a média e o ponto com os quadros. */
 export const areaShadowSlots = Object.freeze({
     areaShadowAccumulated: slot.channel(AreaShadowSchema, 'accumulated', { optional: true }),
+    areaShadowAccumulatedB: slot.channel(AreaShadowSchema, 'accumulated_b', { optional: true }),
     areaShadowHistory: slot.channel(AreaShadowSchema, 'history', { optional: true }),
 });
 
@@ -114,6 +117,20 @@ export const areaShadowResources = Object.freeze({
     workOut: write('as_work_out', AREA_SHADOW_FORMAT),
     work: read('as_work'),
     outputOut: write('as_output_out', AREA_SHADOW_FORMAT),
+    // O segundo jogo (as luzes além da quarta).
+    tracedOutB: write('as_traced_b_out', AREA_SHADOW_FORMAT),
+    tracedB: read('as_traced_b'),
+    accumulatedPrevB: series('as_accumulated_b_prev', 'areaShadowAccumulatedB', 1),
+    accumulatedOutB: series(
+        'as_accumulated_b_out',
+        'areaShadowAccumulatedB',
+        0,
+        AREA_SHADOW_FORMAT,
+    ),
+    accumulatedNowB: series('as_accumulated_b_now', 'areaShadowAccumulatedB', 0),
+    workOutB: write('as_work_b_out', AREA_SHADOW_FORMAT),
+    workB: read('as_work_b'),
+    outputOutB: write('as_output_b_out', AREA_SHADOW_FORMAT),
 });
 
 const R = areaShadowResources;
@@ -141,6 +158,7 @@ const traceOf = (multisampled: boolean) =>
             R.params,
             depthOf(multisampled),
             R.tracedOut,
+            R.tracedOutB,
             R.pointOut,
         ],
         structs: [AreaShadowParamsSchema, Camera.matricesSchema, Light.schema],
@@ -171,18 +189,23 @@ export const areaShadow = Object.freeze({
             R.historyPrev,
             R.accumulatedOut,
             R.historyOut,
+            R.tracedB,
+            R.accumulatedPrevB,
+            R.accumulatedOutB,
         ],
         structs: [AreaShadowParamsSchema, Camera.matricesSchema],
     }),
     atrousA: wgslModule({
         name: 'area_shadow_atrous_a',
         source: areaShadowAtrousASource,
-        requires: [filter, R.accumulatedNow, R.workOut],
+        requires: [filter, R.params, R.accumulatedNow, R.workOut, R.accumulatedNowB, R.workOutB],
+        structs: [AreaShadowParamsSchema],
     }),
     atrousB: wgslModule({
         name: 'area_shadow_atrous_b',
         source: areaShadowAtrousBSource,
-        requires: [filter, R.work, R.outputOut],
+        requires: [filter, R.params, R.work, R.outputOut, R.workB, R.outputOutB],
+        structs: [AreaShadowParamsSchema],
     }),
 });
 
@@ -215,6 +238,7 @@ export const areaShadowRead = wgslModule({
             provider: { consumer: 'AreaShadow.params' },
         }),
         consumed('area_shadow_output', 'output'),
+        consumed('area_shadow_output_b', 'output_b'),
         consumed('area_shadow_point', 'point'),
     ],
     structs: [AreaShadowSchema],

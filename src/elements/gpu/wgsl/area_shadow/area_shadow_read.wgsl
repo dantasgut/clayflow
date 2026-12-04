@@ -7,7 +7,7 @@
 // centro dela). A luz sem canal do filtro (o canal em `source.w`: 0), 1 — a de área com sombra pedida que ficou além do
 // teto de canais tem a sombra por raio do `RayShadow` (spec 042, T084; `light_ray_shadow.wgsl`).
 // Requer: view_space, random, time, cameras, lights, light_source_point, ray_scene, area_shadow, area_shadow_output,
-// area_shadow_point.
+// area_shadow_output_b, area_shadow_point.
 
 fn light_visibility(light: u32, p: vec3f, n: vec3f) -> f32 {
     let emitter = lights[light];
@@ -33,7 +33,10 @@ fn light_visibility(light: u32, p: vec3f, n: vec3f) -> f32 {
             if (abs(dot(d, n)) > 0.01 * far + 1.0e-4 || length(d) > 0.05 * far + 1.0e-3) { continue; }
             let w2 = mix(vec2f(1.0) - f, f, vec2f(o));
             let w = w2.x * w2.y + 1.0e-4;
-            sum += w * textureLoad(area_shadow_output, t, 0)[channel];
+            // As quatro primeiras luzes no primeiro jogo de alvos; as outras no segundo.
+            var seen = textureLoad(area_shadow_output, t, 0);
+            if (channel >= 4u) { seen = textureLoad(area_shadow_output_b, t, 0); }
+            sum += w * seen[channel & 3u];
             weight += w;
         }
     }

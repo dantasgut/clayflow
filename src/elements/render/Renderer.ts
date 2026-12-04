@@ -74,7 +74,10 @@ interface ProfileValues {
 export interface ShadowLimits {
     /** Vistas de sombra por páginas, no máximo (1 a 16). */
     readonly views: number;
-    /** Luzes de área com sombra, no máximo. */
+    /**
+     * Luzes de área com sombra filtrada, no máximo (até 8). Igual nos três perfis: a que passa do teto tem a sombra por
+     * um raio por pixel no desenho (spec 042, T084), mais cara que um canal do filtro em meia resolução.
+     */
     readonly areaLights: number;
     /** Páginas físicas por lado do atlas, no máximo (1 a 64). */
     readonly atlasPages: number;
@@ -116,7 +119,7 @@ export const RENDER_PROFILES: Readonly<Record<RenderProfile, ProfileValues>> = {
         // 64 páginas por lado (e não as 48 de partida da R9): medido no `sun-travel` de três luzes, 48² páginas não
         // bastam a três vistas de 4096² (cada uma pede de 750 a 1400) e a sombra em movimento deixa de bater com a
         // parada; com 64, quatro vistas têm cada uma as páginas de um nível, como no médio e no baixo.
-        shadows: { views: 16, areaLights: 4, atlasPages: 64 },
+        shadows: { views: 16, areaLights: 8, atlasPages: 64 },
         clouds: {
             steps: 128,
             lightSteps: 6,
@@ -144,7 +147,7 @@ export const RENDER_PROFILES: Readonly<Record<RenderProfile, ProfileValues>> = {
         froxels: [128, 72, 96],
         shadowResolution: 2048,
         penumbraSamples: 4,
-        shadows: { views: 8, areaLights: 2, atlasPages: 32 },
+        shadows: { views: 8, areaLights: 8, atlasPages: 32 },
         clouds: {
             steps: 64,
             lightSteps: 5,
@@ -172,7 +175,7 @@ export const RENDER_PROFILES: Readonly<Record<RenderProfile, ProfileValues>> = {
         froxels: [96, 54, 64],
         shadowResolution: 1024,
         penumbraSamples: 4,
-        shadows: { views: 4, areaLights: 1, atlasPages: 16 },
+        shadows: { views: 4, areaLights: 8, atlasPages: 16 },
         clouds: {
             steps: 48,
             lightSteps: 4,
