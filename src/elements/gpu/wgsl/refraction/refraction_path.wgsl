@@ -93,7 +93,7 @@ fn refraction_takes_interface(c: Closure, state: ptr<function, u32>) -> bool {
  */
 fn refraction_shade(c: Closure, hit: RayHit, v: vec3f, seed: u32, share: f32) -> vec4f {
     let n = select(hit.normal, -hit.normal, dot(hit.normal, v) < 0.0);
-    let direct = ray_direct_marked(c, hit.position, n, v, refraction.light_count, seed, share);
+    let direct = ray_direct_marked(c, hit.position, n, v, refraction.light_count, seed, share, vec2f(0.0));
     // A luz ambiente sem oclusão (`scene_ambient_lighting`: o hemisfério, o céu sem a iluminação global), como no desenho.
     let ambient = scene_ambient_lighting(c, hit.position, n, v);
     return vec4f(closure_emitted(c, n, v) + direct.xyz + ambient + scene_indirect_lighting(c, hit.position, n, v),

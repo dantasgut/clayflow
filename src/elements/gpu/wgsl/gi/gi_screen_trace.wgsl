@@ -200,10 +200,15 @@ fn gi_screen_kept_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(
     }
     let origin = gi_kept_origin(i);
     let ray = gi_kept_ray(at);
-    // Peso 0: conta na média sem luz, como no quadro em que foi lançado.
+    let point = gi_kept_gather_point(at);
+    // Peso 0: conta na média sem luz, como no quadro em que foi lançado (a origem juntou os pontos de luz).
     if (ray.w <= 0.0) {
         ray_wave_put_empty(w, vec4f(0.0, 0.0, 0.0, gi.tuning.w));
         gi_wave_scatter_put(w, origin, ray.xyz, 0.0);
+        if (gi.counts.y > 0u) {
+            gi_wave_scatter_kept(w, r.n0, NONE);
+            gi_wave_scatter_then(w, u32(point.x), point.y);
+        }
         return;
     }
     var hit = ray_miss();
@@ -212,6 +217,7 @@ fn gi_screen_kept_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(
     hit.bary = vec2f(bitcast<f32>(gi_screen_kept[at + 2u]), bitcast<f32>(gi_screen_kept[at + 3u]));
     hit.t = t;
     gi_screen_hit_put(w, r.n0, origin, ray.xyz, ray_scene_resolve(hit, origin, ray.xyz), true);
+    gi_wave_scatter_then(w, u32(point.x), point.y);
 }
 
 /** A luz que volta por um raio em cada geração (antes da das superfícies emissoras na origem) e se ele entra na média. */
@@ -223,10 +229,9 @@ struct GiScreenLight {
 /**
  * A luz de cada geração que volta pelo raio de direção `dir` e peso `weight` (cos / pdf) no índice `wi` da onda, pelo
  * acerto e pelo fechamento avaliado nela: no escape, o ambiente; no acerto, a luz direta e a emissão (g = 0) mais a luz
- * rebatida pela irradiância da geração g − 1 no ponto (`insert`: a célula do cache no ponto é criada se falta). A face
- * de trás fica fora (`counted` 0).
+ * rebatida pela irradiância da geração g − 1 no ponto. A face de trás fica fora (`counted` 0).
  */
-fn gi_screen_ray_light(wi: u32, dir: vec3f, weight: f32, bounces: u32, insert: bool) -> GiScreenLight {
+fn gi_screen_ray_light(wi: u32, dir: vec3f, weight: f32, bounces: u32) -> GiScreenLight {
     var out: GiScreenLight;
     let max_dist = gi.tuning.w;
     let traced = ray_wave_entries[wi].hit.payload;
@@ -247,7 +252,7 @@ fn gi_screen_ray_light(wi: u32, dir: vec3f, weight: f32, bounces: u32, insert: b
         let f = GiShadeFactors(gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 1u].rgb, gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 2u].rgb, lit.w > 0.0);
         out.sums[0] = gi_through(direct, through, scatter) * weight;
         if (bounces > 1u) {
-            let b = gi_bounce_at(f, h.position, h.normal, v, traced.w, insert);
+            let b = gi_bounce_at(f, h.position, h.normal, v, traced.w, true);
             for (var g = 1u; g < bounces; g++) {
                 out.sums[g] = gi_through(direct + gi_screen_bounce(f, h.position, h.normal, v, traced.w, g - 1u, b), through,
                     scatter) * weight;
@@ -285,7 +290,7 @@ fn gi_screen_trace_main(
         // O índice na onda: depois dos raios das sondas do mundo.
         let wi = gi_wave_screen_first() + j;
         // O peso da amostragem (cos / pdf) multiplica toda a luz do raio.
-        let light = gi_screen_ray_light(wi, ray.xyz, max(ray.w, 0.0), bounces, true);
+        let light = gi_screen_ray_light(wi, ray.xyz, max(ray.w, 0.0), bounces);
         sums = light.sums;
         counted = light.counted;
         // O que fica guardado dos primeiros raios (`gi_screen_kept`; onde bateram, o acerto gravou): a direção, o peso
@@ -294,6 +299,13 @@ fn gi_screen_trace_main(
             let at = gi_kept_ray_at(i, k);
             gi_kept_put_ray(at, ray.xyz, max(ray.w, 0.0));
             for (var g = 0u; g < bounces; g++) { gi_kept_put_light(at, g, sums[g]); }
+            var point = vec2f(0.0);
+            var gathered = vec3f(0.0);
+            if (counted > 0.0 && gi.counts.y > 0u) {
+                point = gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 5u].xy;
+                gathered = gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 4u].rgb;
+            }
+            gi_kept_put_gather(at, point, gathered);
             if (k == 0u) { gi_kept_put_probe(i, gi_screen_origin(probe, r.n0)); }
         }
         // A irradiância das superfícies emissoras na sonda (um ponto de luz por raio que entra na média): em todas as
@@ -347,9 +359,15 @@ fn gi_screen_relight_main(
         if (ray_wave_entries[wi].hit.payload.w >= 0.0) {
             let at = gi_kept_ray_at(i, q);
             let ray = gi_kept_ray(at);
-            let light = gi_screen_ray_light(wi, ray.xyz, ray.w, bounces, true);
+            let light = gi_screen_ray_light(wi, ray.xyz, ray.w, bounces);
             counted = light.counted;
-            for (var g = 0u; g < bounces; g++) { change[g] = light.sums[g] - gi_kept_light(at, g); }
+            // A mudança da luz dos pontos de luz na origem (o ponto de luz refletida escolhido então, com a luz de
+            // agora), em todas as gerações.
+            var gathered = vec3f(0.0);
+            if (gi_kept_gather_point(at).x > 0.0) {
+                gathered = gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 4u].rgb - gi_kept_gather(at);
+            }
+            for (var g = 0u; g < bounces; g++) { change[g] = light.sums[g] - gi_kept_light(at, g) + gathered; }
         }
     }
     for (var g = 0u; g < bounces; g++) {

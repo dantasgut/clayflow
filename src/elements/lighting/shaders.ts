@@ -1,4 +1,5 @@
-import { lightChoose, mediumLight } from '../scene/lightSource/shaders';
+import { lightChoose, lightIncoming, mediumLight } from '../scene/lightSource/shaders';
+import { LIGHT_LIMIT } from '../scene/lightLimit';
 import { wgslModule } from '../../scene/shaders/WgslModule';
 import {
     wgslResource,
@@ -33,7 +34,6 @@ import emittersBuildSource from '../gpu/wgsl/lighting/emitters_build.wgsl?raw';
 import emittersLightSource from '../gpu/wgsl/lighting/emitters_light.wgsl?raw';
 import giCacheSource from '../gpu/wgsl/gi/gi_cache.wgsl?raw';
 import giCacheTraceSource from '../gpu/wgsl/gi/gi_cache_trace.wgsl?raw';
-import giCacheKeptSource from '../gpu/wgsl/gi/gi_cache_kept.wgsl?raw';
 import { lightStateRead } from '../scene/lightState/shaders';
 import giChangeSource from '../gpu/wgsl/gi/gi_change.wgsl?raw';
 import giFrameSource from '../gpu/wgsl/gi/gi_frame.wgsl?raw';
@@ -44,13 +44,14 @@ import { causticsCapable } from './caustics/shaders';
 import { rayDirect, rayHit, rayScene } from '../raytrace/shaders';
 import { RayWaveEntrySchema, rayWave, rayWaveResources } from '../raytrace/wave/shaders';
 import { cameraSpace } from '../scene/flows/shaders';
-import { sceneEnvironmentReady } from '../scene/points/lighting';
+import { lightTransmissionReady, sceneEnvironmentReady } from '../scene/points/lighting';
 import { rayVolumeScatterReady, rayVolumeTransmittanceReady } from '../raytrace/points';
 import { activeCameraResource, camerasResource, timeResource } from '../scene/resources';
 import { sharedConstant } from '../../scene/shaders/SharedConstant';
 import {
     GI_CHANGE_FRAMES,
     GI_EMITTER_POINTS,
+    GI_REFLECTED_POINTS,
     GiScreenFilterStepSchema,
     GlobalIlluminationSchema,
     ProbeStateSchema,
@@ -241,11 +242,6 @@ export const giResources = Object.freeze({
     /** A média dos raios de cada célula atualizada no quadro, por rebatimento (w: a fração dos raios na média). */
     cacheFresh: priv('gi_cache_fresh', 'read_write', { wgsl: 'vec4f', array: true }),
     cacheFreshRead: priv('gi_cache_fresh_read', 'read', { wgsl: 'vec4f', array: true }),
-    /**
-     * Os acertos guardados das células do cache (spec 042): uma série por páginas do trabalho do `ProbeFlow`, uma página
-     * por célula, em palavras inteiras (`gi_cache_kept.wgsl`).
-     */
-    cacheKept: priv('gi_cache_kept', 'read_write', { wgsl: 'u32', array: true }),
     /** O histórico do acúmulo (canal temporal, spec 037): a fatia do quadro (escrita) e a do anterior (lida). */
     screenHistory: wgslResource({
         name: 'gi_screen_history',
@@ -430,13 +426,18 @@ export const giProbeTrace = wgslModule({
     ],
 });
 
-/** O teto dos pontos de luz das superfícies emissoras por quadro (spec 042, R9). */
-const EMITTER_POINTS_LIMIT = sharedConstant('EMITTER_POINTS_LIMIT', GI_EMITTER_POINTS, 'u32');
+/** O teto dos pontos de luz por quadro: os das superfícies emissoras e os de luz refletida (spec 042, R9). */
+const EMITTER_POINTS_LIMIT = sharedConstant(
+    'EMITTER_POINTS_LIMIT',
+    GI_EMITTER_POINTS + GI_REFLECTED_POINTS,
+    'u32',
+);
 
 /**
  * As superfícies emissoras como fonte (spec 042, R9): os pontos sorteados nelas a cada quadro entram na onda dos
  * acertos da iluminação global (o material de cada um avaliado pelo kernel da classe) e viram os pontos de luz do
- * quadro.
+ * quadro. Com eles, os pontos de luz refletida: o primeiro acerto dos raios lançados das fontes pontuais, de foco e
+ * esféricas.
  */
 export const giEmittersBuild = wgslModule({
     name: 'emitters_build',
@@ -447,12 +448,19 @@ export const giEmittersBuild = wgslModule({
         random,
         color,
         octahedral,
+        basis,
+        sampling,
         R.params,
         giCommon,
         giWaveScatterSample,
         rayScene,
+        rayHit,
         rayWave,
         closureEval,
+        giShade,
+        LIGHT_LIMIT.module,
+        lightIncoming,
+        lightTransmissionReady,
         EMITTER_POINTS_LIMIT.module,
     ],
 });
@@ -694,24 +702,6 @@ export const giCacheTrace = wgslModule({
     name: 'gi_surface_cache_trace',
     source: giCacheTraceSource,
     requires: [giScreenTrace, basis, sampling, giCache, R.cacheFresh],
-});
-
-/**
- * Os acertos guardados das células do cache (spec 042): a página de cada célula na série e os kernels que a copiam para
- * a saída do quadro e de volta (os dos raios não ligam a série).
- */
-export const giCacheKept = wgslModule({
-    name: 'gi_cache_kept_series',
-    source: giCacheKeptSource,
-    requires: [
-        WORKGROUP_SIZE.module,
-        NONE.module,
-        R.params,
-        giProbeSeries.clock,
-        giCache,
-        R.cacheKept,
-        R.cacheFresh,
-    ],
 });
 
 /** Acúmulo das sondas de tela e a vista-projeção para o quadro seguinte. */

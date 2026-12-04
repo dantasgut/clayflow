@@ -50,6 +50,30 @@ fn light_source_area(light: Light) -> f32 {
     return PI * light.source.x * light.source.x;
 }
 
+/**
+ * A fonte cuja luz nas superfícies perto dela entra na luz rebatida por pontos de luz refletida (spec 042,
+ * `emitters_build.wgsl`): a local com sombra cuja luz num ponto é a do centro dela — a pontual, a de foco e a de área
+ * esférica. A de área em retângulo ou disco, vista de perto, não é a do centro; sem sombra, a luz passa do primeiro
+ * acerto, que é onde os pontos ficam.
+ */
+fn light_source_reflects(light: Light) -> bool {
+    if (light.castShadow == 0u) { return false; }
+    return light.kind == 1u || light.kind == 2u || (light.kind == 3u && light_source_shape(light) == LIGHT_SHAPE_SPHERE);
+}
+
+/**
+ * A parte da luz direta da fonte `light` num ponto a `dist` do centro dela que cabe ao raio que o atingiu, quando a
+ * origem do raio junta os pontos de luz refletida (`reach`: a distância do acerto à origem e o cosseno do raio com a
+ * normal dela; x ≤ 0: a origem não junta, o raio leva tudo). O resto é dos pontos — a mesma conta de
+ * `emitter_sampled_weight` com a área π · dist² da mancha que a fonte ilumina de perto: a mancha pequena vista da origem
+ * fica com os pontos (o raio só a acha por acaso), a larga com o raio.
+ */
+fn light_source_ray_part(light: Light, dist: f32, reach: vec2f) -> f32 {
+    if (reach.x <= 0.0 || !light_source_reflects(light)) { return 1.0; }
+    let lit = dist * dist * max(reach.y, 0.0);
+    return lit / max(reach.x * reach.x + lit, 1e-12);
+}
+
 struct LightIncoming {
     l: vec3f,
     radiance: vec3f,

@@ -49,11 +49,10 @@ import {
     GI_CACHE_BUDGET,
     GI_CACHE_CELLS,
     GI_CACHE_DATA,
-    GI_CACHE_KEPT_HEAD,
-    GI_CACHE_KEPT_HIT,
     GI_CACHE_RAYS,
     GI_CACHE_WORDS,
     GI_EMITTER_POINTS,
+    GI_REFLECTED_POINTS,
     GI_GRID,
     GI_IRRADIANCE_TEXELS,
     GI_KEPT_HEAD,
@@ -67,7 +66,6 @@ import {
 } from './schemas';
 import {
     giCache,
-    giCacheKept,
     giCacheTrace,
     giEmittersBuild,
     giProbeAtlas,
@@ -157,12 +155,6 @@ const CACHE_SELECT = compute('gi_cache_select', giCache, 'gi_cache_select_main')
 const CACHE_BLEND = compute('gi_cache_blend', giCache, 'gi_cache_blend_main');
 /** A luz ou a cena que mudou, contra a série (T060e). */
 const CHANGE = compute('gi_change', giChange, 'gi_change_main');
-/**
- * Os acertos guardados das células do cache (spec 042), da série para a saída do quadro (com uma luz mudando) e, depois
- * dos raios, de volta.
- */
-const CACHE_KEPT_LOAD = compute('gi_cache_kept_load', giCacheKept, 'gi_cache_kept_load_main');
-const CACHE_KEPT_SAVE = compute('gi_cache_kept_save', giCacheKept, 'gi_cache_kept_save_main');
 /** A palavra da fatia da mudança com os quadros que faltam da resposta (`gi_change_main`). */
 const GI_CHANGE_RESPONSE_WORD = 4;
 const CHANGE_RESPONSE_AT = 4 * GI_CHANGE_RESPONSE_WORD;
@@ -190,8 +182,6 @@ const FIXED = [
     CACHE_SELECT,
     CACHE_BLEND,
     CHANGE,
-    CACHE_KEPT_LOAD,
-    CACHE_KEPT_SAVE,
 ];
 const CHANGE_INDEX = FIXED.indexOf(CHANGE);
 /** O kernel do registro do quadro: em volta da origem (sem câmera) e com a câmera ativa (preparado quando há uma). */
@@ -227,15 +217,20 @@ const CACHE_TRACE = compute('gi_cache_trace', giCacheTrace, 'gi_cache_trace_main
  */
 const EMITTER_POINTS = compute('gi_emitter_points', giEmittersBuild, 'emitters_points_main');
 const EMITTER_LIGHTS = compute('gi_emitter_lights', giEmittersBuild, 'emitters_lights_main');
+/** Os pontos de luz refletida (spec 042): o primeiro acerto dos raios lançados das fontes, nos últimos da faixa. */
+const EMITTER_REFLECTED = compute(
+    'gi_emitter_reflected',
+    giEmittersBuild,
+    'emitters_reflected_main',
+);
+/** Os de então (com uma luz mudando): os raios de um quadro anterior, lançados das fontes como estão agora. */
+const EMITTER_THEN = compute('gi_emitter_then', giEmittersBuild, 'emitters_then_main');
 /**
  * Os acertos guardados das sondas de tela (spec 042), com uma luz mudando e a cena parada: de volta na onda, sem traçar,
  * e — depois da luz direta de agora neles — a mudança da irradiância de cada sonda.
  */
 const SCREEN_KEPT_HIT = compute('gi_screen_kept_hit', giScreenTrace, 'gi_screen_kept_hit_main');
 const SCREEN_RELIGHT = compute('gi_screen_relight', giScreenTrace, 'gi_screen_relight_main');
-/** O mesmo nas células do cache (spec 042): os acertos guardados de volta na onda e a mudança de cada célula. */
-const CACHE_KEPT_HIT = compute('gi_cache_kept_hit', giCacheTrace, 'gi_cache_kept_hit_main');
-const CACHE_RELIGHT = compute('gi_cache_relight', giCacheTrace, 'gi_cache_relight_main');
 const TRACES = [
     PROBE_HIT,
     PROBE_TRACE,
@@ -249,8 +244,8 @@ const TRACES = [
     EMITTER_LIGHTS,
     SCREEN_KEPT_HIT,
     SCREEN_RELIGHT,
-    CACHE_KEPT_HIT,
-    CACHE_RELIGHT,
+    EMITTER_REFLECTED,
+    EMITTER_THEN,
 ];
 
 /** Os passes do filtro à-trous das sondas de tela (T054): passo em ladrilhos; ida e volta entre as duas metades. */
@@ -303,7 +298,6 @@ interface Buffers {
     readonly visibility: StorageBufferSpec;
     readonly screenWork: StorageBufferSpec;
     readonly screenKept: StorageBufferSpec;
-    readonly cacheKept: StorageBufferSpec;
     readonly waveDirect: StorageBufferSpec;
     readonly waveScatter: StorageBufferSpec;
     readonly hysteresis: StorageBufferSpec;
@@ -351,8 +345,10 @@ interface ProbePlan {
     /** Os raios guardados das sondas de tela (as dos ladrilhos e as vagas das extras). */
     readonly keptRays: number;
     readonly cacheRays: number;
-    /** Os pontos de luz do quadro nas superfícies emissoras (0 sem nenhuma na cena). */
+    /** Os pontos de luz do quadro: os das superfícies emissoras e os de luz refletida (0 sem nenhum). */
     readonly emitterPoints: number;
+    /** Deles, os de luz refletida (os últimos). */
+    readonly reflectedPoints: number;
     readonly through: number;
     readonly direct: number;
     readonly worldRays: number;
@@ -638,14 +634,14 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             run(pass, traces[10]!, plan.keptRays);
             screen(pass, traces[2]!, plan.screenRays, 16);
             // Os raios do cache, na onda entre os das sondas do mundo e os de tela (as vagas vazias das extras ficam no
-            // fim, acima dos registros gravados: a separação por classe lê todos os abaixo). Antes deles, os acertos
-            // guardados das células, da série para a saída do quadro e de volta na onda (com uma luz mudando): os
-            // novos gravam por cima (spec 042).
-            run(pass, fixed[15]!, plan.cacheRays);
-            run(pass, traces[12]!, plan.cacheRays);
+            // fim, acima dos registros gravados: a separação por classe lê todos os abaixo).
             run(pass, traces[6]!, plan.cacheRays);
             // Os pontos sorteados nas superfícies emissoras, depois dos raios do cache (spec 042, R9).
-            run(pass, traces[8]!, plan.emitterPoints);
+            run(pass, traces[8]!, plan.emitterPoints - plan.reflectedPoints);
+            // Os pontos de luz refletida, depois deles: o primeiro acerto dos raios lançados das fontes.
+            run(pass, traces[12]!, plan.reflectedPoints);
+            // Os de então (com uma luz mudando; senão o kernel sai).
+            run(pass, traces[13]!, plan.reflectedPoints);
         });
         frame.compute('ProbeFlow.through', (pass) => {
             // A transmitância da água no trecho de cada raio (os acertos gravaram o trecho), num passo de grade.
@@ -683,12 +679,8 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         });
         frame.compute('ProbeFlow.screen', (pass) => {
             // O cache de irradiância nas superfícies (T059): a luz dos raios das células e o acúmulo delas, antes dos
-            // rebatimentos das sondas de tela, que o leem nos acertos fora da tela. Antes, a mudança da irradiância de
-            // cada célula pelos acertos guardados dela — a luz do quadro é gravada por cima da guardada (spec 042).
-            run(pass, traces[13]!, plan.cacheRays);
+            // rebatimentos das sondas de tela, que o leem nos acertos fora da tela.
             run(pass, traces[7]!, plan.cacheRays);
-            // Os raios do quadro de cada célula, guardados na série.
-            run(pass, fixed[16]!, plan.cacheRays);
             if (plan.cache) run(pass, fixed[13]!, plan.cacheBudget);
             // A mudança da irradiância de cada sonda pelos acertos guardados, antes de a luz do quadro ser gravada por
             // cima da guardada (spec 042).
@@ -766,9 +758,10 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             screenRays: probes * screenRays,
             keptRays: probes * kept,
             cacheRays: cacheRayCount,
-            emitterPoints: giEmitterPoints(this.emitters),
-            through: updated * rays + probes * (screenRays + kept) + 2 * cacheRayCount,
-            direct: updated * rays + tiles * (screenRays + kept) + 2 * cacheRayCount,
+            emitterPoints: giEmitterPoints(this.emitters) + this.reflectedPoints(),
+            reflectedPoints: this.reflectedPoints(),
+            through: updated * rays + probes * (screenRays + kept) + cacheRayCount,
+            direct: updated * rays + tiles * (screenRays + kept) + cacheRayCount,
             worldRays: updated * rays,
             updated,
             irradiance: updated * GI_IRRADIANCE_TEXELS * GI_IRRADIANCE_TEXELS,
@@ -838,12 +831,12 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             wordBuffer('gi_probes:screenAdaptCount', 16),
             // Os argumentos dos despachos indiretos das sondas de tela: por sonda e por raio (T058).
             wordBuffer('gi_probes:screenArgs', 32, 'indirect'),
-            // A luz direta nos acertos da onda, os fatores do fechamento, a luz espalhada pelos meios no trecho e a das
-            // superfícies emissoras na origem (cinco vec4f, o `GI_WAVE_LIGHT_WORDS` do WGSL), por raio da rodada (spec
-            // 034 T078, T058; spec 042 R9).
-            wordBuffer('gi_probes:waveDirect', this.waveRays(sizes) * 80),
-            // A amostra do espalhamento dos meios no trecho de cada raio e a semente do sorteio da luz dele (três
-            // vec4f, o `GI_WAVE_SCATTER_WORDS` do WGSL; T058).
+            // A luz direta nos acertos da onda, os fatores do fechamento, a luz espalhada pelos meios no trecho, a dos
+            // pontos de luz na origem e o ponto de luz refletida escolhido nela (seis vec4f, o `GI_WAVE_LIGHT_WORDS` do
+            // WGSL), por raio da rodada (spec 034 T078, T058; spec 042 R9).
+            wordBuffer('gi_probes:waveDirect', this.waveRays(sizes) * 96),
+            // A amostra do espalhamento dos meios no trecho de cada raio e, no acerto guardado, o ponto de luz
+            // refletida escolhido então (três vec4f, o `GI_WAVE_SCATTER_WORDS` do WGSL; T058; spec 042).
             wordBuffer('gi_probes:waveScatter', this.waveRays(sizes) * 48),
             // A histerese de cada sonda atualizada no quadro (spec 034, T049).
             wordBuffer('gi_probes:hysteresis', Math.max(4, sizes.updated) * 4),
@@ -859,22 +852,9 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
                 wordBuffer('gi_probes:cacheData', GI_CACHE_CELLS * GI_CACHE_DATA * 16),
                 GI_CACHE_DATA * 16,
             ),
-            // Os acertos guardados das células do cache (spec 042): estado entre quadros, uma página por célula (o
-            // cabeçalho e os raios; a validade é o carimbo, a chave e a época da série das sondas, gravados nela).
-            paged(
-                wordBuffer('gi_probes:cacheKept', GI_CACHE_CELLS * this.cacheKeptWords(sizes) * 4),
-                this.cacheKeptWords(sizes) * 4,
-            ),
-            // As células do cache do quadro (a contagem e a lista) e a saída dos raios delas (`gi_cache_slot_words`):
-            // por rebatimento, a média dos raios e a mudança medida nos acertos guardados; o cabeçalho dos guardados;
-            // por raio, o acerto e a luz de cada rebatimento.
+            // As células do cache do quadro (a contagem e a lista) e a média dos raios delas por rebatimento.
             wordBuffer('gi_probes:cacheList', (sizes.cacheBudget + 1) * 4),
-            wordBuffer(
-                'gi_probes:cacheFresh',
-                Math.max(1, sizes.cacheBudget)
-                    * (2 * sizes.bounces + 1 + sizes.cacheRays * (2 + sizes.bounces))
-                    * 16,
-            ),
+            wordBuffer('gi_probes:cacheFresh', Math.max(1, sizes.cacheBudget) * sizes.bounces * 16),
         ];
     }
 
@@ -892,7 +872,6 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             visibility: of('visibility'),
             screenWork: of('screenWork'),
             screenKept: of('screenKept'),
-            cacheKept: of('cacheKept'),
             waveDirect: of('waveDirect'),
             waveScatter: of('waveScatter'),
             hysteresis: of('hysteresis'),
@@ -1067,7 +1046,6 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
                 [R.screenWork, b.screenWork],
                 [R.screenWorkRead, b.screenWork],
                 [R.screenKept, b.screenKept],
-                [R.cacheKept, b.cacheKept],
                 [R.screenAdaptCount, b.screenAdaptCount],
                 [R.screenArgs, b.screenArgs],
                 [R.waveDirect, b.waveDirect],
@@ -1085,6 +1063,15 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         );
     }
 
+    /**
+     * Os pontos de luz refletida do quadro (spec 042): com luzes no pool e a coleta final na tela (quem os junta são os
+     * raios das sondas de tela e das células do cache).
+     */
+    private reflectedPoints(): number {
+        const lights = this.resources.poolCount(Light.schema.name);
+        return this.screenActive && lights > 0 ? GI_REFLECTED_POINTS : 0;
+    }
+
     /** Sondas de tela: as dos ladrilhos e as vagas das extras (T058). */
     private screenProbes(sizes: Sizes): number {
         return sizes.tilesX * sizes.tilesY + sizes.adaptive;
@@ -1095,23 +1082,19 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         return GI_KEPT_HEAD + sizes.kept * (GI_KEPT_RAY + 3 * sizes.bounces);
     }
 
-    /** Palavras da página de uma célula do cache nos acertos guardados: o cabeçalho e os raios com a luz. */
-    private cacheKeptWords(sizes: Sizes): number {
-        return GI_CACHE_KEPT_HEAD + sizes.cacheRays * (GI_CACHE_KEPT_HIT + 3 * sizes.bounces);
-    }
-
     /**
-     * Registros da onda: os raios das sondas do mundo, os do cache de irradiância nas superfícies e os acertos guardados
-     * dele, os pontos das superfícies emissoras (o teto deles), os acertos guardados das sondas de tela e os raios
-     * delas (uma rodada, spec 034 T078, T059; spec 042 R9).
+     * Registros da onda: os raios das sondas do mundo, os do cache de irradiância nas superfícies, os pontos de luz (o
+     * teto dos das superfícies emissoras, os de luz refletida e os de então), os acertos guardados das sondas de tela e
+     * os raios delas (uma rodada, spec 034 T078, T059; spec 042 R9).
      */
     private waveRays(sizes: Sizes): number {
         return Math.max(
             1,
             sizes.updated * sizes.rays
                 + this.screenProbes(sizes) * (sizes.screenRays + sizes.kept)
-                + 2 * sizes.cacheBudget * sizes.cacheRays
-                + GI_EMITTER_POINTS,
+                + sizes.cacheBudget * sizes.cacheRays
+                + GI_EMITTER_POINTS
+                + 2 * GI_REFLECTED_POINTS,
         );
     }
 
@@ -1215,12 +1198,13 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             rotation1: [0, 0, 0, 0],
             rotation2: [0, 0, 0, 0],
             extra: [1, centered ? 1 : 0, 0, 0],
-            // As luzes do pool e os pontos de luz do quadro nas superfícies emissoras (spec 042, R9).
+            // As luzes do pool, os pontos de luz do quadro (os das superfícies emissoras e os de luz refletida; spec
+            // 042, R9) e, deles, os de luz refletida (w). Em z, do kernel da mudança: a luz mudando com a cena parada.
             counts: [
                 this.resources.poolCount(Light.schema.name),
-                giEmitterPoints(this.emitters),
+                giEmitterPoints(this.emitters) + this.reflectedPoints(),
                 0,
-                0,
+                this.reflectedPoints(),
             ],
             screen: [sizes.tilesX, sizes.tilesY, sizes.screenRays, sizes.kept],
             screen1: [

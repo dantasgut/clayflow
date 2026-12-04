@@ -5,8 +5,9 @@
 // luzes de agora e o sorteio de então (`gi_screen_kept_hit_main`, `gi_screen_relight_main`): a diferença para a luz
 // guardada é a mudança da irradiância da sonda, que o acúmulo soma ao histórico em vez de encurtá-lo
 // (`gi_screen_resolve_main`). Sem isso o histórico curto deixava o ruído de poucos raios na luz rebatida enquanto a luz
-// andava. Em todos os rebatimentos: a luz dos seguintes vem do cache nas superfícies, cujas células andam pela mesma
-// medida (`gi_cache_kept`) — a diferença dela entre dois quadros é a mudança, não o ruído de uma memória curta.
+// andava. Em todos os rebatimentos (a luz dos seguintes vem do cache nas superfícies, lida no acerto então e agora) e
+// na luz que os pontos de luz dão à origem do raio (o ponto de luz refletida escolhido então, recalculado com a luz de
+// agora: `emitter_gather_then`).
 // Estado entre quadros numa série por páginas do trabalho do `ProbeFlow` (spec 037), uma página por sonda: o carimbo
 // (o quadro da série em que a sonda lançou, + 1; 0 sem nada), a época da série das sondas e a origem dos raios; depois
 // os raios. Em palavras inteiras (os f32 pelos bits).
@@ -16,10 +17,11 @@
 const GI_KEPT_HEAD: u32 = 8u;
 /**
  * Palavras de um raio antes da luz: a instância, a primitiva, as baricêntricas (2), a distância (negativa: fora da
- * média; a do escape: sem acerto), a direção octaédrica e o peso. Depois, a luz de cada rebatimento (3 por
- * rebatimento).
+ * média; a do escape: sem acerto), a direção octaédrica, o peso, o ponto de luz refletida que a origem escolheu (o
+ * índice + 1; 0 sem), o que multiplicava a contribuição dele e a luz que os pontos de luz deram à origem (3). Depois, a
+ * luz de cada rebatimento (3 por rebatimento).
  */
-const GI_KEPT_RAY: u32 = 7u;
+const GI_KEPT_RAY: u32 = 12u;
 
 /** Palavras de um raio: o acerto, a direção, o peso e a luz de cada rebatimento. */
 fn gi_kept_ray_words() -> u32 {
@@ -90,6 +92,25 @@ fn gi_kept_ray(at: u32) -> vec4f {
 fn gi_kept_put_ray(at: u32, dir: vec3f, weight: f32) {
     gi_screen_kept[at + 5u] = pack2x16snorm(oct_encode(dir));
     gi_screen_kept[at + 6u] = bitcast<u32>(weight);
+}
+
+/** O ponto de luz refletida escolhido na origem do raio guardado em `at` (x: o índice + 1; y: o multiplicador). */
+fn gi_kept_gather_point(at: u32) -> vec2f {
+    return vec2f(f32(gi_screen_kept[at + 7u]), bitcast<f32>(gi_screen_kept[at + 8u]));
+}
+
+/** A luz que os pontos de luz deram à origem do raio guardado em `at`. */
+fn gi_kept_gather(at: u32) -> vec3f {
+    return vec3f(bitcast<f32>(gi_screen_kept[at + 9u]), bitcast<f32>(gi_screen_kept[at + 10u]),
+        bitcast<f32>(gi_screen_kept[at + 11u]));
+}
+
+fn gi_kept_put_gather(at: u32, point: vec2f, light: vec3f) {
+    gi_screen_kept[at + 7u] = u32(point.x);
+    gi_screen_kept[at + 8u] = bitcast<u32>(point.y);
+    gi_screen_kept[at + 9u] = bitcast<u32>(light.x);
+    gi_screen_kept[at + 10u] = bitcast<u32>(light.y);
+    gi_screen_kept[at + 11u] = bitcast<u32>(light.z);
 }
 
 /** A luz do rebatimento `g` que o raio guardado em `at` trouxe. */

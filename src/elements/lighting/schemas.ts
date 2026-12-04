@@ -46,18 +46,19 @@ export const GI_SCREEN_KEPT = 16;
  * ocupa 3 palavras por rebatimento.
  */
 export const GI_KEPT_HEAD = 8;
-export const GI_KEPT_RAY = 7;
-/**
- * Palavras do cabeçalho de uma célula do cache e de um raio antes da luz nos acertos guardados dela (o
- * `GI_CACHE_KEPT_*` de `gi_cache_kept.wgsl`); a luz ocupa 3 palavras por rebatimento.
- */
-export const GI_CACHE_KEPT_HEAD = 4;
-export const GI_CACHE_KEPT_HIT = 5;
+export const GI_KEPT_RAY = 12;
 /**
  * Pontos de luz sorteados por quadro nas superfícies emissoras, no máximo (spec 042, R9; o `EMITTER_POINTS_LIMIT` do
  * WGSL): os registros deles na onda dos acertos da iluminação global.
  */
 export const GI_EMITTER_POINTS = 1024;
+
+/**
+ * Pontos de luz refletida por quadro (spec 042, `emitters_reflected_main`): os raios lançados das fontes pontuais, de
+ * foco e esféricas, cujo primeiro acerto vira um ponto de luz — depois dos das superfícies emissoras, na mesma faixa
+ * da onda.
+ */
+export const GI_REFLECTED_POINTS = 256;
 
 /**
  * Os pontos de luz do quadro com `emitters` instâncias de material que pode emitir: a mesma parte para cada instância

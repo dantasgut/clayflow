@@ -136,32 +136,35 @@ fn gi_wave_cache_first() -> u32 {
 }
 
 /**
- * Primeiro índice da onda dos acertos guardados das células do cache (spec 042; `gi_cache_kept`): depois dos raios
- * delas. Só nos quadros em que uma luz mudou com a cena parada (`gi.counts.z`): um por raio da vaga do cache.
- */
-fn gi_wave_cache_kept_first() -> u32 {
-    return gi_wave_cache_first() + select(0u, gi.cache.y * gi.cache.z, gi.cache.w != 0u);
-}
-
-fn gi_wave_cache_kept_count() -> u32 {
-    return select(0u, gi.cache.y * gi.cache.z, gi.cache.w != 0u && gi.counts.z != 0u);
-}
-
-/**
- * Primeiro índice da onda dos pontos sorteados nas superfícies emissoras (spec 042, R9): depois dos raios do cache e
- * dos acertos guardados dele. `gi.counts.y` pontos no quadro.
+ * Primeiro índice da onda dos pontos de luz do quadro (spec 042, R9): depois dos raios do cache (com ele ligado).
+ * `gi.counts.y` pontos no quadro: os sorteados nas superfícies emissoras e, por último, os `gi.counts.w` de luz
+ * refletida.
  */
 fn gi_wave_emitter_first() -> u32 {
-    return gi_wave_cache_kept_first() + gi_wave_cache_kept_count();
+    return gi_wave_cache_first() + select(0u, gi.cache.y * gi.cache.z, gi.cache.w != 0u);
 }
 
 /**
  * Primeiro índice da onda dos acertos guardados das sondas de tela (spec 042; `gi_screen_kept`): depois dos pontos das
- * superfícies emissoras. Só nos quadros em que uma luz mudou com a cena parada (`gi.counts.z`): `gi.screen.w` por sonda
- * de tela, as vagas das extras incluídas.
+ * superfícies emissoras e dos de luz refletida de então. Só nos quadros em que uma luz mudou com a cena parada
+ * (`gi.counts.z`): `gi.screen.w` por sonda de tela, as vagas das extras incluídas.
  */
 fn gi_wave_kept_first() -> u32 {
+    return gi_wave_then_first() + gi_wave_then_count();
+}
+
+/**
+ * Os pontos de luz refletida de então (spec 042, `emitters_then_main`), depois dos pontos de luz do quadro: com uma luz
+ * mudando e a cena parada, os raios do quadro de há um período do rodízio das sondas de tela (`gi.screen1.x`) lançados
+ * de novo das fontes como estão agora — o ponto de luz que um raio guardado escolheu então, com a luz de agora.
+ * `gi.counts.w` pontos.
+ */
+fn gi_wave_then_first() -> u32 {
     return gi_wave_emitter_first() + gi.counts.y;
+}
+
+fn gi_wave_then_count() -> u32 {
+    return select(0u, gi.counts.w, gi.counts.z != 0u);
 }
 
 fn gi_wave_kept_count() -> u32 {
@@ -180,14 +183,16 @@ fn gi_wave_screen_first() -> u32 {
 
 /**
  * vec4f por raio da onda em `gi_wave_light`: a luz direta no acerto (w: 1 com translúcido), os fatores da frente e do
- * verso, a luz das fontes espalhada no trecho (w: o albedo do meio) e a irradiância das superfícies emissoras na
- * origem do raio (spec 042, R9: só os raios das sondas de tela e do cache, que juntam a luz de uma superfície).
+ * verso, a luz das fontes espalhada no trecho (w: o albedo do meio), a irradiância dos pontos de luz na origem do raio
+ * (spec 042, R9: só os raios das sondas de tela e do cache, que juntam a luz de uma superfície) e o ponto de luz
+ * refletida escolhido nela (x: o índice dele + 1, 0 sem; y: o que multiplica a contribuição dele).
  */
-const GI_WAVE_LIGHT_WORDS: u32 = 5u;
+const GI_WAVE_LIGHT_WORDS: u32 = 6u;
 
 /**
  * vec4f por raio da onda em `gi_wave_scatter` (`gi_wave_scatter.wgsl`): a origem e a direção do trecho; o comprimento
- * dele, a normal da origem que junta a luz das superfícies emissoras e a marca dela; a semente do sorteio da luz.
+ * dele, a normal da origem que junta a luz das superfícies emissoras e a marca dela; no acerto guardado, o ponto de
+ * luz refletida escolhido então (x: o índice + 1) e o que multiplicava a contribuição dele (y).
  */
 const GI_WAVE_SCATTER_WORDS: u32 = 3u;
 
@@ -198,6 +203,35 @@ fn emitter_points_first() -> u32 {
 
 fn emitter_points_count() -> u32 {
     return gi.counts.y;
+}
+
+/**
+ * Dos pontos, os de luz refletida (os últimos; spec 042, `emitters_reflected_main`), as luzes do pool que os lançam e o
+ * alcance dos raios delas.
+ */
+fn emitter_points_reflected() -> u32 {
+    return gi.counts.w;
+}
+
+fn emitter_points_lights() -> u32 {
+    return gi.counts.x;
+}
+
+fn emitter_points_reach() -> f32 {
+    return gi.tuning.w;
+}
+
+/** Os pontos de luz refletida de então: o primeiro índice, quantos e de há quantos quadros são os raios deles. */
+fn emitter_then_first() -> u32 {
+    return gi_wave_then_first();
+}
+
+fn emitter_then_count() -> u32 {
+    return gi_wave_then_count();
+}
+
+fn emitter_then_age() -> u32 {
+    return max(gi.screen1.x, 1u);
 }
 
 /** O quadro (o sorteio dos pontos) e o tempo simulado (o material no ponto). */

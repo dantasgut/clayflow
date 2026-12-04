@@ -3,8 +3,7 @@
 // no mesmo plano e com a mesma normal; sem nenhuma, o acúmulo recomeça) pela histerese adaptativa (`gi_response`: a do acúmulo, `gi.screenSize.w`,
 // parado; a de resposta quando a luz muda de verdade). Com uma luz mudando e a cena parada, a sonda que mediu a mudança
 // da irradiância nos acertos guardados (spec 042, `gi_screen_relight_main`) soma-a ao histórico e segue acumulando: o
-// histórico acompanha a luz sem ser encurtado. A mudança somada é a média da medida da sonda e das vizinhas na mesma
-// superfície (`gi_screen_shift_near`).
+// histórico acompanha a luz sem ser encurtado.
 // Escreve a textura das sondas que o desenho lê, a fatia do quadro do histórico (o canal temporal, spec 037: o quadro
 // seguinte a lê como a anterior) e a semente do filtro à-trous (a última geração — todos os rebatimentos — e a
 // variância), que escreve a irradiância do desenho. As sondas extras (spec 034, T058) vão no texel fino delas; a sonda de
@@ -30,61 +29,6 @@ fn gi_screen_current_fine_probe(t: vec2u) -> u32 {
     let slot = u32(gi_screen_history[gi_screen_history_map_at(index)][gi_screen_fine_slot(t)]);
     if (slot == 0u) { return NONE; }
     return gi_screen_count() + slot - 1u;
-}
-
-/** Ladrilhos para cada lado na média da mudança medida (5 × 5 sondas). */
-const GI_SHIFT_REACH: i32 = 2;
-const GI_SHIFT_TAPS: u32 = 25u;
-
-/** As sondas na média da mudança medida de uma sonda e o peso de cada uma (0: fora). */
-struct GiShiftNear {
-    at: array<u32, GI_SHIFT_TAPS>,
-    w: array<f32, GI_SHIFT_TAPS>,
-}
-
-/**
- * As sondas cuja mudança medida entra na da sonda `i` (posição e distância `probe`, normal `n`; spec 042): ela e as dos
- * ladrilhos em volta que lançaram no quadro e mediram, pesadas pelo plano e pela normal, como no filtro à-trous. A
- * medida de uma sonda sai de poucos raios, e um ponto que entra ou sai da sombra pesa muito nela; a mudança da luz
- * rebatida varia devagar na superfície, e a média das vizinhas tira esse ruído antes de ele entrar no histórico (medido
- * no `lights-turning`: o ruído por pixel contra a cena parada de 7,7 % para 6,5 %). A sonda extra fica com a dela.
- */
-fn gi_screen_shift_near(i: u32, probe: vec4f, n: vec3f) -> GiShiftNear {
-    var near: GiShiftNear;
-    let own = u32(GI_SHIFT_REACH) * (2u * u32(GI_SHIFT_REACH) + 2u);
-    near.at[own] = i;
-    near.w[own] = 1.0;
-    if (i >= gi_screen_count()) { return near; }
-    let center = vec2i(i32(i % gi.screen.x), i32(i / gi.screen.x));
-    let tolerance = 0.01 + probe.w * 0.01;
-    for (var o = 0u; o < GI_SHIFT_TAPS; o++) {
-        if (o == own) { continue; }
-        let side = 2u * u32(GI_SHIFT_REACH) + 1u;
-        let t = center + vec2i(i32(o % side), i32(o / side)) - vec2i(GI_SHIFT_REACH);
-        if (any(t < vec2i(0)) || any(t >= vec2i(gi.screen.xy))) { continue; }
-        let j = u32(t.x) + u32(t.y) * gi.screen.x;
-        let q = gi_screen_work[gi_screen_probe_at(j)];
-        // Só a que lançou no quadro e mediu.
-        if (q.w <= 0.0 || gi_screen_work[gi_screen_fresh_at(j, 0u)].w < 0.0
-            || gi_screen_work[gi_screen_shift_at(j, 0u)].w <= 0.0) { continue; }
-        let qn = gi_screen_work[gi_screen_probe_at(j) + 1u].xyz;
-        near.at[o] = j;
-        near.w[o] = max(0.0, 1.0 - abs(dot(q.xyz - probe.xyz, n)) / tolerance) * smoothstep(0.9, 0.98, dot(qn, n));
-    }
-    return near;
-}
-
-/** A mudança medida da geração `g` na média das sondas de `near`. */
-fn gi_screen_shift(near: GiShiftNear, g: u32) -> vec3f {
-    var sum = vec3f(0.0);
-    var wsum = 0.0;
-    for (var o = 0u; o < GI_SHIFT_TAPS; o++) {
-        let w = near.w[o];
-        if (w <= 0.0) { continue; }
-        sum += gi_screen_work[gi_screen_shift_at(near.at[o], g)].rgb * w;
-        wsum += w;
-    }
-    return sum / max(wsum, 1e-6);
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -137,11 +81,9 @@ fn gi_screen_resolve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
     // mudou não encurta o acúmulo.
     var shifted = false;
     if (gi.counts.z != 0u && found && !inherit) { shifted = gi_screen_work[gi_screen_shift_at(i, 0u)].w > 0.0; }
-    var near: GiShiftNear;
     if (shifted) {
-        near = gi_screen_shift_near(i, probe, n);
         let before = gi_screen_history_gather(taps, GI_SCREEN_HISTORY_GENERATIONS + bounces - 1u).rgb;
-        let after = max(before + gi_screen_shift(near, bounces - 1u), vec3f(0.0));
+        let after = max(before + gi_screen_work[gi_screen_shift_at(i, bounces - 1u)].rgb, vec3f(0.0));
         let moved = gi_response_value(after) - gi_response_value(before);
         // A contagem dos quadros fica no teto da memória desse regime (`GI_RESPONSE_SHIFTED`): a histerese e o ruído
         // estimado da sonda (o filtro) saem dela.
@@ -157,7 +99,7 @@ fn gi_screen_resolve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
         var history = fresh;
         if (found) { history = gi_screen_history_gather(taps, GI_SCREEN_HISTORY_GENERATIONS + g).rgb; }
         // Com a mudança medida, o histórico de cada geração anda com a dela e segue acumulando.
-        if (shifted) { history = max(history + gi_screen_shift(near, g), vec3f(0.0)); }
+        if (shifted) { history = max(history + gi_screen_work[gi_screen_shift_at(i, g)].rgb, vec3f(0.0)); }
         e = temporal_hysteresis(vec4f(fresh, 0.0), vec4f(history, 0.0), response.h).rgb;
         gi_screen_history[out + GI_SCREEN_HISTORY_GENERATIONS + g] = vec4f(e, 0.0);
     }

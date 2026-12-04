@@ -9,7 +9,8 @@
 // encostado no que ilumina pesaria sem limite). O peso só depende da distância, do cosseno em quem junta e da área que
 // emite da instância no quadro — o mesmo dos dois lados.
 // Requer: NONE, PI, random, color, octahedral, ray_scene, light_choose, RayWaveEntry, ray_wave_entries_in,
-// EMITTER_POINTS_LIMIT e, de quem ilumina, `emitter_points_first` e `emitter_points_count`.
+// EMITTER_POINTS_LIMIT e, de quem ilumina, `emitter_points_first`, `emitter_points_count`,
+// `emitter_then_first` e `emitter_then_count`.
 
 /**
  * A parte da luz de uma superfície emissora de área `area` que os pontos de luz levam a um ponto a `dist` dela, com o
@@ -55,24 +56,54 @@ fn emitter_point_sample(at: u32, p: vec3f, n: vec3f) -> EmitterSample {
     return s;
 }
 
+/** O que os pontos de luz dão a uma origem: a irradiância (com sombra) e o ponto de luz refletida escolhido. */
+struct EmitterGather {
+    irradiance: vec3f,
+    /** O índice do ponto de luz refletida escolhido entre os do quadro, + 1 (0: nenhum, ou um de superfície emissora). */
+    point: u32,
+    /** O que a escolha multiplica na contribuição do ponto. */
+    scale: f32,
+}
+
 /**
- * A irradiância das superfícies emissoras no ponto `p` de normal `n` (com sombra): um ponto de luz escolhido entre os
- * candidatos, vezes o que a escolha pede. 0 sem pontos ou sem emissão no quadro.
+ * A irradiância dos pontos de luz do quadro no ponto `p` de normal `n` (com sombra): um ponto de luz escolhido entre os
+ * candidatos, vezes o que a escolha pede. 0 sem pontos ou sem luz neles no quadro.
  */
-fn emitter_irradiance(p: vec3f, n: vec3f, seed: u32) -> vec3f {
-    if (emitter_points_count() == 0u) { return vec3f(0.0); }
+fn emitter_gather(p: vec3f, n: vec3f, seed: u32) -> EmitterGather {
+    var out: EmitterGather;
+    if (emitter_points_count() == 0u) { return out; }
     let first = emitter_points_first();
     // Os pontos que emitem no quadro, no começo da faixa (`emitters_lights_main`).
     let live = min(u32(ray_wave_entries_in[first].hit.payload.x), EMITTER_POINTS_LIMIT);
-    if (live == 0u) { return vec3f(0.0); }
+    if (live == 0u) { return out; }
     var choice = light_choice_begin(seed, live);
     for (var k = 0u; k < RAY_LIGHT_CANDIDATES; k++) {
         let i = light_choice_candidate(&choice, k);
         light_choice_offer(&choice, i, luminance(emitter_point_sample(first + i, p, n).irradiance));
     }
     let scale = light_choice_scale(choice);
-    if (scale <= 0.0) { return vec3f(0.0); }
+    if (scale <= 0.0) { return out; }
+    // O de luz refletida fica marcado mesmo na sombra: o acerto guardado o recalcula, e a sombra pode ter saído.
+    out.point = u32(ray_wave_entries_in[first + choice.light].hit.uv.x);
+    out.scale = scale;
     let s = emitter_point_sample(first + choice.light, p, n);
+    if (ray_scene_trace(p, s.l, s.dist * 0.999, true, NONE).instance != NONE) { return out; }
+    out.irradiance = s.irradiance * scale;
+    return out;
+}
+
+/**
+ * O ponto de luz refletida `point` (o índice + 1) que a origem `p` de normal `n` escolheu num quadro anterior, com a luz
+ * de agora (spec 042): o dos pontos de então (`emitters_then_main`: o mesmo raio da fonte, lançado dela como está
+ * agora), com sombra, vezes o que a escolha de então multiplicava (`scale`). A diferença para o que ele dava então
+ * é a mudança da luz dos pontos na origem, sem o ruído de uma escolha nova.
+ */
+fn emitter_gather_then(p: vec3f, n: vec3f, point: u32, scale: f32) -> vec3f {
+    if (point == 0u || point > emitter_then_count()) { return vec3f(0.0); }
+    let at = emitter_then_first() + point - 1u;
+    if (ray_wave_entries_in[at].hit.cls == NONE) { return vec3f(0.0); }
+    let s = emitter_point_sample(at, p, n);
+    if (all(s.irradiance <= vec3f(0.0))) { return vec3f(0.0); }
     if (ray_scene_trace(p, s.l, s.dist * 0.999, true, NONE).instance != NONE) { return vec3f(0.0); }
     return s.irradiance * scale;
 }

@@ -12,8 +12,7 @@
 // A tabela é de espalhamento aberto com sondagem limitada (`GI_CACHE_PROBE` posições); a célula sem uso há
 // `GI_CACHE_EVICT` quadros pode ser tomada por outra chave. As células usadas há pouco são atualizadas em rodízio
 // (`gi_cache_select_main`), os raios delas vão na rodada da onda com os das sondas (`gi_cache_trace`) e o acúmulo tem a
-// histerese adaptativa das sondas (`gi_cache_blend_main`). Com uma luz mudando e a cena parada, a célula soma ao
-// acúmulo a mudança da luz medida nos acertos guardados dela (`gi_cache_kept`), em vez de encurtar a memória.
+// histerese adaptativa das sondas (`gi_cache_blend_main`).
 // Requer: WORKGROUP_SIZE, NONE, random, gi, gi_common, gi_response, cameras, gi_probe_clock, gi_cache, gi_cache_data,
 // gi_cache_data_read, gi_cache_list, gi_cache_list_read, gi_cache_fresh_read.
 
@@ -163,43 +162,6 @@ fn gi_cache_select_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     atomicStore(&gi_cache_list[1u + slot], cell);
 }
 
-/**
- * vec4f da saída dos raios do quadro (`gi_cache_fresh`) por posição da lista: por rebatimento, a média dos raios e a
- * mudança medida nos acertos guardados; o cabeçalho dos guardados; por raio, o acerto (2) e a luz de cada rebatimento.
- */
-fn gi_cache_slot_words() -> u32 {
-    return 2u * gi.bounces.x + 1u + gi.cache.z * (2u + gi.bounces.x);
-}
-
-/**
- * Onde fica, na saída dos raios do quadro, a média dos raios da célula na posição `slot` da lista no rebatimento `g`, e
- * a mudança da irradiância dela medida nos acertos guardados (w: 1 com a medida; spec 042).
- */
-fn gi_cache_fresh_at(slot: u32, g: u32) -> u32 {
-    return slot * gi_cache_slot_words() + g;
-}
-
-fn gi_cache_shift_at(slot: u32, g: u32) -> u32 {
-    return slot * gi_cache_slot_words() + gi.bounces.x + g;
-}
-
-/**
- * Onde fica o cabeçalho dos acertos guardados da célula na posição `slot` (spec 042, `gi_cache_kept_load_main`): em x,
- * os bits do quadro da série em que foram lançados; em y, 1 se valem.
- */
-fn gi_cache_then_at(slot: u32) -> u32 {
-    return slot * gi_cache_slot_words() + 2u * gi.bounces.x;
-}
-
-/**
- * Onde fica o raio `k` da célula na posição `slot`: a instância, a primitiva e as baricêntricas (os bits), a distância
- * (negativa: fora da média; a do escape: sem acerto) e, depois, a luz de cada rebatimento. Antes dos raios do quadro, os
- * guardados (`gi_cache_kept_load_main`); os do quadro gravam por cima, e `gi_cache_kept_save_main` os guarda.
- */
-fn gi_cache_held_at(slot: u32, k: u32) -> u32 {
-    return gi_cache_then_at(slot) + 1u + k * (2u + gi.bounces.x);
-}
-
 /** Células na lista do quadro. */
 fn gi_cache_listed() -> u32 {
     return min(gi_cache_list_read[0], gi_cache_budget());
@@ -217,36 +179,22 @@ fn gi_cache_blend_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     let cell = gi_cache_list_read[1u + slot];
     let bounces = gi.bounces.x;
     // Todos os raios pela face de trás (a célula colada a uma superfície que a corta): nada a acumular.
-    if (gi_cache_fresh_read[gi_cache_fresh_at(slot, 0u)].w <= 0.0) { return; }
+    if (gi_cache_fresh_read[slot * bounces].w <= 0.0) { return; }
     let at = gi_cache_data_at(cell);
     let key = atomicLoad(&gi_cache[gi_cache_at(cell, 0u)]);
     let head = gi_cache_data[at];
     let same = head.x == key && head.y == gi_probe_clock.x;
-    var state = select(vec4f(0.0), bitcast<vec4f>(gi_cache_data[at + 1u]), same);
-    let last = gi_cache_fresh_read[gi_cache_fresh_at(slot, bounces - 1u)].rgb;
-    // A mudança medida nos acertos guardados (spec 042): o acúmulo e as médias da resposta andam com ela, e a luz que
-    // mudou não encurta a memória.
-    let shifted = same && gi.counts.z != 0u && state.w != 0.0
-        && gi_cache_fresh_read[gi_cache_shift_at(slot, 0u)].w > 0.0;
-    if (shifted) {
-        let before = bitcast<vec4f>(gi_cache_data[at + 2u + bounces - 1u]).rgb;
-        let after = max(before + gi_cache_fresh_read[gi_cache_shift_at(slot, bounces - 1u)].rgb, vec3f(0.0));
-        let moved = gi_response_value(after) - gi_response_value(before);
-        state = vec4f(max(state.x + moved, 0.0), max(state.y + moved, 0.0), state.z,
-            min(state.w, GI_RESPONSE_SHIFTED / (1.0 - GI_RESPONSE_SHIFTED)));
-    }
-    var response = gi_response(state, gi_response_value(last), gi.tuning.x, gi.bounces.z > 0u && !shifted, 0.0);
+    let state = select(vec4f(0.0), bitcast<vec4f>(gi_cache_data[at + 1u]), same);
+    let last = gi_cache_fresh_read[slot * bounces + bounces - 1u].rgb;
+    var response = gi_response(state, gi_response_value(last), gi.tuning.x, gi.bounces.z > 0u, 0.0);
     // Memória curta (≈ 20 quadros, spec 034 T059): quem lê a célula — os raios das sondas de tela, muitos por sonda, cada
     // um numa célula — já faz a média no espaço e no tempo; com a memória longa da histerese pela variância (até 0,995:
     // as células têm poucos raios), os rebatimentos encadeados de célula em célula levavam centenas de quadros para
     // chegar, e o erro da partida ficava (na caixa de Cornell média, o bloco baixo de −4 a −10 % conforme a rodada).
-    // Com a mudança medida, o teto das sondas de tela nesse regime (`GI_RESPONSE_SHIFTED`): o erro da medida de cada
-    // quadro se acumula, e a memória curta o bastante o desfaz.
-    response.h = min(response.h, select(GI_CACHE_MEMORY, GI_RESPONSE_SHIFTED, shifted));
+    response.h = min(response.h, GI_CACHE_MEMORY);
     for (var g = 0u; g < bounces; g++) {
-        let fresh = gi_cache_fresh_read[gi_cache_fresh_at(slot, g)].rgb;
-        var old = bitcast<vec4f>(gi_cache_data[at + 2u + g]).rgb;
-        if (shifted) { old = max(old + gi_cache_fresh_read[gi_cache_shift_at(slot, g)].rgb, vec3f(0.0)); }
+        let fresh = gi_cache_fresh_read[slot * bounces + g].rgb;
+        let old = bitcast<vec4f>(gi_cache_data[at + 2u + g]).rgb;
         gi_cache_data[at + 2u + g] = bitcast<vec4u>(vec4f(mix(fresh, old, response.h), 0.0));
     }
     gi_cache_data[at + 1u] = bitcast<vec4u>(response.state);
