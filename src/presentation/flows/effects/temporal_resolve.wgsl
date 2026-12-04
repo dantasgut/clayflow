@@ -271,6 +271,8 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     var wsum = 0.0;
     var light_lo = light;
     var light_hi = light;
+    // O movimento na tela, agora ou no quadro anterior (sem a marca reativa nem a mudança de luz).
+    let travelling = max(moving, prev_moving);
     for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
             let q = clamp(pixel + vec2i(dx, dy), vec2i(0), vec2i(dims) - 1);
@@ -289,11 +291,13 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
                 let near = view_depth(textureLoad(taa_depth, q, 0), cam.projection);
                 if (abs(near - center_depth) > 0.05 * center_depth) { continue; }
             }
-            // A amostra do vizinho caiu em (vizinho − deslocamento): o peso é o da distância dela ao centro, dividido por
-            // (1 + brilho) — uma amostra muito clara (uma luz, radiância ≫ 1) não domina o pixel vizinho, que o
-            // histórico guardaria depois que ela passa.
+            // A amostra do vizinho caiu em (vizinho − deslocamento): o peso é o da distância dela ao centro. Com movimento
+            // na tela, dividido por (1 + brilho) — uma amostra muito clara (uma luz, radiância ≫ 1) não domina o pixel
+            // vizinho, que o histórico guardaria depois que ela passa. Onde nada se move e só a luz mudou (a marca
+            // reativa, a reiluminação), sem a divisão: a média fica sem viés na radiância linear — com ela, as faíscas
+            // das gemas sob luzes girando saíam 2 a 3 % mais escuras que na cena parada.
             let o = vec2f(f32(dx), f32(dy)) - cam.jitter.zw;
-            let w = exp(-TAA_FILTER_SHARPNESS * dot(o, o)) / (1.0 + c.x);
+            let w = exp(-TAA_FILTER_SHARPNESS * dot(o, o)) / (1.0 + c.x * travelling);
             filtered += rgb * w;
             wsum += w;
         }
