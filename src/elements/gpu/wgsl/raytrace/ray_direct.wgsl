@@ -95,8 +95,9 @@ fn ray_direct_lights(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: 
     // Os slots usados do pool (não a capacidade do buffer, que tem a folga do crescimento).
     let count = min(min(used, arrayLength(&lights)), LIGHT_LIMIT);
     // O ponto que pesa por si no pixel soma todas as fontes até o teto das exatas. O que é uma amostra entre muitas
-    // somadas no tempo (`share` 0: o raio de uma sonda) escolhe uma: um raio de sombra por ponto, sem viés.
-    if (count <= RAY_EXACT_LIGHTS && share > 0.0) {
+    // somadas no tempo (`share` 0: o raio de uma sonda) escolhe uma: um raio de sombra por ponto, sem viés. Com uma
+    // fonte só não há o que escolher.
+    if (count <= RAY_EXACT_LIGHTS && (share > 0.0 || count <= 1u)) {
         var sum = vec4f(0.0);
         for (var i = 0u; i < count; i++) {
             let r = ray_light_response(c, i, p, n, v, true, seed, share);
