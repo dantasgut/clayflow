@@ -3,7 +3,8 @@
 // área larga, num ponto que pesa no pixel, com `RAY_SOURCE_SAMPLES` amostras, uma por célula de uma grade 2 × 2 da
 // fonte: `ray_light_samples`) —, o meio que ela atravessa (`light_transmission`: a atmosfera para o sol, a água) e a sombra pela
 // estrutura de raios (não pelo mapa de sombra: o ponto pode estar fora da vista). Até `RAY_EXACT_LIGHTS` luzes, todas;
-// acima, uma escolhida pela regra comum (`light_choose`), com o peso da resposta sem sombra. Os slots liberados do pool `Light` são
+// acima — e no ponto que é uma amostra entre muitas somadas no tempo —, uma escolhida pela regra comum (`light_choose`),
+// com o peso da resposta sem sombra. Os slots liberados do pool `Light` são
 // zerados (intensidade 0): sem o bitset de vivos, uma ligação de storage a menos. Quem consome: a iluminação global e a
 // refração, cada uma com a contagem de slots usados do pool que escreve no próprio uniform. `ray_direct_marked` dá
 // também a luz que raios de sombra acharam tapada por uma instância que se moveu desde o quadro anterior (a sombra pode
@@ -72,14 +73,17 @@ fn ray_light_response(c: Closure, i: u32, p: vec3f, n: vec3f, v: vec3f, shadow: 
     return sum / f32(samples);
 }
 
-/** Luz direta refletida para `v` pelas `used` primeiras posições do pool de luzes, com sombra. */
-fn ray_direct(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32) -> vec3f {
-    return ray_direct_marked(c, p, n, v, used, seed, 1.0).xyz;
+/**
+ * Luz direta refletida para `v` pelas `used` primeiras posições do pool de luzes, com sombra; `share` é a fração do
+ * pixel que o ponto carrega (`ray_light_samples`).
+ */
+fn ray_direct(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32, share: f32) -> vec3f {
+    return ray_direct_marked(c, p, n, v, used, seed, share).xyz;
 }
 
 /**
  * A luz direta (rgb) e, no w, a luminância da luz tapada por instâncias que se moveram; `share` é a fração do pixel
- * que o ponto carrega (1 para quem não a tem).
+ * que o ponto carrega.
  */
 fn ray_direct_marked(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32, share: f32) -> vec4f {
     // A luz das fontes mais a que chegou por caminhos especulares (as cáusticas, spec 034 T067c).
@@ -90,7 +94,9 @@ fn ray_direct_marked(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: 
 fn ray_direct_lights(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32, share: f32) -> vec4f {
     // Os slots usados do pool (não a capacidade do buffer, que tem a folga do crescimento).
     let count = min(min(used, arrayLength(&lights)), LIGHT_LIMIT);
-    if (count <= RAY_EXACT_LIGHTS) {
+    // O ponto que pesa por si no pixel soma todas as fontes até o teto das exatas. O que é uma amostra entre muitas
+    // somadas no tempo (`share` 0: o raio de uma sonda) escolhe uma: um raio de sombra por ponto, sem viés.
+    if (count <= RAY_EXACT_LIGHTS && share > 0.0) {
         var sum = vec4f(0.0);
         for (var i = 0u; i < count; i++) {
             let r = ray_light_response(c, i, p, n, v, true, seed, share);
@@ -99,12 +105,17 @@ fn ray_direct_lights(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: 
         return sum;
     }
     // A escolha comum (`light_choose`): o peso é a luminância da resposta sem sombra.
+    // Com tantas fontes quantas candidatas, ou menos, todas se oferecem uma vez (a escolha na proporção exata do peso).
     var choice = light_choice_begin(seed, count);
+    let every = count <= RAY_LIGHT_CANDIDATES;
     for (var k = 0u; k < RAY_LIGHT_CANDIDATES; k++) {
-        let i = light_choice_candidate(&choice, k);
+        if (every && k >= count) { break; }
+        var i = k;
+        if (!every) { i = light_choice_candidate(&choice, k); }
         light_choice_offer(&choice, i, luminance(ray_light_response(c, i, p, n, v, false, seed, share).xyz));
     }
-    let scale = light_choice_scale(choice);
+    var scale = light_choice_scale(choice);
+    if (every) { scale = light_choice_scale_every(choice); }
     if (scale <= 0.0) { return vec4f(0.0); }
     // As mesmas amostras da fonte do peso (a semente é a do ponto): a razão entre a resposta com sombra e o peso só
     // leva a sombra.

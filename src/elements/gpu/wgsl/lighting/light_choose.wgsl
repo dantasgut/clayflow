@@ -45,3 +45,9 @@ fn light_choice_scale(choice: LightChoice) -> f32 {
     if (choice.light == NONE || choice.weight <= 0.0) { return 0.0; }
     return choice.total / (choice.weight * f32(RAY_LIGHT_CANDIDATES));
 }
+
+/** O mesmo quando cada uma das `count` fontes se ofereceu uma vez (sem sorteio de candidatas): a soma dos pesos pelo dela. */
+fn light_choice_scale_every(choice: LightChoice) -> f32 {
+    if (choice.light == NONE || choice.weight <= 0.0) { return 0.0; }
+    return choice.total / (choice.weight * f32(choice.count));
+}
