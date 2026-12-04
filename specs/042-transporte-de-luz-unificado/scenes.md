@@ -199,19 +199,20 @@ Três mudanças no motor (`7864e07c`, `76f43725`, `f68bfb14`), medidas na `vitri
 - os pontos por luz de área num ponto atingido pela refração seguem a fração do pixel que o caminho carrega (a grade de
   4 só na fonte larga num caminho com ao menos um quarto do pixel);
 - o raio de sonda da iluminação global escolhe uma fonte em vez de somar todas;
-- a sombra filtrada das luzes de área atende oito luzes nos três perfis (a tenda tem sete: três painéis e quatro
-  faíscas; três faíscas pagavam um raio por pixel no desenho).
+- a sombra filtrada das luzes de área atende oito luzes nos três perfis, as largas vistas do ponto; a fonte pequena
+  (as faíscas de 5 cm) tem a sombra nítida por um raio por pixel no desenho (`fb9e01d4`: com as faíscas no filtro a
+  sombra delas borrava) — 6 a 7 ms por faísca na `vitrine-metais` e na `vitrine-cristais`.
 
 Perfil alto, 1280 × 720, quadro 40, ms de GPU por quadro:
 
 | Cena               | Antes das correções | Depois | Antes da 042 |
 | ------------------ | ------------------- | ------ | ------------ |
-| `vitrine-metais`   | 106                 | 55     | 36           |
-| `vitrine-gemas`    | 139                 | 90     | 59           |
-| `vitrine-cristais` | 168                 | 108    | 90           |
-| `vitrine-vidros`   | 288                 | 186    | 151          |
+| `vitrine-metais`   | 106                 | 82     | 36           |
+| `vitrine-gemas`    | 139                 | 92     | 59           |
+| `vitrine-cristais` | 168                 | 134    | 90           |
+| `vitrine-vidros`   | 288                 | 193    | 151          |
 
-A `pele-rosto` fica em 61 / 52 / 51 ms no alto, no médio e no baixo. A `natureza` não muda (133 ms de mediana antes e
+A `pele-rosto` fica em 62 / 54 / 53 ms no alto, no médio e no baixo. A `natureza` não muda (133 ms de mediana antes e
 depois, no mesmo estado da máquina).
 
 O que a `vitrine-gemas` ainda gasta acima da referência (59 ms, medida em 2026-12-04 com o motor e o app de antes da
