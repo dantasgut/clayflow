@@ -188,6 +188,35 @@ têm as mesmas fontes e a mesma GI). No M4, 2026-12-03.
 | `vitrine-gemas`         | 135,4 | 53,2  | 52,6  |
 | `pele-rosto`            | 56,1  | 68,0  | 79,7  |
 
-A `pele-rosto` fica mais lenta no médio e no baixo: o rosto tem quatro luzes de área com sombra (os três painéis e a
-caixa de luz) e o teto de luzes de área com sombra filtrada é 4, 2 e 1 por perfil — as que passam do teto têm a sombra
-por um raio por pixel no desenho, mais caro que a filtrada. Fica anotado em `specs/PENDENCIAS.md`.
+A `pele-rosto` ficava mais lenta no médio e no baixo: o rosto tem quatro luzes de área com sombra (os três painéis e a
+caixa de luz) e o teto de luzes de área com sombra filtrada era 4, 2 e 1 por perfil — as que passavam do teto tinham a
+sombra por um raio por pixel no desenho, mais caro que a filtrada.
+
+### Depois das correções de tempo (2026-12-04)
+
+Três mudanças no motor (`7864e07c`, `76f43725`, `f68bfb14`), medidas na `vitrine-gemas` por desligamento de cada parte:
+
+- os pontos por luz de área num ponto atingido pela refração seguem a fração do pixel que o caminho carrega (a grade de
+  4 só na fonte larga num caminho com ao menos um quarto do pixel);
+- o raio de sonda da iluminação global escolhe uma fonte em vez de somar todas;
+- a sombra filtrada das luzes de área atende oito luzes nos três perfis (a tenda tem sete: três painéis e quatro
+  faíscas; três faíscas pagavam um raio por pixel no desenho).
+
+Perfil alto, 1280 × 720, quadro 40, ms de GPU por quadro:
+
+| Cena               | Antes das correções | Depois | Antes da 042 |
+| ------------------ | ------------------- | ------ | ------------ |
+| `vitrine-metais`   | 106                 | 55     | 36           |
+| `vitrine-gemas`    | 139                 | 90     | 59           |
+| `vitrine-cristais` | 168                 | 108    | 90           |
+| `vitrine-vidros`   | 288                 | 186    | 151          |
+
+A `pele-rosto` fica em 61 / 52 / 51 ms no alto, no médio e no baixo. A `natureza` não muda (133 ms de mediana antes e
+depois, no mesmo estado da máquina).
+
+O que a `vitrine-gemas` ainda gasta acima da referência (59 ms, medida em 2026-12-04 com o motor e o app de antes da
+042), por parte: a luz direta nos pontos opacos que a refração atinge, com as oito fontes e a sombra de cada uma
+(~25 ms; a referência amostrava o centro dos painéis e não tinha sombra nas faíscas); a iluminação global na qualidade
+alta do perfil (~11 ms; a cena fixava a média); as cáusticas das fontes locais (~14 ms com as faíscas). Medido e
+descartado: escolher uma fonte nos caminhos abaixo de 5 % do pixel (2 a 4 ms, e o caminho deixa de ser recalculado com
+a luz mudando).
