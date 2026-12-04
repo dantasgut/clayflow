@@ -37,6 +37,14 @@ export const GI_CACHE_BUDGET = 4096;
 /** Raios por célula atualizada no máximo; metade dos raios por sonda de tela, de 2 a este. */
 export const GI_CACHE_RAYS = 8;
 /**
+ * Teto dos raios de cada sonda de tela com o acerto guardado (spec 042, `gi_screen_kept.wgsl`): os primeiros de cada
+ * vez que ela lança — com uma luz mudando, a luz é recalculada neles.
+ */
+export const GI_SCREEN_KEPT = 16;
+/** Palavras do cabeçalho de uma sonda e de um raio nos acertos guardados (o `GI_KEPT_*` do WGSL). */
+export const GI_KEPT_HEAD = 8;
+export const GI_KEPT_RAY = 10;
+/**
  * Pontos de luz sorteados por quadro nas superfícies emissoras, no máximo (spec 042, R9; o `EMITTER_POINTS_LIMIT` do
  * WGSL): os registros deles na onda dos acertos da iluminação global.
  */

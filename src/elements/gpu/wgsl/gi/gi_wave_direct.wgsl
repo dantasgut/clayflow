@@ -10,6 +10,9 @@
 // Com superfícies emissoras na cena (spec 042, R9): o raio de uma sonda de tela ou de uma célula do cache leva também a
 // irradiância delas na origem dele (`emitter_irradiance`: um ponto de luz do quadro, com raio de sombra), o quinto
 // vec4f; a emissão no acerto dele numa instância de material que pode emitir leva a parte que não cabe aos pontos.
+// Os acertos guardados das sondas de tela (spec 042, `gi_screen_kept`; a faixa antes dos raios delas) levam o sorteio
+// do quadro em que o raio foi lançado — a mesma fonte, o mesmo ponto dela, os mesmos pontos do trecho —, para a
+// diferença entre a luz de agora e a de então medir só a mudança das luzes.
 // Requer: WORKGROUP_SIZE, NONE, gi, gi_common, gi_shade, random, RayWaveEntry, ray_wave_entries_in, ray_wave_counts,
 // gi_wave_light, gi_wave_scatter_read, ray_volume_scatter, ray_volume_transmittance, emitters_light.
 
@@ -59,15 +62,25 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
     // Os registros da rodada (o maior índice gravado + 1): todos os índices abaixo foram gravados por quem traçou.
     let n = atomicLoad(&ray_wave_counts[0]);
     let first = gi_wave_screen_first();
+    let kept_first = gi_wave_kept_first();
     let emitter_first = gi_wave_emitter_first();
     // Passo de grade: os grupos do despacho percorrem os registros (até a capacidade da onda).
     for (var j = gid.x; j < n; j += nwg.x * WORKGROUP_SIZE) {
         // Os pontos das superfícies emissoras não são raios: nada a iluminar neles.
-        if (j >= emitter_first && j < first) { continue; }
+        if (j >= emitter_first && j < kept_first) { continue; }
         let h = ray_wave_entries_in[j].hit;
-        let screen = j >= first;
+        // O raio de uma sonda de tela: o índice dele entre os raios delas e o quadro em que foi lançado (o acerto
+        // guardado: o da última vez da sonda no rodízio).
+        let screen = j >= kept_first;
+        var index = j - min(j, first);
+        var launched = gi.rays.y;
+        if (screen && j < first) {
+            let q = j - kept_first;
+            index = (q / gi.screen.w) * gi.screen.z + q % gi.screen.w;
+            launched = gi.rays.y - max(gi.screen1.x, 1u);
+        }
         let seed = select(random_seed(RANDOM_STREAM_GI_WORLD, j, gi.rays.y),
-            random_seed(RANDOM_STREAM_GI_SCREEN_LIGHT, j - first, gi.rays.y), screen);
+            random_seed(RANDOM_STREAM_GI_SCREEN_LIGHT, index, launched), screen);
         // A luz das fontes espalhada no trecho do raio pelos meios (todos os raios, também os que escapam).
         let trace = gi_wave_scatter_read[2u * j];
         let own = gi_wave_scatter_read[2u * j + 1u];
@@ -75,7 +88,9 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
         var scattered = vec4f(0.0);
         if (seg > 0.0) {
             let dir = oct_decode(unpack2x16snorm(bitcast<u32>(trace.w)));
-            let shift = f32(random_seed(RANDOM_STREAM_GI_SCATTER, j, gi.rays.y) & 0xFFFFFFu) / 16777216.0;
+            // Nos raios das sondas de tela pelo índice entre eles (a faixa deles na onda anda com os acertos guardados).
+            let shift = f32(random_seed(RANDOM_STREAM_GI_SCATTER, select(j, 0x80000000u | index, screen), launched)
+                & 0xFFFFFFu) / 16777216.0;
             // O albedo do meio no trecho: a média das amostras pelo peso do espalhamento delas.
             var albedo = 0.0;
             var mass = 0.0;
@@ -113,10 +128,11 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
         let c = ray_wave_entries_in[j].closure;
         let f = gi_shade_factors(c, h.normal, v);
         // A emissão do acerto numa instância que pode emitir, com a origem somando os pontos de luz dela: a parte que
-        // não cabe aos pontos (pela distância do acerto e pelo cosseno na origem).
+        // não cabe aos pontos (pela distância do acerto e pelo cosseno na origem). A marca negativa: o acerto
+        // guardado, que não junta de novo na origem (`gi_wave_scatter_kept`).
         var emitted = 1.0;
-        if (own.w > 1.5) {
-            emitted = 1.0 - emitter_sampled_weight(emitter_instance_area(u32(own.w) - 2u), h.payload.w,
+        if (abs(own.w) > 1.5) {
+            emitted = 1.0 - emitter_sampled_weight(emitter_instance_area(u32(abs(own.w)) - 2u), h.payload.w,
                 dot(oct_decode(own.yz), -v));
         }
         let direct = gi_shade_direct(c, h.position, h.normal, v, seed, emitted);

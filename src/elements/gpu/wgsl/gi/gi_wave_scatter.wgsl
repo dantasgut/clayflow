@@ -30,6 +30,18 @@ fn gi_wave_scatter_gather(w: u32, n: vec3f, emitter: u32) {
     gi_wave_scatter[2u * w + 1u] = vec4f(seg, o.x, o.y, mark);
 }
 
+/**
+ * O raio `w` é um acerto guardado recalculado (`gi_screen_kept`): a origem dele já juntou a luz das superfícies
+ * emissoras no quadro em que foi lançado, então aqui nada se junta — só a emissão no acerto leva a mesma parte de
+ * então (a marca negativa em `w` do registro). Depois de `gi_wave_scatter_put`.
+ */
+fn gi_wave_scatter_kept(w: u32, n: vec3f, emitter: u32) {
+    if (emitter == NONE) { return; }
+    let seg = gi_wave_scatter[2u * w + 1u].x;
+    let o = oct_encode(n);
+    gi_wave_scatter[2u * w + 1u] = vec4f(seg, o.x, o.y, -(2.0 + f32(emitter)));
+}
+
 /** O registro `w` da onda é um ponto de uma superfície emissora (`emitters_build`): sem trecho, sem origem que junta. */
 fn emitter_points_begin(w: u32) {
     gi_wave_scatter_put(w, vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.0);

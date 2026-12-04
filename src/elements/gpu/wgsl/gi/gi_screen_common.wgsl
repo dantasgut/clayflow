@@ -77,6 +77,15 @@ fn gi_screen_meta_at(slot: u32) -> u32 {
     return gi_screen_map_at(gi_screen_count(), 0u) + slot;
 }
 
+/**
+ * Índice no buffer de trabalho da mudança da irradiância da sonda `i` medida pelos acertos guardados (spec 042,
+ * `gi_screen_relight_main`: a do primeiro rebatimento, que todas as gerações somam; w: 1 com a medida), depois dos
+ * texels das vagas das extras.
+ */
+fn gi_screen_shift_at(i: u32) -> u32 {
+    return gi_screen_meta_at(gi.screen1.w) + i;
+}
+
 /** A posição fina `k` (0 à direita, 1 abaixo, 2 na diagonal) de um ladrilho, em texels finos a partir do dele. */
 fn gi_screen_fine_offset(k: u32) -> vec2u {
     return vec2u(select(1u, 0u, k == 1u), select(0u, 1u, k >= 1u));

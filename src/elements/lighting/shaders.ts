@@ -20,6 +20,7 @@ import giResponseSource from '../gpu/wgsl/gi/gi_response.wgsl?raw';
 import giScreenCommonSource from '../gpu/wgsl/gi/gi_screen_common.wgsl?raw';
 import giScreenPlaceSource from '../gpu/wgsl/gi/gi_screen_place.wgsl?raw';
 import giScreenTraceSource from '../gpu/wgsl/gi/gi_screen_trace.wgsl?raw';
+import giScreenKeptSource from '../gpu/wgsl/gi/gi_screen_kept.wgsl?raw';
 import giScreenGuideSource from '../gpu/wgsl/gi/gi_screen_guide.wgsl?raw';
 import giScreenAdaptSource from '../gpu/wgsl/gi/gi_screen_adapt.wgsl?raw';
 import giWaveScatterSource from '../gpu/wgsl/gi/gi_wave_scatter.wgsl?raw';
@@ -214,6 +215,11 @@ export const giResources = Object.freeze({
     /** Os argumentos dos despachos indiretos das sondas de tela pelas vagas ocupadas (T058). */
     screenArgs: priv('gi_screen_args', 'read_write', { wgsl: 'u32', array: true }),
     screenWorkRead: priv('gi_screen_work', 'read', { wgsl: 'vec4f', array: true }),
+    /**
+     * Os acertos guardados das sondas de tela (spec 042): uma série por páginas do trabalho do `ProbeFlow`, uma página
+     * por sonda, em palavras inteiras (`gi_screen_kept.wgsl`).
+     */
+    screenKept: priv('gi_screen_kept', 'read_write', { wgsl: 'u32', array: true }),
     /** A luz direta nos acertos da onda por raio (spec 034 T078; privada do `ProbeFlow`). */
     waveDirect: priv('gi_wave_light', 'read_write', { wgsl: 'vec4f', array: true }),
     waveDirectRead: priv('gi_wave_light_read', 'read', { wgsl: 'vec4f', array: true }),
@@ -643,6 +649,13 @@ export const giCache = wgslModule({
     ],
 });
 
+/** Os acertos guardados das sondas de tela (spec 042): o layout da página de cada sonda, a validade e os acessos. */
+const giScreenKept = wgslModule({
+    name: 'gi_screen_kept_layout',
+    source: giScreenKeptSource,
+    requires: [octahedral, R.params, giProbeSeries.clock, R.screenKept],
+});
+
 /** Raios das sondas de tela. */
 export const giScreenTrace = wgslModule({
     name: 'gi_screen_trace',
@@ -666,6 +679,7 @@ export const giScreenTrace = wgslModule({
         R.screenWork,
         R.waveDirectRead,
         giCache,
+        giScreenKept,
     ],
 });
 

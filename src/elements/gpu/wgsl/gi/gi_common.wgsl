@@ -144,13 +144,26 @@ fn gi_wave_emitter_first() -> u32 {
 }
 
 /**
+ * Primeiro índice da onda dos acertos guardados das sondas de tela (spec 042; `gi_screen_kept`): depois dos pontos das
+ * superfícies emissoras. Só nos quadros em que uma luz mudou com a cena parada (`gi.counts.z`): `gi.screen.w` por sonda
+ * de tela, as vagas das extras incluídas.
+ */
+fn gi_wave_kept_first() -> u32 {
+    return gi_wave_emitter_first() + gi.counts.y;
+}
+
+fn gi_wave_kept_count() -> u32 {
+    return select(0u, (gi.screen.x * gi.screen.y + gi.screen1.w) * gi.screen.w, gi.counts.z != 0u);
+}
+
+/**
  * Primeiro índice da onda dos raios das sondas de tela (spec 034 T078): uma rodada leva os raios das sondas do mundo do
- * quadro, os do cache (com ele ligado), os pontos das superfícies emissoras e, por último, os raios das de tela — as
- * vagas das sondas extras vazias no quadro ficam no fim, acima dos registros gravados: abaixo deles todo índice é
- * gravado na rodada (a separação por classe lê todos).
+ * quadro, os do cache (com ele ligado), os pontos das superfícies emissoras, os acertos guardados das sondas de tela
+ * (com uma luz mudando) e, por último, os raios das de tela — as vagas das sondas extras vazias no quadro ficam no fim,
+ * acima dos registros gravados: abaixo deles todo índice é gravado na rodada (a separação por classe lê todos).
  */
 fn gi_wave_screen_first() -> u32 {
-    return gi_wave_emitter_first() + gi.counts.y;
+    return gi_wave_kept_first() + gi_wave_kept_count();
 }
 
 /**

@@ -54,7 +54,10 @@ import {
     GI_EMITTER_POINTS,
     GI_GRID,
     GI_IRRADIANCE_TEXELS,
+    GI_KEPT_HEAD,
+    GI_KEPT_RAY,
     GI_MAX_PROBES,
+    GI_SCREEN_KEPT,
     GI_SCREEN_TILE_MIN,
     GI_VISIBILITY_TEXELS,
     GiScreenFilterStepSchema,
@@ -156,6 +159,12 @@ const GI_CHANGE_RESPONSE_WORD = 4;
 const CHANGE_RESPONSE_AT = 4 * GI_CHANGE_RESPONSE_WORD;
 /** Onde a resposta entra no uniforme: `gi.bounces.z`. */
 const BOUNCES_Z_OFFSET = GlobalIllumination.schema.offsetOf('bounces') + 8;
+/**
+ * A palavra da fatia da mudança com os quadros que faltam da resposta à luz com a cena parada e onde ela entra no
+ * uniforme (`gi.counts.z`): nesses quadros as sondas de tela recalculam a luz nos acertos guardados (spec 042).
+ */
+const CHANGE_LIGHT_AT = 4 * 5;
+const COUNTS_Z_OFFSET = GlobalIllumination.schema.offsetOf('counts') + 8;
 const FIXED = [
     BLEND_IRRADIANCE,
     BLEND_VISIBILITY,
@@ -207,6 +216,12 @@ const CACHE_TRACE = compute('gi_cache_trace', giCacheTrace, 'gi_cache_trace_main
  */
 const EMITTER_POINTS = compute('gi_emitter_points', giEmittersBuild, 'emitters_points_main');
 const EMITTER_LIGHTS = compute('gi_emitter_lights', giEmittersBuild, 'emitters_lights_main');
+/**
+ * Os acertos guardados das sondas de tela (spec 042), com uma luz mudando e a cena parada: de volta na onda, sem traçar,
+ * e — depois da luz direta de agora neles — a mudança da irradiância de cada sonda.
+ */
+const SCREEN_KEPT_HIT = compute('gi_screen_kept_hit', giScreenTrace, 'gi_screen_kept_hit_main');
+const SCREEN_RELIGHT = compute('gi_screen_relight', giScreenTrace, 'gi_screen_relight_main');
 const TRACES = [
     PROBE_HIT,
     PROBE_TRACE,
@@ -218,6 +233,8 @@ const TRACES = [
     CACHE_TRACE,
     EMITTER_POINTS,
     EMITTER_LIGHTS,
+    SCREEN_KEPT_HIT,
+    SCREEN_RELIGHT,
 ];
 
 /** Os passes do filtro à-trous das sondas de tela (T054): passo em ladrilhos; ida e volta entre as duas metades. */
@@ -234,9 +251,10 @@ const VIEW_BIAS = 0.3;
  * pools da estrutura, as matrizes das câmeras, o trabalho e o histórico da tela, a onda e as contagens dela); a luz
  * direta nos acertos é um kernel à parte (`gi_wave_direct_main`: as luzes, a estrutura, a onda e a saída, mais os
  * contribuintes da luz), e os que somam os rebatimentos não ligam nenhum deles (spec 034 T078). Os contribuintes de
- * cada cena (volumes, cáusticas) a C2 confere na preparação contra o que o adaptador concede.
+ * cada cena (volumes, cáusticas) a C2 confere na preparação contra o que o adaptador concede. Mais os acertos guardados
+ * das sondas de tela (spec 042), que o acerto grava.
  */
-const STORAGE_BINDINGS_NEEDED = 7;
+const STORAGE_BINDINGS_NEEDED = 8;
 
 /** Tamanhos dos buffers privados (outros = buffers novos e religados). */
 interface Sizes {
@@ -248,6 +266,8 @@ interface Sizes {
     readonly tilesX: number;
     readonly tilesY: number;
     readonly screenRays: number;
+    /** Raios de cada sonda de tela com o acerto guardado (spec 042). */
+    readonly kept: number;
     /** Pixels por lado do ladrilho no alvo atual. */
     readonly tile: number;
     /** Refinamento das texturas das sondas de tela (2 com as sondas extras a meio ladrilho, 1 sem) e vagas das extras. */
@@ -266,6 +286,7 @@ interface Buffers {
     readonly radiance: StorageBufferSpec;
     readonly visibility: StorageBufferSpec;
     readonly screenWork: StorageBufferSpec;
+    readonly screenKept: StorageBufferSpec;
     readonly waveDirect: StorageBufferSpec;
     readonly waveScatter: StorageBufferSpec;
     readonly hysteresis: StorageBufferSpec;
@@ -310,6 +331,8 @@ interface ProbePlan {
     readonly adapt: number;
     readonly probes: number;
     readonly screenRays: number;
+    /** Os raios guardados das sondas de tela (as dos ladrilhos e as vagas das extras). */
+    readonly keptRays: number;
     readonly cacheRays: number;
     /** Os pontos de luz do quadro nas superfícies emissoras (0 sem nenhuma na cena). */
     readonly emitterPoints: number;
@@ -571,6 +594,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         if (change !== undefined) {
             frame.compute('ProbeFlow.change', (pass) => run(pass, fixed[CHANGE_INDEX]!, W));
             frame.copy(change, plan.target, 4, CHANGE_RESPONSE_AT, BOUNCES_Z_OFFSET);
+            frame.copy(change, plan.target, 4, CHANGE_LIGHT_AT, COUNTS_Z_OFFSET);
         }
         // Um passe por etapa (os tempos por etapa na tabela da C2: o traçado, o sombreamento dos acertos, a luz direta,
         // o acúmulo, os atlas e as sondas de tela).
@@ -592,6 +616,9 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             if (plan.cache) run(pass, fixed[12]!, GI_CACHE_CELLS);
         });
         frame.compute('ProbeFlow.screenTrace', (pass) => {
+            // Os acertos guardados de volta na onda (com uma luz mudando; senão o kernel sai), antes dos acertos novos,
+            // que gravam por cima deles (spec 042).
+            run(pass, traces[10]!, plan.keptRays);
             screen(pass, traces[2]!, plan.screenRays, 16);
             // Os raios do cache, na onda entre os das sondas do mundo e os de tela (as vagas vazias das extras ficam no
             // fim, acima dos registros gravados: a separação por classe lê todos os abaixo).
@@ -638,6 +665,9 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             // rebatimentos das sondas de tela, que o leem nos acertos fora da tela.
             run(pass, traces[7]!, plan.cacheRays);
             if (plan.cache) run(pass, fixed[13]!, plan.cacheBudget);
+            // A mudança da irradiância de cada sonda pelos acertos guardados, antes de a luz do quadro ser gravada por
+            // cima da guardada (spec 042).
+            run(pass, traces[11]!, plan.keptRays);
             // Os rebatimentos das sondas de tela leem as sondas do mundo já acumuladas no quadro.
             screen(pass, traces[3]!, plan.screenRays, 16);
             screen(pass, fixed[6]!, plan.probes, 0);
@@ -682,8 +712,17 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         const record = this.resources.bufferOf(gi, 'frame');
         const target = this.resources.bufferOf(gi, 'frameParams');
         if (record === undefined || target === undefined) return undefined;
-        const { updated, rays, tilesX, tilesY, screenRays, adaptive, cacheBudget, cacheRays } =
-            sizes;
+        const {
+            updated,
+            rays,
+            tilesX,
+            tilesY,
+            screenRays,
+            kept,
+            adaptive,
+            cacheBudget,
+            cacheRays,
+        } = sizes;
         const tiles = this.screenActive ? tilesX * tilesY : 0;
         // O cache de irradiância nas superfícies só serve aos raios das sondas de tela (T059).
         const cacheRayCount = tiles > 0 ? cacheBudget * cacheRays : 0;
@@ -700,10 +739,11 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             adapt: adaptive > 0 && tiles > 0 ? 3 * tiles : 0,
             probes,
             screenRays: probes * screenRays,
+            keptRays: probes * kept,
             cacheRays: cacheRayCount,
             emitterPoints: giEmitterPoints(this.emitters),
-            through: updated * rays + probes * screenRays + cacheRayCount,
-            direct: updated * rays + tiles * screenRays + cacheRayCount,
+            through: updated * rays + probes * (screenRays + kept) + cacheRayCount,
+            direct: updated * rays + tiles * (screenRays + kept) + cacheRayCount,
             worldRays: updated * rays,
             updated,
             irradiance: updated * GI_IRRADIANCE_TEXELS * GI_IRRADIANCE_TEXELS,
@@ -751,12 +791,23 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             // raio, a direção e o peso da amostragem mista (T051), depois o mapa fino de cada ladrilho e o texel fino de
             // cada vaga das sondas extras (T058) — o histórico, de 3 + gerações vec4f por sonda, é o canal temporal
             // `GlobalIllumination.screenHistory`.
+            // Por último, a mudança da irradiância de cada sonda medida nos acertos guardados (spec 042).
             wordBuffer(
                 'gi_probes:screenWork',
-                (this.screenProbes(sizes) * (2 + sizes.bounces + sizes.screenRays / 2)
+                (this.screenProbes(sizes) * (3 + sizes.bounces + sizes.screenRays / 2)
                     + 3 * sizes.tilesX * sizes.tilesY
                     + sizes.adaptive)
                     * 16,
+            ),
+            // Os acertos guardados das sondas de tela (spec 042): estado entre quadros, uma série por páginas com uma
+            // página por sonda (o cabeçalho e os raios; a validade é o carimbo e a época da série das sondas, gravados
+            // nela).
+            paged(
+                wordBuffer(
+                    'gi_probes:screenKept',
+                    Math.max(1, this.screenProbes(sizes)) * this.keptWords(sizes) * 4,
+                ),
+                this.keptWords(sizes) * 4,
             ),
             // O contador das vagas das sondas extras ocupadas no quadro (T058).
             wordBuffer('gi_probes:screenAdaptCount', 16),
@@ -801,6 +852,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             radiance: of('radiance'),
             visibility: of('visibility'),
             screenWork: of('screenWork'),
+            screenKept: of('screenKept'),
             waveDirect: of('waveDirect'),
             waveScatter: of('waveScatter'),
             hysteresis: of('hysteresis'),
@@ -875,6 +927,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             tilesY,
             tile,
             screenRays: d.screenRays,
+            kept: Math.min(GI_SCREEN_KEPT, d.screenRays),
             refine,
             adaptive: refine === 2 ? Math.ceil((tilesX * tilesY) / 2) : 0,
             // A vaga do cache: o trabalho dele acompanha o das sondas de tela (T059) — a fração delas por quadro divide a
@@ -973,6 +1026,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
                 [R.screenIrradianceOut, views[5]!],
                 [R.screenWork, b.screenWork],
                 [R.screenWorkRead, b.screenWork],
+                [R.screenKept, b.screenKept],
                 [R.screenAdaptCount, b.screenAdaptCount],
                 [R.screenArgs, b.screenArgs],
                 [R.waveDirect, b.waveDirect],
@@ -995,15 +1049,21 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         return sizes.tilesX * sizes.tilesY + sizes.adaptive;
     }
 
+    /** Palavras da página de uma sonda nos acertos guardados: o cabeçalho e os raios. */
+    private keptWords(sizes: Sizes): number {
+        return GI_KEPT_HEAD + sizes.kept * GI_KEPT_RAY;
+    }
+
     /**
      * Registros da onda: os raios das sondas do mundo, os do cache de irradiância nas superfícies, os pontos das
-     * superfícies emissoras (o teto deles) e os raios das sondas de tela (uma rodada, spec 034 T078, T059; spec 042 R9).
+     * superfícies emissoras (o teto deles), os acertos guardados das sondas de tela e os raios delas (uma rodada, spec
+     * 034 T078, T059; spec 042 R9).
      */
     private waveRays(sizes: Sizes): number {
         return Math.max(
             1,
             sizes.updated * sizes.rays
-                + this.screenProbes(sizes) * sizes.screenRays
+                + this.screenProbes(sizes) * (sizes.screenRays + sizes.kept)
                 + sizes.cacheBudget * sizes.cacheRays
                 + GI_EMITTER_POINTS,
         );
@@ -1116,7 +1176,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
                 0,
                 0,
             ],
-            screen: [sizes.tilesX, sizes.tilesY, sizes.screenRays, 0],
+            screen: [sizes.tilesX, sizes.tilesY, sizes.screenRays, sizes.kept],
             screen1: [
                 Math.round(1 / d.screenFraction),
                 sizes.refine,
