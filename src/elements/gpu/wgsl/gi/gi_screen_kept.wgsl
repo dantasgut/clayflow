@@ -1,13 +1,12 @@
 // Os acertos guardados das sondas de tela (spec 042): cada sonda guarda, dos primeiros `gi.screen.w` raios da última vez
 // em que lançou, onde o raio bateu (a instância, a primitiva, as baricêntricas e a distância — nada que dependa da
-// luz), a direção e o peso dele e a luz do primeiro rebatimento que ele trouxe (a luz direta e a emissão no acerto).
+// luz), a direção e o peso dele e a luz que ele trouxe em cada rebatimento.
 // Com uma luz mudando e a cena parada (`gi.counts.z`), a sonda que lança de novo recalcula a luz nesses pontos com as
 // luzes de agora e o sorteio de então (`gi_screen_kept_hit_main`, `gi_screen_relight_main`): a diferença para a luz
 // guardada é a mudança da irradiância da sonda, que o acúmulo soma ao histórico em vez de encurtá-lo
 // (`gi_screen_resolve_main`). Sem isso o histórico curto deixava o ruído de poucos raios na luz rebatida enquanto a luz
-// andava. Só o primeiro rebatimento: a luz dos seguintes vem do cache nas superfícies, que com a luz mudando tem
-// memória curta — a diferença dela entre dois quadros é mais ruído do que mudança (medido no `lights-turning`) —, e
-// segue no acúmulo com a histerese de resposta.
+// andava. Em todos os rebatimentos: a luz dos seguintes vem do cache nas superfícies, cujas células andam pela mesma
+// medida (`gi_cache_kept`) — a diferença dela entre dois quadros é a mudança, não o ruído de uma memória curta.
 // Estado entre quadros numa série por páginas do trabalho do `ProbeFlow` (spec 037), uma página por sonda: o carimbo
 // (o quadro da série em que a sonda lançou, + 1; 0 sem nada), a época da série das sondas e a origem dos raios; depois
 // os raios. Em palavras inteiras (os f32 pelos bits).
@@ -16,19 +15,25 @@
 /** Palavras do cabeçalho de uma sonda: o carimbo, a época, a origem dos raios (3) e três livres. */
 const GI_KEPT_HEAD: u32 = 8u;
 /**
- * Palavras de um raio: a instância, a primitiva, as baricêntricas (2), a distância (negativa: fora da média; a do
- * escape: sem acerto), a direção octaédrica, o peso e a luz do primeiro rebatimento (3).
+ * Palavras de um raio antes da luz: a instância, a primitiva, as baricêntricas (2), a distância (negativa: fora da
+ * média; a do escape: sem acerto), a direção octaédrica e o peso. Depois, a luz de cada rebatimento (3 por
+ * rebatimento).
  */
-const GI_KEPT_RAY: u32 = 10u;
+const GI_KEPT_RAY: u32 = 7u;
+
+/** Palavras de um raio: o acerto, a direção, o peso e a luz de cada rebatimento. */
+fn gi_kept_ray_words() -> u32 {
+    return GI_KEPT_RAY + 3u * gi.bounces.x;
+}
 
 /** Índice do cabeçalho da sonda `i`. */
 fn gi_kept_at(i: u32) -> u32 {
-    return i * (GI_KEPT_HEAD + gi.screen.w * GI_KEPT_RAY);
+    return i * (GI_KEPT_HEAD + gi.screen.w * gi_kept_ray_words());
 }
 
 /** Índice do raio guardado `q` da sonda `i`. */
 fn gi_kept_ray_at(i: u32, q: u32) -> u32 {
-    return gi_kept_at(i) + GI_KEPT_HEAD + q * GI_KEPT_RAY;
+    return gi_kept_at(i) + GI_KEPT_HEAD + q * gi_kept_ray_words();
 }
 
 /** A origem dos raios guardados da sonda `i`. */
@@ -87,14 +92,16 @@ fn gi_kept_put_ray(at: u32, dir: vec3f, weight: f32) {
     gi_screen_kept[at + 6u] = bitcast<u32>(weight);
 }
 
-/** A luz do primeiro rebatimento que o raio guardado em `at` trouxe. */
-fn gi_kept_light(at: u32) -> vec3f {
-    return vec3f(bitcast<f32>(gi_screen_kept[at + 7u]), bitcast<f32>(gi_screen_kept[at + 8u]),
-        bitcast<f32>(gi_screen_kept[at + 9u]));
+/** A luz do rebatimento `g` que o raio guardado em `at` trouxe. */
+fn gi_kept_light(at: u32, g: u32) -> vec3f {
+    let l = at + GI_KEPT_RAY + 3u * g;
+    return vec3f(bitcast<f32>(gi_screen_kept[l]), bitcast<f32>(gi_screen_kept[l + 1u]),
+        bitcast<f32>(gi_screen_kept[l + 2u]));
 }
 
-fn gi_kept_put_light(at: u32, l: vec3f) {
-    gi_screen_kept[at + 7u] = bitcast<u32>(l.x);
-    gi_screen_kept[at + 8u] = bitcast<u32>(l.y);
-    gi_screen_kept[at + 9u] = bitcast<u32>(l.z);
+fn gi_kept_put_light(at: u32, g: u32, light: vec3f) {
+    let l = at + GI_KEPT_RAY + 3u * g;
+    gi_screen_kept[l] = bitcast<u32>(light.x);
+    gi_screen_kept[l + 1u] = bitcast<u32>(light.y);
+    gi_screen_kept[l + 2u] = bitcast<u32>(light.z);
 }

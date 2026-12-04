@@ -33,6 +33,7 @@ import emittersBuildSource from '../gpu/wgsl/lighting/emitters_build.wgsl?raw';
 import emittersLightSource from '../gpu/wgsl/lighting/emitters_light.wgsl?raw';
 import giCacheSource from '../gpu/wgsl/gi/gi_cache.wgsl?raw';
 import giCacheTraceSource from '../gpu/wgsl/gi/gi_cache_trace.wgsl?raw';
+import giCacheKeptSource from '../gpu/wgsl/gi/gi_cache_kept.wgsl?raw';
 import { lightStateRead } from '../scene/lightState/shaders';
 import giChangeSource from '../gpu/wgsl/gi/gi_change.wgsl?raw';
 import giFrameSource from '../gpu/wgsl/gi/gi_frame.wgsl?raw';
@@ -240,6 +241,11 @@ export const giResources = Object.freeze({
     /** A média dos raios de cada célula atualizada no quadro, por rebatimento (w: a fração dos raios na média). */
     cacheFresh: priv('gi_cache_fresh', 'read_write', { wgsl: 'vec4f', array: true }),
     cacheFreshRead: priv('gi_cache_fresh_read', 'read', { wgsl: 'vec4f', array: true }),
+    /**
+     * Os acertos guardados das células do cache (spec 042): uma série por páginas do trabalho do `ProbeFlow`, uma página
+     * por célula, em palavras inteiras (`gi_cache_kept.wgsl`).
+     */
+    cacheKept: priv('gi_cache_kept', 'read_write', { wgsl: 'u32', array: true }),
     /** O histórico do acúmulo (canal temporal, spec 037): a fatia do quadro (escrita) e a do anterior (lida). */
     screenHistory: wgslResource({
         name: 'gi_screen_history',
@@ -688,6 +694,24 @@ export const giCacheTrace = wgslModule({
     name: 'gi_surface_cache_trace',
     source: giCacheTraceSource,
     requires: [giScreenTrace, basis, sampling, giCache, R.cacheFresh],
+});
+
+/**
+ * Os acertos guardados das células do cache (spec 042): a página de cada célula na série e os kernels que a copiam para
+ * a saída do quadro e de volta (os dos raios não ligam a série).
+ */
+export const giCacheKept = wgslModule({
+    name: 'gi_cache_kept_series',
+    source: giCacheKeptSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        NONE.module,
+        R.params,
+        giProbeSeries.clock,
+        giCache,
+        R.cacheKept,
+        R.cacheFresh,
+    ],
 });
 
 /** Acúmulo das sondas de tela e a vista-projeção para o quadro seguinte. */

@@ -12,9 +12,9 @@ fn gi_wave_through_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_
     let n = atomicLoad(&ray_wave_counts[0]);
     // Passo de grade: os grupos do despacho percorrem os registros (até a capacidade da onda).
     for (var j = gid.x; j < n; j += nwg.x * WORKGROUP_SIZE) {
-        let seg = gi_wave_scatter_read[2u * j + 1u].x;
+        let seg = gi_wave_scatter_read[GI_WAVE_SCATTER_WORDS * j + 1u].x;
         if (seg <= 0.0) { continue; }
-        let trace = gi_wave_scatter_read[2u * j];
+        let trace = gi_wave_scatter_read[GI_WAVE_SCATTER_WORDS * j];
         let dir = oct_decode(unpack2x16snorm(bitcast<u32>(trace.w)));
         let through = ray_volume_transmittance(trace.xyz, dir, seg, gi.extra.w);
         let payload = ray_wave_entries[j].hit.payload;

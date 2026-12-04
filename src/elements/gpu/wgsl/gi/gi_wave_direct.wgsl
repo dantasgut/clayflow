@@ -12,7 +12,8 @@
 // vec4f; a emissão no acerto dele numa instância de material que pode emitir leva a parte que não cabe aos pontos.
 // Os acertos guardados das sondas de tela (spec 042, `gi_screen_kept`; a faixa antes dos raios delas) levam o sorteio
 // do quadro em que o raio foi lançado — a mesma fonte, o mesmo ponto dela, os mesmos pontos do trecho —, para a
-// diferença entre a luz de agora e a de então medir só a mudança das luzes.
+// diferença entre a luz de agora e a de então medir só a mudança das luzes. Os das células do cache (`gi_cache_kept`)
+// levam a semente gravada por quem os pôs na onda (`gi_wave_scatter_seed`), a mesma do quadro em que foram lançados.
 // Requer: WORKGROUP_SIZE, NONE, gi, gi_common, gi_shade, random, RayWaveEntry, ray_wave_entries_in, ray_wave_counts,
 // gi_wave_light, gi_wave_scatter_read, ray_volume_scatter, ray_volume_transmittance, emitters_light.
 
@@ -79,18 +80,26 @@ fn gi_wave_direct_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_w
             index = (q / gi.screen.w) * gi.screen.z + q % gi.screen.w;
             launched = gi.rays.y - max(gi.screen1.x, 1u);
         }
-        let seed = select(random_seed(RANDOM_STREAM_GI_WORLD, j, gi.rays.y),
+        var seed = select(random_seed(RANDOM_STREAM_GI_WORLD, j, gi.rays.y),
             random_seed(RANDOM_STREAM_GI_SCREEN_LIGHT, index, launched), screen);
+        // O sorteio do trecho nos meios: nos raios das sondas de tela pelo índice entre eles (a faixa deles na onda
+        // anda com os acertos guardados).
+        var shift_key = select(j, 0x80000000u | index, screen);
+        // A semente de quem lançou o raio (`gi_wave_scatter_seed`: os raios das células do cache).
+        let given = u32(gi_wave_scatter_read[GI_WAVE_SCATTER_WORDS * j + 2u].x);
+        if (given != 0u) {
+            seed = pcg_hash(given);
+            shift_key = 0x40000000u | given;
+            launched = 0u;
+        }
         // A luz das fontes espalhada no trecho do raio pelos meios (todos os raios, também os que escapam).
-        let trace = gi_wave_scatter_read[2u * j];
-        let own = gi_wave_scatter_read[2u * j + 1u];
+        let trace = gi_wave_scatter_read[GI_WAVE_SCATTER_WORDS * j];
+        let own = gi_wave_scatter_read[GI_WAVE_SCATTER_WORDS * j + 1u];
         let seg = own.x;
         var scattered = vec4f(0.0);
         if (seg > 0.0) {
             let dir = oct_decode(unpack2x16snorm(bitcast<u32>(trace.w)));
-            // Nos raios das sondas de tela pelo índice entre eles (a faixa deles na onda anda com os acertos guardados).
-            let shift = f32(random_seed(RANDOM_STREAM_GI_SCATTER, select(j, 0x80000000u | index, screen), launched)
-                & 0xFFFFFFu) / 16777216.0;
+            let shift = f32(random_seed(RANDOM_STREAM_GI_SCATTER, shift_key, launched) & 0xFFFFFFu) / 16777216.0;
             // O albedo do meio no trecho: a média das amostras pelo peso do espalhamento delas.
             var albedo = 0.0;
             var mass = 0.0;

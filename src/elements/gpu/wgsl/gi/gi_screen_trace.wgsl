@@ -15,8 +15,8 @@
 // `gi_screen_trace_main` lê o fechamento dela e a luz direta no acerto (`gi_wave_direct_main`, spec 034 T078).
 // Os acertos guardados (spec 042, `gi_screen_kept`): o acerto e a luz dos primeiros raios de cada sonda ficam guardados;
 // com uma luz mudando e a cena parada, `gi_screen_kept_hit_main` põe os da última vez de volta na onda (sem traçar) e
-// `gi_screen_relight_main` grava, por sonda, a luz de agora neles menos a guardada — a mudança da irradiância do
-// primeiro rebatimento.
+// `gi_screen_relight_main` grava, por sonda, a luz de agora neles menos a guardada — a mudança da irradiância de cada
+// geração.
 // Requer: WORKGROUP_SIZE, NONE, gi, gi_common, gi_screen_common, gi_screen_reproject, ray_scene, ray_hit, ray_wave,
 // gi_shade, closure_eval, scene_environment, gi_screen_work, gi_wave_light_read, random,
 // gi_wave_scatter_sample, gi_surface_cache, gi_screen_kept.
@@ -223,9 +223,10 @@ struct GiScreenLight {
 /**
  * A luz de cada geração que volta pelo raio de direção `dir` e peso `weight` (cos / pdf) no índice `wi` da onda, pelo
  * acerto e pelo fechamento avaliado nela: no escape, o ambiente; no acerto, a luz direta e a emissão (g = 0) mais a luz
- * rebatida pela irradiância da geração g − 1 no ponto. A face de trás fica fora (`counted` 0).
+ * rebatida pela irradiância da geração g − 1 no ponto (`insert`: a célula do cache no ponto é criada se falta). A face
+ * de trás fica fora (`counted` 0).
  */
-fn gi_screen_ray_light(wi: u32, dir: vec3f, weight: f32, bounces: u32) -> GiScreenLight {
+fn gi_screen_ray_light(wi: u32, dir: vec3f, weight: f32, bounces: u32, insert: bool) -> GiScreenLight {
     var out: GiScreenLight;
     let max_dist = gi.tuning.w;
     let traced = ray_wave_entries[wi].hit.payload;
@@ -246,7 +247,7 @@ fn gi_screen_ray_light(wi: u32, dir: vec3f, weight: f32, bounces: u32) -> GiScre
         let f = GiShadeFactors(gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 1u].rgb, gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 2u].rgb, lit.w > 0.0);
         out.sums[0] = gi_through(direct, through, scatter) * weight;
         if (bounces > 1u) {
-            let b = gi_bounce_at(f, h.position, h.normal, v, traced.w, true);
+            let b = gi_bounce_at(f, h.position, h.normal, v, traced.w, insert);
             for (var g = 1u; g < bounces; g++) {
                 out.sums[g] = gi_through(direct + gi_screen_bounce(f, h.position, h.normal, v, traced.w, g - 1u, b), through,
                     scatter) * weight;
@@ -284,15 +285,15 @@ fn gi_screen_trace_main(
         // O índice na onda: depois dos raios das sondas do mundo.
         let wi = gi_wave_screen_first() + j;
         // O peso da amostragem (cos / pdf) multiplica toda a luz do raio.
-        let light = gi_screen_ray_light(wi, ray.xyz, max(ray.w, 0.0), bounces);
+        let light = gi_screen_ray_light(wi, ray.xyz, max(ray.w, 0.0), bounces, true);
         sums = light.sums;
         counted = light.counted;
         // O que fica guardado dos primeiros raios (`gi_screen_kept`; onde bateram, o acerto gravou): a direção, o peso
-        // e a luz do primeiro rebatimento; no primeiro, o cabeçalho da sonda.
+        // e a luz de cada geração; no primeiro, o cabeçalho da sonda.
         if (k < gi.screen.w) {
             let at = gi_kept_ray_at(i, k);
             gi_kept_put_ray(at, ray.xyz, max(ray.w, 0.0));
-            gi_kept_put_light(at, sums[0]);
+            for (var g = 0u; g < bounces; g++) { gi_kept_put_light(at, g, sums[g]); }
             if (k == 0u) { gi_kept_put_probe(i, gi_screen_origin(probe, r.n0)); }
         }
         // A irradiância das superfícies emissoras na sonda (um ponto de luz por raio que entra na média): em todas as
@@ -323,10 +324,9 @@ fn gi_screen_trace_main(
 /**
  * A mudança da irradiância de cada sonda pelos acertos guardados (spec 042), uma invocação por raio guardado (os de uma
  * sonda no mesmo grupo: `gi.screen.w` divide o grupo), com uma luz mudando e a cena parada: a luz de agora em cada
- * ponto (`gi_screen_kept_hit_main` o pôs na onda) menos a guardada do quadro em que o raio foi lançado, no primeiro
- * rebatimento — a mesma mudança em todas as gerações, que o somam. A primeira invocação de cada sonda grava a média
- * (`gi_screen_shift_at`; w: 1 com algum raio guardado na média). Antes de `gi_screen_trace_main`, que grava a luz do
- * quadro por cima da guardada.
+ * ponto (`gi_screen_kept_hit_main` o pôs na onda) menos a guardada do quadro em que o raio foi lançado, em cada
+ * geração. A primeira invocação de cada sonda grava a média (`gi_screen_shift_at`; w: 1 com algum raio guardado na
+ * média). Antes de `gi_screen_trace_main`, que grava a luz do quadro por cima da guardada.
  */
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn gi_screen_relight_main(
@@ -339,20 +339,27 @@ fn gi_screen_relight_main(
     let i = j / kept;
     let q = j % kept;
     let live = gi.counts.z != 0u && i < gi_screen_total();
-    var change = vec4f(0.0);
+    let bounces = min(gi.bounces.x, GI_SCREEN_MAX_BOUNCES);
+    var change: array<vec3f, GI_SCREEN_MAX_BOUNCES>;
+    var counted = 0.0;
     if (live) {
         let wi = gi_wave_kept_first() + j;
         if (ray_wave_entries[wi].hit.payload.w >= 0.0) {
             let at = gi_kept_ray_at(i, q);
             let ray = gi_kept_ray(at);
-            let light = gi_screen_ray_light(wi, ray.xyz, ray.w, 1u);
-            change = vec4f(light.sums[0] - gi_kept_light(at), light.counted);
+            let light = gi_screen_ray_light(wi, ray.xyz, ray.w, bounces, true);
+            counted = light.counted;
+            for (var g = 0u; g < bounces; g++) { change[g] = light.sums[g] - gi_kept_light(at, g); }
         }
     }
-    gi_screen_partial[lid * GI_SCREEN_MAX_BOUNCES] = change;
+    for (var g = 0u; g < bounces; g++) {
+        gi_screen_partial[lid * GI_SCREEN_MAX_BOUNCES + g] = vec4f(change[g], counted);
+    }
     workgroupBarrier();
     if (!live || q != 0u) { return; }
-    var total = vec4f(0.0);
-    for (var o = 0u; o < kept; o++) { total += gi_screen_partial[(lid + o) * GI_SCREEN_MAX_BOUNCES]; }
-    gi_screen_work[gi_screen_shift_at(i)] = vec4f(total.rgb / max(total.w, 1.0), min(total.w, 1.0));
+    for (var g = 0u; g < bounces; g++) {
+        var total = vec4f(0.0);
+        for (var o = 0u; o < kept; o++) { total += gi_screen_partial[(lid + o) * GI_SCREEN_MAX_BOUNCES + g]; }
+        gi_screen_work[gi_screen_shift_at(i, g)] = vec4f(total.rgb / max(total.w, 1.0), min(total.w, 1.0));
+    }
 }

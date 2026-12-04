@@ -136,11 +136,23 @@ fn gi_wave_cache_first() -> u32 {
 }
 
 /**
- * Primeiro índice da onda dos pontos sorteados nas superfícies emissoras (spec 042, R9): depois dos raios do cache
- * (com ele ligado). `gi.counts.y` pontos no quadro.
+ * Primeiro índice da onda dos acertos guardados das células do cache (spec 042; `gi_cache_kept`): depois dos raios
+ * delas. Só nos quadros em que uma luz mudou com a cena parada (`gi.counts.z`): um por raio da vaga do cache.
+ */
+fn gi_wave_cache_kept_first() -> u32 {
+    return gi_wave_cache_first() + select(0u, gi.cache.y * gi.cache.z, gi.cache.w != 0u);
+}
+
+fn gi_wave_cache_kept_count() -> u32 {
+    return select(0u, gi.cache.y * gi.cache.z, gi.cache.w != 0u && gi.counts.z != 0u);
+}
+
+/**
+ * Primeiro índice da onda dos pontos sorteados nas superfícies emissoras (spec 042, R9): depois dos raios do cache e
+ * dos acertos guardados dele. `gi.counts.y` pontos no quadro.
  */
 fn gi_wave_emitter_first() -> u32 {
-    return gi_wave_cache_first() + select(0u, gi.cache.y * gi.cache.z, gi.cache.w != 0u);
+    return gi_wave_cache_kept_first() + gi_wave_cache_kept_count();
 }
 
 /**
@@ -172,6 +184,12 @@ fn gi_wave_screen_first() -> u32 {
  * origem do raio (spec 042, R9: só os raios das sondas de tela e do cache, que juntam a luz de uma superfície).
  */
 const GI_WAVE_LIGHT_WORDS: u32 = 5u;
+
+/**
+ * vec4f por raio da onda em `gi_wave_scatter` (`gi_wave_scatter.wgsl`): a origem e a direção do trecho; o comprimento
+ * dele, a normal da origem que junta a luz das superfícies emissoras e a marca dela; a semente do sorteio da luz.
+ */
+const GI_WAVE_SCATTER_WORDS: u32 = 3u;
 
 /** Os pontos das superfícies emissoras na onda da iluminação global (o que `emitters_build` e `emitters_light` pedem). */
 fn emitter_points_first() -> u32 {

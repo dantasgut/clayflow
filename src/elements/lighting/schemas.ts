@@ -41,9 +41,18 @@ export const GI_CACHE_RAYS = 8;
  * vez que ela lança — com uma luz mudando, a luz é recalculada neles.
  */
 export const GI_SCREEN_KEPT = 16;
-/** Palavras do cabeçalho de uma sonda e de um raio nos acertos guardados (o `GI_KEPT_*` do WGSL). */
+/**
+ * Palavras do cabeçalho de uma sonda e de um raio antes da luz nos acertos guardados (o `GI_KEPT_*` do WGSL); a luz
+ * ocupa 3 palavras por rebatimento.
+ */
 export const GI_KEPT_HEAD = 8;
-export const GI_KEPT_RAY = 10;
+export const GI_KEPT_RAY = 7;
+/**
+ * Palavras do cabeçalho de uma célula do cache e de um raio antes da luz nos acertos guardados dela (o
+ * `GI_CACHE_KEPT_*` de `gi_cache_kept.wgsl`); a luz ocupa 3 palavras por rebatimento.
+ */
+export const GI_CACHE_KEPT_HEAD = 4;
+export const GI_CACHE_KEPT_HIT = 5;
 /**
  * Pontos de luz sorteados por quadro nas superfícies emissoras, no máximo (spec 042, R9; o `EMITTER_POINTS_LIMIT` do
  * WGSL): os registros deles na onda dos acertos da iluminação global.

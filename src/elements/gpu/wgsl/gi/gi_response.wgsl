@@ -14,10 +14,12 @@ const GI_RESPONSE_HYSTERESIS: f32 = 0.3;
  */
 const GI_RESPONSE_CHANGED: f32 = 0.3;
 /**
- * Teto da histerese da sonda de tela que soma ao histórico a mudança medida nos acertos guardados (spec 042,
- * `gi_screen_kept`), no primeiro rebatimento: o erro da medida de cada quadro se acumula no histórico, e a memória curta
- * o bastante o desfaz. Medido no `lights-turning` com uma geração só (o ruído por pixel contra a cena parada, 14 % sem
- * a peça): 9,0 % com 0,8 e 9,7 % com 0,95 — acima de 0,9 o erro acumulado da medida passa o ruído dos raios do quadro.
+ * Teto da histerese da sonda de tela e da célula do cache que somam ao acúmulo a mudança medida nos acertos guardados
+ * (spec 042, `gi_screen_kept`, `gi_cache_kept`): o erro da medida de cada quadro se acumula no histórico, e a memória
+ * curta o bastante o desfaz. Medido no `lights-turning` (o ruído por pixel contra a cena parada): com uma geração só,
+ * 9,0 % com 0,8 e 9,7 % com 0,95; com todas e a medida na média das sondas vizinhas, 6,4 % com 0,8 e 6,1 % com 0,95,
+ * mas com 0,95 o erro em blocos de 32 px sobe de 1,1 % para 1,5 % e a pior região de 6 % para 9 % — o erro acumulado
+ * da medida passa o ruído dos raios do quadro.
  */
 const GI_RESPONSE_SHIFTED: f32 = 0.8;
 const GI_RESPONSE_SIGMAS: f32 = 2.5;
