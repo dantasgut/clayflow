@@ -224,3 +224,12 @@ da 042).
   medida ficou em 0,7 (`GI_RESPONSE_SHIFTED`): com 0,8 a pior região chegava a 3,5 %, com 0,9 a 3,8 % — o erro cresce
   com a memória onde a luz está chegando, junto às quinas; a causa não foi achada (com a luz parada e a medida ligada à
   força não há desvio).
+- **Os raios guardados lançados de novo com a cena mudando** (`gi_kept_retrace`; 2026-12-04): até aqui a medida da
+  mudança só valia com a cena parada (um objeto que se mexia a desligava na cena inteira, e a luz rebatida voltava à
+  memória curta). Agora, nos quadros de resposta a uma mudança da cena, a sonda de tela lança de novo os raios
+  guardados em vez de recalcular a luz onde bateram — o objeto que entra ou sai do caminho do raio, a sombra dele nos
+  pontos atingidos e a luz movida pela transformação dela entram na medida. Caso novo, `block-sliding` (a luz parada, o
+  bloco baixo da caixa andando 5 mm por quadro, contra a cena parada com o bloco naquele ponto), em duas execuções:
+  a pior região de 2,0–3,1 % para 1,3–1,8 % (limite 3 %), o ruído por pixel de 4,9 % para 3,2–3,5 %. Custo, medido no
+  `budget` com a cena contando como mudada em todo quadro: os kernels de 19,4 / 6,3 / 4,1 ms para 24,8 / 7,5 / 4,3 ms
+  nos três perfis; com a cena parada não muda (a geometria animada na GPU não conta como cena mudada).
