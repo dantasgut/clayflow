@@ -181,3 +181,8 @@ da 042).
 - **`fluidField`**: não estava na bateria. O caso `edge` falha desde o `1692fb1e` (PENDENCIAS, L10); os outros passam.
 - **`antialiasing`**: os casos de imagem passam; os dois de tempo (`cost`, `presentCost`) oscilam em volta do limite
   com e sem as mudanças do dia.
+- **`gems-still`** (`5ce1aa9c`): 0,15 % dos pixels mudam mais de 2 % entre quadros (era 1,2 a 1,5 %; meta 0,1 %). A
+  resolução temporal passou a guardar 256 quadros no pixel parado (eram 64): com 128, 0,2 a 0,5 %; com 256 ou 512, o
+  mesmo 0,15 %, porque o caso mede com 240 quadros acumulados.
+- **`globalIllumination` `lights-turning`**: 4,6 a 5,8 % entre execuções (limite 3 %), sem mudança — as duas tentativas
+  da T051 seguem sendo o que há.
