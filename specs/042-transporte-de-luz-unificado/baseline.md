@@ -168,3 +168,16 @@ de tremor, `lights-turning` 6,47 % (refração) e 4,9–5,8 % (luz rebatida) —
 **O tempo da `vitrine-gemas`** (SC-004; 1280 × 720, perfil alto, pelo gravador): 135 ms por quadro com as quatro
 faíscas esféricas com sombra, 80 ms antes delas; a partida era ~55 ms. Não cumpre a SC-004 (PENDENCIAS, L7 e a linha
 da 042).
+
+### Depois do fechamento (2026-12-04)
+
+- **`clouds` `interior-timing`**: os 1,99 ms "no `develop` de partida" da tabela foram medidos com a máquina lenta
+  naquela hora. No mesmo estado da máquina: 1,25 ms no registro em que a 041 entrou (`12ce9375`), 1,22 a 1,34 ms nos
+  registros da retomada da 011, 1,33 ms na base da 042 e 1,35 ms no estado atual. Não há regressão da 042 nem da 011; a
+  diferença para os 0,36 ms registrados na 041 é do ambiente (máquina e navegador de hoje).
+- **`refraction`**: `lights-turning` 4,0 a 5,2 % entre execuções (era 6,5 %), `lights-turning-glass` 3,3 % no temporal,
+  `gems-still` 1,2 a 1,5 %; os outros casos iguais. O `lights-turning-glass` com MSAA varia entre execuções com o mesmo
+  código (0,69, 1,49 e 1,92 %).
+- **`fluidField`**: não estava na bateria. O caso `edge` falha desde o `1692fb1e` (PENDENCIAS, L10); os outros passam.
+- **`antialiasing`**: os casos de imagem passam; os dois de tempo (`cost`, `presentCost`) oscilam em volta do limite
+  com e sem as mudanças do dia.

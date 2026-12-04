@@ -58,10 +58,12 @@ quadros lado a lado, olhados. O tempo é a mediana do tempo de GPU por quadro na
 | `sprites`                   | 1 direcional de 3 com sombra; hemisfério                          | —                                     | nada                                                                                                                                          | × 1,01; 10,5 → 10,3                                                                                      |
 | `pano`                      | idem                                                              | —                                     | nada                                                                                                                                          | × 1,00; 5,5 → 4,5                                                                                        |
 
-**A dispersão da água não foi ligada.** Com o número de Abbe da água (55,7), o respingo da `agua` ainda vira pontos
-roxos e verdes: no quadro 70, 428 pixels claros e saturados contra 1 sem dispersão. Usar o mesmo sorteio nos três canais
-de cor (experimento, desfeito) não mudou o resultado (423). O contorno (e) continua nessa parte, com o defeito anotado
-em `specs/PENDENCIAS.md`.
+**A dispersão da água está ligada** (2026-12-04; antes ficava desligada porque o respingo virava pontos roxos e
+verdes: no quadro 70 da `agua`, 313 a 428 pixels claros e saturados de cor). A causa: numa interface perto do ângulo
+crítico um canal de cor passava e o outro refletia, e cada um seguia um caminho — numa bolha de 1 a 2 cm isso não se
+resolve no pixel. O motor passou a abrir o cone do pixel pela curvatura da superfície da água e só separa as cores
+onde a diferença entre os ângulos críticos passa de meio pixel do cone (`789ee7e3`): 1, 0 e 0 pixels saturados de
+cor nos quadros 70, 120 e final, com o mesmo brilho.
 
 **O custo da GI pelo perfil.** As cenas fixavam a qualidade `medium`; no perfil alto (o padrão do app) a GI custa mais:
 de 9 a 14 ms a mais por quadro nas cenas acima. No perfil médio a qualidade é a de antes.
