@@ -26,6 +26,9 @@
 //   - lights-turning (spec 042, T045; SC-003): a caixa sob uma luz pontual com sombra que gira num círculo sob o teto
 //     (1° por quadro) — em quatro quadros, a luz rebatida (com menos sem a iluminação global, nas duas cenas com a
 //     mesma luz) contra a da cena parada com a luz naquele ponto, assentada: ≤ 3 % por região.
+//   - block-sliding (spec 042, PENDENCIAS L11): a mesma caixa com a luz parada e o bloco baixo andando 5 mm por quadro
+//     — em três quadros, a luz rebatida contra a da cena parada com o bloco naquele ponto, assentada: ≤ 3 % por região,
+//     e o ruído por pixel (o desvio de cada pixel menos o da região dele).
 //   - window: cômodo fechado com uma janela sob o céu físico e o sol entrando por ela — ≤ 10 % por região, nenhuma
 //     parede preta, o canto côncavo contra o chão aberto na proporção da referência.
 //   - skyfloor: chão aberto sob o céu físico — a luz do céu nos acertos contra a mesma atmosfera na referência.
@@ -822,6 +825,142 @@ async function lightsTurningScene(): Promise<void> {
     );
 }
 
+/** A caixa da `lights-turning` com o bloco baixo (a região 7) deslocado `dx` metros em x. */
+function slidCornell(dx: number): GiScene {
+    const scene = lampCornell('point');
+    return {
+        ...scene,
+        slabs: scene.slabs.map((s) =>
+            s.id === 7
+                ? {
+                      ...s,
+                      min: [s.min[0] + dx, s.min[1], s.min[2]],
+                      max: [s.max[0] + dx, s.max[1], s.max[2]],
+                  }
+                : s,
+        ),
+    };
+}
+
+/** A transformação do bloco baixo da caixa na cena aberta (o centro dele sem deslocamento). */
+function lowBlock(session: EngineSession): Transform {
+    const slab = lampCornell('point').slabs.find((s) => s.id === 7)!;
+    const center = [0, 1, 2].map((k) => (slab.min[k]! + slab.max[k]!) / 2);
+    const found = session.app.world
+        .queryBySchemaName(Transform.schema.name)
+        .flatMap((id) => session.app.world.resourcesOf(id))
+        .find(
+            (r): r is Transform =>
+                r instanceof Transform
+                && center.every((c, k) => Math.abs((r.data.position[k] ?? 0) - c) < 1e-4),
+        );
+    if (found === undefined) throw new Error('block-sliding: o bloco baixo não está na cena');
+    return found;
+}
+
+/**
+ * O desvio de cada pixel do interior das regiões entre duas imagens, sem o desvio médio da região dele: o rms relativo
+ * (o ruído por pixel de `a` contra `b`).
+ */
+function pixelNoise(
+    a: HdrImage,
+    b: HdrImage,
+    ids: PtImage,
+    regions: ReadonlyMap<number, string>,
+): number {
+    const byRegion = new Map<number, number[]>();
+    for (let y = 1; y < ids.height - 1; y++)
+        for (let x = 1; x < ids.width - 1; x++) {
+            const id = ids.ids[y * ids.width + x]!;
+            if (!regions.has(id) || !interior(ids, x, y)) continue;
+            const ref = lum(hdrAt(b, x, y));
+            if (ref <= 1e-4) continue;
+            let list = byRegion.get(id);
+            if (list === undefined) byRegion.set(id, (list = []));
+            list.push(lum(hdrAt(a, x, y)) / ref - 1);
+        }
+    let sum = 0;
+    let count = 0;
+    for (const list of byRegion.values()) {
+        const mean = list.reduce((t, v) => t + v, 0) / list.length;
+        for (const v of list) sum += (v - mean) * (v - mean);
+        count += list.length;
+    }
+    return Math.sqrt(sum / Math.max(count, 1));
+}
+
+/**
+ * A luz rebatida com um objeto andando (spec 042, PENDENCIAS L11): a caixa de Cornell sob a luz pontual parada; depois
+ * de assentada, o bloco baixo anda 5 mm por quadro para o meio da caixa. Em três quadros, a luz rebatida (a imagem com
+ * a iluminação global menos a sem ela, as duas com o bloco no mesmo ponto) contra a da cena parada com o bloco ali,
+ * assentada — por região, ≤ 3 %; o ruído por pixel fica no registro.
+ */
+async function blockSlidingScene(): Promise<void> {
+    const name = 'block-sliding';
+    const size = { width: 320, height: 240 };
+    const step = -0.005;
+    const checks = [30, 45, 60];
+    const lit = await openEngine(slidCornell(0), size, true);
+    const plain = await openEngine(slidCornell(0), size, false);
+    const blocks = [lit, plain].map((s) => ({ session: s, block: lowBlock(s) }));
+    const base = [...blocks[0]!.block.data.position];
+    for (const s of [lit, plain]) await s.step(200);
+    const moving = new Map<number, HdrImage>();
+    for (let f = 1; f <= checks[checks.length - 1]!; f++) {
+        for (const { session, block } of blocks) {
+            block.data.position = [base[0]! + f * step, base[1]!, base[2]!, 1];
+            await session.step(1);
+        }
+        if (checks.includes(f)) moving.set(f, minus(await lit.read(), await plain.read()));
+    }
+    lit.close();
+    plain.close();
+    let worst = 0;
+    let where = '';
+    let noisiest = 0;
+    for (const f of checks) {
+        const scene = slidCornell(f * step);
+        const pt = pathTracedScene(scene);
+        const ids = await renderPathTracedParallel(pt.scene, pt.camera, {
+            width: size.width,
+            height: size.height,
+            samples: 1,
+            bounces: 0,
+        });
+        const still = await openEngine(scene, size, true);
+        const flat = await openEngine(scene, size, false);
+        for (const s of [still, flat]) await s.step(300);
+        const reference = minus(await still.read(), await flat.read());
+        still.close();
+        flat.close();
+        const pairs = regionPairs(moving.get(f)!, ids, scene.regions);
+        const refPairs = regionPairs(reference, ids, scene.regions);
+        const lines: string[] = [];
+        for (const [id, e] of pairs) {
+            const a = lum(e.engine);
+            const b = lum(refPairs.get(id)!.engine);
+            const err = Math.abs(a - b) / Math.max(b, 1e-4);
+            lines.push(`${scene.regions.get(id)} ${a.toFixed(3)}/${b.toFixed(3)}`);
+            if (err > worst) {
+                worst = err;
+                where = `quadro ${f}, ${scene.regions.get(id)}`;
+            }
+        }
+        const noise = pixelNoise(moving.get(f)!, reference, ids, scene.regions);
+        noisiest = Math.max(noisiest, noise);
+        log(
+            `${name}: quadro ${f} — luz rebatida andando/parada: ${lines.join(', ')}; ruído por pixel ${(noise * 100).toFixed(1)} %`,
+        );
+    }
+    log(
+        `${name}: pior diferença contra a cena parada ${(worst * 100).toFixed(1)} % (${where}; limite 3 %); ruído por pixel até ${(noisiest * 100).toFixed(1)} %`,
+    );
+    check(
+        worst <= 0.03,
+        `${name}: ${(worst * 100).toFixed(1)} % contra a cena parada em ${where} (≤ 3 %)`,
+    );
+}
+
 async function movingScene(): Promise<void> {
     const size = { width: 320, height: 240 };
     const scene = cornellBox();
@@ -1577,6 +1716,7 @@ const CASES: Record<string, () => Promise<void>> = {
             0.1,
         ),
     'lights-turning': lightsTurningScene,
+    'block-sliding': blockSlidingScene,
     window: () =>
         compareScene('window', windowRoom(), { width: 640, height: 480 }, 512, 0.1, windowChecks),
     skyfloor: () => compareScene('skyfloor', skyFloor(), { width: 320, height: 240 }, 256, 0.1),

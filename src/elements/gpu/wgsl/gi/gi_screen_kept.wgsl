@@ -1,8 +1,8 @@
 // Os acertos guardados das sondas de tela (spec 042): cada sonda guarda, dos primeiros `gi.screen.w` raios da última vez
 // em que lançou, onde o raio bateu (a instância, a primitiva, as baricêntricas e a distância — nada que dependa da
 // luz), a direção e o peso dele e a luz que ele trouxe em cada rebatimento.
-// Com uma luz mudando e a cena parada (`gi.counts.z`), a sonda que lança de novo recalcula a luz nesses pontos com as
-// luzes de agora e o sorteio de então (`gi_screen_kept_hit_main`, `gi_screen_relight_main`): a diferença para a luz
+// Com uma luz ou a cena mudando (`gi.counts.z`), a sonda que lança de novo recalcula a luz nesses pontos — ou, com a
+// cena mudando, lança de novo esses raios (`gi_kept_retrace`) — com as luzes de agora e o sorteio de então (`gi_screen_kept_hit_main`, `gi_screen_relight_main`): a diferença para a luz
 // guardada é a mudança da irradiância da sonda, que o acúmulo soma ao histórico em vez de encurtá-lo
 // (`gi_screen_resolve_main`). Sem isso o histórico curto deixava o ruído de poucos raios na luz rebatida enquanto a luz
 // andava. Em todos os rebatimentos (a luz dos seguintes vem do cache nas superfícies, lida no acerto então e agora) e

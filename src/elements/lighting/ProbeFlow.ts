@@ -161,8 +161,8 @@ const CHANGE_RESPONSE_AT = 4 * GI_CHANGE_RESPONSE_WORD;
 /** Onde a resposta entra no uniforme: `gi.bounces.z`. */
 const BOUNCES_Z_OFFSET = GlobalIllumination.schema.offsetOf('bounces') + 8;
 /**
- * A palavra da fatia da mudança com os quadros que faltam da resposta à luz com a cena parada e onde ela entra no
- * uniforme (`gi.counts.z`): nesses quadros as sondas de tela recalculam a luz nos acertos guardados (spec 042).
+ * A palavra da fatia da mudança com os quadros que faltam da resposta e a marca da cena mudando, e onde ela entra no
+ * uniforme (`gi.counts.z`): nesses quadros as sondas de tela medem a mudança pelos raios guardados (spec 042).
  */
 const CHANGE_LIGHT_AT = 4 * 5;
 const COUNTS_Z_OFFSET = GlobalIllumination.schema.offsetOf('counts') + 8;

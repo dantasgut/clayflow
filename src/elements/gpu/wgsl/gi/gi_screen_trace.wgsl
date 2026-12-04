@@ -14,7 +14,8 @@
 // O material no ponto atingido é avaliado fora do traçado (spec 039): `gi_screen_hit_main` grava o acerto na onda e
 // `gi_screen_trace_main` lê o fechamento dela e a luz direta no acerto (`gi_wave_direct_main`, spec 034 T078).
 // Os acertos guardados (spec 042, `gi_screen_kept`): o acerto e a luz dos primeiros raios de cada sonda ficam guardados;
-// com uma luz mudando e a cena parada, `gi_screen_kept_hit_main` põe os da última vez de volta na onda (sem traçar) e
+// com uma luz ou a cena mudando, `gi_screen_kept_hit_main` põe os da última vez de volta na onda (sem traçar, ou
+// lançados de novo com a cena mudando) e
 // `gi_screen_relight_main` grava, por sonda, a luz de agora neles menos a guardada — a mudança da irradiância de cada
 // geração.
 // Requer: WORKGROUP_SIZE, NONE, gi, gi_common, gi_screen_common, gi_screen_reproject, ray_scene, ray_hit, ray_wave,
@@ -178,10 +179,12 @@ fn gi_screen_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
 }
 
 /**
- * Os acertos guardados de volta na onda (spec 042), uma invocação por raio guardado, com uma luz mudando e a cena
- * parada: os da sonda que lança no quadro e os guardou na última vez dela no rodízio, do mesmo lugar — o acerto refeito
- * de onde o raio bateu, sem traçar; o material, a luz direta e os rebatimentos seguem pela onda como os dos raios
- * novos. Fora disso, o índice vazio (fora da média). Antes dos acertos novos, que gravam por cima.
+ * Os acertos guardados de volta na onda (spec 042), uma invocação por raio guardado, com uma luz ou a cena mudando: os
+ * da sonda que lança no quadro e os guardou na última vez dela no rodízio, do mesmo lugar — o acerto refeito de onde o
+ * raio bateu, sem traçar, ou, com a cena mudando (`gi_kept_retrace`), o raio lançado de novo (um objeto pode ter
+ * entrado ou saído do caminho dele; a sombra dele nos pontos atingidos é dos raios de sombra da luz direta); o
+ * material, a luz direta e os rebatimentos seguem pela onda como os dos raios novos. Fora disso, o índice vazio (fora
+ * da média). Antes dos acertos novos, que gravam por cima.
  */
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn gi_screen_kept_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
@@ -212,11 +215,16 @@ fn gi_screen_kept_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(
         return;
     }
     var hit = ray_miss();
-    hit.instance = gi_screen_kept[at];
-    hit.primitive = gi_screen_kept[at + 1u];
-    hit.bary = vec2f(bitcast<f32>(gi_screen_kept[at + 2u]), bitcast<f32>(gi_screen_kept[at + 3u]));
-    hit.t = t;
-    gi_screen_hit_put(w, r.n0, origin, ray.xyz, ray_scene_resolve(hit, origin, ray.xyz), true);
+    if (gi_kept_retrace()) {
+        hit = ray_scene_hit(origin, ray.xyz, gi.tuning.w);
+    } else {
+        hit.instance = gi_screen_kept[at];
+        hit.primitive = gi_screen_kept[at + 1u];
+        hit.bary = vec2f(bitcast<f32>(gi_screen_kept[at + 2u]), bitcast<f32>(gi_screen_kept[at + 3u]));
+        hit.t = t;
+        hit = ray_scene_resolve(hit, origin, ray.xyz);
+    }
+    gi_screen_hit_put(w, r.n0, origin, ray.xyz, hit, true);
     gi_wave_scatter_then(w, u32(point.x), point.y);
 }
 

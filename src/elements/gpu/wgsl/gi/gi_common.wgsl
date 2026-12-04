@@ -145,8 +145,21 @@ fn gi_wave_emitter_first() -> u32 {
 }
 
 /**
+ * A marca da cena mudando em `gi.counts.z` (`gi_change_main`): os quadros da resposta ficam abaixo dela.
+ */
+const GI_CHANGE_SCENE: u32 = 0x10000u;
+
+/**
+ * As sondas de tela lançam de novo os raios guardados (a cena mudou há poucos quadros: um objeto pode ter entrado ou
+ * saído do caminho deles) em vez de recalcular a luz onde bateram.
+ */
+fn gi_kept_retrace() -> bool {
+    return (gi.counts.z & GI_CHANGE_SCENE) != 0u;
+}
+
+/**
  * Primeiro índice da onda dos acertos guardados das sondas de tela (spec 042; `gi_screen_kept`): depois dos pontos das
- * superfícies emissoras e dos de luz refletida de então. Só nos quadros em que uma luz mudou com a cena parada
+ * superfícies emissoras e dos de luz refletida de então. Só nos quadros em que uma luz ou a cena mudou
  * (`gi.counts.z`): `gi.screen.w` por sonda de tela, as vagas das extras incluídas.
  */
 fn gi_wave_kept_first() -> u32 {

@@ -5,10 +5,10 @@
 // `GI_CHANGE_FRAMES` quadros de resposta; o envio de um pool da cena no quadro (`gi.bounces.z`, do evento
 // `poolWritten`) abre os mesmos quadros. Grava a fatia do quadro (`gi_change`): os quadros que faltam da resposta da
 // luz e da cena e, na palavra 4, a maior — que o `ProbeFlow` copia para `gi.bounces.z`, lido pelos acúmulos
-// (`gi_response`). Na palavra 5, os quadros que faltam da resposta à luz com a cena parada (0 com a cena mudando) —
-// copiada para `gi.counts.z`: nesses quadros as sondas de tela recalculam a luz nos acertos guardados
-// (`gi_screen_kept`).
-// Requer: WORKGROUP_SIZE, gi, GI_CHANGE_FRAMES, light_state_read, gi_change, gi_change_previous.
+// (`gi_response`). Na palavra 5, os mesmos quadros com a marca da cena (`GI_CHANGE_SCENE`) enquanto ela muda — copiada
+// para `gi.counts.z`: nesses quadros as sondas de tela medem a mudança da luz pelos raios guardados (`gi_screen_kept`),
+// recalculando a luz onde eles bateram ou, com a cena mudando, lançando-os de novo.
+// Requer: WORKGROUP_SIZE, gi, gi_common, GI_CHANGE_FRAMES, light_state_read, gi_change, gi_change_previous.
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn gi_change_main(@builtin(local_invocation_index) lid: u32) {
@@ -21,5 +21,5 @@ fn gi_change_main(@builtin(local_invocation_index) lid: u32) {
     gi_change[2] = 0u;
     gi_change[3] = 1u;
     gi_change[4] = max(light, scene);
-    gi_change[5] = select(light, 0u, scene != 0u);
+    gi_change[5] = max(light, scene) | select(0u, GI_CHANGE_SCENE, scene != 0u);
 }

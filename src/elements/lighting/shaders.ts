@@ -335,6 +335,7 @@ export const giChange = wgslModule({
     requires: [
         WORKGROUP_SIZE.module,
         giParamsResource,
+        giCommon,
         lightStateRead,
         sharedConstant('GI_CHANGE_FRAMES', GI_CHANGE_FRAMES, 'u32').module,
         giResources.change,
