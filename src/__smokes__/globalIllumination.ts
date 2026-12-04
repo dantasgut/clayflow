@@ -29,6 +29,9 @@
 //   - block-sliding (spec 042, PENDENCIAS L11): a mesma caixa com a luz parada e o bloco baixo andando 5 mm por quadro
 //     — em três quadros, a luz rebatida contra a da cena parada com o bloco naquele ponto, assentada: ≤ 3 % por região,
 //     e o ruído por pixel (o desvio de cada pixel menos o da região dele).
+//   - lights-walking (spec 042, PENDENCIAS L11): a `lights-turning` com a câmera andando de lado 5 mm por quadro —
+//     em três quadros, a luz rebatida contra a da cena parada com a luz e a câmera naquele ponto, assentada: ≤ 3 % por
+//     região, e o ruído por pixel.
 //   - window: cômodo fechado com uma janela sob o céu físico e o sol entrando por ela — ≤ 10 % por região, nenhuma
 //     parede preta, o canto côncavo contra o chão aberto na proporção da referência.
 //   - skyfloor: chão aberto sob o céu físico — a luz do céu nos acertos contra a mesma atmosfera na referência.
@@ -961,6 +964,93 @@ async function blockSlidingScene(): Promise<void> {
     );
 }
 
+/** A caixa da `lights-turning` vista da câmera deslocada `dx` metros de lado (olhando para o mesmo alvo). */
+function walkedCornell(dx: number): GiScene {
+    const scene = lampCornell('point');
+    const c = scene.camera;
+    return {
+        ...scene,
+        camera: { ...c, position: [c.position[0] + dx, c.position[1], c.position[2]] },
+    };
+}
+
+/**
+ * A luz rebatida com a luz girando e a câmera andando (spec 042, PENDENCIAS L11): a `lights-turning` (a luz pontual a
+ * 1° por quadro sob o teto) e, a partir do quadro 240, a câmera andando de lado 5 mm por quadro, olhando para o mesmo
+ * alvo. Em três quadros, a luz rebatida contra a da cena parada com a luz e a câmera ali, assentada — por região,
+ * ≤ 3 %; o ruído por pixel fica no registro.
+ */
+async function lightsWalkingScene(): Promise<void> {
+    const name = 'lights-walking';
+    const size = { width: 320, height: 240 };
+    const turn = Math.PI / 180;
+    const pace = 0.005;
+    const start = 240;
+    const checks = [300, 315, 330];
+    const lit = await openEngine(walkedCornell(0), size, true);
+    const plain = await openEngine(walkedCornell(0), size, false);
+    const moving = new Map<number, HdrImage>();
+    for (let f = 0; f <= checks[checks.length - 1]!; f++) {
+        const c = walkedCornell(Math.max(0, f - start) * pace).camera;
+        for (const s of [lit, plain]) {
+            placeLamp(s, turningLamp(f * turn));
+            s.built.view.data.position = [...c.position, 1];
+            s.built.view.data.rotation = Transform.lookRotation(c.position, c.target);
+            await s.step(1);
+        }
+        if (checks.includes(f)) moving.set(f, minus(await lit.read(), await plain.read()));
+    }
+    lit.close();
+    plain.close();
+    let worst = 0;
+    let where = '';
+    let noisiest = 0;
+    for (const f of checks) {
+        const scene = walkedCornell((f - start) * pace);
+        const pt = pathTracedScene(scene);
+        const ids = await renderPathTracedParallel(pt.scene, pt.camera, {
+            width: size.width,
+            height: size.height,
+            samples: 1,
+            bounces: 0,
+        });
+        const still = await openEngine(scene, size, true);
+        const flat = await openEngine(scene, size, false);
+        for (const s of [still, flat]) {
+            placeLamp(s, turningLamp(f * turn));
+            await s.step(300);
+        }
+        const reference = minus(await still.read(), await flat.read());
+        still.close();
+        flat.close();
+        const pairs = regionPairs(moving.get(f)!, ids, scene.regions);
+        const refPairs = regionPairs(reference, ids, scene.regions);
+        const lines: string[] = [];
+        for (const [id, e] of pairs) {
+            const a = lum(e.engine);
+            const b = lum(refPairs.get(id)!.engine);
+            const err = Math.abs(a - b) / Math.max(b, 1e-4);
+            lines.push(`${scene.regions.get(id)} ${a.toFixed(3)}/${b.toFixed(3)}`);
+            if (err > worst) {
+                worst = err;
+                where = `quadro ${f}, ${scene.regions.get(id)}`;
+            }
+        }
+        const noise = pixelNoise(moving.get(f)!, reference, ids, scene.regions);
+        noisiest = Math.max(noisiest, noise);
+        log(
+            `${name}: quadro ${f} — luz rebatida andando/parada: ${lines.join(', ')}; ruído por pixel ${(noise * 100).toFixed(1)} %`,
+        );
+    }
+    log(
+        `${name}: pior diferença contra a cena parada ${(worst * 100).toFixed(1)} % (${where}; limite 3 %); ruído por pixel até ${(noisiest * 100).toFixed(1)} %`,
+    );
+    check(
+        worst <= 0.03,
+        `${name}: ${(worst * 100).toFixed(1)} % contra a cena parada em ${where} (≤ 3 %)`,
+    );
+}
+
 async function movingScene(): Promise<void> {
     const size = { width: 320, height: 240 };
     const scene = cornellBox();
@@ -1717,6 +1807,7 @@ const CASES: Record<string, () => Promise<void>> = {
         ),
     'lights-turning': lightsTurningScene,
     'block-sliding': blockSlidingScene,
+    'lights-walking': lightsWalkingScene,
     window: () =>
         compareScene('window', windowRoom(), { width: 640, height: 480 }, 512, 0.1, windowChecks),
     skyfloor: () => compareScene('skyfloor', skyFloor(), { width: 320, height: 240 }, 256, 0.1),

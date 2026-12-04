@@ -233,3 +233,11 @@ da 042).
   a pior região de 2,0–3,1 % para 1,3–1,8 % (limite 3 %), o ruído por pixel de 4,9 % para 3,2–3,5 %. Custo, medido no
   `budget` com a cena contando como mudada em todo quadro: os kernels de 19,4 / 6,3 / 4,1 ms para 24,8 / 7,5 / 4,3 ms
   nos três perfis; com a cena parada não muda (a geometria animada na GPU não conta como cena mudada).
+- **A luz girando com a câmera andando** (caso novo `lights-walking`; 2026-12-04): a `lights-turning` com a câmera
+  andando de lado 5 mm por quadro, contra a cena parada com a luz e a câmera naquele ponto. A sonda que sai do lugar
+  fica sem a medida da mudança (os raios guardados são de outro ponto) e volta à histerese de resposta. Medido, em duas
+  execuções: a pior região a 1,9–2,7 % (limite 3 %: passa) e o ruído por pixel a 4,0–4,6 %; o mesmo caso com a câmera
+  parada dá 2,4–2,5 % e 3,8–4,0 %. A câmera andando custa meio ponto de ruído. Tentado e desfeito: a sonda aceitar os
+  raios guardados da sonda anterior do mesmo ladrilho, na mesma superfície a até um ladrilho dali — 4,0–4,8 %, sem
+  ganho. A versão maior (a medida de cada sonda anterior levada pelas vizinhas do histórico, com um conjunto de pontos
+  de luz de então por idade) não foi construída: não há meio ponto de ruído que a pague.
