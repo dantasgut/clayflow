@@ -70,9 +70,14 @@ fn ray_light_response(c: Closure, i: u32, p: vec3f, n: vec3f, v: vec3f, shadow: 
 
 /**
  * Luz direta refletida para `v` pelas `used` primeiras posições do pool de luzes, com sombra; `share` é a fração do
- * pixel que o ponto carrega (`ray_light_samples`).
+ * pixel que o ponto carrega (`ray_light_samples`). O ponto que é uma amostra entre muitas somadas no tempo (`share` 0:
+ * o raio de uma sonda) escolhe uma fonte em vez de somar todas (`ray_direct_chosen`).
  */
 fn ray_direct(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32, share: f32) -> vec3f {
+    let count = min(min(used, arrayLength(&lights)), LIGHT_LIMIT);
+    if (share <= 0.0 && count > 1u) {
+        return ray_direct_chosen(c, p, n, v, count, seed, share).xyz + scene_caustic_lighting(c, p, n, v);
+    }
     return ray_direct_marked(c, p, n, v, used, seed, share).xyz;
 }
 
@@ -89,10 +94,7 @@ fn ray_direct_marked(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: 
 fn ray_direct_lights(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: u32, share: f32) -> vec4f {
     // Os slots usados do pool (não a capacidade do buffer, que tem a folga do crescimento).
     let count = min(min(used, arrayLength(&lights)), LIGHT_LIMIT);
-    // O ponto que pesa por si no pixel soma todas as fontes até o teto das exatas. O que é uma amostra entre muitas
-    // somadas no tempo (`share` 0: o raio de uma sonda) escolhe uma: um raio de sombra por ponto, sem viés. Com uma
-    // fonte só não há o que escolher.
-    if (count <= RAY_EXACT_LIGHTS && (share > 0.0 || count <= 1u)) {
+    if (count <= RAY_EXACT_LIGHTS) {
         var sum = vec4f(0.0);
         for (var i = 0u; i < count; i++) {
             let r = ray_light_response(c, i, p, n, v, true, seed, share);
@@ -100,8 +102,15 @@ fn ray_direct_lights(c: Closure, p: vec3f, n: vec3f, v: vec3f, used: u32, seed: 
         }
         return sum;
     }
-    // A escolha comum (`light_choose`): o peso é a luminância da resposta sem sombra.
-    // Com tantas fontes quantas candidatas, ou menos, todas se oferecem uma vez (a escolha na proporção exata do peso).
+    return ray_direct_chosen(c, p, n, v, count, seed, share);
+}
+
+/**
+ * Uma fonte escolhida entre as `count` pela regra comum (`light_choose`; o peso é a luminância da resposta sem sombra),
+ * com um raio de sombra, sem viés. Com tantas fontes quantas candidatas, ou menos, todas se oferecem uma vez (a escolha
+ * na proporção exata do peso).
+ */
+fn ray_direct_chosen(c: Closure, p: vec3f, n: vec3f, v: vec3f, count: u32, seed: u32, share: f32) -> vec4f {
     var choice = light_choice_begin(seed, count);
     let every = count <= RAY_LIGHT_CANDIDATES;
     for (var k = 0u; k < RAY_LIGHT_CANDIDATES; k++) {
