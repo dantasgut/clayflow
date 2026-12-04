@@ -21,10 +21,12 @@
 
 const TAA_ACCUMULATE: u32 = 3u;
 /**
- * Peso mínimo do quadro novo no modo temporal: parado, ≈ 64 quadros de memória (a média cobre a sequência inteira de 64
- * posições da amostra); em movimento, ≈ 10 (responde rápido ao que muda).
+ * Peso mínimo do quadro novo no modo temporal: parado, 256 quadros de memória (quatro voltas da sequência de 64
+ * posições da amostra; a média de n quadros até lá); em movimento, ≈ 10 (responde rápido ao que muda). Com 64, cada
+ * amostra pesava 1/64 no pixel: numa faceta de gema, onde uma amostra pode ser cem vezes mais clara que a média, 1,2 %
+ * dos pixels mudavam mais de 2 % de um quadro para o outro com tudo parado (`gems-still`); com 256, 0,07 a 0,15 %.
  */
-const TAA_MIN_ALPHA_STILL: f32 = 1.0 / 64.0;
+const TAA_MIN_ALPHA_STILL: f32 = 1.0 / 256.0;
 const TAA_MIN_ALPHA_MOVING: f32 = 0.25;
 /** Largura da caixa da variância (desvios-padrão) com o ponto em movimento na tela. */
 const TAA_GAMMA_MOVING: f32 = 1.0;
