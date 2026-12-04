@@ -3,13 +3,11 @@
 // sorteados nela — a fração dos que chegam (as quatro primeiras luzes em `as_traced_out`, as outras em `as_traced_b_out`). O ponto fica em `as_point_out` (w = 1; sem superfície, −1).
 // Requer: view_space, random, cameras, lights, ray_scene, asp (parâmetros), area_shadow_depth (a profundidade da cena).
 
-/** Raios por texel e por luz a cada quadro, na fonte larga vista do ponto. */
-const AS_RAYS: u32 = 4u;
 /**
- * O ângulo sólido (sr) a partir do qual a fonte leva os `AS_RAYS` raios: abaixo dele (um disco de 3° de raio) a penumbra
- * é estreita e um raio por quadro a um ponto sorteado da fonte inteira basta — a média no tempo e o filtro a fecham.
+ * Raios por texel e por luz a cada quadro, na fonte larga vista do ponto (`LIGHT_SOURCE_WIDE`). A estreita não é
+ * traçada aqui: a sombra dela é nítida, e o desenho a calcula por pixel (`area_shadow_read.wgsl`).
  */
-const AS_WIDE: f32 = 0.01;
+const AS_RAYS: u32 = 4u;
 
 /** O pixel do bloco 2 × 2 traçado no quadro `frame`: os quatro em quatro quadros. */
 fn as_block_pixel(frame: u32) -> vec2i {
@@ -80,15 +78,13 @@ fn area_shadow_trace_main(@builtin(global_invocation_id) gid: vec3u) {
         var state = random_seed(RANDOM_STREAM_USER + 13u + c, index, 0u);
         let turn = fract(vec2f(random_unit(random_next(&state)), random_unit(random_next(&state)))
             + f32(time.frame & 1023u) * vec2f(0.7548776662, 0.5698402910));
-        // Na fonte larga, `AS_RAYS` raios, um por célula de uma grade 2 × 2 da fonte (o mesmo deslocamento em todas); na
-        // estreita, um à fonte inteira. Cada um a um ponto dela pela forma (`light_source_point`, spec 042: o retângulo, o disco, a esfera).
+        // `AS_RAYS` raios, um por célula de uma grade 2 × 2 da fonte (o mesmo deslocamento em todas), cada um a um ponto
+        // dela pela forma (`light_source_point`, spec 042: o retângulo, o disco, a esfera).
         var blocked = 0.0;
         var lit = 0.0;
-        let wide = light_source_solid_angle(light, origin) >= AS_WIDE;
+        if (light_source_solid_angle(light, origin) < LIGHT_SOURCE_WIDE) { continue; }
         for (var r = 0u; r < AS_RAYS; r++) {
-            if (!wide && r > 0u) { break; }
-            let aim = light_source_point(light, origin,
-                select(turn, (vec2f(f32(r & 1u), f32(r >> 1u)) + turn) * 0.5, wide));
+            let aim = light_source_point(light, origin, (vec2f(f32(r & 1u), f32(r >> 1u)) + turn) * 0.5);
             // O ponto da fonte abaixo do horizonte da superfície não a ilumina (a integral da luz já o exclui): não
             // entra na fração — nem como visto nem como tapado.
             if (aim.dist <= 0.0 || dot(n, aim.l) <= 0.0) { continue; }

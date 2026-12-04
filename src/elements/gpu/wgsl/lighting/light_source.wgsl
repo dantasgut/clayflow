@@ -13,6 +13,13 @@ const LIGHT_SHAPE_DISC: u32 = 1u;
 const LIGHT_SHAPE_RECT: u32 = 2u;
 const LIGHT_SHAPE_SPHERE: u32 = 3u;
 
+/**
+ * O ângulo sólido (sr) a partir do qual a fonte de área, vista de um ponto, é larga (um disco de 3° de raio): a
+ * penumbra dela pede vários pontos da fonte e aguenta o filtro em meia resolução. Abaixo, a sombra é nítida — um raio
+ * por ponto a um ponto sorteado da fonte, em resolução cheia.
+ */
+const LIGHT_SOURCE_WIDE: f32 = 0.01;
+
 /** A forma da fonte. */
 fn light_source_shape(light: Light) -> u32 {
     return u32(light.source.z);

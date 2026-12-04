@@ -14,22 +14,17 @@
 
 /** Amostras de uma fonte de área por acerto (uma por célula de uma grade 2 × 2 dela). */
 const RAY_SOURCE_SAMPLES: u32 = 4u;
-/**
- * O ângulo sólido (sr) a partir do qual a fonte de área leva a grade: abaixo dele a penumbra é estreita (um disco de
- * 3° de raio) e um ponto sorteado por quadro basta, como no disco do sol.
- */
-const RAY_SOURCE_WIDE: f32 = 0.01;
 /** A fração do pixel que o ponto carrega a partir da qual a fonte larga leva a grade; abaixo, um ponto sorteado. */
 const RAY_SOURCE_SHARE: f32 = 0.25;
 
 /**
  * Amostras da fonte `light` no ponto `p`, que carrega a fração `share` do pixel de quem traça: as da grade na de área
- * larga vista de `p` quando o ponto pesa no pixel; uma nas outras (o ponto delas, ou o do cone do disco) — os raios de
+ * larga vista de `p` (`LIGHT_SOURCE_WIDE`) quando o ponto pesa no pixel; uma nas outras (o ponto delas, ou o do cone do disco) — os raios de
  * sombra na proporção do que mudam na imagem. Com uma amostra, a média dos quadros segue a fração da fonte que se vê.
  */
 fn ray_light_samples(light: Light, p: vec3f, share: f32) -> u32 {
     if (light.kind != 3u || light_source_shape(light) == LIGHT_SHAPE_NONE || light.source.x <= 0.0) { return 1u; }
-    if (share < RAY_SOURCE_SHARE || light_source_solid_angle(light, p) < RAY_SOURCE_WIDE) { return 1u; }
+    if (share < RAY_SOURCE_SHARE || light_source_solid_angle(light, p) < LIGHT_SOURCE_WIDE) { return 1u; }
     return RAY_SOURCE_SAMPLES;
 }
 

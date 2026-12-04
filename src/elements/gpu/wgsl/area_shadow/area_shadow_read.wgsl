@@ -2,7 +2,8 @@
 // que o `AreaShadowFlow` calculou no quadro anterior. O ponto de mundo volta à tela daquele quadro (a vista-projeção de
 // antes) e os quatro texels em volta entram pelo peso bilinear, só os do mesmo ponto da superfície (o plano da normal
 // `n` e a distância): a sombra de um ponto parado não depende do quadro, então a leitura não fica atrás da câmera. Sem
-// texel que valha (o que acabou de aparecer, o primeiro quadro, o ponto no ar da névoa), um raio a um ponto da fonte
+// texel que valha (o que acabou de aparecer, o primeiro quadro, o ponto no ar da névoa) — e na fonte estreita vista do
+// ponto, de sombra nítida —, um raio a um ponto da fonte
 // sorteado pelo ponto e pelo quadro (spec 042: a média dos quadros é a fração da fonte que se vê, não a sombra dura do
 // centro dela). A luz sem canal do filtro (o canal em `source.w`: 0), 1 — a de área com sombra pedida que ficou além do
 // teto de canais tem a sombra por raio do `RayShadow` (spec 042, T084; `light_ray_shadow.wgsl`).
@@ -18,7 +19,10 @@ fn light_visibility(light: u32, p: vec3f, n: vec3f) -> f32 {
     let clip = cam.previousViewProjection * vec4f(p, 1.0);
     var sum = 0.0;
     var weight = 0.0;
-    if (clip.w > 0.0) {
+    // A fonte estreita vista do ponto (`LIGHT_SOURCE_WIDE`) tem a sombra nítida: o filtro em meia resolução a borraria —
+    // vai pelo raio do fim, por pixel.
+    let wide = light_source_solid_angle(emitter, p) >= LIGHT_SOURCE_WIDE;
+    if (wide && clip.w > 0.0) {
         let dim = vec2i(textureDimensions(area_shadow_output));
         let x = ndc_to_uv(clip.xy / clip.w) * vec2f(dim) - 0.5;
         let base = floor(x);
