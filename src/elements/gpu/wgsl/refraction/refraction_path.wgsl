@@ -354,8 +354,12 @@ var<private> refraction_wet_trapped: bool = false;
  * é quase invisível também na realidade.
  */
 fn refraction_wet_normal(ns: vec3f, hit: RayHit, ior: f32, d: vec3f) -> vec3f {
-    // Só nos sólidos: a superfície de um volume (a própria água) não tem película.
-    if (refraction_is_volume(hit.instance)) { return ns; }
+    // Só nos sólidos: a superfície de um volume (a própria água) não tem película — mas é curva: a lente dela abre o
+    // cone de quem segue (`refraction_chain_lens`), como a gota.
+    if (refraction_is_volume(hit.instance)) {
+        refraction_wet_curvature = max(refraction_wet_curvature, refraction_volume_curvature(hit));
+        return ns;
+    }
     let wet = scene_wetness_slope(hit.position, hit.normal, refraction_wet_footprint);
     let slope = wet.xyz;
     refraction_wet_curvature = max(refraction_wet_curvature, wet.w);

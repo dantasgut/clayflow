@@ -576,7 +576,10 @@ fn refraction_chain_follow_one(j: u32) {
                 open = offset + angle * t >= p.spread * (p.travelled + t);
             }
         } else if (n.disperse) {
-            open = !refraction_chain_passes_all(p, n);
+            // Um canal que não passa só abre os canais se a diferença entre os ângulos críticos deles se resolve no pixel
+            // (meio pixel: um quarto do cone, que é o ângulo entre amostras vizinhas, a dois pixels): com o cone mais
+            // aberto que isso (a espuma: cada bolha é uma lente), parte dele passa e parte volta em todos os canais.
+            open = refraction_chain_critical_gap(n) >= 0.25 * p.spread && !refraction_chain_passes_all(p, n);
         }
         // Abrir pede as vagas dos canais livres: senão, juntos.
         if (open && refraction_chain_channels_free(s)) {
@@ -922,6 +925,17 @@ fn refraction_chain_spare(s: u32) -> u32 {
 fn refraction_chain_channels_free(s: u32) -> bool {
     let first = s - (s % REFRACTION_CHAIN_SLOTS);
     return refraction_paths[first + 2u].pixel == NONE && refraction_paths[first + 3u].pixel == NONE;
+}
+
+/**
+ * A diferença (rad) entre os ângulos críticos do vermelho e do azul na interface do nó `n` (a reflexão total de cada
+ * canal começa num ângulo de incidência próprio); sem ângulo crítico (para o meio mais denso), o maior valor.
+ */
+fn refraction_chain_critical_gap(n: RefractionNode) -> f32 {
+    let red = n.ior_next[0] / max(n.ior_before[0], 1e-6);
+    let blue = n.ior_next[2] / max(n.ior_before[2], 1e-6);
+    if (red >= 1.0 || blue >= 1.0) { return 3.0e38; }
+    return abs(asin(red) - asin(blue));
 }
 
 /** Os três canais atravessam a interface dispersiva do nó `n` (nenhum na reflexão total), pela microfaceta dela. */

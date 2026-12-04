@@ -37,6 +37,11 @@ struct RayVolumeHit {
      * (o campo dos fluidos: o espaçamento das partículas) — a saída dele a menos disso antes de uma malha é o contato.
      */
     contact: f32,
+    /**
+     * Curvatura da superfície no acerto (1/m; a raiz da média dos quadrados das duas principais; 0 sem medida): a lente
+     * que ela é para o cone de um raio que a atravessa.
+     */
+    curvature: f32,
 }
 
 /**
@@ -61,7 +66,7 @@ export const rayVolumeHitReady = wgslModule({
     name: 'ray_volume_hit_ready',
     requires: [rayVolumeTypes],
     source: `fn ray_volume_hit(origin: vec3f, dir: vec3f, t_max: f32, side: i32) -> RayVolumeHit {
-    return RayVolumeHit(t_max, origin + dir * t_max, -dir, 0u, false, false, 0u, false, 0.0);
+    return RayVolumeHit(t_max, origin + dir * t_max, -dir, 0u, false, false, 0u, false, 0.0, 0.0);
 }`,
 });
 
@@ -223,7 +228,7 @@ export const rayVolumeHitPoint: ContributionPoint = {
                 name: `ray_volume_hit:${modules.map((m) => m.name).join('+')}`,
                 requires: [rayVolumeTypes, ...modules],
                 source: `fn ray_volume_hit(origin: vec3f, dir: vec3f, t_max: f32, side: i32) -> RayVolumeHit {
-    var best = RayVolumeHit(t_max, origin + dir * t_max, -dir, 0u, false, false, 0u, false, 0.0);
+    var best = RayVolumeHit(t_max, origin + dir * t_max, -dir, 0u, false, false, 0u, false, 0.0, 0.0);
 ${modules
     .map(
         (_, k) => `    let h${k} = ray_volume_hit_${k}(origin, dir, best.t, side);

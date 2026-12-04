@@ -73,9 +73,9 @@ fn field_light_through(light: u32, p: vec3f) -> vec3f {
         let exit = field_march(p, dir, select(enter + field_voxel(), t, start_inside), span.y, true, start_inside, false);
         // O fechamento do corpo na superfície que a luz cruza no trecho (a de entrada; com o ponto dentro, a de saída —
         // a única do trecho): o índice do Fresnel e a absorção dele, uma avaliação do material por trecho.
-        var at = RayVolumeHit(enter, p + dir * enter, normal, body, true, false, 0u, false, 0.0);
+        var at = RayVolumeHit(enter, p + dir * enter, normal, body, true, false, 0u, false, 0.0, 0.0);
         if (start_inside) {
-            at = RayVolumeHit(exit.t, exit.p, exit.n, select(exit.body, body, body != 0u), true, true, 0u, false, 0.0);
+            at = RayVolumeHit(exit.t, exit.p, exit.n, select(exit.body, body, body != 0u), true, true, 0u, false, 0.0, 0.0);
         }
         let c = ray_volume_surface_closure(at, field_surface(at), 0.0);
         if (k == 0u) {
