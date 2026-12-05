@@ -1,0 +1,26 @@
+name: reference
+
+# Os testes pesados das referências (implementações em precisão dupla na CPU, usadas só por testes e smokes) contra si
+# mesmas: não exercitam o motor e só podem dizer algo novo quando uma referência muda. Sem a medição de cobertura.
+on:
+  push:
+    branches: [main, develop]
+    paths: ['src/**/reference/**', '.github/workflows/reference.yml']
+  pull_request:
+    branches: [main, develop]
+    paths: ['src/**/reference/**', '.github/workflows/reference.yml']
+
+jobs:
+  reference:
+    name: Reference self-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install
+        run: npm ci
+      - name: Cloud weather reference
+        run: npx vitest run src/elements/media/clouds/reference/__tests__/cloudWeather.test.ts
