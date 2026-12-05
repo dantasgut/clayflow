@@ -29,8 +29,10 @@ jobs:
         run: npm run check:dead
       - name: Type-check
         run: npx tsc --noEmit
+      # O teste do traçador f64 das nuvens (a referência contra si mesma, sem o motor) fica fora: com a cobertura levou
+      # 265 s na torre de 10 km e estourou o prazo. Roda em `reference.yml`, quando uma referência muda.
       - name: Unit tests + coverage
-        run: npm run test:coverage
+        run: npm run test:coverage -- --exclude src/elements/media/clouds/reference/__tests__/cloudWeather.test.ts
       - name: Doc coverage (JSDoc on public exports)
         run: npm run doc:coverage
       - name: Build lib

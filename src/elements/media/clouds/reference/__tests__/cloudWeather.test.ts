@@ -562,5 +562,5 @@ describe('cloudModel — as térmicas, os cúmulos rasos e o ambiente local da t
             Math.abs(march / truth - 1),
             `${base.truth} ${top.truth} ${base.march} ${top.march}`,
         ).toBeLessThan(0.6);
-    }, 120_000);
+    }, 600_000);
 });
