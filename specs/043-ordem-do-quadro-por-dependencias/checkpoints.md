@@ -36,3 +36,33 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 
 - O plano (`/speckit-plan`): como a direção entra nos slots e nos recursos sem ligação a mais, como o acesso não
   declarado é detectado, e a ordem de migração dos 47 estágios.
+
+## 2026-12-05 — o plano
+
+**Feito**
+
+- `plan.md` (11 fases, cada uma com ponto de controle), `research.md` (as decisões R1–R14), `data-model.md`,
+  `contracts/frame-graph.md` e `quickstart.md`. O `CLAUDE.md` aponta para o plano da 043.
+
+**Decidido**
+
+- A maior parte da declaração é derivada, não escrita: os recursos dos shaders de cada pipeline já dizem o dado e o
+  acesso (R1). Os slots ganham direção para o que acontece fora dos shaders; `uses` cobre os acessos diretos.
+- Dois escritores do mesmo dado declaram a sequência pelo dado (`after`), não por número (R4).
+- A troca é feita com o grafo em paralelo à ordem antiga, comparando as duas, antes de mudar a gravação (R13).
+- Desempate fixo entre estágios sem relação: o rótulo de fase, o `type`, o `bodyType` (R3).
+
+**Em aberto, com saída prevista**
+
+- Os alvos temporários só ganham a peça se a medida mostrar mais de 5 % da memória de alvos (R10).
+- As vistas têm uma pesquisa e um ponto de controle antes de construir; se pedirem mudar o que os estágios calculam,
+  saem para spec própria (R11).
+- O canal temporal para a geometria que não muda no quadro (R8).
+
+**Medido**
+
+- Nada ainda: a fase 1 guarda a ordem atual e as medidas de partida.
+
+**A seguir**
+
+- As tarefas (`/speckit-tasks`) e a fase 1.
