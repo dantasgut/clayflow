@@ -84,3 +84,34 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 **A seguir**
 
 - A fase 1: guardar a ordem atual dos estágios em fixture, listar os encaixes e medir o ponto de partida.
+
+## 2026-12-05 — fase 1: a referência
+
+**Feito**
+
+- T001: `frameOrder.test.ts` guarda e confere a ordem de hoje dos estágios padrão em
+  `fixtures/frame-order.json` — 51 registros (13 na física, 11 nas transformações, 10 na sombra, 14 no desenho, 2 no
+  pós, 1 na interface).
+- T002: os 44 encaixes ("depois de X, antes de Y") listados em `baseline.md`, cada um com o dado que o comentário
+  indica; a coluna "Coberta por" é preenchida na fase 4.
+- T003: o bench do motor rodado inteiro; CPU e GPU por quadro de 24 cenas em `baseline.md`.
+
+**Medido**
+
+- A gravação do quadro custa de 0,06 a 0,66 ms de CPU nas cenas paradas; a luz rebatida no perfil médio, 18,2 ms de
+  GPU; a água de 64 mil partículas, 30,2 ms.
+
+**Corrigido em relação ao que eu tinha escrito**
+
+- São 51 registros, não 47: o levantamento contou tipos (o `MPMFlow` tem dois registros; os solvers, um por tipo de
+  corpo). A spec fala em 47 estágios; o critério vale para os 51 registros.
+- O bench levou 29,5 minutos, não "alguns minutos" como avisei.
+
+**Adiado, com destino**
+
+- A memória dos alvos de desenho (a referência do SC-009) foi para a T050.
+
+**A seguir**
+
+- A fase 2: o dado e o acesso (`frameAccess.ts`), o grafo puro (`FrameGraph.ts`) com os testes, a direção nos slots e
+  a derivação dos acessos pelos recursos dos pipelines.

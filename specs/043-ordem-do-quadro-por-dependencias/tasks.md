@@ -19,17 +19,16 @@ ramo, entrada datada em `checkpoints.md`, envio do ramo.
 
 ## Phase 1: Setup (a referência)
 
-- [ ] T001 Criar o teste `src/presentation/flows/__tests__/frameOrder.test.ts` que registra os estágios padrão e os da
+- [x] T001 Criar o teste `src/presentation/flows/__tests__/frameOrder.test.ts` que registra os estágios padrão e os da
       física e grava a ordem atual do quadro (fase, `type`, `bodyType`, prioridade) em
       `src/presentation/flows/__tests__/fixtures/frame-order.json`; o teste passa comparando com a fixture
-- [ ] T002 [P] Criar `specs/043-ordem-do-quadro-por-dependencias/baseline.md` e registrar nele a relação de cada
+- [x] T002 [P] Criar `specs/043-ordem-do-quadro-por-dependencias/baseline.md` e registrar nele a relação de cada
       comentário de encaixe de `src/presentation/flows/defaults.ts` e `src/elements/physics/flows/defaultFlows.ts`
       ("depois de X, antes de Y") como uma linha (quem, depois de quem, antes de quem, por qual dado se sabido) — a
       lista que o SC-002 confere
-- [ ] T003 [GPU] Registrar em `baseline.md` as medidas de partida, com `npm run bench` nas cenas existentes: o tempo de
-      CPU da gravação do quadro e o de GPU por quadro; e a memória dos alvos de desenho numa cena com todos os efeitos
-      (a soma das texturas com `sizeFromCanvas`, por leitura dos descritores alocados)
-- [ ] T004 Ponto de controle da fase 1 em `specs/043-ordem-do-quadro-por-dependencias/checkpoints.md`; registro e envio
+- [x] T003 [GPU] Registrar em `baseline.md` as medidas de partida, com `npm run bench` nas cenas existentes: o tempo de
+      CPU e o de GPU por quadro. (A memória dos alvos de desenho passou para a T050, que os lista um a um.)
+- [x] T004 Ponto de controle da fase 1 em `specs/043-ordem-do-quadro-por-dependencias/checkpoints.md`; registro e envio
 
 ---
 
@@ -216,9 +215,10 @@ montagem.
 
 **Independent Test**: a memória dos alvos numa cena com todos os efeitos, antes e depois.
 
-- [ ] T050 [US6] Medir: listar em `baseline.md` os alvos candidatos (os que nenhum Flow lê com atraso ≥ 1), o
+- [ ] T050 [US6] Medir: registrar em `baseline.md` a memória total dos alvos de desenho numa cena com todos os efeitos
+      (a soma das texturas com `sizeFromCanvas`, a referência do SC-009) e listar os alvos candidatos (os que nenhum Flow lê com atraso ≥ 1), o
       intervalo de uso de cada um na ordem do grafo e quanto somam os que podem dividir memória (mesma spec,
-      intervalos disjuntos), contra a memória total de alvos da T003
+      intervalos disjuntos), contra essa memória total
 - [ ] T051 [US6] Se a soma da T050 passar de 5 % da memória de alvos: `transient` no descritor de textura
       (`src/scene/descriptors/`), os intervalos (`DatumLifetime`) no grafo e a mesma textura para descritores
       disjuntos em `src/scene/systems/ResourceSystem.ts`; teste em
