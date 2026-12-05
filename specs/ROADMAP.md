@@ -1,7 +1,7 @@
 # Roadmap — Clay Engine: correção e evolução
 
 **Criado**: 2026-10-03 · **Reescrito**: 2026-10-05 (após auditoria completa C1–C4 e leitura da arquitetura alvo)
-· **Atualizado**: 2026-12-05 (o estado das specs e a fila, seção 5.4; a água em grande escala como próxima, seção 5.5)
+· **Atualizado**: 2026-12-05 (o estado das specs e a fila, seção 5.4; a água em grande escala, seção 5.5)
 **Governança**: [Constituição v1.0.0](../.specify/memory/constitution.md) — cada fase vira uma ou mais specs do
 Spec Kit, com fachada de domínio (Princípio II) e gate completo verde.
 **Arquitetura de referência**: [Arquitetura do Motor C1–C4](../clay-engine-doc/docs/guides/architecture_resource_loaders.md)
@@ -393,14 +393,27 @@ As caixas são as dos `tasks.md` nesta data; o que cada spec deixou aberto fora 
 | F4 Apresentação | 011, 033, 034, 037, 039, 041 e 042 fechadas e no `develop` (a 042 em 2026-12-05, PRs #60 e #61); a 013 com duas caixas abertas; a 038 com 17. Não criadas: 012 (texturas) e 014 (alvos de desenho e pós-processamento) — o antisserrilhado temporal e o acúmulo temporal que a 014 previa foram feitos na 034 e na 037, e o céu físico da 013 na 033. Restos da 042 nas PENDENCIAS (§5, §8: L1–L5, L7, L9–L12). |
 | F5 Física       | 017 (superfície contínua da água, óptica e cáusticas) e 030 (coesão e adesão) fechadas. Não criadas: 015, 016, 018; a 036 (solver da água) e a 040 (dinâmicas da água), previstas pela 034.                                                                                                                                                                                                                     |
 | F7 Escala       | A 020 não foi criada; o desenho conduzido pela GPU e os mapas de sombra virtuais foram antecipados na 034.                                                                                                                                                                                                                                                                                                      |
-| F6, F8, F9, F10 | Não começaram. A **029** (água em grande escala, F8) é a próxima: seção 5.5.                                                                                                                                                                                                                                                                                                                                    |
+| F6, F8, F9, F10 | Não começaram. Da F8, os nós de geometria (032), o terreno procedural (021) e a água em grande escala (029) entram na fila abaixo.                                                                                                                                                                                                                                                                              |
 
-**Fila.** A 029 passa à frente por pedido de 2026-12-05 (seção 5.5). O que estava combinado antes dela segue depois,
-sem reordenar: as caixas abertas da 038 e da 013; os pedidos do MorphSociety pela ordem da
-ADR 0001 (`specs/adr/0001-pedidos-morphsociety.md`, ainda só no ramo `feature/adr-pedidos-morphsociety`) (o grafo do quadro, o relativo à câmera com a profundidade invertida, a
-colisão para qualquer forma, as consultas, as regiões e a spec curta de desempenho); os corpos moles com músculos; os
-fios (pelo, cabelo e grama); a vegetação procedural (032, 022); a atmosfera dinâmica; e, por último, o MPM plástico
-(neve, areia, lama) e o fogo e a fumaça (026).
+**Fila** (decidida em 2026-12-05: "Topo o 1 da recomendação" — a infraestrutura antes da água — e "é importante Nós de
+geometria"). A água em grande escala depende de peças que estavam na fila do MorphSociety para depois; elas passam à
+frente, cada uma como spec própria:
+
+1. **A ordem do quadro por dependências** (o pedido 5 da [ADR 0001](adr/0001-pedidos-morphsociety.md)): cada Flow
+   declara o que lê e escreve, e a C2 ordena por isso. É o que deixa o renderizador ser tratado como um sistema só.
+2. **O desenho e a simulação relativos à câmera, com a profundidade invertida** (o pedido 4): condição de um mundo do
+   tamanho de um oceano em float32.
+3. **A carga por região** (o pedido 2): a região como unidade de carga e descarga, a fila com prioridade e a geração
+   por semente nas páginas — a carga à frente da câmera.
+4. **Os nós de geometria** (a 032): a base do terreno procedural. A posição nesta ordem é proposta, não foi dita: antes
+   do terreno, que os usa.
+5. **A água em grande escala com o terreno procedural** (a 029 com a 021): seção 5.5.
+
+Depois, o que já estava combinado, sem reordenar: as caixas abertas da 038 e da 013; os outros pedidos da ADR 0001 (a
+imagem como nó de material, a colisão para qualquer forma, as consultas, a execução sem tela e a spec curta de
+desempenho); os corpos moles com músculos; os fios (pelo, cabelo e grama); a vegetação procedural (022) e as criaturas
+(023), em fases próprias; a atmosfera dinâmica; e, por último, o MPM plástico (neve, areia, lama) e o fogo e a fumaça
+(026).
 
 **Em discussão, sem spec** (2026-12-05): um renderizador unificado — um estágio só para o antisserrilhado e os acúmulos
 temporais, que hoje são um por sinal traçado (a luz rebatida, a refração, as sombras, a névoa) mais o do quadro, e um
@@ -408,7 +421,7 @@ transporte de luz em que cada recurso novo declara o que é (superfície, meio o
 dele. Pesa na F9: as partículas (025) e o fogo e a fumaça (026) estão descritos sem dizer como recebem luz. Decisão em
 aberto D6 (seção 8).
 
-### 5.5 Spec 029 — água em grande escala (a próxima)
+### 5.5 Spec 029 — água em grande escala (depois da infraestrutura)
 
 Pedido de 2026-12-05: "Vamos fazer a água AAA para lagos, oceanos, rios, cachoeiras, e vamos aproveitar para fazer
 efeito de espuma, respingos que já fizemos no tanque somente no local onde está mais próximo da câmera e quando há
@@ -420,8 +433,8 @@ tratado como um sistema só.
 
 - **O grosso**: o mar por espectro (FFT em cascatas), os lagos, os rios — rasos (águas rasas sobre o terreno) e
   largos e profundos (corpo de água com leito, correnteza e margem) — e as cachoeiras.
-- **O terreno procedural** (a 021 da fase F8, trazida para cá): gerado na GPU por semente, com o leito e as margens
-  dos rios e dos lagos. Fora daqui: a vegetação (032, 022) e as criaturas (023).
+- **O terreno procedural** (a 021 da fase F8, trazida para cá): gerado na GPU por semente, sobre os nós de geometria
+  (032), com o leito e as margens dos rios e dos lagos. Fora daqui: a vegetação (022) e as criaturas (023).
 - **A água de partículas** segue como representação de primeira classe (decisão de 2026-10-14): a espuma e os respingos
   são os da simulação física do tanque (a 017 e a 030), não imagem pronta.
 - **Onde ela roda**: só perto da câmera e onde há contato com a água (um corpo que entra, a onda que quebra, a queda da
@@ -445,7 +458,7 @@ Liga-se aos pedidos do MorphSociety (ADR 0001): o 2 (carga por região) é a car
 simulação relativos à câmera, com a profundidade invertida) é condição de um mundo do tamanho de um oceano em
 float32; o 5 (a ordem do quadro por dependências) é o que deixa o renderizador ser tratado como um sistema só.
 
-A spec ainda não foi escrita; o ramo é `feature/029-agua-em-grande-escala`.
+A spec ainda não foi escrita: vem depois das quatro da fila (seção 5.4).
 
 ## 6. Relação com a spec 002 (F0)
 
