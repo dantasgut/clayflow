@@ -1,7 +1,7 @@
 # Roadmap — Clay Engine: correção e evolução
 
 **Criado**: 2026-10-03 · **Reescrito**: 2026-10-05 (após auditoria completa C1–C4 e leitura da arquitetura alvo)
-· **Atualizado**: 2026-11-12 (specs 034–040, seção 5.1)
+· **Atualizado**: 2026-12-05 (o estado das specs e a fila, seção 5.4; a água em grande escala, seção 5.5)
 **Governança**: [Constituição v1.0.0](../.specify/memory/constitution.md) — cada fase vira uma ou mais specs do
 Spec Kit, com fachada de domínio (Princípio II) e gate completo verde.
 **Arquitetura de referência**: [Arquitetura do Motor C1–C4](../clay-engine-doc/docs/guides/architecture_resource_loaders.md)
@@ -332,6 +332,8 @@ toda capacidade nova repetiria os erros atuais. Depois F3; a F3b (031, composiç
 
 ### 5.1 Specs 034–040 (estado em 2026-11-12)
 
+> O estado desta seção é o de 2026-11-12; o atual está na seção 5.4.
+
 Depois da 033, a F4 seguiu pela 034, que foi pausada para três specs criadas a partir do branch dela (037, 038, 039) e
 que voltaram para ele por merge ou avanço rápido (nunca direto ao `develop`): a 037 em `fdf77882`, a 038 e a 039 em
 `289b2137` (PR #49). As caixas contadas são as dos `tasks.md` nesta data.
@@ -379,6 +381,133 @@ declaração.
 - **Cenas**: a lista de todas e o que mudou em cada uma, em `042-transporte-de-luz-unificado/scenes.md`.
 
 O que ficou aberto e o que ficou fora do plano estão nas PENDENCIAS (§5 e §8).
+
+### 5.4 Estado em 2026-12-05 e a fila
+
+As caixas são as dos `tasks.md` nesta data; o que cada spec deixou aberto fora delas está nas
+[PENDENCIAS](PENDENCIAS.md).
+
+| Fase            | Estado                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| F0–F3b          | Fechadas (002–010, 031; a 001 com uma caixa aberta).                                                                                                                                                                                                                                                                                                                                                            |
+| F4 Apresentação | 011, 033, 034, 037, 039, 041 e 042 fechadas e no `develop` (a 042 em 2026-12-05, PRs #60 e #61); a 013 com duas caixas abertas; a 038 com 17. Não criadas: 012 (texturas) e 014 (alvos de desenho e pós-processamento) — o antisserrilhado temporal e o acúmulo temporal que a 014 previa foram feitos na 034 e na 037, e o céu físico da 013 na 033. Restos da 042 nas PENDENCIAS (§5, §8: L1–L5, L7, L9–L12). |
+| F5 Física       | 017 (superfície contínua da água, óptica e cáusticas) e 030 (coesão e adesão) fechadas. Não criadas: 015, 016, 018; a 036 (solver da água) e a 040 (dinâmicas da água), previstas pela 034.                                                                                                                                                                                                                     |
+| F7 Escala       | A 020 não foi criada; o desenho conduzido pela GPU e os mapas de sombra virtuais foram antecipados na 034.                                                                                                                                                                                                                                                                                                      |
+| F6, F8, F9, F10 | Não começaram. Da F8, os nós de geometria (032), o terreno procedural (021) e a água em grande escala (029) entram na fila abaixo.                                                                                                                                                                                                                                                                              |
+
+**Fila** (decidida em 2026-12-05: "Topo o 1 da recomendação" — a infraestrutura antes da água —, "é importante Nós de
+geometria" e, sobre o antisserrilhado único como item dela, "concordo com a sugestão"). A água em grande escala
+depende de peças que estavam na fila do MorphSociety para depois; elas passam à frente, cada uma como spec própria:
+
+1. **A ordem do quadro por dependências** (o pedido 5 da [ADR 0001](adr/0001-pedidos-morphsociety.md)): cada Flow
+   declara o que lê e escreve, e a C2 ordena por isso.
+2. **O desenho e a simulação relativos à câmera, com a profundidade invertida** (o pedido 4): condição de um mundo do
+   tamanho de um oceano em float32.
+3. **O estágio temporal e o antisserrilhado únicos** (seção 5.6): depois dos dois primeiros, de que depende.
+4. **A carga por região** (o pedido 2): a região como unidade de carga e descarga, a fila com prioridade e a geração
+   por semente nas páginas — a carga à frente da câmera.
+5. **Os nós de geometria** (a 032): a base do terreno procedural. A posição nesta ordem é proposta, não foi dita: antes
+   do terreno, que os usa.
+6. **A água em grande escala com o terreno procedural** (a 029 com a 021): seção 5.5.
+
+Depois, o que já estava combinado, sem reordenar: as caixas abertas da 038 e da 013; os outros pedidos da ADR 0001 (a
+imagem como nó de material, a colisão para qualquer forma, as consultas, a execução sem tela e a spec curta de
+desempenho); os corpos moles com músculos; os fios (pelo, cabelo e grama); a vegetação procedural (022) e as criaturas
+(023), em fases próprias; a atmosfera dinâmica; e, por último, o MPM plástico (neve, areia, lama) e o fogo e a fumaça
+(026).
+
+**Pontos de controle** (pedido de 2026-12-05: "Faça checkpoints periódicos, para manter o histórico e evolução da
+implementação"): em cada spec da fila, ao fim de cada fase do `tasks.md` e a cada mudança de rumo, um registro no ramo e
+uma entrada datada em `checkpoints.md` na pasta da spec — o que foi feito, o que foi medido, o que foi decidido e por
+quê, o que foi tentado e desfeito, o que vem a seguir.
+
+### 5.5 Spec 029 — água em grande escala (depois da infraestrutura)
+
+Pedido de 2026-12-05: "Vamos fazer a água AAA para lagos, oceanos, rios, cachoeiras, e vamos aproveitar para fazer
+efeito de espuma, respingos que já fizemos no tanque somente no local onde está mais próximo da câmera e quando há
+interação de contato com a água".
+
+Ajustes do mesmo dia: os rios podem ser largos e profundos, não só rasos; o terreno procedural entra nesta fase, com
+os rios sobre ele; as criaturas e a vegetação ficam para fases próprias. E a água nessa escala pede o renderizador
+tratado como um sistema só.
+
+- **O grosso**: o mar por espectro (FFT em cascatas), os lagos, os rios — rasos (águas rasas sobre o terreno) e
+  largos e profundos (corpo de água com leito, correnteza e margem) — e as cachoeiras.
+- **O terreno procedural** (a 021 da fase F8, trazida para cá): gerado na GPU por semente, sobre os nós de geometria
+  (032), com o leito e as margens dos rios e dos lagos. Fora daqui: a vegetação (022) e as criaturas (023).
+- **A água de partículas** segue como representação de primeira classe (decisão de 2026-10-14): a espuma e os respingos
+  são os da simulação física do tanque (a 017 e a 030), não imagem pronta.
+- **Onde ela roda**: só perto da câmera e onde há contato com a água (um corpo que entra, a onda que quebra, a queda da
+  cachoeira) — a região local acionada pelo contato, acoplada nos dois sentidos à água do grosso, com troca de massa.
+  Longe da câmera e sem contato, só o grosso.
+- **A mesma óptica**: a refração, a absorção, o Fresnel e as cáusticas da 017, pelo estágio que não depende da origem
+  da superfície, e a luz pelo transporte da 042.
+
+As técnicas de sistema que a escala pede, e o que o motor tem de cada uma (levantado por leitura do código em
+2026-12-05, sem medir):
+
+| Técnica                              | O que existe                                                                                                                                                                                             | O que falta                                                                                                                                                                                |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Recorte pelo campo de visão          | O descarte na GPU por instância, pelo tronco da vista e pela oclusão (hierarquia de profundidade), no desenho e nas partículas (034, T060d: `DrawCulling`, `ParticleCulling`).                           | O recorte por região do mundo: hoje vale para o que já está carregado na cena.                                                                                                             |
+| Nível de detalhe                     | A malha adaptativa das superfícies paramétricas pela curvatura e pela distância (010); os níveis do cache de luz e das nuvens; as texturas virtuais por páginas.                                         | Níveis de detalhe de geometria em geral (a F7, 020) e do terreno em anéis ou blocos pela distância; a troca de representação da água pela distância.                                       |
+| Carga à frente da câmera (streaming) | As páginas por pedido (mapas de sombra virtuais, texturas virtuais, o campo dos fluidos), com orçamento por quadro; a compilação assíncrona de pipelines.                                                | A região como unidade de carga e descarga, a fila com prioridade pela direção do movimento e a geração por semente nas páginas — o pedido 2 do MorphSociety (ADR 0001). Nada disso existe. |
+| Água híbrida                         | A água de partículas com superfície contínua, óptica e cáusticas (017, 030, 034), e as partículas secundárias (espuma, borrifo e bolhas, `DiffuseFlow`).                                                 | A água por altura (o espectro do mar, as águas rasas), o corpo de água profundo, o acoplamento nos dois sentidos com troca de massa e a região de partículas acionada pelo contato.        |
+| Luz, sombra e reflexo por raios      | A estrutura de raios própria em shaders de cálculo (o WebGPU não tem traçado pelo hardware), a luz rebatida, a refração e o reflexo traçados, as cáusticas por fótons e o transporte de luz comum (042). | A estrutura de raios cobrindo um mundo carregado por regiões (hoje é a cena inteira) e o reflexo da água ampla ao custo de um oceano.                                                      |
+
+Liga-se aos pedidos do MorphSociety (ADR 0001): o 2 (carga por região) é a carga à frente da câmera; o 4 (desenho e
+simulação relativos à câmera, com a profundidade invertida) é condição de um mundo do tamanho de um oceano em
+float32; o 5 (a ordem do quadro por dependências) é o que deixa o renderizador ser tratado como um sistema só.
+
+A spec ainda não foi escrita: vem depois das quatro da fila (seção 5.4).
+
+### 5.6 O renderizador unificado (definido em 2026-12-05)
+
+Não é uma spec: é a soma das peças abaixo. Continua híbrido — o desenho resolve o que a câmera vê e os raios o resto; o
+WebGPU não tem traçado de raios pelo hardware, e um traçador de caminhos único para tudo não cabe em tempo real.
+
+| Peça                                                 | Estado           |
+| ---------------------------------------------------- | ---------------- |
+| A luz: todo sistema lê as mesmas fontes              | Feita (042)      |
+| Os raios: uma estrutura e uma onda de acertos comuns | Feita (033, 039) |
+| O desenho conduzido pela GPU, com recorte            | Feito (034)      |
+| A ordem do quadro por dependências                   | Fila, item 1     |
+| Tudo relativo à câmera                               | Fila, item 2     |
+| Um estágio temporal e de antisserrilhado             | Fila, item 3     |
+| O mundo carregado por regiões                        | Fila, item 4     |
+
+**O estágio temporal e o antisserrilhado únicos.** Hoje há um acúmulo temporal por sinal traçado (a luz rebatida, a
+refração, as sombras, a névoa, as nuvens) mais o do quadro, cada um com a regra dele para dizer se o histórico vale. A
+spec: uma regra só de validade (a câmera andou, o objeto andou, a luz mudou), um filtro só, e a posição e a normal de
+cada pixel guardadas antes do sombreamento (o buffer de visibilidade previsto na F7). É a peça de maior risco da fila:
+mexe em todos os sinais ajustados um a um, e os casos medidos na 042 são medidos de novo.
+
+O antisserrilhado passa a ser parâmetro do `Renderer`. O motor tem hoje quatro modos (`AntialiasingMode`): `off`,
+`msaa` (4 amostras), `temporal` e `accumulate` (a média de todos os quadros, para imagem parada). Os algoritmos a
+considerar na spec, por conhecimento geral — a escolha e o custo de cada um ficam para a pesquisa dela:
+
+| Algoritmo                                                                      | Tipo      | O que resolve e o que custa                                                                                                                   | No motor          |
+| ------------------------------------------------------------------------------ | --------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| MSAA (várias amostras de cobertura por pixel)                                  | Sem tempo | As bordas da geometria; não o serrilhado do sombreamento nem o dos sinais traçados; custa memória e não casa bem com o buffer de visibilidade | Tem (4×)          |
+| SSAA (desenhar acima da resolução e reduzir)                                   | Sem tempo | Tudo, pela força bruta; o custo cresce com o número de pixels; serve de referência e de captura                                               | Não               |
+| FXAA                                                                           | Sem tempo | As bordas, por filtro na imagem pronta; quase de graça; borra o detalhe fino                                                                  | Não               |
+| SMAA 1×, CMAA2 (morfológicos)                                                  | Sem tempo | As bordas, pela forma delas na imagem; mais nítidos que o FXAA; um pouco mais caros                                                           | Não               |
+| Antisserrilhado especular (Toksvig, Tokuyoshi–Kaplanyan)                       | Sem tempo | O brilho que cintila em superfície curva ou com relevo, alargando a rugosidade pela variação da normal no pixel; no material, quase sem custo | Tem (no desenho)  |
+| Cobertura pelo alfa (alpha-to-coverage)                                        | Sem tempo | As bordas de recortes (folhas, grades) com o MSAA                                                                                             | Não               |
+| TAA (amostra deslocada + histórico reprojetado)                                | Temporal  | Bordas, sombreamento e ruído dos sinais traçados; rastro e borrão quando o histórico não vale                                                 | Tem               |
+| Acúmulo sem rejeição                                                           | Temporal  | A imagem parada de referência                                                                                                                 | Tem               |
+| SMAA T2×                                                                       | Temporal  | O SMAA com dois quadros alternados; menos rastro que o TAA, menos alcance                                                                     | Não               |
+| Reconstrução temporal para resolução maior (TAAU; a família do FSR 2 e do TSR) | Temporal  | Desenhar abaixo da resolução e reconstruir com o histórico: o que mais paga o custo dos raios; implementação própria em shader                | Não               |
+| Desenho em xadrez (checkerboard)                                               | Temporal  | Metade dos pixels por quadro, a outra do histórico                                                                                            | Só no traçado     |
+| Filtros temporais dos sinais traçados (SVGF, A-SVGF; a família ReBLUR/ReLAX)   | Temporal  | O ruído da luz rebatida, da refração e das sombras por raios, guiado por variância, normal e profundidade                                     | Tem, um por sinal |
+| Nitidez depois da reconstrução (CAS, RCAS)                                     | Sem tempo | Devolve o contraste que o acúmulo temporal tira                                                                                               | Não               |
+
+Fora do alcance: os reconstrutores por rede treinada dos fabricantes (DLSS/DLAA, XeSS), que o WebGPU não expõe.
+
+**O painel de cena do app** (`claflow-web`, `ScenePanel.tsx`, à esquerda): passa a ser o lugar dos parâmetros do
+`Renderer` que fazem sentido na configuração — o perfil, o modo de antisserrilhado e a escala do desenho, os caminhos de
+luz, a luz rebatida, as sombras, a névoa, os orçamentos do transporte. Hoje tem um grupo "Render" (refração, cáusticas,
+imagem, desempenho) e um "Luz da cena". Cada spec da fila acrescenta ali o que ela expõe; a reorganização entra com o
+item 3.
 
 ## 6. Relação com a spec 002 (F0)
 
@@ -491,10 +620,11 @@ malha adaptativa sem frestas gerada e contada na GPU com desenho indireto, norma
 
 ## 8. Decisões em aberto
 
-| #   | Questão                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Proposta                                                                                                                                 |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | A refundação diz que a engine não impõe hierarquia; a visão pede controlar transformações da cena                                                                                                                                                                                                                                                                                                                                                                                               | Componente **opcional** `Parent` resolvido no kernel de transformação, por níveis; sem `Parent`, nada muda                               |
-| D2  | Onde calcular view/projection e o `model` (a refundação não fixa)                                                                                                                                                                                                                                                                                                                                                                                                                               | Em compute: kernel de transformação para `model` e kernel de câmera (ponto `camera`) a partir de `Camera` + `Transform`                  |
-| D3  | Física em espaço curvo                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Simular em coordenadas de carta (euclidianas) e aplicar `space` na apresentação; colisões contra a geometria deformada via SDF           |
-| D4  | Fronteira de importação: 15 arquivos de C3/C4 usam `core/contracts`                                                                                                                                                                                                                                                                                                                                                                                                                             | Reexportar por `scene/` os contratos necessários a Flows e ajustar a regra/madge                                                         |
-| D5  | Inconsistências do documento de arquitetura: modelo de transição de estado; exemplos com API antiga por `id`; `pack` listado após remoção; "dev não escreve Flows" × `Flow` público; `register(factory)` × instância; `add(stage, {before/after})` × ordem de registro; `Scene.add` retornando `this` × `EntityId`; pool `Renderable` não definido; Material `individual` (L1292) × pool key de material (L2552), a decidir antes da 006; ponte pool de partículas → geometria não especificada | ✅ Resolvida na 005: definição única por item no documento (estado atual × alvo 006/F2) e correções de `resolve` e `Scene.add` no código |
+| #   | Questão                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Proposta                                                                                                                                                                                    |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | A refundação diz que a engine não impõe hierarquia; a visão pede controlar transformações da cena                                                                                                                                                                                                                                                                                                                                                                                               | Componente **opcional** `Parent` resolvido no kernel de transformação, por níveis; sem `Parent`, nada muda                                                                                  |
+| D2  | Onde calcular view/projection e o `model` (a refundação não fixa)                                                                                                                                                                                                                                                                                                                                                                                                                               | Em compute: kernel de transformação para `model` e kernel de câmera (ponto `camera`) a partir de `Camera` + `Transform`                                                                     |
+| D3  | Física em espaço curvo                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Simular em coordenadas de carta (euclidianas) e aplicar `space` na apresentação; colisões contra a geometria deformada via SDF                                                              |
+| D4  | Fronteira de importação: 15 arquivos de C3/C4 usam `core/contracts`                                                                                                                                                                                                                                                                                                                                                                                                                             | Reexportar por `scene/` os contratos necessários a Flows e ajustar a regra/madge                                                                                                            |
+| D6  | Um renderizador unificado (2026-12-05): o antisserrilhado e os acúmulos temporais num estágio só e um transporte de luz em que cada recurso declara o que é                                                                                                                                                                                                                                                                                                                                     | ✅ Resolvida em 2026-12-05: não é uma spec, é a soma das peças da seção 5.6 — híbrido (o desenho para o que a câmera vê, os raios para o resto); o que falta dele está na fila da seção 5.4 |
+| D5  | Inconsistências do documento de arquitetura: modelo de transição de estado; exemplos com API antiga por `id`; `pack` listado após remoção; "dev não escreve Flows" × `Flow` público; `register(factory)` × instância; `add(stage, {before/after})` × ordem de registro; `Scene.add` retornando `this` × `EntityId`; pool `Renderable` não definido; Material `individual` (L1292) × pool key de material (L2552), a decidir antes da 006; ponte pool de partículas → geometria não especificada | ✅ Resolvida na 005: definição única por item no documento (estado atual × alvo 006/F2) e correções de `resolve` e `Scene.add` no código                                                    |
