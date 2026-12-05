@@ -92,7 +92,7 @@ specs/043-ordem-do-quadro-por-dependencias/
 
 ```text
 src/scene/flows/
-├── FrameGraph.ts            # novo: nós, arestas, ordenação, erros (puro, sem GPU)
+├── FlowRegistry.ts          # estendido: a ordenação pelas dependências (nós, arestas, erros) e o diagnóstico
 ├── frameAccess.ts           # novo: o dado do quadro, o acesso, `use.*`
 ├── slots.ts                 # a direção (`access`, `after`) nos slots
 ├── Flow.ts                  # `uses`

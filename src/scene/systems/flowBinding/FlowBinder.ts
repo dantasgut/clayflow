@@ -5,9 +5,13 @@ import { FlowRuntime, type FlowRuntimeHost } from './FlowRuntime';
 import { ScenePoints } from './ScenePoints';
 import { EngineReadiness } from '../../readiness/EngineReadiness';
 import type { PendingWork } from '../../events/EventMap';
-import { buildFrameGraph, FrameGraphError, type FrameNode } from '../../flows/FrameGraph';
 import type { DirectoryAccess } from '../../flows/FlowDirectoryView';
-import { descriptorDatum, poolDatum, type FrameDatum } from '../../flows/frameAccess';
+import {
+    descriptorDatum,
+    poolDatum,
+    type FrameAccess,
+    type FrameDatum,
+} from '../../flows/frameAccess';
 import type { Schema } from '../../descriptors/Schema';
 
 /** Quadros de acomodação depois de uma mudança de entidades (o da mudança e o seguinte). */
@@ -34,12 +38,6 @@ export class FlowBinder {
     /** O quadro corrente do relógio da cena e os runtimes com espera pendente (`ctx.timer`). */
     private frame = 0;
     private readonly timed = new Set<FlowRuntime>();
-    /**
-     * O grafo do quadro (spec 043) espera ser refeito: um Flow ficou pronto, foi suspenso ou saiu, ou mudou o que lê e
-     * escreve. Refeito antes da gravação, só então — nunca por quadro.
-     */
-    private graphDirty = false;
-    private graphEpoch = 0;
     /** Os pedidos ao diretório de um dado que o estágio não declarou (`estágio → dado`), desde o começo da cena. */
     private readonly undeclared = new Set<string>();
 
@@ -57,20 +55,14 @@ export class FlowBinder {
                     this.timed.delete(runtime);
                 },
             },
-            accessesChanged: () => {
-                this.graphDirty = true;
+            accessesChanged: (type) => {
                 for (const rt of this.runtimes.values()) rt.forgetDeclared();
+                host.events.emit('flowAccessesChanged', { type });
             },
         };
         this.readiness = new EngineReadiness(host.events);
         const events = host.events;
         this.subscriptions = [
-            events.on('flowReady', () => {
-                this.graphDirty = true;
-            }),
-            events.on('flowSuspended', () => {
-                this.graphDirty = true;
-            }),
             events.on('resourcesChanged', (e) => {
                 this.settling = SETTLING_FRAMES;
                 this.markAll();
@@ -185,12 +177,11 @@ export class FlowBinder {
         }
         for (const rt of this.runtimes.values()) pending.push(...rt.pendingWork());
         this.readiness.update(pending);
-        if (this.graphDirty) this.rebuildGraph();
     }
 
     /**
      * Um Flow pediu um dado ao diretório de recursos (spec 043): confere contra o que ele declarou. Em diagnóstico (até
-     * a gravação trocar para o grafo), o pedido não declarado entra na lista que o `frameGraphRebuilt` leva. Só o Flow
+     * a gravação trocar para o grafo), o pedido não declarado entra na lista do diagnóstico do registro. Só o Flow
      * pronto é conferido: antes disso os pipelines ainda não disseram o que os shaders dele ligam.
      */
     accessed(flow: Flow, access: DirectoryAccess): void {
@@ -215,47 +206,17 @@ export class FlowBinder {
         const entry = `${flow.type} → ${datum}`;
         if (this.undeclared.has(entry)) return;
         this.undeclared.add(entry);
-        this.graphDirty = true;
+        this.host.events.emit('flowAccessesChanged', { type: flow.type });
     }
 
-    /**
-     * Refaz o grafo do quadro (spec 043) com os Flows prontos — o que cada um lê e escreve vem de
-     * `FlowRuntime.accessesOf` — e o anuncia (`frameGraphRebuilt`): com a ordem, ou com o erro das declarações.
-     */
-    private rebuildGraph(): void {
-        this.graphDirty = false;
-        const flows = new Map<FrameNode, Flow>();
-        for (const [flow, rt] of this.runtimes) {
-            if (flow.lifecycle !== 'ready') continue;
-            flows.set(
-                {
-                    type: flow.type,
-                    ...(rt.options.bodyType !== undefined ? { bodyType: rt.options.bodyType } : {}),
-                    phase: rt.options.phase,
-                    accesses: rt.accessesOf(),
-                },
-                flow,
-            );
-        }
-        const epoch = ++this.graphEpoch;
-        try {
-            // Em diagnóstico até a gravação trocar para o grafo: junta todos os escritores sem sequência.
-            const graph = buildFrameGraph([...flows.keys()], { collectConflicts: true });
-            this.host.events.emit('frameGraphRebuilt', {
-                epoch,
-                flows,
-                graph,
-                undeclared: [...this.undeclared],
-            });
-        } catch (e) {
-            if (!(e instanceof FrameGraphError)) throw e;
-            this.host.events.emit('frameGraphRebuilt', {
-                epoch,
-                flows,
-                error: e,
-                undeclared: [...this.undeclared],
-            });
-        }
+    /** O que o Flow lê e escreve (spec 043), para o registro ordenar o quadro. */
+    accessesOf(flow: Flow): readonly FrameAccess[] {
+        return this.runtimes.get(flow)?.accessesOf() ?? [];
+    }
+
+    /** Os pedidos ao diretório de um dado que o estágio não declarou (`estágio → dado`), desde o começo da cena. */
+    undeclaredAccesses(): readonly string[] {
+        return [...this.undeclared];
     }
 
     /** Descarta todos os runtimes e desfaz as inscrições. */

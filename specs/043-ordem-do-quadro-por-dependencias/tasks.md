@@ -41,7 +41,7 @@ ramo, entrada datada em `checkpoints.md`, envio do ramo.
       exportar em `src/scene/flows/index.ts`
 - [x] T006 [P] Teste de `frameAccess` em `src/scene/__tests__/FrameGraph.test.ts` (junto do grafo): as chaves, os padrões e a
       recusa de `after` sem escrita
-- [x] T007 Criar `src/scene/flows/FrameGraph.ts`: nós, arestas do escritor para o leitor com atraso 0, a cadeia por
+- [x] T007 Criar em `src/scene/flows/FlowRegistry.ts` (era um arquivo ao lado, `FrameGraph.ts`; movido em 2026-12-06): nós, arestas do escritor para o leitor com atraso 0, a cadeia por
       `after`, a ordenação topológica com o desempate fixo (rótulo de fase, `type`, `bodyType`), a marca `idle`, o
       `epoch`, e os erros `FrameGraphError` (`cycle`, `unordered-writers`) nomeando os Flows e o dado — puro, sem GPU
 - [x] T008 [P] Teste de `FrameGraph` em `src/scene/__tests__/FrameGraph.test.ts`: a ordem, o ciclo com a

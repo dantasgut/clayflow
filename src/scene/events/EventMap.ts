@@ -2,7 +2,6 @@ import type { Resource } from '../contracts/Resource';
 import type { Schema } from '../descriptors/Schema';
 import type { Flow } from '../flows/Flow';
 import type { BoundFlow } from '../flows/FlowBinding';
-import type { FrameGraph, FrameGraphError, FrameNode } from '../flows/FrameGraph';
 import type { FrameDatum } from '../flows/frameAccess';
 import type { PointImplementation } from '../shaders/WgslPoint';
 import type { EntityId } from '../world/EntityId';
@@ -39,21 +38,10 @@ export interface FlowSuspendedPayload {
     readonly flow: Flow;
 }
 
-/**
- * Payload de `frameGraphRebuilt` (spec 043): a C2 refez o grafo do quadro — um Flow ficou pronto, foi suspenso, saiu,
- * ou mudou o que lê e escreve. Com `error`, as declarações não fecham (ciclo, escritores sem sequência) e não há grafo.
- */
-export interface FrameGraphRebuiltPayload {
-    /** Sobe a cada vez que o grafo é refeito. */
-    readonly epoch: number;
-    /** Os estágios prontos, cada um com o Flow dele. */
-    readonly flows: ReadonlyMap<FrameNode, Flow>;
-    /** O grafo e a ordem do quadro; ausente com `error`. */
-    readonly graph?: FrameGraph;
-    /** O que as declarações têm de errado, nomeando os estágios e os dados. */
-    readonly error?: FrameGraphError;
-    /** Os pedidos ao diretório de recursos de um dado que o estágio não declarou: `estágio → dado`. */
-    readonly undeclared: readonly string[];
+/** Payload de `flowAccessesChanged` (spec 043). */
+export interface FlowAccessesChangedPayload {
+    /** O `type` do Flow cujos acessos mudaram. */
+    readonly type: string;
 }
 
 /** Uma dependência declarada que a ordem de gravação em uso não respeita (spec 043). */
@@ -511,8 +499,8 @@ export interface EventMap {
     flowReady: ReadyEvent<FlowReadyPayload>;
     /** Um Flow saiu de `ready` — deixa o quadro. */
     flowSuspended: ReadyEvent<FlowSuspendedPayload>;
-    /** A C2 refez o grafo do quadro (spec 043). */
-    frameGraphRebuilt: FrameGraphRebuiltPayload;
+    /** O que um Flow lê e escreve mudou, ou ele pediu um dado que não declarou (spec 043): a ordem é refeita. */
+    flowAccessesChanged: FlowAccessesChangedPayload;
     /** O grafo do quadro contra a ordem de gravação em uso (spec 043). */
     frameGraphDiagnosed: FrameGraphDiagnosedPayload;
     /** A C2 criou um pool — registros de Flow com esse `bodyType` são instanciados. */

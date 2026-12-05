@@ -41,6 +41,7 @@ import type { Flow } from '../flows/Flow';
 import { RECORD_NONE, type EntityRecordDeclaration, type ResourceType } from '../flows/slots';
 import type { FlowAllocator, RegisterOptions } from '../flows/FlowRegistry';
 import type { DirectoryAccess } from '../flows/FlowDirectoryView';
+import type { FrameAccess } from '../flows/frameAccess';
 import { FlowBinder } from './flowBinding/FlowBinder';
 import type { EngineReadiness } from '../readiness/EngineReadiness';
 import { LayoutInferencer } from './LayoutInferencer';
@@ -509,6 +510,16 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     /** O Flow pediu um dado ao diretório de recursos (spec 043): a ligação confere contra o que ele declarou. */
     flowAccessed(flow: Flow, access: DirectoryAccess): void {
         this.binder.accessed(flow, access);
+    }
+
+    /** O que o Flow lê e escreve (spec 043), para o registro ordenar o quadro. */
+    flowAccesses(flow: Flow): readonly FrameAccess[] {
+        return this.binder.accessesOf(flow);
+    }
+
+    /** Os pedidos ao diretório de um dado que o estágio não declarou, desde o começo da cena. */
+    undeclaredAccesses(): readonly string[] {
+        return this.binder.undeclaredAccesses();
     }
 
     /**

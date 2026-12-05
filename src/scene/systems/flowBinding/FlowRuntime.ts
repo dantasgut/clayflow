@@ -94,8 +94,8 @@ export interface FlowRuntimeHost {
     readonly scenePoints: ScenePoints;
     /** O relógio da cena para as esperas dos Flows (`ctx.timer`): o quadro corrente e os runtimes com espera. */
     readonly clock: FlowClock;
-    /** O que um Flow lê e escreve mudou (um pipeline entrou, saiu ou foi trocado): o grafo do quadro é refeito. */
-    accessesChanged(): void;
+    /** O que o Flow `type` lê e escreve mudou (um pipeline entrou, saiu ou foi trocado): a ordem do quadro é refeita. */
+    accessesChanged(type: string): void;
 }
 
 /** As esperas dos Flows (mantidas pelo `FlowBinder`, que as confere a cada `frameTick`). */
@@ -375,7 +375,7 @@ export class FlowRuntime {
             if (next?.ready !== true) continue;
             this.pipelineStates.get(id)?.release();
             this.pipelineStates.set(id, next);
-            this.host.accessesChanged();
+            this.host.accessesChanged(this.flow.type);
             this.nextStates.delete(id);
         }
         while (this.rejectedQueue.length > 0) {
@@ -390,7 +390,7 @@ export class FlowRuntime {
                 state.release();
                 const fallback = this.createState(id, base, state.declared);
                 this.pipelineStates.set(id, fallback);
-                this.host.accessesChanged();
+                this.host.accessesChanged(this.flow.type);
                 fallback.refresh(this.lookup, this.onReplaced);
                 continue;
             }
@@ -760,7 +760,7 @@ export class FlowRuntime {
         this.baseDescriptors.set(descriptor.id, descriptor);
         const state = this.createState(descriptor.id, this.withScene(descriptor), declared);
         this.pipelineStates.set(descriptor.id, state);
-        this.host.accessesChanged();
+        this.host.accessesChanged(this.flow.type);
         if (this.flow.lifecycle === 'preparing' || this.flow.lifecycle === 'ready') {
             state.refresh(this.lookup, this.onReplaced);
         }
@@ -847,7 +847,7 @@ export class FlowRuntime {
         if (state === undefined) return;
         state.release();
         this.pipelineStates.delete(id);
-        this.host.accessesChanged();
+        this.host.accessesChanged(this.flow.type);
         this.nextStates.get(id)?.release();
         this.nextStates.delete(id);
         this.baseDescriptors.delete(id);

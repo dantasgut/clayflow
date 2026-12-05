@@ -205,3 +205,30 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 
 - A fase 4: declarar os estágios grupo por grupo até o diagnóstico não ter conflito, acesso não declarado nem inversão
   sem justificativa.
+
+## 2026-12-06 — mudança de rumo: a ordenação dentro do registro dos Flows
+
+**Por quê**
+
+- O usuário perguntou se o Flow já não supria a ordem. A resposta: o Flow declara, mas quem ordena é o registro, por
+  fase, prioridade e ordem de registro. A ordenação nova substitui essa regra, então o lugar dela é o registro, não um
+  arquivo ao lado. O usuário: "Sim estenda."
+
+**Feito**
+
+- `FrameGraph.ts` deixou de existir. `buildFrameGraph`, os tipos e `FrameGraphError` moram em `FlowRegistry.ts`.
+- O `FlowRegistry` ganhou `refreshFrameOrder()` e `frameGraph()`: ele mesmo monta os nós dos Flows prontos (pede ao
+  alocador o que cada um lê e escreve), ordena, compara com a ordem em uso e emite `frameGraphDiagnosed`.
+- O evento `frameGraphRebuilt` saiu. Entrou `flowAccessesChanged`, que o `FlowBinder` emite quando os pipelines de um
+  Flow mudam ou ele pede um dado não declarado; o registro escuta esse, `flowReady` e `flowSuspended`.
+- O `ExecutionSystem` só chama `refreshFrameOrder()` antes da gravação. O `FlowBinder` ficou só com a conferência dos
+  pedidos ao diretório.
+
+**Medido**
+
+- O diagnóstico guardado não mudou (11 conflitos, 1 inversão, 69 acessos não declarados): a mudança é de lugar.
+
+**Também nesta data**
+
+- O item 5 da fila foi definido pelo usuário: o Grafo de Geometria (032) é o equivalente aos Geometry Nodes do
+  Blender, um sistema próprio. ROADMAP 5.4 corrigido (`2f120d34`).

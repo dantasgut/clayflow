@@ -3,7 +3,7 @@ export type {
     EventMap,
     EventName,
     FlowReadyPayload,
-    FrameGraphRebuiltPayload,
+    FlowAccessesChangedPayload,
     FrameGraphDiagnosedPayload,
     FrameOrderInversion,
     FlowSuspendedPayload,

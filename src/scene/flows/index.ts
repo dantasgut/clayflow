@@ -13,7 +13,7 @@ export type {
     FrameAccessSource,
     FrameAccessOptions,
 } from './frameAccess';
-export { buildFrameGraph, frameNodeName, FrameGraphError } from './FrameGraph';
+export { buildFrameGraph, frameNodeName, FrameGraphError } from './FlowRegistry';
 export type {
     FrameNode,
     FrameEdge,
@@ -22,7 +22,7 @@ export type {
     FrameGraphOptions,
     FrameConflict,
     FrameGraphErrorCode,
-} from './FrameGraph';
+} from './FlowRegistry';
 export { slot, RECORD_NONE } from './slots';
 export {
     FlowWork,

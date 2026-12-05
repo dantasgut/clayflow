@@ -333,7 +333,7 @@ export type {
     FrameCompleteEvent,
     FrameRecordingEvent,
     FlowReadyPayload,
-    FrameGraphRebuiltPayload,
+    FlowAccessesChangedPayload,
     FrameGraphDiagnosedPayload,
     FrameOrderInversion,
     FlowSuspendedPayload,

@@ -1,10 +1,5 @@
 import type { EngineCore, FrameGpuTiming } from '../../core/contracts/index';
-import type {
-    FrameGraphRebuiltPayload,
-    FrameOrderInversion,
-    GpuFrameTimedPayload,
-} from '../events/EventMap';
-import { frameNodeName } from '../flows/FrameGraph';
+import type { GpuFrameTimedPayload } from '../events/EventMap';
 import type { EventBus, Unsubscribe } from '../events/EventBus';
 import type { FlowRegistry } from '../flows/FlowRegistry';
 import type { Flow } from '../flows/Flow';
@@ -48,41 +43,7 @@ export class ExecutionSystem {
             this.events.on('flowSuspended', (e) => {
                 this.active.delete(e.payload.flow);
             }),
-            this.events.on('frameGraphRebuilt', (e) => {
-                this.diagnose(e);
-            }),
         ];
-    }
-
-    /**
-     * O grafo do quadro contra a ordem em que o quadro é gravado hoje (spec 043): cada dependência declarada cujo
-     * escritor é gravado depois do leitor. Enquanto a gravação não troca para o grafo, é o que diz o que falta declarar
-     * ou corrigir — e, com tudo declarado, o que a ordem de hoje tem de errado.
-     */
-    private diagnose(e: FrameGraphRebuiltPayload): void {
-        const position = new Map<Flow, number>();
-        for (const flow of this.flows.allFlows()) position.set(flow, position.size);
-        const inversions: FrameOrderInversion[] = [];
-        for (const edge of e.graph?.edges ?? []) {
-            const from = position.get(e.flows.get(edge.from)!);
-            const to = position.get(e.flows.get(edge.to)!);
-            if (from === undefined || to === undefined || from < to) continue;
-            inversions.push({
-                writer: frameNodeName(edge.from),
-                reader: frameNodeName(edge.to),
-                datum: edge.datum,
-            });
-        }
-        this.events.emit('frameGraphDiagnosed', {
-            epoch: e.epoch,
-            inversions,
-            ...(e.error !== undefined ? { error: e.error.message } : {}),
-            conflicts: (e.graph?.conflicts ?? []).map(
-                (c) => `${c.writers.map(frameNodeName).join(' + ')}: ${c.datum}`,
-            ),
-            missing: (e.graph?.missing ?? []).map((m) => `${frameNodeName(m.reader)} ← ${m.datum}`),
-            undeclared: e.undeclared,
-        });
     }
 
     /** Desfaz as inscrições no EventBus (descarte da cena). */
@@ -103,6 +64,8 @@ export class ExecutionSystem {
         const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
         // Ordem explícita: dados sujos vão à GPU e os Flows são reconciliados antes de qualquer gravação.
         this.events.emit('frameRecording', { elapsed });
+        // A ordem pelas dependências em dia (spec 043): refeita só se um Flow entrou, saiu ou mudou o que lê e escreve.
+        this.flows.refreshFrameOrder();
         const recordAndSubmit = (): void => {
             this.core.record('frame', (frame) => {
                 // Um grupo de depuração por fase e por Flow (spec 034): nomeia o quadro nas capturas e dá o escopo dos

@@ -4,7 +4,7 @@ import {
     FrameGraphError,
     frameNodeName,
     type FrameNode,
-} from '../flows/FrameGraph';
+} from '../flows/FlowRegistry';
 import { frameAccess, use, type FrameAccess } from '../flows/frameAccess';
 import type { Phase } from '../flows/Phase';
 import { StructSchema } from '../descriptors/StructSchema';
