@@ -397,7 +397,7 @@ As caixas são as dos `tasks.md` nesta data; o que cada spec deixou aberto fora 
 
 **Fila.** A 029 passa à frente por pedido de 2026-12-05 (seção 5.5). O que estava combinado antes dela segue depois,
 sem reordenar: as caixas abertas da 038 e da 013; os pedidos do MorphSociety pela ordem da
-[ADR 0001](adr/0001-pedidos-morphsociety.md) (o grafo do quadro, o relativo à câmera com a profundidade invertida, a
+ADR 0001 (`specs/adr/0001-pedidos-morphsociety.md`, ainda só no ramo `feature/adr-pedidos-morphsociety`) (o grafo do quadro, o relativo à câmera com a profundidade invertida, a
 colisão para qualquer forma, as consultas, as regiões e a spec curta de desempenho); os corpos moles com músculos; os
 fios (pelo, cabelo e grama); a vegetação procedural (032, 022); a atmosfera dinâmica; e, por último, o MPM plástico
 (neve, areia, lama) e o fogo e a fumaça (026).
@@ -414,8 +414,14 @@ Pedido de 2026-12-05: "Vamos fazer a água AAA para lagos, oceanos, rios, cachoe
 efeito de espuma, respingos que já fizemos no tanque somente no local onde está mais próximo da câmera e quando há
 interação de contato com a água".
 
-- **O grosso**: o mar por espectro (FFT em cascatas), os lagos, os rios por águas rasas sobre o terreno e as cachoeiras
-  — a entrega da 029 na fase F8 (seção 5).
+Ajustes do mesmo dia: os rios podem ser largos e profundos, não só rasos; o terreno procedural entra nesta fase, com
+os rios sobre ele; as criaturas e a vegetação ficam para fases próprias. E a água nessa escala pede o renderizador
+tratado como um sistema só.
+
+- **O grosso**: o mar por espectro (FFT em cascatas), os lagos, os rios — rasos (águas rasas sobre o terreno) e
+  largos e profundos (corpo de água com leito, correnteza e margem) — e as cachoeiras.
+- **O terreno procedural** (a 021 da fase F8, trazida para cá): gerado na GPU por semente, com o leito e as margens
+  dos rios e dos lagos. Fora daqui: a vegetação (032, 022) e as criaturas (023).
 - **A água de partículas** segue como representação de primeira classe (decisão de 2026-10-14): a espuma e os respingos
   são os da simulação física do tanque (a 017 e a 030), não imagem pronta.
 - **Onde ela roda**: só perto da câmera e onde há contato com a água (um corpo que entra, a onda que quebra, a queda da
@@ -423,6 +429,21 @@ interação de contato com a água".
   Longe da câmera e sem contato, só o grosso.
 - **A mesma óptica**: a refração, a absorção, o Fresnel e as cáusticas da 017, pelo estágio que não depende da origem
   da superfície, e a luz pelo transporte da 042.
+
+As técnicas de sistema que a escala pede, e o que o motor tem de cada uma (levantado por leitura do código em
+2026-12-05, sem medir):
+
+| Técnica                              | O que existe                                                                                                                                                                                             | O que falta                                                                                                                                                                                |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Recorte pelo campo de visão          | O descarte na GPU por instância, pelo tronco da vista e pela oclusão (hierarquia de profundidade), no desenho e nas partículas (034, T060d: `DrawCulling`, `ParticleCulling`).                           | O recorte por região do mundo: hoje vale para o que já está carregado na cena.                                                                                                             |
+| Nível de detalhe                     | A malha adaptativa das superfícies paramétricas pela curvatura e pela distância (010); os níveis do cache de luz e das nuvens; as texturas virtuais por páginas.                                         | Níveis de detalhe de geometria em geral (a F7, 020) e do terreno em anéis ou blocos pela distância; a troca de representação da água pela distância.                                       |
+| Carga à frente da câmera (streaming) | As páginas por pedido (mapas de sombra virtuais, texturas virtuais, o campo dos fluidos), com orçamento por quadro; a compilação assíncrona de pipelines.                                                | A região como unidade de carga e descarga, a fila com prioridade pela direção do movimento e a geração por semente nas páginas — o pedido 2 do MorphSociety (ADR 0001). Nada disso existe. |
+| Água híbrida                         | A água de partículas com superfície contínua, óptica e cáusticas (017, 030, 034), e as partículas secundárias (espuma, borrifo e bolhas, `DiffuseFlow`).                                                 | A água por altura (o espectro do mar, as águas rasas), o corpo de água profundo, o acoplamento nos dois sentidos com troca de massa e a região de partículas acionada pelo contato.        |
+| Luz, sombra e reflexo por raios      | A estrutura de raios própria em shaders de cálculo (o WebGPU não tem traçado pelo hardware), a luz rebatida, a refração e o reflexo traçados, as cáusticas por fótons e o transporte de luz comum (042). | A estrutura de raios cobrindo um mundo carregado por regiões (hoje é a cena inteira) e o reflexo da água ampla ao custo de um oceano.                                                      |
+
+Liga-se aos pedidos do MorphSociety (ADR 0001): o 2 (carga por região) é a carga à frente da câmera; o 4 (desenho e
+simulação relativos à câmera, com a profundidade invertida) é condição de um mundo do tamanho de um oceano em
+float32; o 5 (a ordem do quadro por dependências) é o que deixa o renderizador ser tratado como um sistema só.
 
 A spec ainda não foi escrita; o ramo é `feature/029-agua-em-grande-escala`.
 
