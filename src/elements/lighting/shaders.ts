@@ -1,3 +1,5 @@
+import { lightChoose, lightIncoming, mediumLight } from '../scene/lightSource/shaders';
+import { LIGHT_LIMIT } from '../scene/lightLimit';
 import { wgslModule } from '../../scene/shaders/WgslModule';
 import {
     wgslResource,
@@ -19,6 +21,7 @@ import giResponseSource from '../gpu/wgsl/gi/gi_response.wgsl?raw';
 import giScreenCommonSource from '../gpu/wgsl/gi/gi_screen_common.wgsl?raw';
 import giScreenPlaceSource from '../gpu/wgsl/gi/gi_screen_place.wgsl?raw';
 import giScreenTraceSource from '../gpu/wgsl/gi/gi_screen_trace.wgsl?raw';
+import giScreenKeptSource from '../gpu/wgsl/gi/gi_screen_kept.wgsl?raw';
 import giScreenGuideSource from '../gpu/wgsl/gi/gi_screen_guide.wgsl?raw';
 import giScreenAdaptSource from '../gpu/wgsl/gi/gi_screen_adapt.wgsl?raw';
 import giWaveScatterSource from '../gpu/wgsl/gi/gi_wave_scatter.wgsl?raw';
@@ -27,21 +30,28 @@ import giScreenSampleSource from '../gpu/wgsl/gi/gi_screen_sample.wgsl?raw';
 import giScreenReprojectSource from '../gpu/wgsl/gi/gi_screen_reproject.wgsl?raw';
 import giWaveDirectSource from '../gpu/wgsl/gi/gi_wave_direct.wgsl?raw';
 import giWaveThroughSource from '../gpu/wgsl/gi/gi_wave_through.wgsl?raw';
+import emittersBuildSource from '../gpu/wgsl/lighting/emitters_build.wgsl?raw';
+import emittersLightSource from '../gpu/wgsl/lighting/emitters_light.wgsl?raw';
 import giCacheSource from '../gpu/wgsl/gi/gi_cache.wgsl?raw';
 import giCacheTraceSource from '../gpu/wgsl/gi/gi_cache_trace.wgsl?raw';
+import { lightStateRead } from '../scene/lightState/shaders';
 import giChangeSource from '../gpu/wgsl/gi/gi_change.wgsl?raw';
+import giFrameSource from '../gpu/wgsl/gi/gi_frame.wgsl?raw';
+import giFrameCameraSource from '../gpu/wgsl/gi/gi_frame_camera.wgsl?raw';
+import giFrameOriginSource from '../gpu/wgsl/gi/gi_frame_origin.wgsl?raw';
 import { closure, closureEval } from '../material/pbr/shaders';
 import { causticsCapable } from './caustics/shaders';
 import { rayDirect, rayHit, rayScene } from '../raytrace/shaders';
 import { RayWaveEntrySchema, rayWave, rayWaveResources } from '../raytrace/wave/shaders';
 import { cameraSpace } from '../scene/flows/shaders';
-import { sceneEnvironmentReady } from '../scene/points/lighting';
+import { lightTransmissionReady, sceneEnvironmentReady } from '../scene/points/lighting';
 import { rayVolumeScatterReady, rayVolumeTransmittanceReady } from '../raytrace/points';
-import { camerasResource, lightsResource } from '../scene/resources';
-import { LIGHT_LIMIT } from '../scene/points/lightContributions';
+import { activeCameraResource, camerasResource, timeResource } from '../scene/resources';
 import { sharedConstant } from '../../scene/shaders/SharedConstant';
 import {
     GI_CHANGE_FRAMES,
+    GI_EMITTER_POINTS,
+    GI_REFLECTED_POINTS,
     GiScreenFilterStepSchema,
     GlobalIlluminationSchema,
     ProbeStateSchema,
@@ -56,6 +66,8 @@ import {
     temporal as temporalPieces,
     viewSpace,
     xformRigid,
+    octahedral,
+    mediumPhase,
 } from '../gpu/shaders/math';
 
 // Módulos da iluminação global (spec 033, R2/R5/R6/R7): as sondas (endereçamento, pesos, leitura dos atlas e dos
@@ -63,14 +75,59 @@ import {
 // para o desenho. Os descritores da `GlobalIllumination` vêm dos resolvers `GlobalIllumination.*`; os buffers dos raios
 // e dos rebatimentos são privados do `ProbeFlow`.
 
-/** Parâmetros da iluminação global (resolver `GlobalIllumination.params`). */
+/**
+ * Parâmetros da iluminação global no quadro (resolver `GlobalIllumination.frameParams`): o uniforme montado na GPU pelo
+ * estágio das sondas (`gi_frame.wgsl`).
+ */
 export const giParamsResource = wgslResource({
     name: 'gi',
     binding: { uniform: true },
     type: { schema: GlobalIlluminationSchema },
     frequency: 'frame',
-    provider: { consumer: 'GlobalIllumination.params' },
+    provider: { consumer: 'GlobalIllumination.frameParams' },
 });
+
+/**
+ * Os parâmetros montados na GPU (spec 042): o que vem da cena (`GlobalIllumination.params`, enviado quando muda, com a
+ * contagem de quadros da série das sondas repassada) e o registro do quadro (escrito pelo kernel).
+ */
+const giFrameResources = Object.freeze({
+    inputs: wgslResource({
+        name: 'gi_inputs',
+        binding: { uniform: true },
+        type: { schema: GlobalIlluminationSchema },
+        frequency: 'stage',
+        provider: { consumer: 'GlobalIllumination.params' },
+    }),
+    record: wgslResource({
+        name: 'gi_frame',
+        binding: { storage: 'read_write' },
+        type: { schema: GlobalIlluminationSchema, array: true },
+        frequency: 'stage',
+        provider: { consumer: 'GlobalIllumination.frame' },
+    }),
+});
+
+/** O registro do quadro: as cascatas em volta do centro, o rodízio, a rotação dos raios e o tempo. */
+const giFrameCommon = wgslModule({
+    name: 'gi_frame_common',
+    source: giFrameSource,
+    requires: [constants, random, giFrameResources.inputs, giFrameResources.record, timeResource],
+});
+
+/** As entradas do registro do quadro: com a câmera ativa (`camera`) e sem câmera (`origin`, em volta da origem). */
+export const giFrame = {
+    camera: wgslModule({
+        name: 'gi_frame_camera',
+        source: giFrameCameraSource,
+        requires: [giFrameCommon, camerasResource, activeCameraResource],
+    }),
+    origin: wgslModule({
+        name: 'gi_frame_origin',
+        source: giFrameOriginSource,
+        requires: [giFrameCommon],
+    }),
+} as const;
 
 const probes = (access: 'read' | 'read_write'): WgslResource =>
     wgslResource({
@@ -160,6 +217,11 @@ export const giResources = Object.freeze({
     /** Os argumentos dos despachos indiretos das sondas de tela pelas vagas ocupadas (T058). */
     screenArgs: priv('gi_screen_args', 'read_write', { wgsl: 'u32', array: true }),
     screenWorkRead: priv('gi_screen_work', 'read', { wgsl: 'vec4f', array: true }),
+    /**
+     * Os acertos guardados das sondas de tela (spec 042): uma série por páginas do trabalho do `ProbeFlow`, uma página
+     * por sonda, em palavras inteiras (`gi_screen_kept.wgsl`).
+     */
+    screenKept: priv('gi_screen_kept', 'read_write', { wgsl: 'u32', array: true }),
     /** A luz direta nos acertos da onda por raio (spec 034 T078; privada do `ProbeFlow`). */
     waveDirect: priv('gi_wave_light', 'read_write', { wgsl: 'vec4f', array: true }),
     waveDirectRead: priv('gi_wave_light_read', 'read', { wgsl: 'vec4f', array: true }),
@@ -218,7 +280,7 @@ const R = giResources;
 export const giCommon = wgslModule({
     name: 'gi_common',
     source: giCommonSource,
-    requires: [R.params, constants],
+    requires: [R.params, constants, octahedral],
 });
 
 /** Pesos das sondas num ponto (trilinear, voltada para a normal, Chebyshev) e as cascatas. */
@@ -272,10 +334,9 @@ export const giChange = wgslModule({
     source: giChangeSource,
     requires: [
         WORKGROUP_SIZE.module,
-        constants,
         giParamsResource,
-        lightsResource,
-        LIGHT_LIMIT.module,
+        giCommon,
+        lightStateRead,
         sharedConstant('GI_CHANGE_FRAMES', GI_CHANGE_FRAMES, 'u32').module,
         giResources.change,
         giResources.changePrevious,
@@ -309,7 +370,7 @@ export const giProbeSeries = Object.freeze({
 const giScreenCommon = wgslModule({
     name: 'gi_screen_common',
     source: giScreenCommonSource,
-    requires: [R.params, cameraSpace],
+    requires: [activeCameraResource, R.params, cameraSpace],
 });
 
 /** Histórico das sondas de tela: o layout e a busca da sonda do quadro anterior num ponto. */
@@ -317,6 +378,7 @@ const giScreenReproject = wgslModule({
     name: 'gi_screen_reproject',
     source: giScreenReprojectSource,
     requires: [
+        activeCameraResource,
         temporalPieces,
         viewSpace,
         xformRigid,
@@ -339,7 +401,7 @@ const giScreenPlace = wgslModule({
 const giWaveScatterSample = wgslModule({
     name: 'gi_wave_scatter_sample',
     source: giWaveScatterSource,
-    requires: [R.params, giCommon, R.waveScatter],
+    requires: [NONE.module, R.params, giCommon, R.waveScatter],
 });
 
 /** Raios das sondas atualizadas no quadro. */
@@ -365,6 +427,65 @@ export const giProbeTrace = wgslModule({
     ],
 });
 
+/** O teto dos pontos de luz por quadro: os das superfícies emissoras e os de luz refletida (spec 042, R9). */
+const EMITTER_POINTS_LIMIT = sharedConstant(
+    'EMITTER_POINTS_LIMIT',
+    GI_EMITTER_POINTS + GI_REFLECTED_POINTS,
+    'u32',
+);
+
+/**
+ * As superfícies emissoras como fonte (spec 042, R9): os pontos sorteados nelas a cada quadro entram na onda dos
+ * acertos da iluminação global (o material de cada um avaliado pelo kernel da classe) e viram os pontos de luz do
+ * quadro. Com eles, os pontos de luz refletida: o primeiro acerto dos raios lançados das fontes pontuais, de foco e
+ * esféricas.
+ */
+export const giEmittersBuild = wgslModule({
+    name: 'emitters_build',
+    source: emittersBuildSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        NONE.module,
+        random,
+        color,
+        octahedral,
+        basis,
+        sampling,
+        R.params,
+        giCommon,
+        giWaveScatterSample,
+        rayScene,
+        rayHit,
+        rayWave,
+        closureEval,
+        giShade,
+        LIGHT_LIMIT.module,
+        lightIncoming,
+        lightTransmissionReady,
+        EMITTER_POINTS_LIMIT.module,
+    ],
+});
+
+/** A irradiância das superfícies emissoras num ponto, pelos pontos de luz do quadro (spec 042, R9). */
+const emittersLight = wgslModule({
+    name: 'emitters_light',
+    source: emittersLightSource,
+    requires: [
+        NONE.module,
+        constants,
+        random,
+        color,
+        octahedral,
+        R.params,
+        giCommon,
+        rayScene,
+        lightChoose,
+        rayWaveResources.entriesIn,
+        EMITTER_POINTS_LIMIT.module,
+    ],
+    structs: [RayWaveEntrySchema],
+});
+
 /**
  * A luz direta nos acertos da onda (spec 034 T078): o kernel que liga as luzes, a estrutura de raios e os contribuintes
  * da luz, fora dos que somam os rebatimentos.
@@ -374,6 +495,9 @@ export const giWaveDirect = wgslModule({
     source: giWaveDirectSource,
     requires: [
         random,
+        mediumPhase,
+        mediumLight,
+        emittersLight,
         WORKGROUP_SIZE.module,
         NONE.module,
         R.params,
@@ -384,6 +508,7 @@ export const giWaveDirect = wgslModule({
         R.waveDirect,
         R.waveScatterRead,
         rayVolumeScatterReady,
+        rayVolumeTransmittanceReady,
     ],
     structs: [RayWaveEntrySchema],
 });
@@ -499,6 +624,7 @@ export const giScreenAdapt = wgslModule({
     name: 'gi_screen_adapt',
     source: giScreenAdaptSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         NONE.module,
         R.params,
@@ -520,6 +646,7 @@ export const giCache = wgslModule({
     name: 'gi_surface_cache',
     source: giCacheSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         NONE.module,
         random,
@@ -535,6 +662,13 @@ export const giCache = wgslModule({
         R.cacheListRead,
         R.cacheFreshRead,
     ],
+});
+
+/** Os acertos guardados das sondas de tela (spec 042): o layout da página de cada sonda, a validade e os acessos. */
+const giScreenKept = wgslModule({
+    name: 'gi_screen_kept_layout',
+    source: giScreenKeptSource,
+    requires: [octahedral, R.params, giProbeSeries.clock, R.screenKept],
 });
 
 /** Raios das sondas de tela. */
@@ -560,6 +694,7 @@ export const giScreenTrace = wgslModule({
         R.screenWork,
         R.waveDirectRead,
         giCache,
+        giScreenKept,
     ],
 });
 
@@ -598,5 +733,13 @@ export const giScreenResolve = wgslModule({
 export const giScreenSample = wgslModule({
     name: 'gi_screen_sample',
     source: giScreenSampleSource,
-    requires: [viewSpace, R.params, giCommon, camerasResource, R.screenProbe, R.screenIrradiance],
+    requires: [
+        activeCameraResource,
+        viewSpace,
+        R.params,
+        giCommon,
+        camerasResource,
+        R.screenProbe,
+        R.screenIrradiance,
+    ],
 });

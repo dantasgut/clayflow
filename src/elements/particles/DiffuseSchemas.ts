@@ -21,7 +21,7 @@ export const DiffuseParamsSchema = new StructSchema(
         max_neighbors: FieldType.u32,
         list_stride: FieldType.u32,
         capacity: FieldType.u32,
-        frame: FieldType.u32,
+        _frame_pad: FieldType.u32,
         grid_x: FieldType.u32,
         grid_y: FieldType.u32,
         grid_z: FieldType.u32,
@@ -29,7 +29,7 @@ export const DiffuseParamsSchema = new StructSchema(
         grid_origin: FieldType.vec3f,
         cell_size: FieldType.f32,
         gravity: FieldType.vec3f,
-        dt: FieldType.f32,
+        _dt_pad: FieldType.f32,
         bound_min: FieldType.vec3f,
         h: FieldType.f32,
         bound_max: FieldType.vec3f,
@@ -49,7 +49,11 @@ export const DiffuseParamsSchema = new StructSchema(
         spawn_radius: FieldType.f32,
         spawn_spread: FieldType.f32,
         spray_aging: FieldType.f32,
-        time: FieldType.f32,
+        /**
+         * O passo do quadro desta região (as regiões 1 + k: a dinâmica do passo k). A duração, o tempo e a semente da
+         * geração saem do relógio da cena nos kernels (spec 042).
+         */
+        step: FieldType.u32,
         /** Células por eixo da grade do domínio (`grid_x/y/z` são as da tabela da busca: `ns_table_cell`, spec 034). */
         domain_x: FieldType.u32,
         domain_y: FieldType.u32,

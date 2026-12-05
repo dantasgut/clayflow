@@ -22,8 +22,15 @@ export const POOL_ARENA_HEADER_WORDS = 2 * POOL_ARENA_SLOTS;
 /** Alinhamento das regiões em bytes (o de uma ligação de storage com deslocamento, `minStorageBufferOffsetAlignment`). */
 export const POOL_ARENA_ALIGN = 256;
 
-/** Chave de uma região: o pool (os elementos) ou os vivos dele. */
-export type PoolArenaRegion = `pool:${string}` | `live:${string}`;
+/**
+ * Chave de uma região: o pool (os elementos), os vivos dele, ou o conteúdo e os carimbos de uma série por páginas
+ * (`series:`, `stamps:`, na arena da GPU; spec 042 D8: lidos e escritos pelos estágios).
+ */
+export type PoolArenaRegion =
+    | `pool:${string}`
+    | `live:${string}`
+    | `series:${string}`
+    | `stamps:${string}`;
 
 /** A arena: a dos pools que a CPU envia ou a dos que a GPU produz. */
 export type PoolArenaKind = 'cpu' | 'gpu';
@@ -268,6 +275,84 @@ export function poolArenaLiveReader(options: {
             at: `${name}_at`,
             len: `${name}_len`,
             kind: 'cpu' as const,
+        }),
+    });
+}
+
+/**
+ * Uma parte da série por páginas `series` na arena da GPU (spec 042, D8; a série declara `pages.arena`): o conteúdo das
+ * páginas (`part: 'content'`, os elementos do tipo `element`; região `series:`) ou os carimbos delas (`'stamps'`, um
+ * `u32` por página; região `stamps:`). `name_at(i)` lê o elemento `i` montado das palavras, `name_store(i, x)` o grava
+ * (e, num struct, `name_at_<campo>`, `name_store_<campo>`), `name_len()` é a capacidade — quem usa escreve `name[i]`,
+ * `name[i].campo`, `name[i] = x`, `name[i].campo = x` e `arrayLength(&name)`, e a montagem reescreve. As séries de um
+ * kernel ligam a arena uma vez só. O conteúdo com atômicos não mora nela (`pages.atomics`: buffer próprio).
+ */
+export function pagedSeriesArena(options: {
+    readonly name: string;
+    readonly series: string;
+    readonly part: 'content' | 'stamps';
+    readonly element?: FieldSpec;
+}): ArenaReader {
+    const region: PoolArenaRegion =
+        options.part === 'content' ? `series:${options.series}` : `stamps:${options.series}`;
+    const element = options.part === 'stamps' ? FieldType.u32 : options.element;
+    if (element === undefined)
+        throw new TypeError(
+            `poolArena: '${options.name}' — o conteúdo da série pede o tipo do elemento`,
+        );
+    const k = poolArenaSlot(region, 'gpu');
+    const v = ARENA_VAR.gpu;
+    const { name } = options;
+    const words = alignTo(layoutOf(element).size, 4) / 4;
+    const base = `    let b = ${v}[${k}u] + i * ${words}u;`;
+    const type = wgslOf(element);
+    const fields =
+        typeof element !== 'string' && element.kind === 'struct'
+            ? [...element.schema.fields.entries()]
+            : [];
+    const lines = [
+        `/** ${name}: ${options.part === 'content' ? 'o conteúdo' : 'os carimbos'} da série por páginas ${options.series} na arena da GPU (região ${k}, ${words} palavras cada). */`,
+        `fn ${name}_len() -> u32 { return ${v}[${POOL_ARENA_SLOTS + k}u]; }`,
+        `fn ${name}_at(i: u32) -> ${type} {`,
+        base,
+        `    return ${valueOf(v, element, 0)};`,
+        '}',
+        `fn ${name}_store(i: u32, x: ${type}) {`,
+        base,
+        ...storeOf(v, element, 0, 'x').map((l) => `    ${l}`),
+        '}',
+    ];
+    for (const [f, spec] of fields) {
+        const offset = (element as { schema: StructSchema }).schema.offsetOf(f);
+        lines.push(
+            `fn ${name}_at_${f}(i: u32) -> ${wgslOf(spec)} {`,
+            base,
+            `    return ${valueOf(v, spec, offset)};`,
+            '}',
+            `fn ${name}_store_${f}(i: u32, x: ${wgslOf(spec)}) {`,
+            base,
+            ...storeOf(v, spec, offset, 'x').map((l) => `    ${l}`),
+            '}',
+        );
+    }
+    const schemas =
+        typeof element !== 'string' && element.kind === 'struct' ? [element.schema] : [];
+    const m = wgslModule({
+        name: `pool_arena_series_${name}`,
+        source: lines.join('\n'),
+        requires: [poolArenaGpuWriteResource],
+        structs: schemas,
+    });
+    return Object.freeze({
+        ...m,
+        arenaRead: Object.freeze({
+            name,
+            at: `${name}_at`,
+            len: `${name}_len`,
+            kind: 'gpu' as const,
+            ...(schemas.length > 0 ? { schema: schemas[0] } : {}),
+            fields: Object.freeze(fields.map(([f]) => f)),
+            store: `${name}_store`,
         }),
     });
 }

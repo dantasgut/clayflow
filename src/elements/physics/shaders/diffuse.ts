@@ -1,4 +1,6 @@
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { stepClock } from '../../gpu/shaders/stepClock';
+import { timeResource } from '../../scene/resources';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { poolLive } from '../../gpu/compute/shaders';
@@ -60,7 +62,7 @@ const R = diffuseResources;
 export const diffuseCommon = wgslModule({
     name: 'diffuse_common',
     source: diffuseCommonSource,
-    requires: [random, R.params, R.fluid],
+    requires: [random, timeResource, R.params, R.fluid],
     structs: [DiffuseParamsSchema],
 });
 
@@ -110,6 +112,6 @@ export const diffuseUpdate = wgslModule({
 export const diffuseCollide = wgslModule({
     name: 'diffuse_collide',
     source: diffuseCollideSource,
-    requires: [colliderSet, WORKGROUP_SIZE.module, R.params, R.particles, R.vertices],
+    requires: [colliderSet, stepClock, WORKGROUP_SIZE.module, R.params, R.particles, R.vertices],
     structs: [DiffuseParamsSchema, DiffuseParticleSchema],
 });

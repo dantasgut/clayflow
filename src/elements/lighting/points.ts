@@ -5,7 +5,7 @@ import { random } from '../gpu/shaders/math';
 import { closure, closureEval } from '../material/pbr/shaders';
 import { lightTransmissionReady, sceneIndirectLightingPoint } from '../scene/points/lighting';
 import { sceneAmbientPoint } from '../scene/points/media';
-import { camerasResource } from '../scene/resources';
+import { activeCameraResource, camerasResource } from '../scene/resources';
 import { rayScene } from '../raytrace/shaders';
 import { giParamsResource, giSample, giScreenSample } from './shaders';
 
@@ -100,6 +100,7 @@ const giAmbient = wgslModule({
         giSample,
         lightTransmissionReady,
         camerasResource,
+        activeCameraResource,
         rayScene,
     ],
     source: `fn scene_ambient(p_in: vec3f) -> vec3f {
@@ -108,7 +109,7 @@ const giAmbient = wgslModule({
     let r = 0.5 * gi.cascade0.w;
     // Do lado da câmera da primeira superfície no caminho (o lado visível).
     var p = p_in;
-    let eye = cameras[gi.screen.w].position.xyz;
+    let eye = cameras[active_camera.slot].position.xyz;
     let to = p_in - eye;
     let dist = length(to);
     if (dist > 1e-4) {

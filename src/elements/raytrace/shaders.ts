@@ -23,6 +23,7 @@ import rayDirectSource from '../gpu/wgsl/raytrace/ray_direct.wgsl?raw';
 import { closure, closureEval } from '../material/pbr/shaders';
 import { lightTransmissionReady, sceneCausticLightingReady } from '../scene/points/lighting';
 import { LIGHT_LIMIT, lightIncoming } from '../scene/points/lightContributions';
+import { lightChoose } from '../scene/lightSource/shaders';
 import { materialPointTypes } from '../material/point/types/shaders';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
 import { lightsResource, worldInversesResource, worldsResource } from '../scene/resources';
@@ -287,8 +288,11 @@ export const rayHit = wgslModule({
 });
 
 /**
- * Luz direta num ponto atingido (spec 033 R2, comum na spec 034): `ray_direct(c, p, n, v, slots, seed)` — as luzes do
- * pool com raio de sombra pela estrutura; a iluminação global e a refração passam a contagem de slots usados.
+ * Luz direta num ponto atingido (spec 033 R2, comum na spec 034): `ray_direct(c, p, n, v, slots, seed, share, reach)` —
+ * as luzes do pool com raio de sombra pela estrutura; a iluminação global e a refração passam a contagem de slots
+ * usados e a fração do pixel que o ponto carrega (os pontos por fonte de área na proporção dela). `reach`: quando a
+ * origem do raio que atingiu o ponto junta os pontos de luz refletida (spec 042), o raio leva só a parte da luz de
+ * cada fonte que não cabe a eles (`light_source_ray_part`).
  * `ray_direct_marked` dá também a luz tapada por instâncias que se moveram (a marca da sombra que muda).
  */
 export const rayDirect = wgslModule({
@@ -305,6 +309,7 @@ export const rayDirect = wgslModule({
         lightsResource,
         LIGHT_LIMIT.module,
         lightIncoming,
+        lightChoose,
         lightTransmissionReady,
         sceneCausticLightingReady,
     ],

@@ -27,12 +27,16 @@
 // sampling, lights, light_transmission, ray_scene, refraction_scene, ray_wave, ray_volume_hit,
 // ray_volume_bounds, ray_volume_occupied.
 
-/** Instâncias-alvo dos fótons (no máximo) e luzes com áreas acumuladas. */
+/**
+ * Instâncias-alvo dos fótons (no máximo) e direcionais com o mapa dos ladrilhos da água (as primeiras da lista das
+ * luzes, em qualquer slot).
+ */
 const CAUSTICS_TARGETS: u32 = 64u;
 const CAUSTICS_TARGET_LIGHTS: u32 = 8u;
-// Layout de `caustics_targets` (f32): [0] contagem; [1] o alvo da caixa dos volumes; [8 + 8k ..] a caixa da instância k (lo xyz, 0, hi xyz, 0);
-// [8 + 8·64 + 64·l + k] a área acumulada da projeção para a luz l até a instância k.
-const CAUSTICS_AREAS: u32 = 520u;
+// Layout de `caustics_targets` (f32): [0] contagem; [1] o alvo da caixa dos volumes; [2..4] a âncora; [5] a potência
+// que os fótons do quadro levam; [8 + 8k ..] a caixa da instância k (lo xyz, 0, hi xyz, 0).
+/** Palavra de `caustics_targets` com a potência que os fótons do quadro levam (a soma dos pesos dos segmentos). */
+const CAUSTICS_TOTAL: u32 = 5u;
 /** Palavra de `caustics_targets` com o alvo da caixa dos volumes (índice + 1; 0 sem volumes). */
 const CAUSTICS_VOLUME_TARGET: u32 = 1u;
 /**
@@ -41,7 +45,7 @@ const CAUSTICS_VOLUME_TARGET: u32 = 1u;
  */
 const CAUSTICS_SEGMENT_COUNT: u32 = 1032u;
 const CAUSTICS_SEGMENTS: u32 = 1040u;
-/** Teto de segmentos: as direcionais com mapa de alvos (8 × 64) e 64 pontuais. */
+/** Teto de segmentos: um por direcional e alvo (os ladrilhos com água, na caixa dos volumes) e um por luz local e alvo. */
 const CAUSTICS_MAX_SEGMENTS: u32 = 576u;
 const CAUSTICS_SEGMENT_WORDS: u32 = 12u;
 /**
@@ -88,16 +92,102 @@ fn caustics_footprint(d: vec3f, lo: vec3f, hi: vec3f) -> vec4f {
     return r;
 }
 
-/** Potência da luz `i` que os fótons levam (direcional: irradiância × área das projeções dos alvos; pontual: × 4π). */
-fn caustics_power(i: u32) -> f32 {
+/**
+ * Potência que uma luz local `i` emite, no canal mais forte: a intensidade × 4π na pontual e na de foco; na de área, a
+ * luminância pela área — × π no retângulo e no disco (um lado, com o cosseno), × 4π na esfera. É o que os fótons dela
+ * levam (`caustics_trace_main`), e por ela se repartem os fótons entre as luzes: repartidos pela luminância × 4π, as
+ * luzes pequenas e fortes ficavam com quase todos e a direcional, sem nenhum.
+ */
+fn caustics_local_power(i: u32) -> f32 {
     let light = lights[i];
     let e = light.intensity * max(max(light.color.r, light.color.g), light.color.b);
-    if (light.kind == 0u) {
-        let count = u32(caustics_targets[0]);
-        if (count == 0u || i >= CAUSTICS_TARGET_LIGHTS) { return 0.0; }
-        return e * caustics_targets[CAUSTICS_AREAS + i * CAUSTICS_TARGETS + count - 1u];
+    if (light.kind != 3u) { return e * 4.0 * PI; }
+    let sphere = light_source_shape(light) == LIGHT_SHAPE_SPHERE;
+    return e * light_source_area(light) * select(PI, 4.0 * PI, sphere);
+}
+
+/**
+ * A caixa do alvo `j` vista da luz local em `p` (spec 042, T065): o eixo para o centro dela, a distância e o retângulo
+ * (min u, min v, max u, max v) dos cantos no plano perpendicular ao eixo a distância 1 — a grade dos fótons mira só
+ * esse ângulo. `ok` falso com a luz dentro ou junto da caixa (um canto atrás ou quase ao lado dela): a luz emite para
+ * a esfera inteira.
+ */
+struct CausticsAim {
+    axis: vec3f,
+    dist: f32,
+    rect: vec4f,
+    ok: bool,
+}
+
+fn caustics_aim(p: vec3f, j: u32) -> CausticsAim {
+    let box = caustics_target_box(j);
+    let to = 0.5 * (box[0] + box[1]) - p;
+    let dist = length(to);
+    if (dist <= 1e-4) { return CausticsAim(vec3f(0.0, 1.0, 0.0), 0.0, vec4f(0.0), false); }
+    let axis = to / dist;
+    let b = caustics_basis(axis);
+    var r = vec4f(1e30, 1e30, -1e30, -1e30);
+    var ok = true;
+    for (var k = 0u; k < 8u; k++) {
+        let c = select(box[0], box[1], vec3<bool>((k & 1u) != 0u, (k & 2u) != 0u, (k & 4u) != 0u)) - p;
+        let z = dot(c, axis);
+        if (z <= 0.05 * dist) { ok = false; }
+        let q = vec2f(dot(c, b[0]), dot(c, b[1])) / max(z, 1e-6);
+        r = vec4f(min(r.xy, q), max(r.zw, q));
     }
-    return e * 4.0 * PI;
+    return CausticsAim(axis, dist, r, ok);
+}
+
+/** O ângulo sólido do retângulo `r` do plano a distância 1 do ponto de vista (exato). */
+fn caustics_rect_solid(r: vec4f) -> f32 {
+    let f = vec4f(
+        atan(r.z * r.w / sqrt(1.0 + r.z * r.z + r.w * r.w)),
+        atan(r.x * r.w / sqrt(1.0 + r.x * r.x + r.w * r.w)),
+        atan(r.z * r.y / sqrt(1.0 + r.z * r.z + r.y * r.y)),
+        atan(r.x * r.y / sqrt(1.0 + r.x * r.x + r.y * r.y)),
+    );
+    return max(f.x - f.y - f.z + f.w, 0.0);
+}
+
+/**
+ * O que multiplica a intensidade da luz local na direção `d` (saindo dela), pela forma: a transição dos cones na de
+ * foco; na de área, a área que a fonte mostra (com o cosseno no disco e no retângulo; nada por trás do lado que emite).
+ */
+fn caustics_local_factor(light: Light, d: vec3f) -> f32 {
+    if (light.kind == 2u) { return light_source_cone(light, -d); }
+    if (light.kind != 3u) { return 1.0; }
+    let sphere = light_source_shape(light) == LIGHT_SHAPE_SPHERE;
+    return light_source_area(light) * select(max(dot(d, normalize(light.direction.xyz)), 0.0), 1.0, sphere);
+}
+
+/** A luz local `l` emite para a esfera inteira: sem alvos, ou dentro ou junto da caixa de um deles. */
+fn caustics_local_sphere(l: u32, targets: u32) -> bool {
+    if (targets == 0u) { return true; }
+    let p = lights[l].position.xyz;
+    for (var j = 0u; j < targets; j++) {
+        if (!caustics_aim(p, j).ok) { return true; }
+    }
+    return false;
+}
+
+/**
+ * O peso do segmento da luz local `l` mirada no alvo `j`: a potência que ela manda para o ângulo da caixa dele, no
+ * canal mais forte (a intensidade no eixo pelo ângulo sólido); 0 com o alvo além do alcance ou fora do que a fonte
+ * ilumina.
+ */
+fn caustics_aim_weight(l: u32, j: u32) -> f32 {
+    let light = lights[l];
+    let aim = caustics_aim(light.position.xyz, j);
+    let box = caustics_target_box(j);
+    if (light.range > 0.0 && aim.dist - 0.5 * length(box[1] - box[0]) >= light.range) { return 0.0; }
+    // O fator da forma no eixo e nos quatro cantos do retângulo: a caixa que só um canto do cone alcança recebe fótons.
+    let b = caustics_basis(aim.axis);
+    var factor = caustics_local_factor(light, aim.axis);
+    for (var k = 0u; k < 4u; k++) {
+        let uv = vec2f(select(aim.rect.x, aim.rect.z, (k & 1u) != 0u), select(aim.rect.y, aim.rect.w, (k & 2u) != 0u));
+        factor = max(factor, caustics_local_factor(light, normalize(aim.axis + b[0] * uv.x + b[1] * uv.y)));
+    }
+    return caustics_light_irradiance(l) * factor * caustics_rect_solid(aim.rect);
 }
 
 fn caustics_target_box(k: u32) -> array<vec3f, 2> {
@@ -112,6 +202,9 @@ var<workgroup> caustics_wg_count: atomic<u32>;
 var<workgroup> caustics_wg_list: array<u32, CAUSTICS_TARGETS>;
 /** Os ladrilhos da caixa dos volumes com água, por luz direcional com mapa de alvos (bit por ladrilho). */
 var<workgroup> caustics_wg_tiles: array<atomic<u32>, 64>;
+/** As direcionais com fótons (as `CAUSTICS_TARGET_LIGHTS` primeiras da lista das luzes) e quantas são. */
+var<workgroup> caustics_wg_dirs: array<u32, CAUSTICS_TARGET_LIGHTS>;
+var<workgroup> caustics_wg_dir_count: atomic<u32>;
 
 /** Um grupo: as instâncias capazes de cáustica (de `caustics_instances_flag_main`), as caixas em mundo e as áreas das projeções por luz direcional. */
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -167,35 +260,37 @@ fn caustics_targets_main(@builtin(local_invocation_index) lid: u32) {
     }
     workgroupBarrier();
     let targets = atomicLoad(&caustics_wg_count);
-    let lightCount = min(min(caustics.counts.x, arrayLength(&lights)), CAUSTICS_TARGET_LIGHTS);
-    if (lid < lightCount && lights[lid].kind == 0u) {
-        let d = normalize(lights[lid].direction.xyz);
-        var acc = 0.0;
-        for (var j = 0u; j < targets; j++) {
-            let box = caustics_target_box(j);
-            let r = caustics_footprint(d, box[0], box[1]);
-            acc += max((r.z - r.x) * (r.w - r.y), 0.0);
-            caustics_targets[CAUSTICS_AREAS + lid * CAUSTICS_TARGETS + j] = acc;
+    // A lista das direcionais acesas (em qualquer slot): as que levam fótons aos alvos e o mapa dos ladrilhos da água.
+    if (lid == 0u) {
+        let lightCount = min(min(caustics.counts.x, arrayLength(&lights)), LIGHT_LIMIT);
+        var n = 0u;
+        for (var l = 0u; l < lightCount; l++) {
+            if (n >= CAUSTICS_TARGET_LIGHTS) { break; }
+            if (lights[l].kind != 0u || caustics_light_irradiance(l) <= 0.0) { continue; }
+            caustics_wg_dirs[n] = l;
+            n++;
         }
+        atomicStore(&caustics_wg_dir_count, n);
+        caustics_targets[0] = f32(targets);
     }
-    if (lid == 0u) { caustics_targets[0] = f32(targets); }
     // Os ladrilhos da caixa dos volumes com água, em paralelo (8 luzes × 256 ladrilhos, um bit cada).
     for (var k = lid; k < 64u; k += WORKGROUP_SIZE) { atomicStore(&caustics_wg_tiles[k], 0u); }
     workgroupBarrier();
+    let dirCount = atomicLoad(&caustics_wg_dir_count);
     let volume = u32(caustics_targets[CAUSTICS_VOLUME_TARGET]);
     if (volume != 0u) {
         let tiles = CAUSTICS_VOLUME_TILES * CAUSTICS_VOLUME_TILES;
         for (var k = lid; k < CAUSTICS_TARGET_LIGHTS * CAUSTICS_VOLUME_TILES * CAUSTICS_VOLUME_TILES;
             k += WORKGROUP_SIZE) {
-            let l = k / tiles;
-            if (l >= lightCount || lights[l].kind != 0u) { continue; }
-            if (caustics_volume_tile_wet(normalize(lights[l].direction.xyz), volume - 1u, k % tiles)) {
+            let a = k / tiles;
+            if (a >= dirCount) { continue; }
+            if (caustics_volume_tile_wet(normalize(lights[caustics_wg_dirs[a]].direction.xyz), volume - 1u, k % tiles)) {
                 atomicOr(&caustics_wg_tiles[k / 32u], 1u << (k % 32u));
             }
         }
     }
     workgroupBarrier();
-    if (lid == 0u) { caustics_segments_build(targets, lightCount); }
+    if (lid == 0u) { caustics_segments_build(targets, dirCount); }
 }
 
 /** O retângulo (min u, min v, max u, max v) do ladrilho `tile` da projeção `r` da caixa dos volumes. */
@@ -224,17 +319,18 @@ fn caustics_volume_tile_wet(d: vec3f, aim: u32, tile: u32) -> bool {
     return false;
 }
 
-/** O ladrilho `tile` da luz `light` tem água (o passe dos alvos)? */
+/** O ladrilho `tile` da direcional de índice `light` na lista delas tem água (o passe dos alvos)? */
 fn caustics_tile_wet(light: u32, tile: u32) -> bool {
     let k = light * CAUSTICS_VOLUME_TILES * CAUSTICS_VOLUME_TILES + tile;
     return (atomicLoad(&caustics_wg_tiles[k / 32u]) & (1u << (k % 32u))) != 0u;
 }
 
 /**
- * A âncora das células (o centro dos alvos sólidos em passos de meio metro, com histerese) e os segmentos da grade dos fótons do quadro: por luz
- * direcional e alvo (a projeção da caixa) e por luz pontual (a esfera de direções), os fótons pelo peso — a potência; na
- * caixa dos volumes, um segmento por ladrilho com água (`caustics_volume_tile_wet`) —, a grade W × H com as
- * proporções da projeção e a vazão de cada célula como fração da potência por fóton do quadro.
+ * A âncora das células (o centro dos alvos sólidos em passos de meio metro, com histerese) e os segmentos da grade dos
+ * fótons do quadro: por luz direcional e alvo (a projeção da caixa; na caixa dos volumes, um por ladrilho com água,
+ * `caustics_volume_tile_wet`) e por luz local e alvo (o ângulo em que ela vê a caixa, spec 042 T065; a esfera inteira
+ * de direções só com a luz dentro ou junto de um alvo) — os fótons pelo peso, a potência que o segmento leva —, a
+ * grade W × H com as proporções do retângulo e a vazão de cada célula como fração da potência por fóton do quadro.
  */
 fn caustics_segments_build(targets: u32, directional_lights: u32) {
     // O centro dos alvos sólidos (vidro, metal: as instâncias); só sem eles, o da caixa da água — os respingos a inflam
@@ -260,22 +356,24 @@ fn caustics_segments_build(targets: u32, directional_lights: u32) {
     caustics_targets[CAUSTICS_TARGET_ANCHOR + 2u] = anchor.z;
     let count = caustics_photon_count();
     let lightCount = min(min(caustics.counts.x, arrayLength(&lights)), LIGHT_LIMIT);
-    var total = 0.0;
-    for (var l = 0u; l < lightCount; l++) { total += caustics_power(l); }
-    let per_photon = total / max(f32(count), 1.0);
     let volume = u32(caustics_targets[CAUSTICS_VOLUME_TARGET]);
     let tiles = CAUSTICS_VOLUME_TILES * CAUSTICS_VOLUME_TILES;
-    // Os pesos (duas passadas: a soma e os segmentos): a potência na área de cada alvo; na caixa dos volumes, só os
-    // ladrilhos com água.
+    // Os pesos (duas passadas: a soma e os segmentos) — a potência que cada segmento leva: na direcional, a irradiância
+    // pela área da projeção de cada alvo (na caixa dos volumes, só os ladrilhos com água); na local, a que ela manda
+    // para o ângulo de cada alvo, ou a que emite para a esfera inteira quando está dentro ou junto de um.
     var weights = 0.0;
     for (var l = 0u; l < lightCount; l++) {
-        let e = caustics_light_irradiance(l);
-        if (e <= 0.0) { continue; }
-        if (lights[l].kind != 0u) {
-            weights += e * 4.0 * PI;
+        if (lights[l].kind == 0u || caustics_light_irradiance(l) <= 0.0) { continue; }
+        if (caustics_local_sphere(l, targets)) {
+            weights += caustics_local_power(l);
             continue;
         }
-        if (l >= directional_lights) { continue; }
+        for (var j = 0u; j < targets; j++) { weights += caustics_aim_weight(l, j); }
+    }
+    for (var a = 0u; a < CAUSTICS_TARGET_LIGHTS; a++) {
+        if (a >= directional_lights) { break; }
+        let l = caustics_wg_dirs[a];
+        let e = caustics_light_irradiance(l);
         let d = normalize(lights[l].direction.xyz);
         for (var j = 0u; j < targets; j++) {
             let r = caustics_target_rect(d, j);
@@ -284,18 +382,20 @@ fn caustics_segments_build(targets: u32, directional_lights: u32) {
                 continue;
             }
             for (var k = 0u; k < CAUSTICS_VOLUME_TILES * CAUSTICS_VOLUME_TILES; k++) {
-                if (caustics_tile_wet(l, k)) { weights += e * caustics_rect_area(caustics_tile_rect(r, k)); }
+                if (caustics_tile_wet(a, k)) { weights += e * caustics_rect_area(caustics_tile_rect(r, k)); }
             }
         }
     }
+    caustics_targets[CAUSTICS_TOTAL] = weights;
+    let per_photon = weights / max(f32(count), 1.0);
     var n = 0u;
     var start = 0u;
     for (var l = 0u; l < lightCount; l++) {
         let e = caustics_light_irradiance(l);
-        if (e <= 0.0 || weights <= 0.0) { continue; }
-        if (lights[l].kind != 0u) {
+        if (lights[l].kind == 0u || e <= 0.0 || weights <= 0.0) { continue; }
+        if (caustics_local_sphere(l, targets)) {
             if (n >= CAUSTICS_MAX_SEGMENTS) { break; }
-            let photons = u32(floor(f32(count) * e * 4.0 * PI / weights));
+            let photons = u32(floor(f32(count) * caustics_local_power(l) / weights));
             let w = max(1u, u32(round(sqrt(f32(photons) * 0.5))));
             let h = photons / w;
             if (h == 0u) { continue; }
@@ -304,7 +404,28 @@ fn caustics_segments_build(targets: u32, directional_lights: u32) {
             n++;
             continue;
         }
-        if (l >= directional_lights) { continue; }
+        // Mirada: a grade sobre o retângulo de cada alvo no plano a distância 1 da luz; a vazão da célula é a
+        // intensidade pelo ângulo sólido dela, fechada na emissão (a forma da fonte e a geometria do ponto de saída).
+        for (var j = 0u; j < targets; j++) {
+            if (n >= CAUSTICS_MAX_SEGMENTS) { break; }
+            let weight = caustics_aim_weight(l, j);
+            if (weight <= 0.0) { continue; }
+            let rect = caustics_aim(lights[l].position.xyz, j).rect;
+            let photons = u32(floor(f32(count) * weight / weights));
+            let size = max(rect.zw - rect.xy, vec2f(1e-6));
+            let w = max(1u, u32(round(sqrt(f32(photons) * size.x / size.y))));
+            let h = photons / w;
+            if (h == 0u) { continue; }
+            caustics_segment_put(n, start, w, h, l, j, e / per_photon, size / vec2f(f32(w), f32(h)), rect.xy);
+            start += photons;
+            n++;
+        }
+    }
+    for (var a = 0u; a < CAUSTICS_TARGET_LIGHTS; a++) {
+        if (a >= directional_lights) { break; }
+        let l = caustics_wg_dirs[a];
+        let e = caustics_light_irradiance(l);
+        if (weights <= 0.0) { break; }
         let d = normalize(lights[l].direction.xyz);
         for (var j = 0u; j < targets; j++) {
             let r = caustics_target_rect(d, j);
@@ -313,7 +434,7 @@ fn caustics_segments_build(targets: u32, directional_lights: u32) {
                 if (k >= pieces || n >= CAUSTICS_MAX_SEGMENTS) { break; }
                 var rect = r;
                 if (pieces > 1u) {
-                    if (!caustics_tile_wet(l, k)) { continue; }
+                    if (!caustics_tile_wet(a, k)) { continue; }
                     rect = caustics_tile_rect(r, k);
                 }
                 let photons = u32(floor(f32(count) * e * caustics_rect_area(rect) / weights));
@@ -575,9 +696,29 @@ fn caustics_point_dir(uv: vec2f) -> vec3f {
     return sample_sphere(vec2f(clamp(uv.x, 0.0, 1.0), uv.y));
 }
 
+/**
+ * O ponto da fonte da luz local `src` de onde sai o fóton `i` na direção `d`: o centro na fonte sem tamanho; na esfera
+ * (a de área, a pontual e a de foco com raio), o ponto dela voltado para `d`; no disco e no retângulo, um ponto
+ * sorteado da área.
+ */
+fn caustics_source_point(src: Light, d: vec3f, i: u32) -> vec3f {
+    let shape = light_source_shape(src);
+    if (shape == LIGHT_SHAPE_NONE || src.source.x <= 0.0) { return src.position.xyz; }
+    if (shape == LIGHT_SHAPE_SPHERE || src.kind != 3u) { return src.position.xyz + d * src.source.x; }
+    var at = random_seed(RANDOM_STREAM_CAUSTICS, i ^ 0x68E31DA4u, time.frame);
+    let u = vec2f(random_unit(random_next(&at)), random_unit(random_next(&at)));
+    let nl = normalize(src.direction.xyz);
+    let ax = normalize(src.axis.xyz - nl * dot(nl, src.axis.xyz));
+    var q = (2.0 * u - 1.0) * src.source.xy;
+    if (shape == LIGHT_SHAPE_DISC) {
+        q = src.source.x * sqrt(u.x) * vec2f(cos(TAU * u.y), sin(TAU * u.y));
+    }
+    return src.position.xyz + ax * q.x + cross(nl, ax) * q.y;
+}
+
 /** O deslocamento da grade do segmento `seg` no quadro (o mesmo para todos os fótons dele: a vizinhança fica). */
 fn caustics_grid_jitter(seg: u32) -> vec2f {
-    let h = pcg_hash((caustics.counts.w * 0x9E3779B9u) ^ (seg * 0x85EBCA6Bu + 0x2545F491u));
+    let h = pcg_hash((time.frame * 0x9E3779B9u) ^ (seg * 0x85EBCA6Bu + 0x2545F491u));
     return vec2f(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
 }
 
@@ -592,9 +733,7 @@ fn caustics_grid_jitter(seg: u32) -> vec2f {
 fn caustics_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     let count = caustics_photon_count();
-    let lightCount = min(min(caustics.counts.x, arrayLength(&lights)), LIGHT_LIMIT);
-    var total = 0.0;
-    for (var l = 0u; l < lightCount; l++) { total += caustics_power(l); }
+    let total = caustics_targets[CAUSTICS_TOTAL];
     if (i == 0u) {
         atomicStore(&caustics_hash_atomic[0], bitcast<u32>(total / max(f32(count), 1.0)));
         atomicStore(&caustics_hash_atomic[1], atomicLoad(&caustics_hash_atomic[2]));
@@ -621,15 +760,61 @@ fn caustics_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     let cell = vec2f(f32(local % seg.w), f32(local / seg.w)) + caustics_grid_jitter(segment);
     let src = lights[seg.light];
     let color = src.color.rgb / max(max(src.color.r, src.color.g), max(src.color.b, 1e-6));
-    let seed = random_seed(RANDOM_STREAM_CAUSTICS, i, caustics.counts.w);
-    if (src.kind != 0u) {
+    let seed = random_seed(RANDOM_STREAM_CAUSTICS, i, time.frame);
+    if (src.kind != 0u && seg.aim == NONE) {
+        // A esfera inteira de direções (a luz dentro ou junto de um alvo).
         let size = vec2f(f32(seg.w), f32(seg.h));
         let uv = cell / size;
         let d = caustics_point_dir(uv);
-        let o = src.position.xyz;
-        let rgb = color * seg.flux;
+        let o = caustics_source_point(src, d, i);
+        let factor = caustics_local_factor(src, d);
+        if (factor <= 0.0) { return; }
+        let rgb = color * seg.flux * factor;
         caustics_straight(seg.light, o, d, rgb, vec3f(0.0), vec3f(0.0),
             caustics_point_dir(uv + vec2f(1.0 / size.x, 0.0)) - d, caustics_point_dir(uv + vec2f(0.0, 1.0 / size.y)) - d);
+        caustics_photon_start(i, seed, o, d, rgb * light_transmission(seg.light, o));
+        return;
+    }
+    if (src.kind != 0u) {
+        // Mirada no alvo (spec 042, T065): a célula no retângulo da caixa dele no plano a distância 1 da luz; o fóton
+        // sai de um ponto da fonte para o ponto do plano que passa pelo centro da caixa. A vazão é a intensidade (com a
+        // forma da fonte) pelo ângulo sólido da célula visto do ponto de saída.
+        let centre = src.position.xyz;
+        let aim = caustics_aim(centre, seg.aim);
+        let b = caustics_basis(aim.axis);
+        let uv = seg.corner + cell * seg.cell;
+        let at = centre + (aim.axis + b[0] * uv.x + b[1] * uv.y) * aim.dist;
+        let o = caustics_source_point(src, normalize(at - centre), i);
+        let to = at - o;
+        let d = normalize(to);
+        let factor = caustics_local_factor(src, d);
+        if (factor <= 0.0) { return; }
+        // O ângulo sólido da célula visto de onde a intensidade é medida: o ponto de saída no disco e no retângulo (a
+        // luminância pela área que ele mostra), o centro nas demais (a esfera manda a mesma intensidade de qualquer ponto).
+        let flat = src.kind == 3u && light_source_shape(src) != LIGHT_SHAPE_SPHERE;
+        let seen = at - select(centre, o, flat);
+        let solid = aim.dist * aim.dist * seg.cell.x * seg.cell.y * max(dot(normalize(seen), aim.axis), 0.0)
+            / max(dot(seen, seen), 1e-12);
+        // Onde os ângulos de dois alvos se sobrepõem, os fótons vêm de mais de um segmento: a vazão dividida por eles.
+        let targets = u32(caustics_targets[0]);
+        var cover = 0.0;
+        for (var j = 0u; j < targets; j++) {
+            let other = caustics_aim(centre, j);
+            let q = at - centre;
+            let z = dot(q, other.axis);
+            if (z <= 0.0) { continue; }
+            let ob = caustics_basis(other.axis);
+            let ouv = vec2f(dot(q, ob[0]), dot(q, ob[1])) / z;
+            if (all(ouv >= other.rect.xy) && all(ouv <= other.rect.zw)) { cover += 1.0; }
+        }
+        let box = caustics_target_box(seg.aim);
+        let reach = 2.0 * (aim.dist + length(box[1] - box[0]) + 1.0);
+        let volume = seg.aim + 1u == u32(caustics_targets[CAUSTICS_VOLUME_TARGET]);
+        if (volume && cover <= 1.0 && !ray_volume_occupied(o, d, reach)) { return; }
+        let rgb = color * seg.flux * factor * solid / max(cover, 1.0);
+        let du = normalize(at + b[0] * (seg.cell.x * aim.dist) - o) - d;
+        let dv = normalize(at + b[1] * (seg.cell.y * aim.dist) - o) - d;
+        caustics_straight(seg.light, o, d, rgb, vec3f(0.0), vec3f(0.0), du, dv);
         caustics_photon_start(i, seed, o, d, rgb * light_transmission(seg.light, o));
         return;
     }
@@ -731,7 +916,7 @@ fn caustics_photon_hit_one(j: u32) {
     caustics_photons[slot].throughput = ph.throughput * exp(-sigma * hit.t);
     caustics_photons[slot].travel = ph.travel + hit.t;
     // A instância na carga: a assinatura do caminho (`caustics_photon_step`).
-    refraction_wave_put(j, hit, caustics.extra.y, 0.0,
+    refraction_wave_put(j, hit, time.simulated, 0.0,
         vec4f(hit.face, select(0.0, 1.0, refraction_is_volume(hit.instance)), bitcast<f32>(hit.instance), 1.0));
 }
 
@@ -907,7 +1092,7 @@ fn caustics_side(ph: CausticsPhoton, prev: vec4f, next: vec4f) -> vec4f {
  * O depósito de cada fóton que pousou (uma invocação por vaga): a pegada pelos pousos dos vizinhos da grade (a área em
  * que a célula dele chegou — a luz que a água ou o vidro concentram, numa pegada menor); o eixo sem vizinho de mesmo
  * caminho (o lobo raro da roleta de Fresnel, a borda da grade) leva o espaçamento da célula na fonte, o dobro. No mínimo
- * o borrão do disco da luz: o diâmetro angular dele pelo último trecho.
+ * o borrão do tamanho da fonte.
  */
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn caustics_splat_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
@@ -924,7 +1109,9 @@ fn caustics_splat_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     let local = g - seg.start;
     let x = local % seg.w;
     let y = local / seg.w;
-    let point = lights[seg.light].kind != 0u;
+    let is_local = lights[seg.light].kind != 0u;
+    // A esfera inteira de direções: φ dá a volta.
+    let point = is_local && seg.aim == NONE;
     let at = layer + seg.start;
     var left = vec4f(0.0);
     var right = vec4f(0.0);
@@ -937,8 +1124,13 @@ fn caustics_splat_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     if (y + 1u < seg.h || point) { up = caustics_neighbor(at + ((y + 1u) % seg.h) * seg.w + x, ph); }
     var e1 = caustics_side(ph, left, right);
     var e2 = caustics_side(ph, down, up);
-    // O espaçamento da célula na fonte, levado ao pouso (na pontual, o ângulo dela pelo caminho todo), o dobro.
-    let spacing = select(sqrt(seg.cell.x * seg.cell.y), sqrt(4.0 * PI / f32(seg.w * seg.h)) * ph.travel, point);
+    // O espaçamento da célula na fonte, levado ao pouso (na local, o ângulo dela pelo caminho todo), o dobro.
+    var spacing = sqrt(seg.cell.x * seg.cell.y);
+    if (point) {
+        spacing = sqrt(4.0 * PI / f32(seg.w * seg.h)) * ph.travel;
+    } else if (is_local) {
+        spacing *= ph.travel;
+    }
     let t = caustics_basis(ph.land_n);
     if (e1.w == 0.0 && e2.w == 0.0) {
         e1 = vec4f(t[0] * 2.0 * spacing, 1.0);
@@ -948,6 +1140,11 @@ fn caustics_splat_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     } else if (e2.w == 0.0) {
         e2 = vec4f(normalize(cross(ph.land_n, e1.xyz + t[0] * 1e-9)) * 2.0 * spacing, 1.0);
     }
-    let blur = 2.0 * lights[seg.light].cones.z * ph.land_t;
+    // O borrão pelo tamanho da fonte: na direcional, o diâmetro angular do disco pelo último trecho; na local, o
+    // diâmetro dela visto do começo do último trecho (o tamanho pela razão dos trechos).
+    let extent = max(lights[seg.light].source.x, select(0.0, lights[seg.light].source.y,
+        light_source_shape(lights[seg.light]) == LIGHT_SHAPE_RECT));
+    var blur = 2.0 * lights[seg.light].source.x * ph.land_t;
+    if (is_local) { blur = 2.0 * extent * ph.land_t / max(ph.travel - ph.land_t, 1e-3); }
     caustics_splat(ph.land, ph.land_n, e1.xyz, e2.xyz, ph.throughput, blur);
 }

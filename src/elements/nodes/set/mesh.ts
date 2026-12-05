@@ -112,7 +112,9 @@ export function mesh(source: MeshSourceData) {
     const vertexCount = source.vertices.length / 8;
     const triangleCount = source.indices.length / 3;
     if (!Number.isInteger(vertexCount) || vertexCount < 1)
-        throw new RangeError(`set.mesh: ${source.vertices.length} valores não são vértices de 8 f32.`);
+        throw new RangeError(
+            `set.mesh: ${source.vertices.length} valores não são vértices de 8 f32.`,
+        );
     if (!Number.isInteger(triangleCount) || triangleCount < 1)
         throw new RangeError(`set.mesh: ${source.indices.length} índices não são triângulos.`);
     const triangles = Uint32Array.from(source.indices);

@@ -3,8 +3,9 @@ import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
 import { shadowVirtualRead, shadowVirtualThickness } from './shaders';
 import { Light } from '../Light';
+import { lightIncoming } from '../lightSource/shaders';
 import { ShadowMap } from '../ShadowMap';
-import { lightsResource, shadowMapsResource, shadowMatricesResource } from '../resources';
+import { lightsResource, shadowMatricesResource } from '../resources';
 import {
     lightShadowViewPoint,
     lightShadowViewReady,
@@ -39,7 +40,7 @@ function viewModule(lightSlot: number, shadowSlot: number): WgslModule {
  * Visibilidade da luz `light` pelo mapa de sombra virtual dela (`light_shadow_view`; sem mapa, 1): a leitura no atlas
  * único (`shadow_light_visibility`), com os vieses e as amostras do mapa, a direção do ponto à luz pelo tipo dela (a
  * direcional, pela direção; a de foco e a pontual, pela posição) e a largura da penumbra pelo tamanho da fonte
- * (`cones.z`, o raio angular do disco da direcional; `cones.w`, o raio em metros da luz local). Um módulo só para todas
+ * (`light_source_size`: o raio angular do disco da direcional, o raio em metros da luz local). Um módulo só para todas
  * as luzes: a leitura entra uma vez no shader, qualquer que seja o número de luzes com sombra — com uma chamada por luz
  * o shader dos materiais grandes passava do que o compilador da GPU aguenta e saía errado (medido com três luzes com
  * sombra e a iluminação global: o globo ocular, o mármore e o couro).
@@ -50,19 +51,18 @@ const visibility = wgslModule({
         NONE.module,
         shadowVirtualRead,
         lightsResource,
-        shadowMapsResource,
+        lightIncoming,
         shadowMatricesResource,
         lightShadowViewReady,
     ],
     source: `fn light_visibility(light: u32, p: vec3f, n: vec3f) -> f32 {
     let view = light_shadow_view(light);
     if (view == NONE) { return 1.0; }
-    let sm = shadow_maps[view];
+    let m = shadow_matrices[view];
     let emitter = lights[light];
     let directional = emitter.kind == 0u;
     let l = select(normalize(emitter.position.xyz - p), -normalize(emitter.direction.xyz), directional);
-    return shadow_light_visibility(shadow_matrices[view], p, n, l, sm.bias, sm.normalBias, sm.penumbraSamples,
-        select(emitter.cones.w, emitter.cones.z, directional));
+    return shadow_light_visibility(m, p, n, l, m.bias, m.normalBias, m.penumbraSamples, light_source_size(emitter));
 }`,
 });
 

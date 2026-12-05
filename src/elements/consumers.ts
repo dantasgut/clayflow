@@ -2,7 +2,7 @@ import type { ConsumerResolver } from '../scene/consumers/ConsumerResolver';
 import { SingletonResolver } from '../scene/consumers/strategies/SingletonResolver';
 import { GravityField } from './physics/forcefields/GravityField';
 import { ParticlePhysics } from './physics/ParticlePhysics';
-import { ShadowAtlas } from './scene/ShadowAtlas';
+import { LightViewAtlas } from './scene/LightViewAtlas';
 import { PbrTablesResolver } from './material/pbr/PbrTablesResolver';
 import { HemisphereLightSchema } from './scene/HemisphereLightSchema';
 import { RaySceneSchema } from './raytrace/schemas';
@@ -15,13 +15,15 @@ import { FluidFieldSchema } from './fields/schemas';
 import { FroxelsSchema } from './media/schemas';
 import { CloudSchema } from './media/clouds/schemas';
 import { Refraction } from './lighting/refraction/Refraction';
+import { Camera } from './scene/Camera';
+import { LightState } from './scene/LightState';
 import { TemporalFilter } from './lighting/temporal/TemporalFilter';
 import { EnergyMeter } from './physics/energy/EnergyMeter';
 import { VirtualTexturesResolver } from './material/virtual/VirtualTexturesResolver';
 
 /**
  * Resolvers (fornecedores `{ consumer }`) dos Resources únicos da Camada 3, registrados pela aplicação na cena (sem substituir os da
- * aplicação): `GravityField`, `ParticlePhysics` e o atlas único das sombras (`ShadowAtlas.atlas`: as
+ * aplicação): `GravityField`, `ParticlePhysics` e o atlas único das sombras (`LightViewAtlas.atlas`: as
  * tabelas das vistas e as páginas, spec 013) as tabelas do sombreamento físico (`PbrTables.dfg`, `PbrTables.sampler`, spec 011), a estrutura de raios (`RayScene.info`), o céu físico (`Sky.*`), as nuvens (`CloudLayer.*`, spec 041) e a iluminação global (`GlobalIllumination.*`, spec 033). Os pools (`Camera`, `CameraMatrices`, `WorldTransform`,
  * `Transform`, `Light`, `ShadowMap`, materiais, corpos, colliders, restrições) têm o `PoolResolver` registrado pela C2
  * ao serem criados; o `Time` é registrado pela cena.
@@ -30,7 +32,14 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     new SingletonResolver(GravityField.schema, 'gravity'),
     new SingletonResolver(ParticlePhysics.schema, 'physics'),
     // O atlas único dos mapas de sombra virtuais (spec 013): as tabelas das vistas e as páginas físicas.
-    new SingletonResolver(ShadowAtlas.schema, 'atlas', { name: 'ShadowAtlas.atlas' }),
+    new SingletonResolver(LightViewAtlas.schema, 'atlas', { name: 'LightViewAtlas.atlas' }),
+    // Os pedidos de páginas (spec 042, T086): a fatia de agora da série, escrita por quem vai ler a sombra de um ponto.
+    new SingletonResolver(LightViewAtlas.schema, 'requests', { name: 'LightViewAtlas.requests' }),
+    // Os reservatórios das vistas de meio (spec 042, R17): o da vista em coluna (o mapa das nuvens visto do sol: as
+    // páginas, o registro delas e o trabalho do quadro) e o da vista em intervalos (o mapa da luz pela água).
+    ...(['column', 'columnPages', 'columnWork', 'columnArgs', 'intervals'] as const).map(
+        (id) => new SingletonResolver(LightViewAtlas.schema, id, { name: `LightViewAtlas.${id}` }),
+    ),
     // Tabelas do sombreamento físico (spec 011): a DFG e o seu amostrador, lidos pelo avaliador do fechamento.
     new PbrTablesResolver('dfg', 'texture_2d<f32>'),
     new PbrTablesResolver('sampler', 'sampler'),
@@ -59,11 +68,12 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     ...(
         [
             'params',
+            'frameParams',
+            'frame',
             'shape',
             'detail',
             'coverage',
             'ambient',
-            'shadow',
             'panorama',
             'trace',
             'traceDepth',
@@ -73,9 +83,6 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
             'scatterFiltered',
             'weatherWind',
             'coverageWork',
-            'shadowWork',
-            'shadowArgs',
-            'shadowPages',
             'scatterWork',
             'scatterArgs',
             'sunVolume',
@@ -90,14 +97,16 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     new VirtualTexturesResolver('requests', 'array<atomic<u32>>'),
     new VirtualTexturesResolver('atlas', 'texture_2d<f32>'),
     new VirtualTexturesResolver('sampler', 'sampler'),
-    // A imagem do mundo (spec 039 refeita): parâmetros, a imagem e o amostrador.
-    ...(['params', 'image', 'sampler'] as const).map(
+    // A imagem do mundo (spec 039 refeita): parâmetros, a imagem, o amostrador e a luz preparada (spec 042).
+    ...(['params', 'image', 'sampler', 'light'] as const).map(
         (id) => new SingletonResolver(EnvironmentMapSchema, id, { name: `EnvironmentMap.${id}` }),
     ),
     // A iluminação global (spec 033): parâmetros, estado das sondas, atlas, amostrador e as sondas de tela.
     ...(
         [
             'params',
+            'frameParams',
+            'frame',
             'probes',
             'probeTexture',
             'irradiance',
@@ -114,7 +123,7 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
             }),
     ),
     // A sombra das luzes de área (spec 013, R5): os parâmetros, a fração filtrada e o ponto de cada texel.
-    ...(['params', 'output', 'point'] as const).map(
+    ...(['params', 'output', 'output_b', 'point'] as const).map(
         (id) => new SingletonResolver(AreaShadowSchema, id, { name: `AreaShadow.${id}` }),
     ),
     // As cáusticas (spec 034, T067c): os parâmetros e o hash dos fótons.
@@ -123,9 +132,13 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     ),
     // O campo dos fluidos (spec 033, R11): parâmetros, o buffer das consultas (limites, tabela, blocos) e a contagem; o
     // mapa da luz pela água e a malha da superfície com os argumentos do desenho (spec 039 refeita).
-    ...(['params', 'data', 'counts', 'lightMap', 'mesh', 'meshArgs'] as const).map(
+    ...(['params', 'data', 'counts', 'mesh', 'meshArgs'] as const).map(
         (id) => new SingletonResolver(FluidFieldSchema, id, { name: `FluidField.${id}` }),
     ),
+    // A câmera ativa (spec 042): o slot dela nos pools, um uniform da primeira câmera da cena.
+    new SingletonResolver(Camera.schema, 'view', { name: 'Camera.view' }),
+    // O estado das fontes de luz (spec 042, R10): o uniform (a contagem, o teto das visíveis a raios).
+    new SingletonResolver(LightState.schema, 'params', { name: 'LightState.params' }),
     // A refração traçada (spec 034): o uniform (limite de interfaces, câmera, luzes, quadro, tempo).
     new SingletonResolver(Refraction.schema, 'params', { name: 'Refraction.params' }),
     // O medidor de energia dos corpos rígidos (spec 037): o uniform do kernel.
@@ -138,6 +151,7 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
     ...(
         [
             'params',
+            'frameParams',
             'media',
             'scatter',
             'current',

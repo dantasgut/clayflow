@@ -8,6 +8,8 @@ import {
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import { lcp, lcpState, quat, sdf, surfaceColliderHit, xpbd } from '../../gpu/shaders/math';
+import { stepClock } from '../../gpu/shaders/stepClock';
+import rbClockSource from '../../gpu/wgsl/kernels/rb_clock.wgsl?raw';
 import rbPredictSource from '../../gpu/wgsl/kernels/rb_predict.wgsl?raw';
 import rbNarrowphaseSource from '../../gpu/wgsl/kernels/rb_narrowphase.wgsl?raw';
 import rbBuildLcpSource from '../../gpu/wgsl/kernels/rb_build_lcp.wgsl?raw';
@@ -173,6 +175,13 @@ export const lcpResources = Object.freeze({
 
 const R = lcpResources;
 
+/** O carimbo do substep e o tempo dos campos de cada região dos parâmetros, pelo relógio da cena (spec 042). */
+export const rbClock = wgslModule({
+    name: 'rb_clock',
+    source: rbClockSource,
+    requires: [stepClock, R.params],
+});
+
 /** Predição e gravidade por substep. */
 export const rbPredict = wgslModule({
     name: 'rb_predict',
@@ -184,6 +193,7 @@ export const rbPredict = wgslModule({
         fieldAccelReady,
         WORKGROUP_SIZE.module,
         R.params,
+        rbClock,
         R.bodies,
     ],
     structs: [LCPSchema, RBSimParamsSchema],
@@ -202,6 +212,7 @@ export const rbNarrowphase = wgslModule({
         surfaceColliderHit,
         WORKGROUP_SIZE.module,
         R.params,
+        rbClock,
         R.bodies,
         R.npParams,
         R.bodyOwners,
@@ -264,6 +275,7 @@ export const rbSolveLcp = wgslModule({
         NONE.module,
         WORKGROUP_SIZE.module,
         R.params,
+        rbClock,
         R.bodies,
         R.contacts,
         R.bVecRead,

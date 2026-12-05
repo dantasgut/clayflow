@@ -1,18 +1,29 @@
 import { Entity } from '../../scene/contracts/Entity';
 import { Caustics } from '../lighting/caustics/Caustics';
 import {
+    GI_PROFILE_DEFAULTS,
     GI_QUALITY,
     GI_RAYS_PER_PROBE,
     GI_SCREEN_FRACTIONS,
     GI_SCREEN_RAYS,
     GI_SCREEN_TILES,
     GlobalIllumination,
-    type GlobalIlluminationProfileField,
+    type GlobalIlluminationProfileValues,
 } from '../lighting/GlobalIllumination';
+import { GI_MAX_CASCADES } from '../lighting/schemas';
+import {
+    TRANSPORT_BUDGET,
+    validateTransport,
+    type TransportBudget,
+} from '../scene/transportBudget';
 import { Froxels } from '../media/Froxels';
 import { CloudLayer } from '../media/clouds/CloudLayer';
 import type { CloudQuality } from '../media/clouds/schemas';
-import { SHADOW_ATLAS_PAGES_MAX, SHADOW_MAX_VIEWS, ShadowAtlas } from '../scene/ShadowAtlas';
+import {
+    LIGHT_VIEW_ATLAS_PAGES_MAX,
+    SHADOW_MAX_VIEWS,
+    LightViewAtlas,
+} from '../scene/LightViewAtlas';
 import { SHADOW_PENUMBRA_SAMPLES, type ShadowMap } from '../scene/ShadowMap';
 import { Refraction } from '../lighting/refraction/Refraction';
 import { Subsurface } from '../lighting/subsurface/Subsurface';
@@ -34,8 +45,11 @@ interface ProfileValues {
     readonly checkerboard: boolean;
     /** Quadros entre duas emissões de fótons (Opção B3). */
     readonly causticsInterval: number;
-    /** Os valores da luz global (os da qualidade da GI, spec 033 R9). */
-    readonly globalIllumination: Readonly<Record<GlobalIlluminationProfileField, number>>;
+    /**
+     * Os valores da luz global: os da qualidade da GI (spec 033 R9) e os rebatimentos, as cascatas, o espaçamento das
+     * sondas do mundo e a coleta final na tela (spec 042, T067).
+     */
+    readonly globalIllumination: Readonly<GlobalIlluminationProfileValues>;
     /** Froxels da névoa por eixo. */
     readonly froxels: readonly [number, number, number];
     /** Lado de cada nível do mapa de sombra virtual em texels (páginas de 128²; spec 034, T060). */
@@ -48,6 +62,8 @@ interface ProfileValues {
     readonly clouds: CloudQuality;
     /** Amostras por pixel do perfil de difusão da subsuperfície (spec 011, T113; cada pixel recebe 16 vezes isso). */
     readonly subsurfaceSamples: number;
+    /** Os orçamentos do transporte de luz (spec 042, R16). */
+    readonly transport: TransportBudget;
 }
 
 /**
@@ -58,7 +74,10 @@ interface ProfileValues {
 export interface ShadowLimits {
     /** Vistas de sombra por páginas, no máximo (1 a 16). */
     readonly views: number;
-    /** Luzes de área com sombra, no máximo. */
+    /**
+     * Luzes de área com sombra filtrada, no máximo (até 8). Igual nos três perfis: a que passa do teto tem a sombra por
+     * um raio por pixel no desenho (spec 042, T084), mais cara que um canal do filtro em meia resolução.
+     */
     readonly areaLights: number;
     /** Páginas físicas por lado do atlas, no máximo (1 a 64). */
     readonly atlasPages: number;
@@ -72,6 +91,7 @@ const giOf = (q: keyof typeof GI_QUALITY): ProfileValues['globalIllumination'] =
         screenRays: v.screenRays,
         screenTile: v.screenTile,
         screenFraction: v.screenFraction,
+        ...GI_PROFILE_DEFAULTS,
     };
 };
 
@@ -80,7 +100,10 @@ const giOf = (q: keyof typeof GI_QUALITY): ProfileValues['globalIllumination'] =
  * é o padrão de antes da 039 (a mesma imagem); o médio corta o teto de interfaces e os fótons; o baixo, mais fótons. As
  * cáusticas ficam ligadas em todos. A luz global segue as qualidades dela (spec 033 R9: alto, médio e baixo); a névoa,
  * a sombra e a penumbra têm no alto os valores de antes da T079 (a mesma imagem) e, no médio e no baixo, grades menores
- * — o espaçamento das sondas do mundo fica com a cena (ele é limitado pela parede mais fina: maior, a luz vaza).
+ * — os rebatimentos, as cascatas, o espaçamento das sondas do mundo e a coleta final na tela são iguais nos três (os
+ * de antes da spec 042); o espaçamento a cena fixa quando tem parede fina (ele é limitado por ela: maior, a luz vaza).
+ * Os orçamentos do transporte (`transport`) são os de antes da spec 042 nos três: as vagas por caminho, as luzes somadas
+ * sem escolha, as candidatas e os pontos de espalhamento.
  */
 export const RENDER_PROFILES: Readonly<Record<RenderProfile, ProfileValues>> = {
     high: {
@@ -96,7 +119,7 @@ export const RENDER_PROFILES: Readonly<Record<RenderProfile, ProfileValues>> = {
         // 64 páginas por lado (e não as 48 de partida da R9): medido no `sun-travel` de três luzes, 48² páginas não
         // bastam a três vistas de 4096² (cada uma pede de 750 a 1400) e a sombra em movimento deixa de bater com a
         // parada; com 64, quatro vistas têm cada uma as páginas de um nível, como no médio e no baixo.
-        shadows: { views: 16, areaLights: 4, atlasPages: 64 },
+        shadows: { views: 16, areaLights: 8, atlasPages: 64 },
         clouds: {
             steps: 128,
             lightSteps: 6,
@@ -110,6 +133,7 @@ export const RENDER_PROFILES: Readonly<Record<RenderProfile, ProfileValues>> = {
             marchScale: 2,
         },
         subsurfaceSamples: 16,
+        transport: TRANSPORT_BUDGET,
     },
     // O xadrez no médio e no baixo: parado, 1,6 % dos pixels diferem da imagem sem ele (nas bordas), acima do limite da
     // SC-010 — aceito pelo usuário em 2026-10-31 pelos 4–5 ms.
@@ -123,7 +147,7 @@ export const RENDER_PROFILES: Readonly<Record<RenderProfile, ProfileValues>> = {
         froxels: [128, 72, 96],
         shadowResolution: 2048,
         penumbraSamples: 4,
-        shadows: { views: 8, areaLights: 2, atlasPages: 32 },
+        shadows: { views: 8, areaLights: 8, atlasPages: 32 },
         clouds: {
             steps: 64,
             lightSteps: 5,
@@ -137,6 +161,7 @@ export const RENDER_PROFILES: Readonly<Record<RenderProfile, ProfileValues>> = {
             marchScale: 2,
         },
         subsurfaceSamples: 12,
+        transport: TRANSPORT_BUDGET,
     },
     // Teto 4: com 3, o caminho vidro → água → vidro não fecha e a energia restante vira preto (medido no tanque). As
     // cáusticas ficam em todo perfil (decisão do usuário): o baixo só tem menos fótons.
@@ -150,7 +175,7 @@ export const RENDER_PROFILES: Readonly<Record<RenderProfile, ProfileValues>> = {
         froxels: [96, 54, 64],
         shadowResolution: 1024,
         penumbraSamples: 4,
-        shadows: { views: 4, areaLights: 1, atlasPages: 16 },
+        shadows: { views: 4, areaLights: 8, atlasPages: 16 },
         clouds: {
             steps: 48,
             lightSteps: 4,
@@ -166,6 +191,7 @@ export const RENDER_PROFILES: Readonly<Record<RenderProfile, ProfileValues>> = {
             marchScale: 4,
         },
         subsurfaceSamples: 8,
+        transport: TRANSPORT_BUDGET,
     },
 };
 
@@ -195,8 +221,9 @@ export interface LightPaths {
 }
 
 /**
- * A luz global da cena pelo renderizador (os valores da qualidade da `GlobalIllumination`; os que a autoria fixou na
- * GI valem por cima). A densidade das sondas é a fração das do mundo atualizadas por quadro e o ladrilho das de tela.
+ * A luz global da cena pelo renderizador (os valores da `GlobalIllumination` que o perfil preenche; os que a autoria
+ * fixou na GI valem por cima). A densidade das sondas é a fração das do mundo atualizadas por quadro e o ladrilho das de
+ * tela.
  */
 export interface GlobalIlluminationSettings {
     /** Raios por sonda do mundo: 32, 64, 128 ou 256. */
@@ -209,7 +236,21 @@ export interface GlobalIlluminationSettings {
     screenTile: number;
     /** Fração das sondas de tela que lançam raios por quadro: 1, 0,5 ou 0,25. */
     screenFraction: number;
+    /** Rebatimentos da luz indireta, inteiro em 1–8. */
+    bounces: number;
+    /** Cascatas de sondas do mundo, inteiro em 1–4. */
+    cascades: number;
+    /** Espaçamento das sondas do mundo na cascata mais fina (m), maior que zero. */
+    probeSpacing: number;
+    /** A coleta final na tela (as sondas de tela). */
+    screenGather: boolean;
 }
+
+/**
+ * Os orçamentos do transporte de luz (spec 042, R16): mudar um prepara de novo os kernels que o leem.
+ * @throws RangeError ao atribuir um valor fora do intervalo (o anterior fica).
+ */
+export type TransportSettings = { -readonly [K in keyof TransportBudget]: TransportBudget[K] };
 
 /** A névoa (os `Froxels` da cena). */
 export interface FogSettings {
@@ -291,6 +332,8 @@ export class Renderer extends Entity {
     readonly fog: FogSettings;
     /** As sombras da cena. */
     readonly shadows: ShadowSettings;
+    /** Os orçamentos do transporte de luz. */
+    readonly transport: TransportSettings;
     /** @internal O Resource que os estágios de refração leem. */
     readonly refractionResource: Refraction;
     /** @internal O Resource que os estágios de cáusticas leem (inserido com o primeiro transmissivo). */
@@ -301,16 +344,17 @@ export class Renderer extends Entity {
     readonly subsurfaceResource: Subsurface;
     #profile: RenderProfile;
     /** Os valores da luz global, da névoa e das sombras (empurrados aos recursos adotados). */
-    #gi: Record<GlobalIlluminationProfileField, number> = giOf('high');
+    #gi: GlobalIlluminationProfileValues = giOf('high');
     #giOn = true;
     #froxels: readonly [number, number, number] = RENDER_PROFILES.high.froxels;
     #shadowResolution = RENDER_PROFILES.high.shadowResolution;
     #penumbraSamples = RENDER_PROFILES.high.penumbraSamples;
     #shadowLimits: ShadowLimits = RENDER_PROFILES.high.shadows;
     #clouds: CloudQuality = RENDER_PROFILES.high.clouds;
+    #transport: TransportBudget = TRANSPORT_BUDGET;
     /** Os recursos da cena que seguem o renderizador (os estágios padrão adotam os que entram). */
     readonly #adopted = new Set<
-        GlobalIllumination | Froxels | ShadowMap | ShadowAtlas | CloudLayer
+        GlobalIllumination | Froxels | ShadowMap | LightViewAtlas | CloudLayer
     >();
 
     constructor(options: RendererOptions = {}) {
@@ -355,7 +399,7 @@ export class Renderer extends Entity {
             },
         };
         const giField = (
-            k: GlobalIlluminationProfileField,
+            k: Exclude<keyof GlobalIlluminationProfileValues, 'screenGather'>,
             accepted: (v: number) => boolean,
             range: string,
         ): PropertyDescriptor => ({
@@ -375,7 +419,40 @@ export class Renderer extends Entity {
             screenRays: giField('screenRays', among(GI_SCREEN_RAYS), '{4, 8, 16, 32, 64}'),
             screenTile: giField('screenTile', among(GI_SCREEN_TILES), '{4, 8, 16}'),
             screenFraction: giField('screenFraction', among(GI_SCREEN_FRACTIONS), '{1, 0,5, 0,25}'),
+            bounces: giField('bounces', (v) => Number.isInteger(v) && v >= 1 && v <= 8, '1–8'),
+            cascades: giField(
+                'cascades',
+                (v) => Number.isInteger(v) && v >= 1 && v <= GI_MAX_CASCADES,
+                `1–${GI_MAX_CASCADES}`,
+            ),
+            probeSpacing: giField('probeSpacing', (v) => v > 0, '(0, ∞)'),
+            screenGather: {
+                enumerable: true,
+                get: () => this.#gi.screenGather,
+                set: (on: boolean) => {
+                    this.#gi.screenGather = on;
+                    this.push();
+                },
+            },
         });
+        this.transport = Object.defineProperties(
+            {} as TransportSettings,
+            Object.fromEntries(
+                (Object.keys(TRANSPORT_BUDGET) as (keyof TransportBudget)[]).map((k) => [
+                    k,
+                    {
+                        enumerable: true,
+                        get: () => this.#transport[k],
+                        set: (v: number) => {
+                            const next = { ...this.#transport, [k]: v };
+                            validateTransport(next);
+                            this.#transport = next;
+                            this.push();
+                        },
+                    },
+                ]),
+            ),
+        );
         this.fog = {
             get resolution() {
                 return self.#froxels;
@@ -437,9 +514,9 @@ export class Renderer extends Entity {
                 return self.#shadowLimits.atlasPages;
             },
             set atlasPages(n: number) {
-                if (!Number.isInteger(n) || n < 1 || n > SHADOW_ATLAS_PAGES_MAX)
+                if (!Number.isInteger(n) || n < 1 || n > LIGHT_VIEW_ATLAS_PAGES_MAX)
                     throw new RangeError(
-                        `Renderer: shadows.atlasPages ${n} fora de 1–${SHADOW_ATLAS_PAGES_MAX}`,
+                        `Renderer: shadows.atlasPages ${n} fora de 1–${LIGHT_VIEW_ATLAS_PAGES_MAX}`,
                     );
                 self.#shadowLimits = { ...self.#shadowLimits, atlasPages: n };
                 self.push();
@@ -528,6 +605,7 @@ export class Renderer extends Entity {
         this.#penumbraSamples = values.penumbraSamples;
         this.#shadowLimits = values.shadows;
         this.#clouds = values.clouds;
+        this.#transport = values.transport;
         this.push();
     }
 
@@ -536,25 +614,30 @@ export class Renderer extends Entity {
      * nuvens da cena recebem os
      * valores dele agora e a cada mudança (o perfil, um ajuste). Os estágios padrão adotam os que entram na cena.
      */
-    adopt(resource: GlobalIllumination | Froxels | ShadowMap | ShadowAtlas | CloudLayer): void {
+    adopt(resource: GlobalIllumination | Froxels | ShadowMap | LightViewAtlas | CloudLayer): void {
         this.#adopted.add(resource);
         this.pushTo(resource);
     }
 
     /** Deixa de seguir (o recurso saiu da cena). */
-    release(resource: GlobalIllumination | Froxels | ShadowMap | ShadowAtlas | CloudLayer): void {
+    release(
+        resource: GlobalIllumination | Froxels | ShadowMap | LightViewAtlas | CloudLayer,
+    ): void {
         this.#adopted.delete(resource);
     }
 
     private push(): void {
+        this.refractionResource.fromRenderer(this.#transport);
         for (const r of this.#adopted) this.pushTo(r);
     }
 
-    private pushTo(r: GlobalIllumination | Froxels | ShadowMap | ShadowAtlas | CloudLayer): void {
-        if (r instanceof GlobalIllumination) r.fromRenderer(this.#gi, this.#giOn);
+    private pushTo(
+        r: GlobalIllumination | Froxels | ShadowMap | LightViewAtlas | CloudLayer,
+    ): void {
+        if (r instanceof GlobalIllumination) r.fromRenderer(this.#gi, this.#giOn, this.#transport);
         else if (r instanceof Froxels) r.grid = this.#froxels;
-        else if (r instanceof CloudLayer) r.fromRenderer(this.#clouds);
-        else if (r instanceof ShadowAtlas)
+        else if (r instanceof CloudLayer) r.fromRenderer(this.#clouds, this.#transport);
+        else if (r instanceof LightViewAtlas)
             r.fromRenderer(this.#shadowLimits.views, this.#shadowLimits.atlasPages);
         else r.fromRenderer(this.#shadowResolution, this.#penumbraSamples);
     }

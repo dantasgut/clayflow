@@ -49,14 +49,14 @@ fn sky_overflow_fs(in: SkyOverflowOut) -> @location(0) vec4f {
     let dir = sky_overflow_dir(in.clip.xy, size);
     let side = sky_overflow_dir(in.clip.xy + vec2f(1.0, 0.0), size);
     let pixel = max(acos(clamp(dot(dir, side), -1.0, 1.0)), 1e-7);
-    let angle = acos(clamp(dot(dir, sky.sunDirection.xyz), -1.0, 1.0));
-    let cover = clamp((sky.sunIlluminance.w - angle) / pixel + 0.5, 0.0, 1.0);
-    if (cover <= 0.0) { discard; }
+    let angle = acos(clamp(dot(dir, sky_sun_direction()), -1.0, 1.0));
+    let cover = clamp((sky_sun_radius() - angle) / pixel + 0.5, 0.0, 1.0);
+    if (cover <= 0.0 || !sky_sun_disk()) { discard; }
     // A radiância do disco (a do fundo) e o que passa do teto que o fundo guarda.
-    let radius = sky.sunIlluminance.w;
-    let disk = sky.sunIlluminance.rgb * sky_sun_transmittance(vec3f(0.0)) / (PI * radius * radius);
+    let radius = sky_sun_radius();
+    let disk = sky_sun_illuminance() * sky_sun_transmittance(vec3f(0.0)) / (PI * radius * radius);
     let excess = max(disk - vec3f(SKY_SUN_DISK_MAX), vec3f(0.0));
-    let cam = cameras[sky.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let fog = scene_fog(cam.position.xyz + dir * SCENE_FOG_BACKGROUND);
     let visible = textureLoad(sky_sun_visibility, vec2u(0u), 0).r;
     return vec4f(excess * cover * fog.transmittance * visible / OVERFLOW_UNIT, 1.0);

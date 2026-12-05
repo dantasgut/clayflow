@@ -7,6 +7,8 @@ export type {
     PoolCreatedPayload,
     ResourceReadyPayload,
     ResourceDirtyPayload,
+    ProducedChangedPayload,
+    ResourceAllocatedPayload,
     CanvasReconfiguredPayload,
     EntitiesInsertedPayload,
     ExtensionRejectedPayload,

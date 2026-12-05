@@ -1,23 +1,43 @@
+import { lightsResource } from '../../scene/resources';
+import { NONE } from '../../../scene/shaders/engineConstants';
+import { LightViewAtlas } from '../../scene/LightViewAtlas';
+import { mediumLight } from '../../scene/lightSource/shaders';
 import { POINT_PARAMS, wgslPoint } from '../../../scene/shaders/WgslPoint';
 import type { BindablePoint } from '../../../scene/shaders/bindPoints';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
 import { slot } from '../../../scene/flows/slots';
-import { camerasResource } from '../../scene/resources';
+import { activeCameraResource, camerasResource, timeResource } from '../../scene/resources';
 import { cameraSpace } from '../../scene/flows/shaders';
 import {
     sky,
     skyAerialFarVisibilityPoint,
     skyAerialLookup,
     skyParamsResource,
+    skySun,
 } from '../../scene/sky/shaders';
 import { bindPoints } from '../../../scene/shaders/bindPoints';
 import { sceneNearFogReady } from '../../scene/points/media';
-import { color, constants, random, viewSpace, xformRigid } from '../../gpu/shaders/math';
+import {
+    color,
+    constants,
+    mediumPhase,
+    random,
+    viewSpace,
+    xformRigid,
+} from '../../gpu/shaders/math';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { sharedConstant } from '../../../scene/shaders/SharedConstant';
-import { CloudSchema, CloudShadowPageSchema, CloudShadowPageViewSchema } from './schemas';
+import {
+    CLOUD_SHADOW_PIVOT,
+    CLOUD_SUN_VOLUME_CELL,
+    CLOUD_SUN_VOLUME_PAGE,
+    CloudSchema,
+    CloudShadowPageSchema,
+    CloudShadowPageViewSchema,
+} from './schemas';
 import cloudCommonSource from '../../gpu/wgsl/clouds/cloud_common.wgsl?raw';
+import cloudFrameSource from '../../gpu/wgsl/clouds/cloud_frame.wgsl?raw';
 import cloudPhaseSource from '../../gpu/wgsl/clouds/cloud_phase.wgsl?raw';
 import cloudDensitySource from '../../gpu/wgsl/clouds/cloud_density.wgsl?raw';
 import cloudShadowLookupSource from '../../gpu/wgsl/clouds/cloud_shadow_lookup.wgsl?raw';
@@ -71,13 +91,16 @@ import { pageAlloc } from '../../gpu/shaders/pageAlloc';
 // funções de forma (`cloud_shape`) e de cobertura (`cloud_coverage`), a densidade, a fase, a luz e a marcha, os kernels
 // dos estágios das nuvens e os módulos das contribuições (`light_transmission`, `sky_cover`).
 
-/** Parâmetros da camada (resolver `CloudLayer.params`). */
+/**
+ * Parâmetros da camada no quadro (resolver `CloudLayer.frameParams`): o uniforme montado na GPU pelo estágio dos
+ * volumes (`cloud_frame.wgsl`).
+ */
 export const cloudParamsResource = wgslResource({
     name: 'clouds',
     binding: { uniform: true },
     type: { schema: CloudSchema },
     frequency: 'frame',
-    provider: { consumer: 'CloudLayer.params' },
+    provider: { consumer: 'CloudLayer.frameParams' },
 });
 
 const sampled = (
@@ -112,11 +135,11 @@ export const cloudHistorySlots = Object.freeze({
 
 /**
  * Slots das séries por páginas do mapa visto do sol (spec 034 T060a; R11 revisto): o atlas (os carimbos e o relógio) e o
- * registro das páginas.
+ * registro das páginas — o reservatório da vista de meio em coluna do `LightViewAtlas` (spec 042, R17).
  */
 export const cloudShadowSlots = Object.freeze({
-    cloudShadow: slot.channel(CloudSchema, 'shadow'),
-    cloudShadowPages: slot.channel(CloudSchema, 'shadowPages'),
+    cloudShadow: slot.channel(LightViewAtlas.schema, 'column'),
+    cloudShadowPages: slot.channel(LightViewAtlas.schema, 'columnPages'),
 });
 
 /**
@@ -157,7 +180,13 @@ export const cloudResources = Object.freeze({
     detail: sampled('cloud_detail_tex', 'detail', '3d'),
     coverage: sampled('cloud_coverage_tex', 'coverage', '2d_array'),
     ambient: sampled('cloud_ambient_tex', 'ambient'),
-    shadow: sampled('cloud_shadow_tex', 'shadow', '3d'),
+    /** O mapa visto do sol: o reservatório da vista de meio em coluna do atlas das vistas da luz (spec 042, R17). */
+    shadow: wgslResource({
+        name: 'cloud_shadow_tex',
+        binding: { texture: { sample: 'f32', dimension: '3d' } },
+        frequency: 'frame',
+        provider: { consumer: 'LightViewAtlas.column' },
+    }),
     panorama: sampled('cloud_panorama_tex', 'panorama'),
     view: sampled('cloud_view_tex', 'view'),
     /** O cache de espalhamento filtrado no espaço (o que a marcha e o panorama leem). */
@@ -420,7 +449,7 @@ export const cloudResources = Object.freeze({
         binding: { storage: 'read' },
         type: { schema: CloudShadowPageViewSchema, array: true },
         frequency: 'frame',
-        provider: { consumer: 'CloudLayer.shadowPages' },
+        provider: { consumer: 'LightViewAtlas.columnPages' },
     }),
     /** As marcas das páginas do quadro (a contagem e uma palavra por página física). */
     shadowWork: wgslResource({
@@ -428,7 +457,7 @@ export const cloudResources = Object.freeze({
         binding: { storage: 'read_write' },
         type: { wgsl: 'atomic<u32>', array: true },
         frequency: 'frame',
-        provider: { consumer: 'CloudLayer.shadowWork' },
+        provider: { consumer: 'LightViewAtlas.columnWork' },
     }),
     /** Os argumentos do despacho indireto do desenho do mapa visto do sol (T074). */
     shadowArgs: wgslResource({
@@ -436,7 +465,7 @@ export const cloudResources = Object.freeze({
         binding: { storage: 'read_write' },
         type: { wgsl: 'u32', array: true },
         frequency: 'frame',
-        provider: { consumer: 'CloudLayer.shadowArgs' },
+        provider: { consumer: 'LightViewAtlas.columnArgs' },
     }),
     /** A profundidade da cena (sem e com amostras), privada do estágio da marcha. */
     sceneDepth: wgslResource({
@@ -740,7 +769,7 @@ export const cloudCommon = wgslModule({
 export const cloudPhase = wgslModule({
     name: 'cloud_phase',
     source: cloudPhaseSource,
-    requires: [constants, cloudParamsResource],
+    requires: [constants, mediumPhase, cloudParamsResource],
 });
 
 /** O endereçamento do mapa de cobertura em níveis (os níveis, a janela, o atlas; R21 rodada 19). */
@@ -790,6 +819,7 @@ export const cloudShadowLookup = wgslModule({
         cloudCommon,
         cloudShadowPages,
         cloudParamsResource,
+        lightsResource,
         R.shadow,
         R.clampSampler,
         R.shadowRecords,
@@ -800,7 +830,7 @@ export const cloudShadowLookup = wgslModule({
 export const cloudSun = wgslModule({
     name: 'cloud_sun',
     source: cloudSunSource,
-    requires: [cloudCommon, sky, cloudParamsResource],
+    requires: [skySun, cloudCommon, sky, cloudParamsResource],
 });
 
 /** A grade do cache de espalhamento (T023). */
@@ -822,6 +852,7 @@ export const cloudScatterLookup = wgslModule({
     name: 'cloud_scatter_lookup',
     source: cloudScatterLookupSource,
     requires: [
+        skySun,
         cloudScatterGrid,
         sky,
         cloudParamsResource,
@@ -856,7 +887,7 @@ export const cloudSunVolumeLookup = wgslModule({
 export const cloudSunRest = wgslModule({
     name: 'cloud_sun_rest',
     source: cloudSunRestSource,
-    requires: [cloudDensity, cloudShadowLookup, sky, cloudParamsResource],
+    requires: [skySun, cloudDensity, cloudShadowLookup, sky, cloudParamsResource],
 });
 
 /** A luz e a marcha (teto constante de passos). */
@@ -864,6 +895,9 @@ export const cloudLight = wgslModule({
     name: 'cloud_light',
     source: cloudLightSource,
     requires: [
+        skySun,
+        mediumLight,
+        random,
         cloudCommon,
         cloudDensity,
         cloudPhase,
@@ -901,6 +935,7 @@ export const cloudIntegrate = wgslModule({
     name: 'cloud_integrate',
     source: cloudIntegrateSource,
     requires: [
+        skySun,
         cloudCommon,
         cloudDensity,
         cloudLight,
@@ -974,6 +1009,7 @@ const cloudLightListModule = wgslModule({
     name: 'cloud_light_list',
     source: cloudLightListSource,
     requires: [
+        skySun,
         CLOUD_LIGHT_LIST_MAX.module,
         CLOUD_LIGHT_CHUNK.module,
         CLOUD_LIGHT_LINKED.module,
@@ -1039,7 +1075,7 @@ export const cloudWeather = wgslModule({
 export const cloudWeatherGrid = wgslModule({
     name: 'cloud_weather_grid',
     source: cloudWeatherGridSource,
-    requires: [cloudParamsResource, camerasResource, xformRigid],
+    requires: [activeCameraResource, cloudParamsResource, camerasResource, xformRigid],
 });
 
 /** O vento das nuvens pelo quadrado do tempo (R19), no lugar `cloud_wind_at`. */
@@ -1050,6 +1086,53 @@ export const cloudWindWeather = wgslModule({
 });
 
 // ── Kernels ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** O lado (m) da célula da grade do pivô do mapa visto do sol, para o kernel do uniforme do quadro. */
+const CLOUD_SHADOW_PIVOT_METERS = sharedConstant('CLOUD_SHADOW_PIVOT', CLOUD_SHADOW_PIVOT, 'f32');
+/** O lado (m) de uma página do nível 0 do volume de τ até o sol. */
+const CLOUD_SUN_VOLUME_PAGE_SIZE = sharedConstant(
+    'CLOUD_SUN_VOLUME_PAGE_SIZE',
+    CLOUD_SUN_VOLUME_CELL * CLOUD_SUN_VOLUME_PAGE,
+    'f32',
+);
+
+/**
+ * O uniforme do quadro montado na GPU (spec 042): o que vem da cena (`inputs`, escrito pela CPU por evento) e o
+ * registro do quadro (`frame`, que o estágio copia para o uniforme `clouds`).
+ */
+export const cloudFrameResources = Object.freeze({
+    inputs: wgslResource({
+        name: 'cloud_inputs',
+        binding: { uniform: true },
+        type: { schema: CloudSchema },
+        frequency: 'stage',
+        provider: { consumer: 'CloudLayer.params' },
+    }),
+    frame: wgslResource({
+        name: 'cloud_frame',
+        binding: { storage: 'read_write' },
+        type: { schema: CloudSchema, array: true },
+        frequency: 'stage',
+        provider: { consumer: 'CloudLayer.frame' },
+    }),
+});
+
+/** O kernel do uniforme do quadro: o tempo, a câmera ativa e o sol sobre o que veio da cena. */
+export const cloudFrameKernel = wgslModule({
+    name: 'cloud_frame_kernel',
+    source: cloudFrameSource,
+    requires: [
+        CLOUD_SHADOW_PIVOT_METERS.module,
+        CLOUD_SUN_VOLUME_PAGE_SIZE.module,
+        cloudFrameResources.inputs,
+        cloudFrameResources.frame,
+        lightsResource,
+        NONE.module,
+        timeResource,
+        camerasResource,
+        activeCameraResource,
+    ],
+});
 
 /** Volumes de ruído pela função de forma (lugar `cloud_shape_at`). */
 export const cloudNoiseKernel = wgslModule({
@@ -1096,6 +1179,7 @@ export const cloudWeatherKernel = wgslModule({
     name: 'cloud_weather_map',
     source: cloudWeatherMapSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         cloudParamsResource,
         camerasResource,
@@ -1131,7 +1215,15 @@ export const cloudCoverageWeatherKernel = wgslModule({
 export const cloudAmbientKernel = wgslModule({
     name: 'cloud_ambient',
     source: cloudAmbientSource,
-    requires: [WORKGROUP_SIZE.module, constants, sky, skyParamsResource, cloudOutputs.ambient],
+    requires: [
+        skySun,
+        WORKGROUP_SIZE.module,
+        constants,
+        sky,
+        skyParamsResource,
+        cloudParamsResource,
+        cloudOutputs.ambient,
+    ],
 });
 
 /**
@@ -1142,6 +1234,7 @@ const cloudShadowBase = wgslModule({
     name: 'cloud_shadow',
     source: cloudShadowSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         CLOUD_SHADOW_PAGE_GROUP.module,
         CLOUD_SHADOW_DRAW_ROWS.module,
@@ -1202,6 +1295,7 @@ const marchRay = {
         name: 'cloud_march_ray',
         source: cloudMarchRaySource,
         requires: [
+            activeCameraResource,
             bayer,
             sceneDepth.single,
             cameraSpace,
@@ -1214,6 +1308,7 @@ const marchRay = {
         name: 'cloud_march_ray_ms',
         source: cloudMarchRaySource,
         requires: [
+            activeCameraResource,
             bayer,
             sceneDepth.multisampled,
             cameraSpace,
@@ -1230,6 +1325,7 @@ const marchModule = (ms: boolean): WgslModule =>
             name: ms ? 'cloud_march_ms' : 'cloud_march',
             source: cloudMarchSource,
             requires: [
+                activeCameraResource,
                 WORKGROUP_SIZE.module,
                 ms ? marchRay.multisampled : marchRay.single,
                 cloudIntegrate,
@@ -1258,6 +1354,7 @@ const lightSamplesModule = (ms: boolean): WgslModule =>
         name: ms ? 'cloud_light_samples_ms' : 'cloud_light_samples',
         source: cloudLightSamplesSource,
         requires: [
+            skySun,
             WORKGROUP_SIZE.module,
             CLOUD_LIGHT_LINK.module,
             ms ? marchRay.multisampled : marchRay.single,
@@ -1297,6 +1394,7 @@ const composeModule = (ms: boolean): WgslModule =>
             name: ms ? 'cloud_march_compose_ms' : 'cloud_march_compose',
             source: cloudMarchComposeSource,
             requires: [
+                skySun,
                 WORKGROUP_SIZE.module,
                 CLOUD_LIGHT_CHUNK.module,
                 CLOUD_LIGHT_LINKED.module,
@@ -1346,12 +1444,12 @@ export const cloudReconstructKernel = {
     single: wgslModule({
         name: 'cloud_reconstruct',
         source: cloudReconstructSource,
-        requires: [...reconstructRequires, sceneDepth.single],
+        requires: [activeCameraResource, ...reconstructRequires, sceneDepth.single],
     }),
     multisampled: wgslModule({
         name: 'cloud_reconstruct_ms',
         source: cloudReconstructSource,
-        requires: [...reconstructRequires, sceneDepth.multisampled],
+        requires: [activeCameraResource, ...reconstructRequires, sceneDepth.multisampled],
     }),
 } as const;
 
@@ -1423,6 +1521,8 @@ export const cloudUpsampleKernel = {
         name: 'cloud_upsample',
         source: cloudUpsampleSource,
         requires: [
+            skySun,
+            activeCameraResource,
             cloudCommon,
             bayer,
             sceneLimit,
@@ -1445,6 +1545,8 @@ export const cloudUpsampleKernel = {
         name: 'cloud_upsample_ms',
         source: cloudUpsampleSource,
         requires: [
+            skySun,
+            activeCameraResource,
             cloudCommon,
             bayer,
             sceneLimit,
@@ -1470,6 +1572,8 @@ export const cloudScatterKernel = wgslModule({
     name: 'cloud_scatter',
     source: cloudScatterSource,
     requires: [
+        skySun,
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         constants,
         random,
@@ -1530,6 +1634,7 @@ export const cloudPanoramaKernel = withFarShadow(
         name: 'cloud_panorama',
         source: cloudPanoramaSource,
         requires: [
+            skySun,
             WORKGROUP_SIZE.module,
             constants,
             random,
@@ -1558,6 +1663,7 @@ export const cloudSunVolumeKernel = wgslModule({
     name: 'cloud_sun_volume',
     source: cloudSunVolumeSource,
     requires: [
+        skySun,
         CLOUD_SUN_VOLUME_DRAW_GROUP.module,
         cloudSunVolumeGrid,
         cloudSunRest,
@@ -1587,12 +1693,22 @@ export const cloudSkyCover = wgslModule({
 export const cloudVolumeVisibility = wgslModule({
     name: 'cloud_volume_visibility',
     source: cloudVolumeVisibilitySource,
-    requires: [constants, random, skyParamsResource, cloudParamsResource, cloudShadowLookup],
+    requires: [
+        skySun,
+        constants,
+        random,
+        skyParamsResource,
+        cloudParamsResource,
+        cloudShadowLookup,
+    ],
 });
 
-/** `light_transmission` pela sombra das nuvens (só a luz do sol do `Sky`). */
+/**
+ * `light_transmission` pela sombra das nuvens: a luz da camada pelo mapa visto dela; as outras direcionais, pela
+ * extinção lida do mesmo mapa.
+ */
 export const cloudLightTransmission = wgslModule({
     name: 'cloud_light_transmission',
     source: cloudTransmissionSource,
-    requires: [skyParamsResource, cloudShadowLookup],
+    requires: [skySun, skyParamsResource, cloudShadowLookup],
 });

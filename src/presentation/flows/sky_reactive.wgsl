@@ -48,16 +48,16 @@ struct SkyReactiveDisks {
 
 /** Os discos de agora e do quadro anterior (a série `Sky.sunTrack`) pela câmera sem o deslocamento, na tela `size`. */
 fn sky_reactive_disks(size: vec2f) -> SkyReactiveDisks {
-    let vp = cameras[sky.cameraSlot].unjitteredViewProjection;
-    let now = sky.sunDirection.xyz;
+    let vp = cameras[active_camera.slot].unjitteredViewProjection;
+    let now = sky_sun_direction();
     let stored = textureLoad(sky_sun_track_prev, vec2u(0u), 0);
     // Sem quadro anterior (a série recém-criada, a = 0): o de agora.
     let before = select(now, stored.xyz, stored.a > 0.5);
     let p0 = sky_reactive_project(vp, now, size);
     let p1 = sky_reactive_project(vp, before, size);
     // Fora da tela (atrás da câmera) ou sem disco: nenhum.
-    if (sky.sunDisk == 0u || p0.z < 0.0 || p1.z < 0.0) { return SkyReactiveDisks(vec4f(0.0), -1.0); }
-    let r = sky.sunIlluminance.w;
+    if (!sky_sun_disk() || p0.z < 0.0 || p1.z < 0.0) { return SkyReactiveDisks(vec4f(0.0), -1.0); }
+    let r = sky_sun_radius();
     let radius = max(sky_reactive_radius(vp, now, p0.xy, size, r), sky_reactive_radius(vp, before, p1.xy, size, r))
         + SKY_REACTIVE_MARGIN;
     return SkyReactiveDisks(vec4f(p0.xy, p1.xy), radius);
@@ -76,8 +76,8 @@ fn sky_reactive_mark(px: vec2u, at: vec2f, d: SkyReactiveDisks) -> f32 {
     if (now > d.radius && before > d.radius) { return 0.0; }
     // A luz do disco que passa pelas nuvens no pixel contra a luz delas.
     let cover = sky_disk_cover(px);
-    let r = sky.sunIlluminance.w;
-    let disk = luminance(min(sky.sunIlluminance.rgb * sky_sun_transmittance(vec3f(0.0)) / (PI * r * r), vec3f(SKY_SUN_DISK_MAX)))
+    let r = sky_sun_radius();
+    let disk = luminance(min(sky_sun_illuminance() * sky_sun_transmittance(vec3f(0.0)) / (PI * r * r), vec3f(SKY_SUN_DISK_MAX)))
         * cover.a;
     if (disk < SKY_REACTIVE_SHARE * (disk + luminance(cover.rgb))) { return 0.0; }
     return select(SKY_REACTIVE_RESTART, SKY_REACTIVE_STIR, now <= d.radius);

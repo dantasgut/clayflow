@@ -41,10 +41,10 @@ import fieldLightTransmissionSource from '../gpu/wgsl/fields/field_light_transmi
 import fieldLightMapSource from '../gpu/wgsl/fields/field_light_map.wgsl?raw';
 import fieldLightFrameSource from '../gpu/wgsl/fields/field_light_frame.wgsl?raw';
 import fieldMeshSource from '../gpu/wgsl/fields/field_mesh.wgsl?raw';
-import { rayVolumeMaterial, rayVolumeTypes } from '../raytrace/points';
+import { rayVolumeMaterial, rayVolumeScatterTypes, rayVolumeTypes } from '../raytrace/points';
 import { rayWave } from '../raytrace/wave/shaders';
-import { LIGHT_LIMIT, lightIncoming } from '../scene/points/lightContributions';
-import { lightsResource } from '../scene/resources';
+import { lightIncoming } from '../scene/points/lightContributions';
+import { lightsResource, timeResource } from '../scene/resources';
 import { closure } from '../material/pbr/shaders';
 import {
     FIELD_FILM_DRIPS,
@@ -123,9 +123,24 @@ export const fieldResources = Object.freeze({
         frequency: 'stage',
         provider: 'private',
     }),
-    /** O mapa da luz pela água (spec 039 refeita): o que `light_transmission` lê, e a escrita dele. */
-    lightMap: consumer('field_light_map', 'lightMap', 'read', f32s),
-    lightMapOut: consumer('field_light_map_out', 'lightMap', 'read_write', f32s),
+    /**
+     * O mapa da luz pela água (spec 039 refeita): o que `light_transmission` lê, e a escrita dele — o reservatório da
+     * vista de meio em intervalos do atlas das vistas da luz da cena (spec 042, R17).
+     */
+    lightMap: wgslResource({
+        name: 'field_light_map',
+        binding: { storage: 'read' },
+        type: f32s,
+        frequency: 'frame',
+        provider: { consumer: 'LightViewAtlas.intervals' },
+    }),
+    lightMapOut: wgslResource({
+        name: 'field_light_map_out',
+        binding: { storage: 'read_write' },
+        type: f32s,
+        frequency: 'frame',
+        provider: { consumer: 'LightViewAtlas.intervals' },
+    }),
     /** A malha da superfície (spec 039 refeita): a escrita, os argumentos e a leitura de quem a desenha. */
     meshOut: consumer('field_mesh', 'mesh', 'read_write', u32s),
     meshArgs: consumer('field_mesh_args', 'meshArgs', 'read_write', {
@@ -323,6 +338,7 @@ export const fieldMark = wgslModule({
     name: 'field_mark',
     source: fieldMarkSource,
     requires: [
+        timeResource,
         WORKGROUP_SIZE.module,
         NONE.module,
         pageAlloc,
@@ -539,6 +555,7 @@ export const fieldFilmStep = wgslModule({
     name: 'field_film_step',
     source: fieldFilmStepSource,
     requires: [
+        timeResource,
         WORKGROUP_SIZE.module,
         NONE.module,
         R.params,
@@ -614,7 +631,15 @@ const fieldSurface = wgslModule({
 export const fieldBodyClosures = wgslModule({
     name: 'field_body_material',
     source: fieldBodyClosuresSource,
-    requires: [WORKGROUP_SIZE.module, fields, closure, rayVolumeMaterial, rayWave, R.dataVoxels],
+    requires: [
+        timeResource,
+        WORKGROUP_SIZE.module,
+        fields,
+        closure,
+        rayVolumeMaterial,
+        rayWave,
+        R.dataVoxels,
+    ],
 });
 
 /** Contribuição do campo ao ponto `ray_volume_surface`: o material da água no acerto. */
@@ -679,7 +704,7 @@ export const fieldMesh = wgslModule({
 const fieldLightFrame = wgslModule({
     name: 'field_light_frame',
     source: fieldLightFrameSource,
-    requires: [NONE.module, LIGHT_LIMIT.module, fields, lightsResource],
+    requires: [NONE.module, fields, lightsResource],
 });
 
 /**
@@ -725,6 +750,23 @@ export const fieldRayLight = wgslModule({
     name: 'field_ray_light',
     source: 'fn ray_volume_light(light: u32, p: vec3f) -> vec3f {\n    return field_light_through(light, p);\n}',
     requires: [fieldLightThrough],
+});
+
+/**
+ * Contribuição do campo ao ponto `ray_volume_scatter` (spec 042, T090): o que o corpo da água espalha no ponto — o meio
+ * do corpo ali (`field_medium`: o espalhamento e a anisotropia do fechamento dele); fora da água, nada.
+ */
+export const fieldRayScatter = wgslModule({
+    name: 'field_ray_scatter',
+    source: `fn ray_volume_scatter(p: vec3f) -> RayVolumeScatter {
+    if (field_phi_at(p) >= 0.0) { return RayVolumeScatter(vec3f(0.0), 0.0, medium_phase_of_hg(0.0)); }
+    let c = field_medium(field_body_at(p));
+    let s = c.transmission_scatter;
+    let e = closure_extinction(c);
+    return RayVolumeScatter(s, (s.r + s.g + s.b) / max(e.r + e.g + e.b, 1e-12),
+        medium_phase_of_hg(c.transmission_anisotropy));
+}`,
+    requires: [rayVolumeScatterTypes, fields, fieldSurface],
 });
 
 /** Os canais temporais do campo (T060f; constituição VII): o nível e o volume, e a película nos sólidos. */

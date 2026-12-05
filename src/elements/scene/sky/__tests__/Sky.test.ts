@@ -135,16 +135,16 @@ describe('Sky e SkyFlow (spec 033, T017)', () => {
         expect(s.createdWhileRecording()).toBe(0);
     });
 
-    it('copia o sol: direção para ele, iluminância (cor × lux) e o slot da luz; muda no mesmo quadro', async () => {
+    it('o sol vem da luz: direção para ele, iluminância (cor × lux) e o slot dela nos parâmetros', async () => {
         const s = await skyScene();
         s.step();
-        const [x, y, z] = s.sky.data.sunDirection;
+        const [x, y, z] = s.sky.sunDirection;
         expect([x, y, z].map((v) => Math.abs(v!))).toEqual([0, 1, 0]);
-        expect(s.sky.data.sunIlluminance.slice(0, 3)).toEqual([100000, 90000, 80000]);
+        expect(s.sky.sunIlluminance).toEqual([100000, 90000, 80000]);
         expect(s.sky.data.sunSlot).not.toBe(0xffffffff);
         s.sun.data.direction = [0, -0.5, -0.5, 0];
         s.step();
-        const d = s.sky.data.sunDirection;
+        const d = s.sky.sunDirection;
         expect(d[1]).toBeCloseTo(Math.SQRT1_2, 6);
         expect(d[2]).toBeCloseTo(Math.SQRT1_2, 6);
         // Mudar o sol não regenera as tabelas da atmosfera, só a vista.

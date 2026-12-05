@@ -4,6 +4,31 @@ import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import type { WorkContext, WorkPart } from '../../../scene/flows/FlowWork';
 
+/** Os valores de um registro de parâmetros são os mesmos (números, ou vetores de números, campo a campo)? */
+function sameRecord(a: Record<string, unknown> | undefined, b: Record<string, unknown>): boolean {
+    if (a === undefined) return false;
+    const keys = Object.keys(b);
+    if (keys.length !== Object.keys(a).length) return false;
+    for (const key of keys) {
+        const x = a[key];
+        const y = b[key];
+        if (x === y) continue;
+        if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false;
+        for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+    }
+    return true;
+}
+
+/** A cópia de um registro de parâmetros (quem grava pode reusar o objeto). */
+function copyRecord(data: Record<string, unknown>): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(data)) {
+        const v = data[key];
+        out[key] = Array.isArray(v) ? [...(v as unknown[])] : v;
+    }
+    return out;
+}
+
 /** Opções de `FrameUniforms`. */
 interface FrameUniformsOptions {
     /** Id do descritor no Resource de trabalho (único nele). */
@@ -23,6 +48,10 @@ interface FrameUniformsOptions {
  * Duas fases (spec 006): `reserve(n)` dimensiona **fora da gravação** (redescreve o trabalho; a C2 realoca) e devolve
  * se o buffer mudou — quem o liga refaz os kernels; `allocate` só grava a região da chamada pela C2
  * (`writeRegions`, válida durante a gravação) e nunca cria objetos: passar das regiões reservadas é erro.
+ *
+ * A região que recebe os mesmos valores do quadro anterior não é reescrita (spec 042: a mesma gravação repetida a cada
+ * quadro — a soma de prefixos, a ordenação, a compactação de um conjunto que não mudou — não escreve nada na GPU). O
+ * que foi escrito vale enquanto o buffer for o mesmo: a C2 o realocando, as regiões são escritas de novo.
  */
 export class FrameUniforms implements WorkPart {
     private readonly schema: StructSchema;
@@ -31,6 +60,9 @@ export class FrameUniforms implements WorkPart {
     private cursor = 0;
     private frame: Frame | null = null;
     private bufferGeneration = 0;
+    /** Os valores escritos em cada região e o buffer em que estão (outro buffer: nada vale). */
+    private written: (Record<string, unknown> | undefined)[] = [];
+    private writtenBuffer: unknown = undefined;
 
     constructor(
         private readonly ctx: WorkContext,
@@ -136,7 +168,15 @@ export class FrameUniforms implements WorkPart {
             );
         }
         const region = this.cursor++;
-        this.ctx.resources.writeRegions(this.ctx.work, this.id, [data], region);
+        const buffer = this.ctx.resources.bufferOf(this.ctx.work, this.id);
+        if (buffer !== this.writtenBuffer) {
+            this.writtenBuffer = buffer;
+            this.written = [];
+        }
+        if (!sameRecord(this.written[region], data)) {
+            this.ctx.resources.writeRegions(this.ctx.work, this.id, [data], region);
+            this.written[region] = copyRecord(data);
+        }
         return region * this.regionSize;
     }
 }

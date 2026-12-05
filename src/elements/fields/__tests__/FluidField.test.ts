@@ -17,6 +17,7 @@ import {
     rayVolumeHitPoint,
     rayVolumeBeginPoint,
     rayVolumeLightPoint,
+    rayVolumeScatterPoint,
     rayVolumeOccupiedPoint,
     rayVolumeTransmittancePoint,
 } from '../../raytrace/points';
@@ -130,7 +131,7 @@ describe('FluidField (spec 033, R11)', () => {
         expect(field.reserve({ bricks: 128, table: 512 })).toBe(false);
     });
 
-    it('contribuição aos raios, à película e à luz só com fluido: ray_volume_hit, ray_volume_surface, ray_volume_transmittance, scene_wetness, scene_wetness_slope, scene_wetness_moving, ray_volume_bounds, ray_volume_occupied, light_transmission, ray_volume_light e ray_volume_begin', () => {
+    it('contribuição aos raios, à película e à luz só com fluido: ray_volume_hit, ray_volume_surface, ray_volume_transmittance, scene_wetness, scene_wetness_slope, scene_wetness_moving, ray_volume_bounds, ray_volume_occupied, light_transmission, ray_volume_light, ray_volume_begin e ray_volume_scatter', () => {
         const field = new FluidField();
         const contributions = field.getSceneContributions();
         expect(contributions.map((c) => c.point)).toEqual([
@@ -145,7 +146,14 @@ describe('FluidField (spec 033, R11)', () => {
             lightTransmissionPoint,
             rayVolumeLightPoint,
             rayVolumeBeginPoint,
+            rayVolumeScatterPoint,
         ]);
+        // O que o corpo da água espalha num ponto (spec 042, T090): o meio do corpo, só dentro da água.
+        field.setVolume(true);
+        const scatter = composeWgsl(contributions[11]!.build(() => undefined)!).spec.source;
+        expect(scatter).toContain('fn ray_volume_scatter(p: vec3f) -> RayVolumeScatter');
+        expect(scatter).toContain('field_medium(field_body_at(p))');
+        field.setVolume(false);
         // A mesma ordem nos três: o `source` do acerto é a posição do contribuinte no ponto.
         expect(new Set(contributions.map((c) => c.order)).size).toBe(1);
         const slotOf = (): undefined => undefined;

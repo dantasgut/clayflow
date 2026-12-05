@@ -96,8 +96,8 @@ const DISTANCE_SERIAL = 'xpbd_distance_solve_serial';
  *
  * Slots: o pool de corpos do `bodyType` do registro, o `Time`, o pool de restrições (opcional) e o `GravityField`
  * (opcional, padrão `[0, −9,81, 0]`). Os pipelines de predição e velocidade são declarados; o de restrições é
- * preparado numa transição quando o pool de restrições existe. Os parâmetros por iteração são escritos em
- * `framePrepare` — o `dispatch` só grava.
+ * preparado numa transição quando o pool de restrições existe. Os parâmetros por iteração são escritos por evento
+ * (o tempo e a duração do substep saem do relógio da cena nos kernels) — o `dispatch` só grava.
  */
 export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
     readonly type = 'XPBDFlow';
@@ -116,6 +116,15 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
     private collide = false;
     /** Há restrições avulsas na cena (a cor serial; spec 034 T061b). */
     private serial = false;
+    /**
+     * Os parâmetros das iterações esperam ser escritos: só um evento os marca (os slots, a gravidade enviada) — e o que
+     * o motor não avisa, visto por comparação (as contagens dos pools, o teto de passos do relógio).
+     */
+    private paramsDirty = true;
+    private seenCount = -1;
+    private seenConstraints = -1;
+    private seenSteps = -1;
+    private readonly stopListening: () => void;
     private readonly world: FlowContext['world'];
 
     constructor(ctx: FlowContext, options: XPBDFlowOptions = {}) {
@@ -130,6 +139,9 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         this.params.reserve(this.substeps * COLOR_SLOTS);
         this.colliderSet = new ColliderSet(wctx, ctx.world, { discriminator: 'xpbd_colliders' });
         this.world = ctx.world;
+        this.stopListening = ctx.events.on('resourceReady', (e) => {
+            if (e.payload.resource instanceof GravityField) this.paramsDirty = true;
+        });
         this.pipelines = [
             {
                 id: 'xpbd_predict',
@@ -168,6 +180,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
                 this.prepareConstraints(c);
                 this.colliderSet.markDirty();
                 this.syncColliders(c);
+                this.paramsDirty = true;
             },
         };
         this.transitions = {
@@ -198,6 +211,14 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
                     run: (_e, c) => {
                         this.syncColliders(c);
                         this.collide = this.colliderSet.totalCount > 0;
+                        // Nada por quadro: os parâmetros só com um evento, ou com outra contagem ou outro teto de passos.
+                        const s = c.bound.slots;
+                        if (
+                            s.bodies.count !== this.seenCount
+                            || (s.constraints?.count ?? 0) !== this.seenConstraints
+                            || this.stepLimit(c.bound) !== this.seenSteps
+                        )
+                            this.paramsDirty = true;
                         this.writeParams(c);
                     },
                 },
@@ -291,34 +312,49 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         ctx.prepare(this.distanceSerial);
     }
 
-    /** Uma região de `SimParams` por iteração do quadro; uma escrita. O buffer cresce aqui, fora da gravação. */
+    /** Solta a escuta do barramento. */
+    override dispose(): void {
+        this.stopListening();
+    }
+
+    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
+    private stepLimit(bound: BoundFlow<XPBDSlots>): number {
+        const time = bound.slots.time.resource as Time;
+        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
+    }
+
+    /**
+     * Uma região de `SimParams` por iteração que um quadro pode ter (o teto de passos do relógio), escritas quando um
+     * evento marca: a duração do substep e o tempo dos campos saem do relógio da cena nos kernels (`step_clock.wgsl`), e
+     * cada região leva só a iteração dela. O buffer cresce aqui, fora da gravação.
+     */
     private writeParams(ctx: Ctx): void {
+        if (!this.paramsDirty) return;
+        this.paramsDirty = false;
         const bound = ctx.bound;
-        const iterations = this.iterations(bound);
-        if (iterations === 0) return;
+        this.seenSteps = this.stepLimit(bound);
+        const iterations = this.seenSteps * this.substeps;
         // Uma região por iteração e cor das restrições (a C2 realoca e religa o fornecedor do trabalho quando cresce): a
         // região `i · COLOR_SLOTS` é a da predição e da velocidade; `i · COLOR_SLOTS + c`, a do despacho da cor `c`.
         this.params.reserve(iterations * COLOR_SLOTS);
-        const time = bound.slots.time.resource as Time;
-        const dt = time.stepDt / this.substeps;
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
         const count = bound.slots.bodies.count;
         const constraintCount = bound.slots.constraints?.count ?? 0;
+        this.seenCount = count;
+        this.seenConstraints = constraintCount;
         for (let r = 0; r < iterations * COLOR_SLOTS; r++) {
-            const i = Math.floor(r / COLOR_SLOTS);
             this.params.write(r, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
-                dt,
+                substeps: this.substeps,
                 restitution: 0.2,
                 damping: 0.05,
                 particle_radius: 0.05,
                 particle_count: count,
                 constraint_count: constraintCount,
-                // Fim do substep i (passo ⌊i/substeps⌋): o mesmo tempo em qualquer taxa (spec 009).
-                field_time:
-                    time.stepTime(Math.floor(i / this.substeps)) + ((i % this.substeps) + 1) * dt,
+                // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).
+                iteration: Math.floor(r / COLOR_SLOTS),
                 field_density: 0,
                 constraint_color: r % COLOR_SLOTS === 1 ? XPBD_SERIAL_COLOR : 0,
                 constraint_iterations: this.solverIters,

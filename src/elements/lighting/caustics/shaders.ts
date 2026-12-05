@@ -12,8 +12,8 @@ import {
     rayVolumeOccupiedReady,
 } from '../../raytrace/points';
 import { lightTransmissionReady } from '../../scene/points/lighting';
-import { LIGHT_LIMIT } from '../../scene/points/lightContributions';
-import { lightsResource } from '../../scene/resources';
+import { LIGHT_LIMIT, lightIncoming } from '../../scene/points/lightContributions';
+import { lightsResource, timeResource } from '../../scene/resources';
 import { refractionScene } from '../refraction/shaders';
 import causticsCapableSource from '../../gpu/wgsl/caustics/caustics_capable.wgsl?raw';
 import causticsInstancesSource from '../../gpu/wgsl/caustics/caustics_instances.wgsl?raw';
@@ -135,6 +135,7 @@ export const causticsInstances = wgslModule({
         WORKGROUP_SIZE.module,
         NONE.module,
         R.params,
+        timeResource,
         causticsCapable,
         R.instanceCapable,
         rayScene,
@@ -155,6 +156,7 @@ export const causticsTrace = wgslModule({
         WORKGROUP_SIZE.module,
         NONE.module,
         R.params,
+        timeResource,
         causticsCommon,
         causticsCapable,
         R.hashAtomic,
@@ -167,6 +169,7 @@ export const causticsTrace = wgslModule({
         rayWave,
         LIGHT_LIMIT.module,
         lightsResource,
+        lightIncoming,
         lightTransmissionReady,
         rayScene,
         rayHit,

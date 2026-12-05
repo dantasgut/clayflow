@@ -825,6 +825,9 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 throw new Error(`markProduced: '${descId}' já tem outro produtor neste quadro.`);
         }
         byDesc.set(descId, { owner, produced });
+        // Só a mudança é anunciada (o descritor escrito todo quadro não repete o evento).
+        if ((current?.produced === true) !== produced)
+            this.events.emit('producedChanged', { resource, descId, produced });
     }
 
     /** O descritor `descId` de `resource` é individual (não em pool)? */
@@ -1070,6 +1073,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         const own = this.ownForWrite(resource);
         if (own === undefined) this.allocations.set(resource, new Map([[desc.id, allocation]]));
         else own.set(desc.id, allocation);
+        // Um objeto próprio alocado agora: quem monta o quadro por evento (os planos de desenho) o vê chegar.
+        this.events.emit('resourceAllocated', { resource, descId });
         return allocation.buffer;
     }
 
@@ -1164,28 +1169,73 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         return [width / tile[0], height / tile[1], depth / d];
     }
 
-    /** Os carimbos (zerados: nenhuma página escrita) e o relógio de uma série por páginas, recriados com o alvo. */
+    /**
+     * Os carimbos (zerados: nenhuma página escrita) e o relógio de uma série por páginas, recriados com o alvo. Com
+     * `arena` (spec 042, D8), os carimbos moram na região `stamps:<arena>` da arena da GPU, zerada na GPU; se a arena
+     * se moveu, os estágios religam.
+     */
     private pagedBuffers(
         channel: TemporalChannel,
         disc: string,
         tiles: readonly [number, number, number],
+        arena?: string,
     ): void {
         const paged = channel.paged;
         if (paged === undefined) return;
         paged.tiles = tiles;
         if (paged.stamps !== undefined) this.core.destroy(paged.stamps);
         if (paged.clock !== undefined) this.core.destroy(paged.clock);
-        paged.stamps = this.core.create<StorageBufferSpec>({
-            kind: 'buffer',
-            subkind: 'storage',
-            discriminator: `${disc}:stamps:${tiles.join('x')}`,
-            byteSize: Math.max(16, tiles[0] * tiles[1] * tiles[2] * 4),
-        });
+        const pages = tiles[0] * tiles[1] * tiles[2];
+        if (arena !== undefined) {
+            paged.stamps = undefined;
+            const key = `stamps:${arena}` as const;
+            poolArenaSlot(key, 'gpu');
+            const gpu = this.arenas.gpu;
+            const oldByteSize = gpu.buffer.byteSize;
+            const moved = gpu.ensure(key, Math.max(4, pages * 4), pages);
+            const target = gpu.buffer;
+            const offset = gpu.offsetOf(key);
+            this.core.record(`paged_stamps_clear:${disc}`, (frame) => {
+                frame.clear(target, offset, Math.max(4, pages * 4));
+            });
+            this.core.submit();
+            if (moved) this.gpuArenaMoved(oldByteSize);
+        } else {
+            paged.stamps = this.core.create<StorageBufferSpec>({
+                kind: 'buffer',
+                subkind: 'storage',
+                discriminator: `${disc}:stamps:${tiles.join('x')}`,
+                byteSize: Math.max(16, pages * 4),
+            });
+        }
         paged.clock = this.core.create<UniformBufferSpec>({
             kind: 'buffer',
             subkind: 'uniform',
             discriminator: `${disc}:clock`,
             byteSize: 16,
+        });
+    }
+
+    /**
+     * O conteúdo da série por páginas `arena` na região `series:<arena>` da arena da GPU (spec 042, D8), com `bytes`
+     * bytes e `elements` elementos; devolve o buffer da arena. Se ela se moveu, os estágios religam.
+     */
+    private seriesInArena(arena: string, bytes: number, elements: number): StorageBufferSpec {
+        const key = `series:${arena}` as const;
+        poolArenaSlot(key, 'gpu');
+        const gpu = this.arenas.gpu;
+        const oldByteSize = gpu.buffer.byteSize;
+        if (gpu.ensure(key, bytes, elements)) this.gpuArenaMoved(oldByteSize);
+        return gpu.buffer;
+    }
+
+    /** A arena da GPU se moveu: os pools dela e todos os estágios religam (nenhum pool precisa morar nela). */
+    private gpuArenaMoved(oldByteSize: number): void {
+        this.arenaMoved('gpu');
+        this.events.emit('poolReallocated', {
+            poolKey: 'pool_arena_gpu',
+            oldByteSize,
+            newByteSize: this.arenas.gpu.buffer.byteSize,
         });
     }
 
@@ -2019,14 +2069,19 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                         );
                     }
                     const pages: readonly [number, number, number] = [paged / record, 1, 1];
-                    const buffer = this.core.create<StorageBufferSpec>({
-                        kind: 'buffer',
-                        subkind: 'storage',
-                        discriminator: `${disc}:h0`,
-                        byteSize,
-                    });
+                    const arena = desc.history.pages?.arena;
+                    // Na arena da GPU (spec 042, D8): o conteúdo numa região dela (sem atômicos), sem buffer próprio.
+                    const inArena = arena !== undefined && desc.history.pages?.atomics !== true;
+                    const buffer = inArena
+                        ? this.seriesInArena(arena, byteSize, desc.count ?? 1)
+                        : this.core.create<StorageBufferSpec>({
+                              kind: 'buffer',
+                              subkind: 'storage',
+                              discriminator: `${disc}:h0`,
+                              byteSize,
+                          });
                     allocation.channel ??= this.openChannel(disc, 1, pages);
-                    this.pagedBuffers(allocation.channel, disc, pages);
+                    this.pagedBuffers(allocation.channel, disc, pages, arena);
                     allocation.channel.replaceSlices([{ buffer }]);
                     this.writeClock(allocation.channel);
                     allocation.buffer = buffer;
@@ -2998,7 +3053,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
      * Descritores em pool trocados junto com o dado (`Entity.redescribe`; spec 031, R8 — ex.: o registro tipado de uma
      * função de ponto que mudou de forma): libera os slots nos pools de `previous`, troca o dado e ocupa os pools dos
      * descritores atuais (criando os que faltam), realoca os próprios que mudaram de forma (`reallocateOwn`: a
-     * capacidade que cresceu) e recompõe a entidade (`entitiesRecomposed`) — os registros de entidade e os conjuntos dos
+     * capacidade que cresceu), marca o dado novo para o envio (os próprios que ficaram no lugar o recebem) e recompõe a
+     * entidade (`entitiesRecomposed`) — os registros de entidade e os conjuntos dos
      * estágios passam a ver os slots e buffers novos. Fora da cena (não alocado), só troca o dado.
      */
     private redescribe(
@@ -3024,6 +3080,22 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             this.transition(resource, ResourceState.Ready);
         else if (resource.state === ResourceState.Ready && managed)
             this.transition(resource, ResourceState.GpuManaged);
+        // O dado é outro: os descritores próprios que não mudaram de forma (não foram realocados) o recebem no próximo
+        // envio — sem isso ficavam com o dado de antes (o uniforme das faixas do `LightViewAtlas` que se redescreve já
+        // alocado: spec 042, T090).
+        const before = new Map(previous.map((d) => [d.id, d]));
+        const stayed = current.some((d) => {
+            const old = before.get(d.id);
+            return (
+                d.storage !== 'pool'
+                && d.upload !== 'never'
+                && d.schema !== undefined
+                && old !== undefined
+                && sameShape(old, d)
+            );
+        });
+        if (stayed && resource.state !== ResourceState.GpuManaged)
+            this.markDirty(resource, undefined);
         for (const entry of this.createdPools.splice(0)) {
             this.events.emit('poolCreated', { poolKey: entry.poolKey, schema: entry.schema });
         }

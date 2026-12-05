@@ -12,7 +12,7 @@ fn mpm_particle_collision_main(
     @builtin(num_workgroups) nwg: vec3u,
 ) {
     // Tempo da iteração: escolhe a cópia do passo nos colliders de superfície (spec 010).
-    collider_time = mpm_params.field_time;
+    collider_time = time_substep(mpm_params.iteration, mpm_params.substep_count);
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let p = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (p >= mpm_params.particle_count || !pool_live(live[p >> 5u], p)) { return; }

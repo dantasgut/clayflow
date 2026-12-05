@@ -40,25 +40,48 @@ export class SkyAmbientFlow extends Flow<SkyAmbientSlots, 'idle'> {
     private readonly resources: ResourceDirectory;
     private view: TextureViewSpec | undefined;
     private active = false;
+    /** O alvo espera ligação: o céu alocado ou enviado (liga ou desliga a luz nas superfícies), os slots mudados. */
+    private targetDirty = true;
+    /** O cancelamento da escuta do céu. */
+    private readonly offSky: () => void;
 
     constructor(ctx: FlowContext) {
         super();
         this.resources = ctx.resources;
+        // O céu alocado ou enviado (antes do preparo do quadro).
+        this.offSky = ctx.events.on('resourceReady', (e) => {
+            if (e.payload.resource instanceof Sky) this.targetDirty = true;
+        });
+        const changed = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.targetDirty = true;
+            },
+        };
         this.transitions = {
             '*': {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.prepare(c);
+                        // Nada por quadro: só o que um evento marcou (ou o céu passou a iluminar as superfícies).
+                        const sky = c.bound.slots.sky.resource as Sky;
+                        if (sky.lightsSurfaces !== this.active) this.targetDirty = true;
+                        if (this.targetDirty) this.prepare(c);
                     },
                 },
-                slotsResolved: 'ignore',
-                slotChanged: 'ignore',
-                slotLost: 'ignore',
+                slotsResolved: changed,
+                slotChanged: changed,
+                slotLost: changed,
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
             },
         };
+    }
+
+    /** Solta a escuta do céu. */
+    override dispose(): void {
+        this.offSky();
+        super.dispose();
     }
 
     /** O céu e o chão médios, num grupo. */
@@ -73,14 +96,18 @@ export class SkyAmbientFlow extends Flow<SkyAmbientSlots, 'idle'> {
         });
     }
 
+    /** O alvo alocado e ligado (quando o céu ilumina as superfícies) e o pipeline pedido na primeira vez. */
     private prepare(c: Ctx): void {
         const sky = c.bound.slots.sky.resource as Sky;
         this.active = sky.lightsSurfaces;
+        this.targetDirty = false;
         if (!this.active) return;
         this.resources.ensureAllocated(sky, 'ambient');
         const view = c.bound.slots.sky.textureViewOf('ambient');
         if (view === undefined) {
+            // Ainda sem o alvo: fica por fazer.
             this.active = false;
+            this.targetDirty = true;
             return;
         }
         if (view !== this.view) {

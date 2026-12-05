@@ -61,6 +61,61 @@ class TestFlow<TSlots extends typeof freeSlots | typeof camSlots> extends Flow<T
     }
 }
 
+/**
+ * Flow de teste com espera e leitura: pede a espera ao resolver os slots, lê a câmera quando ela vence e guarda o que
+ * chegou (o estado só muda pela tabela).
+ */
+class WaitingFlow extends Flow<typeof camSlots, 'waiting' | 'reading' | 'done'> {
+    readonly type = 'Waiting';
+    readonly slots = camSlots;
+    readonly seen: string[] = [];
+    delivered: { descId: string; record: Record<string, unknown> | undefined } | undefined;
+    protected readonly initialState = 'waiting' as const;
+    protected readonly transitions: FlowTransitions<
+        'waiting' | 'reading' | 'done',
+        TransitionContext<typeof camSlots>
+    > = {
+        '*': {
+            slotsResolved: {
+                to: 'waiting',
+                run: (_e, c) => {
+                    c.timer(this.frames);
+                },
+            },
+            slotLost: 'ignore',
+            pipelinesCompiled: 'ignore',
+            bindGroupReplaced: 'ignore',
+        },
+        waiting: {
+            timerElapsed: {
+                to: 'reading',
+                run: (_e, c) => {
+                    this.seen.push('timerElapsed');
+                    c.read(c.bound.slots.cam.resource, 'cam');
+                },
+            },
+        },
+        reading: {
+            readDelivered: {
+                to: 'done',
+                run: (e) => {
+                    if (e.type !== 'readDelivered') return;
+                    this.seen.push('readDelivered');
+                    this.delivered = { descId: e.descId, record: e.record };
+                },
+            },
+        },
+    };
+
+    constructor(private readonly frames: number) {
+        super();
+    }
+
+    dispatch(): void {
+        // Sem gravação: só a tabela.
+    }
+}
+
 async function scene() {
     const s = await probeScene();
     const sequence: string[] = [];
@@ -127,6 +182,54 @@ describe('Integração — ciclo de vida dos Flows', () => {
         s.add('Xf', 'transform');
         s.add('Fwd', 'forward');
         expect(s.frame()).toEqual(['Phys', 'Xf', 'Shdw', 'Fwd', 'Post', 'UI']);
+    });
+});
+
+describe('Integração — a espera e a leitura de volta pela tabela de transições', () => {
+    async function waiting(frames: number) {
+        const s = await probeScene();
+        // O núcleo de contagem não lê de volta: a leitura devolve o staging zerado.
+        s.counting.core.readback = () => Promise.resolve(new ArrayBuffer(64));
+        const cam = new ProbeCam();
+        s.scene.world.insert(cam);
+        const registration = s.scene.flows.register(() => new WaitingFlow(frames), {
+            type: 'Waiting',
+            phase: 'forward',
+        });
+        return { ...s, cam, registration, flow: registration.flow! };
+    }
+
+    it('`ctx.timer(n)`: `timerElapsed` chega n quadros do relógio da cena depois, uma vez', async () => {
+        const s = await waiting(3);
+        // Pedida antes do primeiro quadro: vence no terceiro.
+        s.frame();
+        s.frame();
+        expect(s.flow.state).toBe('waiting');
+        expect(s.flow.seen).toEqual([]);
+        s.frame();
+        expect(s.flow.seen).toEqual(['timerElapsed']);
+        expect(s.flow.state).toBe('reading');
+        for (let i = 0; i < 8; i++) s.frame();
+        expect(s.flow.seen.filter((e) => e === 'timerElapsed')).toHaveLength(1);
+    });
+
+    it('`ctx.read`: a leitura chega como `readDelivered`, com o descritor pedido', async () => {
+        const s = await waiting(1);
+        for (let i = 0; i < 3; i++) s.frame();
+        expect(s.flow.state).toBe('reading');
+        await vi.waitFor(() => {
+            expect(s.flow.state).toBe('done');
+        });
+        expect(s.flow.seen).toEqual(['timerElapsed', 'readDelivered']);
+        expect(s.flow.delivered?.descId).toBe('cam');
+    });
+
+    it('Flow descartado com a espera pendente: nada é entregue', async () => {
+        const s = await waiting(2);
+        s.frame();
+        s.scene.flows.unregister(s.registration);
+        for (let i = 0; i < 6; i++) s.frame();
+        expect(s.flow.seen).toEqual([]);
     });
 });
 

@@ -1,5 +1,13 @@
-import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
+import { lightStateSlot } from '../scene/lightState/shaders';
+import { Time } from '../../scene/time/Time';
 import type {
+    BindingSource,
+    BoundFlow,
+    PreparedCompute,
+    TransitionContext,
+} from '../../scene/flows/FlowBinding';
+import type {
+    AnyBufferSpec,
     EngineCore,
     Frame,
     IndirectBufferSpec,
@@ -25,7 +33,6 @@ import {
 import { WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import type { WgslResource } from '../../scene/shaders/WgslResource';
-import { Time } from '../../scene/time/Time';
 import type { World } from '../../scene/world/World';
 import { RayScene } from '../raytrace/RayScene';
 import { wordBuffer } from '../gpu/compute/schemas';
@@ -36,7 +43,6 @@ import { CameraInstanceSchema, CameraRecordSchema } from '../scene/flows/CameraS
 import { Light } from '../scene/Light';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import { Transform } from '../scene/Transform';
-import { pcgHash } from '../math/random';
 import { GlobalIllumination } from './GlobalIllumination';
 import { Caustics } from './caustics/Caustics';
 import {
@@ -45,16 +51,23 @@ import {
     GI_CACHE_DATA,
     GI_CACHE_RAYS,
     GI_CACHE_WORDS,
+    GI_EMITTER_POINTS,
+    GI_REFLECTED_POINTS,
     GI_GRID,
     GI_IRRADIANCE_TEXELS,
+    GI_KEPT_HEAD,
+    GI_KEPT_RAY,
     GI_MAX_PROBES,
+    GI_SCREEN_KEPT,
     GI_SCREEN_TILE_MIN,
     GI_VISIBILITY_TEXELS,
     GiScreenFilterStepSchema,
+    giEmitterPoints,
 } from './schemas';
 import {
     giCache,
     giCacheTrace,
+    giEmittersBuild,
     giProbeAtlas,
     giProbeBlend,
     giProbeClassify,
@@ -68,6 +81,7 @@ import {
     giProbesSlot,
     giChange,
     giChangeSlot,
+    giFrame,
     giWaveDirect,
     giWaveThrough,
 } from './shaders';
@@ -76,12 +90,12 @@ import {
 export interface ProbeSlots extends SlotMap {
     /** A iluminação global da cena. */
     readonly gi: SingletonSlot<false>;
+    /** O relógio da cena (a base da contagem de quadros da série das sondas). */
+    readonly time: SingletonSlot<false>;
     /** A estrutura de raios (os raios das sondas). */
     readonly rays: SingletonSlot<false>;
     /** A câmera ativa (o centro das cascatas). */
     readonly camera: SingletonSlot<true>;
-    /** O tempo simulado (a amostra de superfície dos materiais nos acertos). */
-    readonly time: SingletonSlot<true>;
     /** As matrizes das câmeras (o slot da câmera ativa, para a coleta final na tela). */
     readonly cameras: PoolSlot<true>;
     /** As transformações (a da câmera ativa não conta como mudança da cena para o cache). */
@@ -98,6 +112,8 @@ export interface ProbeSlots extends SlotMap {
      * série — o Flow só passa o envio dos pools do quadro.
      */
     readonly giChange: ChannelSlot<false>;
+    /** O estado das fontes da cena (spec 042): a mudança das luzes, lida pelo kernel da mudança. */
+    readonly lightState: ChannelSlot<false>;
     /** As cáusticas (spec 034): com elas ativas, as sondas não leem o especular direto de vidro e metal liso. */
     readonly caustics: SingletonSlot<true>;
     /** O espaço de trabalho das sondas: raios, gerações, radiância, visibilidade, a coleta de tela, a onda (spec 039). */
@@ -141,8 +157,15 @@ const CACHE_BLEND = compute('gi_cache_blend', giCache, 'gi_cache_blend_main');
 const CHANGE = compute('gi_change', giChange, 'gi_change_main');
 /** A palavra da fatia da mudança com os quadros que faltam da resposta (`gi_change_main`). */
 const GI_CHANGE_RESPONSE_WORD = 4;
+const CHANGE_RESPONSE_AT = 4 * GI_CHANGE_RESPONSE_WORD;
 /** Onde a resposta entra no uniforme: `gi.bounces.z`. */
 const BOUNCES_Z_OFFSET = GlobalIllumination.schema.offsetOf('bounces') + 8;
+/**
+ * A palavra da fatia da mudança com os quadros que faltam da resposta e a marca da cena mudando, e onde ela entra no
+ * uniforme (`gi.counts.z`): nesses quadros as sondas de tela medem a mudança pelos raios guardados (spec 042).
+ */
+const CHANGE_LIGHT_AT = 4 * 5;
+const COUNTS_Z_OFFSET = GlobalIllumination.schema.offsetOf('counts') + 8;
 const FIXED = [
     BLEND_IRRADIANCE,
     BLEND_VISIBILITY,
@@ -161,6 +184,12 @@ const FIXED = [
     CHANGE,
 ];
 const CHANGE_INDEX = FIXED.indexOf(CHANGE);
+/** O kernel do registro do quadro: em volta da origem (sem câmera) e com a câmera ativa (preparado quando há uma). */
+const FRAME_ORIGIN = compute('gi_frame', giFrame.origin, 'gi_frame_origin_main');
+const FRAME_CAMERA = compute('gi_frame:camera', giFrame.camera, 'gi_frame_camera_main');
+/** Os bytes do registro e onde entra a contagem de quadros da série das sondas (`rays.y`). */
+const FRAME_BYTES = GlobalIllumination.schema.stride;
+const RAYS_Y_OFFSET = GlobalIllumination.schema.offsetOf('rays') + 4;
 /** vec4f por sonda de tela no histórico além das gerações (posição, normal, estado da resposta). */
 const SCREEN_HISTORY_FIXED = 3;
 /**
@@ -182,6 +211,26 @@ const WAVE_THROUGH = compute('gi_wave_through', giWaveThrough, 'gi_wave_through_
 /** Os raios do cache de irradiância nas superfícies (T059): o acerto na onda e a luz que volta. */
 const CACHE_HIT = compute('gi_cache_hit', giCacheTrace, 'gi_cache_hit_main');
 const CACHE_TRACE = compute('gi_cache_trace', giCacheTrace, 'gi_cache_trace_main');
+/**
+ * As superfícies emissoras (spec 042, R9): os pontos sorteados nelas, na onda entre os raios do cache e os das sondas de
+ * tela, e — depois do material — os pontos de luz do quadro (os que emitem, juntos no começo da faixa).
+ */
+const EMITTER_POINTS = compute('gi_emitter_points', giEmittersBuild, 'emitters_points_main');
+const EMITTER_LIGHTS = compute('gi_emitter_lights', giEmittersBuild, 'emitters_lights_main');
+/** Os pontos de luz refletida (spec 042): o primeiro acerto dos raios lançados das fontes, nos últimos da faixa. */
+const EMITTER_REFLECTED = compute(
+    'gi_emitter_reflected',
+    giEmittersBuild,
+    'emitters_reflected_main',
+);
+/** Os de então (com uma luz mudando): os raios de um quadro anterior, lançados das fontes como estão agora. */
+const EMITTER_THEN = compute('gi_emitter_then', giEmittersBuild, 'emitters_then_main');
+/**
+ * Os acertos guardados das sondas de tela (spec 042), com uma luz mudando e a cena parada: de volta na onda, sem traçar,
+ * e — depois da luz direta de agora neles — a mudança da irradiância de cada sonda.
+ */
+const SCREEN_KEPT_HIT = compute('gi_screen_kept_hit', giScreenTrace, 'gi_screen_kept_hit_main');
+const SCREEN_RELIGHT = compute('gi_screen_relight', giScreenTrace, 'gi_screen_relight_main');
 const TRACES = [
     PROBE_HIT,
     PROBE_TRACE,
@@ -191,6 +240,12 @@ const TRACES = [
     WAVE_THROUGH,
     CACHE_HIT,
     CACHE_TRACE,
+    EMITTER_POINTS,
+    EMITTER_LIGHTS,
+    SCREEN_KEPT_HIT,
+    SCREEN_RELIGHT,
+    EMITTER_REFLECTED,
+    EMITTER_THEN,
 ];
 
 /** Os passes do filtro à-trous das sondas de tela (T054): passo em ladrilhos; ida e volta entre as duas metades. */
@@ -207,9 +262,10 @@ const VIEW_BIAS = 0.3;
  * pools da estrutura, as matrizes das câmeras, o trabalho e o histórico da tela, a onda e as contagens dela); a luz
  * direta nos acertos é um kernel à parte (`gi_wave_direct_main`: as luzes, a estrutura, a onda e a saída, mais os
  * contribuintes da luz), e os que somam os rebatimentos não ligam nenhum deles (spec 034 T078). Os contribuintes de
- * cada cena (volumes, cáusticas) a C2 confere na preparação contra o que o adaptador concede.
+ * cada cena (volumes, cáusticas) a C2 confere na preparação contra o que o adaptador concede. Mais os acertos guardados
+ * das sondas de tela (spec 042), que o acerto grava.
  */
-const STORAGE_BINDINGS_NEEDED = 7;
+const STORAGE_BINDINGS_NEEDED = 8;
 
 /** Tamanhos dos buffers privados (outros = buffers novos e religados). */
 interface Sizes {
@@ -221,6 +277,8 @@ interface Sizes {
     readonly tilesX: number;
     readonly tilesY: number;
     readonly screenRays: number;
+    /** Raios de cada sonda de tela com o acerto guardado (spec 042). */
+    readonly kept: number;
     /** Pixels por lado do ladrilho no alvo atual. */
     readonly tile: number;
     /** Refinamento das texturas das sondas de tela (2 com as sondas extras a meio ladrilho, 1 sem) e vagas das extras. */
@@ -239,6 +297,7 @@ interface Buffers {
     readonly radiance: StorageBufferSpec;
     readonly visibility: StorageBufferSpec;
     readonly screenWork: StorageBufferSpec;
+    readonly screenKept: StorageBufferSpec;
     readonly waveDirect: StorageBufferSpec;
     readonly waveScatter: StorageBufferSpec;
     readonly hysteresis: StorageBufferSpec;
@@ -260,32 +319,61 @@ export function screenTile(authored: number, height: number): number {
     return Math.max(GI_SCREEN_TILE_MIN, authored * scale);
 }
 
-/** Gerador determinístico (hash PCG) em [0, 1). */
-const random = (seed: number): number => pcgHash(seed >>> 0) / 4294967296;
+/** O lugar do kernel da luz direta em `TRACES` (o único com os orçamentos do transporte nas constantes). */
+const WAVE_DIRECT_INDEX = TRACES.indexOf(WAVE_DIRECT);
+/** Os nomes dos kernels fixos, na ordem de `FIXED` (os dos raios são do estágio: `traceIds`). */
+const FIXED_IDS: readonly string[] = FIXED.map((d) => d.id);
 
-/** Rotação aleatória (uniforme, de um quatérnio de Shoemake) do quadro `n`: as três linhas. */
-function frameRotation(n: number): number[][] {
-    const u1 = random(n * 3 + 1);
-    const u2 = random(n * 3 + 2) * 2 * Math.PI;
-    const u3 = random(n * 3 + 3) * 2 * Math.PI;
-    const a = Math.sqrt(1 - u1);
-    const b = Math.sqrt(u1);
-    const [x, y, z, w] = [a * Math.sin(u2), a * Math.cos(u2), b * Math.sin(u3), b * Math.cos(u3)];
-    return [
-        [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 0],
-        [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0],
-        [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), 0],
-    ];
+/**
+ * As invocações de cada passe das sondas, montadas com os tamanhos (nada disso é refeito por quadro). Os pipelines não
+ * ficam guardados: o motor não avisa quando um perde as fontes ou é trocado, então o `dispatch` os busca pelo nome e
+ * confere a prontidão a cada quadro.
+ */
+interface ProbePlan {
+    /** Há câmera ativa: o kernel do registro do quadro com ela (quando pronto; senão o da origem). */
+    readonly camera: boolean;
+    /** O registro do quadro (escrito pelo kernel) e o uniforme para onde ele é copiado. */
+    readonly record: AnyBufferSpec;
+    readonly target: AnyBufferSpec;
+    readonly adaptive: boolean;
+    readonly tiles: number;
+    readonly cache: boolean;
+    readonly hit: number;
+    readonly adapt: number;
+    readonly probes: number;
+    readonly screenRays: number;
+    /** Os raios guardados das sondas de tela (as dos ladrilhos e as vagas das extras). */
+    readonly keptRays: number;
+    readonly cacheRays: number;
+    /** Os pontos de luz do quadro: os das superfícies emissoras e os de luz refletida (0 sem nenhum). */
+    readonly emitterPoints: number;
+    /** Deles, os de luz refletida (os últimos). */
+    readonly reflectedPoints: number;
+    readonly through: number;
+    readonly direct: number;
+    readonly worldRays: number;
+    readonly updated: number;
+    readonly irradiance: number;
+    readonly visibility: number;
+    readonly atlasIrradiance: number;
+    readonly atlasVisibility: number;
+    readonly all: number;
+    readonly cacheBudget: number;
+    readonly filterOffsets: readonly number[];
 }
 
 /**
- * ProbeFlow — as sondas da iluminação global (spec 033, R2/R5/R6). A cada quadro: as cascatas centradas na câmera
- * (endereçamento circular), a fração das sondas atualizada (em rodízio) e a rotação dos raios; grava num passe os raios
- * das sondas pela estrutura de raios (acertos sombreados com o material da entidade, a luz direta com raio de sombra e
- * o rebatimento anterior; os que escapam leem o ambiente), o acúmulo nos mapas (irradiância de cada rebatimento,
- * radiância especular, visibilidade) com histerese, o estado das sondas (dentro da geometria, relocação) e a cópia para
- * os atlas filtrados que o desenho lê. Os materiais por função da cena são compostos no kernel dos raios; uma mudança
- * no conjunto prepara um kernel novo, que entra quando compila. Fase `shadow` (depois da estrutura de raios e do céu).
+ * ProbeFlow — as sondas da iluminação global (spec 033, R2/R5/R6). A cada quadro: o registro dos parâmetros montado na
+ * GPU (`gi_frame.wgsl`: as cascatas centradas na câmera ativa, com endereçamento circular, a fração das sondas
+ * atualizada em rodízio, a rotação dos raios e o tempo) e copiado para o uniforme; num passe, os raios das sondas pela
+ * estrutura de raios (acertos sombreados com o material da entidade, a luz direta com raio de sombra e o rebatimento
+ * anterior; os que escapam leem o ambiente), o acúmulo nos mapas (irradiância de cada rebatimento, radiância
+ * especular, visibilidade) com histerese, o estado das sondas (dentro da geometria, relocação) e a cópia para os atlas
+ * filtrados que o desenho lê. Nada é calculado na CPU por quadro (spec 042): os tamanhos, as ligações, o que vem da
+ * cena nos parâmetros e as invocações de cada passe só são refeitos quando um evento marca o estágio; por quadro, a CPU
+ * só repassa a contagem de quadros da série das sondas (as sementes; a série a guarda na CPU). Os materiais por função
+ * da cena são compostos no kernel dos raios; uma mudança no conjunto prepara um kernel novo, que entra quando compila.
+ * Fase `shadow` (depois da estrutura de raios e do céu).
  */
 export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     readonly type = 'ProbeFlow';
@@ -306,6 +394,8 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     /** Os passes do filtro à-trous das sondas de tela (T054): o passo e as metades por região, por offset dinâmico. */
     private readonly filterSteps: PerStepUniforms;
     private materialRevision = -1;
+    /** As instâncias de material que pode emitir da estrutura de raios com que os parâmetros foram escritos. */
+    private emitters = 0;
     /** Revisão já anunciada pronta (`globalIlluminationReady`). */
     private announcedRevision = -1;
     private active = false;
@@ -315,11 +405,40 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
      */
     private sceneChanged = false;
     private cameraTransform: number | undefined;
-    /** Deixa de ouvir os envios dos pools (no descarte). */
-    private readonly stopWatching: () => void;
     /** Coleta final na tela no quadro (ligada, com câmera e com o canvas). */
     private screenActive = false;
     private unsupported = false;
+    /**
+     * Os tamanhos, as ligações, o que vem da cena nos parâmetros e o plano do despacho esperam ser refeitos: só os
+     * eventos os marcam (a iluminação global, as cáusticas ou a estrutura de raios enviadas, a tela, os slots, um
+     * pipeline pronto, um recurso que entra ou sai) — e a cena mudada pela CPU ou a revisão dos materiais, vistas por
+     * comparação; o que ainda não está pronto os mantém marcados.
+     */
+    private setupDirty = true;
+    /** O que foi escrito nos parâmetros: o texto do registro e a marca da cena mudada. */
+    private written = '';
+    private writtenChanged = false;
+    /** O uniforme do que vem da cena, o dos shaders e o que já recebeu valores (antes do primeiro registro do kernel). */
+    private inputs: AnyBufferSpec | undefined;
+    private seeded: AnyBufferSpec | undefined;
+    /** A contagem de quadros da série das sondas, repassada à GPU (4 bytes; a série a guarda na CPU). */
+    private readonly frameWord = new Uint32Array(1);
+    /** A base da contagem da série escrita nos parâmetros (`undefined`: por escrever). */
+    private writtenBase: number | undefined;
+    /** O que o `dispatch` grava. */
+    private plan: ProbePlan | undefined;
+    private cameraPrepared = false;
+    /** Os kernels dos raios e os fixos prontos no quadro (buscados pelo nome a cada `dispatch`). */
+    private readonly tracesNow: PreparedCompute[] = [];
+    /**
+     * Os nomes dos kernels dos raios, na ordem de `TRACES`: o da luz direta leva no nome os orçamentos do transporte com
+     * que foi preparado (spec 042, T068).
+     */
+    private traceIds: string[] = TRACES.map((d) => d.id);
+    private budgetKey = '';
+    private readonly fixedNow: PreparedCompute[] = [];
+    /** Os cancelamentos das escutas do barramento. */
+    private readonly offs: readonly (() => void)[];
 
     constructor(ctx: FlowContext) {
         super();
@@ -327,23 +446,48 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
             gi: slot.singleton(GlobalIllumination.schema),
+            time: slot.singleton(Time.schema),
             rays: slot.singleton(RayScene.schema),
             camera: slot.singleton(Camera.schema, { optional: true }),
-            time: slot.singleton(Time.schema, { optional: true }),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
             transforms: slot.pool(Transform.schema.name, { optional: true }),
             ...giScreenHistorySlot,
             ...giProbesSlot,
             ...giChangeSlot,
+            ...lightStateSlot,
             caustics: slot.singleton(Caustics.schema, { optional: true }),
             work: slot.work(() => work),
         };
         this.world = ctx.world;
         this.events = ctx.events;
-        // O que a CPU muda na cena (o envio dos pools): o cache de irradiância recomeça a acompanhar (T059).
-        this.stopWatching = ctx.events.on('poolWritten', (e) => {
-            if (this.sceneWrite(e.poolKey, e.ranges)) this.sceneChanged = true;
-        });
+        this.offs = [
+            // O que a CPU muda na cena (o envio dos pools): o cache de irradiância recomeça a acompanhar (T059).
+            ctx.events.on('poolWritten', (e) => {
+                if (this.sceneWrite(e.poolKey, e.ranges)) this.sceneChanged = true;
+            }),
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (
+                    r instanceof GlobalIllumination
+                    || r instanceof Caustics
+                    || r instanceof RayScene
+                )
+                    this.setupDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', () => {
+                this.setupDirty = true;
+            }),
+            // A tela: os ladrilhos das sondas de tela.
+            ctx.events.on('canvasReconfigured', () => {
+                this.setupDirty = true;
+            }),
+        ];
+        const changed = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.setupDirty = true;
+            },
+        };
         this.resources = ctx.resources;
         work.use({ descriptors: () => this.bufferDescriptors() });
         this.wave = new RayWave(this.work, 'gi');
@@ -357,17 +501,49 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.prepare(c);
+                        // Nada por quadro: só com um evento, com a cena mudada pela CPU (a marca dos envios dos pools,
+                        // que vale um quadro) ou com outra revisão dos materiais.
+                        const s = c.bound.slots;
+                        const changed = this.sceneChanged;
+                        this.sceneChanged = false;
+                        const rays = s.rays.resource as RayScene;
+                        if (
+                            changed !== this.writtenChanged
+                            || rays.materialRevision !== this.materialRevision
+                            || rays.data.emitterCount !== this.emitters
+                        )
+                            this.setupDirty = true;
+                        // O registro inteiro reescrito: a base da contagem vai de novo.
+                        if (this.setupDirty) this.writtenBase = undefined;
+                        if (this.setupDirty) this.prepare(c, changed);
+                        // A contagem de quadros da série das sondas (as sementes, o rodízio e a rotação saem dela na
+                        // GPU) é o relógio da cena menos o quadro em que ela começou a contar: a base só é reescrita
+                        // quando a série quebra ou fica um quadro sem gravar.
+                        if (this.active && this.inputs !== undefined) {
+                            const base =
+                                ((s.time.resource as Time).frame - s.giProbes.frames) >>> 0;
+                            if (base !== this.writtenBase) {
+                                this.writtenBase = base;
+                                this.frameWord[0] = base;
+                                this.resources.writeNow(
+                                    s.gi.resource,
+                                    'params',
+                                    this.frameWord,
+                                    RAYS_Y_OFFSET,
+                                );
+                            }
+                        }
                     },
                 },
-                slotsResolved: 'ignore',
-                slotChanged: 'ignore',
-                slotLost: 'ignore',
-                pipelinesCompiled: 'ignore',
+                slotsResolved: changed,
+                slotChanged: changed,
+                slotLost: changed,
+                // Um pipeline pronto: o plano do despacho o inclui.
+                pipelinesCompiled: changed,
                 pipelineRejected: 'ignore',
                 bindGroupReplaced: 'ignore',
-                // Pools realocados (a arena da GPU que se move, T060i): a C2 religa.
-                poolReallocated: 'ignore',
+                // Pools realocados (a arena da GPU que se move, T060i): a C2 religa; o slot da câmera pode ser outro.
+                poolReallocated: changed,
             },
         };
     }
@@ -377,73 +553,61 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
      * acúmulo das sondas de tela, num passe.
      */
     dispatch(frame: Frame, bound: BoundFlow<ProbeSlots>): void {
-        if (!this.active || this.buffers === undefined) return;
-        const traces = TRACES.map((d) => bound.pipelines.get(d.id));
-        const fixed = FIXED.map((d) => bound.pipelines.get(d.id));
-        if (
-            [...traces, ...fixed].some((p) => p?.role !== 'compute' || !p.ready)
-            || !this.wave.ready(bound)
-        )
+        const plan = this.plan;
+        const buffers = this.buffers;
+        if (!this.active || plan === undefined || buffers === undefined) return;
+        if (!this.wave.ready(bound)) return;
+        const traces = this.tracesNow;
+        const fixed = this.fixedNow;
+        if (!this.resolve(bound, this.traceIds, traces) || !this.resolve(bound, FIXED_IDS, fixed))
             return;
-        const {
-            updated,
-            rays,
-            tilesX,
-            tilesY,
-            screenRays,
-            adaptive,
-            cacheBudget,
-            cacheRays,
-            probes: all,
-        } = this.buffers.sizes;
-        const tiles = this.screenActive ? tilesX * tilesY : 0;
-        // O cache de irradiância nas superfícies só serve aos raios das sondas de tela (T059).
-        const cacheRayCount = tiles > 0 ? cacheBudget * cacheRays : 0;
-        // As sondas de tela: as dos ladrilhos e as vagas das extras (T058).
-        const probes = tiles > 0 ? tiles + adaptive : 0;
-        const args = this.buffers.screenArgs;
-        const run = (
-            pass: Parameters<Parameters<Frame['compute']>[1]>[0],
-            k: number,
-            count: number,
-            size: number,
-        ): void => {
-            const p = k < 0 ? traces[-k - 1] : fixed[k];
-            if (p?.role !== 'compute' || count === 0) return;
+        // Com a câmera, o kernel do registro com ela assim que compila; até lá (e sem câmera), o da origem.
+        const withCamera = plan.camera ? bound.pipelines.get(FRAME_CAMERA.id) : undefined;
+        const frameKernel =
+            withCamera?.role === 'compute' && withCamera.ready
+                ? withCamera
+                : bound.pipelines.get(FRAME_ORIGIN.id);
+        if (frameKernel?.role !== 'compute' || !frameKernel.ready) return;
+        const W = WORKGROUP_SIZE.value;
+        const args = buffers.screenArgs;
+        type Pass = Parameters<Parameters<Frame['compute']>[1]>[0];
+        const run = (pass: Pass, p: PreparedCompute, count: number): void => {
+            if (count === 0) return;
             pass.bind.setPipeline(p.spec);
             p.bindTo(pass.bind);
-            pass.dispatch.invocations(count, size);
+            pass.dispatch.invocations(count, W);
         };
         // Com as sondas extras, os passes das sondas de tela despacham pelos argumentos que a GPU gravou (as dos
         // ladrilhos e as extras ocupadas: `at` 0 por sonda, 16 por raio); sem elas, direto.
-        const screen = (
-            pass: Parameters<Parameters<Frame['compute']>[1]>[0],
-            k: number,
-            count: number,
-            at: 0 | 16,
-        ): void => {
-            if (adaptive === 0) {
-                run(pass, k, count, W);
+        const screen = (pass: Pass, p: PreparedCompute, count: number, at: 0 | 16): void => {
+            if (!plan.adaptive) {
+                run(pass, p, count);
                 return;
             }
-            const p = k < 0 ? traces[-k - 1] : fixed[k];
-            if (p?.role !== 'compute' || count === 0) return;
+            if (count === 0) return;
             pass.bind.setPipeline(p.spec);
             p.bindTo(pass.bind);
             pass.dispatch.workgroupsIndirect(args, at);
         };
-        const W = WORKGROUP_SIZE.value;
+        // O registro do quadro (as cascatas pela câmera, o rodízio, a rotação, o tempo) e a cópia dele para o uniforme
+        // que os shaders leem.
+        frame.compute('ProbeFlow.frame', (pass) => {
+            pass.bind.setPipeline(frameKernel.spec);
+            frameKernel.bindTo(pass.bind);
+            pass.dispatch.workgroups(1);
+        });
+        frame.copy(plan.record, plan.target, FRAME_BYTES);
         // As vagas das sondas extras ocupadas contam do zero a cada quadro (estado do quadro, não entre quadros).
-        frame.clear(this.buffers.screenAdaptCount);
+        frame.clear(buffers.screenAdaptCount);
         // A lista das células do cache do quadro (a contagem na palavra 0).
-        if (cacheRayCount > 0) frame.clear(this.buffers.cacheList);
+        if (plan.cache) frame.clear(buffers.cacheList);
         // A luz ou a cena que mudou, contra a série (T060e): os quadros que faltam da resposta vão da fatia do quadro para
-        // `gi.bounces.z`, que os acúmulos leem (o uniforme do quadro já enviado; a cópia vem depois na ordem da GPU).
+        // `gi.bounces.z`, que os acúmulos leem (depois do registro do quadro, na ordem da GPU).
         const change = bound.slots.giChange.buffer(0);
-        const params = bound.slots.gi.bufferOf('params');
-        if (change !== undefined && params !== undefined) {
-            frame.compute('ProbeFlow.change', (pass) => run(pass, CHANGE_INDEX, W, W));
-            frame.copy(change, params, 4, 4 * GI_CHANGE_RESPONSE_WORD, BOUNCES_Z_OFFSET);
+        if (change !== undefined) {
+            frame.compute('ProbeFlow.change', (pass) => run(pass, fixed[CHANGE_INDEX]!, W));
+            frame.copy(change, plan.target, 4, CHANGE_RESPONSE_AT, BOUNCES_Z_OFFSET);
+            frame.copy(change, plan.target, 4, CHANGE_LIGHT_AT, COUNTS_Z_OFFSET);
         }
         // Um passe por etapa (os tempos por etapa na tabela da C2: o traçado, o sombreamento dos acertos, a luz direta,
         // o acúmulo, os atlas e as sondas de tela).
@@ -453,78 +617,167 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             // material por classe e a luz direta de todos.
             this.wave.reset(pass, bound);
             // (As vagas das extras começam vazias: os grupos parciais dos despachos indiretos passam por elas.)
-            run(pass, -1, updated * rays + probes, W);
+            run(pass, traces[0]!, plan.hit);
         });
         frame.compute('ProbeFlow.guide', (pass) => {
             // As sondas extras nas posições a meio ladrilho das dobras côncavas e os argumentos dos despachos (T058).
-            if (adaptive > 0 && tiles > 0) {
-                run(pass, 10, 3 * tiles, W);
-                run(pass, 11, 1, W);
-            }
+            run(pass, fixed[10]!, plan.adapt);
+            run(pass, fixed[11]!, plan.adapt === 0 ? 0 : 1);
             // As direções da amostragem mista (cosseno + guia pela sonda do mundo) das sondas colocadas (T051).
-            screen(pass, 9, probes, 0);
+            screen(pass, fixed[9]!, plan.probes, 0);
             // As células do cache usadas há pouco, em rodízio pelo orçamento (T059).
-            if (cacheRayCount > 0) run(pass, 12, GI_CACHE_CELLS, W);
+            if (plan.cache) run(pass, fixed[12]!, GI_CACHE_CELLS);
         });
         frame.compute('ProbeFlow.screenTrace', (pass) => {
-            screen(pass, -3, probes * screenRays, 16);
+            // Os acertos guardados de volta na onda (com uma luz mudando; senão o kernel sai), antes dos acertos novos,
+            // que gravam por cima deles (spec 042).
+            run(pass, traces[10]!, plan.keptRays);
+            screen(pass, traces[2]!, plan.screenRays, 16);
             // Os raios do cache, na onda entre os das sondas do mundo e os de tela (as vagas vazias das extras ficam no
             // fim, acima dos registros gravados: a separação por classe lê todos os abaixo).
-            run(pass, -7, cacheRayCount, W);
+            run(pass, traces[6]!, plan.cacheRays);
+            // Os pontos sorteados nas superfícies emissoras, depois dos raios do cache (spec 042, R9).
+            run(pass, traces[8]!, plan.emitterPoints - plan.reflectedPoints);
+            // Os pontos de luz refletida, depois deles: o primeiro acerto dos raios lançados das fontes.
+            run(pass, traces[12]!, plan.reflectedPoints);
+            // Os de então (com uma luz mudando; senão o kernel sai).
+            run(pass, traces[13]!, plan.reflectedPoints);
         });
         frame.compute('ProbeFlow.through', (pass) => {
             // A transmitância da água no trecho de cada raio (os acertos gravaram o trecho), num passo de grade.
-            run(pass, -6, updated * rays + probes * screenRays + cacheRayCount, W);
+            run(pass, traces[5]!, plan.through);
         });
         frame.compute('ProbeFlow.shade', (pass) => {
             this.wave.shade(pass, bound);
         });
         frame.compute('ProbeFlow.direct', (pass) => {
+            // Os pontos de luz do quadro (a emissão que o material deu em cada ponto; os que emitem, juntos no começo
+            // da faixa), num grupo só.
+            if (plan.emitterPoints > 0) {
+                const lights = traces[9]!;
+                pass.bind.setPipeline(lights.spec);
+                lights.bindTo(pass.bind);
+                pass.dispatch.workgroups(1);
+            }
             // A luz direta com uma invocação por raio (os raios de sombra: o trabalho que mais pede invocações em voo;
             // passo de grade até os registros gravados).
-            run(pass, -5, updated * rays + tiles * screenRays + cacheRayCount, W);
-            run(pass, -2, updated * rays, W);
+            run(pass, traces[4]!, plan.direct);
+            run(pass, traces[1]!, plan.worldRays);
         });
         frame.compute('ProbeFlow.blend', (pass) => {
             // A histerese por sonda antes do acúmulo: todos os texels da sonda leem a mesma (T049).
-            run(pass, 8, updated, W);
-            run(pass, 0, updated * GI_IRRADIANCE_TEXELS * GI_IRRADIANCE_TEXELS, W);
-            run(pass, 1, updated * GI_VISIBILITY_TEXELS * GI_VISIBILITY_TEXELS, W);
-            run(pass, 2, updated, W);
+            run(pass, fixed[8]!, plan.updated);
+            run(pass, fixed[0]!, plan.irradiance);
+            run(pass, fixed[1]!, plan.visibility);
+            run(pass, fixed[2]!, plan.updated);
         });
         frame.compute('ProbeFlow.atlas', (pass) => {
             // Os atlas de todas as sondas, a cada quadro (o produto do quadro; o estado é a série das sondas).
-            run(pass, 3, all * (GI_IRRADIANCE_TEXELS + 2) ** 2, W);
-            run(pass, 4, all * (GI_VISIBILITY_TEXELS + 2) ** 2, W);
-            run(pass, 5, all, W);
+            run(pass, fixed[3]!, plan.atlasIrradiance);
+            run(pass, fixed[4]!, plan.atlasVisibility);
+            run(pass, fixed[5]!, plan.all);
         });
         frame.compute('ProbeFlow.screen', (pass) => {
             // O cache de irradiância nas superfícies (T059): a luz dos raios das células e o acúmulo delas, antes dos
             // rebatimentos das sondas de tela, que o leem nos acertos fora da tela.
-            run(pass, -8, cacheRayCount, W);
-            if (cacheRayCount > 0) run(pass, 13, cacheBudget, W);
+            run(pass, traces[7]!, plan.cacheRays);
+            if (plan.cache) run(pass, fixed[13]!, plan.cacheBudget);
+            // A mudança da irradiância de cada sonda pelos acertos guardados, antes de a luz do quadro ser gravada por
+            // cima da guardada (spec 042).
+            run(pass, traces[11]!, plan.keptRays);
             // Os rebatimentos das sondas de tela leem as sondas do mundo já acumuladas no quadro.
-            screen(pass, -4, probes * screenRays, 16);
-            screen(pass, 6, probes, 0);
+            screen(pass, traces[3]!, plan.screenRays, 16);
+            screen(pass, fixed[6]!, plan.probes, 0);
             // O filtro à-trous em três passes (passos 1, 2 e 4), cada um na sua região do uniforme (T054).
-            const filter = fixed[7];
-            if (filter?.role === 'compute' && tiles > 0) {
+            if (plan.tiles > 0) {
+                const filter = fixed[7]!;
                 pass.bind.setPipeline(filter.spec);
-                FILTER_STEPS.forEach((_, k) => {
-                    filter.bindTo(pass.bind, { draw: [this.filterSteps.offset(k)] });
-                    if (adaptive === 0) pass.dispatch.invocations(probes, W);
+                for (const offset of plan.filterOffsets) {
+                    filter.bindTo(pass.bind, { draw: [offset] });
+                    if (!plan.adaptive) pass.dispatch.invocations(plan.probes, W);
                     else pass.dispatch.workgroupsIndirect(args, 0);
-                });
+                }
             }
         });
         // O acúmulo escreveu a fatia do quadro do histórico: o quadro seguinte a lê como a anterior (o canal gira).
-        if (tiles > 0) bound.slots.giScreenHistory.written();
+        if (plan.tiles > 0) bound.slots.giScreenHistory.written();
         bound.slots.giProbes.written();
         if (change !== undefined) bound.slots.giChange.written();
     }
 
+    /** Os pipelines de `ids` prontos agora, em `into` (na ordem); `false` se algum não está. */
+    private resolve(
+        bound: BoundFlow<ProbeSlots>,
+        ids: readonly string[],
+        into: PreparedCompute[],
+    ): boolean {
+        into.length = 0;
+        for (const id of ids) {
+            const p = bound.pipelines.get(id);
+            if (p?.role !== 'compute' || !p.ready) return false;
+            into.push(p);
+        }
+        return true;
+    }
+
+    /**
+     * O plano do despacho: as invocações de cada passe pelos tamanhos; `undefined` enquanto o registro do quadro não foi
+     * alocado.
+     */
+    private buildPlan(c: Ctx, sizes: Sizes, camera: boolean): ProbePlan | undefined {
+        const gi = c.bound.slots.gi.resource;
+        const record = this.resources.bufferOf(gi, 'frame');
+        const target = this.resources.bufferOf(gi, 'frameParams');
+        if (record === undefined || target === undefined) return undefined;
+        const {
+            updated,
+            rays,
+            tilesX,
+            tilesY,
+            screenRays,
+            kept,
+            adaptive,
+            cacheBudget,
+            cacheRays,
+        } = sizes;
+        const tiles = this.screenActive ? tilesX * tilesY : 0;
+        // O cache de irradiância nas superfícies só serve aos raios das sondas de tela (T059).
+        const cacheRayCount = tiles > 0 ? cacheBudget * cacheRays : 0;
+        // As sondas de tela: as dos ladrilhos e as vagas das extras (T058).
+        const probes = tiles > 0 ? tiles + adaptive : 0;
+        return {
+            camera,
+            record,
+            target,
+            adaptive: adaptive > 0,
+            tiles,
+            cache: cacheRayCount > 0,
+            hit: updated * rays + probes,
+            adapt: adaptive > 0 && tiles > 0 ? 3 * tiles : 0,
+            probes,
+            screenRays: probes * screenRays,
+            keptRays: probes * kept,
+            cacheRays: cacheRayCount,
+            emitterPoints: giEmitterPoints(this.emitters) + this.reflectedPoints(),
+            reflectedPoints: this.reflectedPoints(),
+            through: updated * rays + probes * (screenRays + kept) + cacheRayCount,
+            direct: updated * rays + tiles * (screenRays + kept) + cacheRayCount,
+            worldRays: updated * rays,
+            updated,
+            irradiance: updated * GI_IRRADIANCE_TEXELS * GI_IRRADIANCE_TEXELS,
+            visibility: updated * GI_VISIBILITY_TEXELS * GI_VISIBILITY_TEXELS,
+            atlasIrradiance: sizes.probes * (GI_IRRADIANCE_TEXELS + 2) ** 2,
+            atlasVisibility: sizes.probes * (GI_VISIBILITY_TEXELS + 2) ** 2,
+            all: sizes.probes,
+            cacheBudget,
+            filterOffsets: FILTER_STEPS.map((_, k) => this.filterSteps.offset(k)),
+        };
+    }
+
     override dispose(): void {
-        this.stopWatching();
+        for (const off of this.offs) off();
+        this.plan = undefined;
+        super.dispose();
     }
 
     private get core(): EngineCore {
@@ -556,22 +809,35 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             // raio, a direção e o peso da amostragem mista (T051), depois o mapa fino de cada ladrilho e o texel fino de
             // cada vaga das sondas extras (T058) — o histórico, de 3 + gerações vec4f por sonda, é o canal temporal
             // `GlobalIllumination.screenHistory`.
+            // Por último, a mudança da irradiância de cada geração da sonda medida nos acertos guardados (spec 042).
             wordBuffer(
                 'gi_probes:screenWork',
-                (this.screenProbes(sizes) * (2 + sizes.bounces + sizes.screenRays / 2)
+                (this.screenProbes(sizes) * (2 + 2 * sizes.bounces + sizes.screenRays / 2)
                     + 3 * sizes.tilesX * sizes.tilesY
                     + sizes.adaptive)
                     * 16,
+            ),
+            // Os acertos guardados das sondas de tela (spec 042): estado entre quadros, uma série por páginas com uma
+            // página por sonda (o cabeçalho e os raios; a validade é o carimbo e a época da série das sondas, gravados
+            // nela).
+            paged(
+                wordBuffer(
+                    'gi_probes:screenKept',
+                    Math.max(1, this.screenProbes(sizes)) * this.keptWords(sizes) * 4,
+                ),
+                this.keptWords(sizes) * 4,
             ),
             // O contador das vagas das sondas extras ocupadas no quadro (T058).
             wordBuffer('gi_probes:screenAdaptCount', 16),
             // Os argumentos dos despachos indiretos das sondas de tela: por sonda e por raio (T058).
             wordBuffer('gi_probes:screenArgs', 32, 'indirect'),
-            // A luz direta nos acertos da onda, os fatores do fechamento e a luz espalhada pelos meios no trecho (quatro
-            // vec4f), por raio da rodada (spec 034 T078, T058).
-            wordBuffer('gi_probes:waveDirect', this.waveRays(sizes) * 64),
-            // A amostra do espalhamento dos meios no trecho de cada raio (dois vec4f, T058).
-            wordBuffer('gi_probes:waveScatter', this.waveRays(sizes) * 32),
+            // A luz direta nos acertos da onda, os fatores do fechamento, a luz espalhada pelos meios no trecho, a dos
+            // pontos de luz na origem e o ponto de luz refletida escolhido nela (seis vec4f, o `GI_WAVE_LIGHT_WORDS` do
+            // WGSL), por raio da rodada (spec 034 T078, T058; spec 042 R9).
+            wordBuffer('gi_probes:waveDirect', this.waveRays(sizes) * 96),
+            // A amostra do espalhamento dos meios no trecho de cada raio e, no acerto guardado, o ponto de luz
+            // refletida escolhido então (três vec4f, o `GI_WAVE_SCATTER_WORDS` do WGSL; T058; spec 042).
+            wordBuffer('gi_probes:waveScatter', this.waveRays(sizes) * 48),
             // A histerese de cada sonda atualizada no quadro (spec 034, T049).
             wordBuffer('gi_probes:hysteresis', Math.max(4, sizes.updated) * 4),
             // O filtro à-trous das sondas de tela: duas metades de ida e volta, vec4f por sonda (T054).
@@ -605,6 +871,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             radiance: of('radiance'),
             visibility: of('visibility'),
             screenWork: of('screenWork'),
+            screenKept: of('screenKept'),
             waveDirect: of('waveDirect'),
             waveScatter: of('waveScatter'),
             hysteresis: of('hysteresis'),
@@ -621,7 +888,11 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         };
     }
 
-    private prepare(c: Ctx): void {
+    /** Os tamanhos, as ligações, o que vem da cena e o plano do despacho, quando um evento marca o estágio. */
+    private prepare(c: Ctx, changed: boolean): void {
+        this.setupDirty = false;
+        this.plan = undefined;
+        this.writtenChanged = changed;
         if (this.unsupported) return;
         const gi = c.bound.slots.gi.resource as GlobalIllumination;
         const d = gi.data;
@@ -653,7 +924,11 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
                 'screenIrradiance',
             ] as const
         ).map((id) => c.bound.slots.gi.textureViewOf(id));
-        if (views.some((v) => v === undefined)) return;
+        if (views.some((v) => v === undefined)) {
+            // Os atlas ainda por alocar: tenta de novo no próximo quadro.
+            this.setupDirty = true;
+            return;
+        }
         const probes = GI_GRID[0] * GI_GRID[1] * GI_GRID[2] * d.cascades;
         const canvas = this.core.canvasSize();
         const tile = screenTile(d.screenTile, canvas?.height ?? 1080);
@@ -671,6 +946,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             tilesY,
             tile,
             screenRays: d.screenRays,
+            kept: Math.min(GI_SCREEN_KEPT, d.screenRays),
             refine,
             adaptive: refine === 2 ? Math.ceil((tilesX * tilesY) / 2) : 0,
             // A vaga do cache: o trabalho dele acompanha o das sondas de tela (T059) — a fração delas por quadro divide a
@@ -705,20 +981,38 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             this.bind(c, views as TextureViewSpec[]);
             if (!this.prepared) {
                 for (const p of FIXED) c.prepare(p);
+                c.prepare(FRAME_ORIGIN);
                 this.prepared = true;
             }
         }
+        // A câmera ativa é do uniform dela (`active_camera`): o estágio só vê se há uma.
+        const camera = c.bound.slots.camera;
+        if (camera !== undefined && !this.cameraPrepared) {
+            c.prepare(FRAME_CAMERA);
+            this.cameraPrepared = true;
+        }
+        // O slot da transformação da câmera ativa: escrevê-la não muda a luz da cena (`sceneWrite`).
+        const cameraId =
+            camera === undefined ? undefined : this.world.entityIdOfResource(camera.resource);
+        this.cameraTransform =
+            cameraId === undefined ? undefined : c.bound.slots.transforms?.slotOf(cameraId);
+        this.emitters = (c.bound.slots.rays.resource as RayScene).data.emitterCount;
         this.syncTrace(c, c.bound.slots.rays.resource as RayScene);
-        const cameraSlot = this.cameraSlot(c);
         this.screenActive =
-            d.enabled
-            && d.lightPath
-            && d.screenGather
-            && cameraSlot !== undefined
-            && sizes.tilesX > 0;
-        this.writeParams(c, gi, sizes, cameraSlot ?? 0);
+            d.enabled && d.lightPath && d.screenGather && camera !== undefined && sizes.tilesX > 0;
+        this.writeParams(
+            gi,
+            sizes,
+            changed,
+            c.bound.slots.caustics?.resource as Caustics | undefined,
+        );
         // Desligada pela autoria ou nos caminhos de luz do `Renderer` (T079): nada roda.
         this.active = d.enabled && d.lightPath;
+        // O que o `dispatch` grava; com algum pipeline ainda por ficar pronto (ou os kernels da revisão por anunciar),
+        // o estágio segue marcado.
+        this.plan = this.buildPlan(c, sizes, camera !== undefined);
+        if (this.plan === undefined || this.announcedRevision !== this.materialRevision)
+            this.setupDirty = true;
     }
 
     /** Os buffers nos tamanhos dados: a C2 os realoca (o histórico das sondas recomeça). */
@@ -751,6 +1045,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
                 [R.screenIrradianceOut, views[5]!],
                 [R.screenWork, b.screenWork],
                 [R.screenWorkRead, b.screenWork],
+                [R.screenKept, b.screenKept],
                 [R.screenAdaptCount, b.screenAdaptCount],
                 [R.screenArgs, b.screenArgs],
                 [R.waveDirect, b.waveDirect],
@@ -768,21 +1063,38 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         );
     }
 
+    /**
+     * Os pontos de luz refletida do quadro (spec 042): com luzes no pool e a coleta final na tela (quem os junta são os
+     * raios das sondas de tela e das células do cache).
+     */
+    private reflectedPoints(): number {
+        const lights = this.resources.poolCount(Light.schema.name);
+        return this.screenActive && lights > 0 ? GI_REFLECTED_POINTS : 0;
+    }
+
     /** Sondas de tela: as dos ladrilhos e as vagas das extras (T058). */
     private screenProbes(sizes: Sizes): number {
         return sizes.tilesX * sizes.tilesY + sizes.adaptive;
     }
 
+    /** Palavras da página de uma sonda nos acertos guardados: o cabeçalho e os raios. */
+    private keptWords(sizes: Sizes): number {
+        return GI_KEPT_HEAD + sizes.kept * (GI_KEPT_RAY + 3 * sizes.bounces);
+    }
+
     /**
-     * Raios da onda: os das sondas do mundo, os do cache de irradiância nas superfícies e os das sondas de tela (uma
-     * rodada, spec 034 T078, T059).
+     * Registros da onda: os raios das sondas do mundo, os do cache de irradiância nas superfícies, os pontos de luz (o
+     * teto dos das superfícies emissoras, os de luz refletida e os de então), os acertos guardados das sondas de tela e
+     * os raios delas (uma rodada, spec 034 T078, T059; spec 042 R9).
      */
     private waveRays(sizes: Sizes): number {
         return Math.max(
             1,
             sizes.updated * sizes.rays
-                + this.screenProbes(sizes) * sizes.screenRays
-                + sizes.cacheBudget * sizes.cacheRays,
+                + this.screenProbes(sizes) * (sizes.screenRays + sizes.kept)
+                + sizes.cacheBudget * sizes.cacheRays
+                + GI_EMITTER_POINTS
+                + 2 * GI_REFLECTED_POINTS,
         );
     }
 
@@ -799,7 +1111,25 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             if (w.bindings !== undefined) c.bind(w.bindings);
             for (const id of w.released) c.release(id);
             for (const p of w.pipelines) c.prepare(p);
-            if (first) for (const p of TRACES) c.prepare(p);
+            if (first) for (const p of TRACES) if (p !== WAVE_DIRECT) c.prepare(p);
+        }
+        // O kernel da luz direta com os orçamentos do transporte nas constantes: outro quando eles mudam.
+        const d = (c.bound.slots.gi.resource as GlobalIllumination).data;
+        const key = `${d.scatterSamples}.${d.exactLights}.${d.lightCandidates}`;
+        if (key !== this.budgetKey) {
+            if (this.budgetKey !== '') c.release(this.traceIds[WAVE_DIRECT_INDEX]!);
+            this.budgetKey = key;
+            const id = `${WAVE_DIRECT.id}:${key}`;
+            this.traceIds[WAVE_DIRECT_INDEX] = id;
+            c.prepare({
+                ...WAVE_DIRECT,
+                id,
+                constants: {
+                    GI_SCATTER_SAMPLES: d.scatterSamples,
+                    RAY_EXACT_LIGHTS: d.exactLights,
+                    RAY_LIGHT_CANDIDATES: d.lightCandidates,
+                },
+            });
         }
         this.announceReady(c);
     }
@@ -808,15 +1138,27 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     private announceReady(c: Ctx): void {
         const revision = this.materialRevision;
         if (revision < 0 || revision === this.announcedRevision) return;
-        const ids = [...TRACES, ...FIXED].map((d) => d.id);
+        const ids = [...this.traceIds, ...FIXED_IDS];
         if (!ids.every((id) => c.bound.pipelines.get(id)?.ready === true)) return;
         if (!this.wave.ready(c.bound) || !this.wave.shadeReady(c.bound)) return;
         this.announcedRevision = revision;
         this.events.emit('globalIlluminationReady', { revision });
     }
 
-    /** O uniform do quadro: cascatas na câmera, raios, ajuste, rebatimentos, rotação e tempo. */
-    private writeParams(c: Ctx, gi: GlobalIllumination, sizes: Sizes, cameraSlot: number): void {
+    /**
+     * O que vem da cena nos parâmetros (`params`): a grade, o espaçamento das sondas (`cascade0.w`; com o centro da
+     * autoria, ele em `cascade0.xyz` e `extra.y` = 1), os raios por sonda e as sondas atualizadas, o ajuste, os
+     * rebatimentos, a marca da cena mudada pela CPU no quadro (`bounces.z`, a entrada da série da mudança), as luzes, as
+     * sondas de tela e o cache. As cascatas, o rodízio, a rotação e o tempo são do kernel; a contagem de quadros da série
+     * (`rays.y`) é repassada a cada quadro. Escrito só quando muda — a escrita envia o recurso, e o envio marca o
+     * estágio de novo.
+     */
+    private writeParams(
+        gi: GlobalIllumination,
+        sizes: Sizes,
+        changed: boolean,
+        caustics: Caustics | undefined,
+    ): void {
         const d = gi.data;
         // Os passes do filtro à-trous: o passo, a metade lida, a escrita e o último (escreve a textura do desenho).
         FILTER_STEPS.forEach((step, k) => {
@@ -826,68 +1168,91 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         });
         this.filterSteps.flush(FILTER_STEPS.length);
         const canvas = this.core.canvasSize();
-        const eye = d.center.length >= 3 ? d.center : this.cameraPosition(c);
-        const cascades: number[][] = [];
-        for (let k = 0; k < 4; k++) {
-            const s = d.probeSpacing * 2 ** k;
-            cascades.push([
-                Math.floor((eye[0] ?? 0) / s) - GI_GRID[0] / 2,
-                Math.floor((eye[1] ?? 0) / s) - GI_GRID[1] / 2,
-                Math.floor((eye[2] ?? 0) / s) - GI_GRID[2] / 2,
-                s,
-            ]);
-        }
+        const centered = d.center.length >= 3;
         const coarsest = d.probeSpacing * 2 ** (d.cascades - 1);
-        // As cáusticas ativas na cena (o `Caustics` ligado): as sondas não leem o especular direto de vidro e metal liso.
-        const caustics =
-            (c.bound.slots.caustics?.resource as Caustics | undefined)?.enabled === true;
-        // A contagem de quadros da série das sondas (recomeça com ela): as sementes e a rotação.
-        const frameIndex = c.bound.slots.giProbes.frames;
-        const rotation = frameRotation(frameIndex);
-        const time = (c.bound.slots.time?.resource as Time | undefined)?.simulated ?? 0;
-        d.params = [
-            {
-                grid: [GI_GRID[0], GI_GRID[1], GI_GRID[2], d.cascades],
-                cascade0: cascades[0]!,
-                cascade1: cascades[1]!,
-                cascade2: cascades[2]!,
-                cascade3: cascades[3]!,
-                rays: [
-                    sizes.rays,
-                    frameIndex,
-                    (frameIndex * sizes.updated) % sizes.probes,
-                    sizes.updated,
-                ],
-                tuning: [d.hysteresis, NORMAL_BIAS, VIEW_BIAS, coarsest * GI_GRID[0] * 1.5],
-                bounces: [
-                    sizes.bounces,
-                    d.enabled && d.lightPath ? 1 : 0,
-                    this.sceneChange(c),
-                    caustics ? 1 : 0,
-                ],
-                rotation0: rotation[0]!,
-                rotation1: rotation[1]!,
-                rotation2: rotation[2]!,
-                extra: [1, 0, 0, time],
-                counts: [this.resources.poolCount(Light.schema.name), 0, 0, 0],
-                screen: [sizes.tilesX, sizes.tilesY, sizes.screenRays, cameraSlot],
-                screen1: [
-                    Math.round(1 / d.screenFraction),
-                    sizes.refine,
-                    this.screenActive ? 1 : 0,
-                    sizes.adaptive,
-                ],
-                screenSize: [canvas?.width ?? 1, canvas?.height ?? 1, sizes.tile, d.hysteresis],
-                cache: [
-                    GI_CACHE_CELLS,
-                    sizes.cacheBudget,
-                    sizes.cacheRays,
-                    this.screenActive ? 1 : 0,
-                ],
-                // A célula mais fina com um quarto do espaçamento das sondas; dobra além de 64 lados da câmera.
-                cacheSize: [d.probeSpacing * CACHE_CELL, CACHE_LOD, 0, 0],
-            },
-        ];
+        const record: Record<string, number[]> = {
+            grid: [GI_GRID[0], GI_GRID[1], GI_GRID[2], d.cascades],
+            // Do kernel: o canto de cada cascata. Daqui: o centro da autoria (se dado) e o espaçamento das sondas.
+            cascade0: [
+                centered ? (d.center[0] ?? 0) : 0,
+                centered ? (d.center[1] ?? 0) : 0,
+                centered ? (d.center[2] ?? 0) : 0,
+                d.probeSpacing,
+            ],
+            cascade1: [0, 0, 0, 0],
+            cascade2: [0, 0, 0, 0],
+            cascade3: [0, 0, 0, 0],
+            // A contagem de quadros da série (y) é repassada a cada quadro; a primeira sonda do rodízio (z), do kernel.
+            rays: [sizes.rays, 0, 0, sizes.updated],
+            tuning: [d.hysteresis, NORMAL_BIAS, VIEW_BIAS, coarsest * GI_GRID[0] * 1.5],
+            // As cáusticas ativas na cena (o `Caustics` ligado): as sondas não leem o especular direto de vidro e metal
+            // liso. A cena mudada pela CPU no quadro (z): a entrada do quadro para a série da mudança (`gi_change`).
+            bounces: [
+                sizes.bounces,
+                d.enabled && d.lightPath ? 1 : 0,
+                changed ? 1 : 0,
+                caustics?.enabled === true ? 1 : 0,
+            ],
+            // Do kernel: a rotação dos raios do quadro e o tempo simulado (`extra.w`).
+            rotation0: [0, 0, 0, 0],
+            rotation1: [0, 0, 0, 0],
+            rotation2: [0, 0, 0, 0],
+            extra: [1, centered ? 1 : 0, 0, 0],
+            // As luzes do pool, os pontos de luz do quadro (os das superfícies emissoras e os de luz refletida; spec
+            // 042, R9) e, deles, os de luz refletida (w). Em z, do kernel da mudança: a luz mudando com a cena parada.
+            counts: [
+                this.resources.poolCount(Light.schema.name),
+                giEmitterPoints(this.emitters) + this.reflectedPoints(),
+                0,
+                this.reflectedPoints(),
+            ],
+            screen: [sizes.tilesX, sizes.tilesY, sizes.screenRays, sizes.kept],
+            screen1: [
+                Math.round(1 / d.screenFraction),
+                sizes.refine,
+                this.screenActive ? 1 : 0,
+                sizes.adaptive,
+            ],
+            screenSize: [canvas?.width ?? 1, canvas?.height ?? 1, sizes.tile, d.hysteresis],
+            cache: [GI_CACHE_CELLS, sizes.cacheBudget, sizes.cacheRays, this.screenActive ? 1 : 0],
+            // A célula mais fina com um quarto do espaçamento das sondas; dobra além de 64 lados da câmera.
+            cacheSize: [d.probeSpacing * CACHE_CELL, CACHE_LOD, 0, 0],
+        };
+        this.inputs = this.resources.bufferOf(gi, 'params');
+        const text = JSON.stringify(record);
+        if (text === this.written) return;
+        if (this.inputs === undefined) {
+            this.setupDirty = true;
+            return;
+        }
+        this.written = text;
+        d.params = [record];
+        // Na GPU já neste quadro (o envio do recurso é do quadro seguinte): a entrada do kernel.
+        this.resources.writeNow(gi, 'params', GlobalIllumination.schema.pack(record));
+        // O uniforme dos shaders só antes do primeiro registro do kernel: as cascatas em volta da origem e a rotação
+        // identidade (quem lê antes deste estágio no quadro segue depois com o registro do quadro anterior, inteiro).
+        const target = this.resources.bufferOf(gi, 'frameParams');
+        if (target !== undefined && target !== this.seeded) {
+            this.seeded = target;
+            const corner = (k: number): number[] => {
+                const spacing = d.probeSpacing * 2 ** k;
+                return [-GI_GRID[0] / 2, -GI_GRID[1] / 2, -GI_GRID[2] / 2, spacing];
+            };
+            this.resources.writeNow(
+                gi,
+                'frameParams',
+                GlobalIllumination.schema.pack({
+                    ...record,
+                    cascade0: corner(0),
+                    cascade1: corner(1),
+                    cascade2: corner(2),
+                    cascade3: corner(3),
+                    rotation0: [1, 0, 0, 0],
+                    rotation1: [0, 1, 0, 0],
+                    rotation2: [0, 0, 1, 0],
+                }),
+            );
+        }
     }
 
     /**
@@ -901,40 +1266,6 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         if (poolKey === Transform.schema.name && camera !== undefined)
             return ranges.some(([first, count]) => first !== camera || count !== 1);
         return true;
-    }
-
-    /**
-     * A cena mudou pela CPU no quadro (T059): a geometria, o material ou um objeto que se moveu — a cortina que corre
-     * deixava no chão a cor dela por segundos nas células do cache de ruído alto, que não distinguem a mudança do ruído.
-     * A entrada do quadro para a série da mudança (`gi_change`), que abre os quadros em que as sondas e o cache tomam os
-     * valores novos sem esperar a detecção (`gi_response`); na cena animada pela CPU a cada quadro, a luz rebatida
-     * acompanha a animação.
-     */
-    private sceneChange(c: Ctx): number {
-        const camera = c.bound.slots.camera?.resource;
-        const id = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        this.cameraTransform = id === undefined ? undefined : c.bound.slots.transforms?.slotOf(id);
-        const changed = this.sceneChanged ? 1 : 0;
-        this.sceneChanged = false;
-        return changed;
-    }
-
-    /** Slot da câmera ativa no pool `CameraMatrices` (sem câmera, nenhum). */
-    private cameraSlot(c: Ctx): number | undefined {
-        const camera = c.bound.slots.camera?.resource;
-        const id = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        return id === undefined ? undefined : c.bound.slots.cameras?.slotOf(id);
-    }
-
-    /** Posição de mundo da câmera ativa (o `Transform` da entidade dela). */
-    private cameraPosition(c: Ctx): readonly number[] {
-        const camera = c.bound.slots.camera?.resource;
-        const id = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        const transform =
-            id === undefined
-                ? undefined
-                : this.world.resourcesOf(id).find((r): r is Transform => r instanceof Transform);
-        return transform?.data.position ?? [0, 0, 0, 1];
     }
 }
 

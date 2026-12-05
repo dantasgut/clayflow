@@ -101,10 +101,19 @@ describe('LCPFlow — avanço governado pelo Time (slots)', () => {
             (w.spec as { discriminator: string }).discriminator.startsWith('lcp_sim_params:'),
         );
         expect(paramWrites).toHaveLength(1);
-        // As 6 regiões numa escrita (a última até o fim do registro, spec 039: `writeRegions`).
+        // As regiões de todos os passos que um quadro pode ter (o teto de 4 passos do relógio × 3 regiões) numa escrita
+        // (a última até o fim do registro, spec 039: `writeRegions`), feita por evento: o quadro seguinte não escreve.
         expect(paramWrites[0]!.bytes.byteLength).toBe(
-            5 * 256 + Math.ceil(RBSimParamsSchema.stride / 4) * 4,
+            11 * 256 + Math.ceil(RBSimParamsSchema.stride / 4) * 4,
         );
+        writes.length = 0;
+        step(1 / 60);
+        step(3 / 60);
+        expect(
+            writes.filter((w) =>
+                (w.spec as { discriminator: string }).discriminator.startsWith('lcp_sim_params:'),
+            ),
+        ).toHaveLength(0);
     });
 
     it('região de substep tem stepDt/substeps em gravity.w e stepDt em dt_frame', async () => {

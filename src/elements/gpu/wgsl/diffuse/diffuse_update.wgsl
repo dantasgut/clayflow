@@ -43,7 +43,7 @@ fn diffuse_update_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     var v = d.vel.xyz;
     var life = d.vel.w;
     var kind = DIFFUSE_FOAM;
-    let dt = p.dt;
+    let dt = time.stepDt;
     if (count < p.spray_max) {
         kind = DIFFUSE_SPRAY;
         v = (v + p.gravity * dt) / (1.0 + p.air_drag * dt);

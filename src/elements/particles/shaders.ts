@@ -1,4 +1,6 @@
 import { basis, colliderSet, finite, noise, sampling } from '../gpu/shaders/math';
+import { stepClock } from '../gpu/shaders/stepClock';
+import emitClockSource from '../gpu/wgsl/kernels/emit_clock.wgsl?raw';
 import { WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import { wgslModule } from '../../scene/shaders/WgslModule';
 import { wgslResource } from '../../scene/shaders/WgslResource';
@@ -58,6 +60,14 @@ export const emitFnReady = wgslModule({
     structs: [EmitterParamsSchema],
 });
 
+/** A contagem das partículas, o anel e o tempo de cada passo de um emissor, pelo relógio da cena (spec 042). */
+export const emitClock = wgslModule({
+    name: 'emit_clock',
+    source: emitClockSource,
+    requires: [stepClock, R.params],
+    structs: [EmitterParamsSchema],
+});
+
 /** Criação das partículas de um passo pela função `emit_fn`. */
 export const emitSpawn = wgslModule({
     name: 'emit_spawn',
@@ -70,6 +80,7 @@ export const emitSpawn = wgslModule({
         finite,
         WORKGROUP_SIZE.module,
         R.params,
+        emitClock,
         R.particles,
     ],
     structs: [EmitterParamsSchema, ComputeParticleEmitter.schema],
@@ -84,6 +95,7 @@ export const emitUpdate = wgslModule({
         fieldAccelReady,
         WORKGROUP_SIZE.module,
         R.params,
+        emitClock,
         R.particles,
         R.vertices,
     ],
@@ -94,7 +106,7 @@ export const emitUpdate = wgslModule({
 export const emitCollide = wgslModule({
     name: 'emit_collide',
     source: emitCollideSource,
-    requires: [colliderSet, WORKGROUP_SIZE.module, R.params, R.particles, R.vertices],
+    requires: [colliderSet, WORKGROUP_SIZE.module, R.params, emitClock, R.particles, R.vertices],
     structs: [EmitterParamsSchema, ComputeParticleEmitter.schema],
 });
 

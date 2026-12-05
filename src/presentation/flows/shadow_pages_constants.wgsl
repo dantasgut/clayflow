@@ -6,11 +6,18 @@ const SP_FREE_COUNT: u32 = 0u;
 const SP_DIRTY_COUNT: u32 = 1u;
 /**
  * O estado de cada vista de sombra (spec 013), no começo da seção dela no `sp_scratch` (`SPV_STATE` palavras): as
- * dinâmicas (quantas, e se a lista transbordou: `SP_OVERFLOW_*`) e as filas por nível (16 contadores a partir de
- * `SPV_LEVEL_WORK`).
+ * dinâmicas (quantas, e se a lista transbordou: `SP_OVERFLOW_*`), o retângulo de quem projeta (`SPV_CASTERS`) e as filas
+ * por nível (16 contadores a partir de `SPV_LEVEL_WORK`).
  */
 const SPV_DYNAMIC_COUNT: u32 = 0u;
 const SPV_OVERFLOW: u32 = 1u;
+/**
+ * O retângulo, no plano da vista, de tudo o que projeta sombra nela no quadro (spec 042, T087): quatro palavras — os
+ * mínimos e os máximos em x e y, atômicos, na ordem de `sv_order` (vazio: os máximos em 0).
+ */
+const SPV_CASTERS: u32 = 2u;
+/** A fração do reservatório que a reserva grossa de uma vista pode ocupar pelo retângulo de quem projeta (1 / 4). */
+const SP_RESERVE_SHARE: u32 = 4u;
 const SPV_LEVEL_WORK: u32 = 16u;
 const SPV_STATE: u32 = 32u;
 /**

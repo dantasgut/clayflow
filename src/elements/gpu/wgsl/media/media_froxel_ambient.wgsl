@@ -13,7 +13,7 @@ fn froxel_ambient_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     // Um ponto sorteado na célula a cada quadro (a sequência do quadro girada por célula): o histórico dos froxels faz a
     // média na célula — sem o moiré entre a grade e o campo das sondas.
     let uvw = (vec3f(cell) + fract(froxels.frame.xyz + froxel_rotation(cell + vec3u(7u)))) / vec3f(dims);
-    let cam = cameras[froxels.grid.w];
+    let cam = cameras[active_camera.slot];
     let ndc = uv_to_ndc(uvw.xy);
     let z = froxel_slice_depth(uvw.z * f32(froxels.grid.z));
     let p = froxel_world(cam, froxel_view_point(ndc, z, froxel_projection(cam)));

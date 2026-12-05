@@ -37,6 +37,7 @@ import { Refraction } from '../../elements/lighting/refraction/Refraction';
 import {
     refractionDenoiseSource,
     refractionHitSlots,
+    refractionSignalSlots,
     refractionResources as R,
 } from '../../elements/lighting/refraction/shaders';
 import {
@@ -64,6 +65,10 @@ export interface RefractionDenoiseSlots extends SlotMap {
     readonly temporalFilterGuide: ChannelSlot<true>;
     /** O ponto mostrado pela refração (o guia de agora), série temporal dela (spec 037). */
     readonly refractionHit: ChannelSlot<true>;
+    /** O sinal da refração, séries temporais (spec 037; spec 042, T047): a fatia de agora pelo canal. */
+    readonly refractionRadiance: ChannelSlot<true>;
+    readonly refractionAlbedo: ChannelSlot<true>;
+    readonly refractionNoise: ChannelSlot<true>;
 }
 
 type Ctx = TransitionContext<RefractionDenoiseSlots>;
@@ -143,6 +148,7 @@ export class RefractionDenoiseFlow extends Flow<RefractionDenoiseSlots, 'idle'> 
         antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
         ...temporalFilterSlots,
         ...refractionHitSlots,
+        ...refractionSignalSlots,
     };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'idle' as const;
@@ -237,10 +243,8 @@ export class RefractionDenoiseFlow extends Flow<RefractionDenoiseSlots, 'idle'> 
             this.resources.ensureAllocated(denoiser, id);
         const view = (r: Resource, id: string): BindingSource | undefined =>
             this.resources.textureViewOf(r, id);
-        // O ponto mostrado vem pelo canal dele (spec 037).
-        const signal = (['request', 'radiance', 'albedo', 'gradient', 'noise'] as const).map((id) =>
-            view(refraction, id),
-        );
+        // O ponto mostrado e o sinal (a radiância, o albedo, a fração com ruído) vêm pelos canais deles (spec 037).
+        const signal = (['request', 'gradient'] as const).map((id) => view(refraction, id));
         const targets = TARGETS.map((id) => view(denoiser, id));
         const motion = c.bound.slots.motion?.view;
         if (motion === undefined) return false;
@@ -249,13 +253,10 @@ export class RefractionDenoiseFlow extends Flow<RefractionDenoiseSlots, 'idle'> 
         if (sources.some((s, k) => s !== this.bound[k]) || this.bound.at(-1) !== this.current) {
             const of = (id: (typeof TARGETS)[number]): BindingSource =>
                 targets[TARGETS.indexOf(id)]!;
-            const [request, radiance, albedo, gradient, noise] = signal;
+            const [request, gradient] = signal;
             const binds = new Map<BindingKey, BindingSource>([
                 [R.request, request!],
-                [R.radiance, radiance!],
-                [R.albedo, albedo!],
                 [R.gradient, gradient!],
-                [R.noise, noise!],
                 [D.surfaceMotion, motion],
                 [D.workOut, of('work')],
             ]);

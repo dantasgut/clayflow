@@ -5,6 +5,9 @@
 //   - brdf-reference: grade 5×5 rugosidade × metalicidade sob uma direcional, contra a base do OpenPBR avaliada na CPU
 //     (erro ≤ 2 %);
 //   - furnace: esferas brancas num hemisfério branco uniforme, rugosidade 0→1, dielétricas e metálicas (≤ 3 % de 1);
+//   - environment-light (spec 042, T055): a imagem do mundo como fonte de luz, sem o hemisfério — numa imagem uniforme
+//     as esferas devolvem a radiância dela (≤ 3 %); numa de dois tons a esfera difusa tem a média pelo cosseno exata
+//     (≤ 2 %); com um sol de poucos pixels o plano recebe a soma da imagem (≤ 3 %);
 //   - point-falloff: luz pontual sobre um plano difuso — inverso do quadrado com a janela até o alcance (≤ 2 %);
 //   - rect-light: luz de área retangular — o difuso e o lobo especular de um plano sob o painel contra a integral densa;
 //   - spot-cones: luz spot — plena dentro do cone interno, zero fora do externo, transição suave;
@@ -48,6 +51,7 @@ import {
     Camera,
     createScene,
     DirectionalLight,
+    EnvironmentMap,
     MaterialFunction,
     ParametricSurface,
     PlaneGeometry,
@@ -59,6 +63,8 @@ import {
     StandardMaterial,
     SurfaceFunction,
     Transform,
+    WireframeMaterial,
+    MeshGeometry,
 } from 'clayflow/web';
 import { capture, nextGpuFrame, settle } from './support/extensionScenes';
 import { hdrAt, readHdrTexture, temporalVariance, type HdrImage } from './support/imageMeasures';
@@ -273,6 +279,173 @@ async function caseFurnace(): Promise<void> {
         worst <= 0.03,
         `furnace: desvio de ${(100 * worst).toFixed(2)} % da radiância do ambiente`,
     );
+}
+
+/** Imagem do mundo de teste (panorâmica `width × height`): a radiância (cinza) de cada pixel pela direção dele. */
+function testEnvironment(
+    width: number,
+    height: number,
+    radiance: (dir: Vec3, x: number, y: number) => number,
+): { width: number; height: number; pixels: Float32Array } {
+    const pixels = new Float32Array(width * height * 4);
+    for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++) {
+            const theta = ((y + 0.5) / height) * Math.PI;
+            const phi = ((x + 0.5) / width - 0.5) * 2 * Math.PI;
+            const s = Math.sin(theta);
+            const l = radiance([s * Math.sin(phi), Math.cos(theta), -s * Math.cos(phi)], x, y);
+            pixels.set([l, l, l, 1], (y * width + x) * 4);
+        }
+    return { width, height, pixels };
+}
+
+/**
+ * A imagem do mundo como fonte de luz (spec 042, T055), sem o hemisfério e sem iluminação global: (a) numa imagem
+ * uniforme, esferas de rugosidade 0 a 1, dielétricas e metálicas, devolvem a radiância dela; (b) numa imagem de dois
+ * tons (céu 1, chão 0,2), uma esfera só difusa tem em cada normal a média pelo cosseno exata; (c) com um sol de poucos
+ * pixels e acima da meia precisão (200 mil), a irradiância num plano é a soma dos pixels da imagem pelo cosseno e pelo
+ * ângulo sólido — a energia da imagem inteira (T058).
+ */
+async function caseEnvironmentLight(): Promise<void> {
+    // (a) O forno: a imagem uniforme.
+    {
+        const W = 500;
+        const H = 200;
+        const height = 2;
+        const { app, canvas } = await createApp(W, H);
+        topCamera(app, height);
+        noAmbient(app);
+        app.world.insert(new EnvironmentMap(testEnvironment(64, 32, () => 1)));
+        const spheres: { x: number; z: number; r: number; m: number }[] = [];
+        for (let m = 0; m < 2; m++)
+            for (let i = 0; i < 5; i++) {
+                const sp = { x: -2 + i, z: -0.5 + m, r: i / 4, m };
+                spheres.push(sp);
+                app.world.insert(
+                    new SphereGeometry({ radius: 0.4, latSegments: 48, lonSegments: 96 })
+                        .add(
+                            new StandardMaterial({
+                                albedo: [1, 1, 1, 1],
+                                roughness: sp.r,
+                                metallic: sp.m,
+                            }),
+                        )
+                        .add(new Transform({ position: [sp.x, 0, sp.z, 1] })),
+                );
+            }
+        await renderHdr(app);
+        const hdr = await renderHdr(app);
+        dispose(app, canvas);
+        let worst = 0;
+        for (const sp of spheres) {
+            const [cx, cy] = topPixel(sp.x, sp.z, height, W, H);
+            const radiusPx = (0.4 / height) * H;
+            let sum = 0;
+            let n = 0;
+            for (let dy = -radiusPx; dy <= radiusPx; dy++)
+                for (let dx = -radiusPx; dx <= radiusPx; dx++) {
+                    if (dx * dx + dy * dy > (0.7 * radiusPx) ** 2) continue;
+                    const c = hdrAt(hdr, Math.round(cx + dx), Math.round(cy + dy));
+                    sum += (c[0] + c[1] + c[2]) / 3;
+                    n++;
+                }
+            const mean = sum / n;
+            worst = Math.max(worst, Math.abs(mean - 1));
+            log(
+                `environment-light: imagem uniforme, rugosidade ${sp.r.toFixed(2)} ${sp.m === 1 ? 'metal' : 'dielétrico'} → ${mean.toFixed(4)}`,
+            );
+        }
+        check(
+            worst <= 0.03,
+            `environment-light: desvio de ${(100 * worst).toFixed(2)} % da radiância da imagem uniforme`,
+        );
+    }
+    // (b) Dois tons: a média pelo cosseno em cada normal de uma esfera só difusa.
+    {
+        const W = 256;
+        const H = 256;
+        const height = 2;
+        const R = 0.8;
+        const SKY = 1;
+        const GROUND = 0.2;
+        const { app, canvas } = await createApp(W, H);
+        topCamera(app, height);
+        noAmbient(app);
+        app.world.insert(
+            new EnvironmentMap(testEnvironment(256, 128, (d) => (d[1] > 0 ? SKY : GROUND))),
+        );
+        app.world.insert(
+            new SphereGeometry({ radius: R, latSegments: 64, lonSegments: 128 })
+                .add(new StandardMaterial())
+                .add(new Transform())
+                .add(new MaterialFunction({ code: DIFFUSE_ONLY, lobes: ['diffuse'] })),
+        );
+        await renderHdr(app);
+        const hdr = await renderHdr(app);
+        dispose(app, canvas);
+        let worst = 0;
+        let n = 0;
+        const rows: string[] = [];
+        for (let py = 0; py < H; py += 4)
+            for (let px = 0; px < W; px += 4) {
+                const x = topWorldX(px, height, W, H);
+                const z = topWorldZ(py, height, H);
+                const r2 = (x * x + z * z) / (R * R);
+                if (r2 > 0.9 * 0.9) continue;
+                const ny = Math.sqrt(1 - r2);
+                const want = GROUND + (SKY - GROUND) * (0.5 + 0.5 * ny);
+                const got = hdrAt(hdr, px, py)[1];
+                const err = Math.abs(got / want - 1);
+                if (err > worst) worst = err;
+                if (px === W / 2 && py % 32 === 0)
+                    rows.push(`n.y ${ny.toFixed(2)}: ${got.toFixed(4)} × ${want.toFixed(4)}`);
+                n++;
+            }
+        log(
+            `environment-light: dois tons, esfera difusa — ${n} pontos, pior erro ${(worst * 100).toFixed(2)} % (${rows.join('; ')})`,
+        );
+        check(n > 500, `environment-light: só ${n} pontos na esfera`);
+        check(
+            worst <= 0.02,
+            `environment-light: média pelo cosseno a ${(worst * 100).toFixed(2)} %`,
+        );
+    }
+    // (c) Um sol de poucos pixels: a irradiância do plano é a soma dos pixels pelo cosseno e pelo ângulo sólido.
+    {
+        const W = 64;
+        const H = 64;
+        const MW = 256;
+        const MH = 128;
+        const sunY = Math.round(((90 - 50) / 180) * MH);
+        const sunX = Math.round(0.3 * MW);
+        const map = testEnvironment(MW, MH, (_d, x, y) =>
+            Math.abs(x - sunX) <= 1 && Math.abs(y - sunY) <= 1 ? 200000 : 0.1,
+        );
+        let e = 0;
+        for (let y = 0; y < MH; y++) {
+            const theta = ((y + 0.5) / MH) * Math.PI;
+            const solid = Math.sin(theta) * (Math.PI / MH) * ((2 * Math.PI) / MW);
+            for (let x = 0; x < MW; x++)
+                e += map.pixels[(y * MW + x) * 4]! * Math.max(Math.cos(theta), 0) * solid;
+        }
+        const want = e / Math.PI;
+        const { app, canvas } = await createApp(W, H);
+        topCamera(app, 2);
+        noAmbient(app);
+        app.world.insert(new EnvironmentMap(map));
+        diffusePlane(app);
+        await renderHdr(app);
+        const hdr = await renderHdr(app);
+        dispose(app, canvas);
+        const got = hdrAt(hdr, W / 2, H / 2)[1];
+        log(
+            `environment-light: sol de 3 × 3 pixels a 50° — plano difuso ${got.toFixed(4)}, a soma da imagem ${want.toFixed(4)} (${((got / want - 1) * 100).toFixed(2)} %)`,
+        );
+        check(
+            Math.abs(got / want - 1) <= 0.03,
+            `environment-light: o sol da imagem a ${got / want}`,
+        );
+    }
 }
 
 /** Janela suave do alcance `(1 − (d/r)⁴)²`. */
@@ -643,6 +816,7 @@ async function caseSpritesLit(): Promise<void> {
 const CASES: Record<string, () => Promise<void>> = {
     'brdf-reference': caseBrdfReference,
     furnace: caseFurnace,
+    'environment-light': caseEnvironmentLight,
     'point-falloff': casePointFalloff,
     'rect-light': caseRectLight,
     'spot-cones': caseSpotCones,
@@ -991,17 +1165,61 @@ async function caseRectShadow(): Promise<void> {
     };
     const edge = 0.4;
     const screenY = 0.6;
-    const shot = async (castShadow: boolean): Promise<HdrImage> => {
+    /**
+     * `over`: luzes de área com sombra (quase apagadas, longe) que entram antes e ocupam canais do filtro — com quatro,
+     * a luz medida fica no segundo jogo de alvos; com oito, além do teto, e a sombra dela é a de um raio por pixel e por
+     * quadro. Devolve a média de `frames` quadros.
+     */
+    const shot = async (
+        castShadow: boolean,
+        over = 0,
+        frames = 1,
+        wire = false,
+        sprites = false,
+    ): Promise<HdrImage> => {
         const { app, canvas } = await createApp(W, H);
         noAmbient(app);
         topCamera(app, height);
         diffusePlane(app);
-        // O anteparo: uma placa fina com a borda em x = `edge`.
-        app.world.insert(
-            new BoxGeometry({ size: [4, 0.01, 4] })
-                .add(new StandardMaterial({ albedo: [0, 0, 0, 1] }))
-                .add(new Transform({ position: [edge - 2, screenY, 0, 1] })),
-        );
+        for (let k = 0; k < over; k++)
+            app.world.insert(
+                new RectLight({
+                    position: [50 + k, 30, 50, 1],
+                    direction: [0, -1, 0, 0],
+                    right: [1, 0, 0],
+                    size: [0.1, 0.1],
+                    intensity: 1e-6,
+                    castShadow: true,
+                }),
+            );
+        // O anteparo: uma placa fina com a borda em x = `edge`. `wire`: desenhada em arame com `castsShadow` — tapa a
+        // luz como a placa cheia (spec 042, T084: nos raios de sombra também).
+        const plate = wire
+            ? new WireframeMaterial({ color: [0, 0, 0, 1] })
+            : new StandardMaterial({ albedo: [0, 0, 0, 1] });
+        if (wire) plate.castsShadow = true;
+        if (sprites) {
+            // O anteparo como sprites sobre os vértices de uma malha (spec 042, T084): uma grade de 2 cm de esferas de
+            // 2 cm de raio — uma folha fechada com a borda em x = `edge`.
+            const R = 0.02;
+            const NX = 100;
+            const NZ = 150;
+            const positions: number[] = [];
+            for (let j = 0; j <= NZ; j++)
+                for (let i = 0; i <= NX; i++) positions.push(-R - i * 0.02, 0, -1.5 + j * 0.02);
+            const sheet = new PointSpriteMaterial({ radius: R, color: [0, 0, 0, 1] });
+            sheet.castsShadow = true;
+            app.world.insert(
+                new MeshGeometry({ positions, indices: [0, 1, NX + 1] })
+                    .add(sheet)
+                    .add(new Transform({ position: [edge, screenY, 0, 1] })),
+            );
+        } else
+            app.world.insert(
+                new BoxGeometry({ size: [4, 0.01, 4] })
+                    .add(plate)
+                    .add(new Transform({ position: [edge - 2, screenY, 0, 1] })),
+            );
         app.world.insert(
             new RectLight({
                 position: [...source.center, 1],
@@ -1021,11 +1239,22 @@ async function caseRectShadow(): Promise<void> {
         const texture = app.resources.textureOf(app.defaults.targets, 'color');
         if (texture === undefined) throw new Error('alvo HDR não alocado');
         const hdr = await readHdrTexture(app, texture);
+        for (let i = 1; i < frames; i++) {
+            await nextGpuFrame(app);
+            app.step(1 / 60);
+            const next = await readHdrTexture(app, texture);
+            for (let k = 0; k < hdr.data.length; k++) hdr.data[k]! += next.data[k]!;
+        }
+        for (let k = 0; k < hdr.data.length; k++) hdr.data[k]! /= frames;
         dispose(app, canvas);
         return hdr;
     };
     const lit = await shot(false);
     const shadowed = await shot(true);
+    const second = await shot(true, 4);
+    const beyond = await shot(true, 8, 48);
+    const wired = await shot(true, 0, 1, true);
+    const dotted = await shot(true, 0, 1, false, true);
     const row = Math.floor(H / 2);
     let worst = 0;
     let at = 0;
@@ -1070,6 +1299,95 @@ async function caseRectShadow(): Promise<void> {
         worst <= 0.05,
         `rect-shadow: a fração visível difere ${(100 * worst).toFixed(2)} % da referência em x = ${at.toFixed(2)} m (≤ 5 %)`,
     );
+    // A luz no segundo jogo de alvos do filtro (a quinta com sombra): a mesma penumbra da que fica no primeiro.
+    let worstSecond = 0;
+    for (let px = 0; px < W; px++) {
+        const x = topWorldX(px, height, W, H);
+        if (x < edge + 0.03 || x > 1.15) continue;
+        const base = hdrAt(lit, px, row)[0];
+        if (base <= 1e-6) continue;
+        worstSecond = Math.max(
+            worstSecond,
+            Math.abs(hdrAt(second, px, row)[0] - hdrAt(shadowed, px, row)[0]) / base,
+        );
+    }
+    log(
+        `rect-shadow: a quinta luz com sombra (o segundo jogo de alvos) — a fração visível difere até ${(100 * worstSecond).toFixed(2)} % da da primeira`,
+    );
+    check(
+        worstSecond <= 0.03,
+        `rect-shadow: a sombra da quinta luz difere ${(100 * worstSecond).toFixed(2)} % da da primeira (≤ 3 %)`,
+    );
+    // A luz além do teto de canais (spec 042): a mesma penumbra, por um raio por pixel e por quadro — a média de 48
+    // quadros e de faixas de 12 pixels contra a sombra filtrada da mesma luz.
+    let worstBeyond = 0;
+    let bands = 0;
+    for (let px0 = 0; px0 + 12 <= W; px0 += 12) {
+        let a = 0;
+        let b = 0;
+        let n = 0;
+        for (let px = px0; px < px0 + 12; px++) {
+            const x = topWorldX(px, height, W, H);
+            if (x < edge + 0.03 || x > 1.15) continue;
+            const base = hdrAt(lit, px, row)[0];
+            if (base <= 1e-6) continue;
+            for (let dy = -4; dy <= 4; dy++) {
+                a += hdrAt(shadowed, px, row + dy)[0] / base;
+                b += hdrAt(beyond, px, row + dy)[0] / base;
+                n++;
+            }
+        }
+        if (n < 9 * 12) continue;
+        bands++;
+        worstBeyond = Math.max(worstBeyond, Math.abs(a - b) / n);
+    }
+    log(
+        `rect-shadow: a luz além do teto de canais — a fração visível em ${bands} faixas difere até ${(100 * worstBeyond).toFixed(2)} % da sombra filtrada`,
+    );
+    // O anteparo em arame com `castsShadow`: a mesma penumbra da placa cheia.
+    let worstWire = 0;
+    for (let px = 0; px < W; px++) {
+        const x = topWorldX(px, height, W, H);
+        if (x < edge + 0.03 || x > 1.15) continue;
+        const base = hdrAt(lit, px, row)[0];
+        if (base <= 1e-6) continue;
+        worstWire = Math.max(
+            worstWire,
+            Math.abs(hdrAt(wired, px, row)[0] - hdrAt(shadowed, px, row)[0]) / base,
+        );
+    }
+    log(
+        `rect-shadow: o anteparo em arame com castsShadow — a fração visível difere até ${(100 * worstWire).toFixed(2)} % da do anteparo cheio`,
+    );
+    check(
+        worstWire <= 0.03,
+        `rect-shadow: a sombra do arame difere ${(100 * worstWire).toFixed(2)} % da da placa cheia (≤ 3 %)`,
+    );
+    // O anteparo como sprites sobre os vértices de uma malha, com `castsShadow`: a penumbra da placa cheia (a borda das
+    // esferas não é reta: a tolerância é maior).
+    let worstDots = 0;
+    for (let px = 0; px < W; px++) {
+        const x = topWorldX(px, height, W, H);
+        if (x < edge + 0.03 || x > 1.15) continue;
+        const base = hdrAt(lit, px, row)[0];
+        if (base <= 1e-6) continue;
+        worstDots = Math.max(
+            worstDots,
+            Math.abs(hdrAt(dotted, px, row)[0] - hdrAt(shadowed, px, row)[0]) / base,
+        );
+    }
+    log(
+        `rect-shadow: o anteparo de sprites sobre os vértices de uma malha — a fração visível difere até ${(100 * worstDots).toFixed(2)} % da do anteparo cheio`,
+    );
+    check(
+        worstDots <= 0.06,
+        `rect-shadow: a sombra dos sprites difere ${(100 * worstDots).toFixed(2)} % da da placa cheia (≤ 6 %)`,
+    );
+    check(bands >= 8, `rect-shadow: só ${bands} faixas medidas na luz além do teto`);
+    check(
+        worstBeyond <= 0.05,
+        `rect-shadow: a sombra da luz além do teto difere ${(100 * worstBeyond).toFixed(2)} % da filtrada (≤ 5 %)`,
+    );
 }
 
 /**
@@ -1112,8 +1430,8 @@ async function rectTravelImage(moving: boolean, frames: number): Promise<HdrImag
         const left = frames - i;
         if (moving) {
             light.data.position = centre(left);
-            const c = light.data.cones;
-            light.data.cones = [half(left), c[1] ?? 0.35, c[2] ?? 0, c[3] ?? 0];
+            const c = light.data.source;
+            light.data.source = [half(left), c[1] ?? 0.35, c[2] ?? 0, c[3] ?? 0];
         }
         if (i > 1) await nextGpuFrame(app);
         app.step(1 / 60);
@@ -1428,16 +1746,20 @@ async function caseShadowLimit(): Promise<void> {
         unavailable
             .map((e) => `${s.lights.indexOf(e.light as DirectionalLight)}:${e.reason}`)
             .join(' ');
-    // SC-006: a terceira luz (a última a entrar) é nomeada e ilumina sem sombra.
+    // SC-006: a terceira luz (a última a entrar) é nomeada; no desenho ela tem a sombra de um raio por pixel (spec 042,
+    // T084: a mesma dos acertos de raio), e a imagem é a das três com sombra.
     log(`${name}: teto 2, três luzes com sombra — avisos: ${names()}`);
     check(names() === '2:limit', `${name}: avisos '${names()}' (esperado '2:limit')`);
     shadowSumCheck(
         name,
-        'a luz além do teto sem sombra, as outras com a delas',
-        await shadowSumError(await s.read(), ['shadow', 'shadow', 'plain']),
+        'a luz além do teto com a sombra por raio, as outras com a das páginas',
+        await shadowSumError(await s.read(), ['shadow', 'shadow', 'shadow']),
     );
     // O teto sobe para três: a terceira ganha a sombra, sem aviso novo.
     s.app.defaults.renderer.shadows.views = 3;
+    // O shader com a sombra nova compila em segundo plano: a espera é por ele, não por um número de quadros.
+    s.app.step(1 / 60);
+    await s.app.whenReady({ timeoutMs: 60_000 });
     for (let i = 0; i < 8; i++) {
         await nextGpuFrame(s.app);
         s.app.step(1 / 60);
@@ -1450,6 +1772,8 @@ async function caseShadowLimit(): Promise<void> {
     check(names() === '2:limit', `${name}: avisos '${names()}' depois de o teto subir`);
     // O teto baixa para um (o que a troca de perfil faz): a segunda e a terceira saem, com o evento.
     s.app.defaults.renderer.shadows.views = 1;
+    s.app.step(1 / 60);
+    await s.app.whenReady({ timeoutMs: 60_000 });
     for (let i = 0; i < 8; i++) {
         await nextGpuFrame(s.app);
         s.app.step(1 / 60);
@@ -1461,8 +1785,8 @@ async function caseShadowLimit(): Promise<void> {
     );
     shadowSumCheck(
         name,
-        'o teto em 1: só a primeira com sombra',
-        await shadowSumError(await s.read(), ['shadow', 'plain', 'plain']),
+        'o teto em 1: a primeira com a sombra das páginas, as outras com a sombra por raio',
+        await shadowSumError(await s.read(), ['shadow', 'shadow', 'shadow']),
     );
     dispose(s.app, s.canvas);
 }

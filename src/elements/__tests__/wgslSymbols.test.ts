@@ -64,6 +64,10 @@ const ALLOWED: Readonly<Record<string, string>> = {
         'fonte do filtro de sinal traçado (spec 034): a pronta (sem sinal) ou a de quem produz o sinal (a refração) — bindPoints troca uma pela outra',
     soft_energy_source_terms:
         'fonte da energia dos corpos moles (spec 037): a pronta (sem partículas) ou a de cada algoritmo (XPBD com as arestas, nós, MPM) — bindPoints troca uma pela outra',
+    area_shadow_depth:
+        'a profundidade da cena para a sombra das luzes de área (spec 013): o alvo com amostras ou sem — o módulo é escolhido pelas amostras do alvo',
+    area_shadow_depth_size:
+        'a profundidade da cena para a sombra das luzes de área (spec 013): o alvo com amostras ou sem — o módulo é escolhido pelas amostras do alvo',
     surface_jet:
         'lugar do jato da superfície (spec 010): numérico (pronto), analítico, das prontas ou do mapa com o espaço — bindPoints troca um pelo outro',
 };

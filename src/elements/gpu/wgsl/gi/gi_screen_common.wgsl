@@ -77,6 +77,14 @@ fn gi_screen_meta_at(slot: u32) -> u32 {
     return gi_screen_map_at(gi_screen_count(), 0u) + slot;
 }
 
+/**
+ * Índice no buffer de trabalho da mudança da irradiância da geração `g` da sonda `i` medida pelos acertos guardados
+ * (spec 042, `gi_screen_relight_main`; w: 1 com a medida), depois dos texels das vagas das extras.
+ */
+fn gi_screen_shift_at(i: u32, g: u32) -> u32 {
+    return gi_screen_meta_at(gi.screen1.w) + i * gi.bounces.x + g;
+}
+
 /** A posição fina `k` (0 à direita, 1 abaixo, 2 na diagonal) de um ladrilho, em texels finos a partir do dele. */
 fn gi_screen_fine_offset(k: u32) -> vec2u {
     return vec2u(select(1u, 0u, k == 1u), select(0u, 1u, k >= 1u));
@@ -105,5 +113,5 @@ fn gi_screen_fine_inside(t: vec2i) -> bool {
 
 /** Raio da câmera ativa pelo pixel `px` (origem e direção unitária). */
 fn gi_camera_ray(px: vec2f) -> RayCamera {
-    return camera_ray(gi.screen.w, px, gi.screenSize.xy);
+    return camera_ray(active_camera.slot, px, gi.screenSize.xy);
 }

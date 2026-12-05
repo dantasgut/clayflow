@@ -65,7 +65,7 @@ const CLOUD_FOLLOW_CHANGE: f32 = 0.1;
  * (`sunset`).
  */
 fn cloud_previous_uv(q: vec2u, full: vec2f, d: f32) -> vec3f {
-    let slot = clouds.march.w;
+    let slot = active_camera.slot;
     let ndc = pixel_to_ndc((vec2f(q) + 0.5) * f32(cloud_march_scale()), full) + cameras[slot].jitter.xy;
     let ray = camera_ray_ndc(slot, ndc);
     let world = ray.origin + ray.dir * d;
@@ -261,7 +261,7 @@ fn cloud_check_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     let nb = vec2u(i % blocks.x, i / blocks.x);
     var value = vec4f(0.0, 0.0, 0.0, -1.0);
     var variance = vec2f(0.0);
-    if (clouds.flags.x == 1u && cameras[clouds.march.w].history.x < 0.5) {
+    if (clouds.flags.x == 1u && cameras[active_camera.slot].history.x < 0.5) {
         let size = textureDimensions(cloud_march_prev);
         let full = vec2f(size * cloud_march_scale());
         let mq = min(nb * 2u + cloud_bayer(clouds.march.z), size - 1u);
@@ -292,9 +292,9 @@ fn cloud_reconstruct_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
     let q = g.xy;
     let blocks = textureDimensions(cloud_trace);
     let b = min(q / 2u, blocks - 1u);
-    let own = min(cloud_block_distance(clouds.march.w, q), CLOUD_SKY_DISTANCE);
+    let own = min(cloud_block_distance(active_camera.slot, q), CLOUD_SKY_DISTANCE);
     // A superfície do texel mais perto que a casca: a marcha até ela não acha nuvem (o valor exato, sem histórico).
-    if (own < cloud_shell_nearest(cameras[clouds.march.w].position.xyz)) {
+    if (own < cloud_shell_nearest(cameras[active_camera.slot].position.xyz)) {
         textureStore(cloud_march_out, q, vec4f(0.0, 0.0, 0.0, 1.0));
         textureStore(cloud_march_depth_out, q, vec4f(0.0, own, 0.0, 0.0));
         return;
@@ -326,7 +326,7 @@ fn cloud_reconstruct_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
     let lf = luminance(fresh.rgb);
     let fresh_m = vec2f(lf * lf, fresh.a * fresh.a);
     var moments = fresh_m;
-    if (clouds.flags.x == 1u && cameras[clouds.march.w].history.x < 0.5) {
+    if (clouds.flags.x == 1u && cameras[active_camera.slot].history.x < 0.5) {
         let hh = cloud_history_at(q, full, own);
         let hist = hh.value;
         if (hist.a >= 0.0) {

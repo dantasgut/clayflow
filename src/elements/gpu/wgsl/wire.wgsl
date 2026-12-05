@@ -27,7 +27,7 @@ fn vs_main(@builtin(vertex_index) index: u32, @builtin(instance_index) instance:
     let side = select(-1.0, 1.0, corner == 1u || corner == 2u || corner == 4u);
     let r = renderables[draw_visible[instance]];
     let material = materials[r.materialSlot];
-    let mvp = cameras[forward_frame.cameraSlot].viewProjection * worlds[r.transformSlot].world;
+    let mvp = cameras[active_camera.slot].viewProjection * worlds[r.transformSlot].world;
     let clip_a = mvp * vec4f(wire_vertex(wire_edges[edge * 2u]), 1.0);
     let clip_b = mvp * vec4f(wire_vertex(wire_edges[edge * 2u + 1u]), 1.0);
     let clip = select(clip_a, clip_b, use_b);

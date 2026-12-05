@@ -9,6 +9,10 @@
 //   - beam: cômodo de paredes pretas com névoa homogênea e o sol entrando pela janela — a luz espalhada (o feixe) por
 //     região a ≤ 10 % do traçador de caminhos da CPU com meio participante (espalhamento simples); fora do feixe mais
 //     escuro.
+//   - area-beam (spec 042, SC-001): o mesmo cômodo sem sol, com um painel de luz (luz de área) dentro da névoa — o
+//     feixe no ar com a forma que a área da fonte dá, por região a ≤ 10 % do traçador com a fonte amostrada pela área.
+//   - shadow-beam-point, shadow-beam-spot (spec 042, T082): o cômodo sem sol com uma luz pontual e com uma de foco
+//     com sombra do lado de fora da janela — o feixe que passa pela abertura, por região a ≤ 10 % do traçador.
 //   - gi: o cômodo com o céu físico e paredes claras — com a iluminação global a névoa recebe a luz rebatida (mais clara
 //     que sem ela, e mais perto das paredes acesas).
 //   - noise: densidade por função de ruído — a névoa segue a densidade sem degraus nem blocos entre pixels vizinhos.
@@ -33,7 +37,7 @@ import {
 } from 'clayflow/web';
 import type { PtMedium } from '../elements/lighting/reference/pathTracer';
 import { halfToFloat } from './support/imageMeasures';
-import { settle } from './support/extensionScenes';
+import { froxelDepth, settle } from './support/extensionScenes';
 import {
     buildGiScene,
     giApp,
@@ -381,8 +385,72 @@ function windowMean(
  * imagem) contra o traçador com o mesmo meio (espalhamento simples, o sol com a sombra e a névoa até ele).
  */
 async function beam(): Promise<void> {
+    await beamAgainstReference('beam', blackRoom(), 1);
+}
+
+/**
+ * O feixe de um painel de luz dentro da névoa (spec 042): o cômodo de paredes pretas sem o sol, com uma luz de área de
+ * 0,8 × 0,5 m sob o teto — a luz espalhada tem a forma que a área da fonte dá (larga junto do painel, com a queda do
+ * cosseno para os lados), não a de uma fonte pontual no centro dele.
+ */
+async function areaBeam(): Promise<void> {
+    const room = blackRoom();
+    await beamAgainstReference(
+        'area-beam',
+        {
+            slabs: room.slabs,
+            camera: room.camera,
+            regions: room.regions,
+            probeCenter: room.probeCenter,
+            // Não visível a raios: a medida é a luz espalhada no ar, sem o painel visto pela câmera.
+            panel: {
+                center: [0, 2.2, 0],
+                direction: [0, -1, 0],
+                right: [1, 0, 0],
+                size: [0.8, 0.5],
+                luminance: [200, 200, 200],
+                visible: false,
+            },
+        },
+        // A fonte amostrada pela área: uma amostra por passo da marcha e por amostra do pixel.
+        8,
+    );
+}
+
+/**
+ * O feixe de uma luz local com sombra na névoa (spec 042, T082): o cômodo de paredes pretas sem o sol, com a luz do lado
+ * de fora da janela, acima dela — só o que passa pela abertura acende o ar, e a parede da janela faz a sombra do resto.
+ */
+async function shadowBeam(kind: 'point' | 'spot'): Promise<void> {
+    const room = blackRoom();
+    const position: Vec3 = [3.0, 2.0, 0];
+    await beamAgainstReference(
+        `shadow-beam-${kind}`,
+        {
+            slabs: room.slabs,
+            camera: room.camera,
+            regions: room.regions,
+            probeCenter: room.probeCenter,
+            lamps: [
+                kind === 'point'
+                    ? { kind, position, intensity: 400 }
+                    : {
+                          kind,
+                          position,
+                          direction: [-1, -0.45, 0],
+                          intensity: 500,
+                          innerCone: 0.5,
+                          outerCone: 0.8,
+                      },
+            ],
+        },
+        1,
+    );
+}
+
+/** A luz espalhada pela névoa do cômodo na cena `scene`, por região, contra o traçador com `samples` amostras por pixel. */
+async function beamAgainstReference(name: string, scene: GiScene, samples: number): Promise<void> {
     const size = { width: 640, height: 400 };
-    const scene = blackRoom();
     const s = await open(scene, size, [roomFog()]);
     await s.step(60);
     const img = await s.read();
@@ -399,13 +467,13 @@ async function beam(): Promise<void> {
     const ref = await renderPathTracedParallel({ ...pt.scene, media: [medium] }, pt.camera, {
         width: 320,
         height: 200,
-        samples: 1,
+        samples,
         bounces: 0,
         media: 'single',
         marchSteps: 192,
     });
     log(
-        `beam: referência (320×200, espalhamento simples) em ${((performance.now() - t0) / 1000).toFixed(1)} s`,
+        `${name}: referência (320×200, espalhamento simples) em ${((performance.now() - t0) / 1000).toFixed(1)} s`,
     );
     const engine = {
         width: img.width,
@@ -438,18 +506,18 @@ async function beam(): Promise<void> {
     const worst = Math.max(...errors);
     const mean = errors.reduce((a, b) => a + b, 0) / Math.max(1, errors.length);
     log(
-        `beam: ${lit.length} regiões do feixe — motor/referência erro médio ${(mean * 100).toFixed(1)} %, pior ${(worst * 100).toFixed(1)} %; ${lit.map((c) => `(${c.wx},${c.wy}) ${c.e.toFixed(1)}/${c.r.toFixed(1)}`).join(' ')}`,
+        `${name}: ${lit.length} regiões do feixe — motor/referência erro médio ${(mean * 100).toFixed(1)} %, pior ${(worst * 100).toFixed(1)} %; ${lit.map((c) => `(${c.wx},${c.wy}) ${c.e.toFixed(1)}/${c.r.toFixed(1)}`).join(' ')}`,
     );
     check(
         lit.length >= 3 && worst <= 0.1,
-        `beam: feixe a ${(worst * 100).toFixed(1)} % da referência (≤ 10 %)`,
+        `${name}: feixe a ${(worst * 100).toFixed(1)} % da referência (≤ 10 %)`,
     );
     const litMean = lit.reduce((a, c) => a + c.e, 0) / Math.max(1, lit.length);
     const darkMean = dark.reduce((a, c) => a + c.e, 0) / Math.max(1, dark.length);
     log(
-        `beam: fora do feixe ${darkMean.toFixed(2)} contra ${litMean.toFixed(2)} no feixe (${dark.length} regiões)`,
+        `${name}: fora do feixe ${darkMean.toFixed(2)} contra ${litMean.toFixed(2)} no feixe (${dark.length} regiões)`,
     );
-    check(dark.length > 0 && darkMean < 0.25 * litMean, 'beam: fora do feixe mais escuro');
+    check(dark.length > 0 && darkMean < 0.25 * litMean, `${name}: fora do feixe mais escuro`);
 }
 
 /** Posição contínua de um ponto de mundo na grade dos froxels (x, y em froxels; z em fatias), pela câmera da cena. */
@@ -490,7 +558,7 @@ async function gi(): Promise<void> {
         reads.push({
             scatter: await s.froxels(),
             ambient,
-            depth: froxels.data.params[0].depth!,
+            depth: await froxelDepth(s.app, froxels),
         });
         s.close();
     }
@@ -830,7 +898,19 @@ async function timing(): Promise<void> {
 type CaseFn = () => Promise<void>;
 // O custo primeiro: depois dos outros casos o processo da GPU ainda termina o trabalho das aplicações já fechadas (a
 // medida de parede saía 1,5 ms; com 15 s de espera antes dela, 0,92 — a mesma de quando roda sozinha).
-const CASES: Record<string, CaseFn> = { timing, beer, glass, beam, gi, noise, walk, opaque };
+const CASES: Record<string, CaseFn> = {
+    timing,
+    beer,
+    glass,
+    beam,
+    'area-beam': areaBeam,
+    'shadow-beam-point': () => shadowBeam('point'),
+    'shadow-beam-spot': () => shadowBeam('spot'),
+    gi,
+    noise,
+    walk,
+    opaque,
+};
 
 async function main(): Promise<void> {
     const only = new URLSearchParams(location.search).get('case');

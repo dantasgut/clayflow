@@ -63,6 +63,32 @@ export interface ResourceDirtyPayload {
 }
 
 /**
+ * Payload do evento `resourceAllocated` — emitido pelo ResourceSystem quando um descritor próprio sob demanda
+ * (`allocation: 'onDemand'`) é alocado depois da inserção (`ResourceDirectory.ensureAllocated`). Quem guarda os buffers
+ * de um recurso num plano montado por evento (os desenhos do quadro) o refaz por este evento, não conferindo a cada
+ * quadro. Os alocados na inserção chegam por `resourceReady`; os que mudam de forma, por `entitiesRecomposed`.
+ */
+export interface ResourceAllocatedPayload {
+    readonly resource: Resource;
+    /** O descritor alocado. */
+    readonly descId: string;
+}
+
+/**
+ * Payload do evento `producedChanged` — emitido pelo ResourceSystem quando a marca de produção de um descritor muda
+ * (spec 031, R5; `TransitionContext.produced`): o produtor passou a escrevê-lo no quadro, ou deixou de escrever. Só na
+ * mudança — o descritor escrito todo quadro não repete o evento. Quem lê a marca (`ResourceDirectory.isProduced`) a
+ * consulta por este evento, não a cada quadro.
+ */
+export interface ProducedChangedPayload {
+    readonly resource: Resource;
+    /** O descritor do recurso. */
+    readonly descId: string;
+    /** Escrito no quadro corrente? */
+    readonly produced: boolean;
+}
+
+/**
  * Payload do evento `canvasReconfigured` — emitido por `Application.handleResize()` quando as dimensões do canvas
  * mudam. A C2 recria as texturas `sizeFromCanvas` (religando os bind groups que as usam) e entrega o evento aos Flows
  * com alvo (`canvasReconfigured` na tabela de transições), que recriam os seus recursos privados dependentes do
@@ -182,6 +208,24 @@ export interface ShadowUnavailablePayload {
      * cena); `'kind'` — o motor não faz sombra para esse tipo de luz.
      */
     readonly reason: 'limit' | 'kind';
+}
+
+/**
+ * Payload do evento `lightUnavailable` (spec 042, G6): a luz fica fora de um teto de um sistema de luz e não é atendida
+ * por ele — ilumina no resto do motor. Anunciado uma vez por luz e por sistema enquanto ela fica de fora (de novo se
+ * voltar a ficar depois de ter sido atendida).
+ */
+export interface LightUnavailablePayload {
+    /** A luz que ficou de fora. */
+    readonly light: Resource;
+    /** O teto: quantas luzes o sistema atende. */
+    readonly limit: number;
+    /**
+     * O sistema que não a atende: `'sky'` — a atmosfera do céu físico, que as primeiras direcionais iluminam (o sol do
+     * céu e as outras na ordem de entrada); `'medium'` — o mapa da luz através de um meio (a água), para as primeiras
+     * direcionais da cena.
+     */
+    readonly system: 'sky' | 'medium';
 }
 
 /**
@@ -409,6 +453,10 @@ export interface EventMap {
     resourceReady: ReadyEvent<ResourceReadyPayload>;
     /** ResourceSystem enviou faixas de slots de um pool (um evento por pool por rodada de envio). */
     poolWritten: PoolWrittenEvent;
+    /** A marca de produção de um descritor mudou (o produtor passou a escrevê-lo no quadro, ou parou). */
+    producedChanged: ProducedChangedPayload;
+    /** Um descritor próprio sob demanda de um Resource foi alocado depois da inserção. */
+    resourceAllocated: ResourceAllocatedPayload;
     /** App marcou Resource como modificado — re-upload pendente. */
     resourceDirty: ReadyEvent<ResourceDirtyPayload>;
     /** A C2 deixou um Flow pronto (slots resolvidos, pipelines compilados) — entra no quadro. */
@@ -469,6 +517,8 @@ export interface EventMap {
     refractionUnsupported: RefractionUnsupportedPayload;
     /** Uma luz pede sombra e fica sem ela: acima do teto do perfil, ou de um tipo sem sombra (spec 013). */
     shadowUnavailable: ShadowUnavailablePayload;
+    /** Uma luz fica fora do teto de um sistema de luz (o céu, o mapa da luz pelo meio; spec 042). */
+    lightUnavailable: LightUnavailablePayload;
     /** As sondas da iluminação global emitem quando os kernels da composição atual ficam prontos (spec 033). */
     globalIlluminationReady: GlobalIlluminationReadyPayload;
     /** A C2 emite quando o motor passa a ter trabalho pendente (compilação, conferência, troca, fonte ausente). */

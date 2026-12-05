@@ -71,7 +71,7 @@ describe('Caustics (spec 034, T067c)', () => {
         // O mesmo acerto da refração (a malha ou a superfície do volume), gravado na onda; o fechamento avaliado fora
         // (spec 039): nenhum kernel dos fótons leva função `material` nem o seletor composto.
         expect(trace).toContain('let hit = refraction_scene_hit(ph.origin, ph.dir, 1e6, ph.side);');
-        expect(trace).toContain('refraction_wave_put(j, hit, caustics.extra.y,');
+        expect(trace).toContain('refraction_wave_put(j, hit, time.simulated,');
         for (const entry of [
             'caustics_photon_hit_main',
             'caustics_photon_follow_main',
@@ -96,7 +96,7 @@ describe('Caustics (spec 034, T067c)', () => {
             'let cell = vec2f(f32(local % seg.w), f32(local / seg.w)) + caustics_grid_jitter(segment);',
         );
         expect(trace).toContain(
-            'if (caustics_volume_tile_wet(normalize(lights_at_direction(l).xyz), volume - 1u, k % tiles)) {',
+            'if (caustics_volume_tile_wet(normalize(lights_at_direction(caustics_wg_dirs[a]).xyz), volume - 1u, k % tiles)) {',
         );
         expect(trace).toContain(
             'if (volume && cover <= 1.0 && !ray_volume_occupied(o, d, 2.0 * back)) { return; }',
@@ -124,7 +124,12 @@ describe('Caustics (spec 034, T067c)', () => {
         // vazão por área da superfície (T057: a área da célula é a projetada no plano das camadas).
         expect(trace).toContain('ph.landed = 1u;');
         expect(trace).toContain('if (o.landed == 0u || o.sig != ph.sig');
-        expect(trace).toContain('let blur = 2.0 * lights_at_cones(seg.light).z * ph.land_t;');
+        // O borrão pelo tamanho da fonte: o do disco da direcional pelo último trecho; na local, o tamanho dela visto do
+        // começo do último trecho (spec 042, T065).
+        expect(trace).toContain('var blur = 2.0 * lights_at_source(seg.light).x * ph.land_t;');
+        expect(trace).toContain(
+            'if (is_local) { blur = 2.0 * extent * ph.land_t / max(ph.travel - ph.land_t, 1e-3); }',
+        );
         expect(trace).toContain(
             'caustics_splat(ph.land, ph.land_n, e1.xyz, e2.xyz, ph.throughput, blur);',
         );
@@ -195,5 +200,46 @@ describe('Caustics (spec 034, T067c)', () => {
         s.step();
         expect(params().counts[2]).toBe(0);
         expect(bounces()[3]).toBe(0);
+    });
+
+    it('o intervalo das emissões é o estado do estágio: um quadro emite, os seguintes esperam, pelo relógio da cena', async () => {
+        // Arrange
+        const s = await renderScene();
+        registerPresentationDefaults(s.scene.flows, {
+            world: s.scene.world,
+            events: s.scene.events,
+        });
+        const world = s.scene.world;
+        world.insert(new Camera().add(new Transform({ position: [0, 1, 5, 1] })));
+        world.insert(new DirectionalLight({ direction: [0, -1, 0, 0] }));
+        world.insert(
+            new BoxGeometry()
+                .add(new StandardMaterial({ metallic: 1, roughness: 0.05 }))
+                .add(new Transform()),
+        );
+        // A estrutura de raios entra com a iluminação global.
+        world.insert(new GlobalIllumination({ quality: 'low' }));
+        const caustics = new Caustics({ photons: 65_536, interval: 4 });
+        world.insert(caustics);
+        const passes = (frames: number): number[] => {
+            const out: number[] = [];
+            for (let i = 0; i < frames; i++) {
+                s.step();
+                out.push(s.computes().filter((c) => c === 'CausticsFlow').length);
+            }
+            return out;
+        };
+        // O primeiro quadro que emite fecha a preparação.
+        while (passes(1)[0] === 0);
+
+        // Act
+        const spaced = passes(12);
+        caustics.interval = 1;
+        passes(4);
+        const every = passes(4);
+
+        // Assert: um passe a cada 4 quadros; com intervalo 1, em todo quadro.
+        expect(spaced).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]);
+        expect(every).toEqual([1, 1, 1, 1]);
     });
 });

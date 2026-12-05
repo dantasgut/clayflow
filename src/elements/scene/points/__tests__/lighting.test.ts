@@ -7,7 +7,7 @@ import { HemisphereLight } from '../../HemisphereLight';
 import { Light } from '../../Light';
 import { PointLight } from '../../PointLight';
 import { RectLight } from '../../RectLight';
-import { ShadowAtlas } from '../../ShadowAtlas';
+import { LightViewAtlas } from '../../LightViewAtlas';
 import { ShadowMap } from '../../ShadowMap';
 import { SpotLight } from '../../SpotLight';
 import {
@@ -109,7 +109,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
     it('toda luz do pool contribui o mesmo laço; a que projeta sombra, o mapa dela e a leitura da sombra, a mesma para todas', () => {
         const casting = new DirectionalLight({ castShadow: true });
         // Com a vista dela no atlas único (spec 013): sem vista, a luz não tem contribuição de sombra.
-        new ShadowAtlas().assign(casting.shadowMap!);
+        new LightViewAtlas().assign(casting.shadowMap!);
         const [pool, view, visibility, thickness, transmitted] = casting.getSceneContributions();
         expect(pool).toBe(poolLightContribution);
         expect(pool!.point).toBe(sceneDirectLightingPoint);
@@ -126,7 +126,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
         const shadow = visibility!.build(slots(3, 1))!;
         expect(shadow.source).toContain('let view = light_shadow_view(light);');
         expect(shadow.source).toContain('if (view == NONE) { return 1.0; }');
-        expect(shadow.source).toContain('let sm = shadow_maps[view];');
+        expect(shadow.source).toContain('let m = shadow_matrices[view];');
         expect(shadow.source.match(/shadow_light_visibility\(/g)).toHaveLength(1);
         expect(() => composeWgsl(shadow)).not.toThrow();
         // A espessura atravessada pela luz, do mesmo mapa; e a luz que atravessa a subsuperfície (T113).
@@ -163,7 +163,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
 
     /** As luzes com sombra de `kinds`, com vista no atlas: a luz `k` no slot `3 + k` do pool `Light`, o mapa no `k`. */
     function casters(kinds: readonly ('directional' | 'spot' | 'point')[]) {
-        const atlas = new ShadowAtlas();
+        const atlas = new LightViewAtlas();
         return kinds.map((kind, k) => {
             const light =
                 kind === 'directional'
@@ -206,14 +206,16 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
             expect(readers.size).toBe(1);
             const [reader] = [...readers];
             expect(reader!.source.match(/shadow_light_visibility\(/g)).toHaveLength(1);
-            expect(
-                composeWgsl(reader!).spec.source.match(/shadow_virtual_visibility\(/g),
-            ).toHaveLength(2);
+            // A leitura com a marca "com página" (spec 042, T087): a definição e a chamada de quem só quer a
+            // visibilidade.
+            expect(composeWgsl(reader!).spec.source.match(/shadow_virtual_lookup\(/g)).toHaveLength(
+                2,
+            );
         },
     );
 
     it('a luz com sombra sem vista no atlas (acima do teto) não tem contribuição de sombra (spec 013)', () => {
-        const atlas = new ShadowAtlas({ views: 1 });
+        const atlas = new LightViewAtlas({ views: 1 });
         const [first, second] = [
             new DirectionalLight({ castShadow: true }),
             new DirectionalLight({ castShadow: true }),
@@ -275,8 +277,8 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
     it('a luz de foco e a pontual com sombra: a mesma leitura das direcionais, pela vista em perspectiva delas (spec 013, T033)', () => {
         // Arrange
         const [directional, spot, point] = casters(['directional', 'spot', 'point']);
-        // Assert: o raio da fonte em `cones.w`; a leitura é o mesmo módulo para os três tipos.
-        expect(spot!.light.data.cones[3]).toBeCloseTo(0.05);
+        // Assert: o raio da fonte em `source` (spec 042); a leitura é o mesmo módulo para os três tipos.
+        expect(spot!.light.data.source[0]).toBeCloseTo(0.05);
         const reader = directional!.build(lightVisibilityPoint);
         expect(spot!.build(lightVisibilityPoint)).toBe(reader);
         expect(point!.build(lightVisibilityPoint)).toBe(reader);
@@ -287,7 +289,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
         expect(reader.source).toContain(
             'select(normalize(emitter.position.xyz - p), -normalize(emitter.direction.xyz), directional)',
         );
-        expect(reader.source).toContain('select(emitter.cones.w, emitter.cones.z, directional)');
+        expect(reader.source).toContain('light_source_size(emitter)');
         // A pontual: a face do cubo pela direção da luz ao ponto afastado, na leitura.
         const composed = composeWgsl(reader).spec.source;
         expect(composed).toContain('fn sv_cube_face(d: vec3f) -> u32');
@@ -312,7 +314,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
         expect(rect.data.kind).toBe(3);
         expect(rect.data.castShadow).toBe(0);
         expect(rect.data.direction).toEqual([0, -1, 0, 0]);
-        expect(rect.data.cones).toEqual([1, 0.25, 0, 0]);
+        expect(rect.data.source.slice(0, 2)).toEqual([1, 0.25]);
         expect(rect.data.axis).toEqual([1, 0, 0, 0]);
         expect(Light.schema.offsetOf('axis')).toBeGreaterThan(Light.schema.offsetOf('cones'));
         // Sem `right`, o eixo do mundo mais afastado da normal.
@@ -328,7 +330,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
         expect(loop.source).toContain('light_visibility(i, p, n) * light_transmission(i, p)');
         expect(() => composeWgsl(loop)).not.toThrow();
         // Lida por raio ou por volume, vale pelo centro: a luminância pela área e pelo cosseno.
-        expect(lightIncoming.source).toContain('4.0 * light.cones.x * light.cones.y');
+        expect(lightIncoming.source).toContain('4.0 * light.source.x * light.source.y');
     });
 
     it('o hemisfério contribui depois das luzes, pela transmissão da luz ambiente (NONE)', () => {

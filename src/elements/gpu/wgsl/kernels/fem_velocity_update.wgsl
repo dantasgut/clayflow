@@ -13,7 +13,7 @@ fn fem_velocity_update_main(
     let inv_mass = nodes[i].pos.w;
     if (inv_mass == 0.0) { return; }
 
-    let dt = fem_params.dt_sub;
+    let dt = time_substep_dt(fem_params.substeps);
     if (dt < 1e-12) { return; }
 
     let pos  = nodes[i].pos.xyz;

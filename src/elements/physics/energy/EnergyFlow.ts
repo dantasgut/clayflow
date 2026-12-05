@@ -65,16 +65,28 @@ export class EnergyFlow extends Flow<EnergySlots, 'idle'> {
     private readonly resources: ResourceDirectory;
     /** Passos de física no quadro (0: nada a gravar). */
     private steps = 0;
+    /**
+     * O medidor espera ser escrito: só um evento o marca (os slots, a gravidade enviada) — e o que o motor não avisa,
+     * visto por comparação (os corpos do pool, e se a série já tem a fatia anterior e a mais antiga).
+     */
+    private meterDirty = true;
+    private seenCount = -1;
+    private seenFrames = -1;
+    private readonly stopListening: () => void;
 
     constructor(ctx: FlowContext) {
         super();
         this.resources = ctx.resources;
+        this.stopListening = ctx.events.on('resourceReady', (e) => {
+            if (e.payload.resource instanceof GravityField) this.meterDirty = true;
+        });
         this.transitions = {
             '*': {
                 slotsResolved: {
                     to: 'idle',
                     run: () => {
                         this.resources.ensurePoolAllocated(BodyEnergySchema.name);
+                        this.meterDirty = true;
                     },
                 },
                 framePrepare: {
@@ -83,13 +95,23 @@ export class EnergyFlow extends Flow<EnergySlots, 'idle'> {
                         this.prepare(c);
                     },
                 },
-                slotChanged: 'ignore',
+                slotChanged: {
+                    to: 'idle',
+                    run: () => {
+                        this.meterDirty = true;
+                    },
+                },
                 slotLost: 'ignore',
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
                 poolReallocated: 'ignore',
             },
         };
+    }
+
+    /** Solta a escuta do barramento. */
+    override dispose(): void {
+        this.stopListening();
     }
 
     dispatch(frame: Frame, bound: BoundFlow<EnergySlots>): void {
@@ -104,18 +126,29 @@ export class EnergyFlow extends Flow<EnergySlots, 'idle'> {
         bound.slots.bodyEnergy.written();
     }
 
+    /**
+     * Por quadro: os passos a gravar. O medidor só é escrito quando um evento marca, ou com outra contagem de corpos ou
+     * outra contagem da série — que para na profundidade: o kernel só pergunta se a série já tem a fatia anterior e a
+     * mais antiga. O tempo que o quadro avança sai do relógio da cena no kernel.
+     */
     private prepare(c: Ctx): void {
+        this.steps = (c.bound.slots.time.resource as Time).data.steps;
+        const count = c.bound.slots.bodies.count;
+        const frames = Math.min(c.bound.slots.bodyEnergy.frames, BODY_ENERGY_HISTORY);
+        if (count !== this.seenCount || frames !== this.seenFrames) this.meterDirty = true;
+        this.seenCount = count;
+        this.seenFrames = frames;
+        this.writeMeter(c);
+    }
+
+    /** A gravidade e as contagens no medidor. */
+    private writeMeter(c: Ctx): void {
+        if (!this.meterDirty) return;
+        this.meterDirty = false;
         const meter = c.bound.slots.meter.resource as EnergyMeter;
-        const time = c.bound.slots.time.resource as Time;
         const gravity = c.bound.slots.gravity?.resource as GravityField | undefined;
         const g = gravity?.uniformAcceleration() ?? [0, -9.81, 0, 0];
-        this.steps = time.data.steps;
-        meter.data.gravity = [g[0] ?? 0, g[1] ?? 0, g[2] ?? 0, time.data.stepDt * time.data.steps];
-        meter.data.counts = [
-            c.bound.slots.bodies.count,
-            c.bound.slots.bodyEnergy.frames,
-            BODY_ENERGY_HISTORY,
-            0,
-        ];
+        meter.data.gravity = [g[0] ?? 0, g[1] ?? 0, g[2] ?? 0, 0];
+        meter.data.counts = [this.seenCount, this.seenFrames, BODY_ENERGY_HISTORY, 0];
     }
 }

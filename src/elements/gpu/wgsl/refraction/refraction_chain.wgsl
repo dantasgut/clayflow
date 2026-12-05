@@ -15,15 +15,51 @@
 // `REFRACTION_CHAIN_HEADER`.
 // Requer: WORKGROUP_SIZE, NONE, REFRACTION_FRAME_COUNT, refraction, refraction_path, refraction_queue_in,
 // refraction_frame, refraction_request, REFRACTION_REQUEST_VALID, REFRACTION_REQUEST_REFLECT, refraction_block, ray_volume_begin, ray_wave, RefractionChainState, refraction_paths, refraction_path_queue, refraction_round_count, refraction_radiance_out,
-// refraction_hit_out, refraction_hit_previous, refraction_albedo_out, refraction_noise_out, refraction_blocks,
-// refraction_stamps, refraction_splits, refraction_ends, cameras.
+// refraction_hit_out, refraction_hit_previous, refraction_albedo_out, refraction_noise_out, refraction_radiance_previous,
+// refraction_albedo_previous, refraction_noise_previous, refraction_blocks,
+// refraction_stamps (série por páginas: refraction_stamp_pages, refraction_stamp_clock), refraction_splits,
+// refraction_ends, cameras, light_state_read.
 
-/** Vagas por pixel. */
-const REFRACTION_CHAIN_SLOTS: u32 = 5u;
+/**
+ * Vagas por pixel: do perfil do renderizador (`transport.pathSlots`; spec 042, T068), na preparação do kernel — de
+ * `REFRACTION_SLOT_LOBE` + 1 até `REFRACTION_ENDS_SLOTS` (as que o registro guardado por pixel comporta).
+ */
+override REFRACTION_CHAIN_SLOTS: u32 = 8u;
+
+/**
+ * O carimbo do pixel `i` (o quadro + 1 do último valor exato, a distância do pedido, a luminância, a energia truncada):
+ * zero quando a página dele não é da época corrente da série (spec 037; spec 042, T047).
+ */
+fn refraction_stamp_get(i: u32) -> vec4u {
+    if (refraction_stamp_pages[i] != refraction_stamp_clock.x) { return vec4u(0u); }
+    return refraction_stamps[i];
+}
+
+/** O registro do bloco `b`: vazio (o quadro 0) quando a página dele não é da época corrente da série. */
+fn refraction_block_get(b: u32) -> RefractionBlock {
+    var empty: RefractionBlock;
+    if (refraction_block_pages[b] != refraction_block_clock.x) { return empty; }
+    return refraction_blocks[b];
+}
+
+/** Grava o registro `v` do bloco `b` e carimba a página dele com a época corrente. */
+fn refraction_block_set(b: u32, v: RefractionBlock) {
+    refraction_blocks[b] = v;
+    refraction_block_pages[b] = refraction_block_clock.x;
+}
+
+/** Grava o carimbo `v` do pixel `i` e carimba a página dele com a época corrente. */
+fn refraction_stamp_set(i: u32, v: vec4u) {
+    refraction_stamps[i] = v;
+    refraction_stamp_pages[i] = refraction_stamp_clock.x;
+}
 /** As vagas: a reflexão da primeira interface, a transmissão (canal 0 na dispersão), os canais 1 e 2. */
 const REFRACTION_SLOT_REFLECT: u32 = 0u;
 const REFRACTION_SLOT_MAIN: u32 = 1u;
-/** A vaga do lobo menor da interface lisa (a 4): fora das dos canais da dispersão, que ela deixa livres. */
+/**
+ * As vagas dos lobos menores das interfaces lisas (da 4 em diante): fora das dos canais da dispersão, tomadas por
+ * qualquer caminho do pixel num contador atômico dele (`refraction_chain_spare`; spec 042, R6).
+ */
 const REFRACTION_SLOT_LOBE: u32 = 4u;
 /** Marcas do estado: o caminho tocou algo em movimento; o caminho ainda está na primeira interface (a da câmera). */
 const REFRACTION_CHAIN_MOVED: u32 = 1u;
@@ -38,6 +74,11 @@ const REFRACTION_CHAIN_SAMPLED: u32 = 16u;
 /** O caminho terminou escapando da cena (sem acerto): o fim dele se guarda (`refraction_ends.wgsl`). */
 const REFRACTION_CHAIN_ESCAPED: u32 = 32u;
 /**
+ * O caminho terminou num ponto opaco iluminado (não no limite de interfaces nem num volume): o fim dele se guarda e a
+ * luz dele (`opaque`) se recalcula com as luzes mudando (spec 042, T048).
+ */
+const REFRACTION_CHAIN_OPAQUE: u32 = 64u;
+/**
  * A probabilidade mínima de cada lobo na roleta de Fresnel quando os dois levam luz (T075): pela probabilidade de Fresnel,
  * a reflexão de ~4 % ia numa amostra em 25 com o peso 25 — onde ela vê algo claro (o teto 10× mais claro visto pela
  * esfera que dispersa, na `glint`), um vagalume (0,128 % das amostras). Com o piso, o lobo raro pesa até F/0,06: sem viés
@@ -46,13 +87,18 @@ const REFRACTION_CHAIN_ESCAPED: u32 = 32u;
  * → 0,010 % e 3,2×.
  */
 const REFRACTION_ROULETTE_FLOOR: f32 = 0.06;
+/**
+ * A energia mínima (o maior canal do peso desde a câmera: o caminho de um canal da dispersão só tem um) com que o lobo menor de uma interface lisa toma uma vaga
+ * (spec 042, T043): abaixo dela ele é truncado. Vale também para o caminho que segue: abaixo dela, termina.
+ */
+override REFRACTION_MINOR_CUT: f32 = 0.005;
 /** α da microfaceta até o qual a interface é lisa (rugosidade 0,1): os lobos seguidos sem sorteio. */
 const REFRACTION_SMOOTH_ALPHA: f32 = 0.01;
 
 /** Pixels por bloco (as vagas e a onda de um bloco). */
 override REFRACTION_CHAIN_PIXELS: u32 = 65536u;
 
-/** Palavras do cabeçalho; as duas listas das vagas vivas vêm depois. */
+/** Palavras do cabeçalho; as duas listas das vagas vivas vêm depois e, depois delas, o contador de vagas por pixel. */
 const REFRACTION_CHAIN_HEADER: u32 = 8u;
 
 /** Vagas de um bloco (o tamanho de cada lista). */
@@ -140,6 +186,8 @@ fn refraction_chain_continue(p0: RefractionChainState, n: RefractionNode, dir: v
     p.origin = refraction_departure(n.p, n.nf, dir);
     p.side = refraction_side_after(n, dir);
     p.flags &= ~(REFRACTION_CHAIN_CAMERA | REFRACTION_CHAIN_SPLIT);
+    // O lobo do nó: delta até quem cria o ramo dizer outra coisa (o refletido de uma interface áspera).
+    p.lobe = 0.0;
     return p;
 }
 
@@ -152,6 +200,7 @@ fn refraction_chain_reset_main() {
     // O complemento de dois (−N em u32) sem a subtração, que o avaliador de constantes do naga recusa por transbordar.
     atomicStore(&refraction_path_queue[1], ~REFRACTION_CHAIN_PIXELS + 1u);
     atomicStore(&refraction_round_count[0], 0u);
+    atomicStore(&refraction_ends[3], 0u);
 }
 
 /** O bloco seguinte, com as listas vazias. */
@@ -178,16 +227,6 @@ fn refraction_chain_swap_main() {
     if (atomicLoad(&refraction_path_queue[3u + next]) > 0u) { atomicMax(&refraction_round_count[0], done); }
 }
 
-/** A direção unitária das coordenadas octaédricas de 16 + 16 bits `word` (as do pedido de reflexo). */
-fn refraction_request_dir(word: u32) -> vec3f {
-    let e = vec2f(f32(word & 0xFFFFu), f32(word >> 16u)) / 65535.0 * 2.0 - 1.0;
-    var v = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
-    let t = max(-v.z, 0.0);
-    v.x += select(t, -t, v.x >= 0.0);
-    v.y += select(t, -t, v.y >= 0.0);
-    return normalize(v);
-}
-
 /**
  * As vagas dos pixels do bloco: a da transmissão viva no raio da câmera do pixel (do plano próximo, com a pilha da
  * câmera e a absorção desde o plano próximo), as outras vazias. Os grupos percorrem os pixels em passo de grade.
@@ -211,14 +250,19 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         p.interfaces = 0u;
         p.flags = 0u;
         p.replay = 0u;
+        p.lobe = 0.0;
+        p.opaque = vec3f(0.0);
+        p.lit_weight = vec3f(0.0);
         p.pixel = NONE;
         // As outras vagas do pixel só marcadas vazias (o estado inteiro tem centenas de bytes).
         for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
             if (k != REFRACTION_SLOT_MAIN) { refraction_paths[REFRACTION_CHAIN_SLOTS * i + k].pixel = NONE; }
         }
+        // Nenhuma vaga de lobo menor tomada ainda neste pixel.
+        atomicStore(&refraction_path_queue[refraction_chain_pool(i)], 0u);
         let pixel = textureLoad(refraction_queue_in, vec2u(q % size.x, q / size.x), 0).x;
         let px = vec2u(pixel % size.x, pixel / size.x);
-        let ray = camera_ray(refraction.camera_slot, vec2f(px) + 0.5, vec2f(size));
+        let ray = camera_ray(active_camera.slot, vec2f(px) + 0.5, vec2f(size));
         // O raio começa pouco antes da interface pedida no pixel (a distância dela no pedido; a margem cobre a diferença
         // entre a malha desenhada e a superfície que a marcha acha): o espaço vazio até ela não é atravessado.
         let request = textureLoad(refraction_request, px, 0);
@@ -230,13 +274,13 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         p.pixel = pixel;
         p.alive = 1u;
         // O ângulo do pixel (entre os raios dele e do vizinho): a medida da separação dos canais da dispersão.
-        let side = camera_ray(refraction.camera_slot, vec2f(px) + vec2f(1.5, 0.5), vec2f(size));
+        let side = camera_ray(active_camera.slot, vec2f(px) + vec2f(1.5, 0.5), vec2f(size));
         p.spread = length(side.dir - ray.dir);
         p.travelled = start;
         p.origin = ray.origin + ray.dir * start;
         p.dir = ray.dir;
         p.side = -1;
-        p.state = refraction_seed(pixel, refraction.frame);
+        p.state = refraction_seed(pixel, time.frame);
         p.flags = REFRACTION_CHAIN_CAMERA;
         p.stack = refraction_camera_stack();
         // A absorção desde o plano próximo da câmera (dentro de um meio, ela conta desde ali) até o começo do raio.
@@ -247,9 +291,9 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
             // interface que ele achar segue o lobo maior com o menor na vaga 4). O peso é 1: o do lobo fica com a
             // composição (`reflectance`).
             let d = bitcast<f32>(request.x);
-            let dir = refraction_request_dir(request.z);
+            let dir = oct_unpack(request.z);
             p.travelled = d;
-            p.origin = refraction_departure(ray.origin + ray.dir * d, refraction_request_dir(request.w), dir);
+            p.origin = refraction_departure(ray.origin + ray.dir * d, oct_unpack(request.w), dir);
             p.dir = dir;
             p.flags = 0u;
             p.weight = vec3f(1.0);
@@ -284,8 +328,10 @@ fn refraction_chain_hit_one(j: u32) {
     // A largura do cone no acerto: a amostra cobre o bloco 2 × 2 do pixel (o ângulo dele vezes dois, pelo caminho desde a
     // câmera; aberto pelas lentes de água no caminho, `refraction_chain_follow_one`) — o material se filtra nela.
     let width = 2.0 * refraction_paths[s].spread * max(refraction_paths[s].travelled + hit.t, 0.0);
-    // A direção do raio na carga e o estado do sorteio na etiqueta: a luz do ponto opaco (`refraction_chain_light_main`).
-    refraction_wave_put(2u * j, hit, refraction.time, width, vec4f(dir, 0.0));
+    // A direção do raio e a fração do pixel que a vaga carrega (o maior canal do peso) na carga, e o estado do sorteio na
+    // etiqueta: a luz do ponto opaco (`refraction_chain_light_main`).
+    let weight = refraction_paths[s].weight;
+    refraction_wave_put(2u * j, hit, time.simulated, width, vec4f(dir, max(weight.x, max(weight.y, weight.z))));
     ray_wave_tag(2u * j, refraction_paths[s].state);
     let other = refraction_coincident(origin, dir, hit);
     refraction_paths[s].other_instance = other.instance;
@@ -293,7 +339,7 @@ fn refraction_chain_hit_one(j: u32) {
     if (other.instance == NONE) {
         ray_wave_put_empty(2u * j + 1u, vec4f(0.0));
     } else {
-        refraction_wave_put(2u * j + 1u, other, refraction.time, width, vec4f(1.0));
+        refraction_wave_put(2u * j + 1u, other, time.simulated, width, vec4f(1.0));
     }
 }
 
@@ -320,7 +366,7 @@ fn refraction_chain_light_one(i: u32) {
         var hit = ray_miss();
         hit.position = h.position;
         hit.normal = h.normal;
-        lit = refraction_shade(c, hit, -h.payload.xyz, state);
+        lit = refraction_shade(c, hit, -h.payload.xyz, state, h.payload.w);
     }
     ray_wave_entries[i].hit.payload = lit;
 }
@@ -349,6 +395,7 @@ fn refraction_chain_disperse(p: RefractionChainState, s: u32, n: RefractionNode,
         c.radiance = vec3f(0.0);
         c.moving = vec3f(0.0);
         c.truncated = vec3f(0.0);
+        c.lit_weight = vec3f(0.0);
         // O mesmo sorteio nos três canais: as mesmas escolhas de lobo (a fração refletida quase não muda com a cor) — a
         // cor só aparece onde as direções se separam, não como ruído de escolhas independentes. Cada canal segue sem viés.
         c.state = p.state;
@@ -361,6 +408,7 @@ fn refraction_chain_disperse(p: RefractionChainState, s: u32, n: RefractionNode,
             c.radiance = p.radiance;
             c.moving = p.moving;
             c.truncated = p.truncated;
+            c.lit_weight = p.lit_weight;
         }
         refraction_paths[at] = c;
         if (c.alive != 0u) { refraction_chain_keep(at); }
@@ -373,7 +421,7 @@ fn refraction_chain_disperse(p: RefractionChainState, s: u32, n: RefractionNode,
  * parcial, a microfaceta) — a cor só aparece onde as direções se separam.
  */
 fn refraction_chain_split_state(pixel: u32) -> u32 {
-    return pcg_hash(refraction_seed(pixel, refraction.frame) ^ 0x9e3779b9u);
+    return pcg_hash(refraction_seed(pixel, time.frame) ^ 0x9e3779b9u);
 }
 
 /**
@@ -461,6 +509,7 @@ fn refraction_chain_open(p0: RefractionChainState, s: u32) -> RefractionChainSta
         c.radiance = vec3f(0.0);
         c.moving = vec3f(0.0);
         c.truncated = vec3f(0.0);
+        c.lit_weight = vec3f(0.0);
         // O mesmo sorteio do verde nas interfaces que ele resolveu sem sorteio do lobo desde o começo da dispersão.
         c.state = refraction_chain_split_state(p.pixel);
         c.replay = split.steps;
@@ -508,6 +557,7 @@ fn refraction_chain_follow_one(j: u32) {
     // A área da amostra no acerto: o traçado tem uma amostra por bloco 2 × 2 (a distância entre elas, dois pixels), a
     // largura dela é a de quatro — o ângulo do pixel vezes o caminho desde a câmera.
     refraction_wet_footprint = 4.0 * p.spread * (p.travelled + p.hit_t);
+    refraction_lobe_from = p.lobe;
     var n = refraction_node_at(p.origin, p.dir, refraction_chain_hit_of(p), ray_wave_entries[2u * j].closure,
         refraction_chain_other_of(p), c2, p.stack, p.channel, p.interfaces, &state, ray_wave_entries[2u * j].hit.payload);
     refraction_chain_lens(&p);
@@ -526,7 +576,10 @@ fn refraction_chain_follow_one(j: u32) {
                 open = offset + angle * t >= p.spread * (p.travelled + t);
             }
         } else if (n.disperse) {
-            open = !refraction_chain_passes_all(p, n);
+            // Um canal que não passa só abre os canais se a diferença entre os ângulos críticos deles se resolve no pixel
+            // (meio pixel: um quarto do cone, que é o ângulo entre amostras vizinhas, a dois pixels): com o cone mais
+            // aberto que isso (a espuma: cada bolha é uma lente), parte dele passa e parte volta em todos os canais.
+            open = refraction_chain_critical_gap(n) >= 0.25 * p.spread && !refraction_chain_passes_all(p, n);
         }
         // Abrir pede as vagas dos canais livres: senão, juntos.
         if (open && refraction_chain_channels_free(s)) {
@@ -552,8 +605,15 @@ fn refraction_chain_follow_one(j: u32) {
     let rough = !n.done && !n.passes && n.alpha > REFRACTION_SMOOTH_ALPHA;
     let many_lights = n.done && p.hit_instance != NONE && refraction.light_count > RAY_EXACT_LIGHTS;
     if (partial || rough || many_lights) { p.flags |= REFRACTION_CHAIN_SAMPLED; }
-    // A luz das fontes espalhada no meio ao longo deste trecho (T067e), com o peso de antes dele.
     let segment = refraction_current(p.stack);
+    // As luzes de área vistas neste trecho antes do acerto (spec 042, G3: a fonte na frente de um objeto; a do escape
+    // vem com o fim do caminho), com o peso de antes dele e o meio até o acerto. O trecho da câmera fica de fora, como o
+    // desenho, que não mostra a fonte.
+    if (p.hit_instance != NONE && (p.flags & REFRACTION_CHAIN_CAMERA) == 0u && !replaying) {
+        let seen = refraction_sources_seen(p.origin, p.dir, p.hit_t, p.lobe);
+        if (any(seen > vec3f(0.0))) { p.radiance += p.weight * n.through * seen; }
+    }
+    // A luz das fontes espalhada no meio ao longo deste trecho (T067e), com o peso de antes dele.
     if (any(refraction_medium_scatter(segment) > vec3f(0.0))) {
         let reach = select(p.hit_t, REFRACTION_FAR, p.hit_instance == NONE);
         let scattered = refraction_inscatter(segment, p.origin, p.dir, reach, &state);
@@ -578,19 +638,46 @@ fn refraction_chain_follow_one(j: u32) {
         // A luz que a sombra de quem se moveu tapa conta como mudança, além da que sobra no ponto.
         p.moving += p.weight * n.blocked;
         if (p.hit_instance == NONE) { p.flags |= REFRACTION_CHAIN_ESCAPED; }
+        if (p.hit_instance != NONE && n.truncated == 0.0 && !n.vol) {
+            p.flags |= REFRACTION_CHAIN_OPAQUE;
+            p.opaque = p.weight * n.radiance;
+        }
         refraction_paths[s] = refraction_chain_end(p, p.weight * n.radiance, n.end, n.albedo, false);
         return;
     }
     p.interfaces = n.interfaces;
-    if (!n.passes && !replaying) {
-        // O brilho das luzes refletido pela interface (o realce do sol na água e no vidro), antes da escolha do lobo.
-        let glint = refraction_glint(ray_wave_entries[2u * j].closure, n.p, n.nf, -p.dir);
-        p.radiance += p.weight * glint.xyz;
-        p.moving += p.weight * glint.w;
+    // A interface áspera (spec 042, R5): o lobo refletido dela e a luz das fontes com tamanho amostrada aqui, com o peso
+    // da amostragem; o ramo refletido leva o lobo e a fonte que ele atingir entra com o peso do ramo.
+    var lobe = 0.0;
+    // Toda interface com rugosidade (também a lisa da água e do vidro, de α pequeno): a luz das fontes com tamanho
+    // amostrada aqui com o peso da amostragem, e o ramo refletido leva o lobo. A interface sem rugosidade (o espelho
+    // perfeito, a parede fina) fica toda com o ramo.
+    if (!n.done && !n.passes && n.alpha > 0.0) {
+        lobe = light_lobe_solid_angle(vec2f(n.alpha), abs(dot(n.ns, p.dir)));
+        if (!replaying) {
+            let direct = refraction_direct_sources(n.p, n.nf, n.ns, -p.dir, n.alpha, n.ior_before.y, n.ior_next.y, lobe,
+                pcg_hash(state ^ 0x51ed270bu));
+            p.radiance += p.weight * direct.xyz;
+            p.moving += p.weight * direct.w;
+            // O vértice de religação da vaga (spec 042, T048): o nó de maior peso, no estado dela; o fechamento o leva
+            // ao registro do pixel, e a luz dele se recalcula com as luzes mudando.
+            if (luminance(p.weight) > luminance(p.lit_weight)) {
+                p.lit_p = n.p;
+                p.lit_nf = oct_pack(n.nf);
+                p.lit_ns = oct_pack(n.ns);
+                p.lit_v = oct_pack(-p.dir);
+                p.lit_shape = vec4f(n.alpha, lobe, n.ior_before.y, n.ior_next.y);
+                p.lit_weight = p.weight;
+                p.lit_light = p.weight * direct.xyz;
+            }
+        }
     }
     if (n.passes) {
         let camera = p.flags & REFRACTION_CHAIN_CAMERA;
+        // A passagem não espalha: o lobo do nó anterior segue.
+        let lobe_before = p.lobe;
         p = refraction_chain_continue(p, n, p.dir, refraction_after_node(p.stack, n), vec3f(1.0));
+        p.lobe = lobe_before;
         p.flags |= camera;
         if (carry) { p.flags |= REFRACTION_CHAIN_SPLIT; }
         refraction_paths[s] = p;
@@ -658,8 +745,10 @@ fn refraction_chain_follow_one(j: u32) {
         r.radiance = vec3f(0.0);
         r.moving = vec3f(0.0);
         r.truncated = vec3f(0.0);
+        r.lit_weight = vec3f(0.0);
         r.state = pcg_hash(p.state ^ 0x68bc21ebu);
         r.alive = 1u;
+        r.lobe = lobe;
         if (any(reflect_weight > vec3f(0.0))) {
             refraction_paths[reflection_slot] = r;
             refraction_chain_keep(reflection_slot);
@@ -691,35 +780,74 @@ fn refraction_chain_follow_one(j: u32) {
     // começando nesta interface sem todos os canais passarem, um lobo pela roleta de Fresnel (sem viés; cada canal
     // aberto com o próprio sorteio), com a probabilidade de cada lobo de ao menos `REFRACTION_ROULETTE_FLOOR` quando os dois
     // levam luz.
-    let polished = n.alpha <= REFRACTION_SMOOTH_ALPHA && !disperse;
-    let lobes_exact = replaying_exact
-        || (p.channel < 0 && (!carry || refraction_chain_spare(s) != NONE
-            || all(min(reflect_weight, transmit_weight) <= vec3f(0.0))));
-    if (polished && lobes_exact) {
+    // A regra de vagas (spec 042, R6): nenhum lobo delta por sorteio. A interface lisa em que a dispersão começa sem
+    // todos os canais passarem abre os canais sem roleta — a reflexão vai à vaga do lobo menor, se livre, ou é cortada
+    // (truncada); com a reflexão total de todos os canais, segue a reflexão pela regra da interface lisa.
+    let smooth_node = n.alpha <= REFRACTION_SMOOTH_ALPHA;
+    if (disperse && smooth_node && s % REFRACTION_CHAIN_SLOTS == REFRACTION_SLOT_MAIN
+        && refraction_chain_channels_free(s) && any(f < vec3f(1.0 - 1e-6))) {
+        if (any(reflect_weight > vec3f(0.0))) {
+            let spare = refraction_chain_spare(s);
+            if (spare != NONE) {
+                var o = refraction_chain_continue(p, n, reflect_dir, p.stack, reflect_weight);
+                o.radiance = vec3f(0.0);
+                o.moving = vec3f(0.0);
+                o.truncated = vec3f(0.0);
+                o.lit_weight = vec3f(0.0);
+                o.state = pcg_hash(p.state ^ 0x27d4eb2fu);
+                o.alive = 1u;
+                o.lobe = lobe;
+                refraction_paths[spare] = o;
+                refraction_chain_keep(spare);
+            } else {
+                p.truncated += p.weight * reflect_weight;
+            }
+        }
+        refraction_chain_disperse(p, s, n, f, 1.0);
+        return;
+    }
+    // A interface lisa segue sempre sem sorteio — também o canal da dispersão já aberto e a dispersão adiada sem a vaga
+    // do lobo menor, que antes iam pela roleta (os pontos coloridos que trocavam de um quadro para o outro): o lobo de
+    // mais energia segue, o outro vai à vaga livre ou é cortado, e a energia cortada é medida (`truncated`).
+    let polished = smooth_node && !disperse;
+    if (polished) {
         let reflects_major = luminance(reflect_weight) > luminance(transmit_weight);
         let major_dir = select(transmit_dir, reflect_dir, reflects_major);
         let major_weight = select(transmit_weight, reflect_weight, reflects_major);
         let minor_dir = select(reflect_dir, transmit_dir, reflects_major);
         let minor_weight = select(reflect_weight, transmit_weight, reflects_major);
-        let spare = refraction_chain_spare(s);
         var cut = vec3f(0.0);
         if (any(minor_weight > vec3f(0.0)) && !replaying_exact) {
+            // A vaga só é tomada quando há lobo para ela, e só para o lobo que leva luz que se veja: abaixo de
+            // `REFRACTION_MINOR_CUT` do pixel, ele é truncado sem gastar a vaga nem as rodadas de um caminho.
+            var spare = NONE;
+            let minor_energy = p.weight * minor_weight;
+            if (max(minor_energy.r, max(minor_energy.g, minor_energy.b)) >= REFRACTION_MINOR_CUT) {
+                spare = refraction_chain_spare(s);
+            }
             if (spare != NONE) {
                 var o = refraction_chain_continue(p, n, minor_dir, refraction_stack_pick(p.stack, after, reflects_major),
                     minor_weight);
                 o.radiance = vec3f(0.0);
                 o.moving = vec3f(0.0);
                 o.truncated = vec3f(0.0);
+                o.lit_weight = vec3f(0.0);
                 o.state = pcg_hash(p.state ^ 0x27d4eb2fu);
                 o.alive = 1u;
+                // O lobo menor é a reflexão quando o maior é a transmissão.
+                o.lobe = select(lobe, 0.0, reflects_major);
                 refraction_paths[spare] = o;
                 refraction_chain_keep(spare);
             } else {
                 cut = p.weight * minor_weight;
             }
         }
-        if (all(major_weight <= vec3f(0.0))) {
-            p.truncated += cut;
+        // O caminho cujo peso já não leva luz que se veja termina aqui, truncado, em vez de seguir até o teto de
+        // interfaces: um só caminho vivo no fim das rodadas faz o estágio despachar o teto inteiro delas no quadro
+        // seguinte (medido: o traçado de 0,6 para 12 ms).
+        let major_energy = p.weight * major_weight;
+        if (max(major_energy.r, max(major_energy.g, major_energy.b)) < REFRACTION_MINOR_CUT) {
+            p.truncated += cut + major_energy;
             refraction_paths[s] = refraction_chain_end(p, vec3f(0.0), n.end, vec3f(1.0), false);
             return;
         }
@@ -733,6 +861,7 @@ fn refraction_chain_follow_one(j: u32) {
             c = refraction_chain_carry(c, s, gain, select(extra, 0.0, reflects_major), true);
         }
         c.truncated += cut;
+        c.lobe = select(0.0, lobe, reflects_major);
         refraction_paths[s] = c;
         refraction_chain_keep(s);
         return;
@@ -768,26 +897,45 @@ fn refraction_chain_follow_one(j: u32) {
         let gain = select(refraction_spread_gain(p.dir, dir, n.nf), 1.0, reflects);
         c = refraction_chain_carry(c, s, gain, select(extra, 0.0, reflects), false);
     }
+    // O ramo refletido leva o lobo da interface; o transmitido não tem a amostragem da fonte no nó (peso do ramo 1).
+    c.lobe = select(0.0, lobe, reflects);
     refraction_paths[s] = c;
     refraction_chain_keep(s);
 }
 
+/** A palavra do contador de vagas de lobo menor do pixel `i` do bloco (depois das duas listas das vagas vivas). */
+fn refraction_chain_pool(i: u32) -> u32 {
+    return REFRACTION_CHAIN_HEADER + 2u * refraction_chain_capacity() + i;
+}
+
 /**
- * A vaga livre do pixel para o lobo menor da vaga `s`, ou `NONE`: só a da transmissão (a 1) divide, na vaga 4 — a única
- * que escreve nela, sem disputa entre caminhos do mesmo pixel na mesma rodada; as dos canais da dispersão (2 e 3) ficam
- * livres para ela.
+ * Uma vaga livre do pixel da vaga `s` para um lobo menor, ou `NONE` (spec 042, R6: qualquer caminho do pixel divide,
+ * não só o da transmissão): as vagas da 4 em diante saem em ordem de um contador atômico do pixel, que só cresce dentro
+ * do bloco — dois caminhos do mesmo pixel na mesma rodada nunca tomam a mesma. Chamar só quando há lobo a seguir: a
+ * chamada toma a vaga. O espelho f64 é `takeSlots` (`reference/slots.ts`).
  */
 fn refraction_chain_spare(s: u32) -> u32 {
-    if (s % REFRACTION_CHAIN_SLOTS != REFRACTION_SLOT_MAIN) { return NONE; }
-    let spare = s - REFRACTION_SLOT_MAIN + REFRACTION_SLOT_LOBE;
-    if (refraction_paths[spare].pixel != NONE) { return NONE; }
-    return spare;
+    let i = s / REFRACTION_CHAIN_SLOTS;
+    let k = atomicAdd(&refraction_path_queue[refraction_chain_pool(i)], 1u);
+    if (k >= REFRACTION_CHAIN_SLOTS - REFRACTION_SLOT_LOBE) { return NONE; }
+    return i * REFRACTION_CHAIN_SLOTS + REFRACTION_SLOT_LOBE + k;
 }
 
 /** As vagas dos canais da dispersão (2 e 3) do pixel da vaga `s` estão livres. */
 fn refraction_chain_channels_free(s: u32) -> bool {
     let first = s - (s % REFRACTION_CHAIN_SLOTS);
     return refraction_paths[first + 2u].pixel == NONE && refraction_paths[first + 3u].pixel == NONE;
+}
+
+/**
+ * A diferença (rad) entre os ângulos críticos do vermelho e do azul na interface do nó `n` (a reflexão total de cada
+ * canal começa num ângulo de incidência próprio); sem ângulo crítico (para o meio mais denso), o maior valor.
+ */
+fn refraction_chain_critical_gap(n: RefractionNode) -> f32 {
+    let red = n.ior_next[0] / max(n.ior_before[0], 1e-6);
+    let blue = n.ior_next[2] / max(n.ior_before[2], 1e-6);
+    if (red >= 1.0 || blue >= 1.0) { return 3.0e38; }
+    return abs(asin(red) - asin(blue));
 }
 
 /** Os três canais atravessam a interface dispersiva do nó `n` (nenhum na reflexão total), pela microfaceta dela. */
@@ -838,15 +986,18 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
         // A largura do cone do pixel no fim de maior luz.
         var width = 0.0;
         var pixel = NONE;
-        // Os fins que escapam (como ficam guardados) e a luz deles: o registro do pixel (`refraction_ends.wgsl`).
-        // Só dos caminhos sem sorteio: a luz dos sorteados é ruído, e sai da reconstrução (a média dos representantes).
-        var escapes: array<RefractionEscape, REFRACTION_CHAIN_SLOTS>;
+        // Os fins que escapam e os opacos (como ficam guardados) e a luz deles: o registro do pixel
+        // (`refraction_ends.wgsl`). Só dos caminhos sem sorteio: a luz dos sorteados é ruído, e sai da reconstrução (a
+        // média dos representantes).
+        var ends: array<RefractionEnd, REFRACTION_ENDS_SLOTS>;
         var escaped = vec3f(0.0);
+        var opaque = vec3f(0.0);
+        var fronted = vec3f(0.0);
         var exact = vec3f(0.0);
-        let anchor = cameras[refraction.camera_slot].position.xyz;
         for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
+            // A vaga vazia sai pelo campo dela, sem carregar o registro inteiro (centenas de bytes por vaga).
+            if (refraction_paths[REFRACTION_CHAIN_SLOTS * i + k].pixel == NONE) { continue; }
             let p = refraction_paths[REFRACTION_CHAIN_SLOTS * i + k];
-            if (p.pixel == NONE) { continue; }
             pixel = p.pixel;
             var tr = p.truncated;
             var rad = p.radiance;
@@ -862,9 +1013,20 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
             if ((p.flags & REFRACTION_CHAIN_SAMPLED) != 0u) { sampled += luminance(p.radiance); } else { exact += rad; }
             if (p.alive != 0u) { continue; }
             if ((p.flags & (REFRACTION_CHAIN_ESCAPED | REFRACTION_CHAIN_SAMPLED)) == REFRACTION_CHAIN_ESCAPED) {
-                let e = refraction_ends_stored(RefractionEscape(p.origin - anchor, p.dir, p.weight));
-                escapes[k] = e;
-                escaped += e.weight * refraction_escape_light(anchor + e.offset, e.dir);
+                let e = refraction_ends_stored(RefractionEnd(p.origin, p.dir, p.weight, 0.0, NONE, 0u,
+                    vec3f(0.0, 1.0, 0.0), 0.0));
+                ends[k] = e;
+                escaped += e.weight * refraction_escape_light(e.position, e.dir);
+            }
+            if ((p.flags & (REFRACTION_CHAIN_OPAQUE | REFRACTION_CHAIN_SAMPLED)) == REFRACTION_CHAIN_OPAQUE) {
+                // A largura do cone no acerto, como no traçado (`refraction_chain_hit_one`).
+                let width = 2.0 * p.spread * max(p.travelled + p.hit_t, 0.0);
+                // O trecho da câmera não mostra a fonte (como o desenho): sem o comprimento.
+                let reach = select(p.hit_t, 0.0, (p.flags & REFRACTION_CHAIN_CAMERA) != 0u);
+                ends[k] = refraction_ends_stored(RefractionEnd(p.hit_position, p.dir, p.weight, width, p.hit_instance,
+                    p.hit_primitive, p.hit_normal, reach));
+                opaque += p.opaque;
+                fronted += ends[k].weight * refraction_end_fronted(ends[k]);
             }
             let l = luminance(p.radiance);
             albedo += l * p.albedo;
@@ -885,16 +1047,34 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
         // O representante do bloco 2×2 (meia resolução): o resultado vai ao registro do bloco; a reconstrução
         // (`refraction_chain_upsample_main`) o leva aos pixels pedidos.
         let request = textureLoad(refraction_request, px, 0);
-        // O registro dos fins do pixel traçado, com a luz dos caminhos sem sorteio menos a deles (a que não se
-        // recalcula): a soma das duas, com as luzes do traçado, é a parte sem ruído da radiância dele.
-        let entry = refraction_ends_entry(px, size);
+        // O registro dos fins do pixel traçado, com a luz dos opacos e a dos caminhos sem sorteio menos a dos fins (a
+        // que não se recalcula): a soma das três, com as luzes do traçado, é a parte sem ruído da radiância dele.
+        let entry = refraction_ends_entry_given(px, size);
         if (entry != 0u) {
             let at = refraction_ends_at(entry, px, size);
-            for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) { refraction_ends_put(at, k, escapes[k]); }
-            refraction_ends_close(at, exact - escaped);
+            // Todas as vagas do registro: as que o perfil não usa ficam vazias (peso 0).
+            for (var k = 0u; k < REFRACTION_ENDS_SLOTS; k++) { refraction_ends_put(at, k, ends[k]); }
+            // O vértice de religação de cada vaga sem sorteio: a luz dele entra na que se recalcula; o das vagas
+            // sorteadas e das vazias fica fora (peso 0; a luz dos sorteados é da parte com ruído).
+            var nodes = vec3f(0.0);
+            for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
+                var node = RefractionLitNode(vec3f(0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 1.0, 0.0),
+                    vec3f(0.0, 1.0, 0.0), 0.0, 0.0, 1.0, 1.0, vec3f(0.0), vec3f(0.0));
+                if (refraction_paths[REFRACTION_CHAIN_SLOTS * i + k].pixel == pixel) {
+                    let p = refraction_paths[REFRACTION_CHAIN_SLOTS * i + k];
+                    if ((p.flags & REFRACTION_CHAIN_SAMPLED) == 0u && any(p.lit_weight > vec3f(0.0))) {
+                        node = RefractionLitNode(p.lit_p, oct_unpack(p.lit_nf), oct_unpack(p.lit_ns),
+                            oct_unpack(p.lit_v), p.lit_shape.x, p.lit_shape.y, p.lit_shape.z, p.lit_shape.w,
+                            p.lit_weight, p.lit_light);
+                        nodes += p.lit_light;
+                    }
+                }
+                refraction_ends_node_put(at, k, node);
+            }
+            refraction_ends_close(at, exact - escaped - opaque - nodes - fronted, opaque + nodes, pixel);
         }
-        refraction_blocks[refraction_blocks_index(px, size)] = RefractionBlock(vec4f(radiance, truncated), end,
-            vec4f(a, moved), vec4u(refraction.frame, px.x | (px.y << 16u), request.x, request.y), noisy, width, 0.0);
+        refraction_block_set(refraction_blocks_index(px, size), RefractionBlock(vec4f(radiance, truncated), end,
+            vec4f(a, moved), vec4u(time.frame, px.x | (px.y << 16u), request.x, request.y), noisy, width, 0.0));
     }
 }
 
@@ -944,83 +1124,191 @@ fn refraction_pixel_depth_step(q: vec2u, size: vec2u, flags: u32, d: f32) -> f32
 
 /** A luz que o caminho que escapa por (o, d) encontra: o ambiente e as luzes de área vistas de frente. */
 fn refraction_escape_light(o: vec3f, d: vec3f) -> vec3f {
-    return scene_environment(d) + refraction_lights_seen(o, d, REFRACTION_FAR);
+    // Os fins guardados são de caminhos sem sorteio (interfaces lisas: o lobo delta, o peso do ramo inteiro).
+    return scene_environment(d) + refraction_sources_seen(o, d, REFRACTION_FAR, 0.0);
 }
 
-/** A luz dos caminhos sem sorteio do registro em `at` com as luzes de agora: a que fica mais a de cada fim que escapa. */
+/**
+ * As fontes com tamanho vistas no último trecho do caminho que termina no ponto opaco `e`, na frente dele (o painel com
+ * a parede atrás): a parcela do traçado (`refraction_chain_hit_one`) que muda com as luzes, com as de agora.
+ */
+fn refraction_end_fronted(e: RefractionEnd) -> vec3f {
+    if (e.reach <= 0.0) { return vec3f(0.0); }
+    return refraction_sources_seen(e.position - e.dir * e.reach, e.dir, e.reach, 0.0);
+}
+
+/**
+ * A luz dos caminhos sem sorteio do registro em `at` com as luzes de agora: a que fica, a dos fins opacos (recalculada
+ * no quadro pelo passe de recálculo), a das fontes vistas na frente deles e a de cada fim que escapa.
+ */
 fn refraction_ends_light(at: u32) -> vec3f {
-    let anchor = cameras[refraction.camera_slot].position.xyz;
-    var sum = refraction_ends_rest(at);
+    var sum = refraction_ends_rest(at) + refraction_ends_opaque(at);
     for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
         let e = refraction_ends_get(at, k);
         if (all(e.weight <= vec3f(0.0))) { continue; }
-        sum += e.weight * refraction_escape_light(anchor + e.offset, e.dir);
+        if (e.instance != NONE) {
+            sum += e.weight * refraction_end_fronted(e);
+            continue;
+        }
+        sum += e.weight * refraction_escape_light(e.position, e.dir);
     }
     return max(sum, vec3f(0.0));
 }
 
-/** Luzes do pool acompanhadas pelo retrato (as primeiras) e as palavras dele no fim de `refraction_stamps`. */
-const REFRACTION_LIGHT_MEMORY: u32 = 32u;
-const REFRACTION_LIGHT_WORDS: u32 = 97u;
+// ---- O recálculo dos fins opacos (spec 042, T048/T049) ----
+//
+// Com as luzes mudando e a câmera parada, o registro de cada pixel que não foi traçado no quadro (o do último traçado
+// dele, o do carimbo) recalcula a luz dos fins opacos com as luzes de agora, pelas peças do traçado: os acertos guardados
+// na onda (o material avaliado por classe), a luz do ponto opaco (`refraction_chain_light_main`, a mesma do traçado) e a
+// soma pelo peso de cada fim no registro. Em blocos de `REFRACTION_CHAIN_PIXELS` registros pelas páginas dadas (duas
+// entradas da onda por fim, como as vagas do traçado: cabem na onda do bloco); o bloco corrente no cabeçalho dos fins.
+// Sem luz mudando, os kernels saem sem gravar nada (a onda fica vazia).
+
+/** O primeiro registro do bloco corrente do recálculo. */
+fn refraction_relight_base() -> u32 {
+    return atomicLoad(&refraction_ends[3]) * REFRACTION_CHAIN_PIXELS;
+}
+
+/** O recálculo vale neste quadro: as luzes mudaram há pouco e a câmera está parada (a condição da reconstrução). */
+fn refraction_relight_on() -> bool {
+    return refraction_lights_changed() && refraction_camera_still();
+}
+
+/** A primeira palavra do registro `g` das páginas, ou `NONE` fora das páginas dadas. */
+fn refraction_relight_at(g: u32, size: vec2u) -> u32 {
+    let page = g / REFRACTION_ENDS_RECORDS;
+    if (page >= min(atomicLoad(&refraction_ends[1]), refraction_ends_capacity(size))) { return NONE; }
+    return REFRACTION_ENDS_HEADER + refraction_ends_tiles(size) + g * REFRACTION_ENDS_WORDS;
+}
+
+/** O registro `g` marcado para recalcular neste quadro (`refraction_chain_relight_mark_main`), ou `NONE`. */
+fn refraction_relight_marked(g: u32, size: vec2u) -> u32 {
+    let at = refraction_relight_at(g, size);
+    if (at == NONE || atomicLoad(&refraction_ends[refraction_ends_mark_at(at)]) != time.frame + 1u) { return NONE; }
+    return at;
+}
+
+/**
+ * O registro `g` das páginas a recalcular agora (a primeira palavra dele), ou `NONE`: numa página dada, com pixel, é o
+ * registro do ladrilho do pixel na época corrente e o do último traçado dele (o carimbo) — não o traçado agora.
+ */
+fn refraction_relight_record(g: u32, size: vec2u) -> u32 {
+    let page = g / REFRACTION_ENDS_RECORDS;
+    if (page >= min(atomicLoad(&refraction_ends[1]), refraction_ends_capacity(size))) { return NONE; }
+    let at = REFRACTION_ENDS_HEADER + refraction_ends_tiles(size) + g * REFRACTION_ENDS_WORDS;
+    let tag = refraction_ends_tag(at);
+    if (tag == 0u || tag == time.frame + 1u) { return NONE; }
+    let pixel = refraction_ends_pixel(at);
+    if (pixel >= size.x * size.y) { return NONE; }
+    let q = vec2u(pixel % size.x, pixel / size.x);
+    let entry = refraction_ends_entry(q, size);
+    if (entry == 0u || refraction_ends_at(entry, q, size) != at || refraction_stamp_get(pixel).x != tag) { return NONE; }
+    return at;
+}
+
+/**
+ * Os registros do bloco a recalcular neste quadro, marcados (o quadro + 1) — a escolha pelos carimbos das séries fica
+ * neste kernel: quem põe na onda e quem soma leem só a marca (cada kernel no que o adaptador concede por estágio).
+ */
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn refraction_chain_relight_mark_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    if (!refraction_relight_on()) { return; }
+    let size = textureDimensions(refraction_request);
+    let base = refraction_relight_base();
+    for (var i = gid.x; i < REFRACTION_CHAIN_PIXELS; i += nwg.x * WORKGROUP_SIZE) {
+        let at = refraction_relight_at(base + i, size);
+        if (at == NONE) { continue; }
+        let chosen = refraction_relight_record(base + i, size) != NONE;
+        atomicStore(&refraction_ends[refraction_ends_mark_at(at)], select(0u, time.frame + 1u, chosen));
+    }
+}
+
+/** Os fins opacos dos registros do bloco na onda (a entrada par de cada fim; a ímpar e as sem fim opaco vazias). */
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn refraction_chain_relight_put_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    if (!refraction_relight_on()) { return; }
+    ray_volume_begin();
+    let size = textureDimensions(refraction_request);
+    let base = refraction_relight_base();
+    for (var i = gid.x; i < REFRACTION_CHAIN_PIXELS; i += nwg.x * WORKGROUP_SIZE) {
+        let at = refraction_relight_marked(base + i, size);
+        for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
+            let j = 2u * (REFRACTION_CHAIN_SLOTS * i + k);
+            ray_wave_put_empty(j + 1u, vec4f(0.0));
+            if (at == NONE) {
+                ray_wave_put_empty(j, vec4f(0.0));
+                continue;
+            }
+            let e = refraction_ends_get(at, k);
+            if (e.instance == NONE || all(e.weight <= vec3f(0.0))) {
+                ray_wave_put_empty(j, vec4f(0.0));
+                continue;
+            }
+            let hit = RayHit(0.0, e.instance, e.primitive, NONE, vec2f(0.0), 1.0, e.position, e.normal, vec2f(0.0));
+            // A direção do raio e a fração do pixel na carga e o estado do sorteio na etiqueta, como no traçado.
+            refraction_wave_put(j, hit, time.simulated, e.width,
+                vec4f(e.dir, max(e.weight.x, max(e.weight.y, e.weight.z))));
+            ray_wave_tag(j, pcg_hash(refraction_seed(refraction_ends_pixel(at), time.frame) ^ (k * 0x9e3779b9u)));
+        }
+    }
+}
+
+/** A luz dos fins opacos de cada registro do bloco, com as luzes de agora, no registro. */
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn refraction_chain_relight_gather_main(@builtin(global_invocation_id) gid: vec3u,
+    @builtin(num_workgroups) nwg: vec3u) {
+    if (!refraction_relight_on()) { return; }
+    let size = textureDimensions(refraction_request);
+    let base = refraction_relight_base();
+    for (var i = gid.x; i < REFRACTION_CHAIN_PIXELS; i += nwg.x * WORKGROUP_SIZE) {
+        let at = refraction_relight_marked(base + i, size);
+        if (at == NONE) { continue; }
+        var sum = vec3f(0.0);
+        for (var k = 0u; k < REFRACTION_CHAIN_SLOTS; k++) {
+            let e = refraction_ends_get(at, k);
+            if (e.instance == NONE || all(e.weight <= vec3f(0.0))) { continue; }
+            let h = ray_wave_entries[2u * (REFRACTION_CHAIN_SLOTS * i + k)].hit;
+            if (h.cls == NONE) { continue; }
+            sum += e.weight * h.payload.xyz;
+        }
+        // Os nós com luz direta, com as luzes de agora (a mesma luz do traçado, `refraction_direct_sources`).
+        let seed = refraction_seed(refraction_ends_pixel(at), time.frame);
+        for (var m = 0u; m < REFRACTION_ENDS_NODES; m++) {
+            let node = refraction_ends_node_get(at, m);
+            if (all(node.weight <= vec3f(0.0))) { continue; }
+            let direct = refraction_direct_sources(node.p, node.nf, node.ns, node.v, node.alpha, node.ior_before,
+                node.ior_next, node.lobe, pcg_hash(seed ^ (m * 0x85ebca6bu)));
+            sum += node.weight * direct.xyz;
+        }
+        refraction_ends_set_opaque(at, sum);
+    }
+}
+
+/** O bloco seguinte do recálculo. */
+@compute @workgroup_size(1)
+fn refraction_chain_relight_next_main() {
+    atomicAdd(&refraction_ends[3], 1u);
+}
+
 /**
  * Quadros depois da última mudança das luzes em que nenhum valor antigo fica: a volta do representante pelo bloco (6
  * quadros; em xadrez, 11) — até lá todo pixel foi traçado com a luz nova.
  */
 const REFRACTION_LIGHT_FRAMES: u32 = 12u;
 
-/** Onde começa o retrato das luzes em `refraction_stamps` (depois do carimbo de cada pixel). */
-fn refraction_light_base() -> u32 {
-    return arrayLength(&refraction_stamps) - REFRACTION_LIGHT_WORDS;
-}
-
 /**
- * Compara as luzes do quadro com o retrato guardado (a posição a mais de 1 mm, a direção a mais de 0,02°, a radiância
- * a mais de 0,5 %, o tipo ou a contagem) e, se alguma mudou, guarda o retrato novo e o quadro. O retrato só troca na
- * mudança: a luz que anda devagar, abaixo das folgas a cada quadro, muda quando se afasta da guardada. Uma invocação
- * por quadro (a 0 do passe da mudança dos blocos), antes da reconstrução, que lê o resultado.
- */
-fn refraction_lights_track() {
-    let base = refraction_light_base();
-    let count = min(min(refraction.light_count, arrayLength(&lights)), REFRACTION_LIGHT_MEMORY);
-    var changed = refraction_stamps[base].y != count;
-    for (var k = 0u; k < REFRACTION_LIGHT_MEMORY; k++) {
-        if (k >= count) { break; }
-        let light = lights[k];
-        let at = base + 1u + 3u * k;
-        let a = refraction_stamps[at];
-        let b = refraction_stamps[at + 1u];
-        let c = refraction_stamps[at + 2u];
-        let radiance = light.color.rgb * light.intensity;
-        let kept = bitcast<vec3f>(c.xyz);
-        changed = changed || a.w != light.kind
-            || distance(bitcast<vec3f>(a.xyz), light.position.xyz) > 1e-3
-            || distance(bitcast<vec3f>(b.xyz), light.direction.xyz) > 3.5e-4
-            || any(abs(kept - radiance) > 0.005 * max(kept, radiance) + vec3f(1e-6));
-    }
-    if (!changed) { return; }
-    refraction_stamps[base] = vec4u(refraction.frame, count, 0u, 0u);
-    for (var k = 0u; k < REFRACTION_LIGHT_MEMORY; k++) {
-        if (k >= count) { break; }
-        let light = lights[k];
-        let at = base + 1u + 3u * k;
-        refraction_stamps[at] = vec4u(bitcast<vec3u>(light.position.xyz), light.kind);
-        refraction_stamps[at + 1u] = vec4u(bitcast<vec3u>(light.direction.xyz), 0u);
-        refraction_stamps[at + 2u] = vec4u(bitcast<vec3u>(light.color.rgb * light.intensity), 0u);
-    }
-}
-
-/**
- * As luzes mudaram há pouco (`REFRACTION_LIGHT_FRAMES`)? Então o que cada pixel mostra mudou mesmo com a câmera e a
- * cena paradas, e o valor exato guardado de quadros atrás não fica — cada pixel do bloco 2 × 2 ficava com a luz de um
- * quadro diferente: a grade de pontos nas gemas com as luzes do estúdio girando e a câmera parada.
+ * As luzes mudaram há pouco (`REFRACTION_LIGHT_FRAMES`, pelo estado das fontes da cena: `lights_changed`, spec 042)?
+ * Então o que cada pixel mostra mudou mesmo com a câmera e a cena paradas, e o valor exato guardado de quadros atrás
+ * não fica — cada pixel do bloco 2 × 2 ficava com a luz de um quadro diferente: a grade de pontos nas gemas com as
+ * luzes do estúdio girando e a câmera parada.
  */
 fn refraction_lights_changed() -> bool {
-    return refraction.frame - refraction_stamps[refraction_light_base()].x < REFRACTION_LIGHT_FRAMES;
+    return lights_changed(REFRACTION_LIGHT_FRAMES);
 }
 
 /** A câmera da refração não se moveu desde o quadro anterior (a vista-projeção sem o deslocamento da amostra igual)? */
 fn refraction_camera_still() -> bool {
-    let cam = cameras[refraction.camera_slot];
+    let cam = cameras[active_camera.slot];
     var change = 0.0;
     var scale = 0.0;
     for (var c = 0u; c < 4u; c++) {
@@ -1107,7 +1395,7 @@ const REFRACTION_KEEP_DRIFT: f32 = 3.0;
  * ondulada parada). Sem traçado do mesmo objeto em volta, não se sabe: não mudou.
  */
 fn refraction_block_changed(rep: vec2u, size: vec2u, end: vec4f, request: vec2u, scale: f32) -> bool {
-    let now = vec2f(rep) + 0.5 + cameras[refraction.camera_slot].jitter.zw;
+    let now = vec2f(rep) + 0.5 + cameras[active_camera.slot].jitter.zw;
     let id = min(bitcast<u32>(end.w), 0xFFFFFu);
     let d = bitcast<f32>(request.x);
     // As duas amostras mais perto: (a distância na tela, se o ponto dela discorda do de agora).
@@ -1153,9 +1441,8 @@ fn refraction_chain_change_main(@builtin(global_invocation_id) gid3: vec3u, @bui
     let blocks = vec2i((size + vec2u(1u)) / 2u);
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= u32(blocks.x * blocks.y)) { return; }
-    if (i == 0u) { refraction_lights_track(); }
-    let block = refraction_blocks[i];
-    if (block.tag.x != refraction.frame || !refraction_camera_still()) { return; }
+    let block = refraction_block_get(i);
+    if (block.tag.x != time.frame || !refraction_camera_still()) { return; }
     let rep = vec2u(block.tag.y & 0xFFFFu, block.tag.y >> 16u);
     let d = bitcast<f32>(block.tag.z);
     let id = bitcast<u32>(block.end.w);
@@ -1165,8 +1452,8 @@ fn refraction_chain_change_main(@builtin(global_invocation_id) gid3: vec3u, @bui
         for (var dx = -1; dx <= 1; dx++) {
             let n = c + vec2i(dx, dy);
             if ((dx == 0 && dy == 0) || any(n < vec2i(0)) || any(n >= blocks)) { continue; }
-            let other = refraction_blocks[u32(n.x + n.y * blocks.x)];
-            if (other.tag.x != refraction.frame || other.tag.w != block.tag.w
+            let other = refraction_block_get(u32(n.x + n.y * blocks.x));
+            if (other.tag.x != time.frame || other.tag.w != block.tag.w
                 || abs(bitcast<f32>(other.tag.z) - d) > 0.02 * d + 1e-3 || bitcast<u32>(other.end.w) != id) {
                 continue;
             }
@@ -1204,10 +1491,14 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
     let q = vec2u(i % size.x, i / size.x);
     // O último traçado é uma série temporal (spec 037): o pixel não traçado agora leva o anterior à fatia de agora.
     textureStore(refraction_trace_out, q, textureLoad(refraction_trace_previous, q, 0));
+    // O sinal também (spec 042, T047): o pixel que guarda o valor exato fica com o do quadro anterior.
+    textureStore(refraction_radiance_out, q, textureLoad(refraction_radiance_previous, q, 0));
+    textureStore(refraction_albedo_out, q, textureLoad(refraction_albedo_previous, q, 0));
+    textureStore(refraction_noise_out, q, textureLoad(refraction_noise_previous, q, 0));
     let own = textureLoad(refraction_request, q, 0);
     if ((own.y & REFRACTION_REQUEST_VALID) == 0u) { return; }
     let d = bitcast<f32>(own.x);
-    let stamp = refraction_stamps[i];
+    let stamp = refraction_stamp_get(i);
     let blocks = vec2i((size + vec2u(1u)) / 2u);
     let center = vec2i(q / 2u);
     var sum = vec4f(0.0);
@@ -1231,9 +1522,10 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
         let c = center + array<vec2i, 5>(vec2i(0, 0), vec2i(1, 0), vec2i(-1, 0), vec2i(0, 1), vec2i(0, -1))[k];
         if (any(c < vec2i(0)) || any(c >= blocks)) { continue; }
         let b = u32(c.x + c.y * blocks.x);
-        let tag = refraction_blocks[b].tag;
-        if (tag.x != refraction.frame || tag.w != own.y || abs(bitcast<f32>(tag.z) - d) > 0.02 * d + 1e-3) { continue; }
-        changed = changed || refraction_blocks[b].change > 1.5;
+        let neighbour = refraction_block_get(b);
+        let tag = neighbour.tag;
+        if (tag.x != time.frame || tag.w != own.y || abs(bitcast<f32>(tag.z) - d) > 0.02 * d + 1e-3) { continue; }
+        changed = changed || neighbour.change > 1.5;
         // O próprio bloco traçado agora basta.
         if (k == 0u) { break; }
     }
@@ -1257,11 +1549,11 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
         for (var dx = -1; dx <= 1; dx++) {
             let c = center + vec2i(dx, dy);
             if (any(c < vec2i(0)) || any(c >= blocks)) { continue; }
-            let block = refraction_blocks[u32(c.x + c.y * blocks.x)];
+            let block = refraction_block_get(u32(c.x + c.y * blocks.x));
             let tag = block.tag;
             // Em xadrez (Opção B2) a vizinhança tem os blocos deste quadro e os do anterior (a outra metade).
-            let fresh = tag.x == refraction.frame
-                || (refraction.checkerboard != 0u && tag.x + 1u == refraction.frame && !changed);
+            let fresh = tag.x == time.frame
+                || (refraction.checkerboard != 0u && tag.x + 1u == time.frame && !changed);
             if (!fresh || tag.w != own.y) { continue; }
             let r = vec2u(tag.y & 0xFFFFu, tag.y >> 16u);
             let to_rep = dot(vec2f(r) - vec2f(q), vec2f(r) - vec2f(q));
@@ -1297,9 +1589,9 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
         }
     }
     // O traçado de agora do pixel (em xadrez, o bloco pode ser do quadro anterior: o traçado já foi guardado).
-    if (own_traced && own_block.tag.x == refraction.frame) {
+    if (own_traced && own_block.tag.x == time.frame) {
         textureStore(refraction_trace_out, q, vec4u(bitcast<vec3u>(own_block.end.xyz),
-            refraction_trace_tag(bitcast<u32>(own_block.end.w), cameras[refraction.camera_slot].jitter.zw,
+            refraction_trace_tag(bitcast<u32>(own_block.end.w), cameras[active_camera.slot].jitter.zw,
                 own_block.change > 0.5)));
     }
     // O representante fica com o valor exato dele quando nada em volta se moveu. Com movimento, os 3 pixels do bloco que
@@ -1321,8 +1613,8 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
         textureStore(refraction_albedo_out, q, vec4f(own_block.albedo.rgb, select(own_block.albedo.a, 1.0, lit)));
         textureStore(refraction_noise_out, q, vec4f(own_block.noise));
         // O carimbo: o quadro, a distância do pedido, a luminância e a energia truncada do valor exato.
-        refraction_stamps[i] = vec4u(refraction.frame + 1u, own.x, bitcast<u32>(luminance(shown.rgb)),
-            bitcast<u32>(shown.a));
+        refraction_stamp_set(i, vec4u(time.frame + 1u, own.x, bitcast<u32>(luminance(shown.rgb)),
+            bitcast<u32>(shown.a)));
         return;
     }
     // A mesma superfície de quando foi traçado (na volta corrente, a distância do pedido não mudou): o valor exato fica.
@@ -1330,7 +1622,7 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
     // distância em um pixel (a câmera que se move anda vários por quadro); sem ele, qualquer mudança é movimento (a água
     // que ondula muda a distância sem andar um pixel).
     let ds = bitcast<f32>(stamp.y);
-    let jittered = any(cameras[refraction.camera_slot].jitter.zw != vec2f(0.0));
+    let jittered = any(cameras[active_camera.slot].jitter.zw != vec2f(0.0));
     let tolerance = select(0.0, refraction_pixel_depth_step(q, size, own.y, d), jittered) + 1e-4 * d;
     // Em xadrez (Opção B2) a volta do representante pelo bloco é mais longa (a vez e a fase giram por ciclo).
     let stamp_frames = select(REFRACTION_STAMP_FRAMES, REFRACTION_STAMP_FRAMES_CHECKER, refraction.checkerboard != 0u);
@@ -1350,18 +1642,18 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
     var at = 0u;
     if (lit && entry != 0u) { at = refraction_ends_at(entry, q, size); }
     let relit = lit && entry != 0u && refraction_ends_tag(at) == stamp.x;
-    if (still && !moving && in_range && stamp.x != 0u && refraction.frame + 1u - stamp.x < stamp_frames
+    if (still && !moving && in_range && stamp.x != 0u && time.frame + 1u - stamp.x < stamp_frames
         && abs(ds - d) <= tolerance && (!lit || (relit && weight > 0.0))) {
         textureStore(refraction_hit_out, q, kept);
         if (relit) {
             // O caminho do último traçado do pixel com as luzes de agora.
             let radiance = refraction_ends_light(at) + sampled / weight;
             textureStore(refraction_radiance_out, q, vec4f(radiance, bitcast<f32>(stamp.w)));
-            refraction_stamps[i] = vec4u(stamp.x, stamp.y, bitcast<u32>(luminance(radiance)), stamp.w);
+            refraction_stamp_set(i, vec4u(stamp.x, stamp.y, bitcast<u32>(luminance(radiance)), stamp.w));
         }
         return;
     }
-    refraction_stamps[i] = vec4u(0u);
+    refraction_stamp_set(i, vec4u(0u));
     if (weight <= 0.0) {
         textureStore(refraction_hit_out, q, kept);
         if (near_any < 1e9) {
@@ -1374,9 +1666,10 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
     }
     textureStore(refraction_radiance_out, q, sum / weight);
     textureStore(refraction_hit_out, q, end);
-    // Com as luzes mudando, a marca de movimento do pixel fica cheia: o filtro do sinal traçado (`refraction_change`)
-    // encurta o histórico dele como onde algo se moveu — senão acumulava em cada pixel a luz de quadros diferentes.
-    let mixed = albedo / weight;
-    textureStore(refraction_albedo_out, q, vec4f(mixed.rgb, select(mixed.a, 1.0, refraction_lights_changed())));
+    // A marca de movimento do pixel é só a de quem se moveu. Com as luzes mudando, o filtro do sinal traçado encurta o
+    // histórico pelo quanto a luz do pixel mudou de fato (o gradiente temporal, `refraction_change`): a marca cheia em
+    // todo pixel recomeçava o filtro a cada quadro, e a parte sorteada da luz (os ramos escolhidos, a dispersão) chegava
+    // sem filtro — as gemas sob luzes girando saíam com pontos soltos e mais escuras que paradas.
+    textureStore(refraction_albedo_out, q, albedo / weight);
     textureStore(refraction_noise_out, q, vec4f(noise / weight));
 }

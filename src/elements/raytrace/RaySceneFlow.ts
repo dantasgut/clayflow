@@ -37,10 +37,13 @@ import { ParticleBody } from '../physics/bodies/ParticleBody';
 import { FluidBody } from '../physics/bodies/FluidBody';
 import { isFieldBody } from '../fields/fieldBody';
 import { StandardMaterial } from '../material/StandardMaterial';
+import { materialPoint } from '../material/point/shaders';
 import { MaterialFunction } from '../extension/MaterialFunction';
+import { LOBES } from '../material/pbr/lobes';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import { renderableRecord } from '../scene/Renderable';
 import { Transform } from '../scene/Transform';
+import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
 import { RayScene, type RaySceneCapacity } from './RayScene';
 import {
     RayAabbSchema,
@@ -74,10 +77,13 @@ const TLAS_KEY_BITS = 24;
  * triângulo, menos memória e menos reajuste (1 milhão de triângulos em ≤ 1 ms), com caixas justas (vizinhos).
  */
 const LEAF_SIZE = 8;
-/** Quadros entre topologias novas da hierarquia de cima (nos outros, só as caixas são reajustadas). */
-const TLAS_REBUILD_FRAMES = 8;
-/** Quadros entre topologias novas das hierarquias de esferas (as partículas andam; nos outros, só o reajuste). */
-const SPHERE_REBUILD_FRAMES = 8;
+/**
+ * Quadros só de reajuste entre topologias novas da hierarquia de cima e das hierarquias de esferas (as instâncias e as
+ * partículas andam; nos outros quadros só as caixas são reajustadas).
+ */
+const REFIT_FRAMES = 8;
+/** A espera, em quadros do relógio da cena, entre uma topologia nova e a seguinte (os reajustes e a construção). */
+const REBUILD_WAIT = REFIT_FRAMES + 1;
 
 /** Slots do estágio da estrutura de raios. */
 export interface RaySceneSlots extends SlotMap {
@@ -122,12 +128,22 @@ interface SourceBuffers {
     readonly indirect: AnyBufferSpec | undefined;
 }
 
-/** Corpo de partículas de uma hierarquia de esferas: a faixa no pool, o raio e a cor do sprite. */
+/**
+ * A origem de uma hierarquia de esferas: um corpo de partículas (a faixa dele no pool) ou os vértices de uma geometria
+ * desenhada como sprites (spec 042, T084: `vertices` — as esferas no espaço do objeto, a instância com a matriz dele);
+ * o raio e a cor do sprite.
+ */
 interface SphereSource {
     readonly entity: EntityId;
-    readonly body: ParticleBody;
-    readonly poolKey: string;
+    readonly body: ParticleBody | undefined;
+    readonly poolKey: string | undefined;
+    /** A geometria cujos vértices são os centros (sem corpo de partículas). */
+    readonly vertices: Geometry | undefined;
+    /** A escala uniforme do objeto (o raio do sprite é de mundo: no espaço do objeto, dividido por ela). */
+    readonly scale: number;
     readonly material: PointSpriteMaterial;
+    /** As marcas da instância das esferas: a cor constante e, se o material não projeta sombra, `MATERIAL_NO_SHADOW`. */
+    readonly marks: number;
 }
 
 /** Hierarquia de baixo de um conteúdo de geometria ou de um corpo de partículas (esferas). */
@@ -162,8 +178,11 @@ interface Blas {
     built: boolean;
     /** O que gravar neste quadro (decidido no `framePrepare`). */
     action: 'build' | 'refit' | 'none';
-    /** Quadros desde a última construção (esferas: topologia nova a cada `SPHERE_REBUILD_FRAMES`). */
-    age: number;
+    /**
+     * Topologia nova no próximo quadro (esferas: marcada quando a espera do relógio vence, a cada
+     * `REFIT_FRAMES` reajustes).
+     */
+    rebuild: boolean;
     /** Buffers ligados aos kernels de cópia. */
     sources: SourceBuffers | undefined;
     gatherVertices: string | undefined;
@@ -227,6 +246,13 @@ interface Instance {
 /** Material de uma entidade: `StandardMaterial` (o slot aponta o pool dele) e a função `material`, se houver. */
 interface EntityMaterial {
     readonly standard: boolean;
+    /** As marcas do material na instância: `MATERIAL_STANDARD` e, se ele não projeta sombra, `MATERIAL_NO_SHADOW`. */
+    readonly marks: number;
+    /**
+     * As marcas com `MATERIAL_EMITTER`, as da instância quando a função `material` dela pode emitir; `undefined` na que
+     * só tapa luz (o arame), que não é superfície para a luz.
+     */
+    readonly emitterMarks: number | undefined;
     readonly fn: MaterialFunction | undefined;
 }
 
@@ -234,6 +260,50 @@ interface EntityMaterial {
 const MATERIAL_STANDARD = 0x80000000;
 /** Bit das instâncias de cor constante (o `RAY_MATERIAL_CONSTANT` do WGSL): as esferas dos sprites. */
 const MATERIAL_CONSTANT = 0x40000000;
+/**
+ * Bit das instâncias que não projetam sombra (o `RAY_INSTANCE_NO_SHADOW` do WGSL; `Material.castsShadow` falso): os
+ * raios de sombra passam por elas, os outros as atingem.
+ */
+const MATERIAL_NO_SHADOW = 0x20000000;
+/**
+ * Bit das instâncias que só tapam luz (o `RAY_INSTANCE_SHADOW_ONLY` do WGSL): o material desenhado como linhas com
+ * `castsShadow` — os raios de sombra as atingem como a malha cheia (o que as páginas desenham), os outros passam.
+ */
+const MATERIAL_SHADOW_ONLY = 0x10000000;
+/**
+ * Bit das instâncias cujo material pode emitir (o `RAY_INSTANCE_EMITTER` do WGSL; spec 042, R9): a função `material`
+ * dela declara o lobo de emissão. Elas vêm primeiro na lista das instâncias (`RayScene.emitterCount`): a iluminação
+ * global sorteia pontos nelas a cada quadro e lê a emissão que o material dá em cada ponto.
+ */
+const MATERIAL_EMITTER = 0x08000000;
+/** As marcas da instância de uma malha com o material `material` (lidas na inserção, como os grupos de desenho). */
+function materialMarks(material: Material): number {
+    return (
+        ((material instanceof StandardMaterial ? MATERIAL_STANDARD : 0)
+            | (material.castsShadow ? 0 : MATERIAL_NO_SHADOW)
+            | (material.topology === 'triangle-list' ? 0 : MATERIAL_SHADOW_ONLY))
+        >>> 0
+    );
+}
+
+/** As marcas da instância de uma malha cuja função `material` pode emitir; `undefined` na que só tapa luz. */
+function emitterMarks(material: Material): number | undefined {
+    const marks = materialMarks(material);
+    return (marks & MATERIAL_SHADOW_ONLY) !== 0 ? undefined : (marks | MATERIAL_EMITTER) >>> 0;
+}
+
+/** As funções `material` de `functions` que declaram o lobo de emissão. */
+function emittingFunctions(functions: Iterable<MaterialFunction>): Set<MaterialFunction> {
+    const out = new Set<MaterialFunction>();
+    for (const fn of functions) if ((fn.lobeMask & LOBES.emission) !== 0) out.add(fn);
+    return out;
+}
+
+/** As marcas da instância das esferas de um corpo de partículas desenhado com `material`. */
+function sphereMarks(material: PointSpriteMaterial): number {
+    return (MATERIAL_CONSTANT | (material.castsShadow ? 0 : MATERIAL_NO_SHADOW)) >>> 0;
+}
+
 /** Funções que leem derivadas de tela só valem no desenho (nos acertos, as constantes). */
 const FRAGMENT_ONLY = /\b(dpdx|dpdy|fwidth)\w*\s*\(/;
 
@@ -274,6 +344,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     private readonly fluidFunctions = new Map<EntityId, MaterialFunction>();
     /** Módulos das funções na ordem dos índices gravados (outros módulos = refaz). */
     private functionModules: readonly WgslModule[] = [];
+    /** As funções `material` da cena que declaram o lobo de emissão (refeito quando um evento marca as funções). */
+    private emitting: ReadonlySet<MaterialFunction> = new Set();
     private instances: Instance[] = [];
     private order: Blas[] = [];
     private scratchSize: ScratchSize | undefined;
@@ -308,6 +380,20 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         this.resources = ctx.resources;
         this.world = ctx.world;
         this.events = ctx.events;
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (r instanceof MaterialFunction) this.functionsDirty = true;
+                if (r instanceof PointSpriteMaterial) this.paramsDirty = true;
+            }),
+            ctx.events.on('poolWritten', (e) => {
+                if (materialPoint.isRecord(e.schema)) this.functionsDirty = true;
+                if (e.schema.name === PointSpriteMaterial.schema.name) this.paramsDirty = true;
+            }),
+            ctx.events.on('entitiesRecomposed', () => {
+                this.functionsDirty = true;
+            }),
+        ];
         work.use({ descriptors: () => this.scratchDescriptors() });
         this.params = new PerStepUniforms(this.work, {
             id: 'ray_build_params',
@@ -322,6 +408,9 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                         this.track(c.bound.slots.renderables.entries, []);
                         this.trackParticles(c.bound.slots.particles.entries, []);
                         this.trackFluids(c.bound.slots.fluids.entries, []);
+                        this.functionsDirty = true;
+                        // Uma espera pedida antes se perdeu.
+                        this.timerArmed = false;
                     },
                 },
                 entitiesChanged: {
@@ -340,6 +429,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                         if (e.slot === 'particles') this.trackParticles(added, e.removed);
                         else if (e.slot === 'fluids') this.trackFluids(added, e.removed);
                         else this.track(added, e.removed);
+                        this.functionsDirty = true;
                     },
                 },
                 slotChanged: 'ignore',
@@ -351,6 +441,26 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     to: 'idle',
                     run: (_e, c) => {
                         this.prepare(c.bound.slots.scene.resource as RayScene);
+                    },
+                },
+                // Gravada uma topologia nova (a hierarquia de cima, as esferas), a seguinte fica marcada para daqui a
+                // `REBUILD_WAIT` quadros do relógio da cena — nos de entremeio, só os reajustes.
+                frameRecorded: {
+                    to: 'idle',
+                    run: (_e, c) => {
+                        if (this.rebuiltNow && !this.timerArmed) {
+                            c.timer(REBUILD_WAIT);
+                            this.timerArmed = true;
+                        }
+                        this.rebuiltNow = false;
+                    },
+                },
+                timerElapsed: {
+                    to: 'idle',
+                    run: () => {
+                        this.timerArmed = false;
+                        this.tlasStale = true;
+                        for (const b of this.blas.values()) b.rebuild = true;
                     },
                 },
             },
@@ -417,9 +527,9 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         const n = this.instances.length;
         if (n === 0) return;
         const offset = [this.params.offset(this.order.length)];
-        // Topologia nova quando o conjunto muda e a cada `TLAS_REBUILD_FRAMES` quadros (as instâncias que andam muito
+        // Topologia nova quando o conjunto muda e a cada `REFIT_FRAMES` quadros de reajuste (as instâncias que andam muito
         // afrouxam as caixas); nos outros, só as caixas são reajustadas.
-        const rebuild = this.tlasStale || this.tlasAge >= TLAS_REBUILD_FRAMES;
+        const rebuild = this.tlasStale;
         frame.compute('RaySceneFlow.tlas', (pass) => {
             this.run(pass, shared.instances, offset, n);
             if (rebuild)
@@ -428,8 +538,10 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             this.run(pass, shared.leavesAabbs, offset, n);
             this.run(pass, shared.climb, offset, n);
         });
-        this.tlasStale = rebuild ? false : this.tlasStale;
-        this.tlasAge = rebuild ? 0 : this.tlasAge + 1;
+        if (rebuild) {
+            this.tlasStale = false;
+            this.rebuiltNow = true;
+        }
         this.lastFrame.tlasRebuilt = rebuild;
     }
 
@@ -440,13 +552,26 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         instances: 0,
         tlasRebuilt: false,
     };
-    /** A topologia da hierarquia de cima não vale (o conjunto de instâncias mudou). */
+    /**
+     * A topologia da hierarquia de cima não vale (o conjunto de instâncias mudou, ou a espera do relógio venceu: as
+     * instâncias que andam muito afrouxam as caixas).
+     */
     private tlasStale = true;
-    /** Quadros desde a última topologia nova da hierarquia de cima. */
-    private tlasAge = 0;
+    /** Uma topologia nova foi gravada neste quadro; a espera da seguinte está pedida ao relógio da cena. */
+    private rebuiltNow = false;
+    private timerArmed = false;
+    /**
+     * As funções `material` da cena podem ter mudado (um evento) e os parâmetros das hierarquias esperam ser escritos
+     * (o leiaute refeito, o material dos sprites enviado).
+     */
+    private functionsDirty = true;
+    private paramsDirty = true;
+    /** Os cancelamentos das escutas do barramento. */
+    private readonly offs: readonly (() => void)[];
 
     /** Libera kernels, temporários, a ordenação e os parâmetros. */
     override dispose(): void {
+        for (const off of this.offs) off();
         for (const b of this.blas.values()) this.releaseGather(b);
         this.blas.clear();
         this.blasOf.clear();
@@ -525,7 +650,10 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         this.run(pass, shared.clear, offset, b.leaves - 1);
         this.run(pass, shared.climb, offset, b.leaves);
         b.built = true;
-        b.age = build ? 0 : b.age + 1;
+        if (build) {
+            b.rebuild = false;
+            this.rebuiltNow = true;
+        }
         if (build) this.lastFrame.built++;
         else this.lastFrame.refit++;
     }
@@ -556,6 +684,12 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     /** Entidades que entraram (hierarquia do conteúdo criada ou compartilhada) e saíram (liberada sem usuários). */
     private track(added: readonly EntityEntry[], removed: readonly EntityId[]): void {
         for (const id of removed) {
+            const spheres = this.sphereOf.get(id);
+            if (spheres?.particles?.vertices !== undefined) {
+                this.sphereOf.delete(id);
+                this.releaseGather(spheres);
+                this.blas.delete(spheres.key);
+            }
             const b = this.blasOf.get(id);
             if (b === undefined) continue;
             this.blasOf.delete(id);
@@ -569,10 +703,24 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         for (const entry of added) {
             const geometry = entry.get(Geometry);
             // Só triângulos indexados desenhados como triângulos entram (nuvens de pontos e arames não são superfícies;
-            // a malha desenhada como sprites ou linhas pelo material também não — a esfera de sprites não é uma bola).
+            // a malha desenhada como sprites pelo material também não — a esfera de sprites não é uma bola). O arame com
+            // `castsShadow` entra só para os raios de sombra, como a malha cheia que as páginas desenham (T084).
+            const material = entry.get(Material);
+            // A malha desenhada como sprites que projetam (T084): uma esfera por vértice, como as páginas a desenham.
+            if (
+                material instanceof PointSpriteMaterial
+                && material.castsShadow
+                && geometry.vertexCount > 0
+                && !this.sphereOf.has(entry.entityId)
+                && !entry.resources.some((r) => r instanceof ParticleBody)
+            ) {
+                this.trackVertexSprites(entry, geometry, material);
+                continue;
+            }
+            const shadowOnly = material.topology === 'line-list' && material.castsShadow;
             if (
                 geometry.indexCount < 3
-                || entry.get(Material).topology !== 'triangle-list'
+                || (material.topology !== 'triangle-list' && !shadowOnly)
                 || this.blasOf.has(entry.entityId)
             )
                 continue;
@@ -597,7 +745,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     index: 0,
                     built: false,
                     action: 'none',
-                    age: 0,
+                    rebuild: false,
                     sources: undefined,
                     gatherVertices: undefined,
                     gatherTriangles: undefined,
@@ -610,12 +758,60 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             this.blasOf.set(entry.entityId, b);
             this.materialOf.set(entry.entityId, {
                 standard: entry.get(Material) instanceof StandardMaterial,
+                marks: materialMarks(entry.get(Material)),
+                emitterMarks: emitterMarks(entry.get(Material)),
                 fn: entry.resources.find(
                     (r): r is MaterialFunction => r instanceof MaterialFunction,
                 ),
             });
         }
         this.layoutDirty = true;
+    }
+
+    /** A hierarquia de esferas dos vértices de uma geometria desenhada como sprites (uma por entidade). */
+    private trackVertexSprites(
+        entry: EntityEntry,
+        geometry: Geometry,
+        material: PointSpriteMaterial,
+    ): void {
+        const id = entry.entityId;
+        const s = entry.get(Transform).data.scale;
+        const scale = Math.cbrt(Math.abs((s[0] ?? 1) * (s[1] ?? 1) * (s[2] ?? 1))) || 1;
+        const b: Blas = {
+            key: `sprites:${id}`,
+            kind: KIND_SPHERES,
+            geometry: undefined,
+            particles: {
+                entity: id,
+                body: undefined,
+                poolKey: undefined,
+                vertices: geometry,
+                scale,
+                material,
+                marks: sphereMarks(material),
+            },
+            count: geometry.vertexCount,
+            leaves: geometry.vertexCount,
+            leafSize: 1,
+            vertexCount: 0,
+            u16: false,
+            indirect: false,
+            users: new Set([id]),
+            nodeBase: 0,
+            primBase: 0,
+            vertexBase: 0,
+            index: 0,
+            built: false,
+            action: 'none',
+            rebuild: false,
+            sources: undefined,
+            gatherVertices: undefined,
+            gatherTriangles: undefined,
+            gatherSpheres: undefined,
+            particlePool: undefined,
+        };
+        this.blas.set(b.key, b);
+        this.sphereOf.set(id, b);
     }
 
     /**
@@ -625,7 +821,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     private trackParticles(added: readonly EntityEntry[], removed: readonly EntityId[]): void {
         for (const id of removed) {
             const b = this.sphereOf.get(id);
-            if (b === undefined) continue;
+            if (b === undefined || b.particles?.vertices !== undefined) continue;
             this.sphereOf.delete(id);
             this.releaseGather(b);
             this.blas.delete(b.key);
@@ -640,7 +836,15 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 key: `particles:${id}`,
                 kind: KIND_SPHERES,
                 geometry: undefined,
-                particles: { entity: id, body, poolKey, material: entry.get(PointSpriteMaterial) },
+                particles: {
+                    entity: id,
+                    body,
+                    poolKey,
+                    vertices: undefined,
+                    scale: 1,
+                    material: entry.get(PointSpriteMaterial),
+                    marks: sphereMarks(entry.get(PointSpriteMaterial)),
+                },
                 count: body.count,
                 leaves: body.count,
                 leafSize: 1,
@@ -654,7 +858,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 index: 0,
                 built: false,
                 action: 'none',
-                age: 0,
+                rebuild: false,
                 sources: undefined,
                 gatherVertices: undefined,
                 gatherTriangles: undefined,
@@ -699,7 +903,19 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             this.layoutDirty = true;
             this.rebuildAll = true;
         }
-        if (this.functionsChanged()) this.layoutDirty = true;
+        // As funções `material` só são percorridas quando um evento as marca.
+        if (this.functionsDirty) {
+            this.functionsDirty = false;
+            if (this.functionsChanged()) this.layoutDirty = true;
+            // As que declaram o lobo de emissão (as instâncias delas vêm primeiro, com a marca).
+            const emitting = emittingFunctions(this.sceneFunctions());
+            if (
+                emitting.size !== this.emitting.size
+                || [...emitting].some((fn) => !this.emitting.has(fn))
+            )
+                this.layoutDirty = true;
+            this.emitting = emitting;
+        }
         if (this.layoutDirty) this.layout(scene);
         const pools = POOLS.map((s) => this.resources.poolBufferSpec(s.name));
         if (pools.some((p) => p === undefined)) return;
@@ -732,7 +948,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             if (b.kind === KIND_SPHERES) {
                 // As partículas andam a cada quadro: reajuste sempre, topologia nova de tempos em tempos.
                 if (b.gatherSpheres === undefined) b.action = 'none';
-                else b.action = !b.built || b.age >= SPHERE_REBUILD_FRAMES ? 'build' : 'refit';
+                else b.action = !b.built || b.rebuild ? 'build' : 'refit';
                 if ((b.built || b.action === 'build') !== wasReady) changed = true;
                 continue;
             }
@@ -752,6 +968,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     /** Faixas das hierarquias, capacidades, uniform da estrutura, registros de hierarquia e origens das instâncias. */
     private layout(scene: RayScene): void {
         this.layoutDirty = false;
+        this.paramsDirty = true;
         this.order = [...this.blas.values()];
         let vertices = 0;
         let triangles = 0;
@@ -768,7 +985,9 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             nodes += 2 * b.leaves - 1;
         });
         const functions = this.composeFunctions(scene);
-        this.instances = [];
+        // As instâncias cujo material pode emitir (a função dela nos acertos declara o lobo de emissão) vêm primeiro.
+        const emitters: Instance[] = [];
+        const others: Instance[] = [];
         for (const [id, b] of this.blasOf) {
             if (!b.built && b.action !== 'build') continue;
             const renderable = this.recordSlotOf(id);
@@ -777,8 +996,12 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             const m = this.materialOf.get(id);
             const composite = m?.fn?.composite?.module;
             const index = composite === undefined ? -1 : functions.indexOf(composite);
-            const material = (m?.standard === true ? MATERIAL_STANDARD : 0) | (index + 1);
-            this.instances.push({
+            const emitting =
+                m?.fn !== undefined && index >= 0 && this.emitting.has(m.fn)
+                    ? m.emitterMarks
+                    : undefined;
+            const material = (emitting ?? m?.marks ?? 0) | (index + 1);
+            (emitting === undefined ? others : emitters).push({
                 blas: b,
                 renderable,
                 world,
@@ -786,15 +1009,22 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 color: [0, 0, 0],
             });
         }
-        // As esferas já estão em mundo (sem matriz) e sem registro de desenho: a cor do sprite como albedo.
+        this.instances = [...emitters, ...others];
+        // As esferas dos corpos já estão em mundo (sem matriz); as dos vértices de uma geometria, no espaço do objeto (a
+        // matriz dele). Sem registro de desenho: a cor do sprite como albedo.
         for (const b of this.sphereOf.values()) {
             if (!b.built && b.action !== 'build') continue;
             const c = b.particles!.material.data.color;
+            const world =
+                b.particles!.vertices === undefined
+                    ? NONE.value
+                    : (this.resources.poolSlotOf(Transform.worldSchema.name, b.particles!.entity)
+                      ?? NONE.value);
             this.instances.push({
                 blas: b,
                 renderable: NONE.value,
-                world: NONE.value,
-                material: MATERIAL_CONSTANT,
+                world,
+                material: b.particles!.marks,
                 color: [c[0]!, c[1]!, c[2]!],
             });
         }
@@ -824,6 +1054,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         info.blasFirst = info.nodeFirst + RAY_WORDS.node * cap.nodes;
         info.instanceFirst = info.blasFirst + RAY_WORDS.blas * cap.blas;
         info.instanceCount = this.instances.length;
+        info.emitterCount = emitters.length;
         this.tlasStale = true;
         info.tlasRoot = nodes;
         this.writeRecords(scene);
@@ -1072,7 +1303,17 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
 
     /** Cópia das esferas de um corpo (refeita quando o pool dele é realocado: a hierarquia é reconstruída). */
     private ensureGatherSpheres(b: Blas, build: BindingSource): void {
-        const pool = this.resources.poolBufferSpec(b.particles!.poolKey);
+        const source = b.particles!;
+        const vertices =
+            source.vertices === undefined
+                ? undefined
+                : this.resources.bufferOf(source.vertices, 'vertices');
+        const pool =
+            source.poolKey !== undefined
+                ? this.resources.poolBufferSpec(source.poolKey)
+                : vertices === undefined || vertices.subkind === 'staging'
+                  ? undefined
+                  : (vertices as Exclude<AnyBufferSpec, StagingBufferSpec>);
         if (pool === undefined) return;
         if (pool === b.particlePool && b.gatherSpheres !== undefined) return;
         this.releaseGather(b);
@@ -1141,13 +1382,20 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         return { vertices, indices, indirect };
     }
 
-    /** Uma região por hierarquia de baixo (faixas) e a da hierarquia de cima, escritas a cada quadro. */
+    /**
+     * Uma região por hierarquia de baixo (faixas) e a da hierarquia de cima, escritas quando o leiaute é refeito ou o
+     * material dos sprites é enviado.
+     */
     private writeParams(scene: RayScene): void {
+        if (!this.paramsDirty) return;
+        this.paramsDirty = false;
         const info = scene.data;
         this.order.forEach((b, region) => {
             if (b.kind === KIND_SPHERES) {
                 const p = b.particles!;
-                const schema = p.body.particleSchema;
+                // O corpo: a faixa dele no pool, pelo registro da partícula. Os vértices de uma geometria: o registro do
+                // vértice (a posição na primeira palavra) e o raio de mundo levado ao espaço do objeto.
+                const schema = p.body?.particleSchema;
                 this.params.write(region, {
                     count: b.count,
                     slot: region,
@@ -1155,10 +1403,13 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     nodeBase: b.nodeBase,
                     primFirst: info.sphereFirst,
                     primBase: b.primBase,
-                    first: this.resources.poolRangeOf(p.poolKey, p.entity)?.first ?? 0,
-                    strideVec4: schema.stride / 16,
-                    posOffsetVec4: schema.offsetOf('pos') / 16,
-                    radius: p.material.data.radius,
+                    first:
+                        p.poolKey === undefined
+                            ? 0
+                            : (this.resources.poolRangeOf(p.poolKey, p.entity)?.first ?? 0),
+                    strideVec4: (schema?.stride ?? MeshVertexSchema.stride) / 16,
+                    posOffsetVec4: schema === undefined ? 0 : schema.offsetOf('pos') / 16,
+                    radius: p.material.data.radius / p.scale,
                     kind: KIND_SPHERES,
                     keyShift: 0,
                     leaves: b.leaves,

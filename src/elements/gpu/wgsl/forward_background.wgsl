@@ -28,9 +28,9 @@ fn vs_background(@builtin(vertex_index) vid: u32) -> BackgroundOut {
 }
 
 fn background_color(in: BackgroundOut) -> vec3f {
-    let cam = cameras[forward_frame.cameraSlot];
+    let cam = cameras[active_camera.slot];
     // A direção do raio da câmera pelo pixel (sem o deslocamento da amostra; ortográfica: a direção da vista).
-    let dir = camera_ray_ndc(forward_frame.cameraSlot, in.ndc).dir;
+    let dir = camera_ray_ndc(active_camera.slot, in.ndc).dir;
     // O fundo atrás de toda a névoa (o ponto no infinito: além da última fatia dos froxels; a atmosfera já está nele).
     let fog = scene_fog(cam.position.xyz + dir * SCENE_FOG_BACKGROUND);
     return min(scene_background(dir) * fog.transmittance + fog.scattered, vec3f(BACKGROUND_MAX));

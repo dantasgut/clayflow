@@ -64,7 +64,7 @@ fn gi_screen_history_fine_probe(t: vec2u) -> u32 {
 fn gi_screen_history_taps(p: vec3f, n: vec3f) -> GiScreenTaps {
     var taps = GiScreenTaps(vec4u(NONE), vec4f(0.0), 0.0);
     // A vista-projeção anterior sem o deslocamento da amostra e a câmera anterior (spec 037): as guardadas da câmera.
-    let cam = cameras[gi.screen.w];
+    let cam = cameras[active_camera.slot];
     // Sem histórico no corte de câmera (`history.x`, spec 037).
     if (temporal_cut(cam.history)) { return taps; }
     let previous = temporal_reproject_point(cam.previousViewProjection, p);

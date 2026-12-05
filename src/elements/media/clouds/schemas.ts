@@ -64,6 +64,8 @@ export const CloudSchema = new StructSchema(
         anvil: FieldType.vec4f,
         sunVolume: FieldType.vec4f,
         sunVolumeGrid: FieldType.vec4u,
+        sunLight: FieldType.vec4u,
+        sunLux: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );
@@ -74,7 +76,7 @@ export const CLOUD_DETAIL_SIZE = 32;
 /** Nós de profundidade ótica por coluna do mapa visto do sol (R11; 4 por camada do volume). */
 export const CLOUD_SHADOW_KNOTS = 16;
 /** As camadas do atlas do mapa visto do sol: os nós da coluna, 4 por camada. */
-export const CLOUD_SHADOW_ATLAS_LAYERS = CLOUD_SHADOW_KNOTS / 4;
+export const CLOUD_LIGHT_VIEW_ATLAS_LAYERS = CLOUD_SHADOW_KNOTS / 4;
 
 // O mapa visto do sol por páginas (R11 revisto; `cloud_shadow_pages.wgsl`, `reference/cloudShadowPages.ts`).
 /** Texels por lado do interior de uma página. */
@@ -102,7 +104,7 @@ export const CLOUD_SHADOW_SLOT_COUNT =
  */
 export const CLOUD_SHADOW_STATE_SLOT = CLOUD_SHADOW_SLOT_COUNT;
 /** Lado do atlas em texels. */
-export const CLOUD_SHADOW_ATLAS = CLOUD_SHADOW_SLOTS_X * CLOUD_SHADOW_STRIDE;
+export const CLOUD_LIGHT_VIEW_ATLAS = CLOUD_SHADOW_SLOTS_X * CLOUD_SHADOW_STRIDE;
 
 // O mapa de cobertura em níveis (R21 rodada 19, T077; `cloud_coverage_pages.wgsl`, `reference/cloudCoverageLevels.ts`).
 /** Texels por lado do interior de uma página do mapa de cobertura. */

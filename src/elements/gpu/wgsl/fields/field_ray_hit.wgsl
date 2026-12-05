@@ -1,5 +1,6 @@
 // Contribuição do campo dos fluidos ao ponto `ray_volume_hit` (spec 033, R11): o cruzamento mais próximo do raio com a
-// superfície da água (entrando; com a origem dentro, saindo) pela marcha no campo, com a normal tricúbica e o corpo
+// superfície da água (entrando; com a origem dentro, saindo) pela marcha no campo, com a normal tricúbica, a curvatura
+// (`field_curvature_at`: a lente que a superfície é para o cone de quem a atravessa) e o corpo
 // (índice + 1 na tabela `bodies`, o material no contribuinte). Nunca marcado em movimento (spec 034): o que a água
 // mostra muda por refração, não por um deslocamento que a reprojeção siga — quem acumula o sinal traçado encurta o
 // histórico pelo gradiente temporal (a amostra do quadro anterior refeita na cena de agora), na medida da mudança da
@@ -9,7 +10,7 @@
 // Requer: ray_volume_types, fields.
 
 fn ray_volume_hit(origin: vec3f, dir: vec3f, t_max: f32, side: i32) -> RayVolumeHit {
-    let none = RayVolumeHit(t_max, origin + dir * t_max, -dir, 0u, false, false, 0u, false, 0.0);
+    let none = RayVolumeHit(t_max, origin + dir * t_max, -dir, 0u, false, false, 0u, false, 0.0, 0.0);
     let span = field_clip(origin, dir, 0.0, t_max);
     if (span.x >= span.y) { return none; }
     let start = span.x <= 0.0;
@@ -24,5 +25,5 @@ fn ray_volume_hit(origin: vec3f, dir: vec3f, t_max: f32, side: i32) -> RayVolume
         let at = field_body_at(origin);
         if (at != 0u) { body = at; }
     }
-    return RayVolumeHit(h.t, h.p, h.n, body, true, inside, 0u, false, fluid_field.grid.x);
+    return RayVolumeHit(h.t, h.p, h.n, body, true, inside, 0u, false, fluid_field.grid.x, field_curvature_at(h.p, h.n));
 }

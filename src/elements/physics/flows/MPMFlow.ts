@@ -95,11 +95,26 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
     private readonly colliderSet: ColliderSet;
     private grid: ReturnType<ParticlePhysics['gridFor']>;
     private gridKey = '';
-    /** Iterações do quadro corrente (decididas em `framePrepare`). */
+    /** Iterações do quadro corrente (decididas em `framePrepare`) e os substeps por passo dos parâmetros escritos. */
     private iterations = 0;
+    private substeps = 1;
+    /**
+     * A grade e os parâmetros das iterações esperam ser refeitos: só um evento os marca (os slots, a física ou a
+     * gravidade enviadas) — e o que o motor não avisa, visto por comparação (a contagem do pool, o passo e o teto de
+     * passos do relógio).
+     */
+    private paramsDirty = true;
+    private seenCount = -1;
+    private seenStepDt = -1;
+    private seenSteps = -1;
+    private readonly stopListening: () => void;
 
     constructor(ctx: FlowContext, options: MPMFlowOptions = {}) {
         super();
+        this.stopListening = ctx.events.on('resourceReady', (e) => {
+            const r = e.payload.resource;
+            if (r instanceof GravityField || r instanceof ParticlePhysics) this.paramsDirty = true;
+        });
         const work = new MPMWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
@@ -172,6 +187,7 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
             to: 'running' as const,
             run: (_e: unknown, c: Ctx) => {
                 this.refreshColliders(c);
+                this.paramsDirty = true;
             },
         };
         this.transitions = {
@@ -193,7 +209,17 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
                     to: 'running',
                     run: (_e, c) => {
                         this.syncColliders(c);
+                        // Nada por quadro: a grade e os parâmetros só com um evento, ou com outra contagem, outro passo
+                        // ou outro teto de passos; por quadro, só as iterações a gravar.
+                        const time = c.bound.slots.time.resource as Time;
+                        if (
+                            c.bound.slots.bodies.count !== this.seenCount
+                            || time.stepDt !== this.seenStepDt
+                            || this.stepLimit(time) !== this.seenSteps
+                        )
+                            this.paramsDirty = true;
                         this.prepareFrame(c);
+                        this.iterations = time.steps * this.substeps;
                     },
                 },
             },
@@ -248,13 +274,29 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         if (this.colliderSet.refresh()) ctx.bind(this.colliderSet.sources());
     }
 
+    /** Solta a escuta do barramento. */
+    override dispose(): void {
+        this.stopListening();
+    }
+
+    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
+    private stepLimit(time: Time): number {
+        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
+    }
+
     /**
-     * Antes da gravação: grade pela física (recriada e religada quando muda), substeps pelo passo estável e uma
-     * região de `MPMSimParams` por iteração (crescimento e religação aqui, fora da gravação).
+     * Quando um evento marca: a grade pela física (recriada e religada quando muda), os substeps pelo passo estável e
+     * uma região de `MPMSimParams` por iteração que um quadro pode ter (o teto de passos do relógio). A duração do
+     * substep e o tempo dos campos saem do relógio da cena nos kernels (`step_clock.wgsl`); cada região leva só a
+     * iteração dela.
      */
     private prepareFrame(ctx: Ctx): void {
+        if (!this.paramsDirty) return;
+        this.paramsDirty = false;
         const bound = ctx.bound;
         const time = bound.slots.time.resource as Time;
+        this.seenStepDt = time.stepDt;
+        this.seenSteps = this.stepLimit(time);
         const physics =
             (bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;
@@ -271,15 +313,16 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
             physics.mpmStableDt,
             this.minSubsteps,
         );
-        this.iterations = time.steps * substeps;
-        if (this.iterations === 0) return;
-        this.params.reserve(this.iterations);
+        this.substeps = substeps;
+        const iterations = this.seenSteps * substeps;
+        this.params.reserve(iterations);
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
         const { mu, lambda } = physics.lame;
         const count = bound.slots.bodies.count;
-        for (let i = 0; i < this.iterations; i++) {
+        this.seenCount = count;
+        for (let i = 0; i < iterations; i++) {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
                 dt_sub: time.stepDt / substeps,
@@ -290,7 +333,6 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
                 particle_volume: physics.particleVolume,
                 bulk_modulus: physics.bulkModulus,
                 viscosity: physics.viscosity,
-                dt_frame: time.stepDt,
                 particle_count: count,
                 grid_x: this.grid.gridDim[0],
                 grid_y: this.grid.gridDim[1],
@@ -302,14 +344,12 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
                     this.bodyType === 'MPMFluidSchema' ? MPM_MATERIAL_FLUID : MPM_MATERIAL_ELASTIC,
                 substep_count: substeps,
                 inv_dx: 1.0 / this.grid.cellSize,
-                // Fim da iteração i (passo ⌊i/substeps⌋): o mesmo tempo em qualquer taxa (spec 009).
-                field_time:
-                    time.stepTime(Math.floor(i / substeps))
-                    + ((i % substeps) + 1) * (time.stepDt / substeps),
+                // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).
+                iteration: i,
                 field_density: physics.particleMass / physics.particleVolume,
             });
         }
-        this.params.flush(this.iterations);
+        this.params.flush(iterations);
     }
 }
 

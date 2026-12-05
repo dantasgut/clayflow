@@ -121,9 +121,34 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
     private neighborGeneration = 0;
     /** Iterações do quadro corrente (decididas em `framePrepare`). */
     private iterations = 0;
+    private substeps = 1;
+    /**
+     * A vizinhança e os parâmetros das iterações esperam ser refeitos: só um evento os marca (os slots, os colliders, a
+     * física, a gravidade ou a física de uma superfície enviadas, um recurso que entra ou sai) — e o que o motor não
+     * avisa, visto por comparação (a contagem do pool, o passo e o teto de passos do relógio).
+     */
+    private paramsDirty = true;
+    private seenCount = -1;
+    private seenStepDt = -1;
+    private seenSteps = -1;
+    private readonly offs: readonly (() => void)[];
 
     constructor(ctx: FlowContext, options: SPHFlowOptions = {}) {
         super();
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (
+                    r instanceof GravityField
+                    || r instanceof ParticlePhysics
+                    || r instanceof SurfacePhysics
+                )
+                    this.paramsDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', () => {
+                this.paramsDirty = true;
+            }),
+        ];
         const work = new SPHWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
@@ -173,6 +198,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             to: 'running' as const,
             run: (_e: unknown, c: Ctx) => {
                 this.refreshColliders(c);
+                this.paramsDirty = true;
             },
         };
         this.transitions = {
@@ -183,6 +209,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                     run: (_e, c) => {
                         c.bind(this.neighborSources());
                         this.refreshColliders(c);
+                        this.paramsDirty = true;
                     },
                 },
                 slotChanged: colliders,
@@ -201,7 +228,17 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                     to: 'running',
                     run: (_e, c) => {
                         this.syncColliders(c);
+                        // Nada por quadro: a vizinhança e os parâmetros só com um evento, ou com outra contagem, outro
+                        // passo ou outro teto de passos; por quadro, só as iterações a gravar.
+                        const time = c.bound.slots.time.resource as Time;
+                        if (
+                            c.bound.slots.bodies.count !== this.seenCount
+                            || time.stepDt !== this.seenStepDt
+                            || this.stepLimit(time) !== this.seenSteps
+                        )
+                            this.paramsDirty = true;
                         this.prepareFrame(c);
+                        this.iterations = time.steps * this.substeps;
                     },
                 },
             },
@@ -249,6 +286,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
 
     /** Libera os kernels da busca de vizinhança (os buffers são do `SPHWork` e saem da cena com ele). */
     override dispose(): void {
+        for (const off of this.offs) off();
         this.neighborSearch.dispose();
     }
 
@@ -287,7 +325,15 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
 
     /** Reconstrói os mapas de dono se sujos e religa as fontes que mudaram. */
     private syncColliders(ctx: Ctx): void {
-        if (this.colliderSet.refresh()) ctx.bind(this.colliderSet.sources());
+        if (!this.colliderSet.refresh()) return;
+        ctx.bind(this.colliderSet.sources());
+        // Os colliders mudaram: a tabela do ancoramento segue a ordem das superfícies deles.
+        this.paramsDirty = true;
+    }
+
+    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
+    private stepLimit(time: Time): number {
+        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
     }
 
     /**
@@ -295,9 +341,13 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
      * iterações do quadro, substeps pelo passo estável e uma região de `SPHSimParams` por iteração.
      */
     private prepareFrame(ctx: Ctx): void {
+        if (!this.paramsDirty) return;
+        this.paramsDirty = false;
         const bound = ctx.bound;
         NeighborSearchPipeline.requireCapacity('SPHFlow', bound.slots.bodies);
         const time = bound.slots.time.resource as Time;
+        this.seenStepDt = time.stepDt;
+        this.seenSteps = this.stepLimit(time);
         const physics =
             (bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;
@@ -311,21 +361,18 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         }
         const surface = physics.surfaceStep(time.stepDt, physics.sphStableDt, this.minSubsteps);
         if (surface.clamped) this.warnClamp(physics, surface);
-        const substeps = surface.substeps;
+        this.substeps = surface.substeps;
         this.cohesionOn = surface.cohesion > 0;
-        this.iterations = time.steps * substeps;
-        if (this.iterations === 0) return;
-        this.neighborSearch.prepare(
-            bound.slots.bodies.buffer,
-            bound.slots.bodies.live,
-            this.iterations,
-        );
+        // As regiões de todas as iterações que um quadro pode ter (o teto de passos do relógio).
+        const iterations = this.seenSteps * this.substeps;
+        this.neighborSearch.prepare(bound.slots.bodies.buffer, bound.slots.bodies.live, iterations);
         // Uma região por iteração (a C2 realoca e religa o fornecedor do trabalho quando cresce).
-        this.params.reserve(this.iterations);
+        this.params.reserve(iterations);
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
         const count = bound.slots.bodies.count;
+        this.seenCount = count;
         // O ancoramento da gota solta por superfície (T066d): a padrão e as da cena, na ordem do mapa dos colliders.
         const surfaces = [SurfacePhysics.defaults, ...this.colliderSet.surfacePhysics()];
         const pinning = Array.from({ length: WET_PINNING_VECS }, (_, v) =>
@@ -334,17 +381,17 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                 return k < surfaces.length ? physics.dropPinning(surfaces[k]!) : 0;
             }),
         );
-        for (let i = 0; i < this.iterations; i++) {
+        for (let i = 0; i < iterations; i++) {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
-                dt: time.stepDt / substeps,
+                substeps: this.substeps,
+                dt: time.stepDt / this.substeps,
                 rest_density: physics.restDensity,
                 h: physics.sphSmoothingLength,
                 stiffness: physics.taitStiffness,
                 gamma: TAIT_GAMMA,
                 viscosity: physics.viscosity,
                 xsph_c: physics.xsph,
-                dt_frame: time.stepDt,
                 collision_radius: physics.particleSpacing / 2,
                 particle_count: count,
                 max_neighbors: this.maxNeighbors,
@@ -363,14 +410,12 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                 surface_tension: physics.surfaceTensionKernel('SPH', surface.cohesion),
                 wet_cos: physics.contactCosine,
                 support: 2 * physics.sphSmoothingLength,
-                // Fim da iteração i (passo ⌊i/substeps⌋): o mesmo tempo em qualquer taxa (spec 009).
-                field_time:
-                    time.stepTime(Math.floor(i / substeps))
-                    + ((i % substeps) + 1) * (time.stepDt / substeps),
+                // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).
+                iteration: i,
                 field_density: physics.restDensity,
             });
         }
-        this.params.flush(this.iterations);
+        this.params.flush(iterations);
     }
 
     /** Aviso único por `ParticlePhysics`: coesão/adesão acima do teto de substeps foram grampeadas. */

@@ -41,11 +41,25 @@ export class RayWave implements WorkPart {
     private classesValue = 0;
     private functions: readonly RayMaterialFunction[] = [];
     private revision = -1;
+    /** O kernel do zeramento, o das faixas e dos argumentos e o do espalhamento. */
+    readonly resetId: string;
+    readonly scanId: string;
+    readonly scatterId: string;
+    /**
+     * Os kernels de material de cada classe na revisão atual (o dela e o das constantes), as invocações do passo de
+     * grade e as do zeramento: montados em `ensure`, quando a onda cresce ou a revisão muda — nada disso por quadro.
+     */
+    private classKernels: readonly { readonly own: string; readonly fallback: string }[] = [];
+    private gridCount: number = WORKGROUP_SIZE.value;
+    private resetCount = 0;
 
     constructor(
         private readonly ctx: WorkContext,
         private readonly prefix: string,
     ) {
+        this.resetId = `${prefix}:ray_wave_reset`;
+        this.scanId = `${prefix}:ray_wave_scan`;
+        this.scatterId = `${prefix}:ray_wave_scatter`;
         ctx.work.use(this);
     }
 
@@ -93,21 +107,6 @@ export class RayWave implements WorkPart {
         return this.classesValue;
     }
 
-    /** O kernel do zeramento. */
-    get resetId(): string {
-        return `${this.prefix}:ray_wave_reset`;
-    }
-
-    /** O kernel das faixas e dos argumentos. */
-    get scanId(): string {
-        return `${this.prefix}:ray_wave_scan`;
-    }
-
-    /** O kernel do espalhamento. */
-    get scatterId(): string {
-        return `${this.prefix}:ray_wave_scatter`;
-    }
-
     /** O kernel de material da classe `cls` na revisão atual. */
     shadeId(cls: number): string {
         return `${this.prefix}:hit_shade:${this.revision}:${cls}`;
@@ -145,6 +144,10 @@ export class RayWave implements WorkPart {
             const first = this.capacityValue === 0;
             this.capacityValue = Math.max(1, capacity, this.capacityValue);
             this.classesValue = Math.max(classes, this.classesValue);
+            const W = WORKGROUP_SIZE.value;
+            this.gridCount =
+                W * Math.max(1, Math.min(Math.ceil(this.capacityValue / W), RAY_WAVE_GRID_GROUPS));
+            this.resetCount = rayWaveCountWords(this.classesValue);
             // A C2 realoca a onda no tamanho novo (o Resource de trabalho se redescreve).
             this.ctx.work.refresh();
             const b = this.buffers!;
@@ -184,6 +187,10 @@ export class RayWave implements WorkPart {
             for (let k = 0; k < this.functions.length; k++) released.push(this.shadeId(k));
             this.revision = revision;
             this.functions = functions;
+            this.classKernels = functions.map((_, k) => ({
+                own: this.shadeId(k),
+                fallback: this.fallbackId(k),
+            }));
             functions.forEach((f, k) => {
                 pipelines.push({
                     id: this.shadeId(k),
@@ -207,16 +214,23 @@ export class RayWave implements WorkPart {
 
     /** Os kernels da separação prontos. */
     ready(bound: BoundFlow): boolean {
-        return [this.resetId, this.scanId, this.scatterId].every((id) => {
-            const p = bound.pipelines.get(id);
-            return p?.role === 'compute' && p.ready;
-        });
+        const reset = bound.pipelines.get(this.resetId);
+        const scan = bound.pipelines.get(this.scanId);
+        const scatter = bound.pipelines.get(this.scatterId);
+        return (
+            reset?.role === 'compute'
+            && reset.ready
+            && scan?.role === 'compute'
+            && scan.ready
+            && scatter?.role === 'compute'
+            && scatter.ready
+        );
     }
 
     /** Os kernels de material de todas as classes prontos (nenhuma no substituto das constantes). */
     shadeReady(bound: BoundFlow): boolean {
-        for (let k = 0; k < this.functions.length; k++) {
-            const p = bound.pipelines.get(this.shadeId(k));
+        for (const cls of this.classKernels) {
+            const p = bound.pipelines.get(cls.own);
             if (p?.role !== 'compute' || !p.ready) return false;
         }
         return true;
@@ -227,7 +241,7 @@ export class RayWave implements WorkPart {
         const p = bound.pipelines.get(this.resetId) as Compute;
         pass.bind.setPipeline(p.spec);
         p.bindTo(pass.bind);
-        pass.dispatch.invocations(rayWaveCountWords(this.classesValue), WORKGROUP_SIZE.value);
+        pass.dispatch.invocations(this.resetCount, WORKGROUP_SIZE.value);
     }
 
     /**
@@ -238,7 +252,7 @@ export class RayWave implements WorkPart {
     shade(pass: ComputePass, bound: BoundFlow, groups?: IndirectBufferSpec): void {
         const grid = (): void => {
             if (groups === undefined)
-                pass.dispatch.invocations(this.gridInvocations(), WORKGROUP_SIZE.value);
+                pass.dispatch.invocations(this.gridCount, WORKGROUP_SIZE.value);
             else pass.dispatch.workgroupsIndirect(groups, 0);
         };
         const scan = bound.pipelines.get(this.scanId) as Compute;
@@ -249,12 +263,10 @@ export class RayWave implements WorkPart {
         pass.bind.setPipeline(scatter.spec);
         scatter.bindTo(pass.bind);
         grid();
-        for (let k = 0; k < this.functions.length; k++) {
-            const own = bound.pipelines.get(this.shadeId(k));
+        for (const cls of this.classKernels) {
+            const own = bound.pipelines.get(cls.own);
             const kernel =
-                own?.role === 'compute' && own.ready
-                    ? own
-                    : bound.pipelines.get(this.fallbackId(k));
+                own?.role === 'compute' && own.ready ? own : bound.pipelines.get(cls.fallback);
             if (kernel?.role !== 'compute' || !kernel.ready) continue;
             pass.bind.setPipeline(kernel.spec);
             kernel.bindTo(pass.bind);
@@ -268,8 +280,7 @@ export class RayWave implements WorkPart {
      * despacho deles.
      */
     gridInvocations(): number {
-        const W = WORKGROUP_SIZE.value;
-        return W * Math.max(1, Math.min(Math.ceil(this.capacityValue / W), RAY_WAVE_GRID_GROUPS));
+        return this.gridCount;
     }
 
     /** Compatibilidade: os buffers são do Resource de trabalho (a C2 os libera com ele). */

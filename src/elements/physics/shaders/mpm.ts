@@ -1,4 +1,5 @@
 import { poolLive } from '../../gpu/compute/shaders';
+import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
@@ -60,7 +61,7 @@ const R = mpmResources;
 export const mpmClearGrid = wgslModule({
     name: 'mpm_clear_grid',
     source: mpmClearGridSource,
-    requires: [WORKGROUP_SIZE.module, mpmMaterial, R.params, R.grid],
+    requires: [WORKGROUP_SIZE.module, mpmMaterial, stepClock, R.params, R.grid],
     structs: [MPMSimParamsSchema, MPMGridNodeSchema],
 });
 
@@ -76,6 +77,7 @@ export const mpmP2G = wgslModule({
         mpmWeights,
         mpmMaterial,
         fluidBounds,
+        stepClock,
         R.params,
         R.grid,
         R.particles,
@@ -94,6 +96,7 @@ export const mpmGridUpdate = wgslModule({
         mpmMaterial,
         fieldPointTypes,
         fieldAccelReady,
+        stepClock,
         R.params,
         R.grid,
     ],
@@ -112,6 +115,7 @@ export const mpmG2P = wgslModule({
         mpmWeights,
         mpmMaterial,
         fluidBounds,
+        stepClock,
         R.params,
         R.grid,
         R.particles,
@@ -129,6 +133,7 @@ export const mpmParticleCollision = wgslModule({
         poolLive,
         colliderSet,
         mpmMaterial,
+        stepClock,
         R.params,
         R.particles,
         R.live,

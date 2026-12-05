@@ -16,26 +16,24 @@ export const ShadowMatrixInstanceSchema = new StructSchema('ShadowMatrixInstance
 });
 
 /**
- * Parâmetros do estágio: início e tamanho da lista, a rotação do padrão da penumbra neste quadro (cosseno, seno), o
- * deslocamento das amostras dentro do texel (em texels; spec 034), o slot da câmera ativa no pool das matrizes
- * (`hasCamera` 0 sem câmera: o referencial na origem), o plano distante dela, se o referencial do quadro anterior vale
- * (a série temporal contínua) e o pixel da câmera para o nível das vistas em perspectiva pela resolução na tela (spec
- * 013): o ângulo de um pixel (`pixelAngle`, rad; a câmera em perspectiva) e o tamanho dele (`pixelSize`, m; a
- * ortográfica).
+ * Parâmetros do estágio, escritos só por evento: início e tamanho da lista, quantas posições tem a sequência da amostra
+ * (0 sem o antisserrilhado temporal nem a acumulação: sem rotação da penumbra nem deslocamento dentro do texel) e a
+ * altura do alvo em pixels (o pixel da câmera para o nível das vistas em perspectiva pela resolução na tela, spec 013).
+ * E a continuidade da série dos referenciais (`continuous`): a idade que a série temporal guarda, reescrita só quando
+ * muda. A posição da sequência no quadro e a lente da câmera são da GPU (`shadow_matrix.wgsl`).
  */
 export const ShadowMatrixParamsSchema = new StructSchema(
     'ShadowMatrixParams',
     {
         first: FieldType.u32,
         count: FieldType.u32,
-        kernelRotation: FieldType.vec2f,
-        texelJitter: FieldType.vec2f,
-        cameraSlot: FieldType.u32,
-        hasCamera: FieldType.u32,
-        far: FieldType.f32,
-        previousValid: FieldType.u32,
-        pixelAngle: FieldType.f32,
-        pixelSize: FieldType.f32,
+        sequence: FieldType.u32,
+        canvas_height: FieldType.f32,
+        /** O referencial do quadro anterior foi gravado no quadro imediatamente anterior (a idade da série temporal). */
+        continuous: FieldType.u32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
+        _pad2: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

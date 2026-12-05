@@ -54,6 +54,9 @@ export interface CloudSlots extends SlotMap {
 
 type Ctx = TransitionContext<CloudSlots>;
 
+/** As invocações de um grupo do aumento (um bloco de `CLOUD_TILE`² pixels). */
+const TILE_GROUP = CLOUD_TILE.value * CLOUD_TILE.value;
+
 /**
  * CloudFlow — as nuvens na tela (spec 041, R1, R2; fase `forward`, depois da água — a última superfície que escreve
  * profundidade — e antes da composição do céu): a marcha de um pixel por bloco 2 × 2 do alvo de ¼ (Bayer) — a marcha
@@ -90,6 +93,21 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
     private tileArgs: IndirectBufferSpec | undefined;
     /** As palavras da lista da luz das amostras da marcha (T074): o despacho indireto do passe da luz. */
     private lightArgs: IndirectBufferSpec | undefined;
+    /**
+     * As ligações, os pipelines e as invocações esperam ser refeitos: só os eventos os marcam (a camada enviada, os
+     * slots, a tela) — e a profundidade da cena trocada, vista por comparação; o que ainda não foi alocado os mantém
+     * marcados.
+     */
+    private setupDirty = true;
+    /** A profundidade da cena da última vez. */
+    private boundDepth: unknown;
+    /** As invocações de cada passe (pelo tamanho da profundidade e pelo perfil). */
+    private blockCount = 0;
+    private texelCount = 0;
+    private tileCount = 0;
+    private tileInvocations = 0;
+    /** Os cancelamentos das escutas do barramento. */
+    private readonly offs: readonly (() => void)[];
 
     /** `targets`: o schema dos alvos do quadro (`FrameTargets`), de onde vem a profundidade da cena. */
     constructor(ctx: FlowContext, targets: StructSchema) {
@@ -101,16 +119,34 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
             sceneDepth: slot.texture(targets, 'depth', { optional: true }),
             ...cloudHistorySlots,
         };
+        // A camada enviada (o perfil: o tamanho do alvo; o tempo ligado ou desligado) ou um recurso que entra ou sai.
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                if (e.payload.resource instanceof CloudLayer) this.setupDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', () => {
+                this.setupDirty = true;
+            }),
+        ];
+        const changed = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.setupDirty = true;
+            },
+        };
         this.transitions = {
             '*': {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.prepare(c);
+                        // Nada por quadro: só com um evento, ou com a profundidade da cena trocada.
+                        if (c.bound.slots.sceneDepth?.view !== this.boundDepth)
+                            this.setupDirty = true;
+                        if (this.setupDirty) this.prepare(c);
                     },
                 },
-                slotsResolved: 'ignore',
-                entitiesChanged: 'ignore',
+                slotsResolved: changed,
+                entitiesChanged: changed,
                 // A camada redescrita (o perfil mudou o tamanho dos alvos): as saídas privadas são religadas às texturas novas
                 // antes de os grupos serem refeitos (o `framePrepare` viria depois, com o grupo já pedindo a vista destruída).
                 slotChanged: {
@@ -119,12 +155,12 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
                         this.prepare(c);
                     },
                 },
-                slotLost: 'ignore',
+                slotLost: changed,
                 pipelinesCompiled: 'ignore',
                 pipelineRejected: 'ignore',
                 bindGroupReplaced: 'ignore',
-                poolReallocated: 'ignore',
-                canvasReconfigured: 'ignore',
+                poolReallocated: changed,
+                canvasReconfigured: changed,
             },
         };
     }
@@ -160,18 +196,12 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
             || !upsample.ready
         )
             return;
-        const depth = bound.slots.sceneDepth;
-        if (depth === undefined) return;
-        const w = depth.texture.width;
-        const h = depth.texture.height;
-        // O alvo reconstruído (S pixels da tela por texel, pelo perfil) e um bloco 2 × 2 dele por invocação da marcha.
-        const scale = (bound.slots.cloud.resource as CloudLayer).quality.marchScale;
-        const quarter = [Math.ceil(w / scale), Math.ceil(h / scale)];
-        const blocks = [Math.ceil(w / (2 * scale)), Math.ceil(h / (2 * scale))];
+        if (bound.slots.sceneDepth === undefined) return;
+        const blocks = this.blockCount;
         frame.compute('CloudFlow.march', (pass) => {
             pass.bind.setPipeline(march.spec);
             march.bindTo(pass.bind);
-            pass.dispatch.invocations(blocks[0]! * blocks[1]!, WORKGROUP_SIZE.value);
+            pass.dispatch.invocations(blocks, WORKGROUP_SIZE.value);
             pass.bind.setPipeline(lightArgs.spec);
             lightArgs.bindTo(pass.bind);
             pass.dispatch.workgroups(1);
@@ -185,27 +215,26 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
         frame.compute('CloudFlow.compose', (pass) => {
             pass.bind.setPipeline(compose.spec);
             compose.bindTo(pass.bind);
-            pass.dispatch.invocations(blocks[0]! * blocks[1]!, WORKGROUP_SIZE.value);
+            pass.dispatch.invocations(blocks, WORKGROUP_SIZE.value);
         });
         frame.compute('CloudFlow.check', (pass) => {
             pass.bind.setPipeline(check.spec);
             check.bindTo(pass.bind);
-            pass.dispatch.invocations(blocks[0]! * blocks[1]!, WORKGROUP_SIZE.value);
+            pass.dispatch.invocations(blocks, WORKGROUP_SIZE.value);
         });
         frame.compute('CloudFlow.reconstruct', (pass) => {
             pass.bind.setPipeline(reconstruct.spec);
             reconstruct.bindTo(pass.bind);
-            pass.dispatch.invocations(quarter[0]! * quarter[1]!, WORKGROUP_SIZE.value);
+            pass.dispatch.invocations(this.texelCount, WORKGROUP_SIZE.value);
         });
         bound.slots.cloudMarch.written();
         bound.slots.cloudMarchDepth.written();
         // Um grupo por bloco de `CLOUD_TILE`² pixels (o aumento marca os blocos com nuvem); a lista e os argumentos.
-        const tiles = Math.ceil(w / CLOUD_TILE.value) * Math.ceil(h / CLOUD_TILE.value);
-        const group = CLOUD_TILE.value * CLOUD_TILE.value;
+        const tiles = this.tileCount;
         frame.compute('CloudFlow.upsample', (pass) => {
             pass.bind.setPipeline(upsample.spec);
             upsample.bindTo(pass.bind);
-            pass.dispatch.invocations(tiles * group, group);
+            pass.dispatch.invocations(this.tileInvocations, TILE_GROUP);
         });
         const list = bound.pipelines.get(TILES_ID);
         const args = bound.pipelines.get(TILE_ARGS_ID);
@@ -221,7 +250,10 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
         });
     }
 
-    override dispose(): void {}
+    override dispose(): void {
+        for (const off of this.offs) off();
+        super.dispose();
+    }
 
     /** Solta os pipelines e as ligações (sem céu nada roda). */
     private release(c: Ctx): void {
@@ -269,8 +301,10 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
     }
 
     private prepare(c: Ctx): void {
+        this.setupDirty = false;
         const cloud = c.bound.slots.cloud.resource as CloudLayer;
         const depth = c.bound.slots.sceneDepth;
+        this.boundDepth = depth?.view;
         if (c.bound.slots.sky === undefined) {
             // O céu saiu: os pipelines (que leem o uniforme dele) saem junto — nenhum fica esperando, e o motor fica
             // pronto; voltando, são preparados de novo.
@@ -323,10 +357,21 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
             || this.tileArgs === undefined
             || this.lightArgs === undefined
         ) {
-            // As saídas ainda não alocadas (a camada entrou ou foi redescrita): nada ligado a uma vista que não existe.
+            // As saídas ainda não alocadas (a camada entrou ou foi redescrita): nada ligado a uma vista que não existe;
+            // tenta de novo no próximo quadro.
             this.release(c);
+            this.setupDirty = true;
             return;
         }
+        // O alvo reconstruído (S pixels da tela por texel, pelo perfil) e um bloco 2 × 2 dele por invocação da marcha; um
+        // grupo por bloco de `CLOUD_TILE`² pixels no aumento.
+        const w = depth.texture.width;
+        const h = depth.texture.height;
+        const scale = cloud.quality.marchScale;
+        this.texelCount = Math.ceil(w / scale) * Math.ceil(h / scale);
+        this.blockCount = Math.ceil(w / (2 * scale)) * Math.ceil(h / (2 * scale));
+        this.tileCount = Math.ceil(w / CLOUD_TILE.value) * Math.ceil(h / CLOUD_TILE.value);
+        this.tileInvocations = this.tileCount * TILE_GROUP;
         const multisampled = (depth.texture.sampleCount ?? 1) > 1;
         const sources = [...views, depth.view, this.tileArgs, this.lightArgs];
         if (sources.some((v, k) => v !== this.views[k])) {
@@ -378,7 +423,13 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
             });
         }
         const variant = multisampled ? 'ms' : '1';
-        const marchId = `cloud_march:${variant}`;
+        // Os orçamentos do transporte (spec 042, T068), constantes de preparação da marcha e das amostras de luz: outros
+        // kernels quando mudam.
+        const lights = {
+            RAY_EXACT_LIGHTS: cloud.data.exactLights,
+            RAY_LIGHT_CANDIDATES: cloud.data.lightCandidates,
+        };
+        const marchId = `cloud_march:${variant}:${lights.RAY_EXACT_LIGHTS}.${lights.RAY_LIGHT_CANDIDATES}`;
         // Com o tempo (R19), a reconstrução reprojeta pelo vento do quadrado do tempo no ponto da nuvem (o estado do tempo
         // anda com ele); sem, pelo vento uniforme da camada.
         const weather = cloud.weather !== undefined;
@@ -404,6 +455,7 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
                 role: 'compute',
                 shader: multisampled ? cloudMarchKernel.multisampled : cloudMarchKernel.single,
                 entryPoints: ['cloud_march_main'],
+                constants: lights,
             });
             c.prepare({
                 id: this.light,
@@ -412,6 +464,7 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
                     ? cloudLightSamplesKernel.multisampled
                     : cloudLightSamplesKernel.single,
                 entryPoints: ['cloud_light_samples_main'],
+                constants: lights,
             });
             c.prepare({
                 id: this.compose,

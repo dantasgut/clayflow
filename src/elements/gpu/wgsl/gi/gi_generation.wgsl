@@ -26,7 +26,7 @@ fn gi_oct_texel(t: vec2i) -> u32 {
 
 fn gi_generation_weights(p: vec3f, n: vec3f, v: vec3f, reach: f32) -> GiGenerationWeights {
     var out: GiGenerationWeights;
-    let g = (gi_oct_encode(n) * 0.5 + 0.5) * f32(GI_IRRADIANCE_TEXELS) - 0.5;
+    let g = (oct_encode(n) * 0.5 + 0.5) * f32(GI_IRRADIANCE_TEXELS) - 0.5;
     let base = vec2i(floor(g));
     let f = g - vec2f(base);
     for (var k = 0u; k < 4u; k++) {

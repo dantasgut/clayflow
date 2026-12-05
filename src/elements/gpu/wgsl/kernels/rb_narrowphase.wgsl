@@ -52,7 +52,7 @@ struct TestContext {
 fn warm_start_of(pair: u32, feature: u32) -> vec3f {
     let capacity = rb_params.warm_capacity;
     if (capacity == 0u) { return vec3f(0.0); }
-    let region = rb_warm_region(rb_params.contact_stamp + 1u, capacity);
+    let region = rb_warm_region(rb_contact_stamp() + 1u, capacity);
     let key  = rb_warm_key(pair, feature);
     let home = rb_warm_home(key, capacity);
     for (var p = 0u; p < RB_WARM_PROBES; p++) {
@@ -459,7 +459,7 @@ fn rb_narrowphase_surface_main(
     let ctx = make_ctx(idx);
     if (!precheck_pair(ctx, 2u)) { return; }
     // Tempo do fim do substep: a cópia do campo do passo (spec 010).
-    collider_time = rb_params.field_time;
+    collider_time = rb_field_time();
     narrowphase_body_vs_surface(ctx, idx % np_params.pool_count);
 }
 

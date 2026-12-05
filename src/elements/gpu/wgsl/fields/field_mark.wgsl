@@ -27,7 +27,7 @@ fn field_clear_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
         let volume = f32(field_state_previous[1]) / FIELD_VOLUME_ONE;
         let wanted = f32(fluid_field.sizes.x) * pow(fluid_field.grid.x / fluid_field.grid.y, 3.0);
         var iso = fluid_field.tuning.w;
-        if (previous > 0.0 && fluid_field.motion.x == 0u) {
+        if (previous > 0.0 && time.steps == 0u) {
             iso = previous;
         } else if (previous > 0.0 && volume > 0.0 && wanted > 0.0) {
             iso = clamp(previous * pow(volume / wanted, FIELD_ISO_GAIN), FIELD_ISO_MIN, FIELD_ISO_MAX);

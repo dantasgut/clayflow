@@ -10,6 +10,7 @@ import { bindPoints } from '../../scene/shaders/bindPoints';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import type { SceneContribution } from '../../scene/shaders/WgslPoint';
 import {
+    rayMediaScatterPoint,
     rayMediaTransmittancePoint,
     rayVolumeScatterPoint,
     rayVolumeTransmittancePoint,
@@ -26,6 +27,7 @@ import {
     mediaNearFog,
     mediaNearFogMedium,
     mediaNearMediumDepth,
+    mediaRayMediaScatter,
     mediaRayMediaTransmittance,
     mediaRayScatter,
     mediaRayTransmittance,
@@ -152,6 +154,9 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
             },
         });
         return [
+            // Os parâmetros (spec 042): `params` é o que vem da cena (enviado quando muda); o estágio dos froxels monta
+            // na GPU o registro do quadro (`frame`, uma série: o quadro anterior diz se o histórico vale) e o copia para
+            // `frameParams`, o uniforme que os shaders leem (`froxels`).
             { id: 'params', role: 'uniform', schema: Froxels.schema },
             {
                 id: 'media',
@@ -227,6 +232,15 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
                     addressModeV: 'clamp-to-edge',
                     addressModeW: 'clamp-to-edge',
                 },
+            },
+            { id: 'frameParams', role: 'uniform', schema: Froxels.schema, upload: 'never' },
+            {
+                id: 'frame',
+                role: 'storage-rw',
+                schema: Froxels.schema,
+                count: 1,
+                upload: 'never',
+                history: { depth: 2 },
             },
         ];
     }
@@ -338,6 +352,14 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
             pools: [],
             build: () =>
                 this.rawData.active === 1 ? this.withDensity(mediaRayScatter) : undefined,
+        },
+        {
+            // Só a névoa, para quem espalha no meio próprio (a pilha da refração; spec 042, T090).
+            point: rayMediaScatterPoint,
+            order: 10,
+            pools: [],
+            build: () =>
+                this.rawData.active === 1 ? this.withDensity(mediaRayMediaScatter) : undefined,
         },
         {
             point: lightTransmissionPoint,

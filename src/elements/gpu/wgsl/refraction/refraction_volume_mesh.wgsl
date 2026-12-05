@@ -16,7 +16,7 @@ fn refraction_volume_mesh_vs(@builtin(vertex_index) i: u32) -> RefractionVolumeM
     let p = vec3f(bitcast<f32>(field_mesh_vertices[w]), bitcast<f32>(field_mesh_vertices[w + 1u]),
         bitcast<f32>(field_mesh_vertices[w + 2u]));
     var out: RefractionVolumeMeshVarying;
-    out.clip = cameras[refraction.camera_slot].viewProjection * vec4f(p, 1.0);
+    out.clip = cameras[active_camera.slot].viewProjection * vec4f(p, 1.0);
     out.world = p;
     return out;
 }
@@ -28,7 +28,7 @@ struct RefractionVolumeMeshOut {
 @fragment
 fn refraction_volume_mesh_fs(in: RefractionVolumeMeshVarying, @builtin(front_facing) front: bool)
     -> RefractionVolumeMeshOut {
-    let slot = refraction.camera_slot;
+    let slot = active_camera.slot;
     let cam = cameras[slot];
     // O opaco do pixel na frente da superfície: nada a pedir.
     let ndc = textureLoad(scene_depth, vec2i(in.clip.xy), 0);

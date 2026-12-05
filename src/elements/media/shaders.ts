@@ -1,3 +1,4 @@
+import { mediumLight } from '../scene/lightSource/shaders';
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
 import { slot } from '../../scene/flows/slots';
 import { wgslResource, type WgslResource } from '../../scene/shaders/WgslResource';
@@ -5,7 +6,13 @@ import { POINT_PARAMS, wgslPoint } from '../../scene/shaders/WgslPoint';
 import type { BindablePoint } from '../../scene/shaders/bindPoints';
 import { sharedConstant } from '../../scene/shaders/SharedConstant';
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
-import { camerasResource, lightsResource } from '../scene/resources';
+import {
+    activeCameraResource,
+    cameraParamsResource,
+    camerasResource,
+    lightsResource,
+    timeResource,
+} from '../scene/resources';
 import { lightIncoming } from '../scene/points/lightContributions';
 import { lightTransmissionReady, lightVisibilityReady } from '../scene/points/lighting';
 import { rayVolumeScatterTypes } from '../raytrace/points';
@@ -25,6 +32,7 @@ import mediaCommonSource from '../gpu/wgsl/media/media_common.wgsl?raw';
 import mediaVolumesSource from '../gpu/wgsl/media/media_volumes.wgsl?raw';
 import mediaLookupSource from '../gpu/wgsl/media/media_lookup.wgsl?raw';
 import froxelInjectSource from '../gpu/wgsl/media/media_froxel_inject.wgsl?raw';
+import froxelFrameSource from '../gpu/wgsl/media/media_froxel_frame.wgsl?raw';
 import froxelIntegrateSource from '../gpu/wgsl/media/media_froxel_integrate.wgsl?raw';
 import froxelResolveSource from '../gpu/wgsl/media/media_froxel_resolve.wgsl?raw';
 import froxelAmbientSource from '../gpu/wgsl/media/media_froxel_ambient.wgsl?raw';
@@ -33,8 +41,10 @@ import {
     constants,
     hashAddress,
     random,
+    sampling,
     temporal as temporalPieces,
     viewSpace,
+    mediumPhase,
 } from '../gpu/shaders/math';
 
 // Meios participantes (spec 033, R12): os recursos dos froxels e dos volumes, o ponto `fog_density` das funções de
@@ -45,13 +55,16 @@ const MEDIA_STEPS = sharedConstant('MEDIA_MARCH_STEPS', MEDIA_MARCH_STEPS, 'u32'
 const HISTORY = sharedConstant('FROXEL_HISTORY', FROXEL_HISTORY, 'f32');
 const RADIANCE_UNIT = sharedConstant('FROXEL_RADIANCE_UNIT', FROXEL_RADIANCE_UNIT, 'f32');
 
-/** Parâmetros dos froxels (resolver `Froxels.params`). */
+/**
+ * Parâmetros dos froxels no quadro (resolver `Froxels.frameParams`): o uniforme montado na GPU pelo estágio dos
+ * froxels (`media_froxel_frame.wgsl`).
+ */
 const params = wgslResource({
     name: 'froxels',
     binding: { uniform: true },
     type: { schema: FroxelsSchema },
     frequency: 'frame',
-    provider: { consumer: 'Froxels.params' },
+    provider: { consumer: 'Froxels.frameParams' },
 });
 
 /** Os volumes e as grades num buffer só (resolver `Froxels.media`): uma ligação de storage nos kernels dos raios. */
@@ -281,7 +294,15 @@ export const mediaVolumesPoint: BindablePoint = {
 const mediaFroxelFog = wgslModule({
     name: 'media_froxel_fog',
     source: mediaLookupSource,
-    requires: [mediaCommon, R.scatter, R.sampler, R.state, sceneFogType, RADIANCE_UNIT.module],
+    requires: [
+        activeCameraResource,
+        mediaCommon,
+        R.scatter,
+        R.sampler,
+        R.state,
+        sceneFogType,
+        RADIANCE_UNIT.module,
+    ],
 });
 
 /** A névoa no desenho (`scene_fog`): a leitura dos froxels integrados. */
@@ -316,7 +337,7 @@ export const mediaNearFogMedium = wgslModule({
     source: `fn scene_near_fog(p: vec3f) -> SceneNearFog {
     let fog = froxel_fog(p);
     if (!froxel_in_use()) { return SceneNearFog(fog, 0.0, vec3f(0.0)); }
-    let cam = cameras[froxels.grid.w];
+    let cam = cameras[active_camera.slot];
     let z = -(cam.view * vec4f(p, 1.0)).z;
     if (z <= 0.0) { return SceneNearFog(fog, 0.0, vec3f(0.0)); }
     let f = froxel_locate(cam.view, cam.unjitteredViewProjection, p);
@@ -334,7 +355,7 @@ export const mediaNearMediumDepth = wgslModule({
     name: 'media_near_medium_depth',
     requires: [mediaFroxelFog],
     source: `fn scene_near_medium_depth(camera: u32) -> f32 {
-    if (camera != froxels.grid.w || !froxel_in_use()) { return 0.0; }
+    if (camera != active_camera.slot || !froxel_in_use()) { return 0.0; }
     return froxels.depth.y;
 }`,
 });
@@ -358,15 +379,12 @@ export const mediaRayMediaTransmittance = wgslModule({
 });
 
 /**
- * Espalhamento dos volumes nos raios (\`ray_volume_scatter\`, spec 034 T058): no ponto sorteado do trecho, os
- * coeficientes de todos os volumes (o de espalhamento pelo albedo de cada um, a anisotropia pesada pelo espalhamento) e
- * a transmitância da origem até ele.
+ * O que a névoa espalha num ponto: os coeficientes de todos os volumes (o de espalhamento pelo albedo de cada um, a fase
+ * de Henyey-Greenstein com a anisotropia pesada pelo espalhamento).
  */
-export const mediaRayScatter = wgslModule({
-    name: 'media_ray_scatter',
-    source: `fn ray_volume_scatter(origin: vec3f, dir: vec3f, t_max: f32, u: f32) -> RayVolumeScatter {
-    let t = u * t_max;
-    let p = origin + dir * t;
+export const mediaScatterAt = wgslModule({
+    name: 'media_scatter_at',
+    source: `fn fog_scatter_at(p: vec3f) -> RayVolumeScatter {
     var sigma_t = 0.0;
     var sigma_s = vec3f(0.0);
     var g_sum = 0.0;
@@ -381,11 +399,25 @@ export const mediaRayScatter = wgslModule({
         sigma_s += s;
         g_sum += v.optics.y * (s.r + s.g + s.b);
     }
-    if (sigma_t <= 0.0) { return RayVolumeScatter(p, vec3f(0.0), 0.0, 0.0); }
+    if (sigma_t <= 0.0) { return RayVolumeScatter(vec3f(0.0), 0.0, medium_phase_of_hg(0.0)); }
     let s_sum = max(sigma_s.r + sigma_s.g + sigma_s.b, 1e-12);
-    return RayVolumeScatter(p, fog_transmittance(origin, dir, t) * sigma_s * t_max, s_sum / (3.0 * sigma_t), g_sum / s_sum);
+    return RayVolumeScatter(sigma_s, s_sum / (3.0 * sigma_t), medium_phase_of_hg(g_sum / s_sum));
 }`,
     requires: [rayVolumeScatterTypes, mediaVolumes],
+});
+
+/** Espalhamento da névoa num ponto para os raios (\`ray_volume_scatter\`, spec 034 T058). */
+export const mediaRayScatter = wgslModule({
+    name: 'media_ray_scatter',
+    source: 'fn ray_volume_scatter(p: vec3f) -> RayVolumeScatter {\n    return fog_scatter_at(p);\n}',
+    requires: [mediaScatterAt],
+});
+
+/** O mesmo para quem conta os outros volumes como meio próprio (\`ray_media_scatter\`: a pilha da refração). */
+export const mediaRayMediaScatter = wgslModule({
+    name: 'media_ray_media_scatter',
+    source: 'fn ray_media_scatter(p: vec3f) -> RayVolumeScatter {\n    return fog_scatter_at(p);\n}',
+    requires: [mediaScatterAt],
 });
 
 /**
@@ -418,7 +450,10 @@ export const froxelInject = wgslModule({
     name: 'media_froxel_inject',
     source: froxelInjectSource,
     requires: [
+        activeCameraResource,
         constants,
+        mediumPhase,
+        mediumLight,
         WORKGROUP_SIZE.module,
         mediaCommon,
         mediaVolumes,
@@ -444,6 +479,7 @@ function resolve(format: GPUTextureFormat): WgslModule {
         name: `media_froxel_resolve${format === 'rgba32float' ? '_full' : ''}`,
         source: froxelResolveSource,
         requires: [
+            activeCameraResource,
             temporalPieces,
             WORKGROUP_SIZE.module,
             HISTORY.module,
@@ -462,6 +498,7 @@ export const froxelIntegrate = wgslModule({
     name: 'media_froxel_integrate',
     source: froxelIntegrateSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         mediaCommon,
         froxelState,
@@ -474,6 +511,63 @@ export const froxelIntegrate = wgslModule({
 });
 
 /** A decisão do quadro no texel lido pelo desenho (a primeira invocação da grade; spec 041, R21). */
+/** A série do registro do quadro dos froxels (spec 037): a fatia do quadro e a do anterior. */
+export const froxelFrameSlot = Object.freeze({
+    froxelFrame: slot.channel(FroxelsSchema, 'frame'),
+});
+
+/** Passo (razão) em que a última fatia é arredondada: mudanças menores não invalidam o histórico. */
+const FROXEL_FAR_STEP = sharedConstant('FROXEL_FAR_STEP', 1.25, 'f32');
+/** Volumes de névoa que entram na conta da última fatia, no máximo (o teto do laço do kernel). */
+const FROXEL_FAR_FOGS = sharedConstant('FROXEL_FAR_FOGS', 4096, 'u32');
+
+/**
+ * Os parâmetros dos froxels montados na GPU (spec 042): o que vem da cena (`Froxels.params`, enviado quando muda), o
+ * registro do quadro (escrito) e o do quadro anterior (lido).
+ */
+const froxelFrameResources = Object.freeze({
+    inputs: wgslResource({
+        name: 'froxel_inputs',
+        binding: { uniform: true },
+        type: { schema: FroxelsSchema },
+        frequency: 'stage',
+        provider: { consumer: 'Froxels.params' },
+    }),
+    current: wgslResource({
+        name: 'froxel_frame',
+        binding: { storage: 'read_write' },
+        type: { schema: FroxelsSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'froxelFrame', lag: 0 },
+    }),
+    previous: wgslResource({
+        name: 'froxel_frame_previous',
+        binding: { storage: 'read' },
+        type: { schema: FroxelsSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'froxelFrame', lag: 1 },
+    }),
+});
+
+/** O kernel dos parâmetros do quadro: a última fatia pela câmera ativa, a sequência das amostras e a validade. */
+export const froxelFrame = wgslModule({
+    name: 'media_froxel_frame',
+    source: froxelFrameSource,
+    requires: [
+        FROXEL_FAR_STEP.module,
+        FROXEL_FAR_FOGS.module,
+        sampling,
+        froxelFrameResources.inputs,
+        froxelFrameResources.current,
+        froxelFrameResources.previous,
+        media,
+        timeResource,
+        camerasResource,
+        cameraParamsResource,
+        activeCameraResource,
+    ],
+});
+
 export const froxelDecide = wgslModule({
     name: 'media_froxel_decide',
     requires: [WORKGROUP_SIZE.module, params, froxelState, R.stateOut, dispatchArgs],
@@ -501,7 +595,13 @@ fn froxel_decide_main() {
 export const froxelAmbient = wgslModule({
     name: 'media_froxel_ambient',
     source: froxelAmbientSource,
-    requires: [WORKGROUP_SIZE.module, mediaCommon, sceneAmbientReady, R.ambientOut],
+    requires: [
+        activeCameraResource,
+        WORKGROUP_SIZE.module,
+        mediaCommon,
+        sceneAmbientReady,
+        R.ambientOut,
+    ],
 });
 
 /** A profundidade da cena lida pela redução do alcance (com e sem MSAA), privada do estágio que a liga. */
@@ -538,6 +638,7 @@ const reachKernels = [false, true].map((multisampled) =>
         name: `media_froxel_reach${multisampled ? '_ms' : ''}`,
         source: froxelReachSource,
         requires: [
+            activeCameraResource,
             WORKGROUP_SIZE.module,
             mediaCommon,
             froxelState,

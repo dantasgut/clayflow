@@ -16,6 +16,8 @@ export {
     rayVolumeSurfaceReady,
     rayVolumeHitPoint,
     rayVolumeHitReady,
+    rayMediaScatterPoint,
+    rayMediaScatterReady,
     rayMediaTransmittancePoint,
     rayMediaTransmittanceReady,
     rayVolumeTransmittancePoint,

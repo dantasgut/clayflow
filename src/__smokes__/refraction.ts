@@ -48,18 +48,46 @@
 //     `closure.mediumScatter`) sob o sol a pino, fundo preto: a luz que o meio espalha para a câmera (a imagem com o
 //     espalhamento menos a sem ele) contra a referência f64 (`reference/mediumScatter`: a forma fechada do espalhamento
 //     simples com a refração exata) — ≤ 3 % por canal.
+//   - source-seen, source-through-glass (spec 042, SC-001): um painel de luz sobre um chão difuso com um anteparo; a
+//     luz e a penumbra no chão vistas direto e num espelho (`source-seen`: o painel também aparece no espelho) e
+//     através de uma placa de vidro (`source-through-glass`), contra a referência com a fonte amostrada pela área — ≤ 3 %.
+//   - shadow-everywhere (spec 042, T082): a sombra do anteparo no chão para a direcional, a pontual e a de foco (a de
+//     área é a dos dois casos acima), vista direto e num espelho (`shadow-<tipo>-mirror`) e através de uma placa de vidro
+//     (`shadow-<tipo>-glass`), contra a referência — ≤ 3 % por região e por quadrante.
+//   - disc-light, sphere-light (spec 042, T026): as cenas da fonte vista com um disco e com uma esfera no lugar do
+//     painel (`<forma>-light-mirror`, `<forma>-light-glass`): a luz e a sombra da forma no desenho, num espelho (com a
+//     fonte vista nele) e através do vidro, contra a referência — ≤ 3 %.
+//   - rough-source (spec 042, R5): o painel de luz refletido por um bloco de vidro de rugosidade 0,3 — a luz dele na
+//     interface áspera pela amostragem da fonte e pelo ramo refletido, com os pesos que somam 1 — ≤ 5 %.
+//   - gems-still, gems-turning (spec 042, T039; SC-002): três gemas lapidadas sob três luzes pequenas e fortes e um
+//     painel, no modo temporal, com a câmera parada. `gems-still`: tudo parado, a fração dos pixels das gemas que muda
+//     mais de 2 % entre quadros seguidos depois de a imagem assentar (< 0,1 %). `gems-turning`: as luzes pequenas
+//     girando devagar, a fração dos pixels das gemas que treme — a mudança de um quadro para o outro que não segue a do
+//     quadro anterior (a segunda diferença acima de 2 %): o movimento liso das faíscas não conta, o ponto que acende e
+//     apaga conta.
+//   - lights-turning-glass (spec 042, T048): o chão com o anteparo visto de cima através da placa de vidro, sob uma luz
+//     pontual com sombra que gira 1° por quadro por baixo da placa — o que se vê pelo vidro são fins opacos iluminados
+//     pela luz que anda; em quatro quadros, contra a cena parada no mesmo ponto, no modo temporal e com MSAA: ≤ 3 %
+//     por região e por quadrante.
+//   - lights-turning (spec 042, T045; SC-003): as gemas com as luzes pequenas girando 0,5° por quadro — em quatro
+//     quadros, a imagem apresentada contra a da cena parada no mesmo ângulo, assentada: ≤ 3 % por gema e por quadrante.
 // Em todas: nenhum quadro com o passe de cópia da tela (`sceneCopy`): 0 leituras dela pelos transmissivos (SC-001).
 // Diagnóstico: `--query dump=1` grava a referência, o motor e a diferença de cada cena (`zz-refraction-*.png`).
 // Para rodar: `npm run smoke -- refraction [--query case=sphere]`. Resultado: `REFRACTION SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
+    AreaLight,
     BoxGeometry,
+    MeshGeometry,
     Camera,
     createScene,
     DirectionalLight,
     GlobalIllumination,
     PlaneGeometry,
     PointLight,
+    RayScene,
+    RectLight,
+    SpotLight,
     FluidBody,
     ParticlePhysics,
     SphereGeometry,
@@ -140,6 +168,8 @@ interface Solid {
     readonly id: number;
     readonly shape: Shape;
     readonly glass?: PtDielectric;
+    /** Espelho perfeito desta cor (um condutor liso). */
+    readonly mirror?: Vec3;
     readonly emission?: Vec3;
     readonly albedo?: Vec3;
     readonly checker?: Checker;
@@ -155,7 +185,49 @@ interface RefractionScene {
     readonly solids: readonly Solid[];
     readonly camera: { readonly position: Vec3; readonly target: Vec3; readonly fovY: number };
     /** Luzes pontuais (posição, candela). */
-    readonly points?: readonly { readonly position: Vec3; readonly intensity: number }[];
+    readonly points?: readonly {
+        readonly position: Vec3;
+        readonly intensity: number;
+        /** O raio da fonte (m): a penumbra da sombra. A fonte com raio fica não visível a raios nestas cenas. */
+        readonly radius?: number;
+    }[];
+    /** Luzes direcionais (direção de propagação, lux). */
+    readonly suns?: readonly {
+        readonly direction: Vec3;
+        readonly illuminance: number;
+        /** O raio angular do disco (rad): a penumbra do sol; a fonte não aparece aos raios (como a pontual com raio). */
+        readonly angularRadius?: number;
+    }[];
+    /** Luzes de foco (candela no eixo; os cones em radianos). */
+    readonly spots?: readonly {
+        readonly position: Vec3;
+        readonly direction: Vec3;
+        readonly intensity: number;
+        readonly innerCone: number;
+        readonly outerCone: number;
+        readonly radius?: number;
+    }[];
+    /** As luzes pontuais, direcionais e de foco projetam sombra (padrão: não). */
+    readonly shadows?: boolean;
+    /**
+     * Sem as cáusticas do renderizador: a referência só tem a luz direta, e uma fonte que ilumina uma superfície lisa (a
+     * esfera, que emite também para a placa de vidro acima dela) manda luz ao chão por reflexo, que o motor calcula.
+     */
+    readonly directOnly?: boolean;
+    /**
+     * Luzes de área, com sombra: o centro, para onde emitem, o eixo da largura, a luminância e a forma — o retângulo de
+     * `size` (padrão) ou, com `round`, o disco ou a esfera de raio `radius`.
+     */
+    readonly areas?: readonly {
+        readonly center: Vec3;
+        readonly direction: Vec3;
+        readonly right: Vec3;
+        readonly size: readonly [number, number];
+        readonly luminance: number;
+        readonly round?: { readonly shape: 'disc' | 'sphere'; readonly radius: number };
+        /** Aparece aos raios que a atingem (padrão `true`). */
+        readonly visible?: boolean;
+    }[];
     /** Limite do erro por região (padrão 3 %). */
     readonly limit?: number;
     /** As regiões comparadas (padrão: todas). */
@@ -341,6 +413,218 @@ const SCENES: readonly RefractionScene[] = [
         // Entre a esfera e a parede do fundo: a esfera não faz sombra no que se vê por ela.
         points: [{ position: [1.8, 1, -0.5], intensity: 4 }],
     },
+];
+
+/** O chão difuso, o anteparo que faz a penumbra e o painel de luz das cenas da fonte vista (spec 042, SC-001). */
+const SOURCE_STAGE = {
+    solids: [
+        {
+            id: 1,
+            shape: { kind: 'box', min: [-2, -0.1, -2], max: [2, 0, 2] },
+            albedo: [0.8, 0.8, 0.8],
+        },
+        {
+            id: 4,
+            shape: { kind: 'box', min: [0.25, 0, -0.5], max: [0.55, 0.4, 0.1] },
+            albedo: [0.5, 0.5, 0.5],
+        },
+    ],
+    areas: [
+        {
+            center: [0, 1.2, 0],
+            direction: [0, -1, 0],
+            right: [1, 0, 0],
+            size: [0.8, 0.5],
+            luminance: 6,
+        },
+    ],
+} as const satisfies Pick<RefractionScene, 'solids' | 'areas'>;
+
+/** O chão sob o painel visto direto e num espelho de pé ao fundo, em que o painel também aparece. */
+const SOURCE_SEEN: RefractionScene = {
+    name: 'source-seen',
+    solids: [
+        ...SOURCE_STAGE.solids,
+        {
+            id: 3,
+            shape: { kind: 'box', min: [-2, 0, -1.3], max: [2, 2.5, -1.2] },
+            mirror: [1, 1, 1],
+        },
+        // A parede atrás da câmera (fora da vista direta): no espelho, o raio que vê o painel acerta essa parede atrás
+        // dele — a fonte na frente de um objeto, não só contra o vazio.
+        {
+            id: 5,
+            shape: { kind: 'box', min: [-2, 0, 2], max: [2, 2.5, 2.1] },
+            albedo: [0.5, 0.5, 0.5],
+        },
+    ],
+    areas: SOURCE_STAGE.areas,
+    // O painel fica acima do campo de visão: só o espelho o mostra.
+    camera: { position: [-0.3, 0.8, 1.6], target: [0, 0.1, -2], fovY: 0.7 },
+};
+
+/**
+ * O mesmo chão visto de cima através de uma placa de vidro deitada (a metade direita da imagem, com a sombra do
+ * anteparo; a esquerda direto). O painel fica abaixo da placa: o vidro não está entre ele e nada que se veja — a
+ * referência trata o vidro como opaco para a luz direta (a sombra de vidro sem cáusticas), e o reflexo na face de cima
+ * da placa só vê o escuro.
+ */
+const SOURCE_THROUGH_GLASS: RefractionScene = {
+    name: 'source-through-glass',
+    solids: [
+        ...SOURCE_STAGE.solids,
+        {
+            id: 10,
+            shape: { kind: 'box', min: [0, 1.0, -0.8], max: [1.4, 1.04, 1.2] },
+            glass: { ior: 1.5 },
+        },
+    ],
+    areas: [{ ...SOURCE_STAGE.areas[0], center: [0, 0.9, 0] }],
+    camera: { position: [0, 1.9, 1.5], target: [0, 0, 0.1], fovY: 0.7 },
+};
+
+/**
+ * As cenas da sombra em todo lugar (spec 042, T082): o palco das cenas da fonte vista com a luz `light` no lugar do
+ * painel, com sombra — vista direto e num espelho (`mirror`) e de cima através da placa de vidro (`glass`). As luzes
+ * ficam abaixo da placa ou entram de lado: o vidro não fica entre a luz e nada que se veja.
+ */
+function shadowScenes(
+    kind: string,
+    light: Pick<RefractionScene, 'points' | 'suns' | 'spots'>,
+): RefractionScene[] {
+    return [
+        {
+            name: `shadow-${kind}-mirror`,
+            solids: SOURCE_SEEN.solids,
+            camera: SOURCE_SEEN.camera,
+            shadows: true,
+            ...light,
+        },
+        {
+            name: `shadow-${kind}-glass`,
+            solids: SOURCE_THROUGH_GLASS.solids,
+            camera: SOURCE_THROUGH_GLASS.camera,
+            shadows: true,
+            ...light,
+        },
+    ];
+}
+
+/**
+ * As cenas da forma da fonte (spec 042, T026): as da fonte vista com um disco ou uma esfera de 30 cm de raio no lugar do
+ * painel. A esfera emite para todo lado: fica abaixo da placa de vidro, como o painel.
+ */
+function shapeScenes(shape: 'disc' | 'sphere'): RefractionScene[] {
+    const round = { shape, radius: 0.3 };
+    // A esfera emite para todo lado e fica à vista direta da câmera, que a referência mostra e o desenho não (ele não
+    // desenha fontes a quem as olha direto): não visível a raios aqui — a fonte vista é a dos casos do painel e do disco.
+    const visible = shape !== 'sphere';
+    return [
+        {
+            ...SOURCE_SEEN,
+            name: `${shape}-light-mirror`,
+            // A esfera: 4 % — a face de pé do anteparo que a corta pelo horizonte recebe 3 % da luz do chão; nela os 16
+            // pontos da integral ficam 2,4 % abaixo e a sombra sorteada soma 1 % (0,0005 de luminância ao todo).
+            ...(shape === 'sphere' ? { limit: 0.04 } : {}),
+            areas: [{ ...SOURCE_STAGE.areas[0], round, visible }],
+        },
+        {
+            ...SOURCE_THROUGH_GLASS,
+            name: `${shape}-light-glass`,
+            directOnly: shape === 'sphere',
+            areas: [
+                {
+                    ...SOURCE_STAGE.areas[0],
+                    center: [0, shape === 'sphere' ? 0.65 : 0.9, 0],
+                    round,
+                    visible,
+                },
+            ],
+        },
+    ];
+}
+
+/**
+ * O painel refletido por um bloco de vidro áspero (spec 042, R5: a regra da luz direta num nó): no topo do bloco, a luz
+ * do painel chega pela amostragem da fonte na interface e pelo ramo refletido que o atinge, com os pesos que somam 1.
+ * Sem as cáusticas: a luz do painel que atravessa o bloco até o chão não está na referência de luz direta.
+ */
+const ROUGH_SOURCE: RefractionScene = {
+    name: 'rough-source',
+    solids: [
+        ...SOURCE_STAGE.solids,
+        // O pedestal preto sob o bloco: o que se vê através do vidro é escuro (a referência deixa na sombra do vidro o
+        // chão sob ele, que o motor ilumina através da face).
+        {
+            id: 6,
+            shape: { kind: 'box', min: [-1.0, 0, 0.2], max: [0.0, 0.1, 1.1] },
+            albedo: [0, 0, 0],
+        },
+        {
+            id: 10,
+            // 1 cm acima do pedestal: faces coincidentes seriam resolvidas de um jeito por cada lado da comparação.
+            shape: { kind: 'box', min: [-0.9, 0.11, 0.3], max: [-0.1, 0.36, 1.0] },
+            glass: { ior: 1.5, roughness: 0.3 },
+        },
+    ],
+    areas: SOURCE_STAGE.areas,
+    camera: { position: [-0.4, 0.9, 2.0], target: [-0.45, 0.15, 0.6], fovY: 0.7 },
+    directOnly: true,
+    limit: 0.05,
+    // O bloco de vidro, o anteparo e o pedestal. O chão fica de fora: um trecho dele está na sombra só do vidro, que a
+    // referência trata como opaco para a luz direta.
+    compare: [10, 4, 6],
+};
+
+const SHAPE_LIGHTS: readonly RefractionScene[] = [
+    ...shapeScenes('disc'),
+    ...shapeScenes('sphere'),
+    ROUGH_SOURCE,
+];
+
+/**
+ * A penumbra das fontes locais com raio (spec 042, T030): as cenas da sombra com a pontual e a de foco de 8 cm de raio —
+ * no desenho a penumbra sai das páginas (o filtro pelo tamanho da fonte), no espelho e pelo vidro dos raios a pontos da
+ * esfera. `case=penumbra-lights` roda as quatro.
+ */
+const PENUMBRA_LIGHTS: readonly RefractionScene[] = [
+    ...shadowScenes('point-radius', {
+        // Fora do plano da face da frente do anteparo (z = 0,1): ali a luz pelo centro dá zero e a pela esfera não.
+        points: [{ position: [-0.2, 0.9, 0.35], intensity: 1, radius: 0.08 }],
+    }),
+    // O disco da direcional (T082): 0,05 rad — a penumbra do sol no desenho pelas páginas, no espelho e pelo vidro
+    // pelos raios a direções do cone do disco.
+    ...shadowScenes('directional-radius', {
+        suns: [{ direction: [1, -0.5, 0.2], illuminance: 1.2, angularRadius: 0.05 }],
+    }),
+    ...shadowScenes('spot-radius', {
+        spots: [
+            {
+                position: [-0.3, 0.9, 0.2],
+                direction: [0.45, -0.85, -0.25],
+                intensity: 1.5,
+                innerCone: 0.7,
+                outerCone: 1.0,
+                radius: 0.08,
+            },
+        ],
+    }),
+];
+
+const SHADOW_EVERYWHERE: readonly RefractionScene[] = [
+    ...shadowScenes('directional', { suns: [{ direction: [1, -0.5, 0.2], illuminance: 1.2 }] }),
+    ...shadowScenes('point', { points: [{ position: [-0.2, 0.9, 0.1], intensity: 1 }] }),
+    ...shadowScenes('spot', {
+        spots: [
+            {
+                position: [-0.3, 0.9, 0.2],
+                direction: [0.45, -0.85, -0.25],
+                intensity: 1.5,
+                innerCone: 0.7,
+                outerCone: 1.0,
+            },
+        ],
+    }),
 ];
 
 const LENS: RefractionScene = {
@@ -663,6 +947,12 @@ function materialOf(s: Solid): MaterialFunction {
         }
         return materialGraph(graph, links, out);
     }
+    if (s.mirror !== undefined)
+        return materialGraph(
+            { metal: nodes.bsdf.conductor.with({ color: [...s.mirror], roughness: 0 }) },
+            [],
+            'metal.value',
+        );
     const graph: Record<string, GraphNode> = {
         diffuse: nodes.bsdf.diffuse.with({ color: [...(s.albedo ?? [0, 0, 0])], roughness: 0 }),
     };
@@ -770,9 +1060,67 @@ function buildEngine(app: Application, scene: RefractionScene, aspect = W / H): 
                 .add(materialOf(s)),
         );
     }
+    // O espelho pede a estrutura de raios para o reflexo traçado; ela só entra sozinha com a luz rebatida, um
+    // transmissivo ou uma luz de área com sombra.
+    if (scene.solids.some((x) => x.mirror !== undefined) && (scene.areas ?? []).length === 0)
+        app.world.insert(new RayScene());
+    if (scene.directOnly === true) app.defaults.renderer.caustics.enabled = false;
+    const castShadow = scene.shadows === true;
     for (const p of scene.points ?? [])
         app.world.insert(
-            new PointLight({ position: [...p.position, 1], intensity: p.intensity, range: 0 }),
+            new PointLight({
+                position: [...p.position, 1],
+                intensity: p.intensity,
+                range: 0,
+                castShadow,
+                ...(p.radius !== undefined ? { radius: p.radius, visible: false } : {}),
+            }),
+        );
+    for (const sun of scene.suns ?? [])
+        app.world.insert(
+            new DirectionalLight({
+                direction: [...sun.direction, 0],
+                intensity: sun.illuminance,
+                castShadow,
+                ...(sun.angularRadius !== undefined
+                    ? { angularRadius: sun.angularRadius, visible: false }
+                    : {}),
+            }),
+        );
+    for (const spot of scene.spots ?? [])
+        app.world.insert(
+            new SpotLight({
+                position: [...spot.position, 1],
+                direction: [...spot.direction, 0],
+                intensity: spot.intensity,
+                range: 0,
+                innerCone: spot.innerCone,
+                outerCone: spot.outerCone,
+                castShadow,
+                ...(spot.radius !== undefined ? { radius: spot.radius, visible: false } : {}),
+            }),
+        );
+    for (const a of scene.areas ?? [])
+        app.world.insert(
+            a.round === undefined
+                ? new RectLight({
+                      position: [...a.center, 1],
+                      direction: [...a.direction, 0],
+                      right: [...a.right],
+                      size: [...a.size],
+                      intensity: a.luminance,
+                      castShadow: true,
+                      visible: a.visible !== false,
+                  })
+                : new AreaLight({
+                      shape: a.round.shape,
+                      radius: a.round.radius,
+                      position: [...a.center, 1],
+                      direction: [...a.direction, 0],
+                      intensity: a.luminance,
+                      castShadow: true,
+                      visible: a.visible !== false,
+                  }),
         );
     const c = scene.camera;
     const camera = new Camera({
@@ -897,8 +1245,9 @@ async function renderEngine(
         for (let i = 0; i < W * H; i++)
             for (let k = 0; k < 3; k++) rgb[i * 3 + k]! += img.data[i * 4 + k]! / SAMPLES;
         const refraction = app.defaults.renderer.refractionResource;
-        // O quadro da vez do representante: o da refração desde o último corte da câmera (`sample_origin`).
-        refractionFrames[f] = refraction.data.frame - refraction.data.sample_origin;
+        // O quadro da vez do representante: os quadros desde o último corte da câmera (o corte foi logo antes do laço; o
+        // motor os conta na GPU, em `CameraMatrices.history.y`).
+        refractionFrames[f] = f;
         const radiance = app.resources.textureOf(refraction, 'radiance');
         if (radiance === undefined) continue;
         const t = (await readHdrTexture(app, radiance)).data;
@@ -973,6 +1322,7 @@ function referenceScene(scene: RefractionScene): { scene: PtScene; camera: PtCam
                 albedo: s.albedo ?? [0, 0, 0],
                 ...(s.emission !== undefined ? { emission: s.emission } : {}),
                 ...(s.glass !== undefined ? { dielectric: s.glass } : {}),
+                ...(s.mirror !== undefined ? { mirror: s.mirror } : {}),
                 ...(s.checker !== undefined ? { checker: s.checker } : {}),
             },
         };
@@ -980,11 +1330,44 @@ function referenceScene(scene: RefractionScene): { scene: PtScene; camera: PtCam
     return {
         scene: {
             objects,
-            lights: (scene.points ?? []).map((p) => ({
-                kind: 'point' as const,
-                position: p.position,
-                intensity: [p.intensity, p.intensity, p.intensity] as Vec3,
-            })),
+            lights: [
+                ...(scene.points ?? []).map((p) => ({
+                    kind: 'point' as const,
+                    position: p.position,
+                    intensity: [p.intensity, p.intensity, p.intensity] as Vec3,
+                    ...(p.radius !== undefined ? { radius: p.radius } : {}),
+                })),
+                ...(scene.suns ?? []).map((sun) => ({
+                    kind: 'directional' as const,
+                    direction: sun.direction,
+                    illuminance: [sun.illuminance, sun.illuminance, sun.illuminance] as Vec3,
+                    ...(sun.angularRadius !== undefined
+                        ? { angularRadius: sun.angularRadius }
+                        : {}),
+                })),
+                ...(scene.spots ?? []).map((spot) => ({
+                    kind: 'spot' as const,
+                    position: spot.position,
+                    direction: spot.direction,
+                    intensity: [spot.intensity, spot.intensity, spot.intensity] as Vec3,
+                    innerCone: spot.innerCone,
+                    outerCone: spot.outerCone,
+                    ...(spot.radius !== undefined ? { radius: spot.radius } : {}),
+                })),
+                ...(scene.areas ?? []).map((a) => ({
+                    kind: 'area' as const,
+                    source: {
+                        shape: a.round?.shape ?? ('rect' as const),
+                        center: a.center,
+                        normal: a.direction,
+                        axis: a.right,
+                        a: a.round?.radius ?? a.size[0] / 2,
+                        b: a.round === undefined ? a.size[1] / 2 : 0,
+                    },
+                    radiance: [a.luminance, a.luminance, a.luminance] as Vec3,
+                    visible: a.visible !== false,
+                })),
+            ],
         },
         camera: {
             position: scene.camera.position,
@@ -1006,6 +1389,8 @@ async function renderReference(
         height: H,
         samples,
         bounces: 0,
+        // A luz direta vista pelos espelhos, sem a luz rebatida entre as superfícies difusas (o motor aqui não a tem).
+        mirrors: 4,
         firstSample,
     });
 }
@@ -1075,7 +1460,7 @@ function regionErrors(
         const errs = parts.map((p) => relError(meanOf(img, p), meanOf(ref, p)));
         const e = Math.max(...errs);
         lines.push(
-            `região ${id} (${pixels.length} px): ${pct(errs[0]!)}; quadrantes até ${pct(e)}`,
+            `região ${id} (${pixels.length} px): ${pct(errs[0]!)}; quadrantes até ${pct(e)}; luminância média ${luminanceLinear(meanOf(img, pixels)).toFixed(4)} (referência ${luminanceLinear(meanOf(ref, pixels)).toFixed(4)})`,
         );
         if (e > worst) {
             worst = e;
@@ -1542,6 +1927,473 @@ async function lensFrameMs(on: boolean, profile: RenderProfile): Promise<number>
     canvas.remove();
     blocks.sort((a, b) => a - b);
     return blocks[1]!;
+}
+
+// ── As gemas (spec 042, T039) ────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Uma gema lapidada simples de raio `r` na cintura, de faces planas (cada triângulo com os seus vértices): a mesa
+ * octogonal, as 16 facetas da coroa e as 8 do pavilhão, que fecham na culaça.
+ */
+function gemGeometry(r: number): MeshGeometry {
+    const N = 8;
+    const ring = (radius: number, y: number, phase: number): Vec3[] =>
+        Array.from({ length: N }, (_, k) => {
+            const a = ((k + phase) * 2 * Math.PI) / N;
+            return [radius * Math.cos(a), y, radius * Math.sin(a)] as Vec3;
+        });
+    const table = ring(0.55 * r, 0.3 * r, 0);
+    const girdle = ring(r, 0, 0.5);
+    const top: Vec3 = [0, 0.3 * r, 0];
+    const culet: Vec3 = [0, -0.86 * r, 0];
+    const inside: Vec3 = [0, -0.2 * r, 0];
+    const positions: number[] = [];
+    const indices: number[] = [];
+    // O triângulo no sentido anti-horário visto de fora (a normal para longe do interior da pedra).
+    const face = (a: Vec3, b: Vec3, c: Vec3): void => {
+        const u = sub3(b, a);
+        const v = sub3(c, a);
+        const n: Vec3 = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        const out = sub3(a, inside);
+        const outward = n[0] * out[0] + n[1] * out[1] + n[2] * out[2] > 0;
+        const base = positions.length / 3;
+        positions.push(...a, ...(outward ? b : c), ...(outward ? c : b));
+        indices.push(base, base + 1, base + 2);
+    };
+    for (let k = 0; k < N; k++) {
+        const k1 = (k + 1) % N;
+        face(top, table[k]!, table[k1]!);
+        face(table[k]!, girdle[k]!, table[k1]!);
+        face(table[k1]!, girdle[k]!, girdle[k1]!);
+        face(girdle[k]!, culet, girdle[k1]!);
+    }
+    return new MeshGeometry({ positions, indices });
+}
+
+const GEMS_W = 640;
+const GEMS_H = 360;
+/** As luzes pequenas das gemas: esferas de 3 cm a 1 m de altura, num círculo de 0,9 m em volta das pedras. */
+const GEMS_SPARKS = 3;
+/** Quadros até a imagem assentar e quadros seguidos medidos. */
+const GEMS_SETTLE = 240;
+const GEMS_FRAMES = 12;
+
+/**
+ * A cena das gemas no modo temporal: três pedras (diamante; a do meio com dispersão) num chão difuso, sob um painel e
+ * três luzes pequenas e fortes com sombra. `turn(angle)` põe as luzes pequenas no ângulo dado do círculo delas.
+ */
+async function gemsStage(name: string): Promise<{
+    app: Application;
+    canvas: HTMLCanvasElement;
+    turn: (angle: number) => void;
+}> {
+    const canvas = document.createElement('canvas');
+    canvas.width = GEMS_W;
+    canvas.height = GEMS_H;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+        antialias: 'temporal',
+    });
+    app.events.on('engineError', (e) => engineErrors.push(`${name}: ${e.stage}: ${e.message}`));
+    app.defaults.ambient.data.intensity = 0;
+    buildEngine(
+        app,
+        {
+            name,
+            solids: [
+                {
+                    id: 1,
+                    shape: { kind: 'box', min: [-3, -0.1, -3], max: [3, 0, 3] },
+                    albedo: [0.4, 0.4, 0.4],
+                },
+            ],
+            areas: [
+                {
+                    center: [0, 1.6, 0.4],
+                    direction: [0, -1, 0],
+                    right: [1, 0, 0],
+                    size: [1.0, 0.6],
+                    luminance: 3,
+                },
+            ],
+            camera: { position: [0, 0.75, 1.5], target: [0, 0.12, 0], fovY: 0.6 },
+        },
+        GEMS_W / GEMS_H,
+    );
+    const stones: readonly { x: number; glass: PtDielectric; yaw: number }[] = [
+        { x: -0.42, glass: { ior: 2.42 }, yaw: 0.2 },
+        { x: 0, glass: { ior: 2.42, abbe: 55 }, yaw: 0.7 },
+        { x: 0.42, glass: { ior: 1.77 }, yaw: 1.3 },
+    ];
+    for (const stone of stones)
+        app.world.insert(
+            gemGeometry(0.16)
+                .add(
+                    new Transform({
+                        position: [stone.x, 0.14, 0, 1],
+                        // A mesa inclinada para a câmera.
+                        rotation: quatMul(quatAxis([1, 0, 0], 0.5), quatAxis([0, 1, 0], stone.yaw)),
+                    }),
+                )
+                .add(new StandardMaterial({ albedo: [1, 1, 1, 1], roughness: 1 }))
+                .add(
+                    materialOf({
+                        id: 10,
+                        shape: { kind: 'sphere', center: [0, 0, 0], radius: 1 },
+                        glass: stone.glass,
+                    }),
+                ),
+        );
+    const sparks = Array.from(
+        { length: GEMS_SPARKS },
+        () =>
+            new AreaLight({
+                shape: 'sphere',
+                radius: 0.03,
+                intensity: 2500,
+                castShadow: true,
+            }),
+    );
+    const turn = (angle: number): void => {
+        sparks.forEach((light, k) => {
+            const a = angle + (k * 2 * Math.PI) / GEMS_SPARKS;
+            light.data.position = [0.9 * Math.cos(a), 1.0, 0.9 * Math.sin(a), 1];
+        });
+    };
+    turn(0.4);
+    for (const light of sparks) app.world.insert(light);
+    await app.whenReady({ timeoutMs: 120_000 });
+    return { app, canvas, turn };
+}
+
+/** Os pixels das gemas: os que têm pedido de transmissivo no alvo do pedido da refração. */
+async function gemPixels(app: Application): Promise<number[]> {
+    const request = app.resources.textureOf(app.defaults.renderer.refractionResource, 'request');
+    if (request === undefined) throw new Error('pedido da refração não alocado');
+    const { data, bytesPerRow } = await readBack(app, {
+        kind: 'texture',
+        spec: request,
+        rowBytes: request.width * 16,
+    });
+    const words = new Uint32Array(data);
+    const pixels: number[] = [];
+    for (let y = 0; y < GEMS_H; y++)
+        for (let x = 0; x < GEMS_W; x++) {
+            const marks = words[(y * bytesPerRow) / 4 + x * 4 + 1]!;
+            if ((marks & 1) !== 0 && (marks & 4) === 0) pixels.push(y * GEMS_W + x);
+        }
+    return pixels;
+}
+
+/**
+ * As gemas com a câmera parada (spec 042, T039). Parado (`turning` falso): a fração dos pixels das gemas que muda mais de
+ * 2 % entre quadros seguidos, depois de a imagem assentar — SC-002: < 0,1 %. Com as luzes pequenas girando 0,5° por
+ * quadro: a fração dos que tremem (a segunda diferença no tempo acima de 2 %). A medida é na imagem apresentada (8
+ * bits); 2 % conta sobre o maior dos valores comparados, com piso de meia escala (a oscilação de um nível do
+ * pontilhado não conta).
+ */
+async function caseGems(turning: boolean): Promise<void> {
+    const name = turning ? 'gems-turning' : 'gems-still';
+    const { app, canvas, turn } = await gemsStage(name);
+    const ctx = new OffscreenCanvas(GEMS_W, GEMS_H).getContext('2d', { willReadFrequently: true })!;
+    let angle = 0.4;
+    const frame = (): Uint8ClampedArray => {
+        if (turning) {
+            angle += (0.5 * Math.PI) / 180;
+            turn(angle);
+        }
+        app.step(1 / 60);
+        // Logo depois do quadro: o canvas só guarda a imagem até ela ser apresentada.
+        ctx.drawImage(canvas, 0, 0);
+        return ctx.getImageData(0, 0, GEMS_W, GEMS_H).data;
+    };
+    for (let i = 0; i < GEMS_SETTLE; i++) {
+        if (turning) {
+            angle += (0.5 * Math.PI) / 180;
+            turn(angle);
+        }
+        app.step(1 / 60);
+        if (i % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+    }
+    const pixels = await gemPixels(app);
+    const frames: Uint8ClampedArray[] = [];
+    for (let i = 0; i < GEMS_FRAMES; i++) frames.push(frame());
+    app.dispose();
+    canvas.remove();
+    // A mudança de um pixel entre `a` e `b` (e, girando, o desvio de `b` da reta de `a` a `c`) passa de 2 %?
+    const moved = (
+        a: Uint8ClampedArray,
+        b: Uint8ClampedArray,
+        c: Uint8ClampedArray | undefined,
+        px: number,
+    ): boolean => {
+        for (let k = 0; k < 3; k++) {
+            const i = px * 4 + k;
+            const delta = c === undefined ? b[i]! - a[i]! : b[i]! - 0.5 * (a[i]! + c[i]!);
+            const scale = Math.max(a[i]!, b[i]!, c?.[i] ?? 0, 128);
+            if (Math.abs(delta) > 0.02 * scale) return true;
+        }
+        return false;
+    };
+    let worst = 0;
+    let sum = 0;
+    let pairs = 0;
+    for (let f = turning ? 1 : 0; f + 1 < frames.length; f++) {
+        let count = 0;
+        for (const px of pixels)
+            if (
+                moved(
+                    turning ? frames[f - 1]! : frames[f]!,
+                    turning ? frames[f]! : frames[f + 1]!,
+                    turning ? frames[f + 1] : undefined,
+                    px,
+                )
+            )
+                count++;
+        const fraction = count / Math.max(pixels.length, 1);
+        worst = Math.max(worst, fraction);
+        sum += fraction;
+        pairs++;
+    }
+    const mean = sum / Math.max(pairs, 1);
+    log(
+        `${name}: ${pixels.length} pixels das gemas em ${GEMS_W} × ${GEMS_H}; ${turning ? 'tremem (segunda diferença > 2 %)' : 'mudam mais de 2 % entre quadros seguidos'}: média ${pct(mean)}, pior ${pct(worst)} (${pairs} comparações)`,
+    );
+    check(pixels.length > 2000, `${name}: só ${pixels.length} pixels das gemas`);
+    if (!turning)
+        check(
+            worst < 0.001,
+            `${name}: ${pct(worst)} dos pixels das gemas mudam entre quadros seguidos (< 0,1 %)`,
+        );
+}
+
+/** A imagem apresentada logo depois de um quadro (o canvas só a guarda até ela ser apresentada), em 8 bits. */
+function presented(
+    app: Application,
+    canvas: HTMLCanvasElement,
+    ctx: OffscreenCanvasRenderingContext2D,
+): Uint8ClampedArray {
+    app.step(0);
+    ctx.drawImage(canvas, 0, 0);
+    return ctx.getImageData(0, 0, GEMS_W, GEMS_H).data;
+}
+
+/** As regiões das gemas: cada pedra (pelo terço da tela) e os quatro quadrantes dela. */
+function gemRegions(pixels: readonly number[]): Map<string, number[]> {
+    const out = new Map<string, number[]>();
+    for (let stone = 0; stone < 3; stone++) {
+        const own = pixels.filter(
+            (q) => Math.min(2, Math.floor(((q % GEMS_W) / GEMS_W) * 3)) === stone,
+        );
+        if (own.length === 0) continue;
+        out.set(`pedra ${stone}`, own);
+        const xs = own.map((q) => q % GEMS_W);
+        const ys = own.map((q) => Math.floor(q / GEMS_W));
+        const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+        const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+        own.forEach((q, i) => {
+            const key = `pedra ${stone} q${(xs[i]! < cx ? 0 : 1) + (ys[i]! < cy ? 0 : 2)}`;
+            let list = out.get(key);
+            if (list === undefined) out.set(key, (list = []));
+            list.push(q);
+        });
+    }
+    return out;
+}
+
+/** A luminância média (8 bits, 0–1, sem desfazer a curva) dos pixels dados. */
+function meanLuma(img: Uint8ClampedArray, pixels: readonly number[]): number {
+    let sum = 0;
+    for (const q of pixels) sum += luminanceLinear([img[q * 4]!, img[q * 4 + 1]!, img[q * 4 + 2]!]);
+    return sum / Math.max(pixels.length, 1) / 255;
+}
+
+/**
+ * As gemas com as luzes pequenas girando (spec 042, T045; SC-003): cada um de quatro quadros contra a cena parada no
+ * mesmo ângulo das luzes, assentada (240 quadros). A comparação é na imagem apresentada, por gema e por quadrante dela
+ * (≥ 200 pixels), com piso de 2 % da escala para as regiões escuras.
+ */
+async function caseLightsTurning(): Promise<void> {
+    const name = 'lights-turning';
+    const step = (0.5 * Math.PI) / 180;
+    const checks = [GEMS_SETTLE, GEMS_SETTLE + 10, GEMS_SETTLE + 20, GEMS_SETTLE + 30];
+    const moving = await gemsStage(name);
+    const ctx = new OffscreenCanvas(GEMS_W, GEMS_H).getContext('2d', { willReadFrequently: true })!;
+    const shots = new Map<number, Uint8ClampedArray>();
+    let regions = new Map<string, number[]>();
+    for (let f = 0; f <= checks[checks.length - 1]!; f++) {
+        moving.turn(0.4 + f * step);
+        moving.app.step(1 / 60);
+        // A imagem antes de qualquer leitura de volta (a leitura espera a GPU, e o canvas já foi apresentado).
+        if (checks.includes(f)) {
+            ctx.drawImage(moving.canvas, 0, 0);
+            shots.set(f, ctx.getImageData(0, 0, GEMS_W, GEMS_H).data);
+        }
+        if (f === GEMS_SETTLE) regions = gemRegions(await gemPixels(moving.app));
+        if (f % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+    }
+    moving.app.dispose();
+    moving.canvas.remove();
+    let worst = 0;
+    let where = '';
+    for (const f of checks) {
+        const still = await gemsStage(name);
+        still.turn(0.4 + f * step);
+        for (let i = 0; i < GEMS_SETTLE; i++) {
+            still.app.step(1 / 60);
+            if (i % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+        }
+        const reference = presented(still.app, still.canvas, ctx);
+        still.app.dispose();
+        still.canvas.remove();
+        const shot = shots.get(f)!;
+        const lines: string[] = [];
+        for (const [key, pixels] of regions) {
+            if (pixels.length < 200) continue;
+            const a = meanLuma(shot, pixels);
+            const b = meanLuma(reference, pixels);
+            const err = Math.abs(a - b) / Math.max(b, 0.02);
+            if (!key.includes(' q')) lines.push(`${key} ${a.toFixed(3)}/${b.toFixed(3)}`);
+            if (err > worst) {
+                worst = err;
+                where = `quadro ${f}, ${key}`;
+            }
+        }
+        log(`${name}: quadro ${f} — girando/parado: ${lines.join(', ')}`);
+    }
+    log(`${name}: pior diferença contra a cena parada ${pct(worst)} (${where}; limite 3 %)`);
+    check(worst <= 0.03, `${name}: ${pct(worst)} contra a cena parada em ${where} (≤ 3 %)`);
+}
+
+/** A posição da luz do `lights-turning-glass` no ângulo `a`: um círculo de 0,35 m sob a placa de vidro. */
+function glassLamp(a: number): Vec3 {
+    return [0.35 * Math.cos(a), 0.85, 0.1 + 0.35 * Math.sin(a)];
+}
+
+/** A cena do `lights-turning-glass` com a luz no ângulo `a`. */
+function glassTurningScene(a: number): RefractionScene {
+    return {
+        ...SOURCE_THROUGH_GLASS,
+        name: 'lights-turning-glass',
+        areas: [],
+        points: [{ position: glassLamp(a), intensity: 1 }],
+        shadows: true,
+    };
+}
+
+/** Uma cena do motor no modo `aa`, montada como as da comparação, sem acumular: avança e captura o canvas. */
+async function glassStage(
+    scene: RefractionScene,
+    aa: AntialiasingMode,
+): Promise<{
+    app: Application;
+    canvas: HTMLCanvasElement;
+    lamp: PointLight;
+}> {
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+        antialias: aa,
+    });
+    app.events.on('engineError', (e) =>
+        engineErrors.push(`${scene.name}: ${e.stage}: ${e.message}`),
+    );
+    app.defaults.ambient.data.intensity = 0;
+    buildEngine(app, scene);
+    await app.whenReady({ timeoutMs: 120_000 });
+    const lamp = app.world
+        .queryBySchemaName(PointLight.schema.name)
+        .flatMap((id) => app.world.resourcesOf(id))
+        .find((r): r is PointLight => r instanceof PointLight);
+    if (lamp === undefined) throw new Error(`${scene.name}: sem a luz pontual`);
+    return { app, canvas, lamp };
+}
+
+/**
+ * Os fins opacos com a luz que anda (spec 042, T048): o chão visto pelo vidro, iluminado por uma luz pontual com sombra
+ * que gira 1° por quadro. Em quatro quadros, a imagem apresentada contra a cena parada no mesmo ponto (240 quadros),
+ * por região (o vidro, o chão visto direto) e por quadrante — no modo temporal e com MSAA.
+ */
+async function caseLightsTurningGlass(): Promise<void> {
+    const name = 'lights-turning-glass';
+    const step = Math.PI / 180;
+    const checks = [240, 250, 260, 270];
+    const ref = await renderReference(glassTurningScene(0), 0, 1);
+    const regions = new Map<string, number[]>();
+    for (const [id, pixels] of interiorRegions(ref.ids)) {
+        if (pixels.length < 400) continue;
+        regions.set(`região ${id}`, pixels);
+        quadrants(pixels).forEach((q, k) => regions.set(`região ${id} q${k}`, q));
+    }
+    const ctx = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true })!;
+    const luma = (img: Uint8ClampedArray, pixels: readonly number[]): number => {
+        let sum = 0;
+        for (const q of pixels)
+            sum += luminanceLinear([img[q * 4]!, img[q * 4 + 1]!, img[q * 4 + 2]!]);
+        return sum / Math.max(pixels.length, 1) / 255;
+    };
+    let worstAll = 0;
+    for (const aa of ['temporal', 'msaa'] as const) {
+        const moving = await glassStage(glassTurningScene(0), aa);
+        const shots = new Map<number, Uint8ClampedArray>();
+        for (let f = 0; f <= checks[checks.length - 1]!; f++) {
+            moving.lamp.data.position = [...glassLamp(f * step), 1];
+            moving.app.step(1 / 60);
+            if (checks.includes(f)) {
+                ctx.drawImage(moving.canvas, 0, 0);
+                shots.set(f, ctx.getImageData(0, 0, W, H).data);
+            }
+            if (f % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+        }
+        moving.app.dispose();
+        moving.canvas.remove();
+        let worst = 0;
+        let where = '';
+        for (const f of checks) {
+            const still = await glassStage(glassTurningScene(f * step), aa);
+            for (let i = 0; i < 240; i++) {
+                still.app.step(1 / 60);
+                if (i % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+            }
+            still.app.step(0);
+            ctx.drawImage(still.canvas, 0, 0);
+            const reference = ctx.getImageData(0, 0, W, H).data;
+            still.app.dispose();
+            still.canvas.remove();
+            const shot = shots.get(f)!;
+            const lines: string[] = [];
+            for (const [key, pixels] of regions) {
+                const a = luma(shot, pixels);
+                const b = luma(reference, pixels);
+                const err = Math.abs(a - b) / Math.max(b, 0.02);
+                if (!key.includes(' q')) lines.push(`${key} ${a.toFixed(3)}/${b.toFixed(3)}`);
+                if (err > worst) {
+                    worst = err;
+                    where = `quadro ${f}, ${key}`;
+                }
+            }
+            log(`${name} ${aa}: quadro ${f} — girando/parado: ${lines.join(', ')}`);
+        }
+        log(
+            `${name} ${aa}: pior diferença contra a cena parada ${pct(worst)} (${where}; limite 3 %)`,
+        );
+        worstAll = Math.max(worstAll, worst);
+    }
+    check(worstAll <= 0.03, `${name}: ${pct(worstAll)} contra a cena parada (≤ 3 %)`);
 }
 
 /** O custo da refração na cena da lente a 1280 × 720 no modo temporal, por perfil do renderizador (spec 039, T106). */
@@ -2022,9 +2874,12 @@ async function caseWaterHighlight(): Promise<void> {
         }),
     );
     app.world.insert(
-        new BoxGeometry({ size: [6, 0.5, 6] })
+        // Funda (5 m): a medida é a do reflexo na face de cima. Numa placa fina, o sol também se vê pela reflexão na face
+        // de baixo (a luz que atravessa, reflete embaixo e volta: quase o mesmo tanto, numa segunda imagem uns 60 pixels
+        // ao lado) — real, desde que os ramos do caminho veem o sol (spec 042, T041); com 5 m ela sai do quadro.
+        new BoxGeometry({ size: [6, 5, 6] })
             .add(new StandardMaterial())
-            .add(new Transform({ position: [0, -0.25, 0, 1] }))
+            .add(new Transform({ position: [0, -2.5, 0, 1] }))
             .add(waterLook({ ripple: false })),
     );
     // A câmera no espelho do sol: o reflexo no centro da imagem.
@@ -2300,6 +3155,27 @@ async function main(): Promise<void> {
         const { engine } = await compareScene(scene);
         engine.close();
     }
+    for (const scene of [
+        SOURCE_SEEN,
+        SOURCE_THROUGH_GLASS,
+        ...SHAPE_LIGHTS,
+        ...SHADOW_EVERYWHERE,
+        ...PENUMBRA_LIGHTS,
+    ]) {
+        // `case=shadow-everywhere` roda as seis cenas da sombra.
+        const wanted =
+            only === scene.name
+            || (only === 'shadow-everywhere'
+                && scene.name.startsWith('shadow-')
+                && !scene.name.includes('-radius-'))
+            || (only === 'penumbra-lights' && scene.name.includes('-radius-'))
+            // `case=disc-light` e `case=sphere-light` rodam as duas cenas da forma.
+            || (only !== null && only.endsWith('-light') && scene.name.startsWith(only + '-'));
+        if (only !== null && !wanted) continue;
+        section(scene.name);
+        const { engine } = await compareScene(scene);
+        engine.close();
+    }
     if (only === null || only === 'lens') {
         section('lens');
         await caseLens();
@@ -2333,6 +3209,20 @@ async function main(): Promise<void> {
         if (only !== null && only !== name) continue;
         section(name);
         await run();
+    }
+    for (const turning of [false, true]) {
+        const name = turning ? 'gems-turning' : 'gems-still';
+        if (only !== null && only !== name) continue;
+        section(name);
+        await caseGems(turning);
+    }
+    if (only === null || only === 'lights-turning') {
+        section('lights-turning');
+        await caseLightsTurning();
+    }
+    if (only === null || only === 'lights-turning-glass') {
+        section('lights-turning-glass');
+        await caseLightsTurningGlass();
     }
     if (only === null || only === 'cost') {
         section('cost');

@@ -21,10 +21,12 @@
 
 const TAA_ACCUMULATE: u32 = 3u;
 /**
- * Peso mínimo do quadro novo no modo temporal: parado, ≈ 64 quadros de memória (a média cobre a sequência inteira de 64
- * posições da amostra); em movimento, ≈ 10 (responde rápido ao que muda).
+ * Peso mínimo do quadro novo no modo temporal: parado, 256 quadros de memória (quatro voltas da sequência de 64
+ * posições da amostra; a média de n quadros até lá); em movimento, ≈ 10 (responde rápido ao que muda). Com 64, cada
+ * amostra pesava 1/64 no pixel: numa faceta de gema, onde uma amostra pode ser cem vezes mais clara que a média, 1,2 %
+ * dos pixels mudavam mais de 2 % de um quadro para o outro com tudo parado (`gems-still`); com 256, 0,07 a 0,15 %.
  */
-const TAA_MIN_ALPHA_STILL: f32 = 1.0 / 64.0;
+const TAA_MIN_ALPHA_STILL: f32 = 1.0 / 256.0;
 const TAA_MIN_ALPHA_MOVING: f32 = 0.25;
 /** Largura da caixa da variância (desvios-padrão) com o ponto em movimento na tela. */
 const TAA_GAMMA_MOVING: f32 = 1.0;
@@ -98,7 +100,7 @@ struct TaaReprojection {
 }
 
 fn taa_reproject(pixel: vec2i, uv: vec2f) -> TaaReprojection {
-    let cam = cameras[taa_params.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let depth = textureLoad(taa_depth, pixel, 0);
     let ndc = uv_to_ndc(uv);
     let world_h = projective_inverse(cam.unjitteredViewProjection) * vec4f(ndc, depth, 1.0);
@@ -114,7 +116,7 @@ fn taa_reproject(pixel: vec2i, uv: vec2f) -> TaaReprojection {
 
 /** Distância da câmera ao ponto do pixel `pixel` (o centro dele, sem o deslocamento da amostra; no fundo, o plano distante). */
 fn taa_pixel_distance(pixel: vec2i, size: vec2f) -> f32 {
-    let cam = cameras[taa_params.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let q = clamp(pixel, vec2i(0), vec2i(size) - 1);
     let ndc = uv_to_ndc((vec2f(q) + 0.5) / size);
     let w = projective_inverse(cam.unjitteredViewProjection) * vec4f(ndc, textureLoad(taa_depth, q, 0), 1.0);
@@ -177,7 +179,7 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     let pixel = vec2i(in.clip_position.xy);
     let current = taa_finite(textureLoad(src_tex, pixel, 0).rgb);
     let light = textureLoad(taa_light, pixel, 0).rg;
-    let cam = cameras[taa_params.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let r = taa_reproject(pixel, in.uv);
     let depth = r.depth;
     // No fundo, o ponto no plano distante.
@@ -271,6 +273,8 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     var wsum = 0.0;
     var light_lo = light;
     var light_hi = light;
+    // O movimento na tela, agora ou no quadro anterior (sem a marca reativa nem a mudança de luz).
+    let travelling = max(moving, prev_moving);
     for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
             let q = clamp(pixel + vec2i(dx, dy), vec2i(0), vec2i(dims) - 1);
@@ -289,11 +293,13 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
                 let near = view_depth(textureLoad(taa_depth, q, 0), cam.projection);
                 if (abs(near - center_depth) > 0.05 * center_depth) { continue; }
             }
-            // A amostra do vizinho caiu em (vizinho − deslocamento): o peso é o da distância dela ao centro, dividido por
-            // (1 + brilho) — uma amostra muito clara (uma luz, radiância ≫ 1) não domina o pixel vizinho, que o
-            // histórico guardaria depois que ela passa.
+            // A amostra do vizinho caiu em (vizinho − deslocamento): o peso é o da distância dela ao centro. Com movimento
+            // na tela, dividido por (1 + brilho) — uma amostra muito clara (uma luz, radiância ≫ 1) não domina o pixel
+            // vizinho, que o histórico guardaria depois que ela passa. Onde nada se move e só a luz mudou (a marca
+            // reativa, a reiluminação), sem a divisão: a média fica sem viés na radiância linear — com ela, as faíscas
+            // das gemas sob luzes girando saíam 2 a 3 % mais escuras que na cena parada.
             let o = vec2f(f32(dx), f32(dy)) - cam.jitter.zw;
-            let w = exp(-TAA_FILTER_SHARPNESS * dot(o, o)) / (1.0 + c.x);
+            let w = exp(-TAA_FILTER_SHARPNESS * dot(o, o)) / (1.0 + c.x * travelling);
             filtered += rgb * w;
             wsum += w;
         }

@@ -2,7 +2,7 @@
 // volumes atravessados por raios (`ray_volume_hit`: a água das partículas pelo campo dos fluidos), no mesmo acerto —
 // o do volume com uma identidade de instância reservada acima das da estrutura de raios (o bit `REFRACTION_VOLUME`, o
 // contribuinte e o material nele: um meio por corpo na pilha), sem registro de desenho, a face pelo lado da origem
-// (`inside`) e, em `primitive`, 1 quando a superfície mudou desde o quadro anterior. O material no acerto não é avaliado
+// (`inside`) e, em `primitive`, o bit 0 quando a superfície mudou desde o quadro anterior e, acima dele, a curvatura. O material no acerto não é avaliado
 // aqui: `refraction_wave_put` grava o acerto (a referência do material de cada um: `ray_hit_surface` ou
 // `ray_volume_surface`) na onda dos acertos, e o material é avaliado fora do traçado, por classe (spec 039).
 // Requer: NONE, ray_scene, ray_hit, ray_volume_types, ray_volume_hit, ray_volume_surface, ray_volume_material,
@@ -23,8 +23,16 @@ fn refraction_is_volume(instance: u32) -> bool {
 
 /** O acerto de volume `v` como acerto da refração. */
 fn refraction_volume_as_hit(v: RayVolumeHit) -> RayHit {
-    return RayHit(v.t, refraction_volume_id(v), select(0u, 1u, v.moved), NONE, vec2f(0.0), select(1.0, -1.0, v.inside),
-        v.position, v.normal, vec2f(0.0));
+    // No lugar do triângulo (um volume não tem): a marca de movimento no bit 0 e, acima, a curvatura da superfície em
+    // 1/64 m⁻¹ (`refraction_volume_curvature`: a lente dela no cone de quem segue).
+    let curvature = u32(clamp(v.curvature * 64.0, 0.0, 1.0e9));
+    return RayHit(v.t, refraction_volume_id(v), select(0u, 1u, v.moved) | (curvature << 1u), NONE, vec2f(0.0),
+        select(1.0, -1.0, v.inside), v.position, v.normal, vec2f(0.0));
+}
+
+/** A curvatura (1/m) da superfície do volume no acerto `hit` (de `refraction_volume_as_hit`). */
+fn refraction_volume_curvature(hit: RayHit) -> f32 {
+    return f32(hit.primitive >> 1u) / 64.0;
 }
 
 /**
@@ -45,7 +53,7 @@ fn refraction_scene_hit(o: vec3f, d: vec3f, t_max: f32, side: i32) -> RayHit {
 /** O acerto de volume `hit` no ponto dos volumes. */
 fn refraction_volume_hit_of(hit: RayHit) -> RayVolumeHit {
     return RayVolumeHit(hit.t, hit.position, hit.normal, hit.instance & 0xFFFFu, true, hit.face < 0.0,
-        (hit.instance >> 16u) & 0xFFu, hit.primitive != 0u, 0.0);
+        (hit.instance >> 16u) & 0xFFu, (hit.primitive & 1u) != 0u, 0.0, refraction_volume_curvature(hit));
 }
 
 /**
@@ -76,6 +84,6 @@ fn refraction_wave_put(i: u32, hit: RayHit, time: f32, width: f32, payload: vec4
 
 /** O que o acerto `hit` mostra se moveu desde o quadro anterior (a instância, ou a superfície do volume)? */
 fn refraction_hit_moved(hit: RayHit) -> bool {
-    if (refraction_is_volume(hit.instance)) { return hit.primitive != 0u; }
+    if (refraction_is_volume(hit.instance)) { return (hit.primitive & 1u) != 0u; }
     return ray_instance_moved_at(ray_scene_info.instanceFirst + hit.instance * RAY_INSTANCE_WORDS);
 }

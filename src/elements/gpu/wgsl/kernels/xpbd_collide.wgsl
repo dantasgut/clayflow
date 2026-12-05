@@ -7,7 +7,7 @@ fn xpbd_collide_main(
     @builtin(global_invocation_id) gid3: vec3u,
     @builtin(num_workgroups) nwg: vec3u,
 ) {
-    collider_time = params.field_time;
+    collider_time = time_substep(params.iteration, params.substeps);
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
     if (particles[i].pos.w == 0.0) { return; }  // partícula fixada

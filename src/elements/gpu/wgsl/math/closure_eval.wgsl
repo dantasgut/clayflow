@@ -312,12 +312,26 @@ fn closure_sheen_lobe(c: Closure, nb: vec3f, v: vec3f, l: vec3f) -> vec3f {
 // Resposta do fechamento a uma luz de direção `l` (unitária, da superfície para a luz) e radiância `radiance` que chega
 // (irradiância na normal da luz): radiância refletida para `v`. `n` é a normal geométrica de sombreamento.
 fn closure_eval(c: Closure, n: vec3f, v: vec3f, l: vec3f, radiance: vec3f) -> vec3f {
+    return closure_eval_source(c, n, v, l, radiance, false);
+}
+
+// A resposta de `closure_eval` à luz de uma fonte local do pool no desenho (spec 042). `ray_owned`: no pipeline com o
+// reflexo traçado (`CLOSURE_TRACED`), a parte lisa dos lobos especulares é do raio refletido — ele vê a fonte que tem
+// tamanho (`light_sources_seen`), e a que não tem (um ponto) não tem imagem num espelho, como na referência; somá-la
+// aqui punha no espelho um realce da rugosidade mínima que o raio não confirma. Sem o reflexo traçado, tudo fica aqui.
+fn closure_eval_source(c: Closure, n: vec3f, v: vec3f, l: vec3f, radiance: vec3f, ray_owned: bool) -> vec3f {
     let nb = closure_lobe_normal(c.normal, n, v);
     let nv = max(dot(nb, v), 1e-4);
 
     // Especular de base.
     var spec = closure_base_lobe(c, nb, v, l);
-    if (any(spec > vec3f(0.0))) { spec *= closure_base_boost(c, nv); }
+    if (any(spec > vec3f(0.0))) {
+        spec *= closure_base_boost(c, nv);
+        if (ray_owned) {
+            let a = c.specular_roughness * c.specular_roughness;
+            spec *= 1.0 - (1.0 - a) * closure_traced(closure_base_mirror(c));
+        }
+    }
     let base = spec + closure_under_dielectric(c, nv) * closure_under_lobes(c, nb, v, l);
 
     // Verniz.
@@ -326,6 +340,10 @@ fn closure_eval(c: Closure, n: vec3f, v: vec3f, l: vec3f, radiance: vec3f) -> ve
         let nc = closure_lobe_normal(c.coat_normal, n, v);
         let lobe = closure_coat_lobe(c, nc, v, l);
         if (lobe > 0.0) { coat = vec3f(lobe * closure_coat_boost(c, max(dot(nc, v), 1e-4))); }
+        if (ray_owned) {
+            let ac = c.coat_roughness * c.coat_roughness;
+            coat *= 1.0 - (1.0 - ac) * closure_traced(closure_mirror(c.coat_roughness));
+        }
     }
 
     let below_coat = closure_coat_pass(c, nv) * base;
@@ -347,6 +365,13 @@ struct IndirectLight {
     specular: vec3f,
     coat: vec3f,
     coat_diffuse: vec3f,
+}
+
+// A abertura (rad) do cone de luz que um lobo especular de rugosidade `roughness` lê em volta da direção dominante: a
+// largura da gaussiana esférica do lobo refletido de GGX na incidência normal, √2 α com α = rugosidade². Quem guarda luz
+// por direção (a imagem do mundo) a filtra por abertura, sem conhecer o material.
+fn closure_lobe_angle(roughness: f32) -> f32 {
+    return 1.4142135 * roughness * roughness;
 }
 
 // Direção especular dominante dos lobos de base (Frostbite): a refletida alargada para a normal com a rugosidade.

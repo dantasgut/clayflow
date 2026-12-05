@@ -1,13 +1,13 @@
-// A visibilidade da luz pelo mapa de sombra virtual (spec 034, T060), lida do atlas único da cena (`shadow_atlas`, spec
+// A visibilidade da luz pelo mapa de sombra virtual (spec 034, T060), lida do atlas único da cena (`light_view_atlas`, spec
 // 013: as tabelas das vistas, cada uma na sua faixa, e as páginas físicas depois; a vista pela `ShadowMatrix`). A penumbra pela comparação bilinear com a profundidade guardada
 // (a do amostrador de comparação `less` com filtragem linear: as quatro profundidades em volta do ponto, cada uma 0 ou 1,
 // pesadas pela posição).
-// Requer: constants, shadow_virtual, shadow_atlas (leitura).
+// Requer: constants, shadow_virtual, light_view_atlas (leitura).
 
 /** A entrada `slot` (de `sv_slot`) da tabela da vista `m`. */
 fn shadow_table_entry(m: ShadowMatrix, slot: vec2u) -> vec4u {
     let w = sv_table_word(m, slot);
-    return vec4u(shadow_atlas[w], shadow_atlas[w + 1u], shadow_atlas[w + 2u], shadow_atlas[w + 3u]);
+    return vec4u(light_view_atlas[w], light_view_atlas[w + 1u], light_view_atlas[w + 2u], light_view_atlas[w + 3u]);
 }
 
 /**
@@ -24,7 +24,7 @@ fn shadow_page_compare(m: ShadowMatrix, phys: u32, p: vec2f, reference: f32) -> 
     for (var k = 0u; k < 4u; k++) {
         let o = vec2i(i32(k & 1u), i32(k >> 1u));
         let t = vec2u(clamp(b + o, vec2i(0), vec2i(i32(SV_STRIDE) - 1)));
-        let depth = bitcast<f32>(shadow_atlas[sv_page_word(m, phys, t)]);
+        let depth = bitcast<f32>(light_view_atlas[sv_page_word(m, phys, t)]);
         let w = mix(vec2f(1.0) - f, f, vec2f(o));
         lit += select(0.0, 1.0, reference < depth) * w.x * w.y;
     }
@@ -45,7 +45,7 @@ fn shadow_page_compare_blocker(m: ShadowMatrix, phys: u32, p: vec2f, reference: 
     for (var k = 0u; k < 4u; k++) {
         let o = vec2i(i32(k & 1u), i32(k >> 1u));
         let t = vec2u(clamp(b + o, vec2i(0), vec2i(i32(SV_STRIDE) - 1)));
-        let depth = bitcast<f32>(shadow_atlas[sv_page_word(m, phys, t)]);
+        let depth = bitcast<f32>(light_view_atlas[sv_page_word(m, phys, t)]);
         let w = mix(vec2f(1.0) - f, f, vec2f(o));
         lit += select(0.0, 1.0, reference < depth) * w.x * w.y;
         nearest = min(nearest, depth);
@@ -55,7 +55,7 @@ fn shadow_page_compare_blocker(m: ShadowMatrix, phys: u32, p: vec2f, reference: 
 
 /**
  * Visibilidade da luz num ponto de volume (a névoa, o ar: sem superfície, normal 0) pelo mapa virtual: os pontos do
- * volume não pedem páginas finas — a busca começa dois níveis abaixo do mais grosso (a reserva no frustum), mais fina
+ * volume não pedem páginas finas — a busca começa dois níveis abaixo do mais grosso (a reserva grossa), mais fina
  * que os froxels —, uma amostra deslocada dentro do texel pela sequência do antisserrilhado (o filtro temporal do volume
  * faz a média). A penumbra do disco da luz (raio angular `angular_radius`, rad; spec 041 R21): com um bloqueador entre
  * as quatro profundidades lidas, a meia largura dela no ponto é (z do ponto − z do bloqueador) × tan do raio angular; se
@@ -203,7 +203,7 @@ fn sv_blockers(m: ShadowMatrix, k: u32, pl: vec3f, slope: vec2f, spread: f32, re
         let e = shadow_table_entry(m, sv_slot(m, k, g));
         if (!sv_readable(e, g)) { continue; }
         let tx = vec2u(clamp(vec2i(floor(1.0 + (q - vec2f(g) * page) / t)), vec2i(0), vec2i(i32(SV_STRIDE) - 1)));
-        let d = bitcast<f32>(shadow_atlas[sv_page_word(m, e.z & SV_PHYS_MASK, tx)]);
+        let d = bitcast<f32>(light_view_atlas[sv_page_word(m, e.z & SV_PHYS_MASK, tx)]);
         let blocker = (d - 0.5) * 2.0 * m.depthRange + bitcast<f32>(e.w);
         let gap = pl.z + dot(slope, o) - bias_texels * t * scale - blocker;
         if (gap > 0.0 && length(o) <= sv_cone(m, spread, gap, pl.z, blocker) + t) {
@@ -236,8 +236,12 @@ fn sv_grain(c: vec2f) -> f32 {
  * pela resolução na tela, a profundidade linear ao longo do eixo, e os vieses e a penumbra escalados pela distância (o
  * texel em metros é o do plano pela profundidade e a tangente; `angular_radius` é o raio da fonte em metros — 0: a borda
  * do texel). Fora do tronco (antes do plano próximo, além do alcance, fora da abertura), 1.
+ *
+ * Devolve (x) a visibilidade e (y) se ela veio de uma página (spec 042, T087): 1 com página (ou fora do alcance da
+ * vista: aceso com certeza), 0 sem página — a vista sem níveis, ou o ponto sem página desenhada em nenhum nível —, e aí
+ * a visibilidade é 1 e quem sabe calcular a sombra de outro jeito pode fazê-lo.
  */
-fn shadow_virtual_visibility(
+fn shadow_virtual_lookup(
     m: ShadowMatrix,
     world_pos: vec3f,
     normal: vec3f,
@@ -246,19 +250,19 @@ fn shadow_virtual_visibility(
     normal_texels: f32,
     samples: u32,
     angular_radius: f32,
-) -> f32 {
+) -> vec2f {
     let levels = sv_levels(m);
-    if (levels == 0u) { return 1.0; }
+    if (levels == 0u) { return vec2f(1.0, 0.0); }
     if (all(normal == vec3f(0.0))) {
-        return shadow_virtual_volume(m, world_pos, bias_texels, angular_radius);
+        return vec2f(shadow_virtual_volume(m, world_pos, bias_texels, angular_radius), 1.0);
     }
     let l0 = sv_light(m, world_pos);
     // Fora do tronco da vista em perspectiva (antes do plano próximo, além do alcance): sem sombra dela.
-    if (m.kind == 1u && (l0.z < m.near || l0.z > m.far)) { return 1.0; }
+    if (m.kind == 1u && (l0.z < m.near || l0.z > m.far)) { return vec2f(1.0); }
     // Na vista em perspectiva o ponto na borda do tronco (a aresta entre duas faces do cubo) conta como dentro dele.
     let q0 = select(l0.xy, clamp(l0.xy, vec2f(-0.99999), vec2f(0.99999)), m.kind == 1u);
     let k0 = sv_readable_level(m, sv_level_at(m, world_pos, l0), q0);
-    if (k0 >= levels) { return 1.0; }
+    if (k0 >= levels) { return vec2f(1.0, 0.0); }
     let t0 = sv_texel(m, k0);
     let n_dot_l = clamp(dot(normal, light_dir), 0.0, 1.0);
     let sin_l = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
@@ -293,7 +297,7 @@ fn shadow_virtual_visibility(
         // plano próximo).
         let reach = select(spread * 2.0 * m.depthRange, sv_cone(m, spread, pl.z, pl.z, m.near), m.kind == 1u);
         let b = sv_blockers(m, k0, pl, slope, spread, reach, turn, bias_texels);
-        if (b.y == 0.0) { return 1.0; }
+        if (b.y == 0.0) { return vec2f(1.0); }
         penumbra = sv_cone(m, spread, max(pl.z - b.x, 0.0), pl.z, b.x);
     }
     // O filtro no nível do receptor (o mais fino desenhado nele): as páginas dos outros níveis dependem do que os pixels
@@ -330,7 +334,21 @@ fn shadow_virtual_visibility(
             count += 1.0;
         }
     }
-    return select(1.0, sum / count, count > 0.0);
+    return select(vec2f(1.0, 0.0), vec2f(sum / count, 1.0), count > 0.0);
+}
+
+/** A visibilidade de `shadow_virtual_lookup` (sem página, 1). */
+fn shadow_virtual_visibility(
+    m: ShadowMatrix,
+    world_pos: vec3f,
+    normal: vec3f,
+    light_dir: vec3f,
+    bias_texels: f32,
+    normal_texels: f32,
+    samples: u32,
+    angular_radius: f32,
+) -> f32 {
+    return shadow_virtual_lookup(m, world_pos, normal, light_dir, bias_texels, normal_texels, samples, angular_radius).x;
 }
 
 /**

@@ -69,7 +69,7 @@ fn rb_apply_gravity_main(
     let v_in = bodies[i].vel.xyz;
     bodies[i].vel = vec4f(bodies[i].vel.xyz + rb_params.gravity.xyz * rb_params.gravity.w, bodies[i].vel.w);
     let body = FieldBody(bodies[i].pos.w, rb_params.field_density, 0.0, 0.0);
-    let field = field_accel(bodies[i].pos.xyz, v_in, rb_params.field_time, body);
+    let field = field_accel(bodies[i].pos.xyz, v_in, rb_field_time(), body);
     if (any(field != vec3f(0.0))) {
         bodies[i].vel = vec4f(bodies[i].vel.xyz + field * rb_params.gravity.w, bodies[i].vel.w);
     }

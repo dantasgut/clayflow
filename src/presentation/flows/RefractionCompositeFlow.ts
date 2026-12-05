@@ -6,6 +6,7 @@ import type { FlowTransitions } from '../../scene/flows/FlowTransitions';
 import { RenderFlow } from '../../scene/flows/RenderFlow';
 import {
     slot,
+    type ChannelSlot,
     type SingletonSlot,
     type SlotMap,
     type TargetSlot,
@@ -19,6 +20,7 @@ import {
     refractionCompositeDenoised,
     refractionReflection,
     refractionResources as R,
+    refractionSignalSlots,
 } from '../../elements/lighting/refraction/shaders';
 import { TemporalFilter } from '../../elements/lighting/temporal/TemporalFilter';
 import { temporalFilterResources } from '../../elements/lighting/temporal/shaders';
@@ -43,6 +45,8 @@ export interface RefractionCompositeSlots extends SlotMap {
      * não reilumina o histórico da resolução temporal (T065h).
      */
     readonly light: TextureSlot<true>;
+    /** A radiância traçada, série temporal (spec 037; spec 042, T047): a fatia de agora pelo canal. */
+    readonly refractionRadiance: ChannelSlot<true>;
 }
 
 type Ctx = TransitionContext<RefractionCompositeSlots>;
@@ -72,6 +76,7 @@ export class RefractionCompositeFlow extends RenderFlow<RefractionCompositeSlots
             samples: { schema: FrameTargets.schema, descId: 'samples' },
         }),
         light: slot.texture(FrameTargets.schema, 'light', { optional: true }),
+        refractionRadiance: refractionSignalSlots.refractionRadiance,
     };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'idle' as const;
@@ -178,19 +183,19 @@ export class RefractionCompositeFlow extends RenderFlow<RefractionCompositeSlots
     private prepare(c: Ctx): void {
         const refraction = c.bound.slots.refraction.resource;
         const denoiser = c.bound.slots.denoiser?.resource;
-        const views = (['request', 'radiance', 'requestDepth'] as const).map((id) =>
+        // A radiância vem pelo canal dela (spec 037).
+        const views = (['request', 'requestDepth'] as const).map((id) =>
             this.resources.textureViewOf(refraction, id),
         );
         const denoised =
             denoiser === undefined ? undefined : this.resources.textureViewOf(denoiser, 'output');
-        const [request, radiance, requestDepth] = views;
-        if (request === undefined || radiance === undefined || requestDepth === undefined) return;
+        const [request, requestDepth] = views;
+        if (request === undefined || requestDepth === undefined) return;
         const reflectance = this.resources.textureViewOf(refraction, 'reflectance');
         if ([...views, denoised, reflectance].some((v, k) => v !== this.bound[k])) {
             c.bind(
                 new Map<WgslResource, BindingSource>([
                     [R.request, request],
-                    [R.radiance, radiance],
                     [R.requestDepth, requestDepth],
                     ...(denoised === undefined
                         ? []

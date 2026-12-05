@@ -2,13 +2,14 @@ import { poolArenaLiveReader } from '../../../scene/shaders/poolArena';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
-import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { poolLive } from '../../gpu/compute/shaders';
 import { constants } from '../../gpu/shaders/math';
 import { closure, closureArea, closureEval, subsurface } from '../../material/pbr/shaders';
 import { HemisphereLightSchema } from '../HemisphereLightSchema';
 import { Light } from '../Light';
+import { lightIncoming } from '../lightSource/shaders';
+import { LIGHT_LIMIT } from '../lightLimit';
 import { lightsResource } from '../resources';
 import {
     lightThicknessReady,
@@ -22,11 +23,7 @@ import {
 } from './lighting';
 import { sceneAmbientPoint } from './media';
 
-/**
- * Teto de luzes do laço por pixel (spec 011, R7): slots do pool `Light` acima dele não iluminam (aviso único). A 013 troca
- * o laço pela lista por cluster.
- */
-export const LIGHT_LIMIT = sharedConstant('LIGHT_LIMIT', 1024, 'u32');
+export { LIGHT_LIMIT };
 
 /** Bitset de slots vivos do pool `Light` (resolver `Light.live`). */
 export const lightLiveResource = poolArenaLiveReader({
@@ -43,51 +40,7 @@ const hemisphereResource = wgslResource({
     provider: { consumer: 'HemisphereLight.params' },
 });
 
-/**
- * A luz que chega de uma fonte do pool a um ponto (spec 011; extraída na 033 para os acertos da iluminação global): a
- * direção para a luz, a radiância e a distância (`1e30` na direcional). A direcional sem queda (lux); a pontual e a spot
- * (candela) pelo inverso do quadrado com a janela suave até o alcance `(1 − (d/r)⁴)²`; a spot com a transição em
- * cosseno entre os cones. A de área retangular (cd/m²) vale aqui pelo centro dela: a intensidade luminosa do painel
- * visto do ponto (a luminância pela área e pelo cosseno com a normal dele; zero atrás do painel), pelo inverso do
- * quadrado — o que leem a luz rebatida, os acertos dos raios e a névoa; o desenho integra os lobos sobre o retângulo
- * (`scene_lighting_rect`). Radiância 0 fora do alcance.
- */
-export const lightIncoming = wgslModule({
-    name: 'light_incoming',
-    requires: [lightsResource],
-    source: `struct LightIncoming {
-    l: vec3f,
-    radiance: vec3f,
-    dist: f32,
-}
-
-fn light_incoming(light: Light, p: vec3f) -> LightIncoming {
-    var l = -light.direction.xyz;
-    var radiance = light.color.rgb * light.intensity;
-    var dist = 1e30;
-    if (light.kind != 0u) {
-        let d = light.position.xyz - p;
-        let dist2 = max(dot(d, d), 1e-8);
-        dist = sqrt(dist2);
-        if (light.range > 0.0 && dist >= light.range) { return LightIncoming(vec3f(0.0, 1.0, 0.0), vec3f(0.0), dist); }
-        l = d / dist;
-        let ratio = dist / max(light.range, 1e-6);
-        let fade = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
-        radiance = radiance * select(1.0, fade * fade, light.range > 0.0) / dist2;
-        if (light.kind == 2u) {
-            let cos_in = cos(light.cones.x);
-            let cos_out = cos(light.cones.y);
-            let t = clamp((dot(-l, normalize(light.direction.xyz)) - cos_out) / max(cos_in - cos_out, 1e-4), 0.0, 1.0);
-            radiance = radiance * t * t;
-        }
-        if (light.kind == 3u) {
-            radiance = radiance * (4.0 * light.cones.x * light.cones.y)
-                * max(dot(-l, normalize(light.direction.xyz)), 0.0);
-        }
-    }
-    return LightIncoming(normalize(l), radiance, dist);
-}`,
-});
+export { lightIncoming };
 
 /**
  * As luzes do pool (`DirectionalLight` em lux, `PointLight` e `SpotLight` em candela) num laço sobre os slots vivos:
@@ -115,7 +68,11 @@ const poolLights = wgslModule({
         let inc = light_incoming(lights[i], p);
         if (all(inc.radiance <= vec3f(0.0))) { continue; }
         let radiance = inc.radiance * light_visibility(i, p, n) * light_transmission(i, p);
-        sum = sum + closure_eval(c, n, v, inc.l, radiance);
+        // A parte lisa do especular é do raio refletido, onde ele existe: a pontual e a de foco (o raio as vê quando
+        // têm tamanho), e a direcional com disco visível (o raio vê o sol no escape, spec 042 T031). A direcional sem
+        // disco fica inteira aqui: sem imagem, o ramo não a acha.
+        let owned = lights[i].kind != 0u || (light_source_size(lights[i]) > 0.0 && light_source_visible(lights[i]));
+        sum = sum + closure_eval_source(c, n, v, inc.l, radiance, owned);
     }
     return sum;
 }`,
@@ -124,7 +81,8 @@ const poolLights = wgslModule({
 /**
  * As luzes de área retangulares do pool (`RectLight`, spec 011, R19) num laço sobre os slots vivos: a resposta do
  * fechamento com cada lobo integrado sobre o retângulo (`closure_area_eval`), a radiância do painel (a luminância pela
- * cor) com a janela do alcance pelo centro dele, e a sombra e o meio pelos pontos por luz.
+ * cor) com a janela do alcance pelo centro dele, e a sombra e o meio pelos pontos por luz. A parte lisa do especular
+ * fica com o reflexo traçado, quando o pipeline o tem (spec 042).
  */
 const rectLights = wgslModule({
     name: 'scene_lighting_rect',
@@ -135,6 +93,7 @@ const rectLights = wgslModule({
         LIGHT_LIMIT.module,
         lightsResource,
         lightLiveResource,
+        lightIncoming,
         lightVisibilityReady,
         lightTransmissionReady,
     ],
@@ -153,7 +112,12 @@ const rectLights = wgslModule({
         if (all(radiance <= vec3f(0.0))) { continue; }
         let normal = normalize(light.direction.xyz);
         let ax = normalize(light.axis.xyz - normal * dot(normal, light.axis.xyz));
-        let rect = ClosureAreaRect(light.position.xyz, ax, cross(normal, ax), normal, light.cones.xy);
+        // A fonte pela forma (spec 042, T029): o retângulo, o disco (o raio nas duas meias medidas) ou a esfera, que
+        // entra como o disco que ela mostra ao ponto.
+        let shape = light_source_shape(light);
+        var rect = ClosureAreaRect(light.position.xyz, ax, cross(normal, ax), normal, light.source.xy, false);
+        if (shape == LIGHT_SHAPE_DISC) { rect.half = vec2f(light.source.x); rect.disc = true; }
+        if (shape == LIGHT_SHAPE_SPHERE) { rect = closure_area_sphere(light.position.xyz, light.source.x, p); }
         sum += closure_area_eval(c, n, v, p, rect, radiance * light_visibility(i, p, n) * light_transmission(i, p));
     }
     return sum;

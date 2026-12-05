@@ -21,7 +21,7 @@ fn cloud_pixel_distance(slot: u32, px: vec2i, size: vec2f) -> f32 {
 
 /** A nuvem aumentada no pixel `g` da tela `size`. */
 fn cloud_upsample_at(g: vec2u, size: vec2u) -> vec4f {
-    let slot = clouds.march.w;
+    let slot = active_camera.slot;
     let full = vec2f(size);
     let quarter = vec2i(textureDimensions(cloud_march_now));
     let here = cloud_pixel_distance(slot, vec2i(g), full);
@@ -48,7 +48,7 @@ fn cloud_upsample_at(g: vec2u, size: vec2u) -> vec4f {
 
 /** A composição do valor `v` muda a cor do pixel (a transmitância ou a luz acima da precisão). */
 fn cloud_composes(v: vec4f) -> bool {
-    let white = max(max(sky.sunIlluminance.r, sky.sunIlluminance.g), sky.sunIlluminance.b) / PI;
+    let white = max(max(clouds.sunLux.rgb.r, clouds.sunLux.rgb.g), clouds.sunLux.rgb.b) / PI;
     return v.a <= 1.0 - CLOUD_COMPOSE_EPS || any(abs(v.rgb) >= vec3f(CLOUD_COMPOSE_EPS * white));
 }
 

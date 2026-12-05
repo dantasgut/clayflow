@@ -14,10 +14,12 @@ import skySource from '../../gpu/wgsl/sky/sky.wgsl?raw';
 import skyAerialSource from '../../gpu/wgsl/sky/sky_aerial.wgsl?raw';
 import skyAerialLookupSource from '../../gpu/wgsl/sky/sky_aerial_lookup.wgsl?raw';
 import skyAmbientSource from '../../gpu/wgsl/sky/sky_ambient.wgsl?raw';
+import skySunSource from '../../gpu/wgsl/sky/sky_sun.wgsl?raw';
 import { lightTransmissionReady, sceneEnvironmentReady } from '../points/lighting';
 import { sceneNearMediumDepthReady } from '../points/media';
-import { camerasResource } from '../resources';
-import { constants, viewSpace } from '../../gpu/shaders/math';
+import { activeCameraResource, camerasResource, lightsResource } from '../resources';
+import { NONE } from '../../../scene/shaders/engineConstants';
+import { constants, mediumPhase, viewSpace } from '../../gpu/shaders/math';
 
 // Módulos do céu físico (spec 033, R4): a atmosfera, a leitura das tabelas, os três kernels das tabelas (saídas
 // privadas do `SkyFlow`) e a consulta `sky` (radiância, transmitância do sol, fundo). Os descritores do `Sky` são
@@ -30,6 +32,16 @@ export const skyParamsResource = wgslResource({
     type: { schema: SkySchema },
     frequency: 'frame',
     provider: { consumer: 'Sky.params' },
+});
+
+/**
+ * O sol do céu lido da luz dele no pool `Light` (spec 042, T054): `sky_sun_direction()`, `sky_sun_illuminance()` e
+ * `sky_sun_radius()`.
+ */
+export const skySun = wgslModule({
+    name: 'sky_sun',
+    source: skySunSource,
+    requires: [skyParamsResource, lightsResource, NONE.module],
 });
 
 const lut = (name: string, consumer: string): ReturnType<typeof wgslResource> =>
@@ -163,7 +175,7 @@ export const skyOutputs = Object.freeze({
 export const skyAtmosphere = wgslModule({
     name: 'sky_atmosphere',
     source: skyAtmosphereSource,
-    requires: [skyParamsResource, constants],
+    requires: [skyParamsResource, constants, mediumPhase],
 });
 
 /** Leitura da transmitância e do múltiplo espalhamento. */
@@ -208,6 +220,7 @@ export const skyViewKernel = wgslModule({
         skyAtmosphere,
         skyLookup,
         skyParamsResource,
+        skySun,
         skyOutputs.view,
         skySunTrack.out,
     ],
@@ -219,7 +232,7 @@ export const skyViewKernel = wgslModule({
 export const sky = wgslModule({
     name: 'sky_query',
     source: skySource,
-    requires: [skyAtmosphere, skyLookup, skyParamsResource, skyViewLut, skySampler],
+    requires: [skySun, skyAtmosphere, skyLookup, skyParamsResource, skyViewLut, skySampler],
 });
 
 /**
@@ -266,7 +279,7 @@ fn sky_aerial_shadowed() -> bool {
 });
 
 /**
- * Kernel da tabela da perspectiva aérea (spec 041, R10): pela câmera ativa (`sky.cameraSlot`), com a sombra do que tapa
+ * Kernel da tabela da perspectiva aérea (spec 041, R10): pela câmera ativa (`active_camera`), com a sombra do que tapa
  * o sol no ar e o déficit dela no fundo.
  */
 const skyAerialKernelOf = (name: string, visibility: WgslModule): WgslModule =>
@@ -274,6 +287,8 @@ const skyAerialKernelOf = (name: string, visibility: WgslModule): WgslModule =>
         name,
         source: skyAerialSource,
         requires: [
+            skySun,
+            activeCameraResource,
             SKY_AERIAL_RANGE.module,
             viewSpace,
             skyAtmosphere,
@@ -318,6 +333,7 @@ export const skyAerialLookup = wgslModule({
     name: 'sky_aerial_lookup',
     source: skyAerialLookupSource,
     requires: [
+        skySun,
         SKY_AERIAL_RANGE.module,
         skyAtmosphere,
         skyLookup,
@@ -338,6 +354,7 @@ export const skyAmbientKernel = wgslModule({
     name: 'sky_ambient',
     source: skyAmbientSource,
     requires: [
+        skySun,
         WORKGROUP_SIZE.module,
         constants,
         sky,

@@ -127,10 +127,26 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     private readonly states = new Map<EntityId, DiffuseState>();
     private readonly colliderSet: ColliderSet;
     private dirty = true;
-    private frame = 0;
+    /**
+     * Os parâmetros esperam ser escritos: só um evento os marca (as entidades e os slots, as secundárias, a física ou a
+     * gravidade enviadas) — e o que o motor não avisa, visto por comparação (as partículas do fluido no pool, o teto de
+     * passos do relógio).
+     */
+    private paramsDirty = true;
+    private seenSteps = -1;
+    private readonly stopListening: () => void;
 
     constructor(ctx: FlowContext) {
         super();
+        this.stopListening = ctx.events.on('resourceReady', (e) => {
+            const r = e.payload.resource;
+            if (
+                r instanceof DiffuseParticles
+                || r instanceof GravityField
+                || r instanceof ParticlePhysics
+            )
+                this.paramsDirty = true;
+        });
         const work = new DiffuseWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
@@ -153,6 +169,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             to: 'idle' as const,
             run: (e: { type: string; poolKey?: string }): void => {
                 this.dirty = true;
+                this.paramsDirty = true;
                 this.colliderSet.markDirty();
                 if (e.type === 'poolReallocated' && e.poolKey !== undefined)
                     this.colliderSet.onPoolReallocated(e.poolKey);
@@ -172,6 +189,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                     run: (_e, c) => {
                         if (this.colliderSet.refresh()) c.bind(this.colliderSet.sources());
                         this.sync(c);
+                        this.watch(c);
                         this.writeParams(c);
                         // Os pontos são escritos a cada quadro (quem lê a geometria escrita sabe, spec 033).
                         for (const e of c.bound.slots.diffuse.entries)
@@ -227,6 +245,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
 
     /** Libera os kernels de cada entidade (os buffers são do `DiffuseWork` e saem da cena com ele). */
     override dispose(): void {
+        this.stopListening();
         for (const st of this.states.values()) this.destroyState(st);
         this.states.clear();
     }
@@ -383,32 +402,56 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         for (const e of [...SPAWN_ENTRIES, 'update', 'collide']) ctx.release(`diffuse_${e}:${id}`);
     }
 
-    /** Parâmetros do quadro: geração (região 0, passo do quadro) e um passo de dinâmica por passo fixo. */
+    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
+    private stepLimit(clock: Time): number {
+        return clock.fixedDt === undefined ? 1 : clock.maxStepsPerFrame;
+    }
+
+    /**
+     * Por quadro: os passos a gravar e, por comparação, o que o motor não avisa — as partículas do fluido no pool e o
+     * teto de passos do relógio.
+     */
+    private watch(ctx: Ctx): void {
+        const { diffuse, time } = ctx.bound.slots;
+        const clock = time.resource as Time;
+        if (this.stepLimit(clock) !== this.seenSteps) this.paramsDirty = true;
+        for (const st of this.states.values()) {
+            st.steps = clock.steps;
+            const entry = diffuse.entry(st.id);
+            if (entry === undefined) continue;
+            const count = Math.min(
+                this.resources.poolCount(entry.get(DiffuseParticles).source.particleSchema.name),
+                NEIGHBOR_SEARCH_MAX_PARTICLES,
+            );
+            if (count !== st.fluidCount) this.paramsDirty = true;
+            st.fluidCount = count;
+        }
+    }
+
+    /**
+     * Quando um evento marca: os parâmetros da geração (região 0) e de todos os passos de dinâmica que um quadro pode
+     * ter (as regiões 1 + k; o teto de passos do relógio). A duração, o tempo e a semente saem do relógio da cena nos
+     * kernels; cada região de dinâmica leva só o passo dela.
+     */
     private writeParams(ctx: Ctx): void {
+        if (!this.paramsDirty) return;
+        this.paramsDirty = false;
         const { diffuse, time, gravity } = ctx.bound.slots;
         const clock = time.resource as Time;
+        const steps = this.stepLimit(clock);
+        this.seenSteps = steps;
         const physics =
             (ctx.bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;
         const g = (gravity?.resource as GravityField | undefined)?.uniformAcceleration() ?? [
             0, -9.81, 0, 0,
         ];
-        // A semente conta os quadros que simulam: quadros sem passo (a cena parada, a espera da prontidão) não a avançam,
-        // e a trajetória das secundárias depende só dos passos dados (spec 034, FR-024).
-        if (clock.steps > 0) this.frame++;
         for (const st of this.states.values()) {
-            st.steps = 0;
             const entry = diffuse.entry(st.id);
-            if (entry === undefined) continue;
+            if (entry === undefined || st.fluidCount === 0) continue;
             const d = entry.get(DiffuseParticles);
             const schema = d.source.particleSchema;
-            st.fluidCount = Math.min(
-                this.resources.poolCount(schema.name),
-                NEIGHBOR_SEARCH_MAX_PARTICLES,
-            );
-            st.steps = clock.steps;
-            if (st.steps === 0 || st.fluidCount === 0) continue;
-            if (st.params.reserve(1 + st.steps)) this.dirty = true;
+            if (st.params.reserve(1 + steps)) this.dirty = true;
             const grid = st.search.grid!;
             const data = d.data;
             const s = physics.particleSpacing;
@@ -420,7 +463,6 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 max_neighbors: MAX_NEIGHBORS,
                 list_stride: NEIGHBOR_SEARCH_MAX_PARTICLES,
                 capacity: data.maxParticles,
-                frame: this.frame,
                 grid_x: grid.tableDim[0],
                 grid_y: grid.tableDim[1],
                 grid_z: grid.tableDim[2],
@@ -431,7 +473,6 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 grid_origin: [...grid.origin],
                 cell_size: grid.cellSize,
                 gravity: [g[0] ?? 0, g[1] ?? -9.81, g[2] ?? 0],
-                dt: clock.stepDt * st.steps,
                 bound_min: physics.domainMin,
                 h: 2 * s,
                 bound_max: physics.domainMax,
@@ -451,16 +492,11 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 spawn_radius: 0.5 * s,
                 spawn_spread: 0.1,
                 spray_aging: data.sprayAging,
-                time: clock.simulated,
+                step: 0,
             };
             st.params.write(0, base);
-            for (let k = 0; k < st.steps; k++)
-                st.params.write(1 + k, {
-                    ...base,
-                    dt: clock.stepDt,
-                    time: clock.stepTime(k) + clock.stepDt,
-                });
-            st.params.flush(1 + st.steps);
+            for (let k = 0; k < steps; k++) st.params.write(1 + k, { ...base, step: k });
+            st.params.flush(1 + steps);
         }
         if (this.dirty) this.sync(ctx);
     }

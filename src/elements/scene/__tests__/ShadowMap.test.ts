@@ -4,11 +4,12 @@ import { DirectionalLight } from '../DirectionalLight';
 import { PointLight } from '../PointLight';
 import { SpotLight } from '../SpotLight';
 import { NONE } from '../../../scene/shaders/engineConstants';
-import { SHADOW_MAX_VIEWS, ShadowAtlas, shadowAtlasLayout } from '../ShadowAtlas';
+import { SHADOW_MAX_VIEWS, LightViewAtlas, lightViewAtlasLayout } from '../LightViewAtlas';
 import { SHADOW_MAX_LEVELS, ShadowMap, shadowTableWords } from '../ShadowMap';
-import { halton, TemporalAntialiasing, type AntialiasingMode } from '../TemporalAntialiasing';
+import { TemporalAntialiasing, type AntialiasingMode } from '../TemporalAntialiasing';
 import { Transform } from '../Transform';
 import { ShadowMatrixParamsSchema } from '../flows/ShadowMatrixSchemas';
+import { shadowMatrix } from '../flows/shaders';
 import {
     discOf,
     registerStages,
@@ -29,7 +30,7 @@ describe('ShadowMap', () => {
         expect(() => new ShadowMap({ firstLevelRadius: 0 })).toThrow(RangeError);
     });
 
-    it('descritores: parâmetros em pool e o referencial só na GPU (mesmo slot); o atlas e os pedidos são do ShadowAtlas (spec 013)', () => {
+    it('descritores: parâmetros em pool e o referencial só na GPU (mesmo slot); o atlas e os pedidos são do LightViewAtlas (spec 013)', () => {
         // O maior lado vale: 512 → 4 páginas por nível.
         const map = new ShadowMap({ size: [512, 256] });
         expect(map.data).not.toHaveProperty('lightViewProj');
@@ -106,14 +107,14 @@ describe('ShadowMap', () => {
         const rs = s.scene.resourceSystem;
         // A luz com sombra pôs o atlas único na cena, por evento, e o mapa dela tem a primeira vista.
         const resource = s.scene.world
-            .resourcesOf(s.scene.world.queryBySchemaName(ShadowAtlas.schema.name)[0]!)
-            .find((r): r is ShadowAtlas => r instanceof ShadowAtlas)!;
+            .resourcesOf(s.scene.world.queryBySchemaName(LightViewAtlas.schema.name)[0]!)
+            .find((r): r is LightViewAtlas => r instanceof LightViewAtlas)!;
         expect(resource.views[0]).toBe(light.shadowMap);
         expect(light.shadowMap!.data.view).toBe(0);
         // 256² → 4 páginas por nível (o mínimo); o atlas com as tabelas das faixas e 16 × 16 páginas físicas depois, em
         // série por página.
         const atlas = rs.bufferOf(resource, 'atlas')!;
-        expect(atlas.byteSize).toBe(shadowAtlasLayout(SHADOW_MAX_VIEWS, 4, 16).atlasWords * 4);
+        expect(atlas.byteSize).toBe(lightViewAtlasLayout(SHADOW_MAX_VIEWS, 4, 16).atlasWords * 4);
         expect(rs.channelOf(resource, 'atlas')?.paged?.tiles[0]).toBe(16 * 16);
         expect(rs.textureOf(resource, 'atlas')).toBeUndefined();
         expect(rs.bufferOf(light.shadowMap!, 'atlas')).toBeUndefined();
@@ -146,8 +147,8 @@ describe('ShadowMap', () => {
         expect(light.shadowMap!.data).not.toHaveProperty('lightViewProj');
     });
 
-    /** Rotação do PCF e deslocamento da grade enviados pelo estágio da matriz em `frames` quadros, no modo `mode`. */
-    async function samples(mode: AntialiasingMode, frames: number): Promise<number[][]> {
+    /** As posições da sequência enviadas pelo estágio da matriz em `frames` quadros, no modo `mode`. */
+    async function sequences(mode: AntialiasingMode, frames: number): Promise<number[]> {
         const s = await renderScene();
         registerStages(s.scene, { shadow: true });
         s.scene.world.insert(new TemporalAntialiasing({ mode, sequence: 8 }));
@@ -158,32 +159,89 @@ describe('ShadowMap', () => {
             .mocked(s.core.write)
             .mock.calls.filter(([spec]) => discOf(spec).startsWith('shadow_matrix_params:'))
             .map(([, data]) => {
-                const f32 = new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4);
-                const r = ShadowMatrixParamsSchema.offsetOf('kernelRotation') / 4;
-                const j = ShadowMatrixParamsSchema.offsetOf('texelJitter') / 4;
-                return [f32[r]!, f32[r + 1]!, f32[j]!, f32[j + 1]!];
+                const u32 = new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4);
+                return u32[ShadowMatrixParamsSchema.offsetOf('sequence') / 4]!;
             });
     }
 
-    it('com o deslocamento da amostra, a grade do mapa anda no texel e o PCF gira a cada quadro pela sequência', async () => {
-        const sent = await samples('temporal', 10);
-        expect(sent).toHaveLength(10);
-        sent.forEach(([c, s, jx, jy], k) => {
-            const i = (k % 8) + 1;
-            const angle = (Math.PI / 2) * halton(i, 11);
-            expect(c).toBeCloseTo(Math.cos(angle), 6);
-            expect(s).toBeCloseTo(Math.sin(angle), 6);
-            expect(jx).toBeCloseTo(halton(i, 5) - 0.5, 6);
-            expect(jy).toBeCloseTo(halton(i, 7) - 0.5, 6);
-        });
-        // A sequência repete com o comprimento da do antisserrilhado.
-        expect(sent[8]).toEqual(sent[0]);
+    it('com o deslocamento da amostra, a CPU só diz o comprimento da sequência; a posição no quadro é da GPU', async () => {
+        // Nada por quadro: os parâmetros saem com os eventos do começo, não a cada um dos 10 quadros.
+        const sent = await sequences('temporal', 10);
+        expect(sent.length).toBeGreaterThan(0);
+        expect(sent.length).toBeLessThan(10);
+        expect(sent.at(-1)).toBe(8);
+        // O kernel tira a rotação do PCF e o deslocamento da grade de Halton (11; 5, 7), pelo quadro do relógio.
+        const source = shadowMatrix.camera.requires
+            .map((m) => m.source ?? '')
+            .concat(shadowMatrix.camera.source ?? '')
+            .join('\n');
+        expect(source).toContain('let i = time.frame % shadow_params.sequence + 1u;');
+        expect(source).toContain('let angle = 0.5 * PI * sample_halton(i, 11u);');
+        expect(source).toContain('sample_halton(i, 5u) - 0.5, sample_halton(i, 7u) - 0.5');
     });
 
-    it('sem o deslocamento da amostra (msaa), a grade e o padrão parados, enviados só quando a série muda', async () => {
-        // O primeiro quadro e o seguinte (a série do referencial passa a valer); depois, nada.
-        const sent = await samples('msaa', 5);
-        expect(sent.length).toBeLessThanOrEqual(2);
-        for (const v of sent) expect(v).toEqual([1, 0, 0, 0]);
+    it('a continuidade da série dos referenciais é a idade que a série guarda: escrita quando muda, sem carimbo no registro', async () => {
+        // Arrange
+        const s = await renderScene();
+        registerStages(s.scene, { shadow: true });
+        s.scene.world.insert(new DirectionalLight({ direction: [0, -1, 0, 0], castShadow: true }));
+        s.scene.world.insert(new BoxGeometry().add(new Transform()));
+        const continuous = (): number[] =>
+            vi
+                .mocked(s.core.write)
+                .mock.calls.filter(([spec]) => discOf(spec).startsWith('shadow_matrix_params:'))
+                .map(([, data]) => {
+                    const u32 = new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4);
+                    return u32[ShadowMatrixParamsSchema.offsetOf('continuous') / 4]!;
+                });
+
+        // Act
+        for (let i = 0; i < 8; i++) s.step();
+        const sent = continuous();
+
+        // Assert: começa interrompida, passa a contínua e não é reescrita depois.
+        expect(sent[0]).toBe(0);
+        expect(sent.at(-1)).toBe(1);
+        expect(sent.length).toBeLessThan(8);
+        expect([...ShadowMap.matrixSchema.fields.keys()]).not.toContain('stamp');
+        const source = shadowMatrix.camera.requires
+            .map((m) => m.source ?? '')
+            .concat(shadowMatrix.camera.source ?? '')
+            .join('\n');
+        expect(source).toContain('return shadow_params.continuous == 1u;');
+        expect(source).not.toContain('stamp');
+    });
+
+    it('sem o deslocamento da amostra (msaa), nenhuma sequência: a grade e o padrão parados', async () => {
+        const sent = await sequences('msaa', 5);
+        expect(sent.length).toBeGreaterThan(0);
+        for (const v of sent) expect(v).toBe(0);
+    });
+
+    it('o modo do antisserrilhado trocado em execução reescreve a sequência da sombra no quadro seguinte', async () => {
+        // Arrange
+        const s = await renderScene();
+        registerStages(s.scene, { shadow: true });
+        const aa = new TemporalAntialiasing({ mode: 'temporal', sequence: 8 });
+        s.scene.world.insert(aa);
+        s.scene.world.insert(new DirectionalLight({ direction: [0, -1, 0, 0], castShadow: true }));
+        s.scene.world.insert(new BoxGeometry().add(new Transform()));
+        for (let i = 0; i < 3; i++) s.step();
+        const last = (): number => {
+            const [, data] = vi
+                .mocked(s.core.write)
+                .mock.calls.filter(([spec]) => discOf(spec).startsWith('shadow_matrix_params:'))
+                .at(-1)!;
+            const u32 = new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4);
+            return u32[ShadowMatrixParamsSchema.offsetOf('sequence') / 4]!;
+        };
+        expect(last()).toBe(8);
+
+        // Act
+        aa.mode = 'msaa';
+        s.step();
+
+        // Assert
+        expect(last()).toBe(0);
     });
 });

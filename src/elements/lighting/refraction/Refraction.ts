@@ -1,4 +1,9 @@
 import { Entity } from '../../../scene/contracts/Entity';
+import {
+    TRANSPORT_BUDGET,
+    validateTransport,
+    type TransportBudget,
+} from '../../scene/transportBudget';
 import { ResourceState } from '../../../scene/contracts/ResourceState';
 import type { Resource } from '../../../scene/contracts/Resource';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
@@ -100,23 +105,17 @@ export interface RefractionData {
     enabled: number;
     /** Interfaces por caminho. */
     max_interfaces: number;
-    /** Slot da câmera ativa no pool `CameraMatrices` (escrito pelo estágio a cada quadro). */
-    camera_slot: number;
     /** Slots usados do pool de luzes (escrito pelo estágio). */
     light_count: number;
-    /** Quadro (a semente dos caminhos; escrito pelo estágio). */
-    frame: number;
-    /** Tempo simulado (as funções `material` nos acertos; escrito pelo estágio). */
-    time: number;
     /** 1: metade dos blocos 2×2 traçada por quadro, em xadrez (spec 039, Opção B2); 0: todos. */
     checkerboard: number;
-    /**
-     * Quadro do último corte da câmera (escrito pelo estágio): a vez do representante do bloco 2×2 conta os quadros
-     * desde ele, como a sequência das posições da amostra, que recomeça no corte (T075).
-     */
-    sample_origin: number;
     /** 1: o reflexo dos opacos lisos é traçado; 0: vem da luz indireta da cena. */
     reflection: number;
+    /** Os orçamentos do transporte (do `Renderer`; spec 042, T068): constantes de preparação dos kernels da cadeia. */
+    path_slots: number;
+    scatter_steps: number;
+    exact_lights: number;
+    light_candidates: number;
 }
 
 /**
@@ -158,13 +157,13 @@ export class Refraction extends Entity<RefractionData> implements Resource {
         {
             enabled: FieldType.u32,
             max_interfaces: FieldType.u32,
-            camera_slot: FieldType.u32,
             light_count: FieldType.u32,
-            frame: FieldType.u32,
-            time: FieldType.f32,
             checkerboard: FieldType.u32,
-            sample_origin: FieldType.u32,
             reflection: FieldType.u32,
+            path_slots: FieldType.u32,
+            scatter_steps: FieldType.u32,
+            exact_lights: FieldType.u32,
+            light_candidates: FieldType.u32,
         },
         { addressSpace: 'uniform' },
     );
@@ -176,13 +175,13 @@ export class Refraction extends Entity<RefractionData> implements Resource {
         const data = {
             enabled: values.enabled === false ? 0 : 1,
             max_interfaces: values.maxInterfaces ?? REFRACTION_DEFAULT_INTERFACES,
-            camera_slot: 0,
             light_count: 0,
-            frame: 0,
-            time: 0,
             checkerboard: 0,
-            sample_origin: 0,
             reflection: values.reflection === false ? 0 : 1,
+            path_slots: TRANSPORT_BUDGET.pathSlots,
+            scatter_steps: TRANSPORT_BUDGET.scatterSteps,
+            exact_lights: TRANSPORT_BUDGET.exactLights,
+            light_candidates: TRANSPORT_BUDGET.lightCandidates,
         };
         validate(data);
         this.data = data;
@@ -208,6 +207,22 @@ export class Refraction extends Entity<RefractionData> implements Resource {
 
     set reflection(on: boolean) {
         this.data.reflection = on ? 1 : 0;
+    }
+
+    /**
+     * Os orçamentos do transporte do `Renderer` (spec 042, T068): as vagas por pixel, os pontos de espalhamento por
+     * trecho, as luzes somadas sem escolha e as candidatas. Só escreve o que muda; o estágio prepara de novo os kernels
+     * da cadeia.
+     * @throws RangeError com um valor fora do intervalo (os anteriores ficam).
+     */
+    fromRenderer(budget: TransportBudget): void {
+        validateTransport(budget);
+        const d = this.rawData;
+        if (d.path_slots !== budget.pathSlots) this.data.path_slots = budget.pathSlots;
+        if (d.scatter_steps !== budget.scatterSteps) this.data.scatter_steps = budget.scatterSteps;
+        if (d.exact_lights !== budget.exactLights) this.data.exact_lights = budget.exactLights;
+        if (d.light_candidates !== budget.lightCandidates)
+            this.data.light_candidates = budget.lightCandidates;
     }
 
     /** Interfaces por caminho, em 1–32. */
@@ -274,16 +289,18 @@ export class Refraction extends Entity<RefractionData> implements Resource {
                 allocation: 'onDemand',
                 textureShape: { format: REFRACTION_REFLECTANCE_FORMAT, sizeFromCanvas: true },
             },
-            target('radiance', REFRACTION_RADIANCE_FORMAT),
+            // Séries temporais (spec 037; spec 042, T047): a radiância, o albedo e a fração com ruído de cada pixel — o
+            // pixel que guarda o valor exato leva o do quadro anterior à fatia de agora.
+            { ...target('radiance', REFRACTION_RADIANCE_FORMAT), history: { depth: 2 } },
             // Série temporal (spec 037): o ponto de agora e o do quadro anterior (quem mede o quanto a imagem que a água
             // ou o vidro levam andou: o movimento da refração).
             { ...target('hit', REFRACTION_HIT_FORMAT), history: { depth: 2 } },
             // Série temporal (spec 037): o último traçado de cada pixel — o representante de agora o compara com o
             // traçado dele ou de um vizinho pela posição da amostra mais próxima: o que o bloco mostra mudou?
             { ...target('trace', REFRACTION_TRACE_FORMAT), history: { depth: 2 } },
-            target('albedo', REFRACTION_ALBEDO_FORMAT),
+            { ...target('albedo', REFRACTION_ALBEDO_FORMAT), history: { depth: 2 } },
             // A fração da luz de cada pixel que veio por caminhos com sorteio (a de ruído, que o filtro do sinal limpa).
-            target('noise', 'r32float'),
+            { ...target('noise', 'r32float'), history: { depth: 2 } },
             // A mudança da cena por bloco (sob demanda, por quem recomeça históricos: com ela alocada, o estágio a
             // mede pelas marcas de movimento que o traçado deixa no alfa de `albedo`).
             target('gradient', REFRACTION_GRADIENT_FORMAT),

@@ -14,6 +14,10 @@ fn gi_blend_index(gid3: vec3u, nwg: vec3u) -> u32 {
     return gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
 }
 
+/**
+ * A radiância ou a irradiância de um texel da sonda em meia precisão. O teto é o do formato do acúmulo (spec 042,
+ * T058): os mapas são copiados para atlas `rgba16float` lidos com filtro, e um valor com escala à parte não se filtra.
+ */
 fn gi_pack_rgb(c: vec3f) -> vec2u {
     let v = clamp(c, vec3f(0.0), vec3f(65000.0));
     return vec2u(pack2x16float(v.rg), pack2x16float(vec2f(v.b, 1.0)));

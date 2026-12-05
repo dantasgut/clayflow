@@ -19,7 +19,6 @@ import { wordBuffer } from '../../gpu/compute/schemas';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { WgslModule } from '../../../scene/shaders/WgslModule';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
-import { Time } from '../../../scene/time/Time';
 import { RayScene } from '../../raytrace/RayScene';
 import { RayWave } from '../../raytrace/RayWave';
 import { RayWaveEntrySchema } from '../../raytrace/wave/shaders';
@@ -48,7 +47,6 @@ export interface CausticsSlots extends SlotMap {
     /** A estrutura de raios: os fótons seguem por ela (e pela superfície dos volumes). */
     readonly rays: SingletonSlot<false>;
     /** O tempo simulado (as funções `material` nos acertos). */
-    readonly time: SingletonSlot<true>;
     /** O espaço de trabalho do transporte: alvos, instâncias capazes, fótons, fila, a onda (spec 039). */
     readonly work: WorkSlot<CausticsWork>;
 }
@@ -113,6 +111,37 @@ const FIXED = [
     PHOTON_FOLLOW,
 ];
 
+/** Um kernel do plano: o nome e o pipeline pronto no quadro (buscado a cada `dispatch`). */
+interface Kernel {
+    readonly id: string;
+    pipeline: Compute | undefined;
+}
+
+/**
+ * O que o `dispatch` grava, montado quando um evento marca o estágio: os nomes dos kernels, os blocos de fótons por
+ * rebote e as invocações de cada passe. Os pipelines não ficam guardados: o motor não avisa quando um perde as fontes
+ * ou é trocado, então o `dispatch` os busca pelo nome e confere a prontidão a cada quadro.
+ */
+interface CausticsPlan {
+    readonly all: readonly Kernel[];
+    readonly instances: Kernel;
+    readonly flag: Kernel;
+    readonly targets: Kernel;
+    readonly queueReset: Kernel;
+    readonly emit: Kernel;
+    readonly photonHit: Kernel;
+    readonly photonFollow: Kernel;
+    readonly swap: Kernel;
+    readonly splat: Kernel;
+    readonly resolve: Kernel;
+    readonly round: Kernel;
+    readonly chunk: Kernel;
+    /** Os blocos de fótons de cada rebote depois do primeiro (o bloco seguinte). */
+    readonly moreChunks: number;
+    readonly grid: number;
+    readonly slots: number;
+}
+
 /** Os buffers dos fótons. */
 interface PhotonBuffers {
     /** Fótons na fila (os principais e os extras da dispersão). */
@@ -125,6 +154,12 @@ interface PhotonBuffers {
 }
 
 /**
+ * O estado do estágio: o quadro emite fótons (`emit`) ou guarda a média móvel do hash até a espera do intervalo das
+ * emissões vencer (`hold`). Muda só pela tabela de transições (`frameRecorded`, `timerElapsed`).
+ */
+type EmissionState = 'emit' | 'hold';
+
+/**
  * CausticsFlow — o transporte da luz pelos caminhos especulares (spec 034, T067c; antes dentro da GI, spec 033 US5), por
  * quadro: os alvos dos fótons (as instâncias de vidro e metal liso, pelo material no centro de cada uma, e a caixa dos
  * volumes), os fótons das luzes pelo mesmo acerto da refração até a primeira superfície difusa (o depósito no hash do
@@ -132,12 +167,12 @@ interface PhotonBuffers {
  * fótons seguem em rodadas (uma por rebote) — em cada uma, por bloco de fótons vivos, o acerto na onda, o material por
  * classe e a continuação. Nenhum kernel do Flow leva funções `material`.
  */
-export class CausticsFlow extends Flow<CausticsSlots, 'idle'> {
+export class CausticsFlow extends Flow<CausticsSlots, EmissionState> {
     readonly type = 'CausticsFlow';
     readonly slots: CausticsSlots;
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
-    protected readonly initialState = 'idle' as const;
-    protected readonly transitions: FlowTransitions<'idle', Ctx>;
+    protected readonly initialState = 'emit' as const;
+    protected readonly transitions: FlowTransitions<EmissionState, Ctx>;
 
     private readonly work: WorkContext;
     private readonly resources: ResourceDirectory;
@@ -149,10 +184,20 @@ export class CausticsFlow extends Flow<CausticsSlots, 'idle'> {
     private waveRevision = -1;
     private photonSize: PhotonSize | undefined;
     private prepared = false;
-    private frame = 0;
-    /** Quadros desde a criação (o intervalo das emissões). */
-    private tick = 0;
     private photons = 0;
+    /**
+     * As ligações, os tamanhos, os parâmetros e o plano do despacho esperam ser refeitos: só os eventos os marcam (as
+     * cáusticas ou a estrutura de raios enviadas, os slots, um pipeline pronto, um recurso que entra ou sai) — e a
+     * revisão dos materiais ou a capacidade de instâncias da estrutura de raios, vistas por comparação.
+     */
+    private setupDirty = true;
+    private seenInstances = -1;
+    /** O texto dos parâmetros escritos. */
+    private written = '';
+    /** O que o `dispatch` grava. */
+    private plan: CausticsPlan | undefined;
+    /** Os cancelamentos das escutas do barramento. */
+    private readonly offs: readonly (() => void)[];
 
     constructor(ctx: FlowContext) {
         super();
@@ -161,26 +206,63 @@ export class CausticsFlow extends Flow<CausticsSlots, 'idle'> {
         this.slots = {
             caustics: slot.singleton(Caustics.schema),
             rays: slot.singleton(RayScene.schema),
-            time: slot.singleton(Time.schema, { optional: true }),
             work: slot.work(() => work),
         };
         this.resources = ctx.resources;
         work.use({ descriptors: () => this.ownDescriptors() });
         this.wave = new RayWave(this.work, 'caustics');
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (r instanceof Caustics || r instanceof RayScene) this.setupDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', () => {
+                this.setupDirty = true;
+            }),
+        ];
+        const changed = {
+            run: (): void => {
+                this.setupDirty = true;
+            },
+        };
         this.transitions = {
             '*': {
                 framePrepare: {
-                    to: 'idle',
                     run: (_e, c) => {
-                        this.prepare(c);
+                        // Nada por quadro: só com um evento, ou com outra revisão dos materiais ou outra capacidade de
+                        // instâncias da estrutura de raios.
+                        const scene = c.bound.slots.rays.resource as RayScene;
+                        if (
+                            scene.materialRevision !== this.waveRevision
+                            || scene.data.instances !== this.seenInstances
+                        )
+                            this.setupDirty = true;
+                        if (this.setupDirty) this.prepare(c);
                     },
                 },
-                slotsResolved: 'ignore',
-                slotChanged: 'ignore',
-                slotLost: 'ignore',
+                // Os slots de volta: a espera pedida antes se perdeu, o quadro emite.
+                slotsResolved: { ...changed, to: 'emit' },
+                slotChanged: changed,
+                slotLost: changed,
                 pipelinesCompiled: 'ignore',
                 pipelineRejected: 'ignore',
                 bindGroupReplaced: 'ignore',
+            },
+            // O quadro da emissão foi enviado: com intervalo, o estágio guarda a média móvel do hash até a espera vencer.
+            emit: {
+                frameRecorded: {
+                    route: (_e, c) => {
+                        const interval = (c.bound.slots.caustics.resource as Caustics).interval;
+                        if (interval <= 1) return 'emit';
+                        c.timer(interval);
+                        return 'hold';
+                    },
+                },
+                timerElapsed: 'ignore',
+            },
+            hold: {
+                frameRecorded: 'ignore',
+                timerElapsed: { to: 'emit' },
             },
         };
     }
@@ -190,64 +272,107 @@ export class CausticsFlow extends Flow<CausticsSlots, 'idle'> {
      * alvos (um grupo), a emissão, os rebotes em rodadas e o acúmulo no hash, num passe.
      */
     dispatch(frame: Frame, bound: BoundFlow<CausticsSlots>): void {
-        const b = this.buffers;
-        if (this.photons === 0 || b === undefined) return;
-        // Uma emissão a cada `interval` quadros (Opção B3): nos outros o hash guarda a média móvel.
-        const interval = (bound.slots.caustics.resource as Caustics).interval;
-        if (this.tick++ % interval !== 0) return;
-        const fixed = new Map(FIXED.map((d) => [d.id, bound.pipelines.get(d.id)]));
-        const round = bound.pipelines.get(this.roundId(b));
-        const chunk = bound.pipelines.get(this.chunkId(b));
-        if (
-            [...fixed.values(), round, chunk].some((k) => k?.role !== 'compute' || !k.ready)
-            || !this.wave.ready(bound)
-        )
-            return;
-        const at = (d: PipelineDescriptor): Compute => fixed.get(d.id) as Compute;
+        const plan = this.plan;
+        // Uma emissão a cada `interval` quadros (Opção B3): o estado do estágio — nos outros o hash guarda a média móvel.
+        if (this.photons === 0 || plan === undefined || this.state === 'hold') return;
+        if (!this.wave.ready(bound)) return;
+        for (const k of plan.all) {
+            const p = bound.pipelines.get(k.id);
+            if (p?.role !== 'compute' || !p.ready) return;
+            k.pipeline = p;
+        }
         const W = WORKGROUP_SIZE.value;
-        const bind = (pass: ComputePass, k: Compute): void => {
-            pass.bind.setPipeline(k.spec);
-            k.bindTo(pass.bind);
+        const bind = (pass: ComputePass, k: Kernel): void => {
+            const p = k.pipeline!;
+            pass.bind.setPipeline(p.spec);
+            p.bindTo(pass.bind);
         };
-        const chunks = Math.ceil(b.slots / b.chunk);
         frame.compute('CausticsFlow', (pass) => {
             this.wave.reset(pass, bound);
-            bind(pass, at(INSTANCES));
+            bind(pass, plan.instances);
             pass.dispatch.invocations(this.capableCount, W);
             this.wave.shade(pass, bound);
-            bind(pass, at(FLAG));
+            bind(pass, plan.flag);
             pass.dispatch.invocations(this.capableCount, W);
-            bind(pass, at(TARGETS));
+            bind(pass, plan.targets);
             pass.dispatch.workgroups(1);
-            bind(pass, at(QUEUE_RESET));
+            bind(pass, plan.queueReset);
             pass.dispatch.workgroups(1);
-            bind(pass, at(EMIT));
+            bind(pass, plan.emit);
             pass.dispatch.invocations(this.photons, W);
             for (let bounce = 0; bounce < CAUSTICS_BOUNCES; bounce++) {
-                bind(pass, round as Compute);
+                bind(pass, plan.round);
                 pass.dispatch.workgroups(1);
-                for (let k = 0; k < chunks; k++) {
-                    if (k > 0) {
-                        bind(pass, chunk as Compute);
-                        pass.dispatch.workgroups(1);
-                    }
-                    this.wave.reset(pass, bound);
-                    bind(pass, at(PHOTON_HIT));
-                    pass.dispatch.invocations(this.wave.gridInvocations(), W);
-                    this.wave.shade(pass, bound);
-                    bind(pass, at(PHOTON_FOLLOW));
-                    pass.dispatch.invocations(this.wave.gridInvocations(), W);
+                // O primeiro bloco de fótons vivos da rodada e, com mais de um, o bloco seguinte antes de cada um.
+                this.traceChunk(pass, bound, plan);
+                for (let k = 0; k < plan.moreChunks; k++) {
+                    bind(pass, plan.chunk);
+                    pass.dispatch.workgroups(1);
+                    this.traceChunk(pass, bound, plan);
                 }
-                bind(pass, at(SWAP));
+                bind(pass, plan.swap);
                 pass.dispatch.workgroups(1);
             }
             // Os pousos: cada fóton deposita na pegada medida pelos vizinhos da grade.
-            bind(pass, at(SPLAT));
-            pass.dispatch.invocations(b.slots, W);
-            bind(pass, at(RESOLVE));
+            bind(pass, plan.splat);
+            pass.dispatch.invocations(plan.slots, W);
+            bind(pass, plan.resolve);
             pass.dispatch.invocations(CAUSTICS_SLOTS, W);
         });
-        this.frame++;
+    }
+
+    /** Um bloco de fótons vivos: o acerto na onda, o material por classe e a continuação. */
+    private traceChunk(
+        pass: ComputePass,
+        bound: BoundFlow<CausticsSlots>,
+        plan: CausticsPlan,
+    ): void {
+        const W = WORKGROUP_SIZE.value;
+        const hit = plan.photonHit.pipeline!;
+        const follow = plan.photonFollow.pipeline!;
+        this.wave.reset(pass, bound);
+        pass.bind.setPipeline(hit.spec);
+        hit.bindTo(pass.bind);
+        pass.dispatch.invocations(plan.grid, W);
+        this.wave.shade(pass, bound);
+        pass.bind.setPipeline(follow.spec);
+        follow.bindTo(pass.bind);
+        pass.dispatch.invocations(plan.grid, W);
+    }
+
+    /** Solta as escutas. */
+    override dispose(): void {
+        for (const off of this.offs) off();
+        this.plan = undefined;
+        super.dispose();
+    }
+
+    /** O plano do despacho: os nomes dos kernels e as contagens (`undefined` sem os fótons alocados). */
+    private buildPlan(): CausticsPlan | undefined {
+        const b = this.buffers;
+        if (b === undefined) return undefined;
+        const kernel = (id: string): Kernel => ({ id, pipeline: undefined });
+        const plan = {
+            instances: kernel(INSTANCES.id),
+            flag: kernel(FLAG.id),
+            targets: kernel(TARGETS.id),
+            queueReset: kernel(QUEUE_RESET.id),
+            emit: kernel(EMIT.id),
+            photonHit: kernel(PHOTON_HIT.id),
+            photonFollow: kernel(PHOTON_FOLLOW.id),
+            swap: kernel(SWAP.id),
+            splat: kernel(SPLAT.id),
+            resolve: kernel(RESOLVE.id),
+            round: kernel(this.roundId(b)),
+            chunk: kernel(this.chunkId(b)),
+        };
+        return {
+            ...plan,
+            all: Object.values(plan),
+            moreChunks: Math.max(0, Math.ceil(b.slots / b.chunk) - 1),
+            grid: this.wave.gridInvocations(),
+            slots: b.slots,
+        };
     }
 
     private get core(): EngineCore {
@@ -301,7 +426,10 @@ export class CausticsFlow extends Flow<CausticsSlots, 'idle'> {
         return `caustics_chunk:${b.chunk}`;
     }
 
+    /** As ligações, os tamanhos, os parâmetros e o plano do despacho, quando um evento marca o estágio. */
     private prepare(c: Ctx): void {
+        this.setupDirty = false;
+        this.plan = undefined;
         const caustics = c.bound.slots.caustics.resource as Caustics;
         // As luzes nos acertos: o pool existe mesmo sem nenhuma luz na cena.
         this.resources.ensurePool(Light.schema);
@@ -323,19 +451,21 @@ export class CausticsFlow extends Flow<CausticsSlots, 'idle'> {
             for (const d of FIXED) c.prepare(d);
             this.prepared = true;
         }
-        const time = (c.bound.slots.time?.resource as Time | undefined)?.simulated ?? 0;
-        const params: [Record<string, number[]>] = [
-            {
-                counts: [
-                    this.resources.poolCount(Light.schema.name),
-                    CAUSTICS_SLOTS,
-                    this.photons,
-                    this.frame,
-                ],
-                extra: [caustics.cellSize, time, 0, 0],
-            },
-        ];
-        caustics.data.params = params;
+        this.seenInstances = scene.data.instances;
+        // O que vem da cena: as luzes, os baldes do hash, os fótons e o lado da célula. A semente das emissões e o tempo
+        // são do relógio da cena, lidos pelos kernels (`time.frame`, `time.simulated`). Escrito só quando muda — a
+        // escrita envia o recurso, e o envio marca o estágio (e o das sondas) de novo.
+        const record: Record<string, number[]> = {
+            counts: [this.resources.poolCount(Light.schema.name), CAUSTICS_SLOTS, this.photons, 0],
+            extra: [caustics.cellSize, 0, 0, 0],
+        };
+        const text = JSON.stringify(record);
+        if (text !== this.written) {
+            this.written = text;
+            caustics.data.params = [record];
+        }
+        // O que o `dispatch` grava (os nomes e as contagens; a prontidão dos kernels é conferida a cada quadro).
+        this.plan = this.buildPlan();
     }
 
     /** Uma palavra por instância na capacidade da estrutura de raios (refeita quando ela cresce). */

@@ -33,7 +33,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     let slot = particle_draw.first + particle_list[instance];
     let center = particles[slot * particle_draw.strideVec4 + particle_draw.posOffsetVec4].xyz;
     let material = materials[particle_draw.materialSlot];
-    let camera = cameras[particle_frame.cameraSlot];
+    let camera = cameras[active_camera.slot];
     let corner = sprite_corner(vertex);
     out.corner = corner;
     out.material_slot = particle_draw.materialSlot;
@@ -50,7 +50,8 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     if (particle_draw.velOffsetVec4 != NONE) {
         velocity = particles[slot * particle_draw.strideVec4 + particle_draw.velOffsetVec4].xyz;
     }
-    let previous = center - velocity * particle_frame.dt;
+    // O tempo simulado que o quadro avançou: os passos da física dados nele (o relógio da cena, spec 042).
+    let previous = center - velocity * (f32(time.steps) * time.stepDt);
     let offset = vec4f(corner * material.radius, 0.0, 0.0);
     out.motion_current = camera.unjitteredViewProjection * vec4f(center, 1.0)
         + camera.projection * offset;
@@ -72,7 +73,7 @@ fn fs_main(in: SpriteOut) -> @location(0) vec4f {
     let r2 = dot(in.corner, in.corner);
     if (r2 > 1.0) { discard; }
     let material = materials[in.material_slot];
-    let camera = cameras[particle_frame.cameraSlot];
+    let camera = cameras[active_camera.slot];
     // Normal da esfera impostora (espaço da câmera → mundo) e o ponto na superfície dela.
     let n_view = vec3f(in.corner, sqrt(1.0 - r2));
     let n = normalize(mat3x3f(camera.inverseView[0].xyz, camera.inverseView[1].xyz, camera.inverseView[2].xyz) * n_view);

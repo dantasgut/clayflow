@@ -16,7 +16,7 @@ fn adapt_light_segments(idx: u32) -> f32 {
     let qi = idx / adapt.patches_u;
     let data = surface_fn_params(surface_params.record_slot);
     let up = vec3f(0.0, 1.0, 0.0);
-    let t = surface_params.time;
+    let t = time.simulated;
     let w = adapt_world();
     let scale = max(max(length(w[0].xyz), length(w[1].xyz)), length(w[2].xyz));
     var kappa = 0.0;

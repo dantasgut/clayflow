@@ -1,4 +1,5 @@
 import { poolLive } from '../../gpu/compute/shaders';
+import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import { neighborParticle, sphResources } from './sph';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
@@ -72,7 +73,7 @@ export const pbfResources = Object.freeze({
     boundaryRead: slotStorage('pbf_boundary', 'read', 'boundary'),
 });
 const R = pbfResources;
-const own = [WORKGROUP_SIZE.module, R.params, R.particles, R.live] as const;
+const own = [WORKGROUP_SIZE.module, stepClock, R.params, R.particles, R.live] as const;
 const neighbors = [neighborParticle, R.neighborList, R.neighborCount] as const;
 
 /** Predição. */

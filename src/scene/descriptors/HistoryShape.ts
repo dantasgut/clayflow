@@ -36,6 +36,18 @@ export interface HistoryPages {
     readonly tile?: readonly [number, number] | readonly [number, number, number];
     readonly record?: number;
     readonly offset?: number;
+    /**
+     * A série na arena da GPU (spec 042, D8): o conteúdo das páginas na região `series:<arena>` e os carimbos na
+     * `stamps:<arena>`, no lugar dos buffers próprios — quem os acessa declara `pagedSeriesArena({ name, series: arena,
+     * part })` e liga a arena (uma ligação para todas as séries do kernel). Sem ele, os buffers próprios (as fatias e
+     * a parte `stamps` do slot).
+     */
+    readonly arena?: string;
+    /**
+     * O conteúdo usa atômicos (com `arena`): ele fica no buffer próprio e só os carimbos vão para a arena — a arena é
+     * `array<u32>` (os atômicos nela, avaliação posterior: D8).
+     */
+    readonly atomics?: boolean;
 }
 
 /** Precisão de uma série temporal. */

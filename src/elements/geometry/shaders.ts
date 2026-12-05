@@ -1,4 +1,5 @@
 import { finite, linalg, noise } from '../gpu/shaders/math';
+import { timeResource } from '../scene/resources';
 import { wgslResource, type WgslResourceType } from '../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type { BindablePoint } from '../../scene/shaders/bindPoints';
@@ -15,11 +16,12 @@ import displacementFnReadySource from '../gpu/wgsl/kernels/displacement_fn_ready
 import surfaceEvalSource from '../gpu/wgsl/kernels/surface_eval.wgsl?raw';
 import surfaceEvalDiffSource from '../gpu/wgsl/kernels/surface_eval_diff.wgsl?raw';
 import surfaceAdaptSource from '../gpu/wgsl/kernels/surface_adapt.wgsl?raw';
+import surfaceAdaptCameraSource from '../gpu/wgsl/kernels/surface_adapt_camera.wgsl?raw';
 import surfaceAdaptViewSource from '../gpu/wgsl/kernels/surface_adapt_view.wgsl?raw';
 import surfaceAdaptViewCameraSource from '../gpu/wgsl/kernels/surface_adapt_view_camera.wgsl?raw';
 import surfaceAdaptLightSource from '../gpu/wgsl/kernels/surface_adapt_light.wgsl?raw';
 import { shadowVirtual } from '../gpu/shaders/math';
-import { shadowMatricesResource } from '../scene/resources';
+import { activeCameraResource, shadowMatricesResource } from '../scene/resources';
 import { ShadowMap } from '../scene/ShadowMap';
 import { Camera } from '../scene/Camera';
 import { Transform } from '../scene/Transform';
@@ -174,7 +176,15 @@ export const surfaceEval = wgslModule({
     name: 'surface_eval',
     source: surfaceEvalSource,
     // `noise` e `linalg` ficam à mão das funções do usuário.
-    requires: [noise, linalg, surfaceDisplacedAt, WORKGROUP_SIZE.module, R.params, R.vertices],
+    requires: [
+        timeResource,
+        noise,
+        linalg,
+        surfaceDisplacedAt,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.vertices,
+    ],
     structs: [SurfaceParamsSchema],
 });
 
@@ -229,6 +239,7 @@ export const surfaceEvalDiff = wgslModule({
     name: 'surface_eval_diff',
     source: surfaceEvalDiffSource,
     requires: [
+        timeResource,
         noise,
         linalg,
         surfaceDisplacedAt,
@@ -247,6 +258,7 @@ export const surfaceAdapt = wgslModule({
     name: 'surface_adapt',
     source: surfaceAdaptSource,
     requires: [
+        timeResource,
         noise,
         linalg,
         surfaceDisplacedAt,
@@ -273,6 +285,13 @@ export const surfaceAdapt = wgslModule({
         Camera.matricesSchema,
         Transform.worldSchema,
     ],
+});
+
+/** A malha adaptativa com a câmera ativa (spec 042): o nível pelo tamanho na imagem da câmera de `active_camera`. */
+export const surfaceAdaptCamera = wgslModule({
+    name: 'surface_adapt_camera',
+    source: surfaceAdaptCameraSource,
+    requires: [surfaceAdapt, activeCameraResource],
 });
 
 /** A marcação dos retalhos e o despacho da emissão de uma vista (spec 041, R20), sobre a malha adaptativa. */
@@ -324,6 +343,7 @@ export const surfacePoint = wgslPoint({
         surfaceEval,
         surfaceEvalDiff,
         surfaceAdapt,
+        surfaceAdaptCamera,
         surfaceAdaptView,
         surfaceAdaptViewCamera,
         surfaceAdaptLight,
@@ -347,7 +367,7 @@ export const displacementPoint = wgslPoint({
     },
     paramsAlias: 'DisplacementFnParams',
     ready: displacementFnReady,
-    hosts: () => [surfaceEval, surfaceEvalDiff, surfaceAdapt],
+    hosts: () => [surfaceEval, surfaceEvalDiff, surfaceAdapt, surfaceAdaptCamera],
 });
 
 /**

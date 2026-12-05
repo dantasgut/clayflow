@@ -10,8 +10,10 @@ import {
 import { SCENE_FOG_BACKGROUND, sceneFogReady, sceneWetnessReady } from '../scene/points/media';
 import { closure, closureEval, subsurface } from './pbr/shaders';
 import {
+    activeCameraResource,
     camerasResource,
     renderablesResource,
+    timeResource,
     worldsResource,
     previousWorldsResource,
 } from '../scene/resources';
@@ -20,7 +22,6 @@ import {
     drawVisibleResource,
     forwardFrameResource,
     particleDrawResource,
-    particleFrameResource,
     particleListResource,
     particlePoolResource,
     pointSpriteMaterialsResource,
@@ -41,6 +42,7 @@ import {
     hashAddress,
     random,
     viewSpace,
+    octahedral,
 } from '../gpu/shaders/math';
 import { cameraSpace } from '../scene/flows/shaders';
 import { cameraPointTypes } from '../scene/flows/shaders';
@@ -111,6 +113,7 @@ export const forward = wgslModule({
     name: 'forward',
     source: forwardSource,
     requires: [
+        activeCameraResource,
         camera,
         color,
         bsdf,
@@ -131,6 +134,7 @@ export const forward = wgslModule({
         surfaceDiffReadResource,
         standardMaterialsResource,
         forwardFrameResource,
+        timeResource,
     ],
     structs: [
         Camera.matricesSchema,
@@ -151,6 +155,7 @@ export const forwardBackground = wgslModule({
     name: 'forward_background',
     source: forwardBackgroundSource,
     requires: [
+        activeCameraResource,
         SCENE_FOG_BACKGROUND.module,
         color,
         cameraSpace,
@@ -172,6 +177,7 @@ export const particleSprite = wgslModule({
     name: 'particle_sprite',
     source: particleSpriteSource,
     requires: [
+        activeCameraResource,
         camera,
         NONE.module,
         materialPointTypes,
@@ -179,7 +185,7 @@ export const particleSprite = wgslModule({
         sceneLightingReady,
         sceneFogReady,
         camerasResource,
-        particleFrameResource,
+        timeResource,
         particlePoolResource,
         pointSpriteMaterialsResource,
         particleDrawResource,
@@ -196,6 +202,7 @@ export const pointSprite = wgslModule({
     name: 'point_sprite',
     source: pointSpriteSource,
     requires: [
+        activeCameraResource,
         camera,
         materialPointTypes,
         closure,
@@ -226,6 +233,7 @@ export const diffuseSprite = wgslModule({
     name: 'diffuse_sprite',
     source: diffuseSpriteSource,
     requires: [
+        activeCameraResource,
         random,
         hashAddress,
         camera,
@@ -261,6 +269,7 @@ export const wire = wgslModule({
     name: 'wire',
     source: wireSource,
     requires: [
+        activeCameraResource,
         camerasResource,
         worldsResource,
         renderablesResource,
@@ -316,6 +325,7 @@ function refractionRequestModule(multisampled: boolean): WgslModule {
         name: multisampled ? 'forward_refraction_request_ms' : 'forward_refraction_request',
         source: forwardRefractionRequestSource,
         requires: [
+            activeCameraResource,
             forward,
             viewSpace,
             REFRACTION_REQUEST_VALID.module,
@@ -342,8 +352,10 @@ function reflectionRequestModule(multisampled: boolean): WgslModule {
         name: multisampled ? 'forward_reflection_request_ms' : 'forward_reflection_request',
         source: forwardReflectionRequestSource,
         requires: [
+            activeCameraResource,
             forward,
             viewSpace,
+            octahedral,
             closureEval,
             sceneFogReady,
             REFRACTION_REQUEST_VALID.module,
@@ -370,6 +382,7 @@ function subsurfaceIrradianceModule(multisampled: boolean): WgslModule {
         name: multisampled ? 'forward_subsurface_irradiance_ms' : 'forward_subsurface_irradiance',
         source: forwardSubsurfaceIrradianceSource,
         requires: [
+            activeCameraResource,
             forward,
             subsurface,
             sceneTransmittedLightingReady,
@@ -428,6 +441,7 @@ export const forwardSubsurfaceGather = wgslModule({
     name: 'forward_subsurface_gather',
     source: forwardSubsurfaceGatherSource,
     requires: [
+        activeCameraResource,
         forward,
         subsurface,
         basis,
@@ -447,6 +461,7 @@ export const forwardSubsurfaceApply = wgslModule({
     name: 'forward_subsurface_apply',
     source: forwardSubsurfaceApplySource,
     requires: [
+        activeCameraResource,
         forward,
         subsurfaceResources.diffused,
         subsurfaceResources.local,

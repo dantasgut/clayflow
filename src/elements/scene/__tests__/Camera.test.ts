@@ -12,7 +12,7 @@ import {
 } from '../../../presentation/flows/__tests__/helpers/renderHarness';
 
 describe('Camera (spec 007)', () => {
-    it('parâmetros em domínio → dado do schema; dois descritores em pool (parâmetros e matrizes, só GPU)', () => {
+    it('parâmetros em domínio → dado do schema; parâmetros e matrizes em pool e o uniform do slot (só GPU)', () => {
         const camera = new Camera({ projection: 'orthographic', aspectMode: 'fixed', aspect: 2 });
         expect(camera.data).toMatchObject({ projection: 1, aspectMode: 1, aspect: 2 });
         expect(new Camera().data).toMatchObject({ projection: 0, aspectMode: 0 });
@@ -20,6 +20,7 @@ describe('Camera (spec 007)', () => {
             [
                 ['camera', 'pool', 'always'],
                 ['matrices', 'pool', 'never'],
+                ['view', undefined, 'never'],
             ],
         );
     });

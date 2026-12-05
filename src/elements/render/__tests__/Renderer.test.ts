@@ -8,11 +8,13 @@ import { World } from '../../../scene/world/World';
 import { GI_QUALITY, GlobalIllumination } from '../../lighting/GlobalIllumination';
 import { Froxels } from '../../media/Froxels';
 import { FROXEL_GRID } from '../../media/schemas';
-import { SHADOW_MAX_VIEWS, ShadowAtlas } from '../../scene/ShadowAtlas';
+import { SHADOW_MAX_VIEWS, LightViewAtlas } from '../../scene/LightViewAtlas';
 import { SHADOW_MAX_LEVELS, ShadowMap, shadowTableWords } from '../../scene/ShadowMap';
 import { shadowViewsByEvent } from '../../scene/shadowCaster';
 import { DirectionalLight } from '../../scene/DirectionalLight';
 import { NONE } from '../../../scene/shaders/engineConstants';
+import { TRANSPORT_BUDGET } from '../../scene/transportBudget';
+import { CloudLayer } from '../../media/clouds/CloudLayer';
 
 describe('Renderer (spec 039, FR-010)', () => {
     it('padrão: perfil alto com os valores de hoje (16 interfaces, 65 536 fótons, cáusticas ligadas)', () => {
@@ -135,8 +137,89 @@ describe('Renderer (spec 039, FR-010)', () => {
         expect(one.data.screenRays).toBe(GI_QUALITY.medium.screenRays);
     });
 
+    it('os três perfis trazem os rebatimentos, as cascatas, o espaçamento e a coleta na tela de antes (spec 042, T067)', () => {
+        for (const profile of ['high', 'medium', 'low'] as const)
+            expect(RENDER_PROFILES[profile].globalIllumination).toMatchObject({
+                bounces: 3,
+                cascades: 3,
+                probeSpacing: 1,
+                screenGather: true,
+            });
+        const r = new Renderer({ profile: 'low' });
+        expect(r.globalIllumination).toMatchObject({
+            bounces: 3,
+            cascades: 3,
+            probeSpacing: 1,
+            screenGather: true,
+        });
+    });
+
+    it('os orçamentos do transporte: os de antes nos três perfis, levados à refração, à luz global e às nuvens; inválidos recusados (spec 042, T068)', () => {
+        // Arrange
+        for (const profile of ['high', 'medium', 'low'] as const)
+            expect(RENDER_PROFILES[profile].transport).toEqual({
+                pathSlots: 8,
+                exactLights: 8,
+                lightCandidates: 8,
+                scatterSteps: 4,
+                scatterSamples: 1,
+            });
+        const r = new Renderer();
+        const gi = new GlobalIllumination();
+        const clouds = new CloudLayer();
+        r.adopt(gi);
+        r.adopt(clouds);
+        expect({ ...r.transport }).toEqual(TRANSPORT_BUDGET);
+
+        // Act
+        r.transport.pathSlots = 6;
+        r.transport.scatterSteps = 2;
+        r.transport.exactLights = 4;
+        r.transport.lightCandidates = 16;
+        r.transport.scatterSamples = 2;
+
+        // Assert
+        expect(r.refractionResource.data).toMatchObject({
+            path_slots: 6,
+            scatter_steps: 2,
+            exact_lights: 4,
+            light_candidates: 16,
+        });
+        expect(gi.data).toMatchObject({ scatterSamples: 2, exactLights: 4, lightCandidates: 16 });
+        expect(clouds.data).toMatchObject({ exactLights: 4, lightCandidates: 16 });
+        // Fora do intervalo: recusado, o anterior fica (as vagas vão de 5 às 8 do registro guardado por pixel).
+        expect(() => {
+            r.transport.pathSlots = 4;
+        }).toThrow(RangeError);
+        expect(() => {
+            r.transport.pathSlots = 9;
+        }).toThrow(RangeError);
+        expect(() => {
+            r.transport.lightCandidates = 0;
+        }).toThrow(RangeError);
+        expect(() => {
+            r.transport.scatterSamples = 1.5;
+        }).toThrow(RangeError);
+        expect(r.transport.pathSlots).toBe(6);
+        expect(r.refractionResource.data.path_slots).toBe(6);
+        // O perfil repõe os dele.
+        r.profile = 'medium';
+        expect({ ...r.transport }).toEqual(TRANSPORT_BUDGET);
+        expect(gi.data.lightCandidates).toBe(8);
+    });
+
     it('valores inválidos da luz global, da névoa e da sombra recusados sem mudar o anterior', () => {
         const r = new Renderer();
+        expect(() => {
+            r.globalIllumination.bounces = 9;
+        }).toThrow(RangeError);
+        expect(() => {
+            r.globalIllumination.cascades = 0;
+        }).toThrow(RangeError);
+        expect(() => {
+            r.globalIllumination.probeSpacing = 0;
+        }).toThrow(RangeError);
+        expect(r.globalIllumination).toMatchObject({ bounces: 3, cascades: 3, probeSpacing: 1 });
         expect(() => {
             r.globalIllumination.raysPerProbe = 100;
         }).toThrow(RangeError);
@@ -159,13 +242,13 @@ describe('Renderer (spec 039, FR-010)', () => {
     });
 
     it('os tetos das sombras por perfil (spec 013, R9): vistas 16/8/4, luzes de área 4/2/1, páginas 64/32/16', () => {
-        expect(RENDER_PROFILES.high.shadows).toEqual({ views: 16, areaLights: 4, atlasPages: 64 });
-        expect(RENDER_PROFILES.medium.shadows).toEqual({ views: 8, areaLights: 2, atlasPages: 32 });
-        expect(RENDER_PROFILES.low.shadows).toEqual({ views: 4, areaLights: 1, atlasPages: 16 });
+        expect(RENDER_PROFILES.high.shadows).toEqual({ views: 16, areaLights: 8, atlasPages: 64 });
+        expect(RENDER_PROFILES.medium.shadows).toEqual({ views: 8, areaLights: 8, atlasPages: 32 });
+        expect(RENDER_PROFILES.low.shadows).toEqual({ views: 4, areaLights: 8, atlasPages: 16 });
         const r = new Renderer();
-        expect(r.shadows).toMatchObject({ views: 16, areaLights: 4, atlasPages: 64 });
+        expect(r.shadows).toMatchObject({ views: 16, areaLights: 8, atlasPages: 64 });
         r.profile = 'low';
-        expect(r.shadows).toMatchObject({ views: 4, areaLights: 1, atlasPages: 16 });
+        expect(r.shadows).toMatchObject({ views: 4, areaLights: 8, atlasPages: 16 });
         // Ajustes por cima do perfil; fora da faixa, recusados sem mudar o anterior.
         r.shadows.views = 6;
         r.shadows.areaLights = 0;
@@ -188,7 +271,7 @@ describe('Renderer (spec 039, FR-010)', () => {
         const unavailable: unknown[] = [];
         events.on('shadowUnavailable', (e) => unavailable.push(e.light));
         events.on('resourcesChanged', (e) => {
-            for (const x of e.added) if (x instanceof ShadowAtlas) r.adopt(x);
+            for (const x of e.added) if (x instanceof LightViewAtlas) r.adopt(x);
         });
         shadowViewsByEvent(world, events, () => ({
             views: r.shadows.views,
@@ -203,8 +286,8 @@ describe('Renderer (spec 039, FR-010)', () => {
         expect(lights.map((l) => l.shadowMap!.data.view)).toEqual([0, 1, 2, 3, NONE.value]);
         expect(unavailable).toEqual([lights[4]]);
         const atlas = world
-            .resourcesOf(world.queryBySchemaName(ShadowAtlas.schema.name)[0]!)
-            .find((x): x is ShadowAtlas => x instanceof ShadowAtlas)!;
+            .resourcesOf(world.queryBySchemaName(LightViewAtlas.schema.name)[0]!)
+            .find((x): x is LightViewAtlas => x instanceof LightViewAtlas)!;
         expect(atlas.data).toMatchObject({ views: 4, live: 4 });
         expect(atlas.data.atlasPages).toBeLessThanOrEqual(16);
         // De volta ao alto, ela recupera a sombra.
@@ -229,8 +312,8 @@ describe('Renderer (spec 039, FR-010)', () => {
         // O perfil baixo: 8 páginas por nível; as faixas dos pedidos e das tabelas no atlas único acompanham o mapa (no
         // mínimo 16 × 16 páginas físicas).
         const shadows = world
-            .resourcesOf(world.queryBySchemaName(ShadowAtlas.schema.name)[0]!)
-            .find((x): x is ShadowAtlas => x instanceof ShadowAtlas)!;
+            .resourcesOf(world.queryBySchemaName(LightViewAtlas.schema.name)[0]!)
+            .find((x): x is LightViewAtlas => x instanceof LightViewAtlas)!;
         expect(shadows.data).toMatchObject({ pagesPerLevel: 8, atlasPages: 16, live: 1 });
         const requests = shadows.getDescriptors().find((d) => d.id === 'requests');
         // Duas palavras por página: a menor e a maior profundidade de quem pediu; uma faixa por vista.

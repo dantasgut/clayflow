@@ -289,7 +289,6 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
                         this.syncFunctions(c);
                         this.prepareHierarchy(c);
                         this.writeCount(c);
-                        this.writeGroups(c);
                     },
                 },
                 frameRecorded: { to: 'clean' },
@@ -304,7 +303,6 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
                             return;
                         this.prepareHierarchy(c);
                         this.writeCount(c);
-                        this.writeGroups(c);
                     },
                 },
                 frameRecorded: 'ignore',
@@ -414,6 +412,7 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
             total += pairs.length;
         }
         this.fnGroups = groups;
+        this.writeGroups();
         if (total === 0) return;
         if (total > this.fnPairCapacity) {
             let capacity = this.fnPairCapacity;
@@ -433,13 +432,12 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
         this.pools.writeNow(this.work, 'transform_fn_pairs', data);
     }
 
-    /** Trecho e tempo simulado de cada grupo de função (todo quadro com funções). */
-    private writeGroups(ctx: Ctx): void {
+    /** O trecho de cada grupo de função, escrito quando os grupos mudam (o tempo é o do relógio da cena no kernel). */
+    private writeGroups(): void {
         if (this.fnGroups.length === 0) return;
         this.fnGroupUniforms.reserve(this.fnGroups.length);
-        const time = (ctx.bound.slots.time?.resource as Time | undefined)?.simulated ?? 0;
         this.fnGroups.forEach((g, k) => {
-            this.fnGroupUniforms.write(k, { first: g.first, count: g.count, time });
+            this.fnGroupUniforms.write(k, { first: g.first, count: g.count });
         });
         this.fnGroupUniforms.flush(this.fnGroups.length);
     }

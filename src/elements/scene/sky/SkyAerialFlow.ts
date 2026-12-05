@@ -40,6 +40,8 @@ const AERIAL_CLEAR: PipelineDescriptor = {
 
 /** Ids das tabelas escritas, na ordem das saídas. */
 const TABLES = ['aerial', 'aerialTransmittance', 'aerialShadow', 'aerialShadowFar'] as const;
+/** As invocações do kernel: um grupo de `SKY_AERIAL_SIZE[2]` (as fatias) por coluna. */
+const AERIAL_INVOCATIONS = SKY_AERIAL_SIZE[0] * SKY_AERIAL_SIZE[1] * SKY_AERIAL_SIZE[2];
 
 /**
  * SkyAerialFlow — a perspectiva aérea da câmera ativa (spec 041, R10; fase `shadow`, depois da luz das nuvens e da névoa
@@ -69,27 +71,52 @@ export class SkyAerialFlow extends Flow<SkyAerialSlots, 'idle'> {
     private readonly prepared = new Set<string>();
     /** Há câmera e as tabelas: a perspectiva aérea é gravada neste quadro. */
     private active = false;
+    /** As tabelas alocadas e ligadas às saídas. */
+    private tablesBound = false;
+    /** As tabelas esperam ligação: o céu alocado ou enviado, os slots mudados. */
+    private tablesDirty = true;
+    /** O cancelamento da escuta do céu. */
+    private readonly offSky: () => void;
 
     constructor(ctx: FlowContext) {
         super();
         this.resources = ctx.resources;
         this.world = ctx.world;
+        // O céu alocado ou enviado (antes do preparo do quadro): as tabelas podem ser outras.
+        this.offSky = ctx.events.on('resourceReady', (e) => {
+            if (e.payload.resource instanceof Sky) this.tablesDirty = true;
+        });
+        const changed = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.tablesDirty = true;
+            },
+        };
         this.transitions = {
             '*': {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.prepare(c);
+                        // Nada por quadro: as tabelas só com um evento; o resto é ver se há câmera e a variante.
+                        if (this.tablesDirty) this.bindTables(c);
+                        this.active = this.tablesBound && c.bound.slots.camera !== undefined;
+                        if (this.active) this.prepareVariant(c);
                     },
                 },
-                slotsResolved: 'ignore',
-                slotChanged: 'ignore',
-                slotLost: 'ignore',
+                slotsResolved: changed,
+                slotChanged: changed,
+                slotLost: changed,
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
                 poolReallocated: 'ignore',
             },
         };
+    }
+
+    /** Solta a escuta do céu. */
+    override dispose(): void {
+        this.offSky();
+        super.dispose();
     }
 
     /** A tabela da câmera ativa, a cada quadro. */
@@ -103,27 +130,22 @@ export class SkyAerialFlow extends Flow<SkyAerialSlots, 'idle'> {
         frame.compute('SkyAerialFlow.sky_aerial', (pass) => {
             pass.bind.setPipeline(p.spec);
             p.bindTo(pass.bind);
-            // Um grupo de `SKY_AERIAL_SIZE[2]` invocações (as fatias) por coluna.
-            pass.dispatch.invocations(
-                SKY_AERIAL_SIZE[0] * SKY_AERIAL_SIZE[1] * SKY_AERIAL_SIZE[2],
-                SKY_AERIAL_SIZE[2],
-            );
+            pass.dispatch.invocations(AERIAL_INVOCATIONS, SKY_AERIAL_SIZE[2]);
         });
         // A tabela escrita: a atmosfera entra na geometria (`scene_fog`) e o déficit da sombra no fundo.
         sky.setAerial(true);
     }
 
-    /** Com câmera: as tabelas alocadas, ligadas às saídas do kernel e o slot da câmera nos parâmetros do céu. */
-    private prepare(c: Ctx): void {
+    /** As tabelas alocadas e ligadas às saídas do kernel (quando um evento as marca; com câmera). */
+    private bindTables(c: Ctx): void {
+        // Sem câmera, nada a alocar: fica por fazer até ela existir (a câmera ativa é do uniform dela, `active_camera`).
+        if (c.bound.slots.camera === undefined) return;
         const sky = c.bound.slots.sky.resource as Sky;
-        const camera = c.bound.slots.camera?.resource;
-        const id = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        const cameraSlot = id === undefined ? undefined : c.bound.slots.cameras?.slotOf(id);
-        this.active = false;
-        if (cameraSlot === undefined) return;
         for (const t of TABLES) this.resources.ensureAllocated(sky, t);
         const views = TABLES.map((t) => c.bound.slots.sky.textureViewOf(t));
+        this.tablesBound = false;
         if (views.some((v) => v === undefined)) return;
+        this.tablesDirty = false;
         if (views.some((v, k) => v !== this.bound[k])) {
             c.bind(
                 new Map<WgslResource, BindingSource>([
@@ -135,13 +157,15 @@ export class SkyAerialFlow extends Flow<SkyAerialSlots, 'idle'> {
             );
             this.bound = views;
         }
-        // A variante pela sombra no ar (a camada de nuvens a liga): preparada quando é pedida a primeira vez.
+        this.tablesBound = true;
+    }
+
+    /** A variante pela sombra no ar (a camada de nuvens a liga): preparada quando é pedida a primeira vez. */
+    private prepareVariant(c: Ctx): void {
+        const sky = c.bound.slots.sky.resource as Sky;
         const variant = sky.shadowed ? AERIAL : AERIAL_CLEAR;
-        if (!this.prepared.has(variant.id)) {
-            this.prepared.add(variant.id);
-            c.prepare(variant);
-        }
-        if (sky.data.cameraSlot !== cameraSlot) sky.data.cameraSlot = cameraSlot;
-        this.active = true;
+        if (this.prepared.has(variant.id)) return;
+        this.prepared.add(variant.id);
+        c.prepare(variant);
     }
 }

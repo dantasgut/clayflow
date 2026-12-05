@@ -41,7 +41,7 @@ fn soft_energy_main(
     var window = 0.0;
     if (soft_energy_params.counts.y >= 1u) {
         let p = soft_energy_previous[i];
-        power = (p.kinetic + p.potential + p.elastic - e) / soft_energy_params.gravity.w;
+        power = (p.kinetic + p.potential + p.elastic - e) / (f32(time.steps) * time.stepDt);
     }
     if (soft_energy_params.counts.y >= soft_energy_params.counts.z - 1u) {
         let o = soft_energy_oldest[i];

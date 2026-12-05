@@ -57,9 +57,31 @@ espaço da luz, e só existem as páginas que a imagem pede. Tudo em buffer, sem
 profundidades em bits de `f32`; o desenho das páginas grava a profundidade com `atomicMin` e o sombreamento lê a
 penumbra bilinear da página (`shadow_page_compare`). `shadow.resolution` é o lado virtual de um nível.
 
-O espaçamento das sondas do mundo (`probeSpacing`) não entra no perfil: ele é limitado pela parede mais fina da cena, e
-maior que isso a luz vaza. `lightPaths.globalIllumination = false` desliga a GI da cena sem tirá-la (o `enabled` da
-autoria fica como está).
+Os rebatimentos (`bounces`), as cascatas (`cascades`), o espaçamento das sondas do mundo (`probeSpacing`) e a coleta na
+tela (`screenGather`) também vêm do perfil quando a cena não os fixa (spec 042): 3, 3, 1 m e ligada nos três perfis. O
+espaçamento é limitado pela parede mais fina da cena (maior que isso a luz vaza): a cena com parede fina o fixa na
+`GlobalIllumination`. `lightPaths.globalIllumination = false` desliga a GI da cena sem tirá-la (o `enabled` da autoria
+fica como está).
+
+## Orçamentos do transporte de luz (spec 042)
+
+`renderer.transport` diz quanto trabalho cada caminho e cada ponto gasta. Os valores vêm do perfil
+(`RENDER_PROFILES[perfil].transport`) e chegam aos kernels na preparação: mudar um prepara de novo os kernels que o
+leem, sem custo por quadro.
+
+| Campo             | Padrão | Intervalo | O que é                                                                                  |
+| ----------------- | ------ | --------- | ---------------------------------------------------------------------------------------- |
+| `pathSlots`       | 8      | 5–8       | ramos seguidos por pixel na refração e no reflexo (cada lobo de uma interface lisa é um) |
+| `exactLights`     | 8      | 1–32      | até quantas luzes um ponto atingido por raio soma todas; acima, escolhe uma              |
+| `lightCandidates` | 8      | 1–32      | candidatas na escolha de uma luz entre muitas                                            |
+| `scatterSteps`    | 4      | 1–16      | pontos de espalhamento por trecho de um caminho da refração num meio                     |
+| `scatterSamples`  | 1      | 1–8       | pontos de espalhamento por raio da luz rebatida num meio                                 |
+
+```ts
+app.defaults.renderer.transport.pathSlots = 6; // menos ramos por pixel: a refração mais barata
+```
+
+Os três perfis têm hoje os mesmos orçamentos. Detalhes em [Transporte de luz](./light_transport.md).
 
 Trocar o perfil vale no quadro seguinte. O espaço de trabalho dos estágios cresce e encolhe com os valores — a C2
 realoca nos dois sentidos ([Flows — Espaço de trabalho](./flows.md#espaço-de-trabalho-spec-039)). As medidas de tempo

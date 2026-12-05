@@ -23,7 +23,8 @@ fn cloud_light_samples_main(@builtin(global_invocation_id) gid3: vec3u, @builtin
     if (ray == CLOUD_LIGHT_LINK) { return; }
     let r = cloud_march_ray(vec2u(ray & 0xffffu, ray >> 16u));
     cloud_light_footprint = t * cloud_march_pixel(r);
-    let cos_theta = dot(r.ray.dir, sky.sunDirection.xyz);
+    let cos_theta = dot(r.ray.dir, clouds.sunDir.xyz);
+    cloud_light_view = r.ray.dir;
     let light = weight * cloud_radiance(r.ray.origin + r.ray.dir * t, cos_theta, clouds.march.y, occ);
     textureStore(cloud_light_list_rw, at, 0u, vec4u(bitcast<u32>(light.r), 0u, 0u, 0u));
     textureStore(cloud_light_list_rw, at, 1u, vec4u(bitcast<u32>(light.g), 0u, 0u, 0u));

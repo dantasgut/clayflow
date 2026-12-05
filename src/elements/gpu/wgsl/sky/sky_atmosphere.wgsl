@@ -30,14 +30,12 @@ fn sky_medium(h: f32) -> SkyMedium {
 }
 
 fn sky_rayleigh_phase(c: f32) -> f32 {
-    return 3.0 / (16.0 * PI) * (1.0 + c * c);
+    return medium_phase_rayleigh(c);
 }
 
 /** Fase de Mie de Cornette-Shanks. */
 fn sky_mie_phase(c: f32) -> f32 {
-    let g = sky.mie.w;
-    let k = 3.0 / (8.0 * PI) * (1.0 - g * g) / (2.0 + g * g);
-    return k * (1.0 + c * c) / pow(1.0 + g * g - 2.0 * g * c, 1.5);
+    return medium_phase_cornette_shanks(c, sky.mie.w);
 }
 
 fn sky_bottom() -> f32 { return sky.radii.x; }

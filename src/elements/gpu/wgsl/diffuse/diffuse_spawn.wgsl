@@ -70,8 +70,8 @@ fn diffuse_potential_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
     let ta = diffuse_clamp(trapped, p.ta_min, p.ta_max);
     let wc = select(0.0, diffuse_clamp(crest, p.wc_min, p.wc_max), moving);
     let ek = diffuse_clamp(0.5 * speed * speed, p.k_min, p.k_max);
-    let expected = ek * (p.k_ta * ta + p.k_wc * wc) * p.dt;
-    let count = u32(floor(expected + diffuse_rand(i, p.frame, 0u)));
+    let expected = ek * (p.k_ta * ta + p.k_wc * wc) * diffuse_frame_dt();
+    let count = u32(floor(expected + diffuse_rand(i, diffuse_frame(), 0u)));
     diffuse_counts[i] = min(count, DIFFUSE_MAX_PER_PARTICLE);
 }
 
@@ -97,15 +97,15 @@ fn diffuse_spawn_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     let head = diffuse_state[0];
     for (var k = 0u; k < count; k++) {
         let slot = (head + diffuse_offsets[i] + k) % p.capacity;
-        let xr = diffuse_rand(i, p.frame, 1u + 3u * k);
-        let xt = diffuse_rand(i, p.frame, 2u + 3u * k);
-        let xh = diffuse_rand(i, p.frame, 3u + 3u * k);
+        let xr = diffuse_rand(i, diffuse_frame(), 1u + 3u * k);
+        let xt = diffuse_rand(i, diffuse_frame(), 2u + 3u * k);
+        let xh = diffuse_rand(i, diffuse_frame(), 3u + 3u * k);
         // Cilindro em volta da partícula ao longo da velocidade (raio r_V, altura |v| Δt).
         let r = p.spawn_radius * sqrt(xr);
         let theta = TAU * xt;
         let radial = cos(theta) * e[0] + sin(theta) * e[1];
         var d: DiffuseParticle;
-        d.pos = vec4f(xi + r * radial + xh * speed * p.dt * dir, DIFFUSE_SPRAY);
+        d.pos = vec4f(xi + r * radial + xh * speed * diffuse_frame_dt() * dir, DIFFUSE_SPRAY);
         d.vel = vec4f(vi + radial * p.spawn_spread * speed, p.lifetime * (0.5 + xr));
         diffuse[slot] = d;
     }

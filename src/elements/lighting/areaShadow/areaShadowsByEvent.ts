@@ -3,15 +3,15 @@ import type { Resource } from '../../../scene/contracts/Resource';
 import type { World } from '../../../scene/world/World';
 import { RayScene } from '../../raytrace/RayScene';
 import { Light } from '../../scene/Light';
-import { RectLight } from '../../scene/RectLight';
+import { AreaLight } from '../../scene/AreaLight';
 import { AreaShadow } from './AreaShadow';
 import { AREA_SHADOW_MAX_LIGHTS } from './areaShadowSchema';
 
 /**
- * A sombra das luzes de área por evento (spec 013, R5 e R8): as `RectLight` com `castShadow`, na ordem de entrada, até
+ * A sombra das luzes de área por evento (spec 013, R5 e R8): as `AreaLight` (de qualquer forma) com `castShadow`, na ordem de entrada, até
  * o teto (`limit`, e no máximo `AREA_SHADOW_MAX_LIGHTS`), recebem cada uma um canal do `AreaShadow` da cena (o canal
- * mais um em `cones.z`; 0 sem sombra); as demais iluminam sem sombra e são avisadas uma vez (`shadowUnavailable`,
- * `limit`). O `AreaShadow` entra com a primeira e sai sem nenhuma; com ele entra a estrutura de raios da cena, se não
+ * mais um em `cones.z`; 0 sem canal); as demais são avisadas uma vez (`shadowUnavailable`, `limit`) e têm no desenho a
+ * sombra de um raio por pixel e por quadro, sem o filtro do canal (spec 042; o `RayShadow`, `rayShadowsByEvent`). O `AreaShadow` entra com a primeira e sai sem nenhuma; com ele entra a estrutura de raios da cena, se não
  * há. Reavalia quando luzes entram ou saem e quando o pool das luzes é escrito com `castShadow`. Devolve o
  * cancelamento.
  */
@@ -20,18 +20,20 @@ export function areaShadowsByEvent(
     events: EventBus,
     limit: () => number,
 ): () => void {
-    const lights: RectLight[] = [];
+    const lights: AreaLight[] = [];
     const warned = new Set<Light>();
     let shadow: AreaShadow | undefined;
     for (const record of world.allRecords())
         for (const r of record.resources) {
             if (r instanceof AreaShadow) shadow = r;
-            else if (r instanceof RectLight) lights.push(r);
+            else if (r instanceof AreaLight) lights.push(r);
         }
-    const channelOf = (light: RectLight, channel: number): void => {
-        const c = light.data.cones;
-        if ((c[2] ?? 0) === channel) return;
-        light.data.cones = [c[0] ?? 0, c[1] ?? 0, channel, c[3] ?? 0];
+    const channelOf = (light: AreaLight, channel: number): void => {
+        // As marcas de `source`: o bit 0 (visível) fica, o canal + 1 vai do bit 8 para cima (`light_source_shadow_channel`).
+        const s = light.data.source;
+        const marks = ((s[3] ?? 0) & 0xff) + 256 * channel;
+        if ((s[3] ?? 0) === marks) return;
+        light.data.source = [s[0] ?? 0, s[1] ?? 0, s[2] ?? 0, marks];
     };
     let settling = false;
     const settle = (): void => {
@@ -65,7 +67,7 @@ export function areaShadowsByEvent(
         }
         settling = false;
     };
-    const isRect = (r: Resource): r is RectLight => r instanceof RectLight;
+    const isRect = (r: Resource): r is AreaLight => r instanceof AreaLight;
     settle();
     const offs = [
         events.on('resourcesChanged', (e) => {

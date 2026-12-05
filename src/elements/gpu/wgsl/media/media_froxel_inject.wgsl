@@ -4,17 +4,20 @@
 // ambiente isotrópica (a grade grossa `froxel_ambient`: o hemisfério ou a luz rebatida das sondas) e a emissão. O
 // resultado do quadro (espalhado rgb, extinção) vai a `froxel_current_out`; o acúmulo no histórico é do passe seguinte
 // (`media_froxel_resolve`, com o recorte pela vizinhança, spec 034 T058). O ponto sorteado segue a sequência de Halton
-// do quadro deslocada por froxel. O meio contínuo da cena (`scene_medium`, spec 041 R21: a atmosfera) soma a luz que
+// do quadro deslocada por froxel. A luz de área entra pela área dela (spec 042, T024): `FROXEL_SOURCE_SIDE`² pontos da
+// fonte (pela regra comum, `medium_light`: um por célula de uma grade 4 × 4 dela, deslocados com o ponto do froxel) — o feixe no ar
+// com a forma que a área dá (largo junto do painel, com a queda do cosseno), não a de um ponto no centro. O meio contínuo da cena (`scene_medium`, spec 041 R21: a atmosfera) soma a luz que
 // espalha no mesmo ponto; a extinção guardada (a) é só a dos volumes (cinza), a do meio (por canal) é da integração. A
 // sombra da fonte que o meio leu no ponto (`SceneMedium.light`: o sol da atmosfera) serve à névoa dos volumes nele.
 // Requer: WORKGROUP_SIZE, froxels, cameras, media_common, media_volumes, lights, light_incoming, light_visibility,
 // light_transmission, scene_medium, media_froxel_state, froxel_ambient, froxel_sampler, froxel_current_out.
 
-/** Fase de Henyey-Greenstein (cosseno entre a direção para a luz e a do raio da câmera). */
-fn froxel_phase(cos_theta: f32, g: f32) -> f32 {
-    let d = 1.0 + g * g - 2.0 * g * cos_theta;
-    return (1.0 - g * g) / (4.0 * PI * d * sqrt(max(d, 1e-8)));
-}
+/**
+ * Pontos de uma fonte de área por froxel e por quadro (um por célula de uma grade 4 × 4 dela; só conta, sem raios).
+ * Com 4 pontos, junto do painel a luz variava muito de um quadro para o outro e o recorte do histórico pela vizinhança
+ * cortava os picos: o feixe ficava 15 % abaixo da referência ali (medido no caso `area-beam`); com 16, 7 %.
+ */
+const FROXEL_SOURCE_SIDE: u32 = 4u;
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn froxel_inject_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
@@ -24,7 +27,7 @@ fn froxel_inject_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     // O meio contínuo não conta neste quadro e não há névoa (R21): a integração grava a grade longe.
     if (!froxel_medium_state().x) { return; }
     let cell = vec3u(i % dims.x, (i / dims.x) % dims.y, i / (dims.x * dims.y));
-    let cam = cameras[froxels.grid.w];
+    let cam = cameras[active_camera.slot];
     // A sequência do quadro (Halton) girada por froxel (Cranley-Patterson): cada froxel percorre os seus pontos sem
     // que a grade inteira deslize junto de um quadro para o outro.
     let jitter = fract(froxels.frame.xyz + froxel_rotation(cell));
@@ -71,15 +74,18 @@ fn froxel_inject_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
         let g = g_sum / max(sigma_s.r + sigma_s.g + sigma_s.b, 1e-12);
         var incoming = textureSampleLevel(froxel_ambient, froxel_sampler,
             vec3f(uv, (f32(cell.z) + jitter.z) / f32(dims.z)), 0.0).rgb;
-        let lights_n = min(froxels.counts.y, arrayLength(&lights));
+        // A luz das fontes pela regra comum (`medium_light`): todas as fontes (a grade não tem ruído de escolha), a de
+        // área em `FROXEL_SOURCE_SIDE`² pontos deslocados por froxel e por quadro; a sombra pelo mapa de cada fonte.
+        let turn = fract(jitter.xy * vec2f(7.0, 11.0) + jitter.z);
+        let phase = medium_phase_of_hg(g);
+        let lights_n = medium_light_count(froxels.counts.y);
         for (var l = 0u; l < lights_n; l++) {
-            let inc = light_incoming(lights[l], p);
-            if (all(inc.radiance <= vec3f(0.0))) { continue; }
+            let s = medium_light_sample(l, p, ray, phase, turn, FROXEL_SOURCE_SIDE, NONE);
+            if (all(s.radiance <= vec3f(0.0))) { continue; }
             // A sombra da fonte que o meio já leu neste ponto (o sol da atmosfera) não é refeita.
             var visibility = medium.visibility;
             if (l != medium.light) { visibility = light_visibility(l, p, vec3f(0.0)); }
-            let radiance = inc.radiance * visibility * light_transmission(l, p);
-            incoming += radiance * froxel_phase(dot(inc.l, ray), g);
+            incoming += s.radiance * visibility;
         }
         scattered += sigma_s * incoming + emission;
     }

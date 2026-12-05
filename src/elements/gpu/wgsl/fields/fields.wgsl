@@ -56,6 +56,54 @@ fn field_cubic(brick: u32, b: vec3i, p: vec3f) -> vec4f {
     return vec4f(out.xyz / field_voxel(), out.w);
 }
 
+/**
+ * A curvatura da superfície de φ no ponto `p` de normal `n` (1/m): a raiz da média dos quadrados das duas curvaturas
+ * principais, pelas segundas derivadas da mesma B-spline tricúbica (a hessiana de φ projetada no plano tangente, sobre
+ * |∇φ|) — 1/R numa esfera de raio R, 0 no plano. Fora dos blocos, 0.
+ */
+fn field_curvature_at(p: vec3f, n: vec3f) -> f32 {
+    let b = field_brick_of(p);
+    let brick = field_find(b);
+    if (brick == NONE) { return 0.0; }
+    let g = p / field_voxel() - 0.5 - vec3f(b * FIELD_BRICK);
+    let base = clamp(vec3i(floor(g)), vec3i(-1), vec3i(FIELD_BRICK - 1));
+    let f = clamp(g - vec3f(base), vec3f(0.0), vec3f(1.0));
+    let bx = field_bspline(f.x);
+    let by = field_bspline(f.y);
+    let bz = field_bspline(f.z);
+    // As segundas derivadas dos pesos da B-spline cúbica uniforme.
+    let sx = vec4f(1.0 - f.x, 3.0 * f.x - 2.0, 1.0 - 3.0 * f.x, f.x);
+    let sy = vec4f(1.0 - f.y, 3.0 * f.y - 2.0, 1.0 - 3.0 * f.y, f.y);
+    let sz = vec4f(1.0 - f.z, 3.0 * f.z - 2.0, 1.0 - 3.0 * f.z, f.z);
+    var grad = vec3f(0.0);
+    // A hessiana: a diagonal (xx, yy, zz) e os termos cruzados (xy, xz, yz).
+    var diag = vec3f(0.0);
+    var cross_terms = vec3f(0.0);
+    for (var k = 0; k < 4; k++) {
+        for (var j = 0; j < 4; j++) {
+            for (var i = 0; i < 4; i++) {
+                let v = field_atlas_at(brick, base + vec3i(i - 1, j - 1, k - 1));
+                let wx = bx[i];
+                let wy = by[j];
+                let wz = bz[k];
+                grad += v * vec3f(wx.y * wy.x * wz.x, wx.x * wy.y * wz.x, wx.x * wy.x * wz.y);
+                diag += v * vec3f(sx[i] * wy.x * wz.x, wx.x * sy[j] * wz.x, wx.x * wy.x * sz[k]);
+                cross_terms += v * vec3f(wx.y * wy.y * wz.x, wx.y * wy.x * wz.y, wx.x * wy.y * wz.y);
+            }
+        }
+    }
+    let slope = length(grad);
+    if (slope <= 1e-9) { return 0.0; }
+    let h = mat3x3f(vec3f(diag.x, cross_terms.x, cross_terms.y), vec3f(cross_terms.x, diag.y, cross_terms.z),
+        vec3f(cross_terms.y, cross_terms.z, diag.z));
+    // A hessiana no plano tangente: P H P, com P = I − n nᵀ.
+    let hn = h * n;
+    let nhn = dot(n, hn);
+    let frob = dot(h[0], h[0]) + dot(h[1], h[1]) + dot(h[2], h[2]) - 2.0 * dot(hn, hn) + nhn * nhn;
+    // Em voxels: ∇φ por voxel e a hessiana por voxel², então a razão sai por voxel.
+    return sqrt(max(frob, 0.0) * 0.5) / (slope * field_voxel());
+}
+
 /** φ tricúbico em `p` (vazio fora dos blocos: a faixa). */
 fn field_phi_at(p: vec3f) -> f32 {
     let b = field_brick_of(p);

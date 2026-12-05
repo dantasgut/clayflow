@@ -139,9 +139,33 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
     private neighborGeneration = 0;
     /** Iterações do quadro corrente (decididas em `framePrepare`). */
     private iterations = 0;
+    /**
+     * A vizinhança e os parâmetros das iterações esperam ser refeitos: só um evento os marca (os slots, os colliders, a
+     * física, a gravidade ou a física de uma superfície enviadas, um recurso que entra ou sai) — e o que o motor não
+     * avisa, visto por comparação (a contagem do pool, o passo e o teto de passos do relógio).
+     */
+    private paramsDirty = true;
+    private seenCount = -1;
+    private seenStepDt = -1;
+    private seenSteps = -1;
+    private readonly offs: readonly (() => void)[];
 
     constructor(ctx: FlowContext, options: PBFFlowOptions = {}) {
         super();
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (
+                    r instanceof GravityField
+                    || r instanceof ParticlePhysics
+                    || r instanceof SurfacePhysics
+                )
+                    this.paramsDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', () => {
+                this.paramsDirty = true;
+            }),
+        ];
         const work = new PBFWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
@@ -199,6 +223,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
             to: 'running' as const,
             run: (_e: unknown, c: Ctx) => {
                 this.refreshColliders(c);
+                this.paramsDirty = true;
             },
         };
         this.transitions = {
@@ -209,6 +234,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                     run: (_e, c) => {
                         c.bind(this.neighborSources());
                         this.refreshColliders(c);
+                        this.paramsDirty = true;
                     },
                 },
                 slotChanged: colliders,
@@ -227,7 +253,17 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                     to: 'running',
                     run: (_e, c) => {
                         this.syncColliders(c);
+                        // Nada por quadro: a vizinhança e os parâmetros só com um evento, ou com outra contagem, outro
+                        // passo ou outro teto de passos; por quadro, só as iterações a gravar.
+                        const time = c.bound.slots.time.resource as Time;
+                        if (
+                            c.bound.slots.bodies.count !== this.seenCount
+                            || time.stepDt !== this.seenStepDt
+                            || this.stepLimit(time) !== this.seenSteps
+                        )
+                            this.paramsDirty = true;
                         this.prepareFrame(c);
+                        this.iterations = time.steps * this.substeps;
                     },
                 },
             },
@@ -285,6 +321,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
 
     /** Libera os kernels da busca de vizinhança (os buffers são do `PBFWork` e saem da cena com ele). */
     override dispose(): void {
+        for (const off of this.offs) off();
         this.neighborSearch.dispose();
     }
 
@@ -323,7 +360,15 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
 
     /** Reconstrói os mapas de dono se sujos e religa as fontes que mudaram. */
     private syncColliders(ctx: Ctx): void {
-        if (this.colliderSet.refresh()) ctx.bind(this.colliderSet.sources());
+        if (!this.colliderSet.refresh()) return;
+        ctx.bind(this.colliderSet.sources());
+        // Os colliders mudaram: a tabela do ancoramento segue a ordem das superfícies deles.
+        this.paramsDirty = true;
+    }
+
+    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
+    private stepLimit(time: Time): number {
+        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
     }
 
     /**
@@ -331,9 +376,13 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
      * iterações do quadro, e uma região de `PBFSimParams` por iteração.
      */
     private prepareFrame(ctx: Ctx): void {
+        if (!this.paramsDirty) return;
+        this.paramsDirty = false;
         const bound = ctx.bound;
         NeighborSearchPipeline.requireCapacity('PBFFlow', bound.slots.bodies);
         const time = bound.slots.time.resource as Time;
+        this.seenStepDt = time.stepDt;
+        this.seenSteps = this.stepLimit(time);
         const physics =
             (bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;
@@ -350,19 +399,16 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
         const surface = physics.surfaceStep(time.stepDt, physics.pbfStableDt, this.minSubsteps);
         if (surface.clamped) this.warnClamp(physics, surface);
         this.substeps = surface.substeps;
-        this.iterations = time.steps * this.substeps;
-        if (this.iterations === 0) return;
-        this.neighborSearch.prepare(
-            bound.slots.bodies.buffer,
-            bound.slots.bodies.live,
-            this.iterations,
-        );
+        // As regiões de todas as iterações que um quadro pode ter (o teto de passos do relógio).
+        const iterations = this.seenSteps * this.substeps;
+        this.neighborSearch.prepare(bound.slots.bodies.buffer, bound.slots.bodies.live, iterations);
         // Uma região por iteração (a C2 realoca e religa o fornecedor do trabalho quando cresce).
-        this.params.reserve(this.iterations);
+        this.params.reserve(iterations);
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
         const count = bound.slots.bodies.count;
+        this.seenCount = count;
         const spacingRatio = physics.particleSpacing / 0.05;
         // O ancoramento da gota solta por superfície (T066d): a padrão e as da cena, na ordem do mapa dos colliders.
         const surfaces = [SurfacePhysics.defaults, ...this.colliderSet.surfacePhysics()];
@@ -372,9 +418,10 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                 return k < surfaces.length ? physics.dropPinning(surfaces[k]!) : 0;
             }),
         );
-        for (let i = 0; i < this.iterations; i++) {
+        for (let i = 0; i < iterations; i++) {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
+                substeps: this.substeps,
                 dt: time.stepDt / this.substeps,
                 rest_density: physics.restDensity,
                 h: physics.pbfSmoothingLength,
@@ -383,7 +430,6 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                 s_corr_n: PBF_S_CORR_N,
                 vorticity_eps: PBF_VORTICITY_EPS,
                 xsph_c: physics.xsph,
-                dt_frame: time.stepDt,
                 particle_count: count,
                 max_neighbors: this.maxNeighbors,
                 neighbor_stride: NEIGHBOR_SEARCH_MAX_PARTICLES,
@@ -402,14 +448,12 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                 surface_tension: physics.surfaceTensionKernel('PBF', surface.cohesion),
                 wet_cos: physics.contactCosine,
                 support: physics.pbfSmoothingLength,
-                // Fim da iteração i (passo ⌊i/substeps⌋): o mesmo tempo em qualquer taxa (spec 009).
-                field_time:
-                    time.stepTime(Math.floor(i / this.substeps))
-                    + ((i % this.substeps) + 1) * (time.stepDt / this.substeps),
+                // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).
+                iteration: i,
                 field_density: physics.restDensity,
             });
         }
-        this.params.flush(this.iterations);
+        this.params.flush(iterations);
     }
 
     /** Aviso único por `ParticlePhysics`: coesão/adesão acima do teto de substeps foram grampeadas. */

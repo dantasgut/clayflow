@@ -35,7 +35,7 @@ fn refraction_camera_dir() -> vec3f {
  */
 @compute @workgroup_size(1)
 fn refraction_camera_hits_main() {
-    let origin = cameras[refraction.camera_slot].position.xyz;
+    let origin = cameras[active_camera.slot].position.xyz;
     let dir = refraction_camera_dir();
     var seen: array<u32, REFRACTION_CAMERA_SEEN>;
     var seen_count = 0u;
@@ -47,7 +47,7 @@ fn refraction_camera_hits_main() {
         for (var i = 0u; i < seen_count; i++) { known = known || seen[i] == hit.instance; }
         if (!known && seen_count < REFRACTION_CAMERA_SEEN) {
             seen[seen_count] = hit.instance;
-            refraction_wave_put(seen_count, hit, refraction.time, 0.0, vec4f(0.0, hit.face, 1.0, 0.0));
+            refraction_wave_put(seen_count, hit, time.simulated, 0.0, vec4f(0.0, hit.face, 1.0, 0.0));
             ray_wave_tag(seen_count, hit.instance);
             seen_count += 1u;
         }
@@ -57,7 +57,7 @@ fn refraction_camera_hits_main() {
     // Os volumes (a água das partículas): a câmera está dentro quando a superfície mais próxima é vista por dentro.
     let v = ray_volume_hit(origin, dir, RAY_MISS, -1);
     if (v.hit && v.inside) {
-        refraction_wave_put(REFRACTION_CAMERA_VOLUME, refraction_volume_as_hit(v), refraction.time, 0.0,
+        refraction_wave_put(REFRACTION_CAMERA_VOLUME, refraction_volume_as_hit(v), time.simulated, 0.0,
             vec4f(0.0, -1.0, 1.0, 0.0));
         ray_wave_tag(REFRACTION_CAMERA_VOLUME, refraction_volume_id(v));
     } else {

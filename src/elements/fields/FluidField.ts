@@ -1,3 +1,4 @@
+import type { ShadowMediumView } from '../scene/LightViewAtlas';
 import { Entity } from '../../scene/contracts/Entity';
 import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { Resource } from '../../scene/contracts/Resource';
@@ -6,6 +7,7 @@ import {
     rayVolumeBoundsPoint,
     rayVolumeBeginPoint,
     rayVolumeLightPoint,
+    rayVolumeScatterPoint,
     rayVolumeOccupiedPoint,
     rayVolumeSurfacePoint,
     rayVolumeHitPoint,
@@ -17,6 +19,7 @@ import {
     fieldRayHit,
     fieldRayBegin,
     fieldRayLight,
+    fieldRayScatter,
     fieldRayOccupied,
     fieldRaySurface,
     fieldRayTransmittance,
@@ -115,6 +118,21 @@ function grow(current: number, needed: number): number {
 }
 
 /**
+ * O descritor do reservatório da vista de meio em intervalos (o mapa da luz pela água), alocado no `LightViewAtlas` da
+ * cena (spec 042, R17).
+ */
+const FIELD_INTERVAL_DESCRIPTORS: readonly GPUDescriptor[] = [
+    {
+        id: 'intervals',
+        role: 'storage-rw',
+        schema: FieldWordSchema,
+        count: FIELD_LIGHT_MAPS * FIELD_LIGHT_RES * FIELD_LIGHT_RES * FIELD_LIGHT_WORDS,
+        upload: 'never',
+        allocation: 'onDemand',
+    },
+];
+
+/**
  * Campo dos fluidos (Camada 3, spec 033, R11): a superfície contínua dos corpos de fluido (`isFieldBody`: o `FluidBody`
  * com a função `material` — a aparência pelo grafo, spec 034 T065d) como distância com sinal no espaço, construída na GPU a cada quadro pelo `FluidFieldFlow` (sem
  * mudança de autoria: o material na entidade basta). Grade esparsa em blocos de 8³ voxels de ½ espaçamento de partícula, só onde há
@@ -180,14 +198,8 @@ export class FluidField extends Entity<FluidFieldData> implements Resource {
                 count: FIELD_MESH_ARGS_WORDS,
                 upload: 'never',
             },
-            {
-                id: 'lightMap',
-                role: 'storage-rw',
-                schema: FieldWordSchema,
-                count: FIELD_LIGHT_MAPS * FIELD_LIGHT_RES * FIELD_LIGHT_RES * FIELD_LIGHT_WORDS,
-                upload: 'never',
-                allocation: 'onDemand',
-            },
+            // O mapa da luz pela água é uma vista de meio do atlas das vistas da luz da cena (spec 042, R17): o reservatório dele
+            // é declarado em `shadowMediumViews` e alocado no `LightViewAtlas`.
             // O estado entre quadros (T060f; constituição VII), canais temporais da spec 037: o nível da superfície e o
             // volume somado (`state`), e a película de água nos sólidos (`film`: a tabela que o passo lê do anterior e
             // escreve no quadro; a do quadro vai ao `data`, que quem sombreia lê).
@@ -196,6 +208,27 @@ export class FluidField extends Entity<FluidFieldData> implements Resource {
                 ...wordBuffer('film', FIELD_FILM_SLICE_WORDS * 4),
                 history: { depth: 2 },
                 allocation: 'onDemand',
+            },
+        ];
+    }
+
+    /**
+     * A vista de meio em intervalos do campo no atlas das vistas da luz da cena (spec 042, R17): o mapa da luz pela água — por
+     * texel, a entrada e a saída da água em duas camadas e o Fresnel —, um mapa de `FIELD_LIGHT_RES`² por luz direcional
+     * (até `FIELD_LIGHT_MAPS`: as que o atlas dá à vista, `LightViewAtlas.mediumLights`), refeito a cada quadro pela marcha do campo. O descritor (`intervals`) é declarado pelo
+     * `LightViewAtlas` e alocado nele quando há fluido na cena.
+     */
+    shadowMediumViews(): readonly Omit<ShadowMediumView, 'owner'>[] {
+        return [
+            {
+                kind: 'mediumIntervals',
+                reservoir: {
+                    pageStride: FIELD_LIGHT_RES,
+                    pages: FIELD_LIGHT_MAPS,
+                    budget: FIELD_LIGHT_MAPS,
+                },
+                descriptors: FIELD_INTERVAL_DESCRIPTORS,
+                directionalLights: FIELD_LIGHT_MAPS,
             },
         ];
     }
@@ -292,6 +325,13 @@ export class FluidField extends Entity<FluidFieldData> implements Resource {
             order: 0,
             pools: [],
             build: () => (this.rawData.volume === 1 ? fieldRayBegin : undefined),
+        },
+        {
+            // O que o corpo da água espalha, para quem transporta luz por raios (a luz global; spec 042, T090).
+            point: rayVolumeScatterPoint,
+            order: 0,
+            pools: [],
+            build: () => (this.rawData.volume === 1 ? fieldRayScatter : undefined),
         },
     ];
 

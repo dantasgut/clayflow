@@ -11,7 +11,7 @@ import { StructSchema } from '../../scene/descriptors/StructSchema';
  *
  * O estágio: os grupos de desenho e as instâncias, o orçamento de páginas desenhadas por quadro entre as vistas
  * (`budget`), o recomeço de todas (`reset`: a série dos retângulos interrompida, os grupos mudados), se os pedidos do
- * quadro anterior valem (senão, a reserva grossa no frustum), as páginas físicas do atlas (`physical`) e a primeira
+ * quadro anterior valem (senão, a reserva grossa), as páginas físicas do atlas (`physical`) e a primeira
  * palavra delas (`pagesBase`), as páginas virtuais de uma faixa (`entries`) e os retângulos por vista na série deles
  * (`rectStride`).
  *
@@ -170,20 +170,15 @@ export function shadowViewSlots(
 /**
  * Pedidos de páginas (spec 013: todas as vistas vivas num passe): o slot da câmera no pool das matrizes; as vistas de
  * sombra pelo índice da faixa — `viewSpan` (o maior índice vivo mais um), `liveMask` (um bit por vista viva) e
- * `views0`–`views3` (o slot do referencial de cada uma no pool `ShadowMatrix`); e as palavras dos pedidos de uma faixa
- * (`stripWords`: o que o esvaziamento percorre por vista).
+ * `views0`–`views3` (o slot do referencial de cada uma no pool `ShadowMatrix`).
  */
 export const ShadowRequestParamsSchema = new StructSchema(
     'ShadowRequestParams',
     {
-        cameraSlot: FieldType.u32,
         viewSpan: FieldType.u32,
         liveMask: FieldType.u32,
-        stripWords: FieldType.u32,
         faces0: FieldType.u32,
         faces1: FieldType.u32,
-        _pad0: FieldType.u32,
-        _pad1: FieldType.u32,
         views0: FieldType.vec4u,
         views1: FieldType.vec4u,
         views2: FieldType.vec4u,
@@ -207,7 +202,8 @@ export const EffectParamsSchema = new StructSchema(
 
 /**
  * Parâmetros da apresentação (spec 011): operador (`toneOperator`: 0 AgX, 1 ACES, 2 neutro, 3 linear), exposição linear (2^EV),
- * pontilhamento (0/1) e saída (0 padrão, 1 HDR estendido).
+ * pontilhamento (0/1), saída (0 padrão, 1 HDR estendido), exposição automática (0/1; com ela `exposure` leva a
+ * compensação) e a faixa dela em EV.
  */
 export const PresentationParamsSchema = new StructSchema(
     'PresentationParams',
@@ -216,18 +212,22 @@ export const PresentationParamsSchema = new StructSchema(
         exposure: FieldType.f32,
         dither: FieldType.u32,
         output: FieldType.u32,
+        automatic: FieldType.u32,
+        evMin: FieldType.f32,
+        evMax: FieldType.f32,
+        _pad0: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
 
 /**
- * Parâmetros da resolução temporal (spec 034): slot da câmera ativa no pool `CameraMatrices` e o modo (1 temporal,
+ * Parâmetros da resolução temporal (spec 034; a câmera ativa é `active_camera`): o modo (1 temporal,
  * 3 acumulação).
  */
 export const TemporalResolveParamsSchema = new StructSchema(
     'TemporalResolveParams',
     {
-        cameraSlot: FieldType.u32,
+        _pad2: FieldType.u32,
         mode: FieldType.u32,
         _pad0: FieldType.u32,
         _pad1: FieldType.u32,
@@ -251,7 +251,7 @@ export const UiQuadSchema = new StructSchema('UiQuad', {
 });
 
 /**
- * Parâmetros do descarte do desenho principal no quadro (spec 034, T060d): `counts` = (slot da câmera ativa, posições da
+ * Parâmetros do descarte do desenho principal no quadro (spec 034, T060d): `counts` = (0 — a câmera ativa é `active_camera` —, posições da
  * lista de instâncias, grupos, bits — o descarte ligado, a hierarquia do quadro anterior valendo); `hzb` = (lados do
  * nível 0, níveis, 0).
  */

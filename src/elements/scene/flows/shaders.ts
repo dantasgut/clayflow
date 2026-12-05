@@ -4,6 +4,8 @@ import { wgslResource, type WgslResourceType } from '../../../scene/shaders/Wgsl
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
     camera,
+    constants,
+    sampling,
     finite,
     linalg,
     mat,
@@ -15,9 +17,11 @@ import {
     shadowVirtual,
 } from '../../gpu/shaders/math';
 import {
+    activeCameraResource,
     cameraMatricesWriteResource,
     cameraParamsResource,
     camerasResource,
+    timeResource,
     lightsResource,
     previousWorldsWriteResource,
     shadowMapsResource,
@@ -43,7 +47,7 @@ import shadowMatrixEyeSource from '../../gpu/wgsl/kernels/shadow_matrix_eye.wgsl
 import shadowMatrixOriginSource from '../../gpu/wgsl/kernels/shadow_matrix_origin.wgsl?raw';
 import { Camera } from '../Camera';
 import { Light } from '../Light';
-import { ShadowAtlas } from '../ShadowAtlas';
+import { LightViewAtlas } from '../LightViewAtlas';
 import { ShadowMap } from '../ShadowMap';
 import {
     CameraComposeParamsSchema,
@@ -172,9 +176,9 @@ export const shadowMatrixResources = Object.freeze({
     cameras: poolRead('shadow_cameras', { schema: Camera.matricesSchema, array: true }),
     /** As faixas e o reservatório do atlas único (spec 013): a base da vista de cada mapa. */
     atlas: wgslResource({
-        name: 'shadow_atlas_params',
+        name: 'light_view_atlas_params',
         binding: { uniform: true },
-        type: { schema: ShadowAtlas.schema },
+        type: { schema: LightViewAtlas.schema },
         frequency: 'stage',
         provider: { slot: 'atlas', descriptor: 'params' },
     }),
@@ -272,6 +276,7 @@ export const transformComposeFn = wgslModule({
         worldsWriteResource,
         transformResources.fnPairs,
         transformResources.fnGroup,
+        timeResource,
     ],
     structs: [
         Transform.schema,
@@ -305,6 +310,7 @@ export const cameraCompose = wgslModule({
     source: cameraComposeSource,
     requires: [
         camera,
+        sampling,
         xformProjective,
         WORKGROUP_SIZE.module,
         cameraParamsResource,
@@ -356,6 +362,7 @@ export const cameraComposeFn = wgslModule({
         worldsResource,
         cameraResources.fnList,
         cameraResources.fnGroup,
+        timeResource,
     ],
     structs: [
         Camera.schema,
@@ -394,6 +401,9 @@ const shadowMatrixCommon = wgslModule({
     requires: [
         shadowVirtual,
         WORKGROUP_SIZE.module,
+        constants,
+        sampling,
+        timeResource,
         lightsResource,
         shadowMapsResource,
         shadowMatrixResources.current,
@@ -407,7 +417,7 @@ const shadowMatrixCommon = wgslModule({
         Light.schema,
         ShadowMap.schema,
         ShadowMap.matrixSchema,
-        ShadowAtlas.schema,
+        LightViewAtlas.schema,
         ShadowRecordSchema,
         ShadowMatrixInstanceSchema,
         ShadowMatrixParamsSchema,
@@ -422,7 +432,12 @@ export const shadowMatrix = {
     camera: wgslModule({
         name: 'shadow_matrix_eye',
         source: shadowMatrixEyeSource,
-        requires: [shadowMatrixCommon, shadowMatrixResources.cameras],
+        requires: [
+            activeCameraResource,
+            cameraParamsResource,
+            shadowMatrixCommon,
+            shadowMatrixResources.cameras,
+        ],
         structs: [Camera.matricesSchema],
     }),
     origin: wgslModule({

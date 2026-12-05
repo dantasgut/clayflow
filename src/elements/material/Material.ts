@@ -41,11 +41,16 @@ export abstract class Material<TData extends object = Record<string, unknown>>
     }
 
     /**
-     * Projeta sombra? Padrão: só triângulos (linhas e sprites não projetam). Atribuir antes de inserir na cena: a
-     * escolha entra nos grupos de desenho na inserção.
+     * Projeta sombra? Padrão: os triângulos e os sprites (spec 042, FR-003b: tudo o que tapa luz a tapa); as linhas
+     * não. Vale para todo método de sombra — as páginas do mapa de sombra e os raios de sombra —: o material que não
+     * projeta continua visível aos raios de reflexo e de refração. Atribuir antes de inserir na cena: a escolha entra
+     * nos grupos de desenho e na instância da estrutura de raios na inserção.
      */
     get castsShadow(): boolean {
-        return this.castsShadowOverride ?? this.topology === 'triangle-list';
+        return (
+            this.castsShadowOverride
+            ?? (this.topology === 'triangle-list' || this.topology === 'point-list')
+        );
     }
 
     /** Define se o material projeta sombra (vale sobre o padrão da topologia). */

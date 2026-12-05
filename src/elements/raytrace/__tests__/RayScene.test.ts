@@ -157,18 +157,31 @@ describe('RayScene e RaySceneFlow (spec 033, T007)', () => {
         expect(s.createdWhileRecording()).toBe(0);
     });
 
-    it('a malha desenhada como sprites pelo material não entra como triângulos', async () => {
-        // Arrange: a caixa de triângulos e uma esfera cujo material a desenha como sprites (os vértices).
+    it('a malha desenhada como sprites entra como esferas (uma por vértice) quando projeta sombra, e fica de fora quando não (spec 042, T084)', async () => {
+        // Arrange: a caixa de triângulos e uma esfera cujo material a desenha como sprites (os vértices), sem sombra.
         const s = await sceneWith(1);
+        const silent = new PointSpriteMaterial({ radius: 0.03 });
+        silent.castsShadow = false;
         s.scene.world.insert(
             new SphereGeometry({ radius: 0.25 })
-                .add(new PointSpriteMaterial({ radius: 0.03 }))
+                .add(silent)
                 .add(new Transform({ position: [0, 2, 0, 1] })),
         );
         // Act
         s.step();
-        // Assert: só a caixa — a esfera de sprites não é uma bola para os raios.
+        // Assert: só a caixa — a esfera de sprites sem sombra não existe para os raios.
         expect(s.flow().lastFrame).toMatchObject({ built: 1, instances: 1 });
+        // A que projeta sombra: uma hierarquia de esferas e uma instância a mais (nunca como triângulos).
+        const casting = new PointSpriteMaterial({ radius: 0.03 });
+        casting.castsShadow = true;
+        s.scene.world.insert(
+            new SphereGeometry({ radius: 0.25 })
+                .add(casting)
+                .add(new Transform({ position: [0, 3, 0, 1] })),
+        );
+        s.step();
+        s.step();
+        expect(s.flow().lastFrame.instances).toBe(2);
     });
 
     it('sem RayScene na cena o estágio não grava nada', async () => {
@@ -240,5 +253,45 @@ describe('RayScene e RaySceneFlow (spec 033, T007)', () => {
             expect(source).not.toContain('fwidth');
         }
         expect(composeWgsl(giProbeTrace).spec.source).not.toMatch(/\bmaterial_fn_/);
+    });
+
+    it('as instâncias cujo material pode emitir são contadas e vêm primeiro (spec 042, T033)', async () => {
+        // Arrange: uma caixa só com as constantes, uma com função difusa e uma com função que declara a emissão.
+        const s = await renderScene();
+        s.scene.flows.register((ctx) => new RaySceneFlow(ctx), {
+            type: 'rayScene',
+            phase: 'transform',
+        });
+        const rayScene = new RayScene();
+        s.scene.world.insert(rayScene);
+        const fn = (body: string, lobes: readonly ('diffuse' | 'emission')[]): MaterialFunction =>
+            new MaterialFunction({
+                code: `fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) -> Closure {\n    ${body}\n}`,
+                lobes,
+            });
+        const box = (): BoxGeometry => new BoxGeometry();
+        s.scene.world.insert(box().add(new StandardMaterial()).add(new Transform()));
+        s.scene.world.insert(
+            box()
+                .add(new StandardMaterial())
+                .add(new Transform())
+                .add(fn('return closure_diffuse(m.albedo.rgb, 0.0);', ['diffuse'])),
+        );
+        s.scene.world.insert(
+            box()
+                .add(new StandardMaterial())
+                .add(new Transform())
+                .add(
+                    fn(
+                        'return closure_add(closure_diffuse(m.albedo.rgb, 0.0), closure_emission(vec3f(2.0), 1.0));',
+                        ['diffuse', 'emission'],
+                    ),
+                ),
+        );
+        // Act
+        s.step();
+        // Assert: três instâncias, uma só de material que pode emitir.
+        expect(rayScene.data.instanceCount).toBe(3);
+        expect(rayScene.data.emitterCount).toBe(1);
     });
 });

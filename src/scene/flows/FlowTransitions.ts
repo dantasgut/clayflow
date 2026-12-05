@@ -25,6 +25,11 @@ import type { EntityId } from '../world/EntityId';
  *   escritas por quadro de uniforms privados (parâmetros por passo, contagens). Entregue só a quem o declara.
  * - `frameRecorded`: o quadro em que o Flow gravou foi enviado — entregue só aos Flows cuja tabela declara o evento
  *   (ex.: um estágio reativo que volta a "limpo" depois de gravar o trabalho pendente).
+ * - `timerElapsed`: a espera pedida numa transição (`ctx.timer(quadros)`) venceu, pelo relógio da cena (`Time.frame`).
+ *   Uma espera por Flow; entregue só com os slots resolvidos (perdida com o Flow pendente: `slotsResolved` é o
+ *   momento de pedir de novo). Nenhum Flow conta quadros por conta própria.
+ * - `readDelivered`: a leitura de volta pedida numa transição (`ctx.read(recurso, descritor)`) chegou — o registro
+ *   desempacotado, ou `undefined` sem valor (recurso fora da cena, device perdido). Entregue como `timerElapsed`.
  */
 export type FlowEvent =
     | {
@@ -116,6 +121,22 @@ export type FlowEvent =
     | {
           /** Quadro enviado (opt-in). */
           readonly type: 'frameRecorded';
+      }
+    | {
+          /** A espera pedida com `ctx.timer` venceu. */
+          readonly type: 'timerElapsed';
+      }
+    | {
+          /** A leitura de volta pedida com `ctx.read` chegou. */
+          readonly type: 'readDelivered';
+          /** O Resource lido. */
+          readonly resource: Resource;
+          /** Id do descritor lido. */
+          readonly descId: string;
+          /** O registro desempacotado pelo schema, ou `undefined` sem valor. */
+          readonly record: Record<string, unknown> | undefined;
+          /** A marca dada no pedido (`ctx.read(…, tag)`): a que o pedido se referia, com mais de uma leitura em voo. */
+          readonly tag: unknown;
       };
 
 /** Nome de um evento de Flow. */
@@ -126,15 +147,19 @@ export type FlowEventOf<E extends FlowEventName> = Extract<FlowEvent, { readonly
 
 /**
  * Destino de uma transição: `'ignore'` (o evento é esperado e não muda nada) ou o próximo estado, com um passo
- * opcional `run` — onde o Flow recria recursos **privados** e os religa (`ctx.bind`), nunca no `dispatch`.
+ * opcional `run` — onde o Flow recria recursos **privados** e os religa (`ctx.bind`), nunca no `dispatch`. Sem `to`, o
+ * estado fica (uma entrada de `'*'` que vale para vários estados). Transição condicional: `route` decide o destino
+ * pelo evento (depois do `run`; vence o `to`).
  */
 export type FlowTransition<S extends string, C> =
     | 'ignore'
     | {
-          /** Próximo estado do algoritmo. */
-          readonly to: S;
+          /** Próximo estado do algoritmo (ausente: o mesmo). */
+          readonly to?: S;
           /** Passo da transição (sintaxe de método: o contexto é bivariante, como o `dispatch`). */
           run?(event: FlowEvent, ctx: C): void;
+          /** O destino decidido pelo evento (transição condicional). */
+          route?(event: FlowEvent, ctx: C): S;
       };
 
 /**
@@ -193,5 +218,5 @@ export function applyTransition<S extends string, C>(
     if (transition === undefined) throw new FlowTransitionError(flowType, state, event.type);
     if (transition === 'ignore') return state;
     transition.run?.(event, ctx);
-    return transition.to;
+    return transition.route?.(event, ctx) ?? transition.to ?? state;
 }

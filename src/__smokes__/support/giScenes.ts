@@ -6,6 +6,7 @@
 import {
     Application,
     BoxGeometry,
+    SphereGeometry,
     compileSetGraph,
     graphArgument,
     GraphGeometry,
@@ -21,6 +22,9 @@ import {
     createScene,
     DirectionalLight,
     MaterialFunction,
+    PointLight,
+    RectLight,
+    SpotLight,
     StandardMaterial,
     Transform,
     type AntialiasingMode,
@@ -54,11 +58,42 @@ export interface Slab {
     readonly emission?: Vec3;
 }
 
+/** Uma luz local da cena das medidas. */
+export type GiLamp =
+    | { readonly kind: 'point'; readonly position: Vec3; readonly intensity: number }
+    | {
+          readonly kind: 'spot';
+          readonly position: Vec3;
+          readonly direction: Vec3;
+          readonly intensity: number;
+          readonly innerCone: number;
+          readonly outerCone: number;
+      };
+
 /** Cena das medidas: placas, o sol (direção de propagação e iluminância) e a câmera. */
 export interface GiScene {
     readonly slabs: readonly Slab[];
     /** O sol (direção de propagação e iluminância); sem ele, a cena só tem as placas emissoras. */
     readonly sun?: { readonly direction: Vec3; readonly illuminance: number };
+    /** Um painel de luz (luz de área retangular, com sombra): o centro, para onde emite, o eixo da largura e a luminância. */
+    readonly panel?: {
+        readonly center: Vec3;
+        readonly direction: Vec3;
+        readonly right: Vec3;
+        readonly size: readonly [number, number];
+        readonly luminance: Vec3;
+        /** Aparece nos raios que a atingem (padrão `true`). */
+        readonly visible?: boolean;
+    };
+    /** Luzes locais com sombra: a pontual e a de foco (candela; os cones em radianos). */
+    readonly lamps?: readonly GiLamp[];
+    /** Uma esfera de material emissor, sem luz declarada (spec 042, T027): o id da região, o centro, o raio e a radiância. */
+    readonly glow?: {
+        readonly id: number;
+        readonly center: Vec3;
+        readonly radius: number;
+        readonly emission: Vec3;
+    };
     readonly camera: { readonly position: Vec3; readonly target: Vec3; readonly fovY: number };
     /** Regiões medidas (id → nome). */
     readonly regions: ReadonlyMap<number, string>;
@@ -126,6 +161,74 @@ export function emissiveCornell(): GiScene {
                 color: [0, 0, 0],
                 emission: [40, 38, 34],
             },
+        ],
+        camera: CORNELL_CAMERA,
+        probeCenter: [0, 1, 0],
+        regions: CORNELL_REGIONS,
+    };
+}
+
+/**
+ * Caixa de Cornell sem sol e sem luz declarada, iluminada por uma esfera de 8 cm de raio de material emissor (spec 042,
+ * T027): a fonte pequena, que os raios só acham por acaso. Dois retalhos brancos no chão (5 mm de altura) medem a
+ * sombra dela: um atrás do bloco baixo, de onde a esfera não se vê (o ponto dela mais alto ainda fica atrás do topo do
+ * bloco), e outro do lado oposto, à vista dela.
+ */
+export function glowCornell(): GiScene {
+    return {
+        slabs: [
+            ...cornellSlabs(),
+            { id: 9, min: [0.87, 0, 0.55], max: [0.99, 0.005, 0.85], color: WHITE },
+            { id: 10, min: [-0.35, 0, 0.55], max: [-0.1, 0.005, 0.85], color: WHITE },
+        ],
+        glow: { id: 8, center: [0, 1.5, 0], radius: 0.08, emission: [120, 114, 102] },
+        camera: CORNELL_CAMERA,
+        probeCenter: [0, 1, 0],
+        // As regiões da caixa e o retalho do chão à vista da esfera; o da sombra (região 9) é medido contra ele.
+        regions: new Map<number, string>([...CORNELL_REGIONS, [10, 'chão iluminado']]),
+    };
+}
+
+/**
+ * Caixa de Cornell sem sol, iluminada por uma luz de área de 1,2 m sob o teto (spec 042): um painel declarado como luz,
+ * não como material emissor, grande diante das distâncias da caixa — pelo centro dele a luz nas paredes e nos blocos
+ * sai diferente da amostrada pela área.
+ */
+export function panelCornell(): GiScene {
+    return {
+        slabs: cornellSlabs(),
+        panel: {
+            center: [0, 1.9, 0],
+            direction: [0, -1, 0],
+            right: [1, 0, 0],
+            size: [1.2, 1.2],
+            luminance: [8, 7.6, 6.8],
+        },
+        camera: CORNELL_CAMERA,
+        probeCenter: [0, 1, 0],
+        regions: CORNELL_REGIONS,
+    };
+}
+
+/**
+ * Caixa de Cornell sem sol, iluminada por uma luz local com sombra sob o teto (spec 042, T082): a sombra dos blocos
+ * entra na luz rebatida pelos raios de sombra dos acertos.
+ */
+export function lampCornell(kind: GiLamp['kind']): GiScene {
+    const position: Vec3 = [0.2, 1.8, 0.1];
+    return {
+        slabs: cornellSlabs(),
+        lamps: [
+            kind === 'point'
+                ? { kind, position, intensity: 30 }
+                : {
+                      kind,
+                      position,
+                      direction: [-0.15, -1, -0.1],
+                      intensity: 40,
+                      innerCone: 0.6,
+                      outerCone: 0.95,
+                  },
         ],
         camera: CORNELL_CAMERA,
         probeCenter: [0, 1, 0],
@@ -311,6 +414,14 @@ export function buildGiScene(
         if (diffuseFn || s.emission !== undefined) e.add(diffuseFunction(s.emission));
         app.world.insert(e);
     }
+    const glow = scene.glow;
+    if (glow !== undefined)
+        app.world.insert(
+            new SphereGeometry({ radius: glow.radius })
+                .add(new StandardMaterial({ albedo: [0, 0, 0, 1], roughness: 1 }))
+                .add(new Transform({ position: [...glow.center, 1] }))
+                .add(diffuseFunction(glow.emission)),
+        );
     const sun =
         scene.sun === undefined
             ? undefined
@@ -321,6 +432,42 @@ export function buildGiScene(
                   shadow: { size: [2048, 2048] },
               });
     if (sun !== undefined) app.world.insert(sun);
+    for (const lamp of scene.lamps ?? [])
+        app.world.insert(
+            lamp.kind === 'point'
+                ? new PointLight({
+                      position: [...lamp.position, 1],
+                      intensity: lamp.intensity,
+                      range: 0,
+                      castShadow: true,
+                  })
+                : new SpotLight({
+                      position: [...lamp.position, 1],
+                      direction: [...lamp.direction, 0],
+                      intensity: lamp.intensity,
+                      range: 0,
+                      innerCone: lamp.innerCone,
+                      outerCone: lamp.outerCone,
+                      castShadow: true,
+                  }),
+        );
+    const panel = scene.panel;
+    if (panel !== undefined) {
+        // A luminância é a cor (pela maior componente) vezes a intensidade.
+        const peak = Math.max(...panel.luminance);
+        app.world.insert(
+            new RectLight({
+                position: [...panel.center, 1],
+                direction: [...panel.direction, 0],
+                right: [...panel.right],
+                size: [...panel.size],
+                color: [...panel.luminance.map((v) => v / peak), 1],
+                intensity: peak,
+                castShadow: true,
+                visible: panel.visible !== false,
+            }),
+        );
+    }
     if (scene.sky === true && sun !== undefined)
         app.world.insert(new Sky({ sun, sunDisk: false, night: [0, 0, 0] }));
     // Sem o céu, o ambiente da referência é preto: o hemisfério dos estágios padrão (que, com a iluminação global, fica
@@ -347,6 +494,13 @@ export function pathTracedScene(scene: GiScene): { scene: PtScene; camera: PtCam
                 ? { albedo: s.color }
                 : { albedo: s.color, emission: s.emission },
     }));
+    const glow = scene.glow;
+    if (glow !== undefined)
+        objects.push({
+            id: glow.id,
+            shape: { kind: 'sphere', center: glow.center, radius: glow.radius },
+            material: { albedo: [0, 0, 0], emission: glow.emission, sampledEmission: true },
+        });
     const sun = scene.sun;
     const direction =
         sun === undefined
@@ -360,7 +514,7 @@ export function pathTracedScene(scene: GiScene): { scene: PtScene; camera: PtCam
         scene.sky === true && toSun !== undefined
             ? sunTransmittance(atm, SKY_ALTITUDE, toSun)
             : [1, 1, 1];
-    const lights: PtScene['lights'] =
+    const lights: NonNullable<PtScene['lights']>[number][] =
         sun === undefined || direction === undefined
             ? []
             : [
@@ -372,6 +526,36 @@ export function pathTracedScene(scene: GiScene): { scene: PtScene; camera: PtCam
               ];
     const skyTable =
         scene.sky === true && toSun !== undefined ? skyTableOf(toSun, sun!.illuminance) : undefined;
+    for (const lamp of scene.lamps ?? []) {
+        const intensity: Vec3 = [lamp.intensity, lamp.intensity, lamp.intensity];
+        lights.push(
+            lamp.kind === 'point'
+                ? { kind: 'point', position: lamp.position, intensity }
+                : {
+                      kind: 'spot',
+                      position: lamp.position,
+                      direction: lamp.direction,
+                      intensity,
+                      innerCone: lamp.innerCone,
+                      outerCone: lamp.outerCone,
+                  },
+        );
+    }
+    const panel = scene.panel;
+    if (panel !== undefined)
+        lights.push({
+            kind: 'area',
+            source: {
+                shape: 'rect',
+                center: panel.center,
+                normal: panel.direction,
+                axis: panel.right,
+                a: panel.size[0] / 2,
+                b: panel.size[1] / 2,
+            },
+            radiance: panel.luminance,
+            visible: panel.visible !== false,
+        });
     return {
         scene: { objects, lights, ...(skyTable !== undefined ? { skyTable } : {}) },
         camera: {

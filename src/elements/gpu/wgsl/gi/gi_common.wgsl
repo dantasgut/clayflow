@@ -16,45 +16,23 @@ const GI_PROBE_ACTIVE: f32 = 0.0;
 const GI_PROBE_INSIDE: f32 = 1.0;
 const GI_PROBE_NEW: f32 = 2.0;
 
-fn gi_sign_not_zero(v: vec2f) -> vec2f {
-    return select(vec2f(-1.0), vec2f(1.0), v >= vec2f(0.0));
-}
-
-/** Direção unitária → [-1, 1]² (octaedro). */
-fn gi_oct_encode(n: vec3f) -> vec2f {
-    let l1 = abs(n.x) + abs(n.y) + abs(n.z);
-    var p = n.xy / l1;
-    if (n.z < 0.0) { p = (1.0 - abs(p.yx)) * gi_sign_not_zero(p); }
-    return p;
-}
-
 /**
  * Normal unitária num número de ponto flutuante exato (12 bits por eixo da octaédrica, + 1: nunca 0): o `w` livre da
  * textura das sondas de tela leva a normal delas (uma leitura a menos por sonda no desenho).
  */
 fn gi_normal_pack(n: vec3f) -> f32 {
-    let q = vec2u(round(clamp(gi_oct_encode(n) * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * 4095.0));
+    let q = vec2u(round(clamp(oct_encode(n) * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * 4095.0));
     return f32(1u + q.x * 4096u + q.y);
 }
 
 fn gi_normal_unpack(w: f32) -> vec3f {
     let v = u32(w) - 1u;
-    return gi_oct_decode(vec2f(f32(v / 4096u), f32(v % 4096u)) / 4095.0 * 2.0 - 1.0);
-}
-
-/** [-1, 1]² → direção unitária. */
-fn gi_oct_decode(p: vec2f) -> vec3f {
-    var n = vec3f(p, 1.0 - abs(p.x) - abs(p.y));
-    if (n.z < 0.0) {
-        let xy = (1.0 - abs(n.yx)) * gi_sign_not_zero(n.xy);
-        n = vec3f(xy, n.z);
-    }
-    return normalize(n);
+    return oct_decode(vec2f(f32(v / 4096u), f32(v % 4096u)) / 4095.0 * 2.0 - 1.0);
 }
 
 /** Direção do centro do texel (i, j) de um mapa de `size` × `size`. */
 fn gi_texel_dir(texel: vec2u, size: u32) -> vec3f {
-    return gi_oct_decode((vec2f(texel) + 0.5) / f32(size) * 2.0 - 1.0);
+    return oct_decode((vec2f(texel) + 0.5) / f32(size) * 2.0 - 1.0);
 }
 
 /** Sondas por cascata. */
@@ -135,7 +113,7 @@ fn gi_atlas_tile(index: u32, texels: u32) -> vec2u {
 
 /** uv no atlas de `atlas_size` para a direção `dir` no mapa da sonda. */
 fn gi_atlas_uv(index: u32, dir: vec3f, texels: u32, atlas_size: vec2f) -> vec2f {
-    let o = gi_oct_encode(normalize(dir)) * 0.5 + 0.5;
+    let o = oct_encode(normalize(dir)) * 0.5 + 0.5;
     let tex = vec2f(gi_atlas_tile(index, texels)) + 1.0 + o * f32(texels);
     return tex / atlas_size;
 }
@@ -158,12 +136,124 @@ fn gi_wave_cache_first() -> u32 {
 }
 
 /**
+ * Primeiro índice da onda dos pontos de luz do quadro (spec 042, R9): depois dos raios do cache (com ele ligado).
+ * `gi.counts.y` pontos no quadro: os sorteados nas superfícies emissoras e, por último, os `gi.counts.w` de luz
+ * refletida.
+ */
+fn gi_wave_emitter_first() -> u32 {
+    return gi_wave_cache_first() + select(0u, gi.cache.y * gi.cache.z, gi.cache.w != 0u);
+}
+
+/**
+ * A marca da cena mudando em `gi.counts.z` (`gi_change_main`): os quadros da resposta ficam abaixo dela.
+ */
+const GI_CHANGE_SCENE: u32 = 0x10000u;
+
+/**
+ * As sondas de tela lançam de novo os raios guardados (a cena mudou há poucos quadros: um objeto pode ter entrado ou
+ * saído do caminho deles) em vez de recalcular a luz onde bateram.
+ */
+fn gi_kept_retrace() -> bool {
+    return (gi.counts.z & GI_CHANGE_SCENE) != 0u;
+}
+
+/**
+ * Primeiro índice da onda dos acertos guardados das sondas de tela (spec 042; `gi_screen_kept`): depois dos pontos das
+ * superfícies emissoras e dos de luz refletida de então. Só nos quadros em que uma luz ou a cena mudou
+ * (`gi.counts.z`): `gi.screen.w` por sonda de tela, as vagas das extras incluídas.
+ */
+fn gi_wave_kept_first() -> u32 {
+    return gi_wave_then_first() + gi_wave_then_count();
+}
+
+/**
+ * Os pontos de luz refletida de então (spec 042, `emitters_then_main`), depois dos pontos de luz do quadro: com uma luz
+ * mudando e a cena parada, os raios do quadro de há um período do rodízio das sondas de tela (`gi.screen1.x`) lançados
+ * de novo das fontes como estão agora — o ponto de luz que um raio guardado escolheu então, com a luz de agora.
+ * `gi.counts.w` pontos.
+ */
+fn gi_wave_then_first() -> u32 {
+    return gi_wave_emitter_first() + gi.counts.y;
+}
+
+fn gi_wave_then_count() -> u32 {
+    return select(0u, gi.counts.w, gi.counts.z != 0u);
+}
+
+fn gi_wave_kept_count() -> u32 {
+    return select(0u, (gi.screen.x * gi.screen.y + gi.screen1.w) * gi.screen.w, gi.counts.z != 0u);
+}
+
+/**
  * Primeiro índice da onda dos raios das sondas de tela (spec 034 T078): uma rodada leva os raios das sondas do mundo do
- * quadro, os do cache (com ele ligado) e, por último, os das de tela — as vagas das sondas extras vazias no quadro ficam
- * no fim, acima dos registros gravados: abaixo deles todo índice é gravado na rodada (a separação por classe lê todos).
+ * quadro, os do cache (com ele ligado), os pontos das superfícies emissoras, os acertos guardados das sondas de tela
+ * (com uma luz mudando) e, por último, os raios das de tela — as vagas das sondas extras vazias no quadro ficam no fim,
+ * acima dos registros gravados: abaixo deles todo índice é gravado na rodada (a separação por classe lê todos).
  */
 fn gi_wave_screen_first() -> u32 {
-    return gi_wave_cache_first() + select(0u, gi.cache.y * gi.cache.z, gi.cache.w != 0u);
+    return gi_wave_kept_first() + gi_wave_kept_count();
+}
+
+/**
+ * vec4f por raio da onda em `gi_wave_light`: a luz direta no acerto (w: 1 com translúcido), os fatores da frente e do
+ * verso, a luz das fontes espalhada no trecho (w: o albedo do meio), a irradiância dos pontos de luz na origem do raio
+ * (spec 042, R9: só os raios das sondas de tela e do cache, que juntam a luz de uma superfície) e o ponto de luz
+ * refletida escolhido nela (x: o índice dele + 1, 0 sem; y: o que multiplica a contribuição dele).
+ */
+const GI_WAVE_LIGHT_WORDS: u32 = 6u;
+
+/**
+ * vec4f por raio da onda em `gi_wave_scatter` (`gi_wave_scatter.wgsl`): a origem e a direção do trecho; o comprimento
+ * dele, a normal da origem que junta a luz das superfícies emissoras e a marca dela; no acerto guardado, o ponto de
+ * luz refletida escolhido então (x: o índice + 1) e o que multiplicava a contribuição dele (y).
+ */
+const GI_WAVE_SCATTER_WORDS: u32 = 3u;
+
+/** Os pontos das superfícies emissoras na onda da iluminação global (o que `emitters_build` e `emitters_light` pedem). */
+fn emitter_points_first() -> u32 {
+    return gi_wave_emitter_first();
+}
+
+fn emitter_points_count() -> u32 {
+    return gi.counts.y;
+}
+
+/**
+ * Dos pontos, os de luz refletida (os últimos; spec 042, `emitters_reflected_main`), as luzes do pool que os lançam e o
+ * alcance dos raios delas.
+ */
+fn emitter_points_reflected() -> u32 {
+    return gi.counts.w;
+}
+
+fn emitter_points_lights() -> u32 {
+    return gi.counts.x;
+}
+
+fn emitter_points_reach() -> f32 {
+    return gi.tuning.w;
+}
+
+/** Os pontos de luz refletida de então: o primeiro índice, quantos e de há quantos quadros são os raios deles. */
+fn emitter_then_first() -> u32 {
+    return gi_wave_then_first();
+}
+
+fn emitter_then_count() -> u32 {
+    return gi_wave_then_count();
+}
+
+fn emitter_then_age() -> u32 {
+    return max(gi.screen1.x, 1u);
+}
+
+/** O quadro (o sorteio dos pontos) e o tempo simulado (o material no ponto). */
+fn emitter_points_frame() -> u32 {
+    return gi.rays.y;
+}
+
+fn emitter_points_time() -> f32 {
+    return gi.extra.w;
 }
 
 /** Direção do raio `k` da sonda neste quadro (a espiral girada pela rotação do quadro). */

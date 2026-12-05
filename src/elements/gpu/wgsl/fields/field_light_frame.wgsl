@@ -1,5 +1,8 @@
 // O referencial de uma luz direcional sobre a caixa do campo e o mapa da luz pela água de cada luz (spec 039 refeita).
-// Requer: NONE, LIGHT_LIMIT, fields, lights.
+// Requer: NONE, fields, lights.
+
+/** Mapas da luz no máximo (os lugares de `fluid_field.lightSlots`). */
+const FIELD_LIGHT_SLOTS: u32 = 4u;
 
 /** Palavras por texel do mapa da luz: as camadas (entrada e saída de duas) e o Fresnel, os corpos. */
 const FIELD_LIGHT_WORDS: u32 = 8u;
@@ -60,22 +63,21 @@ fn field_light_origin(f: FieldLightFrame, uv: vec2f) -> vec3f {
     return f.origin + f.u * (uv.x * f.size.x) + f.v * (uv.y * f.size.y);
 }
 
-/** O slot da `k`-ésima luz direcional do pool (`NONE` sem ela). */
+/**
+ * O slot no pool da luz do mapa `k` (`NONE` sem ela): as luzes direcionais que o atlas das vistas da luz deu à vista de meio do
+ * campo, na ordem de entrada na cena (`fluid_field.lightSlots`; spec 042) — a água não escolhe luz por conta própria.
+ */
 fn field_light_slot(k: u32) -> u32 {
-    var seen = 0u;
-    let count = min(arrayLength(&lights), LIGHT_LIMIT);
-    for (var i = 0u; i < count; i++) {
-        if (lights[i].kind != 0u || all(lights[i].color.rgb * lights[i].intensity <= vec3f(0.0))) { continue; }
-        if (seen == k) { return i; }
-        seen += 1u;
-    }
-    return NONE;
+    if (k >= min(fluid_field.lights.z, FIELD_LIGHT_SLOTS)) { return NONE; }
+    let light = fluid_field.lightSlots[k];
+    if (light >= arrayLength(&lights) || lights[light].kind != 0u) { return NONE; }
+    return light;
 }
 
-/** O mapa da luz do slot `light` (`NONE`: a luz não tem mapa — não é direcional ou passa das que têm). */
+/** O mapa da luz do slot `light` (`NONE`: a luz não tem mapa — não é direcional ou não é das que o atlas deu). */
 fn field_light_map_of(light: u32) -> u32 {
-    if (light >= arrayLength(&lights) || lights[light].kind != 0u) { return NONE; }
-    for (var k = 0u; k < fluid_field.lights.z; k++) {
+    if (light == NONE) { return NONE; }
+    for (var k = 0u; k < FIELD_LIGHT_SLOTS; k++) {
         if (field_light_slot(k) == light) { return k; }
     }
     return NONE;

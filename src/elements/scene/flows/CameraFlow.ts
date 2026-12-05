@@ -24,7 +24,7 @@ import { CameraFunction } from '../../extension/CameraFunction';
 import type { World } from '../../../scene/world/World';
 import { Camera } from '../Camera';
 import { Transform } from '../Transform';
-import { pixelJitter, TemporalAntialiasing } from '../TemporalAntialiasing';
+import { TemporalAntialiasing } from '../TemporalAntialiasing';
 import {
     CameraComposeParamsSchema,
     CameraFnEntrySchema,
@@ -108,7 +108,14 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
      */
     private readonly work: CameraWork;
     private count = 0;
-    private written = '';
+    /** Os parâmetros do estágio (a lista, a tela, a sequência da amostra) esperam escrita: só os eventos os marcam. */
+    private paramsDirty = true;
+    /** O trecho e a razão do canvas dos grupos de função esperam escrita (a lista refeita ou a tela mudou). */
+    private groupsDirty = true;
+    /** O slot de cada câmera no uniform dela (`Camera.view`) espera escrita: as câmeras ou os pools mudaram. */
+    private viewsDirty = true;
+    /** O cancelamento da escuta do antisserrilhado da cena. */
+    private readonly offAntialiasing: () => void;
     /** Pipelines das `CameraFunction` presentes (um por código). */
     private readonly fnPipelines = new ExtensionPipelines<CameraFunction>();
     private fnDirty = false;
@@ -119,12 +126,6 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
     }[] = [];
     private fnCapacity = MIN_FN_CAMERAS;
     private readonly fnGroupUniforms: PerStepUniforms;
-    /** Quadros gravados (índice da sequência do deslocamento da amostra; conta quadros de imagem, não passos). */
-    private frame = 0;
-    /** Deslocamento do quadro (NDC xy, pixels zw). */
-    private jitter: readonly [number, number, number, number] = [0, 0, 0, 0];
-    /** Câmeras com `cut` ligado já enviado num quadro (desligado no seguinte). */
-    private readonly cutSent = new Set<Camera>();
 
     constructor(ctx: FlowContext) {
         super();
@@ -172,10 +173,17 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
             antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
             work: slot.work(() => work),
         };
+        // O antisserrilhado da cena foi enviado (o modo ou a sequência mudou): os parâmetros do estágio são reescritos.
+        this.offAntialiasing = ctx.events.on('resourceReady', (e) => {
+            if (e.payload.resource instanceof TemporalAntialiasing) this.paramsDirty = true;
+        });
         const fnChanged = {
             to: 'idle' as const,
             run: (): void => {
                 this.fnDirty = true;
+                this.paramsDirty = true;
+                this.groupsDirty = true;
+                this.viewsDirty = true;
             },
         };
         this.transitions = {
@@ -185,6 +193,9 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
                     run: (_e, c) => {
                         this.requireTransform(c.bound.slots.cameras.entries.map((e) => e.entityId));
                         this.fnDirty = true;
+                        this.paramsDirty = true;
+                        this.groupsDirty = true;
+                        this.viewsDirty = true;
                     },
                 },
                 slotLost: fnChanged,
@@ -193,8 +204,10 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
                     to: 'idle',
                     run: (e, c) => {
                         if (e.type !== 'pipelinesCompiled' || e.pipeline === undefined) return;
-                        if (this.fnPipelines.compiled(e.pipeline, c).length > 0)
+                        if (this.fnPipelines.compiled(e.pipeline, c).length > 0) {
                             this.fnDirty = true;
+                            this.groupsDirty = true;
+                        }
                     },
                 },
                 pipelineRejected: {
@@ -213,22 +226,32 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
                         if (e.type !== 'entitiesChanged') return;
                         if (e.slot === 'cameras') this.requireTransform(e.added);
                         this.fnDirty = true;
+                        this.paramsDirty = true;
+                        this.groupsDirty = true;
+                        this.viewsDirty = true;
                     },
                 },
+                // A tela mudou de tamanho: a razão e o tamanho em pixels dos parâmetros.
+                canvasReconfigured: fnChanged,
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        // O corte recomeça a sequência: a acumulação depois dele usa o prefixo da sequência de baixa
-                        // discrepância, e a imagem não depende de quantos quadros vieram antes (a prontidão).
-                        if (this.clearCuts(c)) this.frame = 0;
-                        this.updateJitter(c);
-                        this.writeParams(c);
-                        this.syncFunctions(c);
-                        this.writeGroups(c);
+                        // Nada por quadro: a sequência da amostra e os quadros desde o corte são da GPU
+                        // (`camera_publish`); aqui só o que um evento marcou.
+                        if (this.fnDirty) this.syncFunctions(c);
+                        if (this.groupsDirty) this.writeGroups(c);
+                        if (this.paramsDirty) this.writeParams(c);
+                        if (this.viewsDirty) this.writeViews(c);
                     },
                 },
             },
         };
+    }
+
+    /** Solta a escuta do antisserrilhado. */
+    override dispose(): void {
+        this.offAntialiasing();
+        super.dispose();
     }
 
     /** Grava a composição das câmeras vivas. */
@@ -315,79 +338,63 @@ export class CameraFlow extends Flow<CameraSlots, 'idle'> {
         this.pools.writeNow(this.work, 'camera_fn_list', data);
     }
 
-    /** Trecho, tempo simulado e razão do canvas de cada grupo de função (todo quadro com funções). */
-    private writeGroups(ctx: Ctx): void {
+    /** Trecho e razão do canvas de cada grupo de função, quando a lista ou a tela mudam (o tempo é do relógio da cena). */
+    private writeGroups(_ctx: Ctx): void {
+        this.groupsDirty = false;
         if (this.fnGroups.length === 0) return;
         this.fnGroupUniforms.reserve(this.fnGroups.length);
-        const time = (ctx.bound.slots.time?.resource as Time | undefined)?.simulated ?? 0;
         const { width, height } = this.core.canvasSize() ?? { width: 1, height: 1 };
         const aspect = height > 0 ? width / height : 1;
         this.fnGroups.forEach((g, k) => {
             this.fnGroupUniforms.write(k, {
                 first: g.first,
                 count: g.count,
-                time,
                 canvas_aspect: aspect,
-                jitter: this.jitter,
+                _pad0: 0,
             });
         });
         this.fnGroupUniforms.flush(this.fnGroups.length);
     }
 
-    /** Início e tamanho da lista e a razão do canvas, escritos quando mudam. */
+    /**
+     * Os parâmetros do estágio, quando um evento os marca: o início e o tamanho da lista, a razão e o tamanho da tela e
+     * quantas posições tem a sequência da amostra dentro do pixel (0 sem o antisserrilhado temporal nem a acumulação).
+     */
     private writeParams(ctx: Ctx): void {
+        this.paramsDirty = false;
         const list = ctx.bound.slots.views.groups[0];
         this.count = list?.count ?? 0;
         const { width, height } = this.core.canvasSize() ?? { width: 1, height: 1 };
-        const values = {
-            first: list?.first ?? 0,
-            count: this.count,
-            canvas_aspect: height > 0 ? width / height : 1,
-            jitter: this.jitter,
-        };
-        const key = `${values.first}:${values.count}:${values.canvas_aspect}:${this.jitter.join(',')}`;
-        if (key === this.written) return;
-        this.pools.writeNow(this.work, 'camera_compose', CameraComposeParamsSchema.pack(values));
-        this.written = key;
-    }
-
-    /**
-     * Deslocamento da amostra dentro do pixel do quadro (spec 034, R3): Halton (2, 3) com o antisserrilhado temporal ou a
-     * acumulação; em NDC (y para cima) e em pixels do alvo.
-     */
-    private updateJitter(ctx: Ctx): void {
         const aa = ctx.bound.slots.antialiasing?.resource as TemporalAntialiasing | undefined;
-        if (!aa?.jitters) {
-            this.jitter = [0, 0, 0, 0];
-            return;
-        }
-        const { width, height } = this.core.canvasSize() ?? { width: 1, height: 1 };
-        const [px, py] = pixelJitter(this.frame, aa.data.sequence);
-        this.frame++;
-        this.jitter = [(2 * px) / Math.max(1, width), (-2 * py) / Math.max(1, height), px, py];
+        this.pools.writeNow(
+            this.work,
+            'camera_compose',
+            CameraComposeParamsSchema.pack({
+                first: list?.first ?? 0,
+                count: this.count,
+                canvas_aspect: height > 0 ? width / height : 1,
+                sequence: aa?.jitters === true ? Math.max(1, aa.data.sequence) : 0,
+                canvas: [width, height, 0, 0],
+            }),
+        );
     }
 
     /**
-     * `cut` vale um quadro: as câmeras que o enviaram no quadro anterior voltam a 0. Devolve se alguma câmera envia o
-     * corte neste quadro.
+     * O slot de cada câmera nos pools, no uniform dela (`Camera.view`): os shaders tiram dali a câmera ativa (o resolver
+     * liga o da primeira câmera da cena). Só quando as câmeras ou os pools mudam.
      */
-    private clearCuts(ctx: Ctx): boolean {
-        let sending = false;
-        for (const entry of ctx.bound.slots.cameras.entries) {
-            const camera = entry.get(Camera);
-            if (camera.data.cut === 0) {
-                this.cutSent.delete(camera);
-                continue;
-            }
-            if (this.cutSent.has(camera)) {
-                camera.data.cut = 0;
-                this.cutSent.delete(camera);
-            } else {
-                this.cutSent.add(camera);
-                sending = true;
-            }
+    private writeViews(ctx: Ctx): void {
+        this.viewsDirty = false;
+        const { cameras, matrices } = ctx.bound.slots;
+        for (const entry of cameras.entries) {
+            const at = matrices.slotOf(entry.entityId);
+            if (at === undefined) continue;
+            this.pools.writeNow(
+                entry.get(Camera),
+                'view',
+                Camera.viewSchema.pack({ slot: at, _pad0: 0, _pad1: 0, _pad2: 0 }),
+            );
         }
-        return sending;
     }
 
     /** Toda `Camera` precisa de um `Transform` na mesma entidade (posição e orientação). */

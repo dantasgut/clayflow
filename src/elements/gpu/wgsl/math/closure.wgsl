@@ -409,7 +409,9 @@ fn closure_sanitize(c: Closure) -> Closure {
     o.transmission_anisotropy = select(0.0, clamp(c.transmission_anisotropy, -0.99, 0.99), ok_t);
     let ok_tl = finite3(vec3f(c.translucent_weight, 0.0, 0.0)) && finite3(c.translucent_color);
     o.translucent_weight = select(0.0, max(c.translucent_weight, 0.0), ok_tl);
-    o.emission = select(vec3f(0.0), clamp(c.emission, vec3f(0.0), vec3f(65000.0)), finite3(c.emission));
+    // Sem teto de valor (spec 042, T058): a emissão segue inteira pelo transporte; quem escreve num alvo de meia
+    // precisão limita na escrita.
+    o.emission = select(vec3f(0.0), max(c.emission, vec3f(0.0)), finite3(c.emission));
     o.opacity = select(1.0, clamp(c.opacity, 0.0, 1.0), finite3(vec3f(c.opacity, 0.0, 0.0)));
     o.normal = select(vec3f(0.0), c.normal, finite3(c.normal));
     return o;

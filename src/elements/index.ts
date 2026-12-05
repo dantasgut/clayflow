@@ -59,4 +59,6 @@ export {
     type RendererOptions,
     type SubsurfaceSettings,
     type TracingSettings,
+    type TransportSettings,
 } from './render/Renderer';
+export { TRANSPORT_BUDGET, TRANSPORT_RANGES, type TransportBudget } from './scene/transportBudget';

@@ -2,7 +2,7 @@ import { poolArenaSlotOf } from '../../../scene/shaders/poolArena';
 import { composeWgsl } from '../../../scene/shaders/composeWgsl';
 /**
  * Topologia e sombra do material (spec 008, US5): `topology` vem do descritor de pipeline; `castsShadow` é verdadeiro
- * só para triângulos, salvo atribuição.
+ * para triângulos e sprites (spec 042, FR-003b), falso para linhas, salvo atribuição.
  */
 import { describe, expect, it } from 'vitest';
 import { StandardMaterial } from '../StandardMaterial';
@@ -16,13 +16,13 @@ describe('topologia do material (spec 008)', () => {
         expect(new PointSpriteMaterial().topology).toBe('point-list');
     });
 
-    it('castsShadow: só triângulos por padrão; atribuição vale', () => {
+    it('castsShadow: triângulos e sprites por padrão, linhas não; atribuição vale', () => {
         expect(new StandardMaterial().castsShadow).toBe(true);
         expect(new WireframeMaterial().castsShadow).toBe(false);
         const sprites = new PointSpriteMaterial();
-        expect(sprites.castsShadow).toBe(false);
-        sprites.castsShadow = true;
         expect(sprites.castsShadow).toBe(true);
+        sprites.castsShadow = false;
+        expect(sprites.castsShadow).toBe(false);
         const standard = new StandardMaterial();
         standard.castsShadow = false;
         expect(standard.castsShadow).toBe(false);

@@ -1,9 +1,12 @@
 // O traçado da sombra das luzes de área (spec 013, R5): por texel da meia resolução, um pixel do bloco 2 × 2 (o da vez no
 // quadro), o ponto de mundo dele pela profundidade da cena e, para cada luz de área com sombra, `AS_RAYS` raios a pontos
-// sorteados no retângulo dela — a fração dos que chegam. O ponto fica em `as_point_out` (w = 1; sem superfície, −1).
+// sorteados nela — a fração dos que chegam (as quatro primeiras luzes em `as_traced_out`, as outras em `as_traced_b_out`). O ponto fica em `as_point_out` (w = 1; sem superfície, −1).
 // Requer: view_space, random, cameras, lights, ray_scene, asp (parâmetros), area_shadow_depth (a profundidade da cena).
 
-/** Raios por texel e por luz a cada quadro. */
+/**
+ * Raios por texel e por luz a cada quadro, na fonte larga vista do ponto (`LIGHT_SOURCE_WIDE`). A estreita não é
+ * traçada aqui: a sombra dela é nítida, e o desenho a calcula por pixel (`area_shadow_read.wgsl`).
+ */
 const AS_RAYS: u32 = 4u;
 
 /** O pixel do bloco 2 × 2 traçado no quadro `frame`: os quatro em quatro quadros. */
@@ -12,10 +15,14 @@ fn as_block_pixel(frame: u32) -> vec2i {
     return vec2i(i32(t & 1u), i32((t >> 1u) ^ (t & 1u)));
 }
 
-/** O ponto de mundo do pixel `px` (o centro dele, sem o deslocamento da amostra) na profundidade `depth`. */
+/**
+ * O ponto de mundo que a profundidade `depth` do pixel `px` guarda. A cena é desenhada com o deslocamento da amostra do
+ * antisserrilhado (`jitter`, em NDC): o centro do pixel no desenho é o ponto `ndc − jitter` da projeção sem deslocamento.
+ * Sem tirar o deslocamento, num chão visto em ângulo rasante o ponto caía abaixo da superfície e ela tapava os raios.
+ */
 fn as_world(px: vec2i, size: vec2f, depth: f32) -> vec3f {
-    let cam = cameras[asp.cameraSlot];
-    let h = cam.inverseUnjitteredViewProjection * vec4f(pixel_to_ndc(vec2f(px) + 0.5, size), depth, 1.0);
+    let cam = cameras[active_camera.slot];
+    let h = cam.inverseUnjitteredViewProjection * vec4f(pixel_to_ndc(vec2f(px) + 0.5, size) - cam.jitter.xy, depth, 1.0);
     return h.xyz / h.w;
 }
 
@@ -36,14 +43,15 @@ fn area_shadow_trace_main(@builtin(global_invocation_id) gid: vec3u) {
     let q = vec2i(gid.xy);
     let full = vec2i(area_shadow_depth_size());
     let size = vec2f(full);
-    let px = min(q * 2 + as_block_pixel(asp.frame), full - 1);
+    let px = min(q * 2 + as_block_pixel(time.frame), full - 1);
     let depth = area_shadow_depth(px);
     if (depth >= 1.0) {
         textureStore(as_traced_out, q, vec4f(1.0));
+        if (asp.count > 4u) { textureStore(as_traced_b_out, q, vec4f(1.0)); }
         textureStore(as_point_out, q, vec4f(0.0, 0.0, 0.0, -1.0));
         return;
     }
-    let cam = cameras[asp.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let p = as_world(px, size, depth);
     let to_eye = cam.position.xyz - p;
     let far = length(to_eye);
@@ -53,36 +61,40 @@ fn area_shadow_trace_main(@builtin(global_invocation_id) gid: vec3u) {
     n = select(to_eye / max(far, 1e-9), n / max(nl, 1e-30), nl > 0.0);
     if (dot(n, to_eye) < 0.0) { n = -n; }
     let origin = p + n * (1.0e-3 * far + 1.0e-5);
-    var visible = vec4f(1.0);
+    // As luzes em dois jogos de quatro canais: as quatro primeiras e as outras (`asp.lights_b`).
+    var visible = array<vec4f, 2>(vec4f(1.0), vec4f(1.0));
     let index = u32(px.y) * u32(full.x) + u32(px.x);
-    for (var c = 0u; c < 4u; c++) {
+    for (var c = 0u; c < 8u; c++) {
         if (c >= asp.count) { break; }
-        let light = lights[asp.lights[c]];
+        var slot = asp.lights[c & 3u];
+        if (c >= 4u) { slot = asp.lights_b[c & 3u]; }
+        let light = lights[slot];
         let centre = light.position.xyz;
         let ln = normalize(light.direction.xyz);
-        // Atrás do lado que emite: a luz não chega de qualquer modo.
-        if (dot(p - centre, ln) <= 0.0) { continue; }
-        let ax = light.axis.xyz;
-        let up = cross(ln, ax);
-        // O ponto do retângulo: o sorteio do pixel avançado a cada quadro pela sequência R2 (as amostras de quadros
+        // Atrás do lado que emite (o retângulo e o disco): a luz não chega de qualquer modo.
+        if (light_source_shape(light) != LIGHT_SHAPE_SPHERE && dot(p - centre, ln) <= 0.0) { continue; }
+        // O ponto da fonte: o sorteio do pixel avançado a cada quadro pela sequência R2 (as amostras de quadros
         // seguidos cobrem o retângulo por igual).
         var state = random_seed(RANDOM_STREAM_USER + 13u + c, index, 0u);
         let turn = fract(vec2f(random_unit(random_next(&state)), random_unit(random_next(&state)))
-            + f32(asp.frame & 1023u) * vec2f(0.7548776662, 0.5698402910));
-        // `AS_RAYS` raios, um por célula de uma grade 2 × 2 do retângulo (o mesmo deslocamento em todas).
+            + f32(time.frame & 1023u) * vec2f(0.7548776662, 0.5698402910));
+        // `AS_RAYS` raios, um por célula de uma grade 2 × 2 da fonte (o mesmo deslocamento em todas), cada um a um ponto
+        // dela pela forma (`light_source_point`, spec 042: o retângulo, o disco, a esfera).
         var blocked = 0.0;
+        var lit = 0.0;
+        if (light_source_solid_angle(light, origin) < LIGHT_SOURCE_WIDE) { continue; }
         for (var r = 0u; r < AS_RAYS; r++) {
-            let u = (vec2f(f32(r & 1u), f32(r >> 1u)) + turn) * 0.5;
-            let aim = centre + ax * ((2.0 * u.x - 1.0) * light.cones.x) + up * ((2.0 * u.y - 1.0) * light.cones.y);
-            let d = aim - origin;
-            let reach = length(d);
-            // O ponto do retângulo abaixo do horizonte da superfície não a ilumina (a integral da luz já o exclui): não
-            // conta como tapado.
-            if (reach <= 0.0 || dot(n, d) <= 0.0) { continue; }
-            if (ray_scene_occluded(origin, d / reach, reach * 0.999)) { blocked += 1.0; }
+            let aim = light_source_point(light, origin, (vec2f(f32(r & 1u), f32(r >> 1u)) + turn) * 0.5);
+            // O ponto da fonte abaixo do horizonte da superfície não a ilumina (a integral da luz já o exclui): não
+            // entra na fração — nem como visto nem como tapado.
+            if (aim.dist <= 0.0 || dot(n, aim.l) <= 0.0) { continue; }
+            lit += 1.0;
+            if (ray_scene_occluded(origin, aim.l, aim.dist * 0.999)) { blocked += 1.0; }
         }
-        visible[c] = 1.0 - blocked / f32(AS_RAYS);
+        // A fração tapada entre os pontos que iluminam a superfície (nenhum: nada a tapar).
+        visible[c >> 2u][c & 3u] = 1.0 - blocked / max(lit, 1.0);
     }
-    textureStore(as_traced_out, q, visible);
+    textureStore(as_traced_out, q, visible[0]);
+    if (asp.count > 4u) { textureStore(as_traced_b_out, q, visible[1]); }
     textureStore(as_point_out, q, vec4f(p, 1.0));
 }

@@ -125,6 +125,31 @@ describe('CountToArgs', () => {
         expect(uniformWrites(core, 'c2a:count_to_args', 6)).toEqual([[3, 256, 6, 1, 0, 65_535]]);
     });
 
+    it('argumentos fixos: o uniform é escrito na preparação, uma vez; gravar a cada quadro só despacha (spec 042)', () => {
+        // Arrange
+        const { core, ctx } = workHarness();
+        const c2a = new CountToArgs(ctx, { discriminator: 'c2a' });
+
+        // Act
+        const place = c2a.prepareFixed({ counts, index: 2, workgroupSize: 256 });
+        const again = c2a.prepareFixed({ counts, index: 2, workgroupSize: 256 });
+        const written = uniformWrites(core, 'c2a:count_to_args_fixed', 6).length;
+        const rec = recordingFrame();
+        for (let frame = 0; frame < 5; frame++) c2a.recordFixed(rec.frame, place);
+
+        // Assert: o mesmo registro, o mesmo lugar e um kernel só; nenhuma escrita ao gravar.
+        expect(again).toBe(place);
+        expect([...pipelines(core).keys()]).toEqual(['c2a:count_to_args_fixed:0_pipeline']);
+        expect(uniformWrites(core, 'c2a:count_to_args_fixed', 6).at(-1)).toEqual([
+            2, 256, 0, 1, 0, 65_535,
+        ]);
+        expect(uniformWrites(core, 'c2a:count_to_args_fixed', 6)).toHaveLength(written);
+        expect(dispatches(rec)).toHaveLength(5);
+        expect(() => c2a.prepareFixed({ counts, index: -1, workgroupSize: 256 })).toThrow(
+            RangeError,
+        );
+    });
+
     it('desenho instanciado e sem desenho (perElement padrão 0)', () => {
         const { core, ctx } = workHarness();
         const c2a = new CountToArgs(ctx, { discriminator: 'c2a' });

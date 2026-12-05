@@ -98,7 +98,7 @@ fn cloud_sun_volume_moved(slot: u32) -> vec3f {
     );
     let age = max(clouds.coverageMap.w - cloud_sun_volume_word_f(slot, CLOUD_SUN_VOLUME_R_TIME), 0.0);
     // A deriva do detalhe para cima a 0,1·|vento| (`CloudLayer.windOffsets`): no plano, tudo anda com o referencial.
-    return vec3f(cloud_sun_volume_angle(sun, sky.sunDirection.xyz), 0.1 * length(clouds.wind.zw) * age, age);
+    return vec3f(cloud_sun_volume_angle(sun, clouds.sunDir.xyz), 0.1 * length(clouds.wind.zw) * age, age);
 }
 
 /** O deslocamento (m) de cada parte (o cone, o resto) para o que mudou (`sunVolumeMotion`). */
@@ -242,7 +242,7 @@ var<workgroup> cloud_sun_volume_wg_sums: array<atomic<u32>, 4>;
 
 /** O τ do trecho do cone de `x` para o sol (`sunVolumeValue`). */
 fn cloud_sun_volume_value(x: vec3f) -> f32 {
-    let sun = sky.sunDirection.xyz;
+    let sun = clouds.sunDir.xyz;
     let dt = clouds.sunVolume.y / f32(CLOUD_SUN_VOLUME_SAMPLES);
     var rho = 0.0;
     for (var i = 0u; i < CLOUD_SUN_VOLUME_SAMPLES; i++) {
@@ -295,7 +295,7 @@ fn cloud_sun_volume_draw_main(
     let phys = cloud_sun_volume_slot_page(slot);
     let g = cloud_sun_volume_global(k, phys);
     let origin = cloud_sun_volume_atlas(k, phys);
-    let sun = sky.sunDirection.xyz;
+    let sun = clouds.sunDir.xyz;
     let S = CLOUD_SUN_VOLUME_STRIDE;
     for (var r = 0u; r < 3u; r++) {
         let j = lid + r * CLOUD_SUN_VOLUME_DRAW_GROUP;

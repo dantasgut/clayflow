@@ -40,6 +40,7 @@ import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory'
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import type { EffectRead, PostProcessEffect } from '../resources/PostProcessEffect';
 import { ToneMapping, operatorIndex } from '../resources/ToneMapping';
+import { wordBuffer } from '../../elements/gpu/compute/schemas';
 import { FrameTargets, SCENE_COLOR_FORMAT } from '../app/FrameTargets';
 import {
     EffectParamsSchema,
@@ -49,6 +50,8 @@ import {
 import {
     effectResources,
     effectsBase,
+    exposureMeter,
+    exposureResources,
     presentMultisampled,
     presentResources,
     presentSingle,
@@ -93,6 +96,8 @@ export interface PostSlots extends SlotMap {
     readonly taaHistory: ChannelSlot<true>;
     readonly taaState: ChannelSlot<true>;
     readonly taaLight: ChannelSlot<true>;
+    /** A série da exposição adaptada (spec 042): escrita pela medida, lida pela apresentação. */
+    readonly exposure: ChannelSlot<true>;
     /** O espaço de trabalho da cadeia: pingue-pongue, sampler, parâmetros (spec 039). */
     readonly work: WorkSlot<PostWork>;
 }
@@ -101,6 +106,8 @@ export interface PostSlots extends SlotMap {
 const TAA_PARAMS = 'post_taa_params';
 const SAMPLER = 'post_sampler';
 const PRESENT_PARAMS = 'post_present_params';
+/** A série da exposição adaptada (spec 042, T057). */
+const EXPOSURE = 'post_exposure';
 const PINGPONG = ['post_pp_a', 'post_pp_b'] as const;
 const TAA_OUT = 'post_pp_taa_out';
 const effectParamsId = (effect: PostProcessEffect): string => `post_params:${effect.name}`;
@@ -147,6 +154,8 @@ class PostWork extends FlowWork {
                     schema: PresentationParamsSchema,
                     upload: 'never',
                 },
+                // A exposição adaptada (linear, EV, a marca de escrita, a média medida), série temporal da 037.
+                { ...wordBuffer(EXPOSURE, 16), history: { depth: 2 } },
                 ...this.effects.map(
                     (e): GPUDescriptor => ({
                         id: effectParamsId(e),
@@ -228,7 +237,25 @@ interface EffectPass {
     prepared: boolean;
     /** A variante dos passes preparada (com ou sem o excesso), ou `undefined` antes da primeira. */
     stagesOverflow: boolean | undefined;
+    /** Os parâmetros do efeito escritos e o buffer em que estão (escritos de novo só quando mudam). */
+    written: Uint8Array | undefined;
+    writtenBuffer: unknown;
 }
+
+/** Os mesmos bytes? */
+function sameBytes(a: Uint8Array | undefined, b: Uint8Array): boolean {
+    if (a?.length !== b.length) return false;
+    for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+}
+
+/** A medida e a adaptação da exposição automática (spec 042, T057). */
+const EXPOSURE_METER: PipelineDescriptor = {
+    id: 'post:exposure',
+    role: 'compute',
+    shader: exposureMeter,
+    entryPoints: ['exposure_meter_main'],
+};
 
 /** Apresentação padrão sem `ToneMapping` na cena. */
 const DEFAULT_PRESENTATION = new ToneMapping();
@@ -276,6 +303,23 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
     /** A resolução temporal grava neste quadro. */
     private taaActive = false;
     /**
+     * O que foi escrito nos parâmetros da apresentação e nos da resolução temporal, e os buffers em que estão: as
+     * escritas só se repetem quando um valor muda (a aplicação mexeu na apresentação, num efeito ou no modo) ou quando o
+     * buffer é outro.
+     */
+    private writtenPresent: {
+        operator?: number;
+        exposure?: number;
+        auto?: boolean;
+        evMin?: number;
+        evMax?: number;
+        dither?: boolean;
+        extended?: boolean;
+    } = {};
+    private writtenPresentBuffer: unknown = undefined;
+    private writtenMode: number | undefined;
+    private writtenModeBuffer: unknown = undefined;
+    /**
      * O passe depois da resolução: a nitidez para os efeitos (`post:taa_sharpen`, no HDR) ou, sem efeitos, a nitidez
      * já apresentada no canvas (`post:taa_present:*`, G2).
      */
@@ -285,6 +329,13 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
     private readonly stagePrepared = new Set<string>();
     /** O excesso da radiância existe neste quadro: os passes que o leem usam a variante com ele. */
     private overflowActive = false;
+    /** A exposição automática mede neste quadro. */
+    private metering = false;
+    /** A cor da cena ligada à medida da exposição (outra = religa) e o pipeline dela preparado. */
+    private meterScene: TextureViewSpec | undefined;
+    private meterPrepared = false;
+    /** A medida espera ligação: a cor da cena é outra, ou a primeira vez. */
+    private meterDirty = true;
 
     constructor(ctx: FlowContext) {
         super();
@@ -294,7 +345,11 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         this.resources = ctx.resources;
         const work = new PostWork();
         this.work = work;
-        this.slots = { ...baseSlots, work: slot.work(() => work) };
+        this.slots = {
+            ...baseSlots,
+            exposure: slot.channel(PostWork.schema, EXPOSURE, { optional: true }),
+            work: slot.work(() => work),
+        };
         this.transitions = {
             '*': {
                 slotsResolved: {
@@ -359,6 +414,17 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
     private record(frame: Frame, bound: BoundFlow<PostSlots>): void {
         const canvas = this.colorView(frame, bound.slots.target);
         if (canvas === undefined || this.presentPipeline === '') return;
+        // A exposição automática: a medida da cor da cena e a adaptação, antes de quem apresenta.
+        const meter = bound.pipelines.get(EXPOSURE_METER.id);
+        const exposure = bound.slots.exposure;
+        if (this.metering && meter?.role === 'compute' && meter.ready && exposure !== undefined) {
+            frame.compute('PostFlow.exposure', (pass) => {
+                pass.bind.setPipeline(meter.spec);
+                meter.bindTo(pass.bind);
+                pass.dispatch.workgroups(1);
+            });
+            exposure.written();
+        }
         const { taaHistory, taaState, taaLight } = bound.slots;
         if (
             this.taaActive
@@ -531,10 +597,6 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         const motion = ctx.bound.slots.motion;
         const reactive = ctx.bound.slots.reactive;
         const light = ctx.bound.slots.light;
-        const camera = ctx.bound.slots.camera?.resource;
-        const cameraId = camera === undefined ? undefined : this.world.entityIdOfResource(camera);
-        const cameraSlot =
-            cameraId === undefined ? undefined : ctx.bound.slots.cameras?.slotOf(cameraId);
         if (
             aa === undefined
             || !aa.jitters
@@ -543,7 +605,7 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
             || reactive === undefined
             || light === undefined
             || ctx.bound.slots.samples !== undefined
-            || cameraSlot === undefined
+            || ctx.bound.slots.camera === undefined
             || this.taaOut === null
         ) {
             this.taaActive = false;
@@ -558,11 +620,16 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         }
         this.historyFormat = series.format;
         this.taaActive = true;
-        this.resources.writeNow(
-            this.work,
-            TAA_PARAMS,
-            TemporalResolveParamsSchema.pack({ cameraSlot, mode: aa.data.mode }),
-        );
+        const modeBuffer = this.resources.bufferOf(this.work, TAA_PARAMS);
+        if (aa.data.mode !== this.writtenMode || modeBuffer !== this.writtenModeBuffer) {
+            this.writtenMode = aa.data.mode;
+            this.writtenModeBuffer = modeBuffer;
+            this.resources.writeNow(
+                this.work,
+                TAA_PARAMS,
+                TemporalResolveParamsSchema.pack({ mode: aa.data.mode }),
+            );
+        }
         const id = `post:taa:${this.historyFormat}`;
         // O que cada passe lê do quadro (as séries vêm dos slots: a resolução lê as anteriores, a nitidez as do quadro).
         const frameInputs = (pipeline: string): [BindingKey, BindingSource][] => [
@@ -681,9 +748,23 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
             effect,
             prepared: false,
             stagesOverflow: undefined,
+            written: undefined,
+            writtenBuffer: undefined,
         };
         this.passes.set(effect, pass);
         return pass;
+    }
+
+    /** Liga a cor da cena à medida da exposição e pede o pipeline dela na primeira vez. */
+    private bindMeter(ctx: Ctx): void {
+        this.meterDirty = false;
+        const view = ctx.bound.slots.scene.view;
+        ctx.bind(new Map<WgslResource, BindingSource>([[exposureResources.scene, view]]));
+        this.meterScene = view;
+        if (!this.meterPrepared) {
+            ctx.prepare(EXPOSURE_METER);
+            this.meterPrepared = true;
+        }
     }
 
     /** Pipeline da apresentação para a origem (multiamostrada ou resolvida) e o formato atual do canvas. */
@@ -733,16 +814,53 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
         const data = presentation.data;
         this.applyOutput(data.output);
         const extended = this.core.canvasOutput.toneMapping === 'extended';
-        this.resources.writeNow(
-            this.work,
-            PRESENT_PARAMS,
-            PresentationParamsSchema.pack({
-                toneOperator: operatorIndex(data.operator),
-                exposure: Math.pow(2, data.exposure),
-                dither: data.dither ? 1 : 0,
-                output: extended ? 1 : 0,
-            }),
-        );
+        const operator = operatorIndex(data.operator);
+        // A automática só com o `ToneMapping` na cena; com ela, o uniforme leva a compensação no lugar da exposição.
+        const auto = data.auto && ctx.bound.slots.presentation !== undefined;
+        const ev = auto ? data.compensation : data.exposure;
+        const presentBuffer = this.resources.bufferOf(this.work, PRESENT_PARAMS);
+        const w = this.writtenPresent;
+        if (
+            presentBuffer !== this.writtenPresentBuffer
+            || w.operator !== operator
+            || w.exposure !== ev
+            || w.auto !== auto
+            || w.evMin !== data.range[0]
+            || w.evMax !== data.range[1]
+            || w.dither !== data.dither
+            || w.extended !== extended
+        ) {
+            this.writtenPresent = {
+                operator,
+                exposure: ev,
+                auto,
+                evMin: data.range[0],
+                evMax: data.range[1],
+                dither: data.dither,
+                extended,
+            };
+            this.writtenPresentBuffer = presentBuffer;
+            this.resources.writeNow(
+                this.work,
+                PRESENT_PARAMS,
+                PresentationParamsSchema.pack({
+                    toneOperator: operator,
+                    exposure: Math.pow(2, ev),
+                    dither: data.dither ? 1 : 0,
+                    output: extended ? 1 : 0,
+                    automatic: auto ? 1 : 0,
+                    evMin: data.range[0],
+                    evMax: data.range[1],
+                    _pad0: 0,
+                }),
+            );
+        }
+        // A medida da exposição lê a cor da cena (antes dos efeitos); o pipeline é preparado quando ela é pedida.
+        this.metering = auto;
+        if (auto) {
+            if (ctx.bound.slots.scene.view !== this.meterScene) this.meterDirty = true;
+            if (this.meterDirty) this.bindMeter(ctx);
+        }
 
         const enabled = this.effects.filter((e) => e.isEnabled);
         // Um efeito de vários passes entra quando as texturas de trabalho dele existem (a C2 as aloca depois do pedido).
@@ -753,8 +871,14 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
                     (t) => t === 'source' || this.workView(t) !== undefined,
                 ),
             );
-        for (const pass of chain)
-            this.resources.writeNow(this.work, pass.params, pass.effect.paramsBytes());
+        for (const pass of chain) {
+            const bytes = pass.effect.paramsBytes();
+            const buffer = this.resources.bufferOf(this.work, pass.params);
+            if (buffer === pass.writtenBuffer && sameBytes(pass.written, bytes)) continue;
+            pass.written = bytes;
+            pass.writtenBuffer = buffer;
+            this.resources.writeNow(this.work, pass.params, bytes);
+        }
         // O excesso da radiância (o disco do sol acima do teto da cor) só existe quando um efeito ativo o lê: sem ele, o
         // `SkyOverflowFlow` não desenha nem guarda nada.
         const targets = ctx.bound.slots.targets?.resource as FrameTargets | undefined;

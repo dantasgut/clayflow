@@ -3,35 +3,51 @@ import type { EventBus } from '../../scene/events/EventBus';
 import type { EntityId } from '../../scene/world/EntityId';
 import type { World } from '../../scene/world/World';
 import { Light } from './Light';
-import { ShadowAtlas, type ShadowAtlasOptions } from './ShadowAtlas';
+import {
+    isShadowMediumSource,
+    LightViewAtlas,
+    type LightViewAtlasOptions,
+    type ShadowMediumSource,
+} from './LightViewAtlas';
 import { ShadowMap } from './ShadowMap';
 
 /**
  * As vistas de sombra da cena por evento (spec 013, R2/R3/R8): cada `ShadowMap` de uma luz que projeta (`castShadow`
  * ligado) vai para as vistas vivas do atlas único na ordem de entrada na cena, até o teto de vistas; o primeiro insere o
- * `ShadowAtlas` da cena e a saída do último o retira. As luzes não chamam nada: anexam o seu mapa e os eventos fazem o
- * resto — a entrada e a saída de recursos (`resourcesChanged`), o envio do pool das luzes (`poolWritten`: a luz que
+ * `LightViewAtlas` da cena e a saída do último o retira. As luzes não chamam nada: anexam o seu mapa e os eventos fazem o
+ * resto (as vistas de meio — as nuvens, a água — entram do mesmo jeito, pelo que o recurso delas declara, e o atlas
+ * vive enquanto houver vista de qualquer tipo; spec 042, R17) — a entrada e a saída de recursos (`resourcesChanged`), o envio do pool das luzes (`poolWritten`: a luz que
  * liga ou desliga `castShadow` em execução ganha ou libera a faixa) e a mudança dos tetos do atlas (o perfil do
  * renderizador).
  *
- * A luz que pede sombra e fica além do teto ilumina sem sombra e gera `shadowUnavailable` (motivo `'limit'`), uma vez
+ * A luz que pede sombra e fica além do teto não tem vista (no desenho, a sombra dela é a de um raio por pixel: o
+ * `RayShadow`, spec 042 T084) e gera `shadowUnavailable` (motivo `'limit'`), uma vez
  * enquanto espera; a faixa que outra libera é dela, na mesma ordem. `limits` dá os tetos com que o atlas é criado (os do
  * perfil do renderizador, o limite do adaptador). Devolve o cancelamento.
  */
 export function shadowViewsByEvent(
     world: World,
     events: EventBus,
-    limits: () => ShadowAtlasOptions = () => ({}),
+    limits: () => LightViewAtlasOptions = () => ({}),
 ): () => void {
     /** Os mapas da cena, na ordem de entrada. */
     const maps: ShadowMap[] = [];
     /** As luzes já avisadas de que estão sem sombra (enquanto esperam). */
     const warned = new Set<Light>();
-    let atlas: ShadowAtlas | undefined;
+    /** As direcionais já avisadas de que ficam fora do mapa da luz pelo meio (`lightUnavailable`). */
+    const unlit = new Set<Light>();
+    /** Os recursos com vistas de meio (as nuvens, a água; spec 042, R17), na ordem de entrada. */
+    const media: (Resource & ShadowMediumSource)[] = [];
+    /** As luzes da cena, na ordem de entrada (as direcionais vão às vistas de meio que as pedem). */
+    const lights: Light[] = [];
+    const isMedium = (r: Resource): r is Resource & ShadowMediumSource => isShadowMediumSource(r);
+    let atlas: LightViewAtlas | undefined;
     for (const record of world.allRecords())
         for (const r of record.resources) {
-            if (r instanceof ShadowAtlas) atlas = r;
+            if (r instanceof LightViewAtlas) atlas = r;
             else if (r instanceof ShadowMap) maps.push(r);
+            else if (r instanceof Light) lights.push(r);
+            else if (isMedium(r)) media.push(r);
         }
     /** A luz do mapa (a da mesma entidade). */
     const lightOf = (map: ShadowMap): Light | undefined => {
@@ -59,7 +75,7 @@ export function shadowViewsByEvent(
                 .filter(
                     (c): c is { map: ShadowMap; light: Light } => c.light?.data.castShadow === 1,
                 );
-            if (casting.length === 0) {
+            if (casting.length === 0 && media.length === 0) {
                 for (const map of maps) atlas?.release(map);
                 if (atlas !== undefined) {
                     atlas.watch(undefined);
@@ -70,7 +86,7 @@ export function shadowViewsByEvent(
                 continue;
             }
             const created = atlas === undefined;
-            const target = atlas ?? new ShadowAtlas(limits());
+            const target = atlas ?? new LightViewAtlas(limits());
             atlas = target;
             target.watch(settle);
             // As primeiras, na ordem de entrada, cujas vistas somadas cabem no teto (o mapa de uma luz de foco conta uma
@@ -88,6 +104,26 @@ export function shadowViewsByEvent(
                 target.assign(map);
                 warned.delete(light);
             }
+            // As vistas de meio, cada uma com o reservatório que declara (não disputam as páginas dos opacos).
+            // As luzes direcionais que cada uma atende: as primeiras da cena, na ordem de entrada (como as dos opacos).
+            const directional = lights.filter((l) => l.data.kind === 0);
+            for (const source of media) {
+                let wanted = 0;
+                for (const view of source.shadowMediumViews()) {
+                    target.assignMedium(view.kind, source, view.reservoir, view.descriptors);
+                    wanted = Math.max(wanted, view.directionalLights ?? 0);
+                }
+                target.assignMediumLights(source, directional.slice(0, wanted));
+                // A direcional além do que o meio atende não tem o mapa da luz através dele: avisada uma vez enquanto
+                // fica de fora.
+                if (wanted === 0) continue;
+                for (const light of directional.slice(0, wanted)) unlit.delete(light);
+                for (const light of directional.slice(wanted)) {
+                    if (unlit.has(light)) continue;
+                    unlit.add(light);
+                    events.emit('lightUnavailable', { light, limit: wanted, system: 'medium' });
+                }
+            }
             // Depois das vistas dadas: a C2 aloca o atlas já no tamanho delas.
             if (created) world.insert(target);
             for (const { light } of casting.slice(fit)) {
@@ -104,21 +140,50 @@ export function shadowViewsByEvent(
         events.on('resourcesChanged', (e) => {
             const removed = e.removed.filter(isMap);
             const added = e.added.filter(isMap);
-            if (removed.length === 0 && added.length === 0) return;
+            const mediaRemoved = e.removed.filter(isMedium);
+            const mediaAdded = e.added.filter(isMedium);
+            for (const source of mediaRemoved) {
+                const i = media.indexOf(source);
+                if (i >= 0) media.splice(i, 1);
+                atlas?.releaseMedium(source);
+            }
+            media.push(...mediaAdded.filter((m) => !media.includes(m)));
+            const isLight = (r: Resource): r is Light => r instanceof Light;
+            const lightsRemoved = e.removed.filter(isLight);
+            const lightsAdded = e.added.filter(isLight);
+            for (const light of lightsRemoved) {
+                const i = lights.indexOf(light);
+                if (i >= 0) lights.splice(i, 1);
+            }
+            lights.push(...lightsAdded.filter((l) => !lights.includes(l)));
+            if (
+                removed.length === 0
+                && added.length === 0
+                && mediaRemoved.length === 0
+                && mediaAdded.length === 0
+                && (media.length === 0 || lightsRemoved.length + lightsAdded.length === 0)
+            )
+                return;
             for (const map of removed) {
                 const i = maps.indexOf(map);
                 if (i >= 0) maps.splice(i, 1);
                 atlas?.release(map);
             }
-            for (const r of e.removed) if (r instanceof Light) warned.delete(r);
+            for (const r of e.removed) {
+                if (!(r instanceof Light)) continue;
+                warned.delete(r);
+                unlit.delete(r);
+            }
             maps.push(...added.filter((m) => !maps.includes(m)));
             settle();
         }),
         // O pool das luzes foi enviado: alguma ligou ou desligou a sombra?
         events.on('poolWritten', (e) => {
-            if (e.schema.name !== Light.schema.name || maps.length === 0) return;
-            if (e.fields !== undefined && !e.fields.includes('castShadow')) return;
-            settle();
+            if (e.schema.name !== Light.schema.name) return;
+            const casts = e.fields === undefined || e.fields.includes('castShadow');
+            // O tipo da luz mudou: as direcionais das vistas de meio são outras.
+            const kinds = e.fields === undefined || e.fields.includes('kind');
+            if ((maps.length > 0 && casts) || (media.length > 0 && kinds)) settle();
         }),
     ];
     return () => {
@@ -143,7 +208,7 @@ export interface LiveShadowView {
  * os estágios de sombra e dos pedidos percorrem, no lugar de "o primeiro mapa que projeta". O mapa fora da cena (a luz
  * retirada neste quadro) não entra.
  */
-export function liveShadowViews(world: World, atlas: ShadowAtlas): readonly LiveShadowView[] {
+export function liveShadowViews(world: World, atlas: LightViewAtlas): readonly LiveShadowView[] {
     const out: LiveShadowView[] = [];
     atlas.views.forEach((map, view) => {
         if (map === undefined) return;

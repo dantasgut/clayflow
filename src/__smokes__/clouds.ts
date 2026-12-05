@@ -44,8 +44,10 @@ import {
     CloudLayer as CloudLayerClass,
     Sky as SkyClass,
     type Sky,
+    DirectionalLight,
+    PointLight,
 } from 'clayflow/web';
-import { nextGpuFrame, readBuffer, settleFrames } from './support/extensionScenes';
+import { froxelDepth, nextGpuFrame, readBuffer, settleFrames } from './support/extensionScenes';
 import {
     cloudScene,
     sunTravel,
@@ -55,6 +57,7 @@ import {
     readShadowMap,
     readTexture,
     type CloudScene,
+    sceneLightViewAtlas,
 } from './support/cloudScenes';
 import { readHdrTexture } from './support/imageMeasures';
 import { luminanceLinear } from './support/images';
@@ -107,6 +110,7 @@ import {
     CLOUD_SCATTER_PROBE_WORDS,
     CLOUD_SUN_VOLUME_VALID_WORDS,
     CLOUD_SUN_VOLUME_WORK_VALID,
+    CloudSchema,
 } from '../elements/media/clouds/schemas';
 import {
     shadowColumnSun,
@@ -114,7 +118,7 @@ import {
     shadowLevel,
     shadowPlane,
     shadowKnotAt,
-    type ShadowAtlas,
+    type LightViewAtlas,
 } from '../elements/media/clouds/reference/cloudShadowPages';
 import {
     coriolis,
@@ -168,9 +172,24 @@ function ms(r: number, muS: number): Vec3 {
 
 const quantize = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255;
 
+/**
+ * O uniforme das nuvens do quadro, lido da GPU (spec 042): o registro que o kernel `cloud_frame` grava a cada quadro (o
+ * que vem da cena mais o tempo, a câmera e o sol) e o estágio copia para o uniforme dos shaders.
+ */
+async function frameParamsOf(
+    app: Application,
+    layer: CloudLayer,
+): Promise<Record<string, number[]>> {
+    const spec = app.resources.bufferOf(layer, 'frame');
+    if (spec === undefined)
+        throw new Error('clouds: o registro do quadro da camada não está alocado');
+    const bytes = await readBuffer(app, spec, 'cloud_frame');
+    return CloudSchema.unpack(bytes) as Record<string, number[]>;
+}
+
 /** O mapa de cobertura em níveis do quadro como a camada o empacota no uniforme (R21 rodada 19). */
-function coverageLevelsOf(layer: CloudLayer): CoverageLevels {
-    const p = layer.data.params[0]!;
+async function coverageLevelsOf(app: Application, layer: CloudLayer): Promise<CoverageLevels> {
+    const p = await frameParamsOf(app, layer);
     return {
         texel: p.coverageOffset![2]!,
         levels: p.coveragePages![3]!,
@@ -189,8 +208,8 @@ async function referenceModel(s: CloudScene, layer: CloudLayer, time = 0): Promi
     const radii = s.sky.data.radii;
     // O mapa de cobertura em níveis do quadro (o uniforme da camada) e, nos centros de texel, os campos quantizados a 8
     // bits; a leitura pelos níveis como a GPU (`coverageSample`); fora do mapa, o campo no ponto.
-    const levels = coverageLevelsOf(layer);
-    const off = layer.data.params[0]!.coverageOffset!;
+    const levels = await coverageLevelsOf(s.app, layer);
+    const off = (await frameParamsOf(s.app, layer)).coverageOffset!;
     const cache = new Map<string, [number, number]>();
     const c = layer.coverage;
     const t = layer.type;
@@ -248,8 +267,8 @@ async function weatherReferenceModel(
     if (tex === undefined) throw new Error('mapa de cobertura não alocado');
     const map = await readTexture(s.app, tex, 'rgba8unorm');
     // O mapa em níveis lido da GPU (4 canais, bilinear pelos níveis como a GPU); fora dele, o tempo bom.
-    const levels = coverageLevelsOf(layer);
-    const off = layer.data.params[0]!.coverageOffset!;
+    const levels = await coverageLevelsOf(s.app, layer);
+    const off = (await frameParamsOf(s.app, layer)).coverageOffset!;
     const read = coverageVolumeReader(map.data, 4);
     const c = layer.coverage;
     const t = layer.type;
@@ -408,10 +427,10 @@ async function scatterLookupOf(
     const grid = await readTexture(s.app, tex, 'rgba16float');
     // As duas partes (T074): a do sol por unidade da luz do sol que chega ao ponto e a contagem na metade de baixo, a do
     // céu por unidade da irradiância do céu na de cima; de volta à unidade da cena pelo sol e o céu do quadro.
-    const E = s.sky.data.sunIlluminance;
+    const E = s.sky.sunIlluminance;
     const amb = s.app.resources.textureOf(layer, 'ambient');
     const up = amb === undefined ? [0, 0, 0] : (await readTexture(s.app, amb, 'rgba16float')).data;
-    const sd = s.sky.data.sunDirection;
+    const sd = s.sky.sunDirection;
     const sl = Math.hypot(sd[0] ?? 0, sd[1] ?? 1, sd[2] ?? 0);
     const sunDir: Vec3 = [(sd[0] ?? 0) / sl, (sd[1] ?? 1) / sl, (sd[2] ?? 0) / sl];
     const R = model.groundRadius;
@@ -957,7 +976,7 @@ async function caseScatterCache(): Promise<void> {
     const picks: { x: Vec3; n: number; v: number }[] = [];
     const total = size[0] * size[1] * size[2];
     const W = CLOUD_SCATTER_PROBE_WORDS;
-    const Es = s.sky.data.sunIlluminance;
+    const Es = s.sky.sunIlluminance;
     {
         let walked = 0;
         let full = 0;
@@ -1347,7 +1366,11 @@ async function cloudCost(
                         (await readBuffer(s.app, wb, 'cloud_scatter_work')).buffer,
                     );
                     const f = new Float32Array(words.buffer);
-                    const sb = s.app.resources.bufferOf(layer, 'shadowWork');
+                    const lightViewAtlas = sceneLightViewAtlas(s.app);
+                    const sb =
+                        lightViewAtlas === undefined
+                            ? undefined
+                            : s.app.resources.bufferOf(lightViewAtlas, 'columnWork');
                     // As páginas do mapa visto do sol desenhadas no quadro e quantas por nível (a marca de cada página
                     // física em `4 + slot`; 46 × 8 páginas físicas por nível, `CLOUD_SHADOW_LEVEL_SLOTS`) e a demanda: as
                     // acima de 4, 16 e 64 tolerâncias (`d`, `m`, `x`).
@@ -1584,6 +1607,9 @@ async function caseTiming(): Promise<void> {
 
 // ── céu limpo, encoberto, máscara ────────────────────────────────────────────────────────────────────────────────────
 
+/** Quadros seguidos da grade dos froxels na média do caso `beam-gap`. */
+const BEAM_GAP_FRAMES = 16;
+
 /** A luz dos froxels lida da GPU em unidades da cena (a grade a guarda ÷ `FROXEL_RADIANCE_UNIT`; T075). */
 function froxelRadiance(data: Float32Array): void {
     for (let i = 0; i < data.length; i += 4)
@@ -1641,7 +1667,7 @@ async function caseBeamAir(): Promise<void> {
         dims = [img.width, img.height, img.depth];
         grids.push(img.data);
         log(
-            `beam-air: cobertura ${coverage} — névoa seca ${JSON.stringify(s.sky.haze)}, turbidez ${s.sky.turbidity.toFixed(2)}, grade ${dims.join('×')}, fatias até ${froxels.data.params[0]!.depth![1]!.toFixed(0)} m`,
+            `beam-air: cobertura ${coverage} — névoa seca ${JSON.stringify(s.sky.haze)}, turbidez ${s.sky.turbidity.toFixed(2)}, grade ${dims.join('×')}, fatias até ${(await froxelDepth(s.app, froxels))[1]!.toFixed(0)} m`,
         );
         finish(s);
     }
@@ -1739,13 +1765,22 @@ async function caseBeamGap(): Promise<void> {
     const froxels = s.app.world.findResource(Froxels.schema, Froxels)!;
     const grid = s.app.resources.textureOf(froxels, 'scatter');
     if (grid === undefined) throw new Error('beam-gap: froxels não alocados');
+    // A grade guarda, a cada quadro, uma amostra deslocada dentro de cada froxel (a sequência anda com o relógio) e o
+    // histórico a integra: o resto de ruído de um quadro só desloca em dezenas de pixels o ponto em que a cauda rasa do
+    // feixe cruza o limiar. A medida é a média de `BEAM_GAP_FRAMES` quadros seguidos, que não depende da fase.
     const air = await readTexture(s.app, grid, 'rgba16float');
+    for (let k = 1; k < BEAM_GAP_FRAMES; k++) {
+        await settleFrames(s.app, 1);
+        const next = (await readTexture(s.app, grid, 'rgba16float')).data;
+        for (let i = 0; i < air.data.length; i++) air.data[i]! += next[i]!;
+    }
+    for (let i = 0; i < air.data.length; i++) air.data[i]! /= BEAM_GAP_FRAMES;
     froxelRadiance(air.data);
-    const depth = froxels.data.params[0]!.depth!;
+    const depth = await froxelDepth(s.app, froxels);
     // A nuvem da f64: o espelho da densidade (`cloudModel`) com o mapa de cobertura da GPU, a mesma representação.
     const model = await referenceModel(s, s.layer!);
     // E a f64 exata: a mesma nuvem com a função de cobertura no ponto (o vão de borda dura, sem mapa nenhum).
-    const windShift = s.layer!.data.params[0]!.coverageOffset!;
+    const windShift = (await frameParamsOf(s.app, s.layer!)).coverageOffset!;
     const exact: CloudModel = {
         ...model,
         coverage: (x, z) => [
@@ -1754,7 +1789,7 @@ async function caseBeamGap(): Promise<void> {
             1,
         ],
     };
-    const sunScene = s.layer!.data.params[0]!.sunDir! as unknown as Vec3;
+    const sunScene = (await frameParamsOf(s.app, s.layer!)).sunDir! as unknown as Vec3;
     finish(s);
     const y = height >> 1;
     const gpu: number[] = [];
@@ -1983,6 +2018,275 @@ async function caseOvercastStratus(): Promise<void> {
     finish(s);
 }
 
+/**
+ * As fontes locais nas nuvens (spec 042, T064): um encoberto de estratos de noite (o sol quase apagado) visto de baixo,
+ * com uma luz pontual sob a camada — a luz da nuvem acima dela cresce na proporção da intensidade (± 5 %), cai com a
+ * distância da fonte à base (perto do inverso do quadrado) e some com a fonte apagada. E uma segunda direcional, que não
+ * é a da camada, ilumina a nuvem pela mesma regra: a luz cresce na proporção da intensidade dela (± 5 %).
+ */
+async function caseLocalLight(): Promise<void> {
+    const measure = async (height: number, intensity: number, lux = 0): Promise<number> => {
+        const s = await cloudScene({
+            width: 160,
+            height: 160,
+            sunElevation: 30,
+            sunLux: 0.001,
+            clouds: { coverage: 1, type: 0, base: 600, top: 1400, wind: [0, 0] },
+            eye: [0, 2, 0],
+            target: [0, 900, 1],
+            fov: Math.PI / 6,
+        });
+        if (intensity > 0)
+            s.app.world.insert(
+                new PointLight({ position: [0, height, 0, 1], intensity, range: 0 }),
+            );
+        // Outra direcional, de cima (a 50° de altura, noutro azimute): não é a luz da camada (o sol do céu, quase
+        // apagado).
+        if (lux > 0)
+            s.app.world.insert(
+                new DirectionalLight({ direction: sunTravel(50, 120), intensity: lux }),
+            );
+        await settleFrames(s.app, 60);
+        const v = await cloudView(s);
+        let sum = 0;
+        let n = 0;
+        for (let y = v.height / 2 - 12; y < v.height / 2 + 12; y++)
+            for (let x = v.width / 2 - 12; x < v.width / 2 + 12; x++) {
+                sum += v.data[(y * v.width + x) * 4 + 1]!;
+                n++;
+            }
+        finish(s);
+        return sum / n;
+    };
+    const off = await measure(300, 0);
+    const one = await measure(300, 1e8);
+    const two = await measure(300, 2e8);
+    const far = await measure(0, 1e8);
+    const linear = (two - off) / (one - off);
+    const falloff = (one - off) / (far - off);
+    log(
+        `local-light: a nuvem acima da fonte — apagada ${off.toExponential(2)}, 1e8 cd a 300 m da base ${one.toFixed(3)}, 2e8 cd ${two.toFixed(3)} (× ${linear.toFixed(3)}), a 600 m ${far.toFixed(3)} (× ${falloff.toFixed(2)} de perto para longe; o inverso do quadrado dá 4)`,
+    );
+    check(
+        one > 100 * Math.max(off, 1e-9),
+        `local-light: a fonte não ilumina a nuvem (${one} contra ${off})`,
+    );
+    check(
+        Math.abs(linear - 2) <= 0.1,
+        `local-light: a luz × ${linear.toFixed(3)} com a intensidade × 2`,
+    );
+    check(
+        falloff >= 3 && falloff <= 5,
+        `local-light: a queda com a distância × ${falloff.toFixed(2)}`,
+    );
+    const beam = await measure(300, 0, 1000);
+    const beamTwo = await measure(300, 0, 2000);
+    const beamLinear = (beamTwo - off) / (beam - off);
+    log(
+        `local-light: a nuvem sob uma segunda direcional de 1000 lx ${beam.toFixed(3)}, de 2000 lx ${beamTwo.toFixed(3)} (× ${beamLinear.toFixed(3)})`,
+    );
+    check(
+        beam > 100 * Math.max(off, 1e-9),
+        `local-light: a segunda direcional não ilumina a nuvem (${beam} contra ${off})`,
+    );
+    check(
+        Math.abs(beamLinear - 2) <= 0.1,
+        `local-light: a luz da segunda direcional × ${beamLinear.toFixed(3)} com a intensidade × 2`,
+    );
+}
+
+/**
+ * A luz direcional das nuvens é a que a camada indica (spec 042, T089): com o sol do céu quase apagado e uma segunda
+ * direcional (a lua) indicada na camada, a direção que os kernels usam é a dela e a luz da nuvem cresce na proporção da
+ * intensidade dela (± 3 %); sem a indicação, a camada segue o sol do céu e a lua a ilumina mesmo assim, pela regra
+ * comum das outras fontes (`medium_light`) — sem a lua, a camada fica escura.
+ */
+async function caseOtherLight(): Promise<void> {
+    const moonTravel = sunTravel(50, 120);
+    const measure = async (
+        lux: number,
+        indicated: boolean,
+        cumulus = false,
+    ): Promise<{ light: number; dir: readonly number[] }> => {
+        const moon = new DirectionalLight({ direction: moonTravel, intensity: lux });
+        const s = await cloudScene({
+            width: 160,
+            height: 160,
+            sunElevation: 30,
+            sunLux: 0.001,
+            clouds: {
+                ...(cumulus
+                    ? { coverage: 0.4, type: 0.5, density: 0.08 }
+                    : { coverage: 1, type: 0, base: 600, top: 1400 }),
+                wind: [0, 0],
+                ...(indicated ? { light: moon } : {}),
+            },
+            eye: [0, 2, 0],
+            target: cumulus ? [3000, 1500, 1000] : [0, 900, 1],
+            fov: cumulus ? Math.PI / 3 : Math.PI / 6,
+        });
+        s.app.world.insert(moon);
+        await settleFrames(s.app, cumulus ? 180 : 60);
+        const v = await cloudView(s);
+        let sum = 0;
+        let n = 0;
+        // Os estratos: o meio da vista; os cúmulos: a vista inteira (a luz que as nuvens mandam à câmera).
+        const half = cumulus ? v.height / 2 : 12;
+        for (let y = v.height / 2 - half; y < v.height / 2 + half; y++)
+            for (let x = v.width / 2 - half; x < v.width / 2 + half; x++) {
+                sum += v.data[(y * v.width + x) * 4 + 1]!;
+                n++;
+            }
+        const dir = (await frameParamsOf(s.app, s.layer!)).sunDir!;
+        finish(s);
+        return { light: sum / n, dir };
+    };
+    const one = await measure(100, true);
+    const two = await measure(200, true);
+    const sky = await measure(100, false);
+    const dark = await measure(0, false);
+    const toMoon = moonTravel.slice(0, 3).map((x) => -x);
+    const toSun = sunTravel(30, 0)
+        .slice(0, 3)
+        .map((x) => -x);
+    const off = (d: readonly number[], want: readonly number[]): number =>
+        Math.hypot(d[0]! - want[0]!, d[1]! - want[1]!, d[2]! - want[2]!);
+    log(
+        `other-light: com a lua indicada, a direção das nuvens a ${off(one.dir, toMoon).toExponential(1)} da dela; luz ${one.light.toFixed(4)} com 100 lux e ${two.light.toFixed(4)} com 200 (× ${(two.light / one.light).toFixed(3)}); sem a indicação, a direção a ${off(sky.dir, toSun).toExponential(1)} da do sol e a luz ${sky.light.toFixed(4)} (pela regra das outras fontes); sem a lua ${dark.light.toExponential(2)}`,
+    );
+    check(off(one.dir, toMoon) < 1e-4, `other-light: as nuvens não seguem a luz indicada`);
+    check(
+        off(sky.dir, toSun) < 1e-4,
+        `other-light: sem a indicação, as nuvens não seguem o sol do céu`,
+    );
+    check(
+        Math.abs(two.light / one.light - 2) <= 0.06,
+        `other-light: a luz × ${two.light / one.light}`,
+    );
+    const cumulusOwn = await measure(100, true, true);
+    const cumulusOther = await measure(100, false, true);
+    log(
+        `other-light: a mesma lua sem indicação sobre indicada — estratos vistos de baixo × ${(sky.light / one.light).toFixed(3)}; cúmulos vistos de lado × ${(cumulusOther.light / cumulusOwn.light).toFixed(3)} (${cumulusOther.light.toFixed(4)} contra ${cumulusOwn.light.toFixed(4)})`,
+    );
+    check(one.light > 100 * dark.light, `other-light: a lua indicada não ilumina a camada`);
+    check(
+        sky.light > 100 * dark.light,
+        `other-light: a lua sem indicação não ilumina a camada (${sky.light} contra ${dark.light})`,
+    );
+}
+
+/**
+ * A sombra das nuvens no chão para uma direcional que não é a da camada (spec 042): o chão sob cúmulos partidos,
+ * iluminado por uma segunda direcional (a lua), com a sombra lida (a) do mapa visto dela — a lua indicada na camada, o
+ * caminho já conferido —, (b) da extinção lida do mapa de outra luz na mesma direção e (c) do mapa de outra luz noutra
+ * direção. As imagens (b) e (c) contra a (a): a correlação do padrão de sombra e a razão do contraste (a média não
+ * serve: o chão recebe também a luz das próprias nuvens, mais claras com a lua indicada na camada).
+ */
+async function caseOtherShadow(): Promise<void> {
+    const W = 192;
+    const H = 108;
+    const MOON = [55, 30] as const;
+    const shot = async (
+        indicated: boolean,
+        sun: readonly [number, number],
+        clouds = true,
+    ): Promise<Float32Array> => {
+        const moon = new DirectionalLight({
+            direction: sunTravel(MOON[0], MOON[1]),
+            intensity: 500,
+        });
+        const s = await cloudScene({
+            width: W,
+            height: H,
+            sunElevation: sun[0],
+            sunAzimuth: sun[1],
+            sunLux: 0.001,
+            clouds: clouds
+                ? {
+                      coverage: 0.4,
+                      type: 0.5,
+                      wind: [0, 0],
+                      density: 0.08,
+                      ...(indicated ? { light: moon } : {}),
+                  }
+                : false,
+            eye: [0, 600, 0],
+            target: [1500, 0, 900],
+        });
+        s.app.world.insert(moon);
+        s.app.world.insert(
+            new BoxGeometry({ size: [40000, 1, 40000] })
+                .add(new StandardMaterial({ albedo: [0.8, 0.8, 0.8, 1], roughness: 1 }))
+                .add(new Transform({ position: [0, -0.5, 0, 1] })),
+        );
+        await settleFrames(s.app, 120);
+        const color = await sceneColor(s);
+        finish(s);
+        const lum = new Float32Array(W * H);
+        for (let k = 0; k < W * H; k++)
+            lum[k] = luminanceLinear([color[k * 4]!, color[k * 4 + 1]!, color[k * 4 + 2]!]);
+        return lum;
+    };
+    const own = await shot(true, [60, 0]);
+    const same = await shot(false, MOON);
+    const other = await shot(false, [35, 110]);
+    const open = await shot(false, MOON, false);
+    /** Só o chão (as linhas de baixo), a fração da luz sem nuvens que chega a cada pixel. */
+    const rows = (lum: Float32Array): number[] => {
+        const out: number[] = [];
+        for (let y = Math.floor(H * 0.35); y < H; y++)
+            for (let x = 0; x < W; x++)
+                out.push(lum[y * W + x]! / Math.max(open[y * W + x]!, 1e-9));
+        return out;
+    };
+    const mean = (v: number[]): number => v.reduce((a, x) => a + x, 0) / v.length;
+    const compare = (
+        a: number[],
+        b: number[],
+    ): { corr: number; diff: number; contrast: number } => {
+        const ma = mean(a);
+        const mb = mean(b);
+        const cov = mean(a.map((x, k) => (x - ma) * (b[k]! - mb)));
+        const sa = Math.sqrt(mean(a.map((x) => (x - ma) ** 2)));
+        const sb = Math.sqrt(mean(b.map((x) => (x - mb) ** 2)));
+        return {
+            corr: cov / Math.max(sa * sb, 1e-12),
+            diff: mean(a.map((x, k) => Math.abs(x - b[k]!))),
+            contrast: sb / Math.max(sa, 1e-12),
+        };
+    };
+    const a = rows(own);
+    const b = rows(same);
+    const c = rows(other);
+    const sorted = [...a].sort((x, y) => x - y);
+    const ab = compare(a, b);
+    const ac = compare(a, c);
+    log(
+        `other-shadow: a fração da luz da lua no chão sob as nuvens — pelo mapa dela: média ${mean(a).toFixed(3)}, p10 ${sorted[Math.floor(sorted.length * 0.1)]!.toFixed(3)}, p90 ${sorted[Math.floor(sorted.length * 0.9)]!.toFixed(3)}; pela extinção do mapa de outra luz na mesma direção: média ${mean(b).toFixed(3)}, correlação ${ab.corr.toFixed(3)}, contraste × ${ab.contrast.toFixed(3)}, |Δ| médio ${ab.diff.toFixed(3)}; de outra luz noutra direção: média ${mean(c).toFixed(3)}, correlação ${ac.corr.toFixed(3)}, contraste × ${ac.contrast.toFixed(3)}, |Δ| médio ${ac.diff.toFixed(3)} (a média difere pela luz das próprias nuvens no chão, mais claras com a lua indicada na camada)`,
+    );
+    check(mean(b) < 0.97, `other-shadow: as nuvens não fazem sombra para a outra direcional`);
+    check(
+        ab.corr >= OTHER_SHADOW.same.corr
+            && Math.abs(Math.log(ab.contrast)) <= OTHER_SHADOW.contrast,
+        `other-shadow: na mesma direção, correlação ${ab.corr.toFixed(3)} e contraste × ${ab.contrast.toFixed(3)}`,
+    );
+    check(
+        ac.corr >= OTHER_SHADOW.other.corr
+            && Math.abs(Math.log(ac.contrast)) <= OTHER_SHADOW.contrast,
+        `other-shadow: noutra direção, correlação ${ac.corr.toFixed(3)} e contraste × ${ac.contrast.toFixed(3)}`,
+    );
+}
+
+/**
+ * Critérios do `other-shadow`: a correlação mínima do padrão de sombra (com o mapa de outra luz na mesma direção e
+ * noutra) e o quanto o contraste da sombra pode diferir (o logaritmo da razão dos desvios: × 0,8 a × 1,25).
+ */
+const OTHER_SHADOW = {
+    same: { corr: 0.98 },
+    other: { corr: 0.95 },
+    contrast: Math.log(1.25),
+} as const;
+
 async function caseCoverageMask(): Promise<void> {
     // Um mapa de cobertura (função WGSL do usuário) com a metade x > 0 vazia: nenhuma nuvem ali (US2 cenário 3).
     const code = /* wgsl */ `fn coverage_fn(xz: vec2f, time: f32, data: CoverageFnParams) -> vec3f {
@@ -2056,11 +2360,11 @@ async function caseWind(): Promise<void> {
     await settleFrames(s.app, 30);
     const a = await cloudView(s);
     // O tempo simulado de cada leitura, pelo uniforme da camada (o laço de quadros também anda nas esperas).
-    const t0 = s.layer!.data.params[0]!.coverageMap![3]!;
+    const t0 = (await frameParamsOf(s.app, s.layer!)).coverageMap![3]!;
     for (let k = 0; k < 600; k++) s.app.step(1 / 60);
     await settleFrames(s.app, 12);
     const b = await cloudView(s);
-    const t1 = s.layer!.data.params[0]!.coverageMap![3]!;
+    const t1 = (await frameParamsOf(s.app, s.layer!)).coverageMap![3]!;
     const px = (2 * (altitude - 2750) * Math.tan(fov / 2)) / 320;
     const d = shift2d(a.data, b.data, 320, 320, 24);
     // Na tela, +x do mundo pode ir para a esquerda: o módulo do deslocamento.
@@ -2324,9 +2628,9 @@ async function caseShadowMap(): Promise<void> {
     });
     await settleFrames(s.app, 30);
     const layer = s.layer!;
-    const map = await readShadowMap(s.app, layer);
+    const map = await readShadowMap(s.app);
     const model = await referenceModel(s, layer);
-    const p = layer.data.params[0]!;
+    const p = await frameParamsOf(s.app, layer);
     const sun = p.sunDir! as unknown as Vec3;
     let worst = 0;
     let shaded = 0;
@@ -2362,7 +2666,7 @@ function shadowLevelOf(f: ReturnType<typeof shadowFrameOf>, p: Vec3): [number, n
 }
 
 /** A transmitância do mapa visto do sol no ponto do chão `q`, lida como a GPU a lê (o último nó, bilinear, os níveis). */
-function groundMapT(map: ShadowAtlas, p: CloudLayer['data']['params'][number], q: Vec3): number {
+function groundMapT(map: LightViewAtlas, p: CloudLayer['data']['params'][number], q: Vec3): number {
     const f = shadowFrameOf(p);
     return Math.exp(-shadowKnotAt(map, f, q, 16));
 }
@@ -2372,7 +2676,7 @@ function groundMapT(map: ShadowAtlas, p: CloudLayer['data']['params'][number], q
  * ponto do plano do mapa de `q`, com a origem na saída do topo da casca do lado do sol (`cloud_sun_entry`).
  */
 function mapDepthAt(
-    map: ShadowAtlas,
+    map: LightViewAtlas,
     p: CloudLayer['data']['params'][number],
     model: CloudModel,
     q: Vec3,
@@ -2428,8 +2732,8 @@ async function caseGroundShadow(): Promise<void> {
         await nextGpuFrame(s.app);
     }
     const time = s.app.time.simulated;
-    const map = await readShadowMap(s.app, layer);
-    const params = layer.data.params[0]!;
+    const map = await readShadowMap(s.app);
+    const params = await frameParamsOf(s.app, layer);
     const model = await referenceModel(s, layer, time);
     const sd = params.sunDir!;
     const sun: Vec3 = [sd[0]!, sd[1]!, sd[2]!];
@@ -2506,8 +2810,8 @@ async function caseSunLow(): Promise<void> {
         const el = 6 - k * 0.02;
         s.sun.data.direction = sunTravel(el, az);
         await settleFrames(s.app, 1);
-        const map = await readShadowMap(s.app, layer);
-        gpu.push(groundMapT(map, layer.data.params[0]!, [8, 0, 6]));
+        const map = await readShadowMap(s.app);
+        gpu.push(groundMapT(map, await frameParamsOf(s.app, layer), [8, 0, 6]));
         ref.push(Math.exp(-opticalDepth(model, [8, 0, 6], sunToward(el, az), 1024)));
     }
     const variation = (v: number[]): number =>
@@ -2559,8 +2863,8 @@ async function caseSunBelow(): Promise<void> {
     for (const el of [-0.3, -0.8]) {
         s.sun.data.direction = sunTravel(el, az);
         await settleFrames(s.app, 4);
-        const map = await readShadowMap(s.app, layer);
-        const p = layer.data.params[0]!;
+        const map = await readShadowMap(s.app);
+        const p = await frameParamsOf(s.app, layer);
         let diff = 0;
         let empty = 0;
         let n = 0;
@@ -2610,8 +2914,8 @@ async function caseSunSweep(): Promise<void> {
         const el = 12 - k * 0.1;
         s.sun.data.direction = sunTravel(el, az);
         await settleFrames(s.app, 4);
-        const map = await readShadowMap(s.app, layer);
-        const g = groundMapT(map, layer.data.params[0]!, [0, 0, 0]);
+        const map = await readShadowMap(s.app);
+        const g = groundMapT(map, await frameParamsOf(s.app, layer), [0, 0, 0]);
         const r = Math.exp(-opticalDepth(model, [0, 0, 0], sunToward(el, az), 512));
         gpu.push(g);
         ref.push(r);
@@ -2974,7 +3278,7 @@ async function caseCoverageMap(): Promise<void> {
     if (t === undefined) throw new Error('mapa de cobertura não alocado');
     const map = await readTexture(s.app, t, 'rgba8unorm');
     // Os texels de todos os níveis (páginas embaralhadas da janela de cada um) contra os campos no centro deles.
-    const levels = coverageLevelsOf(s.layer!);
+    const levels = await coverageLevelsOf(s.app, s.layer!);
     const read = coverageVolumeReader(map.data, 4);
     let worst = 0;
     for (let k = 0; k < 400; k++) {
@@ -3009,7 +3313,7 @@ async function caseOvercastAmbient(): Promise<void> {
     const t = s.app.resources.textureOf(layer, 'panorama');
     if (t === undefined) throw new Error('alvos das nuvens não alocados');
     const pano = await readTexture(s.app, t, 'rgba16float');
-    const shadow = await readShadowMap(s.app, layer);
+    const shadow = await readShadowMap(s.app);
     const model = await referenceModel(s, layer);
     // A luz múltipla da referência é a do panorama da GPU: o cache de espalhamento lido da GPU (a mesma representação;
     // as sondas contra os caminhos f64 no `scatter-cache`) sobre a estimativa das oitavas, como nos casos de vista. Só
@@ -3064,7 +3368,7 @@ async function caseOvercastAmbient(): Promise<void> {
             ref += w * rl;
         }
     // O sol direto no chão: a transmitância do mapa (o último nó) no chão da câmera.
-    const sunT = groundMapT(shadow, layer.data.params[0]!, [0, 0, 0]);
+    const sunT = groundMapT(shadow, await frameParamsOf(s.app, layer), [0, 0, 0]);
     log(
         `overcast-ambient: luz do céu encoberto/limpo — GPU ${(gpu / clear).toFixed(3)}, referência ${(ref / clear).toFixed(3)}; sol direto no chão × ${sunT.toExponential(2)}`,
     );
@@ -3486,7 +3790,7 @@ async function coverageAgainstWeather(
     let worst = 0;
     let storm = 0;
     // Os texels de um nível (o mapa em níveis, R21 rodada 19) longe da borda da janela (os 86 % do meio dela).
-    const levels = coverageLevelsOf(layer);
+    const levels = await coverageLevelsOf(s.app, layer);
     // O nível de 500 m (o penúltimo: a janela de 256 km, o quadrado do tempo).
     const last = levels.levels - 2;
     const read = coverageVolumeReader(map.data, 4);
@@ -3646,7 +3950,7 @@ async function caseFront(): Promise<void> {
     let nh = 0;
     let nl = 0;
     // Pelos texels de um nível do mapa em níveis (R21 rodada 19): a quarta parte de cada lado do quadrado.
-    const levels = coverageLevelsOf(layer);
+    const levels = await coverageLevelsOf(s.app, layer);
     // O nível de 500 m (o penúltimo: a janela de 256 km, o quadrado do tempo).
     const last = levels.levels - 2;
     const read = coverageVolumeReader(map.data, 4);
@@ -3778,8 +4082,8 @@ async function caseStormGround(): Promise<void> {
         const w = windows.find(([a, b]) => frame >= a && frame <= b);
         if (w === undefined) continue;
         const time = s.app.time.simulated;
-        const map = await readShadowMap(s.app, layer);
-        const params = layer.data.params[0]!;
+        const map = await readShadowMap(s.app);
+        const params = await frameParamsOf(s.app, layer);
         const model = await referenceModel(s, layer, time);
         const g = groundMapT(map, params, [0, 0, 0]);
         const r = Math.exp(-opticalDepth(model, [0, 0, 0], sun, 512));
@@ -3847,6 +4151,9 @@ const CASES: Record<string, () => Promise<void>> = {
     'beam-gap': caseBeamGap,
     'overcast-stratus': caseOvercastStratus,
     'coverage-mask': caseCoverageMask,
+    'local-light': caseLocalLight,
+    'other-light': caseOtherLight,
+    'other-shadow': caseOtherShadow,
     wind: caseWind,
     'wind-wrap': caseWindWrap,
     'user-graph': caseUserGraph,

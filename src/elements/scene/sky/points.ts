@@ -16,9 +16,10 @@ import {
     skyAtmosphere,
     skyLookup,
     skyParamsResource,
+    skySun,
     skySampler,
 } from './shaders';
-import { camerasResource } from '../resources';
+import { activeCameraResource, camerasResource, lightsResource } from '../resources';
 import { viewSpace } from '../../gpu/shaders/math';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { closure, closureEval } from '../../material/pbr/shaders';
@@ -40,13 +41,19 @@ import {
     sceneNearFogReady,
 } from '../points/media';
 
-/** A luz do sol atenuada pela atmosfera (as outras luzes passam sem mudança). */
+/**
+ * A luz de toda direcional atenuada pela atmosfera que ela atravessa (spec 042: o sol do céu e qualquer outra — a lua
+ * —, pela direção de cada uma); as luzes locais passam sem mudança.
+ */
 const skyLightTransmission = wgslModule({
     name: 'sky_light_transmission',
-    requires: [sky, skyParamsResource],
+    requires: [sky, skyParamsResource, lightsResource],
     source: `fn light_transmission(light: u32, p: vec3f) -> vec3f {
-    if (light == sky.sunSlot) { return sky_sun_transmittance(p); }
-    return vec3f(1.0);
+    if (light >= arrayLength(&lights) || lights[light].kind != 0u) { return vec3f(1.0); }
+    let d = lights[light].direction.xyz;
+    let n = length(d);
+    if (n <= 0.0) { return vec3f(1.0); }
+    return sky_transmittance_toward(p, -d / n);
 }`,
 });
 
@@ -68,16 +75,25 @@ const skyBackground = wgslModule({
  */
 const skyBackgroundShadowed = wgslModule({
     name: 'sky_scene_background_shadowed',
-    requires: [sky, skyParamsResource, skyAerialShadowLut, skySampler, camerasResource, viewSpace],
+    requires: [
+        sky,
+        skyParamsResource,
+        skySun,
+        skyAerialShadowLut,
+        skySampler,
+        camerasResource,
+        activeCameraResource,
+        viewSpace,
+    ],
     source: `fn scene_background(dir: vec3f) -> vec3f {
     let l = sky_background(dir);
-    let c = cameras[sky.cameraSlot].unjitteredViewProjection * vec4f(dir, 0.0);
+    let c = cameras[active_camera.slot].unjitteredViewProjection * vec4f(dir, 0.0);
     if (c.w <= 1e-6) { return l; }
     let uv = ndc_to_uv(c.xy / c.w);
     let outside = max(max(-uv.x, uv.x - 1.0), max(-uv.y, uv.y - 1.0));
     let fade = 1.0 - smoothstep(0.0, 0.5, outside);
     let deficit = textureSampleLevel(sky_aerial_shadow_lut, sky_sampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0).rgb;
-    return max(l - deficit * sky.sunIlluminance.rgb * fade, vec3f(0.0));
+    return max(l - deficit * sky_lights_scale() * fade, vec3f(0.0));
 }`,
 });
 
@@ -90,20 +106,22 @@ const skyBackgroundShadowedFar = wgslModule({
     requires: [
         sky,
         skyParamsResource,
+        skySun,
         skyAerialShadowFarLut,
         skySampler,
         camerasResource,
+        activeCameraResource,
         viewSpace,
     ],
     source: `fn scene_background(dir: vec3f) -> vec3f {
     let l = sky_background(dir);
-    let c = cameras[sky.cameraSlot].unjitteredViewProjection * vec4f(dir, 0.0);
+    let c = cameras[active_camera.slot].unjitteredViewProjection * vec4f(dir, 0.0);
     if (c.w <= 1e-6) { return l; }
     let uv = ndc_to_uv(c.xy / c.w);
     let outside = max(max(-uv.x, uv.x - 1.0), max(-uv.y, uv.y - 1.0));
     let fade = 1.0 - smoothstep(0.0, 0.5, outside);
     let deficit = textureSampleLevel(sky_aerial_shadow_far_lut, sky_sampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0).rgb;
-    return max(l - deficit * sky.sunIlluminance.rgb * fade, vec3f(0.0));
+    return max(l - deficit * sky_lights_scale() * fade, vec3f(0.0));
 }`,
 });
 
@@ -142,11 +160,13 @@ const skyFog = wgslModule({
         SCENE_FOG_BACKGROUND.module,
         skyAerialLookup,
         skyParamsResource,
+        skySun,
         camerasResource,
+        activeCameraResource,
         viewSpace,
     ],
     source: `fn scene_fog(p: vec3f) -> SceneFog {
-    let cam = cameras[sky.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let v = p - cam.position.xyz;
     let d = length(v);
     if (d <= 0.0 || d >= 0.5 * SCENE_FOG_BACKGROUND) { return SceneFog(vec3f(0.0), vec3f(1.0)); }
@@ -156,7 +176,7 @@ const skyFog = wgslModule({
     // coluna dele termina — as colunas vizinhas, que a leitura interpola, terminam em outras distâncias.
     let r0 = sky_bottom() + max(sky.radii.w + cam.position.y * 0.001, 0.001);
     let a = sky_aerial(uv, v / d, min(d, sky_segment(r0, v.y / d) * 1000.0));
-    return SceneFog(a.scattered * sky.sunIlluminance.rgb, a.transmittance);
+    return SceneFog(a.scattered * sky_lights_scale(), a.transmittance);
 }`,
 });
 
@@ -167,9 +187,16 @@ const skyFog = wgslModule({
  */
 const skyMediumFrame = wgslModule({
     name: 'sky_medium_frame',
-    requires: [SKY_AERIAL_RANGE.module, skyAtmosphere, skyParamsResource, camerasResource],
+    requires: [
+        SKY_AERIAL_RANGE.module,
+        skyAtmosphere,
+        skyParamsResource,
+        skySun,
+        camerasResource,
+        activeCameraResource,
+    ],
     source: `fn sky_medium_frame(p: vec3f) -> vec4f {
-    let cam = cameras[sky.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let v = (p - cam.position.xyz) * 0.001;
     let r0 = sky_bottom() + max(sky.radii.w + cam.position.y * 0.001, 0.001);
     let x = vec3f(0.0, r0, 0.0) + v;
@@ -197,6 +224,7 @@ const skyMedium = wgslModule({
         skyAtmosphere,
         skyLookup,
         skyParamsResource,
+        skySun,
         sky,
         lightVolumeVisibilityReady,
         lightVisibilityReady,
@@ -206,21 +234,32 @@ const skyMedium = wgslModule({
     if (f.w == 0.0) { return SceneMedium(vec3f(0.0), vec3f(0.0), NONE, 1.0); }
     let rx = length(f.xyz);
     let m = sky_medium(rx - sky_bottom());
-    let mu_s = dot(f.xyz, sky.sunDirection.xyz) / rx;
-    let c = dot(view, sky.sunDirection.xyz);
-    let free = (m.rayleigh * sky_rayleigh_phase(c) + vec3f(m.mie * sky_mie_phase(c))) * sky_transmittance(rx, mu_s);
-    // A sombra do terreno e dos objetos primeiro; a das nuvens (a coluna no mapa visto do sol) só onde o sol chega. A do
-    // terreno volta com o meio: a névoa dos volumes no mesmo ponto não a refaz para o sol.
-    var single = vec3f(0.0);
+    // A luz de cada direcional do céu (spec 042), com a sombra dela: a do terreno e dos objetos primeiro; a das nuvens
+    // (a coluna no mapa visto da luz) só onde a luz chega. A sombra do terreno para o sol do céu (a primeira luz) volta
+    // com o meio: a névoa dos volumes no mesmo ponto não a refaz para ele.
+    var lit = vec3f(0.0);
     var light = NONE;
     var terrain = 1.0;
-    if (any(free > vec3f(0.0))) {
-        terrain = light_visibility(sky.sunSlot, p, vec3f(0.0));
-        light = sky.sunSlot;
-        if (terrain > 0.0) { single = free * terrain * light_volume_visibility(sky.sunSlot, p); }
+    for (var k = 0u; k < SKY_LIGHTS; k++) {
+        let lux = sky_light_illuminance(k);
+        if (all(lux <= vec3f(0.0))) { continue; }
+        let toward = sky_light_direction(k);
+        let slot = sky_light_slot(k);
+        let mu_s = dot(f.xyz, toward) / rx;
+        let c = dot(view, toward);
+        let free = (m.rayleigh * sky_rayleigh_phase(c) + vec3f(m.mie * sky_mie_phase(c))) * sky_transmittance(rx, mu_s);
+        var single = vec3f(0.0);
+        if (any(free > vec3f(0.0))) {
+            let shadow = light_visibility(slot, p, vec3f(0.0));
+            if (k == 0u) {
+                terrain = shadow;
+                light = slot;
+            }
+            if (shadow > 0.0) { single = free * shadow * light_volume_visibility(slot, p); }
+        }
+        lit += (single + m.scattering * sky_multiscatter(rx, mu_s)) * lux;
     }
-    let multi = m.scattering * sky_multiscatter(rx, mu_s);
-    return SceneMedium(m.extinction * 0.001, (single + multi) * sky.sunIlluminance.rgb * 0.001, light, terrain);
+    return SceneMedium(m.extinction * 0.001, lit * 0.001, light, terrain);
 }`,
 });
 
@@ -231,17 +270,30 @@ const skyMedium = wgslModule({
  */
 const skyMediumOpen = wgslModule({
     name: 'sky_scene_medium_open',
-    requires: [sceneMediumType, skyMediumFrame, skyAtmosphere, skyLookup, skyParamsResource],
+    requires: [
+        sceneMediumType,
+        skyMediumFrame,
+        skyAtmosphere,
+        skyLookup,
+        skyParamsResource,
+        skySun,
+    ],
     source: `fn scene_medium_open(p: vec3f, view: vec3f) -> SceneMedium {
     let f = sky_medium_frame(p);
     if (f.w == 0.0) { return SceneMedium(vec3f(0.0), vec3f(0.0), NONE, 1.0); }
     let rx = length(f.xyz);
     let m = sky_medium(rx - sky_bottom());
-    let mu_s = dot(f.xyz, sky.sunDirection.xyz) / rx;
-    let c = dot(view, sky.sunDirection.xyz);
-    let free = (m.rayleigh * sky_rayleigh_phase(c) + vec3f(m.mie * sky_mie_phase(c))) * sky_transmittance(rx, mu_s);
-    let multi = m.scattering * sky_multiscatter(rx, mu_s);
-    return SceneMedium(m.extinction * 0.001, (free + multi) * sky.sunIlluminance.rgb * 0.001, NONE, 1.0);
+    var lit = vec3f(0.0);
+    for (var k = 0u; k < SKY_LIGHTS; k++) {
+        let lux = sky_light_illuminance(k);
+        if (all(lux <= vec3f(0.0))) { continue; }
+        let toward = sky_light_direction(k);
+        let mu_s = dot(f.xyz, toward) / rx;
+        let c = dot(view, toward);
+        let free = (m.rayleigh * sky_rayleigh_phase(c) + vec3f(m.mie * sky_mie_phase(c))) * sky_transmittance(rx, mu_s);
+        lit += (free + m.scattering * sky_multiscatter(rx, mu_s)) * lux;
+    }
+    return SceneMedium(m.extinction * 0.001, lit * 0.001, NONE, 1.0);
 }`,
 });
 
@@ -262,11 +314,13 @@ const skyFogFar = wgslModule({
         SKY_AERIAL_RANGE.module,
         skyAerialLookup,
         skyParamsResource,
+        skySun,
         camerasResource,
+        activeCameraResource,
         viewSpace,
     ],
     source: `fn scene_fog(p: vec3f) -> SceneFog {
-    let cam = cameras[sky.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let v = p - cam.position.xyz;
     let d = length(v);
     if (d <= 0.0) { return SceneFog(vec3f(0.0), vec3f(1.0)); }
@@ -285,7 +339,7 @@ const skyFogFar = wgslModule({
     let to = min(d, end);
     let a = sky_aerial(uv, v / d, to);
     let start = sky_aerial(uv, v / d, min(reach, to));
-    return SceneFog(max(a.scattered - start.scattered, vec3f(0.0)) * sky.sunIlluminance.rgb, a.transmittance);
+    return SceneFog(max(a.scattered - start.scattered, vec3f(0.0)) * sky_lights_scale(), a.transmittance);
 }`,
 });
 

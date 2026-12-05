@@ -170,7 +170,7 @@ fn dc_phase1_main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgr
     if ((dc_flags() & DC_ENABLED) != 0u) {
         let inst = dc_instance(s, g);
         if (inst.cull) {
-            let cam = cameras[dc.counts.x];
+            let cam = cameras[active_camera.slot];
             if (cull_outside(cam.unjitteredViewProjection, inst.center, inst.extent)) {
                 first = 0u;
             } else if ((dc_state() & DC_TEST) != 0u
@@ -202,7 +202,7 @@ fn dc_phase2_main(
     if (s < dc_slots() && dc_flags_b[s] != 0u) {
         let g = dc_slot_group[s];
         let inst = dc_instance(s, g);
-        let cam = cameras[dc.counts.x];
+        let cam = cameras[active_camera.slot];
         let hidden = inst.cull && dc_occluded(cam.viewProjection, inst.center, inst.extent, true);
         dc_flags_b[s] = select(1u, 0u, hidden);
         atomicAdd(&dc_wg_candidates, 1u);

@@ -13,7 +13,7 @@
 
 const CLOUD_SHADOW_LOOKUP_KNOTS: f32 = 16.0;
 /** As camadas do atlas: as 4 dos nós da coluna (4 por camada). */
-const CLOUD_SHADOW_ATLAS_LAYERS: f32 = 4.0;
+const CLOUD_LIGHT_VIEW_ATLAS_LAYERS: f32 = 4.0;
 
 /**
  * A página de um ponto num nível de um degrau: a física, a global, o sol com que foi desenhada e a razão do texel à
@@ -86,7 +86,7 @@ fn cloud_shadow_page_uv(p: vec3f, pg: CloudShadowPageAt, k: u32, offset: vec2f) 
     let P = f32(CLOUD_SHADOW_PAGE);
     let lo = vec2f(pg.g) * P;
     let X = clamp(x / cloud_shadow_texel_aspect(k, pg.aspect), lo + 0.5, lo + P + 0.5);
-    return (vec2f(cloud_shadow_slot_origin(pg.slot)) + X - lo) / CLOUD_SHADOW_ATLAS;
+    return (vec2f(cloud_shadow_slot_origin(pg.slot)) + X - lo) / CLOUD_LIGHT_VIEW_ATLAS;
 }
 
 /**
@@ -150,7 +150,7 @@ fn cloud_shadow_column(p: vec3f) -> CloudShadowColumnAt {
 fn cloud_shadow_knot_uv(uv: vec2f, k: u32) -> f32 {
     if (k == 0u) { return 0.0; }
     let j = min(k, 16u) - 1u;
-    let layer = (f32(j / 4u) + 0.5) / CLOUD_SHADOW_ATLAS_LAYERS;
+    let layer = (f32(j / 4u) + 0.5) / CLOUD_LIGHT_VIEW_ATLAS_LAYERS;
     return textureSampleLevel(cloud_shadow_tex, cloud_clamp_sampler, vec3f(uv, layer), 0.0)[j % 4u];
 }
 
@@ -162,11 +162,11 @@ fn cloud_shadow_knot_uv(uv: vec2f, k: u32) -> f32 {
 fn cloud_shadow_knot_pair_uv(uv: vec2f, k: u32) -> vec2f {
     let c = k % 4u;
     let hi = textureSampleLevel(cloud_shadow_tex, cloud_clamp_sampler,
-        vec3f(uv, (f32(k / 4u) + 0.5) / CLOUD_SHADOW_ATLAS_LAYERS), 0.0);
+        vec3f(uv, (f32(k / 4u) + 0.5) / CLOUD_LIGHT_VIEW_ATLAS_LAYERS), 0.0);
     if (k == 0u) { return vec2f(0.0, hi.x); }
     if (c != 0u) { return vec2f(hi[c - 1u], hi[c]); }
     let lo = textureSampleLevel(cloud_shadow_tex, cloud_clamp_sampler,
-        vec3f(uv, (f32(k / 4u) - 0.5) / CLOUD_SHADOW_ATLAS_LAYERS), 0.0);
+        vec3f(uv, (f32(k / 4u) - 0.5) / CLOUD_LIGHT_VIEW_ATLAS_LAYERS), 0.0);
     return vec2f(lo.w, hi.x);
 }
 
@@ -204,6 +204,58 @@ fn cloud_shadow_depth(p: vec3f) -> f32 {
     return mix(v.x, v.y, c.knot - f32(k));
 }
 
+/**
+ * A extinção das nuvens (1/m) no ponto `x`, lida do mapa visto da luz da camada (spec 042): o mapa guarda a profundidade
+ * ótica acumulada em 16 nós ao longo do raio daquela luz, e a diferença entre os dois nós em volta do ponto, sobre o
+ * comprimento entre eles, é a extinção ali — a nuvem como volume, para a luz que chega de outra direção.
+ */
+fn cloud_shadow_extinction_at(x: vec3f) -> f32 {
+    let c = cloud_shadow_column_far(x);
+    if (c.len <= 0.0 || c.knot >= CLOUD_SHADOW_LOOKUP_KNOTS) { return 0.0; }
+    let k = min(u32(floor(max(c.knot, 0.0))), 15u);
+    var v = cloud_shadow_knot_pair_levels(c.a, c.b, c.blend, k);
+    if (c.other > 0.0) { v = mix(v, cloud_shadow_knot_pair_levels(c.c, c.d, c.blend, k), c.other); }
+    return max(v.y - v.x, 0.0) * CLOUD_SHADOW_LOOKUP_KNOTS / c.len;
+}
+
+/** Pontos da integração da extinção ao longo do raio de outra luz (teto constante). */
+const CLOUD_SHADOW_TOWARD_STEPS: u32 = 8u;
+
+/**
+ * A profundidade ótica das nuvens de `p` na direção `l` (unitária, para uma luz direcional que não é a do mapa; spec
+ * 042): a extinção (`cloud_shadow_extinction_at`) integrada no trecho do raio dentro da casca, em
+ * `CLOUD_SHADOW_TOWARD_STEPS` pontos. A sombra das nuvens na cena para qualquer direcional, sem outro mapa.
+ */
+fn cloud_shadow_depth_toward(p: vec3f, l: vec3f) -> f32 {
+    let segs = cloud_shell_segments(p, l, 1.0e9);
+    if (segs.y <= segs.x) { return 0.0; }
+    let dt = (segs.y - segs.x) / f32(CLOUD_SHADOW_TOWARD_STEPS);
+    var tau = 0.0;
+    for (var k = 0u; k < CLOUD_SHADOW_TOWARD_STEPS; k++) {
+        tau += cloud_shadow_extinction_at(p + l * (segs.x + (f32(k) + 0.5) * dt)) * dt;
+    }
+    return tau;
+}
+
+/**
+ * Quem pede a luz é um ponto de dentro da nuvem na marcha dela: a marcha faz a própria conta da luz até a fonte (com o
+ * espalhamento múltiplo, `cloud_local_visibility`), e a sombra das nuvens não entra de novo por `light_transmission`.
+ */
+var<private> cloud_shadow_inside: bool = false;
+
+/**
+ * A transmitância das nuvens até a luz direcional do slot `light` que não é a da camada (1 para as luzes locais, para
+ * a apagada e para o ponto de dentro da nuvem na marcha dela, `cloud_shadow_inside`).
+ */
+fn cloud_shadow_other_light(light: u32, p: vec3f) -> f32 {
+    if (cloud_shadow_inside) { return 1.0; }
+    if (light >= arrayLength(&lights) || lights[light].kind != 0u || lights[light].intensity <= 0.0) { return 1.0; }
+    let d = lights[light].direction.xyz;
+    let n = length(d);
+    if (n <= 0.0) { return 1.0; }
+    return exp(-cloud_shadow_depth_toward(p, -d / n));
+}
+
 /** Os nós `k` e `k + 1` (`k` de 0 a 15) do texel `t` do atlas: uma leitura na mesma camada, duas na virada. */
 fn cloud_shadow_knot_pair_texel(t: vec2i, k: u32) -> vec2f {
     let c = k % 4u;
@@ -221,7 +273,7 @@ fn cloud_shadow_knot_pair_texel(t: vec2i, k: u32) -> vec2f {
  * física. Teto: 8 leituras (4 com os dois nós na mesma camada).
  */
 fn cloud_shadow_transmittance_uv(uv: vec2f, k: u32, f: f32) -> f32 {
-    let p = uv * CLOUD_SHADOW_ATLAS - 0.5;
+    let p = uv * CLOUD_LIGHT_VIEW_ATLAS - 0.5;
     let b = vec2i(floor(p));
     let w = p - floor(p);
     var t = 0.0;
@@ -261,7 +313,7 @@ const CLOUD_SHADOW_BLOCKER_PRIOR: f32 = 0.1;
 fn cloud_shadow_layers(uv: vec2f) -> array<vec4f, 4> {
     var v: array<vec4f, 4>;
     for (var l = 0u; l < 4u; l++) {
-        v[l] = textureSampleLevel(cloud_shadow_tex, cloud_clamp_sampler, vec3f(uv, (f32(l) + 0.5) / CLOUD_SHADOW_ATLAS_LAYERS), 0.0);
+        v[l] = textureSampleLevel(cloud_shadow_tex, cloud_clamp_sampler, vec3f(uv, (f32(l) + 0.5) / CLOUD_LIGHT_VIEW_ATLAS_LAYERS), 0.0);
     }
     return v;
 }

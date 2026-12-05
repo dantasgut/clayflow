@@ -1,7 +1,9 @@
 // Acúmulo das sondas de tela (spec 033, R2 adendo). Por sonda e geração de rebatimento: a irradiância do quadro (dos
 // raios) misturada ao histórico no mesmo ponto (`gi_screen_history_taps`: as sondas do quadro anterior em volta da projeção,
 // no mesmo plano e com a mesma normal; sem nenhuma, o acúmulo recomeça) pela histerese adaptativa (`gi_response`: a do acúmulo, `gi.screenSize.w`,
-// parado; a de resposta quando a luz muda de verdade).
+// parado; a de resposta quando a luz muda de verdade). Com uma luz mudando e a cena parada, a sonda que mediu a mudança
+// da irradiância nos acertos guardados (spec 042, `gi_screen_relight_main`) soma-a ao histórico e segue acumulando: o
+// histórico acompanha a luz sem ser encurtado.
 // Escreve a textura das sondas que o desenho lê, a fatia do quadro do histórico (o canal temporal, spec 037: o quadro
 // seguinte a lê como a anterior) e a semente do filtro à-trous (a última geração — todos os rebatimentos — e a
 // variância), que escreve a irradiância do desenho. As sondas extras (spec 034, T058) vão no texel fino delas; a sonda de
@@ -75,14 +77,29 @@ fn gi_screen_resolve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
     // Fora da vez no rodízio (sem raios no quadro): o histórico reprojetado, sem mistura e com o estado como estava.
     let inherit = found && gi_screen_work[gi_screen_fresh_at(i, 0u)].w < 0.0;
     let last = gi_screen_work[gi_screen_fresh_at(i, bounces - 1u)].rgb;
+    // A mudança medida nos acertos guardados (spec 042): o histórico e as médias da resposta andam com ela, e a luz que
+    // mudou não encurta o acúmulo.
+    var shifted = false;
+    if (gi.counts.z != 0u && found && !inherit) { shifted = gi_screen_work[gi_screen_shift_at(i, 0u)].w > 0.0; }
+    if (shifted) {
+        let before = gi_screen_history_gather(taps, GI_SCREEN_HISTORY_GENERATIONS + bounces - 1u).rgb;
+        let after = max(before + gi_screen_work[gi_screen_shift_at(i, bounces - 1u)].rgb, vec3f(0.0));
+        let moved = gi_response_value(after) - gi_response_value(before);
+        // A contagem dos quadros fica no teto da memória desse regime (`GI_RESPONSE_SHIFTED`): a histerese e o ruído
+        // estimado da sonda (o filtro) saem dela.
+        state = vec4f(max(state.x + moved, 0.0), max(state.y + moved, 0.0), state.z,
+            min(state.w, GI_RESPONSE_SHIFTED / (1.0 - GI_RESPONSE_SHIFTED)));
+    }
     var response = GiResponse(1.0, state);
-    if (!inherit) { response = gi_response(state, gi_response_value(last), gi.screenSize.w, gi.bounces.z > 0u,
-        GI_RESPONSE_HOLD_SCREEN); }
+    if (!inherit) { response = gi_response(state, gi_response_value(last), gi.screenSize.w,
+        gi.bounces.z > 0u && !shifted, GI_RESPONSE_HOLD_SCREEN); }
     var e = vec3f(0.0);
     for (var g = 0u; g < bounces; g++) {
         let fresh = gi_screen_work[gi_screen_fresh_at(i, g)].rgb;
         var history = fresh;
         if (found) { history = gi_screen_history_gather(taps, GI_SCREEN_HISTORY_GENERATIONS + g).rgb; }
+        // Com a mudança medida, o histórico de cada geração anda com a dela e segue acumulando.
+        if (shifted) { history = max(history + gi_screen_work[gi_screen_shift_at(i, g)].rgb, vec3f(0.0)); }
         e = temporal_hysteresis(vec4f(fresh, 0.0), vec4f(history, 0.0), response.h).rgb;
         gi_screen_history[out + GI_SCREEN_HISTORY_GENERATIONS + g] = vec4f(e, 0.0);
     }

@@ -16,7 +16,7 @@ fn caustics_instances_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(
     let center = (inst.toWorld * vec4f(0.5 * (root.lo + root.hi), 1.0)).xyz;
     let m = StandardMaterial(vec4f(inst.material0.rgb, 1.0), inst.material0.w, bitcast<f32>(inst.material1.x), 0.0, 0.0);
     ray_wave_put_surface(k, inst.ids.w & 0xFFFFu, inst.material1.y, center, vec3f(0.0, 1.0, 0.0), vec2f(0.5),
-        caustics.extra.y, 0.0, 0.0, m, vec4f(0.0));
+        time.simulated, 0.0, 0.0, m, vec4f(0.0));
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)

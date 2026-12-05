@@ -37,8 +37,20 @@ describe('CloudLayer', () => {
     it('descritores sob demanda; a marcha e a profundidade dela são séries temporais', () => {
         const d = new CloudLayer().getDescriptors();
         const byId = new Map(d.map((x) => [x.id, x]));
-        for (const id of ['shape', 'detail', 'coverage', 'shadow', 'panorama', 'march', 'view'])
+        for (const id of ['shape', 'detail', 'coverage', 'panorama', 'march', 'view'])
             expect(byId.get(id)?.allocation).toBe('onDemand');
+        // O mapa visto do sol é uma vista de meio do atlas das vistas da luz (spec 042, R17): fora dos descritores da camada.
+        for (const id of ['shadow', 'shadowPages', 'shadowWork', 'shadowArgs'])
+            expect(byId.has(id)).toBe(false);
+        const [view] = new CloudLayer().shadowMediumViews();
+        expect(view?.kind).toBe('mediumColumn');
+        expect(view?.reservoir).toEqual({ pageStride: 17, pages: 2944, budget: 128 });
+        expect(view?.descriptors.map((x) => x.id)).toEqual([
+            'column',
+            'columnPages',
+            'columnWork',
+            'columnArgs',
+        ]);
         expect(byId.get('march')?.history?.depth).toBe(2);
         expect(byId.get('marchDepth')?.history?.depth).toBe(2);
         expect(byId.get('shape')?.textureShape?.width).toBe(128);

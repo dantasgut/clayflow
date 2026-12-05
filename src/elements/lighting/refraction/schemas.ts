@@ -85,6 +85,29 @@ export const RefractionChainSchema = new StructSchema('RefractionChainState', {
     spread: FieldType.f32,
     travelled: FieldType.f32,
     stack: fieldStruct(RefractionStackSchema),
+    /**
+     * O ângulo sólido (sr) do lobo do nó de onde este trecho saiu (spec 042, R5): 0 na câmera, na interface lisa e na
+     * transmissão; o do lobo refletido de uma interface áspera. A fonte que o trecho atinge entra com o peso do ramo.
+     */
+    lobe: FieldType.f32,
+    /**
+     * A luz do ponto opaco em que o caminho terminou, com o peso (spec 042, T048; com a marca `REFRACTION_CHAIN_OPAQUE`):
+     * a parte que o registro dos fins recalcula com as luzes mudando.
+     */
+    opaque: FieldType.vec3f,
+    /**
+     * O vértice de religação da vaga (spec 042, T048; como o do ReSTIR PT): o nó de interface com luz direta de maior
+     * peso no trecho dela — o ponto, a normal geométrica (oct), a rugosidade, o ângulo sólido do lobo e os índices dos
+     * dois lados, o peso desde a câmera, a normal de sombreamento (oct), a luz que ele deu no traçado (com o peso) e a
+     * direção de quem vê (oct). Peso 0: nenhum. O ramo filho começa sem; o fechamento o leva ao registro do pixel.
+     */
+    lit_p: FieldType.vec3f,
+    lit_nf: FieldType.u32,
+    lit_shape: FieldType.vec4f,
+    lit_weight: FieldType.vec3f,
+    lit_ns: FieldType.u32,
+    lit_light: FieldType.vec3f,
+    lit_v: FieldType.u32,
 });
 
 /**
@@ -104,4 +127,31 @@ export const RefractionSplitSchema = new StructSchema('RefractionSplit', {
     weight: FieldType.vec3f,
     steps: FieldType.u32,
     stack: fieldStruct(RefractionStackSchema),
+});
+
+/** Leituras guardadas na janela das medidas do traçado (a maior delas dimensiona). */
+export const REFRACTION_MEASURE_WINDOW = 30;
+/** Palavras da série das medidas: o cabeçalho (4) e as duas janelas (a fila e as rodadas). */
+export const REFRACTION_MEASURE_WORDS = 4 + 2 * REFRACTION_MEASURE_WINDOW;
+
+/**
+ * Os parâmetros das medidas do traçado (`refraction_measure.wgsl`), escritos por evento: os blocos 2 × 2 da tela
+ * (`sizes.x`) e as rodadas (o teto da cena, as dadas no quadro, 0, e se a fatia anterior da série vale).
+ */
+export const RefractionMeasureParamsSchema = new StructSchema(
+    'RefractionMeasureParams',
+    { sizes: FieldType.vec4u, rounds: FieldType.vec4u },
+    { addressSpace: 'uniform' },
+);
+
+/**
+ * As medidas lidas de volta pela CPU: a maior contagem da fila e a maior das rodadas com caminho vivo na janela (o
+ * `NONE` do motor: vivo depois da última rodada dada), com os blocos da tela e o teto de rodadas para que foram medidas
+ * (a CPU descarta as de outros).
+ */
+export const RefractionDecisionSchema = new StructSchema('RefractionDecision', {
+    queue: FieldType.u32,
+    rounds: FieldType.u32,
+    blocks: FieldType.u32,
+    full: FieldType.u32,
 });

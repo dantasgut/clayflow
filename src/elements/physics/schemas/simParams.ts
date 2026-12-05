@@ -9,7 +9,8 @@ export const SimParamsSchema = new StructSchema(
     'SimParams',
     {
         gravity: FieldType.vec3f,
-        dt: FieldType.f32,
+        /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
+        substeps: FieldType.u32,
         restitution: FieldType.f32,
         damping: FieldType.f32,
         particle_radius: FieldType.f32,
@@ -18,8 +19,11 @@ export const SimParamsSchema = new StructSchema(
         collider_count: FieldType.u32,
         shape_stiffness: FieldType.f32,
         collision_radius: FieldType.f32,
-        /** Tempo simulado do passo (s) — o que as funções dos campos recebem (spec 009). */
-        field_time: FieldType.f32,
+        /**
+         * A iteração do quadro desta região (o substep `iteration % substeps` do passo `iteration / substeps`): o tempo
+         * simulado que as funções dos campos recebem (spec 009) sai dela e do relógio da cena (`time_substep`).
+         */
+        iteration: FieldType.u32,
         /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
         field_density: FieldType.f32,
         /**
@@ -38,14 +42,15 @@ export const FEMSimParamsSchema = new StructSchema(
     'FEMSimParams',
     {
         gravity: FieldType.vec3f,
-        dt_sub: FieldType.f32,
+        /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
+        substeps: FieldType.u32,
         mu: FieldType.f32,
         lambda: FieldType.f32,
         damping: FieldType.f32,
         collision_radius: FieldType.f32,
         alpha_h: FieldType.f32,
         alpha_d: FieldType.f32,
-        dt_frame: FieldType.f32,
+        _fsp_pad0: FieldType.f32,
         restitution: FieldType.f32,
         collider_count: FieldType.u32,
         node_count: FieldType.u32,
@@ -55,8 +60,11 @@ export const FEMSimParamsSchema = new StructSchema(
         _fsp_pad1: FieldType.u32,
         _fsp_pad2: FieldType.u32,
         _fsp_pad3: FieldType.u32,
-        /** Tempo simulado do passo (s) — o que as funções dos campos recebem (spec 009). */
-        field_time: FieldType.f32,
+        /**
+         * A iteração do quadro desta região: o tempo simulado que as funções dos campos recebem (spec 009) sai dela e do
+         * relógio da cena (`time_substep`).
+         */
+        iteration: FieldType.u32,
         /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
         field_density: FieldType.f32,
         _field_pad0: FieldType.f32,
@@ -70,6 +78,10 @@ export const MPMSimParamsSchema = new StructSchema(
     'MPMSimParams',
     {
         gravity: FieldType.vec3f,
+        /**
+         * A duração de um substep (s), escrita por evento (o passo do relógio dividido pelos substeps do passo estável,
+         * em precisão dupla: o mesmo valor de antes da spec 042, bit a bit).
+         */
         dt_sub: FieldType.f32,
         mu: FieldType.f32,
         lambda_lame: FieldType.f32,
@@ -78,7 +90,7 @@ export const MPMSimParamsSchema = new StructSchema(
         particle_volume: FieldType.f32,
         bulk_modulus: FieldType.f32,
         viscosity: FieldType.f32,
-        dt_frame: FieldType.f32,
+        _msp_pad1: FieldType.f32,
         particle_count: FieldType.u32,
         grid_x: FieldType.u32,
         grid_y: FieldType.u32,
@@ -87,10 +99,14 @@ export const MPMSimParamsSchema = new StructSchema(
         cell_size: FieldType.f32,
         _reserved0: FieldType.u32,
         material_id: FieldType.u32,
+        /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
         substep_count: FieldType.u32,
         inv_dx: FieldType.f32,
-        /** Tempo simulado do passo (s) — o que as funções dos campos recebem (spec 009). */
-        field_time: FieldType.f32,
+        /**
+         * A iteração do quadro desta região: o tempo simulado que as funções dos campos recebem (spec 009) sai dela e do
+         * relógio da cena (`time_substep`).
+         */
+        iteration: FieldType.u32,
         /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
         field_density: FieldType.f32,
         _field_pad0: FieldType.f32,
@@ -111,14 +127,19 @@ export const SPHSimParamsSchema = new StructSchema(
     'SPHSimParams',
     {
         gravity: FieldType.vec3f,
-        dt: FieldType.f32,
+        /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
+        substeps: FieldType.u32,
         rest_density: FieldType.f32,
         h: FieldType.f32,
         stiffness: FieldType.f32,
         gamma: FieldType.f32,
         viscosity: FieldType.f32,
         xsph_c: FieldType.f32,
-        dt_frame: FieldType.f32,
+        /**
+         * A duração de um substep (s), escrita por evento (o passo do relógio dividido pelos substeps do passo estável,
+         * em precisão dupla: o mesmo valor de antes da spec 042, bit a bit).
+         */
+        dt: FieldType.f32,
         collision_radius: FieldType.f32,
         particle_count: FieldType.u32,
         max_neighbors: FieldType.u32,
@@ -136,8 +157,11 @@ export const SPHSimParamsSchema = new StructSchema(
         adhesion_tangential: FieldType.f32,
         /** Suporte H da vizinhança (2h no SPH, h no PBF): alcance da coesão e da adesão (spec 030). */
         support: FieldType.f32,
-        /** Tempo simulado do passo (s) — o que as funções dos campos recebem (spec 009). */
-        field_time: FieldType.f32,
+        /**
+         * A iteração do quadro desta região: o tempo simulado que as funções dos campos recebem (spec 009) sai dela e do
+         * relógio da cena (`time_substep`).
+         */
+        iteration: FieldType.u32,
         /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
         field_density: FieldType.f32,
         /**
@@ -167,7 +191,8 @@ export const PBFSimParamsSchema = new StructSchema(
     'PBFSimParams',
     {
         gravity: FieldType.vec3f,
-        dt: FieldType.f32,
+        /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
+        substeps: FieldType.u32,
         rest_density: FieldType.f32,
         h: FieldType.f32,
         relaxation: FieldType.f32,
@@ -175,7 +200,11 @@ export const PBFSimParamsSchema = new StructSchema(
         s_corr_n: FieldType.f32,
         vorticity_eps: FieldType.f32,
         xsph_c: FieldType.f32,
-        dt_frame: FieldType.f32,
+        /**
+         * A duração de um substep (s), escrita por evento (o passo do relógio dividido pelos substeps do passo estável,
+         * em precisão dupla: o mesmo valor de antes da spec 042, bit a bit).
+         */
+        dt: FieldType.f32,
         particle_count: FieldType.u32,
         max_neighbors: FieldType.u32,
         restitution: FieldType.f32,
@@ -193,8 +222,11 @@ export const PBFSimParamsSchema = new StructSchema(
         adhesion_tangential: FieldType.f32,
         /** Suporte H da vizinhança (2h no SPH, h no PBF): alcance da coesão e da adesão (spec 030). */
         support: FieldType.f32,
-        /** Tempo simulado do passo (s) — o que as funções dos campos recebem (spec 009). */
-        field_time: FieldType.f32,
+        /**
+         * A iteração do quadro desta região: o tempo simulado que as funções dos campos recebem (spec 009) sai dela e do
+         * relógio da cena (`time_substep`).
+         */
+        iteration: FieldType.u32,
         /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
         field_density: FieldType.f32,
         /**
@@ -233,18 +265,23 @@ export const RBSimParamsSchema = new StructSchema(
         penetration_slop: FieldType.f32,
         linear_damping: FieldType.f32,
         angular_damping: FieldType.f32,
-        contact_stamp: FieldType.u32,
+        /**
+         * A posição da região dentro do passo: 0 na predição e no fechamento, k + 1 no substep k. O carimbo do substep e
+         * o tempo dos campos saem dela e do relógio da cena (`rb_clock.wgsl`, spec 042).
+         */
+        substep: FieldType.u32,
         predictive_threshold: FieldType.f32,
         restitution_threshold: FieldType.f32,
         sleep_lin_threshold: FieldType.f32,
         warm_capacity: FieldType.u32,
         baumgarte_beta: FieldType.f32,
         warm_start_factor: FieldType.f32,
-        /** Tempo simulado do passo (s) — o que as funções dos campos recebem (spec 009). */
-        field_time: FieldType.f32,
+        /** O passo do quadro desta região. */
+        step: FieldType.u32,
         /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
         field_density: FieldType.f32,
-        _field_pad0: FieldType.f32,
+        /** Substeps por passo. */
+        substeps: FieldType.u32,
         _field_pad1: FieldType.f32,
     },
     { addressSpace: 'uniform' },

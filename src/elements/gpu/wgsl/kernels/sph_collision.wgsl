@@ -7,7 +7,7 @@ fn sph_collision_main(
     @builtin(num_workgroups) nwg: vec3u,
 ) {
     // Tempo da iteração: escolhe a cópia do passo nos colliders de superfície (spec 010).
-    collider_time = sph_params.field_time;
+    collider_time = time_substep(sph_params.iteration, sph_params.substeps);
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     // Na ordem por célula: o posto `t` (a lista e a contagem de vizinhos) e a partícula `i` dele.
     let t = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;

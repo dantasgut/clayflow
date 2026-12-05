@@ -4,7 +4,9 @@ import type {
     EngineCore,
     Frame,
     IndexBufferSpec,
+    IndirectBufferSpec,
     RenderTarget,
+    VertexBufferSpec,
 } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
@@ -15,6 +17,7 @@ import type {
     BindingKey,
     BindingSource,
     BoundFlow,
+    PreparedCompute,
     PreparedRender,
     TransitionContext,
 } from '../../scene/flows/FlowBinding';
@@ -42,7 +45,7 @@ import {
 import { Material } from '../../elements/material/Material';
 import { PointSpriteMaterial } from '../../elements/material/PointSpriteMaterial';
 import { ParticleBody } from '../../elements/physics/bodies/ParticleBody';
-import { ShadowAtlas } from '../../elements/scene/ShadowAtlas';
+import { LightViewAtlas } from '../../elements/scene/LightViewAtlas';
 import { SHADOW_MAX_LEVELS, SHADOW_PAGE_STRIDE, ShadowMap } from '../../elements/scene/ShadowMap';
 import { liveShadowViews, type LiveShadowView } from '../../elements/scene/shadowCaster';
 import { Transform } from '../../elements/scene/Transform';
@@ -64,7 +67,7 @@ const WORKGROUP_SIZE = ENGINE_WORKGROUP_SIZE.value;
 /** Slots do estágio de sombra. */
 export interface ShadowSlots extends SlotMap {
     /** O atlas único da cena (spec 013): as vistas de sombra vivas, as faixas e o reservatório. */
-    readonly shadowAtlas: SingletonSlot<false>;
+    readonly lightViewAtlas: SingletonSlot<false>;
     /** Pool `WorldTransform` (matriz de mundo pelo slot da entidade). */
     readonly world: PoolSlot<false>;
     /** Pool `ShadowMatrix` (o referencial do quadro, produzido na GPU pelo `ShadowMatrixFlow`). */
@@ -158,6 +161,56 @@ interface SpriteSource {
     readonly instance: number;
     readonly dynamic: boolean;
     readonly radius: number;
+}
+
+/**
+ * Um desenho do quadro: o nome do pipeline (buscado a cada quadro e posto quando é outro), as regiões e a malha (nos
+ * aglomerados, sem buffers).
+ */
+interface DrawStep {
+    readonly pipeline: string;
+    readonly region: number;
+    readonly args: number;
+    readonly vertices: VertexBufferSpec | undefined;
+    readonly indices: IndexBufferSpec | undefined;
+}
+
+/**
+ * O que o `dispatch` grava, montado quando um evento marca o estágio (nada disso é refeito por quadro): as invocações
+ * de cada etapa das páginas, as caixas das geometrias e dos aglomerados, as fontes de sprites, as cópias das contagens
+ * de índices e os desenhos. Os pipelines do estágio não ficam guardados: o motor não avisa quando um perde as fontes ou
+ * é trocado, então o `dispatch` os busca pelo nome e confere a prontidão a cada quadro.
+ */
+interface FramePlan {
+    readonly target: RenderTarget;
+    readonly args: IndirectBufferSpec;
+    readonly dispatch: IndirectBufferSpec;
+    readonly clear: number;
+    readonly instances: number;
+    readonly entries: number;
+    readonly levels: number;
+    readonly span: number;
+    readonly bounds: readonly { readonly kernel: string; readonly region: number }[];
+    readonly clusters: readonly {
+        readonly kernel: string;
+        readonly region: number;
+        readonly count: number;
+    }[];
+    readonly sprites: readonly {
+        readonly rect: string;
+        readonly pairs: string;
+        readonly region: number;
+        readonly count: number;
+    }[];
+    /** Há sprites que projetam (o desenho deles, `SPRITE_PIPELINE`). */
+    readonly spriteDraw: boolean;
+    readonly spriteArgs: number;
+    readonly copies: readonly {
+        readonly source: AnyBufferSpec;
+        readonly target: AnyBufferSpec;
+        readonly offset: number;
+    }[];
+    readonly draws: readonly DrawStep[];
 }
 
 /** Os kernels de uma fonte de sprites (ligados aos pontos dela). */
@@ -389,14 +442,15 @@ function drawsTriangles(key: string): boolean {
 /**
  * Chave do grupo de profundidade: geometria (chave de conteúdo) e orientação das faces — `two` para o material de dois
  * lados (as duas faces projetam sombra; T061a). A entidade cujo material não projeta sombra (spec 008: linhas e
- * sprites, salvo opção do material) vai para um grupo `no-shadow`, não desenhado; sem material, projeta.
+ * sprites, salvo opção do material) vai para um grupo `no-shadow`, não desenhado; a entidade sem material também (spec
+ * 042, T084: ela não é desenhada nem entra na estrutura de raios — o que não é superfície visível não tapa luz).
  */
 export function shadowGroupKey(entry: EntityEntry, world: World): string {
     const geometry = entry.get(Geometry).contentKey ?? `entity:${entry.entityId}`;
     const material = world.resourcesOf(entry.entityId).find((r) => r instanceof Material) as
         | Material
         | undefined;
-    const casts = material === undefined || material.castsShadow;
+    const casts = material?.castsShadow === true;
     const faces =
         material?.doubleSided === true ? 'two' : entry.get(Transform).mirrored ? 'cw' : 'ccw';
     // Os vértices como sprites que projetam: o raio na chave (as instâncias de um grupo dividem o raio).
@@ -408,7 +462,7 @@ export function shadowGroupKey(entry: EntityEntry, world: World): string {
 function slotsOf(world: World, work: ShadowWork): ShadowSlots {
     return {
         work: slot.work(() => work),
-        shadowAtlas: slot.singleton(ShadowAtlas.schema),
+        lightViewAtlas: slot.singleton(LightViewAtlas.schema),
         world: slot.pool(Transform.worldSchema.name),
         matrices: slot.pool(ShadowMap.matrixSchema.name),
         matricesSeries: slot.poolChannel(ShadowMap.matrixSchema.name),
@@ -421,8 +475,8 @@ function slotsOf(world: World, work: ShadowWork): ShadowSlots {
                 rekeyOn: { [Transform.schema.name]: ['scale'] },
             },
         }),
-        requests: slot.channel(ShadowAtlas.schema, 'requests'),
-        atlas: slot.channel(ShadowAtlas.schema, 'atlas'),
+        requests: slot.channel(LightViewAtlas.schema, 'requests'),
+        atlas: slot.channel(LightViewAtlas.schema, 'atlas'),
         rects: slot.channel(ShadowWork.schema, RECTS, { optional: true }),
         clusterBoxes: slot.channel(ShadowWork.schema, CLUSTER_BOXES, { optional: true }),
         sprites: slot.entities({ all: [ParticleBody, PointSpriteMaterial] }),
@@ -451,8 +505,9 @@ function depthPipeline(faces: GPUFrontFace | 'two', preferAsync: boolean): Pipel
         entryPoints: ['shadow_depth_vs', 'shadow_depth_fs'],
         colorTargets: [{ format: 'r8unorm', writeMask: 0 }],
         topology: 'triangle-list',
-        // As duas faces do material de dois lados (T061a).
-        cullMode: faces === 'two' ? 'none' : 'back',
+        // As duas faces de todo material (spec 042, T084): a face de trás de um material de um lado tapa luz como a da
+        // frente, e é assim nos raios de sombra — com o descarte, uma placa de costas para a luz não fazia sombra aqui.
+        cullMode: 'none',
         frontFace: faces === 'two' ? 'ccw' : faces,
         vertexBuffers: VERTEX_LAYOUT,
         ...(preferAsync ? { preferAsync: true } : {}),
@@ -475,7 +530,7 @@ function clusterPipeline(
         entryPoints: ['shadow_cluster_vs', 'shadow_depth_fs'],
         colorTargets: [{ format: 'r8unorm', writeMask: 0 }],
         topology: 'triangle-list',
-        cullMode: faces === 'two' ? 'none' : 'back',
+        cullMode: 'none',
         frontFace: faces === 'two' ? 'ccw' : faces,
         ...(preferAsync ? { preferAsync: true } : {}),
     };
@@ -587,8 +642,28 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
     private instanceCount = 0;
     private groupCount = 0;
     /** Parâmetros escritos (chave) e o recomeço pedido para o quadro (grupos mudados). */
-    private paramsKey = '';
     private regroup = false;
+    /**
+     * A cena das sombras espera ser refeita (as vistas vivas, os grupos, os aglomerados, as ligações, o plano do
+     * quadro): só os eventos a marcam — e o que ainda não ficou pronto (um buffer por alocar, um pipeline por compilar)
+     * a mantém marcada até ficar.
+     */
+    private sceneDirty = true;
+    /** Os parâmetros esperam escrita: a cena refeita, o recomeço atendido ou a continuidade das séries mudada. */
+    private paramsDirty = true;
+    /** As vistas vivas com o referencial alocado e os slots delas (da última vez que a cena foi refeita). */
+    private live: LiveShadowView[] = [];
+    private views: ReturnType<typeof shadowViewSlots> | undefined;
+    /** O recomeço e a validade dos pedidos escritos nos parâmetros, e as vistas que recomeçam neles. */
+    private writtenReset = false;
+    private writtenRequestsValid = false;
+    private resetMask = 0;
+    /** O que o `dispatch` grava (sem ele, o quadro fica com o atlas de antes). */
+    private plan: FramePlan | undefined;
+    /** As etapas das páginas prontas no quadro (buscadas pelo nome a cada `dispatch`). */
+    private readonly stepsNow: PreparedCompute[] = [];
+    /** Os cancelamentos das escutas do barramento. */
+    private readonly offs: readonly (() => void)[];
     /** Há o que desenhar neste quadro (vistas vivas, grupos). */
     private active = false;
     /** Os grupos de desenho do quadro (os grupos da C2, cada um com a malha de cada vista). */
@@ -659,6 +734,48 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             depthPipeline('cw', async),
             depthPipeline('two', async),
         ];
+        // A cena das sombras muda com: um mapa enviado (a faixa dada ou tirada) ou um material de sprites (o raio); o
+        // atlas, uma geometria, um material ou um corpo com objetos próprios alocados ou enviados; um recurso que entra
+        // ou sai; e a malha de uma geometria que o produtor passou a refazer no quadro, ou parou de refazer.
+        this.offs = [
+            ctx.events.on('poolWritten', (e) => {
+                if (
+                    e.schema.name === ShadowMap.schema.name
+                    || e.schema.name === PointSpriteMaterial.schema.name
+                )
+                    this.sceneDirty = true;
+            }),
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (
+                    r instanceof LightViewAtlas
+                    || r instanceof Geometry
+                    || r instanceof PointSpriteMaterial
+                    || r instanceof ParticleBody
+                )
+                    this.sceneDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', () => {
+                this.sceneDirty = true;
+            }),
+            ctx.events.on('producedChanged', (e) => {
+                if (e.resource instanceof Geometry) this.sceneDirty = true;
+            }),
+        ];
+        const changed = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.sceneDirty = true;
+            },
+        };
+        // O mapa que projeta, as séries ou os grupos trocados: as ligações e os grupos são refeitos.
+        const regrouped = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.regroup = true;
+                this.sceneDirty = true;
+            },
+        };
         this.transitions = {
             '*': {
                 // O trabalho já está na cena: as fontes privadas ligam ao que a C2 alocou.
@@ -666,253 +783,296 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                     to: 'idle',
                     run: (_e, c) => {
                         this.bindPrivate(c);
+                        this.sceneDirty = true;
                     },
                 },
-                slotLost: 'ignore',
-                // O mapa que projeta, as séries ou a câmera trocados: o quadro seguinte refaz as ligações e os grupos.
-                slotChanged: {
-                    to: 'idle',
-                    run: () => {
-                        this.regroup = true;
-                    },
-                },
-                pipelinesCompiled: 'ignore',
+                slotLost: changed,
+                slotChanged: regrouped,
+                // Um pipeline pronto (o de um grupo em aglomerados, o dos sprites): o plano do quadro o inclui.
+                pipelinesCompiled: changed,
                 bindGroupReplaced: 'ignore',
-                poolReallocated: 'ignore',
-                entitiesChanged: {
-                    to: 'idle',
-                    run: () => {
-                        this.regroup = true;
-                    },
-                },
+                poolReallocated: changed,
+                entitiesChanged: regrouped,
                 canvasReconfigured: 'ignore',
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.prepare(c);
+                        // Nada por quadro: a cena só com um evento; a continuidade das séries, por comparação.
+                        if (this.sceneDirty) this.syncScene(c);
+                        const s = c.bound.slots;
+                        if (s.rects?.age(1) !== 1) this.reset = true;
+                        if (
+                            this.reset !== this.writtenReset
+                            || (s.requests.age(1) === 1) !== this.writtenRequestsValid
+                        )
+                            this.paramsDirty = true;
+                        if (this.paramsDirty) this.writeParams(c);
                     },
                 },
             },
         };
     }
 
-    /** As caixas, as etapas das páginas e o desenho das páginas sujas. */
+    /** As caixas, as etapas das páginas e o desenho das páginas sujas: grava o plano montado por evento. */
     dispatch(frame: Frame, bound: BoundFlow<ShadowSlots>): void {
-        if (!this.active) return;
-        const steps = PAGE_STEPS.map((id) => bound.compute(id));
-        if (steps.some((s) => !s.ready)) return;
-        // Os grupos em aglomerados escritos como prontos: o kernel das caixas (refeito com os buffers) e o pipeline do
-        // desenho também prontos agora, senão o quadro fica com o atlas de antes.
-        for (const [group, plan] of this.clusterPlans) {
-            if (!plan.ready) continue;
-            const k = this.clusterKernels.get(group);
-            if (k === undefined || this.work.pipelines.compute(k) === undefined) return;
-            if (bound.pipelines.get(plan.pipeline)?.ready !== true) return;
+        const plan = this.plan;
+        if (!this.active || plan === undefined) return;
+        // As etapas das páginas prontas agora, pelo nome.
+        const steps = this.stepsNow;
+        steps.length = 0;
+        for (const id of PAGE_STEPS) {
+            const p = bound.pipelines.get(id);
+            if (p?.role !== 'compute' || !p.ready) return;
+            steps.push(p);
         }
-        const sprites = this.readySprites(bound);
-        if (sprites === undefined) return;
-        const ccw = bound.render('shadow_depth:ccw');
-        const cw = bound.render('shadow_depth:cw');
-        const two = bound.render('shadow_depth:two');
-        const atlas = bound.slots.atlas;
-        const view = this.resources.textureViewOf(this.work, RASTER);
-        const args = this.resources.bufferOf(this.work, ARGS);
-        const dispatch = this.resources.bufferOf(this.work, DISPATCH);
-        if (view === undefined || args?.subkind !== 'indirect') return;
-        if (dispatch?.subkind !== 'indirect') return;
-        const c = this.work.capacity;
-        const physical = c.atlasPages * c.atlasPages;
-        // As etapas por vista: uma invocação por (vista, página virtual da faixa) ou por (vista, instância).
-        const span = this.viewSpan;
-        const entries = span * SHADOW_MAX_LEVELS * c.pagesPerLevel * c.pagesPerLevel;
-        this.copyIndexCounts(frame, args);
+        const spriteDraw = plan.spriteDraw ? bound.pipelines.get(SPRITE_PIPELINE) : undefined;
+        if (plan.spriteDraw && (spriteDraw?.role !== 'render' || !spriteDraw.ready)) return;
+        const work = this.work.pipelines;
+        // A contagem de índices do quadro da malha adaptativa (o registro indireto da geometria, escrito pela GPU).
+        for (const copy of plan.copies) frame.copy(copy.source, copy.target, 4, 0, copy.offset);
         frame.compute('ShadowFlow.pages', (pass) => {
-            const run = (index: number, invocations: number): void => {
-                const step = steps[index]!;
+            const run = (step: PreparedCompute, invocations: number): void => {
                 pass.bind.setPipeline(step.spec);
                 step.bindTo(pass.bind);
-                pass.dispatch.invocations(Math.max(1, invocations), WORKGROUP_SIZE);
+                pass.dispatch.invocations(invocations, WORKGROUP_SIZE);
             };
-            // O início do quadro (os contadores, as caixas vazias) e as caixas das geometrias, cada uma no seu grupo.
-            run(0, Math.max(STATE_WORDS, physical, this.groupCount, entries));
-            // O grupo em aglomerados pronto tem a caixa pelas dos aglomerados (abaixo), sem varrer os vértices.
-            for (const b of this.boundsGroupsOf) {
-                if (this.clusterPlans.get(b.group)?.ready === true) continue;
-                this.work.pipelines.use(pass.bind, b.kernel, {
-                    draw: [this.boundsGroups.offset(b.group)],
-                });
-                pass.dispatch.workgroups(1);
-            }
-            // As caixas dos aglomerados das malhas grandes: uma invocação por aglomerado.
-            for (const [group, plan] of this.clusterPlans) {
-                const k = this.clusterKernels.get(group);
-                if (!plan.ready || k === undefined) continue;
-                this.work.pipelines.use(pass.bind, k, {
-                    draw: [this.boundsGroups.offset(group)],
-                });
-                pass.dispatch.invocations(plan.count, WORKGROUP_SIZE);
-            }
-            const box = steps[CLUSTER_BOX_STEP];
-            for (const [group, plan] of this.clusterPlans) {
-                if (!plan.ready || box === undefined) continue;
-                pass.bind.setPipeline(box.spec);
-                box.bindTo(pass.bind, { draw: [this.boundsGroups.offset(group)] });
-                pass.dispatch.workgroups(1);
-            }
-            const once = (index: number, workgroups: number): void => {
-                const step = steps[index]!;
+            const once = (step: PreparedCompute, workgroups: number): void => {
                 pass.bind.setPipeline(step.spec);
                 step.bindTo(pass.bind);
                 pass.dispatch.workgroups(workgroups);
             };
-            run(1, span * this.instanceCount);
-            // Os retângulos das fontes de sprites (um grupo por fonte e vista), entre as dinâmicas antes da tabela.
-            sprites.parts.forEach((part, s) => {
-                this.work.pipelines.use(pass.bind, part.rect, {
-                    draw: [this.spriteRegions.offset(s)],
-                });
-                pass.dispatch.workgroups(span);
-            });
-            run(REQUESTS_STEP, entries);
-            run(2, entries);
-            // As filas: um grupo de trabalho por vista e nível.
-            once(3, span * SHADOW_MAX_LEVELS);
-            once(4, 1);
-            once(5, 1);
-            // O fundo das sujas: um grupo por posição da lista.
             // Pelas páginas sujas do quadro (os despachos escritos pela alocação): sem página suja, nada roda.
-            const dirty = (index: number, offset: number): void => {
-                const step = steps[index]!;
+            const dirty = (step: PreparedCompute, offset: number): void => {
                 pass.bind.setPipeline(step.spec);
                 step.bindTo(pass.bind);
-                pass.dispatch.workgroupsIndirect(dispatch, offset);
+                pass.dispatch.workgroupsIndirect(plan.dispatch, offset);
             };
-            dirty(6, 0);
-            dirty(7, 16);
-            once(8, 1);
-            dirty(9, 16);
+            // O início do quadro (os contadores, as caixas vazias) e as caixas das geometrias, cada uma no seu grupo.
+            run(steps[0]!, plan.clear);
+            // O grupo em aglomerados pronto tem a caixa pelas dos aglomerados (abaixo), sem varrer os vértices.
+            for (const b of plan.bounds) {
+                work.use(pass.bind, b.kernel, { draw: [b.region] });
+                pass.dispatch.workgroups(1);
+            }
+            // As caixas dos aglomerados das malhas grandes: uma invocação por aglomerado.
+            for (const k of plan.clusters) {
+                work.use(pass.bind, k.kernel, { draw: [k.region] });
+                pass.dispatch.invocations(k.count, WORKGROUP_SIZE);
+            }
+            const box = steps[CLUSTER_BOX_STEP]!;
+            for (const k of plan.clusters) {
+                pass.bind.setPipeline(box.spec);
+                box.bindTo(pass.bind, { draw: [k.region] });
+                pass.dispatch.workgroups(1);
+            }
+            // As etapas por vista: uma invocação por (vista, página virtual da faixa) ou por (vista, instância).
+            run(steps[1]!, plan.instances);
+            // Os retângulos das fontes de sprites (um grupo por fonte e vista), entre as dinâmicas antes da tabela.
+            for (const part of plan.sprites) {
+                work.use(pass.bind, part.rect, { draw: [part.region] });
+                pass.dispatch.workgroups(plan.span);
+            }
+            run(steps[REQUESTS_STEP]!, plan.entries);
+            run(steps[2]!, plan.entries);
+            // As filas: um grupo de trabalho por vista e nível.
+            once(steps[3]!, plan.levels);
+            once(steps[4]!, 1);
+            once(steps[5]!, 1);
+            // O fundo das sujas: um grupo por posição da lista.
+            dirty(steps[6]!, 0);
+            dirty(steps[7]!, 16);
+            once(steps[8]!, 1);
+            dirty(steps[9]!, 16);
             // As listas dos grupos em aglomerados: uma invocação por aglomerado, com a região do grupo.
-            const clusters = steps[CLUSTERS_STEP];
-            for (const [group, plan] of this.clusterPlans) {
-                if (!plan.ready || clusters === undefined) continue;
+            const clusters = steps[CLUSTERS_STEP]!;
+            for (const k of plan.clusters) {
                 pass.bind.setPipeline(clusters.spec);
-                clusters.bindTo(pass.bind, { draw: [this.boundsGroups.offset(group)] });
-                pass.dispatch.invocations(plan.count, WORKGROUP_SIZE);
+                clusters.bindTo(pass.bind, { draw: [k.region] });
+                pass.dispatch.invocations(k.count, WORKGROUP_SIZE);
             }
             // Os pares (sprite, página suja) de cada fonte: uma invocação por ponto.
-            sprites.parts.forEach((part, s) => {
-                this.work.pipelines.use(pass.bind, part.pairs, {
-                    draw: [this.spriteRegions.offset(s)],
-                });
-                pass.dispatch.invocations(Math.max(1, part.count), WORKGROUP_SIZE);
-            });
+            for (const part of plan.sprites) {
+                work.use(pass.bind, part.pairs, { draw: [part.region] });
+                pass.dispatch.invocations(part.count, WORKGROUP_SIZE);
+            }
         });
-        // A profundidade vai ao atlas pelo fragmento; o anexo só dá a janela do desenho (uma página).
-        const target: RenderTarget = {
-            colorAttachments: [{ view, loadOp: 'clear', storeOp: 'discard' }],
-        };
-        // Um passe de desenho para todas as vistas: o par (instância × página suja) leva a vista da página.
-        frame.render(target, 'ShadowFlow', (pass) => {
+        // A profundidade vai ao atlas pelo fragmento; o anexo só dá a janela do desenho (uma página). Um passe de
+        // desenho para todas as vistas: o par (instância × página suja) leva a vista da página.
+        frame.render(plan.target, 'ShadowFlow', (pass) => {
             // Os grupos nas páginas sujas; as demais seguem no atlas (a série por páginas).
             let current: PreparedRender | undefined;
-            this.units.forEach((unit, index) => {
-                const group = unit.group;
-                if (!drawsTriangles(group.key)) return;
-                const entry = group.representative;
-                const vertices = this.unitBuffer(unit, 'vertices');
-                if (vertices?.subkind !== 'vertex') return;
-                const plan = this.clusterPlans.get(index);
-                if (plan?.ready === true) {
-                    // A malha grande: um desenho só, os vértices pelos índices (o pipeline da geometria).
-                    const clustered = bound.render(plan.pipeline);
-                    pass.bind.setPipeline(clustered.spec);
-                    current = clustered;
-                    clustered.bindTo(pass.bind, { draw: [this.groupDraws.offset(index)] });
-                    pass.draw.indirect(args, index * INDIRECT_WORDS * 4);
-                    return;
-                }
-                const pipeline = group.key.endsWith('|two')
-                    ? two
-                    : entry.get(Transform).mirrored
-                      ? cw
-                      : ccw;
-                if (!pipeline.ready) return;
+            for (const d of plan.draws) {
+                // O pipeline ainda sem compilar (ou sem as fontes): o grupo fica fora do quadro.
+                const pipeline = bound.pipelines.get(d.pipeline);
+                if (pipeline?.role !== 'render' || !pipeline.ready) continue;
                 if (pipeline !== current) {
                     pass.bind.setPipeline(pipeline.spec);
                     current = pipeline;
                 }
-                pipeline.bindTo(pass.bind, { draw: [this.groupDraws.offset(index)] });
-                pass.geometry.vertex(0, vertices);
-                const indices = this.unitBuffer(unit, 'indices');
-                const offset = index * INDIRECT_WORDS * 4;
-                if (indices?.subkind === 'index') {
-                    pass.geometry.index(indices);
-                    pass.draw.indexedIndirect(args, offset);
-                } else {
-                    pass.draw.indirect(args, offset);
+                pipeline.bindTo(pass.bind, { draw: [d.region] });
+                // A malha grande: um desenho só, os vértices pelos índices (o pipeline da geometria).
+                if (d.vertices === undefined) {
+                    pass.draw.indirect(plan.args, d.args);
+                    continue;
                 }
-            });
+                pass.geometry.vertex(0, d.vertices);
+                if (d.indices === undefined) {
+                    pass.draw.indirect(plan.args, d.args);
+                    continue;
+                }
+                pass.geometry.index(d.indices);
+                pass.draw.indexedIndirect(plan.args, d.args);
+            }
             // Os sprites: um desenho só, um par da lista por instância (o registro depois dos grupos).
-            if (sprites.draw !== undefined) {
-                pass.bind.setPipeline(sprites.draw.spec);
-                sprites.draw.bindTo(pass.bind);
-                pass.draw.indirect(args, c.groups * INDIRECT_WORDS * 4);
+            if (spriteDraw?.role === 'render') {
+                pass.bind.setPipeline(spriteDraw.spec);
+                spriteDraw.bindTo(pass.bind);
+                pass.draw.indirect(plan.args, plan.spriteArgs);
             }
         });
-        atlas.written();
+        bound.slots.atlas.written();
         bound.slots.rects?.written();
         bound.slots.clusterBoxes?.written();
-        // As páginas das vistas do quadro foram desenhadas na geração de agora das faixas delas.
+        // As páginas das vistas do quadro foram desenhadas na geração de agora das faixas delas: as que recomeçavam
+        // deixam de recomeçar (os parâmetros são reescritos).
         this.drawnGenerations = this.frameGenerations;
+        if (this.resetMask !== 0) this.paramsDirty = true;
         // O recomeço pedido foi atendido: a partir do quadro seguinte, as séries seguem.
         this.reset = false;
     }
 
     /**
-     * A contagem de índices do quadro da malha adaptativa (o registro indireto da geometria, escrito pela GPU): no
-     * registro do desenho inteiro ou, no grupo em aglomerados, na palavra dele no `sp_scratch` (o registro dos
-     * aglomerados desenha um aglomerado por instância).
+     * O plano do quadro (o que o `dispatch` grava), montado com a cena: `undefined` enquanto algo não está pronto (um
+     * pipeline por compilar, um buffer por alocar) — o quadro fica com o atlas de antes.
      */
-    private copyIndexCounts(frame: Frame, args: AnyBufferSpec): void {
+    private buildPlan(ctx: Ctx): FramePlan | undefined {
+        const bound = ctx.bound;
+        const view = this.resources.textureViewOf(this.work, RASTER);
+        const args = this.resources.bufferOf(this.work, ARGS);
+        const dispatch = this.resources.bufferOf(this.work, DISPATCH);
+        const scratch = this.resources.bufferOf(this.work, SCRATCH);
+        if (view === undefined || args?.subkind !== 'indirect') return undefined;
+        if (dispatch?.subkind !== 'indirect') return undefined;
+        const c = this.work.capacity;
+        const { countBase } = layoutOf(c);
+        // Os grupos em aglomerados escritos como prontos: o kernel das caixas (refeito com os buffers) e o pipeline do
+        // desenho também prontos agora; o que ainda não está pronto mantém a cena marcada até ficar.
+        const clusters: { kernel: string; region: number; count: number }[] = [];
+        const copies: { source: AnyBufferSpec; target: AnyBufferSpec; offset: number }[] = [];
+        for (const [group, plan] of this.clusterPlans) {
+            if (!plan.ready) {
+                this.sceneDirty = true;
+                continue;
+            }
+            const k = this.clusterKernels.get(group);
+            if (
+                k === undefined
+                || this.work.pipelines.compute(k) === undefined
+                || bound.pipelines.get(plan.pipeline)?.ready !== true
+            ) {
+                this.sceneDirty = true;
+                return undefined;
+            }
+            clusters.push({
+                kernel: k,
+                region: this.boundsGroups.offset(group),
+                count: plan.count,
+            });
+            // No grupo em aglomerados, a contagem vai à palavra dele no `sp_scratch` (o registro dos aglomerados
+            // desenha um aglomerado por instância).
+            if (plan.countSource !== undefined && scratch !== undefined)
+                copies.push({
+                    source: plan.countSource,
+                    target: scratch,
+                    offset: (countBase + group) * 4,
+                });
+        }
         for (const [record, source] of this.indirectSources) {
             if (this.clusterPlans.get(record)?.ready === true) continue;
-            frame.copy(source, args, 4, 0, record * INDIRECT_WORDS * 4);
+            copies.push({ source, target: args, offset: record * INDIRECT_WORDS * 4 });
         }
-        const scratch = this.resources.bufferOf(this.work, SCRATCH);
-        if (scratch === undefined) return;
-        const { countBase } = layoutOf(this.work.capacity);
-        for (const [group, plan] of this.clusterPlans) {
-            if (!plan.ready || plan.countSource === undefined) continue;
-            frame.copy(plan.countSource, scratch, 4, 0, (countBase + group) * 4);
+        // Os sprites que projetam: o desenho e, por fonte, os kernels e os pontos.
+        const sprites: { rect: string; pairs: string; region: number; count: number }[] = [];
+        const spriteDraw = this.spriteSources.length > 0;
+        if (spriteDraw) {
+            for (let i = 0; i < this.spriteSources.length; i++) {
+                const src = this.spriteSources[i]!;
+                const k = this.spriteKernels.get(src.points);
+                if (
+                    k === undefined
+                    || this.work.pipelines.compute(k.rect) === undefined
+                    || this.work.pipelines.compute(k.pairs) === undefined
+                ) {
+                    this.sceneDirty = true;
+                    return undefined;
+                }
+                sprites.push({
+                    rect: k.rect,
+                    pairs: k.pairs,
+                    region: this.spriteRegions.offset(i),
+                    count: Math.max(1, src.count),
+                });
+            }
         }
+        const draws: DrawStep[] = [];
+        this.units.forEach((unit, index) => {
+            const group = unit.group;
+            if (!drawsTriangles(group.key)) return;
+            const vertices = this.unitBuffer(unit, 'vertices');
+            if (vertices?.subkind !== 'vertex') return;
+            const region = this.groupDraws.offset(index);
+            const at = index * INDIRECT_WORDS * 4;
+            const plan = this.clusterPlans.get(index);
+            if (plan?.ready === true) {
+                draws.push({
+                    pipeline: plan.pipeline,
+                    region,
+                    args: at,
+                    vertices: undefined,
+                    indices: undefined,
+                });
+                return;
+            }
+            const indices = this.unitBuffer(unit, 'indices');
+            draws.push({
+                pipeline: group.key.endsWith('|two')
+                    ? 'shadow_depth:two'
+                    : group.representative.get(Transform).mirrored
+                      ? 'shadow_depth:cw'
+                      : 'shadow_depth:ccw',
+                region,
+                args: at,
+                vertices,
+                indices: indices?.subkind === 'index' ? indices : undefined,
+            });
+        });
+        const span = this.viewSpan;
+        const entries = span * SHADOW_MAX_LEVELS * c.pagesPerLevel * c.pagesPerLevel;
+        return {
+            target: { colorAttachments: [{ view, loadOp: 'clear', storeOp: 'discard' }] },
+            args,
+            dispatch,
+            clear: Math.max(STATE_WORDS, c.atlasPages * c.atlasPages, this.groupCount, entries),
+            instances: Math.max(1, span * this.instanceCount),
+            entries: Math.max(1, entries),
+            levels: span * SHADOW_MAX_LEVELS,
+            span,
+            bounds: this.boundsGroupsOf
+                .filter((b) => this.clusterPlans.get(b.group)?.ready !== true)
+                .map((b) => ({ kernel: b.kernel, region: this.boundsGroups.offset(b.group) })),
+            clusters,
+            sprites,
+            spriteDraw,
+            spriteArgs: c.groups * INDIRECT_WORDS * 4,
+            copies,
+            draws,
+        };
     }
 
-    /**
-     * Os sprites que projetam no quadro: o desenho e, por fonte, os kernels e os pontos — `undefined` se algum ainda não
-     * está pronto (o quadro fica com o atlas de antes); sem fontes, sem desenho.
-     */
-    private readySprites(bound: BoundFlow<ShadowSlots>):
-        | {
-              readonly draw: PreparedRender | undefined;
-              readonly parts: readonly { rect: string; pairs: string; count: number }[];
-          }
-        | undefined {
-        if (this.spriteSources.length === 0) return { draw: undefined, parts: [] };
-        const draw = bound.pipelines.get(SPRITE_PIPELINE);
-        if (draw?.role !== 'render' || !draw.ready) return undefined;
-        const parts: { rect: string; pairs: string; count: number }[] = [];
-        for (const src of this.spriteSources) {
-            const k = this.spriteKernels.get(src.points);
-            if (k === undefined) return undefined;
-            if (this.work.pipelines.compute(k.rect) === undefined) return undefined;
-            if (this.work.pipelines.compute(k.pairs) === undefined) return undefined;
-            parts.push({ rect: k.rect, pairs: k.pairs, count: src.count });
-        }
-        return { draw, parts };
-    }
-
-    /** O trabalho é do `ShadowWork` (a C2 o libera com ele). */
+    /** O trabalho é do `ShadowWork` (a C2 o libera com ele); as escutas são soltas. */
     override dispose(): void {
+        for (const off of this.offs) off();
+        this.plan = undefined;
         this.bounds.clear();
         this.clusterBounds.clear();
         this.clusterPipelines.clear();
@@ -925,21 +1085,33 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         this.units = [];
         this.viewed.clear();
         this.lightViews.clear();
+        super.dispose();
     }
 
-    /** O quadro: as vistas vivas, as capacidades, os grupos, as caixas, as ligações privadas e os parâmetros. */
-    private prepare(ctx: Ctx): void {
+    /**
+     * A cena das sombras, quando um evento a marca: as vistas vivas, as capacidades, os grupos, as caixas, as ligações
+     * privadas e o plano do quadro. O que ainda não está pronto a mantém marcada.
+     */
+    private syncScene(ctx: Ctx): void {
+        this.sceneDirty = false;
+        this.paramsDirty = true;
+        this.plan = undefined;
         const s = ctx.bound.slots;
-        const atlas = s.shadowAtlas.resource as ShadowAtlas;
+        const atlas = s.lightViewAtlas.resource as LightViewAtlas;
         // As vistas de sombra vivas (a ordem das faixas) com o referencial alocado.
         const live: LiveShadowView[] = [];
         const slots = new Map<number, { slot: number; face: number }>();
         for (const view of liveShadowViews(this.world, atlas)) {
             const matrix = s.matrices.slotOf(view.entity);
-            if (matrix === undefined) continue;
+            // O referencial ainda sem slot no pool: a vista entra no quadro em que ele existir.
+            if (matrix === undefined) {
+                this.sceneDirty = true;
+                continue;
+            }
             live.push(view);
             slots.set(view.view, { slot: matrix, face: view.face });
         }
+        this.live = live;
         const groups = s.casters.groups;
         const sprites = this.collectSprites(ctx);
         this.active = live.length > 0 && (groups.length > 0 || sprites.length > 0);
@@ -952,6 +1124,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         const instances = Math.max(1, ...groups.map((g) => g.first + g.count));
         const { pagesPerLevel, atlasPages } = atlas.data;
         const views = shadowViewSlots(slots);
+        this.views = views;
         this.viewSpan = views.viewSpan;
         this.requestLightViews(ctx, live);
         this.units = this.unitsOf(groups, views.liveMask);
@@ -970,7 +1143,9 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         this.writeGroups(instances);
         this.writeSprites(sprites);
         if (!this.bindPrivate(ctx)) {
+            // O trabalho ainda por alocar (a C2 o aloca no envio do quadro): tenta de novo no próximo.
             this.active = false;
+            this.sceneDirty = true;
             return;
         }
         // Depois das fontes privadas ligadas (as do trabalho realocado neste quadro).
@@ -978,7 +1153,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             ctx.prepare(spritePipeline(this.preferAsync));
             this.spritePrepared = true;
         }
-        this.writeParams(ctx, atlas, live, views);
+        this.plan = this.buildPlan(ctx);
     }
 
     /**
@@ -1689,66 +1864,66 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
     }
 
     /**
-     * Os parâmetros do quadro: as vistas vivas (o slot do referencial de cada uma e as que recomeçam: a faixa de outra
-     * geração), o recomeço de todas (séries interrompidas, grupos mudados), os pedidos e as seções.
+     * Os parâmetros, quando marcados: as vistas vivas (o slot do referencial de cada uma e as que recomeçam: a faixa de
+     * outra geração), o recomeço de todas (séries interrompidas, grupos mudados), os pedidos e as seções.
      */
-    private writeParams(
-        ctx: Ctx,
-        atlas: ShadowAtlas,
-        live: readonly LiveShadowView[],
-        views: ReturnType<typeof shadowViewSlots>,
-    ): void {
+    private writeParams(ctx: Ctx): void {
+        this.paramsDirty = false;
         const s = ctx.bound.slots;
-        const continuous = (lag1: number | undefined): boolean => lag1 === 1;
-        this.reset = this.reset || !continuous(s.rects?.age(1));
+        const requestsValid = s.requests.age(1) === 1;
+        this.writtenReset = this.reset;
+        this.writtenRequestsValid = requestsValid;
+        const views = this.views;
+        if (!this.active || views === undefined) return;
+        const atlas = s.lightViewAtlas.resource as LightViewAtlas;
         const c = this.work.capacity;
         const layout = layoutOf(c);
         // As vistas cuja faixa mudou de dono (ou cujo atlas foi refeito) desde o último desenho.
         const generations = new Map<number, number>();
         let resetMask = 0;
-        for (const { view } of live) {
+        for (const { view } of this.live) {
             const generation = atlas.generationOf(view);
             generations.set(view, generation);
             if (this.drawnGenerations.get(view) !== generation) resetMask |= 1 << view;
         }
         this.frameGenerations = generations;
-        const values = {
-            ...views,
-            resetMask: resetMask >>> 0,
-            groupCount: this.groupCount,
-            instanceCount: this.instanceCount,
-            budget: atlas.data.budget,
-            reset: this.reset ? 1 : 0,
-            requestsValid: continuous(s.requests.age(1)) ? 1 : 0,
-            physical: c.atlasPages * c.atlasPages,
-            pagesBase: atlas.data.pagesBase,
-            entries: layout.entries,
-            rectStride: c.instances + c.sprites,
-            keepBase: layout.keepBase,
-            freeBase: layout.freeBase,
-            dirtyBase: layout.dirtyBase,
-            boundsBase: layout.boundsBase,
-            groupBoxBase: layout.groupBoxBase,
-            groupPairsBase: layout.groupPairsBase,
-            instanceGroupBase: c.groups * GROUP_WORDS,
-            viewBase: layout.viewBase,
-            viewStride: layout.viewStride,
-            workBase: layout.workBase,
-            needBase: layout.needBase,
-            requestBase: layout.requestBase,
-            dynamicBase: layout.dynamicBase,
-            dynamicCap: DYNAMIC_CAP,
-            rectsBase: layout.rectsBase,
-            movedBase: layout.movedBase,
-            spriteRecord: c.groups,
-            spriteCap: c.spriteList,
-        };
-        const key = JSON.stringify(values);
-        if (key !== this.paramsKey) {
-            this.resources.writeNow(this.work, PARAMS, ShadowPagesParamsSchema.pack(values));
-            this.paramsKey = key;
-        }
+        this.resetMask = resetMask >>> 0;
         // O recomeço vale até um quadro ser desenhado com ele (`dispatch`): o quadro que não desenha (um pipeline ainda
         // por compilar) não o perde.
+        this.resources.writeNow(
+            this.work,
+            PARAMS,
+            ShadowPagesParamsSchema.pack({
+                ...views,
+                resetMask: this.resetMask,
+                groupCount: this.groupCount,
+                instanceCount: this.instanceCount,
+                budget: atlas.data.budget,
+                reset: this.reset ? 1 : 0,
+                requestsValid: requestsValid ? 1 : 0,
+                physical: c.atlasPages * c.atlasPages,
+                pagesBase: atlas.data.pagesBase,
+                entries: layout.entries,
+                rectStride: c.instances + c.sprites,
+                keepBase: layout.keepBase,
+                freeBase: layout.freeBase,
+                dirtyBase: layout.dirtyBase,
+                boundsBase: layout.boundsBase,
+                groupBoxBase: layout.groupBoxBase,
+                groupPairsBase: layout.groupPairsBase,
+                instanceGroupBase: c.groups * GROUP_WORDS,
+                viewBase: layout.viewBase,
+                viewStride: layout.viewStride,
+                workBase: layout.workBase,
+                needBase: layout.needBase,
+                requestBase: layout.requestBase,
+                dynamicBase: layout.dynamicBase,
+                dynamicCap: DYNAMIC_CAP,
+                rectsBase: layout.rectsBase,
+                movedBase: layout.movedBase,
+                spriteRecord: c.groups,
+                spriteCap: c.spriteList,
+            }),
+        );
     }
 }

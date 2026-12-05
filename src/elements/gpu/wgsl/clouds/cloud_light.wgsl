@@ -9,10 +9,76 @@
 // pelo ponto `cloud_sample_light`) e o passe da luz das amostras da marcha da tela (`cloud_light_samples.wgsl`).
 // Espelho da luz de `marchCloud` em `cloudModel.ts`.
 // Requer: cloud_common, cloud_sun, cloud_density, cloud_phase, cloud_shadow_lookup, cloud_scatter_lookup,
-// cloud_sun_rest, cloud_sun_volume_lookup, sky_query, clouds, cloud_ambient_tex.
+// cloud_sun_rest, cloud_sun_volume_lookup, sky_query, clouds, cloud_ambient_tex, medium_light, random.
 
 const CLOUD_MAX_LIGHT_STEPS: u32 = 6u;
 const CLOUD_MAX_OCTAVES: u32 = 3u;
+
+/**
+ * A direção de quem vê o ponto da marcha (da câmera para ele) e os passos de luz do ponto: o que a luz das fontes locais
+ * usa (`cloud_local_light`); quem marcha os grava antes de pedir a luz do ponto.
+ */
+var<private> cloud_light_view: vec3f = vec3f(0.0, 0.0, 1.0);
+var<private> cloud_local_steps: u32 = 0u;
+
+/** Distância (m) acima da qual a fonte está no infinito (a luz direcional). */
+const CLOUD_LOCAL_FAR: f32 = 1.0e9;
+
+/**
+ * A sombra da nuvem para a luz de uma fonte que não é a da camada (spec 042, T064): a profundidade ótica do
+ * ponto até a fonte pelo cone curto de passos crescentes (o do sol, parado na fonte) e, com ela, o feixe direto mais
+ * as oitavas do espalhamento múltiplo (a energia de cada uma pela atenuação dela; a anisotropia das oitavas não entra:
+ * medido na spec 042, com ela a estimativa sem o cache de espalhamento exagera a luz nas direções opostas à fonte).
+ */
+fn cloud_local_visibility(p: vec3f, l: vec3f, dist: f32) -> f32 {
+    let base = cloud_layer_thickness() / 48.0;
+    let n = min(cloud_local_steps, CLOUD_MAX_LIGHT_STEPS);
+    var rho = 0.0;
+    var t = 0.0;
+    for (var k = 0u; k < CLOUD_MAX_LIGHT_STEPS; k++) {
+        if (k >= n) { break; }
+        let len = min(base * 0.5 * pow(1.5, f32(k)), dist - t);
+        if (len <= 0.0) { break; }
+        rho += cloud_density(p + l * (t + 0.5 * len), true) * len;
+        t += len;
+    }
+    var tau = rho * clouds.layer.z;
+    // A fonte no infinito (outra direcional; spec 042): o cone curto não chega ao fim da nuvem — o resto do caminho até
+    // a luz pela extinção lida do mapa visto da luz da camada (como o resto do sol, `cloud_sun_rest`).
+    if (dist > CLOUD_LOCAL_FAR) { tau += cloud_shadow_depth_toward(p + l * t, l); }
+    let o = clouds.octaves;
+    let count = min(u32(o.x), CLOUD_MAX_OCTAVES);
+    var v = exp(-(1.0 - clouds.layer.w * clouds.phaseCut.y) * tau);
+    var energy = o.z;
+    var attenuation = o.y;
+    for (var k = 1u; k < CLOUD_MAX_OCTAVES; k++) {
+        if (k >= count) { break; }
+        v += energy * exp(-attenuation * tau);
+        energy *= o.z;
+        attenuation *= o.y;
+    }
+    return v;
+}
+
+/**
+ * A luz das outras fontes da cena — as locais (pontual, de foco, de área) e as direcionais que não são a da camada
+ * (`clouds.sunLight.x`, que vai pelo mapa visto dela) — espalhada em `p` para quem vê (spec 042, T064), pela regra comum
+ * (`medium_light`): uma fonte escolhida por ponto (o teto: `RAY_LIGHT_CANDIDATES` candidatas e uma sombra), a fase das
+ * gotículas e a sombra da nuvem até ela. Sem outra fonte acesa na cena (`clouds.march.w` = 0), nada — e nenhum custo.
+ */
+fn cloud_local_light(p: vec3f) -> vec3f {
+    if (clouds.march.w == 0u) { return vec3f(0.0); }
+    let phase = MediumPhase(MEDIUM_PHASE_DRAINE, clouds.phase.x, clouds.phase.y, clouds.phase.z, clouds.phase.w);
+    let h = pcg_hash(bitcast<u32>(p.x) ^ (bitcast<u32>(p.y) * 0x9E3779B9u) ^ (bitcast<u32>(p.z) * 0x85EBCA6Bu)
+        ^ (clouds.march.z * 0xC2B2AE35u));
+    let turn = vec2f(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
+    // A sombra da própria nuvem até a fonte é a da marcha (`cloud_local_visibility`), não a de `light_transmission`.
+    cloud_shadow_inside = true;
+    let s = medium_light_choose(p, cloud_light_view, phase, clouds.march.w, turn, 1u, h, clouds.sunLight.x);
+    cloud_shadow_inside = false;
+    if (all(s.radiance <= vec3f(0.0))) { return vec3f(0.0); }
+    return s.radiance * cloud_local_visibility(p, s.l, s.dist);
+}
 
 /**
  * Profundidade ótica da nuvem de `p` até o sol: o cone curto; do fim dele, o pedaço do trecho do mapa até o nó do lado
@@ -25,7 +91,7 @@ const CLOUD_MAX_OCTAVES: u32 = 3u;
  * densidade e oito leituras do volume no lugar de seis amostras.
  */
 fn cloud_sun_depth(p: vec3f, light_steps: u32) -> f32 {
-    let sun = sky.sunDirection.xyz;
+    let sun = clouds.sunDir.xyz;
     let base = cloud_layer_thickness() / 48.0;
     let n = min(light_steps, CLOUD_MAX_LIGHT_STEPS);
     // O volume (os passos dele são os da marcha do perfil): a primeira amostra do cone no ponto (a borda escura, que os
@@ -99,11 +165,12 @@ fn cloud_ambient_local(p: vec3f, tau_sun: f32, occ: f32) -> vec3f {
 }
 
 /**
- * Luz espalhada para a câmera em `p` por unidade de profundidade ótica (o sol e o ambiente; × a extinção, a luz por
+ * Luz espalhada para a câmera em `p` por unidade de profundidade ótica (o sol, o ambiente e as fontes locais; × a extinção, a luz por
  * unidade de comprimento). `occ` é a coluna do ambiente local (`cloud_ambient_occlusion`); a pegada do pixel da marcha no
  * ponto vem em `cloud_light_footprint`.
  */
 fn cloud_radiance(p: vec3f, cos_theta: f32, light_steps: u32, occ: f32) -> vec3f {
+    cloud_local_steps = light_steps;
     let tau = cloud_sun_depth(p, light_steps);
     let o = clouds.octaves;
     let count = min(u32(o.x), CLOUD_MAX_OCTAVES);
@@ -124,9 +191,9 @@ fn cloud_radiance(p: vec3f, cos_theta: f32, light_steps: u32, occ: f32) -> vec3f
         anisotropy *= o.w;
     }
     let atm = cloud_sun_atmosphere(p);
-    let sun = sky.sunIlluminance.rgb * atm;
+    let sun = clouds.sunLux.rgb * atm;
     let multiple = cloud_scatter_light(p, s * sun + cloud_ambient_local(p, tau, occ), atm);
-    return clouds.layer.w * (single * sun + multiple);
+    return clouds.layer.w * (single * sun + multiple + cloud_local_light(p));
 }
 
 /**

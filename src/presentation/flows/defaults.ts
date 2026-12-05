@@ -37,6 +37,7 @@ import { RefractionVolumeRequestFlow } from './RefractionVolumeRequestFlow';
 import { ShadowRequestFlow } from './ShadowRequestFlow';
 import { AreaShadowFlow } from './AreaShadowFlow';
 import { areaShadowsByEvent } from '../../elements/lighting/areaShadow/areaShadowsByEvent';
+import { rayShadowsByEvent } from '../../elements/lighting/rayShadow/rayShadowsByEvent';
 import { EmitterFlow } from '../../elements/particles/EmitterFlow';
 import { DiffuseFlow } from '../../elements/particles/DiffuseFlow';
 import { SurfaceFlow } from '../../elements/geometry/SurfaceFlow';
@@ -46,6 +47,8 @@ import { RaySceneFlow } from '../../elements/raytrace/RaySceneFlow';
 import { FluidField } from '../../elements/fields/FluidField';
 import { FluidFieldFlow } from '../../elements/fields/FluidFieldFlow';
 import { Froxels } from '../../elements/media/Froxels';
+import { LightState } from '../../elements/scene/LightState';
+import { LightStateFlow } from '../../elements/scene/LightStateFlow';
 import { FroxelFlow } from '../../elements/media/FroxelFlow';
 import { EnergyFlow } from '../../elements/physics/energy/EnergyFlow';
 import { SoftEnergyFlow } from '../../elements/physics/energy/SoftEnergyFlow';
@@ -60,8 +63,9 @@ import { SkyReactiveFlow } from './SkyReactiveFlow';
 import { FroxelReachFlow } from './FroxelReachFlow';
 import { SkyOverflowFlow } from './SkyOverflowFlow';
 import { SkyAmbientFlow } from '../../elements/scene/sky/SkyAmbientFlow';
+import { EnvironmentFlow } from '../../elements/scene/environment/EnvironmentFlow';
 import { VirtualTextureFlow } from '../../elements/material/virtual/VirtualTextureFlow';
-import { ShadowAtlas } from '../../elements/scene/ShadowAtlas';
+import { LightViewAtlas } from '../../elements/scene/LightViewAtlas';
 import { ShadowMap } from '../../elements/scene/ShadowMap';
 import { shadowViewsByEvent } from '../../elements/scene/shadowCaster';
 import type { AntialiasingMode } from '../../elements/scene/TemporalAntialiasing';
@@ -132,6 +136,7 @@ interface RegisteredDefaults {
     readonly frameTargets: FrameTargets;
     readonly fluidField: FluidField;
     readonly froxels: Froxels;
+    readonly lightState: LightState;
     readonly renderer: SceneRenderer;
     readonly pbrTables: PbrTables;
     readonly ambient: HemisphereLight;
@@ -174,6 +179,9 @@ export function registerPresentationDefaults(
     // Froxels dos meios participantes (spec 033, R12): a névoa dos `FogVolume`, sem nada a fazer enquanto não há.
     const froxels = new Froxels();
     options.world.insert(froxels);
+    // O estado das fontes de luz (spec 042, R10): a contagem, as visíveis a raios e a mudança de cada luz, na GPU.
+    const lightState = new LightState();
+    options.world.insert(lightState);
     // O renderizador (spec 039): numa entidade, a saída (lida pelo pós), o antisserrilhado (o estágio de câmera desloca
     // a amostra, o pós resolve o histórico), a refração traçada (os alvos só com um transmissivo desenhado) e o filtro
     // do sinal traçado; as cáusticas entram com o primeiro transmissivo.
@@ -207,6 +215,8 @@ export function registerPresentationDefaults(
         })),
         // As luzes de área com sombra (spec 013, R5): um canal do `AreaShadow` para cada uma, até o teto do perfil.
         areaShadowsByEvent(options.world, events, () => renderer.shadows.areaLights),
+        // A luz com sombra pedida além de um desses tetos (spec 042, T084): no desenho, a sombra de um raio por pixel.
+        rayShadowsByEvent(options.world, events),
         warnShadowUnavailable(events),
     ];
     const unsubscribe = (): void => {
@@ -224,6 +234,7 @@ export function registerPresentationDefaults(
         frameTargets,
         fluidField,
         froxels,
+        lightState,
         renderer,
         pbrTables,
         ambient,
@@ -256,6 +267,7 @@ export function releasePresentationDefaults(flows: FlowRegistry): boolean {
     if (entry.world.entityIdOfResource(subsurface) !== undefined) entry.world.remove(subsurface);
     entry.world.remove(entry.fluidField);
     entry.world.remove(entry.froxels);
+    entry.world.remove(entry.lightState);
     entry.world.remove(entry.frameTargets);
     return true;
 }
@@ -364,10 +376,12 @@ function warnRaySceneUnsupported(
  * deixam de segui-lo. Devolve o cancelamento.
  */
 function followRenderer(world: World, events: EventBus, renderer: SceneRenderer): () => void {
-    const follows = (r: Resource): r is GlobalIllumination | ShadowMap | ShadowAtlas | CloudLayer =>
+    const follows = (
+        r: Resource,
+    ): r is GlobalIllumination | ShadowMap | LightViewAtlas | CloudLayer =>
         r instanceof GlobalIllumination
         || r instanceof ShadowMap
-        || r instanceof ShadowAtlas
+        || r instanceof LightViewAtlas
         || r instanceof CloudLayer;
     for (const record of world.allRecords())
         for (const r of record.resources) if (follows(r)) renderer.adopt(r);
@@ -388,7 +402,7 @@ function warnShadowUnavailable(events: EventBus): () => void {
         warned.add(light);
         console.warn(
             reason === 'limit'
-                ? `clayflow: ${light.constructor.name} com castShadow ficou sem sombra — passou do teto de luzes com sombra do perfil (renderer.shadows.views); a ordem é a de entrada na cena.`
+                ? `clayflow: ${light.constructor.name} com castShadow passou do teto de luzes com sombra do perfil (renderer.shadows.views; a ordem é a de entrada na cena) — no desenho ela fica com a sombra de um raio por pixel, sem o filtro.`
                 : `clayflow: ${light.constructor.name} com castShadow ficou sem sombra — o motor não faz sombra para esse tipo de luz.`,
         );
     });
@@ -419,6 +433,10 @@ function swapAmbientForGi(
     const skyLights = (gi: boolean): void => {
         for (const id of world.queryBySchemaName(Sky.schema.name))
             for (const r of world.resourcesOf(id)) if (r instanceof Sky) r.setAmbient(!gi);
+        // A imagem do mundo também (spec 042): sem GI, a irradiância e a radiância filtrada dela nas superfícies.
+        for (const id of world.queryBySchemaName(EnvironmentMap.schema.name))
+            for (const r of world.resourcesOf(id))
+                if (r instanceof EnvironmentMap) r.setAmbient(!gi);
     };
     return events.on('resourcesChanged', (e) => {
         const touched = [...e.added, ...e.removed].some(
@@ -535,6 +553,12 @@ function createPresentationDefaults(flows: FlowRegistry): {
         phase: 'transform',
         priority: -60,
     });
+    // O estado das fontes (spec 042): antes do mapa de sombra e de todo estágio que ilumina ou guarda histórico.
+    const lightStateRegistration = flows.register((ctx) => new LightStateFlow(ctx), {
+        type: 'lightState',
+        phase: 'shadow',
+        priority: 10,
+    });
     const shadowRegistration = flows.register((ctx) => new ShadowFlow(ctx), {
         type: 'shadow',
         phase: 'shadow',
@@ -549,6 +573,12 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // A luz do céu nas superfícies sem GI (spec 041), depois da luz das nuvens (o céu coberto) e antes do desenho.
     const skyAmbientRegistration = flows.register((ctx) => new SkyAmbientFlow(ctx), {
         type: 'skyAmbient',
+        phase: 'shadow',
+        priority: -2,
+    });
+    // A luz da imagem do mundo (spec 042, T055), preparada quando a imagem muda, antes do desenho.
+    const environmentRegistration = flows.register((ctx) => new EnvironmentFlow(ctx), {
+        type: 'environment',
         phase: 'shadow',
         priority: -2,
     });
@@ -749,6 +779,8 @@ function createPresentationDefaults(flows: FlowRegistry): {
             cloudLightRegistration,
             skyAerialRegistration,
             skyAmbientRegistration,
+            environmentRegistration,
+            lightStateRegistration,
             probeRegistration,
             causticsRegistration,
             froxelRegistration,

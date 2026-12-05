@@ -4,6 +4,7 @@ import { DirectionalLight } from '../../../elements/scene/DirectionalLight';
 import { Transform } from '../../../elements/scene/Transform';
 import { ShadowPagesParamsSchema } from '../renderSchemas';
 import { discOf, registerStages, renderScene } from './helpers/renderHarness';
+import { StandardMaterial } from '../../../elements/material/StandardMaterial';
 
 type Scene = Awaited<ReturnType<typeof renderScene>>;
 
@@ -32,7 +33,9 @@ describe('ShadowFlow — as caixas dos aglomerados e o recomeço (spec 013)', ()
         registerStages(s.scene, { shadow: true });
         s.scene.world.insert(new DirectionalLight({ direction: [0, -1, 0, 0], castShadow: true }));
         s.scene.world.insert(
-            new SphereGeometry({ latSegments: 256, lonSegments: 512 }).add(new Transform()),
+            new SphereGeometry({ latSegments: 256, lonSegments: 512 })
+                .add(new StandardMaterial())
+                .add(new Transform()),
         );
         // Act: o primeiro quadro desenha a malha inteira por página (o pipeline dos aglomerados e o kernel das caixas
         // ainda por ficar prontos) e consome o recomeço da entrada.
@@ -55,13 +58,15 @@ describe('ShadowFlow — as caixas dos aglomerados e o recomeço (spec 013)', ()
         const s = await renderScene();
         registerStages(s.scene, { shadow: true });
         s.scene.world.insert(new DirectionalLight({ direction: [0, -1, 0, 0], castShadow: true }));
-        const ball = new SphereGeometry().add(new Transform());
+        const ball = new SphereGeometry().add(new StandardMaterial()).add(new Transform());
         s.scene.world.insert(ball);
         expect(frame(s).reset).toBe(1);
         expect(frame(s).reset).toBe(0);
         // Act: outra geometria entra (os grupos mudam: recomeço) e o quadro é desenhado com ele; depois, segue.
         s.scene.world.insert(
-            new SphereGeometry({ radius: 0.5 }).add(new Transform({ position: [2, 0, 0, 1] })),
+            new SphereGeometry({ radius: 0.5 })
+                .add(new StandardMaterial())
+                .add(new Transform({ position: [2, 0, 0, 1] })),
         );
         expect(frame(s).reset).toBe(1);
         expect(frame(s).reset).toBe(0);

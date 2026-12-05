@@ -6,6 +6,8 @@
 //   - ramp: gradiente lento — passos ≤ 1 nível de código e, com pontilhamento, a média das colunas segue a curva
 //     contínua (sem degraus);
 //   - exposure: +1 EV dobra a luminância linear (erro ≤ 1 %);
+//   - auto-exposure (spec 042, T057): com `auto`, um plano sob 0,03, 3 e 300 lux chega à tela no cinza médio (± 3 %); a
+//     compensação soma EV, a faixa prende, e a luz que dobra volta ao alvo sem salto (τ = 0,5 s);
 //   - operators: faixas de valores conhecidos por AgX, ACES, neutro e linear contra a referência de CPU (≤ 1 nível);
 //   - output: saída HDR pedida — com suporte, canvas rgba16float estendido; sem suporte, `presentationFallback` e a
 //     mesma imagem do padrão;
@@ -17,6 +19,7 @@ import {
     Application,
     Camera,
     createScene,
+    DirectionalLight,
     MaterialFunction,
     PlaneGeometry,
     StandardMaterial,
@@ -240,6 +243,117 @@ async function caseExposure(): Promise<void> {
     check(Math.abs(ratio - 2) <= 0.02, `exposure: +1 EV deu ×${ratio}`);
 }
 
+/**
+ * A exposição automática (spec 042, T057): um plano branco sob uma direcional a pino (a radiância é E/π), com o operador
+ * linear — o que chega à tela é a radiância vezes a exposição.
+ */
+async function caseAutoExposure(): Promise<void> {
+    const KEY = 0.18;
+    const scene = async (
+        lux: number,
+        antialias: boolean,
+    ): Promise<{
+        app: Application;
+        canvas: HTMLCanvasElement;
+        sun: DirectionalLight;
+        level: () => Promise<number>;
+    }> => {
+        const { app, canvas } = await createApp(antialias);
+        if (app.world.entityIdOfResource(app.defaults.ambient) !== undefined)
+            app.world.remove(app.defaults.ambient);
+        app.defaults.renderer.output.data.operator = 'linear';
+        app.defaults.renderer.output.data.auto = true;
+        app.world.insert(
+            new Camera({ projection: 'orthographic', orthoHeight: 1, near: 0.1, far: 10 }).add(
+                new Transform({
+                    position: [0, 5, 0, 1],
+                    rotation: Transform.lookRotation([0, 5, 0], [0, 0, 0], [0, 0, -1]),
+                }),
+            ),
+        );
+        const sun = new DirectionalLight({ direction: [0, -1, 0, 0], intensity: lux });
+        app.world.insert(sun);
+        app.world.insert(
+            new PlaneGeometry({ size: [4, 2] })
+                .add(new StandardMaterial({ albedo: [1, 1, 1, 1], roughness: 1, metallic: 0 }))
+                .add(new Transform()),
+        );
+        const level = async (): Promise<number> => {
+            app.step(1 / 60);
+            const img = capture(canvas);
+            return srgbDecode(mean(img, WIDTH / 2 - 64, HEIGHT / 2 - 64, 128, 128) / 255);
+        };
+        await settle(app);
+        return { app, canvas, sun, level };
+    };
+    // A mesma imagem com a luz 10 mil vezes mais forte ou mais fraca: a média no cinza médio.
+    for (const antialias of [true, false])
+        for (const lux of [0.03, 3, 300]) {
+            const s = await scene(lux, antialias);
+            const got = await s.level();
+            log(
+                `auto-exposure: ${lux} lux${antialias ? '' : ' (sem MSAA)'} → ${got.toFixed(4)} na tela (alvo ${KEY})`,
+            );
+            check(
+                Math.abs(got / KEY - 1) <= 0.03,
+                `auto-exposure: ${lux} lux deu ${got.toFixed(4)} na tela (alvo ${KEY})`,
+            );
+            dispose(s.app, s.canvas);
+        }
+    // A compensação soma EV à medida; a faixa prende a exposição.
+    {
+        const s = await scene(3, true);
+        s.app.defaults.renderer.output.data.compensation = 1;
+        const up = await s.level();
+        log(`auto-exposure: compensação +1 EV → ${up.toFixed(4)} (esperado ${2 * KEY})`);
+        check(Math.abs(up / (2 * KEY) - 1) <= 0.03, `auto-exposure: +1 EV deu ${up.toFixed(4)}`);
+        s.app.defaults.renderer.output.data.compensation = 0;
+        // 3 lux pede log2(0,18 π / 3) = −2,41 EV; a faixa [−1, 1] prende em −1: a tela com (3/π)/2.
+        s.app.defaults.renderer.output.data.range = [-1, 1];
+        let held = 0;
+        for (let k = 0; k < 240; k++) held = await s.level();
+        const want = 3 / Math.PI / 2;
+        log(`auto-exposure: faixa [−1, 1] → ${held.toFixed(4)} (esperado ${want.toFixed(4)})`);
+        check(Math.abs(held / want - 1) <= 0.03, `auto-exposure: a faixa deu ${held.toFixed(4)}`);
+        dispose(s.app, s.canvas);
+    }
+    // A luz dobra de um quadro para o outro: a imagem clareia e volta ao alvo sem salto, sempre no mesmo sentido.
+    {
+        const s = await scene(3, true);
+        await s.level();
+        s.sun.data.intensity = 6;
+        const levels: number[] = [];
+        for (let k = 0; k < 240; k++) levels.push(await s.level());
+        const first = levels[0]!;
+        const last = levels[levels.length - 1]!;
+        let rises = 0;
+        let step = 0;
+        for (let k = 1; k < levels.length; k++) {
+            if (levels[k]! > levels[k - 1]! + 0.004) rises++;
+            step = Math.max(step, Math.abs(levels[k]! - levels[k - 1]!) / levels[k - 1]!);
+        }
+        const half = levels.findIndex((v) => v <= 1.5 * KEY);
+        log(
+            `auto-exposure: a luz dobra — 1º quadro ${first.toFixed(4)}, meio caminho no quadro ${half}, depois de 4 s ${last.toFixed(4)}; maior passo ${(step * 100).toFixed(2)} % por quadro, ${rises} subidas`,
+        );
+        check(
+            first > 1.8 * KEY,
+            `auto-exposure: o 1º quadro já veio adaptado (${first.toFixed(4)})`,
+        );
+        check(
+            Math.abs(last / KEY - 1) <= 0.03,
+            `auto-exposure: não voltou ao alvo (${last.toFixed(4)})`,
+        );
+        check(rises === 0, `auto-exposure: a adaptação subiu ${rises} vezes no caminho`);
+        check(step <= 0.05, `auto-exposure: passo de ${(step * 100).toFixed(2)} % num quadro`);
+        check(
+            half >= 10 && half <= 40,
+            `auto-exposure: meio caminho no quadro ${half} (τ = 0,5 s: ~21)`,
+        );
+        dispose(s.app, s.canvas);
+    }
+}
+
 async function caseOperators(): Promise<void> {
     for (const operator of [
         'agx',
@@ -331,6 +445,7 @@ const CASES: Record<string, () => Promise<void>> = {
     range: caseRange,
     ramp: caseRamp,
     exposure: caseExposure,
+    'auto-exposure': caseAutoExposure,
     operators: caseOperators,
     output: caseOutput,
     msaa: caseMsaa,

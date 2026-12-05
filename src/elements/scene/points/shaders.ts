@@ -2,13 +2,14 @@ import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { constants, shadowVirtual } from '../../gpu/shaders/math';
 import shadowVirtualReadSource from '../../gpu/wgsl/math/shadow_virtual_read.wgsl?raw';
 import shadowVirtualThicknessSource from '../../gpu/wgsl/math/shadow_virtual_thickness.wgsl?raw';
-import { shadowAtlasResource } from '../resources';
+import shadowVirtualRequestSource from '../../gpu/wgsl/math/shadow_virtual_request.wgsl?raw';
+import { lightViewAtlasResource, shadowRequestsResource } from '../resources';
 
-/** A leitura do mapa que projeta (T060h): a tabela e a penumbra pelo atlas em buffer (`shadow_atlas`). */
+/** A leitura do mapa que projeta (T060h): a tabela e a penumbra pelo atlas em buffer (`light_view_atlas`). */
 export const shadowVirtualRead = wgslModule({
     name: 'shadow_virtual_read',
     source: shadowVirtualReadSource,
-    requires: [constants, shadowVirtual, shadowAtlasResource],
+    requires: [constants, shadowVirtual, lightViewAtlasResource],
 });
 
 /**
@@ -20,4 +21,11 @@ export const shadowVirtualThickness = wgslModule({
     name: 'shadow_virtual_thickness',
     source: shadowVirtualThicknessSource,
     requires: [shadowVirtual, shadowVirtualRead],
+});
+
+/** O pedido de páginas de um ponto (spec 042, T086): a escrita na fatia de agora da série dos pedidos do atlas. */
+export const shadowVirtualRequest = wgslModule({
+    name: 'shadow_virtual_request',
+    source: shadowVirtualRequestSource,
+    requires: [shadowVirtual, shadowRequestsResource],
 });

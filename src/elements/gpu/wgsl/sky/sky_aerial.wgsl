@@ -1,8 +1,10 @@
 // Tabela da perspectiva aérea (spec 041, R10; Hillaire 2020, §5.4): 32 × 32 colunas pela tela da câmera ativa (a direção
 // do centro de cada coluna, sem o deslocamento da amostra) e 32 fatias de distância em distribuição quadrática até
 // `SKY_AERIAL_RANGE` km (a fatia k vai até `D·((k + 1)/32)²`: finas perto, para as cenas de metros): a luz espalhada da
-// câmera até o fim da fatia (rgb, por unidade de iluminância do sol: simples de Rayleigh e Mie com a transmitância do sol
-// mais o múltiplo Ψms) e a transmitância (rgb). `SKY_AERIAL_SUBSTEPS` subpassos por fatia (teto constante).
+// câmera até o fim da fatia (rgb: simples de Rayleigh e Mie com a transmitância até a luz mais o múltiplo Ψms, somados
+// sobre as luzes direcionais do céu — spec 042 —, cada uma com o peso `sky_light_weight`; quem lê multiplica por
+// `sky_lights_scale`: com o sol sozinho, por unidade de iluminância dele) e a transmitância (rgb). A sombra no ar e o
+// déficit dela são os do sol do céu (a primeira luz); as outras direcionais espalham sem sombra. `SKY_AERIAL_SUBSTEPS` subpassos por fatia (teto constante).
 //
 // A luz simples é a do sol que chega ao ponto do ar (spec 041, raios crepusculares): × a visibilidade do sol ali
 // (`sky_aerial_visibility`: o que tapa o sol além da própria atmosfera — a sombra das nuvens pelo mapa visto do sol, pelo
@@ -47,16 +49,19 @@ struct SkyAerialSpan {
     transmittance: vec3f,
 }
 
-/** O raio da coluna: a origem e a direção no sistema do planeta (o sol no plano x-y) e no mundo (metros). */
+/**
+ * O raio da coluna: a origem no sistema do planeta, a direção (a do mundo: o planeta é simétrico em torno do eixo y) e a
+ * origem no mundo (metros); por luz direcional do céu, a direção para ela, o peso dela na soma e as fases (x Rayleigh,
+ * y Mie) do ângulo entre a vista e ela.
+ */
 struct SkyAerialRay {
     pos: vec3f,
     dir: vec3f,
-    sun: vec3f,
     origin: vec3f,
-    world: vec3f,
     seg: f32,
-    pr: f32,
-    pm: f32,
+    toward: array<vec3f, SKY_LIGHTS>,
+    weight: array<vec3f, SKY_LIGHTS>,
+    phase: array<vec2f, SKY_LIGHTS>,
 }
 
 /**
@@ -79,13 +84,22 @@ fn sky_aerial_span(ray: SkyAerialRay, t0: f32, t1: f32, shadowed: bool) -> SkyAe
         let m = sky_medium(rx - sky_bottom());
         let step_t = exp(-m.extinction * dt);
         let integ = select(vec3f(dt), (1.0 - step_t) / max(m.extinction, vec3f(1e-12)), m.extinction > vec3f(0.0));
-        let mu_s = dot(x, ray.sun) / rx;
-        let free = (m.rayleigh * ray.pr + vec3f(m.mie * ray.pm)) * sky_transmittance(rx, mu_s);
-        var single = free;
-        if (shadowed) { single = free * sky_aerial_visibility(ray.origin + ray.world * (mid * 1000.0)); }
-        let multi = m.scattering * sky_multiscatter(rx, mu_s);
-        lum += throughput * (single + multi) * integ;
-        deficit += throughput * (free - single) * integ;
+        var lit = vec3f(0.0);
+        var hidden = vec3f(0.0);
+        for (var l = 0u; l < SKY_LIGHTS; l++) {
+            let weight = ray.weight[l];
+            if (all(weight <= vec3f(0.0))) { continue; }
+            let mu_s = dot(x, ray.toward[l]) / rx;
+            let free = (m.rayleigh * ray.phase[l].x + vec3f(m.mie * ray.phase[l].y)) * sky_transmittance(rx, mu_s)
+                * weight;
+            var single = free;
+            // A sombra no ar é a do sol do céu (o que o tapa: as nuvens, pelo mapa visto dele).
+            if (shadowed && l == 0u) { single = free * sky_aerial_visibility(ray.origin + ray.dir * (mid * 1000.0)); }
+            lit += single + m.scattering * sky_multiscatter(rx, mu_s) * weight;
+            hidden += free - single;
+        }
+        lum += throughput * lit * integ;
+        deficit += throughput * hidden * integ;
         throughput *= step_t;
     }
     return SkyAerialSpan(lum, deficit, throughput);
@@ -102,39 +116,31 @@ fn sky_aerial_main(
     // Sem retorno antes das barreiras: a coluna fora da tabela integra e não grava.
     let valid = column < size.x * size.y;
     let g = vec2u(column % size.x, min(column / size.x, size.y - 1u));
-    let cam = cameras[sky.cameraSlot];
+    let cam = cameras[active_camera.slot];
     let uv = (vec2f(g) + 0.5) / vec2f(size.xy);
     let ndc = uv_to_ndc(uv);
     let far = cam.inverseUnjitteredViewProjection * vec4f(ndc, 1.0, 1.0);
     let near = cam.inverseUnjitteredViewProjection * vec4f(ndc, 0.0, 1.0);
     let view = normalize(far.xyz / far.w - near.xyz / near.w);
     let r0 = sky_bottom() + max(sky.radii.w + cam.position.y * 0.001, 0.001);
-    let sun_cos = clamp(sky.sunDirection.y, -1.0, 1.0);
-    // O sol no plano x-y, a vista girada com o mesmo azimute relativo (como na vista do céu).
-    let sun = vec3f(sqrt(max(0.0, 1.0 - sun_cos * sun_cos)), sun_cos, 0.0);
-    let a = view.xz;
-    let b = sky.sunDirection.xz;
-    let cos_az = select(1.0, dot(a, b) / (length(a) * length(b)), length(a) > 1e-6 && length(b) > 1e-6);
-    let sin_az = sqrt(max(0.0, 1.0 - cos_az * cos_az));
-    let h = length(a);
-    let dir = vec3f(h * cos_az, view.y, h * sin_az);
-    let c = dot(dir, sun);
-    let ray = SkyAerialRay(
-        vec3f(0.0, r0, 0.0),
-        dir,
-        sun,
-        cam.position.xyz,
-        view,
-        sky_segment(r0, view.y),
-        sky_rayleigh_phase(c),
-        sky_mie_phase(c),
-    );
+    var ray: SkyAerialRay;
+    ray.pos = vec3f(0.0, r0, 0.0);
+    ray.dir = view;
+    ray.origin = cam.position.xyz;
+    ray.seg = sky_segment(r0, view.y);
+    for (var l = 0u; l < SKY_LIGHTS; l++) {
+        let toward = sky_light_direction(l);
+        let c = dot(view, toward);
+        ray.toward[l] = toward;
+        ray.weight[l] = sky_light_weight(l);
+        ray.phase[l] = vec2f(sky_rayleigh_phase(c), sky_mie_phase(c));
+    }
     // A fatia k: de D·(k/32)² a D·((k + 1)/32)².
     let s0 = f32(k) / f32(SKY_AERIAL_SLICES);
     let s1 = f32(k + 1u) / f32(SKY_AERIAL_SLICES);
     // A fatia que acaba antes do plano até onde os meios perto da câmera integram a atmosfera: sem a sombra.
     let end = SKY_AERIAL_RANGE * s1 * s1;
-    let slice = sky_aerial_span(ray, SKY_AERIAL_RANGE * s0 * s0, end, end * 1000.0 > scene_near_medium_depth(sky.cameraSlot));
+    let slice = sky_aerial_span(ray, SKY_AERIAL_RANGE * s0 * s0, end, end * 1000.0 > scene_near_medium_depth(active_camera.slot));
     sky_aerial_lum[k] = slice.lum;
     sky_aerial_def[k] = slice.deficit;
     sky_aerial_tr[k] = slice.transmittance;

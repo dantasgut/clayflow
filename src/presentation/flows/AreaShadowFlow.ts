@@ -29,6 +29,7 @@ import {
     AreaShadowParamsSchema,
     areaShadowSlots,
 } from '../../elements/lighting/areaShadow/shaders';
+import { lightStateSlot } from '../../elements/scene/lightState/shaders';
 import { RayScene } from '../../elements/raytrace/RayScene';
 import { Camera } from '../../elements/scene/Camera';
 import { Light } from '../../elements/scene/Light';
@@ -40,7 +41,10 @@ export interface AreaShadowSlots extends SlotMap {
     readonly areaShadow: SingletonSlot<true>;
     /** A média no tempo e o ponto com os quadros (canais temporais, spec 037). */
     readonly areaShadowAccumulated: ChannelSlot<true>;
+    readonly areaShadowAccumulatedB: ChannelSlot<true>;
     readonly areaShadowHistory: ChannelSlot<true>;
+    /** O estado das fontes da cena (spec 042): a mudança de cada luz, lida na média temporal. */
+    readonly lightState: ChannelSlot<false>;
     /** A profundidade da cena deste quadro. */
     readonly sceneDepth: TextureSlot<true>;
     /** A câmera ativa e o pool das matrizes. */
@@ -101,14 +105,20 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
     /** O que está ligado (outros = religa). */
     private bound: readonly unknown[] = [];
     private active = false;
-    /** O tamanho dos alvos (meia resolução). */
-    private width = 0;
-    private height = 0;
-    /** Quadros traçados (a posição da sequência do sorteio). */
-    private frame = 0;
-    /** A forma de cada luz no último quadro e os quadros que faltam com a média curta (a luz mudou há pouco). */
-    private shapes: (string | undefined)[] = [];
-    private fresh: number[] = [];
+    /** Os grupos de 8 × 8 texels dos alvos (meia resolução). */
+    private groupsX = 0;
+    private groupsY = 0;
+    /**
+     * As luzes, os parâmetros, as ligações e os pipelines esperam ser refeitos: só os eventos os marcam (a sombra de
+     * área enviada, os slots, a tela, um pool realocado, um recurso que entra ou sai) — e a profundidade da cena ou a
+     * lista das luzes trocadas, vistas por comparação; o que ainda não foi alocado os mantém marcados. A posição da
+     * sequência do sorteio é do relógio da cena, lido pelo kernel (`time.frame`).
+     */
+    private setupDirty = true;
+    private seenDepth: unknown;
+    private seenLights: unknown;
+    /** Os cancelamentos das escutas do barramento. */
+    private readonly offs: readonly (() => void)[];
 
     constructor(ctx: FlowContext) {
         super();
@@ -118,6 +128,7 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
         this.slots = {
             areaShadow: slot.singleton(AreaShadow.schema, { optional: true }),
             ...areaShadowSlots,
+            ...lightStateSlot,
             sceneDepth: slot.texture(FrameTargets.schema, 'depth', { optional: true }),
             camera: slot.singleton(Camera.schema, { optional: true }),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
@@ -125,120 +136,180 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
             rays: slot.singleton(RayScene.schema, { optional: true }),
             work: slot.work(() => work),
         };
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                if (e.payload.resource instanceof AreaShadow) this.setupDirty = true;
+            }),
+            ctx.events.on('resourcesChanged', () => {
+                this.setupDirty = true;
+            }),
+        ];
+        const changed = {
+            to: 'idle' as const,
+            run: (): void => {
+                this.setupDirty = true;
+            },
+        };
         this.transitions = {
             '*': {
-                slotsResolved: 'ignore',
-                slotChanged: 'ignore',
-                poolReallocated: 'ignore',
-                slotLost: 'ignore',
+                slotsResolved: changed,
+                slotChanged: changed,
+                poolReallocated: changed,
+                slotLost: changed,
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
-                canvasReconfigured: 'ignore',
-                entitiesChanged: 'ignore',
+                canvasReconfigured: changed,
+                entitiesChanged: changed,
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.active = this.prepare(c);
+                        // Nada por quadro: só com um evento, ou com a profundidade da cena ou a lista das luzes trocadas.
+                        const s = c.bound.slots;
+                        if (
+                            s.sceneDepth?.view !== this.seenDepth
+                            || (s.areaShadow?.resource as AreaShadow | undefined)?.lights
+                                !== this.seenLights
+                        )
+                            this.setupDirty = true;
+                        if (this.setupDirty) this.active = this.prepare(c);
                     },
                 },
             },
         };
     }
 
+    /** Solta as escutas. */
+    override dispose(): void {
+        for (const off of this.offs) off();
+        super.dispose();
+    }
+
     /** O traçado, a média no tempo e as duas passadas do filtro. */
     dispatch(frame: Frame, bound: BoundFlow<AreaShadowSlots>): void {
         if (!this.active || this.trace === undefined) return;
-        const ids = [this.trace, TEMPORAL, ATROUS_A, ATROUS_B];
-        const pipelines = ids.map((id) => bound.pipelines.get(id));
-        if (pipelines.some((p) => p?.role !== 'compute' || !p.ready)) return;
-        const x = Math.ceil(this.width / 8);
-        const y = Math.ceil(this.height / 8);
-        const run = (label: string, k: number): void => {
-            const p = pipelines[k];
-            if (p?.role !== 'compute') return;
+        // Os pipelines prontos agora, pelo nome (o motor não avisa quando um perde as fontes).
+        const trace = bound.pipelines.get(this.trace);
+        const temporal = bound.pipelines.get(TEMPORAL);
+        const atrousA = bound.pipelines.get(ATROUS_A);
+        const atrousB = bound.pipelines.get(ATROUS_B);
+        if (
+            trace?.role !== 'compute'
+            || !trace.ready
+            || temporal?.role !== 'compute'
+            || !temporal.ready
+            || atrousA?.role !== 'compute'
+            || !atrousA.ready
+            || atrousB?.role !== 'compute'
+            || !atrousB.ready
+        )
+            return;
+        const x = this.groupsX;
+        const y = this.groupsY;
+        const run = (label: string, p: typeof trace): void => {
             frame.compute(label, (pass) => {
                 pass.bind.setPipeline(p.spec);
                 p.bindTo(pass.bind);
                 pass.dispatch.workgroups(x, y);
             });
         };
-        run('AreaShadowFlow.trace', 0);
-        run('AreaShadowFlow.temporal', 1);
+        run('AreaShadowFlow.trace', trace);
+        run('AreaShadowFlow.temporal', temporal);
         // O que o quadro seguinte lê como histórico: a média sem o filtro espacial e o ponto com os quadros.
         bound.slots.areaShadowAccumulated?.written();
+        bound.slots.areaShadowAccumulatedB?.written();
         bound.slots.areaShadowHistory?.written();
-        run('AreaShadowFlow.atrous_a', 2);
-        run('AreaShadowFlow.atrous_b', 3);
+        run('AreaShadowFlow.atrous_a', atrousA);
+        run('AreaShadowFlow.atrous_b', atrousB);
     }
 
-    /** Aloca os alvos, escreve os parâmetros do quadro, liga as fontes e pede os pipelines. Devolve se há o que traçar. */
+    /**
+     * Quando um evento marca o estágio: aloca os alvos, escreve os parâmetros (as luzes e os quadros da média), liga as
+     * fontes e pede os pipelines. Devolve se há o que traçar; o que ainda não foi alocado mantém o estágio marcado.
+     */
     private prepare(c: Ctx): boolean {
+        this.setupDirty = false;
         const s = c.bound.slots;
         const shadow = s.areaShadow?.resource as AreaShadow | undefined;
         const depth = s.sceneDepth;
         const camera = s.camera?.resource;
+        this.seenDepth = depth?.view;
+        this.seenLights = shadow?.lights;
         if (shadow === undefined || depth === undefined || camera === undefined) return false;
         if (s.rays === undefined || s.lights === undefined) return false;
-        const cameraId = this.world.entityIdOfResource(camera);
-        const cameraSlot = cameraId === undefined ? undefined : s.cameras?.slotOf(cameraId);
-        if (cameraSlot === undefined) return false;
         const lightSlots: number[] = [];
         for (const light of shadow.lights) {
             const id = this.world.entityIdOfResource(light);
             const at = id === undefined ? undefined : s.lights.slotOf(id);
             // A luz ainda sem slot: o canal dela fica sem traçado neste quadro (os seguintes não mudam de canal).
-            if (at === undefined) return false;
+            if (at === undefined) {
+                this.setupDirty = true;
+                return false;
+            }
             lightSlots.push(at);
         }
         if (lightSlots.length === 0) return false;
-        // A luz que mudou (lugar, direção, tamanho): o histórico da sombra dela não vale; a média fica curta enquanto
-        // ela muda e por alguns quadros depois.
-        shadow.lights.forEach((light, k) => {
-            const d = light.data;
-            const key = `${d.position.join()}|${d.direction.join()}|${d.axis.join()}|${d.cones[0]},${d.cones[1]}`;
-            if (this.shapes[k] !== undefined && this.shapes[k] !== key)
-                this.fresh[k] = MOVING_FRAMES;
-            else this.fresh[k] = Math.max(0, (this.fresh[k] ?? 0) - 1);
-            this.shapes[k] = key;
-        });
         for (const id of [...AREA_SHADOW_TARGETS, ...AREA_SHADOW_CHANNELS])
             this.resources.ensureAllocated(shadow, id);
-        if (shadow.data.camera !== cameraSlot) shadow.data.camera = cameraSlot;
         const view = (r: Resource, id: string): BindingSource | undefined =>
             this.resources.textureViewOf(r, id);
-        const [traced, point, work, output] = AREA_SHADOW_TARGETS.map((id) => view(shadow, id));
+        const [traced, point, work, output, tracedB, workB, outputB] = AREA_SHADOW_TARGETS.map(
+            (id) => view(shadow, id),
+        );
         const params = this.resources.bufferOf(this.work, PARAMS);
         if (
             traced === undefined
             || point === undefined
             || work === undefined
             || output === undefined
+            || tracedB === undefined
+            || workB === undefined
+            || outputB === undefined
             || params === undefined
-        )
+        ) {
+            // Os alvos ainda por alocar: tenta de novo no próximo quadro.
+            this.setupDirty = true;
             return false;
-        if (s.areaShadowAccumulated === undefined || s.areaShadowHistory === undefined)
-            return false;
+        }
         const size = this.resources.textureOf(shadow, 'traced');
-        if (size === undefined) return false;
-        this.width = size.width;
-        this.height = size.height;
-        this.frame = (this.frame + 1) >>> 0;
+        if (
+            s.areaShadowAccumulated === undefined
+            || s.areaShadowAccumulatedB === undefined
+            || s.areaShadowHistory === undefined
+            || size === undefined
+        ) {
+            this.setupDirty = true;
+            return false;
+        }
+        this.groupsX = Math.ceil(size.width / 8);
+        this.groupsY = Math.ceil(size.height / 8);
         this.resources.writeNow(
             this.work,
             PARAMS,
             AreaShadowParamsSchema.pack({
-                cameraSlot,
+                _pad1: 0,
                 count: lightSlots.length,
-                frame: this.frame,
+                _pad2: 0,
                 _pad0: 0,
                 lights: [0, 1, 2, 3].map((k) => lightSlots[k] ?? 0),
-                history: [0, 1, 2, 3].map((k) =>
-                    (this.fresh[k] ?? 0) > 0 ? MOVING_HISTORY : shadow.data.history_max,
-                ),
+                lights_b: [4, 5, 6, 7].map((k) => lightSlots[k] ?? 0),
+                // Os quadros da média; os da luz que muda e por quantos quadros depois (a mudança de cada luz é lida na
+                // GPU, do estado das fontes: `area_shadow_temporal.wgsl`).
+                history: [shadow.data.history_max, MOVING_HISTORY, MOVING_FRAMES, 0],
             }),
         );
         const multisampled = (depth.texture.sampleCount ?? 1) > 1;
-        const sources = [depth.view, params, traced, point, work, output, multisampled];
+        const sources = [
+            depth.view,
+            params,
+            traced,
+            point,
+            work,
+            output,
+            tracedB,
+            workB,
+            outputB,
+            multisampled,
+        ];
         if (sources.some((v, k) => v !== this.bound[k])) {
             c.bind(
                 new Map<WgslResource, BindingSource>([
@@ -251,6 +322,11 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
                     [R.workOut, work],
                     [R.work, work],
                     [R.outputOut, output],
+                    [R.tracedOutB, tracedB],
+                    [R.tracedB, tracedB],
+                    [R.workOutB, workB],
+                    [R.workB, workB],
+                    [R.outputOutB, outputB],
                 ]),
             );
             this.bound = sources;

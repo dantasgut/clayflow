@@ -16,6 +16,7 @@
 
 import { surfaceRipple } from '../../nodes/reference/surface';
 import { pcgHash } from '../../math/reference/random';
+import { sourceHit, sourceSample, type SourceShape } from '../../scene/reference/lightSource';
 
 export type Vec3 = readonly [number, number, number];
 
@@ -41,6 +42,12 @@ export interface PtMaterial {
     readonly albedo: Vec3;
     /** Radiância emitida (dos dois lados nos quadriláteros). */
     readonly emission?: Vec3;
+    /**
+     * A emissão da caixa (sem rotação) ou da esfera entra pela amostragem da superfície dela, com raio de sombra, e não
+     * pelo acerto dos caminhos (spec 042, T027): o emissor pequeno, que os caminhos só acham por acaso. Para a face de
+     * fora. Conta como luz rebatida, não como direta (`indirectOnly` a mantém): no motor ela vem da emissão do material.
+     */
+    readonly sampledEmission?: boolean;
     /** Espelho perfeito com esta refletância (sem difuso). */
     readonly mirror?: Vec3;
     /** Dielétrico (vidro, água): sem difuso; o volume da forma é o meio. */
@@ -175,10 +182,48 @@ export interface PtObject {
     readonly material: PtMaterial;
 }
 
-/** Luzes da 011: direcional (direção de propagação, lux) e pontual (candela). */
+/**
+ * Luzes da 011: direcional (direção de propagação, lux) e pontual (candela). Luz de área (spec 042): a forma
+ * (retângulo, disco, esfera) e a luminância que ela emite; é amostrada pela área na luz direta e, com `visible`
+ * (padrão `true`), aparece em todo raio que a atinge — com oclusão pela geometria, sem tapar nada (não é geometria).
+ */
 export type PtLight =
-    | { readonly kind: 'directional'; readonly direction: Vec3; readonly illuminance: Vec3 }
-    | { readonly kind: 'point'; readonly position: Vec3; readonly intensity: Vec3 };
+    | {
+          readonly kind: 'directional';
+          readonly direction: Vec3;
+          readonly illuminance: Vec3;
+          /**
+           * O raio angular do disco (rad; padrão 0): a luz chega com a iluminância inteira, e a sombra é a do disco — o
+           * raio de sombra vai a uma direção uniforme do cone que ele ocupa (a penumbra do sol; spec 042, T082).
+           */
+          readonly angularRadius?: number;
+      }
+    | {
+          readonly kind: 'point';
+          readonly position: Vec3;
+          readonly intensity: Vec3;
+          /**
+           * O raio da fonte (m; padrão 0): a luz chega como a do ponto, e a sombra é a da esfera — o raio de sombra vai a
+           * uma direção do cone que ela ocupa (a penumbra pelo tamanho). Vale também na de foco.
+           */
+          readonly radius?: number;
+      }
+    | {
+          /** De foco (candela no eixo): a transição entre os cones (rad) como a do motor, t² com t linear no cosseno. */
+          readonly kind: 'spot';
+          readonly position: Vec3;
+          readonly direction: Vec3;
+          readonly intensity: Vec3;
+          readonly innerCone: number;
+          readonly outerCone: number;
+          readonly radius?: number;
+      }
+    | {
+          readonly kind: 'area';
+          readonly source: SourceShape;
+          readonly radiance: Vec3;
+          readonly visible?: boolean;
+      };
 
 /** Meio participante numa caixa: coeficientes na densidade 1 e a densidade em [0, 1] por ponto (padrão 1). */
 export interface PtMedium {
@@ -263,6 +308,11 @@ export interface PtOptions {
     readonly firstSample?: number;
     /** Interfaces dielétricas por caminho (padrão 64); no limite o caminho termina (a energia conta como absorvida). */
     readonly interfaces?: number;
+    /**
+     * Reflexões em espelho que não contam como rebatimento (padrão 0: toda reflexão conta): com `bounces: 0` e
+     * `mirrors: n`, a luz direta vista por até `n` espelhos, sem a luz rebatida entre as superfícies difusas.
+     */
+    readonly mirrors?: number;
 }
 
 /** Imagem HDR e a instância vista por pixel (−1 = nada). */
@@ -788,6 +838,81 @@ function iorOf(m: StackEntry | null, channel: number): number {
     return channel < 0 ? m.medium.ior : dispersionIors(m.medium)[channel]!;
 }
 
+/** A emissão do objeto entra pela amostragem da superfície dele (`sampledEmission`: a caixa sem rotação, a esfera)? */
+function surfaceSampled(object: PtObject): boolean {
+    if (object.material.sampledEmission !== true || object.material.emission === undefined)
+        return false;
+    const shape = object.shape;
+    return shape.kind === 'sphere' || (shape.kind === 'box' && (shape.rotationY ?? 0) === 0);
+}
+
+/**
+ * A luz das superfícies emissoras amostradas (`sampledEmission`) que chega a `p`, com a função de resposta: um ponto
+ * uniforme na superfície de cada uma (na esfera, na esfera inteira; na caixa, a face pela área), a face de fora, com o
+ * raio de sombra até ele — radiância × área × cosseno na fonte / d².
+ */
+function emitterLight(
+    scene: PtScene,
+    p: Vec3,
+    respond: (l: Vec3) => Vec3,
+    rng: Rng,
+    surfaceNormal: Vec3 | null,
+): Vec3 {
+    let sum: Vec3 = ZERO;
+    for (const object of scene.objects) {
+        if (!surfaceSampled(object)) continue;
+        const e = object.material.emission!;
+        const shape = object.shape;
+        let target: Vec3;
+        let outward: Vec3;
+        let area: number;
+        if (shape.kind === 'sphere') {
+            const z = 1 - 2 * rng.next();
+            const r = Math.sqrt(Math.max(0, 1 - z * z));
+            const phi = 2 * Math.PI * rng.next();
+            outward = [r * Math.cos(phi), z, r * Math.sin(phi)];
+            target = add(shape.center, scale(outward, shape.radius));
+            area = 4 * Math.PI * shape.radius * shape.radius;
+        } else if (shape.kind === 'box') {
+            const size = sub(shape.max, shape.min);
+            // As faces por eixo: duas de área igual em cada um.
+            const faces = [size[1] * size[2], size[0] * size[2], size[0] * size[1]];
+            area = 2 * (faces[0]! + faces[1]! + faces[2]!);
+            let pick = rng.next() * area;
+            let axis = 0;
+            let side = 0;
+            for (let k = 0; k < 6; k++) {
+                axis = k >> 1;
+                side = k & 1;
+                if (pick < faces[axis]!) break;
+                pick -= faces[axis]!;
+            }
+            const q: [number, number, number] = [
+                shape.min[0] + size[0] * rng.next(),
+                shape.min[1] + size[1] * rng.next(),
+                shape.min[2] + size[2] * rng.next(),
+            ];
+            q[axis] = side === 0 ? shape.min[axis]! : shape.max[axis]!;
+            const n: [number, number, number] = [0, 0, 0];
+            n[axis] = side === 0 ? -1 : 1;
+            target = q;
+            outward = n;
+        } else continue;
+        const dv = sub(target, p);
+        const dist = length(dv);
+        if (dist <= EPS * 40) continue;
+        const l = scale(dv, 1 / dist);
+        if (surfaceNormal !== null && dot(surfaceNormal, l) <= 0) continue;
+        const cosL = -dot(outward, l);
+        if (cosL <= 0) continue;
+        const origin = surfaceNormal === null ? p : add(p, scale(surfaceNormal, EPS * 10));
+        if (intersect(scene, origin, l, dist - EPS * 20) !== null) continue;
+        const tr = mediaTransmittance(scene, origin, l, dist);
+        sum = add(sum, mul(mul(scale(e, (area * cosL) / (dist * dist)), tr), respond(l)));
+    }
+    return sum;
+}
+
 /** Luz direta (luzes da 011 e emissores quadriláteros) que chega a `p` vinda de cada fonte, com a função de resposta. */
 function directLight(
     scene: PtScene,
@@ -801,15 +926,72 @@ function directLight(
         let l: Vec3;
         let dist: number;
         let radiance: Vec3;
+        if (light.kind === 'area') {
+            // Uma amostra da fonte pela área: a luminância pelo ângulo sólido que a amostra representa, com o raio de
+            // sombra até o ponto amostrado.
+            const sample = sourceSample(light.source, p, [rng.next(), rng.next()]);
+            if (sample.weight <= 0) continue;
+            if (surfaceNormal !== null && dot(surfaceNormal, sample.l) <= 0) continue;
+            const from = surfaceNormal === null ? p : add(p, scale(surfaceNormal, EPS * 10));
+            if (intersect(scene, from, sample.l, sample.dist - EPS * 20) !== null) continue;
+            const through = mediaTransmittance(scene, from, sample.l, sample.dist);
+            sum = add(
+                sum,
+                mul(mul(scale(light.radiance, sample.weight), through), respond(sample.l)),
+            );
+            continue;
+        }
         if (light.kind === 'directional') {
             l = normalize(scale(light.direction, -1));
             dist = Infinity;
             radiance = light.illuminance;
+            const angular = light.angularRadius ?? 0;
+            if (angular > 0) {
+                // Uma direção uniforme no cone do disco, em volta da direção para a luz.
+                const [bu, bv] = basis(l);
+                const cosT = 1 - rng.next() * (1 - Math.cos(angular));
+                const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+                const phi = 2 * Math.PI * rng.next();
+                l = normalize(
+                    add(
+                        add(scale(bu, sinT * Math.cos(phi)), scale(bv, sinT * Math.sin(phi))),
+                        scale(l, cosT),
+                    ),
+                );
+            }
         } else {
             const dv = sub(light.position, p);
             dist = length(dv);
             l = scale(dv, 1 / dist);
             radiance = scale(light.intensity, 1 / (dist * dist));
+            if (light.kind === 'spot') {
+                const cosIn = Math.cos(light.innerCone);
+                const cosOut = Math.cos(light.outerCone);
+                const along = dot(scale(l, -1), normalize(light.direction));
+                const t = Math.min(
+                    1,
+                    Math.max(0, (along - cosOut) / Math.max(cosIn - cosOut, 1e-4)),
+                );
+                radiance = scale(radiance, t * t);
+            }
+            const radius = light.radius ?? 0;
+            if (radius > 0) {
+                // A esfera da fonte: a direção e a distância do raio de sombra (e da resposta) são as de um ponto dela.
+                const sample = sourceSample(
+                    {
+                        shape: 'sphere',
+                        center: light.position,
+                        normal: [0, 1, 0],
+                        axis: [1, 0, 0],
+                        a: radius,
+                        b: 0,
+                    },
+                    p,
+                    [rng.next(), rng.next()],
+                );
+                l = sample.l;
+                dist = sample.dist;
+            }
         }
         if (surfaceNormal !== null && dot(surfaceNormal, l) <= 0) continue;
         const origin = surfaceNormal === null ? p : add(p, scale(surfaceNormal, EPS * 10));
@@ -841,6 +1023,25 @@ function directLight(
     return sum;
 }
 
+/**
+ * A luminância das luzes de área visíveis que o raio `(o, d)` atinge antes de `tMax` (a superfície ou o evento de
+ * espalhamento seguinte): a fonte vista por raio (spec 042, G3 e G4). Disco e retângulo só pelo lado que emite.
+ */
+function sourcesSeen(
+    scene: PtScene,
+    o: Vec3,
+    d: Vec3,
+    tMax: number,
+): { t: number; radiance: Vec3 }[] {
+    const seen: { t: number; radiance: Vec3 }[] = [];
+    for (const light of scene.lights ?? []) {
+        if (light.kind !== 'area' || light.visible === false) continue;
+        const t = sourceHit(light.source, o, d, tMax);
+        if (t !== undefined) seen.push({ t, radiance: light.radiance });
+    }
+    return seen;
+}
+
 /** Radiância que chega à origem do raio `d` (caminho completo com o número de rebatimentos dado). */
 function radiance(
     scene: PtScene,
@@ -860,6 +1061,7 @@ function radiance(
     let channel = -1;
     let interfaces = 0;
     const maxInterfaces = opts.interfaces ?? 64;
+    let mirrors = opts.mirrors ?? 0;
     let depth = 0;
     while (depth <= opts.bounces) {
         const hit = intersect(scene, o, d, Infinity);
@@ -873,6 +1075,20 @@ function radiance(
         // Meio: amostragem de voo livre por rastreamento delta (majorante = coeficiente na densidade 1).
         // Sem espalhamento (modo simples): o meio só atenua, aplicado por quem chama e nas luzes diretas.
         const scatterEvent = scatter ? sampleMedia(scene, o, d, tSurf, rng, channel) : null;
+        // As luzes de área vistas neste trecho (antes da superfície e do evento de espalhamento), quando a luz direta
+        // não as amostrou no nó anterior (a câmera, o espelho, a interface): com a amostragem direta, contá-las aqui
+        // seria contar duas vezes. No modo simples o primeiro trecho é de quem chama (`singleScatter`, com o meio).
+        const firstSegment = depth === 0 && interfaces === 0;
+        if (
+            countEmission
+            && (scatter || !firstSegment)
+            && !(opts.indirectOnly === true && depth === 0)
+        )
+            for (const seen of sourcesSeen(scene, o, d, scatterEvent?.t ?? tSurf))
+                sum = add(
+                    sum,
+                    mul(absorbed(throughput, currentMedium(stack), seen.t), seen.radiance),
+                );
         // Beer–Lambert no meio dielétrico corrente pelo trecho percorrido: até o evento de espalhamento, se houver
         // (T067a: antes ia até a superfície e o caminho que espalhava absorvia de novo a partir do evento).
         throughput = absorbed(throughput, currentMedium(stack), scatterEvent?.t ?? tSurf);
@@ -896,6 +1112,23 @@ function radiance(
             );
             if (!(opts.indirectOnly === true && depth === 0))
                 sum = add(sum, mul(throughput, direct));
+            // As superfícies emissoras amostradas: luz rebatida também no primeiro ponto.
+            sum = add(
+                sum,
+                mul(
+                    throughput,
+                    emitterLight(
+                        scene,
+                        p,
+                        (l) => {
+                            const ph = henyeyGreenstein(dot(l, scale(wo, -1)), medium.g);
+                            return [ph, ph, ph];
+                        },
+                        rng,
+                        null,
+                    ),
+                ),
+            );
             o = p;
             d = sampleHg(d, medium.g, rng.next(), rng.next());
             countEmission = false;
@@ -925,8 +1158,9 @@ function radiance(
         }
         let n = hit.normal;
         if (dot(n, d) > 0) n = scale(n, -1);
-        // Quadriláteros emissores entram pela amostragem direta; as outras formas emissoras, pelo acerto.
-        const sampledEmitter = hit.object.shape.kind === 'quad';
+        // Quadriláteros emissores (e a caixa e a esfera com `sampledEmission`) entram pela amostragem direta; as outras
+        // formas emissoras, pelo acerto.
+        const sampledEmitter = hit.object.shape.kind === 'quad' || surfaceSampled(hit.object);
         const firstHitDirect = opts.indirectOnly === true && depth === 0;
         if (surf.emission !== undefined && (countEmission || !sampledEmitter) && !firstHitDirect) {
             sum = add(sum, mul(throughput, surf.emission));
@@ -936,12 +1170,21 @@ function radiance(
             d = sub(d, scale(n, 2 * dot(d, n)));
             o = add(p, scale(n, EPS * 10));
             countEmission = true;
-            depth++;
+            if (mirrors > 0) mirrors--;
+            else depth++;
             continue;
         }
         const brdf = scale(surf.albedo, 1 / Math.PI);
         const direct = directLight(scene, p, (l) => scale(brdf, Math.max(0, dot(n, l))), rng, n);
         if (!(opts.indirectOnly === true && depth === 0)) sum = add(sum, mul(throughput, direct));
+        // As superfícies emissoras amostradas: luz rebatida também no primeiro ponto.
+        sum = add(
+            sum,
+            mul(
+                throughput,
+                emitterLight(scene, p, (l) => scale(brdf, Math.max(0, dot(n, l))), rng, n),
+            ),
+        );
         // Rebatimento difuso por cosseno: o peso é o albedo.
         throughput = mul(throughput, surf.albedo);
         d = cosineSample(n, rng.next(), rng.next());
@@ -1165,6 +1408,9 @@ function singleScatter(scene: PtScene, o: Vec3, d: Vec3, opts: PtOptions, rng: R
             sum = add(sum, mul(mul(tr, sigma), inscatter));
         }
     }
+    // As luzes de área vistas pelo raio da câmera antes da superfície, atenuadas pelo meio até elas.
+    for (const seen of sourcesSeen(scene, o, d, tSurf))
+        sum = add(sum, mul(mediaTransmittance(scene, o, d, seen.t), seen.radiance));
     if (hit !== null) {
         const surf = radiance(scene, o, d, opts, rng, false);
         sum = add(sum, mul(mediaTransmittance(scene, o, d, tSurf), surf));

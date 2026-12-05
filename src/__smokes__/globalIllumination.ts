@@ -10,6 +10,28 @@
 //     iluminação global.
 //   - emissive: a mesma caixa sem sol, iluminada por um painel emissor — o emissivo ilumina o cômodo como na referência
 //     (≤ 10 % por região).
+//   - emitter-direct (spec 042, T027; FR-001a): a mesma caixa sem sol e sem luz declarada, iluminada por uma esfera de
+//     8 cm de raio de material emissor — a fonte pequena, que os raios só acham por acaso: a luz dela por região contra
+//     a referência (≤ 10 %) e a sombra do bloco baixo no chão (o retalho de onde a esfera não se vê contra o retalho à
+//     vista dela) na proporção da referência (≤ 15 %: o retalho na sombra só tem luz rebatida, num canto entre o bloco
+//     e a parede).
+//   - emitter-cost (spec 042, T036): o tempo do estágio das sondas a 1280 × 720 na mesma caixa com a esfera emissora e
+//     sem ela — a diferença é o custo das superfícies emissoras (os pontos sorteados, o material neles, a distribuição
+//     e um raio de sombra por raio das sondas de tela e do cache).
+//   - area-by-area (spec 042, SC-001): a mesma caixa iluminada por uma luz de área retangular (o painel declarado como
+//     luz, não como material), de 1,2 m: a luz rebatida com a fonte amostrada pela área nos acertos, contra a referência
+//     (≤ 5 % por região; pelo centro do painel os blocos ficam a 10 %).
+//   - shadow-bounce-point, shadow-bounce-spot (spec 042, T082): a caixa iluminada por uma luz pontual e por uma de
+//     foco com sombra — a sombra dos blocos na luz rebatida, contra a referência (≤ 10 % por região).
+//   - lights-turning (spec 042, T045; SC-003): a caixa sob uma luz pontual com sombra que gira num círculo sob o teto
+//     (1° por quadro) — em quatro quadros, a luz rebatida (com menos sem a iluminação global, nas duas cenas com a
+//     mesma luz) contra a da cena parada com a luz naquele ponto, assentada: ≤ 3 % por região.
+//   - block-sliding (spec 042, PENDENCIAS L11): a mesma caixa com a luz parada e o bloco baixo andando 5 mm por quadro
+//     — em três quadros, a luz rebatida contra a da cena parada com o bloco naquele ponto, assentada: ≤ 3 % por região,
+//     e o ruído por pixel (o desvio de cada pixel menos o da região dele).
+//   - lights-walking (spec 042, PENDENCIAS L11): a `lights-turning` com a câmera andando de lado 5 mm por quadro —
+//     em três quadros, a luz rebatida contra a da cena parada com a luz e a câmera naquele ponto, assentada: ≤ 3 % por
+//     região, e o ruído por pixel.
 //   - window: cômodo fechado com uma janela sob o céu físico e o sol entrando por ela — ≤ 10 % por região, nenhuma
 //     parede preta, o canto côncavo contra o chão aberto na proporção da referência.
 //   - skyfloor: chão aberto sob o céu físico — a luz do céu nos acertos contra a mesma atmosfera na referência.
@@ -22,6 +44,7 @@
 import {
     BoxGeometry,
     GlobalIllumination,
+    PointLight,
     SphereGeometry,
     StandardMaterial,
     Transform,
@@ -36,6 +59,9 @@ import {
     cornellBox,
     darkCornell,
     emissiveCornell,
+    glowCornell,
+    lampCornell,
+    panelCornell,
     FURNACE,
     giApp,
     pathTracedScene,
@@ -295,6 +321,11 @@ async function compareScene(
     spp: number,
     tolerance: number,
     extra?: (engine: HdrImage, ref: PtImage) => void,
+    /**
+     * A luz direta tem sorteio (a sombra da luz de área: 4 raios por quadro, filtrada no tempo): duas imagens da mesma
+     * luz direta diferem por ruído na penumbra, pixel a pixel. O "só soma" é conferido então pela média de cada região.
+     */
+    sampledDirect = false,
 ): Promise<void> {
     const { indirect: engine, total, direct } = await engineIndirect(scene, size);
     const pt = pathTracedScene(scene);
@@ -330,6 +361,29 @@ async function compareScene(
     // Só soma: nenhuma região fica mais escura com a iluminação global — até a precisão do alvo da cena (meio-float: 11
     // bits de mantissa, 2⁻¹⁰ do valor; spec 041, R21: o ar perto da câmera no céu da janela vem dos froxels, e as duas
     // montagens arredondam diferente — 8 nits a 10 952, um passo do meio-float ali).
+    // Valores não finitos não entram em comparação nenhuma (toda comparação com eles é falsa): contados à parte.
+    const broken = (img: HdrImage): { count: number; at: number } => {
+        let count = 0;
+        let at = -1;
+        img.data.forEach((v, k) => {
+            if (k % 4 !== 3 && !Number.isFinite(v)) {
+                count++;
+                if (at < 0) at = k;
+            }
+        });
+        return { count, at };
+    };
+    for (const [what, img] of [
+        ['com a iluminação global', total],
+        ['sem a iluminação global', direct],
+    ] as const) {
+        const b = broken(img);
+        if (b.count > 0)
+            log(
+                `${name}: ${b.count} valores não finitos ${what} (o primeiro no pixel ${Math.floor(b.at / 4) % img.width}, ${Math.floor(b.at / 4 / img.width)})`,
+            );
+        check(b.count === 0, `${name}: ${b.count} valores não finitos ${what}`);
+    }
     let darkest = 0;
     let darkAt = 0;
     total.data.forEach((v, k) => {
@@ -341,13 +395,149 @@ async function compareScene(
     log(
         `${name}: maior queda com a iluminação global ${darkest.toExponential(2)} (pixel ${Math.floor(darkAt / 4) % total.width}, ${Math.floor(darkAt / 4 / total.width)}: direta ${direct.data[darkAt]!.toFixed(4)}, total ${total.data[darkAt]!.toFixed(4)})`,
     );
-    check(
-        [...total.data].every(
-            (v, k) => k % 4 === 3 || v >= direct.data[k]! - Math.max(1e-3, direct.data[k]! / 1024),
-        ),
-        `${name}: alguma superfície ficou mais escura com a iluminação global`,
-    );
+    if (sampledDirect) {
+        const lit = regionPairs(total, ref, scene.regions);
+        const plain = regionPairs(direct, ref, scene.regions);
+        for (const [id, e] of lit) {
+            const before = lum(plain.get(id)!.engine);
+            check(
+                lum(e.engine) >= before * (1 - 1 / 1024),
+                `${name}: ${scene.regions.get(id)} ficou mais escura com a iluminação global (${lum(e.engine).toFixed(4)} < ${before.toFixed(4)})`,
+            );
+        }
+    } else
+        check(
+            [...total.data].every(
+                (v, k) =>
+                    k % 4 === 3 || v >= direct.data[k]! - Math.max(1e-3, direct.data[k]! / 1024),
+            ),
+            `${name}: alguma superfície ficou mais escura com a iluminação global`,
+        );
     if (extra !== undefined) extra(engine, ref);
+}
+
+/**
+ * A sombra da superfície emissora (spec 042, T027): o retalho do chão de onde a esfera não se vê (região 9) contra o
+ * retalho à vista dela (região 10) — mais escuro, e na proporção da referência.
+ */
+function emitterShadow(name: string, tolerance: number): (engine: HdrImage, ref: PtImage) => void {
+    return (engine, ref) => {
+        const pairs = regionPairs(
+            engine,
+            ref,
+            new Map([
+                [9, 'sombra'],
+                [10, 'luz'],
+            ]),
+        );
+        const shadow = pairs.get(9);
+        const lit = pairs.get(10);
+        check(
+            shadow !== undefined && lit !== undefined,
+            `${name}: os retalhos do chão não aparecem`,
+        );
+        if (shadow === undefined || lit === undefined) return;
+        const e = lum(shadow.engine) / lum(lit.engine);
+        const r = lum(shadow.reference) / lum(lit.reference);
+        log(
+            `${name}: chão na sombra do bloco sobre o chão iluminado — motor ${e.toFixed(3)}, referência ${r.toFixed(3)} (${shadow.pixels} e ${lit.pixels} pixels)`,
+        );
+        check(
+            e < 0.6,
+            `${name}: o bloco não faz sombra na luz da esfera emissora (${e.toFixed(3)})`,
+        );
+        check(
+            Math.abs(e - r) / r <= tolerance,
+            `${name}: a sombra da esfera emissora a ${((Math.abs(e - r) / r) * 100).toFixed(1)} % da referência`,
+        );
+    };
+}
+
+/**
+ * O custo das superfícies emissoras (spec 042, T036): o estágio das sondas repetido 41× contra 21× por quadro, a
+ * 1280 × 720, na caixa com a esfera emissora e na mesma caixa sem ela — (T₄₁ − T₂₁)/20 é o tempo do estágio; a diferença
+ * entre as duas cenas, o das emissoras.
+ */
+async function emitterCostScene(): Promise<void> {
+    const lib = await import('clayflow/web');
+    const size = { width: 1280, height: 720 };
+    const stage = async (scene: GiScene): Promise<number> => {
+        const session = await openEngine(scene, size, true);
+        const app = session.app;
+        const fence = async (): Promise<void> => {
+            const staging = app.core.create<StagingBufferSpec>({
+                kind: 'buffer',
+                subkind: 'staging',
+                discriminator: 'emitter_cost_fence',
+                byteSize: 16,
+            });
+            const texture = app.resources.textureOf(app.defaults.targets, 'color')!;
+            app.core.record('emitter-cost-fence', (frame) => {
+                frame.copyTextureToBuffer(
+                    texture,
+                    staging,
+                    { bytesPerRow: 256, rowsPerImage: 1 },
+                    [1, 1],
+                );
+            });
+            app.core.submit();
+            await app.core.readback(staging);
+            app.core.destroy(staging);
+        };
+        let times = 1;
+        const proto = lib.ProbeFlow.prototype as unknown as {
+            dispatch: (...args: unknown[]) => void;
+        };
+        const original = proto.dispatch;
+        proto.dispatch = function (this: unknown, ...args: unknown[]): void {
+            for (let k = 0; k < times; k++) original.apply(this, args);
+        };
+        const perFrame = async (n: number): Promise<number> => {
+            for (let i = 0; i < 10; i++) app.step(1 / 60);
+            await fence();
+            const t0 = performance.now();
+            for (let i = 0; i < n; i++) app.step(1 / 60);
+            await fence();
+            return (performance.now() - t0) / n;
+        };
+        await session.step(60);
+        times = 21;
+        const low = await perFrame(40);
+        times = 41;
+        const high = await perFrame(40);
+        proto.dispatch = original;
+        session.close();
+        return Math.max(0, (high - low) / 20);
+    };
+    const lit = glowCornell();
+    // A mesma caixa sem a esfera.
+    const dark: GiScene = {
+        slabs: lit.slabs,
+        camera: lit.camera,
+        probeCenter: lit.probeCenter,
+        regions: lit.regions,
+    };
+    // E com uma luz pontual declarada, com sombra, no lugar da esfera: a medida de comparação.
+    const lamp: GiScene = {
+        ...dark,
+        lamps: [{ kind: 'point', position: lit.glow!.center, intensity: 30 }],
+    };
+    const withEmitter = await stage(lit);
+    const without = await stage(dark);
+    const withLamp = await stage(lamp);
+    const cost = withEmitter - without;
+    const lampCost = withLamp - without;
+    log(
+        `emitter-cost: estágio das sondas a 1280×720 — com a esfera emissora ${withEmitter.toFixed(2)} ms, sem ela ${without.toFixed(2)} ms → as superfícies emissoras ${cost.toFixed(2)} ms/quadro (${((cost / (1000 / 60)) * 100).toFixed(1)} % do quadro de 60 Hz); com uma luz pontual com sombra no lugar dela ${withLamp.toFixed(2)} ms → ${lampCost.toFixed(2)} ms/quadro`,
+    );
+    check(withEmitter > 0 && without > 0, 'emitter-cost: o estágio das sondas aparece na medida');
+    // O teto: 2 ms por quadro (12 % do quadro de 60 Hz) na qualidade alta — um raio de sombra por raio das sondas de
+    // tela e do cache, mais os candidatos da escolha. A medida varia ±0,3 ms entre rodadas (1,2 a 1,7 ms; a luz
+    // pontual, que traça um raio de sombra por acerto, 0,5 a 0,8 ms).
+    check(
+        cost <= 2,
+        `emitter-cost: as superfícies emissoras custam ${cost.toFixed(2)} ms por quadro (a luz pontual, ${lampCost.toFixed(2)} ms)`,
+    );
 }
 
 /** Tingimento da caixa de Cornell: o fundo perto da parede vermelha recebe luz mais vermelha, como na referência. */
@@ -534,6 +724,333 @@ async function stabilityScene(): Promise<void> {
  * Câmera andando devagar (US4): a cintilação — a segunda diferença temporal da luz indireta, |x₁ − (x₀ + x₂)/2|, que
  * ignora a mudança suave do movimento — fica abaixo de 2 % da luz média, em três trechos do caminho.
  */
+/** A posição da luz da `lights-turning` no ângulo `a`: um círculo de 0,5 m sob o teto da caixa. */
+function turningLamp(a: number): Vec3 {
+    return [0.5 * Math.cos(a), 1.8, 0.5 * Math.sin(a)];
+}
+
+/** Põe a primeira luz pontual da cena aberta em `position`. */
+function placeLamp(session: EngineSession, position: Vec3): void {
+    const lamp = session.app.world
+        .queryBySchemaName(PointLight.schema.name)
+        .flatMap((id) => session.app.world.resourcesOf(id))
+        .find((r): r is PointLight => r instanceof PointLight);
+    if (lamp === undefined) throw new Error('lights-turning: a luz pontual não está na cena');
+    lamp.data.position = [...position, 1];
+}
+
+/**
+ * A luz rebatida com a luz girando (spec 042, T045; SC-003): a caixa de Cornell sob uma luz pontual com sombra que anda
+ * 1° por quadro num círculo sob o teto. Em quatro quadros, a luz rebatida (a imagem com a iluminação global menos a
+ * sem ela, as duas com a luz no mesmo ponto) contra a da cena parada com a luz ali, assentada — por região, ≤ 3 %.
+ */
+async function lightsTurningScene(): Promise<void> {
+    const name = 'lights-turning';
+    const size = { width: 320, height: 240 };
+    const scene = lampCornell('point');
+    const step = Math.PI / 180;
+    const checks = [300, 310, 320, 330];
+    const lit = await openEngine(scene, size, true);
+    const plain = await openEngine(scene, size, false);
+    const pt = pathTracedScene(scene);
+    const ids = await renderPathTracedParallel(pt.scene, pt.camera, {
+        width: size.width,
+        height: size.height,
+        samples: 1,
+        bounces: 0,
+    });
+    const moving = new Map<number, HdrImage>();
+    for (let f = 0; f <= checks[checks.length - 1]!; f++) {
+        for (const s of [lit, plain]) {
+            placeLamp(s, turningLamp(f * step));
+            await s.step(1);
+        }
+        if (checks.includes(f)) moving.set(f, minus(await lit.read(), await plain.read()));
+    }
+    lit.close();
+    plain.close();
+    let worst = 0;
+    let where = '';
+    for (const f of checks) {
+        const still = await openEngine(scene, size, true);
+        const flat = await openEngine(scene, size, false);
+        for (const s of [still, flat]) {
+            placeLamp(s, turningLamp(f * step));
+            await s.step(300);
+        }
+        const reference = minus(await still.read(), await flat.read());
+        still.close();
+        flat.close();
+        const pairs = regionPairs(moving.get(f)!, ids, scene.regions);
+        const refPairs = regionPairs(reference, ids, scene.regions);
+        const lines: string[] = [];
+        for (const [id, e] of pairs) {
+            const a = lum(e.engine);
+            const b = lum(refPairs.get(id)!.engine);
+            const err = Math.abs(a - b) / Math.max(b, 1e-4);
+            lines.push(`${scene.regions.get(id)} ${a.toFixed(3)}/${b.toFixed(3)}`);
+            if (err > worst) {
+                worst = err;
+                where = `quadro ${f}, ${scene.regions.get(id)}`;
+            }
+        }
+        log(`${name}: quadro ${f} — luz rebatida girando/parada: ${lines.join(', ')}`);
+    }
+    // O controle: duas cenas paradas iguais, comparadas da mesma forma — o ruído da própria medida.
+    const controlOf = async (): Promise<HdrImage> => {
+        const still = await openEngine(scene, size, true);
+        const flat = await openEngine(scene, size, false);
+        for (const s of [still, flat]) {
+            placeLamp(s, turningLamp(checks[0]! * step));
+            await s.step(300);
+        }
+        const img = minus(await still.read(), await flat.read());
+        still.close();
+        flat.close();
+        return img;
+    };
+    const ca = regionPairs(await controlOf(), ids, scene.regions);
+    const cb = regionPairs(await controlOf(), ids, scene.regions);
+    let noise = 0;
+    for (const [id, e] of ca) {
+        const b = lum(cb.get(id)!.engine);
+        noise = Math.max(noise, Math.abs(lum(e.engine) - b) / Math.max(b, 1e-4));
+    }
+    log(
+        `${name}: controle — duas cenas paradas iguais diferem até ${(noise * 100).toFixed(1)} % por região`,
+    );
+    log(
+        `${name}: pior diferença contra a cena parada ${(worst * 100).toFixed(1)} % (${where}; limite 3 %)`,
+    );
+    check(
+        worst <= 0.03,
+        `${name}: ${(worst * 100).toFixed(1)} % contra a cena parada em ${where} (≤ 3 %)`,
+    );
+}
+
+/** A caixa da `lights-turning` com o bloco baixo (a região 7) deslocado `dx` metros em x. */
+function slidCornell(dx: number): GiScene {
+    const scene = lampCornell('point');
+    return {
+        ...scene,
+        slabs: scene.slabs.map((s) =>
+            s.id === 7
+                ? {
+                      ...s,
+                      min: [s.min[0] + dx, s.min[1], s.min[2]],
+                      max: [s.max[0] + dx, s.max[1], s.max[2]],
+                  }
+                : s,
+        ),
+    };
+}
+
+/** A transformação do bloco baixo da caixa na cena aberta (o centro dele sem deslocamento). */
+function lowBlock(session: EngineSession): Transform {
+    const slab = lampCornell('point').slabs.find((s) => s.id === 7)!;
+    const center = [0, 1, 2].map((k) => (slab.min[k]! + slab.max[k]!) / 2);
+    const found = session.app.world
+        .queryBySchemaName(Transform.schema.name)
+        .flatMap((id) => session.app.world.resourcesOf(id))
+        .find(
+            (r): r is Transform =>
+                r instanceof Transform
+                && center.every((c, k) => Math.abs((r.data.position[k] ?? 0) - c) < 1e-4),
+        );
+    if (found === undefined) throw new Error('block-sliding: o bloco baixo não está na cena');
+    return found;
+}
+
+/**
+ * O desvio de cada pixel do interior das regiões entre duas imagens, sem o desvio médio da região dele: o rms relativo
+ * (o ruído por pixel de `a` contra `b`).
+ */
+function pixelNoise(
+    a: HdrImage,
+    b: HdrImage,
+    ids: PtImage,
+    regions: ReadonlyMap<number, string>,
+): number {
+    const byRegion = new Map<number, number[]>();
+    for (let y = 1; y < ids.height - 1; y++)
+        for (let x = 1; x < ids.width - 1; x++) {
+            const id = ids.ids[y * ids.width + x]!;
+            if (!regions.has(id) || !interior(ids, x, y)) continue;
+            const ref = lum(hdrAt(b, x, y));
+            if (ref <= 1e-4) continue;
+            let list = byRegion.get(id);
+            if (list === undefined) byRegion.set(id, (list = []));
+            list.push(lum(hdrAt(a, x, y)) / ref - 1);
+        }
+    let sum = 0;
+    let count = 0;
+    for (const list of byRegion.values()) {
+        const mean = list.reduce((t, v) => t + v, 0) / list.length;
+        for (const v of list) sum += (v - mean) * (v - mean);
+        count += list.length;
+    }
+    return Math.sqrt(sum / Math.max(count, 1));
+}
+
+/**
+ * A luz rebatida com um objeto andando (spec 042, PENDENCIAS L11): a caixa de Cornell sob a luz pontual parada; depois
+ * de assentada, o bloco baixo anda 5 mm por quadro para o meio da caixa. Em três quadros, a luz rebatida (a imagem com
+ * a iluminação global menos a sem ela, as duas com o bloco no mesmo ponto) contra a da cena parada com o bloco ali,
+ * assentada — por região, ≤ 3 %; o ruído por pixel fica no registro.
+ */
+async function blockSlidingScene(): Promise<void> {
+    const name = 'block-sliding';
+    const size = { width: 320, height: 240 };
+    const step = -0.005;
+    const checks = [30, 45, 60];
+    const lit = await openEngine(slidCornell(0), size, true);
+    const plain = await openEngine(slidCornell(0), size, false);
+    const blocks = [lit, plain].map((s) => ({ session: s, block: lowBlock(s) }));
+    const base = [...blocks[0]!.block.data.position];
+    for (const s of [lit, plain]) await s.step(200);
+    const moving = new Map<number, HdrImage>();
+    for (let f = 1; f <= checks[checks.length - 1]!; f++) {
+        for (const { session, block } of blocks) {
+            block.data.position = [base[0]! + f * step, base[1]!, base[2]!, 1];
+            await session.step(1);
+        }
+        if (checks.includes(f)) moving.set(f, minus(await lit.read(), await plain.read()));
+    }
+    lit.close();
+    plain.close();
+    let worst = 0;
+    let where = '';
+    let noisiest = 0;
+    for (const f of checks) {
+        const scene = slidCornell(f * step);
+        const pt = pathTracedScene(scene);
+        const ids = await renderPathTracedParallel(pt.scene, pt.camera, {
+            width: size.width,
+            height: size.height,
+            samples: 1,
+            bounces: 0,
+        });
+        const still = await openEngine(scene, size, true);
+        const flat = await openEngine(scene, size, false);
+        for (const s of [still, flat]) await s.step(300);
+        const reference = minus(await still.read(), await flat.read());
+        still.close();
+        flat.close();
+        const pairs = regionPairs(moving.get(f)!, ids, scene.regions);
+        const refPairs = regionPairs(reference, ids, scene.regions);
+        const lines: string[] = [];
+        for (const [id, e] of pairs) {
+            const a = lum(e.engine);
+            const b = lum(refPairs.get(id)!.engine);
+            const err = Math.abs(a - b) / Math.max(b, 1e-4);
+            lines.push(`${scene.regions.get(id)} ${a.toFixed(3)}/${b.toFixed(3)}`);
+            if (err > worst) {
+                worst = err;
+                where = `quadro ${f}, ${scene.regions.get(id)}`;
+            }
+        }
+        const noise = pixelNoise(moving.get(f)!, reference, ids, scene.regions);
+        noisiest = Math.max(noisiest, noise);
+        log(
+            `${name}: quadro ${f} — luz rebatida andando/parada: ${lines.join(', ')}; ruído por pixel ${(noise * 100).toFixed(1)} %`,
+        );
+    }
+    log(
+        `${name}: pior diferença contra a cena parada ${(worst * 100).toFixed(1)} % (${where}; limite 3 %); ruído por pixel até ${(noisiest * 100).toFixed(1)} %`,
+    );
+    check(
+        worst <= 0.03,
+        `${name}: ${(worst * 100).toFixed(1)} % contra a cena parada em ${where} (≤ 3 %)`,
+    );
+}
+
+/** A caixa da `lights-turning` vista da câmera deslocada `dx` metros de lado (olhando para o mesmo alvo). */
+function walkedCornell(dx: number): GiScene {
+    const scene = lampCornell('point');
+    const c = scene.camera;
+    return {
+        ...scene,
+        camera: { ...c, position: [c.position[0] + dx, c.position[1], c.position[2]] },
+    };
+}
+
+/**
+ * A luz rebatida com a luz girando e a câmera andando (spec 042, PENDENCIAS L11): a `lights-turning` (a luz pontual a
+ * 1° por quadro sob o teto) e, a partir do quadro 240, a câmera andando de lado 5 mm por quadro, olhando para o mesmo
+ * alvo. Em três quadros, a luz rebatida contra a da cena parada com a luz e a câmera ali, assentada — por região,
+ * ≤ 3 %; o ruído por pixel fica no registro.
+ */
+async function lightsWalkingScene(): Promise<void> {
+    const name = 'lights-walking';
+    const size = { width: 320, height: 240 };
+    const turn = Math.PI / 180;
+    const pace = 0.005;
+    const start = 240;
+    const checks = [300, 315, 330];
+    const lit = await openEngine(walkedCornell(0), size, true);
+    const plain = await openEngine(walkedCornell(0), size, false);
+    const moving = new Map<number, HdrImage>();
+    for (let f = 0; f <= checks[checks.length - 1]!; f++) {
+        const c = walkedCornell(Math.max(0, f - start) * pace).camera;
+        for (const s of [lit, plain]) {
+            placeLamp(s, turningLamp(f * turn));
+            s.built.view.data.position = [...c.position, 1];
+            s.built.view.data.rotation = Transform.lookRotation(c.position, c.target);
+            await s.step(1);
+        }
+        if (checks.includes(f)) moving.set(f, minus(await lit.read(), await plain.read()));
+    }
+    lit.close();
+    plain.close();
+    let worst = 0;
+    let where = '';
+    let noisiest = 0;
+    for (const f of checks) {
+        const scene = walkedCornell((f - start) * pace);
+        const pt = pathTracedScene(scene);
+        const ids = await renderPathTracedParallel(pt.scene, pt.camera, {
+            width: size.width,
+            height: size.height,
+            samples: 1,
+            bounces: 0,
+        });
+        const still = await openEngine(scene, size, true);
+        const flat = await openEngine(scene, size, false);
+        for (const s of [still, flat]) {
+            placeLamp(s, turningLamp(f * turn));
+            await s.step(300);
+        }
+        const reference = minus(await still.read(), await flat.read());
+        still.close();
+        flat.close();
+        const pairs = regionPairs(moving.get(f)!, ids, scene.regions);
+        const refPairs = regionPairs(reference, ids, scene.regions);
+        const lines: string[] = [];
+        for (const [id, e] of pairs) {
+            const a = lum(e.engine);
+            const b = lum(refPairs.get(id)!.engine);
+            const err = Math.abs(a - b) / Math.max(b, 1e-4);
+            lines.push(`${scene.regions.get(id)} ${a.toFixed(3)}/${b.toFixed(3)}`);
+            if (err > worst) {
+                worst = err;
+                where = `quadro ${f}, ${scene.regions.get(id)}`;
+            }
+        }
+        const noise = pixelNoise(moving.get(f)!, reference, ids, scene.regions);
+        noisiest = Math.max(noisiest, noise);
+        log(
+            `${name}: quadro ${f} — luz rebatida andando/parada: ${lines.join(', ')}; ruído por pixel ${(noise * 100).toFixed(1)} %`,
+        );
+    }
+    log(
+        `${name}: pior diferença contra a cena parada ${(worst * 100).toFixed(1)} % (${where}; limite 3 %); ruído por pixel até ${(noisiest * 100).toFixed(1)} %`,
+    );
+    check(
+        worst <= 0.03,
+        `${name}: ${(worst * 100).toFixed(1)} % contra a cena parada em ${where} (≤ 3 %)`,
+    );
+}
+
 async function movingScene(): Promise<void> {
     const size = { width: 320, height: 240 };
     const scene = cornellBox();
@@ -1251,6 +1768,46 @@ const CASES: Record<string, () => Promise<void>> = {
             0.1,
             cornellTint('emissive', 0.1),
         ),
+    'emitter-direct': () =>
+        compareScene(
+            'emitter-direct',
+            glowCornell(),
+            { width: 640, height: 480 },
+            512,
+            0.1,
+            emitterShadow('emitter-direct', 0.15),
+        ),
+    'emitter-cost': emitterCostScene,
+    'area-by-area': () =>
+        compareScene(
+            'area-by-area',
+            panelCornell(),
+            { width: 640, height: 480 },
+            512,
+            // 5 %: pelo centro do painel (antes da 042) os blocos ficam a 9,9 % e 6,0 %; o painel emissor fecha a 1,7 %.
+            0.05,
+            cornellTint('area-by-area', 0.1),
+            true,
+        ),
+    'shadow-bounce-point': () =>
+        compareScene(
+            'shadow-bounce-point',
+            lampCornell('point'),
+            { width: 640, height: 480 },
+            512,
+            0.1,
+        ),
+    'shadow-bounce-spot': () =>
+        compareScene(
+            'shadow-bounce-spot',
+            lampCornell('spot'),
+            { width: 640, height: 480 },
+            512,
+            0.1,
+        ),
+    'lights-turning': lightsTurningScene,
+    'block-sliding': blockSlidingScene,
+    'lights-walking': lightsWalkingScene,
     window: () =>
         compareScene('window', windowRoom(), { width: 640, height: 480 }, 512, 0.1, windowChecks),
     skyfloor: () => compareScene('skyfloor', skyFloor(), { width: 320, height: 240 }, 256, 0.1),

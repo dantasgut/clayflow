@@ -67,24 +67,44 @@ class EmitterWork extends FlowWork {
 
 type Ctx = TransitionContext<EmitterSlots>;
 
-/** Estado de um emissor: parâmetros por passo, anel, acumulador e pipelines fixos (a criação fica em `spawnPipelines`). */
+/**
+ * A base de um emissor (escrita por evento; `emit_clock.wgsl`): onde ele estava no passo global `step` — o anel, o total
+ * emitido e a fração acumulada da taxa (em 2⁻³²) — e a taxa por passo em ponto fixo com que segue dali.
+ */
+interface EmitterBase {
+    readonly step: number;
+    readonly head: number;
+    readonly emitted: number;
+    readonly acc: number;
+    readonly whole: number;
+    readonly fraction: number;
+    readonly capacity: number;
+}
+
+/** Estado de um emissor: parâmetros por passo, a base e os pipelines fixos (a criação fica em `spawnPipelines`). */
 interface EmitterState {
     readonly id: EntityId;
     readonly params: PerStepUniforms;
-    /** Partículas a criar em cada passo do quadro (do acumulador). */
-    spawn: number[];
-    accumulator: number;
-    head: number;
-    emitted: number;
+    /** A base escrita nos parâmetros (`undefined`: ainda por escrever). */
+    base: EmitterBase | undefined;
+    /** Invocações do passe de criação de um passo: o teto das partículas que um passo cria. */
+    spawnBound: number;
+    /** O que o emissor pedia quando os parâmetros foram escritos (o motor não avisa a mudança do dado dele). */
+    seenRate: number;
+    seenLifetime: number;
+    seenSeed: number;
+    seenCapacity: number;
+    seenShape: unknown;
     readonly updateId: string;
     /** Pipeline da colisão com os colliders (spec 010). */
     readonly collideId: string;
 }
 
 /**
- * EmitterFlow — partículas de `ComputeParticleEmitter` inteiras na GPU (spec 009). A cada passo da física: a CPU
- * conta as partículas a criar (`rate × stepDt` acumulado, sem leitura de volta — a mesma sequência em qualquer taxa de
- * quadros); `emit_spawn` cria cada uma no anel pela função `emit_fn` (a forma do emissor, ou a `EmitFunction` da
+ * EmitterFlow — partículas de `ComputeParticleEmitter` inteiras na GPU (spec 009). A cada passo da física: o kernel de
+ * criação conta as partículas do passo pelo relógio da cena (`rate × stepDt` acumulado em ponto fixo desde a base do
+ * emissor, `emit_clock.wgsl` — a mesma sequência em qualquer taxa de quadros; a CPU não guarda estado de simulação);
+ * `emit_spawn` cria cada uma no anel pela função `emit_fn` (a forma do emissor, ou a `EmitFunction` da
  * entidade); `emit_update` envelhece, integra gravidade e campos (ponto `field`) e escreve os vértices da
  * `PointCloudGeometry` da entidade (a morta vai para longe). A função nova (ou `setCode`) vale quando o pipeline de
  * criação compila; rejeitada, segue a anterior.
@@ -103,6 +123,15 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     /** Pipeline de criação de cada emissor (pela forma ou pela `EmitFunction`), ativo ao compilar. */
     private readonly spawnPipelines = new ExtensionPipelines<EntityId>();
     private dirty = true;
+    /**
+     * Os parâmetros dos passos esperam ser escritos: só um evento os marca (os emissores e os slots, a gravidade
+     * enviada) — e o que o motor não avisa, visto por comparação (o dado de cada emissor, o passo e o teto de passos do
+     * relógio).
+     */
+    private stepsDirty = true;
+    private seenStepDt = -1;
+    private seenSteps = -1;
+    private readonly stopListening: () => void;
     private readonly colliderSet: ColliderSet;
     /** Colliders na cena no quadro: grava a colisão depois de cada passo (spec 010). */
     private collide = false;
@@ -124,6 +153,9 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             work: slot.work(() => work),
         };
         this.resources = ctx.resources;
+        this.stopListening = ctx.events.on('resourceReady', (e) => {
+            if (e.payload.resource instanceof GravityField) this.stepsDirty = true;
+        });
         this.colliderSet = new ColliderSet(this.work, ctx.world, {
             discriminator: 'emit_colliders',
         });
@@ -131,6 +163,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             to: 'idle' as const,
             run: (e: { type: string; poolKey?: string }): void => {
                 this.dirty = true;
+                this.stepsDirty = true;
                 this.colliderSet.markDirty();
                 if (e.type === 'poolReallocated' && e.poolKey !== undefined)
                     this.colliderSet.onPoolReallocated(e.poolKey);
@@ -165,6 +198,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         if (this.colliderSet.refresh()) c.bind(this.colliderSet.sources());
                         this.collide = this.colliderSet.totalCount > 0;
                         this.sync(c);
+                        this.watchSteps(c);
                         this.writeSteps(c);
                         // Os pontos são escritos a cada quadro (quem lê a geometria escrita sabe, spec 033).
                         for (const e of c.bound.slots.emitters.entries)
@@ -175,21 +209,22 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         };
     }
 
-    /** Por passo do quadro e por emissor: criação (se há partículas a criar) e atualização. */
+    /** Por passo do quadro e por emissor: criação (o kernel sabe quantas nascem no passo) e atualização. */
     dispatch(frame: Frame, bound: BoundFlow<EmitterSlots>): void {
+        const steps = (bound.slots.time.resource as Time).steps;
         for (const st of this.states.values()) {
             const update = bound.pipelines.get(st.updateId);
             if (update?.role !== 'compute' || !update.ready) continue;
             const spawnId = this.spawnPipelines.active(st.id)?.id;
             const spawn = spawnId === undefined ? undefined : bound.pipelines.get(spawnId);
             const capacity = this.capacityOf(bound, st.id);
-            st.spawn.forEach((n, k) => {
+            for (let k = 0; k < steps; k++) {
                 const offsets = { draw: [st.params.offset(k)] };
-                if (n > 0 && spawn?.role === 'compute' && spawn.ready) {
+                if (st.spawnBound > 0 && spawn?.role === 'compute' && spawn.ready) {
                     frame.compute('EmitterFlow.spawn', (pass) => {
                         pass.bind.setPipeline(spawn.spec);
                         spawn.bindTo(pass.bind, offsets);
-                        pass.dispatch.invocations(n, WORKGROUP_SIZE);
+                        pass.dispatch.invocations(st.spawnBound, WORKGROUP_SIZE);
                     });
                 }
                 frame.compute('EmitterFlow.update', (pass) => {
@@ -204,12 +239,13 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         collide.bindTo(pass.bind, offsets);
                         pass.dispatch.invocations(capacity, WORKGROUP_SIZE);
                     });
-            });
+            }
         }
     }
 
     /** Esquece os emissores (os objetos de GPU são do `EmitterWork`; a C2 os libera com ele). */
     override dispose(): void {
+        this.stopListening();
         this.states.clear();
     }
 
@@ -237,10 +273,13 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         id: `emitter_params:${id}`,
                         schema: EmitterParamsSchema,
                     }),
-                    spawn: [],
-                    accumulator: 0,
-                    head: 0,
-                    emitted: 0,
+                    base: undefined,
+                    spawnBound: 0,
+                    seenRate: Number.NaN,
+                    seenLifetime: Number.NaN,
+                    seenSeed: -1,
+                    seenCapacity: -1,
+                    seenShape: undefined,
                     updateId: `emit_update:${id}`,
                     collideId: `emit_collide:${id}`,
                 };
@@ -312,12 +351,86 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         this.spawnPipelines.retain(ctx, present);
     }
 
-    /** Partículas a criar em cada passo (acumulador por passo) e os parâmetros de cada passo, por emissor. */
+    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
+    private stepLimit(clock: Time): number {
+        return clock.fixedDt === undefined ? 1 : clock.maxStepsPerFrame;
+    }
+
+    /** O que o motor não avisa, por comparação: o dado de cada emissor, o passo e o teto de passos do relógio. */
+    private watchSteps(ctx: Ctx): void {
+        const { emitters, time } = ctx.bound.slots;
+        const clock = time.resource as Time;
+        if (clock.stepDt !== this.seenStepDt || this.stepLimit(clock) !== this.seenSteps)
+            this.stepsDirty = true;
+        for (const st of this.states.values()) {
+            const d = emitters.entry(st.id)?.get(ComputeParticleEmitter).data;
+            if (d === undefined) continue;
+            if (
+                d.rate !== st.seenRate
+                || d.lifetime !== st.seenLifetime
+                || d.seed !== st.seenSeed
+                || d.maxParticles !== st.seenCapacity
+                || d.shape !== st.seenShape
+            )
+                this.stepsDirty = true;
+        }
+    }
+
+    /**
+     * A base de um emissor no passo global `step`: a anterior levada até ele com a taxa que valia (a mesma conta do
+     * kernel, `emit_clock.wgsl`, em inteiros), com a taxa por passo nova em ponto fixo.
+     */
+    private rebase(
+        previous: EmitterBase | undefined,
+        step: number,
+        ratePerStep: number,
+        capacity: number,
+    ): EmitterBase {
+        // A fração para cima (com a folga do erro da precisão dupla): uma taxa por passo racional (200 / 60) soma o
+        // inteiro exato no passo certo, e o total emitido é o da taxa vezes o tempo.
+        const scaled = Math.ceil((ratePerStep - Math.floor(ratePerStep)) * 2 ** 32 - 1e-6);
+        const carry = scaled >= 2 ** 32 ? 1 : 0;
+        const whole = Math.min(Math.floor(ratePerStep) + carry, 0xffff_ffff);
+        const fraction = carry === 1 ? 0 : Math.max(0, scaled);
+        if (previous === undefined)
+            return { step, head: 0, emitted: 0, acc: 0, whole, fraction, capacity };
+        const m = BigInt((step - previous.step) >>> 0);
+        const acc = m * BigInt(previous.fraction) + BigInt(previous.acc);
+        const saturated = previous.whole >= previous.capacity;
+        const total = saturated
+            ? m * BigInt(previous.capacity)
+            : m * BigInt(previous.whole) + (acc >> 32n);
+        return {
+            step,
+            // O anel de outra capacidade recomeça do início.
+            head:
+                capacity !== previous.capacity
+                    ? 0
+                    : saturated
+                      ? previous.head
+                      : Number((BigInt(previous.head) + total) % BigInt(previous.capacity)),
+            emitted: Number((BigInt(previous.emitted) + total) & 0xffff_ffffn),
+            acc: saturated ? previous.acc : Number(acc & 0xffff_ffffn),
+            whole,
+            fraction,
+            capacity,
+        };
+    }
+
+    /**
+     * Quando um evento marca: a base de cada emissor no passo global de agora e os parâmetros de todos os passos que um
+     * quadro pode ter (o teto de passos do relógio). A contagem das partículas de cada passo, o anel e o tempo saem do
+     * relógio da cena no kernel; cada região leva só o passo dela.
+     */
     private writeSteps(ctx: Ctx): void {
+        if (!this.stepsDirty) return;
+        this.stepsDirty = false;
         const { emitters, functions, gravity, time } = ctx.bound.slots;
         const clock = time.resource as Time;
-        const steps = clock.steps;
         const stepDt = clock.stepDt;
+        const steps = this.stepLimit(clock);
+        this.seenStepDt = stepDt;
+        this.seenSteps = steps;
         const g = (gravity?.resource as GravityField | undefined)?.uniformAcceleration() ?? [
             0, -9.81, 0, 0,
         ];
@@ -332,40 +445,43 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             const record =
                 fn === undefined ? undefined : this.resources.poolSlotOf(fn.record.name, st.id);
             const hasFn = record !== undefined;
+            st.seenRate = d.rate;
+            st.seenLifetime = d.lifetime;
+            st.seenSeed = d.seed;
+            st.seenCapacity = capacity;
+            st.seenShape = d.shape;
             if (st.params.reserve(Math.max(1, steps))) {
                 const params = st.params.source();
                 const spawns = this.spawnPipelines.bindable(st.id).map((v) => v.id);
                 for (const pid of [...spawns, st.updateId, st.collideId])
                     ctx.bind(at(pid, [[R.params, params]]));
             }
-            st.spawn = [];
+            const base = this.rebase(st.base, clock.data.stepCount, d.rate * stepDt, capacity);
+            st.base = base;
+            // O teto do que um passo cria: a parte inteira da taxa por passo mais um (a fração), até a capacidade.
+            st.spawnBound =
+                base.whole === 0 && base.fraction === 0 ? 0 : Math.min(capacity, base.whole + 1);
             for (let k = 0; k < steps; k++) {
-                st.accumulator += d.rate * stepDt;
-                const due = Math.floor(st.accumulator);
-                st.accumulator -= due;
-                const n = Math.min(due, capacity);
                 st.params.write(k, {
-                    head: st.head,
-                    spawn_count: n,
-                    emitted: st.emitted >>> 0,
+                    base_head: base.head,
+                    rate_whole: base.whole,
+                    base_emitted: base.emitted,
                     capacity,
-                    // Fim do passo k: o mesmo tempo em qualquer taxa.
-                    time: clock.stepTime(k) + stepDt,
-                    dt: stepDt,
+                    step: k,
+                    rate_fraction: base.fraction,
                     seed: d.seed >>> 0,
                     record_slot: hasFn ? record : 0,
                     gravity: [g[0] ?? 0, g[1] ?? -9.81, g[2] ?? 0],
                     lifetime: d.lifetime,
                     shape_kind: shape.kind,
+                    base_step: base.step,
+                    base_acc: base.acc,
                     shape_a: [...shape.a, 0],
                     shape_b: [...shape.b, 0],
                     shape_s: [...shape.s, 0, 0],
                 });
-                st.spawn.push(n);
-                st.head = (st.head + n) % capacity;
-                st.emitted += n;
             }
-            if (steps > 0) st.params.flush(steps);
+            st.params.flush(steps);
         }
     }
 

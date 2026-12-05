@@ -56,7 +56,7 @@ fn scb_clear_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workg
     let it = scb_item(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, max(bake.cells, 8u));
     let i = it.i;
     let k = it.k;
-    if (k >= bake.copies) { return; }
+    if (k >= scb_copies()) { return; }
     if (i < 8u) {
         atomicStore(&bake_bounds[k * 8u + i], select(0u, SCB_NONE, i < 4u));
     }
@@ -73,7 +73,7 @@ fn scb_clear_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workg
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn scb_header_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let k = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
-    if (k >= bake.copies) { return; }
+    if (k >= scb_copies()) { return; }
     let b = k * 8u;
     var lo = vec3f(
         scb_unorder(atomicLoad(&bake_bounds[b])),
@@ -151,7 +151,7 @@ fn scb_header_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_work
     // Cópias construídas (na cópia 0); sem amostra válida, nenhuma (a consulta não colide).
     // Tempos das cópias (fim de cada passo), para a consulta escolher a do passo do solver.
     if (k == 0u) {
-        bake_field[base + 37u] = bitcast<f32>(select(bake.copies, 0u, empty));
+        bake_field[base + 37u] = bitcast<f32>(select(scb_copies(), 0u, empty));
         for (var j = 0u; j < 16u; j++) { bake_field[base + 40u + j] = scb_time(j); }
         bake_field[base + 56u] = bitcast<f32>(bake.nx);
         bake_field[base + 57u] = bitcast<f32>(bake.ny);
@@ -168,7 +168,7 @@ fn scb_height_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_work
     let it = scb_item(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, bake.tris);
     let t = it.i;
     let k = it.k;
-    if (k >= bake.copies) { return; }
+    if (k >= scb_copies()) { return; }
     let s = scb_triangle(t);
     let a = scb_point(k, s.x);
     let b = scb_point(k, s.y);
@@ -205,7 +205,7 @@ fn scb_height_finish_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
     let it = scb_item(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, bake.cells);
     let i = it.i;
     let k = it.k;
-    if (k >= bake.copies) { return; }
+    if (k >= scb_copies()) { return; }
     let u = atomicLoad(&bake_cells[k * bake.cells + i]);
     bake_field[scb_base(k) + SCB_HEADER + i] = select(scb_unorder(u), -3.0e38, u == 0u);
 }
@@ -247,7 +247,7 @@ fn scb_seed_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgr
     let it = scb_item(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, bake.tris);
     let t = it.i;
     let k = it.k;
-    if (k >= bake.copies) { return; }
+    if (k >= scb_copies()) { return; }
     let r = scb_range(k, t);
     if (!r.valid) { return; }
     for (var z = r.i0.z; z <= r.i1.z; z++) {
@@ -267,7 +267,7 @@ fn scb_seed_id_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     let it = scb_item(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, bake.tris);
     let t = it.i;
     let k = it.k;
-    if (k >= bake.copies) { return; }
+    if (k >= scb_copies()) { return; }
     let r = scb_range(k, t);
     if (!r.valid) { return; }
     for (var z = r.i0.z; z <= r.i1.z; z++) {
@@ -291,7 +291,7 @@ fn scb_jfa_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgro
     let it = scb_item(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, bake.cells);
     let i = it.i;
     let k = it.k;
-    if (k >= bake.copies) { return; }
+    if (k >= scb_copies()) { return; }
     let src = (k * 2u + bake.parity) * bake.cells;
     let dst = (k * 2u + 1u - bake.parity) * bake.cells;
     let idx = scb_cell_coords(i);
@@ -327,7 +327,7 @@ fn scb_distance_finish_main(@builtin(global_invocation_id) gid3: vec3u, @builtin
     let it = scb_item(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, bake.cells);
     let i = it.i;
     let k = it.k;
-    if (k >= bake.copies) { return; }
+    if (k >= scb_copies()) { return; }
     let t = atomicLoad(&bake_ids[(k * 2u + bake.parity) * bake.cells + i]);
     let out = scb_base(k) + SCB_HEADER + i;
     let lo = scb_lo(k);

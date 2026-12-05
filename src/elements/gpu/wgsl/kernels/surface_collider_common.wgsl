@@ -25,10 +25,21 @@ fn scb_item(linear: u32, count: u32) -> ScbItem {
     return ScbItem(linear % max(count, 1u), linear / max(count, 1u));
 }
 
-// Tempo do fim do passo da cópia k.
+// A superfície animada é construída uma vez por passo do quadro (o relógio da cena; spec 042: nada na CPU por quadro).
+fn scb_stepping() -> bool {
+    return bake.animated != 0u && time.steps > 0u;
+}
+
+// Cópias a construir neste quadro: uma por passo do quadro, até as que o colisor comporta; a superfície parada, uma.
+fn scb_copies() -> u32 {
+    if (scb_stepping()) { return min(time.steps, bake.copies); }
+    return 1u;
+}
+
+// Tempo do fim do passo da cópia k (o mesmo em qualquer taxa de quadros); a superfície parada, o tempo simulado.
 fn scb_time(k: u32) -> f32 {
-    var t = array<vec4f, 4>(bake.t0, bake.t1, bake.t2, bake.t3);
-    return t[k / 4u][k % 4u];
+    if (scb_stepping()) { return time_step(k) + time.stepDt; }
+    return time.simulated;
 }
 
 // Vértices (amostras) do triângulo t da grade nu × nv: dois por célula, [a, b, c] e [b, d, c] como a malha.

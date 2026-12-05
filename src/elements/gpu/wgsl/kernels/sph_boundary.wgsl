@@ -10,7 +10,7 @@ fn sph_boundary_main(
     @builtin(global_invocation_id) gid3: vec3u,
     @builtin(num_workgroups) nwg: vec3u,
 ) {
-    collider_time = sph_params.field_time;
+    collider_time = time_substep(sph_params.iteration, sph_params.substeps);
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;
     if (i >= sph_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }

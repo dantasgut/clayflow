@@ -23,8 +23,10 @@ export const CameraComposeParamsSchema = new StructSchema(
         first: FieldType.u32,
         count: FieldType.u32,
         canvas_aspect: FieldType.f32,
-        _pad0: FieldType.u32,
-        jitter: FieldType.vec4f,
+        /** Quantas posições tem a sequência da amostra dentro do pixel (0: sem deslocamento). */
+        sequence: FieldType.u32,
+        /** O tamanho do alvo em pixels (xy). */
+        canvas: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );
@@ -54,10 +56,8 @@ export const CameraFnGroupSchema = new StructSchema(
     {
         first: FieldType.u32,
         count: FieldType.u32,
-        time: FieldType.f32,
         canvas_aspect: FieldType.f32,
-        /** O deslocamento da amostra do quadro (o mesmo do estágio padrão). */
-        jitter: FieldType.vec4f,
+        _pad0: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

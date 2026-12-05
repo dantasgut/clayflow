@@ -1,3 +1,5 @@
+import { LightState } from '../../../elements/scene/LightState';
+import { LightStateFlow } from '../../../elements/scene/LightStateFlow';
 import { describe, expect, it } from 'vitest';
 import { registerStages, renderScene } from './helpers/renderHarness';
 import { SphereGeometry } from '../../../elements/geometry/SphereGeometry';
@@ -36,6 +38,13 @@ async function scene(
     const r = new Refraction();
     if (refraction !== undefined) {
         s.scene.world.insert(r);
+        // O estado das fontes (spec 042): a refração lê dele a mudança das luzes.
+        s.scene.world.insert(new LightState());
+        s.scene.flows.register((ctx) => new LightStateFlow(ctx), {
+            type: 'lightState',
+            phase: 'shadow',
+            priority: 10,
+        });
         s.scene.flows.register((ctx) => new RefractionFlow(ctx), {
             type: 'refraction',
             phase: 'forward',

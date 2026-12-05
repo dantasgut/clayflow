@@ -28,7 +28,8 @@ export const SurfaceParamsSchema = new StructSchema(
         u1: FieldType.f32,
         v0: FieldType.f32,
         v1: FieldType.f32,
-        time: FieldType.f32,
+        /** Sem uso desde a spec 042: o tempo da avaliação é o do relógio da cena (`time.simulated`) nos kernels. */
+        _time_pad: FieldType.f32,
         h_u: FieldType.f32,
         h_v: FieldType.f32,
         /** Primeiro slot do pool `SurfaceDiff` da superfície (spec 010; 0 sem geometria diferencial). */
@@ -41,8 +42,8 @@ export const SurfaceParamsSchema = new StructSchema(
 );
 
 /**
- * Parâmetros da malha adaptativa (spec 010): retalhos, nível máximo, orçamento de triângulos, câmera ativa e
- * transformação (slots nos pools), início da geometria diferencial, modo sem desenho indireto (todos no nível máximo),
+ * Parâmetros da malha adaptativa (spec 010): retalhos, nível máximo, orçamento de triângulos, a
+ * transformação (slot no pool; a câmera ativa é de `active_camera`), início da geometria diferencial, modo sem desenho indireto (todos no nível máximo),
  * domínios periódicos, lado da grade do nível máximo (2^L + 1), tolerância de corda (m) e fração da tela por segmento.
  * Numa vista (spec 041, R20; `view` = 1): o slot da entidade da vista no pool dela (`view_slot`: `CameraMatrices` ou
  * `ShadowMatrix`), o erro de corda e o menor segmento em texels do nível do mapa (`view_error`, `view_segment`), o
@@ -56,7 +57,7 @@ export const SurfaceAdaptParamsSchema = new StructSchema(
         patches_v: FieldType.u32,
         max_level: FieldType.u32,
         budget: FieldType.u32,
-        camera_slot: FieldType.u32,
+        _pad0: FieldType.u32,
         transform_slot: FieldType.u32,
         diff_first: FieldType.u32,
         force_max: FieldType.u32,

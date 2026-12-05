@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { GpuWordSchema } from '../../gpu/compute/schemas';
+import { DirectionalLight } from '../DirectionalLight';
 import {
     SHADOW_MAX_VIEWS,
-    ShadowAtlas,
-    shadowAtlasLayout,
-    shadowAtlasPagesFor,
+    SHADOW_VIEW_TYPES,
+    LightViewAtlas,
+    lightViewAtlasLayout,
+    lightViewAtlasPagesFor,
     shadowViewBases,
-} from '../ShadowAtlas';
+} from '../LightViewAtlas';
 import {
     POINT_SHADOW_VIEWS,
     SHADOW_MAX_LEVELS,
@@ -16,10 +18,10 @@ import {
     SPOT_SHADOW_VIEWS,
 } from '../ShadowMap';
 
-describe('ShadowAtlas — as faixas das vistas', () => {
+describe('LightViewAtlas — as faixas das vistas', () => {
     it('cada vista tem a sua faixa da tabela (4 palavras por página virtual) e dos pedidos (2), a partir de v · faixa', () => {
         // Arrange
-        const layout = shadowAtlasLayout(SHADOW_MAX_VIEWS, 32, 32);
+        const layout = lightViewAtlasLayout(SHADOW_MAX_VIEWS, 32, 32);
         const entries = SHADOW_MAX_LEVELS * 32 * 32;
         // Act
         const bases = Array.from({ length: SHADOW_MAX_VIEWS }, (_, v) =>
@@ -35,7 +37,7 @@ describe('ShadowAtlas — as faixas das vistas', () => {
     });
 
     it('as faixas não se sobrepõem e as páginas físicas começam depois da última tabela', () => {
-        const layout = shadowAtlasLayout(8, 16, 24);
+        const layout = lightViewAtlasLayout(8, 16, 24);
         const bases = Array.from({ length: 8 }, (_, v) => shadowViewBases(layout, v));
         for (let v = 1; v < 8; v++) {
             expect(bases[v]!.tableBase).toBe(bases[v - 1]!.tableBase + layout.stripTableWords);
@@ -51,7 +53,7 @@ describe('ShadowAtlas — as faixas das vistas', () => {
 
     it('as páginas físicas: uma vista como antes; mais vistas, mais páginas, até o teto do perfil', () => {
         const pages = (pagesPerLevel: number, liveViews: number, ceiling = 48): number =>
-            shadowAtlasPagesFor({
+            lightViewAtlasPagesFor({
                 pagesPerLevel,
                 liveViews,
                 views: SHADOW_MAX_VIEWS,
@@ -76,7 +78,7 @@ describe('ShadowAtlas — as faixas das vistas', () => {
 
     it('o teto pelo limite do adaptador: o maior lado cujo buffer (tabelas + páginas) cabe na ligação', () => {
         const limit = 134_217_728;
-        const pages = shadowAtlasPagesFor({
+        const pages = lightViewAtlasPagesFor({
             pagesPerLevel: 32,
             liveViews: 4,
             views: SHADOW_MAX_VIEWS,
@@ -84,13 +86,13 @@ describe('ShadowAtlas — as faixas das vistas', () => {
             maxBindingSize: limit,
         });
         const bytes = (a: number): number =>
-            shadowAtlasLayout(SHADOW_MAX_VIEWS, 32, a).atlasWords * 4;
+            lightViewAtlasLayout(SHADOW_MAX_VIEWS, 32, a).atlasWords * 4;
         expect(pages).toBe(43);
         expect(bytes(pages)).toBeLessThanOrEqual(limit);
         expect(bytes(pages + 1)).toBeGreaterThan(limit);
         // Com uma vista o atlas de 32 × 32 cabe: o limite não muda nada.
         expect(
-            shadowAtlasPagesFor({
+            lightViewAtlasPagesFor({
                 pagesPerLevel: 32,
                 liveViews: 1,
                 views: SHADOW_MAX_VIEWS,
@@ -101,18 +103,18 @@ describe('ShadowAtlas — as faixas das vistas', () => {
     });
 });
 
-describe('ShadowAtlas — o Resource', () => {
+describe('LightViewAtlas — o Resource', () => {
     it('descritores: os parâmetros, o atlas (tabelas por faixa + páginas, série por páginas) e os pedidos (duas fatias)', () => {
         // Arrange
-        const atlas = new ShadowAtlas({ views: 4 });
+        const atlas = new LightViewAtlas({ views: 4 });
         const map = new ShadowMap({ size: [512, 256] });
         // Act
         atlas.assign(map);
-        const layout = shadowAtlasLayout(4, 4, 16);
+        const layout = lightViewAtlasLayout(4, 4, 16);
         // Assert
         expect(atlas.data).toMatchObject({ views: 4, pagesPerLevel: 4, atlasPages: 16, live: 1 });
         expect(atlas.getDescriptors()).toEqual([
-            { id: 'params', role: 'uniform', schema: ShadowAtlas.schema },
+            { id: 'params', role: 'uniform', schema: LightViewAtlas.schema },
             {
                 id: 'atlas',
                 role: 'storage-rw',
@@ -136,7 +138,7 @@ describe('ShadowAtlas — o Resource', () => {
     });
 
     it('as vistas na ordem de entrada, cada mapa com a sua; a que sai libera a faixa para a próxima', () => {
-        const atlas = new ShadowAtlas({ views: 3 });
+        const atlas = new LightViewAtlas({ views: 3 });
         const [a, b, c, d] = [new ShadowMap(), new ShadowMap(), new ShadowMap(), new ShadowMap()];
         expect(a.data.view).toBe(NONE.value);
         expect(atlas.assign(a)).toBe(true);
@@ -161,7 +163,7 @@ describe('ShadowAtlas — o Resource', () => {
 
     it('o mapa de várias vistas (a pontual: seis) ocupa faixas seguidas; espalhadas, as vistas vivas são reagrupadas', () => {
         // Arrange: oito faixas; uma de foco, uma pontual e outra de foco.
-        const atlas = new ShadowAtlas({ views: 8 });
+        const atlas = new LightViewAtlas({ views: 8 });
         const spotA = new ShadowMap({}, SPOT_SHADOW_VIEWS);
         const point = new ShadowMap({}, POINT_SHADOW_VIEWS);
         const spotB = new ShadowMap({}, SPOT_SHADOW_VIEWS);
@@ -198,7 +200,7 @@ describe('ShadowAtlas — o Resource', () => {
     });
 
     it('o reservatório cresce com os mapas vivos, não com as vistas: as seis faces da pontual repartem o de um mapa', () => {
-        const atlas = new ShadowAtlas({ maxBindingSize: 2 ** 32 });
+        const atlas = new LightViewAtlas({ maxBindingSize: 2 ** 32 });
         atlas.assign(new ShadowMap({}, POINT_SHADOW_VIEWS));
         expect(atlas.data).toMatchObject({ pagesPerLevel: 32, atlasPages: 32, live: 6 });
         atlas.assign(new ShadowMap({}, SPOT_SHADOW_VIEWS));
@@ -206,7 +208,7 @@ describe('ShadowAtlas — o Resource', () => {
     });
 
     it('a faixa tem as páginas por nível do maior mapa vivo, e as páginas físicas seguem as vistas vivas', () => {
-        const atlas = new ShadowAtlas({ maxBindingSize: 2 ** 32 });
+        const atlas = new LightViewAtlas({ maxBindingSize: 2 ** 32 });
         // O tamanho pelo perfil do renderizador (o que a autoria fixa não muda com ele).
         const small = new ShadowMap();
         small.fromRenderer(1024, 9);
@@ -220,5 +222,133 @@ describe('ShadowAtlas — o Resource', () => {
         // O mapa que muda de tamanho (o perfil do renderizador) leva o atlas junto.
         small.fromRenderer(2048, 4);
         expect(atlas.data).toMatchObject({ pagesPerLevel: 16, atlasPages: 16 });
+    });
+});
+
+describe('LightViewAtlas — os tipos de vista (spec 042, R17)', () => {
+    it('declara os três tipos: o dado, quem produz, a residência e de onde saem as páginas', () => {
+        expect(Object.keys(SHADOW_VIEW_TYPES).sort()).toEqual([
+            'mediumColumn',
+            'mediumIntervals',
+            'opaque',
+        ]);
+        expect(SHADOW_VIEW_TYPES.opaque).toMatchObject({
+            producer: 'rasterization',
+            residency: 'requested',
+            shared: true,
+        });
+        expect(SHADOW_VIEW_TYPES.mediumColumn).toMatchObject({
+            producer: 'integration',
+            residency: 'window',
+            shared: false,
+        });
+        expect(SHADOW_VIEW_TYPES.mediumIntervals).toMatchObject({
+            producer: 'march',
+            residency: 'volume',
+            shared: false,
+        });
+    });
+
+    it('a vista de meio entra com o reservatório dela, sem ocupar faixa nem página dos opacos', () => {
+        // Arrange
+        const atlas = new LightViewAtlas();
+        const before = { ...atlas.data };
+        const clouds = {};
+        // Act
+        atlas.assignMedium('mediumColumn', clouds, { pageStride: 17, pages: 2944, budget: 128 });
+        // Assert
+        expect(atlas.mediumViews).toEqual([
+            {
+                kind: 'mediumColumn',
+                owner: clouds,
+                reservoir: { pageStride: 17, pages: 2944, budget: 128 },
+                descriptors: [],
+            },
+        ]);
+        expect(atlas.views.every((m) => m === undefined)).toBe(true);
+        expect(atlas.data).toEqual(before);
+    });
+
+    it('o atlas declara os descritores do reservatório da vista de meio, depois dos dele, e os tira com ela', () => {
+        const atlas = new LightViewAtlas();
+        const clouds = {};
+        const pages = {
+            id: 'columnPages',
+            role: 'storage-rw',
+            schema: GpuWordSchema,
+            count: 8,
+        } as const;
+        atlas.assignMedium('mediumColumn', clouds, { pageStride: 17, pages: 2944, budget: 128 }, [
+            pages,
+        ]);
+        expect(atlas.getDescriptors().map((d) => d.id)).toEqual([
+            'params',
+            'atlas',
+            'requests',
+            'columnPages',
+        ]);
+        atlas.releaseMedium(clouds);
+        expect(atlas.getDescriptors().map((d) => d.id)).toEqual(['params', 'atlas', 'requests']);
+    });
+
+    it('o orçamento do quadro por tipo: o dos opacos e a soma do que as vistas de meio declararam', () => {
+        const atlas = new LightViewAtlas({ budget: 200 });
+        const clouds = {};
+        const water = {};
+        expect(atlas.frameBudget()).toEqual({ opaque: 200, mediumColumn: 0, mediumIntervals: 0 });
+        atlas.assignMedium('mediumColumn', clouds, { pageStride: 17, pages: 2944, budget: 128 });
+        atlas.assignMedium('mediumIntervals', water, { pageStride: 64, pages: 64, budget: 64 });
+        expect(atlas.frameBudget()).toEqual({
+            opaque: 200,
+            mediumColumn: 128,
+            mediumIntervals: 64,
+        });
+    });
+
+    it('a mesma vista declarada de novo troca o reservatório; a que sai libera só a dela', () => {
+        const atlas = new LightViewAtlas();
+        const clouds = {};
+        const water = {};
+        atlas.assignMedium('mediumColumn', clouds, { pageStride: 17, pages: 2944, budget: 128 });
+        atlas.assignMedium('mediumColumn', clouds, { pageStride: 17, pages: 2944, budget: 32 });
+        atlas.assignMedium('mediumIntervals', water, { pageStride: 64, pages: 64, budget: 64 });
+        expect(atlas.mediumViews).toHaveLength(2);
+        expect(atlas.frameBudget().mediumColumn).toBe(32);
+        atlas.releaseMedium(clouds);
+        expect(atlas.mediumViews.map((v) => v.kind)).toEqual(['mediumIntervals']);
+        atlas.releaseMedium(water, 'mediumColumn');
+        expect(atlas.mediumViews).toHaveLength(1);
+        atlas.releaseMedium(water, 'mediumIntervals');
+        expect(atlas.mediumViews).toHaveLength(0);
+    });
+
+    it('guarda as luzes de cada dono de vista de meio e avisa pela revisão só quando mudam', () => {
+        // Arrange
+        const atlas = new LightViewAtlas();
+        const water = {};
+        const sun = new DirectionalLight();
+        const moon = new DirectionalLight();
+        atlas.assignMedium('mediumIntervals', water, { pageStride: 64, pages: 2, budget: 2 });
+        const start = atlas.mediumRevision;
+        // Act + Assert
+        atlas.assignMediumLights(water, [sun, moon]);
+        expect(atlas.mediumLights(water)).toEqual([sun, moon]);
+        expect(atlas.mediumRevision).toBe(start + 1);
+        atlas.assignMediumLights(water, [sun, moon]);
+        expect(atlas.mediumRevision).toBe(start + 1);
+        atlas.releaseMedium(water);
+        expect(atlas.mediumLights(water)).toEqual([]);
+        expect(atlas.mediumRevision).toBe(start + 2);
+    });
+
+    it('recusa o reservatório sem páginas, sem tamanho de página ou sem orçamento', () => {
+        const atlas = new LightViewAtlas();
+        for (const reservoir of [
+            { pageStride: 0, pages: 8, budget: 1 },
+            { pageStride: 17, pages: 0, budget: 1 },
+            { pageStride: 17, pages: 8, budget: 0 },
+            { pageStride: 17.5, pages: 8, budget: 1 },
+        ])
+            expect(() => atlas.assignMedium('mediumColumn', {}, reservoir)).toThrow(RangeError);
     });
 });

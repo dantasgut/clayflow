@@ -9,6 +9,8 @@ export { PointLight } from './PointLight';
 export type { PointLightValues } from './PointLight';
 export { SpotLight } from './SpotLight';
 export type { SpotLightValues } from './SpotLight';
+export { AreaLight } from './AreaLight';
+export type { AreaLightValues } from './AreaLight';
 export { RectLight } from './RectLight';
 export type { RectLightValues } from './RectLight';
 export { HemisphereLight } from './HemisphereLight';
@@ -17,11 +19,11 @@ export type { EnvironmentMapData, EnvironmentMapValues } from './environment/Env
 export type { HemisphereLightData, HemisphereLightValues } from './HemisphereLight';
 export { ShadowMap, type ShadowMapData } from './ShadowMap';
 export {
-    ShadowAtlas,
+    LightViewAtlas,
     SHADOW_MAX_VIEWS,
-    type ShadowAtlasData,
-    type ShadowAtlasOptions,
-} from './ShadowAtlas';
+    type LightViewAtlasData,
+    type LightViewAtlasOptions,
+} from './LightViewAtlas';
 export { shadowViewsByEvent } from './shadowCaster';
 export {
     TemporalAntialiasing,

@@ -29,13 +29,13 @@ describe('Refraction (spec 034, T040)', () => {
         expect(r.data).toEqual({
             enabled: 1,
             max_interfaces: 16,
-            camera_slot: 0,
             light_count: 0,
-            frame: 0,
-            time: 0,
             checkerboard: 0,
-            sample_origin: 0,
             reflection: 1,
+            path_slots: 8,
+            scatter_steps: 4,
+            exact_lights: 8,
+            light_candidates: 8,
         });
         expect([r.enabled, r.maxInterfaces]).toEqual([true, REFRACTION_DEFAULT_INTERFACES]);
         // O reflexo traçado dos opacos lisos: ligado por padrão, mudado sem tocar a refração.
@@ -66,12 +66,15 @@ describe('Refraction (spec 034, T040)', () => {
             role: 'uniform',
             schema: Refraction.schema,
         });
+        // O sinal (a radiância, o albedo, a fração com ruído) é série temporal de duas fatias (spec 042, T047).
+        const signal = new Set(['radiance', 'albedo', 'noise']);
         for (const [id, format] of TARGETS)
             expect(byId.get(id)).toEqual({
                 id,
                 role: 'storage-texture',
                 allocation: 'onDemand',
                 textureShape: { format, sizeFromCanvas: true, access: 'write-only' },
+                ...(signal.has(id) ? { history: { depth: 2 } } : {}),
             });
         expect(byId.get('request')).toEqual({
             id: 'request',

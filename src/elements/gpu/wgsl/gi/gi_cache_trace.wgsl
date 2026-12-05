@@ -28,7 +28,7 @@ fn gi_cache_point(cell: u32) -> vec3f {
 }
 
 fn gi_cache_normal(cell: u32) -> vec3f {
-    return gi_oct_decode(unpack2x16snorm(atomicLoad(&gi_cache[gi_cache_at(cell, 3u)])));
+    return oct_decode(unpack2x16snorm(atomicLoad(&gi_cache[gi_cache_at(cell, 3u)])));
 }
 
 /**
@@ -81,6 +81,10 @@ fn gi_cache_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     // A transmitância dos volumes do trecho é de `gi_wave_through_main`, que multiplica a carga.
     let through = vec3f(1.0);
     gi_wave_scatter_put(w, origin, dir, select(min(hit.t, max_dist), 0.0, hit.face < 0.0 && hit.t < max_dist));
+    // O raio que entra na média junta na origem a luz das superfícies emissoras (spec 042, R9).
+    if (gi.counts.y > 0u && (hit.t >= max_dist || hit.face >= 0.0)) {
+        gi_wave_scatter_gather(w, n, select(NONE, hit.instance, hit.t < max_dist && ray_scene_emitter(hit.instance)));
+    }
     if (hit.t >= max_dist || hit.face < 0.0) {
         ray_wave_put_empty(w, vec4f(through, select(-1.0, max_dist, hit.t >= max_dist)));
         return;
@@ -88,7 +92,7 @@ fn gi_cache_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     let s = ray_hit_surface(hit, gi.extra.w, 0.0);
     ray_wave_put_surface(w, s.index, s.slot, s.sample.world_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
         0.0, s.material, vec4f(through, hit.t));
-    ray_wave_tag(w, pack2x16snorm(gi_oct_encode(dir)));
+    ray_wave_tag(w, pack2x16snorm(oct_encode(dir)));
 }
 
 /** A irradiância de cada geração que volta por um raio, por invocação (a soma por célula é do grupo). */
@@ -115,7 +119,7 @@ fn gi_cache_trace_main(
         let max_dist = gi.tuning.w;
         let wi = gi_wave_cache_first() + j;
         let traced = ray_wave_entries[wi].hit.payload;
-        let scatter = gi_wave_light_read[4u * wi + 3u];
+        let scatter = gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 3u];
         let through = traced.rgb;
         if (traced.w >= 0.0) { counted = 1.0; }
         if (traced.w >= max_dist) {
@@ -124,10 +128,10 @@ fn gi_cache_trace_main(
             for (var g = 0u; g < bounces; g++) { sums[g] = env; }
         } else if (traced.w >= 0.0) {
             let h = ray_wave_entries[wi].hit;
-            let v = -gi_oct_decode(unpack2x16snorm(h.ray));
-            let lit = gi_wave_light_read[4u * wi];
+            let v = -oct_decode(unpack2x16snorm(h.ray));
+            let lit = gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi];
             let direct = lit.rgb;
-            let f = GiShadeFactors(gi_wave_light_read[4u * wi + 1u].rgb, gi_wave_light_read[4u * wi + 2u].rgb, lit.w > 0.0);
+            let f = GiShadeFactors(gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 1u].rgb, gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 2u].rgb, lit.w > 0.0);
             sums[0] = gi_through(direct, through, scatter) * PI;
             if (bounces > 1u) {
                 let b = gi_bounce_at(f, h.position, h.normal, v, traced.w, false);
@@ -136,6 +140,11 @@ fn gi_cache_trace_main(
                         scatter) * PI;
                 }
             }
+        }
+        // A irradiância dos pontos de luz na célula (um ponto de luz por raio que entra na média; spec 042, R9).
+        if (traced.w >= 0.0 && gi.counts.y > 0u) {
+            let own = gi_wave_light_read[GI_WAVE_LIGHT_WORDS * wi + 4u].rgb;
+            for (var g = 0u; g < bounces; g++) { sums[g] += own; }
         }
     }
     for (var g = 0u; g < bounces; g++) {

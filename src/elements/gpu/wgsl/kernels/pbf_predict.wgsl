@@ -9,7 +9,7 @@ fn pbf_predict_main(
     @builtin(num_workgroups) nwg: vec3u,
 ) {
     // Tempo da iteração: escolhe a cópia do passo nos colliders de superfície (spec 010).
-    collider_time = pbf_params.field_time;
+    collider_time = time_substep(pbf_params.iteration, pbf_params.substeps);
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;
@@ -28,7 +28,7 @@ fn pbf_predict_main(
     p.vel = vec4f(p.vel.xyz + dt * g, 0.0);
     // Campos (spec 009): termo à parte, só quando não são zero — sem campos, a mesma trajetória bit a bit.
     let body = FieldBody(1.0 / pbf_params.particle_mass, pbf_params.field_density, pbf_params.mass_over_density, 0.0);
-    let field = field_accel(p.pos.xyz, v_in, pbf_params.field_time, body);
+    let field = field_accel(p.pos.xyz, v_in, time_substep(pbf_params.iteration, pbf_params.substeps), body);
     if (any(field != vec3f(0.0))) { p.vel = vec4f(p.vel.xyz + dt * field, 0.0); }
 
     // Adesão às fronteiras (spec 030): uma vez por iteração, junto da gravidade (a colisão roda N vezes no solver). Com

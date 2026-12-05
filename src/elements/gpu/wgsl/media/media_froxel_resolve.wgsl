@@ -24,7 +24,7 @@ fn froxel_resolve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     let current = textureLoad(froxel_current, cell, 0);
     var out = current;
     // Sem histórico no corte de câmera (`history.x`, spec 037) ou com o acúmulo desligado.
-    let cam = cameras[froxels.grid.w];
+    let cam = cameras[active_camera.slot];
     if ((froxels.counts.w & 1u) == 1u && state.y && !temporal_cut(cam.history)) {
         let uv_c = (vec2f(cell.xy) + 0.5) / vec2f(dims.xy);
         let center = froxel_world(cam, froxel_view_point(uv_to_ndc(uv_c), froxel_slice_depth(f32(cell.z) + 0.5),

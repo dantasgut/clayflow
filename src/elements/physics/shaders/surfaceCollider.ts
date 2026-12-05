@@ -1,4 +1,5 @@
 import { FieldType } from '../../../scene/descriptors/FieldType';
+import { stepClock } from '../../gpu/shaders/stepClock';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { poolArenaReader } from '../../../scene/shaders/poolArena';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
@@ -16,7 +17,8 @@ import { Transform } from '../../scene/Transform';
 
 /**
  * Parâmetros de uma passada da construção de um colisor de superfície (spec 010; uma região por passada, offset
- * dinâmico): amostragem, cópias e os tempos delas, grade e modo, faixa do campo, o slot do `Transform` (o TRS calculado
+ * dinâmico): amostragem, as cópias que o colisor comporta e se a superfície é animada (as cópias do quadro e os tempos
+ * delas saem do relógio da cena, `surface_collider_common.wgsl`), grade e modo, faixa do campo, o slot do `Transform` (o TRS calculado
  * na GPU, ou a matriz do pool de mundo com função ou hierarquia) e, no jump flooding, o passo e a metade lida.
  */
 export const SurfaceBakeParamsSchema = new StructSchema(
@@ -40,12 +42,9 @@ export const SurfaceBakeParamsSchema = new StructSchema(
         pass_step: FieldType.u32,
         parity: FieldType.u32,
         margin: FieldType.f32,
-        _pad1: FieldType.u32,
+        /** A superfície muda no tempo (animada, com espaço na cena, ou movida por função ou hierarquia). */
+        animated: FieldType.u32,
         _pad2: FieldType.u32,
-        t0: FieldType.vec4f,
-        t1: FieldType.vec4f,
-        t2: FieldType.vec4f,
-        t3: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );
@@ -94,7 +93,7 @@ const B = surfaceBakeResources;
 export const surfaceColliderCommon = wgslModule({
     name: 'surface_collider_common',
     source: surfaceColliderCommonSource,
-    requires: [NONE.module, B.bake],
+    requires: [NONE.module, stepClock, B.bake],
     structs: [SurfaceBakeParamsSchema],
 });
 

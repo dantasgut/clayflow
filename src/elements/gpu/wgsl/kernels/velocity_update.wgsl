@@ -16,8 +16,9 @@ fn velocity_update_main(
     if (inv_mass == 0.0) { return; }  // partícula fixada — ignora
 
     // v = (pred - pos) / dt  (derivada de posição via deslocamento real)
-    let inv_dt     = 1.0 / params.dt;
-    let damp       = max(0.0, 1.0 - params.damping * params.dt);  // replicao CPU
+    let dt         = time_substep_dt(params.substeps);
+    let inv_dt     = 1.0 / dt;
+    let damp       = max(0.0, 1.0 - params.damping * dt);  // replicao CPU
     var vel        = (particles[i].pred.xyz - particles[i].pos.xyz) * inv_dt * damp;
 
     // Clamp de velocidade (replica SoftBodyVelocityUpdateStage — evita explosão por colisão profunda)

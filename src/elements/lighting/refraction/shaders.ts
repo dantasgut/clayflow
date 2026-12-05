@@ -1,11 +1,16 @@
+import { mediumLight } from '../../scene/lightSource/shaders';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { slot } from '../../../scene/flows/slots';
+import { pagedSeriesArena } from '../../../scene/shaders/poolArena';
+import { FieldType } from '../../../scene/descriptors/FieldType';
+import { fieldStruct } from '../../../scene/descriptors/StructSchema';
 import {
     wgslResource,
     type WgslResource,
     type WgslResourceType,
 } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import refractionQueueSource from '../../gpu/wgsl/refraction/refraction_queue.wgsl?raw';
 import refractionInterfaceSource from '../../gpu/wgsl/refraction/refraction_interface.wgsl?raw';
 import refractionMediaSource from '../../gpu/wgsl/refraction/refraction_media.wgsl?raw';
@@ -20,6 +25,7 @@ import { transmissionResources } from '../../material/shaders';
 import refractionChainSource from '../../gpu/wgsl/refraction/refraction_chain.wgsl?raw';
 import refractionChainArgsSource from '../../gpu/wgsl/refraction/refraction_chain_args.wgsl?raw';
 import refractionGradientSource from '../../gpu/wgsl/refraction/refraction_gradient.wgsl?raw';
+import refractionMeasureSource from '../../gpu/wgsl/refraction/refraction_measure.wgsl?raw';
 import refractionHistorySource from '../../gpu/wgsl/refraction/refraction_history.wgsl?raw';
 import refractionDenoiseSourceSource from '../../gpu/wgsl/refraction/refraction_denoise_source.wgsl?raw';
 import refractionCompositeSource from '../../gpu/wgsl/refraction/refraction_composite.wgsl?raw';
@@ -36,8 +42,11 @@ import {
     random,
     viewSpace,
     xformAffine,
+    octahedral,
+    mediumPhase,
 } from '../../gpu/shaders/math';
 import { temporalFilterResources } from '../temporal/shaders';
+import { lightStateRead } from '../../scene/lightState/shaders';
 import { closure, closureEval } from '../../material/pbr/shaders';
 import { rayDirect, rayHit, rayScene } from '../../raytrace/shaders';
 import { rayWave } from '../../raytrace/wave/shaders';
@@ -48,12 +57,15 @@ import {
     RefractionChainSchema,
     RefractionSplitSchema,
     RefractionStackSchema,
+    REFRACTION_MEASURE_WINDOW,
+    RefractionDecisionSchema,
+    RefractionMeasureParamsSchema,
 } from './schemas';
 import {
     rayMediaTransmittanceReady,
     rayVolumeBeginReady,
     rayVolumeHitReady,
-    rayVolumeScatterReady,
+    rayMediaScatterReady,
     rayVolumeMaterial,
     rayVolumeSurfaceReady,
     rayVolumeTypes,
@@ -71,7 +83,9 @@ import {
     sceneWetnessSlopeReady,
 } from '../../scene/points/media';
 import {
+    activeCameraResource,
     camerasResource,
+    timeResource,
     previousWorldsResource,
     renderablesResource,
     worldInversesResource,
@@ -121,6 +135,35 @@ const storageTexture = (name: string, format: GPUTextureFormat): ReturnType<type
         binding: { storageTexture: { format, access: 'write' } },
         frequency: 'frame',
         provider: 'private',
+    });
+
+/**
+ * Os canais temporais do sinal da refração (spec 037; spec 042, T047): a radiância, o albedo e a fração com ruído de
+ * cada pixel — a fatia de agora (escrita pelo traçado, lida pelo filtro e pela composição) e a do quadro anterior.
+ */
+export const refractionSignalSlots = Object.freeze({
+    refractionRadiance: slot.channel(Refraction.schema, 'radiance', { optional: true }),
+    refractionAlbedo: slot.channel(Refraction.schema, 'albedo', { optional: true }),
+    refractionNoise: slot.channel(Refraction.schema, 'noise', { optional: true }),
+});
+
+/** Uma fatia do sinal da refração pelo canal `slotName`: escrita (`format`), ou lida com o atraso `lag`. */
+const signalSeries = (
+    name: string,
+    slotName: keyof typeof refractionSignalSlots,
+    lag: 0 | 1,
+    format?: GPUTextureFormat,
+): ReturnType<typeof wgslResource> =>
+    wgslResource({
+        name,
+        binding:
+            format === undefined
+                ? { texture: { sample: 'f32' } }
+                : { storageTexture: { format, access: 'write' } },
+        // Noutro grupo que os canais do estágio (o ponto mostrado, os do filtro): as fases dos anéis se multiplicam
+        // por grupo.
+        frequency: 'frame',
+        provider: { slot: slotName, lag },
     });
 
 /** O canal temporal do ponto mostrado (spec 037): a fatia de agora e a do quadro anterior. */
@@ -191,18 +234,31 @@ export const refractionResources = Object.freeze({
     }),
     frameOut: storageTexture('refraction_frame_out', 'rgba32uint'),
     frame: texture('refraction_frame'),
-    radianceOut: storageTexture('refraction_radiance_out', REFRACTION_RADIANCE_FORMAT),
-    radiance: texture('refraction_radiance', 'f32'),
+    radianceOut: signalSeries(
+        'refraction_radiance_out',
+        'refractionRadiance',
+        0,
+        REFRACTION_RADIANCE_FORMAT,
+    ),
+    radiance: signalSeries('refraction_radiance', 'refractionRadiance', 0),
+    radiancePrevious: signalSeries('refraction_radiance_previous', 'refractionRadiance', 1),
     hitOut: hitSeries('refraction_hit_out', 0, true),
     hit: hitSeries('refraction_hit', 0),
     hitPrevious: hitSeries('refraction_hit_previous', 1),
     /** O ponto do último traçado de cada pixel: a fatia de agora (escrita) e a do quadro anterior. */
     traceOut: traceSeries('refraction_trace_out', 0),
     tracePrevious: traceSeries('refraction_trace_previous', 1),
-    albedoOut: storageTexture('refraction_albedo_out', REFRACTION_ALBEDO_FORMAT),
-    albedo: texture('refraction_albedo', 'f32'),
-    noiseOut: storageTexture('refraction_noise_out', 'r32float'),
-    noise: texture('refraction_noise', 'f32'),
+    albedoOut: signalSeries(
+        'refraction_albedo_out',
+        'refractionAlbedo',
+        0,
+        REFRACTION_ALBEDO_FORMAT,
+    ),
+    albedo: signalSeries('refraction_albedo', 'refractionAlbedo', 0),
+    albedoPrevious: signalSeries('refraction_albedo_previous', 'refractionAlbedo', 1),
+    noiseOut: signalSeries('refraction_noise_out', 'refractionNoise', 0, 'r32float'),
+    noise: signalSeries('refraction_noise', 'refractionNoise', 0),
+    noisePrevious: signalSeries('refraction_noise_previous', 'refractionNoise', 1),
     gradientOut: storageTexture('refraction_gradient_out', REFRACTION_GRADIENT_FORMAT),
     gradient: texture('refraction_gradient', 'f32'),
     requestDepth: texture('refraction_request_depth', 'depth'),
@@ -216,11 +272,75 @@ export const refractionResources = Object.freeze({
     /** Os argumentos do despacho indireto da rodada (grupos x, y, z). */
     pathArgs: priv('refraction_path_args', 'read_write', { wgsl: 'u32', array: true }),
     /** O registro de cada bloco 2×2 traçado no quadro (o representante), para a reconstrução. */
-    blocks: priv('refraction_blocks', 'read_write', { schema: RefractionBlockSchema, array: true }),
-    /** Por pixel: o quadro (+ 1; 0 = nenhum), a distância do pedido e a luminância do último valor exato dele. */
-    stamps: priv('refraction_stamps', 'read_write', { wgsl: 'vec4u', array: true }),
-    /** Os fins de caminho guardados por pixel, em páginas por ladrilho (`refraction_ends.wgsl`). */
-    ends: priv('refraction_ends', 'read_write', { wgsl: 'atomic<u32>', array: true }),
+    blocks: pagedSeriesArena({
+        name: 'refraction_blocks',
+        series: 'refraction_blocks',
+        part: 'content',
+        element: fieldStruct(RefractionBlockSchema),
+    }),
+    /** Os carimbos das páginas da série dos blocos (a época em que cada bloco foi escrito). */
+    blockPages: pagedSeriesArena({
+        name: 'refraction_block_pages',
+        series: 'refraction_blocks',
+        part: 'stamps',
+    }),
+    /** O relógio da série dos blocos (`vec4u`: a época). */
+    blockClock: wgslResource({
+        name: 'refraction_block_clock',
+        binding: { uniform: true },
+        type: { wgsl: 'vec4u' },
+        frequency: 'stage',
+        provider: { slot: 'refractionBlocks', part: 'clock' },
+    }),
+    /**
+     * Por pixel: o quadro (+ 1; 0 = nenhum), a distância do pedido e a luminância do último valor exato dele — série por
+     * páginas do canal 037 (spec 042, T047; uma página por pixel), pelo slot `refractionStamps`.
+     */
+    stamps: pagedSeriesArena({
+        name: 'refraction_stamps',
+        series: 'refraction_stamps',
+        part: 'content',
+        element: FieldType.vec4u,
+    }),
+    /** Os carimbos das páginas da série dos carimbos (a época em que cada pixel foi escrito). */
+    stampPages: pagedSeriesArena({
+        name: 'refraction_stamp_pages',
+        series: 'refraction_stamps',
+        part: 'stamps',
+    }),
+    /** O relógio da série dos carimbos (`vec4u`: a época). */
+    stampClock: wgslResource({
+        name: 'refraction_stamp_clock',
+        binding: { uniform: true },
+        type: { wgsl: 'vec4u' },
+        frequency: 'stage',
+        provider: { slot: 'refractionStamps', part: 'clock' },
+    }),
+    /**
+     * Os fins de caminho guardados por pixel, em páginas por ladrilho (`refraction_ends.wgsl`) — série por páginas do
+     * canal 037 (spec 042, T047), pelo slot `refractionEnds`.
+     */
+    ends: wgslResource({
+        name: 'refraction_ends',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'atomic<u32>', array: true },
+        frequency: 'stage',
+        provider: { slot: 'refractionEnds', lag: 0 },
+    }),
+    /** Os carimbos das páginas da série dos fins (a época em que cada página foi pedida). */
+    endStamps: pagedSeriesArena({
+        name: 'refraction_end_stamps',
+        series: 'refraction_ends',
+        part: 'stamps',
+    }),
+    /** O relógio da série dos fins (`vec4u`: a época). */
+    endClock: wgslResource({
+        name: 'refraction_end_clock',
+        binding: { uniform: true },
+        type: { wgsl: 'vec4u' },
+        frequency: 'stage',
+        provider: { slot: 'refractionEnds', part: 'clock' },
+    }),
 });
 
 const R = refractionResources;
@@ -229,7 +349,13 @@ const R = refractionResources;
 const refractionBlock = wgslModule({
     name: 'refraction_block',
     source: refractionBlockSource,
-    requires: [REFRACTION_REQUEST_VALID.module, refractionParamsResource, R.request],
+    requires: [
+        activeCameraResource,
+        REFRACTION_REQUEST_VALID.module,
+        refractionParamsResource,
+        camerasResource,
+        R.request,
+    ],
 });
 
 /**
@@ -239,7 +365,7 @@ const refractionBlock = wgslModule({
 const refractionEnds = wgslModule({
     name: 'refraction_end_pages',
     source: refractionEndsSource,
-    requires: [refractionParamsResource, R.ends],
+    requires: [octahedral, timeResource, refractionParamsResource, R.ends, R.endStamps, R.endClock],
 });
 
 /** Kernels da fila compacta dos pixels com pedido e da contagem no estado do quadro. */
@@ -300,12 +426,14 @@ export const refractionCamera = wgslModule({
     name: 'refraction_camera',
     source: refractionCameraSource,
     requires: [
+        activeCameraResource,
         NONE.module,
         REFRACTION_MAX_MEDIA.module,
         refractionParamsResource,
         refractionMedia,
         refractionScene,
         camerasResource,
+        timeResource,
         rayScene,
         rayHit,
         rayWave,
@@ -319,6 +447,8 @@ export const refractionPath = wgslModule({
     source: refractionPathSource,
     requires: [
         random,
+        mediumPhase,
+        mediumLight,
         color,
         NONE.module,
         REFRACTION_MAX_MEDIA.module,
@@ -338,7 +468,7 @@ export const refractionPath = wgslModule({
         sceneWetnessSlopeReady,
         sceneWetnessMovingReady,
         rayMediaTransmittanceReady,
-        rayVolumeScatterReady,
+        rayMediaScatterReady,
         R.frame,
     ],
 });
@@ -351,13 +481,16 @@ export const refractionChain = wgslModule({
     name: 'refraction_chain',
     source: refractionChainSource,
     requires: [
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         REFRACTION_REQUEST_VALID.module,
         REFRACTION_REQUEST_REFLECT.module,
         R.request,
         refractionBlock,
         refractionEnds,
+        lightStateRead,
         camerasResource,
+        timeResource,
         rayVolumeBeginReady,
         NONE.module,
         REFRACTION_FRAME_COUNT.module,
@@ -373,12 +506,81 @@ export const refractionChain = wgslModule({
         R.tracePrevious,
         R.albedoOut,
         R.noiseOut,
+        R.radiancePrevious,
+        R.albedoPrevious,
+        R.noisePrevious,
         R.paths,
         R.splits,
         R.pathQueue,
         R.roundCount,
         R.blocks,
+        R.blockPages,
+        R.blockClock,
         R.stamps,
+        R.stampPages,
+        R.stampClock,
+    ],
+});
+
+/** Os recursos das medidas do traçado (privados do estágio da refração; a série pelo slot `refractionMeasure`). */
+export const refractionMeasureResources = Object.freeze({
+    params: wgslResource({
+        name: 'refraction_measure_params',
+        binding: { uniform: true },
+        type: { schema: RefractionMeasureParamsSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    queueCount: wgslResource({
+        name: 'refraction_queue_count_read',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    roundCount: wgslResource({
+        name: 'refraction_round_count_read',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    current: wgslResource({
+        name: 'refraction_measure',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'refractionMeasure', lag: 0 },
+    }),
+    previous: wgslResource({
+        name: 'refraction_measure_previous',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'refractionMeasure', lag: 1 },
+    }),
+    decision: wgslResource({
+        name: 'refraction_decision',
+        binding: { storage: 'read_write' },
+        type: { schema: RefractionDecisionSchema, array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+});
+
+/** As medidas do traçado na janela da série e as decisões que saem delas (os blocos, as rodadas, os tamanhos). */
+export const refractionMeasure = wgslModule({
+    name: 'refraction_measure_kernel',
+    source: refractionMeasureSource,
+    requires: [
+        NONE.module,
+        sharedConstant('REFRACTION_MEASURE_WINDOW', REFRACTION_MEASURE_WINDOW, 'u32').module,
+        refractionMeasureResources.params,
+        refractionMeasureResources.queueCount,
+        refractionMeasureResources.roundCount,
+        refractionMeasureResources.current,
+        refractionMeasureResources.previous,
+        refractionMeasureResources.decision,
     ],
 });
 
@@ -413,6 +615,7 @@ export const refractionHistory = wgslModule({
     name: 'refraction_history',
     source: refractionHistorySource,
     requires: [
+        activeCameraResource,
         xformAffine,
         cameraSpace,
         viewSpace,
@@ -437,6 +640,7 @@ export const refractionDenoiseSource = wgslModule({
     name: 'refraction_denoise_source',
     source: refractionDenoiseSourceSource,
     requires: [
+        activeCameraResource,
         REFRACTION_REQUEST_VALID.module,
         REFRACTION_REQUEST_REFLECT.module,
         refractionHistory,
@@ -469,6 +673,7 @@ function volumeRequestModule(multisampled: boolean): WgslModule {
         name: multisampled ? 'refraction_volume_request_ms' : 'refraction_volume_request',
         source: refractionVolumeRequestSource,
         requires: [
+            activeCameraResource,
             NONE.module,
             REFRACTION_MAX_MEDIA.module,
             R.frame,
@@ -499,6 +704,7 @@ function volumeMeshModule(multisampled: boolean): WgslModule {
         name: multisampled ? 'refraction_volume_mesh_ms' : 'refraction_volume_mesh',
         source: refractionVolumeMeshSource,
         requires: [
+            activeCameraResource,
             refractionParamsResource,
             camerasResource,
             REFRACTION_REQUEST_VALID.module,
@@ -514,6 +720,7 @@ export const refractionComposite = wgslModule({
     name: 'refraction_composite',
     source: refractionCompositeSource,
     requires: [
+        activeCameraResource,
         refractionScreen,
         REFRACTION_REQUEST_VALID.module,
         REFRACTION_REQUEST_REFLECT.module,
@@ -566,6 +773,7 @@ export const refractionMotion = wgslModule({
     name: 'refraction_motion',
     source: refractionMotionSource,
     requires: [
+        activeCameraResource,
         cameraSpace,
         refractionScreen,
         REFRACTION_REQUEST_VALID.module,
@@ -577,5 +785,6 @@ export const refractionMotion = wgslModule({
         R.request,
         R.hit,
         R.hitPrevious,
+        lightStateRead,
     ],
 });

@@ -22,7 +22,7 @@ fn surface_eval_main(
     let sv = f32(iv) / f32(max(nv - 1u, 1u));
     let u = mix(surface_params.u0, surface_params.u1, su);
     let v = mix(surface_params.v0, surface_params.v1, sv);
-    let time = surface_params.time;
+    let time = time.simulated;
     let data = surface_fn_params(surface_params.record_slot);
     let o = i;
     let prev = vec3f(surface_vertices[o].nx, surface_vertices[o].ny, surface_vertices[o].nz);

@@ -20,13 +20,14 @@ fn predict_main(
 
     // 1. Integra gravidade → velocidade (a conta de antes, intacta) e os campos, num termo à parte só quando não são
     // zero — sem campos, a mesma trajetória bit a bit (spec 009).
-    var vel = particles[i].vel.xyz + params.gravity * params.dt;
+    let dt = time_substep_dt(params.substeps);
+    var vel = particles[i].vel.xyz + params.gravity * dt;
     let body = FieldBody(inv_mass, params.field_density, 0.0, 0.0);
-    let field = field_accel(particles[i].pos.xyz, particles[i].vel.xyz, params.field_time, body);
-    if (any(field != vec3f(0.0))) { vel += field * params.dt; }
+    let field = field_accel(particles[i].pos.xyz, particles[i].vel.xyz, time_substep(params.iteration, params.substeps), body);
+    if (any(field != vec3f(0.0))) { vel += field * dt; }
 
     // 2. Predição de posição (replica SoftBodyPredictStage)
-    let pred = particles[i].pos.xyz + vel * params.dt;
+    let pred = particles[i].pos.xyz + vel * dt;
 
     particles[i].vel  = vec4f(vel,  particles[i].vel.w);
     particles[i].pred = vec4f(pred, particles[i].pred.w);

@@ -40,33 +40,52 @@ describe('SPHFlow — avanço governado pelo Time (slots)', () => {
             Array.from({ length: 4 }, () => ['NS.find', 'SPHFlow.density']).flat(),
         );
         const integrate = passes.filter((p) => p.label === 'SPHFlow.integrate');
-        // Grupos por frequência (spec 031): `stage` (pool, vizinhança) e `draw` (parâmetros, único dinâmico).
-        expect(integrate.map((p) => p.offsets[1]?.[0])).toEqual([
+        // Grupos por frequência (spec 031): `frame` (o relógio), `stage` (pool, vizinhança) e `draw` (parâmetros, único
+        // dinâmico).
+        expect(integrate.map((p) => p.offsets[2]?.[0])).toEqual([
             0,
             REGION,
             2 * REGION,
             3 * REGION,
         ]);
-        expect(integrate.every((p) => p.offsets.length === 2 && p.offsets[0] === undefined)).toBe(
-            true,
-        );
+        expect(
+            integrate.every(
+                (p) =>
+                    p.offsets.length === 3 && p.offsets.slice(0, 2).every((o) => o === undefined),
+            ),
+        ).toBe(true);
     });
 
-    it('dt e dt_frame por região, uma escrita de parâmetros por quadro', async () => {
+    it('os parâmetros por evento: cada região leva os substeps e a iteração dela; o quadro seguinte não escreve nada', async () => {
         const { step, writes } = await setup(2);
+        const params = () =>
+            writes.filter((w) =>
+                (w.spec as { discriminator: string }).discriminator.includes('sph_params:'),
+            );
         writes.length = 0;
         step(1 / 60);
-        const w = writes.filter((x) =>
-            (x.spec as { discriminator: string }).discriminator.includes('sph_params:'),
-        );
+        const w = params();
         expect(w).toHaveLength(1);
-        const f32 = new Float32Array(
-            w[0]!.bytes.buffer,
-            w[0]!.bytes.byteOffset,
-            w[0]!.bytes.byteLength / 4,
-        );
-        expect(f32[3]).toBeCloseTo(1 / 120, 7);
-        expect(f32[REGION / 4 + 10]).toBeCloseTo(1 / 60, 7);
+        const bytes = w[0]!.bytes;
+        const region = (i: number): Record<string, unknown> =>
+            SPHSimParamsSchema.unpack(
+                bytes.buffer.slice(bytes.byteOffset + i * REGION) as ArrayBuffer,
+                0,
+            );
+        // As regiões de todas as iterações que um quadro pode ter (o teto de passos do relógio × os substeps): a
+        // duração do substep e o tempo dos campos saem do relógio da cena no kernel (`step_clock.wgsl`).
+        const substeps = region(0).substeps as number;
+        expect(substeps).toBeGreaterThanOrEqual(2);
+        const iterations = Math.ceil(bytes.byteLength / REGION);
+        expect(iterations).toBe(4 * substeps);
+        for (let i = 0; i < iterations; i++) {
+            expect(region(i).substeps).toBe(substeps);
+            expect(region(i).iteration).toBe(i);
+        }
+        writes.length = 0;
+        step(1 / 60);
+        step(3 / 60);
+        expect(params()).toHaveLength(0);
     });
 
     it('steps = 0 não grava passes; mais passos no quadro não criam nada na gravação', async () => {

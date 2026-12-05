@@ -5,6 +5,7 @@ import { Light } from './Light';
 import { RenderableSchema, RenderInstanceSchema } from './Renderable';
 import { ShadowMap } from './ShadowMap';
 import { Transform } from './Transform';
+import { Time } from '../../scene/time/Time';
 
 // Recursos de cena compartilhados (spec 031, R1): cada um declarado uma vez e requerido pelos módulos que o usam. O
 // fornecedor é o pool da C2 com a chave do schema.
@@ -96,6 +97,30 @@ export const camerasResource = poolArenaReader({
     arena: 'gpu',
 });
 
+/**
+ * A câmera ativa da cena (uniform `CameraView`, resolver `Camera.view`): `cameras[active_camera.slot]` são as matrizes
+ * dela. O único lugar de onde um shader tira a câmera ativa (spec 042); o estágio da câmera o escreve por evento.
+ */
+export const activeCameraResource = wgslResource({
+    name: 'active_camera',
+    binding: { uniform: true },
+    type: { schema: Camera.viewSchema },
+    frequency: 'frame',
+    provider: { consumer: 'Camera.view' },
+});
+
+/**
+ * O relógio da cena (uniform `Time`, resolver `Time`): o quadro (`time.frame`), o tempo simulado
+ * (`time.simulated`), a duração do quadro e os passos da física. O relógio único dos shaders (spec 042).
+ */
+export const timeResource = wgslResource({
+    name: 'time',
+    binding: { uniform: true },
+    type: { schema: Time.schema },
+    frequency: 'frame',
+    provider: { consumer: Time.schema.name },
+});
+
 /** Luzes (pool `Light`), leitura. */
 export const lightsResource = poolArenaReader({
     name: 'lights',
@@ -134,15 +159,28 @@ export const instancesResource = poolArenaReader({
 });
 
 /**
- * O atlas único dos mapas de sombra virtuais da cena (resolver `ShadowAtlas.atlas`, registrado pelos elementos; spec
+ * O atlas único dos mapas de sombra virtuais da cena (resolver `LightViewAtlas.atlas`, registrado pelos elementos; spec
  * 013): as tabelas de páginas das vistas (uma faixa por vista, a partir de `ShadowMatrix.tableBase`) e as páginas
  * físicas depois (as profundidades em bits de `f32`, a partir de `ShadowMatrix.pagesBase`). Uma ligação só, qualquer que
  * seja o número de luzes com sombra. Lido pelas contribuições de sombra (`light_visibility`, `light_thickness`).
  */
-export const shadowAtlasResource = wgslResource({
-    name: 'shadow_atlas',
+export const lightViewAtlasResource = wgslResource({
+    name: 'light_view_atlas',
     binding: { storage: 'read' },
     type: { wgsl: 'u32', array: true },
     frequency: 'frame',
-    provider: { consumer: 'ShadowAtlas.atlas' },
+    provider: { consumer: 'LightViewAtlas.atlas' },
+});
+
+/**
+ * Os pedidos de páginas do atlas das sombras (resolver `LightViewAtlas.requests`: a fatia de agora da série, spec 037),
+ * escrita atômica: uma faixa por vista a partir de `ShadowMatrix.requestBase`, duas palavras por página virtual. Quem
+ * vai ler a sombra de um ponto pede as páginas dele (`shadow_virtual_request`; spec 042, T086).
+ */
+export const shadowRequestsResource = wgslResource({
+    name: 'shadow_requests',
+    binding: { storage: 'read_write' },
+    type: { wgsl: 'atomic<u32>', array: true },
+    frequency: 'frame',
+    provider: { consumer: 'LightViewAtlas.requests' },
 });

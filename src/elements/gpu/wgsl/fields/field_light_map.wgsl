@@ -1,5 +1,5 @@
-// O mapa da luz pela água (spec 039 refeita): por luz direcional do pool (até `fluid_field.lights.z`, na ordem dos
-// slots), um texel por raio paralelo à luz sobre a projeção da caixa do campo no plano dela, numa grade de
+// O mapa da luz pela água (spec 039 refeita): por luz direcional que o atlas das vistas da luz deu à vista do campo (até `fluid_field.lights.z`,
+// `field_light_slot`), um texel por raio paralelo à luz sobre a projeção da caixa do campo no plano dela, numa grade de
 // `fluid_field.lights.y`² texels. Cada texel marcha o campo uma vez por quadro e guarda as duas primeiras camadas de
 // água no raio (a entrada e a saída de cada uma, em distância desde o plano da luz), a fração que a primeira superfície
 // transmite (Fresnel, o índice do corpo) e os corpos — `light_transmission` lê o mapa em vez de marchar em cada ponto
