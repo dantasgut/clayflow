@@ -10,6 +10,7 @@ import {
     type FlowTransitions,
 } from './FlowTransitions';
 import type { SlotMap } from './slots';
+import type { FrameAccess } from './frameAccess';
 
 /**
  * Ciclo de vida de um Flow, gerido pela Camada 2:
@@ -82,6 +83,12 @@ export abstract class Flow<TSlots extends SlotMap = SlotMap, S extends string = 
      * Flow recebe como evento.
      */
     readonly listens: readonly Listened[] = [];
+    /**
+     * O que o estágio lê e escreve sem slot nem recurso de shader (spec 043): os pedidos diretos ao diretório de
+     * recursos, declarados com `use.*`. A ordem do quadro sai dos acessos de todos os estágios — os que os shaders dos
+     * pipelines ligam (derivados pela C2), os dos slots (com a direção deles) e estes.
+     */
+    readonly uses: readonly FrameAccess[] = [];
     /** Estado inicial do algoritmo. */
     protected abstract readonly initialState: S;
     /** Tabela de transições (estado × evento). */

@@ -99,7 +99,7 @@ src/scene/flows/
 ├── FlowBinding.ts           # `ctx.idle()`, `fresh` nos slots resolvidos
 ├── FlowRegistry.ts          # a prioridade só escolhe o vencedor do `bodyType`; a ordem vem do grafo
 ├── Phase.ts                 # as fases como rótulos
-└── __tests__/FrameGraph.test.ts
+└── (testes em src/scene/__tests__/: FrameGraph.test.ts, slotDirection.test.ts)
 
 src/scene/systems/
 ├── ExecutionSystem.ts       # grava pela lista do grafo

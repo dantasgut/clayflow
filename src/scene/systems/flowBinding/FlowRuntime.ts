@@ -56,6 +56,14 @@ import type { ResourceDirectory } from '../../contracts/ResourceDirectory';
 import { EntityGroups, type GroupMember, type InstanceListHost } from './EntityGroups';
 import type { PendingWork } from '../../events/EventMap';
 import { PipelineState } from './PipelineState';
+import { deriveFlowAccesses } from './flowAccesses';
+import {
+    descriptorDatum,
+    poolDatum,
+    type FrameAccess,
+    type FrameDatum,
+} from '../../flows/frameAccess';
+import type { WgslResourceDeclaration } from '../../shaders/WgslResource';
 import type { ScenePoints } from './ScenePoints';
 import { normalizeSource } from './sources';
 import { boundChannelOf, channelSourceOf } from './channelBinding';
@@ -416,6 +424,49 @@ export class FlowRuntime {
     private channelsMoved(): boolean {
         for (const [channel, epoch] of this.channelEpochs) if (channel.epoch !== epoch) return true;
         return false;
+    }
+
+    /**
+     * O que o Flow lê e escreve (spec 043): dos recursos que os shaders dos pipelines preparados ligam, dos slots com a
+     * direção deles e de `Flow.uses` (`deriveFlowAccesses`). Muda só quando um pipeline é preparado ou trocado, ou
+     * quando o conjunto de entidades de que o Flow é dono ganha a primeira entidade — a C2 a consulta ao refazer o
+     * grafo do quadro, nunca por quadro.
+     */
+    accessesOf(): FrameAccess[] {
+        const resources: WgslResourceDeclaration[] = [];
+        for (const state of this.pipelineStates.values()) {
+            for (const group of state.layout.groups) {
+                for (const entry of group.entries) resources.push(entry.declared.resource);
+            }
+        }
+        return deriveFlowAccesses({
+            type: this.flow.type,
+            ...(this.options.bodyType !== undefined ? { bodyType: this.options.bodyType } : {}),
+            slots: this.flow.slots,
+            uses: this.flow.uses,
+            resources,
+            consumerDatum: (name) => this.host.consumers.get(name)?.datum,
+            ownedDatum: (type, descId) => this.ownedDatum(type, descId),
+        });
+    }
+
+    /**
+     * O dado do descritor `descId` de um Resource da classe `type` nas entidades do Flow: o pool, quando o descritor
+     * vive em pool; senão o descritor, pelo schema da classe. Sem nenhuma entidade no conjunto ainda, nenhum dado (o
+     * Flow não escreve nada).
+     */
+    private ownedDatum(type: ResourceType, descId: string): FrameDatum | undefined {
+        for (const set of this.entitySets.values()) {
+            for (const entry of set.values()) {
+                const resource = entry.resources.find((r) => r instanceof type);
+                if (resource === undefined) continue;
+                const poolKey = this.host.resources.poolKeyOf(resource, descId);
+                if (poolKey !== undefined) return poolDatum(poolKey);
+                const schema = (resource.constructor as { schema?: Schema }).schema;
+                return schema === undefined ? undefined : descriptorDatum(schema.name, descId);
+            }
+        }
+        return undefined;
     }
 
     /** Quadro prestes a ser gravado: entrega `framePrepare` ao Flow pronto que declara o evento. */

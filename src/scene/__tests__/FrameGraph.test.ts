@@ -1,0 +1,258 @@
+import { describe, expect, it } from 'vitest';
+import {
+    buildFrameGraph,
+    FrameGraphError,
+    frameNodeName,
+    type FrameNode,
+} from '../flows/FrameGraph';
+import { frameAccess, use, type FrameAccess } from '../flows/frameAccess';
+import type { Phase } from '../flows/Phase';
+import { StructSchema } from '../descriptors/StructSchema';
+
+const node = (
+    type: string,
+    phase: Phase,
+    accesses: readonly FrameAccess[],
+    bodyType?: string,
+): FrameNode => ({
+    type,
+    phase,
+    accesses,
+    ...(bodyType === undefined ? {} : { bodyType }),
+});
+
+const read = (pool: string, lag = 0): FrameAccess => use.pool(pool, { lag });
+const write = (pool: string, after: readonly string[] = []): FrameAccess =>
+    use.pool(pool, { access: 'write', after });
+const readWrite = (pool: string, after: readonly string[] = []): FrameAccess =>
+    use.pool(pool, { access: 'readWrite', after });
+
+const types = (nodes: readonly FrameNode[]): string[] => nodes.map(frameNodeName);
+
+/** Todas as ordens de entrada de uma lista pequena. */
+function permutations<T>(items: readonly T[]): T[][] {
+    if (items.length <= 1) return [[...items]];
+    return items.flatMap((item, i) =>
+        permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest]),
+    );
+}
+
+describe('frameAccess (spec 043)', () => {
+    it('monta as chaves dos dados e os padrões', () => {
+        // Arrange
+        const schema = new StructSchema('Alvos', {});
+
+        // Act
+        const pool = use.pool('Transform');
+        const descriptor = use.descriptor(schema, 'color', { access: 'write' });
+        const work = use.work('forward', 'hzb', { lag: 1 });
+
+        // Assert
+        expect(pool).toEqual({
+            datum: 'pool:Transform',
+            access: 'read',
+            lag: 0,
+            after: [],
+            scope: 'all',
+            source: 'uses',
+        });
+        expect(descriptor.datum).toBe('desc:Alvos.color');
+        expect(descriptor.access).toBe('write');
+        expect(work.datum).toBe('work:forward.hzb');
+        expect(work.lag).toBe(1);
+    });
+
+    it("recusa 'after' sem escrita e atraso inválido", () => {
+        expect(() => use.pool('A', { after: ['x'] })).toThrow(/'after' sem escrever/);
+        expect(() => frameAccess('pool:A', { lag: -1 }, 'slot')).toThrow(/atraso inválido/);
+        expect(() => frameAccess('pool:A', { lag: 0.5 }, 'slot')).toThrow(/atraso inválido/);
+    });
+});
+
+describe('buildFrameGraph (spec 043)', () => {
+    it('põe quem escreve um dado antes de quem o lê no mesmo quadro', () => {
+        // Arrange: o leitor numa fase anterior à do escritor — a ordem tem de sair do dado, não da fase.
+        const reader = node('leitor', 'physics', [read('A')]);
+        const writer = node('escritor', 'forward', [write('A')]);
+
+        // Act
+        const graph = buildFrameGraph([reader, writer]);
+
+        // Assert
+        expect(types(graph.order)).toEqual(['escritor', 'leitor']);
+        expect(graph.edges).toEqual([{ from: writer, to: reader, datum: 'pool:A' }]);
+    });
+
+    it('não cria dependência para a leitura de um quadro anterior', () => {
+        // Arrange: cada um lê do quadro anterior o que o outro escreve — sem atraso seria um ciclo.
+        const a = node('a', 'forward', [write('A'), read('B', 1)]);
+        const b = node('b', 'shadow', [write('B'), read('A', 1)]);
+
+        // Act
+        const graph = buildFrameGraph([a, b]);
+
+        // Assert
+        expect(graph.edges).toEqual([]);
+        expect(types(graph.order)).toEqual(['b', 'a']);
+    });
+
+    it('recusa um ciclo nomeando os estágios e os dados', () => {
+        // Arrange
+        const a = node('a', 'forward', [write('A'), read('B')]);
+        const b = node('b', 'forward', [write('B'), read('A')]);
+
+        // Act
+        let error: unknown;
+        try {
+            buildFrameGraph([a, b]);
+        } catch (e) {
+            error = e;
+        }
+
+        // Assert
+        expect(error).toBeInstanceOf(FrameGraphError);
+        const e = error as FrameGraphError;
+        expect(e.code).toBe('cycle');
+        expect([...e.flows].sort()).toEqual(['a', 'b']);
+        expect([...e.data].sort()).toEqual(['pool:A', 'pool:B']);
+        expect(e.message).toContain("'a'");
+        expect(e.message).toContain("'pool:B'");
+    });
+
+    it('recusa dois escritores do mesmo dado sem sequência declarada', () => {
+        // Arrange
+        const a = node('desenho', 'forward', [write('cor')]);
+        const b = node('ceu', 'forward', [readWrite('cor')]);
+
+        // Act + Assert
+        expect(() => buildFrameGraph([a, b])).toThrow(FrameGraphError);
+        try {
+            buildFrameGraph([a, b]);
+        } catch (e) {
+            const error = e as FrameGraphError;
+            expect(error.code).toBe('unordered-writers');
+            expect([...error.flows].sort()).toEqual(['ceu', 'desenho']);
+            expect(error.data).toEqual(['pool:cor']);
+        }
+    });
+
+    it("ordena os escritores do mesmo dado pelo 'after' e o leitor depois de todos", () => {
+        // Arrange: a cadeia dos alvos do quadro — o desenho, as partículas por cima, o céu por cima, e o pós lendo.
+        const post = node('pos', 'post', [read('cor')]);
+        const sky = node('ceu', 'forward', [readWrite('cor', ['particulas'])]);
+        const particles = node('particulas', 'forward', [readWrite('cor', ['desenho'])]);
+        const forward = node('desenho', 'forward', [write('cor')]);
+
+        // Act
+        const graph = buildFrameGraph([post, sky, particles, forward]);
+
+        // Assert: `ceu` vem antes de `desenho` no desempate por nome; a cadeia é que o põe por último.
+        expect(types(graph.order)).toEqual(['desenho', 'particulas', 'ceu', 'pos']);
+    });
+
+    it('aceita zerar, escrever e ler o mesmo dado no quadro pela cadeia', () => {
+        // Arrange: os pedidos de páginas — um estágio zera, outro preenche, um terceiro lê.
+        const clear = node('zera', 'shadow', [write('pedidos')]);
+        const fill = node('preenche', 'forward', [readWrite('pedidos', ['zera'])]);
+        const consume = node('consome', 'physics', [read('pedidos')]);
+
+        // Act
+        const graph = buildFrameGraph([consume, fill, clear]);
+
+        // Assert
+        expect(types(graph.order)).toEqual(['zera', 'preenche', 'consome']);
+    });
+
+    it('não pede sequência entre escritores de partes do dado', () => {
+        // Arrange: dois solvers escrevem as poses dos corpos deles; a composição das transformações lê todas.
+        const lcp = node(
+            'solver',
+            'physics',
+            [use.pool('Transform', { access: 'write', scope: 'bodies' })],
+            'LCP',
+        );
+        const xpbd = node(
+            'solver',
+            'physics',
+            [use.pool('Transform', { access: 'write', scope: 'bodies' })],
+            'XPBD',
+        );
+        const compose = node('transform', 'transform', [read('Transform')]);
+
+        // Act
+        const graph = buildFrameGraph([compose, xpbd, lcp]);
+
+        // Assert
+        expect(types(graph.order)).toEqual(['solver[LCP]', 'solver[XPBD]', 'transform']);
+    });
+
+    it('pede sequência entre um escritor do dado inteiro e um de parte dele', () => {
+        // Arrange
+        const whole = node('tudo', 'physics', [write('Transform')]);
+        const part = node('parte', 'physics', [
+            use.pool('Transform', { access: 'write', scope: 'entities' }),
+        ]);
+
+        // Act + Assert
+        expect(() => buildFrameGraph([whole, part])).toThrow(/sem dizer a sequência/);
+    });
+
+    it('dá a mesma ordem para qualquer ordem de entrada', () => {
+        // Arrange: uma dependência, e três estágios sem relação com ela nem entre si.
+        const nodes = [
+            node('b', 'forward', [read('A')]),
+            node('a', 'forward', [write('A')]),
+            node('z', 'physics', []),
+            node('m', 'post', []),
+            node('solver', 'physics', [], 'B'),
+            node('solver', 'physics', [], 'A'),
+        ];
+        const expected = ['solver[A]', 'solver[B]', 'z', 'a', 'b', 'm'];
+
+        // Act + Assert
+        for (const p of permutations(nodes)) {
+            expect(types(buildFrameGraph(p).order)).toEqual(expected);
+        }
+    });
+
+    it('conta o acesso mais forte quando o estágio declara o mesmo dado mais de uma vez', () => {
+        // Arrange: o shader liga o dado para leitura e o slot diz que o estágio o escreve.
+        const both = node('ambos', 'forward', [
+            frameAccess('pool:A', {}, 'shader'),
+            frameAccess('pool:A', { access: 'write' }, 'slot'),
+        ]);
+        const reader = node('leitor', 'physics', [read('A')]);
+
+        // Act
+        const graph = buildFrameGraph([reader, both]);
+
+        // Assert
+        expect(types(graph.order)).toEqual(['ambos', 'leitor']);
+    });
+
+    it('avisa a leitura de um dado que só a GPU escreve e que ninguém presente escreve', () => {
+        // Arrange
+        const reader = node('leitor', 'forward', [read('radiancia'), read('Transform')]);
+
+        // Act
+        const graph = buildFrameGraph([reader], new Set(['pool:radiancia']));
+
+        // Assert: `Transform` vem da CPU e não é falta.
+        expect(graph.missing).toEqual([{ reader, datum: 'pool:radiancia' }]);
+    });
+
+    it("liga o 'after' a todos os estágios do tipo nomeado e ignora o tipo ausente", () => {
+        // Arrange
+        const a = node('solver', 'physics', [write('X')], 'A');
+        const b = node('solver', 'physics', [readWrite('X', ['solver', 'ausente'])], 'B');
+        const last = node('depois', 'physics', [readWrite('X', ['solver'])]);
+
+        // Act + Assert: `b` nomeia o próprio tipo (vale para `a`), mas `a` e `b` continuam sem ordem entre si do lado
+        // de `a` → comparáveis por `b` vir depois de `a`.
+        expect(types(buildFrameGraph([last, b, a]).order)).toEqual([
+            'solver[A]',
+            'solver[B]',
+            'depois',
+        ]);
+    });
+});

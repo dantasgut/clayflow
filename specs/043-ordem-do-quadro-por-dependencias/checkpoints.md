@@ -115,3 +115,49 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 
 - A fase 2: o dado e o acesso (`frameAccess.ts`), o grafo puro (`FrameGraph.ts`) com os testes, a direção nos slots e
   a derivação dos acessos pelos recursos dos pipelines.
+
+## 2026-12-05 — fase 2: o dado, o acesso e o grafo puro
+
+**Feito** (nada disto muda o quadro ainda)
+
+- `src/scene/flows/frameAccess.ts`: o dado do quadro (`pool:`, `desc:`, `work:`), o acesso (direção, atraso, `after`,
+  alcance, origem) e `use.*` para o que o estágio declara à mão.
+- `src/scene/flows/FrameGraph.ts`: `buildFrameGraph` — as arestas do escritor para o leitor, a cadeia entre escritores
+  por `after`, a ordenação com desempate fixo (fase, `type`, `bodyType`), os erros `cycle` e `unordered-writers`
+  nomeando os estágios e os dados, e a lista das leituras sem escritor.
+- `src/scene/flows/slots.ts`: a direção nos slots (`access`, `after`; `descriptors` nos de Resource; `after` no alvo).
+  `Flow.uses`.
+- `src/scene/systems/flowBinding/flowAccesses.ts` e `FlowRuntime.accessesOf()`: a derivação dos acessos pelos recursos
+  dos shaders, pelos slots e por `uses`. Os consumidores (`SingletonResolver`, `PoolResolver`, `TextureResolver`)
+  passam a dizer qual dado fornecem.
+- Testes: 14 do grafo e dos acessos, 5 da direção dos slots, 8 da derivação.
+
+**Decidido**
+
+- Sem `access`, o slot não afirma nada: vale o que a ligação do shader indica. Com `access: 'read'` explícito, o
+  estágio afirma que só lê — é o que corrige um dado ligado como leitura e escrita. (A primeira versão tratava a
+  leitura explícita como ausência; um teste da derivação mostrou o furo.)
+- Escritores de partes de um dado (os corpos de um `bodyType`, as entidades de que o estágio é dono) não precisam de
+  sequência entre si; um escritor do dado inteiro e um de parte, sim.
+- O `after` nomeia o `type` de quem escreve antes; um `type` ausente da cena é ignorado.
+
+**Tentado e refeito**
+
+- A derivação nasceu como uma função só (complexidade 56 no lint); foi reescrita em oito funções pequenas, com os
+  mesmos testes.
+
+**Medido**
+
+- Os portões: 2582 testes, lint sem erros, formato, dependências circulares, código morto e cobertura de documentação
+  passam.
+
+**Em aberto para a fase 4**
+
+- A chave do dado de um descritor por entidade que não vive em pool (os vértices de cada geometria): hoje sai do
+  schema da classe do Resource, e classes de geometria diferentes dariam chaves diferentes para o mesmo papel. A
+  escolha fica para quando os leitores (a estrutura de raios, o desenho) forem declarados.
+
+**A seguir**
+
+- A fase 3: a C2 monta o grafo dos estágios prontos em paralelo com a ordem de hoje e lista as diferenças e os acessos
+  não declarados, sem mudar a gravação.

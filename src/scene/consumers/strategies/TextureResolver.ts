@@ -2,6 +2,7 @@ import type { Resource } from '../../contracts/Resource';
 import type { Schema } from '../../descriptors/Schema';
 import type { ConsumerResolver, ResolveContext } from '../ConsumerResolver';
 import type { ResolvedSource } from '../ResolvedSource';
+import { descriptorDatum, type FrameDatum } from '../../flows/frameAccess';
 import { firstResourceOf } from './firstResourceOf';
 import { sourceOfDescriptor } from './sourceOfDescriptor';
 
@@ -27,6 +28,11 @@ export class TextureResolver implements ConsumerResolver {
         private readonly descId: string,
         private readonly select?: (resource: Resource) => boolean,
     ) {}
+
+    /** O dado do quadro: o descritor de textura do Resource (spec 043). */
+    get datum(): FrameDatum {
+        return descriptorDatum(this.schema.name, this.descId);
+    }
 
     resolve(ctx: ResolveContext): ResolvedSource | undefined {
         const resource = firstResourceOf(ctx.world, this.schema, this.descId, this.select);

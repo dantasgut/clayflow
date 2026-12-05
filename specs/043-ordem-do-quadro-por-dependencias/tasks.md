@@ -36,30 +36,30 @@ ramo, entrada datada em `checkpoints.md`, envio do ramo.
 
 **⚠️ Bloqueia todas as histórias.** Nada aqui muda o quadro.
 
-- [ ] T005 Criar `src/scene/flows/frameAccess.ts`: `FrameDatum` (as chaves `pool:`, `desc:`, `work:`), `FrameAccess`
+- [x] T005 Criar `src/scene/flows/frameAccess.ts`: `FrameDatum` (as chaves `pool:`, `desc:`, `work:`), `FrameAccess`
       (dado, acesso, atraso, `after`, escopo, origem) e os construtores `use.pool`, `use.descriptor`, `use.work`;
       exportar em `src/scene/flows/index.ts`
-- [ ] T006 [P] Teste de `frameAccess` em `src/scene/flows/__tests__/frameAccess.test.ts`: as chaves, os padrões e a
+- [x] T006 [P] Teste de `frameAccess` em `src/scene/__tests__/FrameGraph.test.ts` (junto do grafo): as chaves, os padrões e a
       recusa de `after` sem escrita
-- [ ] T007 Criar `src/scene/flows/FrameGraph.ts`: nós, arestas do escritor para o leitor com atraso 0, a cadeia por
+- [x] T007 Criar `src/scene/flows/FrameGraph.ts`: nós, arestas do escritor para o leitor com atraso 0, a cadeia por
       `after`, a ordenação topológica com o desempate fixo (rótulo de fase, `type`, `bodyType`), a marca `idle`, o
       `epoch`, e os erros `FrameGraphError` (`cycle`, `unordered-writers`) nomeando os Flows e o dado — puro, sem GPU
-- [ ] T008 [P] Teste de `FrameGraph` em `src/scene/flows/__tests__/FrameGraph.test.ts`: a ordem, o ciclo com a
+- [x] T008 [P] Teste de `FrameGraph` em `src/scene/__tests__/FrameGraph.test.ts`: a ordem, o ciclo com a
       mensagem, dois escritores sem `after`, dois escritores de escopos disjuntos sem erro, a leitura com atraso ≥ 1
       sem aresta, zerar → escrever → ler pela cadeia de `after`, o desempate independente da ordem de inserção, o nó
       `idle`
-- [ ] T009 Acrescentar a direção aos slots em `src/scene/flows/slots.ts`: a opção `access` (`read` por padrão) e
+- [x] T009 Acrescentar a direção aos slots em `src/scene/flows/slots.ts`: a opção `access` (`read` por padrão) e
       `after` em `pool`, `pools`, `bodies`, `singleton`, `texture`, `channel`, `poolChannel` e `work`; `target` como
       escrita, com `after` opcional; `entities.owns` como escrita de escopo `entities`; teste em
-      `src/scene/flows/__tests__/slots.test.ts`
-- [ ] T010 Acrescentar `uses: readonly FrameAccess[]` (padrão vazio) em `src/scene/flows/Flow.ts`, com o JSDoc
-- [ ] T011 Derivar os acessos de um Flow em `src/scene/systems/flowBinding/FlowRuntime.ts`: dos recursos WGSL que os
+      `src/scene/__tests__/slotDirection.test.ts`
+- [x] T010 Acrescentar `uses: readonly FrameAccess[]` (padrão vazio) em `src/scene/flows/Flow.ts`, com o JSDoc
+- [x] T011 Derivar os acessos de um Flow em `src/scene/systems/flowBinding/FlowRuntime.ts`: dos recursos WGSL que os
       pipelines dele requerem (o fornecedor `pool`, `consumer` e `slot` → o dado; a ligação → o acesso; `lag` → o
       atraso), dos slots e de `uses`, com a declaração do slot prevalecendo; expor `accessesOf()`; o nome do
       `consumer` resolvido para (schema, descritor) pelo registro de `src/elements/consumers.ts`
-- [ ] T012 [P] Teste da derivação em `src/scene/systems/flowBinding/__tests__/flowAccesses.test.ts`: um Flow de teste
+- [x] T012 [P] Teste da derivação em `src/scene/systems/flowBinding/__tests__/flowAccesses.test.ts`: um Flow de teste
       com um recurso por tipo de fornecedor e de ligação, um slot que corrige um `read_write` só lido, e um `uses`
-- [ ] T013 Ponto de controle da fase 2 em `checkpoints.md`; registro e envio
+- [x] T013 Ponto de controle da fase 2 em `checkpoints.md`; registro e envio
 
 ---
 

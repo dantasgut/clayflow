@@ -3,7 +3,7 @@
 ## A ordem dos estágios do motor
 
 ```bash
-npx vitest run src/scene/flows/__tests__/FrameGraph.test.ts        # o grafo puro: ordem, ciclo, dois escritores, lag
+npx vitest run src/scene/__tests__/FrameGraph.test.ts              # o grafo puro: ordem, ciclo, dois escritores, lag
 npx vitest run src/presentation/flows/__tests__/frameOrder.test.ts # os 47 contra a ordem guardada, com as diferenças justificadas
 ```
 

@@ -4,6 +4,23 @@ export { RenderFlow } from './RenderFlow';
 export type { RenderSlotMap } from './RenderFlow';
 export type { Phase } from './Phase';
 export { PHASE_ORDER } from './Phase';
+export { use, frameAccess, poolDatum, descriptorDatum, workDatum } from './frameAccess';
+export type {
+    FrameDatum,
+    FrameAccess,
+    FrameAccessMode,
+    FrameAccessScope,
+    FrameAccessSource,
+    FrameAccessOptions,
+} from './frameAccess';
+export { buildFrameGraph, frameNodeName, FrameGraphError } from './FrameGraph';
+export type {
+    FrameNode,
+    FrameEdge,
+    FrameMissing,
+    FrameGraph,
+    FrameGraphErrorCode,
+} from './FrameGraph';
 export { slot, RECORD_NONE } from './slots';
 export {
     FlowWork,
@@ -15,6 +32,7 @@ export {
 export type {
     SlotDeclaration,
     SlotMap,
+    SlotDirection,
     PoolSlot,
     BodiesSlot,
     PoolsSlot,

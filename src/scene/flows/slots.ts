@@ -11,9 +11,27 @@ import type { ChannelInfo } from '../contracts/ResourceDirectory';
 import type { Schema } from '../descriptors/Schema';
 import type { StructSchema } from '../descriptors/StructSchema';
 import type { EntityId } from '../world/EntityId';
+import type { FrameAccessMode } from './frameAccess';
 
 /** Classe de um Resource (reconhecida por `instanceof`, que sobrevive à minificação). */
 export type ResourceType<T extends Resource = Resource> = abstract new (...args: never[]) => T;
+
+/**
+ * O que o estágio faz com o dado de um slot (spec 043): a ordem do quadro sai disso. Sem `access`, vale o que a
+ * ligação do shader indica (e leitura, sem shader que ligue o dado). Quem escreve um dado que outro estágio também
+ * escreve no quadro diz de quem vem depois (`after`: os `type` deles).
+ */
+export interface SlotDirection {
+    /** A direção: lê, escreve, ou lê o que já estava e escreve por cima. */
+    readonly access?: FrameAccessMode;
+    /** Os `type` dos estágios que escrevem o mesmo dado antes deste. Só com escrita. */
+    readonly after?: readonly string[];
+    /**
+     * Num slot `singleton` ou `work`: os descritores do Resource a que `access` se aplica (os outros o estágio só lê).
+     * Obrigatório nesses slots quando `access` não é `read`.
+     */
+    readonly descriptors?: readonly string[];
+}
 
 /** Pool da C2 pela chave (`schema.name` ou `schema.name:algoritmo`). */
 export interface PoolSlot<O extends boolean = boolean> {
@@ -23,12 +41,16 @@ export interface PoolSlot<O extends boolean = boolean> {
     readonly poolKey: string;
     /** Opcional: o Flow fica pronto sem o pool (resolvido como `undefined`). */
     readonly optional: O;
+    /** O que o estágio faz com o dado (spec 043); sem isso, só lê. */
+    readonly direction?: SlotDirection;
 }
 
 /** O pool do `bodyType` da instância (registro com `bodyType`). Obrigatório. */
 export interface BodiesSlot {
     /** Tipo do slot. */
     readonly kind: 'bodies';
+    /** O que o estágio faz com o dado (spec 043); sem isso, só lê. */
+    readonly direction?: SlotDirection;
 }
 
 /** Conjunto de pools; cada um resolvido como o pool ou `undefined` (ainda vazio). Sempre resolvido. */
@@ -37,6 +59,8 @@ export interface PoolsSlot {
     readonly kind: 'pools';
     /** Chaves dos pools. */
     readonly poolKeys: readonly string[];
+    /** O que o estágio faz com o dado (spec 043); sem isso, só lê. */
+    readonly direction?: SlotDirection;
 }
 
 /** O primeiro Resource com `schema` que continua na cena (e passa em `select`). */
@@ -49,6 +73,8 @@ export interface SingletonSlot<O extends boolean = boolean> {
     readonly optional: O;
     /** Filtro do Resource (padrão: o primeiro com o schema). */
     readonly select?: (resource: Resource) => boolean;
+    /** O que o estágio faz com os descritores do Resource (spec 043); sem isso, só lê. */
+    readonly direction?: SlotDirection;
 }
 
 /**
@@ -138,6 +164,8 @@ export interface TextureSlot<O extends boolean = boolean> {
     readonly optional: O;
     /** Filtro do Resource (padrão: o primeiro com o schema). */
     readonly select?: (resource: Resource) => boolean;
+    /** O que o estágio faz com a textura (spec 043); sem isso, só lê. */
+    readonly direction?: SlotDirection;
 }
 
 /** Textura de um Resource: `schema` + `descId` do descritor de textura. */
@@ -166,6 +194,11 @@ export interface TargetSlot {
      * o passe desenha nela e resolve na `color`; sem ela, desenha direto na `color`.
      */
     readonly samples?: TextureRef;
+    /**
+     * Os `type` dos estágios que desenham no mesmo alvo antes deste (spec 043): o alvo é sempre escrita; quem desenha
+     * por cima do que outro desenhou diz de quem vem depois.
+     */
+    readonly after?: readonly string[];
 }
 
 /**
@@ -178,6 +211,8 @@ export interface WorkSlot<R extends Resource = Resource> {
     readonly kind: 'work';
     /** Fábrica do Resource de trabalho (chamada uma vez por instância do Flow). */
     readonly create: () => R;
+    /** O que o estágio faz com o dado (spec 043); sem isso, só lê. */
+    readonly direction?: SlotDirection;
 }
 
 /** Declaração de um slot (valor imutável criado por `slot.*`). */
@@ -252,6 +287,8 @@ export interface ChannelSlot<O extends boolean = boolean> {
     readonly optional: O;
     /** Filtro do Resource (padrão: o primeiro com o schema). */
     readonly select?: (resource: Resource) => boolean;
+    /** O que o estágio faz com o dado (spec 043); sem isso, só lê. */
+    readonly direction?: SlotDirection;
 }
 
 /**
@@ -375,6 +412,47 @@ export type BoundSlots<TSlots extends SlotMap> = {
 };
 
 /**
+ * A direção de um slot a partir das opções. Ausente sem `access`: vale então o que a ligação do shader indica. Com
+ * `access: 'read'` explícito, o estágio afirma que só lê — é o que corrige um dado ligado como leitura e escrita.
+ */
+function directionOf(opts: SlotDirection | undefined): { readonly direction?: SlotDirection } {
+    if (opts === undefined) return {};
+    const after = opts.after ?? [];
+    if (opts.access === undefined || opts.access === 'read') {
+        if (after.length > 0)
+            throw new Error("slot: 'after' sem escrita — declare access 'write' ou 'readWrite'.");
+        return opts.access === undefined ? {} : { direction: Object.freeze({ access: 'read' }) };
+    }
+    const access = opts.access;
+    return {
+        direction: Object.freeze({
+            access,
+            ...(after.length > 0 ? { after: Object.freeze([...after]) } : {}),
+            ...(opts.descriptors !== undefined
+                ? { descriptors: Object.freeze([...opts.descriptors]) }
+                : {}),
+        }),
+    };
+}
+
+/** A direção de um slot de Resource (`singleton`, `work`): a escrita diz quais descritores. */
+function resourceDirectionOf(
+    kind: string,
+    opts: SlotDirection | undefined,
+): { readonly direction?: SlotDirection } {
+    const out = directionOf(opts);
+    if (
+        out.direction !== undefined
+        && out.direction.access !== 'read'
+        && (out.direction.descriptors ?? []).length === 0
+    )
+        throw new Error(
+            `slot.${kind}: escrita sem 'descriptors' — diga quais descritores do Resource.`,
+        );
+    return out;
+}
+
+/**
  * Construtores de slots. Um slot é a declaração tipada de um dado que o Flow consome; a Camada 2 o resolve, o mantém
  * atualizado e o entrega ao `dispatch` (`bound.slots`). Slots obrigatórios não resolvidos mantêm o Flow pendente.
  */
@@ -382,28 +460,41 @@ export const slot = {
     /** Pool da C2 pela chave. */
     pool<O extends boolean = false>(
         poolKey: string,
-        opts?: { readonly optional?: O },
+        opts?: { readonly optional?: O } & SlotDirection,
     ): PoolSlot<O> {
-        return Object.freeze({ kind: 'pool', poolKey, optional: (opts?.optional ?? false) as O });
+        return Object.freeze({
+            kind: 'pool',
+            poolKey,
+            optional: (opts?.optional ?? false) as O,
+            ...directionOf(opts),
+        });
     },
     /** O pool de corpos do `bodyType` da instância. */
-    bodies(): BodiesSlot {
-        return Object.freeze({ kind: 'bodies' });
+    bodies(opts?: SlotDirection): BodiesSlot {
+        return Object.freeze({ kind: 'bodies', ...directionOf(opts) });
     },
     /** Conjunto de pools (ex.: colliders); pools ainda inexistentes resolvem como `undefined`. */
-    pools(poolKeys: readonly string[]): PoolsSlot {
-        return Object.freeze({ kind: 'pools', poolKeys: Object.freeze([...poolKeys]) });
+    pools(poolKeys: readonly string[], opts?: SlotDirection): PoolsSlot {
+        return Object.freeze({
+            kind: 'pools',
+            poolKeys: Object.freeze([...poolKeys]),
+            ...directionOf(opts),
+        });
     },
     /** O primeiro Resource com `schema` na cena (ex.: câmera ativa, `Time`). */
     singleton<O extends boolean = false>(
         schema: Schema,
-        opts?: { readonly optional?: O; readonly select?: (resource: Resource) => boolean },
+        opts?: {
+            readonly optional?: O;
+            readonly select?: (resource: Resource) => boolean;
+        } & SlotDirection,
     ): SingletonSlot<O> {
         return Object.freeze({
             kind: 'singleton',
             schema,
             optional: (opts?.optional ?? false) as O,
             ...(opts?.select !== undefined ? { select: opts.select } : {}),
+            ...resourceDirectionOf('singleton', opts),
         });
     },
     /**
@@ -429,7 +520,10 @@ export const slot = {
     texture<O extends boolean = false>(
         schema: Schema,
         descId: string,
-        opts?: { readonly optional?: O; readonly select?: (resource: Resource) => boolean },
+        opts?: {
+            readonly optional?: O;
+            readonly select?: (resource: Resource) => boolean;
+        } & SlotDirection,
     ): TextureSlot<O> {
         return Object.freeze({
             kind: 'texture',
@@ -437,6 +531,7 @@ export const slot = {
             descId,
             optional: (opts?.optional ?? false) as O,
             ...(opts?.select !== undefined ? { select: opts.select } : {}),
+            ...directionOf(opts),
         });
     },
     /**
@@ -446,7 +541,10 @@ export const slot = {
     channel<O extends boolean = false>(
         schema: Schema,
         descId: string,
-        opts?: { readonly optional?: O; readonly select?: (resource: Resource) => boolean },
+        opts?: {
+            readonly optional?: O;
+            readonly select?: (resource: Resource) => boolean;
+        } & SlotDirection,
     ): ChannelSlot<O> {
         return Object.freeze({
             kind: 'channel',
@@ -454,17 +552,19 @@ export const slot = {
             descId,
             optional: (opts?.optional ?? false) as O,
             ...(opts?.select !== undefined ? { select: opts.select } : {}),
+            ...directionOf(opts),
         });
     },
     /** Canal temporal do pool `poolKey` (descritor em pool com `history`; spec 037). */
     poolChannel<O extends boolean = false>(
         poolKey: string,
-        opts?: { readonly optional?: O },
+        opts?: { readonly optional?: O } & SlotDirection,
     ): ChannelSlot<O> {
         return Object.freeze({
             kind: 'channel',
             poolKey,
             optional: (opts?.optional ?? false) as O,
+            ...directionOf(opts),
         });
     },
     /**
@@ -478,6 +578,7 @@ export const slot = {
                   readonly color: 'canvas' | 'none' | TextureRef;
                   readonly depth?: TextureRef;
                   readonly samples?: TextureRef;
+                  readonly after?: readonly string[];
               },
     ): TargetSlot {
         if (target === 'canvas') return Object.freeze({ kind: 'target', color: 'canvas' });
@@ -486,6 +587,9 @@ export const slot = {
             color: target.color,
             ...(target.depth !== undefined ? { depth: target.depth } : {}),
             ...(target.samples !== undefined ? { samples: target.samples } : {}),
+            ...(target.after !== undefined && target.after.length > 0
+                ? { after: Object.freeze([...target.after]) }
+                : {}),
         });
     },
     /**
@@ -493,7 +597,7 @@ export const slot = {
      * entra no World com o Flow e sai com ele. Os descritores dele (regiões, capacidades por `reserve`, contadores
      * lidos por `read`) são o espaço de trabalho; o shader os lê com o fornecedor `{ slot: nome, descriptor }`.
      */
-    work<R extends Resource>(create: () => R): WorkSlot<R> {
-        return Object.freeze({ kind: 'work', create });
+    work<R extends Resource>(create: () => R, opts?: SlotDirection): WorkSlot<R> {
+        return Object.freeze({ kind: 'work', create, ...resourceDirectionOf('work', opts) });
     },
 } as const;
