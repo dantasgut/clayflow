@@ -66,3 +66,21 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 **A seguir**
 
 - As tarefas (`/speckit-tasks`) e a fase 1.
+
+## 2026-12-05 — as tarefas
+
+**Feito**
+
+- `tasks.md`: 65 tarefas nas 11 fases do plano, cada fase fechando com um ponto de controle.
+
+**Decidido**
+
+- A declaração dos 47 estágios é feita em seis grupos (a física, as transformações e a geometria, o céu e as nuvens, a
+  sombra e a luz, o desenho e os alvos do quadro, a refração), com o diagnóstico do grafo em paralelo dizendo o que
+  falta em cada um.
+- As histórias 6 e 7 têm o critério de decisão escrito na tarefa: a peça dos alvos temporários só com mais de 5 % de
+  ganho (T051); as vistas com um ponto de controle antes de construir (T055).
+
+**A seguir**
+
+- A fase 1: guardar a ordem atual dos estágios em fixture, listar os encaixes e medir o ponto de partida.
