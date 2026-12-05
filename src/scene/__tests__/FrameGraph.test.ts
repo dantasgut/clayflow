@@ -235,10 +235,26 @@ describe('buildFrameGraph (spec 043)', () => {
         const reader = node('leitor', 'forward', [read('radiancia'), read('Transform')]);
 
         // Act
-        const graph = buildFrameGraph([reader], new Set(['pool:radiancia']));
+        const graph = buildFrameGraph([reader], { gpuOnly: new Set(['pool:radiancia']) });
 
         // Assert: `Transform` vem da CPU e não é falta.
         expect(graph.missing).toEqual([{ reader, datum: 'pool:radiancia' }]);
+    });
+
+    it('no modo de diagnóstico junta todos os escritores sem sequência e ordena o resto', () => {
+        // Arrange
+        const a = node('desenho', 'forward', [write('cor'), write('movimento')]);
+        const b = node('ceu', 'forward', [readWrite('cor'), readWrite('movimento')]);
+        const post = node('pos', 'post', [read('cor')]);
+
+        // Act
+        const graph = buildFrameGraph([post, a, b], { collectConflicts: true });
+
+        // Assert
+        expect(
+            graph.conflicts.map((c) => `${c.writers.map(frameNodeName).join('+')} ${c.datum}`),
+        ).toEqual(['ceu+desenho pool:cor', 'ceu+desenho pool:movimento']);
+        expect(types(graph.order)).toEqual(['ceu', 'desenho', 'pos']);
     });
 
     it("liga o 'after' a todos os estágios do tipo nomeado e ignora o tipo ausente", () => {

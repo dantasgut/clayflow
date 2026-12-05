@@ -19,6 +19,8 @@ export type {
     FrameEdge,
     FrameMissing,
     FrameGraph,
+    FrameGraphOptions,
+    FrameConflict,
     FrameGraphErrorCode,
 } from './FrameGraph';
 export { slot, RECORD_NONE } from './slots';

@@ -1,4 +1,5 @@
 import type { EngineCore } from '../../core/contracts/index';
+import { watchDirectory, type DirectoryAccess } from './FlowDirectoryView';
 import type { ResourceDirectory } from '../contracts/ResourceDirectory';
 import type { EventBus, Unsubscribe } from '../events/EventBus';
 import type { World } from '../world/World';
@@ -52,6 +53,11 @@ export interface FlowAllocator {
     releaseFlow(flow: Flow): void;
     /** O pool já existe? */
     hasPool(poolKey: string): boolean;
+    /**
+     * O Flow pediu um dado ao diretório de recursos (spec 043): a C2 confere o pedido contra o que ele declarou que lê
+     * e escreve.
+     */
+    flowAccessed?(flow: Flow, access: DirectoryAccess): void;
 }
 
 /** Contexto e alocador da cena, ligados na criação da cena. */
@@ -255,10 +261,17 @@ export class FlowRegistry {
                 `FlowRegistry: '${reg.options.type}' registrado sem cena (crie o registro por createScene).`,
             );
         }
+        // O diretório que o estágio recebe avisa a C2 de cada dado que ele pede (spec 043). Os pedidos feitos dentro do
+        // construtor, antes de o Flow existir, não têm a quem atribuir e passam.
+        const watched: { flow: Flow | undefined } = { flow: undefined };
         const flow = reg.factory({
             ...host.context,
+            resources: watchDirectory(host.context.resources, (access) => {
+                if (watched.flow !== undefined) host.allocator.flowAccessed?.(watched.flow, access);
+            }),
             ...(reg.options.bodyType !== undefined ? { bodyType: reg.options.bodyType } : {}),
         });
+        watched.flow = flow;
         reg.flow = flow;
         host.allocator.ensureFlowAllocated(flow, reg.options);
     }

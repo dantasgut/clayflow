@@ -40,6 +40,7 @@ import { PoolLiveResolver } from '../consumers/strategies/PoolLiveResolver';
 import type { Flow } from '../flows/Flow';
 import { RECORD_NONE, type EntityRecordDeclaration, type ResourceType } from '../flows/slots';
 import type { FlowAllocator, RegisterOptions } from '../flows/FlowRegistry';
+import type { DirectoryAccess } from '../flows/FlowDirectoryView';
 import { FlowBinder } from './flowBinding/FlowBinder';
 import type { EngineReadiness } from '../readiness/EngineReadiness';
 import { LayoutInferencer } from './LayoutInferencer';
@@ -503,6 +504,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     /** Libera os pipelines e bind groups do Flow, emite `flowSuspended` se estava pronto e o descarta. */
     releaseFlow(flow: Flow): void {
         this.binder.release(flow);
+    }
+
+    /** O Flow pediu um dado ao diretório de recursos (spec 043): a ligação confere contra o que ele declarou. */
+    flowAccessed(flow: Flow, access: DirectoryAccess): void {
+        this.binder.accessed(flow, access);
     }
 
     /**

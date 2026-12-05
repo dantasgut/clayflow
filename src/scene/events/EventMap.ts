@@ -2,6 +2,8 @@ import type { Resource } from '../contracts/Resource';
 import type { Schema } from '../descriptors/Schema';
 import type { Flow } from '../flows/Flow';
 import type { BoundFlow } from '../flows/FlowBinding';
+import type { FrameGraph, FrameGraphError, FrameNode } from '../flows/FrameGraph';
+import type { FrameDatum } from '../flows/frameAccess';
 import type { PointImplementation } from '../shaders/WgslPoint';
 import type { EntityId } from '../world/EntityId';
 import type { BindGroupReplacedEvent } from './BindGroupReplacedEvent';
@@ -35,6 +37,52 @@ export interface FlowSuspendedPayload {
     readonly type: string;
     /** O Flow que saiu do quadro. */
     readonly flow: Flow;
+}
+
+/**
+ * Payload de `frameGraphRebuilt` (spec 043): a C2 refez o grafo do quadro — um Flow ficou pronto, foi suspenso, saiu,
+ * ou mudou o que lê e escreve. Com `error`, as declarações não fecham (ciclo, escritores sem sequência) e não há grafo.
+ */
+export interface FrameGraphRebuiltPayload {
+    /** Sobe a cada vez que o grafo é refeito. */
+    readonly epoch: number;
+    /** Os estágios prontos, cada um com o Flow dele. */
+    readonly flows: ReadonlyMap<FrameNode, Flow>;
+    /** O grafo e a ordem do quadro; ausente com `error`. */
+    readonly graph?: FrameGraph;
+    /** O que as declarações têm de errado, nomeando os estágios e os dados. */
+    readonly error?: FrameGraphError;
+    /** Os pedidos ao diretório de recursos de um dado que o estágio não declarou: `estágio → dado`. */
+    readonly undeclared: readonly string[];
+}
+
+/** Uma dependência declarada que a ordem de gravação em uso não respeita (spec 043). */
+export interface FrameOrderInversion {
+    /** Quem escreve o dado (o nome do estágio, com o `bodyType` entre colchetes quando há). */
+    readonly writer: string;
+    /** Quem o lê e está sendo gravado antes do escritor. */
+    readonly reader: string;
+    /** O dado. */
+    readonly datum: FrameDatum;
+}
+
+/**
+ * Payload de `frameGraphDiagnosed` (spec 043): o grafo do quadro contra a ordem de gravação em uso (a fase, a
+ * prioridade e a ordem de registro), enquanto a gravação não troca para o grafo — o que falta declarar ou corrigir.
+ */
+export interface FrameGraphDiagnosedPayload {
+    /** O `epoch` do grafo diagnosticado. */
+    readonly epoch: number;
+    /** As dependências declaradas que a ordem em uso inverte. */
+    readonly inversions: readonly FrameOrderInversion[];
+    /** O erro de montagem do grafo, quando há (a mensagem nomeia os estágios e os dados). */
+    readonly error?: string;
+    /** Os pares de estágios que escrevem o mesmo dado sem dizer a sequência: `a + b: dado`. */
+    readonly conflicts: readonly string[];
+    /** As leituras deste quadro de um dado que só a GPU escreve e que nenhum estágio pronto escreve: `leitor ← dado`. */
+    readonly missing: readonly string[];
+    /** Os pedidos ao diretório de recursos de um dado que o estágio não declarou: `estágio → dado`. */
+    readonly undeclared: readonly string[];
 }
 
 /** Payload de `poolCreated`: a C2 criou o pool `poolKey` (primeiro recurso com o schema/algoritmo). */
@@ -463,6 +511,10 @@ export interface EventMap {
     flowReady: ReadyEvent<FlowReadyPayload>;
     /** Um Flow saiu de `ready` — deixa o quadro. */
     flowSuspended: ReadyEvent<FlowSuspendedPayload>;
+    /** A C2 refez o grafo do quadro (spec 043). */
+    frameGraphRebuilt: FrameGraphRebuiltPayload;
+    /** O grafo do quadro contra a ordem de gravação em uso (spec 043). */
+    frameGraphDiagnosed: FrameGraphDiagnosedPayload;
     /** A C2 criou um pool — registros de Flow com esse `bodyType` são instanciados. */
     poolCreated: PoolCreatedPayload;
     /** Pool teve buffer realocado (capacity 2× growth) — flows invalidam bindings. */

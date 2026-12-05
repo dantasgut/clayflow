@@ -161,3 +161,47 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 
 - A fase 3: a C2 monta o grafo dos estágios prontos em paralelo com a ordem de hoje e lista as diferenças e os acessos
   não declarados, sem mudar a gravação.
+
+## 2026-12-05 — fase 3: o grafo em paralelo
+
+**Feito** (a gravação do quadro segue pela ordem antiga)
+
+- O `FlowBinder` monta o grafo dos Flows prontos quando um deles fica pronto, é suspenso, sai ou muda de pipelines
+  (`accessesChanged`), nunca por quadro, e o anuncia em `frameGraphRebuilt`.
+- O `ExecutionSystem` compara o grafo com a ordem em uso e emite `frameGraphDiagnosed`: as dependências declaradas que
+  a ordem inverte, os pares de escritores sem sequência, as leituras sem escritor e os acessos não declarados.
+- `watchDirectory` (`src/scene/flows/FlowDirectoryView.ts`): o diretório que cada Flow recebe avisa a C2 de cada dado
+  pedido; o `FlowBinder` confere contra o que o Flow declarou. Em modo de aviso.
+- `frameOrder.test.ts` guarda o diagnóstico de uma cena com luz, sombra, céu, névoa, vidro e iluminação global em
+  `fixtures/frame-graph-diagnosis.json`.
+
+**Medido** (o ponto de partida da fase 4; 35 dos 51 registros ficam prontos na cena do teste)
+
+- 11 pares de escritores sem sequência: a cadeia dos alvos do quadro (`ForwardFlow`, `ParticleFlow`,
+  `RefractionCompositeFlow` em `color`, `depth` e `samples`), `PostFlow` e `UIFlow` no canvas, `ShadowFlow` e
+  `ShadowRequestFlow` nos pedidos de páginas.
+- 1 dependência que a ordem de hoje inverte: o `ProbeFlow` lê `Caustics.hash`, que o `CausticsFlow` escreve depois
+  dele no quadro — na prática lê o do quadro anterior, sem canal. A conferir na fase 4 se é intenção.
+- 69 acessos não declarados, em 17 Flows. Os maiores: `FroxelFlow` (11), `RefractionFlow` (12), `AreaShadowFlow` (10).
+- Os portões: 2586 testes, lint sem erros, formato, dependências circulares, código morto e documentação.
+
+**Decidido**
+
+- O grafo ganhou um modo de diagnóstico (`collectConflicts`) que junta todos os escritores sem sequência em vez de
+  parar no primeiro; a fase 5 volta ao modo que recusa.
+- Só o Flow pronto tem os pedidos conferidos: antes disso os pipelines ainda não disseram o que os shaders ligam. Os
+  pedidos feitos nas transições de preparação não são vistos — a rever quando a conferência passar a recusar.
+- O Resource de trabalho do próprio Flow (`slot.work`) não precisa de declaração.
+
+**Confirmado, em aberto para a fase 4**
+
+- A chave do dado por entidade: os vértices aparecem como `desc:BoxVertex.vertices` — o schema da classe da geometria.
+  Com outra geometria na cena a chave seria outra. Precisa de uma chave comum ao papel ("os vértices de uma
+  geometria") antes de declarar a estrutura de raios, a sombra e o desenho.
+- A cena do teste deixa 16 registros fora (os solvers, a energia, as nuvens, o ambiente, as texturas virtuais): a fase
+  4 amplia a cena ou acrescenta outra para cobri-los.
+
+**A seguir**
+
+- A fase 4: declarar os estágios grupo por grupo até o diagnóstico não ter conflito, acesso não declarado nem inversão
+  sem justificativa.

@@ -69,20 +69,21 @@ ramo, entrada datada em `checkpoints.md`, envio do ramo.
 
 **Independent Test**: com os estágios padrão, o diagnóstico lista as diferenças entre a ordem do grafo e a antiga.
 
-- [ ] T014 [US1] Montar o grafo em `src/scene/systems/flowBinding/FlowBinder.ts`: refeito quando um Flow fica pronto,
+- [x] T014 [US1] Montar o grafo em `src/scene/systems/flowBinding/FlowBinder.ts`: refeito quando um Flow fica pronto,
       é suspenso ou sai (nunca por quadro), a partir de `accessesOf()` de cada runtime; guardar a lista da ordem
-- [ ] T015 [US1] Emitir o diagnóstico: o evento `frameGraphDiagnosed` em `src/scene/events/EventMap.ts` com as
+- [x] T015 [US1] Emitir o diagnóstico: o evento `frameGraphDiagnosed` em `src/scene/events/EventMap.ts` com as
       diferenças entre a ordem do grafo e a de `FlowRegistry` (pares invertidos), os erros de montagem como aviso e os
-      dados lidos sem escritor; teste em `src/scene/systems/flowBinding/__tests__/frameGraphShadow.test.ts`
-- [ ] T016 [US1] Criar a vista do diretório por Flow em `src/scene/systems/flowBinding/FlowDirectoryView.ts`
+      dados lidos sem escritor; conferido pelo diagnóstico guardado de `frameOrder.test.ts` (T017)
+- [x] T016 [US1] Criar a vista do diretório por Flow em `src/scene/flows/FlowDirectoryView.ts`
       (`bufferOf`, `textureViewOf`, `ensureAllocated` e os demais pedidos de leitura conferidos contra os acessos do
       Flow), em modo de aviso: o pedido não declarado entra no diagnóstico com o Flow e o dado; entregá-la como
       `ctx.resources` do Flow em `src/scene/flows/FlowRegistry.ts`; teste em
-      `src/scene/systems/flowBinding/__tests__/FlowDirectoryView.test.ts`
-- [ ] T017 [US1] Estender `frameOrder.test.ts` para montar o grafo dos estágios padrão e imprimir o diagnóstico inteiro
-      (diferenças de ordem, escritores sem sequência, acessos não declarados) num relatório em
-      `specs/043-ordem-do-quadro-por-dependencias/baseline.md` — o ponto de partida da fase 4
-- [ ] T018 [US1] Ponto de controle da fase 3 em `checkpoints.md`, com o tamanho do diagnóstico (quantas diferenças,
+      `src/scene/__tests__/FlowDirectoryView.test.ts`
+- [x] T017 [US1] Estender `frameOrder.test.ts` para montar o grafo dos estágios padrão e imprimir o diagnóstico inteiro
+      (diferenças de ordem, escritores sem sequência, acessos não declarados) na fixture
+      `src/presentation/flows/__tests__/fixtures/frame-graph-diagnosis.json` — o ponto de partida da fase 4, que a
+      encolhe
+- [x] T018 [US1] Ponto de controle da fase 3 em `checkpoints.md`, com o tamanho do diagnóstico (quantas diferenças,
       quantos acessos não declarados, por Flow); registro e envio
 
 ---

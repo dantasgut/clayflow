@@ -296,6 +296,8 @@ export type {
     FrameEdge,
     FrameMissing,
     FrameGraph,
+    FrameGraphOptions,
+    FrameConflict,
     FrameGraphErrorCode,
 } from './flows/index';
 
@@ -331,6 +333,9 @@ export type {
     FrameCompleteEvent,
     FrameRecordingEvent,
     FlowReadyPayload,
+    FrameGraphRebuiltPayload,
+    FrameGraphDiagnosedPayload,
+    FrameOrderInversion,
     FlowSuspendedPayload,
     PoolCreatedPayload,
     ResourceReadyPayload,

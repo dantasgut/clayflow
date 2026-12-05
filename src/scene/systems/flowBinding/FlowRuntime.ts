@@ -94,6 +94,8 @@ export interface FlowRuntimeHost {
     readonly scenePoints: ScenePoints;
     /** O relógio da cena para as esperas dos Flows (`ctx.timer`): o quadro corrente e os runtimes com espera. */
     readonly clock: FlowClock;
+    /** O que um Flow lê e escreve mudou (um pipeline entrou, saiu ou foi trocado): o grafo do quadro é refeito. */
+    accessesChanged(): void;
 }
 
 /** As esperas dos Flows (mantidas pelo `FlowBinder`, que as confere a cada `frameTick`). */
@@ -373,6 +375,7 @@ export class FlowRuntime {
             if (next?.ready !== true) continue;
             this.pipelineStates.get(id)?.release();
             this.pipelineStates.set(id, next);
+            this.host.accessesChanged();
             this.nextStates.delete(id);
         }
         while (this.rejectedQueue.length > 0) {
@@ -387,6 +390,7 @@ export class FlowRuntime {
                 state.release();
                 const fallback = this.createState(id, base, state.declared);
                 this.pipelineStates.set(id, fallback);
+                this.host.accessesChanged();
                 fallback.refresh(this.lookup, this.onReplaced);
                 continue;
             }
@@ -448,6 +452,26 @@ export class FlowRuntime {
             consumerDatum: (name) => this.host.consumers.get(name)?.datum,
             ownedDatum: (type, descId) => this.ownedDatum(type, descId),
         });
+    }
+
+    /** Os dados que o Flow declarou que lê ou escreve (refeito quando os acessos mudam). */
+    private declared: ReadonlySet<FrameDatum> | undefined;
+
+    /** O Flow declarou o dado `datum` (em qualquer direção e atraso)? */
+    declares(datum: FrameDatum): boolean {
+        this.declared ??= new Set(this.accessesOf().map((a) => a.datum));
+        return this.declared.has(datum);
+    }
+
+    /** Os acessos mudaram: a lista do que o Flow declarou é refeita na próxima consulta. */
+    forgetDeclared(): void {
+        this.declared = undefined;
+    }
+
+    /** O Resource é o de trabalho deste Flow (`slot.work`): o estágio o alcança sem declarar. */
+    ownsWork(resource: Resource): boolean {
+        for (const work of this.works.values()) if (work === resource) return true;
+        return false;
     }
 
     /**
@@ -736,6 +760,7 @@ export class FlowRuntime {
         this.baseDescriptors.set(descriptor.id, descriptor);
         const state = this.createState(descriptor.id, this.withScene(descriptor), declared);
         this.pipelineStates.set(descriptor.id, state);
+        this.host.accessesChanged();
         if (this.flow.lifecycle === 'preparing' || this.flow.lifecycle === 'ready') {
             state.refresh(this.lookup, this.onReplaced);
         }
@@ -822,6 +847,7 @@ export class FlowRuntime {
         if (state === undefined) return;
         state.release();
         this.pipelineStates.delete(id);
+        this.host.accessesChanged();
         this.nextStates.get(id)?.release();
         this.nextStates.delete(id);
         this.baseDescriptors.delete(id);

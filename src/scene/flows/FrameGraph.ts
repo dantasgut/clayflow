@@ -31,6 +31,25 @@ export interface FrameMissing {
     readonly datum: FrameDatum;
 }
 
+/** Dois estágios que escrevem o mesmo dado no quadro sem dizer a sequência entre si. */
+export interface FrameConflict {
+    /** Os dois escritores, na ordem do desempate. */
+    readonly writers: readonly [FrameNode, FrameNode];
+    /** O dado. */
+    readonly datum: FrameDatum;
+}
+
+/** Como o grafo trata as declarações que não fecham. */
+export interface FrameGraphOptions {
+    /** Os dados que só a GPU escreve: a leitura de um deles sem escritor presente entra em `missing`. */
+    readonly gpuOnly?: ReadonlySet<FrameDatum>;
+    /**
+     * Em vez de recusar no primeiro par de escritores sem sequência, junta todos em `conflicts` e ordena o resto — para
+     * o diagnóstico de uma cena inteira. O ciclo é recusado sempre.
+     */
+    readonly collectConflicts?: boolean;
+}
+
 /** O grafo do quadro: os estágios, as dependências e a ordem que sai delas. */
 export interface FrameGraph {
     /** Os estágios, como foram dados. */
@@ -41,6 +60,8 @@ export interface FrameGraph {
     readonly order: readonly FrameNode[];
     /** As leituras sem escritor (aviso, não erro: a cena pode não ter o escritor). */
     readonly missing: readonly FrameMissing[];
+    /** Os escritores sem sequência entre si (só com `collectConflicts`; sem ele o grafo os recusa). */
+    readonly conflicts: readonly FrameConflict[];
 }
 
 /** O que o grafo recusa. */
@@ -128,16 +149,18 @@ function usesByDatum(nodes: readonly FrameNode[]): Map<FrameDatum, DatumUse[]> {
  * depende da ordem em que os estágios são dados.
  *
  * @param nodes Os estágios prontos.
- * @param gpuOnly Os dados que só a GPU escreve: a leitura de um deles sem escritor presente entra em `missing`.
- * @throws FrameGraphError `unordered-writers` ou `cycle`, nomeando os estágios e os dados.
+ * @param options Os dados que só a GPU escreve e o modo de diagnóstico.
+ * @throws FrameGraphError `unordered-writers` (sem `collectConflicts`) ou `cycle`, nomeando os estágios e os dados.
  */
 export function buildFrameGraph(
     nodes: readonly FrameNode[],
-    gpuOnly: ReadonlySet<FrameDatum> = new Set(),
+    options: FrameGraphOptions = {},
 ): FrameGraph {
+    const gpuOnly = options.gpuOnly ?? new Set<FrameDatum>();
     const sorted = [...nodes].sort(compareNodes);
     const edges: FrameEdge[] = [];
     const missing: FrameMissing[] = [];
+    const conflicts: FrameConflict[] = [];
     const seen = new Set<string>();
     const index = new Map<FrameNode, number>(sorted.map((n, i) => [n, i]));
     const link = (from: FrameNode, to: FrameNode, datum: FrameDatum): void => {
@@ -179,6 +202,10 @@ export function buildFrameGraph(
                 // Dois escritores de partes (entidades ou corpos) não se sobrepõem.
                 if (a.access.scope !== 'all' && b.access.scope !== 'all') continue;
                 if (reaches(a.node, b.node) || reaches(b.node, a.node)) continue;
+                if (options.collectConflicts === true) {
+                    conflicts.push({ writers: [a.node, b.node], datum });
+                    continue;
+                }
                 const names = [frameNodeName(a.node), frameNodeName(b.node)];
                 throw new FrameGraphError(
                     'unordered-writers',
@@ -197,7 +224,7 @@ export function buildFrameGraph(
             for (const w of writers) link(w.node, r.node, datum);
         }
     }
-    return { nodes, edges, order: orderOf(sorted, edges), missing };
+    return { nodes, edges, order: orderOf(sorted, edges), missing, conflicts };
 }
 
 /** A ordenação topológica (Kahn), tirando a cada passo o primeiro estágio livre pelo desempate fixo. */
