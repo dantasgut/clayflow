@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { Frame, IndirectBufferSpec } from '../../scene/contracts/gpu';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
 import type { FlowTransitions } from '../../scene/flows/FlowTransitions';
@@ -62,11 +63,21 @@ const computeIds = (clouds: boolean): readonly [string, string] => [
  */
 export class SkyReactiveFlow extends Flow<SkyReactiveSlots, 'idle'> {
     readonly type = 'SkyReactiveFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.descriptor(Sky.schema, 'diskWork', { access: 'write' }),
+        // A vista das nuvens, na variante com nuvens: lida por cima do céu, depois da marcha delas.
+        use.descriptor(CloudLayer.schema, 'view'),
+    ];
     readonly slots: SkyReactiveSlots = {
         sky: slot.singleton(Sky.schema),
         ...skySunTrackSlots,
-        reactive: slot.texture(FrameTargets.schema, 'reactive', { optional: true }),
-        depth: slot.texture(FrameTargets.schema, 'depth', { optional: true }),
+        reactive: slot.texture(FrameTargets.schema, 'reactive', {
+            optional: true,
+            access: 'readWrite',
+            after: ['RefractionMotionFlow'],
+        }),
+        depth: slot.texture(FrameTargets.schema, 'depth', { optional: true, access: 'read' }),
         antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
         cloud: slot.singleton(CloudLayer.schema, { optional: true }),
     };

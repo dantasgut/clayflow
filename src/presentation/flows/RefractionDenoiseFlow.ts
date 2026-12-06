@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { Frame } from '../../scene/contracts/gpu';
 import type { Resource } from '../../scene/contracts/Resource';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
@@ -141,10 +142,25 @@ const TARGETS = ['work', 'output'] as const;
  */
 export class RefractionDenoiseFlow extends Flow<RefractionDenoiseSlots, 'idle'> {
     readonly type = 'RefractionDenoiseFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.descriptor(Refraction.schema, 'request'),
+        use.descriptor(Refraction.schema, 'gradient'),
+        use.descriptor(TemporalFilter.schema, 'work', { access: 'write' }),
+        use.descriptor(TemporalFilter.schema, 'output', { access: 'write' }),
+        use.descriptor(TemporalFilter.schema, 'accumulated', { access: 'write' }),
+        use.descriptor(TemporalFilter.schema, 'accumulatedMoments', { access: 'write' }),
+        use.descriptor(TemporalFilter.schema, 'guide', { access: 'write' }),
+    ];
     readonly slots: RefractionDenoiseSlots = {
         refraction: slot.singleton(Refraction.schema),
         denoiser: slot.singleton(TemporalFilter.schema, { optional: true }),
-        motion: slot.texture(FrameTargets.schema, 'motion', { optional: true }),
+        // O movimento das superfícies (canais rg), antes de a refração escrever o dela (ba).
+        motion: slot.texture(FrameTargets.schema, 'motion', {
+            optional: true,
+            access: 'read',
+            after: ['ForwardFlow', 'ParticleFlow'],
+        }),
         antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
         ...temporalFilterSlots,
         ...refractionHitSlots,

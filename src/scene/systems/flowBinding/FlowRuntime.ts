@@ -1,3 +1,4 @@
+import type { ArenaPoolUse } from '../../shaders/composeWgsl';
 import type {
     AnyBufferSpec,
     BindGroupSpec,
@@ -58,7 +59,7 @@ import type { PendingWork } from '../../events/EventMap';
 import { PipelineState } from './PipelineState';
 import { deriveFlowAccesses } from './flowAccesses';
 import {
-    descriptorDatum,
+    resourceDatum,
     poolDatum,
     type FrameAccess,
     type FrameDatum,
@@ -438,7 +439,9 @@ export class FlowRuntime {
      */
     accessesOf(): FrameAccess[] {
         const resources: WgslResourceDeclaration[] = [];
+        const arenaPools: ArenaPoolUse[] = [];
         for (const state of this.pipelineStates.values()) {
+            arenaPools.push(...state.composed.arenaPools);
             for (const group of state.layout.groups) {
                 for (const entry of group.entries) resources.push(entry.declared.resource);
             }
@@ -449,6 +452,7 @@ export class FlowRuntime {
             slots: this.flow.slots,
             uses: this.flow.uses,
             resources,
+            arenaPools,
             consumerDatum: (name) => this.host.consumers.get(name)?.datum,
             ownedDatum: (type, descId) => this.ownedDatum(type, descId),
         });
@@ -486,8 +490,7 @@ export class FlowRuntime {
                 if (resource === undefined) continue;
                 const poolKey = this.host.resources.poolKeyOf(resource, descId);
                 if (poolKey !== undefined) return poolDatum(poolKey);
-                const schema = (resource.constructor as { schema?: Schema }).schema;
-                return schema === undefined ? undefined : descriptorDatum(schema.name, descId);
+                return resourceDatum(resource.constructor, descId);
             }
         }
         return undefined;

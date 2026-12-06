@@ -104,8 +104,16 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
         this.slots = {
             lightViewAtlas: slot.singleton(LightViewAtlas.schema),
             matrices: slot.pool(ShadowMap.matrixSchema.name),
-            requests: slot.channel(LightViewAtlas.schema, 'requests'),
-            sceneDepth: slot.texture(FrameTargets.schema, 'depth', { optional: true }),
+            requests: slot.channel(LightViewAtlas.schema, 'requests', {
+                access: 'readWrite',
+                after: ['ShadowFlow'],
+            }),
+            // A profundidade dos opacos e dos sprites, antes de o vidro ser composto por cima.
+            sceneDepth: slot.texture(FrameTargets.schema, 'depth', {
+                optional: true,
+                access: 'read',
+                after: ['ForwardFlow', 'ParticleFlow'],
+            }),
             camera: slot.singleton(Camera.schema, { optional: true }),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
             work: slot.work(() => work),

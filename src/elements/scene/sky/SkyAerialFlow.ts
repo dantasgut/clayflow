@@ -55,7 +55,7 @@ const AERIAL_INVOCATIONS = SKY_AERIAL_SIZE[0] * SKY_AERIAL_SIZE[1] * SKY_AERIAL_
 export class SkyAerialFlow extends Flow<SkyAerialSlots, 'idle'> {
     readonly type = 'SkyAerialFlow';
     readonly slots: SkyAerialSlots = {
-        sky: slot.singleton(Sky.schema),
+        sky: slot.singleton(Sky.schema, { access: 'write', descriptors: TABLES }),
         camera: slot.singleton(Camera.schema, { optional: true }),
         cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
     };

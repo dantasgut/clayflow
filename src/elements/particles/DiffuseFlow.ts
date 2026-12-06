@@ -1,3 +1,8 @@
+import { MPMFluidSchema } from '../../elements/physics/bodies/schemas/MPMFluidSchema';
+import { PBFSchema } from '../../elements/physics/bodies/schemas/PBFSchema';
+import { SPHSchema } from '../../elements/physics/bodies/schemas/SPHSchema';
+import { SurfaceCollider } from '../physics/colliders/SurfaceCollider';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { Frame, StorageBufferSpec } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
@@ -118,6 +123,14 @@ interface DiffuseState {
  */
 export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     readonly type = 'DiffuseFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        // As partículas do fluido de origem como o solver as deixa, antes de o campo devolver os pingos.,
+        use.pool(SPHSchema.name, { after: ['SPHFlow'] }),
+        use.pool(PBFSchema.name, { after: ['PBFFlow'] }),
+        use.pool(MPMFluidSchema.name, { after: ['MPMFlow'] }),
+    ];
     readonly slots: DiffuseSlots;
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;
@@ -157,7 +170,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name]),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
             colliders: slot.entities({ all: [Collider] }),
             work: slot.work(() => work),
         };

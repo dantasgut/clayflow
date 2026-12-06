@@ -1,3 +1,5 @@
+import { Geometry } from './Geometry';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import { NONE as ENGINE_NONE } from '../../scene/shaders/engineConstants';
 import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
@@ -234,6 +236,13 @@ interface SurfaceState {
  */
 export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
     readonly type = 'SurfaceFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        // A malha adaptativa: os índices, o arame e o desenho indireto das superfícies do conjunto.,
+        use.resource(Geometry, 'indices', { access: 'write', scope: 'entities' }),
+        use.resource(Geometry, 'wireEdges', { access: 'write', scope: 'entities' }),
+        use.resource(Geometry, 'indirect', { access: 'write', scope: 'entities' }),
+    ];
     readonly slots: SurfaceSlots;
     /** Os registros de todas as formas das funções `surface` (spec 031, R8) e os vértices das superfícies. */
     override readonly listens = [surfacePoint, displacementPoint, ParametricSurface.vertexStruct];
@@ -298,12 +307,12 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
             displacements: slot.entities({ all: [ParametricSurface, DisplacementFunction] }),
             spaces: slot.entities({ all: [SpaceFunction] }),
             time: slot.singleton(Time.schema, { optional: true }),
-            diffs: slot.pool(SurfaceDiffSchema.name, { optional: true }),
+            diffs: slot.pool(SurfaceDiffSchema.name, { optional: true, access: 'write' }),
             camera: slot.singleton(Camera.schema, { optional: true }),
-            cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
-            worlds: slot.pool(Transform.worldSchema.name, { optional: true }),
+            cameras: slot.pool(Camera.matricesSchema.name, { optional: true, access: 'read' }),
+            worlds: slot.pool(Transform.worldSchema.name, { optional: true, access: 'read' }),
             work: slot.work(() => work),
-            shadows: slot.pool(ShadowMap.matrixSchema.name, { optional: true }),
+            shadows: slot.pool(ShadowMap.matrixSchema.name, { optional: true, access: 'read' }),
             // O nome do slot é o do provedor das fatias nos shaders (`SURFACE_VIEW_LEVELS_SLOT`).
             [SURFACE_VIEW_LEVELS_SLOT]: slot.channel(SurfaceWork.schema, LEVELS, {
                 optional: true,

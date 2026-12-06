@@ -195,16 +195,21 @@ class PostWork extends FlowWork {
 }
 
 const baseSlots = {
-    scene: slot.texture(FrameTargets.schema, 'color'),
-    samples: slot.texture(FrameTargets.schema, 'samples', { optional: true }),
+    scene: slot.texture(FrameTargets.schema, 'color', { access: 'read' }),
+    samples: slot.texture(FrameTargets.schema, 'samples', { optional: true, access: 'read' }),
     presentation: slot.singleton(ToneMapping.schema, { optional: true }),
     target: slot.target('canvas'),
     antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
-    depth: slot.texture(FrameTargets.schema, 'depth', { optional: true }),
-    motion: slot.texture(FrameTargets.schema, 'motion', { optional: true }),
-    reactive: slot.texture(FrameTargets.schema, 'reactive', { optional: true }),
-    light: slot.texture(FrameTargets.schema, 'light', { optional: true }),
-    overflow: slot.texture(FrameTargets.schema, 'overflow', { optional: true }),
+    depth: slot.texture(FrameTargets.schema, 'depth', { optional: true, access: 'read' }),
+    motion: slot.texture(FrameTargets.schema, 'motion', { optional: true, access: 'read' }),
+    // Lida e depois limpa, para o primeiro escritor do quadro seguinte.
+    reactive: slot.texture(FrameTargets.schema, 'reactive', {
+        optional: true,
+        access: 'readWrite',
+        after: ['RefractionMotionFlow', 'SkyReactiveFlow'],
+    }),
+    light: slot.texture(FrameTargets.schema, 'light', { optional: true, access: 'read' }),
+    overflow: slot.texture(FrameTargets.schema, 'overflow', { optional: true, access: 'read' }),
     /** Os alvos da cena: o excesso da radiância é pedido só quando um efeito ativo o lê. */
     targets: slot.singleton(FrameTargets.schema, { optional: true }),
     camera: slot.singleton(Camera.schema, { optional: true }),

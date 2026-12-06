@@ -17,6 +17,7 @@ import type {
     SlotMap,
     TargetSlot,
 } from '../../flows/slots';
+import type { ArenaPoolUse } from '../../shaders/composeWgsl';
 import type { WgslBindingKind, WgslResourceDeclaration } from '../../shaders/WgslResource';
 
 /** O que a derivação precisa saber do estágio e da cena. */
@@ -31,6 +32,8 @@ export interface FlowAccessInput {
     readonly uses: readonly FrameAccess[];
     /** Os recursos que os shaders dos pipelines do Flow ligam. */
     readonly resources: Iterable<WgslResourceDeclaration>;
+    /** Os pools que os shaders alcançam pela arena de pools (sem ligação própria). */
+    readonly arenaPools?: Iterable<ArenaPoolUse>;
     /** O dado que o fornecedor `{ pool }` ou `{ consumer }` de nome `name` entrega (ausente: não é dado de estágio). */
     consumerDatum(name: string): FrameDatum | undefined;
     /**
@@ -77,7 +80,17 @@ function slotData(
                 ? [poolDatum(decl.poolKey)]
                 : [descriptorDatum(schemaName(decl.schema), decl.descId ?? '?')];
         case 'work':
-            return descriptor === undefined ? [] : [workDatum(input.type, descriptor)];
+            // O trabalho é de cada instância: o do estágio de um `bodyType` não é o do mesmo estágio em outro.
+            return descriptor === undefined
+                ? []
+                : [
+                      workDatum(
+                          input.bodyType === undefined
+                              ? input.type
+                              : `${input.type}[${input.bodyType}]`,
+                          descriptor,
+                      ),
+                  ];
         default:
             return [];
     }
@@ -223,8 +236,29 @@ export function deriveFlowAccesses(input: FlowAccessInput): FrameAccess[] {
     const declared = declaredDirections(input);
     const slots = Object.values(input.slots);
     const out: FrameAccess[] = [];
-    for (const resource of input.resources) out.push(...shaderAccesses(input, resource, declared));
-    for (const decl of slots) out.push(...slotAccesses(input, decl));
+    // O que o estágio declara à mão vale sobre o que o shader indica para o mesmo dado: a ligação não sabe que a
+    // leitura é a do quadro anterior, nem de que escritores é o estado lido.
+    const byHand = new Set<FrameDatum>(input.uses.map((a) => a.datum));
+    for (const resource of input.resources) {
+        for (const access of shaderAccesses(input, resource, declared)) {
+            if (access.lag > 0 || !byHand.has(access.datum)) out.push(access);
+        }
+    }
+    for (const use of input.arenaPools ?? []) {
+        const datum = poolDatum(use.pool);
+        if (byHand.has(datum)) continue;
+        const direction = declared.get(datum);
+        out.push(
+            direction === undefined
+                ? frameAccess(datum, { access: use.write ? 'readWrite' : 'read' }, 'shader')
+                : directed(datum, direction, 'all'),
+        );
+    }
+    for (const decl of slots) {
+        for (const access of slotAccesses(input, decl)) {
+            if (!byHand.has(access.datum)) out.push(access);
+        }
+    }
     out.push(...input.uses);
     // A escrita num dado de que o estágio é dono só nas entidades dele vale só para elas, venha de onde vier a
     // declaração (o shader liga o pool inteiro, mas o estágio escreve os registros das entidades do conjunto).

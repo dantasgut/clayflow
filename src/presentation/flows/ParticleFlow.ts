@@ -1,3 +1,10 @@
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
+import { MPMSoftSchema } from '../../elements/physics/bodies/schemas/MPMSoftSchema';
+import { FEMSchema } from '../../elements/physics/bodies/schemas/FEMSchema';
+import { XPBDSoftSchema } from '../../elements/physics/bodies/schemas/XPBDSoftSchema';
+import { MPMFluidSchema } from '../../elements/physics/bodies/schemas/MPMFluidSchema';
+import { PBFSchema } from '../../elements/physics/bodies/schemas/PBFSchema';
+import { SPHSchema } from '../../elements/physics/bodies/schemas/SPHSchema';
 import type { EntityId } from '../../scene/world/EntityId';
 import type {
     EngineCore,
@@ -99,12 +106,18 @@ const baseSlots = {
         color: { schema: FrameTargets.schema, descId: 'color' },
         depth: { schema: FrameTargets.schema, descId: 'depth' },
         samples: { schema: FrameTargets.schema, descId: 'samples' },
+        after: ['ForwardFlow'],
     }),
-    motion: slot.texture(FrameTargets.schema, 'motion', { optional: true }),
+    motion: slot.texture(FrameTargets.schema, 'motion', {
+        optional: true,
+        access: 'readWrite',
+        after: ['ForwardFlow'],
+    }),
     antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
     time: slot.singleton(Time.schema, { optional: true }),
     targets: slot.singleton(FrameTargets.schema, { optional: true }),
-    hzb: slot.channel(ForwardWorkSchema, DRAW_CULL_HZB, { optional: true }),
+    // O descarte das partículas só lê a pirâmide (o recurso do desenho a liga para escrita).
+    hzb: slot.channel(ForwardWorkSchema, DRAW_CULL_HZB, { optional: true, access: 'read' }),
     cullStats: slot.channel(ForwardWorkSchema, DRAW_CULL_STATS, { optional: true }),
 };
 
@@ -140,6 +153,16 @@ interface DrawnBody {
  */
 export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     readonly type = 'ParticleFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        // As partículas dos corpos, como os solvers e o campo de fluido as deixam.,
+        use.pool(SPHSchema.name),
+        use.pool(PBFSchema.name),
+        use.pool(MPMFluidSchema.name),
+        use.pool(XPBDSoftSchema.name),
+        use.pool(FEMSchema.name),
+        use.pool(MPMSoftSchema.name),
+    ];
     readonly slots: ParticleSlots;
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;

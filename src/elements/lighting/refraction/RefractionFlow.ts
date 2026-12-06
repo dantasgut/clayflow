@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../../scene/flows/FlowBinding';
 import type {
@@ -276,6 +277,11 @@ type MeasureState = 'idle' | 'reading';
  */
 export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
     readonly type = 'RefractionFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.descriptor(Refraction.schema, 'request'),
+        use.pool(Transform.worldInverseSchema.name),
+    ];
     readonly slots: RefractionSlots;
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'idle' as const;
@@ -350,7 +356,10 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         const work = new RefractionWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
-            refraction: slot.singleton(Refraction.schema),
+            refraction: slot.singleton(Refraction.schema, {
+                access: 'write',
+                descriptors: ['queue', 'frame', 'gradient', 'queueCount', 'roundCount'],
+            }),
             rays: slot.singleton(RayScene.schema, { optional: true }),
             camera: slot.singleton(Camera.schema),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),

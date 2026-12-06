@@ -1,3 +1,5 @@
+import { SurfaceCollider } from '../colliders/SurfaceCollider';
+import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type {
     EngineCore,
     Frame,
@@ -245,6 +247,11 @@ type LcpState = 'running' | 'reading';
  */
 export class LCPFlow extends Flow<LCPSlots, LcpState> {
     readonly type = 'LCPFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        ...COLLIDER_POOL_KEYS.map((key) => use.pool(key)),
+        use.pool(SurfaceCollider.cellSchema.name),
+    ];
     readonly slots: LCPSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;

@@ -54,6 +54,7 @@ describe('frameAccess (spec 043)', () => {
             lag: 0,
             after: [],
             scope: 'all',
+            previous: false,
             source: 'uses',
         });
         expect(descriptor.datum).toBe('desc:Alvos.color');
@@ -62,8 +63,8 @@ describe('frameAccess (spec 043)', () => {
         expect(work.lag).toBe(1);
     });
 
-    it("recusa 'after' sem escrita e atraso inválido", () => {
-        expect(() => use.pool('A', { after: ['x'] })).toThrow(/'after' sem escrever/);
+    it("recusa 'after' com atraso e atraso inválido", () => {
+        expect(() => use.pool('A', { after: ['x'], lag: 1 })).toThrow(/quadro anterior/);
         expect(() => frameAccess('pool:A', { lag: -1 }, 'slot')).toThrow(/atraso inválido/);
         expect(() => frameAccess('pool:A', { lag: 0.5 }, 'slot')).toThrow(/atraso inválido/);
     });
@@ -148,6 +149,61 @@ describe('buildFrameGraph (spec 043)', () => {
 
         // Assert: `ceu` vem antes de `desenho` no desempate por nome; a cadeia é que o põe por último.
         expect(types(graph.order)).toEqual(['desenho', 'particulas', 'ceu', 'pos']);
+    });
+
+    it('põe o leitor de um estado intermediário depois dos escritores nomeados e antes dos seguintes', () => {
+        // Arrange: a profundidade dos opacos, lida antes de o vidro ser composto por cima.
+        const forward = node('desenho', 'forward', [write('fundo')]);
+        const glass = node('avidro', 'forward', [readWrite('fundo', ['desenho'])]);
+        const sky = node('ceu', 'forward', [readWrite('fundo', ['avidro'])]);
+        const request = node('pedido', 'forward', [use.pool('fundo', { after: ['desenho'] })]);
+        const post = node('pos', 'post', [read('fundo')]);
+
+        // Act
+        const graph = buildFrameGraph([post, sky, glass, request, forward]);
+
+        // Assert: `avidro` venceria `pedido` no desempate por nome.
+        expect(types(graph.order)).toEqual(['desenho', 'pedido', 'avidro', 'ceu', 'pos']);
+    });
+
+    it('mantém o leitor antes de quem escreve por cima mesmo sem o escritor nomeado na cena', () => {
+        // Arrange: o solver não está na cena; o campo escreve por cima do que ele deixaria.
+        const field = node('campo', 'transform', [readWrite('corpos', ['solver'])]);
+        const diffuse = node('respingos', 'physics', [use.pool('corpos', { after: ['solver'] })]);
+
+        // Act
+        const graph = buildFrameGraph([field, diffuse]);
+
+        // Assert
+        expect(graph.edges).toEqual([{ from: diffuse, to: field, datum: 'pool:corpos' }]);
+    });
+
+    it('não liga quem lê só as suas entidades a quem escreve só as dele', () => {
+        // Arrange
+        const surface = node('superficie', 'transform', [
+            use.pool('indices', { access: 'write', scope: 'entities' }),
+        ]);
+        const soft = node('mole', 'transform', [use.pool('indices', { scope: 'entities' })]);
+        const draw = node('desenho', 'forward', [read('indices')]);
+
+        // Act
+        const graph = buildFrameGraph([draw, soft, surface]);
+
+        // Assert
+        expect(graph.edges).toEqual([{ from: surface, to: draw, datum: 'pool:indices' }]);
+    });
+
+    it('põe quem lê o valor do quadro anterior de um dado sem série antes de quem o escreve', () => {
+        // Arrange: a cópia do quadro anterior lê as transformações antes de a composição as reescrever.
+        const history = node('z_historico', 'physics', [use.pool('mundo', { previous: true })]);
+        const compose = node('a_compor', 'physics', [write('mundo')]);
+
+        // Act
+        const graph = buildFrameGraph([compose, history]);
+
+        // Assert
+        expect(types(graph.order)).toEqual(['z_historico', 'a_compor']);
+        expect(() => use.pool('mundo', { previous: true, access: 'write' })).toThrow(/previous/);
     });
 
     it('aceita zerar, escrever e ler o mesmo dado no quadro pela cadeia', () => {

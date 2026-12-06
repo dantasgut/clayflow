@@ -24,7 +24,7 @@ export type ResourceType<T extends Resource = Resource> = abstract new (...args:
 export interface SlotDirection {
     /** A direção: lê, escreve, ou lê o que já estava e escreve por cima. */
     readonly access?: FrameAccessMode;
-    /** Os `type` dos estágios que escrevem o mesmo dado antes deste. Só com escrita. */
+    /** Os `type` dos estágios que escrevem o mesmo dado antes deste (na leitura: os escritores cujo estado ele lê). */
     readonly after?: readonly string[];
     /**
      * Num slot `singleton` ou `work`: os descritores do Resource a que `access` se aplica (os outros o estágio só lê).
@@ -418,10 +418,21 @@ export type BoundSlots<TSlots extends SlotMap> = {
 function directionOf(opts: SlotDirection | undefined): { readonly direction?: SlotDirection } {
     if (opts === undefined) return {};
     const after = opts.after ?? [];
-    if (opts.access === undefined || opts.access === 'read') {
+    if (opts.access === undefined) {
         if (after.length > 0)
-            throw new Error("slot: 'after' sem escrita — declare access 'write' ou 'readWrite'.");
-        return opts.access === undefined ? {} : { direction: Object.freeze({ access: 'read' }) };
+            throw new Error(
+                "slot: 'after' sem direção — declare access 'read', 'write' ou 'readWrite'.",
+            );
+        return {};
+    }
+    // Na leitura, `after` nomeia os escritores cujo estado o estágio lê (antes de quem escreve por cima).
+    if (opts.access === 'read') {
+        return {
+            direction: Object.freeze({
+                access: 'read',
+                ...(after.length > 0 ? { after: Object.freeze([...after]) } : {}),
+            }),
+        };
     }
     const access = opts.access;
     return {

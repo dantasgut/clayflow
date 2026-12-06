@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { EngineCore, Frame, RenderTarget, TextureViewSpec } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
@@ -67,6 +68,13 @@ type Ctx = TransitionContext<RefractionCompositeSlots>;
  */
 export class RefractionCompositeFlow extends RenderFlow<RefractionCompositeSlots, 'idle'> {
     readonly type = 'RefractionCompositeFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.descriptor(Refraction.schema, 'request'),
+        use.descriptor(Refraction.schema, 'requestDepth'),
+        use.descriptor(Refraction.schema, 'reflectance'),
+        use.descriptor(TemporalFilter.schema, 'output'),
+    ];
     readonly slots: RefractionCompositeSlots = {
         refraction: slot.singleton(Refraction.schema),
         denoiser: slot.singleton(TemporalFilter.schema, { optional: true }),
@@ -74,8 +82,13 @@ export class RefractionCompositeFlow extends RenderFlow<RefractionCompositeSlots
             color: { schema: FrameTargets.schema, descId: 'color' },
             depth: { schema: FrameTargets.schema, descId: 'depth' },
             samples: { schema: FrameTargets.schema, descId: 'samples' },
+            after: ['ForwardFlow', 'ParticleFlow'],
         }),
-        light: slot.texture(FrameTargets.schema, 'light', { optional: true }),
+        light: slot.texture(FrameTargets.schema, 'light', {
+            optional: true,
+            access: 'readWrite',
+            after: ['ForwardFlow'],
+        }),
         refractionRadiance: refractionSignalSlots.refractionRadiance,
     };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();

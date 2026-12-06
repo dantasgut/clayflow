@@ -1,3 +1,10 @@
+import { MPMSoftSchema } from '../../elements/physics/bodies/schemas/MPMSoftSchema';
+import { FEMSchema } from '../../elements/physics/bodies/schemas/FEMSchema';
+import { XPBDSoftSchema } from '../../elements/physics/bodies/schemas/XPBDSoftSchema';
+import { MPMFluidSchema } from '../../elements/physics/bodies/schemas/MPMFluidSchema';
+import { PBFSchema } from '../../elements/physics/bodies/schemas/PBFSchema';
+import { SPHSchema } from '../../elements/physics/bodies/schemas/SPHSchema';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import { NONE, WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type {
     AnyBufferSpec,
@@ -475,7 +482,8 @@ function slotsOf(world: World, work: ShadowWork): ShadowSlots {
                 rekeyOn: { [Transform.schema.name]: ['scale'] },
             },
         }),
-        requests: slot.channel(LightViewAtlas.schema, 'requests'),
+        // A fatia do quadro só é zerada aqui (o kernel a liga para leitura e escrita); os pedidos entram depois.
+        requests: slot.channel(LightViewAtlas.schema, 'requests', { access: 'write' }),
         atlas: slot.channel(LightViewAtlas.schema, 'atlas'),
         rects: slot.channel(ShadowWork.schema, RECTS, { optional: true }),
         clusterBoxes: slot.channel(ShadowWork.schema, CLUSTER_BOXES, { optional: true }),
@@ -613,6 +621,19 @@ interface BoundsKernel {
  */
 export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
     readonly type = 'ShadowFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.resource(Geometry, 'vertices'),
+        use.resource(Geometry, 'indices'),
+        use.resource(Geometry, 'indirect'),
+        // As partículas dos corpos, como os solvers e o campo de fluido as deixam.
+        use.pool(SPHSchema.name),
+        use.pool(PBFSchema.name),
+        use.pool(MPMFluidSchema.name),
+        use.pool(XPBDSoftSchema.name),
+        use.pool(FEMSchema.name),
+        use.pool(MPMSoftSchema.name),
+    ];
     readonly slots: ShadowSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'idle' as const;

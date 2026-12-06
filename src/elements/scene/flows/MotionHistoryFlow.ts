@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { Frame } from '../../../scene/contracts/gpu';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
@@ -32,7 +33,7 @@ export interface MotionHistorySlots extends SlotMap {
 
 const slots: MotionHistorySlots = {
     worlds: slot.pool(Transform.worldSchema.name),
-    previous: slot.pool(Transform.previousWorldSchema.name),
+    previous: slot.pool(Transform.previousWorldSchema.name, { access: 'write' }),
     geometries: slot.entities({
         all: [Geometry],
         owns: [[Geometry, 'previousVertices']],
@@ -51,6 +52,12 @@ const slots: MotionHistorySlots = {
  */
 export class MotionHistoryFlow extends Flow<MotionHistorySlots, 'idle'> {
     readonly type = 'MotionHistoryFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        // Guarda o quadro anterior: lê as transformações e os vértices antes de quem os escreve neste quadro.,
+        use.pool(Transform.worldSchema.name, { previous: true }),
+        use.resource(Geometry, 'vertices', { previous: true }),
+    ];
     readonly slots = slots;
     override readonly pipelines: readonly PipelineDescriptor[] = [
         {

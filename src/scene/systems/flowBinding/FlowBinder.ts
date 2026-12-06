@@ -7,12 +7,11 @@ import { EngineReadiness } from '../../readiness/EngineReadiness';
 import type { PendingWork } from '../../events/EventMap';
 import type { DirectoryAccess } from '../../flows/FlowDirectoryView';
 import {
-    descriptorDatum,
     poolDatum,
+    resourceDatum,
     type FrameAccess,
     type FrameDatum,
 } from '../../flows/frameAccess';
-import type { Schema } from '../../descriptors/Schema';
 
 /** Quadros de acomodação depois de uma mudança de entidades (o da mudança e o seguinte). */
 const SETTLING_FRAMES = 2;
@@ -38,8 +37,11 @@ export class FlowBinder {
     /** O quadro corrente do relógio da cena e os runtimes com espera pendente (`ctx.timer`). */
     private frame = 0;
     private readonly timed = new Set<FlowRuntime>();
-    /** Os pedidos ao diretório de um dado que o estágio não declarou (`estágio → dado`), desde o começo da cena. */
-    private readonly undeclared = new Set<string>();
+    /**
+     * Os dados que cada estágio pediu ao diretório sem tê-los declarado na hora do pedido. Na consulta sai só o que
+     * continua sem declaração: um pipeline que entra depois pode declarar o dado.
+     */
+    private readonly undeclared = new Map<Flow, Set<FrameDatum>>();
 
     constructor(host: Omit<FlowRuntimeHost, 'scenePoints' | 'clock' | 'accessesChanged'>) {
         const scenePoints = new ScenePoints(host.core, host.world, host.resources);
@@ -152,6 +154,7 @@ export class FlowBinder {
         const runtime = this.runtimes.get(flow);
         if (runtime === undefined) return;
         this.runtimes.delete(flow);
+        this.undeclared.delete(flow);
         runtime.dispose();
     }
 
@@ -193,19 +196,16 @@ export class FlowBinder {
         } else {
             if (rt.ownsWork(access.resource)) return;
             const poolKey = this.host.resources.poolKeyOf(access.resource, access.descId);
-            const schema = (access.resource.constructor as { schema?: Schema }).schema;
             datum =
                 poolKey !== undefined
                     ? poolDatum(poolKey)
-                    : descriptorDatum(
-                          schema?.name ?? access.resource.constructor.name,
-                          access.descId,
-                      );
+                    : resourceDatum(access.resource.constructor, access.descId);
         }
         if (rt.declares(datum)) return;
-        const entry = `${flow.type} → ${datum}`;
-        if (this.undeclared.has(entry)) return;
-        this.undeclared.add(entry);
+        let asked = this.undeclared.get(flow);
+        if (asked === undefined) this.undeclared.set(flow, (asked = new Set()));
+        if (asked.has(datum)) return;
+        asked.add(datum);
         this.host.events.emit('flowAccessesChanged', { type: flow.type });
     }
 
@@ -214,9 +214,15 @@ export class FlowBinder {
         return this.runtimes.get(flow)?.accessesOf() ?? [];
     }
 
-    /** Os pedidos ao diretório de um dado que o estágio não declarou (`estágio → dado`), desde o começo da cena. */
+    /** Os pedidos ao diretório de um dado que o estágio segue sem declarar: `estágio → dado`. */
     undeclaredAccesses(): readonly string[] {
-        return [...this.undeclared];
+        const out: string[] = [];
+        for (const [flow, asked] of this.undeclared) {
+            const rt = this.runtimes.get(flow);
+            if (rt === undefined) continue;
+            for (const datum of asked) if (!rt.declares(datum)) out.push(`${flow.type} → ${datum}`);
+        }
+        return out;
     }
 
     /** Descarta todos os runtimes e desfaz as inscrições. */

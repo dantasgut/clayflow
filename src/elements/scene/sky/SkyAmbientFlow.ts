@@ -32,7 +32,9 @@ const AMBIENT: PipelineDescriptor = {
  */
 export class SkyAmbientFlow extends Flow<SkyAmbientSlots, 'idle'> {
     readonly type = 'SkyAmbientFlow';
-    readonly slots: SkyAmbientSlots = { sky: slot.singleton(Sky.schema) };
+    readonly slots: SkyAmbientSlots = {
+        sky: slot.singleton(Sky.schema, { access: 'write', descriptors: ['ambient'] }),
+    };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;

@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { Frame } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
@@ -51,11 +52,19 @@ const visibilityId = (multisampled: boolean, clouds: boolean): string =>
  */
 export class SkyOverflowFlow extends Flow<SkyOverflowSlots, 'idle'> {
     readonly type = 'SkyOverflowFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        // A vista das nuvens, na variante com nuvens: lida por cima do céu, depois da marcha delas.,
+        use.descriptor(CloudLayer.schema, 'view'),
+    ];
     readonly slots: SkyOverflowSlots = {
         sky: slot.singleton(Sky.schema),
         targets: slot.singleton(FrameTargets.schema, { optional: true }),
-        overflow: slot.texture(FrameTargets.schema, 'overflow', { optional: true }),
-        depth: slot.texture(FrameTargets.schema, 'depth', { optional: true }),
+        overflow: slot.texture(FrameTargets.schema, 'overflow', {
+            optional: true,
+            access: 'write',
+        }),
+        depth: slot.texture(FrameTargets.schema, 'depth', { optional: true, access: 'read' }),
         cloud: slot.singleton(CloudLayer.schema, { optional: true }),
         ...skySunVisibilitySlots,
     };

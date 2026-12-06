@@ -1,3 +1,6 @@
+import { VirtualTextures } from '../../elements/material/virtual/VirtualTextures';
+import { AreaShadow } from '../../elements/lighting/areaShadow/AreaShadow';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { EntityId } from '../../scene/world/EntityId';
 import type {
     AnyBufferSpec,
@@ -324,7 +327,7 @@ function slotsOf(output: ForwardOutput, work: ForwardWork): ForwardSlots {
                 rekeyOn: { [Transform.schema.name]: ['scale'] },
             },
         }),
-        diffs: slot.pool(SurfaceDiffSchema.name, { optional: true }),
+        diffs: slot.pool(SurfaceDiffSchema.name, { optional: true, access: 'read' }),
         target: slot.target(
             output === 'scene'
                 ? { color: { schema: FrameTargets.schema, descId: 'color' }, depth, samples }
@@ -333,8 +336,9 @@ function slotsOf(output: ForwardOutput, work: ForwardWork): ForwardSlots {
         cameraFunctions: slot.entities({ all: [Camera, CameraFunction] }),
         time: slot.singleton(Time.schema, { optional: true }),
         targets: slot.singleton(FrameTargets.schema, { optional: true }),
-        motion: slot.texture(FrameTargets.schema, 'motion', { optional: true }),
-        light: slot.texture(FrameTargets.schema, 'light', { optional: true }),
+        // Anexos do passe principal, limpos por ele: o desenho é o primeiro a escrevê-los no quadro.
+        motion: slot.texture(FrameTargets.schema, 'motion', { optional: true, access: 'write' }),
+        light: slot.texture(FrameTargets.schema, 'light', { optional: true, access: 'write' }),
         antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
         refraction: slot.singleton(Refraction.schema, { optional: true }),
         rays: slot.singleton(RayScene.schema, { optional: true }),
@@ -456,6 +460,32 @@ type DrawMode = 'cull' | 'direct';
  */
 export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     readonly type = 'ForwardFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.resource(Geometry, 'vertices'),
+        use.resource(Geometry, 'indices'),
+        use.resource(Geometry, 'wireEdges'),
+        use.resource(Geometry, 'previousVertices'),
+        use.resource(Geometry, 'indirect'),
+        // O pedido de refração e a máscara dos reflexos: limpos e desenhados aqui, antes do traçado.,
+        use.descriptor(Refraction.schema, 'request', { access: 'write' }),
+        use.descriptor(Refraction.schema, 'requestDepth', { access: 'write' }),
+        use.descriptor(Refraction.schema, 'reflectance', { access: 'write' }),
+        // Se o traçado produz a radiância: sabido pelo que ele anunciou, antes de gravar o quadro.,
+        use.descriptor(Refraction.schema, 'radiance', { previous: true }),
+        ...SUBSURFACE_TARGETS.map((id) =>
+            use.descriptor(Subsurface.schema, id, { access: 'write' }),
+        ),
+        // A sombra de área é traçada depois do desenho: ele lê a do quadro anterior (os descritores não são série).,
+        use.descriptor(AreaShadow.schema, 'output', { previous: true }),
+        use.descriptor(AreaShadow.schema, 'output_b', { previous: true }),
+        use.descriptor(AreaShadow.schema, 'point', { previous: true }),
+        // Os pedidos de páginas das texturas virtuais: o desenho preenche a fatia que o estágio delas zerou.
+        use.descriptor(VirtualTextures.schema, 'requests', {
+            access: 'readWrite',
+            after: ['VirtualTextureFlow'],
+        }),
+    ];
     readonly slots: ForwardSlots;
     /** Os registros de todas as formas das funções `material` (spec 031, R8). */
     override readonly listens = [materialPoint];

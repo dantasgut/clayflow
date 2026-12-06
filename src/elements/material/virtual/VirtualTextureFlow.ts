@@ -243,8 +243,9 @@ export class VirtualTextureFlow extends Flow<VirtualTextureSlots, LoadState> {
         const work = this.work;
         this.slots = {
             cache: slot.singleton(VirtualTextures.schema),
-            requests: slot.channel(VirtualTextures.schema, 'requests'),
-            atlas: slot.channel(VirtualTextures.schema, 'atlas'),
+            // A fatia do quadro só é zerada aqui; quem desenha material a preenche depois.
+            requests: slot.channel(VirtualTextures.schema, 'requests', { access: 'write' }),
+            atlas: slot.channel(VirtualTextures.schema, 'atlas', { access: 'write' }),
             work: slot.work(() => work),
         };
         this.transitions = {

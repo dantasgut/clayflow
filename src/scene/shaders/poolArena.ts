@@ -110,6 +110,8 @@ export interface ArenaRead {
     readonly len: string;
     /** A arena. */
     readonly kind: PoolArenaKind;
+    /** O pool cujos elementos o módulo lê (só nos leitores de elementos). */
+    readonly pool?: string;
     /** O schema dos elementos (só nos leitores de elementos; o dos vivos não tem). */
     readonly schema?: StructSchema;
     /** Os campos do elemento com acessor próprio (`nome_at_<campo>`, e `nome_store_<campo>` no escritor). */
@@ -248,6 +250,7 @@ function elementReader(
             at: `${name}_at`,
             len: `${name}_len`,
             kind,
+            pool: options.pool,
             schema,
             fields: Object.freeze(fields.map(([f]) => f)),
             ...(writable ? { store: `${name}_store` } : {}),

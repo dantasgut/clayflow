@@ -1,3 +1,5 @@
+import { SurfaceCollider } from '../physics/colliders/SurfaceCollider';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type { Frame } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
@@ -111,6 +113,8 @@ interface EmitterState {
  */
 export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     readonly type = 'EmitterFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
     readonly slots: EmitterSlots;
     /** Os registros de todas as formas das funções `emit` (spec 031, R8). */
     override readonly listens = [emitPoint];
@@ -148,7 +152,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             functions: slot.entities({ all: [ComputeParticleEmitter, EmitFunction] }),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             time: slot.singleton(Time.schema),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name]),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
             colliders: slot.entities({ all: [Collider] }),
             work: slot.work(() => work),
         };

@@ -232,3 +232,51 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 
 - O item 5 da fila foi definido pelo usuário: o Grafo de Geometria (032) é o equivalente aos Geometry Nodes do
   Blender, um sistema próprio. ROADMAP 5.4 corrigido (`2f120d34`).
+
+## 2026-12-06 — fase 4: os 51 registros declarados
+
+**Feito**
+
+- Os estágios declaram o que os shaders não mostram: a direção nos slots, `after` entre escritores do mesmo dado e
+  `Flow.uses` para os pedidos diretos ao diretório. O levantamento foi feito em quatro grupos (física; cena, céu e
+  nuvens; sombra, raios e luz rebatida; desenho, refração e pós), cada achado com a linha do código que o prova.
+- Peças novas na declaração:
+  - `after` na leitura: lê o estado que os escritores nomeados deixam e vem antes de quem escreve por cima (a
+    profundidade dos opacos, lida antes de o vidro ser composto). Vale também quando o escritor nomeado não está na cena.
+  - `previous`: lê o valor do quadro anterior de um dado sem série e vem antes de quem o escreve. Deixa à vista, na
+    declaração, cada estado entre quadros que hoje vive fora do canal da 037.
+  - A chave por família de recurso (`use.resource(Geometry, 'vertices')` → `desc:Geometry.vertices`): os vértices de
+    qualquer geometria são um dado só.
+  - O alcance `entities` também na leitura: quem lê só as suas entidades não depende de quem escreve só as dele.
+  - O que é declarado à mão (`uses`) vale sobre o slot e o shader para o mesmo dado.
+  - Os pools alcançados pela arena entram na derivação (o shader montado diz quais pools lê e escreve por ela).
+  - O trabalho de um estágio por `bodyType` é da instância (`work:MPMFlow[MPMFluidSchema].mpm_grid`).
+  - Os fornecedores das tabelas do sombreamento e das texturas virtuais dizem o dado que entregam.
+- O diagnóstico: a lista dos não declarados mostra só o que segue sem declaração (um pipeline que entra depois pode
+  declarar o dado); com ciclo, as dependências invertidas saem mesmo assim.
+- O teste roda duas cenas (desenho, e física com um corpo de cada solver, colisor de superfície, ambiente e texturas
+  virtuais) que juntas deixam prontos os 51 registros (antes, 35), e guarda as arestas e a ordem das dependências.
+
+**Medido**
+
+- 0 pares sem sequência, 0 acessos não declarados, 0 dependências invertidas, 337 dependências. Ponto de partida desta
+  fase: 21, 66 e 1 (com as duas cenas).
+- 75 pares em ordem trocada entre a ordem das dependências e a de hoje, todos de estágios sem dado em comum
+  (`baseline.md`).
+- Os 44 encaixes da tabela de partida: cada um coberto por uma dependência ou justificado como desnecessário
+  (`baseline.md`, coluna "Coberta por").
+- 12 leituras do quadro anterior sem série, listadas em `baseline.md`.
+- Portões: 2590 testes, lint sem erros, formato, dependências circulares, código morto, documentação e build.
+
+**Decidido**
+
+- A dependência invertida das cáusticas não era defeito: as sondas leem o hash do quadro anterior, sempre completo,
+  com média de cerca de 20 quadros. Declarada com `previous`. A sombra de área e a névoa seguem o mesmo padrão.
+- A vista das nuvens no excesso e na máscara reativa do céu foi declarada à mão: o shader só a liga na variante com
+  nuvens.
+- Os estágios dos smokes não precisam de declaração além do que os shaders e a posse dos vértices já dizem.
+
+**A seguir**
+
+- A fase 5: a gravação passa a seguir o grafo, a prioridade deixa de ordenar e os erros (ciclo, escritores sem
+  sequência, acesso não declarado) recusam na montagem; smokes e bench contra a linha de partida.

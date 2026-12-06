@@ -53,7 +53,7 @@ describe('a direção dos slots (spec 043)', () => {
         expect(target.after).toEqual(['forward']);
     });
 
-    it("recusa 'after' sem escrita", () => {
-        expect(() => slot.pool('A', { after: ['x'] })).toThrow(/'after' sem escrita/);
+    it("recusa 'after' sem direção", () => {
+        expect(() => slot.pool('A', { after: ['x'] })).toThrow(/'after' sem direção/);
     });
 });

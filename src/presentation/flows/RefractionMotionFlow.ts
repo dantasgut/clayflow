@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { Frame, RenderTarget } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
@@ -66,10 +67,22 @@ const BEHIND_ONLY = 0x4 | 0x8;
  */
 export class RefractionMotionFlow extends Flow<RefractionMotionSlots, 'idle'> {
     readonly type = 'RefractionMotionFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.descriptor(Refraction.schema, 'request'),
+        use.descriptor(Refraction.schema, 'gradient'),
+    ];
     readonly slots: RefractionMotionSlots = {
         refraction: slot.singleton(Refraction.schema),
-        motion: slot.texture(FrameTargets.schema, 'motion', { optional: true }),
-        reactive: slot.texture(FrameTargets.schema, 'reactive', { optional: true }),
+        motion: slot.texture(FrameTargets.schema, 'motion', {
+            optional: true,
+            access: 'readWrite',
+            after: ['ForwardFlow', 'ParticleFlow'],
+        }),
+        reactive: slot.texture(FrameTargets.schema, 'reactive', {
+            optional: true,
+            access: 'readWrite',
+        }),
         antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
         ...refractionHitSlots,
         ...refractionSignalSlots,

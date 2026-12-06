@@ -114,9 +114,24 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
         super();
         this.resources = ctx.resources;
         this.slots = {
-            cloud: slot.singleton(CloudLayer.schema),
+            cloud: slot.singleton(CloudLayer.schema, {
+                access: 'write',
+                descriptors: [
+                    'trace',
+                    'traceDepth',
+                    'view',
+                    'check',
+                    'checkNoise',
+                    'tiles',
+                    'tileList',
+                    'tileArgs',
+                    'ray',
+                    'lightList',
+                    'lightArgs',
+                ],
+            }),
             sky: slot.singleton(Sky.schema, { optional: true }),
-            sceneDepth: slot.texture(targets, 'depth', { optional: true }),
+            sceneDepth: slot.texture(targets, 'depth', { optional: true, access: 'read' }),
             ...cloudHistorySlots,
         };
         // A camada enviada (o perfil: o tamanho do alvo; o tempo ligado ou desligado) ou um recurso que entra ou sai.

@@ -49,7 +49,7 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
     readonly slots: FroxelReachSlots = {
         froxels: slot.singleton(Froxels.schema),
         targets: slot.singleton(FrameTargets.schema, { optional: true }),
-        depth: slot.texture(FrameTargets.schema, 'depth', { optional: true }),
+        depth: slot.texture(FrameTargets.schema, 'depth', { optional: true, access: 'read' }),
         ...froxelReachSlot,
     };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();

@@ -99,35 +99,35 @@ Em cada tarefa: a direção nos slots, o `after` entre escritores do mesmo dado,
 direto (ou o slot que o substitui), e a linha correspondente do SC-002 em `baseline.md` marcada como coberta por uma
 aresta ou justificada como desnecessária.
 
-- [ ] T019 [P] [US1] A física: `src/elements/physics/flows/` (SurfaceCollider, LCP, XPBD, FEM, MPM, SPH, PBF),
+- [x] T019 [P] [US1] A física: `src/elements/physics/flows/` (SurfaceCollider, LCP, XPBD, FEM, MPM, SPH, PBF),
       `src/elements/physics/energy/` (Energy, SoftEnergy), `src/elements/particles/` (Diffuse, Emitter) — incluindo a
       leitura do `EnergyFlow`, que hoje roda antes dos solvers de prioridade 0
-- [ ] T020 [P] [US1] As transformações e a geometria: `src/elements/scene/flows/` (Transform, Camera, ShadowMatrix),
+- [x] T020 [P] [US1] As transformações e a geometria: `src/elements/scene/flows/` (Transform, Camera, ShadowMatrix),
       `src/elements/material/pbr/PbrTablesFlow.ts`, `src/elements/physics/flows/SoftSurfaceFlow.ts`,
       `src/elements/geometry/SurfaceFlow.ts`, `src/scene/graph/GraphFlow.ts`, `src/elements/fields/FluidFieldFlow.ts`,
       `src/elements/raytrace/RaySceneFlow.ts`
-- [ ] T021 [P] [US1] O céu e as nuvens: `src/elements/scene/sky/` (Sky, SkyAmbient, SkyAerial),
+- [x] T021 [P] [US1] O céu e as nuvens: `src/elements/scene/sky/` (Sky, SkyAmbient, SkyAerial),
       `src/elements/scene/environment/EnvironmentFlow.ts`, `src/elements/media/clouds/` (CloudNoise, CloudLight,
       Cloud), `src/presentation/flows/` (SkyComposite, SkyOverflow, SkyReactive)
-- [ ] T022 [P] [US1] A sombra e a luz: `src/elements/scene/LightStateFlow.ts`, `src/presentation/flows/ShadowFlow.ts`,
+- [x] T022 [P] [US1] A sombra e a luz: `src/elements/scene/LightStateFlow.ts`, `src/presentation/flows/ShadowFlow.ts`,
       `ShadowRequestFlow.ts`, `AreaShadowFlow.ts`, `src/elements/lighting/ProbeFlow.ts`,
       `src/elements/lighting/caustics/CausticsFlow.ts`, `src/elements/media/FroxelFlow.ts`,
       `src/presentation/flows/FroxelReachFlow.ts`, `src/elements/material/virtual/VirtualTextureFlow.ts` — com a
       sequência zerar → escrever → ler dos pedidos de páginas
-- [ ] T023 [US1] O desenho e os alvos do quadro: `src/presentation/flows/ForwardFlow.ts` (com `DrawCulling.ts`),
+- [x] T023 [US1] O desenho e os alvos do quadro: `src/presentation/flows/ForwardFlow.ts` (com `DrawCulling.ts`),
       `ParticleFlow.ts` (com `ParticleCulling.ts`), `PostFlow.ts`, `DebugFlow.ts`, `UIFlow.ts` — a cadeia de
       escritores de `FrameTargets` (color, depth, motion, reactive, light, overflow) declarada por `after`
-- [ ] T024 [US1] A refração: `src/elements/lighting/refraction/RefractionFlow.ts`,
+- [x] T024 [US1] A refração: `src/elements/lighting/refraction/RefractionFlow.ts`,
       `src/presentation/flows/RefractionVolumeRequestFlow.ts`, `RefractionDenoiseFlow.ts`,
       `RefractionCompositeFlow.ts`, `RefractionMotionFlow.ts` (depende da cadeia dos alvos da T023)
-- [ ] T025 [P] [US1] O `MotionHistoryFlow` (`src/elements/scene/flows/MotionHistoryFlow.ts`) declarado como está (a
+- [x] T025 [P] [US1] O `MotionHistoryFlow` (`src/elements/scene/flows/MotionHistoryFlow.ts`) declarado como está (a
       cópia como escrita com leitura de atraso implícita, com `after` nenhum e a anotação de que sai na fase 7)
-- [ ] T026 [P] [US1] Os Flows dos smokes: `src/__smokes__/pointCloud.ts`, `rayScene.ts`, `fluidField.ts`,
+- [x] T026 [P] [US1] Os Flows dos smokes: `src/__smokes__/pointCloud.ts`, `rayScene.ts`, `fluidField.ts`,
       `support/volumeQuery.ts`, `support/workOwner.ts`
-- [ ] T027 [US1] Fechar o diagnóstico: `frameOrder.test.ts` exige zero escritores sem sequência e zero acessos não
+- [x] T027 [US1] Fechar o diagnóstico: `frameOrder.test.ts` exige zero escritores sem sequência e zero acessos não
       declarados nos estágios padrão; cada diferença de ordem restante listada em `baseline.md` com a razão (SC-003) e
       cada linha do SC-002 coberta ou justificada
-- [ ] T028 [US1] Ponto de controle da fase 4 em `checkpoints.md`; registro e envio
+- [x] T028 [US1] Ponto de controle da fase 4 em `checkpoints.md`; registro e envio
 
 ---
 

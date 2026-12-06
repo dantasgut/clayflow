@@ -15,7 +15,9 @@ export interface PbrTablesSlots extends SlotMap {
     readonly tables: SingletonSlot<false>;
 }
 
-const slots: PbrTablesSlots = { tables: slot.singleton(PbrTables.schema) };
+const slots: PbrTablesSlots = {
+    tables: slot.singleton(PbrTables.schema, { access: 'write', descriptors: ['dfg'] }),
+};
 
 type Ctx = TransitionContext<PbrTablesSlots>;
 

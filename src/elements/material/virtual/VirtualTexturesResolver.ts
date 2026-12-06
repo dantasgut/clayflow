@@ -1,3 +1,4 @@
+import { descriptorDatum, type FrameDatum } from '../../../scene/flows/frameAccess';
 import type { ConsumerResolver, ResolveContext } from '../../../scene/consumers/ConsumerResolver';
 import type { ResolvedSource } from '../../../scene/consumers/ResolvedSource';
 import { sourceOfDescriptor } from '../../../scene/consumers/strategies/sourceOfDescriptor';
@@ -10,6 +11,8 @@ import { VirtualTextures } from './VirtualTextures';
  */
 export class VirtualTexturesResolver implements ConsumerResolver {
     readonly name: string;
+    /** O dado do quadro que a fonte entrega (spec 043). */
+    readonly datum: FrameDatum;
 
     constructor(
         private readonly descId: 'words' | 'requests' | 'atlas' | 'sampler',
@@ -17,6 +20,7 @@ export class VirtualTexturesResolver implements ConsumerResolver {
         readonly typeName: string,
     ) {
         this.name = `VirtualTextures.${descId}`;
+        this.datum = descriptorDatum(VirtualTextures.schema.name, descId);
     }
 
     resolve(ctx: ResolveContext): ResolvedSource | undefined {

@@ -57,7 +57,10 @@ export class UIFlow extends RenderFlow<UISlots, 'idle'> {
         super();
         this.core = ctx.core;
         const work = new UIWork();
-        this.slots = { target: slot.target('canvas'), work: slot.work(() => work) };
+        this.slots = {
+            target: slot.target({ color: 'canvas', after: ['PostFlow'] }),
+            work: slot.work(() => work),
+        };
         this.gpu = new UiGpuPipeline({ core: ctx.core, resources: ctx.resources, work });
         this.transitions = {
             '*': {

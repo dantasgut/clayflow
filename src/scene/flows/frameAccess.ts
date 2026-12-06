@@ -1,3 +1,4 @@
+import { Entity } from '../contracts/Entity';
 import type { Schema } from '../descriptors/Schema';
 
 /**
@@ -11,9 +12,9 @@ export type FrameDatum = string;
 export type FrameAccessMode = 'read' | 'write' | 'readWrite';
 
 /**
- * O alcance de uma escrita: o dado inteiro (`all`), só as entidades do conjunto do estágio (`entities`) ou só os corpos
+ * O alcance de um acesso: o dado inteiro (`all`), só as entidades do conjunto do estágio (`entities`) ou só os corpos
  * do `bodyType` dele (`bodies`). Escritores de alcances que não são `all` não se sobrepõem e não precisam declarar a
- * sequência entre si.
+ * sequência entre si; e quem lê só as suas entidades não depende de quem escreve só as dele.
  */
 export type FrameAccessScope = 'all' | 'entities' | 'bodies';
 
@@ -30,11 +31,18 @@ export interface FrameAccess {
     readonly lag: number;
     /**
      * Para quem escreve um dado que outro estágio também escreve no quadro: os `type` dos estágios de que este vem
-     * depois. Vazio quando é o único escritor, ou o primeiro.
+     * depois. Vazio quando é o único escritor, ou o primeiro. Para quem só lê: os escritores cujo estado ele lê — vem
+     * depois deles e antes de quem escreve por cima; vazio, lê o dado pronto, depois de todos os escritores.
      */
     readonly after: readonly string[];
     /** O alcance da escrita. */
     readonly scope: FrameAccessScope;
+    /**
+     * A leitura é do valor que o quadro anterior deixou num dado que não é série: o estágio vem antes de quem o
+     * escreve no quadro. É estado entre quadros fora do canal temporal (Princípio VII) — cada uso é uma dívida a
+     * levar para o canal, e fica dito aqui em vez de escondido na ordem.
+     */
+    readonly previous: boolean;
     /** De onde a declaração veio. */
     readonly source: FrameAccessSource;
 }
@@ -45,10 +53,12 @@ export interface FrameAccessOptions {
     readonly access?: FrameAccessMode;
     /** O atraso em quadros (padrão: 0). */
     readonly lag?: number;
-    /** Os `type` dos estágios que escrevem o mesmo dado antes deste. Só com escrita. */
+    /** Os `type` dos estágios que escrevem o mesmo dado antes deste (na leitura: os escritores cujo estado ele lê). */
     readonly after?: readonly string[];
     /** O alcance da escrita (padrão: `all`). */
     readonly scope?: FrameAccessScope;
+    /** Lê o valor do quadro anterior de um dado sem série: vem antes de quem o escreve. Só na leitura, sem atraso. */
+    readonly previous?: boolean;
 }
 
 /** A chave do dado de um pool. */
@@ -61,6 +71,30 @@ export function descriptorDatum(schemaName: string, descId: string): FrameDatum 
     return `desc:${schemaName}.${descId}`;
 }
 
+/** Uma classe de Resource, concreta ou a base de uma família (`Geometry`, `Material`). */
+// eslint-disable-next-line @typescript-eslint/no-unsafe-function-type -- classes abstratas não têm assinatura de construção
+export type ResourceClass = Function & {
+    /** O schema da classe, quando ela o declara. */
+    readonly schema?: Schema;
+};
+
+/**
+ * A chave do dado do descritor `descId` de um Resource da classe `type`, fora de pool. Vale a família: a classe logo
+ * abaixo de `Entity` na herança. Os vértices de uma caixa e os de uma superfície paramétrica são o mesmo dado
+ * (`desc:Geometry.vertices`), porque quem os lê pede "a geometria da entidade", não uma forma. A família dá o nome
+ * pelo schema dela, ou pelo nome da classe quando não tem schema.
+ */
+export function resourceDatum(type: ResourceClass, descId: string): FrameDatum {
+    let family = type;
+    for (;;) {
+        const parent = Object.getPrototypeOf(family) as ResourceClass | null;
+        if (parent === null || parent === Entity || typeof parent !== 'function') break;
+        if (parent === Function.prototype) break;
+        family = parent;
+    }
+    return descriptorDatum(family.schema?.name ?? family.name, descId);
+}
+
 /** A chave do dado do descritor `descId` do trabalho do Flow `type`. */
 export function workDatum(type: string, descId: string): FrameDatum {
     return `work:${type}.${descId}`;
@@ -68,7 +102,8 @@ export function workDatum(type: string, descId: string): FrameDatum {
 
 /**
  * Monta um acesso com os padrões (lê, deste quadro, o dado inteiro).
- * @throws Error se `after` vem sem escrita, ou se o atraso não é um inteiro ≥ 0.
+ * @throws Error se o atraso não é um inteiro ≥ 0, se `after` vem com atraso (o quadro anterior não tem sequência), ou
+ *   se `previous` vem com escrita, atraso ou `after`.
  */
 export function frameAccess(
     datum: FrameDatum,
@@ -78,13 +113,21 @@ export function frameAccess(
     const access = options.access ?? 'read';
     const lag = options.lag ?? 0;
     const after = options.after ?? [];
-    if (after.length > 0 && access === 'read') {
-        throw new Error(`frameAccess: '${datum}' declara 'after' sem escrever (access: 'read').`);
-    }
     if (!Number.isInteger(lag) || lag < 0) {
         throw new Error(`frameAccess: '${datum}' com atraso inválido (${lag}).`);
     }
-    return { datum, access, lag, after, scope: options.scope ?? 'all', source };
+    if (after.length > 0 && lag > 0) {
+        throw new Error(
+            `frameAccess: '${datum}' declara 'after' na leitura de um quadro anterior.`,
+        );
+    }
+    const previous = options.previous ?? false;
+    if (previous && (access !== 'read' || lag > 0 || after.length > 0)) {
+        throw new Error(
+            `frameAccess: '${datum}' com 'previous' só vale numa leitura sem atraso nem 'after'.`,
+        );
+    }
+    return { datum, access, lag, after, scope: options.scope ?? 'all', previous, source };
 }
 
 /**
@@ -99,6 +142,10 @@ export const use = Object.freeze({
     /** O descritor `descId` de um Resource de `schema`. */
     descriptor(schema: Schema, descId: string, options: FrameAccessOptions = {}): FrameAccess {
         return frameAccess(descriptorDatum(schema.name, descId), options, 'uses');
+    },
+    /** O descritor `descId` dos Resources da família de `type` nas entidades (os vértices das geometrias). */
+    resource(type: ResourceClass, descId: string, options: FrameAccessOptions = {}): FrameAccess {
+        return frameAccess(resourceDatum(type, descId), options, 'uses');
     },
     /** O descritor `descId` do trabalho do Flow `type`. */
     work(type: string, descId: string, options: FrameAccessOptions = {}): FrameAccess {

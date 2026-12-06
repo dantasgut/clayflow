@@ -1,3 +1,10 @@
+import { MPMSoftSchema } from '../../elements/physics/bodies/schemas/MPMSoftSchema';
+import { FEMSchema } from '../../elements/physics/bodies/schemas/FEMSchema';
+import { XPBDSoftSchema } from '../../elements/physics/bodies/schemas/XPBDSoftSchema';
+import { MPMFluidSchema } from '../../elements/physics/bodies/schemas/MPMFluidSchema';
+import { PBFSchema } from '../../elements/physics/bodies/schemas/PBFSchema';
+import { SPHSchema } from '../../elements/physics/bodies/schemas/SPHSchema';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE, NONE } from '../../scene/shaders/engineConstants';
 import type { ComputePass } from '../../scene/contracts/gpu';
 import type {
@@ -326,6 +333,20 @@ const BOUNDS_WORDS = 8;
  */
 export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     readonly type = 'RaySceneFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.resource(Geometry, 'vertices'),
+        use.resource(Geometry, 'indices'),
+        use.resource(Geometry, 'indirect'),
+        // As partículas dos corpos, como os solvers e o campo de fluido as deixam.
+        use.pool(SPHSchema.name),
+        use.pool(PBFSchema.name),
+        use.pool(MPMFluidSchema.name),
+        use.pool(XPBDSoftSchema.name),
+        use.pool(FEMSchema.name),
+        use.pool(MPMSoftSchema.name),
+        use.pool(Transform.worldInverseSchema.name),
+    ];
     readonly slots: RaySceneSlots;
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;

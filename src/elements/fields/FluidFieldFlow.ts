@@ -1,3 +1,8 @@
+import { MPMFluidSchema } from '../../elements/physics/bodies/schemas/MPMFluidSchema';
+import { PBFSchema } from '../../elements/physics/bodies/schemas/PBFSchema';
+import { SPHSchema } from '../../elements/physics/bodies/schemas/SPHSchema';
+import { SurfaceCollider } from '../physics/colliders/SurfaceCollider';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import { LightViewAtlas } from '../scene/LightViewAtlas';
 import type {
     BindingKey,
@@ -317,6 +322,15 @@ const DEFAULT_SPACING = 0.05;
  */
 export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     readonly type = 'FluidFieldFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        use.descriptor(FluidField.schema, 'counts', { access: 'readWrite' }),
+        // Os pingos que voltam ao corpo: o campo escreve nas partículas depois do solver delas.,
+        use.pool(SPHSchema.name, { access: 'readWrite', after: ['SPHFlow'] }),
+        use.pool(PBFSchema.name, { access: 'readWrite', after: ['PBFFlow'] }),
+        use.pool(MPMFluidSchema.name, { access: 'readWrite', after: ['MPMFlow'] }),
+    ];
     readonly slots: FluidFieldSlots;
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;
@@ -384,7 +398,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             particlePhysics: slot.singleton(ParticlePhysics.schema, { optional: true }),
             time: slot.singleton(Time.schema, { optional: true }),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name]),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
             colliders: slot.entities({ all: [Collider] }),
             surfaces: slot.entities({ all: [SurfacePhysics] }),
             atmosphere: slot.singleton(Atmosphere.schema, { optional: true }),

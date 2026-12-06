@@ -221,7 +221,7 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
         this.slots = {
             transforms: slot.pool(Transform.schema.name),
             worlds: slot.pool(Transform.worldSchema.name),
-            inverses: slot.pool(Transform.worldInverseSchema.name),
+            inverses: slot.pool(Transform.worldInverseSchema.name, { access: 'write' }),
             entities: slot.entities({ all: [Transform] }),
             children: slot.entities({ all: [Transform, Parent] }),
             functions: slot.entities({ all: [Transform, TransformFunction] }),

@@ -85,7 +85,7 @@ export interface FrameGraphOptions {
     readonly gpuOnly?: ReadonlySet<FrameDatum>;
     /**
      * Em vez de recusar no primeiro par de escritores sem sequência, junta todos em `conflicts` e ordena o resto — para
-     * o diagnóstico de uma cena inteira. O ciclo é recusado sempre.
+     * o diagnóstico de uma cena inteira. O ciclo também não é recusado: sai descrito em `cycle`, sem a ordem.
      */
     readonly collectConflicts?: boolean;
 }
@@ -102,6 +102,8 @@ export interface FrameGraph {
     readonly missing: readonly FrameMissing[];
     /** Os escritores sem sequência entre si (só com `collectConflicts`; sem ele o grafo os recusa). */
     readonly conflicts: readonly FrameConflict[];
+    /** O ciclo das declarações (só com `collectConflicts`; sem ele o grafo o recusa): a ordem sai vazia. */
+    readonly cycle?: string;
 }
 
 /** O que o grafo recusa. */
@@ -261,10 +263,45 @@ export function buildFrameGraph(
                 if (gpuOnly.has(datum)) missing.push({ reader: r.node, datum });
                 continue;
             }
-            for (const w of writers) link(w.node, r.node, datum);
+            // Sem `after`, o leitor lê o dado pronto: vem depois de todos os escritores. Com `after`, lê o estado que
+            // os escritores nomeados deixam (a profundidade dos opacos, antes de o vidro ser composto): vem depois deles
+            // e antes de quem escreve por cima. Uma leitura de alcance `entities` não é a do dado inteiro:
+            // os outros estágios escrevem só nas entidades deles: quem lê só as suas não depende deles.
+            const reach = writers.filter(
+                (w) => r.access.scope === 'all' || w.access.scope === 'all',
+            );
+            // O valor do quadro anterior num dado sem série: o leitor vem antes de quem o escreve.
+            if (r.access.previous) {
+                for (const w of reach) link(r.node, w.node, datum);
+                continue;
+            }
+            const after = r.access.after;
+            if (after.length === 0) {
+                for (const w of reach) link(w.node, r.node, datum);
+                continue;
+            }
+            const named = reach.filter((w) => after.includes(w.node.type));
+            for (const w of named) link(w.node, r.node, datum);
+            for (const w of reach) {
+                if (named.includes(w)) continue;
+                // Quem escreve por cima do estado lido: vem depois de um escritor nomeado — presente na cena ou não.
+                const over =
+                    named.some((n) => reaches(n.node, w.node))
+                    || w.access.after.some((type) => after.includes(type));
+                if (over) link(r.node, w.node, datum);
+            }
         }
     }
-    return { nodes, edges, order: orderOf(sorted, edges), missing, conflicts };
+    if (options.collectConflicts !== true) {
+        return { nodes, edges, order: orderOf(sorted, edges), missing, conflicts };
+    }
+    // Em diagnóstico o ciclo não esconde as dependências: elas saem sem a ordem, com o ciclo descrito.
+    try {
+        return { nodes, edges, order: orderOf(sorted, edges), missing, conflicts };
+    } catch (e) {
+        if (!(e instanceof FrameGraphError)) throw e;
+        return { nodes, edges, order: [], missing, conflicts, cycle: e.message };
+    }
 }
 
 /** A ordenação topológica (Kahn), tirando a cada passo o primeiro estágio livre pelo desempate fixo. */
@@ -525,6 +562,7 @@ export class FlowRegistry {
             error = e.message;
         }
         const graph = this.frame;
+        error ??= graph?.cycle;
         host.context.events.emit('frameGraphDiagnosed', {
             epoch,
             inversions: graph === undefined ? [] : this.inversionsOf(graph, flows),
