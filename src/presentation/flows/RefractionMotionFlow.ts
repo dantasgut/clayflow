@@ -71,6 +71,8 @@ export class RefractionMotionFlow extends Flow<RefractionMotionSlots, 'idle'> {
     override readonly uses: readonly FrameAccess[] = [
         use.descriptor(Refraction.schema, 'request'),
         use.descriptor(Refraction.schema, 'gradient'),
+        // Se o traçado produziu a radiância neste quadro.
+        use.descriptor(Refraction.schema, 'radiance'),
     ];
     readonly slots: RefractionMotionSlots = {
         refraction: slot.singleton(Refraction.schema),

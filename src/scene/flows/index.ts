@@ -28,7 +28,6 @@ export type {
     FrameMissing,
     FrameGraph,
     FrameGraphOptions,
-    FrameConflict,
     FrameGraphErrorCode,
 } from './FlowRegistry';
 export { slot, RECORD_NONE } from './slots';

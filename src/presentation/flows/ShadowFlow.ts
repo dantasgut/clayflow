@@ -626,6 +626,10 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         use.resource(Geometry, 'vertices'),
         use.resource(Geometry, 'indices'),
         use.resource(Geometry, 'indirect'),
+        // As malhas das superfícies pedidas por vista de luz.
+        use.resource(Geometry, 'view:vertices'),
+        use.resource(Geometry, 'view:indices'),
+        use.resource(Geometry, 'view:indirect'),
         // As partículas dos corpos, como os solvers e o campo de fluido as deixam.
         use.pool(SPHSchema.name),
         use.pool(PBFSchema.name),

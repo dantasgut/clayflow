@@ -57,7 +57,7 @@ import type { ResourceDirectory } from '../../contracts/ResourceDirectory';
 import { EntityGroups, type GroupMember, type InstanceListHost } from './EntityGroups';
 import type { PendingWork } from '../../events/EventMap';
 import { PipelineState } from './PipelineState';
-import { deriveFlowAccesses } from './flowAccesses';
+import { deriveFlowAccesses, slotNamedData, type FlowAccessInput } from './flowAccesses';
 import {
     resourceDatum,
     poolDatum,
@@ -438,6 +438,11 @@ export class FlowRuntime {
      * grafo do quadro, nunca por quadro.
      */
     accessesOf(): FrameAccess[] {
+        return deriveFlowAccesses(this.accessInput());
+    }
+
+    /** O que a derivação dos acessos precisa saber do estágio e da cena. */
+    private accessInput(): FlowAccessInput {
         const resources: WgslResourceDeclaration[] = [];
         const arenaPools: ArenaPoolUse[] = [];
         for (const state of this.pipelineStates.values()) {
@@ -446,7 +451,7 @@ export class FlowRuntime {
                 for (const entry of group.entries) resources.push(entry.declared.resource);
             }
         }
-        return deriveFlowAccesses({
+        return {
             type: this.flow.type,
             ...(this.options.bodyType !== undefined ? { bodyType: this.options.bodyType } : {}),
             slots: this.flow.slots,
@@ -455,15 +460,21 @@ export class FlowRuntime {
             arenaPools,
             consumerDatum: (name) => this.host.consumers.get(name)?.datum,
             ownedDatum: (type, descId) => this.ownedDatum(type, descId),
-        });
+        };
     }
 
     /** Os dados que o Flow declarou que lê ou escreve (refeito quando os acessos mudam). */
     private declared: ReadonlySet<FrameDatum> | undefined;
 
-    /** O Flow declarou o dado `datum` (em qualquer direção e atraso)? */
+    /** O Flow declarou o dado `datum` (em qualquer direção e atraso, ou num slot que o nomeia)? */
     declares(datum: FrameDatum): boolean {
-        this.declared ??= new Set(this.accessesOf().map((a) => a.datum));
+        if (this.declared === undefined) {
+            const input = this.accessInput();
+            this.declared = new Set([
+                ...deriveFlowAccesses(input).map((a) => a.datum),
+                ...slotNamedData(input),
+            ]);
+        }
         return this.declared.has(datum);
     }
 

@@ -114,7 +114,13 @@ interface EmitterState {
 export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     readonly type = 'EmitterFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
-    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        use.resource(ComputeParticleEmitter, 'particles', {
+            access: 'readWrite',
+            scope: 'entities',
+        }),
+    ];
     readonly slots: EmitterSlots;
     /** Os registros de todas as formas das funções `emit` (spec 031, R8). */
     override readonly listens = [emitPoint];

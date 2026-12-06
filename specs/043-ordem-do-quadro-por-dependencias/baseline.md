@@ -149,3 +149,19 @@ pendência da spec:
 | ProbeFlow                    | `Caustics.hash`, `Froxels.media/frameParams` | caustics, froxels                    |
 | CausticsFlow, CloudLightFlow | `Froxels.media/frameParams`                  | froxels                              |
 | RefractionVolumeRequestFlow  | `Refraction.frame`                           | refraction                           |
+
+## Fase 5: a imagem com a ordem nova (T033)
+
+2026-12-06, o quadro gravado na ordem do grafo, sem prioridades. Cada caso rodou sozinho, sem janela, e passou contra
+as referências que já tinha. Os registros foram conferidos à procura de estágio recusado (`fica fora do quadro`):
+nenhum.
+
+| Smoke              | Caso             | Resultado | Tempo   |
+| ------------------ | ---------------- | --------- | ------- |
+| globalIllumination | `cornell`        | passou    | 25,1 s  |
+| globalIllumination | `lights-turning` | passou    | 45,1 s  |
+| refraction         | `sphere`         | passou    | 8,3 s   |
+| clouds             | `noon`           | passou    | 143,2 s |
+| fluidField         | `close`          | passou    | 78,7 s  |
+| particles          | `mpm-solid`      | passou    | 2,7 s   |
+| pointCloud         | `spiral`         | passou    | 1,2 s   |

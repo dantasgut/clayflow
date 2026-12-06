@@ -68,21 +68,23 @@ export class ExecutionSystem {
         this.flows.refreshFrameOrder();
         const recordAndSubmit = (): void => {
             this.core.record('frame', (frame) => {
-                // Um grupo de depuração por fase e por Flow (spec 034): nomeia o quadro nas capturas e dá o escopo dos
-                // tempos de GPU de cada passe.
-                for (const phase of this.flows.phasesInOrder()) {
-                    const flows = this.flows
-                        .flowsInPhase(phase)
-                        .filter((flow) => this.active.has(flow));
-                    if (flows.length === 0) continue;
+                // Na ordem do grafo (spec 043). Um grupo de depuração por trecho seguido do mesmo rótulo de fase e um por
+                // Flow (spec 034): nomeia o quadro nas capturas e dá o escopo dos tempos de GPU de cada passe.
+                const flows = this.flows.frameOrder().filter((flow) => this.active.has(flow));
+                for (let i = 0; i < flows.length; ) {
+                    const phase = this.flows.phaseOf(flows[i]!) ?? 'forward';
+                    let end = i + 1;
+                    while (end < flows.length && this.flows.phaseOf(flows[end]!) === phase) end++;
+                    const run = flows.slice(i, end);
                     frame.marker(phase, () => {
-                        for (const flow of flows) {
+                        for (const flow of run) {
                             const bound = this.active.get(flow)!;
                             frame.marker(flow.type, () => {
                                 flow.dispatch(frame, bound);
                             });
                         }
                     });
+                    i = end;
                 }
             });
             this.core.submit();

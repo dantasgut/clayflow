@@ -92,7 +92,13 @@ export function resourceDatum(type: ResourceClass, descId: string): FrameDatum {
         if (parent === Function.prototype) break;
         family = parent;
     }
-    return descriptorDatum(family.schema?.name ?? family.name, descId);
+    // As vistas de uma geometria (`view:<chave>:<parte>`, uma por câmera ou luz) são um dado por parte: a chave muda
+    // com a cena, o papel não.
+    const view = /^view:.*:([^:]+)$/.exec(descId);
+    return descriptorDatum(
+        family.schema?.name ?? family.name,
+        view === null ? descId : `view:${view[1]}`,
+    );
 }
 
 /** A chave do dado do descritor `descId` do trabalho do Flow `type`. */

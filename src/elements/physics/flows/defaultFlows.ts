@@ -29,22 +29,21 @@ export interface SolverRegistration {
  */
 export const DEFAULT_SOLVER_REGISTRATIONS: readonly SolverRegistration[] = [
     {
-        // Campo dos colliders de superfície (spec 010): antes dos solvers, que o consultam no mesmo quadro.
+        // Campo dos colliders de superfície (spec 010), que os solvers consultam no mesmo quadro.
         factory: (ctx) => new SurfaceColliderFlow(ctx),
         options: {
             type: 'SurfaceColliderFlow',
             phase: 'physics',
             bodyType: SurfaceCollider.schema.name,
-            priority: 20,
         },
     },
     {
         factory: (ctx) => new LCPFlow(ctx),
-        options: { type: 'LCPFlow', phase: 'physics', bodyType: LCPSchema.name, priority: 10 },
+        options: { type: 'LCPFlow', phase: 'physics', bodyType: LCPSchema.name },
     },
     {
         factory: (ctx) => new XPBDFlow(ctx),
-        options: { type: 'XPBDFlow', phase: 'physics', bodyType: XPBDSoftSchema.name, priority: 5 },
+        options: { type: 'XPBDFlow', phase: 'physics', bodyType: XPBDSoftSchema.name },
     },
     {
         factory: (ctx) => new FEMFlow(ctx),

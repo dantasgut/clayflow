@@ -242,6 +242,10 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
         use.resource(Geometry, 'indices', { access: 'write', scope: 'entities' }),
         use.resource(Geometry, 'wireEdges', { access: 'write', scope: 'entities' }),
         use.resource(Geometry, 'indirect', { access: 'write', scope: 'entities' }),
+        // As malhas por vista (uma por câmera ou luz que as pede).
+        use.resource(Geometry, 'view:vertices', { access: 'write', scope: 'entities' }),
+        use.resource(Geometry, 'view:indices', { access: 'write', scope: 'entities' }),
+        use.resource(Geometry, 'view:indirect', { access: 'write', scope: 'entities' }),
     ];
     readonly slots: SurfaceSlots;
     /** Os registros de todas as formas das funções `surface` (spec 031, R8) e os vértices das superfícies. */

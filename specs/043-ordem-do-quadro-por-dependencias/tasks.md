@@ -138,22 +138,23 @@ montagem.
 
 **Independent Test**: os testes de erro do quickstart; os smokes dos casos tocados sem diferença de imagem.
 
-- [ ] T029 [US1] Gravar pela lista do grafo em `src/scene/systems/ExecutionSystem.ts`, mantendo o `frame.marker` por
+- [x] T029 [US1] Gravar pela lista do grafo em `src/scene/systems/ExecutionSystem.ts`, mantendo o `frame.marker` por
       rótulo de fase (um grupo a cada trecho contíguo do mesmo rótulo) e por Flow
-- [ ] T030 [US1] Tirar a ordem do `FlowRegistry` (`src/scene/flows/FlowRegistry.ts`): a prioridade só escolhe o
+- [x] T030 [US1] Tirar a ordem do `FlowRegistry` (`src/scene/flows/FlowRegistry.ts`): a prioridade só escolhe o
       vencedor do `bodyType`; `flowsInPhase` lista por rótulo sem prometer ordem de execução; `Phase.ts` documenta as
       fases como rótulos; ajustar os testes de `src/scene/flows/__tests__/`
-- [ ] T031 [US1] Tirar as prioridades de ordem e os comentários de encaixe de `src/presentation/flows/defaults.ts` e
+- [x] T031 [US1] Tirar as prioridades de ordem e os comentários de encaixe de `src/presentation/flows/defaults.ts` e
       `src/elements/physics/flows/defaultFlows.ts` (ficam as que escolhem `bodyType`); atualizar a fixture e o
       `frameOrder.test.ts` para a ordem do grafo como a referência
-- [ ] T032 [US2] Fazer os erros valerem: `cycle` e `unordered-writers` recusam a montagem (o Flow que fecha o erro não
+- [x] T032 [US2] Fazer os erros valerem: `cycle` e `unordered-writers` recusam a montagem (o Flow que fecha o erro não
       fica pronto e o evento de erro do motor nomeia os Flows e o dado); a vista do diretório lança
       `undeclared-access`; sai o modo de aviso; o dado lido sem escritor emite `frameDatumMissing`; testes em
-      `src/scene/systems/flowBinding/__tests__/frameGraphErrors.test.ts`
-- [ ] T033 [US2] [GPU] Conferir que a imagem não muda nos casos que exercitam a ordem: `globalIllumination`
+      `src/scene/systems/flowBinding/__tests__/frameGraphErrors.test.ts` (feito: o acesso não declarado é recusado na
+      montagem seguinte, não lançado no pedido — o pedido pode vir antes do pipeline que o declara)
+- [x] T033 [US2] [GPU] Conferir que a imagem não muda nos casos que exercitam a ordem: `globalIllumination`
       (`cornell`, `lights-turning`), `refraction` (um caso de vidro), `clouds` (um caso), `fluidField` (um caso),
       `particles`/`pointCloud` — um por vez; registrar em `baseline.md`
-- [ ] T034 [US1] Ponto de controle da fase 5 em `checkpoints.md`; registro e envio
+- [x] T034 [US1] Ponto de controle da fase 5 em `checkpoints.md`; registro e envio
 
 ---
 

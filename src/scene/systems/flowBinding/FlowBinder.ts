@@ -37,11 +37,8 @@ export class FlowBinder {
     /** O quadro corrente do relógio da cena e os runtimes com espera pendente (`ctx.timer`). */
     private frame = 0;
     private readonly timed = new Set<FlowRuntime>();
-    /**
-     * Os dados que cada estágio pediu ao diretório sem tê-los declarado na hora do pedido. Na consulta sai só o que
-     * continua sem declaração: um pipeline que entra depois pode declarar o dado.
-     */
-    private readonly undeclared = new Map<Flow, Set<FrameDatum>>();
+    /** Os dados que cada estágio pediu ao diretório sem tê-los declarado na hora do pedido. */
+    private readonly asked = new Map<Flow, Set<FrameDatum>>();
 
     constructor(host: Omit<FlowRuntimeHost, 'scenePoints' | 'clock' | 'accessesChanged'>) {
         const scenePoints = new ScenePoints(host.core, host.world, host.resources);
@@ -154,7 +151,7 @@ export class FlowBinder {
         const runtime = this.runtimes.get(flow);
         if (runtime === undefined) return;
         this.runtimes.delete(flow);
-        this.undeclared.delete(flow);
+        this.asked.delete(flow);
         runtime.dispose();
     }
 
@@ -183,9 +180,10 @@ export class FlowBinder {
     }
 
     /**
-     * Um Flow pediu um dado ao diretório de recursos (spec 043): confere contra o que ele declarou. Em diagnóstico (até
-     * a gravação trocar para o grafo), o pedido não declarado entra na lista do diagnóstico do registro. Só o Flow
-     * pronto é conferido: antes disso os pipelines ainda não disseram o que os shaders dele ligam.
+     * Um Flow pediu um dado ao diretório de recursos (spec 043): o pedido fora do que ele declarou fica anotado, e a
+     * montagem da ordem do quadro o recusa se ele continuar sem declaração (o pedido pode vir um instante antes do
+     * pipeline que o declara). Só o Flow pronto é conferido: antes disso os pipelines ainda não disseram o que os
+     * shaders dele ligam.
      */
     accessed(flow: Flow, access: DirectoryAccess): void {
         const rt = this.runtimes.get(flow);
@@ -202,8 +200,8 @@ export class FlowBinder {
                     : resourceDatum(access.resource.constructor, access.descId);
         }
         if (rt.declares(datum)) return;
-        let asked = this.undeclared.get(flow);
-        if (asked === undefined) this.undeclared.set(flow, (asked = new Set()));
+        let asked = this.asked.get(flow);
+        if (asked === undefined) this.asked.set(flow, (asked = new Set()));
         if (asked.has(datum)) return;
         asked.add(datum);
         this.host.events.emit('flowAccessesChanged', { type: flow.type });
@@ -214,15 +212,12 @@ export class FlowBinder {
         return this.runtimes.get(flow)?.accessesOf() ?? [];
     }
 
-    /** Os pedidos ao diretório de um dado que o estágio segue sem declarar: `estágio → dado`. */
-    undeclaredAccesses(): readonly string[] {
-        const out: string[] = [];
-        for (const [flow, asked] of this.undeclared) {
-            const rt = this.runtimes.get(flow);
-            if (rt === undefined) continue;
-            for (const datum of asked) if (!rt.declares(datum)) out.push(`${flow.type} → ${datum}`);
-        }
-        return out;
+    /** Os dados que o estágio pediu ao diretório e segue sem declarar. */
+    undeclaredOf(flow: Flow): readonly FrameDatum[] {
+        const rt = this.runtimes.get(flow);
+        const asked = this.asked.get(flow);
+        if (rt === undefined || asked === undefined) return [];
+        return [...asked].filter((d) => !rt.declares(d));
     }
 
     /** Descarta todos os runtimes e desfaz as inscrições. */

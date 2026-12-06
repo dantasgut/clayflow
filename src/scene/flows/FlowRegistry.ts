@@ -2,7 +2,7 @@ import type { EngineCore } from '../../core/contracts/index';
 import { watchDirectory, type DirectoryAccess } from './FlowDirectoryView';
 import type { ResourceDirectory } from '../contracts/ResourceDirectory';
 import type { EventBus, Unsubscribe } from '../events/EventBus';
-import type { FrameOrderInversion } from '../events/EventMap';
+import type { FrameGraphRejection } from '../events/EventMap';
 import type { World } from '../world/World';
 import { type Flow } from './Flow';
 import { PHASE_ORDER, type Phase } from './Phase';
@@ -37,7 +37,7 @@ export interface RegisterOptions {
      * o Flow é instanciado no registro.
      */
     readonly bodyType?: string;
-    /** Maior roda antes na fase e vence na seleção do `bodyType`. Default 0. */
+    /** Maior vence na seleção do `bodyType` (não ordena o quadro). Default 0. */
     readonly priority?: number;
 }
 
@@ -71,23 +71,10 @@ export interface FrameMissing {
     readonly datum: FrameDatum;
 }
 
-/** Dois estágios que escrevem o mesmo dado no quadro sem dizer a sequência entre si. */
-export interface FrameConflict {
-    /** Os dois escritores, na ordem do desempate. */
-    readonly writers: readonly [FrameNode, FrameNode];
-    /** O dado. */
-    readonly datum: FrameDatum;
-}
-
 /** Como o grafo trata as declarações que não fecham. */
 export interface FrameGraphOptions {
     /** Os dados que só a GPU escreve: a leitura de um deles sem escritor presente entra em `missing`. */
     readonly gpuOnly?: ReadonlySet<FrameDatum>;
-    /**
-     * Em vez de recusar no primeiro par de escritores sem sequência, junta todos em `conflicts` e ordena o resto — para
-     * o diagnóstico de uma cena inteira. O ciclo também não é recusado: sai descrito em `cycle`, sem a ordem.
-     */
-    readonly collectConflicts?: boolean;
 }
 
 /** O grafo do quadro: os estágios, as dependências e a ordem que sai delas. */
@@ -100,14 +87,10 @@ export interface FrameGraph {
     readonly order: readonly FrameNode[];
     /** As leituras sem escritor (aviso, não erro: a cena pode não ter o escritor). */
     readonly missing: readonly FrameMissing[];
-    /** Os escritores sem sequência entre si (só com `collectConflicts`; sem ele o grafo os recusa). */
-    readonly conflicts: readonly FrameConflict[];
-    /** O ciclo das declarações (só com `collectConflicts`; sem ele o grafo o recusa): a ordem sai vazia. */
-    readonly cycle?: string;
 }
 
 /** O que o grafo recusa. */
-export type FrameGraphErrorCode = 'cycle' | 'unordered-writers';
+export type FrameGraphErrorCode = 'cycle' | 'unordered-writers' | 'undeclared-access';
 
 /** Erro de montagem do grafo do quadro: nomeia os estágios e o dado. */
 export class FrameGraphError extends Error {
@@ -192,7 +175,7 @@ function usesByDatum(nodes: readonly FrameNode[]): Map<FrameDatum, DatumUse[]> {
  *
  * @param nodes Os estágios prontos.
  * @param options Os dados que só a GPU escreve e o modo de diagnóstico.
- * @throws FrameGraphError `unordered-writers` (sem `collectConflicts`) ou `cycle`, nomeando os estágios e os dados.
+ * @throws FrameGraphError `unordered-writers` ou `cycle`, nomeando os estágios e os dados.
  */
 export function buildFrameGraph(
     nodes: readonly FrameNode[],
@@ -202,7 +185,6 @@ export function buildFrameGraph(
     const sorted = [...nodes].sort(compareNodes);
     const edges: FrameEdge[] = [];
     const missing: FrameMissing[] = [];
-    const conflicts: FrameConflict[] = [];
     const seen = new Set<string>();
     const index = new Map<FrameNode, number>(sorted.map((n, i) => [n, i]));
     const link = (from: FrameNode, to: FrameNode, datum: FrameDatum): void => {
@@ -244,10 +226,6 @@ export function buildFrameGraph(
                 // Dois escritores de partes (entidades ou corpos) não se sobrepõem.
                 if (a.access.scope !== 'all' && b.access.scope !== 'all') continue;
                 if (reaches(a.node, b.node) || reaches(b.node, a.node)) continue;
-                if (options.collectConflicts === true) {
-                    conflicts.push({ writers: [a.node, b.node], datum });
-                    continue;
-                }
                 const names = [frameNodeName(a.node), frameNodeName(b.node)];
                 throw new FrameGraphError(
                     'unordered-writers',
@@ -292,16 +270,7 @@ export function buildFrameGraph(
             }
         }
     }
-    if (options.collectConflicts !== true) {
-        return { nodes, edges, order: orderOf(sorted, edges), missing, conflicts };
-    }
-    // Em diagnóstico o ciclo não esconde as dependências: elas saem sem a ordem, com o ciclo descrito.
-    try {
-        return { nodes, edges, order: orderOf(sorted, edges), missing, conflicts };
-    } catch (e) {
-        if (!(e instanceof FrameGraphError)) throw e;
-        return { nodes, edges, order: [], missing, conflicts, cycle: e.message };
-    }
+    return { nodes, edges, order: orderOf(sorted, edges), missing };
 }
 
 /** A ordenação topológica (Kahn), tirando a cada passo o primeiro estágio livre pelo desempate fixo. */
@@ -385,8 +354,10 @@ export interface FlowAllocator {
     flowAccessed?(flow: Flow, access: DirectoryAccess): void;
     /** O que o Flow lê e escreve (spec 043): dos shaders dos pipelines dele, dos slots e de `Flow.uses`. */
     flowAccesses?(flow: Flow): readonly FrameAccess[];
-    /** Os pedidos ao diretório de um dado que o estágio não declarou, desde o começo da cena: `estágio → dado`. */
-    undeclaredAccesses?(): readonly string[];
+    /** Os dados que o Flow pediu ao diretório e segue sem declarar: o estágio é recusado na ordem do quadro. */
+    undeclaredOf?(flow: Flow): readonly FrameDatum[];
+    /** O dado só é escrito na GPU (a CPU não o envia): lido sem escritor no quadro, falta. */
+    isGpuOnly?(datum: FrameDatum): boolean;
 }
 
 /** Contexto e alocador da cena, ligados na criação da cena. */
@@ -418,13 +389,14 @@ interface MutableRegistration extends FlowRegistration {
 }
 
 /**
- * Registro dos estágios da cena, por factory. A ordem do quadro em uso é a regra única do documento: fases fixas
- * (`PHASE_ORDER`); dentro da fase, `priority` decrescente; empate pela ordem de registro. A seleção do Flow de um tipo
- * de corpo segue a mesma regra: `override` → maior `priority` → último registrado.
+ * Registro dos estágios da cena, por factory, e a ordem do quadro (spec 043): os estágios prontos ordenados pelo que
+ * cada um lê e escreve — quem escreve um dado antes de quem o lê no mesmo quadro, os escritores do mesmo dado na
+ * sequência que declaram (`after`). A fase é rótulo (medição e agrupamento) e só desempata estágios sem relação; a
+ * prioridade só escolhe o Flow de um tipo de corpo: `override` → maior `priority` → último registrado.
  *
- * O registro também ordena os estágios prontos pelo que cada um lê e escreve (spec 043, `frameGraph`): quem escreve um
- * dado antes de quem o lê no mesmo quadro. Enquanto a gravação não troca para essa ordem, ele a compara com a em uso e
- * anuncia o que falta declarar (`frameGraphDiagnosed`).
+ * Declarações que não fecham recusam um estágio: ele não entra no quadro e o motor anuncia o erro (`engineError`,
+ * estágio `frameGraph`). O que pediu ao diretório um dado sem declarar é recusado; num ciclo ou em dois escritores sem
+ * sequência, o que ficou pronto por último entre os envolvidos.
  *
  * Registros com `bodyType` não instanciam nada até o pool existir; a C2 (`ResourceSystem`) emite `poolCreated` e o
  * registro instancia o vencedor, que é alocado (`ensureFlowAllocated`) e só entra no quadro depois de `flowReady`.
@@ -440,6 +412,11 @@ export class FlowRegistry {
     private frameDirty = true;
     private frameEpoch = 0;
     private frame: FrameGraph | undefined;
+    /** Os estágios do quadro, na ordem do grafo. */
+    private ordered: readonly Flow[] = [];
+    /** Em que ordem os estágios ficaram prontos (para recusar o último que fechou um erro). */
+    private readonly readyAt = new Map<Flow, number>();
+    private readySeq = 0;
 
     constructor(private readonly host?: FlowRegistryHost) {
         if (host !== undefined) {
@@ -452,7 +429,10 @@ export class FlowRegistry {
                 this.frameDirty = true;
             };
             this.subscriptions.push(
-                host.context.events.on('flowReady', stale),
+                host.context.events.on('flowReady', (e) => {
+                    this.readyAt.set(e.payload.flow, ++this.readySeq);
+                    stale();
+                }),
                 host.context.events.on('flowSuspended', stale),
                 host.context.events.on('flowAccessesChanged', stale),
             );
@@ -511,68 +491,132 @@ export class FlowRegistry {
         return [...this.registrations];
     }
 
-    /** Instâncias existentes na fase, na ordem do quadro. */
+    /** Instâncias existentes com o rótulo de fase `phase`, na ordem de registro (não é a ordem do quadro). */
     flowsInPhase(phase: Phase): readonly Flow[] {
-        const entries: { flow: Flow; priority: number; order: number }[] = [];
+        const out: Flow[] = [];
         for (const reg of this.registrations) {
-            if (reg.options.phase !== phase || reg.flow === undefined) continue;
-            entries.push({ flow: reg.flow, priority: reg.options.priority, order: reg.order });
+            if (reg.options.phase === phase && reg.flow !== undefined) out.push(reg.flow);
         }
-        entries.sort((a, b) => b.priority - a.priority || a.order - b.order);
-        return entries.map((e) => e.flow);
+        return out;
     }
 
-    /** Ordem fixa das fases. */
+    /** Os rótulos de fase, na ordem em que o desempate os usa. */
     phasesInOrder(): readonly Phase[] {
         return PHASE_ORDER;
     }
 
-    /** Todos os estágios instanciados, na ordem do quadro. */
+    /** Os estágios do quadro na ordem do grafo, que `refreshFrameOrder` refaz quando um deles entra, sai ou muda. */
+    frameOrder(): readonly Flow[] {
+        return this.ordered;
+    }
+
+    /** O rótulo de fase de um estágio instanciado. */
+    phaseOf(flow: Flow): Phase | undefined {
+        return this.registrations.find((r) => r.flow === flow)?.options.phase;
+    }
+
+    /** Todos os estágios instanciados: os do quadro na ordem dele, depois os que ainda não estão prontos. */
     *allFlows(): IterableIterator<Flow> {
-        for (const phase of PHASE_ORDER) yield* this.flowsInPhase(phase);
+        yield* this.ordered;
+        const inOrder = new Set(this.ordered);
+        for (const reg of this.registrations) {
+            if (reg.flow !== undefined && !inOrder.has(reg.flow)) yield reg.flow;
+        }
     }
 
     /**
      * O grafo do quadro (spec 043): os estágios prontos, as dependências entre eles e a ordem que sai delas. Ausente
-     * antes do primeiro `refreshFrameOrder` ou quando as declarações têm um ciclo.
+     * antes do primeiro `refreshFrameOrder`.
      */
     frameGraph(): FrameGraph | undefined {
         return this.frame;
     }
 
     /**
-     * Refaz a ordem pelas dependências, se algo mudou desde a última vez (um Flow pronto, suspenso ou fora, ou os
-     * acessos de um deles), e anuncia o diagnóstico contra a ordem em uso (`frameGraphDiagnosed`): as dependências
-     * declaradas que ela inverte, os escritores do mesmo dado sem sequência, as leituras sem escritor e os pedidos não
-     * declarados. Chamado antes da gravação do quadro; sem mudança, não faz nada.
+     * Refaz a ordem do quadro, se algo mudou desde a última vez (um Flow pronto, suspenso ou fora, ou os acessos de um
+     * deles). Um erro de declaração recusa o estágio que ficou pronto por último entre os envolvidos e a ordem é refeita
+     * sem ele; cada recusa vira `engineError`. Anuncia a ordem nova (`frameGraphChanged`) e cada leitura deste quadro
+     * de um dado que só a GPU escreve e que nenhum estágio pronto escreve (`frameDatumMissing`). Chamado antes da
+     * gravação do quadro; sem mudança, não faz nada.
      */
     refreshFrameOrder(): void {
         const host = this.host;
         if (!this.frameDirty || host === undefined) return;
         this.frameDirty = false;
         const flows = this.readyNodes(host.allocator);
-        const epoch = ++this.frameEpoch;
-        let error: string | undefined;
-        try {
-            // Em diagnóstico até a gravação trocar para esta ordem: junta todos os escritores sem sequência.
-            this.frame = buildFrameGraph([...flows.keys()], { collectConflicts: true });
-        } catch (e) {
-            if (!(e instanceof FrameGraphError)) throw e;
-            this.frame = undefined;
-            error = e.message;
+        const gpuOnly = new Set<FrameDatum>();
+        for (const node of flows.keys()) {
+            for (const a of node.accesses) {
+                if (host.allocator.isGpuOnly?.(a.datum) === true) gpuOnly.add(a.datum);
+            }
         }
-        const graph = this.frame;
-        error ??= graph?.cycle;
-        host.context.events.emit('frameGraphDiagnosed', {
+        const rejected: FrameGraphRejection[] = [];
+        const reject = (node: FrameNode, e: FrameGraphError): void => {
+            flows.delete(node);
+            rejected.push({ flow: frameNodeName(node), code: e.code, message: e.message });
+            const message = `${e.message} '${frameNodeName(node)}' fica fora do quadro.`;
+            // Erro de programação: também no console, para não passar em silêncio onde ninguém escuta o evento.
+            console.error(message);
+            host.context.events.emit('engineError', {
+                stage: 'frameGraph',
+                filter: 'validation',
+                message,
+            });
+        };
+        for (const [node, flow] of [...flows]) {
+            const undeclared = host.allocator.undeclaredOf?.(flow) ?? [];
+            if (undeclared.length === 0) continue;
+            const name = frameNodeName(node);
+            reject(
+                node,
+                new FrameGraphError(
+                    'undeclared-access',
+                    [name],
+                    undeclared,
+                    `Grafo do quadro: '${name}' pediu ao diretório sem declarar: `
+                        + `${undeclared.map((d) => `'${d}'`).join(', ')} — declare o slot, a direção ou 'uses'.`,
+                ),
+            );
+        }
+        let graph: FrameGraph | undefined;
+        while (graph === undefined) {
+            try {
+                graph = buildFrameGraph([...flows.keys()], { gpuOnly });
+            } catch (e) {
+                if (!(e instanceof FrameGraphError)) throw e;
+                reject(this.lastReady(flows, e.flows), e);
+            }
+        }
+        this.frame = graph;
+        this.ordered = graph.order.map((n) => flows.get(n)!);
+        const epoch = ++this.frameEpoch;
+        host.context.events.emit('frameGraphChanged', {
             epoch,
-            inversions: graph === undefined ? [] : this.inversionsOf(graph, flows),
-            ...(error !== undefined ? { error } : {}),
-            conflicts: (graph?.conflicts ?? []).map(
-                (c) => `${c.writers.map(frameNodeName).join(' + ')}: ${c.datum}`,
-            ),
-            missing: (graph?.missing ?? []).map((m) => `${frameNodeName(m.reader)} ← ${m.datum}`),
-            undeclared: host.allocator.undeclaredAccesses?.() ?? [],
+            order: graph.order.map(frameNodeName),
+            rejected,
         });
+        for (const m of graph.missing) {
+            host.context.events.emit('frameDatumMissing', {
+                reader: frameNodeName(m.reader),
+                datum: m.datum,
+            });
+        }
+    }
+
+    /** Entre os estágios nomeados num erro, o que ficou pronto por último (é quem fechou o erro). */
+    private lastReady(flows: ReadonlyMap<FrameNode, Flow>, names: readonly string[]): FrameNode {
+        let best: FrameNode | undefined;
+        let bestAt = -1;
+        for (const [node, flow] of flows) {
+            if (!names.includes(frameNodeName(node))) continue;
+            const at = this.readyAt.get(flow) ?? 0;
+            if (at >= bestAt) {
+                best = node;
+                bestAt = at;
+            }
+        }
+        // Os nomes vêm dos nós do grafo: algum deles está entre os prontos.
+        return best!;
     }
 
     /** Os Flows prontos, cada um como um nó com o que lê e escreve. */
@@ -593,27 +637,6 @@ export class FlowRegistry {
             );
         }
         return flows;
-    }
-
-    /** As dependências do grafo que a ordem em uso (fase, prioridade, registro) grava ao contrário. */
-    private inversionsOf(
-        graph: FrameGraph,
-        flows: ReadonlyMap<FrameNode, Flow>,
-    ): FrameOrderInversion[] {
-        const position = new Map<Flow | undefined, number>();
-        for (const flow of this.allFlows()) position.set(flow, position.size);
-        const inversions: FrameOrderInversion[] = [];
-        for (const edge of graph.edges) {
-            const from = position.get(flows.get(edge.from));
-            const to = position.get(flows.get(edge.to));
-            if (from === undefined || to === undefined || from < to) continue;
-            inversions.push({
-                writer: frameNodeName(edge.from),
-                reader: frameNodeName(edge.to),
-                datum: edge.datum,
-            });
-        }
-        return inversions;
     }
 
     /** Desregistra tudo e desfaz as inscrições (descarte da cena). */
@@ -712,6 +735,8 @@ export class FlowRegistry {
         if (reg.flow === undefined) return;
         const flow = reg.flow;
         reg.flow = undefined;
+        this.readyAt.delete(flow);
+        this.frameDirty = true;
         this.host?.allocator.releaseFlow(flow);
     }
 }

@@ -41,7 +41,7 @@ import type { Flow } from '../flows/Flow';
 import { RECORD_NONE, type EntityRecordDeclaration, type ResourceType } from '../flows/slots';
 import type { FlowAllocator, RegisterOptions } from '../flows/FlowRegistry';
 import type { DirectoryAccess } from '../flows/FlowDirectoryView';
-import type { FrameAccess } from '../flows/frameAccess';
+import type { FrameAccess, FrameDatum } from '../flows/frameAccess';
 import { FlowBinder } from './flowBinding/FlowBinder';
 import type { EngineReadiness } from '../readiness/EngineReadiness';
 import { LayoutInferencer } from './LayoutInferencer';
@@ -517,9 +517,15 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         return this.binder.accessesOf(flow);
     }
 
-    /** Os pedidos ao diretório de um dado que o estágio não declarou, desde o começo da cena. */
-    undeclaredAccesses(): readonly string[] {
-        return this.binder.undeclaredAccesses();
+    /** Os dados que o estágio pediu ao diretório e segue sem declarar (spec 043). */
+    undeclaredOf(flow: Flow): readonly FrameDatum[] {
+        return this.binder.undeclaredOf(flow);
+    }
+
+    /** O dado só é escrito na GPU: um pool que a CPU não envia (`upload: 'never'`). */
+    isGpuOnly(datum: FrameDatum): boolean {
+        if (!datum.startsWith('pool:')) return false;
+        return this.pools.get(datum.slice('pool:'.length))?.upload === 'never';
     }
 
     /**

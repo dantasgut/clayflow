@@ -280,3 +280,42 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 
 - A fase 5: a gravação passa a seguir o grafo, a prioridade deixa de ordenar e os erros (ciclo, escritores sem
   sequência, acesso não declarado) recusam na montagem; smokes e bench contra a linha de partida.
+
+## 2026-12-06 — fase 5: o quadro na ordem do grafo
+
+**Feito**
+
+- O `ExecutionSystem` grava na ordem do grafo (`FlowRegistry.frameOrder()`), com um grupo de depuração por trecho
+  seguido do mesmo rótulo de fase e um por estágio.
+- A prioridade não ordena mais: só escolhe o estágio de um tipo de corpo. Saíram as 39 prioridades de ordem e os
+  comentários de encaixe dos registros padrão. A fase é rótulo (medição e desempate entre estágios sem relação).
+- Os erros valem: um ciclo ou dois escritores sem sequência recusam o estágio que ficou pronto por último entre os
+  envolvidos; um pedido ao diretório sem declaração recusa quem pediu. O recusado fica fora do quadro, e o erro sai em
+  `engineError` (estágio `frameGraph`) e no console. A ordem nova sai em `frameGraphChanged`; a leitura de um pool que
+  só a GPU escreve e que ninguém escreve no quadro, em `frameDatumMissing`.
+- Saiu o modo de diagnóstico (`collectConflicts`, `frameGraphDiagnosed`).
+- O teste da ordem compara o grafo com a ordem de antes da troca (`fixtures/frame-order.json`, que não se regrava
+  mais): nenhuma dependência que a ordem de antes invertia; 75 pares em ordem trocada, sem dado em comum.
+
+**Tentado e desfeito**
+
+- Lançar o erro no próprio pedido ao diretório: quebrava estágios corretos (o céu pede um dado um instante antes de
+  preparar o pipeline que o declara). Passou para a montagem da ordem, que vê o estágio inteiro.
+
+**Achado pela conferência estrita** (as cenas do diagnóstico não exercitavam)
+
+- As malhas por vista de luz da superfície paramétrica, lidas pela sombra: viraram um dado por parte
+  (`desc:Geometry.view:vertices`), declarado pelos dois lados.
+- As séries da refração pedidas antes do pipeline: o pedido do dado de um slot conta como declarado (o slot é a
+  declaração; a ordem sai do shader quando ele liga o dado).
+- A marca de produção da radiância no movimento da refração e as partículas dos respingos e dos emissores.
+
+**Medido**
+
+- 7 casos de GPU passaram, sem estágio recusado (`baseline.md`).
+- Portões: 2592 testes, lint sem erros, formato, dependências circulares, código morto, documentação e build.
+
+**A seguir**
+
+- A fase 6: a preparação do quadro (`framePrepare`) na ordem do grafo, com o teste da estrutura de raios; aí sai a
+  dependência da ordem de registro que ainda resta (a da estrutura de raios).

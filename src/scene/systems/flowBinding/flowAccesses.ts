@@ -96,6 +96,16 @@ function slotData(
     }
 }
 
+/**
+ * Os dados que os slots do estágio nomeiam (sem os de Resource inteiro, que não dizem o descritor): pedi-los ao
+ * diretório não é acesso escondido — a ordem sai do shader quando ele os liga.
+ */
+export function slotNamedData(input: FlowAccessInput): FrameDatum[] {
+    return Object.values(input.slots).flatMap((decl) =>
+        decl.kind === 'singleton' || decl.kind === 'work' ? [] : slotData(input, decl, undefined),
+    );
+}
+
 /** A direção declarada de um slot (ausente: vale a ligação do shader). */
 function directionOf(decl: SlotDeclaration): SlotDirection | undefined {
     return 'direction' in decl ? decl.direction : undefined;

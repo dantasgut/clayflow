@@ -126,6 +126,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
         use.pool(SurfaceCollider.cellSchema.name),
+        use.resource(DiffuseParticles, 'particles', { access: 'readWrite', scope: 'entities' }),
         // As partículas do fluido de origem como o solver as deixa, antes de o campo devolver os pingos.,
         use.pool(SPHSchema.name, { after: ['SPHFlow'] }),
         use.pool(PBFSchema.name, { after: ['PBFFlow'] }),

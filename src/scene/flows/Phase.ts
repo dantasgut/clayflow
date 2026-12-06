@@ -1,11 +1,12 @@
 /**
- * Fase de um Flow no quadro. Ordem fixa: `physics` (integração e colisões) → `transform` (transformações de mundo a
- * partir dos `Transform`) → `shadow` (mapas de profundidade) → `forward` (render principal) → `post`
- * (pós-processamento) → `ui`. Dentro da fase: prioridade decrescente; empate pela ordem de registro.
+ * Rótulo de fase de um Flow (spec 043): `physics` (integração e colisões), `transform` (transformações de mundo e
+ * geometria), `shadow` (luz e sombra), `forward` (desenho), `post` (pós-processamento), `ui`. Serve à medição (um grupo
+ * por trecho seguido do mesmo rótulo) e ao desempate entre estágios sem relação; a ordem do quadro sai do que cada
+ * estágio lê e escreve.
  */
 export type Phase = 'physics' | 'transform' | 'shadow' | 'forward' | 'post' | 'ui';
 
-/** Ordem das fases no quadro. */
+/** Os rótulos de fase, na ordem em que desempatam estágios sem relação. */
 export const PHASE_ORDER: readonly Phase[] = Object.freeze([
     'physics',
     'transform',
