@@ -162,17 +162,17 @@ montagem.
 
 **Independent Test**: o registro embaralhado dá a mesma ordem e o mesmo resultado.
 
-- [ ] T035 [US3] `FlowBinder.prepareFrame` percorre a lista do grafo (as entregas de entidades, a reconciliação e o
+- [x] T035 [US3] `FlowBinder.prepareFrame` percorre a lista do grafo (as entregas de entidades, a reconciliação e o
       `framePrepare`) em `src/scene/systems/flowBinding/FlowBinder.ts`; um Flow que fica pronto entra no lugar que o
       grafo dá
-- [ ] T036 [P] [US3] Teste em `src/scene/systems/flowBinding/__tests__/prepareOrder.test.ts`: um Flow que consome no
+- [x] T036 [P] [US3] Teste em `src/scene/systems/flowBinding/__tests__/prepareOrder.test.ts`: um Flow que consome no
       `framePrepare` a marca `produced` de outro, registrado antes do produtor; e um Flow por `bodyType` que nasce
       depois
-- [ ] T037 [P] [US3] `frameOrder.test.ts`: registrar os estágios padrão em ordem embaralhada (semente fixa, três
+- [x] T037 [P] [US3] `frameOrder.test.ts`: registrar os estágios padrão em ordem embaralhada (semente fixa, três
       permutações) e conferir a mesma ordem de quadro e de preparação (SC-005)
-- [ ] T038 [US3] Tirar a dependência da ordem de registro da `RaySceneFlow` (o comentário e o lugar do registro em
+- [x] T038 [US3] Tirar a dependência da ordem de registro da `RaySceneFlow` (o comentário e o lugar do registro em
       `defaults.ts`; o JSDoc em `src/elements/raytrace/RaySceneFlow.ts`)
-- [ ] T039 [US3] Ponto de controle da fase 6 em `checkpoints.md`; registro e envio
+- [x] T039 [US3] Ponto de controle da fase 6 em `checkpoints.md`; registro e envio
 
 ---
 

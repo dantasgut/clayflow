@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { renderScene } from './helpers/renderHarness';
 import { registerPresentationDefaults } from '../defaults';
-import { frameNodeName } from '../../../scene/flows/FlowRegistry';
+import { frameNodeName, type FlowRegistry } from '../../../scene/flows/FlowRegistry';
 import { BoxGeometry } from '../../../elements/geometry/BoxGeometry';
 import { StandardMaterial } from '../../../elements/material/StandardMaterial';
 import { Camera } from '../../../elements/scene/Camera';
@@ -135,10 +135,41 @@ function physicsScene(world: World): void {
         world.insert(new FluidBody({ algorithm, position: [0, 0, 0] }));
 }
 
-async function diagnoseScene(populate: (world: World) => void): Promise<Diagnosis> {
+/**
+ * Registra de novo, na ordem de `permute`, os estágios que os padrões registraram (SC-005): a ordem do quadro não pode
+ * depender da ordem de registro.
+ */
+function reregister(flows: FlowRegistry, permute: <T>(items: readonly T[]) => T[]): void {
+    const all = flows.allRegistrations();
+    for (const r of all) flows.unregister(r);
+    for (const r of permute(all)) flows.register(r.factory, r.options);
+}
+
+/** Uma permutação com semente fixa (Fisher–Yates sobre um LCG). */
+function seededPermutation(seed: number): <T>(items: readonly T[]) => T[] {
+    return <T>(items: readonly T[]): T[] => {
+        let state = seed >>> 0;
+        const next = (): number => {
+            state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+            return state / 2 ** 32;
+        };
+        const out = [...items];
+        for (let i = out.length - 1; i > 0; i--) {
+            const j = Math.floor(next() * (i + 1));
+            [out[i], out[j]] = [out[j]!, out[i]!];
+        }
+        return out;
+    };
+}
+
+async function diagnoseScene(
+    populate: (world: World) => void,
+    permute?: <T>(items: readonly T[]) => T[],
+): Promise<Diagnosis> {
     const name = populate.name;
     const s = await renderScene();
     registerPresentationDefaults(s.scene.flows, { world: s.scene.world, events: s.scene.events });
+    if (permute !== undefined) reregister(s.scene.flows, permute);
     const rejected = new Set<string>();
     const missing = new Set<string>();
     s.scene.events.on('frameGraphChanged', (e) => {
@@ -225,4 +256,16 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         expect(diagnosis.rejected).toEqual([]);
         expect(diagnosis.fixed).toEqual([]);
     }, 180_000);
+
+    /** SC-005: registrados em três ordens embaralhadas, os estágios saem na mesma ordem de quadro (e de preparação). */
+    it('não depende da ordem de registro', async () => {
+        const saved = JSON.parse(readFileSync(DIAGNOSIS, 'utf8')) as Diagnosis;
+        for (const seed of [1, 42, 2026]) {
+            const drawing = await diagnoseScene(drawingScene, seededPermutation(seed));
+            const physics = await diagnoseScene(physicsScene, seededPermutation(seed));
+            expect(drawing.order).toEqual({ drawingScene: saved.order.drawingScene });
+            expect(physics.order).toEqual({ physicsScene: saved.order.physicsScene });
+            expect([...drawing.rejected, ...physics.rejected]).toEqual([]);
+        }
+    }, 600_000);
 });

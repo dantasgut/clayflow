@@ -67,6 +67,8 @@ export class SkyCompositeFlow extends RenderFlow<SkyCompositeSlots, 'idle'> {
         use.descriptor(FrameTargets.schema, 'samples'),
         use.descriptor(CloudLayer.schema, 'tileList'),
         use.descriptor(CloudLayer.schema, 'tileArgs'),
+        // A vista das nuvens: lida pela variante com nuvens, consultada antes de ela existir.
+        use.descriptor(CloudLayer.schema, 'view'),
     ];
     readonly slots: SkyCompositeSlots = {
         sky: slot.singleton(Sky.schema),

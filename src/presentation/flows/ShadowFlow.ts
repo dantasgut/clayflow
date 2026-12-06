@@ -1553,7 +1553,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
 
     /**
      * A malha do grupo se deforma neste quadro? A escrita pela GPU, só quando o produtor a escreveu agora (as marcas de
-     * produção vêm do `framePrepare` dele, registrado antes deste estágio); a enviada pela CPU, nunca (a mudança dela
+     * produção vêm do `framePrepare` dele, que a ordem do quadro põe antes deste); a enviada pela CPU, nunca (a mudança dela
      * troca o conteúdo e recomeça o cache).
      */
     private deformingNow(unit: DrawUnit): boolean {

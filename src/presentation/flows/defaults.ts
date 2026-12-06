@@ -481,8 +481,8 @@ function createPresentationDefaults(flows: FlowRegistry): {
     flows: Omit<PresentationDefaults, 'renderer' | 'ambient' | 'targets'>;
     registrations: readonly FlowRegistration[];
 } {
-    // A ordem do quadro sai do que cada estágio lê e escreve (spec 043): a fase é rótulo, e aqui não há prioridade nem
-    // posição. A ordem de registro só decide o `framePrepare` até a fase 6.
+    // A ordem do quadro — a gravação e a preparação — sai do que cada estágio lê e escreve (spec 043): a fase é rótulo, e
+    // aqui não há prioridade nem posição.
     const transformRegistration = flows.register((ctx) => new TransformFlow(ctx), {
         type: 'transform',
         phase: 'transform',
@@ -540,8 +540,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
         type: 'fluidField',
         phase: 'transform',
     });
-    // Estrutura de raios (spec 033). Registrada depois dos estágios que escrevem geometria: até a fase 6 da spec 043, o
-    // `framePrepare` segue a ordem de registro e o dela precisa ver as marcas de produção do quadro.
+    // Estrutura de raios (spec 033).
     const raySceneRegistration = flows.register((ctx) => new RaySceneFlow(ctx), {
         type: 'rayScene',
         phase: 'transform',

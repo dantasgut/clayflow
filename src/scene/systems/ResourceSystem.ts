@@ -517,6 +517,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         return this.binder.accessesOf(flow);
     }
 
+    /** A ordem do quadro foi refeita (spec 043): a preparação dos estágios passa a segui-la. */
+    frameOrderChanged(order: readonly Flow[]): void {
+        this.binder.setFrameOrder(order);
+    }
+
     /** Os dados que o estágio pediu ao diretório e segue sem declarar (spec 043). */
     undeclaredOf(flow: Flow): readonly FrameDatum[] {
         return this.binder.undeclaredOf(flow);

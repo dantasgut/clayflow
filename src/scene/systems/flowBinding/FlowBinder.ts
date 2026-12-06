@@ -37,6 +37,8 @@ export class FlowBinder {
     /** O quadro corrente do relógio da cena e os runtimes com espera pendente (`ctx.timer`). */
     private frame = 0;
     private readonly timed = new Set<FlowRuntime>();
+    /** A ordem do quadro da última montagem (spec 043). */
+    private order: readonly Flow[] = [];
     /** Os dados que cada estágio pediu ao diretório sem tê-los declarado na hora do pedido. */
     private readonly asked = new Map<Flow, Set<FrameDatum>>();
 
@@ -166,9 +168,9 @@ export class FlowBinder {
      * fontes (ex.: `ctx.bind`) entra na reconciliação seguinte, ainda antes da gravação.
      */
     prepareFrame(): void {
-        for (const rt of [...this.runtimes.values()]) rt.deliverEntityChanges();
+        for (const rt of this.inFrameOrder()) rt.deliverEntityChanges();
         this.reconcile();
-        for (const rt of [...this.runtimes.values()]) rt.framePrepare();
+        for (const rt of this.inFrameOrder()) rt.framePrepare();
         this.reconcile();
         const pending: PendingWork[] = [];
         if (this.settling > 0) {
@@ -210,6 +212,31 @@ export class FlowBinder {
     /** O que o Flow lê e escreve (spec 043), para o registro ordenar o quadro. */
     accessesOf(flow: Flow): readonly FrameAccess[] {
         return this.runtimes.get(flow)?.accessesOf() ?? [];
+    }
+
+    /**
+     * A ordem do quadro (spec 043), dada pelo registro quando a refaz: a preparação segue a mesma ordem da gravação — o
+     * `framePrepare` de quem lê uma marca de produção vem depois do de quem a faz.
+     */
+    setFrameOrder(order: readonly Flow[]): void {
+        this.order = order;
+    }
+
+    /**
+     * Os runtimes na ordem do quadro; os que ainda não estão nela (um estágio que ficou pronto depois da última
+     * montagem, ou que espera) vêm depois, na ordem em que foram criados, até a montagem seguinte os pôr no lugar.
+     */
+    private inFrameOrder(): FlowRuntime[] {
+        const out: FlowRuntime[] = [];
+        const placed = new Set<FlowRuntime>();
+        for (const flow of this.order) {
+            const rt = this.runtimes.get(flow);
+            if (rt === undefined) continue;
+            out.push(rt);
+            placed.add(rt);
+        }
+        for (const rt of this.runtimes.values()) if (!placed.has(rt)) out.push(rt);
+        return out;
     }
 
     /** Os dados que o estágio pediu ao diretório e segue sem declarar. */

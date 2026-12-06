@@ -328,8 +328,9 @@ const BOUNDS_WORDS = 8;
  * caixas novas na mesma topologia; com a contagem só na GPU (registro indireto), reconstruída. Por quadro, a hierarquia
  * de cima sobre as instâncias (as matrizes de mundo lidas na GPU). Nenhuma leitura de volta.
  *
- * Fase `transform`, depois dos estágios que escrevem geometria (registrado depois deles: o `framePrepare` deles vem
- * antes). Sem `RayScene` na cena o estágio fica pendente e não custa nada.
+ * Vem depois dos estágios que escrevem geometria pela ordem do quadro (spec 043): lê os vértices e os índices deles, e o
+ * `framePrepare` dele, que segue a mesma ordem, vê as marcas de produção do quadro. Sem `RayScene` na cena o estágio fica
+ * pendente e não custa nada.
  */
 export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     readonly type = 'RaySceneFlow';

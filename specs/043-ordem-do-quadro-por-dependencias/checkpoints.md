@@ -319,3 +319,32 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 
 - A fase 6: a preparação do quadro (`framePrepare`) na ordem do grafo, com o teste da estrutura de raios; aí sai a
   dependência da ordem de registro que ainda resta (a da estrutura de raios).
+
+## 2026-12-06 — fase 6: a preparação na ordem do quadro
+
+**Feito**
+
+- O `FlowBinder.prepareFrame` (as entregas de entidades, a reconciliação e o `framePrepare`) percorre a ordem do
+  grafo, que o registro passa à C2 a cada montagem (`FlowAllocator.frameOrderChanged`). Um estágio que fica pronto
+  depois da última montagem entra no fim e vai para o lugar dele na montagem seguinte.
+- A estrutura de raios não depende mais de estar registrada depois dos produtores de geometria; os textos que diziam
+  isso (registro padrão, a estrutura de raios, a sombra) foram corrigidos.
+- `prepareOrder.test.ts`: o leitor de uma marca de produção registrado antes do produtor a vê do quadro em que ela é
+  feita, também com o produtor criado depois. Conferido que o teste falha com a ordem desligada (a primeira versão do
+  teste não pegava o defeito: comparava com o valor do produtor no mesmo instante, que também atrasa).
+- `frameOrder.test.ts`: os estágios padrão registrados em três ordens embaralhadas (sementes 1, 42 e 2026) saem na
+  mesma ordem nas duas cenas (SC-005).
+
+**Achado**
+
+- Com o registro embaralhado, a composição do céu consultava a vista das nuvens antes de o pipeline que a liga
+  existir e era recusada: a leitura foi declarada à mão, como no excesso e na máscara reativa do céu.
+
+**Medido**
+
+- Smokes da estrutura de raios (8,9 s), da superfície dos corpos moles (2,4 s) e das superfícies paramétricas
+  (106 s): passaram, sem estágio recusado.
+
+**A seguir**
+
+- A fase 7: o histórico do movimento pelo canal temporal da 037 (sai a cópia à mão do `MotionHistoryFlow`).

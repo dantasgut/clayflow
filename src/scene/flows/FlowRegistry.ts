@@ -25,11 +25,11 @@ export interface FlowContext {
 /** Construtor de um Flow, chamado pela C2 quando o Flow é necessário. */
 export type FlowFactory<F extends Flow = Flow> = (ctx: FlowContext) => F;
 
-/** Opções de registro (a ordem do quadro e a seleção vêm daqui, não do Flow). */
+/** Opções de registro: o nome, o rótulo de fase e a seleção do `bodyType` (a ordem do quadro vem das declarações). */
 export interface RegisterOptions {
     /** Nome do estágio (único na fase). */
     readonly type: string;
-    /** Fase do quadro em que o Flow grava. */
+    /** Rótulo de fase (medição e desempate entre estágios sem relação). */
     readonly phase: Phase;
     /**
      * Chave do pool atendido (`schema.name`, ou `schema.name:algoritmo` com `FlowDescriptor`). Com `bodyType`, a C2
@@ -356,6 +356,8 @@ export interface FlowAllocator {
     flowAccesses?(flow: Flow): readonly FrameAccess[];
     /** Os dados que o Flow pediu ao diretório e segue sem declarar: o estágio é recusado na ordem do quadro. */
     undeclaredOf?(flow: Flow): readonly FrameDatum[];
+    /** A ordem do quadro foi refeita: a preparação dos estágios (`framePrepare`) passa a segui-la. */
+    frameOrderChanged?(order: readonly Flow[]): void;
     /** O dado só é escrito na GPU (a CPU não o envia): lido sem escritor no quadro, falta. */
     isGpuOnly?(datum: FrameDatum): boolean;
 }
@@ -589,6 +591,7 @@ export class FlowRegistry {
         }
         this.frame = graph;
         this.ordered = graph.order.map((n) => flows.get(n)!);
+        host.allocator.frameOrderChanged?.(this.ordered);
         const epoch = ++this.frameEpoch;
         host.context.events.emit('frameGraphChanged', {
             epoch,
