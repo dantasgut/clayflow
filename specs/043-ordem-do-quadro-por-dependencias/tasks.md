@@ -180,7 +180,7 @@ montagem.
 
 **Independent Test**: os smokes de movimento existentes com a cópia retirada.
 
-- [ ] T040 [US4] Conferir por leitura e registrar em `research.md` (R8): o que a leitura com atraso 1 de um canal
+- [x] T040 [US4] Conferir por leitura e registrar em `research.md` (R8): o que a leitura com atraso 1 de um canal
       devolve quando o produtor não gravou no quadro (a geometria parada), em `src/scene/systems/` (o
       `TemporalChannel`) — e, se não for a fatia válida mais recente, a extensão do canal que o plano prevê
 - [ ] T041 [US4] `WorldTransform` com `history` e a leitura do quadro anterior pelo canal do pool com atraso 1 em quem

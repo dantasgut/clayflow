@@ -106,6 +106,26 @@ fatia mais recente válida), não uma exceção ao Princípio VII.
 
 **A medir**: a memória é a mesma de hoje (duas cópias); o custo deixa de ter a cópia por quadro.
 
+**Conferido (2026-12-06, T040)** em `src/scene/systems/TemporalChannel.ts`: o anel gira no início do quadro se a fatia
+atual foi gravada no quadro anterior (`advance`). Numa geometria que o produtor reescreve num quadro e deixa parada no
+seguinte, o anel gira e a fatia atual fica sem conteúdo — o desenho, que liga o atraso 0, leria lixo. O canal não cobre a
+geometria parada, como o risco previa. Além disso:
+
+- os vértices são ligados fora do canal (buffer de vértices do desenho, das sombras, da estrutura de raios, do descarte
+  e dos sprites, todos por `bufferOf` com o buffer guardado entre quadros): girar o anel pede que cada um desses
+  leitores troque o buffer a cada quadro;
+- há produtores que escrevem só parte do registro (a superfície dos corpos moles grava a posição e a normal; as
+  coordenadas de textura vêm da CPU): a fatia nova teria de receber o resto;
+- as matrizes de mundo moram na arena de pools da GPU, lida por região; o anel de um pool da arena gira regiões.
+
+**Alternativa medida contra o plano**: um canal que guarda o quadro anterior por cópia em vez de girar — as fatias
+ficam fixas (a atual é o buffer de sempre; a anterior, o segundo), e no início do quadro a C2 copia a atual para a
+anterior quando o produtor gravou no quadro passado (a mesma condição do giro). Quem lê com atraso 1 lê a anterior pelo
+canal; ninguém troca de buffer; a geometria parada fica com as duas iguais (movimento zero); a escrita parcial não
+importa. O custo é o de hoje (uma cópia por quadro do que mudou), não zero como o R8 previa; a memória é a mesma (duas
+cópias). A diferença para hoje é quem guarda: o canal da C2, para qualquer dado declarado com série, e não um estágio
+que copia à mão (Princípio VII).
+
 ## R9. Ligar e desligar por quadro
 
 **Decisão**: generaliza o `ctx.produced` que já existe. No `framePrepare` o Flow pode declarar que não roda no quadro;

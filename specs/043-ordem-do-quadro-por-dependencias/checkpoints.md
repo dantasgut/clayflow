@@ -348,3 +348,20 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 **A seguir**
 
 - A fase 7: o histórico do movimento pelo canal temporal da 037 (sai a cópia à mão do `MotionHistoryFlow`).
+
+## 2026-12-06 — fase 7, antes de construir: o canal não cobre a geometria parada
+
+**Feito**
+
+- T040: lido o `TemporalChannel`. O anel gira quando o produtor gravou no quadro anterior; com a geometria parada no
+  quadro seguinte, a fatia atual fica sem conteúdo. Os vértices são ligados fora do canal em cinco leitores, há
+  produtores que escrevem só parte do registro, e as matrizes de mundo moram na arena de pools da GPU (`research.md`,
+  R8).
+
+**A decidir antes de construir** (reportado ao usuário)
+
+- Girar o anel (o plano): sem cópia, mas cada leitor de vértices troca de buffer a cada quadro, a escrita parcial e a
+  arena pedem tratamento próprio, e a geometria parada pede uma extensão do canal.
+- Guardar por cópia no canal (a recomendação): fatias fixas, a C2 copia a atual para a anterior no início do quadro
+  quando o produtor gravou no anterior. Custo igual ao de hoje, nenhum leitor muda de buffer, e o estado entre quadros
+  passa a ser do canal, não de um estágio.
