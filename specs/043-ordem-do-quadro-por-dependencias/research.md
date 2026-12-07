@@ -160,6 +160,28 @@ própria, depois de as outras histórias estarem fechadas, com ponto de controle
 dessa fase mostrar que ela pede mudar o que os Flows calculam (FR-023), ela sai para spec própria e a 043 fecha com as
 sete histórias.
 
+**Levantado (2026-12-06, T054)** pelo grafo, na cena de desenho do teste da ordem: os estágios que leem a câmera ativa
+(`Camera.view`) ou os alvos do quadro (`FrameTargets.*`), e os que vêm depois deles pelas dependências.
+
+- Dependem da vista 28 dos 50 registros: as nuvens (ruído, luz, marcha), as matrizes de sombra, a superfície
+  paramétrica (a malha adaptativa por câmera) e, por ela, a estrutura de raios, as sondas da luz rebatida e as cáusticas,
+  a sombra e os pedidos de páginas, a névoa e o alcance dela, a perspectiva aérea, o desenho, as partículas, a sombra de
+  área, os cinco da refração, a composição, o excesso e a máscara do céu, o pós e a interface. Não dependem: a física,
+  as transformações, a câmera, as tabelas, o céu, o estado das luzes, o ambiente do céu, os emissores e os respingos.
+- Vários dos que dependem guardam estado entre quadros em recursos únicos na cena: as sondas de tela da luz rebatida
+  (`screenHistory`, `change`), a névoa (`history`, `reach`, `frame`), a refração (as cinco séries), a sombra de área
+  (as médias), a marcha das nuvens, os pedidos de páginas da sombra e a pirâmide do desenho. Por vista, cada um precisa
+  do seu.
+- Mudam o que calculam: as cascatas de sombra são ajustadas a uma câmera; os pedidos de páginas viriam de várias vistas
+  para um atlas só (juntar os pedidos); a malha adaptativa da superfície e a estrutura de raios que a lê seguem uma
+  câmera.
+- O `OffscreenRenderTarget` e o `CanvasRenderTarget` existem e nenhum estágio os consome.
+
+**Decidido (T055)**: a história 7 sai para spec própria, como o R11 previa para o caso de os estágios terem de mudar o
+que calculam (FR-023). Lá: a `Vista` (câmera + alvo) como Resource; os recursos por vista (a névoa, a refração, as
+sondas de tela, a sombra de área, as nuvens, a pirâmide); a junção dos pedidos de páginas de várias vistas; as cascatas
+e a malha adaptativa por vista. A 043 fecha com as outras sete histórias.
+
 ## R12. O grafo exportado
 
 **Decisão**: `Application.frameGraph()` devolve os nós (o `type`, o rótulo de fase, ligado ou não), as arestas (de,

@@ -486,3 +486,22 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 **A seguir**
 
 - A fase 10: mais de uma vista (o mesmo conjunto de Flows para outra câmera ou alvo).
+
+## 2026-12-06 — fase 10: as várias vistas saem para spec própria
+
+**Feito**
+
+- T054: o levantamento pelo grafo (`research.md`, R11). 28 dos 50 registros dependem da vista; vários guardam estado
+  entre quadros em recursos únicos na cena (as sondas de tela, a névoa, a refração, a sombra de área, a marcha das
+  nuvens, os pedidos de páginas, a pirâmide do desenho); três mudariam de conta (as cascatas de sombra ajustadas a uma
+  câmera, os pedidos de páginas de várias vistas para um atlas, a malha adaptativa por câmera).
+
+**Decidido** (T055)
+
+- A história 7 sai para spec própria, como o R11 e o plano (Complexity Tracking) previam para o caso de os estágios
+  terem de mudar o que calculam (FR-023). A 043 fecha com as outras sete histórias. A spec nova entra na fila do
+  ROADMAP (seção 5.4) junto do item do desenho relativo à câmera.
+
+**A seguir**
+
+- A fase 11: a exportação do grafo com os tempos (US8), a documentação e a bateria completa de fechamento com o bench.

@@ -159,3 +159,7 @@ Sem violações da constituição a justificar. Os dois riscos do plano, com a s
 | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | O canal não devolver o quadro anterior certo para a geometria que não muda no quadro (R8) | Estender o canal (a leitura por atraso devolve a fatia válida mais recente); não uma exceção ao Princípio VII |
 | As vistas pedirem mudar o que os estágios calculam (R11)                                  | A história 7 sai para spec própria, registrada no `checkpoints.md`; a 043 fecha com as outras sete            |
+
+**Aconteceu (2026-12-06)**: o levantamento da fase 10 (R11) mostrou 28 estágios dependentes da vista, vários com estado entre
+quadros em recursos únicos e três que mudariam de conta (as cascatas, a junção dos pedidos de páginas, a malha adaptativa).
+A história 7 saiu para spec própria; a 043 fecha com as outras sete.

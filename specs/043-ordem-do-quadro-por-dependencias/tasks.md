@@ -236,17 +236,17 @@ montagem.
 
 **Independent Test**: uma cena com duas câmeras e uma textura que mostra a vista da segunda.
 
-- [ ] T054 [US7] Pesquisar e registrar em `research.md` (R11): quais Flows dependem da vista (pelos acessos do grafo:
+- [x] T054 [US7] Pesquisar e registrar em `research.md` (R11): quais Flows dependem da vista (pelos acessos do grafo:
       quem lê a câmera ativa ou os alvos do quadro, direta ou indiretamente), como a câmera ativa passa a ser
       fornecida por vista, o que `OffscreenRenderTarget` e `CanvasRenderTarget` já têm, e se algum Flow precisa mudar
       o que calcula
-- [ ] T055 [US7] Ponto de controle antes de construir, em `checkpoints.md`: o desenho escolhido, ou a saída da
+- [x] T055 [US7] Ponto de controle antes de construir, em `checkpoints.md`: o desenho escolhido, ou a saída da
       história para spec própria com a justificativa (plano, Complexity Tracking); registro e envio
-- [ ] T056 [US7] Se fica: a `Vista` (câmera + alvo) como Resource, os Flows dependentes da vista instanciados por
+- [x] T056 (não se aplica: a história saiu para spec própria, R11) [US7] Se fica: a `Vista` (câmera + alvo) como Resource, os Flows dependentes da vista instanciados por
       vista, os independentes uma vez, a aresta da vista desenhada em textura para a vista que a usa; testes de
       unidade do grafo com duas vistas
-- [ ] T057 [US7] [GPU] Se fica: um caso de smoke com duas câmeras e a vista da segunda numa textura
-- [ ] T058 [US7] Ponto de controle da fase 10 em `checkpoints.md`; registro e envio
+- [x] T057 (não se aplica: a história saiu para spec própria, R11) [US7] [GPU] Se fica: um caso de smoke com duas câmeras e a vista da segunda numa textura
+- [x] T058 [US7] Ponto de controle da fase 10 em `checkpoints.md`; registro e envio
 
 ---
 
