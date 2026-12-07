@@ -68,12 +68,19 @@ describe('Refraction (spec 034, T040)', () => {
         });
         // O sinal (a radiância, o albedo, a fração com ruído) é série temporal de duas fatias (spec 042, T047).
         const signal = new Set(['radiance', 'albedo', 'noise']);
+        // O gradiente e a fila não passam do quadro: alvos temporários (spec 043).
+        const transient = new Set(['gradient', 'queue']);
         for (const [id, format] of TARGETS)
             expect(byId.get(id)).toEqual({
                 id,
                 role: 'storage-texture',
                 allocation: 'onDemand',
-                textureShape: { format, sizeFromCanvas: true, access: 'write-only' },
+                textureShape: {
+                    format,
+                    sizeFromCanvas: true,
+                    access: 'write-only',
+                    ...(transient.has(id) ? { transient: true } : {}),
+                },
                 ...(signal.has(id) ? { history: { depth: 2 } } : {}),
             });
         expect(byId.get('request')).toEqual({

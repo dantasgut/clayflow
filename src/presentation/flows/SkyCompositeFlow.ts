@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type {
     EngineCore,
     Frame,
@@ -55,6 +56,20 @@ type Ctx = TransitionContext<SkyCompositeSlots>;
  */
 export class SkyCompositeFlow extends RenderFlow<SkyCompositeSlots, 'idle'> {
     readonly type = 'SkyCompositeFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        // Do alvo, o céu só compõe a cor resolvida: a profundidade ele lê e as amostras não toca.,
+        use.descriptor(FrameTargets.schema, 'color', {
+            access: 'readWrite',
+            after: ['ForwardFlow', 'ParticleFlow', 'RefractionCompositeFlow'],
+        }),
+        use.descriptor(FrameTargets.schema, 'depth'),
+        use.descriptor(FrameTargets.schema, 'samples'),
+        use.descriptor(CloudLayer.schema, 'tileList'),
+        use.descriptor(CloudLayer.schema, 'tileArgs'),
+        // A vista das nuvens: lida pela variante com nuvens, consultada antes de ela existir.
+        use.descriptor(CloudLayer.schema, 'view'),
+    ];
     readonly slots: SkyCompositeSlots = {
         sky: slot.singleton(Sky.schema),
         cloud: slot.singleton(CloudLayer.schema),
@@ -63,7 +78,11 @@ export class SkyCompositeFlow extends RenderFlow<SkyCompositeSlots, 'idle'> {
             depth: { schema: FrameTargets.schema, descId: 'depth' },
             samples: { schema: FrameTargets.schema, descId: 'samples' },
         }),
-        light: slot.texture(FrameTargets.schema, 'light', { optional: true }),
+        light: slot.texture(FrameTargets.schema, 'light', {
+            optional: true,
+            access: 'readWrite',
+            after: ['ForwardFlow', 'RefractionCompositeFlow'],
+        }),
     };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'idle' as const;

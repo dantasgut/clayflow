@@ -1,3 +1,5 @@
+import { SurfaceCollider } from '../colliders/SurfaceCollider';
+import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { Frame } from '../../../scene/contracts/gpu';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -77,7 +79,7 @@ function slotsOf(constraintPoolKey: string, work: XPBDWork): XPBDSlots {
         constraints: slot.pool(constraintPoolKey, { optional: true }),
         ranges: slot.pool(SoftBodyRangeSchema.name, { optional: true }),
         gravity: slot.singleton(GravityField.schema, { optional: true }),
-        colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name]),
+        colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
         colliders: slot.entities({ all: [Collider] }),
         work: slot.work(() => work),
     };
@@ -101,6 +103,8 @@ const DISTANCE_SERIAL = 'xpbd_distance_solve_serial';
  */
 export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
     readonly type = 'XPBDFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
     readonly slots: XPBDSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;

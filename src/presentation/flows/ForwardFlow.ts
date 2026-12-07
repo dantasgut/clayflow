@@ -1,6 +1,12 @@
+import {
+    previousSourceOfDescriptor,
+    sourceOfDescriptor,
+} from '../../scene/consumers/strategies/sourceOfDescriptor';
+import { VirtualTextures } from '../../elements/material/virtual/VirtualTextures';
+import { AreaShadow } from '../../elements/lighting/areaShadow/AreaShadow';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { EntityId } from '../../scene/world/EntityId';
 import type {
-    AnyBufferSpec,
     EngineCore,
     Frame,
     IndexBufferSpec,
@@ -12,7 +18,7 @@ import type {
     UniformBufferSpec,
     VertexBufferSpec,
 } from '../../scene/contracts/gpu';
-import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
+import type { ChannelInfo, ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { ForwardWorkSchema } from './renderSchemas';
@@ -122,8 +128,8 @@ const VERTEX_LAYOUT = [
 ];
 
 /**
- * Desenho pelos buffers de vértice: o mesmo layout e, no buffer 1, a posição do vértice no quadro anterior (spec 034) — os `previousVertices`
- * da geometria que a GPU reescreve; nas outras, os próprios vértices.
+ * Desenho pelos buffers de vértice: o mesmo layout e, no buffer 1, a posição do vértice no fim do quadro anterior (spec 043:
+ * a fatia anterior da série dos vértices que a GPU reescreve; nas outras, os próprios vértices).
  */
 const SURFACE_VERTEX_LAYOUT = [
     ...VERTEX_LAYOUT,
@@ -324,7 +330,7 @@ function slotsOf(output: ForwardOutput, work: ForwardWork): ForwardSlots {
                 rekeyOn: { [Transform.schema.name]: ['scale'] },
             },
         }),
-        diffs: slot.pool(SurfaceDiffSchema.name, { optional: true }),
+        diffs: slot.pool(SurfaceDiffSchema.name, { optional: true, access: 'read' }),
         target: slot.target(
             output === 'scene'
                 ? { color: { schema: FrameTargets.schema, descId: 'color' }, depth, samples }
@@ -333,8 +339,9 @@ function slotsOf(output: ForwardOutput, work: ForwardWork): ForwardSlots {
         cameraFunctions: slot.entities({ all: [Camera, CameraFunction] }),
         time: slot.singleton(Time.schema, { optional: true }),
         targets: slot.singleton(FrameTargets.schema, { optional: true }),
-        motion: slot.texture(FrameTargets.schema, 'motion', { optional: true }),
-        light: slot.texture(FrameTargets.schema, 'light', { optional: true }),
+        // Anexos do passe principal, limpos por ele: o desenho é o primeiro a escrevê-los no quadro.
+        motion: slot.texture(FrameTargets.schema, 'motion', { optional: true, access: 'write' }),
+        light: slot.texture(FrameTargets.schema, 'light', { optional: true, access: 'write' }),
         antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
         refraction: slot.singleton(Refraction.schema, { optional: true }),
         rays: slot.singleton(RayScene.schema, { optional: true }),
@@ -363,6 +370,11 @@ interface DrawStep {
     readonly quads: boolean;
     readonly vertices: VertexBufferSpec | undefined;
     readonly previous: VertexBufferSpec | undefined;
+    /**
+     * A série dos vértices (spec 043; a geometria que a GPU reescreve): a fatia atual e a do fim do quadro anterior são
+     * buscadas nela a cada gravação — elas giram quando o produtor anuncia a gravação.
+     */
+    readonly series: ChannelInfo | undefined;
     readonly indices: IndexBufferSpec | undefined;
     readonly offset: number;
     readonly count: number;
@@ -413,7 +425,6 @@ interface GeometryPipeline {
     users: number;
     readonly geometry: Geometry;
     readonly motion: string | undefined;
-    previous: VertexBufferSpec;
 }
 
 /** Opções do `ForwardFlow`. */
@@ -456,6 +467,31 @@ type DrawMode = 'cull' | 'direct';
  */
 export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     readonly type = 'ForwardFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.resource(Geometry, 'vertices'),
+        use.resource(Geometry, 'indices'),
+        use.resource(Geometry, 'wireEdges'),
+        use.resource(Geometry, 'indirect'),
+        // O pedido de refração e a máscara dos reflexos: limpos e desenhados aqui, antes do traçado.,
+        use.descriptor(Refraction.schema, 'request', { access: 'write' }),
+        use.descriptor(Refraction.schema, 'requestDepth', { access: 'write' }),
+        use.descriptor(Refraction.schema, 'reflectance', { access: 'write' }),
+        // Se o traçado produz a radiância: sabido pelo que ele anunciou, antes de gravar o quadro.,
+        use.descriptor(Refraction.schema, 'radiance', { previous: true }),
+        ...SUBSURFACE_TARGETS.map((id) =>
+            use.descriptor(Subsurface.schema, id, { access: 'write' }),
+        ),
+        // A sombra de área é traçada depois do desenho: ele lê a do quadro anterior (os descritores não são série).,
+        use.descriptor(AreaShadow.schema, 'output', { previous: true }),
+        use.descriptor(AreaShadow.schema, 'output_b', { previous: true }),
+        use.descriptor(AreaShadow.schema, 'point', { previous: true }),
+        // Os pedidos de páginas das texturas virtuais: o desenho preenche a fatia que o estágio delas zerou.
+        use.descriptor(VirtualTextures.schema, 'requests', {
+            access: 'readWrite',
+            after: ['VirtualTextureFlow'],
+        }),
+    ];
     readonly slots: ForwardSlots;
     /** Os registros de todas as formas das funções `material` (spec 031, R8). */
     override readonly listens = [materialPoint];
@@ -521,7 +557,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     private readonly uncheckedGeometries = new Set<Geometry>();
     private geometryCounter = 0;
     /** Número de cada vertex buffer com pipeline por geometria (nome estável dos pipelines). */
-    private readonly geometryKeys = new Map<AnyBufferSpec, number>();
+    private readonly geometryKeys = new Map<object, number>();
     /** O desenho conduzido pela GPU (spec 034, T060d): o descarte e as listas e argumentos dos grupos. */
     private readonly culling: DrawCulling;
     /** A lista das instâncias desenhadas ligada ao `draw_visible` (a chave da fonte). */
@@ -902,7 +938,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
             ctx.events.on('resourceReady', (e) => {
                 const r = e.payload.resource;
                 if (!(r instanceof Geometry)) return;
-                this.culling.geometryChanged(this.resources.bufferOf(r, 'vertices'));
+                this.culling.geometryChanged(this.vertexBinding(r)?.key);
                 this.sceneDirty = true;
             }),
             // Um buffer de uma geometria alocado sob demanda (as arestas, a contagem da malha adaptativa), refeito com
@@ -1123,7 +1159,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         this.syncProjection(ctx);
         this.prepareBackground(ctx);
         this.syncCulling(ctx);
-        this.bindPreviousVertices(ctx);
         this.writeFrameParams();
         this.plan = this.buildPlan(ctx);
     }
@@ -1253,19 +1288,22 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                     quads: true,
                     vertices: undefined,
                     previous: undefined,
+                    series: undefined,
                     indices: undefined,
                     count: 6 * quads,
                 });
                 continue;
             }
-            const previous = this.resources.bufferOf(geometry, 'previousVertices');
+            const series = this.resources.channelOf(geometry, 'vertices');
             const indices = this.resources.bufferOf(geometry, 'indices');
             const indexed = indices?.subkind === 'index' ? indices : undefined;
             out.push({
                 ...common,
                 quads: false,
                 vertices,
-                previous: previous?.subkind === 'vertex' ? previous : vertices,
+                // Sem série (a geometria da CPU, que não se deforma): o anterior é o atual.
+                previous: vertices,
+                series: series?.allocated === true ? series : undefined,
                 indices: indexed,
                 // Geometria sem índices (ex.: escrita por um estágio): o desenho pela contagem de vértices.
                 count: indexed?.count ?? geometry.vertexCount,
@@ -1322,8 +1360,11 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                 else pass.draw.vertices(s.count, s.instances, 0, s.first);
                 continue;
             }
-            pass.geometry.vertex(0, s.vertices);
-            pass.geometry.vertex(1, s.previous);
+            // A série (spec 043): a fatia atual e a do fim do quadro anterior, do quadro.
+            const now = s.series?.buffer(0);
+            const before = s.series?.buffer(s.series.previousLag());
+            pass.geometry.vertex(0, now?.subkind === 'vertex' ? now : s.vertices);
+            pass.geometry.vertex(1, before?.subkind === 'vertex' ? before : s.previous);
             if (s.indices !== undefined) {
                 pass.geometry.index(s.indices);
                 if (args !== undefined) pass.draw.indexedIndirect(args, s.offset);
@@ -1830,6 +1871,21 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         this.bindVisible(ctx);
     }
 
+    /**
+     * Os vértices de uma geometria para quem os liga (o descarte): a chave e a fonte. Na geometria de série (spec 043) a
+     * chave é a geometria e a fonte, a fatia atual pelo anel; na da CPU, o buffer (compartilhado por conteúdo).
+     */
+    private vertexBinding(
+        geometry: Geometry,
+    ): { readonly key: object; readonly source: BindingSource } | undefined {
+        const buffer = this.resources.bufferOf(geometry, 'vertices');
+        if (buffer?.subkind !== 'vertex') return undefined;
+        if (this.resources.channelOf(geometry, 'vertices')?.allocated !== true)
+            return { key: buffer, source: buffer };
+        const source = sourceOfDescriptor(this.resources, geometry, 'vertices');
+        return source === undefined ? undefined : { key: geometry, source };
+    }
+
     /** Os grupos do descarte (a geometria, o desenho e se descarta) a partir dos grupos do slot. */
     private cullGroupsOf(
         source: BoundFlow<ForwardSlots>['slots']['renderables']['groups'],
@@ -1838,7 +1894,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
             const entry = group.representative;
             const geometry = entry.get(Geometry);
             const topology = entry.get(Material).topology;
-            const vertices = this.resources.bufferOf(geometry, 'vertices');
+            const vertices = this.vertexBinding(geometry);
             const indices = this.resources.bufferOf(geometry, 'indices');
             const edges = this.resources.bufferOf(geometry, 'wireEdges');
             const source = this.resources.bufferOf(geometry, 'indirect');
@@ -1856,7 +1912,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                 key: group.key,
                 first: group.first,
                 count: group.count,
-                vertices: vertices?.subkind === 'vertex' ? vertices : undefined,
+                vertices,
                 cull: !sprites && !wire,
                 deforming: this.resources.hasGpuWriter(geometry, 'vertices'),
                 indexed,
@@ -2078,7 +2134,13 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
             this.warnWithoutEdges(geometry);
             return;
         }
-        const n = this.geometryKeys.get(vertices) ?? this.newGeometryKey(vertices);
+        // A geometria de série (spec 043) troca de buffer a cada gravação: a chave é ela; a da CPU, o buffer compartilhado.
+        const series = this.resources.channelOf(geometry, 'vertices')?.allocated === true;
+        const keyOf: object = series ? geometry : vertices;
+        const n = this.geometryKeys.get(keyOf) ?? this.newGeometryKey(keyOf);
+        // As fontes pela série: a fatia atual e a do fim do quadro anterior, que o bind group acompanha.
+        const now = sourceOfDescriptor(this.resources, geometry, 'vertices') ?? vertices;
+        const before = previousSourceOfDescriptor(this.resources, geometry, 'vertices') ?? vertices;
         const key = `${desc.id}|${n}`;
         let pipeline = this.geometryPipelines.get(key);
         if (pipeline === undefined) {
@@ -2090,24 +2152,24 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                 new Map<BindingKey, BindingSource>(
                     wire
                         ? [
-                              [at(wireVerticesResource), vertices],
+                              [at(wireVerticesResource), now],
                               [at(wireEdgesResource), edges! as IndexBufferSpec],
                           ]
                         : [
-                              [at(pointVerticesResource), vertices],
-                              [at(pointPreviousVerticesResource), vertices],
+                              [at(pointVerticesResource), now],
+                              [at(pointPreviousVerticesResource), before],
                               ...(motion !== undefined
                                   ? ([
                                         [
                                             { pipeline: motion, resource: pointVerticesResource },
-                                            vertices,
+                                            now,
                                         ],
                                         [
                                             {
                                                 pipeline: motion,
                                                 resource: pointPreviousVerticesResource,
                                             },
-                                            vertices,
+                                            before,
                                         ],
                                     ] as const)
                                   : []),
@@ -2147,7 +2209,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                 });
                 this.motionPipelines.set(id, motion);
             }
-            pipeline = { id, users: 0, geometry, motion, previous: vertices };
+            pipeline = { id, users: 0, geometry, motion };
             this.geometryPipelines.set(key, pipeline);
         }
         pipeline.users++;
@@ -2155,7 +2217,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     }
 
     /** Número estável de um vertex buffer (nome dos pipelines por geometria). */
-    private newGeometryKey(vertices: AnyBufferSpec): number {
+    private newGeometryKey(vertices: object): number {
         const n = this.geometryCounter++;
         this.geometryKeys.set(vertices, n);
         return n;
@@ -2175,30 +2237,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                 ctx.release(pipeline.motion);
                 this.motionPipelines.delete(pipeline.id);
             }
-        }
-    }
-
-    /**
-     * Os vértices do quadro anterior dos sprites (spec 034): os `previousVertices` que o histórico de movimento aloca na
-     * geometria que a GPU reescreve (com o temporal), religados quando aparecem ou mudam; sem eles, os próprios vértices.
-     */
-    private bindPreviousVertices(ctx: Ctx): void {
-        for (const pipeline of this.geometryPipelines.values()) {
-            if (pipeline.motion === undefined) continue;
-            const history = this.resources.bufferOf(pipeline.geometry, 'previousVertices');
-            const vertices = this.resources.bufferOf(pipeline.geometry, 'vertices');
-            const previous = history?.subkind === 'vertex' ? history : vertices;
-            if (previous?.subkind !== 'vertex' || previous === pipeline.previous) continue;
-            pipeline.previous = previous;
-            ctx.bind(
-                new Map<BindingKey, BindingSource>([
-                    [{ pipeline: pipeline.id, resource: pointPreviousVerticesResource }, previous],
-                    [
-                        { pipeline: pipeline.motion, resource: pointPreviousVerticesResource },
-                        previous,
-                    ],
-                ]),
-            );
         }
     }
 

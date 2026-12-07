@@ -1,3 +1,4 @@
+import { sourceOfDescriptor } from '../consumers/strategies/sourceOfDescriptor';
 import type {
     EngineCore,
     Frame,
@@ -337,6 +338,10 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
                 const b = this.resources.bufferOf(r.target, descId);
                 return b === undefined || b.subkind === 'staging' ? undefined : b;
             },
+            targetSource: (descId) =>
+                r.target === undefined
+                    ? undefined
+                    : sourceOfDescriptor(this.resources, r.target, descId),
         };
     }
 

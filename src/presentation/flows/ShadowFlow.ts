@@ -1,3 +1,11 @@
+import { sourceOfDescriptor } from '../../scene/consumers/strategies/sourceOfDescriptor';
+import { MPMSoftSchema } from '../../elements/physics/bodies/schemas/MPMSoftSchema';
+import { FEMSchema } from '../../elements/physics/bodies/schemas/FEMSchema';
+import { XPBDSoftSchema } from '../../elements/physics/bodies/schemas/XPBDSoftSchema';
+import { MPMFluidSchema } from '../../elements/physics/bodies/schemas/MPMFluidSchema';
+import { PBFSchema } from '../../elements/physics/bodies/schemas/PBFSchema';
+import { SPHSchema } from '../../elements/physics/bodies/schemas/SPHSchema';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import { NONE, WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type {
     AnyBufferSpec,
@@ -8,7 +16,7 @@ import type {
     RenderTarget,
     VertexBufferSpec,
 } from '../../scene/contracts/gpu';
-import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
+import type { ChannelInfo, ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
@@ -153,7 +161,8 @@ const SPRITE_LIST_MAX = 1 << 19;
  * raio.
  */
 interface SpriteSource {
-    readonly points: AnyBufferSpec;
+    /** Os pontos: a chave do kernel (o buffer do pool, ou a geometria de série) e a fonte ligada. */
+    readonly points: { readonly key: object; readonly source: BindingSource };
     readonly first: number;
     readonly count: number;
     readonly strideWords: number;
@@ -172,6 +181,8 @@ interface DrawStep {
     readonly region: number;
     readonly args: number;
     readonly vertices: VertexBufferSpec | undefined;
+    /** A série dos vértices (spec 043): a fatia atual buscada a cada gravação. */
+    readonly series: ChannelInfo | undefined;
     readonly indices: IndexBufferSpec | undefined;
 }
 
@@ -475,7 +486,8 @@ function slotsOf(world: World, work: ShadowWork): ShadowSlots {
                 rekeyOn: { [Transform.schema.name]: ['scale'] },
             },
         }),
-        requests: slot.channel(LightViewAtlas.schema, 'requests'),
+        // A fatia do quadro só é zerada aqui (o kernel a liga para leitura e escrita); os pedidos entram depois.
+        requests: slot.channel(LightViewAtlas.schema, 'requests', { access: 'write' }),
         atlas: slot.channel(LightViewAtlas.schema, 'atlas'),
         rects: slot.channel(ShadowWork.schema, RECTS, { optional: true }),
         clusterBoxes: slot.channel(ShadowWork.schema, CLUSTER_BOXES, { optional: true }),
@@ -613,6 +625,23 @@ interface BoundsKernel {
  */
 export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
     readonly type = 'ShadowFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.resource(Geometry, 'vertices'),
+        use.resource(Geometry, 'indices'),
+        use.resource(Geometry, 'indirect'),
+        // As malhas das superfícies pedidas por vista de luz.
+        use.resource(Geometry, 'view:vertices'),
+        use.resource(Geometry, 'view:indices'),
+        use.resource(Geometry, 'view:indirect'),
+        // As partículas dos corpos, como os solvers e o campo de fluido as deixam.
+        use.pool(SPHSchema.name),
+        use.pool(PBFSchema.name),
+        use.pool(MPMFluidSchema.name),
+        use.pool(XPBDSoftSchema.name),
+        use.pool(FEMSchema.name),
+        use.pool(MPMSoftSchema.name),
+    ];
     readonly slots: ShadowSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'idle' as const;
@@ -628,7 +657,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
     private readonly groupDraws: PerStepUniforms;
     private readonly boundsGroups: PerStepUniforms;
     /** Os kernels das caixas por buffer de vértices e os grupos do quadro (grupo, kernel). */
-    private readonly bounds = new Map<AnyBufferSpec, BoundsKernel>();
+    private readonly bounds = new Map<object, BoundsKernel>();
     private boundsGroupsOf: { readonly group: number; readonly kernel: string }[] = [];
     /** Os kernels das caixas dos aglomerados por buffer de índices e os pipelines do desenho deles (id → usado). */
     private readonly clusterBounds = new Map<AnyBufferSpec, BoundsKernel>();
@@ -685,7 +714,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
     /** As fontes de sprites que projetam no quadro, a região de cada uma e os kernels por buffer de pontos. */
     private spriteSources: SpriteSource[] = [];
     private readonly spriteRegions: PerStepUniforms;
-    private readonly spriteKernels = new Map<AnyBufferSpec, SpriteKernels>();
+    private readonly spriteKernels = new Map<object, SpriteKernels>();
     private spritesKey = '';
     private spritePrepared = false;
     /**
@@ -915,7 +944,9 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                     pass.draw.indirect(plan.args, d.args);
                     continue;
                 }
-                pass.geometry.vertex(0, d.vertices);
+                // A série (spec 043): a fatia atual do quadro.
+                const now = d.series?.buffer(0);
+                pass.geometry.vertex(0, now?.subkind === 'vertex' ? now : d.vertices);
                 if (d.indices === undefined) {
                     pass.draw.indirect(plan.args, d.args);
                     continue;
@@ -997,7 +1028,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         if (spriteDraw) {
             for (let i = 0; i < this.spriteSources.length; i++) {
                 const src = this.spriteSources[i]!;
-                const k = this.spriteKernels.get(src.points);
+                const k = this.spriteKernels.get(src.points.key);
                 if (
                     k === undefined
                     || this.work.pipelines.compute(k.rect) === undefined
@@ -1018,8 +1049,9 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         this.units.forEach((unit, index) => {
             const group = unit.group;
             if (!drawsTriangles(group.key)) return;
-            const vertices = this.unitBuffer(unit, 'vertices');
-            if (vertices?.subkind !== 'vertex') return;
+            const unitVertices = this.unitVertices(unit);
+            if (unitVertices === undefined) return;
+            const vertices = unitVertices.buffer;
             const region = this.groupDraws.offset(index);
             const at = index * INDIRECT_WORDS * 4;
             const plan = this.clusterPlans.get(index);
@@ -1029,6 +1061,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                     region,
                     args: at,
                     vertices: undefined,
+                    series: undefined,
                     indices: undefined,
                 });
                 return;
@@ -1043,6 +1076,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                 region,
                 args: at,
                 vertices,
+                series: unitVertices.series,
                 indices: indices?.subkind === 'index' ? indices : undefined,
             });
         });
@@ -1250,6 +1284,29 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             : geometryViewDescriptor(lightViewKey(unit.meshView), part);
     }
 
+    /**
+     * Os vértices que o grupo desenha (a malha dele ou a da vista): o buffer de agora, a chave de quem liga (o buffer
+     * compartilhado da geometria da CPU, ou a geometria de série, spec 043) e a fonte (na série, a fatia atual pelo anel).
+     */
+    private unitVertices(unit: DrawUnit):
+        | {
+              readonly buffer: VertexBufferSpec;
+              readonly key: object;
+              readonly source: BindingSource;
+              readonly series: ChannelInfo | undefined;
+          }
+        | undefined {
+        const buffer = this.unitBuffer(unit, 'vertices');
+        if (buffer?.subkind !== 'vertex') return undefined;
+        const geometry = unit.group.representative.get(Geometry);
+        const desc = this.unitDesc(unit, 'vertices');
+        const series = this.resources.channelOf(geometry, desc);
+        if (series?.allocated !== true)
+            return { buffer, key: buffer, source: buffer, series: undefined };
+        const source = sourceOfDescriptor(this.resources, geometry, desc);
+        return source === undefined ? undefined : { buffer, key: geometry, source, series };
+    }
+
     /** O buffer da parte que o grupo desenha da geometria (`unitDesc`). */
     private unitBuffer(unit: DrawUnit, part: GeometryViewPart): AnyBufferSpec | undefined {
         return this.resources.bufferOf(
@@ -1284,13 +1341,13 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                 : group.representative.get(Transform).mirrored
                   ? 'cw'
                   : 'ccw';
-            const id = `shadow_cluster:${faces}:${this.idOf(vertices)}:${this.idOf(indices)}`;
+            const id = `shadow_cluster:${faces}:${this.idOf(vertices.key)}:${this.idOf(indices)}`;
             if (!this.clusterPipelines.has(id)) {
                 ctx.bind(
                     new Map<BindingKey, BindingSource>([
                         [
                             { pipeline: id, resource: shadowResources.drawClusterVertices },
-                            vertices as BindingSource,
+                            vertices.source,
                         ],
                         [{ pipeline: id, resource: shadowResources.drawClusterIndices }, indices],
                     ]),
@@ -1333,7 +1390,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         adaptive: boolean,
     ):
         | {
-              vertices: AnyBufferSpec;
+              vertices: { readonly key: object; readonly source: BindingSource };
               indices: IndexBufferSpec;
               countSource: AnyBufferSpec | undefined;
           }
@@ -1341,9 +1398,9 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         const group = unit.group;
         if (!drawsTriangles(group.key) || group.count > CLUSTER_MAX_INSTANCES) return undefined;
         const geometry = group.representative.get(Geometry);
-        const vertices = this.unitBuffer(unit, 'vertices');
+        const vertices = this.unitVertices(unit);
         const indices = this.unitBuffer(unit, 'indices');
-        if (vertices?.subkind !== 'vertex' || indices?.subkind !== 'index') return undefined;
+        if (vertices === undefined || indices?.subkind !== 'index') return undefined;
         if (geometry.indexFormat !== 'uint32') return undefined;
         const indirect = this.unitBuffer(unit, 'indirect');
         const countSource = adaptive && indirect?.subkind === 'indirect' ? indirect : undefined;
@@ -1528,7 +1585,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
 
     /**
      * A malha do grupo se deforma neste quadro? A escrita pela GPU, só quando o produtor a escreveu agora (as marcas de
-     * produção vêm do `framePrepare` dele, registrado antes deste estágio); a enviada pela CPU, nunca (a mudança dela
+     * produção vêm do `framePrepare` dele, que a ordem do quadro põe antes deste); a enviada pela CPU, nunca (a mudança dela
      * troca o conteúdo e recomeça o cache).
      */
     private deformingNow(unit: DrawUnit): boolean {
@@ -1659,44 +1716,44 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
      */
     private rebuildBounds(params: AnyBufferSpec, scratch: AnyBufferSpec, generation: string): void {
         this.boundsDirty = false;
-        const used = new Set<AnyBufferSpec>();
+        const used = new Set<object>();
         const usedIndices = new Set<AnyBufferSpec>();
         this.boundsGroupsOf = [];
         this.clusterKernels = new Map();
         this.units.forEach((unit, index) => {
             const group = unit.group;
-            const vertices = this.unitBuffer(unit, 'vertices');
-            if (vertices === undefined || vertices.subkind === 'staging') {
+            const vertices = this.unitVertices(unit);
+            if (vertices === undefined) {
                 // A geometria ainda sem buffer (alocado no envio do quadro): tenta de novo no próximo.
                 if (drawsTriangles(group.key)) this.boundsDirty = true;
                 return;
             }
-            used.add(vertices);
-            let b = this.bounds.get(vertices);
+            used.add(vertices.key);
+            let b = this.bounds.get(vertices.key);
             if (b?.generation !== generation) {
                 if (b !== undefined) this.work.pipelines.release(b.kernel);
                 b = {
                     generation,
                     kernel: this.work.pipelines.kernel({
-                        discriminator: `shadow_bounds:${this.idOf(vertices)}`,
+                        discriminator: `shadow_bounds:${this.idOf(vertices.key)}`,
                         shader: shadowPages,
                         entryPoint: 'sp_bounds_main',
                         bindings: new Map<WgslResource, BindingSource>([
-                            [vertexBoundsResource, vertices],
+                            [vertexBoundsResource, vertices.source],
                             [shadowResources.scratch, scratch as BindingSource],
                             [shadowResources.params, params as BindingSource],
                             [shadowResources.geometry, this.boundsGroups.source()],
                         ]),
                     }),
                 };
-                this.bounds.set(vertices, b);
+                this.bounds.set(vertices.key, b);
             }
             this.boundsGroupsOf.push({ group: index, kernel: b.kernel });
             // Os aglomerados da malha grande: o kernel das caixas ligado aos vértices e aos índices dela.
             const indices = this.unitBuffer(unit, 'indices');
             if (!this.clusterPlans.has(index) || indices?.subkind !== 'index') return;
             usedIndices.add(indices);
-            const tag = `${generation}:${this.idOf(vertices)}`;
+            const tag = `${generation}:${this.idOf(vertices.key)}`;
             let k = this.clusterBounds.get(indices);
             if (k?.generation !== tag) {
                 if (k !== undefined) this.work.pipelines.release(k.kernel);
@@ -1707,7 +1764,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                         shader: shadowPages,
                         entryPoint: 'sp_cluster_bounds_main',
                         bindings: new Map<WgslResource, BindingSource>([
-                            [vertexBoundsResource, vertices],
+                            [vertexBoundsResource, vertices.source],
                             [shadowResources.clusterIndices, indices],
                             [shadowResources.scratch, scratch as BindingSource],
                             [shadowResources.params, params as BindingSource],
@@ -1744,10 +1801,17 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             if (!group.key.startsWith(SPRITE_SHADOW)) continue;
             const entry = group.representative;
             const geometry = entry.get(Geometry);
-            const points = this.resources.bufferOf(geometry, 'vertices');
+            const buffer = this.resources.bufferOf(geometry, 'vertices');
             const material = entry.resources.find((r) => r instanceof PointSpriteMaterial);
-            if (points === undefined || points.subkind === 'staging' || material === undefined)
+            if (buffer === undefined || buffer.subkind === 'staging' || material === undefined)
                 continue;
+            // A geometria de série (spec 043): a chave é ela e a fonte, a fatia atual pelo anel.
+            const series = this.resources.channelOf(geometry, 'vertices')?.allocated === true;
+            const source = series
+                ? sourceOfDescriptor(this.resources, geometry, 'vertices')
+                : buffer;
+            if (source === undefined) continue;
+            const points = { key: series ? geometry : buffer, source };
             const dynamic = this.resources.hasGpuWriter(geometry, 'vertices');
             for (let j = 0; j < group.count; j++)
                 out.push({
@@ -1772,7 +1836,7 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             if (poolKey === undefined || pool === undefined) continue;
             const schema = body.particleSchema;
             out.push({
-                points: pool,
+                points: { key: pool, source: pool },
                 first: this.resources.poolRangeOf(poolKey, entry.entityId)?.first ?? 0,
                 count: body.count,
                 strideWords: schema.stride / 4,
@@ -1825,10 +1889,10 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
         generation: string,
         shared: readonly (readonly [WgslResource, BindingSource])[],
     ): void {
-        const used = new Set<AnyBufferSpec>();
+        const used = new Set<object>();
         for (const src of this.spriteSources) {
-            used.add(src.points);
-            const k = this.spriteKernels.get(src.points);
+            used.add(src.points.key);
+            const k = this.spriteKernels.get(src.points.key);
             if (k?.generation === generation) continue;
             if (k !== undefined) {
                 this.work.pipelines.release(k.rect);
@@ -1836,10 +1900,10 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             }
             const bindings = new Map<WgslResource, BindingSource>([
                 ...shared,
-                [shadowResources.spritePoints, src.points as BindingSource],
+                [shadowResources.spritePoints, src.points.source],
             ]);
-            const id = this.idOf(src.points);
-            this.spriteKernels.set(src.points, {
+            const id = this.idOf(src.points.key);
+            this.spriteKernels.set(src.points.key, {
                 generation,
                 rect: this.work.pipelines.kernel({
                     discriminator: `shadow_sprite_rect:${id}`,

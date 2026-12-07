@@ -40,7 +40,10 @@ export interface SkySlots extends SlotMap {
 }
 
 const slots: SkySlots = {
-    sky: slot.singleton(Sky.schema),
+    sky: slot.singleton(Sky.schema, {
+        access: 'write',
+        descriptors: ['transmittance', 'multiscatter', 'view'],
+    }),
     ...skySunTrackSlots,
 };
 

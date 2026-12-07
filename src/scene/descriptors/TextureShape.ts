@@ -34,6 +34,12 @@ export interface TextureShape {
     readonly storage?: 'read-write';
     /** Dimensão da view. Default: a da textura. */
     readonly viewDimension?: GPUTextureViewDimension;
+    /**
+     * Alvo temporário (spec 043): o conteúdo não vale além do quadro — nenhum estágio o lê num quadro seguinte. A C2 dá
+     * a mesma textura a alvos temporários de mesma forma cujos intervalos de uso na ordem do quadro (do primeiro a
+     * escrever ao último a ler) não se cruzam. Só com `sizeFromCanvas` e sem `history`.
+     */
+    readonly transient?: boolean;
     /** Tamanho igual ao do canvas; recriada a cada `canvasReconfigured`. */
     readonly sizeFromCanvas?: boolean;
     /**

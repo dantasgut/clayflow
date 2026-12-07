@@ -1,3 +1,4 @@
+import type { ResolvedSource } from '../consumers/ResolvedSource';
 import type {
     AnyBufferSpec,
     EngineCore,
@@ -89,6 +90,11 @@ export interface SetNodeContext {
     values(): Readonly<Record<string, ExtensionParamValue>>;
     /** Buffer `descId` do Resource alvo do grafo (a geometria de saída), ou `undefined`. */
     target(descId: string): Exclude<AnyBufferSpec, { subkind: 'staging' }> | undefined;
+    /**
+     * O descritor `descId` do alvo como fonte de ligação (spec 043): a fatia atual da série, que o bind group acompanha
+     * (os vértices escritos pela GPU giram quando o grafo anuncia a gravação). Sem série, o buffer.
+     */
+    targetSource(descId: string): ResolvedSource | undefined;
 }
 
 /** Instância de um nó de conjunto num grafo: grava os passes; reage a valores novos. */

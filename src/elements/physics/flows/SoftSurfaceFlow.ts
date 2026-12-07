@@ -1,3 +1,9 @@
+import { sourceOfDescriptor } from '../../../scene/consumers/strategies/sourceOfDescriptor';
+import { Geometry } from '../../geometry/Geometry';
+import { MPMSoftSchema } from '../../../elements/physics/bodies/schemas/MPMSoftSchema';
+import { FEMSchema } from '../../../elements/physics/bodies/schemas/FEMSchema';
+import { XPBDSoftSchema } from '../../../elements/physics/bodies/schemas/XPBDSoftSchema';
+import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type {
     AnyBufferSpec,
@@ -68,6 +74,14 @@ interface Surface {
  */
 export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
     readonly type = 'SoftSurfaceFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(XPBDSoftSchema.name),
+        use.pool(FEMSchema.name),
+        use.pool(MPMSoftSchema.name),
+        use.resource(Geometry, 'indices', { scope: 'entities' }),
+        use.resource(Geometry, 'adjacency', { scope: 'entities' }),
+    ];
     readonly slots: SoftSurfaceSlots;
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;
@@ -238,7 +252,8 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
                     [R.particles, particles],
                     [R.adjacency, this.geometryBuffer(geometry, 'adjacency')],
                     [R.faceNormalsRead, faces],
-                    [R.vertices, this.geometryBuffer(geometry, 'vertices')],
+                    // A fatia atual da série (spec 043): o bind group acompanha o giro.
+                    [R.vertices, this.vertexSource(geometry)],
                 ]),
             }),
         };
@@ -295,6 +310,14 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
             throw new Error(`SoftSurfaceFlow: a superfície não tem o buffer '${descId}' alocado.`);
         }
         return buffer;
+    }
+
+    /** Os vértices da superfície pela série (spec 043): a fatia que o anúncio da gravação deixou atual. */
+    private vertexSource(geometry: SurfaceGeometry): BindingSource {
+        const source = sourceOfDescriptor(this.resources, geometry, 'vertices');
+        if (source === undefined)
+            throw new Error("SoftSurfaceFlow: a superfície não tem o buffer 'vertices' alocado.");
+        return source;
     }
 
     /** Buffer do pool de partículas do corpo. */

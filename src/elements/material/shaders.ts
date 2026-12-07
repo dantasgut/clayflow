@@ -139,7 +139,6 @@ export const forward = wgslModule({
     structs: [
         Camera.matricesSchema,
         Transform.worldSchema,
-        Transform.previousWorldSchema,
         RenderableSchema,
         StandardMaterialSchema,
         ForwardFrameParamsSchema,
@@ -221,7 +220,6 @@ export const pointSprite = wgslModule({
     structs: [
         Camera.matricesSchema,
         Transform.worldSchema,
-        Transform.previousWorldSchema,
         RenderableSchema,
         PointSpriteMaterialSchema,
         ForwardFrameParamsSchema,
@@ -254,7 +252,6 @@ export const diffuseSprite = wgslModule({
     structs: [
         Camera.matricesSchema,
         Transform.worldSchema,
-        Transform.previousWorldSchema,
         RenderableSchema,
         DiffuseMaterialSchema,
         ForwardFrameParamsSchema,

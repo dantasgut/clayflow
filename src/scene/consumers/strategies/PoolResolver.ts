@@ -1,6 +1,7 @@
 import type { Schema } from '../../descriptors/Schema';
 import type { ConsumerResolver, ResolveContext } from '../ConsumerResolver';
 import type { ResolvedSource } from '../ResolvedSource';
+import { poolDatum, type FrameDatum } from '../../flows/frameAccess';
 import { channelSourceOf } from '../../systems/flowBinding/channelBinding';
 
 /**
@@ -23,6 +24,11 @@ export class PoolResolver implements ConsumerResolver {
         private readonly schema: Schema,
     ) {
         this.typeName = schema.wgslName;
+    }
+
+    /** O dado do quadro: o pool (spec 043). */
+    get datum(): FrameDatum {
+        return poolDatum(this.name);
     }
 
     resolve(ctx: ResolveContext): ResolvedSource | undefined {

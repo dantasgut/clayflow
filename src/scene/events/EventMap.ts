@@ -2,6 +2,7 @@ import type { Resource } from '../contracts/Resource';
 import type { Schema } from '../descriptors/Schema';
 import type { Flow } from '../flows/Flow';
 import type { BoundFlow } from '../flows/FlowBinding';
+import type { FrameDatum } from '../flows/frameAccess';
 import type { PointImplementation } from '../shaders/WgslPoint';
 import type { EntityId } from '../world/EntityId';
 import type { BindGroupReplacedEvent } from './BindGroupReplacedEvent';
@@ -35,6 +36,46 @@ export interface FlowSuspendedPayload {
     readonly type: string;
     /** O Flow que saiu do quadro. */
     readonly flow: Flow;
+}
+
+/** Payload de `flowAccessesChanged` (spec 043). */
+export interface FlowAccessesChangedPayload {
+    /** O `type` do Flow cujos acessos mudaram. */
+    readonly type: string;
+}
+
+/** Um estágio recusado na montagem da ordem do quadro (spec 043). */
+export interface FrameGraphRejection {
+    /** O estágio que ficou fora do quadro (o `type`, com o `bodyType` entre colchetes quando há). */
+    readonly flow: string;
+    /** O erro de declaração. */
+    readonly code: 'cycle' | 'unordered-writers' | 'undeclared-access';
+    /** A mensagem, com os estágios e os dados envolvidos. */
+    readonly message: string;
+}
+
+/**
+ * Payload de `frameGraphChanged` (spec 043): a ordem do quadro foi refeita — um estágio ficou pronto, foi suspenso,
+ * saiu ou mudou o que lê e escreve. O grafo inteiro está em `FlowRegistry.frameGraph()`.
+ */
+export interface FrameGraphChangedPayload {
+    /** Sobe a cada vez que a ordem é refeita. */
+    readonly epoch: number;
+    /** Os estágios do quadro, na ordem em que são gravados. */
+    readonly order: readonly string[];
+    /** Os estágios recusados por erro de declaração. */
+    readonly rejected: readonly FrameGraphRejection[];
+}
+
+/**
+ * Payload de `frameDatumMissing` (spec 043): um estágio lê neste quadro um dado que só a GPU escreve e que nenhum
+ * estágio pronto escreve — o que ele lê não é do quadro. Aviso: a cena pode não ter o escritor.
+ */
+export interface FrameDatumMissingPayload {
+    /** O leitor. */
+    readonly reader: string;
+    /** O dado. */
+    readonly datum: FrameDatum;
 }
 
 /** Payload de `poolCreated`: a C2 criou o pool `poolKey` (primeiro recurso com o schema/algoritmo). */
@@ -463,6 +504,12 @@ export interface EventMap {
     flowReady: ReadyEvent<FlowReadyPayload>;
     /** Um Flow saiu de `ready` — deixa o quadro. */
     flowSuspended: ReadyEvent<FlowSuspendedPayload>;
+    /** O que um Flow lê e escreve mudou, ou ele pediu um dado que não declarou (spec 043): a ordem é refeita. */
+    flowAccessesChanged: FlowAccessesChangedPayload;
+    /** A ordem do quadro foi refeita (spec 043). */
+    frameGraphChanged: FrameGraphChangedPayload;
+    /** Um estágio lê um dado da GPU que ninguém escreve no quadro (spec 043). */
+    frameDatumMissing: FrameDatumMissingPayload;
     /** A C2 criou um pool — registros de Flow com esse `bodyType` são instanciados. */
     poolCreated: PoolCreatedPayload;
     /** Pool teve buffer realocado (capacity 2× growth) — flows invalidam bindings. */
@@ -485,6 +532,12 @@ export interface EventMap {
     frameRetired: FrameRetiredPayload;
     /** Application emite após resize do canvas — flows recriam textures. */
     canvasReconfigured: CanvasReconfiguredPayload;
+    /**
+     * A C2 trocou a textura de alvos do tamanho da tela sem o canvas mudar (spec 043: os alvos temporários dividem
+     * memória pela ordem do quadro e ela mudou). O ligador refaz as ligações e entrega `canvasReconfigured` aos Flows
+     * com alvo, como no redimensionamento.
+     */
+    canvasTexturesChanged: CanvasReconfiguredPayload;
     /** World emite quando entidades são inseridas — flows atualizam seus conjuntos de entidades. */
     entitiesInserted: EntitiesInsertedPayload;
     /** World emite quando entidades removidas — flows limpam slots cacheados. */

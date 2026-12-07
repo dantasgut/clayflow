@@ -88,8 +88,11 @@ export interface CullGroup {
     readonly key: string;
     readonly first: number;
     readonly count: number;
-    /** Os vértices da geometria (a caixa), ou `undefined` sem buffer ainda. */
-    readonly vertices: AnyBufferSpec | undefined;
+    /**
+     * Os vértices da geometria (a caixa), ou `undefined` sem buffer ainda: a chave (o buffer compartilhado da geometria
+     * da CPU, ou a própria geometria de série, spec 043) e a fonte da ligação (na série, a fatia atual pelo anel).
+     */
+    readonly vertices: { readonly key: object; readonly source: BindingSource } | undefined;
     /** Descartável: triângulos com caixa (sprites e arame desenham sempre). */
     readonly cull: boolean;
     /** Os vértices são reescritos pela GPU: a caixa é refeita a cada quadro. */
@@ -124,7 +127,7 @@ function sameGroups(a: readonly CullGroup[], b: readonly CullGroup[]): boolean {
             || x.cull !== y.cull
             || x.indexed !== y.indexed
             || x.drawCount !== y.drawCount
-            || x.vertices !== y.vertices
+            || x.vertices?.key !== y.vertices?.key
             || x.deforming !== y.deforming
         )
             return false;
@@ -192,7 +195,7 @@ export class DrawCulling implements WorkPart {
      * Pipeline da caixa por buffer de vértices (ligado a ele) e as caixas a refazer: as novas e as mudadas uma vez (a
      * lista esvazia na gravação), as deformadas pela GPU a cada quadro.
      */
-    private readonly boundsKernels = new Map<AnyBufferSpec, string>();
+    private readonly boundsKernels = new Map<object, string>();
     private boundsSerial = 0;
     private boundsOnce: readonly CullStep[] = NO_STEPS;
     private boundsAlways: readonly CullStep[] = NO_STEPS;
@@ -329,10 +332,10 @@ export class DrawCulling implements WorkPart {
     }
 
     /** A geometria do grupo mudou (os vértices enviados de novo): a caixa é refeita na próxima preparação. */
-    geometryChanged(vertices: AnyBufferSpec | undefined): void {
-        if (vertices === undefined) return;
+    geometryChanged(key: object | undefined): void {
+        if (key === undefined) return;
         this.groups.forEach((g, i) => {
-            if (g.vertices === vertices) this.boundsStale.add(i);
+            if (g.vertices?.key === key) this.boundsStale.add(i);
         });
     }
 
@@ -870,24 +873,20 @@ export class DrawCulling implements WorkPart {
         if (this.boundsVersion === this.groupsKey && this.boundsStale.size === 0) return;
         this.boundsVersion = this.groupsKey;
         const pipelines = this.ctx.work.pipelines;
-        const used = new Set<AnyBufferSpec>();
+        const used = new Set<object>();
         // As caixas de uma vez ainda por gravar seguem pedidas.
         for (const b of this.boundsOnce) this.boundsStale.add(b.group);
         const once: CullStep[] = [];
         const always: CullStep[] = [];
         this.groups.forEach((g, index) => {
-            if (!g.cull || g.vertices === undefined || g.vertices.subkind === 'staging') return;
-            used.add(g.vertices);
-            let id = this.boundsKernels.get(g.vertices);
+            if (!g.cull || g.vertices === undefined) return;
+            const vertices = g.vertices;
+            used.add(vertices.key);
+            let id = this.boundsKernels.get(vertices.key);
             if (id === undefined) {
                 id = `forward_cull:bounds:${this.boundsSerial++}`;
                 pipelines.bind(
-                    new Map([
-                        [
-                            { pipeline: id, resource: vertexBoundsResource },
-                            g.vertices as BindingSource,
-                        ],
-                    ]),
+                    new Map([[{ pipeline: id, resource: vertexBoundsResource }, vertices.source]]),
                 );
                 pipelines.prepare({
                     id,
@@ -895,7 +894,7 @@ export class DrawCulling implements WorkPart {
                     shader: drawCullBounds,
                     entryPoints: ['dc_bounds_main'],
                 });
-                this.boundsKernels.set(g.vertices, id);
+                this.boundsKernels.set(vertices.key, id);
                 this.boundsStale.add(index);
             }
             const step = this.step(id, 1, WORKGROUP_SIZE, this.groupStep(index), undefined, index);

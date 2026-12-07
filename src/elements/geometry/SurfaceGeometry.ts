@@ -129,6 +129,7 @@ export class SurfaceGeometry extends Geometry<SurfaceGeometryData> {
             schema: SurfaceGeometry.vertexStruct,
             count: this.data.vertexCount,
             upload: 'initial',
+            history: Geometry.vertexHistory,
         };
         return [
             vertices,
@@ -140,7 +141,6 @@ export class SurfaceGeometry extends Geometry<SurfaceGeometryData> {
                 count: this.data.adjacency.length,
             },
             ...this.wireDescriptors(),
-            ...this.historyDescriptors(vertices),
         ];
     }
 }

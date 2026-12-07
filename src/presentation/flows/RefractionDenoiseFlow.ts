@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { Frame } from '../../scene/contracts/gpu';
 import type { Resource } from '../../scene/contracts/Resource';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
@@ -141,10 +142,25 @@ const TARGETS = ['work', 'output'] as const;
  */
 export class RefractionDenoiseFlow extends Flow<RefractionDenoiseSlots, 'idle'> {
     readonly type = 'RefractionDenoiseFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.descriptor(Refraction.schema, 'request'),
+        use.descriptor(Refraction.schema, 'gradient'),
+        use.descriptor(TemporalFilter.schema, 'work', { access: 'write' }),
+        use.descriptor(TemporalFilter.schema, 'output', { access: 'write' }),
+        use.descriptor(TemporalFilter.schema, 'accumulated', { access: 'write' }),
+        use.descriptor(TemporalFilter.schema, 'accumulatedMoments', { access: 'write' }),
+        use.descriptor(TemporalFilter.schema, 'guide', { access: 'write' }),
+    ];
     readonly slots: RefractionDenoiseSlots = {
         refraction: slot.singleton(Refraction.schema),
         denoiser: slot.singleton(TemporalFilter.schema, { optional: true }),
-        motion: slot.texture(FrameTargets.schema, 'motion', { optional: true }),
+        // O movimento das superfícies (canais rg), antes de a refração escrever o dela (ba).
+        motion: slot.texture(FrameTargets.schema, 'motion', {
+            optional: true,
+            access: 'read',
+            after: ['ForwardFlow', 'ParticleFlow'],
+        }),
         antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
         ...temporalFilterSlots,
         ...refractionHitSlots,
@@ -185,11 +201,10 @@ export class RefractionDenoiseFlow extends Flow<RefractionDenoiseSlots, 'idle'> 
                         if (denoiser === undefined) return;
                         const refraction = c.bound.slots.refraction.resource;
                         const ready = this.prepare(c, denoiser);
-                        c.produced(
-                            denoiser,
-                            'output',
-                            ready && this.resources.isProduced(refraction, 'radiance'),
-                        );
+                        const runs = ready && this.resources.isProduced(refraction, 'radiance');
+                        c.produced(denoiser, 'output', runs);
+                        // Sem a radiância do quadro, nada a filtrar: o estágio para (spec 043).
+                        if (!runs) c.idle();
                     },
                 },
             },
@@ -199,7 +214,7 @@ export class RefractionDenoiseFlow extends Flow<RefractionDenoiseSlots, 'idle'> 
     /** A passada temporal (as fatias de agora dos canais) e as à-trous. */
     dispatch(frame: Frame, bound: BoundFlow<RefractionDenoiseSlots>): void {
         const denoiser = bound.slots.denoiser?.resource;
-        if (denoiser === undefined || !this.resources.isProduced(denoiser, 'output')) return;
+        if (denoiser === undefined) return;
         const temporal = bound.pipelines.get(this.current.temporal.id);
         if (temporal?.role !== 'compute') return;
         frame.compute('RefractionDenoiseFlow.temporal', (pass) => {

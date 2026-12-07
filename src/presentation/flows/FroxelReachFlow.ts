@@ -38,8 +38,8 @@ const kernelIds = (multisampled: boolean): readonly [string, string] => [
 ];
 
 /**
- * FroxelReachFlow — o alcance da câmera (spec 041, R21; Camada 4, fase `forward`, depois da última superfície que
- * escreve profundidade). A maior distância da câmera ativa até a profundidade da cena (o fundo: infinita) e, com ela, a
+ * FroxelReachFlow — o alcance da câmera (spec 041, R21; Camada 4, rótulo de fase `post`; pela ordem do quadro, depois
+ * de toda escrita na profundidade da cena, que ele lê pronta). A maior distância da câmera ativa até a profundidade da cena (o fundo: infinita) e, com ela, a
  * decisão da GPU sobre o meio contínuo nos froxels do quadro seguinte (`Froxels.reach`, série da 037): numa sala fechada
  * o ar do caminho mais longo tem profundidade ótica de 10⁻⁷ e a grade não refaz a atmosfera (grava a tabela); com o céu
  * ou uma paisagem à vista, refaz. Só com a grade em uso.
@@ -49,7 +49,7 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
     readonly slots: FroxelReachSlots = {
         froxels: slot.singleton(Froxels.schema),
         targets: slot.singleton(FrameTargets.schema, { optional: true }),
-        depth: slot.texture(FrameTargets.schema, 'depth', { optional: true }),
+        depth: slot.texture(FrameTargets.schema, 'depth', { optional: true, access: 'read' }),
         ...froxelReachSlot,
     };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();

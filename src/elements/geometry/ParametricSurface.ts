@@ -226,6 +226,7 @@ export class ParametricSurface extends Geometry<ParametricSurfaceData> {
             count: this.data.vertexCount,
             // Escritos só pelo `SurfaceFlow`.
             upload: 'never',
+            history: Geometry.vertexHistory,
         };
         return [
             vertices,
@@ -244,7 +245,6 @@ export class ParametricSurface extends Geometry<ParametricSurfaceData> {
                       },
                   ]
                 : []),
-            ...this.historyDescriptors(vertices),
         ];
     }
 
@@ -259,6 +259,7 @@ export class ParametricSurface extends Geometry<ParametricSurfaceData> {
             schema: ParametricSurface.vertexStruct,
             count: a.vertexCapacity,
             upload: 'never',
+            history: Geometry.vertexHistory,
         };
         return [
             vertices,
@@ -286,7 +287,6 @@ export class ParametricSurface extends Geometry<ParametricSurfaceData> {
                 upload: 'never',
                 count: a.vertexCapacity,
             },
-            ...this.historyDescriptors(vertices),
             ...this.viewDescriptors(a),
         ];
     }

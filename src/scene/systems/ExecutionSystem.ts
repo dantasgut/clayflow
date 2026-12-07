@@ -64,23 +64,30 @@ export class ExecutionSystem {
         const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
         // Ordem explícita: dados sujos vão à GPU e os Flows são reconciliados antes de qualquer gravação.
         this.events.emit('frameRecording', { elapsed });
+        // A ordem pelas dependências em dia (spec 043): refeita só se um Flow entrou, saiu ou mudou o que lê e escreve.
+        this.flows.refreshFrameOrder();
         const recordAndSubmit = (): void => {
             this.core.record('frame', (frame) => {
-                // Um grupo de depuração por fase e por Flow (spec 034): nomeia o quadro nas capturas e dá o escopo dos
-                // tempos de GPU de cada passe.
-                for (const phase of this.flows.phasesInOrder()) {
-                    const flows = this.flows
-                        .flowsInPhase(phase)
-                        .filter((flow) => this.active.has(flow));
-                    if (flows.length === 0) continue;
+                // Na ordem do grafo (spec 043). Um grupo de depuração por trecho seguido do mesmo rótulo de fase e um por
+                // Flow (spec 034): nomeia o quadro nas capturas e dá o escopo dos tempos de GPU de cada passe.
+                // Os que pararam no quadro (`ctx.idle()`) não são gravados; seguem no grafo.
+                const flows = this.flows
+                    .frameOrder()
+                    .filter((flow) => this.active.has(flow) && !this.flows.isIdle(flow));
+                for (let i = 0; i < flows.length; ) {
+                    const phase = this.flows.phaseOf(flows[i]!) ?? 'forward';
+                    let end = i + 1;
+                    while (end < flows.length && this.flows.phaseOf(flows[end]!) === phase) end++;
+                    const run = flows.slice(i, end);
                     frame.marker(phase, () => {
-                        for (const flow of flows) {
+                        for (const flow of run) {
                             const bound = this.active.get(flow)!;
                             frame.marker(flow.type, () => {
                                 flow.dispatch(frame, bound);
                             });
                         }
                     });
+                    i = end;
                 }
             });
             this.core.submit();

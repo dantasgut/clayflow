@@ -2,6 +2,7 @@ import type { Resource } from '../../contracts/Resource';
 import type { Schema } from '../../descriptors/Schema';
 import type { ConsumerResolver, ResolveContext } from '../ConsumerResolver';
 import type { ResolvedSource } from '../ResolvedSource';
+import { descriptorDatum, type FrameDatum } from '../../flows/frameAccess';
 import { firstResourceOf } from './firstResourceOf';
 import { sourceOfDescriptor } from './sourceOfDescriptor';
 
@@ -22,6 +23,8 @@ export class SingletonResolver implements ConsumerResolver {
     readonly name: string;
     /** Struct WGSL do Resource (`schema.wgslName`). */
     readonly typeName: string;
+    /** O dado do quadro: o descritor do Resource (spec 043). */
+    readonly datum: FrameDatum;
 
     constructor(
         private readonly schema: Schema,
@@ -30,6 +33,7 @@ export class SingletonResolver implements ConsumerResolver {
     ) {
         this.name = options.name ?? schema.name;
         this.typeName = schema.wgslName;
+        this.datum = descriptorDatum(schema.name, descId);
     }
 
     resolve(ctx: ResolveContext): ResolvedSource | undefined {

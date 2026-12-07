@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
 import type { BindingKey, BindingSource } from '../../../scene/flows/FlowBinding';
@@ -141,6 +142,11 @@ interface ColliderState {
  */
 export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
     readonly type = 'SurfaceColliderFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        // O campo é assado antes de os solvers moverem os corpos: lê as transformações do quadro anterior.,
+        use.pool(Transform.schema.name, { previous: true }),
+    ];
     readonly slots: SurfaceColliderSlots;
     /**
      * Os registros de todas as formas das funções `surface` (spec 031, R8) e o pool `Transform`: a intenção escrita no
@@ -176,8 +182,10 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             functions: slot.entities({
                 all: [ParametricSurface, SurfaceCollider, SurfaceFunction],
             }),
-            fields: slot.pool(SurfaceCollider.cellSchema.name),
+            // Regrava o campo dos colisores que mudaram; os outros ficam como estavam.
+            fields: slot.pool(SurfaceCollider.cellSchema.name, { access: 'readWrite' }),
             spaces: slot.entities({ all: [SpaceFunction] }),
+            // As matrizes de mundo do quadro anterior: o campo é assado antes de a física e a composição andarem.
             worlds: slot.pool(Transform.worldSchema.name, { optional: true }),
             time: slot.singleton(Time.schema, { optional: true }),
             work: slot.work(() => work),

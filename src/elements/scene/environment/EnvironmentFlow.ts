@@ -50,7 +50,12 @@ const LIGHT_TEXELS = BASE_TEXELS * (ENVIRONMENT_SPECULAR_LEVELS + 1);
  */
 export class EnvironmentFlow extends Flow<EnvironmentSlots, 'idle'> {
     readonly type = 'EnvironmentFlow';
-    readonly slots: EnvironmentSlots = { environment: slot.singleton(EnvironmentMap.schema) };
+    readonly slots: EnvironmentSlots = {
+        environment: slot.singleton(EnvironmentMap.schema, {
+            access: 'write',
+            descriptors: ['base', 'light'],
+        }),
+    };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;

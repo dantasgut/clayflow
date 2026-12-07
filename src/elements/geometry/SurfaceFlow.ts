@@ -1,8 +1,13 @@
+import {
+    previousSourceOfDescriptor,
+    sourceOfDescriptor,
+} from '../../scene/consumers/strategies/sourceOfDescriptor';
+import { Geometry } from './Geometry';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import { NONE as ENGINE_NONE } from '../../scene/shaders/engineConstants';
 import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type {
-    AnyBufferSpec,
     EngineCore,
     Frame,
     IndirectBufferSpec,
@@ -234,6 +239,17 @@ interface SurfaceState {
  */
 export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
     readonly type = 'SurfaceFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        // A malha adaptativa: os índices, o arame e o desenho indireto das superfícies do conjunto.,
+        use.resource(Geometry, 'indices', { access: 'write', scope: 'entities' }),
+        use.resource(Geometry, 'wireEdges', { access: 'write', scope: 'entities' }),
+        use.resource(Geometry, 'indirect', { access: 'write', scope: 'entities' }),
+        // As malhas por vista (uma por câmera ou luz que as pede).
+        use.resource(Geometry, 'view:vertices', { access: 'write', scope: 'entities' }),
+        use.resource(Geometry, 'view:indices', { access: 'write', scope: 'entities' }),
+        use.resource(Geometry, 'view:indirect', { access: 'write', scope: 'entities' }),
+    ];
     readonly slots: SurfaceSlots;
     /** Os registros de todas as formas das funções `surface` (spec 031, R8) e os vértices das superfícies. */
     override readonly listens = [surfacePoint, displacementPoint, ParametricSurface.vertexStruct];
@@ -285,6 +301,9 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                 // O substituto das arestas do arame nas vistas (sem arame): outro buffer que o da geometria diferencial —
                 // duas ligações graváveis do mesmo buffer no despacho invalidam o passe.
                 wordBuffer('surface_view_edges_dummy', 256),
+                // O substituto da fatia anterior dos vértices nas vistas (sem série, spec 043): lida, ela não pode ser o
+                // buffer ligado para escrita como geometria diferencial no mesmo despacho.
+                wordBuffer('surface_view_previous_dummy', 256),
                 // A série dos níveis das vistas (spec 037): a fatia do quadro e a do anterior.
                 { ...wordBuffer(LEVELS, work.levelsCapacity * 16), history: { depth: 2 } },
             ],
@@ -298,12 +317,12 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
             displacements: slot.entities({ all: [ParametricSurface, DisplacementFunction] }),
             spaces: slot.entities({ all: [SpaceFunction] }),
             time: slot.singleton(Time.schema, { optional: true }),
-            diffs: slot.pool(SurfaceDiffSchema.name, { optional: true }),
+            diffs: slot.pool(SurfaceDiffSchema.name, { optional: true, access: 'write' }),
             camera: slot.singleton(Camera.schema, { optional: true }),
-            cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
-            worlds: slot.pool(Transform.worldSchema.name, { optional: true }),
+            cameras: slot.pool(Camera.matricesSchema.name, { optional: true, access: 'read' }),
+            worlds: slot.pool(Transform.worldSchema.name, { optional: true, access: 'read' }),
             work: slot.work(() => work),
-            shadows: slot.pool(ShadowMap.matrixSchema.name, { optional: true }),
+            shadows: slot.pool(ShadowMap.matrixSchema.name, { optional: true, access: 'read' }),
             // O nome do slot é o do provedor das fatias nos shaders (`SURFACE_VIEW_LEVELS_SLOT`).
             [SURFACE_VIEW_LEVELS_SLOT]: slot.channel(SurfaceWork.schema, LEVELS, {
                 optional: true,
@@ -655,6 +674,8 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                             [at(R.adaptPatches), state.patches],
                             [at(R.adaptHist), state.hist],
                             [at(R.adaptVertices), vertices as BindingSource],
+                            // A vista não tem série: o kernel não lê a fatia anterior (reserva).
+                            [at(R.adaptPreviousVertices), this.dummyPrevious],
                             [at(R.adaptIndices), indices as BindingSource],
                             [at(R.adaptEdges), this.dummyEdges],
                             [at(R.adaptDraw), draw as BindingSource],
@@ -746,6 +767,14 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
         return this.resources.bufferOf(this.work, 'surface_adapt_pool_dummy') as StorageBufferSpec;
     }
 
+    /** O substituto da fatia anterior dos vértices nas vistas (descritor do `SurfaceWork`). */
+    private get dummyPrevious(): StorageBufferSpec {
+        return this.resources.bufferOf(
+            this.work,
+            'surface_view_previous_dummy',
+        ) as StorageBufferSpec;
+    }
+
     /** O substituto das arestas nas vistas (descritor do `SurfaceWork`). */
     private get dummyEdges(): StorageBufferSpec {
         return this.resources.bufferOf(this.work, 'surface_view_edges_dummy') as StorageBufferSpec;
@@ -824,14 +853,14 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
             };
             for (const { id: pid } of this.evalPipelines.bindable(id, next)) {
                 if (adaptive) {
-                    this.bindAdaptive(ctx, st, surface, pid, vertices);
+                    this.bindAdaptive(ctx, st, surface, pid);
                     continue;
                 }
                 const at = (resource: WgslResource): BindingKey => ({ pipeline: pid, resource });
                 ctx.bind(
                     new Map<BindingKey, BindingSource>([
                         [at(R.params), st.params],
-                        [at(R.vertices), vertices],
+                        ...this.vertexSources(surface, at(R.vertices), at(R.previousVertices)),
                         ...(surface.differential && diffs !== undefined
                             ? ([[at(R.diff), diffs.buffer]] as [BindingKey, BindingSource][])
                             : []),
@@ -922,7 +951,6 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
         st: SurfaceState,
         surface: ParametricSurface,
         emitId: string,
-        vertices: AnyBufferSpec,
     ): void {
         const { diffs } = ctx.bound.slots;
         const indices = this.resources.bufferOf(surface, 'indices');
@@ -944,7 +972,11 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                     [at(R.adapt), st.adapt.params],
                     [at(R.adaptPatches), st.adapt.patches],
                     [at(R.adaptHist), st.adapt.hist],
-                    [at(R.adaptVertices), vertices as BindingSource],
+                    ...this.vertexSources(
+                        surface,
+                        at(R.adaptVertices),
+                        at(R.adaptPreviousVertices),
+                    ),
                     [at(R.adaptIndices), indices as BindingSource],
                     [at(R.adaptEdges), edges as BindingSource],
                     [at(R.adaptDraw), draw as BindingSource],
@@ -952,6 +984,24 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                 ]),
             );
         }
+    }
+
+    /**
+     * Os vértices pela série (spec 043): a fatia atual, em que o kernel grava, e a do fim do quadro anterior, de que ele lê
+     * a normal de reserva e o vértice mantido — o bind group acompanha o giro.
+     */
+    private vertexSources(
+        surface: ParametricSurface,
+        current: BindingKey,
+        previous: BindingKey,
+    ): [BindingKey, BindingSource][] {
+        const now = sourceOfDescriptor(this.resources, surface, 'vertices');
+        const before = previousSourceOfDescriptor(this.resources, surface, 'vertices');
+        if (now === undefined || before === undefined) return [];
+        return [
+            [current, now],
+            [previous, before],
+        ];
     }
 
     /** Posição (e campo de visão) da câmera da entidade `id`, da CPU (`Transform` e `Camera`). */

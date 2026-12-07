@@ -45,6 +45,19 @@ export interface ComposedShader {
     readonly bindings: readonly ComposedBinding[];
     /** Frequência de cada grupo emitido (índice = grupo). */
     readonly groupFrequencies: readonly BindingFrequency[];
+    /**
+     * Os pools que o shader alcança pela arena (T060i), que não aparecem como ligação própria: a chave do pool e se o
+     * shader tem o acessor de escrita.
+     */
+    readonly arenaPools: readonly ArenaPoolUse[];
+}
+
+/** Um pool alcançado pela arena de pools num shader montado. */
+export interface ArenaPoolUse {
+    /** A chave do pool. */
+    readonly pool: string;
+    /** O shader inclui o acessor de escrita do pool. */
+    readonly write: boolean;
 }
 
 const MARKER = /\{\{struct:([A-Za-z_][A-Za-z0-9_]*)\}\}/g;
@@ -138,6 +151,11 @@ export function composeWgsl(entry: WgslModule): ComposedShader {
         ranges,
         bindings: Object.freeze(bindings),
         groupFrequencies: Object.freeze(groupFrequencies),
+        arenaPools: Object.freeze(
+            arenaReads.flatMap((r) =>
+                r.pool === undefined ? [] : [{ pool: r.pool, write: r.store !== undefined }],
+            ),
+        ),
     });
     composed.set(entry, result);
     return result;

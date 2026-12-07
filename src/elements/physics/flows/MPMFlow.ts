@@ -1,3 +1,5 @@
+import { SurfaceCollider } from '../colliders/SurfaceCollider';
+import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { Frame } from '../../../scene/contracts/gpu';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -83,6 +85,8 @@ type Ctx = TransitionContext<MPMSlots>;
  */
 export class MPMFlow extends Flow<MPMSlots, 'running'> {
     readonly type = 'MPMFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
     readonly slots: MPMSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;
@@ -122,7 +126,7 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name]),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
             colliders: slot.entities({ all: [Collider] }),
             work: slot.work(() => work),
         };

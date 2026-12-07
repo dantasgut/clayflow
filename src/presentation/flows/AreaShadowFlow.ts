@@ -126,10 +126,19 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
         this.world = ctx.world;
         const work = this.work;
         this.slots = {
-            areaShadow: slot.singleton(AreaShadow.schema, { optional: true }),
+            areaShadow: slot.singleton(AreaShadow.schema, {
+                optional: true,
+                access: 'write',
+                descriptors: AREA_SHADOW_TARGETS,
+            }),
             ...areaShadowSlots,
             ...lightStateSlot,
-            sceneDepth: slot.texture(FrameTargets.schema, 'depth', { optional: true }),
+            // A profundidade dos opacos e dos sprites, antes de o vidro ser composto por cima.
+            sceneDepth: slot.texture(FrameTargets.schema, 'depth', {
+                optional: true,
+                access: 'read',
+                after: ['ForwardFlow', 'ParticleFlow'],
+            }),
             camera: slot.singleton(Camera.schema, { optional: true }),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
             lights: slot.pool(Light.schema.name, { optional: true }),

@@ -79,10 +79,11 @@ export const surfaceBakeResources = Object.freeze({
     cells: bakeBuffer('bake_cells', 'read_write', { wgsl: 'atomic<u32>', array: true }),
     ids: bakeBuffer('bake_ids', 'read_write', { wgsl: 'atomic<u32>', array: true }),
     field: bakeBuffer('bake_field', 'read_write', { wgsl: 'f32', array: true }),
-    // As matrizes de mundo pela arena da GPU (T060i).
+    // As matrizes de mundo do fim do quadro anterior pela arena da GPU (T060i; a série, spec 043): o campo é assado
+    // antes de a composição gravar as deste quadro.
     worlds: poolArenaReader({
         name: 'bake_worlds',
-        pool: Transform.worldSchema.name,
+        pool: `${Transform.worldSchema.name}@1`,
         schema: Transform.worldSchema,
         arena: 'gpu',
     }),

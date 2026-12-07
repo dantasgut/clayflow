@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../../scene/flows/FlowBinding';
 import type {
@@ -276,6 +277,11 @@ type MeasureState = 'idle' | 'reading';
  */
 export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
     readonly type = 'RefractionFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.descriptor(Refraction.schema, 'request'),
+        use.pool(Transform.worldInverseSchema.name),
+    ];
     readonly slots: RefractionSlots;
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'idle' as const;
@@ -324,9 +330,14 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
      * pedido ou o do gradiente trocados (quem os aloca é o desenho) e a revisão dos materiais, vistos por comparação.
      */
     private setupDirty = true;
-    /** O alvo do pedido, o do gradiente e a revisão dos materiais da última vez. */
+    /**
+     * O alvo do pedido, o do gradiente, o da fila e a revisão dos materiais da última vez. O gradiente e a fila são
+     * temporários (spec 043): a C2 os troca de textura quando a ordem do quadro muda, e as ligações feitas aqui são
+     * refeitas.
+     */
     private seenRequest: unknown;
     private seenGradient: unknown;
+    private seenQueue: unknown;
     private seenRevision: number | undefined;
     /** O quadro gravou as medidas (a série e as decisões tiradas dela): enviado o quadro, o estágio as lê de volta. */
     private measureRecorded = false;
@@ -350,7 +361,10 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         const work = new RefractionWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
-            refraction: slot.singleton(Refraction.schema),
+            refraction: slot.singleton(Refraction.schema, {
+                access: 'write',
+                descriptors: ['queue', 'frame', 'gradient', 'queueCount', 'roundCount'],
+            }),
             rays: slot.singleton(RayScene.schema, { optional: true }),
             camera: slot.singleton(Camera.schema),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),
@@ -405,6 +419,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
                             || this.resources.textureOf(refraction, 'request') !== this.seenRequest
                             || this.resources.textureOf(refraction, 'gradient')
                                 !== this.seenGradient
+                            || this.resources.textureOf(refraction, 'queue') !== this.seenQueue
                             || (s.rays?.resource as RayScene | undefined)?.materialRevision
                                 !== this.seenRevision
                         )
@@ -808,6 +823,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             ...(measures ? ([['gradient', [R.gradientOut]]] as const) : []),
         ] as const;
         for (const [id] of textures.slice(1)) this.resources.ensureAllocated(refraction, id);
+        this.seenQueue = this.resources.textureOf(refraction, 'queue');
         // O ponto mostrado e o sinal: ligados pelo canal (a fatia de agora e a anterior giram a cada quadro).
         this.resources.ensureAllocated(refraction, 'hit');
         for (const id of ['radiance', 'albedo', 'noise'] as const)

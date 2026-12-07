@@ -1,3 +1,4 @@
+import { descriptorDatum, type FrameDatum } from '../../../scene/flows/frameAccess';
 import type { ConsumerResolver, ResolveContext } from '../../../scene/consumers/ConsumerResolver';
 import type { ResolvedSource } from '../../../scene/consumers/ResolvedSource';
 import { sourceOfDescriptor } from '../../../scene/consumers/strategies/sourceOfDescriptor';
@@ -9,6 +10,8 @@ import { PbrTables } from './PbrTables';
  */
 export class PbrTablesResolver implements ConsumerResolver {
     readonly name: string;
+    /** O dado do quadro que a fonte entrega (spec 043). */
+    readonly datum: FrameDatum;
 
     constructor(
         /** Descritor do `PbrTables` (`dfg`, `sampler`). */
@@ -17,6 +20,7 @@ export class PbrTablesResolver implements ConsumerResolver {
         readonly typeName: string,
     ) {
         this.name = `PbrTables.${descId}`;
+        this.datum = descriptorDatum(PbrTables.schema.name, descId);
     }
 
     resolve(ctx: ResolveContext): ResolvedSource | undefined {

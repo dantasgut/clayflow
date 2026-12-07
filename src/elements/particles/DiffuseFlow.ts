@@ -1,3 +1,9 @@
+import { sourceOfDescriptor } from '../../scene/consumers/strategies/sourceOfDescriptor';
+import { MPMFluidSchema } from '../../elements/physics/bodies/schemas/MPMFluidSchema';
+import { PBFSchema } from '../../elements/physics/bodies/schemas/PBFSchema';
+import { SPHSchema } from '../../elements/physics/bodies/schemas/SPHSchema';
+import { SurfaceCollider } from '../physics/colliders/SurfaceCollider';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { Frame, StorageBufferSpec } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
@@ -104,6 +110,8 @@ interface DiffuseState {
     steps: number;
     /** Partículas do fluido no pool no quadro corrente. */
     fluidCount: number;
+    /** Os pipelines do despacho estão prontos (conferido no evento da compilação, não por quadro). */
+    ready: boolean;
 }
 
 /**
@@ -118,6 +126,15 @@ interface DiffuseState {
  */
 export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     readonly type = 'DiffuseFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        use.resource(DiffuseParticles, 'particles', { access: 'readWrite', scope: 'entities' }),
+        // As partículas do fluido de origem como o solver as deixa, antes de o campo devolver os pingos.,
+        use.pool(SPHSchema.name, { after: ['SPHFlow'] }),
+        use.pool(PBFSchema.name, { after: ['PBFFlow'] }),
+        use.pool(MPMFluidSchema.name, { after: ['MPMFlow'] }),
+    ];
     readonly slots: DiffuseSlots;
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;
@@ -157,7 +174,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name]),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
             colliders: slot.entities({ all: [Collider] }),
             work: slot.work(() => work),
         };
@@ -183,7 +200,13 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 entitiesChanged: changed,
                 poolReallocated: changed,
                 bindGroupReplaced: 'ignore',
-                pipelinesCompiled: 'ignore',
+                // Os pipelines prontos (spec 043): a marca de produção só vale com o despacho garantido.
+                pipelinesCompiled: {
+                    to: 'idle',
+                    run: (_e, c) => {
+                        this.checkReady(c);
+                    },
+                },
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
@@ -191,9 +214,16 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                         this.sync(c);
                         this.watch(c);
                         this.writeParams(c);
-                        // Os pontos são escritos a cada quadro (quem lê a geometria escrita sabe, spec 033).
-                        for (const e of c.bound.slots.diffuse.entries)
-                            c.produced(e.get(PointCloudGeometry), 'vertices', true);
+                        // A marca diz a verdade (spec 043: ela gira a série dos pontos): escritos só no quadro em que o
+                        // despacho roda — com passo, com fluido e com os pipelines prontos.
+                        for (const e of c.bound.slots.diffuse.entries) {
+                            const st = this.states.get(e.entityId);
+                            c.produced(
+                                e.get(PointCloudGeometry),
+                                'vertices',
+                                st?.ready === true && st.steps !== 0 && st.fluidCount !== 0,
+                            );
+                        }
                     },
                 },
             },
@@ -276,13 +306,18 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             present.add(id);
             const diffuse = entry.get(DiffuseParticles);
             const particles = this.resources.bufferOf(diffuse, 'particles');
-            const vertices = this.resources.bufferOf(entry.get(PointCloudGeometry), 'vertices');
+            // Os pontos pela série (spec 043): a fatia atual, que o bind group acompanha.
+            const vertices = sourceOfDescriptor(
+                this.resources,
+                entry.get(PointCloudGeometry),
+                'vertices',
+            );
             const schema = diffuse.source.particleSchema;
             const pool = this.resources.poolBufferSpec(schema.name);
             const live = this.resources.poolLiveBuffer(schema.name);
             if (
                 particles?.subkind !== 'storage'
-                || vertices?.subkind !== 'vertex'
+                || vertices === undefined
                 || pool === undefined
                 || live === undefined
             )
@@ -342,6 +377,8 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             this.destroyState(st);
             this.states.delete(id);
         }
+        // Os pipelines preparados agora (ou que já estavam prontos): a prontidão confere de novo.
+        this.checkReady(ctx);
     }
 
     private createState(
@@ -395,6 +432,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             pool: undefined,
             steps: 0,
             fluidCount: 0,
+            ready: false,
         };
     }
 
@@ -405,6 +443,15 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     /** O teto de passos de física por quadro do relógio (um, com passo variável). */
     private stepLimit(clock: Time): number {
         return clock.fixedDt === undefined ? 1 : clock.maxStepsPerFrame;
+    }
+
+    /** Os pipelines do despacho de cada entidade estão prontos? (no evento da compilação e quando eles são preparados) */
+    private checkReady(ctx: Ctx): void {
+        for (const st of this.states.values()) {
+            st.ready = [...SPAWN_ENTRIES, 'update', 'collide'].every(
+                (name) => ctx.bound.pipelines.get(`diffuse_${name}:${st.id}`)?.ready === true,
+            );
+        }
     }
 
     /**

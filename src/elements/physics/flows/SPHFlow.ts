@@ -1,3 +1,5 @@
+import { SurfaceCollider } from '../colliders/SurfaceCollider';
+import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { ComputePass, Frame } from '../../../scene/contracts/gpu';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -100,6 +102,8 @@ type Ctx = TransitionContext<SPHSlots>;
  */
 export class SPHFlow extends Flow<SPHSlots, 'running'> {
     readonly type = 'SPHFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
     readonly slots: SPHSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;
@@ -156,7 +160,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name]),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
             colliders: slot.entities({ all: [Collider] }),
             normals: slot.pool(SPHNormalSchema.name),
             boundary: slot.pool(SPHBoundarySchema.name),

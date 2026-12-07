@@ -1,3 +1,4 @@
+import type { ArenaPoolUse } from '../../shaders/composeWgsl';
 import type {
     AnyBufferSpec,
     BindGroupSpec,
@@ -56,6 +57,15 @@ import type { ResourceDirectory } from '../../contracts/ResourceDirectory';
 import { EntityGroups, type GroupMember, type InstanceListHost } from './EntityGroups';
 import type { PendingWork } from '../../events/EventMap';
 import { PipelineState } from './PipelineState';
+import { deriveFlowAccesses, slotNamedData, type FlowAccessInput } from './flowAccesses';
+import {
+    resourceDatum,
+    descriptorDatum,
+    poolDatum,
+    type FrameAccess,
+    type FrameDatum,
+} from '../../flows/frameAccess';
+import type { WgslResourceDeclaration } from '../../shaders/WgslResource';
 import type { ScenePoints } from './ScenePoints';
 import { normalizeSource } from './sources';
 import { boundChannelOf, channelSourceOf } from './channelBinding';
@@ -86,6 +96,12 @@ export interface FlowRuntimeHost {
     readonly scenePoints: ScenePoints;
     /** O relógio da cena para as esperas dos Flows (`ctx.timer`): o quadro corrente e os runtimes com espera. */
     readonly clock: FlowClock;
+    /** O que o Flow `type` lê e escreve mudou (um pipeline entrou, saiu ou foi trocado): a ordem do quadro é refeita. */
+    accessesChanged(type: string): void;
+    /** O estágio parou neste quadro (`ctx.idle()`, spec 043). */
+    flowIdle(runtime: FlowRuntime): void;
+    /** Nenhum escritor do dado parou neste quadro. */
+    isFresh(datum: FrameDatum): boolean;
 }
 
 /** As esperas dos Flows (mantidas pelo `FlowBinder`, que as confere a cada `frameTick`). */
@@ -232,6 +248,9 @@ export class FlowRuntime {
             produced: (resource, descId, produced) => {
                 this.host.resources.markProduced(this.flow, resource, descId, produced);
             },
+            idle: () => {
+                this.host.flowIdle(this);
+            },
             timer: (frames) => {
                 this.timerAt = this.host.clock.frame() + Math.max(1, frames);
                 this.host.clock.arm(this);
@@ -365,6 +384,7 @@ export class FlowRuntime {
             if (next?.ready !== true) continue;
             this.pipelineStates.get(id)?.release();
             this.pipelineStates.set(id, next);
+            this.host.accessesChanged(this.flow.type);
             this.nextStates.delete(id);
         }
         while (this.rejectedQueue.length > 0) {
@@ -379,6 +399,7 @@ export class FlowRuntime {
                 state.release();
                 const fallback = this.createState(id, base, state.declared);
                 this.pipelineStates.set(id, fallback);
+                this.host.accessesChanged(this.flow.type);
                 fallback.refresh(this.lookup, this.onReplaced);
                 continue;
             }
@@ -416,6 +437,109 @@ export class FlowRuntime {
     private channelsMoved(): boolean {
         for (const [channel, epoch] of this.channelEpochs) if (channel.epoch !== epoch) return true;
         return false;
+    }
+
+    /**
+     * O que o Flow lê e escreve (spec 043): dos recursos que os shaders dos pipelines preparados ligam, dos slots com a
+     * direção deles e de `Flow.uses` (`deriveFlowAccesses`). Muda só quando um pipeline é preparado ou trocado, ou
+     * quando o conjunto de entidades de que o Flow é dono ganha a primeira entidade — a C2 a consulta ao refazer o
+     * grafo do quadro, nunca por quadro.
+     */
+    accessesOf(): readonly FrameAccess[] {
+        this.accesses ??= deriveFlowAccesses(this.accessInput());
+        return this.accesses;
+    }
+
+    /** O que o Flow lê e escreve, guardado até os acessos mudarem (`forgetDeclared`). */
+    private accesses: readonly FrameAccess[] | undefined;
+
+    /** O que a derivação dos acessos precisa saber do estágio e da cena. */
+    private accessInput(): FlowAccessInput {
+        const resources: WgslResourceDeclaration[] = [];
+        const arenaPools: ArenaPoolUse[] = [];
+        for (const state of this.pipelineStates.values()) {
+            arenaPools.push(...state.composed.arenaPools);
+            for (const group of state.layout.groups) {
+                for (const entry of group.entries) resources.push(entry.declared.resource);
+            }
+        }
+        return {
+            type: this.flow.type,
+            ...(this.options.bodyType !== undefined ? { bodyType: this.options.bodyType } : {}),
+            slots: this.flow.slots,
+            uses: this.flow.uses,
+            resources,
+            arenaPools,
+            consumerDatum: (name) => this.host.consumers.get(name)?.datum,
+            ownedDatum: (type, descId) => this.ownedDatum(type, descId),
+        };
+    }
+
+    /** Os dados que o Flow declarou que lê ou escreve (refeito quando os acessos mudam). */
+    private declared: ReadonlySet<FrameDatum> | undefined;
+
+    /** O Flow declarou o dado `datum` (em qualquer direção e atraso, ou num slot que o nomeia)? */
+    declares(datum: FrameDatum): boolean {
+        if (this.declared === undefined) {
+            this.declared = new Set([
+                ...this.accessesOf().map((a) => a.datum),
+                ...slotNamedData(this.accessInput()),
+            ]);
+        }
+        return this.declared.has(datum);
+    }
+
+    /** Os pedidos ao diretório já conferidos contra o declarado: por Resource, os descritores; e as chaves de pool. */
+    private checkedDescriptors = new WeakMap<Resource, Set<string>>();
+    private checkedPools = new Set<string>();
+
+    /**
+     * O pedido ao diretório ainda não foi conferido desde a última mudança do que o Flow declara (e passa a contar como
+     * conferido). A conferência roda no primeiro pedido de cada dado, não a cada quadro.
+     */
+    firstAccess(resource: Resource | undefined, key: string): boolean {
+        if (resource === undefined) {
+            if (this.checkedPools.has(key)) return false;
+            this.checkedPools.add(key);
+            return true;
+        }
+        let ids = this.checkedDescriptors.get(resource);
+        if (ids === undefined) this.checkedDescriptors.set(resource, (ids = new Set()));
+        if (ids.has(key)) return false;
+        ids.add(key);
+        return true;
+    }
+
+    /** Os acessos mudaram: a lista do que o Flow declarou é refeita na próxima consulta, e os pedidos, conferidos de novo. */
+    forgetDeclared(): void {
+        this.declared = undefined;
+        this.accesses = undefined;
+        this.checkedDescriptors = new WeakMap();
+        this.checkedPools.clear();
+    }
+
+    /** O Resource é o de trabalho deste Flow (`slot.work`): o estágio o alcança sem declarar. */
+    ownsWork(resource: Resource): boolean {
+        for (const work of this.works.values()) if (work === resource) return true;
+        return false;
+    }
+
+    /**
+     * O dado do descritor `descId` de um Resource da classe `type` nas entidades do Flow: o pool, quando o descritor
+     * vive em pool; senão o descritor, pelo schema da classe. Sem nenhuma entidade no conjunto ainda, nenhum dado (o
+     * Flow não escreve nada).
+     */
+    private ownedDatum(type: ResourceType, descId: string): FrameDatum | undefined {
+        for (const set of this.entitySets.values()) {
+            for (const entry of set.values()) {
+                const resource = entry.resources.find((r) => r instanceof type);
+                if (resource === undefined) continue;
+                const poolKey = this.host.resources.poolKeyOf(resource, descId);
+                if (poolKey !== undefined) return poolDatum(poolKey);
+                return resourceDatum(resource.constructor, descId);
+            }
+        }
+        return undefined;
     }
 
     /** Quadro prestes a ser gravado: entrega `framePrepare` ao Flow pronto que declara o evento. */
@@ -685,6 +809,7 @@ export class FlowRuntime {
         this.baseDescriptors.set(descriptor.id, descriptor);
         const state = this.createState(descriptor.id, this.withScene(descriptor), declared);
         this.pipelineStates.set(descriptor.id, state);
+        this.host.accessesChanged(this.flow.type);
         if (this.flow.lifecycle === 'preparing' || this.flow.lifecycle === 'ready') {
             state.refresh(this.lookup, this.onReplaced);
         }
@@ -771,6 +896,7 @@ export class FlowRuntime {
         if (state === undefined) return;
         state.release();
         this.pipelineStates.delete(id);
+        this.host.accessesChanged(this.flow.type);
         this.nextStates.get(id)?.release();
         this.nextStates.delete(id);
         this.baseDescriptors.delete(id);
@@ -1303,9 +1429,13 @@ export class FlowRuntime {
             };
         }
         if (info === undefined) return undefined;
+        const datum =
+            decl.poolKey !== undefined
+                ? poolDatum(decl.poolKey)
+                : descriptorDatum(decl.schema!.name, decl.descId!);
         let view = this.channelViews.get(info);
         if (view === undefined) {
-            view = boundChannelOf(info, written, invalidate);
+            view = boundChannelOf(info, written, invalidate, () => this.host.isFresh(datum));
             this.channelViews.set(info, view);
         }
         this.channelEpochs.set(view, view.epoch);
@@ -1317,7 +1447,16 @@ export class FlowRuntime {
         if (resource === undefined) return undefined;
         const texture = this.host.resources.textureOf(resource, ref.descId);
         const view = this.host.resources.textureViewOf(resource, ref.descId);
-        return texture === undefined || view === undefined ? undefined : { texture, view };
+        if (texture === undefined || view === undefined) return undefined;
+        const datum = descriptorDatum(ref.schema.name, ref.descId);
+        const host = this.host;
+        return {
+            texture,
+            view,
+            get fresh() {
+                return host.isFresh(datum);
+            },
+        };
     }
 
     private targetOf(

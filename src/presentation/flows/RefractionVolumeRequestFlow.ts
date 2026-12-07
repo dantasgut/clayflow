@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { Frame } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
@@ -45,10 +46,29 @@ type Ctx = TransitionContext<RefractionVolumeRequestSlots>;
  */
 export class RefractionVolumeRequestFlow extends Flow<RefractionVolumeRequestSlots, 'idle'> {
     readonly type = 'RefractionVolumeRequestFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.descriptor(Refraction.schema, 'request', {
+            access: 'readWrite',
+            after: ['ForwardFlow'],
+        }),
+        use.descriptor(Refraction.schema, 'requestDepth', {
+            access: 'readWrite',
+            after: ['ForwardFlow'],
+        }),
+        // A pilha de meios que o traçado do quadro anterior deixou (o descritor não é série).,
+        use.descriptor(Refraction.schema, 'frame', { previous: true }),
+        use.descriptor(FluidField.schema, 'meshArgs'),
+    ];
     readonly slots: RefractionVolumeRequestSlots = {
         refraction: slot.singleton(Refraction.schema),
         field: slot.singleton(FluidField.schema, { optional: true }),
-        sceneDepth: slot.texture(FrameTargets.schema, 'depth', { optional: true }),
+        // A profundidade dos opacos e dos sprites, antes de o vidro ser composto por cima.
+        sceneDepth: slot.texture(FrameTargets.schema, 'depth', {
+            optional: true,
+            access: 'read',
+            after: ['ForwardFlow', 'ParticleFlow'],
+        }),
         camera: slot.singleton(Camera.schema),
     };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();

@@ -27,6 +27,11 @@ interface Region {
  */
 export class PoolArena {
     private readonly regions = new Map<PoolArenaRegion, Region>();
+    /**
+     * As regiões lógicas que mostram a memória de outra (a série de um pool, spec 043): a base no cabeçalho de `key` é a
+     * da região física apontada. Sem entrada, a própria.
+     */
+    private readonly pointers = new Map<PoolArenaRegion, PoolArenaRegion>();
     private generation = 0;
     private current: StorageBufferSpec | undefined;
 
@@ -90,6 +95,26 @@ export class PoolArena {
         return this.regions.has(key);
     }
 
+    /** A região física cuja memória a região lógica `key` mostra. */
+    pointsTo(key: PoolArenaRegion): PoolArenaRegion {
+        return this.pointers.get(key) ?? key;
+    }
+
+    /**
+     * A região lógica `key` passa a mostrar a memória da região `target` (do mesmo tamanho): só a palavra da base dela no
+     * cabeçalho muda — quem lê pela arena vê a outra memória sem religar nada. A série de um pool na arena gira assim.
+     */
+    point(key: PoolArenaRegion, target: PoolArenaRegion): void {
+        if (this.pointsTo(key) === target) return;
+        const r = this.regions.get(key);
+        const t = this.regions.get(target);
+        if (r === undefined || t === undefined)
+            throw new Error(`PoolArena: região '${r === undefined ? key : target}' não existe`);
+        if (target === key) this.pointers.delete(key);
+        else this.pointers.set(key, target);
+        this.core.write(this.buffer, new Uint32Array([t.offset / 4]), r.slot * 4);
+    }
+
     destroy(): void {
         if (this.current !== undefined) this.core.destroy(this.current);
         this.current = undefined;
@@ -124,8 +149,8 @@ export class PoolArena {
 
     private writeHeader(): void {
         const header = new Uint32Array(POOL_ARENA_HEADER_WORDS);
-        for (const r of this.regions.values()) {
-            header[r.slot] = r.offset / 4;
+        for (const [key, r] of this.regions) {
+            header[r.slot] = this.regions.get(this.pointsTo(key))!.offset / 4;
             header[POOL_ARENA_SLOTS + r.slot] = r.elements;
         }
         this.core.write(this.buffer, header, 0);

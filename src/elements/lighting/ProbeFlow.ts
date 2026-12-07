@@ -1,3 +1,5 @@
+import { Froxels } from '../media/Froxels';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import { lightStateSlot } from '../scene/lightState/shaders';
 import { Time } from '../../scene/time/Time';
 import type {
@@ -377,6 +379,13 @@ interface ProbePlan {
  */
 export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     readonly type = 'ProbeFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        // As cáusticas e a névoa são gravadas depois das sondas: elas leem as do quadro anterior (sem série).,
+        use.descriptor(Caustics.schema, 'hash', { previous: true }),
+        use.descriptor(Froxels.schema, 'media', { previous: true }),
+        use.descriptor(Froxels.schema, 'frameParams', { previous: true }),
+    ];
     readonly slots: ProbeSlots;
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'idle' as const;
@@ -445,7 +454,18 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         const work = new ProbeWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
-            gi: slot.singleton(GlobalIllumination.schema),
+            gi: slot.singleton(GlobalIllumination.schema, {
+                access: 'readWrite',
+                descriptors: [
+                    'frameParams',
+                    'irradiance',
+                    'radiance',
+                    'visibility',
+                    'probeTexture',
+                    'screenProbe',
+                    'screenIrradiance',
+                ],
+            }),
             time: slot.singleton(Time.schema),
             rays: slot.singleton(RayScene.schema),
             camera: slot.singleton(Camera.schema, { optional: true }),

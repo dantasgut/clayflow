@@ -61,6 +61,7 @@ export class PointCloudGeometry extends Geometry<PointCloudGeometryData> {
                 schema: PointCloudGeometry.vertexStruct,
                 count: this.data.maxPoints,
                 upload: 'never',
+                history: Geometry.vertexHistory,
             },
         ];
     }

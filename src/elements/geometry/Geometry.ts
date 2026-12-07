@@ -95,23 +95,12 @@ export abstract class Geometry<TData extends GeometryData = GeometryData>
     }
 
     /**
-     * Descritor dos vértices do quadro anterior (`previousVertices`, spec 034): o mesmo layout de `vertices`, para
-     * geometria cujos vértices a GPU reescreve (superfícies, corpos moles, grafos). O histórico de movimento guarda neles
-     * os vértices antes de o produtor os reescrever; o passe de movimento compara os dois (vetores de movimento da
-     * geometria deformada). Alocado só quando há escritor dos vértices na GPU.
+     * A série dos vértices que a GPU reescreve (spec 043; superfícies, corpos moles, grafos, nuvens de pontos): duas
+     * fatias que giram quando o produtor anuncia a gravação (a marca de produção). Quem desenha lê a atual; o passe de
+     * movimento compara com a do fim do quadro anterior (vetores de movimento da geometria deformada) — num quadro sem
+     * gravação as duas são a mesma.
      */
-    protected historyDescriptors(vertices: GPUDescriptor): GPUDescriptor[] {
-        return [
-            {
-                id: 'previousVertices',
-                role: 'vertex',
-                ...(vertices.schema !== undefined ? { schema: vertices.schema } : {}),
-                ...(vertices.count !== undefined ? { count: vertices.count } : {}),
-                upload: 'never',
-                allocation: 'onDemand',
-            },
-        ];
-    }
+    static readonly vertexHistory = Object.freeze({ depth: 2, rotate: 'write' as const });
 
     /** Número de vértices na geometria — usado para `pass.draw(count)`. */
     abstract get vertexCount(): number;

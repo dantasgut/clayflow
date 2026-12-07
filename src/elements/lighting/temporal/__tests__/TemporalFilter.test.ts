@@ -51,12 +51,19 @@ describe('TemporalFilter (spec 034, T044a)', () => {
             role: 'uniform',
             schema: TemporalFilter.schema,
         });
+        // O trabalho e a saída não passam do quadro: alvos temporários (spec 043).
+        const transient = new Set(['work', 'output']);
         for (const [id, format] of TARGETS)
             expect(byId.get(id)).toEqual({
                 id,
                 role: 'storage-texture',
                 allocation: 'onDemand',
-                textureShape: { format, sizeFromCanvas: true, access: 'write-only' },
+                textureShape: {
+                    format,
+                    sizeFromCanvas: true,
+                    access: 'write-only',
+                    ...(transient.has(id) ? { transient: true } : {}),
+                },
                 ...(HISTORY[id] !== undefined ? { history: HISTORY[id] } : {}),
             });
         expect(byId.size).toBe(TARGETS.length + 1);

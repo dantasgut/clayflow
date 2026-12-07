@@ -722,7 +722,14 @@ export class CloudLayer extends Entity<CloudLayerData> implements Resource {
             target('march', 'rgba16float', q.marchScale, { depth: 2, filtered: true }),
             // A profundidade e a superfície (r, g) e o segundo momento temporal do valor (b: o brilho², a: a transmitância²).
             target('marchDepth', 'rgba32float', q.marchScale, { depth: 2 }),
-            target('view', 'rgba16float', 1),
+            // Temporária (spec 043): a nuvem na tela do quadro, lida pela composição do céu no mesmo quadro.
+            {
+                ...target('view', 'rgba16float', 1),
+                textureShape: {
+                    ...target('view', 'rgba16float', 1).textureShape!,
+                    transient: true,
+                },
+            },
             // A lista dos blocos da tela com nuvem (T074): a marca de cada bloco de `CLOUD_TILE`² pixels (o aumento), a lista
             // empacotada (um texel por bloco da lista) e as palavras do despacho indireto da composição.
             target('tiles', 'r32uint', CLOUD_TILE.value),

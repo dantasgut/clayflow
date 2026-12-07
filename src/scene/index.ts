@@ -188,6 +188,7 @@ export type {
     FlowBindingErrorDetails,
     SlotDeclaration,
     SlotMap,
+    SlotDirection,
     PoolSlot,
     BodiesSlot,
     PoolsSlot,
@@ -284,6 +285,23 @@ export type {
     SharedConstantType,
 } from './shaders/index';
 export type { Phase } from './flows/index';
+export { use, buildFrameGraph, FrameGraphError } from './flows/index';
+export type {
+    FrameDatum,
+    FrameAccess,
+    FrameAccessMode,
+    FrameAccessScope,
+    FrameAccessOptions,
+    ResourceClass,
+    FrameNode,
+    FrameEdge,
+    FrameMissing,
+    FrameGraph,
+    FrameGraphOptions,
+    FrameGraphView,
+    FrameGraphViewNode,
+    FrameGraphErrorCode,
+} from './flows/index';
 
 export {
     ConsumerResolverRegistry,
@@ -317,6 +335,10 @@ export type {
     FrameCompleteEvent,
     FrameRecordingEvent,
     FlowReadyPayload,
+    FlowAccessesChangedPayload,
+    FrameGraphChangedPayload,
+    FrameGraphRejection,
+    FrameDatumMissingPayload,
     FlowSuspendedPayload,
     PoolCreatedPayload,
     ResourceReadyPayload,

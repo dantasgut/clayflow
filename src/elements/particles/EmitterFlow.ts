@@ -1,3 +1,6 @@
+import { sourceOfDescriptor } from '../../scene/consumers/strategies/sourceOfDescriptor';
+import { SurfaceCollider } from '../physics/colliders/SurfaceCollider';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type { Frame } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
@@ -111,6 +114,14 @@ interface EmitterState {
  */
 export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     readonly type = 'EmitterFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        use.resource(ComputeParticleEmitter, 'particles', {
+            access: 'readWrite',
+            scope: 'entities',
+        }),
+    ];
     readonly slots: EmitterSlots;
     /** Os registros de todas as formas das funções `emit` (spec 031, R8). */
     override readonly listens = [emitPoint];
@@ -148,7 +159,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             functions: slot.entities({ all: [ComputeParticleEmitter, EmitFunction] }),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             time: slot.singleton(Time.schema),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name]),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
             colliders: slot.entities({ all: [Collider] }),
             work: slot.work(() => work),
         };
@@ -200,9 +211,16 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         this.sync(c);
                         this.watchSteps(c);
                         this.writeSteps(c);
-                        // Os pontos são escritos a cada quadro (quem lê a geometria escrita sabe, spec 033).
-                        for (const e of c.bound.slots.emitters.entries)
-                            c.produced(e.get(PointCloudGeometry), 'vertices', true);
+                        // A marca diz a verdade (spec 043: ela gira a série dos pontos): escritos só no quadro com passo e
+                        // com o pipeline da atualização pronto.
+                        const steps = (c.bound.slots.time.resource as Time).steps;
+                        for (const e of c.bound.slots.emitters.entries) {
+                            const update = this.states.get(e.entityId)?.updateId;
+                            const ready =
+                                update !== undefined
+                                && c.bound.pipelines.get(update)?.ready === true;
+                            c.produced(e.get(PointCloudGeometry), 'vertices', steps > 0 && ready);
+                        }
                     },
                 },
             },
@@ -263,8 +281,10 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             present.add(id);
             const emitter = entry.get(ComputeParticleEmitter);
             const particles = this.resources.bufferOf(emitter, 'particles');
-            const vertices = this.resources.bufferOf(entry.get(PointCloudGeometry), 'vertices');
-            if (particles?.subkind !== 'storage' || vertices?.subkind !== 'vertex') continue;
+            const geometry = entry.get(PointCloudGeometry);
+            // Os pontos pela série (spec 043): a fatia atual, que o bind group acompanha.
+            const vertices = sourceOfDescriptor(this.resources, geometry, 'vertices');
+            if (particles?.subkind !== 'storage' || vertices === undefined) continue;
             let st = this.states.get(id);
             if (st === undefined) {
                 st = {

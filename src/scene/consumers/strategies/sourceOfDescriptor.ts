@@ -1,7 +1,7 @@
 import type { Resource } from '../../contracts/Resource';
 import type { ResourceDirectory } from '../../contracts/ResourceDirectory';
 import type { ResolvedSource } from '../ResolvedSource';
-import { channelSourceOf } from '../../systems/flowBinding/channelBinding';
+import { channelSourceOf, previousSourceOf } from '../../systems/flowBinding/channelBinding';
 
 /**
  * Fonte do que a C2 alocou para o descritor `descId` de `resource` (buffer, view ou sampler), com a visibilidade
@@ -68,4 +68,24 @@ export function sourceOfDescriptor(
     const sampler = resources.samplerOf(resource, descId);
     if (sampler !== undefined) return { kind: 'sampler', sampler, ...visibility };
     return undefined;
+}
+
+/**
+ * A fatia do fim do quadro anterior do descritor `descId` de `resource` (spec 043): a da série, que acompanha o giro
+ * (no quadro sem gravação, a própria atual). Sem série, o buffer do descritor (o anterior é o atual).
+ */
+export function previousSourceOfDescriptor(
+    resources: ResourceDirectory,
+    resource: Resource,
+    descId: string,
+): ResolvedSource | undefined {
+    const channel = resources.channelOf(resource, descId);
+    if (channel?.allocated !== true || channel.paged !== undefined)
+        return sourceOfDescriptor(resources, resource, descId);
+    return {
+        kind: 'channel',
+        channel: previousSourceOf(channel, `${resource.constructor.name}.${descId}`),
+        lag: 0,
+        epoch: channel.epoch,
+    };
 }

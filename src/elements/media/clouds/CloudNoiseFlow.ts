@@ -155,7 +155,10 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
         this.resources = ctx.resources;
         this.world = ctx.world;
         this.slots = {
-            cloud: slot.singleton(CloudLayer.schema),
+            cloud: slot.singleton(CloudLayer.schema, {
+                access: 'write',
+                descriptors: ['shape', 'detail', 'frameParams'],
+            }),
             sky: slot.singleton(Sky.schema, { optional: true }),
             camera: slot.singleton(Camera.schema, { optional: true }),
             cameras: slot.pool(Camera.matricesSchema.name, { optional: true }),

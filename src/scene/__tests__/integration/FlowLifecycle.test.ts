@@ -4,9 +4,9 @@
  * Cobertura:
  *   - Flow com slot obrigatório sem recurso fica `pending` e não grava; grava a partir do quadro em que o recurso
  *     existe
- *   - Flows na mesma fase são ordenados por prioridade (empate: ordem de registro)
+ *   - a ordem sai das dependências declaradas; sem relação, desempate fixo (a prioridade não ordena)
  *   - `frameComplete` é emitido mesmo sem nenhum Flow pronto
- *   - fases executam em ordem fixa
+ *   - sem dependência entre estágios, o rótulo de fase desempata na ordem fixa dos rótulos
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { Frame } from '../../../core/contracts/Frame';
@@ -14,6 +14,7 @@ import { Flow } from '../../flows/Flow';
 import type { TransitionContext } from '../../flows/FlowBinding';
 import type { FlowTransitions } from '../../flows/FlowTransitions';
 import type { Phase } from '../../flows/Phase';
+import { use, type FrameAccess } from '../../flows/frameAccess';
 import { slot } from '../../flows/slots';
 import type { ExtensionRejectedPayload } from '../../events/EventMap';
 import { composeWgsl } from '../../shaders/composeWgsl';
@@ -52,6 +53,7 @@ class TestFlow<TSlots extends typeof freeSlots | typeof camSlots> extends Flow<T
         readonly type: string,
         readonly slots: TSlots,
         private readonly sequence: string[],
+        override readonly uses: readonly FrameAccess[] = [],
     ) {
         super();
     }
@@ -119,12 +121,18 @@ class WaitingFlow extends Flow<typeof camSlots, 'waiting' | 'reading' | 'done'> 
 async function scene() {
     const s = await probeScene();
     const sequence: string[] = [];
-    const add = (type: string, phase: Phase, priority = 0, needsCam = false) =>
+    const add = (
+        type: string,
+        phase: Phase,
+        priority = 0,
+        needsCam = false,
+        uses: readonly FrameAccess[] = [],
+    ) =>
         s.scene.flows.register(
             () =>
                 needsCam
-                    ? new TestFlow(type, camSlots, sequence)
-                    : new TestFlow(type, freeSlots, sequence),
+                    ? new TestFlow(type, camSlots, sequence, uses)
+                    : new TestFlow(type, freeSlots, sequence, uses),
             { type, phase, priority },
         ).flow!;
     const frame = (): string[] => {
@@ -147,17 +155,19 @@ describe('Integração — ciclo de vida dos Flows', () => {
         expect(waiting.lifecycle).toBe('ready');
     });
 
-    it('na mesma fase, prioridade decrescente; empate pela ordem de registro', async () => {
+    it('a ordem sai das dependências; sem relação, o desempate fixo — a prioridade não ordena (spec 043)', async () => {
         const s = await scene();
         s.add('B', 'forward', 0);
-        s.add('A', 'forward', 10);
+        s.add('A', 'forward', 10, false, [use.pool('X')]);
         s.add('C', 'forward', 5);
-        s.add('D', 'forward', 0);
-        expect(s.frame()).toEqual(['A', 'C', 'B', 'D']);
+        s.add('D', 'forward', 0, false, [use.pool('X', { access: 'write' })]);
+        // D escreve o que A lê; o resto pelo `type`.
+        expect(s.frame()).toEqual(['B', 'C', 'D', 'A']);
+        // Por rótulo, na ordem de registro (não é a ordem do quadro).
         expect(s.scene.flows.flowsInPhase('forward').map((f) => f.type)).toEqual([
+            'B',
             'A',
             'C',
-            'B',
             'D',
         ]);
     });
@@ -173,7 +183,7 @@ describe('Integração — ciclo de vida dos Flows', () => {
         expect(completed).toBe(1);
     });
 
-    it('fases em ordem fixa (physics → transform → shadow → forward → post → ui)', async () => {
+    it('sem dependência entre eles, o rótulo de fase desempata (physics → transform → shadow → forward → post → ui)', async () => {
         const s = await scene();
         s.add('UI', 'ui');
         s.add('Phys', 'physics');

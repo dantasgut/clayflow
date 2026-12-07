@@ -1,3 +1,11 @@
+import { sourceOfDescriptor } from '../../scene/consumers/strategies/sourceOfDescriptor';
+import { MPMSoftSchema } from '../../elements/physics/bodies/schemas/MPMSoftSchema';
+import { FEMSchema } from '../../elements/physics/bodies/schemas/FEMSchema';
+import { XPBDSoftSchema } from '../../elements/physics/bodies/schemas/XPBDSoftSchema';
+import { MPMFluidSchema } from '../../elements/physics/bodies/schemas/MPMFluidSchema';
+import { PBFSchema } from '../../elements/physics/bodies/schemas/PBFSchema';
+import { SPHSchema } from '../../elements/physics/bodies/schemas/SPHSchema';
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE, NONE } from '../../scene/shaders/engineConstants';
 import type { ComputePass } from '../../scene/contracts/gpu';
 import type {
@@ -123,7 +131,8 @@ type Ctx = TransitionContext<RaySceneSlots>;
 
 /** Buffers de uma geometria ligados aos kernels de cópia (outros buffers = kernels refeitos). */
 interface SourceBuffers {
-    readonly vertices: AnyBufferSpec;
+    /** Os vértices: a chave (o buffer da geometria da CPU, ou a geometria de série, spec 043) e a fonte ligada. */
+    readonly vertices: { readonly key: object; readonly source: BindingSource };
     readonly indices: AnyBufferSpec;
     readonly indirect: AnyBufferSpec | undefined;
 }
@@ -189,7 +198,8 @@ interface Blas {
     gatherTriangles: string | undefined;
     /** Cópia das esferas (o pool do corpo ligado; outro buffer = refeita). */
     gatherSpheres: string | undefined;
-    particlePool: AnyBufferSpec | undefined;
+    /** A chave dos pontos ligados (o pool, o buffer dos vértices, ou a geometria de série). */
+    particlePool: object | undefined;
 }
 
 /** Kernels genéricos (ligados aos temporários e aos pools, os mesmos para todas as hierarquias). */
@@ -321,11 +331,26 @@ const BOUNDS_WORDS = 8;
  * caixas novas na mesma topologia; com a contagem só na GPU (registro indireto), reconstruída. Por quadro, a hierarquia
  * de cima sobre as instâncias (as matrizes de mundo lidas na GPU). Nenhuma leitura de volta.
  *
- * Fase `transform`, depois dos estágios que escrevem geometria (registrado depois deles: o `framePrepare` deles vem
- * antes). Sem `RayScene` na cena o estágio fica pendente e não custa nada.
+ * Vem depois dos estágios que escrevem geometria pela ordem do quadro (spec 043): lê os vértices e os índices deles, e o
+ * `framePrepare` dele, que segue a mesma ordem, vê as marcas de produção do quadro. Sem `RayScene` na cena o estágio fica
+ * pendente e não custa nada.
  */
 export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     readonly type = 'RaySceneFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.resource(Geometry, 'vertices'),
+        use.resource(Geometry, 'indices'),
+        use.resource(Geometry, 'indirect'),
+        // As partículas dos corpos, como os solvers e o campo de fluido as deixam.
+        use.pool(SPHSchema.name),
+        use.pool(PBFSchema.name),
+        use.pool(MPMFluidSchema.name),
+        use.pool(XPBDSoftSchema.name),
+        use.pool(FEMSchema.name),
+        use.pool(MPMSoftSchema.name),
+        use.pool(Transform.worldInverseSchema.name),
+    ];
     readonly slots: RaySceneSlots;
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;
@@ -1305,27 +1330,25 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
     private ensureGatherSpheres(b: Blas, build: BindingSource): void {
         const source = b.particles!;
         const vertices =
-            source.vertices === undefined
-                ? undefined
-                : this.resources.bufferOf(source.vertices, 'vertices');
+            source.vertices === undefined ? undefined : this.vertexSource(source.vertices);
         const pool =
             source.poolKey !== undefined
                 ? this.resources.poolBufferSpec(source.poolKey)
-                : vertices === undefined || vertices.subkind === 'staging'
-                  ? undefined
-                  : (vertices as Exclude<AnyBufferSpec, StagingBufferSpec>);
-        if (pool === undefined) return;
-        if (pool === b.particlePool && b.gatherSpheres !== undefined) return;
+                : undefined;
+        const points =
+            pool !== undefined ? { key: pool as object, source: pool as BindingSource } : vertices;
+        if (points === undefined) return;
+        if (points.key === b.particlePool && b.gatherSpheres !== undefined) return;
         this.releaseGather(b);
         b.built = false;
-        b.particlePool = pool;
+        b.particlePool = points.key;
         b.gatherSpheres = this.work.work.pipelines.kernel({
             discriminator: `ray_scene:gather_spheres:${b.key}`,
             shader: rayGather,
             entryPoint: 'ray_gather_spheres_main',
             bindings: new Map<WgslResource, BindingSource>([
                 [B.build, build],
-                [B.srcParticles, pool],
+                [B.srcParticles, points.source],
             ]),
         });
     }
@@ -1335,7 +1358,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         const src = this.sourcesOf(b.geometry!);
         if (src === undefined) return;
         const same =
-            b.sources?.vertices === src.vertices
+            b.sources?.vertices.key === src.vertices.key
             && b.sources.indices === src.indices
             && b.sources.indirect === src.indirect;
         if (same && b.gatherVertices !== undefined) return;
@@ -1350,7 +1373,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             entryPoint: 'ray_gather_vertices_main',
             bindings: new Map<WgslResource, BindingSource>([
                 [B.build, build],
-                [B.srcVertices, asSource(src.vertices)],
+                [B.srcVertices, src.vertices.source],
             ]),
         });
         const entry = b.indirect
@@ -1374,12 +1397,27 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
 
     /** Buffers alocados da geometria (vértices, índices e o registro indireto, quando há). */
     private sourcesOf(geometry: Geometry): SourceBuffers | undefined {
-        const vertices = this.resources.bufferOf(geometry, 'vertices');
+        const vertices = this.vertexSource(geometry);
         const indices = this.resources.bufferOf(geometry, 'indices');
         if (vertices === undefined || indices === undefined) return undefined;
-        if (vertices.subkind === 'staging' || indices.subkind === 'staging') return undefined;
+        if (indices.subkind === 'staging') return undefined;
         const indirect = this.resources.bufferOf(geometry, 'indirect');
         return { vertices, indices, indirect };
+    }
+
+    /**
+     * Os vértices de uma geometria para quem os liga: na de série (spec 043) a chave é a geometria e a fonte, a fatia atual
+     * pelo anel (a hierarquia não é reconstruída a cada gravação); na da CPU, o buffer.
+     */
+    private vertexSource(
+        geometry: Geometry,
+    ): { readonly key: object; readonly source: BindingSource } | undefined {
+        const buffer = this.resources.bufferOf(geometry, 'vertices');
+        if (buffer === undefined || buffer.subkind === 'staging') return undefined;
+        if (this.resources.channelOf(geometry, 'vertices')?.allocated !== true)
+            return { key: buffer, source: buffer };
+        const source = sourceOfDescriptor(this.resources, geometry, 'vertices');
+        return source === undefined ? undefined : { key: geometry, source };
     }
 
     /**

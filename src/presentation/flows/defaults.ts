@@ -24,7 +24,6 @@ import { DebugFlow } from './DebugFlow';
 import { TransformFlow } from '../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../elements/scene/flows/ShadowMatrixFlow';
-import { MotionHistoryFlow } from '../../elements/scene/flows/MotionHistoryFlow';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../../elements/physics/flows/defaultFlows';
 import { FrameTargets } from '../app/FrameTargets';
 import { SceneRenderer } from '../resources/SceneRenderer';
@@ -157,7 +156,8 @@ const DEFAULTS_BY_SCENE = new WeakMap<FlowRegistry, RegisteredDefaults>();
  * contam mais um usuário (várias aplicações na mesma cena não duplicam estágios). Cada chamada deve ser pareada com
  * `releasePresentationDefaults`.
  *
- * A ordem no quadro vem das fases (`transform → shadow → forward → post → ui`) e da prioridade dentro delas.
+ * A ordem no quadro sai do que cada estágio lê e escreve (spec 043); a fase (`physics`, `transform`, `shadow`,
+ * `forward`, `post`, `ui`) é rótulo.
  *
  * Chamado por `Application.create`. Apps que querem outro pipeline podem registrar as suas factories
  * (`flows.register`/`flows.override`).
@@ -481,231 +481,191 @@ function createPresentationDefaults(flows: FlowRegistry): {
     flows: Omit<PresentationDefaults, 'renderer' | 'ambient' | 'targets'>;
     registrations: readonly FlowRegistration[];
 } {
+    // A ordem do quadro — a gravação e a preparação — sai do que cada estágio lê e escreve (spec 043): a fase é rótulo, e
+    // aqui não há prioridade nem posição.
     const transformRegistration = flows.register((ctx) => new TransformFlow(ctx), {
         type: 'transform',
         phase: 'transform',
     });
     const transform = transformRegistration.flow!;
-    // Tabelas do sombreamento físico antes de tudo (mesma fase, prioridade maior): integradas uma vez.
+    // Tabelas do sombreamento físico (spec 011), integradas uma vez.
     const pbrTablesRegistration = flows.register(() => new PbrTablesFlow(), {
         type: 'pbrTables',
         phase: 'transform',
-        priority: 10,
     });
-    // Câmera depois da composição dos Transform (mesma fase, prioridade menor): lê a matriz de mundo da câmera.
+    // As matrizes da câmera, da matriz de mundo dela.
     const cameraRegistration = flows.register((ctx) => new CameraFlow(ctx), {
         type: 'camera',
         phase: 'transform',
-        priority: -10,
     });
-    // Matriz de sombra depois da câmera (mesma fase): lê a direção da luz no pool `Light`.
+    // As matrizes de sombra, da câmera e da direção das luzes.
     const shadowMatrixRegistration = flows.register((ctx) => new ShadowMatrixFlow(ctx), {
         type: 'shadowMatrix',
         phase: 'transform',
-        priority: -20,
     });
-    // Vértices das superfícies de corpos moles na mesma fase, depois da física e antes da sombra e do forward.
+    // Os vértices das superfícies dos corpos moles, das partículas deles.
     const softSurfaceRegistration = flows.register((ctx) => new SoftSurfaceFlow(ctx), {
         type: 'softSurface',
         phase: 'transform',
-        priority: -30,
     });
-    // Superfícies paramétricas (spec 009) na mesma fase, antes da sombra e do forward.
+    // Superfícies paramétricas (spec 009).
     const surfaceRegistration = flows.register((ctx) => new SurfaceFlow(ctx), {
         type: 'parametricSurface',
         phase: 'transform',
-        priority: -40,
     });
-    // Grafos de nós de conjunto (spec 031) na mesma fase, depois das superfícies: escrevem a `GraphGeometry` da entidade.
+    // Grafos de nós de conjunto (spec 031): escrevem a `GraphGeometry` da entidade.
     const graphRegistration = flows.register(
         (ctx) =>
             new GraphFlow(ctx, {
                 target: GraphGeometry,
                 owns: ['vertices', 'indices', 'wireEdges', 'indirect'],
             }),
-        { type: 'setGraph', phase: 'transform', priority: -50 },
+        { type: 'setGraph', phase: 'transform' },
     );
-    // Céu físico (spec 033) na mesma fase: tabelas da atmosfera e a vista do céu, antes da iluminação global e do desenho.
+    // Céu físico (spec 033): as tabelas da atmosfera e a vista do céu.
     const skyRegistration = flows.register((ctx) => new SkyFlow(ctx), {
         type: 'sky',
         phase: 'transform',
-        priority: -55,
     });
-    // Estrutura de raios (spec 033) depois de toda geometria escrita na GPU: registrada depois dos estágios que a
-    // escrevem, o `framePrepare` dela vê as marcas de produção do quadro. Sem `RayScene` na cena fica pendente.
-    // Campo dos fluidos (spec 033, R11) depois da física, antes da estrutura de raios (a caixa do volume).
-    // Nuvens (spec 041): o uniforme do quadro e os volumes de ruído, depois da câmera e do céu.
+    // Nuvens (spec 041): o uniforme do quadro e os volumes de ruído.
     const cloudNoiseRegistration = flows.register(
         (ctx) => new CloudNoiseFlow(ctx, FrameTargets.schema),
         {
             type: 'cloudNoise',
             phase: 'transform',
-            priority: -56,
         },
     );
+    // Campo dos fluidos (spec 033, R11): as partículas no campo e a caixa do volume.
     const fluidFieldRegistration = flows.register((ctx) => new FluidFieldFlow(ctx), {
         type: 'fluidField',
         phase: 'transform',
-        priority: -50,
     });
+    // Estrutura de raios (spec 033).
     const raySceneRegistration = flows.register((ctx) => new RaySceneFlow(ctx), {
         type: 'rayScene',
         phase: 'transform',
-        priority: -60,
     });
-    // O estado das fontes (spec 042): antes do mapa de sombra e de todo estágio que ilumina ou guarda histórico.
+    // O estado das fontes (spec 042).
     const lightStateRegistration = flows.register((ctx) => new LightStateFlow(ctx), {
         type: 'lightState',
         phase: 'shadow',
-        priority: 10,
     });
     const shadowRegistration = flows.register((ctx) => new ShadowFlow(ctx), {
         type: 'shadow',
         phase: 'shadow',
     });
-    // A luz das nuvens (spec 041): a cobertura, o ambiente, a sombra e o panorama, que as sondas, a névoa e o desenho
-    // leem (`light_transmission`, `sky_cover`) — depois do mapa de sombra, antes das sondas.
+    // A luz das nuvens (spec 041): a cobertura, o ambiente, a sombra e o panorama.
     const cloudLightRegistration = flows.register((ctx) => new CloudLightFlow(ctx), {
         type: 'cloudLight',
         phase: 'shadow',
-        priority: -1,
     });
-    // A luz do céu nas superfícies sem GI (spec 041), depois da luz das nuvens (o céu coberto) e antes do desenho.
+    // A luz do céu nas superfícies sem GI (spec 041).
     const skyAmbientRegistration = flows.register((ctx) => new SkyAmbientFlow(ctx), {
         type: 'skyAmbient',
         phase: 'shadow',
-        priority: -2,
     });
-    // A luz da imagem do mundo (spec 042, T055), preparada quando a imagem muda, antes do desenho.
+    // A luz da imagem do mundo (spec 042, T055), preparada quando a imagem muda.
     const environmentRegistration = flows.register((ctx) => new EnvironmentFlow(ctx), {
         type: 'environment',
         phase: 'shadow',
-        priority: -2,
     });
-    // Sondas da iluminação global (spec 033) depois do mapa de sombra: a estrutura de raios e o céu já estão prontos.
+    // Sondas da iluminação global (spec 033).
     const probeRegistration = flows.register((ctx) => new ProbeFlow(ctx), {
         type: 'globalIllumination',
         phase: 'shadow',
-        priority: -5,
     });
-    // Cáusticas (spec 034, T067c) depois das sondas: os fótons pela estrutura de raios e pela superfície da água.
+    // Cáusticas (spec 034, T067c): os fótons pela estrutura de raios e pela superfície da água.
     const causticsRegistration = flows.register((ctx) => new CausticsFlow(ctx), {
         type: 'caustics',
         phase: 'shadow',
-        priority: -10,
     });
-    // Névoa (spec 033, R12) depois das sondas e da vista da luz da água (a luz rebatida e o meio até as luzes prontos).
+    // Névoa (spec 033, R12).
     const froxelRegistration = flows.register((ctx) => new FroxelFlow(ctx), {
         type: 'froxels',
         phase: 'shadow',
-        priority: -30,
     });
-    // A perspectiva aérea da câmera (spec 041) depois da luz das nuvens (a sombra delas no ar: os raios crepusculares) e
-    // da névoa (a decisão do quadro dos froxels: as fatias que eles integram saem sem a sombra, T074), antes de quem a
-    // lê (o desenho, a marcha das nuvens).
+    // A perspectiva aérea da câmera (spec 041), com a sombra das nuvens no ar.
     const skyAerialRegistration = flows.register((ctx) => new SkyAerialFlow(ctx), {
         type: 'skyAerial',
         phase: 'shadow',
-        priority: -31,
     });
-    // Texturas virtuais dos materiais (spec 034, T060c) antes do desenho: as cargas no atlas, a tabela renovada pelos
-    // pedidos do quadro anterior e a fatia de agora dos pedidos zerada para o desenho. Sem `VirtualTextures`, pendente.
+    // Texturas virtuais dos materiais (spec 034, T060c): as cargas no atlas, a tabela renovada pelos pedidos do quadro
+    // anterior e a fatia de agora dos pedidos zerada. Sem `VirtualTextures`, pendente.
     flows.register((ctx) => new VirtualTextureFlow(ctx), {
         type: 'virtualTextures',
         phase: 'shadow',
-        priority: -40,
     });
     const forwardRegistration = flows.register((ctx) => new ForwardFlow(ctx, { output: 'scene' }), {
         type: 'forward',
         phase: 'forward',
     });
-    // Corpos de partículas em sprites depois do forward (mesma fase, prioridade menor): lê a profundidade da cena.
+    // Corpos de partículas em sprites.
     const particleRegistration = flows.register((ctx) => new ParticleFlow(ctx), {
         type: 'particles',
         phase: 'forward',
-        priority: -50,
     });
-    // Pedidos de páginas do mapa de sombra virtual (spec 034, T060): a profundidade da cena deste quadro, depois do
-    // desenho dos opacos e dos sprites, para o estágio de sombra do quadro seguinte.
+    // Pedidos de páginas do mapa de sombra virtual (spec 034, T060), para o estágio de sombra do quadro seguinte.
     const shadowRequestRegistration = flows.register((ctx) => new ShadowRequestFlow(ctx), {
         type: 'shadowRequest',
         phase: 'forward',
-        priority: -55,
     });
-    // Sombra das luzes de área por raios (spec 013, R5): pela profundidade da cena deste quadro, para o desenho do
-    // quadro seguinte.
+    // Sombra das luzes de área por raios (spec 013, R5), para o desenho do quadro seguinte.
     const areaShadowRegistration = flows.register((ctx) => new AreaShadowFlow(ctx), {
         type: 'areaShadow',
         phase: 'forward',
-        priority: -56,
     });
     // Pedido da refração pelos volumes (spec 034, T065f): a superfície da água à frente dos opacos (ou todo pixel com a
-    // câmera dentro dela) no pedido, depois do dos transmissivos (forward) e dos sprites, antes do traçado.
+    // câmera dentro dela).
     const volumeRequestRegistration = flows.register(
         (ctx) => new RefractionVolumeRequestFlow(ctx),
         {
             type: 'refractionVolumeRequest',
             phase: 'forward',
-            priority: -61,
         },
     );
-    // Refração traçada (spec 034, R1): depois do pedido dos transmissivos (forward), dos sprites e do pedido pelos
-    // volumes.
+    // Refração traçada (spec 034, R1).
     const refractionRegistration = flows.register((ctx) => new RefractionFlow(ctx), {
         type: 'refraction',
         phase: 'forward',
-        priority: -65,
     });
-    // Filtro do sinal traçado da refração (T044a), com o antisserrilhado temporal: entre o traçado e a composição, que
-    // lê a cor filtrada.
+    // Filtro do sinal traçado da refração (T044a), com o antisserrilhado temporal.
     const refractionDenoiseRegistration = flows.register((ctx) => new RefractionDenoiseFlow(ctx), {
         type: 'refractionDenoise',
         phase: 'forward',
-        priority: -66,
     });
-    // Composição da refração traçada (T045) logo depois do traçado, antes da água: a água e a resolução veem a cor e a
-    // profundidade dos transmissivos.
+    // Composição da refração traçada (T045): a cor e a profundidade dos transmissivos nos alvos.
     const refractionCompositeRegistration = flows.register(
         (ctx) => new RefractionCompositeFlow(ctx),
-        { type: 'refractionComposite', phase: 'forward', priority: -67 },
+        { type: 'refractionComposite', phase: 'forward' },
     );
-    // Movimento do que a refração mostra (T044a), antes da água (que mistura o movimento dela sobre o do fundo).
+    // Movimento do que a refração mostra (T044a).
     const refractionMotionRegistration = flows.register((ctx) => new RefractionMotionFlow(ctx), {
         type: 'refractionMotion',
         phase: 'forward',
-        priority: -68,
     });
-    // As nuvens na tela (spec 041) depois da água (a última superfície que escreve profundidade) e a composição do céu
-    // (a perspectiva aérea em toda a geometria e as nuvens, atrás da névoa) logo depois, antes da resolução temporal.
+    // As nuvens na tela (spec 041) e a composição do céu (a perspectiva aérea em toda a geometria e as nuvens).
     const cloudRegistration = flows.register((ctx) => new CloudFlow(ctx, FrameTargets.schema), {
         type: 'clouds',
         phase: 'forward',
-        priority: -69,
     });
     const skyCompositeRegistration = flows.register((ctx) => new SkyCompositeFlow(ctx), {
         type: 'skyComposite',
         phase: 'forward',
-        priority: -70,
     });
-    // O disco do sol acima do teto da cor (spec 041) depois da composição das nuvens (o que as nuvens tapam dele), para o
-    // espalhamento da lente no pós.
+    // O disco do sol acima do teto da cor (spec 041), para o espalhamento da lente no pós.
     const skyOverflowRegistration = flows.register((ctx) => new SkyOverflowFlow(ctx), {
         type: 'skyOverflow',
         phase: 'forward',
-        priority: -70.5,
     });
-    // A máscara reativa do disco do sol (spec 041) depois do fundo, antes da resolução temporal que a lê.
-    // O alcance da câmera (spec 041, R21) depois do pós (a profundidade da cena ainda é a do quadro): a decisão da GPU
-    // sobre a atmosfera nos froxels do quadro seguinte, sem um passe de computação entre os de desenho.
+    // O alcance da câmera (spec 041, R21): a decisão da GPU sobre a atmosfera nos froxels do quadro seguinte.
     const froxelReachRegistration = flows.register((ctx) => new FroxelReachFlow(ctx), {
         type: 'froxelReach',
         phase: 'post',
-        priority: -10,
     });
+    // A máscara reativa do disco do sol (spec 041).
     const skyReactiveRegistration = flows.register((ctx) => new SkyReactiveFlow(ctx), {
         type: 'skyReactive',
         phase: 'forward',
-        priority: -71,
     });
     const postRegistration = flows.register((ctx) => new PostFlow(ctx), {
         type: 'post',
@@ -714,39 +674,27 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const debugRegistration = flows.register((ctx) => new DebugFlow(ctx), {
         type: 'debug',
         phase: 'forward',
-        priority: -100,
     });
     const uiRegistration = flows.register((ctx) => new UIFlow(ctx), { type: 'ui', phase: 'ui' });
-    // Emissores de partículas na GPU (spec 009) depois dos solvers: integram os mesmos campos.
+    // Emissores de partículas na GPU (spec 009).
     const emitterRegistration = flows.register((ctx) => new EmitterFlow(ctx), {
         type: 'emitters',
         phase: 'physics',
-        priority: -100,
     });
-    // Partículas secundárias dos fluidos (spec 010: spray, espuma, bolhas) depois dos solvers, antes dos emissores.
+    // Partículas secundárias dos fluidos (spec 010: spray, espuma, bolhas).
     const diffuseRegistration = flows.register((ctx) => new DiffuseFlow(ctx), {
         type: 'diffuse',
         phase: 'physics',
-        priority: -50,
     });
-    // Histórico de movimento (spec 034): a primeira coisa do quadro (fase `physics`, maior prioridade), antes de qualquer
-    // escrita nas matrizes de mundo.
-    const motionHistoryRegistration = flows.register((ctx) => new MotionHistoryFlow(ctx), {
-        type: 'motionHistory',
-        phase: 'physics',
-        priority: 1000,
-    });
-    // A energia dos corpos rígidos (spec 037) depois dos solvers: só com um `EnergyMeter` na cena.
+    // A energia dos corpos rígidos (spec 037): só com um `EnergyMeter` na cena.
     flows.register((ctx) => new EnergyFlow(ctx), {
         type: 'energy',
         phase: 'physics',
-        priority: 0,
     });
-    // A dos corpos moles (spec 037) depois de todos os solvers (os de prioridade 0 se registram depois): idem.
+    // A dos corpos moles (spec 037): idem.
     flows.register((ctx) => new SoftEnergyFlow(ctx), {
         type: 'softEnergy',
         phase: 'physics',
-        priority: -10,
     });
     // Solvers padrão por factory: a C2 instancia cada um no primeiro corpo do seu tipo.
     const solvers = DEFAULT_SOLVER_REGISTRATIONS.map((r) => flows.register(r.factory, r.options));
@@ -763,7 +711,6 @@ function createPresentationDefaults(flows: FlowRegistry): {
             debug: debugRegistration.flow!,
         },
         registrations: [
-            motionHistoryRegistration,
             transformRegistration,
             pbrTablesRegistration,
             cameraRegistration,

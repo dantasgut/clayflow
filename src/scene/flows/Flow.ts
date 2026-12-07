@@ -10,6 +10,7 @@ import {
     type FlowTransitions,
 } from './FlowTransitions';
 import type { SlotMap } from './slots';
+import type { FrameAccess } from './frameAccess';
 
 /**
  * Ciclo de vida de um Flow, gerido pela Camada 2:
@@ -49,7 +50,9 @@ let access: FlowAccess | undefined;
  *   (`FlowEvent`). Não há método público de avanço de estado. O `run` de uma transição é onde recursos privados são
  *   criados ou recriados e religados (`ctx.bind`).
  * - **Gravação**: `dispatch(frame, bound)` só grava passes; não prepara pipelines, layouts nem bind groups.
- * - **Registro**: por factory, com fase, tipo de corpo e prioridade (`FlowRegistry.register`).
+ * - **Registro**: por factory, com o rótulo de fase e o tipo de corpo (`FlowRegistry.register`).
+ * - **Ordem do quadro** (spec 043): sai do que o Flow lê e escreve — os recursos dos shaders dos pipelines dele, a
+ *   direção dos slots (`access`, `after`) e `uses`. Quem escreve um dado vem antes de quem o lê no quadro.
  *
  * @typeParam TSlots Declarações de slots (`slot.*`).
  * @typeParam S Estados próprios do Flow.
@@ -82,6 +85,12 @@ export abstract class Flow<TSlots extends SlotMap = SlotMap, S extends string = 
      * Flow recebe como evento.
      */
     readonly listens: readonly Listened[] = [];
+    /**
+     * O que o estágio lê e escreve sem slot nem recurso de shader (spec 043): os pedidos diretos ao diretório de
+     * recursos, declarados com `use.*`. A ordem do quadro sai dos acessos de todos os estágios — os que os shaders dos
+     * pipelines ligam (derivados pela C2), os dos slots (com a direção deles) e estes.
+     */
+    readonly uses: readonly FrameAccess[] = [];
     /** Estado inicial do algoritmo. */
     protected abstract readonly initialState: S;
     /** Tabela de transições (estado × evento). */

@@ -24,6 +24,13 @@ export interface HistoryShape {
     readonly precision?: 'half' | 'full';
     /** A série é lida com amostrador filtrante (o recuo de `'full'` depende disso). Default `false`. */
     readonly filtered?: boolean;
+    /**
+     * Quando o anel gira (spec 043). `'frame'` (padrão): no início do quadro seguinte a cada um em que o produtor gravou —
+     * para quem grava todo quadro (os alvos). `'write'`: no anúncio da gravação (`markWritten`, ou a marca de produção
+     * no `framePrepare`), antes de o quadro ser gravado — para quem grava só às vezes (a geometria que para de se
+     * deformar): sem gravação, a fatia atual segue a mais recente e o quadro anterior é ela mesma.
+     */
+    readonly rotate?: 'frame' | 'write';
 }
 
 /**

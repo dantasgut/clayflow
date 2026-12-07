@@ -1,0 +1,265 @@
+[
+  {
+    "phase": "physics",
+    "type": "motionHistory",
+    "priority": 1000
+  },
+  {
+    "phase": "physics",
+    "type": "SurfaceColliderFlow",
+    "bodyType": "SurfaceCollider",
+    "priority": 20
+  },
+  {
+    "phase": "physics",
+    "type": "LCPFlow",
+    "bodyType": "LCPSchema",
+    "priority": 10
+  },
+  {
+    "phase": "physics",
+    "type": "XPBDFlow",
+    "bodyType": "XPBDSoftSchema",
+    "priority": 5
+  },
+  {
+    "phase": "physics",
+    "type": "energy",
+    "priority": 0
+  },
+  {
+    "phase": "physics",
+    "type": "FEMFlow",
+    "bodyType": "FEMSchema",
+    "priority": 0
+  },
+  {
+    "phase": "physics",
+    "type": "MPMFlow",
+    "bodyType": "MPMFluidSchema",
+    "priority": 0
+  },
+  {
+    "phase": "physics",
+    "type": "MPMFlow",
+    "bodyType": "MPMSoftSchema",
+    "priority": 0
+  },
+  {
+    "phase": "physics",
+    "type": "SPHFlow",
+    "bodyType": "SPHSchema",
+    "priority": 0
+  },
+  {
+    "phase": "physics",
+    "type": "PBFFlow",
+    "bodyType": "PBFSchema",
+    "priority": 0
+  },
+  {
+    "phase": "physics",
+    "type": "softEnergy",
+    "priority": -10
+  },
+  {
+    "phase": "physics",
+    "type": "diffuse",
+    "priority": -50
+  },
+  {
+    "phase": "physics",
+    "type": "emitters",
+    "priority": -100
+  },
+  {
+    "phase": "transform",
+    "type": "pbrTables",
+    "priority": 10
+  },
+  {
+    "phase": "transform",
+    "type": "transform",
+    "priority": 0
+  },
+  {
+    "phase": "transform",
+    "type": "camera",
+    "priority": -10
+  },
+  {
+    "phase": "transform",
+    "type": "shadowMatrix",
+    "priority": -20
+  },
+  {
+    "phase": "transform",
+    "type": "softSurface",
+    "priority": -30
+  },
+  {
+    "phase": "transform",
+    "type": "parametricSurface",
+    "priority": -40
+  },
+  {
+    "phase": "transform",
+    "type": "setGraph",
+    "priority": -50
+  },
+  {
+    "phase": "transform",
+    "type": "fluidField",
+    "priority": -50
+  },
+  {
+    "phase": "transform",
+    "type": "sky",
+    "priority": -55
+  },
+  {
+    "phase": "transform",
+    "type": "cloudNoise",
+    "priority": -56
+  },
+  {
+    "phase": "transform",
+    "type": "rayScene",
+    "priority": -60
+  },
+  {
+    "phase": "shadow",
+    "type": "lightState",
+    "priority": 10
+  },
+  {
+    "phase": "shadow",
+    "type": "shadow",
+    "priority": 0
+  },
+  {
+    "phase": "shadow",
+    "type": "cloudLight",
+    "priority": -1
+  },
+  {
+    "phase": "shadow",
+    "type": "skyAmbient",
+    "priority": -2
+  },
+  {
+    "phase": "shadow",
+    "type": "environment",
+    "priority": -2
+  },
+  {
+    "phase": "shadow",
+    "type": "globalIllumination",
+    "priority": -5
+  },
+  {
+    "phase": "shadow",
+    "type": "caustics",
+    "priority": -10
+  },
+  {
+    "phase": "shadow",
+    "type": "froxels",
+    "priority": -30
+  },
+  {
+    "phase": "shadow",
+    "type": "skyAerial",
+    "priority": -31
+  },
+  {
+    "phase": "shadow",
+    "type": "virtualTextures",
+    "priority": -40
+  },
+  {
+    "phase": "forward",
+    "type": "forward",
+    "priority": 0
+  },
+  {
+    "phase": "forward",
+    "type": "particles",
+    "priority": -50
+  },
+  {
+    "phase": "forward",
+    "type": "shadowRequest",
+    "priority": -55
+  },
+  {
+    "phase": "forward",
+    "type": "areaShadow",
+    "priority": -56
+  },
+  {
+    "phase": "forward",
+    "type": "refractionVolumeRequest",
+    "priority": -61
+  },
+  {
+    "phase": "forward",
+    "type": "refraction",
+    "priority": -65
+  },
+  {
+    "phase": "forward",
+    "type": "refractionDenoise",
+    "priority": -66
+  },
+  {
+    "phase": "forward",
+    "type": "refractionComposite",
+    "priority": -67
+  },
+  {
+    "phase": "forward",
+    "type": "refractionMotion",
+    "priority": -68
+  },
+  {
+    "phase": "forward",
+    "type": "clouds",
+    "priority": -69
+  },
+  {
+    "phase": "forward",
+    "type": "skyComposite",
+    "priority": -70
+  },
+  {
+    "phase": "forward",
+    "type": "skyOverflow",
+    "priority": -70.5
+  },
+  {
+    "phase": "forward",
+    "type": "skyReactive",
+    "priority": -71
+  },
+  {
+    "phase": "forward",
+    "type": "debug",
+    "priority": -100
+  },
+  {
+    "phase": "post",
+    "type": "post",
+    "priority": 0
+  },
+  {
+    "phase": "post",
+    "type": "froxelReach",
+    "priority": -10
+  },
+  {
+    "phase": "ui",
+    "type": "ui",
+    "priority": 0
+  }
+]

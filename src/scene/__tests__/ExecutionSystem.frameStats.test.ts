@@ -78,7 +78,7 @@ describe('ExecutionSystem — frameComplete.stats e dt', () => {
         ]);
     });
 
-    it('grupos de depuração por fase e por Flow em volta de cada dispatch (spec 034)', () => {
+    it('grupos de depuração por trecho de fase e por Flow, na ordem do grafo (specs 034 e 043)', () => {
         const events = new DefaultEventBus();
         const trace: string[] = [];
         const frame = {
@@ -101,12 +101,12 @@ describe('ExecutionSystem — frameComplete.stats e dt', () => {
             ({ type, dispatch: () => trace.push(`dispatch:${type}`) }) as unknown as Flow;
         const a = flow('A');
         const b = flow('B');
-        vi.spyOn(flows, 'phasesInOrder').mockReturnValue(['transform', 'forward']);
-        vi.spyOn(flows, 'flowsInPhase').mockImplementation((phase) =>
-            phase === 'transform' ? [a] : [b],
-        );
+        const c = flow('C');
+        // A ordem do grafo (spec 043): um grupo por trecho seguido do mesmo rótulo de fase.
+        vi.spyOn(flows, 'frameOrder').mockReturnValue([a, b, c]);
+        vi.spyOn(flows, 'phaseOf').mockImplementation((f) => (f === a ? 'transform' : 'forward'));
         new ExecutionSystem(core, events, flows);
-        for (const f of [a, b])
+        for (const f of [a, b, c])
             events.emit('flowReady', {
                 payload: { type: f.type, flow: f, bound: {} as BoundFlow },
             });
@@ -121,6 +121,9 @@ describe('ExecutionSystem — frameComplete.stats e dt', () => {
             '+B',
             'dispatch:B',
             '-B',
+            '+C',
+            'dispatch:C',
+            '-C',
             '-forward',
         ]);
     });

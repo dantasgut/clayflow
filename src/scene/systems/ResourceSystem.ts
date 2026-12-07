@@ -17,6 +17,7 @@ import {
     poolArenaSlot,
     poolArenaSlotOf,
     type PoolArenaKind,
+    type PoolArenaRegion,
 } from '../shaders/poolArena';
 import { PoolArena } from './PoolArena';
 import type { ResolvedSource } from '../consumers/ResolvedSource';
@@ -40,6 +41,9 @@ import { PoolLiveResolver } from '../consumers/strategies/PoolLiveResolver';
 import type { Flow } from '../flows/Flow';
 import { RECORD_NONE, type EntityRecordDeclaration, type ResourceType } from '../flows/slots';
 import type { FlowAllocator, RegisterOptions } from '../flows/FlowRegistry';
+import type { DirectoryAccess } from '../flows/FlowDirectoryView';
+import { resourceDatum, type FrameAccess, type FrameDatum } from '../flows/frameAccess';
+import { FlowWork } from '../flows/FlowWork';
 import { FlowBinder } from './flowBinding/FlowBinder';
 import type { EngineReadiness } from '../readiness/EngineReadiness';
 import { LayoutInferencer } from './LayoutInferencer';
@@ -349,6 +353,18 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     private readonly arenas: Readonly<Record<PoolArenaKind, PoolArena>>;
     private readonly pools = new Map<string, PoolEntry>();
     private readonly allocations = new Map<Resource, Map<string, Allocation>>();
+    /** A vaga de cada alvo temporário entre os de mesma forma (spec 043); sem vaga, textura própria. */
+    private readonly transientSlots = new WeakMap<Allocation, number>();
+    /**
+     * As vagas divididas (`<vaga>:<forma>`, dois ocupantes ou mais): só os ocupantes delas têm a textura da vaga; o
+     * ocupante sozinho fica com a própria (não há o que dividir, nada a recriar).
+     */
+    private sharedVagas = new Set<string>();
+    /** O nome com que cada alvo temporário foi criado (o da vaga dividida ou o próprio). */
+    private readonly transientDiscs = new WeakMap<Allocation, string>();
+    /** A última ordem do quadro e se um alvo temporário nasceu depois dela (refeito no início do quadro seguinte). */
+    private transientOrder: readonly Flow[] = [];
+    private transientsDirty = false;
     /** Ouvinte das mutações de `data` dos Resources desta cena (um para todos). */
     private readonly dataSink: DataChangeSink = {
         dataChanged: (resource, field) => {
@@ -464,7 +480,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 this.recordings++;
                 this.recordingElapsed = e.elapsed;
                 for (const channel of this.channels) channel.advance(this.recordings);
+                for (const entry of this.pools.values())
+                    if (entry.inArena && entry.channel !== undefined) this.arenaSeriesFrame(entry);
                 this.flushDirty();
+                // Um alvo temporário nasceu depois da última ordem: ele entra na divisão (spec 043).
+                if (this.transientsDirty) this.placeTransients(this.transientOrder);
                 this.binder.prepareFrame();
                 // Escritas de `framePrepare` em recursos da cena (ex.: matriz da luz no ShadowMap) entram no quadro.
                 this.flushDirty();
@@ -503,6 +523,220 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     /** Libera os pipelines e bind groups do Flow, emite `flowSuspended` se estava pronto e o descarta. */
     releaseFlow(flow: Flow): void {
         this.binder.release(flow);
+    }
+
+    /** O Flow pediu um dado ao diretório de recursos (spec 043): a ligação confere contra o que ele declarou. */
+    flowAccessed(flow: Flow, access: DirectoryAccess): void {
+        this.binder.accessed(flow, access);
+    }
+
+    /** O que o Flow lê e escreve (spec 043), para o registro ordenar o quadro. */
+    flowAccesses(flow: Flow): readonly FrameAccess[] {
+        return this.binder.accessesOf(flow);
+    }
+
+    /** O estágio parou neste quadro (`ctx.idle()`, spec 043): não é gravado. */
+    isIdle(flow: Flow): boolean {
+        return this.binder.isIdle(flow);
+    }
+
+    /**
+     * A ordem do quadro foi refeita (spec 043): a preparação dos estágios passa a segui-la. Ela é refeita depois da
+     * preparação do quadro (preparar pode mudar o que os estágios declaram), e quem liga à mão um alvo temporário o faz na
+     * preparação: se a divisão atual dos temporários segue segura na ordem nova, a troca de vagas fica para o início do
+     * quadro seguinte, antes da preparação; senão, é feita já.
+     */
+    frameOrderChanged(order: readonly Flow[]): void {
+        this.binder.setFrameOrder(order);
+        this.transientOrder = order;
+        if (this.transientsHold(order)) this.transientsDirty = true;
+        else this.placeTransients(order);
+    }
+
+    /**
+     * A divisão atual dos alvos temporários segue segura na ordem `order`: nenhuma vaga tem dois ocupantes com intervalos
+     * de uso que se cruzam. Quem ainda não tem vaga tem textura própria.
+     */
+    private transientsHold(order: readonly Flow[]): boolean {
+        const bySlot = new Map<string, { lo: number; hi: number }[]>();
+        for (const [allocation, c] of this.transientIntervals(order)) {
+            const slot = this.transientSlots.get(allocation);
+            if (slot === undefined) continue;
+            const key = `${slot}:${c.key}`;
+            const list = bySlot.get(key) ?? [];
+            if (list.some((o) => o.lo <= c.hi && c.lo <= o.hi)) return false;
+            list.push(c);
+            bySlot.set(key, list);
+        }
+        return true;
+    }
+
+    /**
+     * O intervalo de uso de cada alvo temporário (spec 043, `TextureShape.transient`) na ordem do quadro — do primeiro
+     * estágio que o acessa ao último; o trabalho de um estágio, o dele — e a forma dele. Os sem textura ficam de fora,
+     * salvo `born`, o que nasce agora (com o formato resolvido). Sem uso declarado, fora.
+     */
+    private transientIntervals(
+        order: readonly Flow[],
+        born?: {
+            readonly resource: Resource;
+            readonly allocation: Allocation;
+            readonly format: GPUTextureFormat;
+        },
+    ): Map<Allocation, { readonly key: string; readonly lo: number; readonly hi: number }> {
+        const at = new Map<string, number[]>();
+        order.forEach((flow, i) => {
+            for (const a of this.binder.accessesOf(flow)) {
+                if (a.lag !== 0) continue;
+                const list = at.get(a.datum) ?? [];
+                list.push(i);
+                at.set(a.datum, list);
+            }
+        });
+        const out = new Map<Allocation, { key: string; lo: number; hi: number }>();
+        const place = (resource: Resource, allocation: Allocation, format: GPUTextureFormat) => {
+            const desc = allocation.desc;
+            if (desc.textureShape?.transient !== true || desc.history !== undefined) return;
+            let uses: readonly number[] =
+                at.get(resourceDatum(resource.constructor, desc.id)) ?? [];
+            if (resource instanceof FlowWork) {
+                const owner = this.binder.ownerOfWork(resource);
+                const i = owner === undefined ? -1 : order.indexOf(owner);
+                uses = i < 0 ? [] : [i];
+            }
+            if (uses.length === 0) return;
+            out.set(allocation, {
+                key: this.transientKey(allocation, format),
+                lo: Math.min(...uses),
+                hi: Math.max(...uses),
+            });
+        };
+        for (const [resource, own] of this.allocations) {
+            for (const allocation of own.values()) {
+                if (allocation === born?.allocation) continue;
+                const format = allocation.texture?.format;
+                if (format !== undefined) place(resource, allocation, format);
+            }
+        }
+        if (born !== undefined) place(born.resource, born.allocation, born.format);
+        return out;
+    }
+
+    /**
+     * Os alvos temporários pela ordem do quadro: entre os de mesma forma, a mesma vaga — a mesma textura — para os de
+     * intervalos de uso que não se cruzam (pelo primeiro uso, a vaga que vagou primeiro). Só a vaga com dois ocupantes ou
+     * mais tem textura dividida; sozinho na vaga, ou sem intervalo (ninguém o usa ainda), textura própria. O que muda de
+     * textura é recriado e o ligador avisado (`canvasTexturesChanged`).
+     */
+    private placeTransients(order: readonly Flow[]): void {
+        this.transientsDirty = false;
+        const candidates = [...this.transientIntervals(order)].map(([allocation, c]) => ({
+            allocation,
+            ...c,
+        }));
+        const next = new Map<Allocation, { slot: number; key: string }>();
+        const free = new Map<string, number[]>();
+        const occupants = new Map<string, number>();
+        for (const c of candidates.sort((a, b) => a.lo - b.lo || a.hi - b.hi)) {
+            const ends = free.get(c.key) ?? [];
+            let slot = ends.findIndex((hi) => hi < c.lo);
+            if (slot < 0) slot = ends.length;
+            ends[slot] = c.hi;
+            free.set(c.key, ends);
+            next.set(c.allocation, { slot, key: c.key });
+            const vaga = `${slot}:${c.key}`;
+            occupants.set(vaga, (occupants.get(vaga) ?? 0) + 1);
+        }
+        this.sharedVagas = new Set([...occupants].filter(([, n]) => n >= 2).map(([v]) => v));
+        const moved: Allocation[] = [];
+        for (const [resource, own] of this.allocations) {
+            for (const allocation of own.values()) {
+                if (allocation.desc.textureShape?.transient !== true) continue;
+                if (allocation.texture === undefined) continue;
+                const place = next.get(allocation);
+                if (place === undefined) this.transientSlots.delete(allocation);
+                else this.transientSlots.set(allocation, place.slot);
+                const base = `${allocation.desc.id}:${this.identityOf(resource)}`;
+                const target =
+                    place !== undefined && this.sharedVagas.has(`${place.slot}:${place.key}`)
+                        ? `transient:${place.slot}:${place.key}`
+                        : base;
+                if (this.transientDiscs.get(allocation) === target) continue;
+                this.releaseTexture(allocation);
+                this.createTexture(allocation, base, this.core.canvasSize());
+                moved.push(allocation);
+            }
+        }
+        if (moved.length === 0) return;
+        const size = this.core.canvasSize();
+        if (size === undefined) return;
+        this.events.emit('canvasTexturesChanged', {
+            width: size.width,
+            height: size.height,
+            format: this.core.canvasFormat,
+        });
+    }
+
+    /**
+     * A vaga de um alvo temporário que nasce com a ordem do quadro já conhecida. Nascer não recria nem avisa ninguém: ele
+     * entra numa vaga já dividida da forma dele em que nenhum ocupante tem intervalo de uso que cruze o dele, ou fica
+     * sozinho numa vaga vazia. Se uma vaga de um ocupante só caberia, a divisão é refeita no início do quadro seguinte,
+     * antes da preparação. Sem uso declarado, sem vaga.
+     */
+    private bornSlot(
+        resource: Resource,
+        allocation: Allocation,
+        format: GPUTextureFormat,
+    ): number | undefined {
+        const all = this.transientIntervals(this.transientOrder, { resource, allocation, format });
+        const own = all.get(allocation);
+        if (own === undefined) return undefined;
+        const busy = new Set<number>();
+        const taken = new Set<number>();
+        for (const [other, c] of all) {
+            if (other === allocation || c.key !== own.key) continue;
+            const slot = this.transientSlots.get(other);
+            if (slot === undefined) continue;
+            taken.add(slot);
+            if (c.lo <= own.hi && own.lo <= c.hi) busy.add(slot);
+        }
+        const fits = [...taken].filter((v) => !busy.has(v)).sort((a, b) => a - b);
+        let slot = fits.find((v) => this.sharedVagas.has(`${v}:${own.key}`));
+        if (slot === undefined) {
+            // Caberia junto de um ocupante sozinho: a divisão é refeita antes da preparação do quadro seguinte.
+            if (fits.length > 0) this.transientsDirty = true;
+            slot = 0;
+            while (taken.has(slot)) slot++;
+        }
+        this.transientSlots.set(allocation, slot);
+        return slot;
+    }
+
+    /** A forma de um alvo temporário: quem tem a mesma pode dividir a textura. */
+    private transientKey(allocation: Allocation, format: GPUTextureFormat): string {
+        const d = allocation.desc;
+        const shape = d.textureShape!;
+        return [
+            format,
+            shape.canvasDivisor ?? 1,
+            shape.sampleCount ?? 1,
+            shape.mipLevelCount ?? 1,
+            shape.dimension ?? '2d',
+            shape.depthOrArrayLayers ?? 1,
+            shape.viewDimension ?? '',
+            shape.storage ?? '',
+        ].join('|');
+    }
+
+    /** Os dados que o estágio pediu ao diretório e segue sem declarar (spec 043). */
+    undeclaredOf(flow: Flow): readonly FrameDatum[] {
+        return this.binder.undeclaredOf(flow);
+    }
+
+    /** O dado só é escrito na GPU: um pool que a CPU não envia (`upload: 'never'`). */
+    isGpuOnly(datum: FrameDatum): boolean {
+        if (!datum.startsWith('pool:')) return false;
+        return this.pools.get(datum.slice('pool:'.length))?.upload === 'never';
     }
 
     /**
@@ -621,14 +855,13 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         this.checkArena(entry, kind);
         const arena = this.arenas[kind];
         const oldByteSize = entry.bufferSpec.byteSize;
-        const moved = arena.ensure(
-            `pool:${poolKey}`,
-            entry.stride * entry.capacity,
-            entry.capacity,
-        );
+        let moved = false;
+        for (const region of this.arenaRegions(entry))
+            moved = arena.ensure(region, entry.stride * entry.capacity, entry.capacity) || moved;
         entry.inArena = true;
         entry.bufferSpec = arena.buffer;
-        entry.base = arena.offsetOf(`pool:${poolKey}`);
+        entry.base = arena.offsetOf(arena.pointsTo(`pool:${poolKey}`));
+        this.arenaSeriesSlices(entry);
         moveContent?.();
         if (moved) {
             this.arenaMoved(kind, announce ? undefined : entry);
@@ -650,16 +883,62 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
      */
     private checkArena(entry: PoolEntry, kind: PoolArenaKind): void {
         const produced = entry.upload === 'never';
-        if (entry.channel === undefined && produced === (kind === 'gpu')) return;
-        const what =
-            entry.channel !== undefined
-                ? 'com série'
-                : produced
-                  ? 'produzido pela GPU'
-                  : 'enviado pela CPU';
+        const series = entry.channel === undefined || (kind === 'gpu' && entry.channel.depth === 2);
+        if (series && produced === (kind === 'gpu')) return;
+        const what = !series
+            ? 'com série de mais de duas fatias ou na arena da CPU'
+            : produced
+              ? 'produzido pela GPU'
+              : 'enviado pela CPU';
         throw new Error(
             `ResourceSystem: pool '${entry.poolKey}' na arena '${kind}', mas ${what} — a arena 'cpu' guarda pools `
-                + "que a CPU envia, a 'gpu' os que a GPU produz; nenhuma, pools com série.",
+                + "que a CPU envia, a 'gpu' os que a GPU produz (com série de duas fatias, spec 043).",
+        );
+    }
+
+    /**
+     * As regiões de um pool na arena: a do pool e, na série (spec 043), a do quadro anterior (`pool:<chave>@1`). As duas
+     * têm memória própria; a região do pool mostra sempre a fatia atual e a do anterior, a do fim do quadro passado.
+     */
+    private arenaRegions(entry: PoolEntry): PoolArenaRegion[] {
+        const own: PoolArenaRegion = `pool:${entry.poolKey}`;
+        return entry.channel === undefined ? [own] : [own, `pool:${entry.poolKey}@1`];
+    }
+
+    /**
+     * O início do quadro numa série de pool na arena (spec 043): o quadro anterior é a fatia atual — se ninguém gravar
+     * neste quadro, o anterior e o atual são o mesmo (nada mudou).
+     */
+    private arenaSeriesFrame(entry: PoolEntry): void {
+        const arena = this.arenaOf(entry);
+        arena.point(`pool:${entry.poolKey}@1`, arena.pointsTo(`pool:${entry.poolKey}`));
+    }
+
+    /**
+     * O produtor grava a série de um pool na arena neste quadro (spec 043): a fatia atual passa à outra memória e a do
+     * anterior fica com a que era atual. Só a primeira gravação do quadro gira; o cabeçalho troca duas palavras, e a
+     * troca vale para o quadro inteiro na GPU (a escrita na fila vem antes do quadro gravado).
+     */
+    private arenaSeriesWrite(entry: PoolEntry): void {
+        const arena = this.arenaOf(entry);
+        const own: PoolArenaRegion = `pool:${entry.poolKey}`;
+        const other: PoolArenaRegion = `pool:${entry.poolKey}@1`;
+        const current = arena.pointsTo(own);
+        const next = current === own ? other : own;
+        arena.point(own, next);
+        arena.point(other, current);
+        entry.base = arena.offsetOf(next);
+    }
+
+    /**
+     * As fatias do canal de uma série de pool na arena: o buffer da arena (as duas memórias moram nele; quem lê pela
+     * arena acha cada uma pelo cabeçalho). A série recomeça.
+     */
+    private arenaSeriesSlices(entry: PoolEntry): void {
+        const channel = entry.channel;
+        if (channel === undefined) return;
+        channel.replaceSlices(
+            Array.from({ length: channel.depth }, () => ({ buffer: entry.bufferSpec })),
         );
     }
 
@@ -825,6 +1104,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 throw new Error(`markProduced: '${descId}' já tem outro produtor neste quadro.`);
         }
         byDesc.set(descId, { owner, produced });
+        // A série que gira na gravação (spec 043): a marca de produção é o anúncio — gira antes de o quadro ser gravado.
+        if (produced) {
+            const channel = this.channelOf(resource, descId);
+            if (channel?.rotation === 'write') channel.markWritten(this.stamp());
+        }
         // Só a mudança é anunciada (o descritor escrito todo quadro não repete o evento).
         if ((current?.produced === true) !== produced)
             this.events.emit('producedChanged', { resource, descId, produced });
@@ -1050,7 +1334,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     // ── ResourceDirectory ────────────────────────────────────────────────────
 
     bufferOf(resource: Resource, descId: string): AnyBufferSpec | undefined {
-        return this.allocations.get(resource)?.get(descId)?.buffer;
+        const allocation = this.allocations.get(resource)?.get(descId);
+        // A série de vértices (spec 043): a fatia atual — quem busca o buffer a cada quadro recebe a do quadro.
+        if (allocation?.channel?.allocated === true && allocation.desc.role === 'vertex')
+            return allocation.channel.buffer(0);
+        return allocation?.buffer;
     }
 
     /**
@@ -1120,7 +1408,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     }
 
     markPoolWritten(poolKey: string): void {
-        this.channelOfPool(poolKey)?.markWritten(this.stamp());
+        const entry = this.pools.get(poolKey);
+        const channel = entry?.channel;
+        if (entry === undefined || channel === undefined) return;
+        if (entry.inArena && !channel.writtenThisFrame) this.arenaSeriesWrite(entry);
+        channel.markWritten(this.stamp());
     }
 
     invalidateChannel(resource: Resource, descId: string): void {
@@ -1142,8 +1434,9 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         name: string,
         depth: number,
         tiles?: readonly [number, number, number],
+        rotation: 'frame' | 'write' = 'frame',
     ): TemporalChannel {
-        const channel = new TemporalChannel(name, depth, undefined, tiles);
+        const channel = new TemporalChannel(name, depth, undefined, tiles, rotation);
         this.channels.add(channel);
         return channel;
     }
@@ -1392,6 +1685,9 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             offset: entry.base,
             size: entry.inArena
                 ? this.arenaOf(entry).sizeOf(`pool:${entry.poolKey}`)
+                : entry.bufferSpec.byteSize,
+            totalSize: entry.inArena
+                ? this.arenaRegions(entry).reduce((n, r) => n + this.arenaOf(entry).sizeOf(r), 0)
                 : entry.bufferSpec.byteSize,
             stride: entry.stride,
             count: entry.count,
@@ -2042,10 +2338,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             && desc.role !== 'storage-texture'
             && desc.role !== 'storage-rw'
             && desc.role !== 'storage-ro'
+            && desc.role !== 'vertex'
         ) {
             throw new Error(
                 `ResourceSystem: '${desc.id}' com history em '${desc.role}' — a série temporal é de texturas `
-                    + "('texture', 'storage-texture'), de buffers de storage ou de pools ('storage: pool').",
+                    + "('texture', 'storage-texture'), de buffers de storage, de vértices ou de pools ('storage: pool').",
             );
         }
         const disc = `${desc.id}:${this.identityOf(resource)}`;
@@ -2097,7 +2394,12 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                             byteSize,
                         }),
                     }));
-                    allocation.channel ??= this.openChannel(disc, desc.history.depth);
+                    allocation.channel ??= this.openChannel(
+                        disc,
+                        desc.history.depth,
+                        undefined,
+                        desc.history.rotate,
+                    );
                     allocation.channel.replaceSlices(slices);
                     allocation.buffer = slices[0]!.buffer;
                     break;
@@ -2122,6 +2424,30 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             case 'vertex':
             case 'index':
             case 'indirect': {
+                if (desc.history !== undefined) {
+                    // Série de vértices (spec 043): as fatias, cada uma com o envio inicial da CPU (o que o produtor
+                    // não regrava — as coordenadas de textura de um corpo mole — fica igual nas duas).
+                    const shape = this.geometryShape(resource, desc);
+                    const slices = Array.from({ length: desc.history.depth }, (_, k) => ({
+                        buffer: this.createGeometryBuffer(resource, desc, shape, `${disc}:h${k}`),
+                    }));
+                    allocation.channel ??= this.openChannel(
+                        disc,
+                        desc.history.depth,
+                        undefined,
+                        desc.history.rotate,
+                    );
+                    allocation.channel.replaceSlices(slices);
+                    allocation.buffer = slices[0]!.buffer;
+                    if (policyOf(desc) !== 'never') {
+                        for (const slice of slices)
+                            this.writeBufferContent(resource, {
+                                ...allocation,
+                                buffer: slice.buffer,
+                            });
+                    }
+                    break;
+                }
                 const key = this.sharedGeometryKey(resource, desc);
                 if (key !== undefined) {
                     this.acquireSharedGeometry(resource, allocation, key);
@@ -2143,7 +2469,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             }
             case 'texture':
             case 'storage-texture':
-                this.createTexture(allocation, disc, this.core.canvasSize());
+                this.createTexture(allocation, disc, this.core.canvasSize(), resource);
                 if (policyOf(desc) !== 'never') this.writeTextureContent(resource, allocation);
                 break;
             case 'sampler':
@@ -2297,6 +2623,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         allocation: Allocation,
         disc: string,
         canvas: { readonly width: number; readonly height: number } | undefined,
+        resource?: Resource,
     ): void {
         const desc = allocation.desc;
         const shape = desc.textureShape;
@@ -2323,6 +2650,23 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             );
         }
         const format = this.textureFormatOf(desc, disc);
+        // O alvo temporário (spec 043): a textura da vaga dele entre os de mesma forma — o núcleo reaproveita o objeto de
+        // mesma especificação, contando os usuários.
+        const transient = shape.transient === true && desc.history === undefined;
+        let slot = transient ? this.transientSlots.get(allocation) : undefined;
+        if (
+            transient
+            && slot === undefined
+            && resource !== undefined
+            && this.transientOrder.length > 0
+        )
+            slot = this.bornSlot(resource, allocation, format);
+        // Nasceu sem vaga (antes da ordem, ou sem uso declarado): a divisão é refeita no início do quadro seguinte.
+        if (transient && slot === undefined) this.transientsDirty = true;
+        const vaga =
+            slot === undefined ? undefined : `${slot}:${this.transientKey(allocation, format)}`;
+        if (vaga !== undefined && this.sharedVagas.has(vaga)) disc = `transient:${vaga}`;
+        if (transient) this.transientDiscs.set(allocation, disc);
         const make = (
             d: string,
         ): ChannelSlice & { texture: TextureSpec; view: TextureViewSpec } => {
@@ -2333,7 +2677,12 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 height: size.height,
                 format,
                 usage:
-                    textureUsage(desc.role, format, shape.sampleCount ?? 1)
+                    // O alvo temporário (spec 043) tem os usos de todos os papéis: a mesma textura serve a quem desenha nela
+                    // e a quem grava por storage.
+                    (transient
+                        ? textureUsage('texture', format, shape.sampleCount ?? 1)
+                          | textureUsage('storage-texture', format, shape.sampleCount ?? 1)
+                        : textureUsage(desc.role, format, shape.sampleCount ?? 1))
                     | (shape.storage === 'read-write'
                     && (shape.sampleCount ?? 1) === 1
                     && readWriteStorageFormat(this.core.capabilities().features, format)
@@ -2725,10 +3074,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                     ? this.openChannel(poolKey, desc.history.depth)
                     : undefined,
         };
-        if (demanded && entry.channel !== undefined) this.allocatePoolStorage(entry);
         // As arenas de pools (T060i): um acessor pela arena declarou este pool — os registros moram numa região dela
         // (o pool sob demanda, só no pedido). O pool ainda nasce: nenhum anúncio de realocação dele (só dos outros).
         const kind = poolArenaKindOf(`pool:${poolKey}`);
+        if (demanded && entry.channel !== undefined && kind === undefined)
+            this.allocatePoolStorage(entry);
         if (kind !== undefined && demanded) {
             this.core.destroy(entry.bufferSpec);
             // No mapa antes: uma arena que se move leva junto o pool que nasce.
@@ -2794,11 +3144,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             // Na arena (T060i): a região cresce e a arena inteira é realocada (o conteúdo de todas copiado na GPU).
             entry.capacity *= 2;
             const kind = poolArenaKindOf(`pool:${entry.poolKey}`) ?? 'cpu';
-            this.arenas[kind].ensure(
-                `pool:${entry.poolKey}`,
-                entry.stride * entry.capacity,
-                entry.capacity,
-            );
+            for (const region of this.arenaRegions(entry))
+                this.arenas[kind].ensure(region, entry.stride * entry.capacity, entry.capacity);
             this.growBookkeeping(entry);
             this.arenaMoved(kind);
             return;
@@ -2863,7 +3210,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             const oldByteSize = entry.bufferSpec.byteSize;
             if (own) {
                 entry.bufferSpec = arena.buffer;
-                entry.base = arena.offsetOf(`pool:${entry.poolKey}`);
+                entry.base = arena.offsetOf(arena.pointsTo(`pool:${entry.poolKey}`));
+                this.arenaSeriesSlices(entry);
             }
             if (live) {
                 entry.liveSpec = arena.buffer;

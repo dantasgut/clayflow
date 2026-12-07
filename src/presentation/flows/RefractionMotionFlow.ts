@@ -1,3 +1,4 @@
+import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { Frame, RenderTarget } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
@@ -66,10 +67,24 @@ const BEHIND_ONLY = 0x4 | 0x8;
  */
 export class RefractionMotionFlow extends Flow<RefractionMotionSlots, 'idle'> {
     readonly type = 'RefractionMotionFlow';
+    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
+    override readonly uses: readonly FrameAccess[] = [
+        use.descriptor(Refraction.schema, 'request'),
+        use.descriptor(Refraction.schema, 'gradient'),
+        // Se o traçado produziu a radiância neste quadro.
+        use.descriptor(Refraction.schema, 'radiance'),
+    ];
     readonly slots: RefractionMotionSlots = {
         refraction: slot.singleton(Refraction.schema),
-        motion: slot.texture(FrameTargets.schema, 'motion', { optional: true }),
-        reactive: slot.texture(FrameTargets.schema, 'reactive', { optional: true }),
+        motion: slot.texture(FrameTargets.schema, 'motion', {
+            optional: true,
+            access: 'readWrite',
+            after: ['ForwardFlow', 'ParticleFlow'],
+        }),
+        reactive: slot.texture(FrameTargets.schema, 'reactive', {
+            optional: true,
+            access: 'readWrite',
+        }),
         antialiasing: slot.singleton(TemporalAntialiasing.schema, { optional: true }),
         ...refractionHitSlots,
         ...refractionSignalSlots,
@@ -101,6 +116,17 @@ export class RefractionMotionFlow extends Flow<RefractionMotionSlots, 'idle'> {
                     to: 'idle',
                     run: (_e, c) => {
                         this.prepare(c);
+                        // Sem o temporal ou sem a radiância traçada neste quadro, nenhum pixel recomeça por aqui: o
+                        // estágio para (spec 043).
+                        const aa = c.bound.slots.antialiasing?.resource as
+                            | TemporalAntialiasing
+                            | undefined;
+                        const refraction = c.bound.slots.refraction.resource;
+                        if (
+                            aa?.mode !== 'temporal'
+                            || !this.resources.isProduced(refraction, 'radiance')
+                        )
+                            c.idle();
                     },
                 },
             },
@@ -109,28 +135,14 @@ export class RefractionMotionFlow extends Flow<RefractionMotionSlots, 'idle'> {
 
     /** Escreve o movimento e a máscara reativa dos pixels com pedido. */
     dispatch(frame: Frame, bound: BoundFlow<RefractionMotionSlots>): void {
-        const refraction = bound.slots.refraction.resource;
-        const aa = bound.slots.antialiasing?.resource as TemporalAntialiasing | undefined;
         const motion = bound.slots.motion;
         const mask = bound.slots.reactive;
-        if (
-            this.pipeline === undefined
-            || aa?.mode !== 'temporal'
-            || motion === undefined
-            || mask === undefined
-        )
-            return;
+        if (this.pipeline === undefined || motion === undefined || mask === undefined) return;
         // A máscara é limpa pela resolução temporal que a lê (`PostFlow`); aqui o máximo com o que outro estágio marcou.
         const reactive = { view: mask.view, loadOp: 'load' as const, storeOp: 'store' as const };
         const prepared = bound.pipelines.get(this.pipeline);
         const color = { view: motion.view, loadOp: 'load' as const, storeOp: 'store' as const };
-        if (
-            !this.resources.isProduced(refraction, 'radiance')
-            || prepared?.role !== 'render'
-            || !prepared.ready
-        )
-            // Nada traçado neste quadro: nenhum pixel recomeça por aqui.
-            return;
+        if (prepared?.role !== 'render' || !prepared.ready) return;
         const target: RenderTarget = { colorAttachments: [color, reactive] };
         frame.render(target, 'RefractionMotionFlow', (pass) => {
             pass.bind.setPipeline(prepared.spec);
