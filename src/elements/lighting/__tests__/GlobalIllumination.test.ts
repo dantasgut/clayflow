@@ -372,7 +372,7 @@ describe('GlobalIllumination (spec 033, T024)', () => {
         expect(gi.data.params[0].cascade0).toEqual([0, 0, 0, 1]);
         // Spec 044: a posição absoluta da câmera, em duas partes.
         expect(giFrame.camera.source).toContain(
-            'gi_frame_write(block_absolute(cam.block.xyz, cam.origin.xyz));',
+            'gi_frame_write(cameras[active_camera.slot].block.xyz, cameras[active_camera.slot].origin.xyz);',
         );
         const common = giFrame.camera.requires.map((m) => m.source ?? '').join('\n');
         expect(common).toContain('g.cascade0 = vec4f(floor(center / spacing) - half, spacing);');

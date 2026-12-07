@@ -186,3 +186,24 @@ flutuante. Escrito em `research.md`.
   0,05 %); a média, 0,56–0,60 %, é a da 042. A conferir contra a cópia da partida no fechamento.
 
 **A seguir**: a luz rebatida e o ruído (fase 6), depois a física (fase 7).
+
+## 2026-12-07 — fase 6: a luz rebatida com âncora de bloco; uma medida de custo inconclusiva
+
+**Feito**
+
+- A luz rebatida conta as células a partir do canto de um bloco-âncora perto da câmera (`GlobalIllumination.anchorBlock`,
+  alcance de 4 blocos), guardado no registro do quadro; a chave do cache leva o bloco (trocada a âncora, as células de
+  antes não respondem pelas de agora). Some a posição absoluta em f32 do registro.
+
+**Medido**
+
+- `giNoise` passa. `globalIllumination`: `cornell4k` falha (H8, de antes). `emitter-cost` deu 2,40 ms na bateria (limite
+  2); isolado, 1,76 e 1,92 ms (a faixa antiga, 1,2–1,7). `living` deu 93,3 % da mudança em 0,25 s numa rodada — a
+  conferir contra a partida.
+- Bench da cena `global-illumination`, partida (`43347f7c`) contra a fase 2 e o ramo, em duas ordens. A máquina aqueceu
+  (a partida deu 14,40 e depois 15,51 ms na `off`; no fechamento da 043, 12,82) e a cena `off` entra e sai do limite de
+  60 Hz entre repetições — presa a ele, a GPU desacelera e o tempo medido incha ~3 ms. Na `medium`, sem o limite: o ramo
+  21,33–21,46 ms rodando primeiro, a partida 20,46–21,18 ms rodando por último. A fase 2 fica igual à partida. A diferença
+  do ramo fica entre 0 e ~0,3 ms, dentro do aquecimento: inconclusivo. A medida decide no fechamento (T064), com a máquina
+  fria, ordens alternadas e as repetições presas a 60 Hz separadas. A cópia da partida fica para isso
+  (`../clayflow-wt-43347f7c`); a da fase 2 foi removida.

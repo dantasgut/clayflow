@@ -23,12 +23,21 @@ fn gi_frame_random(seed: u32) -> f32 {
     return random_unit(pcg_hash(seed));
 }
 
-// O registro do quadro com as cascatas em volta de `eye` (a posição absoluta da câmera; o centro da autoria tem a vez, se
-// dado). `eye` é também a âncora: os pontos do quadro são relativos a ela (spec 044).
-fn gi_frame_write(eye: vec3f) {
+/** Blocos que a câmera pode se afastar da âncora das células antes de ela mudar (spec 044). */
+const GI_ANCHOR_REACH: i32 = 4;
+
+// O registro do quadro com as cascatas em volta da câmera em `(eye_block, eye_local)` (o centro da autoria tem a vez, se
+// dado). As células contam a partir do canto do bloco da âncora, perto da câmera (spec 044): a do quadro anterior
+// (`gi_frame`, antes de reescrevê-lo) enquanto a câmera não se afasta dela mais que o alcance.
+fn gi_frame_write(eye_block: vec3i, eye_local: vec3f) {
     var g = gi_inputs;
+    let held = gi_frame[0].anchorBlock.xyz;
+    let anchor_block = select(eye_block, held, all(abs(eye_block - held) <= vec3i(GI_ANCHOR_REACH)));
+    let eye = relative_point(eye_block, eye_local, anchor_block, vec3f(0.0));
     g.anchor = vec4f(eye, 0.0);
-    let center = select(eye, g.cascade0.xyz, g.extra.y != 0.0);
+    g.anchorBlock = vec4i(anchor_block, 0);
+    // O centro da autoria vem da cena em f32 absoluto: no canto da âncora.
+    let center = select(eye, g.cascade0.xyz - vec3f(anchor_block) * BLOCK_SIZE, g.extra.y != 0.0);
     let spacing = g.cascade0.w;
     let half = vec3f(g.grid.xyz) * 0.5;
     g.cascade0 = vec4f(floor(center / spacing) - half, spacing);

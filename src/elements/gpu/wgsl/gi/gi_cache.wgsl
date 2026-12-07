@@ -45,7 +45,8 @@ fn gi_cache_key(p: vec3f, n: vec3f) -> GiCacheKey {
     // A célula da posição absoluta (spec 044: `p` é do referencial da câmera).
     let c = bitcast<vec3u>(vec3i(floor((p + gi.anchor.xyz) / size)));
     let o = min(vec2u((oct_encode(n) * 0.5 + 0.5) * 4.0), vec2u(3u));
-    let h = pcg_hash(hash3(c) ^ ((level | ((o.x + 4u * o.y) << 4u)) * 0x9e3779b9u));
+    // A chave leva o bloco da âncora (spec 044): trocada a âncora, as células de antes não respondem pelas de agora.
+    let h = pcg_hash(hash3(c) ^ hash3(bitcast<vec3u>(gi.anchorBlock.xyz)) ^ ((level | ((o.x + 4u * o.y) << 4u)) * 0x9e3779b9u));
     return GiCacheKey(h | 1u, pcg_hash(h ^ 0x85ebca6bu) % gi.cache.x, size);
 }
 

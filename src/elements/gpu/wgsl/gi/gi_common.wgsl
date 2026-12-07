@@ -91,7 +91,7 @@ fn gi_probe_cell(index: u32) -> vec3i {
  * múltiplos inteiros do espaçamento, onde as cenas costumam ter chão e paredes.
  */
 fn gi_cell_position(cell: vec3i, c: u32) -> vec3f {
-    // No referencial da câmera (spec 044): a célula é da posição absoluta, menos a âncora.
+    // No referencial da câmera (spec 044): a célula conta do canto da âncora; menos a câmera em relação a ele.
     return (vec3f(cell) + 0.5) * gi_cascade(c).w - gi.anchor.xyz;
 }
 

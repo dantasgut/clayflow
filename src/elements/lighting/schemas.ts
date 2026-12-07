@@ -125,11 +125,16 @@ export const GlobalIlluminationSchema = new StructSchema(
         /** (lado da célula mais fina em m, distância à câmera em lados até a célula dobrar, 0, 0). */
         cacheSize: FieldType.vec4f,
         /**
-         * A posição absoluta da câmera ativa em f32 (spec 044; 0 sem câmera): as células da grade e do cache são da
-         * posição absoluta, os pontos que entram e saem são do referencial da câmera. Provisória até os índices inteiros
-         * da fase 6.
+         * A câmera ativa em relação ao canto do bloco da âncora (`anchorBlock`; spec 044): as células da grade e do cache
+         * contam a partir desse canto, os pontos que entram e saem são do referencial da câmera — números pequenos a
+         * qualquer distância da origem.
          */
         anchor: FieldType.vec4f,
+        /**
+         * A âncora das células (spec 044): um bloco perto da câmera, que só muda quando ela se afasta mais de
+         * `GI_ANCHOR_REACH` blocos (as sondas recomeçam pela célula que muda; o cache, pela chave que leva o bloco).
+         */
+        anchorBlock: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
 );

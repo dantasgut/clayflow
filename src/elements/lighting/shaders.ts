@@ -113,7 +113,8 @@ const giFrameResources = Object.freeze({
 const giFrameCommon = wgslModule({
     name: 'gi_frame_common',
     source: giFrameSource,
-    requires: [constants, random, giFrameResources.inputs, giFrameResources.record, timeResource],
+    requires: [
+        positionBlock,constants, random, giFrameResources.inputs, giFrameResources.record, timeResource],
 });
 
 /** As entradas do registro do quadro: com a câmera ativa (`camera`) e sem câmera (`origin`, em volta da origem). */
