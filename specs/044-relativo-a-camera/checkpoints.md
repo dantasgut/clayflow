@@ -136,5 +136,6 @@ GI, `refraction`, `fog`); depois as fases 5 a 7.
 - Regravadas, com a diferença do arredondamento do referencial novo: `render-post-chromatic` (1 pixel de 1 nível),
   `particles-mpm-fluid` (1 pixel), `parametricSurfaces` `curvatureMaterial` (o hash da imagem); cada uma conferida
   determinística pelo `--record`.
-- **Falha aberta**: `fluidField` `edge` — a borda de trás da água tem realces soltos (100 % isolados; o critério é ≤ 5 %).
-  Olhado no quadro: chuvisco no reflexo rasante da borda de trás. A investigar.
+- `fluidField` `edge` falha (100 % isolados): é a pendência L10 (`PENDENCIAS.md`), aberta desde a 042 e igual no
+  fechamento da 043 — não é desta spec. Os outros casos do `fluidField` passam (o `closure` depois de levar os raios da
+  consulta ao referencial da câmera).

@@ -66,11 +66,11 @@ explicada).
 
 **⚠️ Bloqueia as fases 4 a 9.**
 
-- [ ] T014 A constante `BLOCK_SIZE` (1024) em TS e em WGSL; a divisão em 64 bits de um campo de posição no empacotamento
+- [x] T014 A constante `BLOCK_SIZE` (1024) em TS e em WGSL; a divisão em 64 bits de um campo de posição no empacotamento
       em `src/scene/descriptors/StructSchema.ts` (um campo marcado como posição grava o local no campo e o bloco no
       campo `block` ao lado); testes em `src/scene/__tests__/blockPosition.test.ts` (origem, fronteira, negativos,
       10^7 m)
-- [ ] T015 O campo `block: vec4i` em `Transform` (`src/elements/scene/Transform.ts`) e em `Light`
+- [x] T015 (as luzes; os emissores e os colisores vão com a física, fase 7) O campo `block: vec4i` em `Transform` (`src/elements/scene/Transform.ts`) e em `Light`
       (`src/elements/scene/Light.ts`); os emissores (`ComputeParticleEmitter.ts`, `ScriptedParticleEmitter.ts`) e os
       colisores (`SphereCollider.ts`, `VortexField.ts`); teste do empacotamento de cada um
 - [ ] T016 [P] As funções WGSL da posição em duas partes (a diferença exata de R1) e da dupla precisão emulada (R4) em
@@ -86,17 +86,17 @@ explicada).
 
 **Independent Test**: os casos `1e6`, `1e7` e `travessia` do `farOrigin` (desenho, sem física).
 
-- [ ] T019 [US1] `CameraMatrices` com `block`, `local`, `motion` e os índices por quadro (`src/elements/scene/Camera.ts`);
+- [x] T019 [US1] `CameraMatrices` com `block`, `local`, `motion` e os índices por quadro (`src/elements/scene/Camera.ts`);
       `camera_compose.wgsl` com a vista só de rotação, a posição em duas partes e a `previousViewProjection` levada ao
       referencial atual (R3); `camera_compose_fn.wgsl` igual
-- [ ] T020 [US1] `TransformFlow` (`transform_compose.wgsl`, `transform_link.wgsl`, `transform_inverse.wgsl`,
+- [x] T020 (R3 revisto: a matriz guarda o bloco e quem lê faz a diferença) [US1] `TransformFlow` (`transform_compose.wgsl`, `transform_link.wgsl`, `transform_inverse.wgsl`,
       `transform_compose_fn.wgsl`) compondo pela diferença exata com o bloco da câmera
-- [ ] T021 [US4] Os vetores de movimento pela matriz do quadro anterior subtraindo `motion` (`forward`, `particle_sprite`,
+- [x] T021 (sem subtrair: a matriz anterior pela mesma diferença, a vista-projeção anterior no referencial de agora) [US4] Os vetores de movimento pela matriz do quadro anterior subtraindo `motion` (`forward`, `particle_sprite`,
       `point_sprite`, `diffuse_sprite`, `refraction_motion`, `camera_space.wgsl`)
-- [ ] T022 [US1] As luzes no referencial relativo (o estado das luzes da 042 compõe a posição relativa por quadro na GPU)
-- [ ] T023 [US1] Os leitores de `cameras[..].position` (34 programas) para a origem do referencial; `camera_ray` partindo de
+- [x] T022 [US1] As luzes no referencial relativo (o estado das luzes da 042 compõe a posição relativa por quadro na GPU)
+- [x] T023 [US1] Os leitores de `cameras[..].position` (34 programas) para a origem do referencial; `camera_ray` partindo de
       `0`
-- [ ] T024 [GPU] [US1] Smokes `render` e `farOrigin` (`origem`, `1e6`, `1e7`, `travessia` sem física)
+- [x] T024 [GPU] [US1] Smokes `render` e `farOrigin` (`origem`, `1e6`, `1e7`, `travessia` sem física)
 - [ ] T025 Ponto de controle da fase 4 em `checkpoints.md`; registro e envio
 
 ---
