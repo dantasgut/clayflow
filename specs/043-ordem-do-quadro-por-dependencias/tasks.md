@@ -261,14 +261,16 @@ montagem.
       `registerPresentationDefaults`, o comentário fora do lugar do `skyReactive`)
 - [x] T061 [P] O `ROADMAP.md` (seção 5.4: o item 1 feito) e as `PENDENCIAS.md` (o que ficou aberto, os defeitos de
       ordem anotados no caminho)
-- [ ] T062 [GPU] A bateria completa de smokes, um por vez, com as fixtures de imagem e de trajetória sem diferença
-      (SC-003); registrar em `baseline.md`
-- [ ] T063 [GPU] As medidas contra as da T003: o tempo de CPU da gravação e o de GPU por quadro (SC-007, SC-008), a
-      memória dos alvos (SC-009)
+- [x] T062 [GPU] A bateria completa de smokes, um por vez, com as fixtures de imagem e de trajetória sem diferença
+      (SC-003); registrar em `baseline.md`. **2026-12-07**: os 46 smokes; três falhas causadas pela 043 corrigidas
+      (`2ebf42a6`); as outras já existiam antes da 043, conferidas no código de partida (`baseline.md`, "Fase 11")
+- [x] T063 [GPU] As medidas contra as da T003: o tempo de CPU da gravação e o de GPU por quadro (SC-007, SC-008), a
+      memória dos alvos (SC-009). **2026-12-07**: GPU igual em todas as cenas; CPU dentro da variação da partida, depois
+      de `15bbe5db` (trabalho por quadro retirado) e `f4c02194` (o desempate pelo registro); memória 8,7 % menor
 - [x] T064 Os portões: `npx vitest run`, `npm run lint`, `npm run format:check`, `npm run check:circular`,
       `npm run check:dead`, `npm run doc:coverage`, `npm run build:lib`. **2026-12-07**: todos passam (338 arquivos de
       teste, 2606 testes, 1 ignorado; lint com 0 erros)
-- [ ] T065 Ponto de controle final em `checkpoints.md`; registro, envio e o pedido de integração com as tarefas
+- [x] T065 Ponto de controle final em `checkpoints.md`; registro, envio e o pedido de integração com as tarefas
       abertas
 
 ---

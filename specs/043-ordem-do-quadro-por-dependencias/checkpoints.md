@@ -536,3 +536,27 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 **A seguir**
 
 - Decidir o desempate entre estágios sem relação; T063 (a medição inteira) e T065.
+
+## 2026-12-07 — fechamento da 043
+
+**Decidido**
+
+- O desempate entre estágios sem relação: a fase e, dentro dela, a ordem de registro. O usuário escolheu entre três
+  caminhos (pelo registro, uma lista fixa por tipo, ou manter o nome e anotar o custo); o SC-005 foi reescrito para os
+  mesmos resultados com o registro embaralhado (`f4c02194`).
+
+**Medido** (T063, `baseline.md`)
+
+- GPU igual à partida em todas as cenas da medição, dentro de 0,1 ms; a luz rebatida média 18,15 ms (18,16 antes).
+- CPU da gravação de 0,00 a 0,03 ms acima, dentro da variação da partida na mesma sessão.
+- Memória dos alvos temporários 8,7 % menor (fase 9).
+- O `gpuTiming` refeito com a GPU parada: 43 quadros (falha também na partida; H7).
+
+**Feito**
+
+- As 65 tarefas fechadas. O que fica aberto está em `PENDENCIAS.md` (a linha da 043, H7, H8, H9): as leituras do
+  valor do quadro anterior sem série, as várias vistas (spec própria) e as falhas que já existiam antes da 043.
+
+**A seguir**
+
+- O pedido de integração para o `develop`.

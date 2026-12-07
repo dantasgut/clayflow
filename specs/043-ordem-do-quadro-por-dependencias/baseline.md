@@ -248,7 +248,7 @@ fica com a própria textura e não é recriado. A refração ficar sensível à 
 
 | Smoke, caso                         | No ramo                                                            | Na partida                     | Onde está               |
 | ----------------------------------- | ------------------------------------------------------------------ | ------------------------------ | ----------------------- |
-| `gpuTiming` `distinct`              | 13 a 32 quadros medidos (≥ 90)                                     | 14                             | `PENDENCIAS.md` H7      |
+| `gpuTiming` `distinct`              | 32 a 43 quadros medidos (≥ 90)                                     | 14                             | `PENDENCIAS.md` H7      |
 | `globalIllumination` `cornell4k`    | buffer de 4 710 301 696 bytes acima do máximo; a luz rebatida some | igual                          | `PENDENCIAS.md` H8      |
 | `fluidField` `edge`                 | realce contínuo, 100 % isolados                                    | igual                          | `PENDENCIAS.md` L10     |
 | `fog` `timing`                      | 1,22 ms na bateria; 1,85 / 1,96 ms em seguida                      | 1,94 / 2,01 ms no mesmo estado | depende da máquina; 041 |
@@ -281,3 +281,48 @@ em 1,08.
 Durante a bateria a GPU ficou em 100 % de uso com nenhum smoke rodando (a máquina foi reiniciada). Nesse estado o caso
 `timing` dava 23 / 16 / 8 / 31 ms, iguais no ramo e no código de antes da 043, e o `gpuTiming` só lia 5 quadros de 160.
 Depois do reinício, os números acima.
+
+## Fase 11: as medidas contra as de partida (T063)
+
+`npm run bench -- --engine clayflow --headless` em 2026-12-07, depois do desempate pela ordem de registro
+(`f4c02194`), contra a tabela "Medidas de partida" (2026-12-05). Mediana por cena, ms por quadro.
+
+| Cena                | Variante      | CPU partida | CPU 043 | GPU partida | GPU 043 |
+| ------------------- | ------------- | ----------- | ------- | ----------- | ------- |
+| instances           | 10k           | 0,11        | 0,12    | 0,79        | 0,79    |
+| instances           | 100k          | 0,66        | 0,67    | 1,99        | 1,98    |
+| instances           | 1m            | 0,06        | 0,06    | 2,41        | 2,41    |
+| instances           | 10k-moving    | 3,75        | 3,75    | 0,78        | 0,78    |
+| instances           | 10k-functions | 0,16        | 0,18    | 0,98        | 0,98    |
+| unique-objects      | 1k            | 0,46        | 0,46    | 1,38        | 1,40    |
+| rigid-bodies        | 1k            | 0,18        | 0,18    | 0,98        | 0,98    |
+| rigid-bodies        | 10k           | 0,18        | 0,18    | 2,86        | 2,87    |
+| particles           | 4k            | 0,14        | 0,14    | 1,92        | 1,93    |
+| particles           | 64k           | 0,25        | 0,26    | 10,17       | 10,16   |
+| particles           | 4k-water      | 0,53        | 0,54    | 13,56       | 13,56   |
+| particles           | 64k-water     | 0,61        | 0,63    | 30,24       | 30,31   |
+| particles           | 4k-cohesion   | 0,15        | 0,15    | 2,19        | 2,19    |
+| particles           | 64k-cohesion  | 0,27        | 0,28    | 13,85       | 13,85   |
+| particles           | 64k-terrain   | 0,25        | 0,26    | 10,01       | 9,96    |
+| surfaces            | wave-uniform  | 0,60        | 0,63    | 1,57        | 1,57    |
+| surfaces            | wave-adaptive | 0,64        | 0,67    | 1,50        | 1,51    |
+| graph-geometry      | static        | 0,07        | 0,08    | 0,70        | 0,70    |
+| graph-geometry      | live          | 0,27        | 0,29    | 1,69        | 1,70    |
+| global-illumination | off           | 0,12        | 0,12    | 12,80       | 12,82   |
+| global-illumination | medium        | 0,19        | 0,21    | 18,16       | 18,15   |
+| clouds              | noon          | 0,12        | 0,12    | 6,74        | 6,78    |
+| clouds              | sunset        | 0,12        | 0,13    | 7,83        | 7,88    |
+| clouds              | flight        | 0,13        | 0,13    | 7,28        | 7,33    |
+
+- **SC-008 (GPU)**: igual em todas as cenas, dentro de 0,1 ms.
+- **SC-007 (CPU da gravação)**: de 0,00 a 0,03 ms acima, dentro da variação da própria partida medida na mesma sessão
+  (a luz rebatida média do código de partida deu 0,19, 0,22 e 0,23 ms em três rodadas de 2026-12-07).
+- **SC-009 (memória dos alvos)**: 8,7 % menor (fase 9).
+
+Como se chegou aqui, medido lado a lado com uma cópia do código de partida:
+
+- A CPU estava 10–30 % acima em todas as cenas. Saíram três trabalhos por quadro (`15bbe5db`): a conferência de cada
+  pedido ao diretório, o Proxy da vista do diretório e as listas refeitas por quadro.
+- A luz rebatida média estava 1,3 ms acima na GPU desde a fase 5 (bisseção pelos registros da 043). A causa era o
+  desempate pelo nome entre estágios sem relação; com o desempate pela ordem de registro, igual à partida
+  (`f4c02194`).
