@@ -3,7 +3,8 @@
 // vazios pulados até a saída deles, como na marcha), sem amostrar φ; no teto de passos, verdadeiro (conservador).
 // Requer: fields.
 
-fn ray_volume_occupied(origin: vec3f, dir: vec3f, t_max: f32) -> bool {
+fn ray_volume_occupied(origin_frame: vec3f, dir: vec3f, t_max: f32) -> bool {
+    let origin = origin_frame + field_frame_offset();
     let span = field_clip(origin, dir, 0.0, t_max);
     if (span.x >= span.y) { return false; }
     let super_size = 4.0 * field_brick_size();

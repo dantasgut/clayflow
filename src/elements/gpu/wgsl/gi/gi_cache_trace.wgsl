@@ -92,7 +92,7 @@ fn gi_cache_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
         return;
     }
     let s = ray_hit_surface(hit, gi.extra.w, 0.0);
-    ray_wave_put_surface(w, s.index, s.slot, s.sample.world_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
+    ray_wave_put_surface(w, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
         0.0, s.material, vec4f(through, hit.t));
     ray_wave_tag(w, pack2x16snorm(oct_encode(dir)));
 }

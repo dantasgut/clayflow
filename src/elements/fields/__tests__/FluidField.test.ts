@@ -151,7 +151,7 @@ describe('FluidField (spec 033, R11)', () => {
         // O que o corpo da água espalha num ponto (spec 042, T090): o meio do corpo, só dentro da água.
         field.setVolume(true);
         const scatter = composeWgsl(contributions[11]!.build(() => undefined)!).spec.source;
-        expect(scatter).toContain('fn ray_volume_scatter(p: vec3f) -> RayVolumeScatter');
+        expect(scatter).toContain('fn ray_volume_scatter(p_frame: vec3f) -> RayVolumeScatter');
         expect(scatter).toContain('field_medium(field_body_at(p))');
         field.setVolume(false);
         // A mesma ordem nos três: o `source` do acerto é a posição do contribuinte no ponto.
@@ -165,7 +165,7 @@ describe('FluidField (spec 033, R11)', () => {
         expect(modules.every((m) => m !== undefined)).toBe(true);
         const hit = composeWgsl(modules[0]!).spec.source;
         expect(hit).toContain(
-            'fn ray_volume_hit(origin: vec3f, dir: vec3f, t_max: f32, side: i32) -> RayVolumeHit',
+            'fn ray_volume_hit(origin_frame: vec3f, dir: vec3f, t_max: f32, side: i32) -> RayVolumeHit',
         );
         expect(hit).toContain('field_march(');
         // O material: o índice da função `material` do corpo e o slot dos parâmetros.
@@ -178,7 +178,7 @@ describe('FluidField (spec 033, R11)', () => {
         expect(graph).not.toContain('ray_hit_material(');
         const transmittance = composeWgsl(modules[2]!).spec.source;
         expect(transmittance).toContain(
-            'fn ray_volume_transmittance(origin: vec3f, dir: vec3f, t_max: f32, time: f32) -> vec3f',
+            'fn ray_volume_transmittance(origin_frame: vec3f, dir: vec3f, t_max: f32, time: f32) -> vec3f',
         );
         expect(transmittance).toContain(
             'closure_extinction(ray_volume_surface_closure(at, field_surface(at), time))',
@@ -189,25 +189,25 @@ describe('FluidField (spec 033, R11)', () => {
         // A água nos sólidos: a película livre e a saturação dos poros no ponto da superfície (spec 034).
         const wetness = composeWgsl(modules[3]!).spec.source;
         expect(wetness).toContain('fn scene_wetness(p: vec3f, n: vec3f, footprint: f32) -> vec2f');
-        expect(wetness).toContain('return field_film_at(p, n, footprint);');
+        expect(wetness).toContain('return field_film_at(p + field_frame_offset(), n, footprint);');
         // A inclinação da película, que a refração lê no sólido (T066d).
         const slope = composeWgsl(modules[4]!).spec.source;
         expect(slope).toContain(
             'fn scene_wetness_slope(p: vec3f, n: vec3f, footprint: f32) -> vec4f',
         );
-        expect(slope).toContain('return field_film_slope(p, n, footprint);');
+        expect(slope).toContain('return field_film_slope(p + field_frame_offset(), n, footprint);');
         // A água correndo no ponto (o filete), que a refração não guarda entre quadros (T066d).
         const moving = composeWgsl(modules[5]!).spec.source;
         expect(moving).toContain(
             'fn scene_wetness_moving(p: vec3f, n: vec3f, footprint: f32) -> bool',
         );
-        expect(moving).toContain('return field_film_moving(p, n, footprint);');
+        expect(moving).toContain('return field_film_moving(p + field_frame_offset(), n, footprint);');
         // A caixa do campo, alvo dos fótons das cáusticas (spec 034, T067c).
-        expect(composeWgsl(modules[6]!).spec.source).toContain('return field_box();');
+        expect(composeWgsl(modules[6]!).spec.source).toContain('let b = field_box();');
         // Os raios que passam por algum bloco do campo (a emissão dos fótons só onde há água), sem amostrar φ.
         const occupied = composeWgsl(modules[7]!).spec.source;
         expect(occupied).toContain(
-            'fn ray_volume_occupied(origin: vec3f, dir: vec3f, t_max: f32) -> bool',
+            'fn ray_volume_occupied(origin_frame: vec3f, dir: vec3f, t_max: f32) -> bool',
         );
         expect(occupied).toContain('if (field_find(b) != NONE) { return true; }');
         // A luz das fontes que atravessa a água em linha reta (as cáusticas a corrigem): Fresnel exato na primeira

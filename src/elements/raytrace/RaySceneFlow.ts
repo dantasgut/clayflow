@@ -51,6 +51,7 @@ import { LOBES } from '../material/pbr/lobes';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import { renderableRecord } from '../scene/Renderable';
 import { Transform } from '../scene/Transform';
+import { Camera } from '../scene/Camera';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
 import { RayScene, type RaySceneCapacity } from './RayScene';
 import {
@@ -97,6 +98,8 @@ const REBUILD_WAIT = REFIT_FRAMES + 1;
 export interface RaySceneSlots extends SlotMap {
     /** A estrutura da cena (sem ela o estágio não faz nada). */
     readonly scene: SingletonSlot<false>;
+    /** A câmera ativa, se houver: o referencial da hierarquia de cima (spec 044). Sem ela, a origem. */
+    readonly camera: SingletonSlot<true>;
     /** Tudo o que é desenhado: geometria, material e transformação, com o registro `Renderable` do forward. */
     readonly renderables: EntitiesSlot;
     /** Corpos de partículas desenhados como sprites: esferas na estrutura (a posição lida do pool do corpo). */
@@ -394,6 +397,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
             scene: slot.singleton(RayScene.schema),
+            camera: slot.singleton(Camera.schema, { optional: true }),
             renderables: slot.entities({
                 all: [Geometry, Material, Transform],
                 record: renderableRecord,
@@ -465,6 +469,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
+                        this.hasCamera = c.bound.slots.camera !== undefined;
                         this.prepare(c.bound.slots.scene.resource as RayScene);
                     },
                 },
@@ -556,7 +561,14 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         // afrouxam as caixas); nos outros, só as caixas são reajustadas.
         const rebuild = this.tlasStale;
         frame.compute('RaySceneFlow.tlas', (pass) => {
-            this.run(pass, shared.instances, offset, n);
+            const camera = this.instancesCamera;
+            const instances =
+                this.hasCamera
+                && camera !== undefined
+                && this.work.work.pipelines.compute(camera) !== undefined
+                    ? camera
+                    : shared.instances;
+            this.run(pass, instances, offset, n);
             if (rebuild)
                 this.recordHierarchy(frame, pass, shared, scratch, offset, n, n, TLAS_KEY_BITS);
             this.run(pass, shared.clear, offset, n - 1);
@@ -1313,12 +1325,27 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     [B.counters, scratch.counters],
                     [B.boxes, scratch.boxes],
                 ]),
-                instances: kernel('instances', rayInstances, 'ray_instances_main', [
+                instances: kernel('instances', rayInstances.origin, 'ray_instances_main', [
                     [B.instanceSources, scratch.sources],
                     [B.aabbs, scratch.aabbs],
                     [B.bounds, scratch.bounds],
                 ]),
             };
+            // Com a câmera ativa, a hierarquia de cima no referencial dela (spec 044): o kernel só nasce com uma câmera
+            // na cena (sem ela, o uniform da câmera ativa não existe e o kernel esperaria para sempre).
+            this.makeInstancesCamera = () =>
+                kernel('instances_camera', rayInstances.camera, 'ray_instances_main', [
+                    [B.instanceSources, scratch.sources],
+                    [B.aabbs, scratch.aabbs],
+                    [B.bounds, scratch.bounds],
+                ]);
+        }
+        if (
+            this.hasCamera
+            && this.instancesCamera === undefined
+            && this.makeInstancesCamera !== undefined
+        ) {
+            this.instancesCamera = this.makeInstancesCamera();
         }
         for (const b of this.order) {
             if (b.kind === KIND_SPHERES) this.ensureGatherSpheres(b, build);
@@ -1518,6 +1545,16 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             s.instances,
         ])
             this.work.work.pipelines.release(k);
+        if (this.instancesCamera !== undefined)
+            this.work.work.pipelines.release(this.instancesCamera);
+        this.instancesCamera = undefined;
+        this.makeInstancesCamera = undefined;
         this.shared = undefined;
     }
+
+    /** Há câmera ativa na cena (o slot dela, no `framePrepare`). */
+    private hasCamera = false;
+    /** O kernel das instâncias no referencial da câmera, quando ela existe. */
+    private instancesCamera: string | undefined;
+    private makeInstancesCamera: (() => string) | undefined;
 }

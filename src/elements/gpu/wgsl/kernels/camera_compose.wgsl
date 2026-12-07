@@ -30,6 +30,11 @@ fn camera_compose_main(
     world[3] = vec4f(0.0, 0.0, 0.0, 1.0);
     camera_publish(r.cameraSlot, p.cut, camera_view(world), projection, block, origin);
     camera_publish_absolute(r.cameraSlot);
+    // O referencial do quadro é o da câmera ativa (spec 044).
+    if (r.cameraSlot == active_camera.slot) {
+        let m = camera_matrices[r.cameraSlot];
+        frame_reference[0] = FrameReference(m.block, m.origin, m.motion);
+    }
 }
 
 /** `m · T(d)`: a matriz `m` aplicada a pontos dados num referencial deslocado de `d`. */

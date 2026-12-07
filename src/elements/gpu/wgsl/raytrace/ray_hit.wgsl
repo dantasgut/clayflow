@@ -24,8 +24,11 @@ fn ray_hit_surface(hit: RayHit, time: f32, width: f32) -> RayHitSurface {
     let inst = ray_instance_at(ray_scene_info.instanceFirst + hit.instance * RAY_INSTANCE_WORDS);
     let m = StandardMaterial(vec4f(inst.material0.rgb, 1.0), inst.material0.w, bitcast<f32>(inst.material1.x), 0.0, 0.0);
     let duv = select(0.0, width * ray_scene_uv_density(hit), width > 0.0);
+    // A posição de mundo absoluta para o material; a do quadro, a que a onda guarda (spec 044).
+    let reference = frame_reference[0];
+    let world = hit.position + block_absolute(reference.block.xyz, reference.origin.xyz);
     let s = SurfaceSample(
-        hit.position,
+        world,
         hit.normal,
         hit.uv,
         time,
@@ -37,9 +40,10 @@ fn ray_hit_surface(hit: RayHit, time: f32, width: f32) -> RayHitSurface {
         vec2f(0.0, duv),
         vec3f(0.0),
         vec3f(0.0),
+        world,
+        vec3f(0.0),
+        vec3f(0.0),
         hit.position,
-        vec3f(0.0),
-        vec3f(0.0),
     );
     return RayHitSurface(inst.ids.w & 0xFFFFu, inst.material1.y, s, m);
 }

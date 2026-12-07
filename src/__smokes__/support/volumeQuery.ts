@@ -1,7 +1,16 @@
 // Consulta de raios aos volumes atravessados por raios (spec 033 R11, spec 034 T065e): um estágio que lança raios pelo
 // ponto `ray_volume_hit` composto pela C2 com as contribuições da cena (o campo dos fluidos) — a superfície que os
 // estágios que traçam raios veem, refinada como eles a veem. Comum aos smokes `fluidField` e `refraction`.
-import { Flow, FluidField, rayVolumeHitReady, slot, wgslModule, wgslResource } from 'clayflow/web';
+import {
+    Camera,
+    Flow,
+    FluidField,
+    rayVolumeHitReady,
+    slot,
+    Transform,
+    wgslModule,
+    wgslResource,
+} from 'clayflow/web';
 import type {
     Application,
     BoundFlow,
@@ -121,6 +130,18 @@ async function readSpec(
  * material no contribuinte, 0, a normal xyz, 0). Os quadros da espera têm duração 0 (a simulação não avança). Sem acerto nenhum depois
  * de `attempts` tentativas (o pipeline recomposto com a contribuição do campo não ficou pronto), devolve os zeros.
  */
+/** A posição da primeira câmera da cena (a ativa); sem câmera, a origem. */
+export function cameraPosition(app: Application): Vec3 {
+    for (const id of app.world.queryBySchemaName(Camera.schema.name)) {
+        const t = app.world.resourcesOf(id).find((r) => r instanceof Transform) as
+            | Transform
+            | undefined;
+        const p = t?.data.position;
+        if (p !== undefined) return [p[0] ?? 0, p[1] ?? 0, p[2] ?? 0];
+    }
+    return [0, 0, 0];
+}
+
 export async function queryVolumeHits(
     app: Application,
     rays: readonly { readonly o: Vec3; readonly d: Vec3; readonly side?: -1 | 0 | 1 }[],
@@ -137,8 +158,14 @@ export async function queryVolumeHits(
     const raysBuf = storage('rays', count * 32);
     const hitsBuf = storage('hits', count * 32);
     const data = new Float32Array(count * 8);
+    // Os raios do ponto `ray_volume_hit` são do referencial do quadro (spec 044): a origem relativa à câmera ativa (a
+    // primeira da cena). O acerto devolve a distância e a normal, que não dependem do referencial.
+    const eye = cameraPosition(app);
     rays.forEach((ray, i) => {
-        data.set([...ray.o, ray.side ?? -1, ...ray.d, 0], i * 8);
+        data.set(
+            [ray.o[0] - eye[0], ray.o[1] - eye[1], ray.o[2] - eye[2], ray.side ?? -1, ...ray.d, 0],
+            i * 8,
+        );
     });
     app.core.write(raysBuf, data);
     const query = new VolumeQueryFlow(raysBuf, hitsBuf, count);

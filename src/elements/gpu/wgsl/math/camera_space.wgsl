@@ -57,6 +57,6 @@ fn pixel_footprint(slot: u32, size: vec2f, world: vec3f) -> f32 {
 // 044): no referencial da câmera (`position` 0), a posição absoluta dela; com as matrizes absolutas (`CameraAbsolute`,
 // as nuvens), 0. Para quem ainda calcula no mundo absoluto, até os índices inteiros da fase 6.
 fn camera_absolute_offset(slot: u32) -> vec3f {
-    let c = cameras[slot];
-    return block_absolute(c.block.xyz, c.origin.xyz) - c.position.xyz;
+    // Só os campos (a arena lê cada um pelo acessor dele, sem montar o registro inteiro).
+    return block_absolute(cameras[slot].block.xyz, cameras[slot].origin.xyz) - cameras[slot].position.xyz;
 }

@@ -108,3 +108,33 @@ absoluta pelo pool, no lugar de mexer em cada leitura delas), ambas pelas peças
 
 **A seguir**: os smokes do que a fase tocou (`transforms`, `rayScene`, `particles`, `lighting`, `antialiasing`, `clouds`,
 GI, `refraction`, `fog`); depois as fases 5 a 7.
+
+## 2026-12-07 — fases 3 e 4: a rodada de smokes (em andamento)
+
+**Feito**
+
+- As cenas sem câmera: o estado das luzes e as instâncias dos raios com duas variantes (a câmera ativa ou a origem),
+  escolhidas pelo slot opcional da câmera, como as matrizes de sombra. O referencial do quadro (`FrameReference`, um
+  elemento na arena da GPU): escrito pela composição da câmera, zerado sem câmera — lido por quem precisa dele sem
+  depender de haver câmera (os acertos dos raios, o campo dos fluidos).
+- A posição de mundo dos materiais (`SurfaceSample.world_position`) volta a ser a absoluta (a do quadro mais a posição
+  absoluta da câmera); a do quadro fica em `frame_position`, a que a onda dos acertos guarda (FR-012).
+- O campo dos fluidos fica no mundo absoluto (provisório até a fase 7): as contribuições dele à cena (os acertos de volume,
+  a película, a luz, a malha da refração) somam o referencial do quadro.
+- O recorte das partículas pela posição relativa; as leituras da câmera nos caminhos quentes por campo (a arena monta o
+  registro inteiro em `cameras[i]`).
+- Os smokes acompanham: o passo do pool das matrizes de mundo (`transforms`), a câmera no referencial dela
+  (`antialiasing`, `matrices`), os raios das consultas do campo relativos à câmera (`volumeQuery`, `fluidField`).
+
+**Medido**
+
+- Passam: `transforms`, `rayScene`, `particles`, `drawCulling`, `lighting` (`normal-scale`), GI `cornell`, `refraction`
+  (`sphere`, `fieldImmersed`), `sky`, `caustics`, `softSurface`, `fluidSurface`, `parametricSurfaces`, `antialiasing`,
+  `clouds` (o grupo com geometria), `trajectories`, `rigidContacts`, `wetting`. `fog`: tudo menos o tempo (1,33 ms; a
+  partida deu de 1,94 a 2,01 ms no mesmo estado no fechamento da 043 — pendência da 041). `antialiasing` `cost` oscila
+  (1,53; isolado 0,54 e 1,21 ms, limite 1,5).
+- Regravadas, com a diferença do arredondamento do referencial novo: `render-post-chromatic` (1 pixel de 1 nível),
+  `particles-mpm-fluid` (1 pixel), `parametricSurfaces` `curvatureMaterial` (o hash da imagem); cada uma conferida
+  determinística pelo `--record`.
+- **Falha aberta**: `fluidField` `edge` — a borda de trás da água tem realces soltos (100 % isolados; o critério é ≤ 5 %).
+  Olhado no quadro: chuvisco no reflexo rasante da borda de trás. A investigar.

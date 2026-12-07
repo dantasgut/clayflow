@@ -1,3 +1,5 @@
+import { frameReferenceResource } from '../scene/resources';
+import { positionBlock } from '../gpu/shaders/math';
 import { mediumPhase } from '../gpu/shaders/math';
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
 import type { ContributionPoint } from '../../scene/shaders/WgslPoint';
@@ -425,12 +427,22 @@ ${modules.map((_, k) => `        case ${k}u: { return ray_volume_surface_${k}(hi
  */
 export const rayVolumeMaterial = wgslModule({
     name: 'ray_volume_material',
-    requires: [rayVolumeTypes, rayVolumeSurfaceReady, materialPointTypes, closure],
+    requires: [
+        rayVolumeTypes,
+        rayVolumeSurfaceReady,
+        materialPointTypes,
+        closure,
+        positionBlock,
+        frameReferenceResource,
+    ],
     structs: [StandardMaterialSchema],
-    source: `/** A amostra de superfície no acerto de volume \`hit\` no tempo simulado \`time\`. */
+    source: `/** A amostra de superfície no acerto de volume \`hit\` no tempo simulado \`time\` (spec 044: a posição de mundo
+ * absoluta para o material, a do quadro para o motor). */
 fn ray_volume_sample(hit: RayVolumeHit, time: f32) -> SurfaceSample {
-    return SurfaceSample(hit.position, hit.normal, vec2f(0.0), time, vec3f(0.0), vec4f(0.0), vec3f(0.0), 0.0,
-        vec2f(0.0), vec2f(0.0), vec3f(0.0), vec3f(0.0), hit.position, vec3f(0.0), vec3f(0.0));
+    let reference = frame_reference[0];
+    let world = hit.position + block_absolute(reference.block.xyz, reference.origin.xyz);
+    return SurfaceSample(world, hit.normal, vec2f(0.0), time, vec3f(0.0), vec4f(0.0), vec3f(0.0), 0.0,
+        vec2f(0.0), vec2f(0.0), vec3f(0.0), vec3f(0.0), world, vec3f(0.0), vec3f(0.0), hit.position);
 }
 
 /** As constantes do material de um volume: as padrão do \`StandardMaterial\`. */

@@ -6,8 +6,9 @@
 // os pools de material. E se a instância se moveu desde o quadro anterior (a matriz de mundo nova contra a do próprio
 // registro, antes de sobrescrever; `material1.z`, spec 034): quem acumula o que os raios veem recomeça onde um caminho
 // tocou algo em movimento.
+// O referencial do quadro vem de `ray_reference` (a câmera ativa, ou a origem numa cena sem câmera; spec 044).
 // Requer: WORKGROUP_SIZE, NONE, ray_common, ray_reduce, build, ray_instance_sources, worlds, renderables, materials,
-// ray_bvh_out, ray_aabbs.
+// ray_bvh_out, ray_aabbs, ray_reference, position_block.
 
 /** Bit das instâncias com `StandardMaterial` (o registro aponta o pool dele). */
 const RAY_MATERIAL_STANDARD: u32 = 0x80000000u;
@@ -41,13 +42,13 @@ fn ray_instance_update(i: u32) -> array<vec3f, 2> {
     // No referencial da câmera ativa (spec 044): a matriz e a inversa pela diferença exata de blocos. As esferas (os
     // corpos de partículas) guardam posições de mundo em f32 absoluto até a âncora por domínio (fase 7): a matriz delas
     // é a translação pela posição absoluta da câmera.
-    let cam = cameras[active_camera.slot];
+    let reference = ray_reference();
     if (src.z != NONE) {
         let w = worlds[src.z];
-        world = world_relative(w.world, w.block, cam.block, cam.origin.xyz);
-        inverse = inverse_relative(world_inverses[src.z].inverse, w.block, cam.block, cam.origin.xyz);
+        world = world_relative(w.world, w.block, reference.block, reference.origin);
+        inverse = inverse_relative(world_inverses[src.z].inverse, w.block, reference.block, reference.origin);
     } else {
-        let anchor = block_absolute(cam.block.xyz, cam.origin.xyz);
+        let anchor = block_absolute(reference.block.xyz, reference.origin);
         world[3] = vec4f(-anchor, 1.0);
         inverse[3] = vec4f(anchor, 1.0);
     }
@@ -93,7 +94,7 @@ fn ray_instance_update(i: u32) -> array<vec3f, 2> {
     }
     // A translação guardada é a do referencial da câmera daquele quadro (spec 044): levada ao de agora pelo deslocamento
     // da câmera, com a folga do arredondamento da diferença — a câmera que anda não move as instâncias.
-    let before = bitcast<vec4f>(ray_bvh_out[w + 7u].word).xyz - cam.motion.xyz;
+    let before = bitcast<vec4f>(ray_bvh_out[w + 7u].word).xyz - reference.motion;
     moved = moved || distance(world[3].xyz, before) > 1.0e-5 * (1.0 + length(world[3].xyz));
     ray_store_matrix(w, inverse);
     ray_store_matrix(w + 4u, world);

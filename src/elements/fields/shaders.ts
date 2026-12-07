@@ -1,3 +1,5 @@
+import { frameReferenceResource } from '../scene/resources';
+import { positionBlock } from '../gpu/shaders/math';
 import { wgslModule } from '../../scene/shaders/WgslModule';
 import {
     wgslResource,
@@ -247,6 +249,19 @@ export const fieldResources = Object.freeze({
 const R = fieldResources;
 
 /** Constantes, chave e balde dos blocos, índices dos voxels. */
+/**
+ * O campo mora no mundo absoluto em f32 (spec 044, provisório até a âncora por domínio da fase 7): o que a cena passa
+ * (do referencial do quadro) chega a ele somando a posição absoluta da câmera ativa (`frame_reference`).
+ */
+export const fieldFrame = wgslModule({
+    name: 'field_frame',
+    requires: [positionBlock, frameReferenceResource],
+    source: `fn field_frame_offset() -> vec3f {
+    let r = frame_reference[0];
+    return block_absolute(r.block.xyz, r.origin.xyz);
+}`,
+});
+
 export const fieldCommon = wgslModule({
     name: 'field_common',
     source: fieldCommonSource,
@@ -589,8 +604,8 @@ export const fields = wgslModule({
 /** Contribuição do campo ao ponto `scene_wetness`: a película livre e a saturação dos poros no ponto do sólido. */
 export const fieldWetness = wgslModule({
     name: 'field_wetness',
-    source: 'fn scene_wetness(p: vec3f, n: vec3f, footprint: f32) -> vec2f {\n    return field_film_at(p, n, footprint);\n}',
-    requires: [fields],
+    source: 'fn scene_wetness(p: vec3f, n: vec3f, footprint: f32) -> vec2f {\n    return field_film_at(p + field_frame_offset(), n, footprint);\n}',
+    requires: [fieldFrame, fields],
 });
 
 /**
@@ -599,22 +614,22 @@ export const fieldWetness = wgslModule({
  */
 export const fieldWetnessSlope = wgslModule({
     name: 'field_wetness_slope',
-    source: 'fn scene_wetness_slope(p: vec3f, n: vec3f, footprint: f32) -> vec4f {\n    return field_film_slope(p, n, footprint);\n}',
-    requires: [fields],
+    source: 'fn scene_wetness_slope(p: vec3f, n: vec3f, footprint: f32) -> vec4f {\n    return field_film_slope(p + field_frame_offset(), n, footprint);\n}',
+    requires: [fieldFrame, fields],
 });
 
 /** Contribuição do campo ao ponto `scene_wetness_moving`: a película corre no ponto do sólido (o filete, T066d). */
 export const fieldWetnessMoving = wgslModule({
     name: 'field_wetness_moving',
-    source: 'fn scene_wetness_moving(p: vec3f, n: vec3f, footprint: f32) -> bool {\n    return field_film_moving(p, n, footprint);\n}',
-    requires: [fields],
+    source: 'fn scene_wetness_moving(p: vec3f, n: vec3f, footprint: f32) -> bool {\n    return field_film_moving(p + field_frame_offset(), n, footprint);\n}',
+    requires: [fieldFrame, fields],
 });
 
 /** Contribuição do campo ao ponto `ray_volume_hit`: o cruzamento com a superfície da água. */
 export const fieldRayHit = wgslModule({
     name: 'field_ray_hit',
     source: fieldRayHitSource,
-    requires: [rayVolumeTypes, fields],
+    requires: [fieldFrame, rayVolumeTypes, fields],
 });
 
 /** O material da água num acerto do campo: a função `material` do corpo (o grafo). */
@@ -653,7 +668,7 @@ export const fieldRaySurface = wgslModule({
 export const fieldRayTransmittance = wgslModule({
     name: 'field_ray_transmittance',
     source: fieldRayTransmittanceSource,
-    requires: [fields, rayVolumeTypes, rayVolumeMaterial, fieldSurface],
+    requires: [fieldFrame, fields, rayVolumeTypes, rayVolumeMaterial, fieldSurface],
 });
 
 /** Contribuição do campo ao ponto `ray_volume_begin`: o orçamento de passos da marcha renovado a cada raio. */
@@ -666,8 +681,8 @@ export const fieldRayBegin = wgslModule({
 /** Contribuição do campo ao ponto `ray_volume_bounds`: a caixa dele (spec 034, T067c: um alvo dos fótons). */
 export const fieldRayBounds = wgslModule({
     name: 'field_ray_bounds',
-    source: 'fn ray_volume_bounds() -> array<vec3f, 2> {\n    return field_box();\n}',
-    requires: [fields],
+    source: 'fn ray_volume_bounds() -> array<vec3f, 2> {\n    let b = field_box();\n    let off = field_frame_offset();\n    return array<vec3f, 2>(b[0] - off, b[1] - off);\n}',
+    requires: [fieldFrame, fields],
 });
 
 /**
@@ -677,7 +692,7 @@ export const fieldRayBounds = wgslModule({
 export const fieldRayOccupied = wgslModule({
     name: 'field_ray_occupied',
     source: fieldRayOccupiedSource,
-    requires: [fields],
+    requires: [fieldFrame, fields],
 });
 
 /**
@@ -741,15 +756,15 @@ const fieldLightThrough = wgslModule({
 /** Contribuição do campo ao ponto `light_transmission`: a luz pela água até o ponto. */
 export const fieldLightTransmission = wgslModule({
     name: 'field_light_transmission',
-    source: 'fn light_transmission(light: u32, p: vec3f) -> vec3f {\n    return field_light_through(light, p);\n}',
-    requires: [fieldLightThrough],
+    source: 'fn light_transmission(light: u32, p: vec3f) -> vec3f {\n    return field_light_through(light, p + field_frame_offset());\n}',
+    requires: [fieldFrame, fieldLightThrough],
 });
 
 /** Contribuição do campo ao ponto `ray_volume_light`: a mesma luz pela água (só a dos volumes). */
 export const fieldRayLight = wgslModule({
     name: 'field_ray_light',
-    source: 'fn ray_volume_light(light: u32, p: vec3f) -> vec3f {\n    return field_light_through(light, p);\n}',
-    requires: [fieldLightThrough],
+    source: 'fn ray_volume_light(light: u32, p: vec3f) -> vec3f {\n    return field_light_through(light, p + field_frame_offset());\n}',
+    requires: [fieldFrame, fieldLightThrough],
 });
 
 /**
@@ -758,7 +773,8 @@ export const fieldRayLight = wgslModule({
  */
 export const fieldRayScatter = wgslModule({
     name: 'field_ray_scatter',
-    source: `fn ray_volume_scatter(p: vec3f) -> RayVolumeScatter {
+    source: `fn ray_volume_scatter(p_frame: vec3f) -> RayVolumeScatter {
+    let p = p_frame + field_frame_offset();
     if (field_phi_at(p) >= 0.0) { return RayVolumeScatter(vec3f(0.0), 0.0, medium_phase_of_hg(0.0)); }
     let c = field_medium(field_body_at(p));
     let s = c.transmission_scatter;
@@ -766,7 +782,7 @@ export const fieldRayScatter = wgslModule({
     return RayVolumeScatter(s, (s.r + s.g + s.b) / max(e.r + e.g + e.b, 1e-12),
         medium_phase_of_hg(c.transmission_anisotropy));
 }`,
-    requires: [rayVolumeScatterTypes, fields, fieldSurface],
+    requires: [fieldFrame, rayVolumeScatterTypes, fields, fieldSurface],
 });
 
 /** Os canais temporais do campo (T060f; constituição VII): o nível e o volume, e a película nos sólidos. */

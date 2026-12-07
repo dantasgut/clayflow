@@ -7,6 +7,8 @@
 // Requer: nada.
 
 struct SurfaceSample {
+    // A posição de mundo absoluta (spec 044: em f32, a do referencial do quadro mais a posição absoluta da câmera —
+    // exata perto da origem; os índices inteiros dos padrões por posição vêm na fase 6). É a entrada dos materiais.
     world_position: vec3f,
     normal: vec3f,
     uv: vec2f,
@@ -33,4 +35,7 @@ struct SurfaceSample {
     object_position: vec3f,
     dodu: vec3f,
     dodv: vec3f,
+    // A posição no referencial do quadro (a câmera ativa, spec 044): a que o motor guarda para iluminar depois (a onda
+    // dos acertos).
+    frame_position: vec3f,
 }

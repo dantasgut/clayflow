@@ -78,7 +78,7 @@ fn refraction_wave_put(i: u32, hit: RayHit, time: f32, width: f32, payload: vec4
         return;
     }
     let s = ray_hit_surface(hit, time, width);
-    ray_wave_put_surface(i, s.index, s.slot, s.sample.world_position, s.sample.normal, s.sample.uv, time,
+    ray_wave_put_surface(i, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, time,
         s.sample.footprint, s.sample.duvdx.x, s.material, payload);
 }
 

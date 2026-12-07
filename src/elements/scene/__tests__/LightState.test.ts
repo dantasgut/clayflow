@@ -38,14 +38,16 @@ describe('LightState (spec 042, R10)', () => {
     it('cada luz guarda dois retratos (a folga fina e a larga) com o quadro da mudança na palavra 28 de cada um', () => {
         // Assert: o kernel e a leitura concordam no lugar do carimbo.
         expect(LIGHT_STATE_WORDS).toBe(64);
-        expect(lightStateKernel.source).toContain('const LIGHT_STATE_SNAPSHOT: u32 = 32u;');
-        expect(lightStateKernel.source).toContain('light_state_out[at + 28u] = stamp;');
+        expect(lightStateKernel.camera.source).toContain('const LIGHT_STATE_SNAPSHOT: u32 = 32u;');
+        expect(lightStateKernel.camera.source).toContain('light_state_out[at + 28u] = stamp;');
         expect(lightStateRead.source).toContain('i * LIGHT_STATE_WORDS + 28u]');
     });
 
     it('o primeiro retrato não é mudança: o carimbo fica zero enquanto a série não vale', () => {
-        expect(lightStateKernel.source).toContain('let stamp = select(frame + 1u, 0u, !valid);');
-        expect(lightStateKernel.source).toContain(
+        expect(lightStateKernel.camera.source).toContain(
+            'let stamp = select(frame + 1u, 0u, !valid);',
+        );
+        expect(lightStateKernel.camera.source).toContain(
             'if (valid && fine) { atomicStore(&light_state_fine, 1u); }',
         );
         expect(lightStateRead.source).toContain(
@@ -55,7 +57,7 @@ describe('LightState (spec 042, R10)', () => {
 
     it('todo laço do kernel tem teto: a contagem até LIGHT_LIMIT, o retrato e a lista das visíveis', () => {
         // Arrange
-        const loops = lightStateKernel.source.match(/for \(var [^)]*\)/g) ?? [];
+        const loops = lightStateKernel.camera.source.match(/for \(var [^)]*\)/g) ?? [];
 
         // Assert
         expect(loops).toEqual([
@@ -63,7 +65,7 @@ describe('LightState (spec 042, R10)', () => {
             'for (var i = lid; i < count; i += WORKGROUP_SIZE)',
             'for (var i = 0u; i < LIGHT_LIMIT; i++)',
         ]);
-        expect(lightStateKernel.source).toContain(
+        expect(lightStateKernel.camera.source).toContain(
             'let count = min(arrayLength(&light_sources), LIGHT_LIMIT);',
         );
     });

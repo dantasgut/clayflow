@@ -1300,6 +1300,21 @@ function maxDiff(a: readonly number[], b: readonly number[]): number {
     return a.reduce((m, v, k) => Math.max(m, Math.abs(v - b[k]!)), 0);
 }
 
+/** A vista no referencial da câmera (spec 044): a de `lookAtView` sem a translação — a câmera é a origem. */
+function relativeView(eye: readonly number[]): Mat4 {
+    const v = lookAtView(eye, TARGET).slice();
+    v[12] = 0;
+    v[13] = 0;
+    v[14] = 0;
+    return v as Mat4;
+}
+
+/** `m · T(d)`: a matriz para pontos dados num referencial deslocado de `d`. */
+function translated(m: readonly number[], d: readonly number[]): Mat4 {
+    const t = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, d[0]!, d[1]!, d[2]!, 1];
+    return mat4Mul(m as Mat4, t as Mat4);
+}
+
 async function matrices(): Promise<void> {
     const s = await scene('temporal');
     const fov = 0.8;
@@ -1313,7 +1328,7 @@ async function matrices(): Promise<void> {
         index: number,
         fresh: boolean,
     ): void => {
-        const view = lookAtView(eye, TARGET);
+        const view = relativeView(eye);
         const j = jitterAt(index);
         const shift = shiftOf(j);
         const checks: [string, number[], Mat4, number][] = [
@@ -1364,12 +1379,14 @@ async function matrices(): Promise<void> {
     s.app.step(1 / 60);
     const m1 = await readMatrices(s.app, s.camera);
     verify('movida', m1, eye1, 1, false);
+    // As do quadro anterior chegam levadas ao referencial de agora pelo deslocamento da câmera (spec 044).
+    const motion = eye1.map((v, k) => v - eye0[k]!);
     check(
-        maxDiff(m1.previous!, m0.unjittered!) === 0,
+        maxDiff(m1.previous!, translated(m0.unjittered!, motion)) <= TOL,
         'matrices: movida: a anterior não é a do quadro de antes',
     );
     check(
-        maxDiff(m1.previousView!, m0.view!) === 0,
+        maxDiff(m1.previousView!, translated(m0.view!, motion)) <= TOL,
         'matrices: movida: a vista anterior não é a do quadro de antes',
     );
     // Novo corte com a câmera em outro lugar: a sequência recomeça e a anterior é a atual.
@@ -1387,11 +1404,11 @@ async function matrices(): Promise<void> {
         `matrices: corte, câmera movida e novo corte — maior diferença da vista-projeção ${Math.max(
             maxDiff(
                 m0.viewProjection!,
-                mat4Mul(mat4Mul(shiftOf(jitterAt(0)), projection), lookAtView(eye0, TARGET)),
+                mat4Mul(mat4Mul(shiftOf(jitterAt(0)), projection), relativeView(eye0)),
             ),
             maxDiff(
                 m1.viewProjection!,
-                mat4Mul(mat4Mul(shiftOf(jitterAt(1)), projection), lookAtView(eye1, TARGET)),
+                mat4Mul(mat4Mul(shiftOf(jitterAt(1)), projection), relativeView(eye1)),
             ),
         ).toExponential(2)}; deslocamentos ${[m0, m1, m2]
             .map((m) =>

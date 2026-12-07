@@ -333,7 +333,9 @@ async function main(): Promise<void> {
         return entityIds.map((id) => {
             const slot = app.resources.poolSlotOf('WorldTransform', id);
             if (slot === undefined) throw new Error(`entidade ${id} sem slot`);
-            return all.slice(base + (slot * 112) / 4, base + (slot * 112) / 4 + 28);
+            // O passo do pool pelo schema (spec 044: o bloco da translação depois da matriz de normais).
+            const words = Transform.worldSchema.stride / 4;
+            return all.slice(base + slot * words, base + slot * words + 28);
         });
     };
 

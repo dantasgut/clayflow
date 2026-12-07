@@ -5,7 +5,8 @@
 // com a normal contra o raio.
 // Requer: fields, ray_volume_types, ray_volume_material, field_surface.
 
-fn ray_volume_transmittance(origin: vec3f, dir: vec3f, t_max: f32, time: f32) -> vec3f {
+fn ray_volume_transmittance(origin_frame: vec3f, dir: vec3f, t_max: f32, time: f32) -> vec3f {
+    let origin = origin_frame + field_frame_offset();
     let span = field_clip(origin, dir, 0.0, t_max);
     if (span.x >= span.y) { return vec3f(1.0); }
     var transmittance = vec3f(1.0);

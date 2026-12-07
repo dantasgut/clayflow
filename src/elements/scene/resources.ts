@@ -89,6 +89,21 @@ export const cameraAbsoluteWriteResource = poolArenaWriter({
     schema: Camera.absoluteSchema,
 });
 
+/** O referencial do quadro (pool `FrameReference`, arena da GPU; spec 044), leitura: `frame_reference[0]`. */
+export const frameReferenceResource = poolArenaReader({
+    name: 'frame_reference',
+    pool: Camera.frameReferenceSchema.name,
+    schema: Camera.frameReferenceSchema,
+    arena: 'gpu',
+});
+
+/** O referencial do quadro, escrita (o estágio da câmera). */
+export const frameReferenceWriteResource = poolArenaWriter({
+    name: 'frame_reference',
+    pool: Camera.frameReferenceSchema.name,
+    schema: Camera.frameReferenceSchema,
+});
+
 /** Matrizes das câmeras (pool `CameraMatrices`, arena da GPU), leitura no desenho. */
 export const camerasResource = poolArenaReader({
     name: 'cameras',

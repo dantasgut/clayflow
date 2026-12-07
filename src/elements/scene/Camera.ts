@@ -139,6 +139,17 @@ export class Camera extends Entity<CameraData> implements Resource {
     });
 
     /**
+     * O referencial do quadro (pool `FrameReference`, um elemento, na GPU; spec 044): o bloco, a parte local e o
+     * deslocamento da câmera ativa, escritos pelo estágio da câmera. Existe também sem câmera (zerado: a origem do mundo)
+     * — quem precisa do referencial sem depender de haver câmera o lê aqui (`frame_reference[0]`).
+     */
+    static readonly frameReferenceSchema = new StructSchema('FrameReference', {
+        block: FieldType.vec4i,
+        origin: FieldType.vec4f,
+        motion: FieldType.vec4f,
+    });
+
+    /**
      * As mesmas matrizes no referencial absoluto em f32 (pool `CameraAbsolute`, mesmo slot; spec 044), escritas junto pelo
      * estágio da câmera: a posição absoluta da câmera e as matrizes com a translação dela. Para quem ainda calcula no mundo
      * absoluto — as nuvens, presas à casca do planeta — até os índices inteiros da fase 6: um pipeline as liga no lugar de

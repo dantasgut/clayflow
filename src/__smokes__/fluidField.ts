@@ -114,7 +114,7 @@ import {
 } from './support/waterScene';
 import { lumaSrgb8 } from './support/images';
 import { lcg } from './support/random';
-import { queryRays, queryVolumeHits } from './support/volumeQuery';
+import { cameraPosition, queryRays, queryVolumeHits } from './support/volumeQuery';
 import { materialGraph } from './support/materialScenes';
 
 /** Espaçamento das cenas paradas (sem a simulação). */
@@ -1411,8 +1411,10 @@ async function caseClosure(): Promise<void> {
     const raysBuf = storage('rays', count * 32);
     const outBuf = storage('out', count * 128);
     const data = new Float32Array(count * 8);
+    // Os pontos dos volumes são do referencial do quadro (spec 044): a origem relativa à câmera ativa.
+    const eye = cameraPosition(s.app);
     rays.forEach((ray, i) => {
-        data.set([...ray.o, 0, ...ray.d, 0], i * 8);
+        data.set([ray.o[0] - eye[0], ray.o[1] - eye[1], ray.o[2] - eye[2], 0, ...ray.d, 0], i * 8);
     });
     s.app.core.write(raysBuf, data);
     const query = new ClosureQueryFlow(s.app.core, s.app.resources, raysBuf, outBuf, count);

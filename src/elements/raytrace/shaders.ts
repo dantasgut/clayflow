@@ -1,4 +1,5 @@
-import { wgslModule } from '../../scene/shaders/WgslModule';
+import { frameReferenceResource } from '../scene/resources';
+import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
 import {
     wgslResource,
     type WgslResource,
@@ -264,35 +265,76 @@ export const rayReorder = wgslModule({
 });
 
 /** Instâncias da hierarquia de cima. */
-export const rayInstances = wgslModule({
-    name: 'ray_build_instances',
-    source: rayInstancesSource,
-    requires: [
-        positionBlock,
-        camerasResource,
-        activeCameraResource,
-        WORKGROUP_SIZE.module,
-        NONE.module,
-        rayCommon,
-        rayReduce,
-        xformAffine,
-        B.build,
-        worldInversesResource,
-        B.instanceSources,
-        worldsResource,
-        renderablesResource,
-        standardMaterialsResource,
-        B.bvhOut,
-        B.aabbs,
-    ],
-    structs: [RenderableSchema, StandardMaterialSchema],
+const rayInstancesWith = (reference: WgslModule): WgslModule =>
+    wgslModule({
+        name: 'ray_build_instances',
+        source: rayInstancesSource,
+        requires: [
+            positionBlock,
+            reference,
+            WORKGROUP_SIZE.module,
+            NONE.module,
+            rayCommon,
+            rayReduce,
+            xformAffine,
+            B.build,
+            worldInversesResource,
+            B.instanceSources,
+            worldsResource,
+            renderablesResource,
+            standardMaterialsResource,
+            B.bvhOut,
+            B.aabbs,
+        ],
+        structs: [RenderableSchema, StandardMaterialSchema],
+    });
+
+const RAY_REFERENCE_STRUCT = `struct RayReference {
+    block: vec4i,
+    origin: vec3f,
+    motion: vec3f,
+}`;
+
+/** O referencial do quadro da estrutura de raios (spec 044): a câmera ativa. */
+const rayCameraReference = wgslModule({
+    name: 'ray_reference',
+    requires: [camerasResource, activeCameraResource],
+    source: `${RAY_REFERENCE_STRUCT}
+
+fn ray_reference() -> RayReference {
+    let c = cameras[active_camera.slot];
+    return RayReference(c.block, c.origin.xyz, c.motion.xyz);
+}`,
+});
+
+/** O referencial numa cena sem câmera: a origem do mundo. */
+const rayOriginReference = wgslModule({
+    name: 'ray_reference',
+    source: `${RAY_REFERENCE_STRUCT}
+
+fn ray_reference() -> RayReference {
+    return RayReference(vec4i(0), vec3f(0.0), vec3f(0.0));
+}`,
+});
+
+/** As instâncias da hierarquia de cima, com a câmera ativa (`camera`) ou sem câmera (`origin`). */
+export const rayInstances = Object.freeze({
+    camera: rayInstancesWith(rayCameraReference),
+    origin: rayInstancesWith(rayOriginReference),
 });
 
 /** `ray_hit_surface(hit, time, width)`: a referência do material no ponto atingido (avaliado fora, na onda). */
 export const rayHit = wgslModule({
     name: 'ray_hit',
     source: rayHitSource,
-    requires: [rayScene, rayInstanceRead, materialPointTypes, closure],
+    requires: [
+        positionBlock,
+        frameReferenceResource,
+        rayScene,
+        rayInstanceRead,
+        materialPointTypes,
+        closure,
+    ],
     structs: [StandardMaterialSchema],
 });
 

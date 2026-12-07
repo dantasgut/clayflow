@@ -21,7 +21,9 @@ const PC_DC_BUILD: u32 = 1u;
 
 fn compact_keep(i: u32) -> bool {
     if ((pc_body[PC_FLAGS] & PC_KEEP_ALL) != 0u) { return true; }
-    let center = particles[(pc_body[PC_FIRST] + i) * pc_body[PC_STRIDE] + pc_body[PC_POS]].xyz;
+    // As partículas em f32 absoluto até a âncora por domínio (spec 044, fase 7): no referencial da câmera.
+    let center = particles[(pc_body[PC_FIRST] + i) * pc_body[PC_STRIDE] + pc_body[PC_POS]].xyz
+        - block_absolute(cameras[active_camera.slot].block.xyz, cameras[active_camera.slot].origin.xyz);
     // Posição não finita (explosão numérica): o sprite não seria desenhado.
     if (!all(abs(center) < vec3f(1e30))) { return false; }
     let e = vec3f(materials[pc_body[PC_MATERIAL]].radius);

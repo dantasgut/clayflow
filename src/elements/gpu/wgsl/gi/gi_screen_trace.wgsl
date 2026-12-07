@@ -130,7 +130,7 @@ fn gi_screen_hit_put(w: u32, n0: vec3f, origin: vec3f, dir: vec3f, hit: RayHit, 
         return;
     }
     let s = ray_hit_surface(hit, gi.extra.w, 0.0);
-    ray_wave_put_surface(w, s.index, s.slot, s.sample.world_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
+    ray_wave_put_surface(w, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
         0.0, s.material, vec4f(through, hit.t));
     // A direção do raio para a luz direta no acerto (`gi_wave_direct_main`).
     ray_wave_tag(w, pack2x16snorm(oct_encode(dir)));

@@ -9,7 +9,8 @@
 // Produz também a luz do quadro (spec 044): o pool `lights` (`LightFrame`) é o dado da aplicação (`light_sources`) com
 // a posição no referencial da câmera ativa, pela diferença exata de blocos — o que quem ilumina lê. Os retratos guardam
 // a posição absoluta (aproximada em f32 longe da origem: a mesma luz parada dá o mesmo valor, e não há mudança).
-// Requer: WORKGROUP_SIZE, PI, lights (escrita), light_sources, cameras, active_camera, position_block, LIGHT_LIMIT,
+// O referencial do quadro vem de `light_state_reference` (a câmera ativa, ou a origem numa cena sem câmera).
+// Requer: WORKGROUP_SIZE, PI, lights (escrita), light_sources, light_state_reference, position_block, LIGHT_LIMIT,
 // light_source, light_state_params, light_state_out, light_state_previous, LIGHT_STATE_HEADER, LIGHT_STATE_VISIBLE,
 // LIGHT_STATE_WORDS.
 
@@ -103,7 +104,7 @@ fn light_state_main(@builtin(local_invocation_index) lid: u32) {
     // Todos os slots do pool (os livres ficam zerados, `clearOnRelease`: iguais ao retrato, sem área): a contagem não
     // passa pela CPU.
     let count = min(arrayLength(&light_sources), LIGHT_LIMIT);
-    let cam = cameras[active_camera.slot];
+    let reference = light_state_reference();
     let valid = light_state_previous[2] == 1u;
     let before = light_state_previous[1];
     let frame = light_state_previous[0] + 1u;
@@ -117,7 +118,7 @@ fn light_state_main(@builtin(local_invocation_index) lid: u32) {
     for (var i = lid; i < count; i += WORKGROUP_SIZE) {
         let s = light_sources[i];
         // A luz do quadro: a posição no referencial da câmera ativa.
-        lights[i] = light_state_light(s, relative_point(s.block.xyz, s.position.xyz, cam.block.xyz, cam.origin.xyz));
+        lights[i] = light_state_light(s, relative_point(s.block.xyz, s.position.xyz, reference.block, reference.origin));
         // Os retratos pela posição absoluta.
         let l = light_state_light(s, block_absolute(s.block.xyz, s.position.xyz));
         let at = light_state_at(i);

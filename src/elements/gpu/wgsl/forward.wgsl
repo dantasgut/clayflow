@@ -156,7 +156,7 @@ fn forward_surface(in: VsOut, front: bool) -> ForwardSurface {
     ) * m_inv, smooth_ok);
     // Fechamento pelo ponto `material` (spec 009/011; pronto: o das constantes do material).
     let sample = SurfaceSample(
-        in.world_position,
+        in.world_position + camera_absolute_offset(active_camera.slot),
         n,
         in.uv,
         time.simulated,
@@ -171,6 +171,7 @@ fn forward_surface(in: VsOut, front: bool) -> ForwardSurface {
         in.object_position,
         dodu,
         dodv,
+        in.world_position,
     );
     // A água no ponto, a película e a dos poros (ponto de cena `scene_wetness`, spec 034; seca, nada muda).
     let c = closure_specular_aa(

@@ -20,6 +20,7 @@ import {
 import {
     activeCameraResource,
     cameraAbsoluteWriteResource,
+    frameReferenceWriteResource,
     cameraMatricesWriteResource,
     cameraParamsResource,
     camerasResource,
@@ -311,6 +312,8 @@ export const cameraCompose = wgslModule({
     name: 'camera_compose',
     source: cameraComposeSource,
     requires: [
+        frameReferenceWriteResource,
+        activeCameraResource,
         cameraAbsolute,
         camera,
         sampling,
@@ -325,6 +328,7 @@ export const cameraCompose = wgslModule({
         cameraResources.compose,
     ],
     structs: [
+        Camera.frameReferenceSchema,
         Camera.schema,
         Camera.matricesSchema,
         Transform.worldSchema,

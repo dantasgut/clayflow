@@ -114,6 +114,7 @@ export const forward = wgslModule({
     name: 'forward',
     source: forwardSource,
     requires: [
+        cameraSpace,
         positionBlock,
         activeCameraResource,
         camera,

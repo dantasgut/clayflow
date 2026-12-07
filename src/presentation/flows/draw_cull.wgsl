@@ -107,9 +107,10 @@ fn dc_instance(s: u32, g: u32) -> DcInstance {
     if (any(lo > hi)) { return out; }
     let r = renderables[instances[s].renderable];
     let w = worlds[r.transformSlot];
-    let cam = cameras[active_camera.slot];
-    // A caixa no referencial da câmera (spec 044), o da vista-projeção.
-    let box = dc_world_box(world_relative(w.world, w.block, cam.block, cam.origin.xyz), lo, hi);
+    // A caixa no referencial da câmera (spec 044), o da vista-projeção (só os campos da câmera).
+    let model = world_relative(w.world, w.block, cameras[active_camera.slot].block,
+        cameras[active_camera.slot].origin.xyz);
+    let box = dc_world_box(model, lo, hi);
     out.center = box[0];
     out.extent = box[1];
     out.cull = true;

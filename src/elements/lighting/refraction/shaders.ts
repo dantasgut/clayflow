@@ -708,6 +708,7 @@ function volumeMeshModule(multisampled: boolean): WgslModule {
         name: multisampled ? 'refraction_volume_mesh_ms' : 'refraction_volume_mesh',
         source: refractionVolumeMeshSource,
         requires: [
+        positionBlock,
             activeCameraResource,
             refractionParamsResource,
             camerasResource,
