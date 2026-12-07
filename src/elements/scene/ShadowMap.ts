@@ -209,6 +209,12 @@ export class ShadowMap extends Entity<ShadowMapData> implements Resource {
          * relativa à câmera e muda quando a câmera anda.
          */
         sourceOrigin: FieldType.vec4f,
+        /**
+         * A âncora das páginas da luz direcional (spec 044): um bloco perto da câmera, que só muda quando ela se afasta
+         * mais de `SHADOW_ANCHOR_REACH` blocos. O espaço da luz é o giro da posição relativa a ele — números pequenos a
+         * qualquer distância da origem; trocá-lo recomeça o cache das páginas.
+         */
+        anchorBlock: FieldType.vec4i,
     });
 
     state: ResourceState = ResourceState.Uninitialized;

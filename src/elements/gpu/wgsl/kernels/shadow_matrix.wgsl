@@ -24,6 +24,12 @@
 const SHADOW_CACHE_TURN: f32 = 1.0e-4;
 
 /**
+ * Blocos que a câmera pode se afastar da âncora das páginas da luz direcional antes de ela mudar (spec 044): a troca
+ * recomeça o cache, então ela é rara (a cada ~4 km de viagem); dentro disso, o espaço da luz tem números de poucos km.
+ */
+const SHADOW_ANCHOR_REACH: i32 = 4;
+
+/**
  * A posição da sequência da amostra no quadro (spec 034): xy = a rotação do padrão 3×3 da penumbra (cosseno, seno; até
  * um quarto de volta, a simetria da grade), zw = o deslocamento da grade do mapa em texels (cada eixo em [−½, ½)).
  * Halton (11; 5, 7) a partir do índice 1, pelo quadro do relógio da cena. Sem sequência (`shadow_params.sequence` 0),
@@ -53,7 +59,6 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     let r = shadow_records[shadow_list[shadow_params.first + i].record];
     let map = shadow_maps[r.shadowSlot];
     let emitter = lights[r.lightSlot];
-    let anchor = block_absolute(ref_block.xyz, ref_origin);
     let source = light_sources[r.lightSlot];
     let source_origin = block_absolute(source.block.xyz, source.position.xyz);
     if (emitter.castShadow == 0u || map.view >= light_view_atlas_params.views) {
@@ -91,12 +96,20 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     // Enquanto o cache vale, o referencial é o das páginas dele: as páginas, os retângulos das instâncias e a leitura da
     // imagem no mesmo plano da luz (com o da direção de agora, cada quadro abaixo do limiar moveria todos os retângulos
     // e sujaria todas as páginas, lidas num plano que não é o do desenho delas).
-    let dir = select(light, previous.cacheDirection.xyz, same);
+    // A âncora das páginas: a do quadro anterior enquanto a câmera não se afasta dela mais que o alcance; senão, o bloco
+    // da câmera (e o cache recomeça).
+    let held = previous.anchorBlock.xyz;
+    let near_anchor = all(abs(ref_block.xyz - held) <= vec3i(SHADOW_ANCHOR_REACH));
+    let anchor_block = select(ref_block.xyz, held, same && near_anchor);
+    let keep = same && near_anchor;
+    // A câmera em relação ao canto do bloco da âncora: a diferença exata, poucos km.
+    let anchor = relative_point(ref_block.xyz, ref_origin, anchor_block, vec3f(0.0));
+    let dir = select(light, previous.cacheDirection.xyz, keep);
     let up = select(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(dir.y) > 0.99);
     let x = normalize(cross(up, dir));
     let y = cross(dir, x);
-    // Mundo → luz: as linhas são x, y e a direção (rotação; a âncora das páginas é a origem do mundo). Os pontos chegam
-    // relativos à câmera (spec 044): a translação leva-os à posição absoluta dela antes de girar.
+    // Mundo → luz: as linhas são x, y e a direção (rotação). Os pontos chegam relativos à câmera (spec 044): a translação
+    // leva-os ao canto do bloco da âncora antes de girar — as páginas ficam presas a ele.
     var view = mat4x4f(
         vec4f(x.x, y.x, dir.x, 0.0),
         vec4f(x.y, y.y, dir.y, 0.0),
@@ -111,7 +124,8 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     m.lightView = view;
     m.viewProjection = view_projection;
     m.camera = vec4f(camera, f32(levels));
-    m.direction = vec4f(dir, select(1.0, 0.0, same));
+    m.direction = vec4f(dir, select(1.0, 0.0, keep));
+    m.anchorBlock = vec4i(anchor_block, 0);
     m.cacheDirection = vec4f(dir, 0.0);
     let seq = shadow_matrix_sample();
     m.kernelRotation = seq.xy;

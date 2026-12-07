@@ -169,3 +169,20 @@ flutuante. Escrito em `research.md`.
 **Medido**: `caustics` e `fluidSurface` passam; os da fase 4 seguem valendo.
 
 **A seguir**: fase 6, os índices absolutos (inteiros e âncoras, R4 revisto).
+
+## 2026-12-07 — fase 6: as páginas da sombra presas a uma âncora de bloco
+
+**Feito**
+
+- A luz direcional prende as páginas a um bloco perto da câmera (`ShadowMatrix.anchorBlock`), que só muda quando a
+  câmera se afasta mais de 4 blocos (a troca recomeça o cache, ~a cada 4 km de viagem). O espaço da luz é o giro da
+  posição relativa ao canto dele: números de poucos km a qualquer distância da origem (R4 revisto).
+
+**Medido**
+
+- `farOrigin` `imagem`: com as sombras, a 10^6 m e a 10^7 m, 0 pixels além da tolerância (98 e 108 pixels diferentes, até
+  8 níveis; antes, 13 811 e 16 976). `travessia` a 10^7 m: 0 pixels além da tolerância em todos os quadros.
+- `render` passa. `lighting` `rect-travel` oscila entre rodadas (pixels a mais de 25 %: 0,0008 %, 0 % e 0,075 %; limite
+  0,05 %); a média, 0,56–0,60 %, é a da 042. A conferir contra a cópia da partida no fechamento.
+
+**A seguir**: a luz rebatida e o ruído (fase 6), depois a física (fase 7).
