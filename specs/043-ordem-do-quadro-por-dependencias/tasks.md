@@ -265,8 +265,9 @@ montagem.
       (SC-003); registrar em `baseline.md`
 - [ ] T063 [GPU] As medidas contra as da T003: o tempo de CPU da gravação e o de GPU por quadro (SC-007, SC-008), a
       memória dos alvos (SC-009)
-- [ ] T064 Os portões: `npx vitest run`, `npm run lint`, `npm run format:check`, `npm run check:circular`,
-      `npm run check:dead`, `npm run doc:coverage`, `npm run build:lib`
+- [x] T064 Os portões: `npx vitest run`, `npm run lint`, `npm run format:check`, `npm run check:circular`,
+      `npm run check:dead`, `npm run doc:coverage`, `npm run build:lib`. **2026-12-07**: todos passam (338 arquivos de
+      teste, 2606 testes, 1 ignorado; lint com 0 erros)
 - [ ] T065 Ponto de controle final em `checkpoints.md`; registro, envio e o pedido de integração com as tarefas
       abertas
 

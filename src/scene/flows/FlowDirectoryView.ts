@@ -37,32 +37,41 @@ export function watchDirectory(
     directory: ResourceDirectory,
     onAccess: (access: DirectoryAccess) => void,
 ): ResourceDirectory {
-    // Cada método é embrulhado uma vez: os pedidos de um `dispatch` não criam função nova a cada quadro.
-    const wrapped = new Map<string, unknown>();
-    return new Proxy(directory, {
-        get(target, property): unknown {
-            // Lido no diretório de verdade (não na vista): um acessor dele pode depender de campos privados.
-            const value: unknown = Reflect.get(target, property, target);
-            if (typeof property !== 'string' || typeof value !== 'function') return value;
-            const known = wrapped.get(property);
-            if (known !== undefined) return known;
-            const method = value as (...args: unknown[]) => unknown;
-            let wrapper: unknown;
-            if (BY_DESCRIPTOR.has(property)) {
-                wrapper = (resource: Resource, descId: string, ...rest: unknown[]): unknown => {
-                    onAccess({ resource, descId });
-                    return method.call(target, resource, descId, ...rest);
-                };
-            } else if (BY_POOL.has(property)) {
-                wrapper = (poolKey: string, ...rest: unknown[]): unknown => {
-                    onAccess({ poolKey });
-                    return method.call(target, poolKey, ...rest);
-                };
+    // Montada uma vez, com cada método já embrulhado: o pedido de um `dispatch` é uma chamada comum, sem nada criado
+    // nem procurado a cada quadro.
+    const view: Record<string, unknown> = {};
+    const target = directory as unknown as Record<string, unknown>;
+    const seen = new Set<string>();
+    for (
+        let proto: object | null = directory;
+        proto !== null && proto !== Object.prototype;
+        proto = Object.getPrototypeOf(proto) as object | null
+    ) {
+        for (const property of Object.getOwnPropertyNames(proto)) {
+            if (property === 'constructor' || seen.has(property)) continue;
+            seen.add(property);
+            const descriptor = Object.getOwnPropertyDescriptor(proto, property)!;
+            if (typeof descriptor.value === 'function') {
+                const method = descriptor.value as (...args: unknown[]) => unknown;
+                view[property] = BY_DESCRIPTOR.has(property)
+                    ? (resource: Resource, descId: string, ...rest: unknown[]): unknown => {
+                          onAccess({ resource, descId });
+                          return method.call(directory, resource, descId, ...rest);
+                      }
+                    : BY_POOL.has(property)
+                      ? (poolKey: string, ...rest: unknown[]): unknown => {
+                            onAccess({ poolKey });
+                            return method.call(directory, poolKey, ...rest);
+                        }
+                      : method.bind(directory);
             } else {
-                wrapper = method.bind(target);
+                // Campo ou acessor: lido no diretório de verdade, que pode depender de campos privados.
+                Object.defineProperty(view, property, {
+                    get: () => target[property],
+                    enumerable: descriptor.enumerable ?? false,
+                });
             }
-            wrapped.set(property, wrapper);
-            return wrapper;
-        },
-    });
+        }
+    }
+    return view as unknown as ResourceDirectory;
 }

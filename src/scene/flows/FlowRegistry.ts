@@ -582,8 +582,11 @@ export class FlowRegistry {
 
     /** O rótulo de fase de um estágio instanciado. */
     phaseOf(flow: Flow): Phase | undefined {
-        return this.registrations.find((r) => r.flow === flow)?.options.phase;
+        return this.phases.get(flow);
     }
+
+    /** O rótulo de fase de cada estágio instanciado, guardado quando ele nasce (consultado a cada quadro). */
+    private readonly phases = new Map<Flow, Phase>();
 
     /** Todos os estágios instanciados: os do quadro na ordem dele, depois os que ainda não estão prontos. */
     *allFlows(): IterableIterator<Flow> {
@@ -799,6 +802,7 @@ export class FlowRegistry {
         });
         watched.flow = flow;
         reg.flow = flow;
+        this.phases.set(flow, reg.options.phase);
         host.allocator.ensureFlowAllocated(flow, reg.options);
     }
 
@@ -806,6 +810,7 @@ export class FlowRegistry {
         if (reg.flow === undefined) return;
         const flow = reg.flow;
         reg.flow = undefined;
+        this.phases.delete(flow);
         this.readyAt.delete(flow);
         this.frameDirty = true;
         this.host?.allocator.releaseFlow(flow);

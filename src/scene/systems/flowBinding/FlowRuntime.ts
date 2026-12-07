@@ -445,9 +445,13 @@ export class FlowRuntime {
      * quando o conjunto de entidades de que o Flow é dono ganha a primeira entidade — a C2 a consulta ao refazer o
      * grafo do quadro, nunca por quadro.
      */
-    accessesOf(): FrameAccess[] {
-        return deriveFlowAccesses(this.accessInput());
+    accessesOf(): readonly FrameAccess[] {
+        this.accesses ??= deriveFlowAccesses(this.accessInput());
+        return this.accesses;
     }
+
+    /** O que o Flow lê e escreve, guardado até os acessos mudarem (`forgetDeclared`). */
+    private accesses: readonly FrameAccess[] | undefined;
 
     /** O que a derivação dos acessos precisa saber do estágio e da cena. */
     private accessInput(): FlowAccessInput {
@@ -477,18 +481,41 @@ export class FlowRuntime {
     /** O Flow declarou o dado `datum` (em qualquer direção e atraso, ou num slot que o nomeia)? */
     declares(datum: FrameDatum): boolean {
         if (this.declared === undefined) {
-            const input = this.accessInput();
             this.declared = new Set([
-                ...deriveFlowAccesses(input).map((a) => a.datum),
-                ...slotNamedData(input),
+                ...this.accessesOf().map((a) => a.datum),
+                ...slotNamedData(this.accessInput()),
             ]);
         }
         return this.declared.has(datum);
     }
 
-    /** Os acessos mudaram: a lista do que o Flow declarou é refeita na próxima consulta. */
+    /** Os pedidos ao diretório já conferidos contra o declarado: por Resource, os descritores; e as chaves de pool. */
+    private checkedDescriptors = new WeakMap<Resource, Set<string>>();
+    private checkedPools = new Set<string>();
+
+    /**
+     * O pedido ao diretório ainda não foi conferido desde a última mudança do que o Flow declara (e passa a contar como
+     * conferido). A conferência roda no primeiro pedido de cada dado, não a cada quadro.
+     */
+    firstAccess(resource: Resource | undefined, key: string): boolean {
+        if (resource === undefined) {
+            if (this.checkedPools.has(key)) return false;
+            this.checkedPools.add(key);
+            return true;
+        }
+        let ids = this.checkedDescriptors.get(resource);
+        if (ids === undefined) this.checkedDescriptors.set(resource, (ids = new Set()));
+        if (ids.has(key)) return false;
+        ids.add(key);
+        return true;
+    }
+
+    /** Os acessos mudaram: a lista do que o Flow declarou é refeita na próxima consulta, e os pedidos, conferidos de novo. */
     forgetDeclared(): void {
         this.declared = undefined;
+        this.accesses = undefined;
+        this.checkedDescriptors = new WeakMap();
+        this.checkedPools.clear();
     }
 
     /** O Resource é o de trabalho deste Flow (`slot.work`): o estágio o alcança sem declarar. */

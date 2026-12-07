@@ -217,3 +217,65 @@ Smokes com a peça (cada um sozinho, sem janela; nenhum erro de validação):
 | antialiasing (todos os casos) | passou    | 243,9 s |
 | clouds `noon`                 | passou    | 132,6 s |
 | refraction `sphere`           | passou    | 8,1 s   |
+
+## Fase 11: a bateria de fechamento (T062)
+
+2026-12-06 e 2026-12-07: os 46 smokes, um por vez, sem janela. As falhas foram conferidas contra uma cópia do código de
+antes da 043 (o registro `7c9f0f63`, numa árvore separada com instalação própria), caso a caso.
+
+Na primeira rodada passaram 38 e falharam 7; as nuvens estouraram o prazo de 1500 s. Os 38 que passaram:
+`adapterLimits`, `antialiasing`, `bigMesh`, `caustics`, `churn`, `computeKernels`, `contactSet`, `deviceFloor`,
+`dispatchCost`, `drawCulling`, `energy`, `extensionPoints`, `fluidBehavior`, `fluidSurface`, `giNoise`, `hdr`,
+`integration`, `lighting`, `limits`, `multiApp`, `nodeGraphs`, `parametricSurfaces`, `particles`, `pointCloud`,
+`rayScene`, `readiness`, `render`, `rigidContacts`, `shaderLibrary`, `sky`, `softEnergy`, `softSurface`, `stress60s`,
+`time`, `trajectories`, `transforms`, `virtualTextures`, `wetting`. Nenhum estágio recusado nos registros.
+
+### Falhas causadas pela 043, corrigidas (`2ebf42a6`)
+
+| Smoke, caso                                                                  | O que se via                                                                                   | Causa                                                                                                                           | Depois da correção                        |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `materials` `shadow-face`                                                    | a superfície adaptativa com 0,71 da luz da soma; erro de validação da GPU na passada da sombra | o mesmo buffer de reserva ligado como escrita (`diff`) e como leitura (os vértices do quadro anterior) nas vistas da luz        | 0,0249 %, igual à partida                 |
+| `refraction` `shadow-point-mirror` (e os outros espelhos, na rodada inteira) | 5,53 % na pior região (limite 3 %); 1,80 % sozinho                                             | a fila da refração recriada no segundo quadro, sem ter com quem dividir a textura                                               | 1,81 % na rodada inteira (partida 1,81 %) |
+| `scale1m`                                                                    | memória além dos pools 170,9 MiB (limite 64)                                                   | só a conta: as matrizes do quadro anterior viraram a segunda fatia da série de `WorldTransform`, e o smoke somava o pool antigo | passa; total igual ao da partida          |
+
+A regra nova dos alvos temporários: só a vaga com dois ou mais ocupantes recebe a textura dividida; o alvo sozinho
+fica com a própria textura e não é recriado. A refração ficar sensível à troca da fila no meio da execução é pendência
+(`PENDENCIAS.md`, H9).
+
+### Falhas que já existiam antes da 043
+
+| Smoke, caso                         | No ramo                                                            | Na partida                     | Onde está               |
+| ----------------------------------- | ------------------------------------------------------------------ | ------------------------------ | ----------------------- |
+| `gpuTiming` `distinct`              | 13 a 32 quadros medidos (≥ 90)                                     | 14                             | `PENDENCIAS.md` H7      |
+| `globalIllumination` `cornell4k`    | buffer de 4 710 301 696 bytes acima do máximo; a luz rebatida some | igual                          | `PENDENCIAS.md` H8      |
+| `fluidField` `edge`                 | realce contínuo, 100 % isolados                                    | igual                          | `PENDENCIAS.md` L10     |
+| `fog` `timing`                      | 1,22 ms na bateria; 1,85 / 1,96 ms em seguida                      | 1,94 / 2,01 ms no mesmo estado | depende da máquina; 041 |
+| `materials` `gallery`               | o motor não fica pronto no prazo (compilando)                      | —                              | `PENDENCIAS.md` L9      |
+| `refraction` `gems-still`           | 0,16–0,18 % (< 0,1 %)                                              | —                              | 042                     |
+| `refraction` `lights-turning`       | 4,74 % (≤ 3 %)                                                     | —                              | 042                     |
+| `refraction` `lights-turning-glass` | 3,66–3,78 % (≤ 3 %)                                                | —                              | 042                     |
+
+Os outros casos da `globalIllumination` passam (`lights-turning` 1,8 %, `block-sliding` 1,0 %, `lights-walking`
+1,7 %, limite 3 %). Na segunda rodada da refração inteira (925,6 s), `sphere-light-mirror` ficou em 3,26 % (limite
+4 %) e `shadow-point-mirror` em 1,81 %; só as três falhas da 042 seguem.
+
+### As nuvens
+
+O `clouds` inteiro passa do prazo numa página só desde a 041 (`041-nuvens-volumetricas/tasks.md`, T081 (4)); com
+3600 s parou depois do caso `pressure-wind`. Rodado em grupos:
+
+| Grupo de casos                                                                                                             | Resultado                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `coverage` a `local-light` (12 casos)                                                                                      | passou, 123,5 s                                                                        |
+| `other-light` a `sun-low` (12 casos)                                                                                       | passou, 1198,4 s                                                                       |
+| `sun-below`, `fly-through`, `shadow-map`, `ground-shadow`, `panorama`, `noise-volumes`, `ambient`, `noon`, `scatter-cache` | sem falha antes do caso `timing` (o grupo estourou nele, com a GPU ocupada; abaixo)    |
+| `timing`, `interior-timing`, `inside-timing`, `sky-timing`                                                                 | falham `timing high-sun` (3,16 ms; limite 3) e `interior-timing` (2,04 ms; limite 0,5) |
+| `pressure-wind`, `storm`, `storm-ground`, `front`, `weather-timing`                                                        | passou, 275,5 s                                                                        |
+
+As duas falhas de tempo já estavam abertas antes da 043: `high-sun` na 041 (T074; lá 4,59 ms) e `interior-timing` nas
+pendências da 042 (medido sem regressão em 2026-12-04). O perfil alto ficou em 1,98 ms, o médio em 1,57 e o baixo
+em 1,08.
+
+Durante a bateria a GPU ficou em 100 % de uso com nenhum smoke rodando (a máquina foi reiniciada). Nesse estado o caso
+`timing` dava 23 / 16 / 8 / 31 ms, iguais no ramo e no código de antes da 043, e o `gpuTiming` só lia 5 quadros de 160.
+Depois do reinício, os números acima.

@@ -154,6 +154,7 @@ export class FlowBinder {
         if (this.runtimes.has(flow)) return;
         const runtime = new FlowRuntime(this.host, flow, options);
         this.runtimes.set(flow, runtime);
+        this.ordered = undefined;
         runtime.reconcile(true);
     }
 
@@ -162,6 +163,7 @@ export class FlowBinder {
         const runtime = this.runtimes.get(flow);
         if (runtime === undefined) return;
         this.runtimes.delete(flow);
+        this.ordered = undefined;
         this.asked.delete(flow);
         runtime.dispose();
     }
@@ -202,6 +204,14 @@ export class FlowBinder {
     accessed(flow: Flow, access: DirectoryAccess): void {
         const rt = this.runtimes.get(flow);
         if (rt === undefined || flow.lifecycle !== 'ready') return;
+        // Cada dado é conferido no primeiro pedido, e de novo só quando o que o Flow declara muda: nada por quadro.
+        if (
+            !rt.firstAccess(
+                'poolKey' in access ? undefined : access.resource,
+                'poolKey' in access ? access.poolKey : access.descId,
+            )
+        )
+            return;
         let datum: FrameDatum;
         if ('poolKey' in access) {
             datum = poolDatum(access.poolKey);
@@ -232,13 +242,18 @@ export class FlowBinder {
      */
     setFrameOrder(order: readonly Flow[]): void {
         this.order = order;
+        this.ordered = undefined;
     }
+
+    /** Os runtimes na ordem do quadro, refeitos só quando a ordem muda ou um runtime entra ou sai. */
+    private ordered: FlowRuntime[] | undefined;
 
     /**
      * Os runtimes na ordem do quadro; os que ainda não estão nela (um estágio que ficou pronto depois da última
      * montagem, ou que espera) vêm depois, na ordem em que foram criados, até a montagem seguinte os pôr no lugar.
      */
-    private inFrameOrder(): FlowRuntime[] {
+    private inFrameOrder(): readonly FlowRuntime[] {
+        if (this.ordered !== undefined) return this.ordered;
         const out: FlowRuntime[] = [];
         const placed = new Set<FlowRuntime>();
         for (const flow of this.order) {
@@ -248,6 +263,7 @@ export class FlowBinder {
             placed.add(rt);
         }
         for (const rt of this.runtimes.values()) if (!placed.has(rt)) out.push(rt);
+        this.ordered = out;
         return out;
     }
 
