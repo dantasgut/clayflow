@@ -146,7 +146,6 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
     override readonly uses: readonly FrameAccess[] = [
         // O campo é assado antes de os solvers moverem os corpos: lê as transformações do quadro anterior.,
         use.pool(Transform.schema.name, { previous: true }),
-        use.pool(Transform.worldSchema.name, { previous: true }),
     ];
     readonly slots: SurfaceColliderSlots;
     /**

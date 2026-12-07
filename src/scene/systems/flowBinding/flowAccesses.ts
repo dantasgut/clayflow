@@ -255,6 +255,12 @@ export function deriveFlowAccesses(input: FlowAccessInput): FrameAccess[] {
         }
     }
     for (const use of input.arenaPools ?? []) {
+        // A região `<pool>@<atraso>` é a série do pool (spec 043): leitura do quadro anterior, sem ordem no quadro.
+        const lagged = /^(.*)@(\d+)$/.exec(use.pool);
+        if (lagged !== null) {
+            out.push(frameAccess(poolDatum(lagged[1]!), { lag: Number(lagged[2]) }, 'shader'));
+            continue;
+        }
         const datum = poolDatum(use.pool);
         if (byHand.has(datum)) continue;
         const direction = declared.get(datum);

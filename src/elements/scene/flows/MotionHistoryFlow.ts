@@ -1,7 +1,5 @@
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { Frame } from '../../../scene/contracts/gpu';
-import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
-import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { ResourceDirectory } from '../../../scene/contracts/ResourceDirectory';
 import { Flow } from '../../../scene/flows/Flow';
 import type { BoundFlow, TransitionContext } from '../../../scene/flows/FlowBinding';
@@ -10,21 +8,14 @@ import type { FlowTransitions } from '../../../scene/flows/FlowTransitions';
 import {
     slot,
     type EntitiesSlot,
-    type PoolSlot,
     type SingletonSlot,
     type SlotMap,
 } from '../../../scene/flows/slots';
 import { TemporalAntialiasing } from '../TemporalAntialiasing';
 import { Geometry } from '../../geometry/Geometry';
-import { Transform } from '../Transform';
-import { motionHistory } from './shaders';
 
 /** Slots do estágio do histórico de movimento. */
 export interface MotionHistorySlots extends SlotMap {
-    /** Pool `WorldTransform` (o do quadro anterior, ainda intacto no início do quadro). */
-    readonly worlds: PoolSlot<false>;
-    /** Pool `PreviousWorldTransform` (saída: mesmo slot e layout). */
-    readonly previous: PoolSlot<false>;
     /** Geometrias: as que têm vértices reescritos pela GPU guardam os do quadro anterior (`previousVertices`). */
     readonly geometries: EntitiesSlot;
     /** O antisserrilhado da cena: sem o deslocamento da amostra (MSAA, desligado) ninguém lê o histórico. */
@@ -32,8 +23,6 @@ export interface MotionHistorySlots extends SlotMap {
 }
 
 const slots: MotionHistorySlots = {
-    worlds: slot.pool(Transform.worldSchema.name),
-    previous: slot.pool(Transform.previousWorldSchema.name, { access: 'write' }),
     geometries: slot.entities({
         all: [Geometry],
         owns: [[Geometry, 'previousVertices']],
@@ -55,18 +44,9 @@ export class MotionHistoryFlow extends Flow<MotionHistorySlots, 'idle'> {
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
         // Guarda o quadro anterior: lê as transformações e os vértices antes de quem os escreve neste quadro.,
-        use.pool(Transform.worldSchema.name, { previous: true }),
         use.resource(Geometry, 'vertices', { previous: true }),
     ];
     readonly slots = slots;
-    override readonly pipelines: readonly PipelineDescriptor[] = [
-        {
-            id: 'motion_history',
-            role: 'compute',
-            shader: motionHistory,
-            entryPoints: ['motion_history_main'],
-        },
-    ];
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', TransitionContext<MotionHistorySlots>>;
     private readonly resources: ResourceDirectory;
@@ -92,21 +72,12 @@ export class MotionHistoryFlow extends Flow<MotionHistorySlots, 'idle'> {
     }
 
     dispatch(frame: Frame, bound: BoundFlow<MotionHistorySlots>): void {
-        const { worlds, previous, geometries } = bound.slots;
+        const { geometries } = bound.slots;
         // Sem o temporal não há passe de movimento: nada a copiar (com um milhão de objetos, 112 MiB por quadro).
         const aa = bound.slots.antialiasing?.resource as TemporalAntialiasing | undefined;
         const kept = this.kept;
         this.kept = aa?.jitters === true;
         if (!this.kept) return;
-        const count = Math.min(worlds.count, previous.capacity);
-        const copy = bound.compute('motion_history');
-        if (count > 0 && copy.ready) {
-            frame.compute('MotionHistoryFlow', (pass) => {
-                pass.bind.setPipeline(copy.spec);
-                copy.bindTo(pass.bind);
-                pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
-            });
-        }
         const stale = new Set<Geometry>();
         for (const entry of geometries.entries) {
             const geometry = entry.get(Geometry);

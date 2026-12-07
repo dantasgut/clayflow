@@ -118,13 +118,19 @@ geometria parada, como o risco previa. Além disso:
   coordenadas de textura vêm da CPU): a fatia nova teria de receber o resto;
 - as matrizes de mundo moram na arena de pools da GPU, lida por região; o anel de um pool da arena gira regiões.
 
-**Alternativa medida contra o plano**: um canal que guarda o quadro anterior por cópia em vez de girar — as fatias
-ficam fixas (a atual é o buffer de sempre; a anterior, o segundo), e no início do quadro a C2 copia a atual para a
-anterior quando o produtor gravou no quadro passado (a mesma condição do giro). Quem lê com atraso 1 lê a anterior pelo
-canal; ninguém troca de buffer; a geometria parada fica com as duas iguais (movimento zero); a escrita parcial não
-importa. O custo é o de hoje (uma cópia por quadro do que mudou), não zero como o R8 previa; a memória é a mesma (duas
-cópias). A diferença para hoje é quem guarda: o canal da C2, para qualquer dado declarado com série, e não um estágio
-que copia à mão (Princípio VII).
+**Decidido (2026-12-06)**: a série, não a cópia. A alternativa de um canal que guardasse o quadro anterior por cópia
+ficou de lado — deixava os leitores por fora da série. O usuário: "Estas adaptações me cheiram a gambiarra, você sabe
+que a série temporal é a peça para evolução no tempo". O que a série precisa:
+
+- **gravar quando o produtor anuncia**: a fatia atual passa à outra memória na primeira gravação do quadro, e o quadro
+  anterior é a que era atual; num quadro sem gravação nada gira e o anterior é a própria atual (movimento zero). Assim o
+  produtor que grava só às vezes (a composição das matrizes volta cedo com a cena parada) fica certo;
+- **a série de um pool na arena da GPU**: as duas memórias são regiões da arena (`pool:<chave>` e `pool:<chave>@1`);
+  girar é trocar, no cabeçalho, a base que cada região mostra — no máximo duas palavras, e quem lê pela arena não religa
+  nada. Feito para as matrizes de mundo; o pool `PreviousWorldTransform` e a cópia saíram;
+- **os vértices pela série**: os leitores (desenho, sombra, estrutura de raios, descarte, sprites) ligam a fatia do
+  quadro, e o produtor grava o registro inteiro (a superfície dos corpos moles gravava só a posição e a normal, contando
+  com o resto no buffer — estado entre quadros escondido).
 
 ## R9. Ligar e desligar por quadro
 

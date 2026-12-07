@@ -17,6 +17,7 @@ import {
     poolArenaSlot,
     poolArenaSlotOf,
     type PoolArenaKind,
+    type PoolArenaRegion,
 } from '../shaders/poolArena';
 import { PoolArena } from './PoolArena';
 import type { ResolvedSource } from '../consumers/ResolvedSource';
@@ -466,6 +467,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 this.recordings++;
                 this.recordingElapsed = e.elapsed;
                 for (const channel of this.channels) channel.advance(this.recordings);
+                for (const entry of this.pools.values())
+                    if (entry.inArena && entry.channel !== undefined) this.arenaSeriesFrame(entry);
                 this.flushDirty();
                 this.binder.prepareFrame();
                 // Escritas de `framePrepare` em recursos da cena (ex.: matriz da luz no ShadowMap) entram no quadro.
@@ -649,14 +652,13 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         this.checkArena(entry, kind);
         const arena = this.arenas[kind];
         const oldByteSize = entry.bufferSpec.byteSize;
-        const moved = arena.ensure(
-            `pool:${poolKey}`,
-            entry.stride * entry.capacity,
-            entry.capacity,
-        );
+        let moved = false;
+        for (const region of this.arenaRegions(entry))
+            moved = arena.ensure(region, entry.stride * entry.capacity, entry.capacity) || moved;
         entry.inArena = true;
         entry.bufferSpec = arena.buffer;
-        entry.base = arena.offsetOf(`pool:${poolKey}`);
+        entry.base = arena.offsetOf(arena.pointsTo(`pool:${poolKey}`));
+        this.arenaSeriesSlices(entry);
         moveContent?.();
         if (moved) {
             this.arenaMoved(kind, announce ? undefined : entry);
@@ -678,16 +680,62 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
      */
     private checkArena(entry: PoolEntry, kind: PoolArenaKind): void {
         const produced = entry.upload === 'never';
-        if (entry.channel === undefined && produced === (kind === 'gpu')) return;
-        const what =
-            entry.channel !== undefined
-                ? 'com série'
-                : produced
-                  ? 'produzido pela GPU'
-                  : 'enviado pela CPU';
+        const series = entry.channel === undefined || (kind === 'gpu' && entry.channel.depth === 2);
+        if (series && produced === (kind === 'gpu')) return;
+        const what = !series
+            ? 'com série de mais de duas fatias ou na arena da CPU'
+            : produced
+              ? 'produzido pela GPU'
+              : 'enviado pela CPU';
         throw new Error(
             `ResourceSystem: pool '${entry.poolKey}' na arena '${kind}', mas ${what} — a arena 'cpu' guarda pools `
-                + "que a CPU envia, a 'gpu' os que a GPU produz; nenhuma, pools com série.",
+                + "que a CPU envia, a 'gpu' os que a GPU produz (com série de duas fatias, spec 043).",
+        );
+    }
+
+    /**
+     * As regiões de um pool na arena: a do pool e, na série (spec 043), a do quadro anterior (`pool:<chave>@1`). As duas
+     * têm memória própria; a região do pool mostra sempre a fatia atual e a do anterior, a do fim do quadro passado.
+     */
+    private arenaRegions(entry: PoolEntry): PoolArenaRegion[] {
+        const own: PoolArenaRegion = `pool:${entry.poolKey}`;
+        return entry.channel === undefined ? [own] : [own, `pool:${entry.poolKey}@1`];
+    }
+
+    /**
+     * O início do quadro numa série de pool na arena (spec 043): o quadro anterior é a fatia atual — se ninguém gravar
+     * neste quadro, o anterior e o atual são o mesmo (nada mudou).
+     */
+    private arenaSeriesFrame(entry: PoolEntry): void {
+        const arena = this.arenaOf(entry);
+        arena.point(`pool:${entry.poolKey}@1`, arena.pointsTo(`pool:${entry.poolKey}`));
+    }
+
+    /**
+     * O produtor grava a série de um pool na arena neste quadro (spec 043): a fatia atual passa à outra memória e a do
+     * anterior fica com a que era atual. Só a primeira gravação do quadro gira; o cabeçalho troca duas palavras, e a
+     * troca vale para o quadro inteiro na GPU (a escrita na fila vem antes do quadro gravado).
+     */
+    private arenaSeriesWrite(entry: PoolEntry): void {
+        const arena = this.arenaOf(entry);
+        const own: PoolArenaRegion = `pool:${entry.poolKey}`;
+        const other: PoolArenaRegion = `pool:${entry.poolKey}@1`;
+        const current = arena.pointsTo(own);
+        const next = current === own ? other : own;
+        arena.point(own, next);
+        arena.point(other, current);
+        entry.base = arena.offsetOf(next);
+    }
+
+    /**
+     * As fatias do canal de uma série de pool na arena: o buffer da arena (as duas memórias moram nele; quem lê pela
+     * arena acha cada uma pelo cabeçalho). A série recomeça.
+     */
+    private arenaSeriesSlices(entry: PoolEntry): void {
+        const channel = entry.channel;
+        if (channel === undefined) return;
+        channel.replaceSlices(
+            Array.from({ length: channel.depth }, () => ({ buffer: entry.bufferSpec })),
         );
     }
 
@@ -1148,7 +1196,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     }
 
     markPoolWritten(poolKey: string): void {
-        this.channelOfPool(poolKey)?.markWritten(this.stamp());
+        const entry = this.pools.get(poolKey);
+        const channel = entry?.channel;
+        if (entry === undefined || channel === undefined) return;
+        if (entry.inArena && !channel.writtenThisFrame) this.arenaSeriesWrite(entry);
+        channel.markWritten(this.stamp());
     }
 
     invalidateChannel(resource: Resource, descId: string): void {
@@ -2753,10 +2805,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                     ? this.openChannel(poolKey, desc.history.depth)
                     : undefined,
         };
-        if (demanded && entry.channel !== undefined) this.allocatePoolStorage(entry);
         // As arenas de pools (T060i): um acessor pela arena declarou este pool — os registros moram numa região dela
         // (o pool sob demanda, só no pedido). O pool ainda nasce: nenhum anúncio de realocação dele (só dos outros).
         const kind = poolArenaKindOf(`pool:${poolKey}`);
+        if (demanded && entry.channel !== undefined && kind === undefined)
+            this.allocatePoolStorage(entry);
         if (kind !== undefined && demanded) {
             this.core.destroy(entry.bufferSpec);
             // No mapa antes: uma arena que se move leva junto o pool que nasce.
@@ -2822,11 +2875,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             // Na arena (T060i): a região cresce e a arena inteira é realocada (o conteúdo de todas copiado na GPU).
             entry.capacity *= 2;
             const kind = poolArenaKindOf(`pool:${entry.poolKey}`) ?? 'cpu';
-            this.arenas[kind].ensure(
-                `pool:${entry.poolKey}`,
-                entry.stride * entry.capacity,
-                entry.capacity,
-            );
+            for (const region of this.arenaRegions(entry))
+                this.arenas[kind].ensure(region, entry.stride * entry.capacity, entry.capacity);
             this.growBookkeeping(entry);
             this.arenaMoved(kind);
             return;
@@ -2891,7 +2941,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             const oldByteSize = entry.bufferSpec.byteSize;
             if (own) {
                 entry.bufferSpec = arena.buffer;
-                entry.base = arena.offsetOf(`pool:${entry.poolKey}`);
+                entry.base = arena.offsetOf(arena.pointsTo(`pool:${entry.poolKey}`));
+                this.arenaSeriesSlices(entry);
             }
             if (live) {
                 entry.liveSpec = arena.buffer;

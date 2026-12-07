@@ -13,6 +13,7 @@ import {
     type BoundEntities,
     type BoundPool,
     type EntitiesSlot,
+    type ChannelSlot,
     type PoolSlot,
     type SingletonSlot,
     type SlotMap,
@@ -49,6 +50,8 @@ export interface TransformSlots extends SlotMap {
     readonly transforms: PoolSlot<false>;
     /** Pool das matrizes de mundo `WorldTransform` (saída). */
     readonly worlds: PoolSlot<false>;
+    /** A série das matrizes de mundo (spec 043): a composição anuncia que grava. */
+    readonly worldsSeries: ChannelSlot<false>;
     /** Pool das inversas `WorldInverse` (saída sob demanda, spec 037: escrito só depois que um leitor o pede). */
     readonly inverses: PoolSlot<false>;
     /** Entidades com `Transform` (remoções recompõem). */
@@ -221,6 +224,8 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
         this.slots = {
             transforms: slot.pool(Transform.schema.name),
             worlds: slot.pool(Transform.worldSchema.name),
+            // A série das matrizes de mundo (spec 043): gravar gira para a outra fatia.
+            worldsSeries: slot.poolChannel(Transform.worldSchema.name),
             inverses: slot.pool(Transform.worldInverseSchema.name, { access: 'write' }),
             entities: slot.entities({ all: [Transform] }),
             children: slot.entities({ all: [Transform, Parent] }),
@@ -318,6 +323,8 @@ export class TransformFlow extends Flow<TransformSlots, TransformState> {
         const count = transforms.count;
         if (count === 0) return;
         const p = bound.compute('transform_compose');
+        // A composição grava todas as matrizes: a fatia nova da série fica inteira (spec 043).
+        bound.slots.worldsSeries.written();
         frame.compute('TransformFlow', (pass) => {
             pass.bind.setPipeline(p.spec);
             p.bindTo(pass.bind);

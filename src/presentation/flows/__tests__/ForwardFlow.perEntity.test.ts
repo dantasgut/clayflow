@@ -75,6 +75,9 @@ describe('ForwardFlow/ShadowFlow — custo por entidade', () => {
         const s = await scene();
         s.add(100);
         s.step();
+        // A série das matrizes de mundo assenta no quadro seguinte à composição (spec 043: o cabeçalho da arena da GPU,
+        // que é o buffer das matrizes da câmera, reaponta o quadro anterior uma vez).
+        s.step();
         const pool = (key: string) => s.scene.resourceSystem.poolBufferSpec(key);
         s.resetCounts();
         s.step();

@@ -65,21 +65,14 @@ export const cameraParamsResource = wgslResource({
 });
 
 /**
- * Matrizes de mundo do quadro anterior (pool `PreviousWorldTransform`, spec 034; arena da GPU), leitura — os vetores de
- * movimento do desenho.
+ * Matrizes de mundo do fim do quadro anterior (a série do pool `WorldTransform`, spec 043: a região `WorldTransform@1`
+ * da arena da GPU), leitura — os vetores de movimento do desenho e quem lê as matrizes antes de a composição gravar.
  */
 export const previousWorldsResource = poolArenaReader({
     name: 'previous_worlds',
-    pool: Transform.previousWorldSchema.name,
-    schema: Transform.previousWorldSchema,
+    pool: `${Transform.worldSchema.name}@1`,
+    schema: Transform.worldSchema,
     arena: 'gpu',
-});
-
-/** Matrizes de mundo do quadro anterior, leitura e escrita — o histórico de movimento as copia das de agora. */
-export const previousWorldsWriteResource = poolArenaWriter({
-    name: 'previous_worlds',
-    pool: Transform.previousWorldSchema.name,
-    schema: Transform.previousWorldSchema,
 });
 
 /** Matrizes das câmeras (pool `CameraMatrices`, arena da GPU), leitura e escrita — o estágio de câmera. */

@@ -365,3 +365,36 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 - Guardar por cópia no canal (a recomendação): fatias fixas, a C2 copia a atual para a anterior no início do quadro
   quando o produtor gravou no anterior. Custo igual ao de hoje, nenhum leitor muda de buffer, e o estado entre quadros
   passa a ser do canal, não de um estágio.
+
+## 2026-12-06 — fase 7: a série, não a cópia; as matrizes de mundo pela série
+
+**Mudança de rumo**
+
+- A recomendação de guardar o quadro anterior por cópia no canal foi recusada pelo usuário ("Estas adaptações me
+  cheiram a gambiarra, você sabe que a série temporal é a peça para evolução no tempo"). Ele tinha razão: a série cobre
+  objetos parados e em movimento; o que estava fora dela eram os leitores que pegam o buffer direto e o produtor que
+  grava só parte do registro (`research.md`, R8).
+
+**Feito**
+
+- A arena de pools aponta uma região para a memória de outra (`PoolArena.point`): só a palavra da base no cabeçalho
+  muda.
+- A série de um pool na arena da GPU (duas fatias): a região do pool mostra a fatia atual e `pool:<chave>@1` a do fim
+  do quadro anterior. A primeira gravação do quadro gira (`markPoolWritten`); no início de cada quadro o anterior volta
+  a apontar para a atual (quadro sem gravação: movimento zero).
+- As matrizes de mundo com série; a composição anuncia a gravação. Saíram o pool `PreviousWorldTransform`, o kernel da
+  cópia e a cópia das matrizes no `MotionHistoryFlow` (fica só a dos vértices, que sai na etapa seguinte). O colisor de
+  superfície e os vetores de movimento leem `WorldTransform@1`; a derivação lê a região `@1` como atraso 1.
+
+**Medido**
+
+- O smoke do antisserrilhado temporal passou inteiro (o rastro da bola, a superfície deformada, os sprites, a órbita),
+  245 s, sem estágio recusado. A ordem do quadro não mudou; saíram as quatro dependências da cópia.
+- Custo: nenhuma cópia das matrizes; uma escrita de uma palavra no cabeçalho no quadro seguinte a cada composição
+  (os testes de cena parada assentam um quadro e seguem exigindo zero escrita).
+- Portões: 2594 testes, lint sem erros, formato, dependências circulares, código morto, documentação e build.
+
+**A seguir**
+
+- Os vértices escritos pela GPU pela série: o suporte a série em buffer de vértices, os cinco leitores pela fatia do
+  quadro, o registro inteiro na superfície dos corpos moles; sai o `previousVertices` e o `MotionHistoryFlow`.
