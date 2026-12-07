@@ -19,6 +19,11 @@ export interface PoolInfo {
     readonly offset: number;
     /** Bytes dos registros no buffer (a capacidade inteira; na arena, a região). */
     readonly size: number;
+    /**
+     * Bytes que o pool ocupa, com as fatias da série (spec 043): na arena, a região do pool e a do quadro anterior; fora
+     * dela, o buffer. Igual a `size` num pool sem série.
+     */
+    readonly totalSize: number;
     /** Bytes por registro: o stride do struct gerado do schema (o do `array<T>` no WGSL). */
     readonly stride: number;
     /** Slots ocupáveis (maior slot já usado + 1). */

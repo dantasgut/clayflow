@@ -301,6 +301,9 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                 // O substituto das arestas do arame nas vistas (sem arame): outro buffer que o da geometria diferencial —
                 // duas ligações graváveis do mesmo buffer no despacho invalidam o passe.
                 wordBuffer('surface_view_edges_dummy', 256),
+                // O substituto da fatia anterior dos vértices nas vistas (sem série, spec 043): lida, ela não pode ser o
+                // buffer ligado para escrita como geometria diferencial no mesmo despacho.
+                wordBuffer('surface_view_previous_dummy', 256),
                 // A série dos níveis das vistas (spec 037): a fatia do quadro e a do anterior.
                 { ...wordBuffer(LEVELS, work.levelsCapacity * 16), history: { depth: 2 } },
             ],
@@ -672,7 +675,7 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                             [at(R.adaptHist), state.hist],
                             [at(R.adaptVertices), vertices as BindingSource],
                             // A vista não tem série: o kernel não lê a fatia anterior (reserva).
-                            [at(R.adaptPreviousVertices), this.dummyPool],
+                            [at(R.adaptPreviousVertices), this.dummyPrevious],
                             [at(R.adaptIndices), indices as BindingSource],
                             [at(R.adaptEdges), this.dummyEdges],
                             [at(R.adaptDraw), draw as BindingSource],
@@ -762,6 +765,14 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
     /** O substituto dos pools ausentes (descritor do `SurfaceWork`). */
     private get dummyPool(): StorageBufferSpec {
         return this.resources.bufferOf(this.work, 'surface_adapt_pool_dummy') as StorageBufferSpec;
+    }
+
+    /** O substituto da fatia anterior dos vértices nas vistas (descritor do `SurfaceWork`). */
+    private get dummyPrevious(): StorageBufferSpec {
+        return this.resources.bufferOf(
+            this.work,
+            'surface_view_previous_dummy',
+        ) as StorageBufferSpec;
     }
 
     /** O substituto das arestas nas vistas (descritor do `SurfaceWork`). */

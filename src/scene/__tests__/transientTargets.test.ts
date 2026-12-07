@@ -113,6 +113,42 @@ describe('os alvos temporários (spec 043)', () => {
         expect(s.changes()).toBeGreaterThan(before);
     });
 
+    it('sozinho na vaga, o alvo fica com a textura própria: nada é recriado nem avisado', async () => {
+        const s = await setup();
+        s.add('UsaA', 'forward', [use.descriptor(TargetA.schema, 't', { access: 'write' })]);
+        s.frame();
+        s.frame();
+        expect(s.disc(s.a)).not.toMatch(/^transient:/);
+        expect(s.changes()).toBe(0);
+    });
+
+    it('o que nasce com a ordem pronta e caberia na vaga de outro entra na divisão no quadro seguinte', async () => {
+        const s = await probeScene();
+        let changes = 0;
+        s.scene.events.on('canvasTexturesChanged', () => changes++);
+        const add = (type: string, phase: Phase, uses: readonly FrameAccess[]) =>
+            s.scene.flows.register(() => new Stage(type, uses), { type, phase });
+        add('UsaA', 'forward', [use.descriptor(TargetA.schema, 't', { access: 'write' })]);
+        add('UsaB', 'post', [use.descriptor(TargetB.schema, 't', { access: 'write' })]);
+        const a = new TargetA();
+        s.scene.world.insert(a);
+        s.frame();
+        s.frame();
+        const disc = (r: Resource): string =>
+            (s.scene.resourceSystem.textureOf(r, 't') as unknown as { discriminator: string })
+                .discriminator;
+        expect(disc(a)).not.toMatch(/^transient:/);
+        expect(changes).toBe(0);
+        // B nasce depois: a ordem já existe e o intervalo dele não cruza o de A.
+        const b = new TargetB();
+        s.scene.world.insert(b);
+        s.frame();
+        s.frame();
+        expect(disc(b)).toMatch(/^transient:0:/);
+        expect(disc(b)).toBe(disc(a));
+        expect(changes).toBe(1);
+    });
+
     it('sem uso declarado, cada um tem a sua', async () => {
         const s = await setup();
         s.frame();

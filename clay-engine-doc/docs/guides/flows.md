@@ -539,8 +539,10 @@ feito. Quem lê pergunta ao slot: `bound.slots.hzb.fresh` (série: gravada neste
 ### Alvos temporários
 
 `textureShape: { …, sizeFromCanvas: true, transient: true }`: o conteúdo não passa do quadro. A C2 dá a mesma textura a
-alvos temporários de mesma forma cujos intervalos de uso na ordem do quadro não se cruzam; quando a ordem muda e um
-troca de textura, ela avisa como no redimensionamento (`canvasReconfigured` aos Flows com alvo).
+alvos temporários de mesma forma cujos intervalos de uso na ordem do quadro não se cruzam; o que fica sozinho na vaga
+guarda a textura própria (não é recriado). Quando a divisão muda e um troca de textura, ela avisa como no
+redimensionamento (`canvasReconfigured` aos Flows com alvo); quem liga à mão um alvo temporário confere a textura no
+preparo do quadro.
 
 ### Inspeção
 

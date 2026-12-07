@@ -66,16 +66,15 @@ describe('Integração — redimensionamento do canvas', () => {
         expect(color).not.toBe(oldColor);
         expect([color.width, color.height]).toEqual([1600, 1200]);
         expect(s.destroys()).toEqual(expect.arrayContaining([oldColor, oldDepth]));
-        // O pingue-pongue é temporário (spec 043): a textura dele é a da vaga, `transient:<vaga>:<forma>:<tamanho>`.
-        const pingpong = s
-            .creates()
-            .filter((c) => discOf(c).startsWith('transient:') && discOf(c).includes('rgba16float'));
+        // O pingue-pongue é temporário (spec 043): a textura dele é a da vaga dividida (`transient:<vaga>:<forma>:<tamanho>`)
+        // ou, sozinho na vaga, a própria (`post_pp_…`).
+        const isPingpong = (d: string): boolean =>
+            (d.startsWith('transient:') && d.includes('rgba16float')) || d.startsWith('post_pp');
+        const pingpong = s.creates().filter((c) => isPingpong(discOf(c)));
         expect(pingpong.length).toBeGreaterThan(0);
         expect(pingpong.every((c) => discOf(c).endsWith(':1600x1200'))).toBe(true);
         expect(
-            s
-                .destroys()
-                .some((d) => discOf(d).endsWith(':800x600') && discOf(d).startsWith('transient:')),
+            s.destroys().some((d) => discOf(d).endsWith(':800x600') && isPingpong(discOf(d))),
         ).toBe(true);
     });
 
