@@ -1,0 +1,217 @@
+# Tasks: Desenho e simulação relativos à câmera, profundidade invertida e várias vistas
+
+**Input**: Design documents from `/specs/044-relativo-a-camera/`
+
+**Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/posicao-relativa.md, contracts/vistas.md,
+quickstart.md
+
+**Tests**: pedidos pela spec (SC-001 a SC-009): testes de unidade da conta exata, do empacotamento, da projeção e da
+vista; smokes `farOrigin` e `views`; os smokes existentes perto da origem sem diferença (ou regravados com a diferença
+explicada).
+
+**Organização**: nas 11 fases do plano. Cada fase fecha com um ponto de controle: registro no ramo, entrada datada em
+`checkpoints.md`, envio do ramo.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: pode rodar em paralelo (arquivos diferentes, sem dependência de tarefa aberta)
+- **[Story]**: a história da spec (US1…US7)
+- **[GPU]**: precisa de smoke ou bench de navegador; um por vez, sem cabeça, avisando antes
+
+## Phase 1: Setup (a referência)
+
+- [ ] T001 Criar a cópia da partida (`develop` em 43347f7c) numa árvore própria com `npm ci` próprio (sem ligação de
+      `node_modules`) e criar `specs/044-relativo-a-camera/baseline.md` com o método (R9)
+- [ ] T002 [GPU] Medir com `npm run bench` as cenas do bench na partida e no ramo, alternando, com a GPU ociosa
+      conferida; registrar GPU e CPU por cena em `specs/044-relativo-a-camera/baseline.md`
+- [ ] T003 Criar o smoke `src/__smokes__/farOrigin.ts` (e a página dele) pelo caminho de autoria, com os casos `origem`,
+      `1e6`, `1e7`, `travessia` e `profundidade` (R10); a comparação motor contra motor com a cena na origem
+- [ ] T004 [GPU] Rodar `farOrigin` na partida e registrar em `baseline.md` o que falha hoje (o tremor em pixels, a briga
+      de profundidade em pixels, a diferença de trajetória)
+- [ ] T005 Ponto de controle da fase 1 em `specs/044-relativo-a-camera/checkpoints.md`; registro e envio
+
+---
+
+## Phase 2: US2 — a profundidade invertida (Priority: P1)
+
+**Goal**: `depth32float` invertida com o longe infinito, sem mudar a imagem perto da origem.
+
+**Independent Test**: o caso `profundidade` do `farOrigin`; os smokes do desenho, do recorte, do céu e da névoa.
+
+- [ ] T006 [US2] A projeção invertida com o longe infinito (perspectiva) e invertida finita (ortográfica) em
+      `src/elements/math/wgsl/camera.wgsl`; `view_depth` e a reconstrução em `src/elements/math/wgsl/view_space.wgsl`;
+      teste de unidade da projeção contra a conta em 64 bits em `src/elements/scene/__tests__/projection.test.ts`
+- [ ] T007 [US2] O formato `depth32float` e a limpeza em `0` em `src/presentation/flows/FrameTargets.ts`,
+      `src/core/gpu/RenderTarget.ts`, `src/core/gpu/GpuFrame.ts`, `src/core/gpu/GpuEngineCore.ts` e nos alvos da
+      refração e da subsuperfície
+- [ ] T008 [US2] As comparações `greater`/`greater-equal` em `src/presentation/flows/ForwardFlow.ts`,
+      `src/presentation/flows/ParticleFlow.ts` e nos estágios da refração; os testes
+      `ForwardFlow.depthPrepass.test.ts` e `transmission.test.ts` ajustados
+- [ ] T009 [US2] A hierarquia de profundidade pelo mínimo (`draw_cull_hzb_single.wgsl`, `_ms`, `draw_cull.wgsl`,
+      `particle_cull.wgsl`, `cull_test.wgsl`)
+- [ ] T010 [US2] Os testes de céu (profundidade `0`) em `area_shadow_trace.wgsl`, `shadow_request.wgsl`,
+      `temporal_resolve.wgsl`, `cloud_scene_limit.wgsl`, `media_froxel_reach.wgsl`, `refraction_volume_mesh.wgsl`,
+      `refraction_volume_request.wgsl`, e os demais leitores de profundidade achados por busca (`textureLoad` de
+      profundidade, `inverseUnjitteredViewProjection`)
+- [ ] T011 [US2] O `far` da câmera fora da projeção e mantido como alcance nos leitores que o usam (a névoa em froxels,
+      `camera_params`)
+- [ ] T012 [GPU] [US2] Smokes `render`, `rayScene`, `clouds` (em grupos), `particles` e `refraction` perto da origem; o
+      caso `profundidade` do `farOrigin`; regravar fixtures só com a diferença explicada e relatada
+- [ ] T013 [US2] Ponto de controle da fase 2 em `checkpoints.md`; registro e envio
+
+---
+
+## Phase 3: Foundational (o bloco e a dupla precisão)
+
+**⚠️ Bloqueia as fases 4 a 9.**
+
+- [ ] T014 A constante `BLOCK_SIZE` (1024) em TS e em WGSL; a divisão em 64 bits de um campo de posição no empacotamento
+      em `src/scene/descriptors/StructSchema.ts` (um campo marcado como posição grava o local no campo e o bloco no
+      campo `block` ao lado); testes em `src/scene/__tests__/blockPosition.test.ts` (origem, fronteira, negativos,
+      10^7 m)
+- [ ] T015 O campo `block: vec4i` em `Transform` (`src/elements/scene/Transform.ts`) e em `Light`
+      (`src/elements/scene/Light.ts`); os emissores (`ComputeParticleEmitter.ts`, `ScriptedParticleEmitter.ts`) e os
+      colisores (`SphereCollider.ts`, `VortexField.ts`); teste do empacotamento de cada um
+- [ ] T016 [P] As funções WGSL da posição em duas partes (a diferença exata de R1) e da dupla precisão emulada (R4) em
+      `src/elements/math/wgsl/`; teste de cálculo no adaptador contra 64 bits num smoke de cálculo (SC-007)
+- [ ] T017 [GPU] Rodar o smoke de cálculo da T016; registrar o erro medido
+- [ ] T018 Ponto de controle da fase 3 em `checkpoints.md`; registro e envio
+
+---
+
+## Phase 4: US1/US4 — a composição relativa (Priority: P1)
+
+**Goal**: as matrizes de mundo e da câmera relativas à câmera; o quadro anterior coerente sem salto.
+
+**Independent Test**: os casos `1e6`, `1e7` e `travessia` do `farOrigin` (desenho, sem física).
+
+- [ ] T019 [US1] `CameraMatrices` com `block`, `local`, `motion` e os índices por quadro (`src/elements/scene/Camera.ts`);
+      `camera_compose.wgsl` com a vista só de rotação, a posição em duas partes e a `previousViewProjection` levada ao
+      referencial atual (R3); `camera_compose_fn.wgsl` igual
+- [ ] T020 [US1] `TransformFlow` (`transform_compose.wgsl`, `transform_link.wgsl`, `transform_inverse.wgsl`,
+      `transform_compose_fn.wgsl`) compondo pela diferença exata com o bloco da câmera
+- [ ] T021 [US4] Os vetores de movimento pela matriz do quadro anterior subtraindo `motion` (`forward`, `particle_sprite`,
+      `point_sprite`, `diffuse_sprite`, `refraction_motion`, `camera_space.wgsl`)
+- [ ] T022 [US1] As luzes no referencial relativo (o estado das luzes da 042 compõe a posição relativa por quadro na GPU)
+- [ ] T023 [US1] Os leitores de `cameras[..].position` (34 programas) para a origem do referencial; `camera_ray` partindo de
+      `0`
+- [ ] T024 [GPU] [US1] Smokes `render` e `farOrigin` (`origem`, `1e6`, `1e7`, `travessia` sem física)
+- [ ] T025 Ponto de controle da fase 4 em `checkpoints.md`; registro e envio
+
+---
+
+## Phase 5: US1 — os leitores restantes (Priority: P1)
+
+- [ ] T026 [P] [US1] A estrutura de raios no referencial relativo (`ray_instances.wgsl`, `ray_reduce.wgsl`,
+      `ray_morton.wgsl`, `ray_scene.wgsl`); o viés dos raios pela distância à câmera
+- [ ] T027 [P] [US1] A refração e as cáusticas (registros de raios em `refraction/schemas.ts`, `caustics/schemas.ts` e os
+      programas)
+- [ ] T028 [P] [US1] As partículas e as superfícies dos corpos moles no desenho (`soft_vertex_write.wgsl`, sprites)
+- [ ] T029 [P] [US1] A névoa em froxels, a sombra de área, a perspectiva aérea, o pós e o resolvedor temporal
+- [ ] T030 [GPU] [US1] Smokes `rayScene`, `refraction` (`sphere`), `particles`, `clouds` (névoa, em grupos)
+- [ ] T031 Ponto de controle da fase 5 em `checkpoints.md`; registro e envio
+
+---
+
+## Phase 6: US5 — o que depende da coordenada absoluta (Priority: P2)
+
+- [ ] T032 [P] [US5] O céu: a câmera em relação ao centro do planeta pela dupla precisão (`sky_atmosphere.wgsl`)
+- [ ] T033 [P] [US5] As nuvens: a casca e o deslocamento inteiro do ruído (`cloud_common.wgsl`, `cloud_density.wgsl`,
+      `cloud_scatter_grid.wgsl`)
+- [ ] T034 [P] [US5] O ruído dos materiais: `world_position` relativo e o índice inteiro da rede do ruído
+      (`src/elements/nodes/input/index.ts`, `nodes/geometry/index.ts`, `nodes/noise.wgsl`, `nodes/pattern.wgsl`,
+      `math/noise.wgsl`)
+- [ ] T035 [P] [US5] A luz rebatida: a origem das cascatas pelo índice da célula da câmera (`gi_frame.wgsl`,
+      `gi_frame_origin.wgsl`) e o hash do cache pelo índice global (`gi_cache.wgsl`, `gi_cache_trace.wgsl`)
+- [ ] T036 [P] [US5] As páginas da sombra: o índice global no espaço da luz pela dupla precisão (`shadow_matrix.wgsl`,
+      `shadow_matrix_origin.wgsl`, `math/shadow_virtual.wgsl`, `shadow_pages.wgsl`)
+- [ ] T037 [US5] Casos do `farOrigin` para o céu, as nuvens, o ruído, a luz rebatida e a sombra a 10^7 m com a câmera em
+      movimento
+- [ ] T038 [GPU] [US5] Smokes `clouds` (em grupos), GI `cornell`, `render` (sombras), materiais por ruído; os casos da
+      T037
+- [ ] T039 Ponto de controle da fase 6 em `checkpoints.md`; registro e envio
+
+---
+
+## Phase 7: US3 — a simulação (Priority: P2)
+
+- [ ] T040 [US3] Os corpos rígidos (LCP, XPBD rígido): o bloco por corpo no estado do solver, a diferença exata nos pares
+      de contato, a normalização da parte local, a pose publicada em bloco e local (`rb_publish_pose.wgsl`)
+- [ ] T041 [US3] O hash espacial com célula potência de dois e índice global inteiro (`spatial_hash.wgsl`,
+      `rb_broadphase.wgsl`, `LCPFlow.ts`)
+- [ ] T042 [P] [US3] A âncora por domínio nos solvers de partículas e corpos moles (SPH, PBF, MPM, FEM, XPBD mole, tecido,
+      partículas difusas, emissores): as posições locais à âncora, a grade local (`ParticlePhysics.gridFor`,
+      `simParams.ts`), os vértices e as poses publicados com a âncora
+- [ ] T043 [US3] As consultas e os colisores no mesmo referencial
+- [ ] T044 [US3] Os casos de trajetória do `farOrigin` (um por solver, na origem, a 10^6 m e a 10^7 m; a pilha em repouso)
+- [ ] T045 [GPU] [US3] Smokes de física existentes perto da origem (trajetórias) e os casos da T044
+- [ ] T046 Ponto de controle da fase 7 em `checkpoints.md`; registro e envio
+
+---
+
+## Phase 8: US1–US5 — o `farOrigin` completo
+
+- [ ] T047 [GPU] O `farOrigin` inteiro; SC-001 a SC-005 conferidos e registrados em `baseline.md`
+- [ ] T048 Ponto de controle da fase 8 em `checkpoints.md`; registro e envio
+
+---
+
+## Phase 9: US6 — as várias vistas (Priority: P3)
+
+- [ ] T049 [US6] Ponto de controle antes de construir: conferir o desenho do R8 contra o código e registrar em
+      `checkpoints.md`
+- [ ] T050 [US6] O Resource `View` (câmera e alvo) e a vista principal criada pelo motor (`src/elements/scene/View.ts`);
+      teste de unidade
+- [ ] T051 [US6] A instanciação por vista dos estágios que dependem dela no grafo da 043 (`src/scene/flows/FlowRegistry.ts`,
+      `src/scene/systems/flowBinding/FlowBinder.ts`); a ordem entre vistas pelos dados; teste de unidade
+- [ ] T052 [US6] Os recursos com estado entre quadros por vista (névoa, refração, sondas de tela, sombra de área, marcha
+      das nuvens, pirâmide, histórico do antisserrilhado)
+- [ ] T053 [US6] A matriz de vista de cada vista pela diferença exata entre as câmeras (uma composição de transformações
+      por quadro)
+- [ ] T054 [US6] As sombras: um atlas físico, a tabela de páginas e a janela por vista, os pedidos juntos; as cascatas
+      por vista
+- [ ] T055 [US6] A malha adaptativa refinada pelo maior detalhe pedido por vista
+- [ ] T056 [US6] O `OffscreenRenderTarget` consumido como alvo de vista e lido como textura por material
+- [ ] T057 [US6] O smoke `src/__smokes__/views.ts`: duas câmeras, a segunda numa textura; cada vista contra a cena só com
+      ela; a remoção libera a memória
+- [ ] T058 [GPU] [US6] Rodar `views` e o `render`
+- [ ] T059 Ponto de controle da fase 9 em `checkpoints.md`; registro e envio
+
+---
+
+## Phase 10: US7 — o grafo com as vistas (Priority: P3)
+
+- [ ] T060 [US7] O grafo exportado (`Application.frameGraph()`) com `nome@vista`; teste de unidade
+- [ ] T061 Ponto de controle da fase 10 em `checkpoints.md`; registro e envio
+
+---
+
+## Phase 11: Polish (o fechamento)
+
+- [ ] T062 A documentação: o guia do `Transform`, da câmera, das vistas e da profundidade em `clay-engine-doc/docs/guides/`;
+      o JSDoc das peças novas; o ROADMAP (item 2 feito)
+- [ ] T063 [GPU] A bateria completa de smokes, um por vez
+- [ ] T064 [GPU] O bench contra a partida (SC-009), registrado em `baseline.md`
+- [ ] T065 Os portões (tipos, lint, formato, testes); `PENDENCIAS.md` atualizado; a cópia da partida removida
+- [ ] T066 Ponto de controle de fechamento em `checkpoints.md`; registro e envio
+
+---
+
+## Dependencies & Execution Order
+
+- Fase 1 → fase 2 (independente das 3+) e fase 3.
+- Fase 3 → fase 4 → fases 5, 6 e 7 (independentes entre si) → fase 8.
+- Fase 4 → fase 9 → fase 10.
+- Fase 11 fecha tudo.
+
+## Parallel Opportunities
+
+- Fase 5: T026, T027, T028, T029 (módulos diferentes).
+- Fase 6: T032 a T036.
+- Fase 7: T042 junto da T040/T041.
+- Os smokes não rodam em paralelo (um por vez).
+
+## Implementation Strategy
+
+Entrega completa de todas as fases na ordem das dependências; nenhuma fase fica para depois. A cada fase, só os smokes
+do que ela toca; a bateria completa no fechamento.
