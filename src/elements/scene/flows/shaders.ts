@@ -14,7 +14,8 @@ import {
     xformProjective,
     viewSpace,
     xformTrs,
-    positionBlock, wideInt,
+    positionBlock,
+    wideInt,
     shadowVirtual,
 } from '../../gpu/shaders/math';
 import {
