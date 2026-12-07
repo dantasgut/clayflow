@@ -1,0 +1,419 @@
+// Spec 044 — A cena longe da origem do mundo (US1–US5, SC-001 a SC-005).
+//
+// Motor contra motor: a mesma cena montada na origem e deslocada; nada de referência da CPU.
+//   (1) `imagem`: a cena de desenho (chão, caixa, esfera, luz com sombra) na origem, a 10^6 m e a 10^7 m; as imagens
+//       deslocadas contra a da origem (SC-001).
+//   (2) `tremor`: a câmera andando devagar diante de uma caixa clara parada, na origem e a 10^7 m; o centro da caixa
+//       na tela quadro a quadro, um contra o outro (SC-002: até 0,1 pixel).
+//   (3) `travessia`: a câmera em movimento constante cruzando fronteiras de bloco (1024 m), com o antisserrilhado
+//       temporal, a 10^7 m contra perto da origem; cada quadro contra o mesmo quadro perto da origem (SC-004).
+//   (4) `profundidade`: pares de placas separadas por 1 cm a 10 m, 1 km e 10 km da câmera, na origem e a 10^7 m; os
+//       pixels da placa de trás à mostra (SC-005: zero).
+//   (5) `trajetoria`: esferas caindo num chão rígido na origem, a 10^6 m e a 10^7 m; as poses depois de 1,5 s contra
+//       as da origem (SC-003).
+//
+// `--query case=<nome>` roda um caso só.
+// Para rodar: `npm run smoke -- farOrigin --headless --timeout 600`. Resultado: `FARORIGIN SMOKE PASSED` ou `FAIL: …`.
+import {
+    Application,
+    BoxGeometry,
+    Camera,
+    createScene,
+    DirectionalLight,
+    GravityField,
+    PlaneGeometry,
+    RigidBody,
+    SphereGeometry,
+    StandardMaterial,
+    Transform,
+} from 'clayflow/web';
+import { diff } from './support/images';
+
+const WIDTH = 256;
+const HEIGHT = 192;
+/** Tolerância de imagem entre a cena deslocada e a da origem: canal com diferença acima de 8 em até 0,5 % dos pixels. */
+const CHANNEL_TOLERANCE = 8;
+const PIXEL_FRACTION = 0.005;
+/** SC-002: deslocamento do centro de um objeto parado além do movimento da câmera. */
+const JITTER_PX = 0.1;
+/** SC-003: diferença de posição das esferas contra a origem (m), além do ruído entre duas rodadas na origem. */
+const TRAJECTORY_M = 1e-3;
+const BLOCK = 1024;
+
+const CASE = new URLSearchParams(location.search).get('case');
+
+function log(msg: string): void {
+    console.log(`[farOrigin] ${msg}`);
+    const el = document.getElementById('log');
+    if (el !== null) el.textContent += `${msg}\n`;
+}
+
+type Vec3 = readonly [number, number, number];
+const add = (a: Vec3, b: Vec3): [number, number, number] => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+
+const engineErrors: string[] = [];
+
+async function makeApp(
+    label: string,
+    antialias: 'msaa' | 'temporal' = 'msaa',
+): Promise<{ app: Application; canvas: HTMLCanvasElement }> {
+    const canvas = document.createElement('canvas');
+    canvas.width = WIDTH;
+    canvas.height = HEIGHT;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        antialias,
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+    });
+    app.events.on('engineError', (e) => engineErrors.push(`${label}: ${e.stage}: ${e.message}`));
+    return { app, canvas };
+}
+
+function capture(canvas: HTMLCanvasElement): ImageData {
+    const ctx = new OffscreenCanvas(WIDTH, HEIGHT).getContext('2d');
+    if (ctx === null) throw new Error('canvas 2D indisponível');
+    ctx.drawImage(canvas, 0, 0);
+    return ctx.getImageData(0, 0, WIDTH, HEIGHT);
+}
+
+function close(app: Application, canvas: HTMLCanvasElement): void {
+    app.dispose();
+    canvas.remove();
+}
+
+/** Pixels com algum canal diferente além da tolerância. */
+function farPixels(a: ImageData, b: ImageData): number {
+    let n = 0;
+    for (let i = 0; i < a.data.length; i += 4) {
+        let d = 0;
+        for (let k = 0; k < 3; k++) d = Math.max(d, Math.abs(a.data[i + k]! - b.data[i + k]!));
+        if (d > CHANNEL_TOLERANCE) n++;
+    }
+    return n;
+}
+
+function camera(app: Application, eye: Vec3, rotation: number[], far = 100): Transform {
+    const t = new Transform({ position: [...eye, 1], rotation });
+    app.world.insert(
+        new Camera({
+            fov: Math.PI / 4,
+            aspect: WIDTH / HEIGHT,
+            aspectMode: 'fixed',
+            near: 0.1,
+            far,
+        }).add(t),
+    );
+    return t;
+}
+
+function solid(
+    app: Application,
+    geometry: BoxGeometry | SphereGeometry | PlaneGeometry,
+    albedo: [number, number, number],
+    position: Vec3,
+): void {
+    geometry.add(new StandardMaterial({ albedo: [...albedo, 1], roughness: 0.6, metallic: 0 }));
+    geometry.add(new Transform({ position: [...position, 1] }));
+    app.world.insert(geometry);
+}
+
+// ── (1) imagem ──────────────────────────────────────────────────────────────
+
+async function imageAt(offset: Vec3): Promise<ImageData> {
+    const { app, canvas } = await makeApp(`imagem ${offset[0]}`);
+    const eye = add(offset, [0, 3, 6]);
+    camera(app, eye, Transform.lookRotation([0, 3, 6], [0, 0, 0]));
+    app.world.insert(
+        new DirectionalLight({
+            direction: [-0.4, -1, 0.6, 0],
+            color: [1, 1, 1, 1],
+            intensity: 1.5,
+            castShadow: true,
+        }),
+    );
+    solid(app, new PlaneGeometry({ size: [8, 8] }), [0.6, 0.6, 0.55], add(offset, [0, -0.5, 0]));
+    solid(app, new BoxGeometry({ size: [1, 1, 1] }), [0.7, 0.3, 0.2], add(offset, [-1.5, 0, 0]));
+    solid(
+        app,
+        new SphereGeometry({ radius: 0.7, segments: 24 }),
+        [0.2, 0.4, 0.7],
+        add(offset, [1.5, 0, 0]),
+    );
+    // Três quadros: aloca e compila; pede as páginas da sombra; desenha com elas.
+    for (let i = 0; i < 3; i++) app.step(1 / 60);
+    const img = capture(canvas);
+    close(app, canvas);
+    return img;
+}
+
+async function caseImage(failures: string[]): Promise<void> {
+    const origin = await imageAt([0, 0, 0]);
+    for (const d of [1e6, 1e7]) {
+        const img = await imageAt([d, 0, -d]);
+        const n = farPixels(origin, img);
+        const exact = diff(origin, img);
+        log(
+            `imagem a ${d.toExponential(0)} m: ${n} pixels além da tolerância (${exact.pixels} diferentes, máx. ${exact.max})`,
+        );
+        if (n > PIXEL_FRACTION * WIDTH * HEIGHT)
+            failures.push(`imagem a ${d.toExponential(0)} m: ${n} pixels`);
+    }
+}
+
+// ── (2) tremor ──────────────────────────────────────────────────────────────
+
+/** Centro dos pixels que diferem do fundo (a cor do canto da tela), com o número deles. */
+function centroid(img: ImageData): { at: [number, number]; pixels: number } | null {
+    const luma = (i: number): number => (img.data[i]! + img.data[i + 1]! + img.data[i + 2]!) / 3;
+    const background = luma(0);
+    let sx = 0;
+    let sy = 0;
+    let w = 0;
+    let pixels = 0;
+    for (let y = 0; y < img.height; y++)
+        for (let x = 0; x < img.width; x++) {
+            const d = Math.abs(luma((y * img.width + x) * 4) - background);
+            if (d < 30) continue;
+            sx += x * d;
+            sy += y * d;
+            w += d;
+            pixels++;
+        }
+    return w > 0 ? { at: [sx / w, sy / w], pixels } : null;
+}
+
+async function trackAt(
+    offset: Vec3,
+    frames: number,
+    speed: number,
+): Promise<ReturnType<typeof centroid>[]> {
+    const { app, canvas } = await makeApp(`tremor ${offset[0]}`);
+    const eye = add(offset, [-0.5 * frames * speed, 1, 8]);
+    const cam = camera(app, eye, [0, 0, 0, 1]);
+    app.world.insert(
+        new DirectionalLight({ direction: [0, 0, -1, 0], color: [1, 1, 1, 1], intensity: 3 }),
+    );
+    solid(app, new BoxGeometry({ size: [0.6, 0.6, 0.6] }), [1, 1, 1], add(offset, [0, 1, 0]));
+    for (let i = 0; i < 3; i++) app.step(1 / 60);
+    const out: ReturnType<typeof centroid>[] = [];
+    for (let f = 0; f < frames; f++) {
+        cam.data.position = [eye[0] + f * speed, eye[1], eye[2], 1];
+        app.step(1 / 60);
+        const img = capture(canvas);
+        out.push(centroid(img));
+    }
+    close(app, canvas);
+    return out;
+}
+
+async function caseJitter(failures: string[]): Promise<void> {
+    const frames = 24;
+    const speed = 0.037;
+    const near = await trackAt([0, 0, 0], frames, speed);
+    const far = await trackAt([1e7, 0, -1e7], frames, speed);
+    let worst = 0;
+    for (let f = 0; f < frames; f++) {
+        const a = near[f];
+        const b = far[f];
+        if (a === null || a === undefined || b === null || b === undefined) {
+            failures.push(
+                `tremor: a caixa não aparece no quadro ${f} (${a == null ? 'na origem' : 'a 1e7 m'})`,
+            );
+            return;
+        }
+        worst = Math.max(worst, Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]));
+    }
+    log(
+        `tremor: a caixa cobre ${near[0]?.pixels ?? 0} pixels; a câmera anda ${Math.hypot(near[0]!.at[0] - near[frames - 1]!.at[0], near[0]!.at[1] - near[frames - 1]!.at[1]).toFixed(1)} px na origem e ${Math.hypot(far[0]!.at[0] - far[frames - 1]!.at[0], far[0]!.at[1] - far[frames - 1]!.at[1]).toFixed(1)} px longe`,
+    );
+    log(`tremor a 1e7 m: o centro da caixa difere até ${worst.toFixed(3)} px do da origem`);
+    if (!(worst <= JITTER_PX)) failures.push(`tremor: ${worst.toFixed(3)} px > ${JITTER_PX}`);
+}
+
+// ── (3) travessia ───────────────────────────────────────────────────────────
+
+async function crossingAt(x0: number, frames: number, speed: number): Promise<ImageData[]> {
+    const { app, canvas } = await makeApp(`travessia ${x0}`, 'temporal');
+    const anchor: Vec3 = [x0, 0, 0];
+    const eye = add(anchor, [0, 2, 7]);
+    const cam = camera(app, eye, Transform.lookRotation([0, 2, 7], [2, 0, 0]));
+    app.world.insert(
+        new DirectionalLight({
+            direction: [-0.4, -1, 0.6, 0],
+            color: [1, 1, 1, 1],
+            intensity: 1.5,
+            castShadow: true,
+        }),
+    );
+    solid(app, new PlaneGeometry({ size: [30, 30] }), [0.55, 0.55, 0.5], add(anchor, [0, -0.5, 0]));
+    for (let i = 0; i < 6; i++)
+        solid(
+            app,
+            new BoxGeometry({ size: [0.8, 0.8, 0.8] }),
+            [0.3 + 0.1 * i, 0.3, 0.7 - 0.1 * i],
+            add(anchor, [i * 1.5 - 2, 0, -1]),
+        );
+    for (let i = 0; i < 4; i++) app.step(1 / 60);
+    const out: ImageData[] = [];
+    for (let f = 0; f < frames; f++) {
+        cam.data.position = [eye[0] + f * speed, eye[1], eye[2], 1];
+        app.step(1 / 60);
+        out.push(capture(canvas));
+    }
+    close(app, canvas);
+    return out;
+}
+
+async function caseCrossing(failures: string[]): Promise<void> {
+    const frames = 16;
+    const speed = 0.5;
+    // As duas rodadas cruzam uma fronteira de bloco no meio: perto da origem (1024 m) e a ~10^7 m (9766 · 1024 m).
+    const near = await crossingAt(BLOCK - 4, frames, speed);
+    const far = await crossingAt(9766 * BLOCK - 4, frames, speed);
+    let worst = 0;
+    let worstFrame = -1;
+    for (let f = 0; f < frames; f++) {
+        const n = farPixels(near[f]!, far[f]!);
+        if (n > worst) {
+            worst = n;
+            worstFrame = f;
+        }
+    }
+    log(`travessia a 1e7 m: até ${worst} pixels além da tolerância (quadro ${worstFrame})`);
+    if (worst > PIXEL_FRACTION * WIDTH * HEIGHT)
+        failures.push(`travessia: ${worst} pixels no quadro ${worstFrame}`);
+}
+
+// ── (4) profundidade ────────────────────────────────────────────────────────
+
+async function zFightAt(offset: Vec3, distance: number): Promise<{ front: number; back: number }> {
+    const { app, canvas } = await makeApp(`profundidade ${offset[0]} ${distance}`);
+    camera(app, offset, [0, 0, 0, 1], 2 * distance + 10);
+    app.world.insert(
+        new DirectionalLight({ direction: [0, 0, -1, 0], color: [1, 1, 1, 1], intensity: 2 }),
+    );
+    const side = distance * 0.25;
+    // Placas finas: a da frente vermelha, a de trás verde, 1 cm entre as faces voltadas para a câmera.
+    solid(
+        app,
+        new BoxGeometry({ size: [side, side, 0.002] }),
+        [1, 0, 0],
+        add(offset, [0, 0, -distance]),
+    );
+    solid(
+        app,
+        new BoxGeometry({ size: [side * 1.2, side * 1.2, 0.002] }),
+        [0, 1, 0],
+        add(offset, [0, 0, -distance - 0.01]),
+    );
+    for (let i = 0; i < 3; i++) app.step(1 / 60);
+    const img = capture(canvas);
+    close(app, canvas);
+    // Só a região coberta pela placa da frente (o centro da tela, metade do lado projetado).
+    const half = Math.floor((0.25 / 2 / Math.tan(Math.PI / 8)) * (HEIGHT / 2) * 0.8);
+    let back = 0;
+    let front = 0;
+    for (let y = HEIGHT / 2 - half; y < HEIGHT / 2 + half; y++)
+        for (let x = WIDTH / 2 - half; x < WIDTH / 2 + half; x++) {
+            const i = (y * WIDTH + x) * 4;
+            const r = img.data[i]!;
+            const g = img.data[i + 1]!;
+            if (g > r + 20) back++;
+            else if (r > g + 20) front++;
+        }
+    return { front, back };
+}
+
+async function caseDepth(failures: string[]): Promise<void> {
+    for (const offset of [
+        [0, 0, 0],
+        [1e7, 0, -1e7],
+    ] as const)
+        for (const distance of [10, 1000, 10000]) {
+            const { front, back } = await zFightAt(offset, distance);
+            log(
+                `profundidade a ${distance} m (origem ${offset[0].toExponential(0)}): ${back} pixels da placa de trás, ${front} da da frente`,
+            );
+            if (front === 0)
+                failures.push(
+                    `profundidade a ${distance} m, origem ${offset[0]}: a placa da frente não aparece`,
+                );
+            if (back > 0)
+                failures.push(`profundidade a ${distance} m, origem ${offset[0]}: ${back} pixels`);
+        }
+}
+
+// ── (5) trajetória ──────────────────────────────────────────────────────────
+
+async function dropAt(offset: Vec3): Promise<number[][]> {
+    const { app, canvas } = await makeApp(`trajetoria ${offset[0]}`);
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    app.world.insert(
+        new RigidBody({
+            shape: 'box',
+            mass: 0,
+            halfExtents: [5, 0.5, 5],
+            position: add(offset, [0, -0.5, 0]),
+        }),
+    );
+    const transforms: Transform[] = [];
+    for (let i = 0; i < 4; i++) {
+        const ball = new RigidBody({
+            shape: 'sphere',
+            radius: 0.4,
+            mass: 1,
+            position: add(offset, [i * 1.2 - 1.8, 1.5 + i * 0.3, 0.1 * i]),
+        });
+        transforms.push(ball.attached.find((p) => p instanceof Transform)!);
+        app.world.insert(ball);
+    }
+    for (let f = 0; f < 90; f++) app.step(1 / 60);
+    const poses = await app.resources.readAll(transforms);
+    close(app, canvas);
+    return poses.map((p) => {
+        const pos = (p?.position as number[] | undefined) ?? [NaN, NaN, NaN];
+        return [pos[0]! - offset[0], pos[1]! - offset[1], pos[2]! - offset[2]];
+    });
+}
+
+async function caseTrajectory(failures: string[]): Promise<void> {
+    const a = await dropAt([0, 0, 0]);
+    const b = await dropAt([0, 0, 0]);
+    const gap = (p: number[][], q: number[][]): number =>
+        Math.max(...p.map((v, i) => Math.hypot(...v.map((c, k) => c - q[i]![k]!))));
+    const noise = gap(a, b);
+    log(`trajetória: duas rodadas na origem diferem ${noise.toExponential(2)} m`);
+    for (const d of [1e6, 1e7]) {
+        const g = gap(a, await dropAt([d, 0, -d]));
+        log(`trajetória a ${d.toExponential(0)} m: ${g.toExponential(2)} m da origem`);
+        if (!(g <= TRAJECTORY_M + 2 * noise))
+            failures.push(`trajetória a ${d.toExponential(0)} m: ${g.toExponential(2)} m`);
+    }
+}
+
+const CASES: Record<string, (failures: string[]) => Promise<void>> = {
+    imagem: caseImage,
+    tremor: caseJitter,
+    travessia: caseCrossing,
+    profundidade: caseDepth,
+    trajetoria: caseTrajectory,
+};
+
+async function main(): Promise<void> {
+    const failures: string[] = [];
+    for (const [name, run] of Object.entries(CASES)) {
+        if (CASE !== null && CASE !== name) continue;
+        log(`— ${name}`);
+        await run(failures);
+    }
+    failures.push(...new Set(engineErrors));
+    if (failures.length > 0) log(`FAIL: ${failures.join(' | ')}`);
+    else log('FARORIGIN SMOKE PASSED');
+}
+
+main().catch((err: unknown) => {
+    log(`FAIL: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+});

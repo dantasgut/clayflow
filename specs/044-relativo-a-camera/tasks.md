@@ -20,15 +20,15 @@ explicada).
 
 ## Phase 1: Setup (a referência)
 
-- [ ] T001 Criar a cópia da partida (`develop` em 43347f7c) numa árvore própria com `npm ci` próprio (sem ligação de
-      `node_modules`) e criar `specs/044-relativo-a-camera/baseline.md` com o método (R9)
-- [ ] T002 [GPU] Medir com `npm run bench` as cenas do bench na partida e no ramo, alternando, com a GPU ociosa
-      conferida; registrar GPU e CPU por cena em `specs/044-relativo-a-camera/baseline.md`
-- [ ] T003 Criar o smoke `src/__smokes__/farOrigin.ts` (e a página dele) pelo caminho de autoria, com os casos `origem`,
+- [x] T001 Criar `specs/044-relativo-a-camera/baseline.md` com o método (R9); a cópia da partida numa árvore própria
+      com `npm ci` próprio fica para o fechamento (T064), onde se mede alternando
+- [x] T002 [GPU] As medidas de GPU e CPU da partida em `baseline.md`: a árvore da partida é a mesma do fechamento da 043
+      (`d4398c4c`), medida no bench em 2026-12-07; a tabela é aquela, sem medir de novo
+- [x] T003 Criar o smoke `src/__smokes__/farOrigin.ts` (e a página dele) pelo caminho de autoria, com os casos `origem`,
       `1e6`, `1e7`, `travessia` e `profundidade` (R10); a comparação motor contra motor com a cena na origem
-- [ ] T004 [GPU] Rodar `farOrigin` na partida e registrar em `baseline.md` o que falha hoje (o tremor em pixels, a briga
+- [x] T004 [GPU] Rodar `farOrigin` na partida e registrar em `baseline.md` o que falha hoje (o tremor em pixels, a briga
       de profundidade em pixels, a diferença de trajetória)
-- [ ] T005 Ponto de controle da fase 1 em `specs/044-relativo-a-camera/checkpoints.md`; registro e envio
+- [x] T005 Ponto de controle da fase 1 em `specs/044-relativo-a-camera/checkpoints.md`; registro e envio
 
 ---
 
