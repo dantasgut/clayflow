@@ -14,9 +14,9 @@ fn dc_hzb_base_ms_main(
     let samples = textureNumSamples(dc_depth);
     let xr = dc_pixel_range(gid.x, dc.hzb.x, size.x);
     let yr = dc_pixel_range(gid.y, dc.hzb.y, size.y);
-    var far = 0.0;
+    var far = 1.0;
     if (xr.y - xr.x > DC_SPAN_MAX || yr.y - yr.x > DC_SPAN_MAX) {
-        far = 1.0;
+        far = 0.0;
     } else {
         for (var j = 0u; j < DC_SPAN_MAX; j++) {
             let y = yr.x + j;
@@ -26,7 +26,7 @@ fn dc_hzb_base_ms_main(
                 if (x >= xr.y) { break; }
                 for (var k = 0u; k < DC_SAMPLES_MAX; k++) {
                     if (k >= samples) { break; }
-                    far = max(far, textureLoad(dc_depth, vec2u(x, y), k));
+                    far = min(far, textureLoad(dc_depth, vec2u(x, y), k));
                 }
             }
         }

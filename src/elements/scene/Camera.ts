@@ -22,7 +22,11 @@ export interface CameraValues {
     readonly orthoHeight?: number;
     /** Plano próximo. Default 0,1. */
     readonly near?: number;
-    /** Plano distante. Default 1000. */
+    /**
+     * Alcance da câmera (m). Default 1000. Na perspectiva não corta nada: a projeção invertida tem o longe no infinito
+     * (spec 044); o alcance é lido por quem precisa de um (a névoa em froxels, a extensão das sombras). Na ortográfica,
+     * é o plano distante.
+     */
     readonly far?: number;
     /** Razão de aspecto usada com `aspectMode: 'fixed'`. Default 16/9. */
     readonly aspect?: number;

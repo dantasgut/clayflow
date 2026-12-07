@@ -16,7 +16,7 @@ const CLOUD_SURFACE_AGREE: f32 = 1.0;
 /** Distância (m) da câmera `slot` até a superfície opaca no pixel `px` (∞ no fundo). */
 fn cloud_surface_distance(slot: u32, px: vec2i, size: vec2f) -> f32 {
     let z = cloud_scene_depth(px);
-    if (z >= 1.0) { return 1e30; }
+    if (z <= 0.0) { return 1e30; }
     let cam = cameras[slot];
     let ndc = pixel_to_ndc(vec2f(px) + 0.5, size);
     let w = cam.inverseUnjitteredViewProjection * vec4f(ndc, z, 1.0);

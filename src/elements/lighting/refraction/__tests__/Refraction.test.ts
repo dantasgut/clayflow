@@ -93,7 +93,7 @@ describe('Refraction (spec 034, T040)', () => {
             id: 'requestDepth',
             role: 'texture',
             allocation: 'onDemand',
-            textureShape: { format: 'depth24plus', sizeFromCanvas: true },
+            textureShape: { format: 'depth32float', sizeFromCanvas: true },
         });
         expect(byId.get('queueCount')).toMatchObject({
             role: 'indirect',

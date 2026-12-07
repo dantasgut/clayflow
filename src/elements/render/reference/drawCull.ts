@@ -35,9 +35,10 @@ export {
 };
 
 /**
- * A hierarquia de profundidade de um alvo `width × height` (profundidade por pixel, linhas de cima para baixo): no nível
- * 0, o máximo dos pixels que tocam cada texel (conservador: a área do texel em uv contra a área de cada pixel); nos
- * outros, o máximo de 2 × 2 do nível de baixo. Texel que cobre mais de `HZB_SPAN_MAX` pixels num eixo fica longe (1).
+ * A hierarquia de profundidade de um alvo `width × height` (profundidade invertida por pixel, spec 044: perto 1, longe
+ * 0; linhas de cima para baixo): no nível 0, o mínimo (o mais longe) dos pixels que tocam cada texel (conservador: a área
+ * do texel em uv contra a área de cada pixel); nos outros, o mínimo de 2 × 2 do nível de baixo. Texel que cobre mais de
+ * `HZB_SPAN_MAX` pixels num eixo fica longe (0).
  */
 export function buildHzb(
     depth: ArrayLike<number>,
@@ -51,11 +52,11 @@ export function buildHzb(
         for (let x = 0; x < hzbWidth; x++) {
             const [x0, x1] = hzbPixelRange(x, hzbWidth, width);
             const [y0, y1] = hzbPixelRange(y, hzbHeight, height);
-            let far = 0;
-            if (x1 - x0 > HZB_SPAN_MAX || y1 - y0 > HZB_SPAN_MAX) far = 1;
+            let far = 1;
+            if (x1 - x0 > HZB_SPAN_MAX || y1 - y0 > HZB_SPAN_MAX) far = 0;
             else
                 for (let j = y0; j < y1; j++)
-                    for (let i = x0; i < x1; i++) far = Math.max(far, depth[j * width + i]!);
+                    for (let i = x0; i < x1; i++) far = Math.min(far, depth[j * width + i]!);
             out[y * hzbWidth + x] = far;
         }
     const levels = hzbLevels(hzbWidth, hzbHeight);
@@ -66,12 +67,12 @@ export function buildHzb(
         const offset = hzbLevelOffset(k, hzbWidth, hzbHeight);
         for (let y = 0; y < h; y++)
             for (let x = 0; x < w; x++) {
-                let far = 0;
+                let far = 1;
                 for (let dy = 0; dy < 2; dy++)
                     for (let dx = 0; dx < 2; dx++) {
                         const sx = Math.min(bw - 1, 2 * x + dx);
                         const sy = Math.min(bh - 1, 2 * y + dy);
-                        far = Math.max(far, out[base + sy * bw + sx]!);
+                        far = Math.min(far, out[base + sy * bw + sx]!);
                     }
                 out[offset + y * w + x] = far;
             }
@@ -118,9 +119,8 @@ export function outsideFrustum(planes: readonly number[][], center: Vec3, extent
 /**
  * A caixa está escondida pela hierarquia: o retângulo dela na tela (os 8 cantos por `vp`), aumentado de um texel do
  * nível 0 de cada lado (o deslocamento da amostra do antisserrilhado temporal), lido no nível em que cabe em 2 × 2
- * texels; escondida se o ponto mais perto dela está atrás do mais longe da hierarquia ali (com a folga
- * `CULL_DEPTH_BIAS`). Canto no plano da câmera ou
- * atrás: visível.
+ * texels; escondida se o ponto mais perto dela (a maior profundidade) está atrás do mais longe da hierarquia ali (com a
+ * folga relativa `CULL_DEPTH_BIAS`). Canto no plano da câmera ou atrás, ou antes do plano próximo: visível.
  */
 export function occluded(
     hzb: ArrayLike<number>,
@@ -132,7 +132,7 @@ export function occluded(
 ): boolean {
     let minX = Infinity;
     let minY = Infinity;
-    let minZ = Infinity;
+    let maxZ = -Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (let i = 0; i < 8; i++) {
@@ -151,9 +151,9 @@ export function occluded(
         maxX = Math.max(maxX, x);
         minY = Math.min(minY, y);
         maxY = Math.max(maxY, y);
-        minZ = Math.min(minZ, z);
+        maxZ = Math.max(maxZ, z);
     }
-    if (minZ <= 0) return false;
+    if (maxZ >= 1) return false;
     // uv: x para a direita, y para baixo.
     const u0 = Math.min(1, Math.max(0, minX * 0.5 + 0.5)) * hzbWidth - 1;
     const u1 = Math.min(1, Math.max(0, maxX * 0.5 + 0.5)) * hzbWidth + 1;
@@ -170,8 +170,8 @@ export function occluded(
     const y1 = Math.min(h - 1, Math.max(0, Math.floor(v1 / scale)));
     const offset = hzbLevelOffset(level, hzbWidth, hzbHeight);
     const at = (x: number, y: number): number => hzb[offset + y * w + x]!;
-    const far = Math.max(at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
-    return minZ > far + CULL_DEPTH_BIAS;
+    const far = Math.min(at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+    return maxZ < far * (1 - CULL_DEPTH_BIAS);
 }
 
 /** Um grupo de desenho: a primeira posição na lista de instâncias e a contagem. */

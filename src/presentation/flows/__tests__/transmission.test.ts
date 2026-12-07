@@ -103,7 +103,7 @@ describe('ForwardFlow — transmissivos (spec 011)', () => {
     });
 
     it.each([1, 4] as const)(
-        'com a Refraction (spec 034, T041), %i amostra(s): pedido por pixel depois dos opacos — as duas faces, rgba32uint sem amostras, profundidade própria limpa em 1; a fila compactada com despacho indireto',
+        'com a Refraction (spec 034, T041), %i amostra(s): pedido por pixel depois dos opacos — as duas faces, rgba32uint sem amostras, profundidade própria limpa em 0; a fila compactada com despacho indireto',
         async (samples) => {
             const s = await scene(true, { samples });
             const passes = s.step();
@@ -124,7 +124,7 @@ describe('ForwardFlow — transmissivos (spec 011)', () => {
             ]);
             expect(request.target.depthStencilAttachment).toMatchObject({
                 view: rs.textureViewOf(refraction, 'requestDepth'),
-                depthClearValue: 1,
+                depthClearValue: 0,
                 depthLoadOp: 'clear',
             });
             // Só o vidro (o opaco fica no passe principal), com as duas faces.
@@ -135,7 +135,7 @@ describe('ForwardFlow — transmissivos (spec 011)', () => {
             expect(pipeline.primitive?.cullMode).toBe('none');
             expect(pipeline.multisample?.count ?? 1).toBe(1);
             expect(pipeline.depthStencil).toMatchObject({
-                depthCompare: 'less',
+                depthCompare: 'greater',
                 depthWriteEnabled: true,
             });
             expect(s.computes()).toEqual(

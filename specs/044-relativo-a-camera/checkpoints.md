@@ -27,3 +27,38 @@
   não provava nada).
 
 **A seguir**: fase 2, a profundidade invertida.
+
+## 2026-12-07 — fase 2: a profundidade invertida
+
+**Feito**
+
+- A projeção perspectiva invertida com o longe infinito (`z_ndc = near / distância`); a ortográfica invertida finita. O
+  `far` da câmera saiu da projeção e ficou como alcance (a névoa em froxels, a extensão das sombras).
+- `depth32float` nos alvos do quadro, no `RenderTarget`, na refração e na subsuperfície; comparações `greater` e
+  `greater-equal`; limpeza em 0; o fundo desenhado na profundidade 0.
+- A hierarquia de profundidade do recorte guarda o mais longe pelo mínimo; o teste de oclusão e o das partículas pela
+  maior profundidade da caixa; a folga do recorte passou a relativa (a precisão do ponto flutuante é relativa). A
+  referência da CPU (`drawCull.ts`) e o smoke `drawCulling` acompanham.
+- Os testes de céu (profundidade 0), as folgas das comparações com a profundidade da cena (relativas), o alcance da
+  névoa (o mínimo por `atomicMin`), as direções do céu pela diferença homogênea (o longe é um ponto no infinito), a
+  reprojeção do fundo no antisserrilhado temporal pela direção, e a distância do fundo guardada no histórico (1e9 m no
+  lugar do plano distante).
+- As contas da projeção dos smokes (`antialiasing`, `bigMesh`, `transforms`, `shaderLibrary`) pela projeção nova.
+
+**Medido**
+
+- `farOrigin` `profundidade` na origem: as placas a 1 cm de distância ficam certas a 10 m, 1 km e 10 km (antes, a de
+  trás aparecia inteira a 1 km e a 10 km). A 10^7 m o caso ainda falha: é a posição (fases 3 e 4).
+- Smokes sem diferença: `render` (as 8 imagens idênticas às fixtures), `drawCulling`, `particles`, `rayScene`,
+  `refraction` (`sphere`, `fieldImmersed`), `antialiasing`, `shaderLibrary`, `transforms`, `bigMesh`, `lighting`,
+  `globalIllumination` (`cornell`), `materials` (`sss`, `subsurface-terminator`), `clouds` (grupo com geometria:
+  `fog-in-front`, `water-reflection`, `ground-shadow`, `noon`, `sunset`, `far-cloud`). `fog`: tudo passa menos o tempo
+  (1,10 ms, limite 1,05), que já oscilava antes (1,22 ms no fechamento da 043; pendência da 041).
+- Testes de unidade: 2606 passam.
+
+**Tentado e desfeito**
+
+- No primeiro `antialiasing`, o temporal apagava partículas (86,7 % da cobertura): a busca do ponto mais perto na
+  vizinhança ainda procurava a menor profundidade. Corrigida para a maior; 99 %.
+
+**A seguir**: fase 3, o bloco e a dupla precisão.

@@ -240,7 +240,7 @@ export class RefractionCompositeFlow extends RenderFlow<RefractionCompositeSlots
                 cullMode: 'none',
                 colorTargets: [{ format }, ...light],
                 // O pedido já é só o que está à frente dos opacos: a profundidade dele substitui a da cena.
-                depth: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'always' },
+                depth: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
                 multisample: { count: samples },
             });
         };

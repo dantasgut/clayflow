@@ -24,7 +24,8 @@ fn vs_background(@builtin(vertex_index) vid: u32) -> BackgroundOut {
     let x = f32((vid << 1u) & 2u);
     let y = f32(vid & 2u);
     let ndc = uv_to_ndc(vec2f(x, y));
-    return BackgroundOut(vec4f(ndc, 1.0, 1.0), ndc);
+    // No longe (profundidade 0, a invertida da spec 044): o teste `greater-equal` passa só onde nada foi desenhado.
+    return BackgroundOut(vec4f(ndc, 0.0, 1.0), ndc);
 }
 
 fn background_color(in: BackgroundOut) -> vec3f {

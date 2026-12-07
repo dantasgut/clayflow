@@ -32,11 +32,11 @@ fn compact_keep(i: u32) -> bool {
     if (pc_body[PC_HZB_VALID] == 0u || (pc_cull_state[PC_DC_STATE] & PC_DC_BUILD) == 0u) { return true; }
     let r = hzb_rect(vec3u(pc_body[PC_HZB], pc_body[PC_HZB + 1u], pc_body[PC_HZB + 2u]), vp, center, e);
     if (!r.test) { return true; }
-    let far = max(
-        max(dc_hzb[r.offset + r.y.x * r.width + r.x.x], dc_hzb[r.offset + r.y.x * r.width + r.x.y]),
-        max(dc_hzb[r.offset + r.y.y * r.width + r.x.x], dc_hzb[r.offset + r.y.y * r.width + r.x.y]),
+    let far = min(
+        min(dc_hzb[r.offset + r.y.x * r.width + r.x.x], dc_hzb[r.offset + r.y.x * r.width + r.x.y]),
+        min(dc_hzb[r.offset + r.y.y * r.width + r.x.x], dc_hzb[r.offset + r.y.y * r.width + r.x.y]),
     );
-    return r.near <= far + CULL_DEPTH_BIAS;
+    return r.near >= far * (1.0 - CULL_DEPTH_BIAS);
 }
 
 fn compact_value(i: u32) -> u32 {

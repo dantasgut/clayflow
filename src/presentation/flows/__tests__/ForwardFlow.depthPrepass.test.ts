@@ -37,10 +37,10 @@ describe('ForwardFlow — passe de profundidade (spec 033)', () => {
         );
         expect(depth[0]!.pipeline.depthStencil).toMatchObject({
             depthWriteEnabled: true,
-            depthCompare: 'less',
+            depthCompare: 'greater',
         });
         const boxColor = color.find((d) => d.instanceCount === 2)!;
-        expect(boxColor.pipeline.depthStencil).toMatchObject({ depthCompare: 'less-equal' });
+        expect(boxColor.pipeline.depthStencil).toMatchObject({ depthCompare: 'greater-equal' });
     });
 
     it('desligado: só o de cor, com o teste comum', async () => {
@@ -53,7 +53,7 @@ describe('ForwardFlow — passe de profundidade (spec 033)', () => {
         s.step();
         const draws = s.draws('ForwardFlow');
         expect(draws).toHaveLength(1);
-        expect(draws[0]!.pipeline.depthStencil).toMatchObject({ depthCompare: 'less' });
+        expect(draws[0]!.pipeline.depthStencil).toMatchObject({ depthCompare: 'greater' });
     });
 
     it('padrão: segue os FrameTargets — liga com a luz rebatida (evento), desliga quando ela sai, sem recompilar', async () => {

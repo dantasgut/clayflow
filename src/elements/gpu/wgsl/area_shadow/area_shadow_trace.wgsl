@@ -32,7 +32,9 @@ fn as_tangent(px: vec2i, axis: vec2i, full: vec2i, size: vec2f, p: vec3f, depth:
     let b = clamp(px - axis, vec2i(0), full - 1);
     let da = area_shadow_depth(a);
     let db = area_shadow_depth(b);
-    if (abs(da - depth) <= abs(db - depth)) { return as_world(a, size, da) - p; }
+    // O fundo (profundidade 0, no infinito: spec 044) não é a mesma superfície.
+    if (da <= 0.0 && db <= 0.0) { return vec3f(0.0); }
+    if (db <= 0.0 || (da > 0.0 && abs(da - depth) <= abs(db - depth))) { return as_world(a, size, da) - p; }
     return p - as_world(b, size, db);
 }
 
@@ -45,7 +47,7 @@ fn area_shadow_trace_main(@builtin(global_invocation_id) gid: vec3u) {
     let size = vec2f(full);
     let px = min(q * 2 + as_block_pixel(time.frame), full - 1);
     let depth = area_shadow_depth(px);
-    if (depth >= 1.0) {
+    if (depth <= 0.0) {
         textureStore(as_traced_out, q, vec4f(1.0));
         if (asp.count > 4u) { textureStore(as_traced_b_out, q, vec4f(1.0)); }
         textureStore(as_point_out, q, vec4f(0.0, 0.0, 0.0, -1.0));

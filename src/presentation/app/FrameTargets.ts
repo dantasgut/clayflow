@@ -51,7 +51,7 @@ export const OVERFLOW_UNIT = 65536;
 
 /**
  * Alvos da cena do quadro (Camada 4): a cor (`color`, HDR em `rgba16float`, lida pelo pós e pela apresentação) e a
- * profundidade (`depth`, `depth24plus`), do tamanho do canvas e recriadas pela C2 quando ele muda. Com MSAA (spec 008,
+ * profundidade (`depth`, `depth32float` invertida: perto 1, longe 0 — spec 044), do tamanho do canvas e recriadas pela C2 quando ele muda. Com MSAA (spec 008,
  * `samples: 4`, o padrão), também a cor multiamostrada (`samples`): os passes da cena desenham nela e resolvem na
  * `color`; a profundidade tem as mesmas amostras. Um por cena, inserido pela aplicação.
  */
@@ -136,7 +136,7 @@ export class FrameTargets extends Entity<FrameTargetsData> implements Resource {
                 id: 'depth',
                 role: 'texture',
                 textureShape: {
-                    format: 'depth24plus',
+                    format: 'depth32float',
                     sizeFromCanvas: true,
                     ...(samples > 1 ? { sampleCount: samples } : {}),
                 },

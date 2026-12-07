@@ -1,6 +1,6 @@
-// O alcance da câmera (spec 041, R21): no fim do quadro, a maior profundidade da cena (o fundo, sem superfície: 1) — cada
-// invocação lê um bloco de `FROXEL_REACH_BLOCK`² pixels, o máximo do grupo pela redução em árvore e o do quadro por
-// `atomicMax` (um por grupo; o f32 positivo tem a ordem do u32) — e, na invocação final, a distância dela pelo canto da
+// O alcance da câmera (spec 041, R21): no fim do quadro, a profundidade mais longe da cena — a menor, com a profundidade
+// invertida da spec 044 (o fundo, sem superfície: 0) — cada invocação lê um bloco de `FROXEL_REACH_BLOCK`² pixels, o
+// mínimo do grupo pela redução em árvore e o do quadro por `atomicMin` (um por grupo; o f32 positivo tem a ordem do u32) — e, na invocação final, a distância dela pelo canto da
 // tela mais longe (um limite de cima da distância vista) e a decisão do meio contínuo no quadro seguinte: conta com névoa
 // dos volumes ou com a profundidade ótica do ar no caminho mais longo (a extinção do meio na câmera × a distância) acima
 // de `FROXEL_REACH_TAU` — abaixo dela a luz dele fica abaixo de 0,1 % da do caminho, e os froxels não o refazem (a tabela
@@ -25,32 +25,33 @@ fn froxel_reach_reduce_main(
     let size = froxel_reach_depth_size();
     let blocks = (size + FROXEL_REACH_BLOCK - 1u) / FROXEL_REACH_BLOCK;
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
-    // Sem retorno antes das barreiras: a invocação fora da imagem entra com 0.
-    var z = 0.0;
+    // Sem retorno antes das barreiras: a invocação fora da imagem entra com 1 (o mais perto; profundidade invertida, spec
+    // 044: o mais longe é o menor).
+    var z = 1.0;
     if (i < blocks.x * blocks.y) {
         let base = vec2u(i % blocks.x, i / blocks.x) * FROXEL_REACH_BLOCK;
         for (var k = 0u; k < FROXEL_REACH_BLOCK * FROXEL_REACH_BLOCK; k++) {
             let px = base + vec2u(k % FROXEL_REACH_BLOCK, k / FROXEL_REACH_BLOCK);
-            if (all(px < size)) { z = max(z, froxel_reach_depth_at(px)); }
+            if (all(px < size)) { z = min(z, froxel_reach_depth_at(px)); }
         }
     }
     froxel_reach_group[lid] = z;
     workgroupBarrier();
     for (var s = WORKGROUP_SIZE / 2u; s > 0u; s >>= 1u) {
-        if (lid < s) { froxel_reach_group[lid] = max(froxel_reach_group[lid], froxel_reach_group[lid + s]); }
+        if (lid < s) { froxel_reach_group[lid] = min(froxel_reach_group[lid], froxel_reach_group[lid + s]); }
         workgroupBarrier();
     }
-    if (lid == 0u) { atomicMax(&froxel_reach_max[0], bitcast<u32>(froxel_reach_group[0])); }
+    if (lid == 0u) { atomicMin(&froxel_reach_max[0], bitcast<u32>(froxel_reach_group[0])); }
 }
 
 @compute @workgroup_size(1)
 fn froxel_reach_final_main() {
     let z = bitcast<f32>(atomicLoad(&froxel_reach_max[0]));
-    atomicStore(&froxel_reach_max[0], 0u);
+    atomicStore(&froxel_reach_max[0], bitcast<u32>(1.0));
     let cam = cameras[active_camera.slot];
     var d = FROXEL_REACH_SKY;
-    if (z < 1.0) {
-        // A maior profundidade nos quatro cantos da tela: a distância até ela no canto mais esticado (de cima).
+    if (z > 0.0) {
+        // A menor profundidade (a mais longe) nos quatro cantos da tela: a distância até ela no canto mais esticado (de cima).
         d = 0.0;
         for (var k = 0u; k < 4u; k++) {
             let ndc = vec2f(select(-1.0, 1.0, (k & 1u) != 0u), select(-1.0, 1.0, (k & 2u) != 0u));

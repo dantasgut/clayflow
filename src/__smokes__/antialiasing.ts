@@ -1224,11 +1224,10 @@ function lookAtView(eye: readonly number[], target: readonly number[]): Mat4 {
     ];
 }
 
-/** Perspectiva da WebGPU (z de clip em [0, 1]). */
-function perspectiveOf(fov: number, aspect: number, near: number, far: number): Mat4 {
+/** A perspectiva da câmera (spec 044: invertida, com o longe infinito; `far` não entra). */
+function perspectiveOf(fov: number, aspect: number, near: number, _far: number): Mat4 {
     const f = 1 / Math.tan(fov / 2);
-    const nf = 1 / (near - far);
-    return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, far * nf, -1, 0, 0, far * near * nf, 0];
+    return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, 0, -1, 0, 0, near, 0];
 }
 
 /** Halton de base 2 e 3, índices 1 a 8. */

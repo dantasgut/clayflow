@@ -105,7 +105,7 @@ export class Subsurface extends Entity<SubsurfaceData> implements Resource {
             target('irradiance', SUBSURFACE_IRRADIANCE_FORMAT),
             target('local', SUBSURFACE_IRRADIANCE_FORMAT),
             target('exit', SUBSURFACE_IRRADIANCE_FORMAT),
-            target('depth', 'depth24plus'),
+            target('depth', 'depth32float'),
             target('diffused', SUBSURFACE_IRRADIANCE_FORMAT),
         ];
     }

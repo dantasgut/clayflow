@@ -32,7 +32,7 @@ fn refraction_volume_mesh_fs(in: RefractionVolumeMeshVarying, @builtin(front_fac
     let cam = cameras[slot];
     // O opaco do pixel na frente da superfície: nada a pedir.
     let ndc = textureLoad(scene_depth, vec2i(in.clip.xy), 0);
-    if (ndc < 1.0 && in.clip.z >= ndc) { discard; }
+    if (ndc > 0.0 && in.clip.z <= ndc) { discard; }
     var out: RefractionVolumeMeshOut;
     let marks = select(REFRACTION_REQUEST_VALID | REFRACTION_REQUEST_BACK_FACE, REFRACTION_REQUEST_VALID, front);
     out.request = vec4u(bitcast<u32>(distance(cam.position.xyz, in.world)), marks, 0u, 0u);

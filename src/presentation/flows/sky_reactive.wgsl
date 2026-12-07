@@ -70,7 +70,7 @@ fn sky_reactive_disks(size: vec2f) -> SkyReactiveDisks {
  */
 fn sky_reactive_mark(px: vec2u, at: vec2f, d: SkyReactiveDisks) -> f32 {
     // Só o fundo (onde nada foi desenhado): a superfície tem o vetor de movimento dela.
-    if (textureLoad(sky_reactive_depth_tex, vec2i(px), 0) < 1.0) { return 0.0; }
+    if (textureLoad(sky_reactive_depth_tex, vec2i(px), 0) > 0.0) { return 0.0; }
     let now = length(at - d.centers.xy);
     let before = length(at - d.centers.zw);
     if (now > d.radius && before > d.radius) { return 0.0; }

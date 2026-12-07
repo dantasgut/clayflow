@@ -21,7 +21,10 @@ fn fs_reflection_request(in: VsOut, @builtin(front_facing) front: bool) -> Refle
     let slope = fwidth(in.clip_position.z);
     // A normal da face (do triângulo, não a interpolada): o raio parte por fora da malha de verdade.
     let facet = cross(dpdx(in.world_position), dpdy(in.world_position));
-    let hidden = in.clip_position.z > textureLoad(scene_depth, vec2i(in.clip_position.xy), 0) + 2.0 * slope + 1e-6;
+    // Profundidade invertida (spec 044): escondido é mais longe, menor; a folga relativa à profundidade (em ponto
+    // flutuante, a precisão dela é relativa).
+    let scene = textureLoad(scene_depth, vec2i(in.clip_position.xy), 0);
+    let hidden = in.clip_position.z < scene - 2.0 * slope - 1e-6 * scene;
     let cam = cameras[active_camera.slot];
     let v = forward_view_dir(cam, in.world_position);
     let weight = closure_reflected(surface.c, surface.n, v) * scene_fog(in.world_position).transmittance;

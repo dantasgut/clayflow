@@ -24,8 +24,8 @@ fn camera_ray_ndc(slot: u32, ndc: vec2f) -> RayCamera {
     let cam = cameras[slot];
     let p = cam.projection;
     let rot = mat3x3f(cam.inverseView[0].xyz, cam.inverseView[1].xyz, cam.inverseView[2].xyz);
-    // Clip z em [0, 1] (`camera_perspective`, `camera_orthographic`): nas duas, near = p[3][2] / p[2][2].
-    let near = p[3][2] / p[2][2];
+    // Profundidade invertida (spec 044): o plano próximo é a profundidade 1, nas duas projeções.
+    let near = view_depth(1.0, p);
     if (!is_orthographic(p)) {
         let q = ndc - cam.jitter.xy;
         let view_dir = vec3f(q.x / p[0][0], q.y / p[1][1], -1.0);

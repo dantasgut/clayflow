@@ -82,27 +82,10 @@ function lookAt(eye: Vec3, target: Vec3, up: Vec3): Mat4 {
     ];
 }
 
-function perspective(fov: number, aspect: number, near: number, far: number): Mat4 {
+/** A perspectiva da câmera (spec 044: invertida, com o longe infinito; `far` não entra). */
+function perspective(fov: number, aspect: number, near: number, _far: number): Mat4 {
     const f = 1 / Math.tan(fov / 2);
-    // WebGPU: z de clip em [0, 1].
-    return [
-        f / aspect,
-        0,
-        0,
-        0,
-        0,
-        f,
-        0,
-        0,
-        0,
-        0,
-        far / (near - far),
-        -1,
-        0,
-        0,
-        (near * far) / (near - far),
-        0,
-    ];
+    return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, 0, -1, 0, 0, near, 0];
 }
 
 function quatCols(q: Vec4): [Vec3, Vec3, Vec3] {

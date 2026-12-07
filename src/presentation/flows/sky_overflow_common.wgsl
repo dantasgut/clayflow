@@ -13,9 +13,11 @@ fn sky_overflow_project(vp: mat4x4f, dir: vec3f, size: vec2f) -> vec3f {
 fn sky_overflow_dir(px: vec2f, size: vec2f) -> vec3f {
     let cam = cameras[active_camera.slot];
     let ndc = uv_to_ndc(px / size);
-    let far = cam.inverseUnjitteredViewProjection * vec4f(ndc, 1.0, 1.0);
-    let near = cam.inverseUnjitteredViewProjection * vec4f(ndc, 0.0, 1.0);
-    return normalize(far.xyz / far.w - near.xyz / near.w);
+    // Profundidade invertida com o longe infinito (spec 044): o longe é a profundidade 0, um ponto no infinito (w 0); a
+    // diferença em coordenadas homogêneas dá a direção sem dividir por ele.
+    let far = cam.inverseUnjitteredViewProjection * vec4f(ndc, 0.0, 1.0);
+    let near = cam.inverseUnjitteredViewProjection * vec4f(ndc, 1.0, 1.0);
+    return normalize(far.xyz * near.w - near.xyz * far.w);
 }
 
 /** O centro do disco e o raio dele em pixels (z < 0: atrás da câmera ou sem disco). */

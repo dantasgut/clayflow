@@ -432,7 +432,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             topology: 'triangle-list',
             cullMode: 'none',
             colorTargets: [{ format }],
-            depth: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+            depth: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
             multisample: { count: samples },
         };
         const descriptors = [descriptor];
@@ -442,7 +442,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 id: motionId,
                 entryPoints: ['vs_main', 'fs_motion'],
                 colorTargets: [{ format: 'rgba16float' }],
-                depth: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'equal' },
+                depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' },
             });
         this.pending.set(entity, descriptors);
         return { pipeline: id, motion: motionId };

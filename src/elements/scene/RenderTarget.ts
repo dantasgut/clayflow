@@ -15,7 +15,7 @@ export interface RenderTargetOptions {
     height?: number;
     /** Formato do color attachment. Default: 'bgra8unorm' (canvas) ou 'rgba16float' (offscreen). */
     colorFormat?: GPUTextureFormat;
-    /** Formato do depth-stencil attachment. Default: 'depth24plus'. */
+    /** Formato do depth-stencil attachment. Default: 'depth32float'. */
     depthFormat?: GPUTextureFormat;
     /** MSAA: 1 (sem antialiasing) ou 4. Default: 1. */
     sampleCount?: 1 | 4;
@@ -60,7 +60,7 @@ export class CanvasRenderTarget extends Entity<CanvasRenderTargetData> implement
             width: options.width ?? 0,
             height: options.height ?? 0,
             colorFormat: options.colorFormat ?? 'bgra8unorm',
-            depthFormat: options.depthFormat ?? 'depth24plus',
+            depthFormat: options.depthFormat ?? 'depth32float',
             sampleCount: options.sampleCount ?? 1,
             sizeFromCanvas: options.sizeFromCanvas ?? true,
         };
@@ -91,7 +91,7 @@ export class OffscreenRenderTarget extends Entity<OffscreenRenderTargetData> imp
             width: options.width ?? 1024,
             height: options.height ?? 1024,
             colorFormat: options.colorFormat ?? 'rgba16float',
-            depthFormat: options.depthFormat ?? 'depth24plus',
+            depthFormat: options.depthFormat ?? 'depth32float',
             sampleCount: options.sampleCount ?? 1,
         };
     }

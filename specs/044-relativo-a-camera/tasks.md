@@ -38,26 +38,27 @@ explicada).
 
 **Independent Test**: o caso `profundidade` do `farOrigin`; os smokes do desenho, do recorte, do céu e da névoa.
 
-- [ ] T006 [US2] A projeção invertida com o longe infinito (perspectiva) e invertida finita (ortográfica) em
-      `src/elements/math/wgsl/camera.wgsl`; `view_depth` e a reconstrução em `src/elements/math/wgsl/view_space.wgsl`;
-      teste de unidade da projeção contra a conta em 64 bits em `src/elements/scene/__tests__/projection.test.ts`
-- [ ] T007 [US2] O formato `depth32float` e a limpeza em `0` em `src/presentation/flows/FrameTargets.ts`,
+- [x] T006 [US2] A projeção invertida com o longe infinito (perspectiva) e invertida finita (ortográfica) em
+      `src/elements/gpu/wgsl/math/camera.wgsl`; `view_depth` e a reconstrução em `view_space.wgsl` e `camera_space.wgsl`;
+      a projeção conferida na GPU contra a conta da CPU no caso `camera` do smoke `shaderLibrary` (o WGSL não roda no
+      Vitest)
+- [x] T007 [US2] O formato `depth32float` e a limpeza em `0` em `src/presentation/flows/FrameTargets.ts`,
       `src/core/gpu/RenderTarget.ts`, `src/core/gpu/GpuFrame.ts`, `src/core/gpu/GpuEngineCore.ts` e nos alvos da
       refração e da subsuperfície
-- [ ] T008 [US2] As comparações `greater`/`greater-equal` em `src/presentation/flows/ForwardFlow.ts`,
+- [x] T008 [US2] As comparações `greater`/`greater-equal` em `src/presentation/flows/ForwardFlow.ts`,
       `src/presentation/flows/ParticleFlow.ts` e nos estágios da refração; os testes
       `ForwardFlow.depthPrepass.test.ts` e `transmission.test.ts` ajustados
-- [ ] T009 [US2] A hierarquia de profundidade pelo mínimo (`draw_cull_hzb_single.wgsl`, `_ms`, `draw_cull.wgsl`,
+- [x] T009 [US2] A hierarquia de profundidade pelo mínimo (`draw_cull_hzb_single.wgsl`, `_ms`, `draw_cull.wgsl`,
       `particle_cull.wgsl`, `cull_test.wgsl`)
-- [ ] T010 [US2] Os testes de céu (profundidade `0`) em `area_shadow_trace.wgsl`, `shadow_request.wgsl`,
+- [x] T010 [US2] Os testes de céu (profundidade `0`) em `area_shadow_trace.wgsl`, `shadow_request.wgsl`,
       `temporal_resolve.wgsl`, `cloud_scene_limit.wgsl`, `media_froxel_reach.wgsl`, `refraction_volume_mesh.wgsl`,
       `refraction_volume_request.wgsl`, e os demais leitores de profundidade achados por busca (`textureLoad` de
       profundidade, `inverseUnjitteredViewProjection`)
-- [ ] T011 [US2] O `far` da câmera fora da projeção e mantido como alcance nos leitores que o usam (a névoa em froxels,
+- [x] T011 [US2] O `far` da câmera fora da projeção e mantido como alcance nos leitores que o usam (a névoa em froxels,
       `camera_params`)
-- [ ] T012 [GPU] [US2] Smokes `render`, `rayScene`, `clouds` (em grupos), `particles` e `refraction` perto da origem; o
+- [x] T012 [GPU] [US2] Smokes `render`, `rayScene`, `clouds` (em grupos), `particles` e `refraction` perto da origem; o
       caso `profundidade` do `farOrigin`; regravar fixtures só com a diferença explicada e relatada
-- [ ] T013 [US2] Ponto de controle da fase 2 em `checkpoints.md`; registro e envio
+- [x] T013 [US2] Ponto de controle da fase 2 em `checkpoints.md`; registro e envio
 
 ---
 

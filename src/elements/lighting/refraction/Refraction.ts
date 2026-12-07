@@ -284,7 +284,7 @@ export class Refraction extends Entity<RefractionData> implements Resource {
                 id: 'requestDepth',
                 role: 'texture',
                 allocation: 'onDemand',
-                textureShape: { format: 'depth24plus', sizeFromCanvas: true },
+                textureShape: { format: 'depth32float', sizeFromCanvas: true },
             },
             // O peso do reflexo traçado dos opacos lisos (alvo de render do pedido de reflexo; sob demanda, por quem
             // desenha um opaco liso).

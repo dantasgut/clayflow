@@ -133,7 +133,7 @@ const reachOut = wgslResource({
     frequency: 'stage',
     provider: { slot: 'froxelReach', lag: 0 },
 });
-/** A palavra do máximo da redução (resolver `Froxels.reachMax`). */
+/** A palavra do extremo da redução (a profundidade mais longe; resolver `Froxels.reachMax`). */
 const reachMax = wgslResource({
     name: 'froxel_reach_max',
     binding: { storage: 'read_write' },
