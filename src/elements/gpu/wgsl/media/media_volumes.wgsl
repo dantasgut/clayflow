@@ -28,7 +28,11 @@ fn fog_count() -> u32 {
 
 fn fog_record(k: u32) -> FogRecord {
     let b = 1u + k * FOG_RECORD_VEC4;
-    return FogRecord(bitcast<vec4u>(fog_media[b]), fog_media[b + 1u], fog_media[b + 2u], fog_media[b + 3u],
+    // O centro vem da cena em f32 absoluto (até a posição em duas partes da fase 6, spec 044): levado ao referencial das
+    // matrizes ligadas.
+    let center = fog_media[b + 1u];
+    let at = vec4f(center.xyz - camera_absolute_offset(active_camera.slot), center.w);
+    return FogRecord(bitcast<vec4u>(fog_media[b]), at, fog_media[b + 2u], fog_media[b + 3u],
         fog_media[b + 4u], fog_media[b + 5u], bitcast<vec4u>(fog_media[b + 6u]), bitcast<vec4u>(fog_media[b + 7u]));
 }
 

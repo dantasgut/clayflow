@@ -124,6 +124,12 @@ export const GlobalIlluminationSchema = new StructSchema(
         cache: FieldType.vec4u,
         /** (lado da célula mais fina em m, distância à câmera em lados até a célula dobrar, 0, 0). */
         cacheSize: FieldType.vec4f,
+        /**
+         * A posição absoluta da câmera ativa em f32 (spec 044; 0 sem câmera): as células da grade e do cache são da
+         * posição absoluta, os pontos que entram e saem são do referencial da câmera. Provisória até os índices inteiros
+         * da fase 6.
+         */
+        anchor: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );

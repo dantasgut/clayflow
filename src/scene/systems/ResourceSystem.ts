@@ -947,11 +947,13 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         return this.arenas[poolArenaKindOf(`pool:${entry.poolKey}`) ?? 'cpu'];
     }
 
-    ensurePool(schema: Schema): void {
+    ensurePool(schema: Schema, produced = false): void {
         if (this.pools.has(schema.name)) return;
         this.createPool(
             schema.name,
-            { id: schema.name, role: 'storage-ro', storage: 'pool', schema },
+            produced
+                ? { id: schema.name, role: 'storage-rw', storage: 'pool', schema, upload: 'never' }
+                : { id: schema.name, role: 'storage-ro', storage: 'pool', schema },
             schema,
         );
         for (const created of this.createdPools.splice(0)) {

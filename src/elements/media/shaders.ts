@@ -1,3 +1,4 @@
+import { cameraSpace } from '../scene/flows/shaders';
 import { mediumLight } from '../scene/lightSource/shaders';
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
 import { slot } from '../../scene/flows/slots';
@@ -281,7 +282,14 @@ const froxelState = wgslModule({
 export const mediaVolumes = wgslModule({
     name: 'media_volumes',
     source: mediaVolumesSource,
-    requires: [params, media, MEDIA_STEPS.module, densityAtReady],
+    requires: [
+        params,
+        media,
+        MEDIA_STEPS.module,
+        densityAtReady,
+        cameraSpace,
+        activeCameraResource,
+    ],
 });
 
 /** Lugar dos volumes (a composição das funções de densidade troca o módulo uma vez para todos que o usam). */
@@ -554,6 +562,7 @@ export const froxelFrame = wgslModule({
     name: 'media_froxel_frame',
     source: froxelFrameSource,
     requires: [
+        cameraSpace,
         FROXEL_FAR_STEP.module,
         FROXEL_FAR_FOGS.module,
         sampling,

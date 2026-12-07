@@ -106,7 +106,10 @@ fn dc_instance(s: u32, g: u32) -> DcInstance {
     // A caixa vazia: a geometria ainda sem vértices (ou o kernel dela ainda não rodou) desenha.
     if (any(lo > hi)) { return out; }
     let r = renderables[instances[s].renderable];
-    let box = dc_world_box(worlds[r.transformSlot].world, lo, hi);
+    let w = worlds[r.transformSlot];
+    let cam = cameras[active_camera.slot];
+    // A caixa no referencial da câmera (spec 044), o da vista-projeção.
+    let box = dc_world_box(world_relative(w.world, w.block, cam.block, cam.origin.xyz), lo, hi);
     out.center = box[0];
     out.extent = box[1];
     out.cull = true;

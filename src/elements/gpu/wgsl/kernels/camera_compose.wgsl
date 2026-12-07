@@ -4,9 +4,11 @@
 // (translação em clip proporcional a w: vale para perspectiva e ortográfica, e raster e sprites o herdam); sem ele, a
 // `unjitteredViewProjection`; a do quadro anterior fica em `previousViewProjection` (a atual no primeiro quadro e no
 // corte, `history.x` = 1). As inversas (vista, vista-projeção sem deslocamento) e a vista anterior são calculadas aqui,
-// uma vez por quadro (spec 037).
+// uma vez por quadro (spec 037). O referencial das matrizes é a própria câmera (spec 044): a vista só gira, a posição
+// da câmera vai em duas partes (`block`, `origin`) e as matrizes do quadro anterior chegam levadas ao referencial deste
+// quadro pelo deslocamento exato dela (`motion`).
 // Requer: structs Camera, CameraMatrices, WorldTransform, CameraRecord, CameraInstance, CameraComposeParams; camera,
-// xform_rigid, xform_projective.
+// xform_rigid, xform_projective, position_block.
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn camera_compose_main(
@@ -17,11 +19,24 @@ fn camera_compose_main(
     if (i >= compose.count) { return; }
     let r = camera_records[camera_list[compose.first + i].record];
     let p = camera_params[r.cameraSlot];
-    let world = worlds[r.transformSlot].world;
+    let w = worlds[r.transformSlot];
     let aspect = select(p.aspect, compose.canvas_aspect, p.aspectMode == 0u);
     let projection = camera_projection(p.projection, p.fov, p.orthoHeight, aspect, p.near, p.far);
-    let view = camera_view(world);
-    camera_publish(r.cameraSlot, p.cut, view, projection, world[3].xyz);
+    // A posição em duas partes com a parte local de volta a [−S/2, S/2) (num filho da hierarquia ela pode ter passado).
+    let k = floor(w.world[3].xyz / BLOCK_SIZE + 0.5);
+    let block = w.block.xyz + vec3i(k);
+    let origin = w.world[3].xyz - k * BLOCK_SIZE;
+    var world = w.world;
+    world[3] = vec4f(0.0, 0.0, 0.0, 1.0);
+    camera_publish(r.cameraSlot, p.cut, camera_view(world), projection, block, origin);
+    camera_publish_absolute(r.cameraSlot);
+}
+
+/** `m · T(d)`: a matriz `m` aplicada a pontos dados num referencial deslocado de `d`. */
+fn camera_translated(m: mat4x4f, d: vec3f) -> mat4x4f {
+    var out = m;
+    out[3] = m * vec4f(d, 1.0);
+    return out;
 }
 
 /**
@@ -41,7 +56,7 @@ fn camera_jitter(n: u32) -> vec4f {
 // anterior é a atual e o histórico recomeça. `history` = (1 no quadro que recomeça, os quadros desde o corte, a contagem
 // de cortes): os quadros desde o corte são o relógio de quem sequencia amostras por câmera — o deslocamento da amostra
 // daqui, a vez do representante da refração —, contado na GPU.
-fn camera_publish(slot: u32, cut: u32, view: mat4x4f, projection: mat4x4f, position: vec3f) {
+fn camera_publish(slot: u32, cut: u32, view: mat4x4f, projection: mat4x4f, block: vec3i, origin: vec3f) {
     let unjittered = projection * view;
     let previous = camera_matrices[slot].unjitteredViewProjection;
     let before_history = camera_matrices[slot].history;
@@ -50,7 +65,14 @@ fn camera_publish(slot: u32, cut: u32, view: mat4x4f, projection: mat4x4f, posit
     let since = select(before_history.y + 1.0, 0.0, fresh);
     let jitter = camera_jitter(u32(since));
     let jittered = camera_shift(projection, jitter.xy);
-    var before_view = camera_matrices[slot].view;
+    // O deslocamento exato da câmera desde o quadro anterior: um ponto daqui está em `p + motion` no referencial dela
+    // no quadro anterior.
+    let motion = select(
+        relative_point(block, origin, camera_matrices[slot].block.xyz, camera_matrices[slot].origin.xyz),
+        vec3f(0.0),
+        fresh,
+    );
+    var before_view = camera_translated(camera_matrices[slot].view, motion);
     if (fresh) { before_view = view; }
     camera_matrices[slot].previousView = before_view;
     camera_matrices[slot].view = view;
@@ -58,9 +80,12 @@ fn camera_publish(slot: u32, cut: u32, view: mat4x4f, projection: mat4x4f, posit
     camera_matrices[slot].inverseUnjitteredViewProjection = projective_inverse(unjittered);
     camera_matrices[slot].projection = jittered;
     camera_matrices[slot].viewProjection = jittered * view;
-    camera_matrices[slot].position = vec4f(position, 1.0);
+    camera_matrices[slot].position = vec4f(0.0, 0.0, 0.0, 1.0);
+    camera_matrices[slot].block = vec4i(block, 0);
+    camera_matrices[slot].origin = vec4f(origin, 0.0);
+    camera_matrices[slot].motion = vec4f(motion, 0.0);
     // `select` não aceita matrizes.
-    var before = previous;
+    var before = camera_translated(previous, motion);
     if (fresh) { before = unjittered; }
     camera_matrices[slot].previousViewProjection = before;
     camera_matrices[slot].unjitteredViewProjection = unjittered;

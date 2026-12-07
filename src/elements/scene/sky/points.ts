@@ -1,3 +1,4 @@
+import { cameraSpace } from '../flows/shaders';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
 import {
@@ -47,13 +48,14 @@ import {
  */
 const skyLightTransmission = wgslModule({
     name: 'sky_light_transmission',
-    requires: [sky, skyParamsResource, lightsResource],
+    requires: [sky, skyParamsResource, lightsResource, cameraSpace, activeCameraResource],
+    // A altitude pela posição absoluta (spec 044): o ponto chega do referencial das matrizes ligadas.
     source: `fn light_transmission(light: u32, p: vec3f) -> vec3f {
     if (light >= arrayLength(&lights) || lights[light].kind != 0u) { return vec3f(1.0); }
     let d = lights[light].direction.xyz;
     let n = length(d);
     if (n <= 0.0) { return vec3f(1.0); }
-    return sky_transmittance_toward(p, -d / n);
+    return sky_transmittance_toward(p + vec3f(0.0, camera_absolute_offset(active_camera.slot).y, 0.0), -d / n);
 }`,
 });
 

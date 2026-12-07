@@ -43,13 +43,19 @@ fn shadow_matrix_continues() -> bool {
 
 /**
  * O referencial da luz `i` da lista com a câmera em `eye` e a vista-projeção `view_projection`; `lens` = (o plano
- * distante da câmera, o ângulo de um pixel dela em perspectiva, o tamanho de um pixel na ortográfica).
+ * distante da câmera, o ângulo de um pixel dela em perspectiva, o tamanho de um pixel na ortográfica). O referencial do
+ * quadro (spec 044) é a câmera: `eye` é 0 e `(ref_block, ref_origin)` a posição dela em duas partes. Os pontos chegam
+ * relativos a ela; a vista da luz direcional leva a translação da posição absoluta da câmera (as páginas continuam
+ * ancoradas na origem do mundo).
  */
-fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f) {
+fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f, ref_block: vec4i, ref_origin: vec3f) {
     if (i >= shadow_params.count) { return; }
     let r = shadow_records[shadow_list[shadow_params.first + i].record];
     let map = shadow_maps[r.shadowSlot];
     let emitter = lights[r.lightSlot];
+    let anchor = block_absolute(ref_block.xyz, ref_origin);
+    let source = light_sources[r.lightSlot];
+    let source_origin = block_absolute(source.block.xyz, source.position.xyz);
     if (emitter.castShadow == 0u || map.view >= light_view_atlas_params.views) {
         // Fora das vistas vivas: o referencial vazio, com o cache por recomeçar quando voltar.
         var none: ShadowMatrix;
@@ -61,7 +67,11 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     let table_base = map.view * light_view_atlas_params.stripTableWords;
     let request_base = map.view * light_view_atlas_params.stripRequestWords;
     if (emitter.kind != 0u) {
-        shadow_matrices[r.shadowSlot] = shadow_matrix_local(emitter, map, previous, eye, view_projection, lens, table_base, request_base);
+        var local = shadow_matrix_local(emitter, map, previous, eye, view_projection, lens, table_base, request_base,
+            source_origin);
+        local.refBlock = ref_block;
+        local.refOrigin = vec4f(ref_origin, 0.0);
+        shadow_matrices[r.shadowSlot] = local;
         return;
     }
     let light = normalize(emitter.direction.xyz);
@@ -85,13 +95,15 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     let up = select(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(dir.y) > 0.99);
     let x = normalize(cross(up, dir));
     let y = cross(dir, x);
-    // Mundo → luz: as linhas são x, y e a direção (rotação pura; a âncora das páginas é a origem do mundo).
-    let view = mat4x4f(
+    // Mundo → luz: as linhas são x, y e a direção (rotação; a âncora das páginas é a origem do mundo). Os pontos chegam
+    // relativos à câmera (spec 044): a translação leva-os à posição absoluta dela antes de girar.
+    var view = mat4x4f(
         vec4f(x.x, y.x, dir.x, 0.0),
         vec4f(x.y, y.y, dir.y, 0.0),
         vec4f(x.z, y.z, dir.z, 0.0),
         vec4f(0.0, 0.0, 0.0, 1.0),
     );
+    view[3] = view * vec4f(anchor, 1.0);
     let camera = (view * vec4f(eye, 1.0)).xyz;
     let far = max(lens.x, map.firstLevelRadius);
     let levels = u32(clamp(ceil(log2(far / map.firstLevelRadius)) + 1.0, 1.0, f32(SV_MAX_LEVELS)));
@@ -123,6 +135,8 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     m.bias = map.bias;
     m.normalBias = map.normalBias;
     m.penumbraSamples = map.penumbraSamples;
+    m.refBlock = ref_block;
+    m.refOrigin = vec4f(ref_origin, 0.0);
     shadow_matrices[r.shadowSlot] = m;
 }
 
@@ -146,8 +160,11 @@ fn shadow_matrix_local(
     lens: vec3f,
     table_base: u32,
     request_base: u32,
+    source_origin: vec3f,
 ) -> ShadowMatrix {
     let spot = emitter.kind == 2u;
+    // A origem relativa à câmera (as contas da vista); a validade do cache pela absoluta, que não muda quando a câmera
+    // anda (spec 044).
     let origin = emitter.position.xyz;
     // O eixo da vista: a direção da luz de foco; na pontual, o da primeira face.
     let axis = select(sv_cube_axis(0u), normalize(emitter.direction.xyz), spot);
@@ -157,7 +174,7 @@ fn shadow_matrix_local(
     let views = select(6u, 1u, spot);
     let same = shadow_matrix_continues()
         && previous.kind == 1u
-        && all(previous.origin == vec4f(origin, tan_half))
+        && all(previous.sourceOrigin == vec4f(source_origin, tan_half))
         && all(previous.cacheDirection.xyz == axis)
         && previous.near == near
         && previous.far == far
@@ -190,6 +207,7 @@ fn shadow_matrix_local(
     m.pagesBase = light_view_atlas_params.pagesBase;
     m.kind = 1u;
     m.origin = vec4f(origin, tan_half);
+    m.sourceOrigin = vec4f(source_origin, tan_half);
     m.near = near;
     m.far = far;
     m.eye = vec4f(eye, lens.z);

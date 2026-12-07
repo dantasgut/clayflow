@@ -933,7 +933,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             return;
         }
         // As luzes nos acertos: o pool existe mesmo sem nenhuma luz na cena (só emissores ou só o céu).
-        this.resources.ensurePool(Light.schema);
+        this.resources.ensurePool(Light.frameSchema, true);
         const views = (
             [
                 'irradiance',

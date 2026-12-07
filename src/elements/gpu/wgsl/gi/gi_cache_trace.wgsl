@@ -24,7 +24,9 @@ fn gi_cache_ray(j: u32) -> GiCacheRay {
 /** O ponto e a normal da célula. */
 fn gi_cache_point(cell: u32) -> vec3f {
     let at = gi_cache_at(cell, 4u);
-    return bitcast<vec3f>(vec3u(atomicLoad(&gi_cache[at]), atomicLoad(&gi_cache[at + 1u]), atomicLoad(&gi_cache[at + 2u])));
+    // Guardado na posição absoluta; de volta ao referencial da câmera (spec 044).
+    return bitcast<vec3f>(vec3u(atomicLoad(&gi_cache[at]), atomicLoad(&gi_cache[at + 1u]), atomicLoad(&gi_cache[at + 2u])))
+        - gi.anchor.xyz;
 }
 
 fn gi_cache_normal(cell: u32) -> vec3f {

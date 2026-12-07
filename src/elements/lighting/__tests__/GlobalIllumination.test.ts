@@ -370,8 +370,9 @@ describe('GlobalIllumination (spec 033, T024)', () => {
         // Cascatas centradas na câmera, na GPU (spec 042): a CPU só passa o espaçamento das sondas; o kernel põe o canto
         // de cada cascata meia grade antes da célula da câmera ativa.
         expect(gi.data.params[0].cascade0).toEqual([0, 0, 0, 1]);
+        // Spec 044: a posição absoluta da câmera, em duas partes.
         expect(giFrame.camera.source).toContain(
-            'gi_frame_write(cameras[active_camera.slot].position.xyz);',
+            'gi_frame_write(block_absolute(cam.block.xyz, cam.origin.xyz));',
         );
         const common = giFrame.camera.requires.map((m) => m.source ?? '').join('\n');
         expect(common).toContain('g.cascade0 = vec4f(floor(center / spacing) - half, spacing);');

@@ -13,4 +13,5 @@ fn transform_compose_main(
     let local = transform_local(transforms[i]);
     worlds[i].world = local.world;
     worlds[i].normal = local.normal;
+    worlds[i].block = local.block;
 }

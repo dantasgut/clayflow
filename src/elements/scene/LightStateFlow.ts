@@ -85,6 +85,7 @@ export class LightStateFlow extends Flow<LightStateSlots, 'idle'> {
         this.prepared = true;
         const state = c.bound.slots.state.resource as LightState;
         this.resources.ensurePool(Light.schema);
+        this.resources.ensurePool(Light.frameSchema, true);
         this.resources.ensureAllocated(state, 'state');
         c.prepare(DETECT);
     }

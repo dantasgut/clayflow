@@ -44,6 +44,7 @@ import {
     xformAffine,
     octahedral,
     mediumPhase,
+    positionBlock,
 } from '../../gpu/shaders/math';
 import { temporalFilterResources } from '../temporal/shaders';
 import { lightStateRead } from '../../scene/lightState/shaders';
@@ -89,6 +90,7 @@ import {
     previousWorldsResource,
     renderablesResource,
     worldInversesResource,
+    worldsResource,
 } from '../../scene/resources';
 import { RenderableSchema } from '../../scene/Renderable';
 import {
@@ -615,6 +617,8 @@ export const refractionHistory = wgslModule({
     name: 'refraction_history',
     source: refractionHistorySource,
     requires: [
+        positionBlock,
+        worldsResource,
         activeCameraResource,
         xformAffine,
         cameraSpace,

@@ -26,7 +26,13 @@ import { LIGHT_LIMIT, lightIncoming } from '../scene/points/lightContributions';
 import { lightChoose } from '../scene/lightSource/shaders';
 import { materialPointTypes } from '../material/point/types/shaders';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
-import { lightsResource, worldInversesResource, worldsResource } from '../scene/resources';
+import {
+    lightsResource,
+    worldInversesResource,
+    worldsResource,
+    camerasResource,
+    activeCameraResource,
+} from '../scene/resources';
 import {
     RayBuildParamsSchema,
     RayBvhSchema,
@@ -38,7 +44,7 @@ import { renderablesResource } from '../scene/resources';
 import { standardMaterialsResource } from '../material/renderResources';
 import { RenderableSchema } from '../scene/Renderable';
 import { StandardMaterialSchema } from '../material/StandardMaterialSchema';
-import { color, random, xformAffine } from '../gpu/shaders/math';
+import { color, random, xformAffine, positionBlock } from '../gpu/shaders/math';
 
 // Módulos da estrutura de raios (spec 033, R1): as funções comuns, os kernels da construção (privados do
 // `RaySceneFlow`) e a consulta `ray_scene`, que qualquer estágio requer — os pools da `RayScene` e o uniform dela são
@@ -262,6 +268,9 @@ export const rayInstances = wgslModule({
     name: 'ray_build_instances',
     source: rayInstancesSource,
     requires: [
+        positionBlock,
+        camerasResource,
+        activeCameraResource,
         WORKGROUP_SIZE.module,
         NONE.module,
         rayCommon,

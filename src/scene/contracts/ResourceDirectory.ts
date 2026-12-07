@@ -145,8 +145,9 @@ export interface ResourceDirectory extends PoolDirectory {
      * Garante o pool de chave `schema.name`: se a cena ainda não tem nenhum recurso dele, cria-o vazio (zerado, com a
      * capacidade inicial) e o registra como fornecedor `{ pool }` — para quem lê um pool que a cena pode não ter (ex.:
      * as luzes nos acertos da iluminação global num cômodo só com emissores; spec 033). Chamado numa transição.
+     * `produced`: o pool é produzido na GPU (`upload: 'never'`, a arena da GPU; ex.: as luzes do quadro, spec 044).
      */
-    ensurePool(schema: Schema): void;
+    ensurePool(schema: Schema, produced?: boolean): void;
     /**
      * Canal temporal do descritor individual `descId` (com `history`) — desde a inserção do recurso; as fatias de um
      * descritor `onDemand` só depois do `ensureAllocated` (`allocated`). `undefined` sem o descritor ou fora da cena.

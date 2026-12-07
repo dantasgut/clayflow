@@ -198,6 +198,17 @@ export class ShadowMap extends Entity<ShadowMapData> implements Resource {
         bias: FieldType.f32,
         normalBias: FieldType.f32,
         penumbraSamples: FieldType.u32,
+        /**
+         * O referencial do quadro (spec 044): o bloco e a parte local da câmera ativa. As matrizes de mundo chegam a este
+         * referencial por `world_relative`; os pontos que os leitores passam já estão nele.
+         */
+        refBlock: FieldType.vec4i,
+        refOrigin: FieldType.vec4f,
+        /**
+         * A posição absoluta (aproximada em f32) da luz local, para a validade do cache das páginas: a `origin` é
+         * relativa à câmera e muda quando a câmera anda.
+         */
+        sourceOrigin: FieldType.vec4f,
     });
 
     state: ResourceState = ResourceState.Uninitialized;

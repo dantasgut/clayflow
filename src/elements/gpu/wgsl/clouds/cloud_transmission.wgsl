@@ -3,9 +3,12 @@
 // nuvens até o disco do sol pelo mapa visto do sol (a penumbra); as outras direcionais, × a transmitância
 // das nuvens na direção delas (spec 042: a extinção lida do mesmo mapa, `cloud_shadow_other_light`); as luzes locais
 // passam sem mudança.
-// Requer: sky, cloud_shadow_lookup.
+// O mapa é do mundo absoluto: o ponto, do referencial das matrizes ligadas, chega a ele por `camera_absolute_offset`
+// (spec 044).
+// Requer: sky, cloud_shadow_lookup, camera_space, active_camera.
 
-fn light_transmission(light: u32, p: vec3f) -> vec3f {
+fn light_transmission(light: u32, p_frame: vec3f) -> vec3f {
+    let p = p_frame + camera_absolute_offset(active_camera.slot);
     if (light == clouds.sunLight.x) { return vec3f(cloud_shadow_transmittance_disk(p, clouds.sunLux.w)); }
     return vec3f(cloud_shadow_other_light(light, p));
 }

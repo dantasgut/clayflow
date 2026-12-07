@@ -886,7 +886,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         this.tracing = (refraction.enabled || refraction.reflection) && rays !== undefined;
         if (rays !== undefined) {
             // As luzes nos acertos: o pool existe mesmo sem nenhuma luz na cena (só emissores ou só o céu).
-            this.resources.ensurePool(Light.schema);
+            this.resources.ensurePool(Light.frameSchema, true);
             this.syncBudget(c, refraction);
             this.syncPaths(c);
             this.syncWave(c, rays);

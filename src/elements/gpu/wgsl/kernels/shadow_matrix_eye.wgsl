@@ -11,5 +11,6 @@ fn shadow_matrix_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     let height = max(shadow_params.canvas_height, 1.0);
     let ortho = p.projection == 1u;
     let lens = vec3f(p.far, select(2.0 * tan(0.5 * p.fov) / height, 0.0, ortho), select(0.0, p.orthoHeight / height, ortho));
-    shadow_matrix_write(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, c.position.xyz, c.viewProjection, lens);
+    shadow_matrix_write(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, c.position.xyz, c.viewProjection, lens, c.block,
+        c.origin.xyz);
 }

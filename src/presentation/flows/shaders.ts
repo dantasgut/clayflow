@@ -56,6 +56,7 @@ import {
     temporal as temporalPieces,
     viewSpace,
     xformProjective,
+    positionBlock,
 } from '../../elements/gpu/shaders/math';
 import {
     activeCameraResource,
@@ -295,6 +296,7 @@ export const shadowPages = wgslModule({
         shadowPagesViews,
         pageAlloc,
         xformRigid,
+        positionBlock,
         WORKGROUP_SIZE.module,
         NONE.module,
         shadowMatricesResource,
@@ -429,6 +431,7 @@ export const drawCull = wgslModule({
     name: 'draw_cull',
     source: drawCullSource,
     requires: [
+        positionBlock,
         activeCameraResource,
         WORKGROUP_SIZE.module,
         NONE.module,
@@ -522,6 +525,7 @@ export const shadowDepth = wgslModule({
         shadowPagesConstants,
         shadowPagesViews,
         viewSpace,
+        positionBlock,
         shadowMatricesResource,
         worldsResource,
         shadowResources.params,

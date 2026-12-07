@@ -238,7 +238,7 @@ fn sp_instances_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
         let b = sp.boundsBase + group * 6u;
         let lo = vec3f(sp_f(b), sp_f(b + 1u), sp_f(b + 2u));
         let hi = vec3f(sp_f(b + 3u), sp_f(b + 4u), sp_f(b + 5u));
-        if (all(lo <= hi)) { rect = sp_box_rect(m, worlds[instances[j].world].world, lo, hi); }
+        if (all(lo <= hi)) { rect = sp_box_rect(m, sp_world(instances[j].world, m), lo, hi); }
     }
     sp_cast(v, rect);
     let r = sp_vb(v) + sp.rectsBase + j * 4u;
@@ -975,7 +975,7 @@ fn sp_cluster_moved(deforming: bool, stamped: bool, old: array<vec3f, 2>, lo: ve
         }
         for (var j = 0u; j < SP_CLUSTER_MAX_INSTANCES; j++) {
             if (j >= instancesN) { break; }
-            let world = worlds[instances[firstInstance + j].world].world;
+            let world = sp_world(instances[firstInstance + j].world, m);
             let a = sp_box_rect(m, world, old[0], old[1]);
             let r = sp_box_rect(m, world, lo, hi);
             sp_push_dynamic(v, vec4f(min(a.xy, r.xy), max(a.zw, r.zw)), SP_OVERFLOW_INSTANCES);
@@ -1073,7 +1073,7 @@ fn sp_clusters_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
         var rects: array<vec4f, SP_CLUSTER_MAX_INSTANCES>;
         for (var j = 0u; j < SP_CLUSTER_MAX_INSTANCES; j++) {
             if (j >= instancesN) { break; }
-            let world = worlds[instances[firstInstance + j].world].world;
+            let world = sp_world(instances[firstInstance + j].world, m);
             if (perspective) {
                 rects[j] = sp_box_rect(m, world, lo, hi);
                 continue;
@@ -1116,13 +1116,20 @@ fn sp_clusters_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
 // por par). A lista tem teto (`sp.spriteCap`): o que passa não é desenhado. Tudo por vista de sombra: o retângulo da
 // fonte no plano de cada vista (um grupo de trabalho por vista) e os pares nas páginas sujas de cada uma.
 
-/** O centro do ponto `i` da fonte no mundo. */
-fn ss_center(i: u32) -> vec3f {
+/** A matriz de mundo do slot `slot` no referencial do quadro de `m` (spec 044). */
+fn sp_world(slot: u32, m: ShadowMatrix) -> mat4x4f {
+    let w = worlds[slot];
+    return world_relative(w.world, w.block, m.refBlock, m.refOrigin.xyz);
+}
+
+/** O centro do ponto `i` da fonte no referencial do quadro de `m`. */
+fn ss_center(i: u32, m: ShadowMatrix) -> vec3f {
     let w = (ss_source.first + i) * ss_source.strideWords + ss_source.posOffsetWords;
     let p = vec3f(ss_points[w], ss_points[w + 1u], ss_points[w + 2u]);
-    // A fonte sem instância (`NONE`: corpo de partículas) tem as posições já no mundo.
-    if (ss_source.instance == NONE) { return p; }
-    return (worlds[instances[ss_source.instance].world].world * vec4f(p, 1.0)).xyz;
+    // A fonte sem instância (`NONE`: corpo de partículas) tem as posições no mundo, em f32 absoluto (até a âncora por
+    // domínio da fase 7 da spec 044): levadas ao referencial pela posição absoluta da câmera.
+    if (ss_source.instance == NONE) { return p - block_absolute(m.refBlock.xyz, m.refOrigin.xyz); }
+    return (sp_world(instances[ss_source.instance].world, m) * vec4f(p, 1.0)).xyz;
 }
 
 var<workgroup> ss_lo: array<vec2f, 256>;
@@ -1144,7 +1151,7 @@ fn ss_rect_main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_ind
     for (var c = 0u; c < SS_RECT_CHUNK; c++) {
         let i = lid * per + c;
         if (c >= per || i >= count) { break; }
-        let l = sv_light(m, ss_center(i));
+        let l = sv_light(m, ss_center(i, m));
         // Na vista em perspectiva: o ponto antes do plano próximo não projeta, e o raio vai ao plano pela distância.
         if (m.kind == 1u && l.z < m.near) { continue; }
         let reach = select(0.0, ss_source.radius / max(sv_metres(m, l.z), 1.0e-6), m.kind == 1u);
@@ -1185,11 +1192,11 @@ fn ss_pairs_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgr
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= ss_source.count) { return; }
     if (atomicLoad(&sp_scratch[SP_DIRTY_COUNT]) == 0u) { return; }
-    let center = ss_center(i);
     for (var v = 0u; v < SV_MAX_VIEWS; v++) {
         if (v >= sp.viewSpan) { break; }
         if (!sp_view_live(v)) { continue; }
         let m = sp_view_matrix(v);
+        let center = ss_center(i, m);
         let l = sv_light(m, center);
         // O raio no plano da vista (na em perspectiva, pela distância; o ponto antes do plano próximo não projeta).
         if (m.kind == 1u && l.z < m.near) { continue; }

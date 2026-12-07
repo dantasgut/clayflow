@@ -52,3 +52,11 @@ fn pixel_footprint(slot: u32, size: vec2f, world: vec3f) -> f32 {
     if (is_orthographic(cam.projection)) { return footprint; }
     return footprint * length(world - cam.position.xyz);
 }
+
+// O que somar a um ponto do referencial das matrizes ligadas como `cameras` para chegar à posição absoluta em f32 (spec
+// 044): no referencial da câmera (`position` 0), a posição absoluta dela; com as matrizes absolutas (`CameraAbsolute`,
+// as nuvens), 0. Para quem ainda calcula no mundo absoluto, até os índices inteiros da fase 6.
+fn camera_absolute_offset(slot: u32) -> vec3f {
+    let c = cameras[slot];
+    return block_absolute(c.block.xyz, c.origin.xyz) - c.position.xyz;
+}

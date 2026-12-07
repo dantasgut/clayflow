@@ -91,12 +91,13 @@ fn gi_probe_cell(index: u32) -> vec3i {
  * múltiplos inteiros do espaçamento, onde as cenas costumam ter chão e paredes.
  */
 fn gi_cell_position(cell: vec3i, c: u32) -> vec3f {
-    return (vec3f(cell) + 0.5) * gi_cascade(c).w;
+    // No referencial da câmera (spec 044): a célula é da posição absoluta, menos a âncora.
+    return (vec3f(cell) + 0.5) * gi_cascade(c).w - gi.anchor.xyz;
 }
 
 /** Coordenada contínua de grade de um ponto na cascata (a sonda da célula k fica em k). */
 fn gi_grid_coord(p: vec3f, c: u32) -> vec3f {
-    return p / gi_cascade(c).w - 0.5;
+    return (p + gi.anchor.xyz) / gi_cascade(c).w - 0.5;
 }
 
 /** Posição local (índice na grade) de uma célula de mundo da cascata. */

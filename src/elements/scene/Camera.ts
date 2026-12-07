@@ -124,7 +124,30 @@ export class Camera extends Entity<CameraData> implements Resource {
         inverseUnjitteredViewProjection: FieldType.mat4x4f,
         /** A `view` do quadro anterior (igual à atual no primeiro quadro e no corte), spec 037. */
         previousView: FieldType.mat4x4f,
+        /**
+         * A posição da câmera em duas partes (spec 044): o bloco (xyz) e a parte local dentro dele (`origin`, xyz). O
+         * referencial das matrizes é a câmera: `position` é 0, a `view` só gira, e as matrizes de mundo são levadas a ele
+         * por `world_relative`.
+         */
+        block: FieldType.vec4i,
+        origin: FieldType.vec4f,
+        /**
+         * O deslocamento exato da câmera desde o quadro anterior (xyz). As matrizes do quadro anterior
+         * (`previousViewProjection`, `previousView`) já vêm levadas ao referencial deste quadro.
+         */
+        motion: FieldType.vec4f,
     });
+
+    /**
+     * As mesmas matrizes no referencial absoluto em f32 (pool `CameraAbsolute`, mesmo slot; spec 044), escritas junto pelo
+     * estágio da câmera: a posição absoluta da câmera e as matrizes com a translação dela. Para quem ainda calcula no mundo
+     * absoluto — as nuvens, presas à casca do planeta — até os índices inteiros da fase 6: um pipeline as liga no lugar de
+     * `cameras` pelos `pools` dele. Longe da origem perdem a exatidão do f32.
+     */
+    static readonly absoluteSchema = new StructSchema(
+        'CameraAbsolute',
+        Object.fromEntries(Camera.matricesSchema.fields),
+    );
 
     state: ResourceState = ResourceState.Uninitialized;
 
@@ -162,6 +185,13 @@ export class Camera extends Entity<CameraData> implements Resource {
                 role: 'storage-rw',
                 storage: 'pool',
                 schema: Camera.matricesSchema,
+                upload: 'never',
+            },
+            {
+                id: 'absolute',
+                role: 'storage-rw',
+                storage: 'pool',
+                schema: Camera.absoluteSchema,
                 upload: 'never',
             },
             { id: 'view', role: 'uniform', schema: Camera.viewSchema, upload: 'never' },

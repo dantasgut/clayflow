@@ -3,5 +3,6 @@
 
 @compute @workgroup_size(1)
 fn gi_frame_camera_main() {
-    gi_frame_write(cameras[active_camera.slot].position.xyz);
+    let cam = cameras[active_camera.slot];
+    gi_frame_write(block_absolute(cam.block.xyz, cam.origin.xyz));
 }

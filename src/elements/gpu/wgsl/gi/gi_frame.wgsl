@@ -23,9 +23,11 @@ fn gi_frame_random(seed: u32) -> f32 {
     return random_unit(pcg_hash(seed));
 }
 
-// O registro do quadro com as cascatas em volta de `eye` (o centro da autoria tem a vez, se dado).
+// O registro do quadro com as cascatas em volta de `eye` (a posição absoluta da câmera; o centro da autoria tem a vez, se
+// dado). `eye` é também a âncora: os pontos do quadro são relativos a ela (spec 044).
 fn gi_frame_write(eye: vec3f) {
     var g = gi_inputs;
+    g.anchor = vec4f(eye, 0.0);
     let center = select(eye, g.cascade0.xyz, g.extra.y != 0.0);
     let spacing = g.cascade0.w;
     let half = vec3f(g.grid.xyz) * 0.5;

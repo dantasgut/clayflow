@@ -38,9 +38,18 @@ fn ray_instance_update(i: u32) -> array<vec3f, 2> {
         vec4f(0.0, 0.0, 0.0, 1.0));
     var inverse = affine_inverse(world);
     // A inversa de mundo calculada uma vez pelo estágio de transformação (spec 037).
+    // No referencial da câmera ativa (spec 044): a matriz e a inversa pela diferença exata de blocos. As esferas (os
+    // corpos de partículas) guardam posições de mundo em f32 absoluto até a âncora por domínio (fase 7): a matriz delas
+    // é a translação pela posição absoluta da câmera.
+    let cam = cameras[active_camera.slot];
     if (src.z != NONE) {
-        world = worlds[src.z].world;
-        inverse = world_inverses[src.z].inverse;
+        let w = worlds[src.z];
+        world = world_relative(w.world, w.block, cam.block, cam.origin.xyz);
+        inverse = inverse_relative(world_inverses[src.z].inverse, w.block, cam.block, cam.origin.xyz);
+    } else {
+        let anchor = block_absolute(cam.block.xyz, cam.origin.xyz);
+        world[3] = vec4f(-anchor, 1.0);
+        inverse[3] = vec4f(anchor, 1.0);
     }
     // `build.first`: palavra em que começa a região das hierarquias de baixo.
     let blas = ray_bvh_out[build.first + src.x * RAY_BLAS_WORDS].word;
@@ -79,9 +88,13 @@ fn ray_instance_update(i: u32) -> array<vec3f, 2> {
     }
     let w = build.primFirst + i * RAY_INSTANCE_WORDS;
     var moved = false;
-    for (var c = 0u; c < 4u; c++) {
+    for (var c = 0u; c < 3u; c++) {
         moved = moved || any(bitcast<vec4u>(world[c]) != ray_bvh_out[w + 4u + c].word);
     }
+    // A translação guardada é a do referencial da câmera daquele quadro (spec 044): levada ao de agora pelo deslocamento
+    // da câmera, com a folga do arredondamento da diferença — a câmera que anda não move as instâncias.
+    let before = bitcast<vec4f>(ray_bvh_out[w + 7u].word).xyz - cam.motion.xyz;
+    moved = moved || distance(world[3].xyz, before) > 1.0e-5 * (1.0 + length(world[3].xyz));
     ray_store_matrix(w, inverse);
     ray_store_matrix(w + 4u, world);
     ray_bvh_out[w + 8u].word = vec4u(src.x, src.y, src.w, flags);

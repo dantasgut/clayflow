@@ -43,6 +43,7 @@ import {
     random,
     viewSpace,
     octahedral,
+    positionBlock,
 } from '../gpu/shaders/math';
 import { cameraSpace } from '../scene/flows/shaders';
 import { cameraPointTypes } from '../scene/flows/shaders';
@@ -113,6 +114,7 @@ export const forward = wgslModule({
     name: 'forward',
     source: forwardSource,
     requires: [
+        positionBlock,
         activeCameraResource,
         camera,
         color,
@@ -176,6 +178,7 @@ export const particleSprite = wgslModule({
     name: 'particle_sprite',
     source: particleSpriteSource,
     requires: [
+        positionBlock,
         activeCameraResource,
         camera,
         NONE.module,
@@ -201,6 +204,7 @@ export const pointSprite = wgslModule({
     name: 'point_sprite',
     source: pointSpriteSource,
     requires: [
+        positionBlock,
         activeCameraResource,
         camera,
         materialPointTypes,
@@ -231,6 +235,7 @@ export const diffuseSprite = wgslModule({
     name: 'diffuse_sprite',
     source: diffuseSpriteSource,
     requires: [
+        positionBlock,
         activeCameraResource,
         random,
         hashAddress,
@@ -266,6 +271,7 @@ export const wire = wgslModule({
     name: 'wire',
     source: wireSource,
     requires: [
+        positionBlock,
         activeCameraResource,
         camerasResource,
         worldsResource,

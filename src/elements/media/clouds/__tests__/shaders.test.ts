@@ -97,7 +97,7 @@ describe('módulos das nuvens', () => {
 
     it('as contribuições montam sozinhas', () => {
         expect(composeWgsl(cloudLightTransmission).spec.source).toContain(
-            'fn light_transmission(light: u32, p: vec3f) -> vec3f',
+            'fn light_transmission(light: u32, p_frame: vec3f) -> vec3f',
         );
         expect(composeWgsl(cloudSkyCover).spec.source).toContain(
             'fn sky_cover(dir: vec3f) -> vec4f',

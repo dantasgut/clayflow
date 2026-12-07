@@ -18,7 +18,9 @@ fn cloud_frame_wrap(v: f32, period: f32) -> f32 {
 fn cloud_frame_main() {
     var c = cloud_inputs;
     let t = time.simulated;
-    let eye = cameras[active_camera.slot].position.xyz;
+    // A posição absoluta da câmera (spec 044): as nuvens calculam no mundo absoluto.
+    let cam = cameras[active_camera.slot];
+    let eye = block_absolute(cam.block.xyz, cam.origin.xyz);
     let wind = c.wind.zw;
     let speed = length(wind);
     // A cobertura anda com o vento; a câmera no referencial das nuvens.

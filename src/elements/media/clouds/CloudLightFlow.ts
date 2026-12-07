@@ -1,3 +1,4 @@
+import { inCloudFrame } from './cloudFrame';
 import { Froxels } from '../Froxels';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type {
@@ -615,7 +616,7 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
             );
             this.views = views;
             if (!this.prepared) {
-                for (const p of LIGHT_PIPELINES) c.prepare(p);
+                for (const p of LIGHT_PIPELINES) c.prepare(inCloudFrame(p));
                 this.prepared = true;
             }
         }
@@ -623,21 +624,23 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
         if (panorama !== this.panorama) {
             if (this.panorama !== undefined) c.release(this.panorama);
             this.panorama = panorama;
-            c.prepare({
-                ...PANORAMA,
-                id: panorama,
-                constants: {
-                    RAY_EXACT_LIGHTS: cloud.data.exactLights,
-                    RAY_LIGHT_CANDIDATES: cloud.data.lightCandidates,
-                },
-            });
+            c.prepare(
+                inCloudFrame({
+                    ...PANORAMA,
+                    id: panorama,
+                    constants: {
+                        RAY_EXACT_LIGHTS: cloud.data.exactLights,
+                        RAY_LIGHT_CANDIDATES: cloud.data.lightCandidates,
+                    },
+                }),
+            );
         }
         this.syncWeather(c, cloud);
         // O mapa visto do sol pelo vento local das nuvens com o tempo (a escolha do quadro lê o vento que sobra).
         const parts = shadowParts(cloud.weather !== undefined);
         if (this.shadow?.[0]?.id !== parts[0]!.id) {
             for (const p of this.shadow ?? []) c.release(p.id);
-            for (const p of parts) c.prepare(p);
+            for (const p of parts) c.prepare(inCloudFrame(p));
             this.shadow = parts;
         }
         // O mapa de cobertura pelo tempo (R19), ou composto com a função de cobertura da camada (ou o pronto: os valores
@@ -659,7 +662,7 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
                         cloudCoverageKernel,
                         new Map([[cloudCoverageAtPoint, cloudCoverageAt(composite)]]),
                     );
-            for (const p of coverageParts(id, shader)) c.prepare(p);
+            for (const p of coverageParts(id, shader)) c.prepare(inCloudFrame(p));
             this.coverage = id;
         }
         // O que o `dispatch` grava (os nomes e as contagens; a prontidão dos kernels é conferida a cada quadro). Sem os
@@ -702,7 +705,7 @@ export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
                       cloudWeatherKernel,
                       new Map([[cloudPressureAtPoint, cloudPressureAt(composite)]]),
                   );
-        c.prepare(compute(id, shader, 'cloud_weather_main'));
+        c.prepare(inCloudFrame(compute(id, shader, 'cloud_weather_main')));
         this.weather = id;
     }
 }

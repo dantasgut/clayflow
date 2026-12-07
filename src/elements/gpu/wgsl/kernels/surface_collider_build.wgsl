@@ -108,9 +108,11 @@ fn scb_header_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_work
             // Função ou hierarquia: a matriz do estágio de transformação (a do quadro anterior; a física roda antes).
             world = bake_worlds[bake.transform_slot].world;
             normal_m = bake_worlds[bake.transform_slot].normal;
+            // A física em f32 absoluto até a âncora por domínio (spec 044, fase 7): o bloco somado à translação.
+            world[3] = vec4f(block_absolute(bake_worlds[bake.transform_slot].block.xyz, world[3].xyz), 1.0);
         } else {
             // Só o TRS: a mesma conta do estágio de transformação (`transform_local`) sobre a intenção deste quadro.
-            let local = transform_local(transforms[bake.transform_slot]);
+            let local = transform_offset(transforms[bake.transform_slot]);
             world = local.world;
             normal_m = local.normal;
         }

@@ -64,6 +64,19 @@ o deslocamento.
 **Alternativas**: o referencial no canto do bloco da câmera (salta `S` ao cruzar a fronteira: recusada); guardar o
 quadro anterior já no referencial atual (exige reescrever a série a cada quadro, o que a 043 acabou de tirar).
 
+**Revisto em 2026-12-07 (fase 3, antes de construir)**: compor as matrizes já relativas à câmera obriga a reescrever
+todas as matrizes a cada quadro em que a câmera anda — hoje o estágio de transformação só recompõe o que mudou, e uma
+cena de um milhão de objetos parados não custa nada. Decidido: o `WorldTransform` guarda a matriz com a translação
+local ao bloco e o bloco ao lado (`block`, `vec4i`); quem lê a matriz faz a diferença para a câmera na hora
+(`world_relative`), poucas contas por vértice — como o Unreal faz com as coordenadas grandes (a matriz em ladrilho e o
+deslocamento da vista no shader). O quadro anterior (`WorldTransform@1`) é levado ao referencial da câmera **atual** pela
+mesma conta, e a `previousViewProjection` passa a ser a do quadro anterior levada ao referencial atual
+(`prevVP′ · T(motion)`, com `motion` o deslocamento exato da câmera): os vetores de movimento ficam
+`previousViewProjection · world_relative(prev) · p`, sem a subtração do `motion` no leitor. A câmera publica o bloco e a
+parte local dela (`block`, `origin`) e a posição no referencial (`position`) passa a 0. Os leitores que dependem da
+coordenada absoluta (céu, nuvens, ruído, luz rebatida, páginas da sombra) recebem, até a fase 6, a posição absoluta da
+câmera em `f32` somada (o mesmo resultado de hoje perto da origem); a fase 6 troca isso pelos índices inteiros de R4.
+
 ## R4. Contas por quadro em dupla precisão emulada
 
 **Decisão**: os poucos valores por quadro que precisam da posição absoluta inteira — o índice das páginas da sombra no

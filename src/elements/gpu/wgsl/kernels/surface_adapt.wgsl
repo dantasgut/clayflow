@@ -96,7 +96,10 @@ fn adapt_camera_segments(idx: u32, camera_slot: u32) -> f32 {
     var n = world_size * sqrt(kappa / max(scale, 1e-12) / (8.0 * max(adapt.tolerance, 1e-9)));
     if (camera_slot != ADAPT_NONE) {
         let cam = adapt_cameras[camera_slot];
-        let center_world = (w * vec4f(center, 1.0)).xyz;
+        // O centro no referencial da câmera (spec 044): a matriz pela diferença exata de blocos.
+        var block = vec4i(0);
+        if (adapt.transform_slot != ADAPT_NONE) { block = adapt_worlds[adapt.transform_slot].block; }
+        let center_world = (world_relative(w, block, cam.block, cam.origin.xyz) * vec4f(center, 1.0)).xyz;
         let d = max(distance(center_world, cam.position.xyz) - 0.5 * world_size, 1e-3);
         // Fração da altura da imagem que o retalho ocupa: tamanho / distância · cot(fov/2) / 2.
         let fraction = world_size / d * cam.projection[1][1] * 0.5;

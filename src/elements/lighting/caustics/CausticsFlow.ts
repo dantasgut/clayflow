@@ -440,7 +440,7 @@ export class CausticsFlow extends Flow<CausticsSlots, EmissionState> {
         this.plan = undefined;
         const caustics = c.bound.slots.caustics.resource as Caustics;
         // As luzes nos acertos: o pool existe mesmo sem nenhuma luz na cena.
-        this.resources.ensurePool(Light.schema);
+        this.resources.ensurePool(Light.frameSchema, true);
         if (!this.targetsBound) {
             this.targetsBound = true;
             c.bind(

@@ -17,7 +17,9 @@ fn transform_compose_fn_main(
     let data = transform_fn_params(pair.record);
     let m = transform_fn(pair.transform, transforms[pair.transform], data, time.simulated);
     if (!finite_mat4(m)) { return; }
+    // A matriz da função é local ao bloco do Transform (spec 044: `t.position` é a parte local).
     worlds[pair.transform].world = m;
+    worlds[pair.transform].block = transforms[pair.transform].block;
     let b = mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz);
     let det = mat3_det(b);
     if (abs(det) > 1e-20) {

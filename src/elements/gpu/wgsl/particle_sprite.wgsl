@@ -31,9 +31,12 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     var out: SpriteOut;
     // A partícula da instância: a lista do descarte pela GPU (spec 034, T060d; as visíveis, na ordem do corpo).
     let slot = particle_draw.first + particle_list[instance];
-    let center = particles[slot * particle_draw.strideVec4 + particle_draw.posOffsetVec4].xyz;
     let material = materials[particle_draw.materialSlot];
     let camera = cameras[active_camera.slot];
+    // As partículas guardam posições de mundo em f32 absoluto até a âncora por domínio (spec 044, fase 7): no
+    // referencial da câmera pela posição absoluta dela.
+    let center = particles[slot * particle_draw.strideVec4 + particle_draw.posOffsetVec4].xyz
+        - block_absolute(camera.block.xyz, camera.origin.xyz);
     let corner = sprite_corner(vertex);
     out.corner = corner;
     out.material_slot = particle_draw.materialSlot;

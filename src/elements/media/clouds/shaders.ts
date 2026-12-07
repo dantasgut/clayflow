@@ -1,3 +1,4 @@
+import { positionBlock } from '../../gpu/shaders/math';
 import { lightsResource } from '../../scene/resources';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { LightViewAtlas } from '../../scene/LightViewAtlas';
@@ -1122,6 +1123,7 @@ export const cloudFrameKernel = wgslModule({
     name: 'cloud_frame_kernel',
     source: cloudFrameSource,
     requires: [
+        positionBlock,
         CLOUD_SHADOW_PIVOT_METERS.module,
         CLOUD_SUN_VOLUME_PAGE_SIZE.module,
         cloudFrameResources.inputs,
@@ -1710,5 +1712,5 @@ export const cloudVolumeVisibility = wgslModule({
 export const cloudLightTransmission = wgslModule({
     name: 'cloud_light_transmission',
     source: cloudTransmissionSource,
-    requires: [skySun, skyParamsResource, cloudShadowLookup],
+    requires: [cameraSpace, activeCameraResource, skySun, skyParamsResource, cloudShadowLookup],
 });

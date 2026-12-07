@@ -64,7 +64,7 @@ describe('LightState (spec 042, R10)', () => {
             'for (var i = 0u; i < LIGHT_LIMIT; i++)',
         ]);
         expect(lightStateKernel.source).toContain(
-            'let count = min(arrayLength(&lights), LIGHT_LIMIT);',
+            'let count = min(arrayLength(&light_sources), LIGHT_LIMIT);',
         );
     });
 });

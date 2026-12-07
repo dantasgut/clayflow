@@ -54,7 +54,9 @@ struct ShadowVsOut {
 fn shadow_depth_place(p: vec3f, pair: u32) -> ShadowVsOut {
     let page = shadow_dirty(pair >> SP_PAIR_SHIFT);
     let m = sp_view_matrix(page.view);
-    let world = worlds[instances[pair & SP_PAIR_MASK].world].world * vec4f(p, 1.0);
+    let w = worlds[instances[pair & SP_PAIR_MASK].world];
+    // A matriz no referencial do quadro (spec 044), o de `m`.
+    let world = world_relative(w.world, w.block, m.refBlock, m.refOrigin.xyz) * vec4f(p, 1.0);
     let t = sv_texel(m, page.level);
     let origin = vec2f(page.global) * sv_page_size(m, page.level) - t;
     var out: ShadowVsOut;

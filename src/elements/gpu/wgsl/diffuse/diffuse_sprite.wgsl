@@ -44,7 +44,8 @@ fn vs_main(@builtin(vertex_index) index: u32, @builtin(instance_index) instance:
         return out;
     }
     let radius = material.radii[u32(clamp(out.kind, 0.0, 2.0))];
-    let world = worlds[r.transformSlot].world * vec4f(local, 1.0);
+    let w = worlds[r.transformSlot];
+    let world = world_relative(w.world, w.block, camera.block, camera.origin.xyz) * vec4f(local, 1.0);
     out.center = world.xyz;
     let view = camera.view * world;
     out.clip_position = camera.projection * vec4f(view.xy + corner * radius, view.z, 1.0);
@@ -53,7 +54,8 @@ fn vs_main(@builtin(vertex_index) index: u32, @builtin(instance_index) instance:
     let p = point_previous_vertices[point];
     // O ponto que nasceu neste quadro (o anterior fora do recorte, morto) fica sem movimento: a distância o recomeça.
     let before = select(local, vec3f(p.px, p.py, p.pz), all(abs(vec3f(p.px, p.py, p.pz)) < vec3f(1e8)));
-    let previous = previous_worlds[r.transformSlot].world * vec4f(before, 1.0);
+    let pw = previous_worlds[r.transformSlot];
+    let previous = world_relative(pw.world, pw.block, camera.block, camera.origin.xyz) * vec4f(before, 1.0);
     let offset = vec4f(corner * radius, 0.0, 0.0);
     out.motion_current = camera.unjitteredViewProjection * world + camera.projection * offset;
     out.motion_previous = camera.previousViewProjection * previous + camera.projection * offset;

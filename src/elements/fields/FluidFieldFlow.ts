@@ -693,7 +693,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         if (!this.closuresPrepared) {
             ctx.prepare(BODY_RECORD);
             ctx.prepare(BODY_CLOSURE);
-            this.resources.ensurePool(Light.schema);
+            this.resources.ensurePool(Light.frameSchema, true);
             ctx.prepare(LIGHT_MAP);
             this.closuresPrepared = true;
         }

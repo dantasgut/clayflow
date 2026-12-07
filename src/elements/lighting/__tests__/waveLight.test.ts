@@ -25,8 +25,11 @@ function body(module: WgslModule, name: string): string {
     return src.slice(start, src.indexOf('\n}\n', start));
 }
 
-/** As luzes (pela arena de pools, T060i) e a estrutura de raios. */
-const LIGHT = ['pool_arena', 'ray_bvh', 'ray_geometry'];
+/**
+ * A estrutura de raios. As luzes do quadro moram na arena da GPU (spec 044), que os rebatimentos ligam por outros pools:
+ * a ligação delas é conferida só na luz direta.
+ */
+const LIGHT = ['ray_bvh', 'ray_geometry'];
 
 describe('a luz nos acertos da onda (spec 034, T078)', () => {
     it.each([
@@ -43,7 +46,7 @@ describe('a luz nos acertos da onda (spec 034, T078)', () => {
 
     it('a luz direta da GI liga as luzes, a estrutura e a onda', () => {
         const names = bindings(giWaveDirect, 'gi_wave_direct_main');
-        for (const n of [...LIGHT, 'ray_wave_entries_in', 'gi_wave_light'])
+        for (const n of [...LIGHT, 'pool_arena_gpu', 'ray_wave_entries_in', 'gi_wave_light'])
             expect(names).toContain(n);
     });
 

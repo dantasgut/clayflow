@@ -68,6 +68,7 @@ import {
     xformRigid,
     octahedral,
     mediumPhase,
+    positionBlock,
 } from '../gpu/shaders/math';
 
 // Módulos da iluminação global (spec 033, R2/R5/R6/R7): as sondas (endereçamento, pesos, leitura dos atlas e dos
@@ -120,7 +121,7 @@ export const giFrame = {
     camera: wgslModule({
         name: 'gi_frame_camera',
         source: giFrameCameraSource,
-        requires: [giFrameCommon, camerasResource, activeCameraResource],
+        requires: [positionBlock, giFrameCommon, camerasResource, activeCameraResource],
     }),
     origin: wgslModule({
         name: 'gi_frame_origin',

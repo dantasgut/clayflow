@@ -1,3 +1,4 @@
+import { cameraSpace } from '../flows/shaders';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import type { BindablePoint } from '../../../scene/shaders/bindPoints';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
@@ -287,6 +288,7 @@ const skyAerialKernelOf = (name: string, visibility: WgslModule): WgslModule =>
         name,
         source: skyAerialSource,
         requires: [
+            cameraSpace,
             skySun,
             activeCameraResource,
             SKY_AERIAL_RANGE.module,

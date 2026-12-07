@@ -161,7 +161,7 @@ const traceOf = (multisampled: boolean) =>
             R.tracedOutB,
             R.pointOut,
         ],
-        structs: [AreaShadowParamsSchema, Camera.matricesSchema, Light.schema],
+        structs: [AreaShadowParamsSchema, Camera.matricesSchema, Light.frameSchema],
     });
 
 const filter = wgslModule({

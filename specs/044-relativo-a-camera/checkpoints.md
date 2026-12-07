@@ -62,3 +62,49 @@
   vizinhança ainda procurava a menor profundidade. Corrigida para a maior; 99 %.
 
 **A seguir**: fase 3, o bloco e a dupla precisão.
+
+## 2026-12-07 — mudança de rumo na composição (R3)
+
+- Compor as matrizes já relativas à câmera (o plano) reescreveria todas as matrizes a cada quadro em que a câmera anda;
+  hoje uma cena parada não recompõe nada, e a cena de um milhão de objetos do bench pagaria esse passe inteiro.
+- Decidido: a matriz de mundo guarda o bloco ao lado, e quem lê faz a diferença para a câmera (como o Unreal). São 19
+  programas que leem as matrizes de mundo. O quadro anterior sai da mesma série, levado ao referencial da câmera atual.
+- Escrito em `research.md` (R3, revisto).
+
+## 2026-12-07 — fases 3 e 4: o bloco e o referencial da câmera (em andamento)
+
+**Feito**
+
+- A posição em duas partes: blocos de 1024 m **centrados** na origem (`floor(x/S + ½)`; até 512 m da origem o bloco é 0
+  e a parte local é a posição de sempre — nada muda perto da origem). A divisão no empacotamento (`StructSchema`, opção
+  `blocks`), a soma de volta na leitura; WGSL `position_block` (a diferença exata, `world_relative`, `inverse_relative`) e
+  `df64` (a dupla precisão emulada, para a fase 6).
+- `Transform` e `WorldTransform` com o bloco; o estágio de transformação carrega o bloco (o filho compõe sobre o pai com o
+  deslocamento inteiro e herda o bloco dele). A câmera: a vista só gira, `position` 0, o bloco e a parte local dela, o
+  deslocamento exato desde o quadro anterior e as matrizes do quadro anterior levadas ao referencial de agora.
+- Quem lê as matrizes de mundo faz a diferença para a câmera (R3 revisto): o desenho, os sprites, o recorte, as sombras,
+  a estrutura de raios (as instâncias no referencial da câmera; "se moveu" pelo deslocamento da câmera), a superfície
+  adaptativa, o histórico da refração.
+- As luzes: o dado da aplicação no pool `Light` (WGSL `LightSource`, parte local e bloco) e a luz do quadro no pool
+  `LightFrame` (WGSL `Light`, na GPU), escrita pelo estado das luzes com a posição no referencial da câmera. Os leitores
+  não mudaram. A montagem promove leitor e escritor da arena com o mesmo nome a uma ligação só.
+- Provisório até a fase 6 (o mundo absoluto em f32, com o mesmo resultado de antes perto da origem): as sombras (a vista
+  da luz direcional com a translação da câmera; o cache das locais pela origem absoluta), a luz rebatida (a âncora no
+  registro do quadro), as nuvens (a câmera absoluta `CameraAbsolute` pelos `pools` dos pipelines delas), o céu (a
+  altitude), os volumes de névoa (o centro). Provisório até a fase 7: a física publica a pose com bloco 0; as partículas
+  desenham pela posição absoluta da câmera.
+
+**Medido**
+
+- Testes de unidade: 2614 passam.
+- `farOrigin`: o tremor a 10^7 m é 0,000 px (a caixa nem aparecia antes); a profundidade passa também a 10^7 m. A imagem e
+  a travessia ainda diferem — sem as sombras, a imagem a 10^6 m e a 10^7 m sai idêntica à da origem (0 pixels; conferido
+  com a luz sem sombra, experimento desfeito): o que resta é das sombras (fase 6). A trajetória é a da partida (fase 7).
+- `render`: 7 das 8 imagens idênticas; a aberração cromática difere em 1 pixel de 1 nível (o arredondamento do
+  referencial novo).
+
+**Mudança de rumo**: a das luzes (o pool produzido na GPU, no lugar de reescrever cada leitor) e a das nuvens (a câmera
+absoluta pelo pool, no lugar de mexer em cada leitura delas), ambas pelas peças que já existiam.
+
+**A seguir**: os smokes do que a fase tocou (`transforms`, `rayScene`, `particles`, `lighting`, `antialiasing`, `clouds`,
+GI, `refraction`, `fog`); depois as fases 5 a 7.

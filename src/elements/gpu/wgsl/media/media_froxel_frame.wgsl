@@ -15,7 +15,8 @@
 @compute @workgroup_size(1)
 fn froxel_frame_main() {
     var f = froxel_inputs;
-    let eye = cameras[active_camera.slot].position.xyz;
+    // A posição absoluta da câmera (spec 044): os centros dos volumes estão no mundo absoluto.
+    let eye = cameras[active_camera.slot].position.xyz + camera_absolute_offset(active_camera.slot);
     let camera_far = camera_params[active_camera.slot].far;
     let near = f.depth.x;
     let range = f.depth.y;

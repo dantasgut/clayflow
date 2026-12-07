@@ -20,6 +20,7 @@ describe('Camera (spec 007)', () => {
             [
                 ['camera', 'pool', 'always'],
                 ['matrices', 'pool', 'never'],
+                ['absolute', 'pool', 'never'],
                 ['view', undefined, 'never'],
             ],
         );

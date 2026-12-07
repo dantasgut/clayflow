@@ -42,7 +42,8 @@ fn gi_cache_key(p: vec3f, n: vec3f) -> GiCacheKey {
     // O nível dobra o lado a cada dobro da distância além de `cacheSize.y` lados (a célula do tamanho que a tela resolve).
     let level = u32(clamp(floor(log2(max(d / (gi.cacheSize.y * base), 1.0))), 0.0, 15.0));
     let size = base * exp2(f32(level));
-    let c = bitcast<vec3u>(vec3i(floor(p / size)));
+    // A célula da posição absoluta (spec 044: `p` é do referencial da câmera).
+    let c = bitcast<vec3u>(vec3i(floor((p + gi.anchor.xyz) / size)));
     let o = min(vec2u((oct_encode(n) * 0.5 + 0.5) * 4.0), vec2u(3u));
     let h = pcg_hash(hash3(c) ^ ((level | ((o.x + 4u * o.y) << 4u)) * 0x9e3779b9u));
     return GiCacheKey(h | 1u, pcg_hash(h ^ 0x85ebca6bu) % gi.cache.x, size);
@@ -58,7 +59,9 @@ fn gi_cache_current(cell: u32) -> bool {
 }
 
 /** Recomeça a célula no ponto `p` (normal `n`, lado `size`) na época atual; os valores recomeçam no acúmulo. */
-fn gi_cache_reset(cell: u32, p: vec3f, n: vec3f, size: f32) {
+fn gi_cache_reset(cell: u32, p_frame: vec3f, n: vec3f, size: f32) {
+    // Guardado na posição absoluta: o referencial da câmera muda de um quadro para o outro (spec 044).
+    let p = p_frame + gi.anchor.xyz;
     atomicStore(&gi_cache[gi_cache_at(cell, 1u)], gi_probe_clock.x);
     atomicStore(&gi_cache[gi_cache_at(cell, 2u)], gi.rays.y);
     atomicStore(&gi_cache[gi_cache_at(cell, 3u)], pack2x16snorm(oct_encode(n)));

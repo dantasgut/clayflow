@@ -3,7 +3,7 @@ import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import { slot } from '../../../scene/flows/slots';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import { constants } from '../../gpu/shaders/math';
+import { constants, positionBlock } from '../../gpu/shaders/math';
 import lightStateSource from '../../gpu/wgsl/lighting/light_state.wgsl?raw';
 import lightStateReadSource from '../../gpu/wgsl/lighting/light_state_read.wgsl?raw';
 import { LIGHT_LIMIT } from '../lightLimit';
@@ -13,7 +13,12 @@ import {
     LIGHT_STATE_VISIBLE,
     LIGHT_STATE_WORDS,
 } from '../LightState';
-import { lightsResource } from '../resources';
+import {
+    activeCameraResource,
+    camerasResource,
+    lightSourcesResource,
+    lightsWriteResource,
+} from '../resources';
 import { lightIncoming } from '../lightSource/shaders';
 
 /** O slot do canal do estado das fontes (spec 042, R10; constituição VII): quem o grava e quem o lê. */
@@ -62,7 +67,11 @@ export const lightStateKernel = wgslModule({
     requires: [
         WORKGROUP_SIZE.module,
         constants,
-        lightsResource,
+        positionBlock,
+        lightsWriteResource,
+        lightSourcesResource,
+        camerasResource,
+        activeCameraResource,
         LIGHT_LIMIT.module,
         lightIncoming,
         ...layout,

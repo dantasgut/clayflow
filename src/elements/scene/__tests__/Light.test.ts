@@ -11,7 +11,8 @@ describe('a fonte de uma luz (spec 042)', () => {
         const fields = [...Light.schema.fields.keys()];
 
         // Assert
-        expect(fields.slice(-2)).toEqual(['axis', 'source']);
+        // Spec 044: o bloco da posição em duas partes vem por último.
+        expect(fields.slice(-3)).toEqual(['axis', 'source', 'block']);
         expect(Light.schema.stride % 16).toBe(0);
     });
 

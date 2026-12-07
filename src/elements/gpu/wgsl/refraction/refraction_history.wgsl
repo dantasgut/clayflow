@@ -14,10 +14,14 @@ fn refraction_previous_point(hit: vec4f) -> vec3f {
     let record = bitcast<u32>(hit.w);
     if (record == NONE) { return hit.xyz; }
     let slot = renderables[record].transformSlot;
-    let previous = previous_worlds[slot].world;
-    if (previous[3].w == 0.0) { return hit.xyz; }
-    let object = affine_point(world_inverses[slot].inverse, hit.xyz);
-    return (previous * vec4f(object, 1.0)).xyz;
+    let pw = previous_worlds[slot];
+    if (pw.world[3].w == 0.0) { return hit.xyz; }
+    // O ponto (no referencial da câmera de agora) de volta ao objeto e, pela matriz anterior, ao mesmo referencial
+    // (spec 044).
+    let cam = cameras[active_camera.slot];
+    let w = worlds[slot];
+    let object = affine_point(inverse_relative(world_inverses[slot].inverse, w.block, cam.block, cam.origin.xyz), hit.xyz);
+    return (world_relative(pw.world, pw.block, cam.block, cam.origin.xyz) * vec4f(object, 1.0)).xyz;
 }
 
 /** Distância entre o ponto mostrado `hit` e o do pixel `q` (o mesmo objeto; senão 0). */

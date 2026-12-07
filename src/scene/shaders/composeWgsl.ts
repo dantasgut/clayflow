@@ -166,14 +166,21 @@ function topologicalOrder(entry: WgslModule): WgslModule[] {
     const order: WgslModule[] = [];
     const done = new Set<WgslModule>();
     const byName = new Map<string, { module: WgslModule; via: string }>();
+    // Leitor e escritor dos mesmos elementos da arena (spec 044: as luzes do quadro, lidas por quem ilumina e escritas
+    // pelo estado delas) têm o mesmo nome no fonte: a chave é esse nome, e o escritor fica.
+    const keyOf = (m: WgslModule): string =>
+        isArenaReader(m) && m.arenaRead.schema !== undefined
+            ? `arena:${m.arenaRead.kind}:${m.arenaRead.name}`
+            : m.name;
     const visit = (m: WgslModule, path: readonly WgslModule[], via: string): void => {
-        const other = byName.get(m.name);
+        const key = keyOf(m);
+        const other = byName.get(key);
         if (other !== undefined && other.module !== m && promotes(other.module, m)) {
             // O mesmo recurso lido e escrito no shader (a arena da GPU, T060i): uma ligação só, em leitura e escrita —
             // o WebGPU não aceita o mesmo buffer escrito numa ligação e lido noutra no mesmo despacho.
             if (access(m) === 'read_write') {
                 order[order.indexOf(other.module)] = m;
-                byName.set(m.name, { module: m, via });
+                byName.set(key, { module: m, via });
             }
             done.add(m);
             return;
@@ -185,7 +192,7 @@ function topologicalOrder(entry: WgslModule): WgslModule[] {
                 [m.name, other.via, via],
             );
         }
-        byName.set(m.name, { module: m, via });
+        byName.set(key, { module: m, via });
         if (done.has(m)) return;
         if (path.includes(m)) {
             const cycle = [...path.slice(path.indexOf(m)), m].map((x) => x.name);
@@ -205,6 +212,7 @@ function topologicalOrder(entry: WgslModule): WgslModule[] {
 
 /** O acesso de storage de um recurso declarado (`undefined` fora de storage). */
 function access(m: WgslModule): string | undefined {
+    if (isArenaReader(m)) return m.arenaRead.store === undefined ? 'read' : 'read_write';
     if (!isWgslResource(m)) return undefined;
     const b = m.resource.binding as { readonly storage?: string };
     return b.storage;
@@ -215,6 +223,15 @@ function access(m: WgslModule): string | undefined {
  * fornecedor)? A montagem fica com o de leitura e escrita.
  */
 function promotes(a: WgslModule, b: WgslModule): boolean {
+    if (isArenaReader(a) && isArenaReader(b)) {
+        const modes = new Set([access(a), access(b)]);
+        return (
+            modes.has('read')
+            && modes.has('read_write')
+            && a.arenaRead.pool === b.arenaRead.pool
+            && a.arenaRead.schema === b.arenaRead.schema
+        );
+    }
     if (!isWgslResource(a) || !isWgslResource(b)) return false;
     const modes = new Set([access(a), access(b)]);
     if (!modes.has('read') || !modes.has('read_write')) return false;
