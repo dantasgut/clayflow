@@ -298,6 +298,8 @@ export type {
     FrameMissing,
     FrameGraph,
     FrameGraphOptions,
+    FrameGraphView,
+    FrameGraphViewNode,
     FrameGraphErrorCode,
 } from './flows/index';
 

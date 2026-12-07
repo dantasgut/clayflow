@@ -400,7 +400,10 @@ geometria" e, sobre o antisserrilhado único como item dela, "concordo com a sug
 depende de peças que estavam na fila do MorphSociety para depois; elas passam à frente, cada uma como spec própria:
 
 1. **A ordem do quadro por dependências** (o pedido 5 da [ADR 0001](adr/0001-pedidos-morphsociety.md)): cada Flow
-   declara o que lê e escreve, e a C2 ordena por isso.
+   declara o que lê e escreve, e a C2 ordena por isso. **Feito** na spec 043 (2026-12-06): a gravação e a preparação
+   pela ordem do grafo, os erros de declaração recusando o estágio, o quadro anterior pela série temporal (sem a cópia
+   do histórico do movimento), a parada declarada no quadro, os alvos temporários dividindo memória e o grafo exportado.
+   As várias vistas saíram para spec própria (item 2).
 2. **O desenho e a simulação relativos à câmera, com a profundidade invertida** (o pedido 4); junto, **as várias
    vistas** (a história 7 da 043, que saiu para spec própria: os recursos por vista, a junção dos pedidos de páginas da
    sombra, as cascatas e a malha adaptativa por vista): condição de um mundo do

@@ -333,6 +333,36 @@ function cycleError(
     );
 }
 
+/** Um estágio no grafo exportado (spec 043, US8). */
+export interface FrameGraphViewNode {
+    /** O nome do estágio (`type`, com o `bodyType` entre colchetes quando há). */
+    readonly name: string;
+    readonly type: string;
+    readonly bodyType?: string;
+    /** O rótulo de fase. */
+    readonly phase: Phase;
+    /** Parou no quadro (`ctx.idle()`). */
+    readonly idle: boolean;
+    /** O tempo de GPU no último quadro medido (`gpuFrameTimed.flowsMs`), com a medição por estágio ligada. */
+    readonly ms?: number;
+}
+
+/** O grafo do quadro exportado para inspeção (spec 043, US8): o painel do app e os testes leem o objeto. */
+export interface FrameGraphView {
+    /** Sobe a cada vez que a ordem é refeita (`frameGraphChanged`). */
+    readonly epoch: number;
+    /** Os estágios na ordem em que são gravados. */
+    readonly nodes: readonly FrameGraphViewNode[];
+    /** As dependências: de quem escreve para quem lê (ou para o escritor seguinte), com o dado. */
+    readonly edges: readonly {
+        readonly from: string;
+        readonly to: string;
+        readonly datum: FrameDatum;
+    }[];
+    /** Os nomes na ordem (o mesmo que `nodes`, só os nomes). */
+    readonly order: readonly string[];
+}
+
 /** Erro de registro: `type` repetido na fase, `bodyType` vazio. */
 export class FlowRegistrationError extends Error {
     /** Nome do erro (`'FlowRegistrationError'`). */
@@ -512,6 +542,37 @@ export class FlowRegistry {
     /** Os estágios do quadro na ordem do grafo, que `refreshFrameOrder` refaz quando um deles entra, sai ou muda. */
     frameOrder(): readonly Flow[] {
         return this.ordered;
+    }
+
+    /**
+     * O grafo do quadro para inspeção (spec 043, US8): os estágios na ordem (com o rótulo de fase, se pararam no quadro e,
+     * com `flowsMs`, o tempo de GPU de cada um), as dependências com o dado e a época. Ausente antes da primeira ordem.
+     */
+    exportFrameGraph(flowsMs?: Readonly<Record<string, number>>): FrameGraphView | undefined {
+        const graph = this.frame;
+        if (graph === undefined) return undefined;
+        const nodes = graph.order.map((n, i): FrameGraphViewNode => {
+            const flow = this.ordered[i];
+            const ms = flowsMs?.[n.type];
+            return {
+                name: frameNodeName(n),
+                type: n.type,
+                ...(n.bodyType !== undefined ? { bodyType: n.bodyType } : {}),
+                phase: n.phase,
+                idle: flow !== undefined && this.isIdle(flow),
+                ...(ms !== undefined ? { ms } : {}),
+            };
+        });
+        return {
+            epoch: this.frameEpoch,
+            nodes,
+            edges: graph.edges.map((e) => ({
+                from: frameNodeName(e.from),
+                to: frameNodeName(e.to),
+                datum: e.datum,
+            })),
+            order: nodes.map((n) => n.name),
+        };
     }
 
     /** O estágio parou neste quadro (`ctx.idle()`, spec 043). */

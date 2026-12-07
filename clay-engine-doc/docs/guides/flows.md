@@ -473,41 +473,84 @@ trabalho, os dois alocados pela C2. Se o pool crescer ou o trabalho se redescrev
 
 ```typescript
 const reg = app.flows.register(factory, { type, phase, bodyType?, priority? }); // → FlowRegistration (reg.flow)
-app.flows.override(bodyType, factory, { type, phase, priority? });               // vence a prioridade
+app.flows.override(bodyType, factory, { type, phase, priority? });               // vence a seleção do bodyType
 app.flows.unregister(reg);                                                       // descarta a instância
 ```
 
 - **Sem `bodyType`** a factory é chamada no registro; **com `bodyType`**, quando o pool do tipo passa a existir
-  (`poolCreated`) e o registro vence a seleção (override → maior `priority` → último registrado).
-- **Ordem do quadro**: fases fixas `physics → transform → shadow → forward → post → ui`; dentro da fase, `priority`
-  decrescente, empate pela ordem de registro.
+  (`poolCreated`) e o registro vence a seleção (override → maior `priority` → último registrado). A `priority` só serve
+  a essa seleção: ela não ordena o quadro.
 - A factory recebe `FlowContext { core, world, resources, events, bodyType? }`. Do `core` o Flow só consulta (capacidades
   do adaptador, formato e tamanho do canvas); criar, escrever, destruir e ler objetos de GPU é da C2.
 - `FlowRegistrationError`: `type` repetido na fase, `bodyType` vazio, registro fora de uma cena.
 
-### Ordem dos estágios padrão (com a iluminação global, spec 033)
+## A ordem do quadro (spec 043)
 
-Um quadro com céu, GI, névoa e água por campo passa por estes estágios. Cada um fica pendente (sem custo) sem o
-Resource de que precisa.
+A ordem sai do que cada estágio lê e escreve: quem escreve um dado vem antes de quem o lê no mesmo quadro. Não há
+número de prioridade nem posição de registro. A fase (`physics`, `transform`, `shadow`, `forward`, `post`, `ui`) é
+rótulo: agrupa a medição (`gpuFrameTimed.phasesMs`) e desempata estágios sem relação.
 
-| Fase | Estágio (prioridade) | O que faz |
-|---|---|---|
-| `physics` | solvers, `EmitterFlow` (−100) | move as partículas e os corpos |
-| `transform` | `TransformFlow`, `PbrTablesFlow` (10), `CameraFlow` (−10), `ShadowMatrixFlow` (−20) | matrizes de mundo, câmeras, matrizes de sombra |
-| `transform` | `SoftSurfaceFlow` (−30), `SurfaceFlow` (−40), `GraphFlow` (−50) | geometria escrita na GPU |
-| `transform` | `FluidFieldFlow` (−50) | o campo de distância dos fluidos |
-| `transform` | `SkyFlow` (−55) | as tabelas da atmosfera, quando o sol anda |
-| `transform` | `RaySceneFlow` (−60) | a estrutura de raios, depois de toda a geometria do quadro |
-| `shadow` | `ShadowFlow` (0) | mapas de sombra |
-| `shadow` | `ProbeFlow` (−5) | sondas de tela e do mundo, fótons |
-| `shadow` | `FroxelFlow` (−30) | a névoa: injeção, acúmulo, integração (lê sombra e sondas) |
-| `forward` | `ForwardFlow` (0) | passe de profundidade, opacos, céu ao fundo, transmissivos |
-| `forward` | `ParticleFlow` (−50), `RefractionVolumeRequestFlow` (−61), `RefractionFlow` (−65) | sprites; o vidro e a água traçados (o pedido pelas superfícies dos volumes e o traçado) |
-| `post`, `ui` | `PostFlow`, `UIFlow` | pós-processamento, interface |
+O que o estágio lê e escreve vem de três fontes, nesta ordem de precedência:
 
-Os estágios conversam por Resources e pontos de cena, não por chamadas: a GI entra no desenho pelo `scene_lighting`, a
-névoa pelo `scene_fog`, o céu pelo `scene_background`
-([Shaders — pontos de cena](./shaders.md#pontos-de-cena-spec-033)).
+1. **`uses`** (`Flow.uses`), o que ele alcança sem slot nem recurso de shader que o mostre — os pedidos diretos ao
+   diretório de recursos:
+   ```typescript
+   override readonly uses = [
+       use.pool('Transform', { previous: true }),                     // o valor do fim do quadro anterior
+       use.descriptor(Refraction.schema, 'request', { access: 'readWrite', after: ['ForwardFlow'] }),
+       use.resource(Geometry, 'vertices'),                            // os vértices de qualquer geometria
+   ];
+   ```
+2. **A direção dos slots**: `slot.pool(key, { access: 'write' })`, `slot.texture(schema, id, { access: 'read', after:
+   ['ForwardFlow', 'ParticleFlow'] })`, `slot.singleton(schema, { access: 'write', descriptors: ['out'] })`,
+   `slot.target({ …, after: ['ForwardFlow'] })`.
+3. **Os recursos dos shaders**: o fornecedor diz o dado (`{ slot }`, `{ pool }`, `{ consumer }`, a arena), a ligação o
+   acesso (`read` ou `read_write`) e o `lag` o atraso. Um `read_write` que só lê se corrige com `access: 'read'` no slot.
+
+As peças da declaração:
+
+- **`access`**: `read`, `write` (escreve sem depender do que havia) ou `readWrite`.
+- **`after`**, num escritor: os estágios que escrevem o mesmo dado antes dele (a cadeia dos alvos do quadro: o desenho,
+  as partículas, a composição da refração, o céu). Num leitor: os escritores cujo estado ele lê — ele vem depois deles e
+  antes de quem escreve por cima (a profundidade dos opacos, lida antes de o vidro ser composto).
+- **`previous`**: lê o valor do fim do quadro anterior de um dado que não é série; vem antes de quem o escreve. É estado
+  entre quadros fora do canal temporal: prefira a série (`history`).
+- **`lag`** (≥ 1): a fatia de um quadro anterior de uma série; não cria ordem no quadro.
+- **`scope`**: `entities` ou `bodies` — escritores de partes disjuntas não precisam de sequência entre si.
+
+Declarações que não fecham recusam um estágio: ele fica fora do quadro e o motor avisa (`engineError` com estágio
+`frameGraph`, e no console): um ciclo, dois escritores do mesmo dado sem `after` (o que ficou pronto por último), ou um
+pedido ao diretório de um dado que o estágio não declarou (quem pediu). A leitura de um pool que só a GPU escreve e que
+ninguém escreve no quadro vira `frameDatumMissing`.
+
+A preparação do quadro (`framePrepare`) segue a mesma ordem: a marca de produção de um escritor (`ctx.produced`) já está
+feita quando o leitor prepara o quadro dele.
+
+### Parar no quadro
+
+```typescript
+framePrepare: { to: 'idle', run: (_e, c) => { if (!this.ready) c.idle(); } }
+```
+
+O estágio não é gravado naquele quadro e segue no grafo (parar não refaz a ordem); o que ele escreveria fica como não
+feito. Quem lê pergunta ao slot: `bound.slots.hzb.fresh` (série: gravada neste quadro e o escritor não parou),
+`bound.slots.depth.fresh` (textura: nenhum escritor parou). O caso de um dado só segue sendo `ctx.produced`.
+
+### Alvos temporários
+
+`textureShape: { …, sizeFromCanvas: true, transient: true }`: o conteúdo não passa do quadro. A C2 dá a mesma textura a
+alvos temporários de mesma forma cujos intervalos de uso na ordem do quadro não se cruzam; quando a ordem muda e um
+troca de textura, ela avisa como no redimensionamento (`canvasReconfigured` aos Flows com alvo).
+
+### Inspeção
+
+```typescript
+const graph = app.frameGraph();
+// { epoch, nodes: [{ name, type, bodyType?, phase, idle, ms? }], edges: [{ from, to, datum }], order: string[] }
+app.events.on('frameGraphChanged', ({ epoch, order, rejected }) => { … });
+```
+
+`ms` é o tempo de GPU do estágio no último quadro medido, com `app.setProfiling('passes')`.
 
 ## Flows de render
 

@@ -156,7 +156,8 @@ const DEFAULTS_BY_SCENE = new WeakMap<FlowRegistry, RegisteredDefaults>();
  * contam mais um usuário (várias aplicações na mesma cena não duplicam estágios). Cada chamada deve ser pareada com
  * `releasePresentationDefaults`.
  *
- * A ordem no quadro vem das fases (`transform → shadow → forward → post → ui`) e da prioridade dentro delas.
+ * A ordem no quadro sai do que cada estágio lê e escreve (spec 043); a fase (`physics`, `transform`, `shadow`,
+ * `forward`, `post`, `ui`) é rótulo.
  *
  * Chamado por `Application.create`. Apps que querem outro pipeline podem registrar as suas factories
  * (`flows.register`/`flows.override`).

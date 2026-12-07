@@ -252,14 +252,14 @@ montagem.
 
 ## Phase 11: US8 e fechamento
 
-- [ ] T059 [US8] `Application.frameGraph()` e o evento `frameGraphChanged` (`src/presentation/app/`,
+- [x] T059 [US8] `Application.frameGraph()` e o evento `frameGraphChanged` (`src/presentation/app/`,
       `src/scene/events/EventMap.ts`): os nós na ordem, as arestas com o dado, `idle`, e o tempo por nó do último
       `gpuFrameTimed`; teste em `src/presentation/app/__tests__/frameGraph.test.ts` (a soma dos tempos por nó contra
       o total do quadro, SC-011)
-- [ ] T060 [P] A documentação: o JSDoc de `Flow`, `slot.*`, `use.*`, `FlowRegistry.register` e `Phase`; o guia dos
+- [x] T060 [P] A documentação: o JSDoc de `Flow`, `slot.*`, `use.*`, `FlowRegistry.register` e `Phase`; o guia dos
       estágios em `clay-engine-doc`; as divergências do levantamento (a fase do `FroxelReachFlow`, a lista de fases de
       `registerPresentationDefaults`, o comentário fora do lugar do `skyReactive`)
-- [ ] T061 [P] O `ROADMAP.md` (seção 5.4: o item 1 feito) e as `PENDENCIAS.md` (o que ficou aberto, os defeitos de
+- [x] T061 [P] O `ROADMAP.md` (seção 5.4: o item 1 feito) e as `PENDENCIAS.md` (o que ficou aberto, os defeitos de
       ordem anotados no caminho)
 - [ ] T062 [GPU] A bateria completa de smokes, um por vez, com as fixtures de imagem e de trajetória sem diferença
       (SC-003); registrar em `baseline.md`

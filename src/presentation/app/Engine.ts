@@ -1,3 +1,4 @@
+import type { FrameGraphView } from '../../scene/flows/FlowRegistry';
 import { defaultScene } from '../../scene/index';
 import type {
     CanvasOptions,
@@ -171,6 +172,9 @@ export class Engine {
     private readonly memoryBudgetBytes: number | null = null;
     private memoryWarningEmitted = false;
     private memoryUnsubscribe: (() => void) | null = null;
+    /** O tempo de cada estágio no último quadro medido (`gpuFrameTimed.flowsMs`), para o grafo exportado. */
+    private lastFlowsMs: Readonly<Record<string, number>> | undefined;
+    private readonly flowsMsUnsubscribe: () => void;
     private readonly plugins: EnginePlugin[] = [];
 
     protected constructor(options: EngineOptions, prepared: PreparedEngine) {
@@ -186,6 +190,10 @@ export class Engine {
         this.input = interaction.input;
         this.interaction = interaction.system;
         this.maxFramesInFlight = options.maxFramesInFlight ?? 2;
+        // O tempo de cada estágio do último quadro medido, para o grafo exportado (spec 043).
+        this.flowsMsUnsubscribe = scene.events.on('gpuFrameTimed', (e) => {
+            this.lastFlowsMs = e.flowsMs;
+        });
         this.loop = new GameLoop(
             scene.events,
             this.time,
@@ -430,6 +438,7 @@ export class Engine {
             this.memoryUnsubscribe();
             this.memoryUnsubscribe = null;
         }
+        this.flowsMsUnsubscribe();
         releaseSceneInteraction(this.scene);
         // Estágios padrão: registrados uma vez por cena; a última aplicação da cena os desregistra.
         const lastUser = releasePresentationDefaults(this.scene.flows);
@@ -462,6 +471,15 @@ export class Engine {
             capacity,
             profiling === true ? 'passes' : profiling,
         );
+    }
+
+    /**
+     * O grafo do quadro (spec 043): os estágios na ordem em que são gravados (com o rótulo de fase, se pararam no quadro
+     * e o tempo de GPU de cada um no último quadro medido, com `setProfiling('passes')`), as dependências entre eles com
+     * o dado e a época — que `frameGraphChanged` anuncia quando a ordem é refeita. Ausente antes do primeiro quadro.
+     */
+    frameGraph(): FrameGraphView | undefined {
+        return this.scene.flows.exportFrameGraph(this.lastFlowsMs);
     }
 
     /** ResourceSystem — gerencia lifecycle de Resources e pools GPU. */

@@ -50,7 +50,9 @@ let access: FlowAccess | undefined;
  *   (`FlowEvent`). Não há método público de avanço de estado. O `run` de uma transição é onde recursos privados são
  *   criados ou recriados e religados (`ctx.bind`).
  * - **Gravação**: `dispatch(frame, bound)` só grava passes; não prepara pipelines, layouts nem bind groups.
- * - **Registro**: por factory, com fase, tipo de corpo e prioridade (`FlowRegistry.register`).
+ * - **Registro**: por factory, com o rótulo de fase e o tipo de corpo (`FlowRegistry.register`).
+ * - **Ordem do quadro** (spec 043): sai do que o Flow lê e escreve — os recursos dos shaders dos pipelines dele, a
+ *   direção dos slots (`access`, `after`) e `uses`. Quem escreve um dado vem antes de quem o lê no quadro.
  *
  * @typeParam TSlots Declarações de slots (`slot.*`).
  * @typeParam S Estados próprios do Flow.
