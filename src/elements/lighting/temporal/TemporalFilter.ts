@@ -134,6 +134,10 @@ export class TemporalFilter extends Entity<TemporalFilterData> implements Resour
             allocation: 'onDemand',
             textureShape: { format, sizeFromCanvas: true, access: 'write-only' },
         });
+        const transient = (d: GPUDescriptor): GPUDescriptor => ({
+            ...d,
+            textureShape: { ...d.textureShape!, transient: true },
+        });
         // A série da média e dos momentos na precisão do filtro (a C2 resolve o formato; lida sem filtragem).
         const series = (id: string): GPUDescriptor => ({
             ...target(id, TEMPORAL_FILTER_FORMAT),
@@ -144,8 +148,9 @@ export class TemporalFilter extends Entity<TemporalFilterData> implements Resour
             series('accumulated'),
             series('accumulatedMoments'),
             { ...target('guide', TEMPORAL_FILTER_GUIDE_FORMAT), history: { depth: 2 } },
-            target('work', format),
-            target('output', format),
+            // Temporários (spec 043): o conteúdo não passa do quadro — dividem a memória pela ordem do quadro.
+            transient(target('work', format)),
+            transient(target('output', format)),
         ];
     }
 

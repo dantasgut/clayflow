@@ -169,7 +169,12 @@ class PostWork extends FlowWork {
                           (id): GPUDescriptor => ({
                               id,
                               role: 'texture',
-                              textureShape: { format: SCENE_COLOR_FORMAT, sizeFromCanvas: true },
+                              // Temporárias (spec 043): o conteúdo não passa do quadro.
+                              textureShape: {
+                                  format: SCENE_COLOR_FORMAT,
+                                  sizeFromCanvas: true,
+                                  transient: true,
+                              },
                           }),
                       )
                     : []),

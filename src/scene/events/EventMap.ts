@@ -532,6 +532,12 @@ export interface EventMap {
     frameRetired: FrameRetiredPayload;
     /** Application emite após resize do canvas — flows recriam textures. */
     canvasReconfigured: CanvasReconfiguredPayload;
+    /**
+     * A C2 trocou a textura de alvos do tamanho da tela sem o canvas mudar (spec 043: os alvos temporários dividem
+     * memória pela ordem do quadro e ela mudou). O ligador refaz as ligações e entrega `canvasReconfigured` aos Flows
+     * com alvo, como no redimensionamento.
+     */
+    canvasTexturesChanged: CanvasReconfiguredPayload;
     /** World emite quando entidades são inseridas — flows atualizam seus conjuntos de entidades. */
     entitiesInserted: EntitiesInsertedPayload;
     /** World emite quando entidades removidas — flows limpam slots cacheados. */

@@ -195,3 +195,25 @@ temporal. Cada smoke rodou sozinho, sem janela; nenhum estágio recusado e nenhu
 As três falhas da refração já estavam registradas nas pendências da 042 (`specs/PENDENCIAS.md`, a bateria de
 fechamento de 2026-12-03): `gems-still` 0,18 % na bateria inteira (lá, 0,15 %; meta 0,1 %), `lights-turning` 4,74 %
 (lá, 4,0–5,2 %; limite 3 %) e `lights-turning-glass` 3,78 % (limite 3 %).
+
+## Fase 9: os alvos temporários (T050, T052)
+
+Medido em 2026-12-06 numa cena com tudo ligado (a cena de desenho do teste da ordem: luz, sombra, luz de área, céu com
+nuvens, névoa, vidro, luz rebatida, antisserrilhado temporal e os cinco efeitos de pós), tela de 800 × 600.
+
+- Alvos do tamanho da tela: 177,2 MB (as séries contadas pelas fatias).
+- Candidatos (sem série, com uso no quadro): 83,1 MB. A conta pela forma e pelo formato dava 18 MB de ganho (10,2 %),
+  mas o núcleo só reaproveita a textura de mesma especificação, e a fila da refração e a lista das luzes das nuvens têm
+  formas diferentes: o ganho real é dos sete alvos `rgba16float` 800 × 600 — o trabalho e a saída do filtro da
+  refração, o gradiente da refração, a vista das nuvens e o pingue-pongue e a saída do antisserrilhado no pós — que
+  ficam em três texturas.
+- Com a peça: 161,8 MB de texturas físicas, **8,7 % a menos** (15,4 MB a 800 × 600; perto de 250 MB em 4K).
+
+Smokes com a peça (cada um sozinho, sem janela; nenhum erro de validação):
+
+| Smoke                         | Resultado | Tempo   |
+| ----------------------------- | --------- | ------- |
+| render (o pós com os efeitos) | passou    | 2,9 s   |
+| antialiasing (todos os casos) | passou    | 243,9 s |
+| clouds `noon`                 | passou    | 132,6 s |
+| refraction `sphere`           | passou    | 8,1 s   |

@@ -456,3 +456,33 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 
 - A fase 9: os alvos temporários — medir antes de construir quanto os candidatos somam (R10); se o ganho for menor que
   5 % da memória dos alvos, registrar e não construir.
+
+## 2026-12-06 — fase 9: os alvos temporários
+
+**Medido antes de construir** (T050; `baseline.md`)
+
+- 177,2 MB de alvos do tamanho da tela a 800 × 600; o ganho possível passou dos 5 % da regra do R10 (10,2 % pela forma
+  e pelo formato; 8,7 % depois de conferir que o núcleo só reaproveita a textura de mesma especificação).
+
+**Feito** (T051)
+
+- `TextureShape.transient`: o alvo do tamanho da tela cujo conteúdo não passa do quadro. A C2 calcula o intervalo de uso
+  de cada um na ordem do quadro (do primeiro estágio que o acessa ao último; o trabalho de um estágio, o dele) e dá a
+  mesma vaga aos de mesma forma cujos intervalos não se cruzam — a vaga vira o discriminador da textura, e o núcleo
+  reaproveita o objeto de mesma especificação, contando os usuários. Os temporários são criados com os usos de todos os
+  papéis (a mesma textura serve a quem desenha nela e a quem grava por storage).
+- Quando a ordem muda e uma vaga muda, a textura é recriada e a C2 emite `canvasTexturesChanged`; o ligador faz o mesmo
+  que no redimensionamento (refaz as ligações e entrega `canvasReconfigured` aos Flows com alvo). O alvo que nasce depois
+  da última ordem entra na divisão no início do quadro seguinte (só quando há um).
+- Temporários: o trabalho e a saída do filtro da refração, o gradiente e a fila da refração, a vista das nuvens e o
+  pingue-pongue e a saída do antisserrilhado do pós.
+- `transientTargets.test.ts`: intervalos disjuntos dividem a textura; quando passam a se cruzar, um troca e o ligador
+  é avisado; sem uso, cada um tem a sua.
+
+**Medido** (T052)
+
+- 161,8 MB de texturas físicas, 8,7 % a menos; 4 smokes passaram sem erro de validação (`baseline.md`).
+
+**A seguir**
+
+- A fase 10: mais de uma vista (o mesmo conjunto de Flows para outra câmera ou alvo).

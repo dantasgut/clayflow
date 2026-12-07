@@ -42,7 +42,8 @@ import type { Flow } from '../flows/Flow';
 import { RECORD_NONE, type EntityRecordDeclaration, type ResourceType } from '../flows/slots';
 import type { FlowAllocator, RegisterOptions } from '../flows/FlowRegistry';
 import type { DirectoryAccess } from '../flows/FlowDirectoryView';
-import type { FrameAccess, FrameDatum } from '../flows/frameAccess';
+import { resourceDatum, type FrameAccess, type FrameDatum } from '../flows/frameAccess';
+import { FlowWork } from '../flows/FlowWork';
 import { FlowBinder } from './flowBinding/FlowBinder';
 import type { EngineReadiness } from '../readiness/EngineReadiness';
 import { LayoutInferencer } from './LayoutInferencer';
@@ -352,6 +353,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     private readonly arenas: Readonly<Record<PoolArenaKind, PoolArena>>;
     private readonly pools = new Map<string, PoolEntry>();
     private readonly allocations = new Map<Resource, Map<string, Allocation>>();
+    /** A vaga de cada alvo temporário entre os de mesma forma (spec 043); sem vaga, textura própria. */
+    private readonly transientSlots = new WeakMap<Allocation, number>();
+    /** A última ordem do quadro e se um alvo temporário nasceu depois dela (refeito no início do quadro seguinte). */
+    private transientOrder: readonly Flow[] = [];
+    private transientsDirty = false;
     /** Ouvinte das mutações de `data` dos Resources desta cena (um para todos). */
     private readonly dataSink: DataChangeSink = {
         dataChanged: (resource, field) => {
@@ -470,6 +476,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 for (const entry of this.pools.values())
                     if (entry.inArena && entry.channel !== undefined) this.arenaSeriesFrame(entry);
                 this.flushDirty();
+                // Um alvo temporário nasceu depois da última ordem: ele entra na divisão (spec 043).
+                if (this.transientsDirty) this.placeTransients(this.transientOrder);
                 this.binder.prepareFrame();
                 // Escritas de `framePrepare` em recursos da cena (ex.: matriz da luz no ShadowMap) entram no quadro.
                 this.flushDirty();
@@ -528,6 +536,102 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     /** A ordem do quadro foi refeita (spec 043): a preparação dos estágios passa a segui-la. */
     frameOrderChanged(order: readonly Flow[]): void {
         this.binder.setFrameOrder(order);
+        this.transientOrder = order;
+        this.placeTransients(order);
+    }
+
+    /**
+     * Os alvos temporários (spec 043, `TextureShape.transient`) pela ordem do quadro: o intervalo de uso de cada um (do
+     * primeiro estágio que o acessa ao último, no quadro; o trabalho de um estágio, o dele) e, entre os de mesma forma, a
+     * mesma vaga — a mesma textura — para os de intervalos que não se cruzam (pelo primeiro uso, a vaga que vagou
+     * primeiro). O que mudou de vaga é recriado e o ligador avisado (`canvasTexturesChanged`). Sem intervalo (ninguém o
+     * usa ainda), textura própria.
+     */
+    private placeTransients(order: readonly Flow[]): void {
+        this.transientsDirty = false;
+        const at = new Map<string, number[]>();
+        order.forEach((flow, i) => {
+            for (const a of this.binder.accessesOf(flow)) {
+                if (a.lag !== 0) continue;
+                const list = at.get(a.datum) ?? [];
+                list.push(i);
+                at.set(a.datum, list);
+            }
+        });
+        const candidates: { allocation: Allocation; key: string; lo: number; hi: number }[] = [];
+        for (const [resource, own] of this.allocations) {
+            for (const allocation of own.values()) {
+                const desc = allocation.desc;
+                if (desc.textureShape?.transient !== true || desc.history !== undefined) continue;
+                if (allocation.texture === undefined) continue;
+                let uses: readonly number[] =
+                    at.get(resourceDatum(resource.constructor, desc.id)) ?? [];
+                if (resource instanceof FlowWork) {
+                    const owner = this.binder.ownerOfWork(resource);
+                    const i = owner === undefined ? -1 : order.indexOf(owner);
+                    uses = i < 0 ? [] : [i];
+                }
+                if (uses.length === 0) continue;
+                candidates.push({
+                    allocation,
+                    key: this.transientKey(allocation, allocation.texture.format),
+                    lo: Math.min(...uses),
+                    hi: Math.max(...uses),
+                });
+            }
+        }
+        const next = new Map<Allocation, number>();
+        const free = new Map<string, number[]>();
+        for (const c of candidates.sort((a, b) => a.lo - b.lo || a.hi - b.hi)) {
+            const ends = free.get(c.key) ?? [];
+            let slot = ends.findIndex((hi) => hi < c.lo);
+            if (slot < 0) slot = ends.length;
+            ends[slot] = c.hi;
+            free.set(c.key, ends);
+            next.set(c.allocation, slot);
+        }
+        const moved: Allocation[] = [];
+        for (const [resource, own] of this.allocations) {
+            for (const allocation of own.values()) {
+                if (allocation.desc.textureShape?.transient !== true) continue;
+                if (allocation.texture === undefined) continue;
+                if (this.transientSlots.get(allocation) === next.get(allocation)) continue;
+                const slot = next.get(allocation);
+                if (slot === undefined) this.transientSlots.delete(allocation);
+                else this.transientSlots.set(allocation, slot);
+                this.releaseTexture(allocation);
+                this.createTexture(
+                    allocation,
+                    `${allocation.desc.id}:${this.identityOf(resource)}`,
+                    this.core.canvasSize(),
+                );
+                moved.push(allocation);
+            }
+        }
+        if (moved.length === 0) return;
+        const size = this.core.canvasSize();
+        if (size === undefined) return;
+        this.events.emit('canvasTexturesChanged', {
+            width: size.width,
+            height: size.height,
+            format: this.core.canvasFormat,
+        });
+    }
+
+    /** A forma de um alvo temporário: quem tem a mesma pode dividir a textura. */
+    private transientKey(allocation: Allocation, format: GPUTextureFormat): string {
+        const d = allocation.desc;
+        const shape = d.textureShape!;
+        return [
+            format,
+            shape.canvasDivisor ?? 1,
+            shape.sampleCount ?? 1,
+            shape.mipLevelCount ?? 1,
+            shape.dimension ?? '2d',
+            shape.depthOrArrayLayers ?? 1,
+            shape.viewDimension ?? '',
+            shape.storage ?? '',
+        ].join('|');
     }
 
     /** Os dados que o estágio pediu ao diretório e segue sem declarar (spec 043). */
@@ -2448,6 +2552,13 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             );
         }
         const format = this.textureFormatOf(desc, disc);
+        // O alvo temporário (spec 043): a textura da vaga dele entre os de mesma forma — o núcleo reaproveita o objeto de
+        // mesma especificação, contando os usuários.
+        const transient = shape.transient === true && desc.history === undefined;
+        const slot = transient ? this.transientSlots.get(allocation) : undefined;
+        // Nasceu sem vaga (antes de a ordem a conhecer): a divisão é refeita no início do quadro seguinte.
+        if (transient && slot === undefined) this.transientsDirty = true;
+        if (slot !== undefined) disc = `transient:${slot}:${this.transientKey(allocation, format)}`;
         const make = (
             d: string,
         ): ChannelSlice & { texture: TextureSpec; view: TextureViewSpec } => {
@@ -2458,7 +2569,12 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 height: size.height,
                 format,
                 usage:
-                    textureUsage(desc.role, format, shape.sampleCount ?? 1)
+                    // O alvo temporário (spec 043) tem os usos de todos os papéis: a mesma textura serve a quem desenha nela
+                    // e a quem grava por storage.
+                    (transient
+                        ? textureUsage('texture', format, shape.sampleCount ?? 1)
+                          | textureUsage('storage-texture', format, shape.sampleCount ?? 1)
+                        : textureUsage(desc.role, format, shape.sampleCount ?? 1))
                     | (shape.storage === 'read-write'
                     && (shape.sampleCount ?? 1) === 1
                     && readWriteStorageFormat(this.core.capabilities().features, format)

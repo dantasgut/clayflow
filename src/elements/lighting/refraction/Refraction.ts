@@ -150,6 +150,11 @@ function validate(d: RefractionData): void {
  * composição soma a radiância dele à cor do desenho.
  * Um por cena; mudar valores vale no quadro seguinte, sem recompilar.
  */
+/** Um alvo temporário (spec 043): o conteúdo não passa do quadro — divide a memória pela ordem do quadro. */
+function transient(d: GPUDescriptor): GPUDescriptor {
+    return { ...d, textureShape: { ...d.textureShape!, transient: true } };
+}
+
 export class Refraction extends Entity<RefractionData> implements Resource {
     /** Parâmetros (uniform `Refraction`). */
     static readonly schema = new StructSchema(
@@ -303,9 +308,9 @@ export class Refraction extends Entity<RefractionData> implements Resource {
             { ...target('noise', 'r32float'), history: { depth: 2 } },
             // A mudança da cena por bloco (sob demanda, por quem recomeça históricos: com ela alocada, o estágio a
             // mede pelas marcas de movimento que o traçado deixa no alfa de `albedo`).
-            target('gradient', REFRACTION_GRADIENT_FORMAT),
+            transient(target('gradient', REFRACTION_GRADIENT_FORMAT)),
             // A fila compacta: o texel i guarda o pixel do i-ésimo pedido (a largura do canvas linha a linha).
-            target('queue', REFRACTION_QUEUE_FORMAT),
+            transient(target('queue', REFRACTION_QUEUE_FORMAT)),
             {
                 id: 'queueCount',
                 role: 'indirect',

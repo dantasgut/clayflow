@@ -217,18 +217,18 @@ montagem.
 
 **Independent Test**: a memória dos alvos numa cena com todos os efeitos, antes e depois.
 
-- [ ] T050 [US6] Medir: registrar em `baseline.md` a memória total dos alvos de desenho numa cena com todos os efeitos
+- [x] T050 [US6] Medir: registrar em `baseline.md` a memória total dos alvos de desenho numa cena com todos os efeitos
       (a soma das texturas com `sizeFromCanvas`, a referência do SC-009) e listar os alvos candidatos (os que nenhum Flow lê com atraso ≥ 1), o
       intervalo de uso de cada um na ordem do grafo e quanto somam os que podem dividir memória (mesma spec,
       intervalos disjuntos), contra essa memória total
-- [ ] T051 [US6] Se a soma da T050 passar de 5 % da memória de alvos: `transient` no descritor de textura
+- [x] T051 [US6] Se a soma da T050 passar de 5 % da memória de alvos: `transient` no descritor de textura
       (`src/scene/descriptors/`), os intervalos (`DatumLifetime`) no grafo e a mesma textura para descritores
       disjuntos em `src/scene/systems/ResourceSystem.ts`; teste em
       `src/scene/systems/__tests__/transientTargets.test.ts`. Se não passar: registrar a medida e fechar a história
       sem a peça
-- [ ] T052 [US6] [GPU] Com a peça: um smoke de pós-processamento com todos os efeitos, sem diferença de imagem, e a
+- [x] T052 [US6] [GPU] Com a peça: um smoke de pós-processamento com todos os efeitos, sem diferença de imagem, e a
       memória medida de novo
-- [ ] T053 [US6] Ponto de controle da fase 9 em `checkpoints.md`; registro e envio
+- [x] T053 [US6] Ponto de controle da fase 9 em `checkpoints.md`; registro e envio
 
 ---
 

@@ -1,3 +1,4 @@
+import type { Resource } from '../../contracts/Resource';
 import type { Flow } from '../../flows/Flow';
 import type { RegisterOptions } from '../../flows/FlowRegistry';
 import type { Unsubscribe } from '../../events/EventBus';
@@ -107,17 +108,11 @@ export class FlowBinder {
                 }
             }),
             events.on('canvasReconfigured', (e) => {
-                this.markAll();
-                this.reconcile();
-                for (const rt of this.runtimes.values()) {
-                    if (rt.hasTarget) {
-                        rt.deliverDomain({
-                            type: 'canvasReconfigured',
-                            width: e.width,
-                            height: e.height,
-                        });
-                    }
-                }
+                this.texturesReplaced(e.width, e.height);
+            }),
+            // Os alvos temporários trocaram de textura (spec 043): o mesmo que o redimensionamento.
+            events.on('canvasTexturesChanged', (e) => {
+                this.texturesReplaced(e.width, e.height);
             }),
             // O relógio da cena avançou: as esperas vencidas viram `timerElapsed` (só os runtimes com espera).
             events.on('frameTick', (e) => {
@@ -254,6 +249,24 @@ export class FlowBinder {
         }
         for (const rt of this.runtimes.values()) if (!placed.has(rt)) out.push(rt);
         return out;
+    }
+
+    /**
+     * As texturas do tamanho da tela foram recriadas (o redimensionamento, ou os alvos temporários que trocaram de
+     * textura): as fontes são resolvidas de novo e os Flows com alvo recebem `canvasReconfigured`.
+     */
+    private texturesReplaced(width: number, height: number): void {
+        this.markAll();
+        this.reconcile();
+        for (const rt of this.runtimes.values()) {
+            if (rt.hasTarget) rt.deliverDomain({ type: 'canvasReconfigured', width, height });
+        }
+    }
+
+    /** O estágio dono do trabalho `work` (`slot.work`), se há. */
+    ownerOfWork(work: Resource): Flow | undefined {
+        for (const [flow, rt] of this.runtimes) if (rt.ownsWork(work)) return flow;
+        return undefined;
     }
 
     /** O estágio parou neste quadro (`ctx.idle()`): não é gravado. */
