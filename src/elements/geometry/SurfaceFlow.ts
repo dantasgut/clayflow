@@ -1,10 +1,13 @@
+import {
+    previousSourceOfDescriptor,
+    sourceOfDescriptor,
+} from '../../scene/consumers/strategies/sourceOfDescriptor';
 import { Geometry } from './Geometry';
 import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import { NONE as ENGINE_NONE } from '../../scene/shaders/engineConstants';
 import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type {
-    AnyBufferSpec,
     EngineCore,
     Frame,
     IndirectBufferSpec,
@@ -668,6 +671,8 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                             [at(R.adaptPatches), state.patches],
                             [at(R.adaptHist), state.hist],
                             [at(R.adaptVertices), vertices as BindingSource],
+                            // A vista não tem série: o kernel não lê a fatia anterior (reserva).
+                            [at(R.adaptPreviousVertices), this.dummyPool],
                             [at(R.adaptIndices), indices as BindingSource],
                             [at(R.adaptEdges), this.dummyEdges],
                             [at(R.adaptDraw), draw as BindingSource],
@@ -837,14 +842,14 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
             };
             for (const { id: pid } of this.evalPipelines.bindable(id, next)) {
                 if (adaptive) {
-                    this.bindAdaptive(ctx, st, surface, pid, vertices);
+                    this.bindAdaptive(ctx, st, surface, pid);
                     continue;
                 }
                 const at = (resource: WgslResource): BindingKey => ({ pipeline: pid, resource });
                 ctx.bind(
                     new Map<BindingKey, BindingSource>([
                         [at(R.params), st.params],
-                        [at(R.vertices), vertices],
+                        ...this.vertexSources(surface, at(R.vertices), at(R.previousVertices)),
                         ...(surface.differential && diffs !== undefined
                             ? ([[at(R.diff), diffs.buffer]] as [BindingKey, BindingSource][])
                             : []),
@@ -935,7 +940,6 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
         st: SurfaceState,
         surface: ParametricSurface,
         emitId: string,
-        vertices: AnyBufferSpec,
     ): void {
         const { diffs } = ctx.bound.slots;
         const indices = this.resources.bufferOf(surface, 'indices');
@@ -957,7 +961,11 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                     [at(R.adapt), st.adapt.params],
                     [at(R.adaptPatches), st.adapt.patches],
                     [at(R.adaptHist), st.adapt.hist],
-                    [at(R.adaptVertices), vertices as BindingSource],
+                    ...this.vertexSources(
+                        surface,
+                        at(R.adaptVertices),
+                        at(R.adaptPreviousVertices),
+                    ),
                     [at(R.adaptIndices), indices as BindingSource],
                     [at(R.adaptEdges), edges as BindingSource],
                     [at(R.adaptDraw), draw as BindingSource],
@@ -965,6 +973,24 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                 ]),
             );
         }
+    }
+
+    /**
+     * Os vértices pela série (spec 043): a fatia atual, em que o kernel grava, e a do fim do quadro anterior, de que ele lê
+     * a normal de reserva e o vértice mantido — o bind group acompanha o giro.
+     */
+    private vertexSources(
+        surface: ParametricSurface,
+        current: BindingKey,
+        previous: BindingKey,
+    ): [BindingKey, BindingSource][] {
+        const now = sourceOfDescriptor(this.resources, surface, 'vertices');
+        const before = previousSourceOfDescriptor(this.resources, surface, 'vertices');
+        if (now === undefined || before === undefined) return [];
+        return [
+            [current, now],
+            [previous, before],
+        ];
     }
 
     /** Posição (e campo de visão) da câmera da entidade `id`, da CPU (`Transform` e `Camera`). */

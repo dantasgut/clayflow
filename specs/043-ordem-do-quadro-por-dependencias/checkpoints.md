@@ -398,3 +398,36 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 
 - Os vértices escritos pela GPU pela série: o suporte a série em buffer de vértices, os cinco leitores pela fatia do
   quadro, o registro inteiro na superfície dos corpos moles; sai o `previousVertices` e o `MotionHistoryFlow`.
+
+## 2026-12-06 — fase 7 fechada: os vértices pela série; sai o histórico do movimento
+
+**Feito**
+
+- A série que gira na gravação anunciada (`HistoryShape.rotate: 'write'`): a marca de produção no `framePrepare` gira
+  a série antes de o quadro ser gravado; sem gravação nada gira. `ChannelInfo.previousLag()` diz qual fatia é o fim do
+  quadro anterior (1 no quadro gravado, 0 no parado) e `previousSourceOf`/`previousSourceOfDescriptor` a dão como fonte
+  de ligação — a fase do bind group acompanha.
+- A série em buffer de vértices: as fatias recebem o envio inicial da CPU (o que o produtor não regrava fica igual nas
+  duas) e `bufferOf` devolve a fatia atual. As geometrias que a GPU reescreve (superfície paramétrica, grafo, corpo
+  mole, nuvem de pontos) declaram a série; sai o descritor `previousVertices`.
+- Os produtores gravam pela série: corpo mole, superfície paramétrica (a normal de reserva e o vértice mantido vêm da
+  fatia anterior, não do buffer gravado; nas vistas de luz, sem série, do próprio buffer), grafo (os nós de saída),
+  emissores e respingos. A marca de produção dos emissores e dos respingos passou a dizer a verdade (antes marcava
+  todo quadro, mesmo sem gravar); a prontidão dos pipelines dos respingos é conferida no evento da compilação, não por
+  quadro.
+- Os leitores pela série: o desenho (os buffers de vértice do quadro buscados na gravação; sprites e arame pela fonte da
+  série, chave pela geometria), o descarte (a chave e a fonte por grupo), a sombra (o desenho, os aglomerados, as caixas
+  e os sprites) e a estrutura de raios (a geometria como chave: não reconstrói a cada gravação).
+- Saiu o `MotionHistoryFlow`: o quadro anterior não é mais guardado por um estágio (Princípio VII).
+
+**Medido**
+
+- 7 smokes passaram sem recusa e sem erro de validação, entre eles o antisserrilhado inteiro (`baseline.md`).
+- 50 registros, todos prontos nas cenas do teste da ordem; nenhuma recusa nem dependência invertida.
+- Portões: 2598 testes, lint sem erros, formato, dependências circulares, código morto, documentação e build.
+- Custo: nenhuma cópia de vértices nem de matrizes por quadro (antes, com o antisserrilhado temporal, a cópia das
+  matrizes de todos os objetos e a dos vértices deformados).
+
+**A seguir**
+
+- A fase 8: o estágio que não roda no quadro (declarado no `framePrepare`, no lugar dos retornos cedo).

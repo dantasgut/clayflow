@@ -83,6 +83,11 @@ function context(
         point: (port) => sets.points?.[port],
         values: () => sets.values ?? {},
         target: (id) => sets.target?.[id],
+        // Sem série no teste: o buffer do alvo, como fonte.
+        targetSource: (id) => {
+            const buffer = sets.target?.[id];
+            return buffer === undefined ? undefined : { kind: 'buffer' as const, buffer };
+        },
     };
 }
 

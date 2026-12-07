@@ -18,18 +18,14 @@ describe('MeshVertex e GraphGeometry (spec 031, T070)', () => {
     it('GraphGeometry: vértices, índices, arame e indireto escritos só pela GPU, com as capacidades', () => {
         const g = new GraphGeometry({ vertexCapacity: 100, indexCapacity: 300, edgeCapacity: 50 });
         const d = Object.fromEntries(g.getDescriptors().map((x) => [x.id, x]));
-        expect(Object.keys(d)).toEqual([
-            'vertices',
-            'indices',
-            'wireEdges',
-            'indirect',
-            'previousVertices',
-        ]);
+        expect(Object.keys(d)).toEqual(['vertices', 'indices', 'wireEdges', 'indirect']);
         for (const x of Object.values(d)) expect(x.upload).toBe('never');
+        // O quadro anterior é a série dos vértices (spec 043), não um descritor à parte.
         expect(d.vertices).toMatchObject({
             role: 'vertex',
             count: 100,
             schema: SurfaceGeometry.vertexStruct,
+            history: { depth: 2, rotate: 'write' },
         });
         expect(d.indices).toMatchObject({ role: 'index', count: 300, indexFormat: 'uint32' });
         expect(d.wireEdges).toMatchObject({ role: 'index', count: 100 });
@@ -40,7 +36,7 @@ describe('MeshVertex e GraphGeometry (spec 031, T070)', () => {
             new GraphGeometry({ vertexCapacity: 3, indexCapacity: 3 })
                 .getDescriptors()
                 .map((x) => x.id),
-        ).toEqual(['vertices', 'indices', 'indirect', 'previousVertices']);
+        ).toEqual(['vertices', 'indices', 'indirect']);
         expect(() => new GraphGeometry({ vertexCapacity: 3, indexCapacity: 4 })).toThrow(
             /múltiplo de 3/,
         );

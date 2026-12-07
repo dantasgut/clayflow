@@ -268,7 +268,11 @@ fn surface_adapt_emit_main(
     let data = surface_fn_params(surface_params.record_slot);
     let vi = pd.y + k * (n + 1u) + j;
     let o = vi;
-    let prev = vec3f(adapt_vertices[o].nx, adapt_vertices[o].ny, adapt_vertices[o].nz);
+    // A normal de reserva e o vértice mantido: da fatia do quadro anterior na série (spec 043); nas vistas, que não têm
+    // série, do próprio buffer.
+    var before = adapt_vertices[o];
+    if (adapt.view == 0u) { before = adapt_previous_vertices[o]; }
+    let prev = vec3f(before.nx, before.ny, before.nz);
     // O passo da malha no uv que filtra o deslocamento (spec 011): o do nível do retalho; na borda, o do menor nível dos
     // retalhos que a dividem (e no canto, dos quatro) — os dois lados calculam a mesma altura, sem fresta.
     var lw = l;
@@ -293,6 +297,8 @@ fn surface_adapt_emit_main(
         adapt_vertices[o].nz = at.normal.z;
         adapt_vertices[o].u = uv.su;
         adapt_vertices[o].v = uv.sv;
+    } else if (adapt.view == 0u) {
+        adapt_vertices[o] = before;
     }
     if (adapt.view == 0u) { surface_diff[adapt.diff_first + vi] = adapt_forms(uv, data); }
     if (j < n && k < n) {

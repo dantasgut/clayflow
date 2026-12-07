@@ -25,7 +25,6 @@
     "froxels",
     "globalIllumination",
     "lightState",
-    "motionHistory",
     "parametricSurface",
     "particles",
     "pbrTables",
@@ -59,7 +58,6 @@
     "drawingScene": [
       "DiffuseFlow",
       "EmitterFlow",
-      "MotionHistoryFlow",
       "FluidFieldFlow",
       "GraphFlow",
       "PbrTablesFlow",
@@ -98,7 +96,6 @@
       "UIFlow"
     ],
     "physicsScene": [
-      "MotionHistoryFlow",
       "SurfaceColliderFlow[SurfaceCollider]",
       "LCPFlow[LCPSchema]",
       "EmitterFlow",
@@ -305,7 +302,6 @@
     "MPMFlow[MPMSoftSchema] → ShadowFlow: pool:MPMSoftSchema",
     "MPMFlow[MPMSoftSchema] → SoftEnergyFlow: pool:MPMSoftSchema",
     "MPMFlow[MPMSoftSchema] → SoftSurfaceFlow: pool:MPMSoftSchema",
-    "MotionHistoryFlow → ForwardFlow: desc:Geometry.previousVertices",
     "PBFFlow[PBFSchema] → DiffuseFlow: pool:PBFSchema",
     "PBFFlow[PBFSchema] → FluidFieldFlow: pool:PBFSchema",
     "PBFFlow[PBFSchema] → ParticleFlow: pool:PBFSchema",
@@ -495,8 +491,6 @@
     "LightStateFlow > FroxelFlow",
     "MPMFlow[MPMFluidSchema] > EmitterFlow",
     "MPMFlow[MPMSoftSchema] > EmitterFlow",
-    "MotionHistoryFlow > DiffuseFlow",
-    "MotionHistoryFlow > EmitterFlow",
     "PBFFlow[PBFSchema] > EmitterFlow",
     "ParticleFlow > DebugFlow",
     "PbrTablesFlow > FluidFieldFlow",

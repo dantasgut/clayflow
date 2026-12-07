@@ -36,7 +36,6 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'elements/physics/flows/XPBDFlow.ts#XPBDFlow': 17,
     'elements/raytrace/RaySceneFlow.ts#RaySceneFlow': 103,
     'elements/scene/flows/CameraFlow.ts#CameraFlow': 1,
-    'elements/scene/flows/MotionHistoryFlow.ts#MotionHistoryFlow': 3,
     'elements/scene/flows/TransformFlow.ts#TransformFlow': 3,
     'presentation/flows/ForwardFlow.ts#ForwardFlow': 2,
     'presentation/flows/ParticleFlow.ts#ParticleFlow': 8,

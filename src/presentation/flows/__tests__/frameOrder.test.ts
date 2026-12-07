@@ -223,11 +223,15 @@ async function diagnoseAll(): Promise<Diagnosis & { readonly notReady: readonly 
     const union = (pick: (d: Diagnosis) => readonly string[]): string[] =>
         [...new Set(scenes.flatMap(pick))].sort();
     const ready = union((d) => d.ready);
+    // Os registros de hoje (o histórico do movimento saiu na fase 7: o quadro anterior é a série).
+    const s = await renderScene();
+    registerPresentationDefaults(s.scene.flows, { world: s.scene.world, events: s.scene.events });
+    const all = s.scene.flows
+        .allRegistrations()
+        .map((r) => nameOf(r.options.type, r.options.bodyType));
     return {
         ready,
-        notReady: previousOrder()
-            .filter((name) => !ready.includes(name))
-            .sort(),
+        notReady: all.filter((name) => !ready.includes(name)).sort(),
         rejected: union((d) => d.rejected),
         missing: union((d) => d.missing),
         order: Object.assign({}, ...scenes.map((d) => d.order)) as Record<string, string[]>,

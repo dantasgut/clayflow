@@ -61,6 +61,7 @@ export class GraphGeometry extends Geometry<GraphGeometryData> {
             schema: GraphGeometry.vertexStruct,
             count: d.vertexCapacity,
             upload: 'never',
+            history: Geometry.vertexHistory,
         };
         return [
             vertices,
@@ -84,7 +85,6 @@ export class GraphGeometry extends Geometry<GraphGeometryData> {
                 : []),
             // Registro 0: desenho indexado; registro 1 (byte 20): arame (6 vértices por aresta).
             { id: 'indirect', role: 'indirect', count: 2, upload: 'never' },
-            ...this.historyDescriptors(vertices),
         ];
     }
 

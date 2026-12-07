@@ -165,3 +165,18 @@ nenhum.
 | fluidField         | `close`          | passou    | 78,7 s  |
 | particles          | `mpm-solid`      | passou    | 2,7 s   |
 | pointCloud         | `spiral`         | passou    | 1,2 s   |
+
+## Fase 7: o quadro anterior pela série (T044)
+
+2026-12-06, sem a cópia do histórico do movimento: as matrizes de mundo e os vértices escritos pela GPU pela série
+temporal. Cada smoke rodou sozinho, sem janela; nenhum estágio recusado e nenhum erro de validação nos registros.
+
+| Smoke                                                                                            | Resultado | Tempo   |
+| ------------------------------------------------------------------------------------------------ | --------- | ------- |
+| antialiasing (todos os casos: o rastro, a superfície deformada, a órbita, os sprites, os pontos) | passou    | 243,3 s |
+| parametricSurfaces                                                                               | passou    | 95,9 s  |
+| nodeGraphs                                                                                       | passou    | 19,2 s  |
+| rayScene                                                                                         | passou    | 9,0 s   |
+| particles                                                                                        | passou    | 2,7 s   |
+| softSurface                                                                                      | passou    | 2,4 s   |
+| pointCloud                                                                                       | passou    | 1,2 s   |

@@ -1,3 +1,4 @@
+import { sourceOfDescriptor } from '../../../scene/consumers/strategies/sourceOfDescriptor';
 import { Geometry } from '../../geometry/Geometry';
 import { MPMSoftSchema } from '../../../elements/physics/bodies/schemas/MPMSoftSchema';
 import { FEMSchema } from '../../../elements/physics/bodies/schemas/FEMSchema';
@@ -251,7 +252,8 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
                     [R.particles, particles],
                     [R.adjacency, this.geometryBuffer(geometry, 'adjacency')],
                     [R.faceNormalsRead, faces],
-                    [R.vertices, this.geometryBuffer(geometry, 'vertices')],
+                    // A fatia atual da série (spec 043): o bind group acompanha o giro.
+                    [R.vertices, this.vertexSource(geometry)],
                 ]),
             }),
         };
@@ -308,6 +310,14 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
             throw new Error(`SoftSurfaceFlow: a superfície não tem o buffer '${descId}' alocado.`);
         }
         return buffer;
+    }
+
+    /** Os vértices da superfície pela série (spec 043): a fatia que o anúncio da gravação deixou atual. */
+    private vertexSource(geometry: SurfaceGeometry): BindingSource {
+        const source = sourceOfDescriptor(this.resources, geometry, 'vertices');
+        if (source === undefined)
+            throw new Error("SoftSurfaceFlow: a superfície não tem o buffer 'vertices' alocado.");
+        return source;
     }
 
     /** Buffer do pool de partículas do corpo. */

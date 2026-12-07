@@ -44,6 +44,11 @@ export interface ChannelInfo {
     age(lag: number): number | undefined;
     /** Série por páginas (`HistoryShape.pages`): o carimbo por página e o relógio; `undefined` nas de fatias. */
     readonly paged: PagedChannelInfo | undefined;
+    /**
+     * O atraso da fatia com o valor do fim do quadro anterior (spec 043): 1 se a atual foi gravada neste quadro, 0 se
+     * não (nada mudou: o anterior é a própria atual). Na série que gira por quadro, sempre 1.
+     */
+    previousLag(): number;
 }
 
 /**

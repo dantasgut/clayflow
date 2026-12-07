@@ -24,7 +24,6 @@ import { DebugFlow } from './DebugFlow';
 import { TransformFlow } from '../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../elements/scene/flows/ShadowMatrixFlow';
-import { MotionHistoryFlow } from '../../elements/scene/flows/MotionHistoryFlow';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../../elements/physics/flows/defaultFlows';
 import { FrameTargets } from '../app/FrameTargets';
 import { SceneRenderer } from '../resources/SceneRenderer';
@@ -686,11 +685,6 @@ function createPresentationDefaults(flows: FlowRegistry): {
         type: 'diffuse',
         phase: 'physics',
     });
-    // Histórico de movimento (spec 034): o quadro anterior das matrizes de mundo e dos vértices.
-    const motionHistoryRegistration = flows.register((ctx) => new MotionHistoryFlow(ctx), {
-        type: 'motionHistory',
-        phase: 'physics',
-    });
     // A energia dos corpos rígidos (spec 037): só com um `EnergyMeter` na cena.
     flows.register((ctx) => new EnergyFlow(ctx), {
         type: 'energy',
@@ -716,7 +710,6 @@ function createPresentationDefaults(flows: FlowRegistry): {
             debug: debugRegistration.flow!,
         },
         registrations: [
-            motionHistoryRegistration,
             transformRegistration,
             pbrTablesRegistration,
             cameraRegistration,

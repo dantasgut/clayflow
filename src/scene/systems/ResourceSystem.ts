@@ -901,6 +901,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 throw new Error(`markProduced: '${descId}' já tem outro produtor neste quadro.`);
         }
         byDesc.set(descId, { owner, produced });
+        // A série que gira na gravação (spec 043): a marca de produção é o anúncio — gira antes de o quadro ser gravado.
+        if (produced) {
+            const channel = this.channelOf(resource, descId);
+            if (channel?.rotation === 'write') channel.markWritten(this.stamp());
+        }
         // Só a mudança é anunciada (o descritor escrito todo quadro não repete o evento).
         if ((current?.produced === true) !== produced)
             this.events.emit('producedChanged', { resource, descId, produced });
@@ -1126,7 +1131,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     // ── ResourceDirectory ────────────────────────────────────────────────────
 
     bufferOf(resource: Resource, descId: string): AnyBufferSpec | undefined {
-        return this.allocations.get(resource)?.get(descId)?.buffer;
+        const allocation = this.allocations.get(resource)?.get(descId);
+        // A série de vértices (spec 043): a fatia atual — quem busca o buffer a cada quadro recebe a do quadro.
+        if (allocation?.channel?.allocated === true && allocation.desc.role === 'vertex')
+            return allocation.channel.buffer(0);
+        return allocation?.buffer;
     }
 
     /**
@@ -1222,8 +1231,9 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         name: string,
         depth: number,
         tiles?: readonly [number, number, number],
+        rotation: 'frame' | 'write' = 'frame',
     ): TemporalChannel {
-        const channel = new TemporalChannel(name, depth, undefined, tiles);
+        const channel = new TemporalChannel(name, depth, undefined, tiles, rotation);
         this.channels.add(channel);
         return channel;
     }
@@ -2122,10 +2132,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             && desc.role !== 'storage-texture'
             && desc.role !== 'storage-rw'
             && desc.role !== 'storage-ro'
+            && desc.role !== 'vertex'
         ) {
             throw new Error(
                 `ResourceSystem: '${desc.id}' com history em '${desc.role}' — a série temporal é de texturas `
-                    + "('texture', 'storage-texture'), de buffers de storage ou de pools ('storage: pool').",
+                    + "('texture', 'storage-texture'), de buffers de storage, de vértices ou de pools ('storage: pool').",
             );
         }
         const disc = `${desc.id}:${this.identityOf(resource)}`;
@@ -2177,7 +2188,12 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                             byteSize,
                         }),
                     }));
-                    allocation.channel ??= this.openChannel(disc, desc.history.depth);
+                    allocation.channel ??= this.openChannel(
+                        disc,
+                        desc.history.depth,
+                        undefined,
+                        desc.history.rotate,
+                    );
                     allocation.channel.replaceSlices(slices);
                     allocation.buffer = slices[0]!.buffer;
                     break;
@@ -2202,6 +2218,30 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             case 'vertex':
             case 'index':
             case 'indirect': {
+                if (desc.history !== undefined) {
+                    // Série de vértices (spec 043): as fatias, cada uma com o envio inicial da CPU (o que o produtor
+                    // não regrava — as coordenadas de textura de um corpo mole — fica igual nas duas).
+                    const shape = this.geometryShape(resource, desc);
+                    const slices = Array.from({ length: desc.history.depth }, (_, k) => ({
+                        buffer: this.createGeometryBuffer(resource, desc, shape, `${disc}:h${k}`),
+                    }));
+                    allocation.channel ??= this.openChannel(
+                        disc,
+                        desc.history.depth,
+                        undefined,
+                        desc.history.rotate,
+                    );
+                    allocation.channel.replaceSlices(slices);
+                    allocation.buffer = slices[0]!.buffer;
+                    if (policyOf(desc) !== 'never') {
+                        for (const slice of slices)
+                            this.writeBufferContent(resource, {
+                                ...allocation,
+                                buffer: slice.buffer,
+                            });
+                    }
+                    break;
+                }
                 const key = this.sharedGeometryKey(resource, desc);
                 if (key !== undefined) {
                     this.acquireSharedGeometry(resource, allocation, key);

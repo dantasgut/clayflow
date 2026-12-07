@@ -49,6 +49,37 @@ export function channelSourceOf(channel: ChannelInfo, name: string): ChannelSour
     return source;
 }
 
+/** As vistas do quadro anterior (uma por canal: a identidade conta para as fases do bind group). */
+const previousSources = new WeakMap<ChannelInfo, ChannelSource>();
+
+/**
+ * A fatia do fim do quadro anterior de uma série como fonte de ligação (spec 043): a cabeça dela é a da fatia anterior se
+ * a atual foi gravada neste quadro, e a própria atual se não foi — a fase do bind group acompanha. Ligada com atraso 0.
+ */
+export function previousSourceOf(channel: ChannelInfo, name: string): ChannelSource {
+    let source = previousSources.get(channel);
+    if (source === undefined) {
+        const base = channelSourceOf(channel, name);
+        source = {
+            name: `${name}@anterior`,
+            get depth() {
+                return channel.depth;
+            },
+            get head() {
+                const d = channel.depth;
+                return (((channel.head - channel.previousLag()) % d) + d) % d;
+            },
+            get epoch() {
+                return channel.epoch;
+            },
+            // A fatia física é a mesma do anel; só a escolha da fase muda.
+            sliceSource: (index) => base.sliceSource(index),
+        };
+        previousSources.set(channel, source);
+    }
+    return source;
+}
+
 /** O canal visto pelo Flow (`slot.channel`): os dados vivos, `written()` e `invalidate()` do produtor. */
 export function boundChannelOf(
     channel: ChannelInfo,
@@ -82,6 +113,7 @@ export function boundChannelOf(
         buffer: (lag) => channel.buffer(lag),
         stamp: (lag) => channel.stamp(lag),
         age: (lag) => channel.age(lag),
+        previousLag: () => channel.previousLag(),
         written,
         invalidate,
     };

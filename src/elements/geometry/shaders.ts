@@ -65,6 +65,12 @@ export const surfaceResources = Object.freeze({
         provider: 'private',
     }),
     vertices: priv('surface_vertices', 'read_write', { schema: MeshVertexSchema, array: true }),
+    // A fatia do fim do quadro anterior da série dos vértices (spec 043): a normal de reserva e o vértice mantido quando
+    // a conta não é finita — não do buffer em que se grava.
+    previousVertices: priv('surface_previous_vertices', 'read', {
+        schema: MeshVertexSchema,
+        array: true,
+    }),
     diff: priv('surface_diff', 'read_write', { schema: SurfaceDiffSchema, array: true }),
     adapt: wgslResource({
         name: 'adapt',
@@ -76,6 +82,11 @@ export const surfaceResources = Object.freeze({
     adaptPatches: priv('adapt_patches', 'read_write', { wgsl: 'vec4u', array: true }),
     adaptHist: priv('adapt_hist', 'read_write', { wgsl: 'atomic<u32>', array: true }),
     adaptVertices: priv('adapt_vertices', 'read_write', { schema: MeshVertexSchema, array: true }),
+    // A fatia do quadro anterior (spec 043; nas vistas, sem série, um buffer de reserva que não é lido).
+    adaptPreviousVertices: priv('adapt_previous_vertices', 'read', {
+        schema: MeshVertexSchema,
+        array: true,
+    }),
     adaptIndices: priv('adapt_indices', 'read_write', { wgsl: 'u32', array: true }),
     adaptEdges: priv('adapt_edges', 'read_write', { wgsl: 'u32', array: true }),
     adaptDraw: priv('adapt_draw', 'read_write', { wgsl: 'u32', array: true }),
@@ -184,6 +195,7 @@ export const surfaceEval = wgslModule({
         WORKGROUP_SIZE.module,
         R.params,
         R.vertices,
+        R.previousVertices,
     ],
     structs: [SurfaceParamsSchema],
 });
@@ -248,6 +260,7 @@ export const surfaceEvalDiff = wgslModule({
         WORKGROUP_SIZE.module,
         R.params,
         R.vertices,
+        R.previousVertices,
         R.diff,
     ],
     structs: [SurfaceParamsSchema, SurfaceDiffSchema],
@@ -271,6 +284,7 @@ export const surfaceAdapt = wgslModule({
         R.adaptPatches,
         R.adaptHist,
         R.adaptVertices,
+        R.adaptPreviousVertices,
         R.adaptIndices,
         R.adaptEdges,
         R.adaptDraw,

@@ -183,15 +183,15 @@ montagem.
 - [x] T040 [US4] Conferir por leitura e registrar em `research.md` (R8): o que a leitura com atraso 1 de um canal
       devolve quando o produtor não gravou no quadro (a geometria parada), em `src/scene/systems/` (o
       `TemporalChannel`) — e, se não for a fatia válida mais recente, a extensão do canal que o plano prevê
-- [ ] T041 [US4] `WorldTransform` com `history` e a leitura do quadro anterior pelo canal do pool com atraso 1 em quem
+- [x] T041 [US4] `WorldTransform` com `history` e a leitura do quadro anterior pelo canal do pool com atraso 1 em quem
       lê `PreviousWorldTransform` (o desenho, as partículas, a refração); sai o pool `PreviousWorldTransform`
-- [ ] T042 [US4] O descritor `vertices` das geometrias escritas pela GPU com `history` (`src/elements/geometry/`), a
+- [x] T042 [US4] O descritor `vertices` das geometrias escritas pela GPU com `history` (`src/elements/geometry/`), a
       leitura com atraso 1 em quem lê `previousVertices`; sai o descritor `previousVertices`
-- [ ] T043 [US4] Remover a cópia do `MotionHistoryFlow`; o Flow sai se nada mais restar nele, com o registro em
+- [x] T043 [US4] Remover a cópia do `MotionHistoryFlow`; o Flow sai se nada mais restar nele, com o registro em
       `defaults.ts`
-- [ ] T044 [US4] [GPU] Conferir o movimento por pixel: os smokes que medem o vetor de movimento e o antisserrilhado
+- [x] T044 [US4] [GPU] Conferir o movimento por pixel: os smokes que medem o vetor de movimento e o antisserrilhado
       temporal (`antialiasing`, e o caso de geometria deformada) — um por vez; registrar em `baseline.md`
-- [ ] T045 [US4] Ponto de controle da fase 7 em `checkpoints.md`; registro e envio
+- [x] T045 [US4] Ponto de controle da fase 7 em `checkpoints.md`; registro e envio
 
 ---
 

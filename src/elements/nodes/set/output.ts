@@ -58,7 +58,9 @@ export const meshOutput = defineSetNode({
             },
             record: (frame) => {
                 if (!ready) return;
-                frame.copy(vin.buffer, vertices, copied * MeshVertexSchema.stride);
+                // A fatia atual da série dos vértices (spec 043), buscada no quadro: o anúncio da gravação a girou.
+                const target = c.target('vertices') ?? vertices;
+                frame.copy(vin.buffer, target, copied * MeshVertexSchema.stride);
                 k.direct(
                     frame,
                     'set.meshOutput',
@@ -96,7 +98,8 @@ export const pointsOutput = defineSetNode({
                 [R.pointsOutput, k.params],
                 [R.countsRead, c.counts],
                 [R.pointsIn, pin.buffer],
-                [R.targetVertices, vertices],
+                // A fatia atual da série dos vértices (spec 043), que o bind group acompanha.
+                [R.targetVertices, c.targetSource('vertices') ?? vertices],
                 [R.targetIndices, indices],
                 [R.targetIndirect, indirect],
             ]);

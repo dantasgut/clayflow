@@ -36,6 +36,8 @@ export class TemporalChannel implements ChannelInfo {
         format?: GPUTextureFormat,
         /** Páginas por eixo da série por páginas (`depth` 1). */
         tiles?: readonly [number, number, number],
+        /** Quando o anel gira (`HistoryShape.rotate`). */
+        readonly rotation: 'frame' | 'write' = 'frame',
     ) {
         this.format = format;
         this.paged =
@@ -110,17 +112,32 @@ export class TemporalChannel implements ChannelInfo {
         return this.allocated ? this.slice(lag).buffer : (this.indexAt(lag), undefined);
     }
 
-    /** Carimbo da fatia do atraso `lag`: a atual só depois de gravada no quadro; a anterior `k` com `frames ≥ k`. */
+    /**
+     * Carimbo da fatia do atraso `lag`: a atual só depois de gravada no quadro; a anterior `k` com `frames ≥ k`. Na série
+     * que gira na gravação, a fatia do atraso `k` vale com `k + 1` gravações desde a invalidação.
+     */
     stamp(lag: number): ChannelStamp | undefined {
         const index = this.indexAt(lag);
+        if (this.rotation === 'write') return this.frames > lag ? this.stamps[index] : undefined;
         if (lag === 0) return this.written ? this.stamps[index] : undefined;
         return this.frames >= lag ? this.stamps[index] : undefined;
     }
 
-    /** A fatia atual foi gravada no quadro de carimbo `stamp`. */
+    /**
+     * A fatia atual foi gravada no quadro de carimbo `stamp`. Na série que gira na gravação, a primeira marca do quadro
+     * gira antes: a fatia atual passa à seguinte, e a que era atual vira o quadro anterior.
+     */
     markWritten(stamp: ChannelStamp): void {
+        if (this.rotation === 'write' && !this.written) {
+            this.head = (this.head + 1) % this.depth;
+            this.frames++;
+        }
         this.written = true;
         this.stamps[this.head] = stamp;
+    }
+
+    previousLag(): number {
+        return this.rotation === 'write' && !this.written ? 0 : 1;
     }
 
     /** Gravada no quadro em curso? */
@@ -134,9 +151,16 @@ export class TemporalChannel implements ChannelInfo {
         return stamp === undefined ? undefined : this.now - stamp.frame;
     }
 
-    /** Início do quadro `now`: gira o anel se a fatia atual foi gravada no quadro anterior. Devolve se girou. */
+    /**
+     * Início do quadro `now`: gira o anel se a fatia atual foi gravada no quadro anterior. Devolve se girou. Na série que
+     * gira na gravação, só começa o quadro (o giro vem com a marca).
+     */
     advance(now = this.now + 1): boolean {
         this.now = now;
+        if (this.rotation === 'write') {
+            this.written = false;
+            return false;
+        }
         if (!this.written) return false;
         this.written = false;
         this.head = (this.head + 1) % this.depth;
