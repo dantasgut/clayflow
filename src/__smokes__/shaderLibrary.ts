@@ -130,6 +130,49 @@ interface ReferenceCase {
     readonly tol: number;
 }
 
+/** Um f32 pelos bits: `|x| = m · 2^e` (a referência exata dos inteiros largos, spec 044). */
+const f32Parts = (x: number): { m: bigint; e: number; neg: boolean } => {
+    const v = new DataView(new ArrayBuffer(4));
+    v.setFloat32(0, x);
+    const b = v.getUint32(0);
+    const e = (b >>> 23) & 0xff;
+    const m = b & 0x7fffff;
+    const neg = b >>> 31 === 1;
+    return e === 0 ? { m: BigInt(m), e: -149, neg } : { m: BigInt(m | 0x800000), e: e - 150, neg };
+};
+
+/** `round(|x| / 2^s)` (meio para cima), `x ≥ 0`, `s > 0`. */
+const roundShift = (x: bigint, s: number): bigint => (x + (1n << BigInt(s - 1))) >> BigInt(s);
+
+/** A posição (bloco, local f32) em ponto fixo de passo 2⁻²⁴ m, como `wi_position`. */
+const wideFixed = (block: number, local: number): bigint => {
+    const { m, e, neg } = f32Parts(local);
+    const s = e + 24;
+    const l = s >= 0 ? m << BigInt(s) : s < -24 ? 0n : roundShift(m, -s);
+    return (BigInt(block) << 34n) + (neg ? -l : l);
+};
+
+/** `round(a · r)` no ponto fixo de `a`, como `wi_mul_f32`. */
+const wideMul = (a: bigint, r: number): bigint => {
+    const { m, e, neg } = f32Parts(r);
+    const mag = (a < 0n ? -a : a) * m;
+    const out = e >= 0 ? mag << BigInt(e) : roundShift(mag, -e);
+    return a < 0n !== neg ? -out : out;
+};
+
+/** A célula de lado `size` de `a` (ponto fixo), como `wi_cell`: o índice partido em (mod 4096, ÷ 4096) e o resto ÷ lado. */
+const wideCell = (a: bigint, size: number): Vec4 => {
+    const { m, e } = f32Parts(size);
+    const k = e + 24;
+    const num = k >= 0 ? a : a << BigInt(-k);
+    const den = k >= 0 ? m << BigInt(k) : m;
+    let q = num / den;
+    if (num % den !== 0n && num < 0n) q -= 1n;
+    const rest = Number(num - q * den) * 2 ** (k >= 0 ? -24 : k - 24);
+    const index = Number(q);
+    return [((index % 4096) + 4096) % 4096, Math.floor(index / 4096), rest / size, 0];
+};
+
 const unitQuat = (r: () => number): Vec4 => {
     const ax = [r() - 0.5, r() - 0.5, r() - 0.5];
     const l = Math.hypot(ax[0]!, ax[1]!, ax[2]!) || 1;
@@ -441,6 +484,58 @@ const CASES: readonly ReferenceCase[] = [
         ],
         // O passo da parte local (2⁻¹⁴ m): a exatidão do bloco, a mesma a qualquer distância da origem.
         tol: 6.1e-5,
+    },
+    {
+        // Spec 044 (R4 revisto): a célula exata de uma posição em duas partes numa grade do mundo de lado qualquer (as
+        // cascatas e o cache da luz rebatida), só com inteiros — contra a divisão exata em BigInt, até ~2·10⁷ m.
+        name: 'wide_int (célula exata da posição)',
+        requires: [wgslLib.wideInt],
+        body: `let c = wi_cell(wi_position(i32(a.x), a.y), a.z);
+            return vec4f(f32(c.index & 4095), f32(c.index >> 12u), c.rest / a.z, 0.0);`,
+        input: (r) => [
+            [
+                Math.round((r() * 2 - 1) * 20000),
+                Math.fround((r() - 0.5) * 1024),
+                Math.fround(0.25 + r() * 8),
+                0,
+            ],
+            [0, 0, 0, 0],
+        ],
+        cpu: (a) => wideCell(wideFixed(a[0], a[1]), a[2]),
+        // O índice é exato (um erro de 1 passa muito do limite); o resto, o arredondamento de f32.
+        tol: 1e-6,
+    },
+    {
+        // Spec 044 (R4 revisto): a página exata da sombra — a posição em duas partes girada para o plano da luz (o produto
+        // exato por cada componente da rotação) e a célula dela —, contra a conta exata em BigInt.
+        name: 'wide_int (giro exato e célula no plano da luz)',
+        requires: [wgslLib.wideInt],
+        body: `let l = wi_add(wi_mul_f32(wi_position(i32(a.x), a.y), b.x), wi_mul_f32(wi_position(i32(a.z), a.w), b.y));
+            let c = wi_cell(l, b.z);
+            return vec4f(f32(c.index & 4095), f32(c.index >> 12u), c.rest / b.z, 0.0);`,
+        input: (r) => {
+            const angle = r() * Math.PI * 2;
+            return [
+                [
+                    Math.round((r() * 2 - 1) * 9000),
+                    Math.fround((r() - 0.5) * 1024),
+                    Math.round((r() * 2 - 1) * 9000),
+                    Math.fround((r() - 0.5) * 1024),
+                ],
+                [
+                    Math.fround(Math.cos(angle)),
+                    Math.fround(Math.sin(angle)),
+                    Math.fround(0.5 + r() * 4),
+                    0,
+                ],
+            ];
+        },
+        cpu: (a, b) =>
+            wideCell(
+                wideMul(wideFixed(a[0], a[1]), b[0]) + wideMul(wideFixed(a[2], a[3]), b[1]),
+                b[2],
+            ),
+        tol: 1e-6,
     },
     {
         // Spec 007: a vista da câmera é a inversa rígida da matriz de mundo; −Rᵀ·t na translação.

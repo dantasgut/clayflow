@@ -70,10 +70,12 @@ fn gi_cell_of(p: vec3f, n: vec3f, v: vec3f, c: u32, reach: f32) -> GiCell {
     let s = cas.w;
     let biased = p + n * (gi.tuning.y * s) + v * min(gi.tuning.z * s, 0.5 * reach);
     let g = gi_grid_coord(biased, c);
-    let base = vec3i(floor(g));
+    let near = vec3i(floor(g));
+    // As células em índices globais (spec 044): a coordenada conta da célula da câmera na cascata.
+    let root = gi_cascade_root(c);
     // Fora da grade (só na última cascata, que vale em toda parte), as sondas da borda: a célula presa à grade.
-    let lo = vec3i(floor(cas.xyz));
-    return GiCell(biased, base, g - vec3f(base), lo, lo + vec3i(gi.grid.xyz) - vec3i(1));
+    let lo = root + vec3i(floor(cas.xyz));
+    return GiCell(biased, root + near, g - vec3f(near), lo, lo + vec3i(gi.grid.xyz) - vec3i(1));
 }
 
 /** A sonda `k` (0–7) da célula e o peso bruto dela (trilinear, voltada para a normal, Chebyshev; 0 desligada). */

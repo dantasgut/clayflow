@@ -375,7 +375,7 @@ describe('GlobalIllumination (spec 033, T024)', () => {
             'gi_frame_write(cameras[active_camera.slot].block.xyz, cameras[active_camera.slot].origin.xyz);',
         );
         const common = giFrame.camera.requires.map((m) => m.source ?? '').join('\n');
-        expect(common).toContain('g.cascade0 = vec4f(floor(center / spacing) - half, spacing);');
+        expect(common).toContain('g.cascade0 = gi_frame_corner(center, cell, 0u, half, spacing);');
         expect(common).toContain('g.extra = vec4f(g.extra.xyz, time.simulated);');
         gi.data.enabled = false;
         s.step();

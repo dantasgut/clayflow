@@ -14,7 +14,7 @@ import {
     xformProjective,
     viewSpace,
     xformTrs,
-    positionBlock,
+    positionBlock, wideInt,
     shadowVirtual,
 } from '../../gpu/shaders/math';
 import {
@@ -416,6 +416,7 @@ const shadowMatrixCommon = wgslModule({
         lightsResource,
         lightSourcesResource,
         positionBlock,
+        wideInt,
         shadowMapsResource,
         shadowMatrixResources.current,
         shadowMatrixResources.previous,

@@ -122,12 +122,12 @@ explicada).
 - [ ] T034 [P] [US5] O ruído dos materiais: `world_position` relativo e o índice inteiro da rede do ruído
       (`src/elements/nodes/input/index.ts`, `nodes/geometry/index.ts`, `nodes/noise.wgsl`, `nodes/pattern.wgsl`,
       `math/noise.wgsl`)
-- [x] T035 (`093c81e0`; âncora de bloco, R4 revisto) [P] [US5] A luz rebatida: as cascatas e o cache contados a partir de uma âncora de bloco perto da câmera (`gi_frame.wgsl`,
-      `gi_frame_origin.wgsl`), o hash do cache com o bloco da âncora (`gi_cache.wgsl`, `gi_cache_trace.wgsl`)
-- [x] T036 (`024bdb1b`; âncora de bloco, R4 revisto) [P] [US5] As páginas da sombra: o índice no espaço da luz a partir de uma âncora de bloco perto da câmera (`shadow_matrix.wgsl`,
+- [x] T035 (índices globais exatos por `wide_int`, R4 revisto; a âncora de `093c81e0` saiu) [P] [US5] A luz rebatida: as cascatas e o cache pela célula exata da câmera (`gi_frame.wgsl`,
+      `gi_frame_origin.wgsl`), o hash do cache pelo índice global (`gi_cache.wgsl`, `gi_cache_trace.wgsl`)
+- [x] T036 (página exata da câmera no plano da luz por `wide_int`, R4 revisto; a âncora de `024bdb1b` saiu) [P] [US5] As páginas da sombra: o índice global no espaço da luz (`shadow_matrix.wgsl`,
       `shadow_matrix_origin.wgsl`, `math/shadow_virtual.wgsl`, `shadow_pages.wgsl`)
-- [ ] T037 [US5] Casos do `farOrigin` para o céu, as nuvens, o ruído, a luz rebatida e a sombra a 10^7 m com a câmera em
-      movimento, incluindo a câmera cruzando a troca da âncora (mais de 4 blocos) sem salto na sombra nem na luz rebatida
+- [ ] T037 (a luz rebatida e a sombra: caso `viagem`, 6 km a 10^7 m; faltam o céu, as nuvens e o ruído) [US5] Casos do `farOrigin` para o céu, as nuvens, o ruído, a luz rebatida e a sombra a 10^7 m com a câmera em
+      movimento, por vários km, sem salto na sombra nem na luz rebatida
 - [ ] T038 [GPU] [US5] Smokes `clouds` (em grupos), GI `cornell`, `render` (sombras), materiais por ruído; os casos da
       T037
 - [ ] T039 Ponto de controle da fase 6 em `checkpoints.md`; registro e envio

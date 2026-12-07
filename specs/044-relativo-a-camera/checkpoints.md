@@ -227,3 +227,42 @@ Ele tem razão: a frase estava errada.
   rebatida recomeçam. A T037 ganhou o caso da câmera cruzando a troca, para ver se aparece na imagem.
 - Corrigidos `research.md` (R4 e R7), `plan.md`, `tasks.md` (T016, T032, T035, T036 marcadas com o que foi feito, T037)
   e esta página.
+
+## 2026-12-07 — a conta exata por inteiros: as âncoras saem
+
+O usuário, depois da correção: "Se vira resolve aí". O meio-termo das âncoras (a sombra e a luz rebatida recomeçando a
+cada ~4 km) não fica.
+
+**Feito**
+
+- `math/wide_int.wgsl`: inteiros de 64 bits em dois `u32`, só com operações inteiras (a soma, o deslocamento, o produto
+  em fatias de 16 bits, a divisão longa em fatias de 8 bits); um `f32` entra pelos bits. A posição absoluta em ponto fixo
+  (passo 2⁻²⁴ m), o produto exato por um `f32` e a célula exata numa grade de lado qualquer. Nenhum compilador reescreve
+  essas contas. `ldexp` entrou nas funções nativas do compositor de WGSL.
+- A luz rebatida: a célula exata da câmera nas grades da cascata 0 e do cache; as células são índices globais, as
+  posições saem relativas à câmera pela diferença inteira. O cache guarda a célula global, o nível e o ponto dentro dela
+  (12 palavras por célula). O centro da célula do cache, que saía da posição relativa à câmera, sai do índice global.
+- A sombra da luz direcional: a página exata da câmera no plano da luz, no nível mais grosso ativo; as coordenadas do
+  quadro contam do canto dela (`originPage`). A tabela guarda o índice global e a profundidade de referência em páginas
+  do primeiro nível; os pedidos de um quadro passam ao seguinte pela diferença inteira dos cantos (e, nas luzes de foco
+  e pontuais, descontando o deslocamento exato da câmera, que faltava). O teste do frustum da página passou a descontar a
+  translação da vista da luz (faltava desde a fase 6).
+- `farOrigin` ganhou o caso `viagem`: a câmera percorre 6 km parando em 31 estações iguais, com a sombra e a luz
+  rebatida, a partir da origem e a partir de 10^7 m.
+- O registro da ordem do quadro ganhou a dependência do desenho no referencial do quadro (pelas cáusticas, desde a
+  fase 5; o teste já falhava e não tinha sido rodado).
+
+**Medido**
+
+- `shaderLibrary`: a célula exata e o giro exato contra a conta em `BigInt` até ~2·10⁷ m — o índice exato em todas as
+  amostras, o resto com erro de 7·10⁻⁸ e 9·10⁻⁸ do lado.
+- `farOrigin`: `imagem` 0 e 1 pixel além da tolerância (10^6 e 10^7 m); `travessia` até 21 pixels; `viagem` até 112
+  pixels (limite 245). A diferença vem da fase da grade das páginas, agora presa à origem do mundo, sob a cena: a mesma
+  rodada perto da origem varia até 1984 pixels de uma estação para outra, e a diferença perto contra longe não cresce ao
+  longo dos 6 km.
+- `render`, `lighting` (`rect-travel` 0 % e 0,0008 % dos pixels acima de 25 %), `giNoise` e os casos da
+  `globalIllumination` passam, menos o `cornell4k` (H8, de antes). `living`: 96 % a 98 % da mudança em 0,25 s (antes,
+  93,3 %). `emitter-cost`: 1,66 ms.
+
+**A seguir**: o céu, as nuvens e o ruído dos materiais com a mesma conta (T032–T034); depois a física (fase 7), também
+com ela no lugar de âncoras.

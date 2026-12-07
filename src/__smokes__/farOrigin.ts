@@ -11,6 +11,9 @@
 //       pixels da placa de trás à mostra (SC-005: zero).
 //   (5) `trajetoria`: esferas caindo num chão rígido na origem, a 10^6 m e a 10^7 m; as poses depois de 1,5 s contra
 //       as da origem (SC-003).
+//   (6) `viagem`: a câmera percorre 6 km parando em estações iguais, com a sombra virtual e a luz rebatida, a partir da
+//       origem e a partir de 10^7 m; cada estação de uma contra a mesma da outra (US5: as páginas da sombra e as células
+//       da luz rebatida pela conta inteira exata, sem troca de âncora no caminho).
 //
 // `--query case=<nome>` roda um caso só.
 // Para rodar: `npm run smoke -- farOrigin --headless --timeout 600`. Resultado: `FARORIGIN SMOKE PASSED` ou `FAIL: …`.
@@ -20,6 +23,7 @@ import {
     Camera,
     createScene,
     DirectionalLight,
+    GlobalIllumination,
     GravityField,
     PlaneGeometry,
     RigidBody,
@@ -287,6 +291,72 @@ async function caseCrossing(failures: string[]): Promise<void> {
         failures.push(`travessia: ${worst} pixels no quadro ${worstFrame}`);
 }
 
+// ── (6) viagem ──────────────────────────────────────────────────────────────
+
+async function travelAt(x0: number, stations: number, step: number): Promise<ImageData[]> {
+    const { app, canvas } = await makeApp(`viagem ${x0}`);
+    const eye: Vec3 = [x0, 2.5, 6];
+    const cam = camera(app, eye, Transform.lookRotation([0, 2.5, 6], [0, 0, 0]));
+    app.world.insert(
+        new DirectionalLight({
+            direction: [-0.4, -1, 0.6, 0],
+            color: [1, 1, 1, 1],
+            intensity: 1.5,
+            castShadow: true,
+        }),
+    );
+    app.world.insert(new GlobalIllumination({ quality: 'medium', probeSpacing: 0.5 }));
+    // Estações iguais ao longo do caminho, paradas no mundo: o cache das páginas e o das células atravessam a viagem.
+    for (let s = 0; s < stations; s++) {
+        const at: Vec3 = [x0 + s * step, 0, 0];
+        solid(app, new PlaneGeometry({ size: [12, 12] }), [0.6, 0.6, 0.55], add(at, [0, -0.5, 0]));
+        solid(app, new BoxGeometry({ size: [1, 1, 1] }), [0.7, 0.3, 0.2], add(at, [-1.2, 0, 0]));
+        solid(
+            app,
+            new SphereGeometry({ radius: 0.6, segments: 24 }),
+            [0.2, 0.4, 0.7],
+            add(at, [1.2, 0, 0]),
+        );
+    }
+    for (let i = 0; i < 3; i++) app.step(1 / 60);
+    const out: ImageData[] = [];
+    for (let s = 0; s < stations; s++) {
+        cam.data.position = [x0 + s * step, eye[1], eye[2], 1];
+        // Dois quadros por estação: pede as páginas; desenha com elas.
+        for (let i = 0; i < 2; i++) app.step(1 / 60);
+        out.push(capture(canvas));
+    }
+    close(app, canvas);
+    return out;
+}
+
+async function caseTravel(failures: string[]): Promise<void> {
+    const stations = 31;
+    const step = 200;
+    const near = await travelAt(0, stations, step);
+    const far = await travelAt(9766 * BLOCK, stations, step);
+    let worst = 0;
+    let worstStation = -1;
+    for (let s = 0; s < stations; s++) {
+        const n = farPixels(near[s]!, far[s]!);
+        if (n > worst) {
+            worst = n;
+            worstStation = s;
+        }
+    }
+    // A referência do tamanho da diferença: cada estação contra a primeira na mesma rodada perto da origem (as estações
+    // são iguais; muda só a fase da grade das páginas da sombra, presa à origem do mundo, sob a cena).
+    log(
+        `viagem, perto contra longe por estação: ${near.map((img, s) => farPixels(img, far[s]!)).join(' ')}`,
+    );
+    log(
+        `viagem, perto contra a primeira estação: ${near.map((img) => farPixels(img, near[0]!)).join(' ')}`,
+    );
+    log(`viagem de 6 km a 1e7 m: até ${worst} pixels além da tolerância (estação ${worstStation})`);
+    if (worst > PIXEL_FRACTION * WIDTH * HEIGHT)
+        failures.push(`viagem: ${worst} pixels na estação ${worstStation}`);
+}
+
 // ── (4) profundidade ────────────────────────────────────────────────────────
 
 async function zFightAt(offset: Vec3, distance: number): Promise<{ front: number; back: number }> {
@@ -400,6 +470,7 @@ const CASES: Record<string, (failures: string[]) => Promise<void>> = {
     travessia: caseCrossing,
     profundidade: caseDepth,
     trajetoria: caseTrajectory,
+    viagem: caseTravel,
 };
 
 async function main(): Promise<void> {

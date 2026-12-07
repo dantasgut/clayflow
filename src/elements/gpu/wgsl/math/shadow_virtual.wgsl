@@ -140,10 +140,24 @@ fn sv_in_window(m: ShadowMatrix, k: u32, g: vec2i) -> bool {
     return all(vec2f(g) * p < vec2f(1.0)) && all(vec2f(g + vec2i(1)) * p > vec2f(-1.0));
 }
 
-/** Texel da página global `g` do nível `k` na tabela (e nos pedidos): endereço toroidal. */
+/**
+ * A página do canto do quadro no nível `k` (spec 044, R4 revisto): na luz direcional as coordenadas do plano da luz contam
+ * do canto `originPage` (em páginas do primeiro nível, múltiplo de 2^(níveis − 1): o deslocamento é exato em todo nível
+ * ativo), e as páginas `g` das contas do quadro são relativas a ele. Zero nas vistas em perspectiva.
+ */
+fn sv_origin(m: ShadowMatrix, k: u32) -> vec2i {
+    return select(vec2i(0), m.originPage.xy >> vec2u(k), m.kind == 0u);
+}
+
+/** O índice global (preso à origem do mundo) da página `g` do quadro no nível `k`: o da tabela e o do cache. */
+fn sv_global(m: ShadowMatrix, k: u32, g: vec2i) -> vec2i {
+    return g + sv_origin(m, k);
+}
+
+/** Texel da página `g` (do quadro) do nível `k` na tabela (e nos pedidos): endereço toroidal da página global. */
 fn sv_slot(m: ShadowMatrix, k: u32, g: vec2i) -> vec2u {
     let n = i32(m.pagesPerLevel);
-    let s = ((g % vec2i(n)) + vec2i(n)) % vec2i(n);
+    let s = ((sv_global(m, k, g) % vec2i(n)) + vec2i(n)) % vec2i(n);
     return vec2u(u32(s.x), u32(s.y) + k * m.pagesPerLevel);
 }
 
@@ -221,12 +235,29 @@ fn sv_page_word(m: ShadowMatrix, phys: u32, t: vec2u) -> u32 {
     return sv_pages_base(m) + phys * SV_STRIDE * SV_STRIDE + t.y * SV_STRIDE + t.x;
 }
 
+/**
+ * A profundidade de referência da página (a palavra `w` da entrada da tabela) no referencial do quadro. Na luz
+ * direcional ela fica guardada em páginas do primeiro nível a partir da origem do mundo (spec 044): a mesma página vale
+ * em todo quadro, qualquer que seja o canto dele.
+ */
+fn sv_z0(m: ShadowMatrix, w: u32) -> f32 {
+    if (m.kind != 0u) { return bitcast<f32>(w); }
+    return f32(bitcast<i32>(w) - m.originPage.z) * sv_page_size(m, 0u);
+}
+
+/** A palavra da profundidade de referência da página desenhada no quadro: a da câmera (`sv_z0` a lê de volta). */
+fn sv_z0_word(m: ShadowMatrix) -> u32 {
+    if (m.kind != 0u) { return bitcast<u32>(m.camera.z); }
+    return bitcast<u32>(m.originPage.z + i32(round(m.camera.z / sv_page_size(m, 0u))));
+}
+
 /** Profundidade guardada de `z` (espaço da luz) numa página de referência `z0`: [0, 1] na faixa ± `depthRange`. */
 fn sv_depth(m: ShadowMatrix, z: f32, z0: f32) -> f32 {
     return (z - z0) / (2.0 * m.depthRange) + 0.5;
 }
 
-/** A entrada da tabela vale para a página global `g` e foi desenhada? */
-fn sv_readable(e: vec4u, g: vec2i) -> bool {
-    return (e.z & SV_RENDERED) != 0u && bitcast<i32>(e.x) == g.x && bitcast<i32>(e.y) == g.y;
+/** A entrada da tabela vale para a página `g` (do quadro) do nível `k` e foi desenhada? */
+fn sv_readable(m: ShadowMatrix, k: u32, e: vec4u, g: vec2i) -> bool {
+    let global = sv_global(m, k, g);
+    return (e.z & SV_RENDERED) != 0u && bitcast<i32>(e.x) == global.x && bitcast<i32>(e.y) == global.y;
 }

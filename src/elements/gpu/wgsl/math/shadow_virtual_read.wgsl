@@ -88,8 +88,8 @@ fn shadow_virtual_volume(
         let r = g - (vec2i(floor(m.camera.xy / page)) - vec2i(n / 2));
         if (all(r >= vec2i(0)) && all(r < vec2i(n))) {
             let e = shadow_table_entry(m, sv_slot(m, k, g));
-            if (sv_readable(e, g)) {
-                let z0 = bitcast<f32>(e.w);
+            if (sv_readable(m, k, e, g)) {
+                let z0 = sv_z0(m, e.w);
                 let reference = clamp(sv_depth(m, p.z, z0) - bias_texels * t * scale / (2.0 * m.depthRange), 0.0, 0.99999);
                 let c = shadow_page_compare_blocker(m, e.z & SV_PHYS_MASK, 1.0 + (q - vec2f(g) * page) / t, reference, z0);
                 let radius = sv_cone(m, size, max(p.z - bias_texels * t * scale - c.y, 0.0), p.z, c.y);
@@ -100,8 +100,8 @@ fn shadow_virtual_volume(
                 let g2 = sv_page_of(m, k, q2);
                 if (!sv_in_window(m, k, g2)) { return c.x; }
                 let e2 = shadow_table_entry(m, sv_slot(m, k, g2));
-                if (!sv_readable(e2, g2)) { return c.x; }
-                let reference2 = clamp(sv_depth(m, p.z, bitcast<f32>(e2.w)) - bias_texels * t * scale / (2.0 * m.depthRange), 0.0, 0.99999);
+                if (!sv_readable(m, k, e2, g2)) { return c.x; }
+                let reference2 = clamp(sv_depth(m, p.z, sv_z0(m, e2.w)) - bias_texels * t * scale / (2.0 * m.depthRange), 0.0, 0.99999);
                 return shadow_page_compare(m, e2.z & SV_PHYS_MASK, 1.0 + (q2 - vec2f(g2) * page) / t, reference2);
             }
         }
@@ -118,7 +118,7 @@ fn sv_readable_level(m: ShadowMatrix, first: u32, q: vec2f) -> u32 {
     for (var i = 0u; i < SV_MAX_LEVELS; i++) {
         if (k >= levels) { break; }
         let g = sv_page_of(m, k, q);
-        if (sv_in_window(m, k, g) && sv_readable(shadow_table_entry(m, sv_slot(m, k, g)), g)) { return k; }
+        if (sv_in_window(m, k, g) && sv_readable(m, k, shadow_table_entry(m, sv_slot(m, k, g)), g)) { return k; }
         k++;
     }
     return levels;
@@ -201,10 +201,10 @@ fn sv_blockers(m: ShadowMatrix, k: u32, pl: vec3f, slope: vec2f, spread: f32, re
         let g = sv_page_of(m, k, q);
         if (!sv_in_window(m, k, g)) { continue; }
         let e = shadow_table_entry(m, sv_slot(m, k, g));
-        if (!sv_readable(e, g)) { continue; }
+        if (!sv_readable(m, k, e, g)) { continue; }
         let tx = vec2u(clamp(vec2i(floor(1.0 + (q - vec2f(g) * page) / t)), vec2i(0), vec2i(i32(SV_STRIDE) - 1)));
         let d = bitcast<f32>(light_view_atlas[sv_page_word(m, e.z & SV_PHYS_MASK, tx)]);
-        let blocker = (d - 0.5) * 2.0 * m.depthRange + bitcast<f32>(e.w);
+        let blocker = (d - 0.5) * 2.0 * m.depthRange + sv_z0(m, e.w);
         let gap = pl.z + dot(slope, o) - bias_texels * t * scale - blocker;
         if (gap > 0.0 && length(o) <= sv_cone(m, spread, gap, pl.z, blocker) + t) {
             z += blocker;
@@ -327,9 +327,9 @@ fn shadow_virtual_lookup(
             let g = sv_page_of(m, k, q);
             if (!sv_in_window(m, k, g)) { continue; }
             let e = shadow_table_entry(m, sv_slot(m, k, g));
-            if (!sv_readable(e, g)) { continue; }
+            if (!sv_readable(m, k, e, g)) { continue; }
             let z = pl.z + dot(slope, o);
-            let reference = clamp(sv_depth(m, z, bitcast<f32>(e.w)) - bias_texels * t * scale / (2.0 * m.depthRange), 0.0, 0.99999);
+            let reference = clamp(sv_depth(m, z, sv_z0(m, e.w)) - bias_texels * t * scale / (2.0 * m.depthRange), 0.0, 0.99999);
             sum += shadow_page_compare(m, e.z & SV_PHYS_MASK, 1.0 + (q - vec2f(g) * page) / t, reference);
             count += 1.0;
         }

@@ -4,12 +4,17 @@
 // contagem de quadros dela é `time.frame − rays.y`: a CPU só reescreve essa base quando a série quebra ou pula um quadro);
 // este kernel acrescenta o que muda a cada quadro e grava o registro em `gi_frame`, que o estágio copia para o uniforme
 // `gi`:
+//   - a célula exata da câmera na grade do mundo da cascata 0 (`cell`) e a câmera em relação ao canto dela
+//     (`cellOffset`), e o mesmo na grade do cache de superfície (`cacheCell`, `cacheOffset`) — pela conta inteira de
+//     `wide_int`, exata a qualquer distância da origem (spec 044, R4 revisto); as células do quadro são índices globais
+//     e as posições delas saem relativas à câmera;
 //   - o canto de cada cascata em volta do centro (a câmera ativa, ou o centro da autoria em `cascade0.xyz` com
-//     `extra.y` ≠ 0): meia grade antes da célula do centro, no espaçamento da cascata (o dobro a cada uma);
+//     `extra.y` ≠ 0): meia grade antes da célula do centro, no espaçamento da cascata (o dobro a cada uma), contado a
+//     partir da célula da câmera na cascata (`cell >> c`);
 //   - a primeira sonda do rodízio (`rays.z`) e a rotação dos raios do quadro (um quatérnio uniforme de Shoemake), da
 //     contagem de quadros da série;
 //   - o tempo simulado (`extra.w`), do relógio.
-// Requer: GlobalIllumination, gi_inputs, gi_frame, time, pcg_hash, random_unit, TAU.
+// Requer: GlobalIllumination, gi_inputs, gi_frame, time, pcg_hash, random_unit, TAU, wide_int.
 
 // (a · b) mod p sem estourar 32 bits (a e b abaixo de 2^17 depois da redução: os produtos parciais ficam abaixo de 2^27).
 fn gi_frame_mulmod(a: u32, b: u32, p: u32) -> u32 {
@@ -23,27 +28,45 @@ fn gi_frame_random(seed: u32) -> f32 {
     return random_unit(pcg_hash(seed));
 }
 
-/** Blocos que a câmera pode se afastar da âncora das células antes de ela mudar (spec 044). */
-const GI_ANCHOR_REACH: i32 = 4;
+// O canto da cascata `c` (meia grade antes da célula do centro, `center` na cascata 0) contado da célula da câmera
+// nela (`cell` na cascata 0): inteiros pequenos.
+fn gi_frame_corner(center: vec3i, cell: vec3i, c: u32, half: vec3f, spacing: f32) -> vec4f {
+    let k = vec3u(c);
+    return vec4f(vec3f((center >> k) - (cell >> k)) - half, spacing * exp2(f32(c)));
+}
 
 // O registro do quadro com as cascatas em volta da câmera em `(eye_block, eye_local)` (o centro da autoria tem a vez, se
-// dado). As células contam a partir do canto do bloco da âncora, perto da câmera (spec 044): a do quadro anterior
-// (`gi_frame`, antes de reescrevê-lo) enquanto a câmera não se afasta dela mais que o alcance.
+// dado).
 fn gi_frame_write(eye_block: vec3i, eye_local: vec3f) {
     var g = gi_inputs;
-    let held = gi_frame[0].anchorBlock.xyz;
-    let anchor_block = select(eye_block, held, all(abs(eye_block - held) <= vec3i(GI_ANCHOR_REACH)));
-    let eye = relative_point(eye_block, eye_local, anchor_block, vec3f(0.0));
-    g.anchor = vec4f(eye, 0.0);
-    g.anchorBlock = vec4i(anchor_block, 0);
-    // O centro da autoria vem da cena em f32 absoluto: no canto da âncora.
-    let center = select(eye, g.cascade0.xyz - vec3f(anchor_block) * BLOCK_SIZE, g.extra.y != 0.0);
     let spacing = g.cascade0.w;
+    let cache_size = select(1.0, g.cacheSize.x, g.cacheSize.x > 0.0);
+    // A célula exata da câmera nas duas grades do mundo, eixo a eixo (spec 044, R4 revisto).
+    var cell = vec3i(0);
+    var offset = vec3f(0.0);
+    var cache_cell = vec3i(0);
+    var cache_offset = vec3f(0.0);
+    var center = vec3i(0);
+    for (var a = 0u; a < 3u; a++) {
+        let p = wi_position(eye_block[a], eye_local[a]);
+        let c = wi_cell(p, spacing);
+        cell[a] = c.index;
+        offset[a] = c.rest;
+        let k = wi_cell(p, cache_size);
+        cache_cell[a] = k.index;
+        cache_offset[a] = k.rest;
+        // O centro da autoria vem da cena em f32 absoluto.
+        center[a] = select(c.index, wi_cell(wi_fixed(g.cascade0[a], WI_FRAC), spacing).index, g.extra.y != 0.0);
+    }
+    g.cell = vec4i(cell, 0);
+    g.cellOffset = vec4f(offset, 0.0);
+    g.cacheCell = vec4i(cache_cell, 0);
+    g.cacheOffset = vec4f(cache_offset, 0.0);
     let half = vec3f(g.grid.xyz) * 0.5;
-    g.cascade0 = vec4f(floor(center / spacing) - half, spacing);
-    g.cascade1 = vec4f(floor(center / (spacing * 2.0)) - half, spacing * 2.0);
-    g.cascade2 = vec4f(floor(center / (spacing * 4.0)) - half, spacing * 4.0);
-    g.cascade3 = vec4f(floor(center / (spacing * 8.0)) - half, spacing * 8.0);
+    g.cascade0 = gi_frame_corner(center, cell, 0u, half, spacing);
+    g.cascade1 = gi_frame_corner(center, cell, 1u, half, spacing);
+    g.cascade2 = gi_frame_corner(center, cell, 2u, half, spacing);
+    g.cascade3 = gi_frame_corner(center, cell, 3u, half, spacing);
     // A contagem de quadros da série das sondas (o relógio da cena menos a base dela): o rodízio das sondas
     // atualizadas e a rotação dos raios.
     let n = time.frame - g.rays.y;

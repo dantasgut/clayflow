@@ -16,7 +16,7 @@ struct VsIn {
     @location(0) position: vec3<f32>,
 }
 
-/** A página suja `d`: a vista, o nível, a página global, a física e a referência de profundidade. */
+/** A página suja `d`: a vista, o nível, a página (do quadro: a partir do canto `sv_origin`), a física e a referência de profundidade. */
 struct ShadowDirtyPage {
     view: u32,
     level: u32,
@@ -28,12 +28,14 @@ struct ShadowDirtyPage {
 fn shadow_dirty(d: u32) -> ShadowDirtyPage {
     let r = sp.dirtyBase + d * 4u;
     let w = sp_scratch_read[r];
+    let view = (w >> SP_DIRTY_VIEW_SHIFT) & SP_DIRTY_FIELD_MASK;
     return ShadowDirtyPage(
-        (w >> SP_DIRTY_VIEW_SHIFT) & SP_DIRTY_FIELD_MASK,
+        view,
         (w >> SP_DIRTY_LEVEL_SHIFT) & SP_DIRTY_FIELD_MASK,
         vec2i(bitcast<i32>(sp_scratch_read[r + 1u]), bitcast<i32>(sp_scratch_read[r + 2u])),
         w & SP_DIRTY_PHYS_MASK,
-        bitcast<f32>(sp_scratch_read[r + 3u]),
+        // A profundidade de referência guardada (spec 044: na luz direcional, em páginas a partir da origem do mundo).
+        sv_z0(sp_view_matrix(view), sp_scratch_read[r + 3u]),
     );
 }
 

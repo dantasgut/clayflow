@@ -310,9 +310,11 @@ fn sp_requests_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     let hi = sp_requests_previous[before.requestBase + i * 2u + 1u];
     if (hi == 0u) { return; }
     let lo = sp_requests_previous[before.requestBase + i * 2u];
-    let same = all(before.lightView[0] == m.lightView[0]) && all(before.lightView[1] == m.lightView[1])
-        && all(before.lightView[2] == m.lightView[2]) && all(before.lightView[3] == m.lightView[3])
-        && all(before.origin == m.origin);
+    let rotation = all(before.lightView[0].xyz == m.lightView[0].xyz) && all(before.lightView[1].xyz == m.lightView[1].xyz)
+        && all(before.lightView[2].xyz == m.lightView[2].xyz);
+    // O mesmo plano da luz (a mesma rotação, a mesma origem da vista): a mesma página global, o mesmo texel da tabela.
+    let same = rotation && all(before.lightView[3] == m.lightView[3]) && all(before.originPage == m.originPage)
+        && all(before.origin == m.origin) && all(before.refBlock == m.refBlock) && all(before.refOrigin == m.refOrigin);
     if (same) {
         atomicStore(&sp_scratch[wanted + i], 1u);
         return;
@@ -320,8 +322,10 @@ fn sp_requests_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     let s = vec2u((i % (n * n)) % n, (i % (n * n)) / n);
     let g = vec2f(sp_global(before, k, s));
     let p = sv_page_size(m, k);
-    // Luz de antes → mundo → luz de agora.
-    let turn = mat3x3f(m.lightView[0].xyz, m.lightView[1].xyz, m.lightView[2].xyz) * rigid_rotation_inverse(before.lightView);
+    // O canto do quadro de antes visto do de agora (spec 044): a diferença inteira dos cantos, em páginas do primeiro
+    // nível — exata. A câmera que andou desde o quadro de antes: a diferença exata das posições em duas partes.
+    let shift = vec3f(before.originPage.xyz - m.originPage.xyz) * sv_page_size(m, 0u);
+    let moved = relative_point(m.refBlock.xyz, m.refOrigin.xyz, before.refBlock.xyz, before.refOrigin.xyz);
     var rect = vec4f(3.0e38, 3.0e38, -3.0e38, -3.0e38);
     for (var c = 0u; c < 8u; c++) {
         let corner = vec3f(
@@ -329,8 +333,11 @@ fn sp_requests_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
             (g.y + select(0.0, 1.0, (c & 2u) != 0u)) * p,
             sv_unorder(select(lo, hi, (c & 4u) != 0u)),
         );
-        // Na vista em perspectiva (a luz que andou): a vista de antes → mundo → a vista de agora.
-        let q = select((turn * corner).xy, sv_light(m, sp_unproject(before, corner)).xy, m.kind == 1u);
+        // Com a mesma rotação na luz direcional, a translação inteira dos cantos. Senão (a luz que girou, a vista em
+        // perspectiva da luz que andou): a vista de antes → o referencial da câmera de antes → o de agora → a vista de
+        // agora.
+        var q = (corner + shift).xy;
+        if (!(rotation && m.kind == 0u)) { q = sv_light(m, sp_unproject(before, corner) - moved).xy; }
         rect = vec4f(min(rect.xy, q), max(rect.zw, q));
     }
     let first = sv_page_of(m, k, rect.xy);
@@ -362,7 +369,7 @@ fn sp_in_frustum(m: ShadowMatrix, rect: vec4f) -> bool {
         let y = select(rect.y, rect.w, (c & 2u) != 0u);
         let z = m.camera.z + select(-m.depthRange, m.depthRange, (c & 4u) != 0u);
         // Na vista em perspectiva o canto do tronco da página (do plano próximo ao alcance) volta ao mundo pela origem.
-        var corner = back * vec3f(x, y, z);
+        var corner = back * (vec3f(x, y, z) - m.lightView[3].xyz);
         if (perspective) { corner = sp_unproject(m, vec3f(x, y, z)); }
         let clip = vp * vec4f(corner, 1.0);
         below += vec4u(vec4<bool>(clip.x < -clip.w, clip.y < -clip.w, clip.z < 0.0, false));
@@ -423,11 +430,14 @@ fn sp_need(v: u32, entry: u32, need: u32, phys: u32) {
     atomicStore(&sp_scratch[sp_vb(v) + sp.needBase + entry], need | (phys << 2u));
 }
 
-/** Página global do texel `s` da janela do nível `k`. */
+/**
+ * Página (do quadro: a partir do canto `sv_origin`) do texel `s` da janela do nível `k`: a da janela cuja página global
+ * cai em `s` pelo endereço toroidal.
+ */
 fn sp_global(m: ShadowMatrix, k: u32, s: vec2u) -> vec2i {
     let n = i32(m.pagesPerLevel);
     let w = sv_window(m, k);
-    return w + (((vec2i(s) - w) % vec2i(n)) + vec2i(n)) % vec2i(n);
+    return w + (((vec2i(s) - sv_origin(m, k) - w) % vec2i(n)) + vec2i(n)) % vec2i(n);
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -450,8 +460,10 @@ fn sp_update_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workg
         return;
     }
     let g = sp_global(m, k, s);
-    let gx = bitcast<u32>(g.x);
-    let gy = bitcast<u32>(g.y);
+    // A tabela guarda o índice global (spec 044): a mesma página em todo quadro.
+    let global = sv_global(m, k, g);
+    let gx = bitcast<u32>(global.x);
+    let gy = bitcast<u32>(global.y);
     let reset = sp_view_reset(v, m);
     // A entrada do quadro anterior, no lugar (esta invocação é a única que lê e escreve a entrada).
     let old = select(sp_table_load(m, texel), vec4u(0u), reset);
@@ -721,16 +733,17 @@ fn sp_allocate_main(@builtin(local_invocation_index) lid: u32) {
         let v = views[c];
         let m = sp_view_matrix(v);
         let n = m.pagesPerLevel;
-        let z0 = bitcast<u32>(m.camera.z);
+        let z0 = sv_z0_word(m);
         let k = levels[c];
         let phys = physes[c];
         let i = words[c] & ~SP_RERENDER;
         let s = vec2u((i % (n * n)) % n, (i % (n * n)) / n);
         let g = sp_global(m, k, s);
+        let global = sv_global(m, k, g);
         sp_table_store(
             m,
             vec2u(s.x, s.y + k * n),
-            vec4u(bitcast<u32>(g.x), bitcast<u32>(g.y), SV_ALLOCATED | SV_RENDERED | phys, z0),
+            vec4u(bitcast<u32>(global.x), bitcast<u32>(global.y), SV_ALLOCATED | SV_RENDERED | phys, z0),
         );
         // O carimbo da série do atlas: a página escrita na época atual.
         sp_atlas_stamps[phys] = sp_atlas_clock.x;

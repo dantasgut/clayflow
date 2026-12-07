@@ -14,7 +14,7 @@
 // As entradas estão em `shadow_matrix_eye.wgsl` (a câmera ativa, pelo pool das matrizes) e `shadow_matrix_origin.wgsl`
 // (sem câmera: os níveis em volta da origem e a vista-projeção zero).
 // Requer: structs Light, ShadowMap, ShadowMatrix, ShadowRecord, ShadowMatrixInstance, ShadowMatrixParams, LightViewAtlas;
-// constants, sampling, time.
+// constants, sampling, time, position_block, wide_int.
 
 /**
  * Quanto a direção da luz pode se afastar da do cache das páginas sem ele recomeçar (rad): 10⁻⁴ (0,006°) desloca a
@@ -22,12 +22,6 @@
  * sombra é redesenhada na direção de agora.
  */
 const SHADOW_CACHE_TURN: f32 = 1.0e-4;
-
-/**
- * Blocos que a câmera pode se afastar da âncora das páginas da luz direcional antes de ela mudar (spec 044): a troca
- * recomeça o cache, então ela é rara (a cada ~4 km de viagem); dentro disso, o espaço da luz tem números de poucos km.
- */
-const SHADOW_ANCHOR_REACH: i32 = 4;
 
 /**
  * A posição da sequência da amostra no quadro (spec 034): xy = a rotação do padrão 3×3 da penumbra (cosseno, seno; até
@@ -51,8 +45,9 @@ fn shadow_matrix_continues() -> bool {
  * O referencial da luz `i` da lista com a câmera em `eye` e a vista-projeção `view_projection`; `lens` = (o plano
  * distante da câmera, o ângulo de um pixel dela em perspectiva, o tamanho de um pixel na ortográfica). O referencial do
  * quadro (spec 044) é a câmera: `eye` é 0 e `(ref_block, ref_origin)` a posição dela em duas partes. Os pontos chegam
- * relativos a ela; a vista da luz direcional leva a translação da posição absoluta da câmera (as páginas continuam
- * ancoradas na origem do mundo).
+ * relativos a ela. Na luz direcional, as páginas continuam presas à origem do mundo: a posição da câmera girada para o
+ * plano da luz e a página exata dela no nível mais grosso ativo saem da conta inteira (`wide_int`); o canto dessa
+ * página é o de onde contam as coordenadas do quadro (`originPage`), e a câmera fica a menos de uma página dele.
  */
 fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f, ref_block: vec4i, ref_origin: vec3f) {
     if (i >= shadow_params.count) { return; }
@@ -96,36 +91,38 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     // Enquanto o cache vale, o referencial é o das páginas dele: as páginas, os retângulos das instâncias e a leitura da
     // imagem no mesmo plano da luz (com o da direção de agora, cada quadro abaixo do limiar moveria todos os retângulos
     // e sujaria todas as páginas, lidas num plano que não é o do desenho delas).
-    // A âncora das páginas: a do quadro anterior enquanto a câmera não se afasta dela mais que o alcance; senão, o bloco
-    // da câmera (e o cache recomeça).
-    let held = previous.anchorBlock.xyz;
-    let near_anchor = all(abs(ref_block.xyz - held) <= vec3i(SHADOW_ANCHOR_REACH));
-    let anchor_block = select(ref_block.xyz, held, same && near_anchor);
-    let keep = same && near_anchor;
-    // A câmera em relação ao canto do bloco da âncora: a diferença exata, poucos km.
-    let anchor = relative_point(ref_block.xyz, ref_origin, anchor_block, vec3f(0.0));
+    let keep = same;
     let dir = select(light, previous.cacheDirection.xyz, keep);
     let up = select(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(dir.y) > 0.99);
     let x = normalize(cross(up, dir));
     let y = cross(dir, x);
-    // Mundo → luz: as linhas são x, y e a direção (rotação). Os pontos chegam relativos à câmera (spec 044): a translação
-    // leva-os ao canto do bloco da âncora antes de girar — as páginas ficam presas a ele.
-    var view = mat4x4f(
+    let far = max(lens.x, map.firstLevelRadius);
+    let levels = u32(clamp(ceil(log2(far / map.firstLevelRadius)) + 1.0, 1.0, f32(SV_MAX_LEVELS)));
+    // A câmera no plano da luz, exata (spec 044, R4 revisto): a posição em duas partes em ponto fixo, o produto exato por
+    // cada linha da rotação e a página dela no nível mais grosso ativo — a conta inteira, igual em todo compilador. O
+    // canto dessa página cai numa linha de página de todos os níveis ativos (os lados dobram de um nível ao seguinte).
+    let unit = 2.0 * (map.firstLevelRadius * exp2(f32(levels - 1u))) / f32(map.pagesPerLevel);
+    let px = wi_position(ref_block.x, ref_origin.x);
+    let py = wi_position(ref_block.y, ref_origin.y);
+    let pz = wi_position(ref_block.z, ref_origin.z);
+    let cx = wi_cell(wi_add(wi_add(wi_mul_f32(px, x.x), wi_mul_f32(py, x.y)), wi_mul_f32(pz, x.z)), unit);
+    let cy = wi_cell(wi_add(wi_add(wi_mul_f32(px, y.x), wi_mul_f32(py, y.y)), wi_mul_f32(pz, y.z)), unit);
+    let cz = wi_cell(wi_add(wi_add(wi_mul_f32(px, dir.x), wi_mul_f32(py, dir.y)), wi_mul_f32(pz, dir.z)), unit);
+    // Mundo → luz: as linhas são x, y e a direção (rotação); a translação é a câmera em relação ao canto (menos de uma
+    // página grossa): os pontos chegam relativos à câmera.
+    let camera = vec3f(cx.rest, cy.rest, cz.rest);
+    let view = mat4x4f(
         vec4f(x.x, y.x, dir.x, 0.0),
         vec4f(x.y, y.y, dir.y, 0.0),
         vec4f(x.z, y.z, dir.z, 0.0),
-        vec4f(0.0, 0.0, 0.0, 1.0),
+        vec4f(camera + (mat3x3f(vec3f(x.x, y.x, dir.x), vec3f(x.y, y.y, dir.y), vec3f(x.z, y.z, dir.z)) * eye), 1.0),
     );
-    view[3] = view * vec4f(anchor, 1.0);
-    let camera = (view * vec4f(eye, 1.0)).xyz;
-    let far = max(lens.x, map.firstLevelRadius);
-    let levels = u32(clamp(ceil(log2(far / map.firstLevelRadius)) + 1.0, 1.0, f32(SV_MAX_LEVELS)));
     var m: ShadowMatrix;
     m.lightView = view;
     m.viewProjection = view_projection;
-    m.camera = vec4f(camera, f32(levels));
+    m.camera = vec4f((view * vec4f(eye, 1.0)).xyz, f32(levels));
     m.direction = vec4f(dir, select(1.0, 0.0, keep));
-    m.anchorBlock = vec4i(anchor_block, 0);
+    m.originPage = vec4i(vec3i(cx.index, cy.index, cz.index) << vec3u(levels - 1u), 0);
     m.cacheDirection = vec4f(dir, 0.0);
     let seq = shadow_matrix_sample();
     m.kernelRotation = seq.xy;

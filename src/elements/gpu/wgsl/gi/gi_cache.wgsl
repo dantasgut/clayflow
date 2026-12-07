@@ -23,17 +23,38 @@ const GI_CACHE_EVICT: u32 = 120u;
 /** Quadros desde o último uso em que a célula ainda é atualizada. */
 const GI_CACHE_RECENT: u32 = 2u;
 /** Palavras do índice por célula (a do TS: `GI_CACHE_WORDS`). */
-const GI_CACHE_WORDS: u32 = 8u;
+const GI_CACHE_WORDS: u32 = 12u;
 /** Histerese máxima do acúmulo das células. */
 const GI_CACHE_MEMORY: f32 = 0.95;
 /** vec4f dos valores por célula (a do TS: `GI_CACHE_DATA`): a chave e a época, o estado e 8 rebatimentos. */
 const GI_CACHE_DATA: u32 = 10u;
 
-/** A chave de um ponto: a chave (nunca 0), a primeira posição na tabela e o lado da célula. */
+/**
+ * A chave de um ponto: a chave (nunca 0), a primeira posição na tabela, o lado da célula, o nível e o índice global
+ * exato da célula (spec 044).
+ */
 struct GiCacheKey {
     key: u32,
     start: u32,
     size: f32,
+    level: u32,
+    cell: vec3i,
+}
+
+/** A célula da câmera no nível `level` do cache (a do nível 0, `gi.cacheCell`, dividida por 2^nível). */
+fn gi_cache_root(level: u32) -> vec3i {
+    return gi.cacheCell.xyz >> vec3u(level);
+}
+
+/** A câmera em relação ao canto da célula `gi_cache_root(level)` (m). */
+fn gi_cache_shift(level: u32) -> vec3f {
+    let low = gi.cacheCell.xyz - (gi_cache_root(level) << vec3u(level));
+    return vec3f(low) * gi.cacheSize.x + gi.cacheOffset.xyz;
+}
+
+/** O canto da célula global `cell` do nível `level` no referencial da câmera. */
+fn gi_cache_corner(cell: vec3i, level: u32) -> vec3f {
+    return vec3f(cell - gi_cache_root(level)) * (gi.cacheSize.x * exp2(f32(level))) - gi_cache_shift(level);
 }
 
 fn gi_cache_key(p: vec3f, n: vec3f) -> GiCacheKey {
@@ -42,12 +63,11 @@ fn gi_cache_key(p: vec3f, n: vec3f) -> GiCacheKey {
     // O nível dobra o lado a cada dobro da distância além de `cacheSize.y` lados (a célula do tamanho que a tela resolve).
     let level = u32(clamp(floor(log2(max(d / (gi.cacheSize.y * base), 1.0))), 0.0, 15.0));
     let size = base * exp2(f32(level));
-    // A célula da posição absoluta (spec 044: `p` é do referencial da câmera).
-    let c = bitcast<vec3u>(vec3i(floor((p + gi.anchor.xyz) / size)));
+    // O índice global exato da célula (spec 044: `p` é do referencial da câmera; a célula dela no nível, mais a fração).
+    let cell = gi_cache_root(level) + vec3i(floor((p + gi_cache_shift(level)) / size));
     let o = min(vec2u((oct_encode(n) * 0.5 + 0.5) * 4.0), vec2u(3u));
-    // A chave leva o bloco da âncora (spec 044): trocada a âncora, as células de antes não respondem pelas de agora.
-    let h = pcg_hash(hash3(c) ^ hash3(bitcast<vec3u>(gi.anchorBlock.xyz)) ^ ((level | ((o.x + 4u * o.y) << 4u)) * 0x9e3779b9u));
-    return GiCacheKey(h | 1u, pcg_hash(h ^ 0x85ebca6bu) % gi.cache.x, size);
+    let h = pcg_hash(hash3(bitcast<vec3u>(cell)) ^ ((level | ((o.x + 4u * o.y) << 4u)) * 0x9e3779b9u));
+    return GiCacheKey(h | 1u, pcg_hash(h ^ 0x85ebca6bu) % gi.cache.x, size, level, cell);
 }
 
 fn gi_cache_at(cell: u32, word: u32) -> u32 {
@@ -59,17 +79,25 @@ fn gi_cache_current(cell: u32) -> bool {
     return atomicLoad(&gi_cache[gi_cache_at(cell, 1u)]) == gi_probe_clock.x;
 }
 
-/** Recomeça a célula no ponto `p` (normal `n`, lado `size`) na época atual; os valores recomeçam no acúmulo. */
-fn gi_cache_reset(cell: u32, p_frame: vec3f, n: vec3f, size: f32) {
-    // Guardado na posição absoluta: o referencial da câmera muda de um quadro para o outro (spec 044).
-    let p = p_frame + gi.anchor.xyz;
+/**
+ * Recomeça a célula no ponto `p` (normal `n`, chave `k`) na época atual; os valores recomeçam no acúmulo. O ponto fica
+ * guardado pela célula global (palavras 4–6), o lado (7), o nível (11) e o ponto em relação ao canto dela (8–10): o
+ * referencial da câmera muda de um quadro para o outro, e a posição absoluta em f32 perderia a exatidão longe da origem
+ * (spec 044).
+ */
+fn gi_cache_reset(cell: u32, p: vec3f, n: vec3f, k: GiCacheKey) {
+    let local = p - gi_cache_corner(k.cell, k.level);
     atomicStore(&gi_cache[gi_cache_at(cell, 1u)], gi_probe_clock.x);
     atomicStore(&gi_cache[gi_cache_at(cell, 2u)], gi.rays.y);
     atomicStore(&gi_cache[gi_cache_at(cell, 3u)], pack2x16snorm(oct_encode(n)));
-    atomicStore(&gi_cache[gi_cache_at(cell, 4u)], bitcast<u32>(p.x));
-    atomicStore(&gi_cache[gi_cache_at(cell, 5u)], bitcast<u32>(p.y));
-    atomicStore(&gi_cache[gi_cache_at(cell, 6u)], bitcast<u32>(p.z));
-    atomicStore(&gi_cache[gi_cache_at(cell, 7u)], bitcast<u32>(size));
+    atomicStore(&gi_cache[gi_cache_at(cell, 4u)], bitcast<u32>(k.cell.x));
+    atomicStore(&gi_cache[gi_cache_at(cell, 5u)], bitcast<u32>(k.cell.y));
+    atomicStore(&gi_cache[gi_cache_at(cell, 6u)], bitcast<u32>(k.cell.z));
+    atomicStore(&gi_cache[gi_cache_at(cell, 7u)], bitcast<u32>(k.size));
+    atomicStore(&gi_cache[gi_cache_at(cell, 8u)], bitcast<u32>(local.x));
+    atomicStore(&gi_cache[gi_cache_at(cell, 9u)], bitcast<u32>(local.y));
+    atomicStore(&gi_cache[gi_cache_at(cell, 10u)], bitcast<u32>(local.z));
+    atomicStore(&gi_cache[gi_cache_at(cell, 11u)], k.level);
 }
 
 /** Marca a célula como usada no quadro (uma escrita por célula e quadro: os acertos na mesma célula só leem). */
@@ -95,7 +123,7 @@ fn gi_cache_touch(p: vec3f, n: vec3f, insert: bool) -> u32 {
         let current = key != 0u && gi_cache_current(cell);
         if (key == k.key) {
             // A mesma chave de uma época anterior (a série recomeçou): a célula recomeça no ponto.
-            if (!current) { gi_cache_reset(cell, p, n, k.size); }
+            if (!current) { gi_cache_reset(cell, p, n, k); }
             gi_cache_use(cell);
             return cell;
         }
@@ -112,7 +140,7 @@ fn gi_cache_touch(p: vec3f, n: vec3f, insert: bool) -> u32 {
         // Outro acerto tomou a posição no mesmo quadro: com a mesma chave, é a célula.
         return select(NONE, victim, r.old_value == k.key);
     }
-    gi_cache_reset(victim, p, n, k.size);
+    gi_cache_reset(victim, p, n, k);
     return victim;
 }
 

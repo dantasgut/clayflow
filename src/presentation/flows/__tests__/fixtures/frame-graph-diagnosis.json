@@ -145,6 +145,7 @@
         "CameraFlow → CloudLightFlow: pool:CameraAbsolute",
         "CameraFlow → CloudNoiseFlow: pool:CameraMatrices",
         "CameraFlow → ForwardFlow: pool:CameraMatrices",
+        "CameraFlow → ForwardFlow: pool:FrameReference",
         "CameraFlow → FroxelFlow: pool:CameraMatrices",
         "CameraFlow → FroxelReachFlow: pool:CameraMatrices",
         "CameraFlow → LightStateFlow: pool:CameraMatrices",
