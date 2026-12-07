@@ -122,6 +122,14 @@ export class RefractionCompositeFlow extends RenderFlow<RefractionCompositeSlots
                     to: 'idle',
                     run: (_e, c) => {
                         this.prepare(c);
+                        // Sem a radiância traçada neste quadro, nada a compor: o estágio para (spec 043).
+                        if (
+                            !this.resources.isProduced(
+                                c.bound.slots.refraction.resource,
+                                'radiance',
+                            )
+                        )
+                            c.idle();
                     },
                 },
             },
@@ -130,9 +138,7 @@ export class RefractionCompositeFlow extends RenderFlow<RefractionCompositeSlots
 
     /** Compõe o traçado sobre a cena, nos pixels com pedido. */
     dispatch(frame: Frame, bound: BoundFlow<RefractionCompositeSlots>): void {
-        const refraction = bound.slots.refraction.resource;
-        if (this.pipeline === undefined || !this.resources.isProduced(refraction, 'radiance'))
-            return;
+        if (this.pipeline === undefined) return;
         const denoiser = bound.slots.denoiser?.resource;
         const filtered =
             this.denoisedPipeline === undefined

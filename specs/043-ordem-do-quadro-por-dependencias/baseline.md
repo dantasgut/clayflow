@@ -180,3 +180,18 @@ temporal. Cada smoke rodou sozinho, sem janela; nenhum estágio recusado e nenhu
 | particles                                                                                        | passou    | 2,7 s   |
 | softSurface                                                                                      | passou    | 2,4 s   |
 | pointCloud                                                                                       | passou    | 1,2 s   |
+
+## Fase 8: o estágio que não roda no quadro (T048)
+
+2026-12-06, a composição, o filtro e o movimento da refração parando por `ctx.idle()` e as partículas perguntando
+`fresh` à pirâmide do desenho. Nenhum estágio recusado e nenhum erro de validação.
+
+| Smoke                           | Resultado                                         | Tempo   |
+| ------------------------------- | ------------------------------------------------- | ------- |
+| refraction (todos os casos)     | falhou em três casos já pendentes da 042 (abaixo) | 530,9 s |
+| refraction `gems-still` sozinho | passou                                            | 4,7 s   |
+| particles                       | passou                                            | 3,1 s   |
+
+As três falhas da refração já estavam registradas nas pendências da 042 (`specs/PENDENCIAS.md`, a bateria de
+fechamento de 2026-12-03): `gems-still` 0,18 % na bateria inteira (lá, 0,15 %; meta 0,1 %), `lights-turning` 4,74 %
+(lá, 4,0–5,2 %; limite 3 %) e `lights-turning-glass` 3,78 % (limite 3 %).

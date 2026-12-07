@@ -520,6 +520,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         return this.binder.accessesOf(flow);
     }
 
+    /** O estágio parou neste quadro (`ctx.idle()`, spec 043): não é gravado. */
+    isIdle(flow: Flow): boolean {
+        return this.binder.isIdle(flow);
+    }
+
     /** A ordem do quadro foi refeita (spec 043): a preparação dos estágios passa a segui-la. */
     frameOrderChanged(order: readonly Flow[]): void {
         this.binder.setFrameOrder(order);

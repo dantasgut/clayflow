@@ -199,17 +199,17 @@ montagem.
 
 **Independent Test**: desligar um efeito com a cena rodando; os leitores seguem certos no mesmo quadro.
 
-- [ ] T046 [US5] `ctx.idle()` no `framePrepare` (`src/scene/flows/FlowBinding.ts`, `FlowRuntime.ts`): o Flow não é
+- [x] T046 [US5] `ctx.idle()` no `framePrepare` (`src/scene/flows/FlowBinding.ts`, `FlowRuntime.ts`): o Flow não é
       gravado no quadro e tudo o que ele escreve fica não produzido; `fresh` nos slots resolvidos de quem lê;
       `produced` passa a ser o caso de um dado só; teste em
       `src/scene/systems/flowBinding/__tests__/flowIdle.test.ts`
-- [ ] T047 [US5] Trocar os retornos cedo do `dispatch` por `idle` onde o Flow inteiro não roda (a lista sai do
+- [x] T047 [US5] Trocar os retornos cedo do `dispatch` por `idle` onde o Flow inteiro não roda (a lista sai do
       levantamento: `MotionHistoryFlow` se ainda existir, `RefractionCompositeFlow`, e os que a leitura achar em
       `src/elements/**` e `src/presentation/flows/`), e as verificações espalhadas dos leitores por `fresh` (o
       `hzb.age(0) === 0` do `ParticleFlow`, o `isProduced` da composição da refração)
-- [ ] T048 [US5] [GPU] Conferir um caso com a refração desligada e religada em execução (`refraction`) e um com as
+- [x] T048 [US5] [GPU] Conferir um caso com a refração desligada e religada em execução (`refraction`) e um com as
       partículas (`particles`); registrar em `baseline.md`
-- [ ] T049 [US5] Ponto de controle da fase 8 em `checkpoints.md`; registro e envio
+- [x] T049 [US5] Ponto de controle da fase 8 em `checkpoints.md`; registro e envio
 
 ---
 

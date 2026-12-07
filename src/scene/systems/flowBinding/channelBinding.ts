@@ -85,8 +85,12 @@ export function boundChannelOf(
     channel: ChannelInfo,
     written: () => void,
     invalidate: () => void,
+    notIdle: () => boolean = () => true,
 ): BoundChannel {
     return {
+        get fresh() {
+            return channel.age(0) === 0 && notIdle();
+        },
         get depth() {
             return channel.depth;
         },

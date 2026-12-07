@@ -201,11 +201,10 @@ export class RefractionDenoiseFlow extends Flow<RefractionDenoiseSlots, 'idle'> 
                         if (denoiser === undefined) return;
                         const refraction = c.bound.slots.refraction.resource;
                         const ready = this.prepare(c, denoiser);
-                        c.produced(
-                            denoiser,
-                            'output',
-                            ready && this.resources.isProduced(refraction, 'radiance'),
-                        );
+                        const runs = ready && this.resources.isProduced(refraction, 'radiance');
+                        c.produced(denoiser, 'output', runs);
+                        // Sem a radiância do quadro, nada a filtrar: o estágio para (spec 043).
+                        if (!runs) c.idle();
                     },
                 },
             },
@@ -215,7 +214,7 @@ export class RefractionDenoiseFlow extends Flow<RefractionDenoiseSlots, 'idle'> 
     /** A passada temporal (as fatias de agora dos canais) e as à-trous. */
     dispatch(frame: Frame, bound: BoundFlow<RefractionDenoiseSlots>): void {
         const denoiser = bound.slots.denoiser?.resource;
-        if (denoiser === undefined || !this.resources.isProduced(denoiser, 'output')) return;
+        if (denoiser === undefined) return;
         const temporal = bound.pipelines.get(this.current.temporal.id);
         if (temporal?.role !== 'compute') return;
         frame.compute('RefractionDenoiseFlow.temporal', (pass) => {

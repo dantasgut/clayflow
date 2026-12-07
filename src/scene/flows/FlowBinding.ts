@@ -192,6 +192,12 @@ export interface TransitionContext<TSlots extends SlotMap = SlotMap> {
      */
     produced(resource: Resource, descId: string, produced: boolean): void;
     /**
+     * O Flow não roda neste quadro (spec 043; no `framePrepare`): a C2 não o grava, e tudo o que ele escreveria fica
+     * como não feito no quadro — quem lê pergunta ao slot (`fresh`). Ele segue no grafo: parar não refaz a ordem. É o
+     * caso do estágio inteiro; o de um dado só segue sendo `produced`.
+     */
+    idle(): void;
+    /**
      * Pede `timerElapsed` daqui a `frames` quadros do relógio da cena (`Time.frame`; no mínimo 1). Uma espera por Flow:
      * um pedido novo troca o anterior. É a espera de um estado da tabela — o Flow não conta quadros.
      */

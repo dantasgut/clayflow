@@ -356,6 +356,8 @@ export interface FlowAllocator {
     flowAccesses?(flow: Flow): readonly FrameAccess[];
     /** Os dados que o Flow pediu ao diretório e segue sem declarar: o estágio é recusado na ordem do quadro. */
     undeclaredOf?(flow: Flow): readonly FrameDatum[];
+    /** O estágio parou neste quadro (`ctx.idle()`): não é gravado. */
+    isIdle?(flow: Flow): boolean;
     /** A ordem do quadro foi refeita: a preparação dos estágios (`framePrepare`) passa a segui-la. */
     frameOrderChanged?(order: readonly Flow[]): void;
     /** O dado só é escrito na GPU (a CPU não o envia): lido sem escritor no quadro, falta. */
@@ -510,6 +512,11 @@ export class FlowRegistry {
     /** Os estágios do quadro na ordem do grafo, que `refreshFrameOrder` refaz quando um deles entra, sai ou muda. */
     frameOrder(): readonly Flow[] {
         return this.ordered;
+    }
+
+    /** O estágio parou neste quadro (`ctx.idle()`, spec 043). */
+    isIdle(flow: Flow): boolean {
+        return this.host?.allocator.isIdle?.(flow) === true;
     }
 
     /** O rótulo de fase de um estágio instanciado. */

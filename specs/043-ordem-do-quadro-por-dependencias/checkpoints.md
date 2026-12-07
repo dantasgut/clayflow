@@ -431,3 +431,28 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 **A seguir**
 
 - A fase 8: o estágio que não roda no quadro (declarado no `framePrepare`, no lugar dos retornos cedo).
+
+## 2026-12-06 — fase 8: o estágio que não roda no quadro
+
+**Feito**
+
+- `ctx.idle()` no `framePrepare`: o estágio não é gravado naquele quadro e segue no grafo (parar não refaz a ordem); o
+  que ele escreveria fica como não feito no quadro. `fresh` nas vistas de série (`BoundChannel`: gravada neste quadro e
+  o escritor não parou) e de textura (`BoundTexture`: nenhum escritor parou). `produced` segue para o caso de um dado
+  só.
+- A composição, o filtro e o movimento da refração param por declaração (sem a radiância do quadro; o movimento também
+  sem o temporal) em vez dos retornos cedo no `dispatch`; as partículas perguntam `fresh` à pirâmide de profundidade do
+  desenho (era `age(0) === 0`).
+- `flowIdle.test.ts`: o estágio parado não é gravado, segue na ordem e volta no quadro seguinte; a série só é do quadro
+  com a gravação e sem parada.
+
+**Medido**
+
+- Partículas passaram; a refração falhou nos três casos que já estavam pendentes da 042 (`baseline.md`), com os mesmos
+  números de antes; o `gems-still` sozinho passa. Nenhum estágio recusado.
+- Portões: 2600 testes.
+
+**A seguir**
+
+- A fase 9: os alvos temporários — medir antes de construir quanto os candidatos somam (R10); se o ganho for menor que
+  5 % da memória dos alvos, registrar e não construir.

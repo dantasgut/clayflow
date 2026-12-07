@@ -70,7 +70,10 @@ export class ExecutionSystem {
             this.core.record('frame', (frame) => {
                 // Na ordem do grafo (spec 043). Um grupo de depuração por trecho seguido do mesmo rótulo de fase e um por
                 // Flow (spec 034): nomeia o quadro nas capturas e dá o escopo dos tempos de GPU de cada passe.
-                const flows = this.flows.frameOrder().filter((flow) => this.active.has(flow));
+                // Os que pararam no quadro (`ctx.idle()`) não são gravados; seguem no grafo.
+                const flows = this.flows
+                    .frameOrder()
+                    .filter((flow) => this.active.has(flow) && !this.flows.isIdle(flow));
                 for (let i = 0; i < flows.length; ) {
                     const phase = this.flows.phaseOf(flows[i]!) ?? 'forward';
                     let end = i + 1;

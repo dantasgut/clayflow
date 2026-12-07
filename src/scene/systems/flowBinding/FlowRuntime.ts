@@ -60,6 +60,7 @@ import { PipelineState } from './PipelineState';
 import { deriveFlowAccesses, slotNamedData, type FlowAccessInput } from './flowAccesses';
 import {
     resourceDatum,
+    descriptorDatum,
     poolDatum,
     type FrameAccess,
     type FrameDatum,
@@ -97,6 +98,10 @@ export interface FlowRuntimeHost {
     readonly clock: FlowClock;
     /** O que o Flow `type` lê e escreve mudou (um pipeline entrou, saiu ou foi trocado): a ordem do quadro é refeita. */
     accessesChanged(type: string): void;
+    /** O estágio parou neste quadro (`ctx.idle()`, spec 043). */
+    flowIdle(runtime: FlowRuntime): void;
+    /** Nenhum escritor do dado parou neste quadro. */
+    isFresh(datum: FrameDatum): boolean;
 }
 
 /** As esperas dos Flows (mantidas pelo `FlowBinder`, que as confere a cada `frameTick`). */
@@ -242,6 +247,9 @@ export class FlowRuntime {
             },
             produced: (resource, descId, produced) => {
                 this.host.resources.markProduced(this.flow, resource, descId, produced);
+            },
+            idle: () => {
+                this.host.flowIdle(this);
             },
             timer: (frames) => {
                 this.timerAt = this.host.clock.frame() + Math.max(1, frames);
@@ -1394,9 +1402,13 @@ export class FlowRuntime {
             };
         }
         if (info === undefined) return undefined;
+        const datum =
+            decl.poolKey !== undefined
+                ? poolDatum(decl.poolKey)
+                : descriptorDatum(decl.schema!.name, decl.descId!);
         let view = this.channelViews.get(info);
         if (view === undefined) {
-            view = boundChannelOf(info, written, invalidate);
+            view = boundChannelOf(info, written, invalidate, () => this.host.isFresh(datum));
             this.channelViews.set(info, view);
         }
         this.channelEpochs.set(view, view.epoch);
@@ -1408,7 +1420,16 @@ export class FlowRuntime {
         if (resource === undefined) return undefined;
         const texture = this.host.resources.textureOf(resource, ref.descId);
         const view = this.host.resources.textureViewOf(resource, ref.descId);
-        return texture === undefined || view === undefined ? undefined : { texture, view };
+        if (texture === undefined || view === undefined) return undefined;
+        const datum = descriptorDatum(ref.schema.name, ref.descId);
+        const host = this.host;
+        return {
+            texture,
+            view,
+            get fresh() {
+                return host.isFresh(datum);
+            },
+        };
     }
 
     private targetOf(

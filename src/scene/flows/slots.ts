@@ -296,6 +296,11 @@ export interface ChannelSlot<O extends boolean = boolean> {
  * atual chama `written()`; os bindings do canal vêm do provedor `{ slot, lag }`, e alvos de render usam `view(0)`.
  */
 export interface BoundChannel extends ChannelInfo {
+    /**
+     * A fatia atual é deste quadro (spec 043): o produtor a gravou neste quadro e não parou (`idle`). Lido no `dispatch`
+     * de quem vem depois do produtor.
+     */
+    readonly fresh: boolean;
     /** O dispatch gravou a fatia atual: o anel gira no próximo quadro. */
     written(): void;
     /** A continuidade quebrou (motivo do produtor): nenhuma fatia anterior vale. */
@@ -358,6 +363,8 @@ export interface BoundTexture {
     readonly texture: TextureSpec;
     /** A view da textura. */
     readonly view: TextureViewSpec;
+    /** Nenhum escritor dela parou neste quadro (spec 043: `idle`). */
+    readonly fresh: boolean;
 }
 
 /** Alvo resolvido. `color: 'canvas'` → `frame.canvasView` no `dispatch`; `'none'` → sem anexo de cor. */

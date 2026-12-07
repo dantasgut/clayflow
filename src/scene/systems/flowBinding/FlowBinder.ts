@@ -37,12 +37,20 @@ export class FlowBinder {
     /** O quadro corrente do relógio da cena e os runtimes com espera pendente (`ctx.timer`). */
     private frame = 0;
     private readonly timed = new Set<FlowRuntime>();
+    /** Os estágios que pararam neste quadro (`ctx.idle()`) e os dados que eles escreveriam (spec 043). */
+    private readonly idle = new Set<Flow>();
+    private readonly idleData = new Set<FrameDatum>();
     /** A ordem do quadro da última montagem (spec 043). */
     private order: readonly Flow[] = [];
     /** Os dados que cada estágio pediu ao diretório sem tê-los declarado na hora do pedido. */
     private readonly asked = new Map<Flow, Set<FrameDatum>>();
 
-    constructor(host: Omit<FlowRuntimeHost, 'scenePoints' | 'clock' | 'accessesChanged'>) {
+    constructor(
+        host: Omit<
+            FlowRuntimeHost,
+            'scenePoints' | 'clock' | 'accessesChanged' | 'flowIdle' | 'isFresh'
+        >,
+    ) {
         const scenePoints = new ScenePoints(host.core, host.world, host.resources);
         this.host = {
             ...host,
@@ -56,6 +64,12 @@ export class FlowBinder {
                     this.timed.delete(runtime);
                 },
             },
+            flowIdle: (runtime) => {
+                this.idle.add(runtime.flow);
+                for (const a of runtime.accessesOf())
+                    if (a.lag === 0 && a.access !== 'read') this.idleData.add(a.datum);
+            },
+            isFresh: (datum) => !this.idleData.has(datum),
             accessesChanged: (type) => {
                 for (const rt of this.runtimes.values()) rt.forgetDeclared();
                 host.events.emit('flowAccessesChanged', { type });
@@ -168,6 +182,9 @@ export class FlowBinder {
      * fontes (ex.: `ctx.bind`) entra na reconciliação seguinte, ainda antes da gravação.
      */
     prepareFrame(): void {
+        // As paradas valem só para o quadro em que foram declaradas.
+        this.idle.clear();
+        this.idleData.clear();
         for (const rt of this.inFrameOrder()) rt.deliverEntityChanges();
         this.reconcile();
         for (const rt of this.inFrameOrder()) rt.framePrepare();
@@ -237,6 +254,11 @@ export class FlowBinder {
         }
         for (const rt of this.runtimes.values()) if (!placed.has(rt)) out.push(rt);
         return out;
+    }
+
+    /** O estágio parou neste quadro (`ctx.idle()`): não é gravado. */
+    isIdle(flow: Flow): boolean {
+        return this.idle.has(flow);
     }
 
     /** Os dados que o estágio pediu ao diretório e segue sem declarar. */

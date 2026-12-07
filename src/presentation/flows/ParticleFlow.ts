@@ -276,11 +276,11 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
 
     /**
      * Grava as listas do descarte (compute) e um desenho indireto por corpo, sobre a cor e a profundidade da cena. A
-     * hierarquia de profundidade vale se o desenho principal a gravou neste quadro (as duas séries com idade 0).
+     * hierarquia de profundidade vale se é deste quadro (`fresh`: o desenho principal gravou as duas séries agora).
      */
     dispatch(frame: Frame, bound: BoundFlow<ParticleSlots>): void {
         if (this.order.length === 0) return;
-        const hzb = bound.slots.hzb?.age(0) === 0 && bound.slots.cullStats?.age(0) === 0;
+        const hzb = bound.slots.hzb?.fresh === true && bound.slots.cullStats?.fresh === true;
         const args = new Map<EntityId, IndirectBufferSpec>();
         for (const drawn of this.order) {
             const a = this.culling.record(frame, drawn.entity, drawn.body.count, hzb);
