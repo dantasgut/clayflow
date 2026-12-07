@@ -505,3 +505,34 @@ medido, decidido e por quê, o que foi tentado e desfeito, e o que vem a seguir 
 **A seguir**
 
 - A fase 11: a exportação do grafo com os tempos (US8), a documentação e a bateria completa de fechamento com o bench.
+
+## 2026-12-07 — fase 11: a bateria, os portões e a CPU de volta à da partida
+
+**Feito**
+
+- T062: os 46 smokes, um por vez (`baseline.md`, "Fase 11"). Três falhas causadas pela 043 corrigidas (`2ebf42a6`): o
+  buffer de reserva ligado para escrita e leitura no mesmo despacho (sombra no rosto), a fila da refração recriada sem
+  necessidade (espelhos) e a conta do `scale1m`. As outras falhas já existiam antes da 043, conferidas numa cópia do
+  código de partida (`7c9f0f63`); as novas foram para as pendências (H7, H8, H9).
+- T064: os portões passam (338 arquivos de teste, 2606 testes; lint com 0 erros).
+- A medição lado a lado com a partida mostrou a CPU da gravação 10–30 % acima em todas as cenas. Três trabalhos por
+  quadro sem necessidade saíram (`15bbe5db`): a conferência de cada pedido ao diretório (agora só no primeiro pedido de
+  cada dado), o Proxy da vista do diretório e as listas refeitas por quadro (a ordem da preparação, a fase de cada
+  estágio, o que cada um lê e escreve). `instances`, superfícies e geometria por grafo voltaram aos números da partida.
+
+**Medido e ainda aberto**
+
+- A luz rebatida média custa ~1,3 ms a mais de GPU (18,1 → 19,4 ms; a desligada igual). A bisseção pelas fases aponta a
+  fase 5 (a troca para a ordem do grafo). Experimento (desfeito): com o desempate entre estágios sem relação pela ordem
+  de registro, no lugar do nome, volta a 18,06 ms. A luz rebatida depois da sombra sozinha não muda. O desempate pelo
+  registro quebra o SC-005 (registro embaralhado, mesma ordem); o alfabético quebra o SC-008 nessa cena.
+
+**Incidente**
+
+- Durante a bateria a GPU ficou em 100 % sem nenhum smoke rodando e a máquina travou; o usuário a reiniciou. O
+  reinício apagou a pasta temporária (a cópia da partida e os registros da bateria, já transcritos em `baseline.md`).
+  Os números do `timing` das nuvens e do `gpuTiming` medidos nesse estado foram descartados.
+
+**A seguir**
+
+- Decidir o desempate entre estágios sem relação; T063 (a medição inteira) e T065.
