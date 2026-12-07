@@ -139,3 +139,18 @@ GI, `refraction`, `fog`); depois as fases 5 a 7.
 - `fluidField` `edge` falha (100 % isolados): é a pendência L10 (`PENDENCIAS.md`), aberta desde a 042 e igual no
   fechamento da 043 — não é desta spec. Os outros casos do `fluidField` passam (o `closure` depois de levar os raios da
   consulta ao referencial da câmera).
+
+## 2026-12-07 — fases 3 e 4 fechadas; mudança de rumo na R4
+
+**Medido** (smoke `shaderLibrary`, casos novos)
+
+- A diferença de dois pontos em duas partes, a até dois blocos um do outro, em qualquer lugar até 2·10⁷ m: erro máximo
+  6,3·10⁻⁷ m (relativo, com piso de 1 m) — dentro do passo da parte local (61 µm): a exatidão do bloco a qualquer
+  distância da origem (SC-007).
+- A dupla precisão emulada falha: `two_sum(16777216, 1)` devolve o erro 0 em vez de 1 — o compilador reassocia as somas.
+
+**Decidido** (R4 revisto): sai o `df64`; os índices absolutos da fase 6 vêm de aritmética inteira (células em potência de
+dois) e de âncoras de bloco perto da câmera (as páginas da sombra), sem depender da ordem das operações em ponto
+flutuante. Escrito em `research.md`.
+
+**A seguir**: fase 5 (os leitores restantes), 6 (os índices absolutos), 7 (a física com âncora).

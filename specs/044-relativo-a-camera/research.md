@@ -92,6 +92,21 @@ referência em 64 bits no adaptador (smoke de cálculo).
 **Alternativas**: fazer na CPU (proibido: CPU por quadro); exigir que todo passo de grade divida `S` (vale para a grade
 da luz rebatida e para o hash da física — R6, R8 —, mas não para a sombra, que gira a posição).
 
+**Revisto em 2026-12-07 (medido)**: a dupla precisão emulada não serve. No smoke `shaderLibrary`,
+`two_sum(16777216, 1)` devolve erro 0 em vez de 1 neste adaptador: o compilador reassocia as somas e desmonta as
+transformações exatas de Knuth e de Dekker. O WGSL não garante a ordem das operações em ponto flutuante, e um recurso que
+depende do compilador não é multiplataforma. O módulo `df64` saiu. Os índices absolutos da fase 6 vêm de aritmética
+inteira e de âncoras de bloco:
+
+- **Grades alinhadas ao mundo** (as células da luz rebatida, o cache de superfície, a rede do ruído): célula de lado
+  potência de dois. Se o lado divide `S`, o índice é `B · (S / c) + floor(L / c)` em `i32`; se `S` divide o lado, é a
+  divisão inteira de `B` por `c / S` com a correção pela parte local — exatos, sem ponto flutuante grande.
+- **Grades giradas** (as páginas da sombra no espaço da luz): presas a uma âncora de bloco perto da câmera, que muda
+  raramente (com folga). Os pontos chegam relativos a ela e o giro é de números pequenos. Quando a âncora muda, o cache
+  das páginas recomeça uma vez — a sombra não salta (as páginas são redesenhadas iguais no mesmo quadro), só custa o
+  quadro da troca.
+- **O céu e as nuvens**: a altitude e o deslocamento do ruído delas pela âncora (o ruído é periódico).
+
 ## R5. A profundidade invertida e o plano distante infinito
 
 **Decisão**: `depth32float` em todos os alvos de profundidade (os do quadro, o `RenderTarget`, a refração, a

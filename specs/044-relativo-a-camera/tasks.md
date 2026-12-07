@@ -73,10 +73,10 @@ explicada).
 - [x] T015 (as luzes; os emissores e os colisores vão com a física, fase 7) O campo `block: vec4i` em `Transform` (`src/elements/scene/Transform.ts`) e em `Light`
       (`src/elements/scene/Light.ts`); os emissores (`ComputeParticleEmitter.ts`, `ScriptedParticleEmitter.ts`) e os
       colisores (`SphereCollider.ts`, `VortexField.ts`); teste do empacotamento de cada um
-- [ ] T016 [P] As funções WGSL da posição em duas partes (a diferença exata de R1) e da dupla precisão emulada (R4) em
+- [x] T016 (a diferença exata no `position_block`; a dupla precisão emulada medida e retirada — R4 revisto) [P] As funções WGSL da posição em duas partes (a diferença exata de R1) e da dupla precisão emulada (R4) em
       `src/elements/math/wgsl/`; teste de cálculo no adaptador contra 64 bits num smoke de cálculo (SC-007)
-- [ ] T017 [GPU] Rodar o smoke de cálculo da T016; registrar o erro medido
-- [ ] T018 Ponto de controle da fase 3 em `checkpoints.md`; registro e envio
+- [x] T017 [GPU] Rodar o smoke de cálculo da T016; registrar o erro medido
+- [x] T018 Ponto de controle da fase 3 em `checkpoints.md`; registro e envio
 
 ---
 
@@ -97,7 +97,7 @@ explicada).
 - [x] T023 [US1] Os leitores de `cameras[..].position` (34 programas) para a origem do referencial; `camera_ray` partindo de
       `0`
 - [x] T024 [GPU] [US1] Smokes `render` e `farOrigin` (`origem`, `1e6`, `1e7`, `travessia` sem física)
-- [ ] T025 Ponto de controle da fase 4 em `checkpoints.md`; registro e envio
+- [x] T025 Ponto de controle da fase 4 em `checkpoints.md`; registro e envio
 
 ---
 

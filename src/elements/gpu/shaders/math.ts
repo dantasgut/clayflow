@@ -35,7 +35,6 @@ import shadowVirtualSource from '../wgsl/math/shadow_virtual.wgsl?raw';
 import mpmMaterialSource from '../wgsl/math/mpm_material.wgsl?raw';
 import cameraSource from '../wgsl/math/camera.wgsl?raw';
 import positionBlockSource from '../wgsl/math/position_block.wgsl?raw';
-import df64Source from '../wgsl/math/df64.wgsl?raw';
 import finiteSource from '../wgsl/math/finite.wgsl?raw';
 import constantsSource from '../wgsl/math/constants.wgsl?raw';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
@@ -142,9 +141,6 @@ export const camera = wgslModule({
  * mundo e a inversa dela num referencial (`world_relative`, `inverse_relative`).
  */
 export const positionBlock = wgslModule({ name: 'position_block', source: positionBlockSource });
-
-/** Dupla precisão emulada por dois f32 (spec 044, R4): soma, produto, divisão inteira exata por um passo. */
-export const df64 = wgslModule({ name: 'df64', source: df64Source, requires: [positionBlock] });
 
 /** Funções de distância com sinal (esfera, caixa, plano) e gradientes. */
 export const sdf = wgslModule({ name: 'sdf', source: sdfSource });

@@ -412,6 +412,37 @@ const CASES: readonly ReferenceCase[] = [
         tol: 2e-4,
     },
     {
+        // Spec 044 (R1, SC-007): a diferença de dois pontos em duas partes (bloco inteiro e local em f32) contra a conta
+        // exata em 64 bits — o erro é o do passo da distância entre eles, não o da distância à origem (até ~2·10⁷ m).
+        name: 'position_block (diferença exata)',
+        requires: [wgslLib.positionBlock],
+        body: `let p = relative_point(vec3i(i32(a.x), i32(a.z), 0), vec3f(a.y, a.w, 0.0),
+                vec3i(i32(b.x), i32(b.z), 0), vec3f(b.y, b.w, 0.0));
+            return vec4f(p.x, p.y, 0.0, 0.0);`,
+        input: (r) => {
+            const block = (): number => Math.round((r() * 2 - 1) * 20000);
+            const local = (): number => Math.fround((r() - 0.5) * 1024);
+            const ax = block();
+            const ay = block();
+            // Pares perto (a câmera e o que ela vê, a até dois blocos): o caso que a exatidão promete. Longe, o erro é o
+            // do passo da distância, como o de qualquer ponto àquela distância.
+            const bx = ax + Math.round((r() * 2 - 1) * 2);
+            const by = ay + Math.round((r() * 2 - 1) * 2);
+            return [
+                [ax, local(), ay, local()],
+                [bx, local(), by, local()],
+            ];
+        },
+        cpu: (a, b) => [
+            (a[0] - b[0]) * 1024 + (a[1] - b[1]),
+            (a[2] - b[2]) * 1024 + (a[3] - b[3]),
+            0,
+            0,
+        ],
+        // O passo da parte local (2⁻¹⁴ m): a exatidão do bloco, a mesma a qualquer distância da origem.
+        tol: 6.1e-5,
+    },
+    {
         // Spec 007: a vista da câmera é a inversa rígida da matriz de mundo; −Rᵀ·t na translação.
         name: 'mat (inversa rígida: translação −Rᵀ·t)',
         requires: [wgslLib.xformTrs, wgslLib.xformRigid],
