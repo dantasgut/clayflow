@@ -62,7 +62,7 @@ explicada).
 
 ---
 
-## Phase 3: Foundational (o bloco e a dupla precisão)
+## Phase 3: Foundational (o bloco e a diferença exata)
 
 **⚠️ Bloqueia as fases 4 a 9.**
 
@@ -73,7 +73,7 @@ explicada).
 - [x] T015 (as luzes; os emissores e os colisores vão com a física, fase 7) O campo `block: vec4i` em `Transform` (`src/elements/scene/Transform.ts`) e em `Light`
       (`src/elements/scene/Light.ts`); os emissores (`ComputeParticleEmitter.ts`, `ScriptedParticleEmitter.ts`) e os
       colisores (`SphereCollider.ts`, `VortexField.ts`); teste do empacotamento de cada um
-- [x] T016 (a diferença exata no `position_block`; a dupla precisão emulada medida e retirada — R4 revisto) [P] As funções WGSL da posição em duas partes (a diferença exata de R1) e da dupla precisão emulada (R4) em
+- [x] T016 (a diferença exata no `position_block`; a dupla precisão emulada medida e retirada: o compilador deste adaptador reescreve as somas dela — R4 revisto) [P] As funções WGSL da posição em duas partes (a diferença exata de R1) e da dupla precisão emulada (R4) em
       `src/elements/math/wgsl/`; teste de cálculo no adaptador contra 64 bits num smoke de cálculo (SC-007)
 - [x] T017 [GPU] Rodar o smoke de cálculo da T016; registrar o erro medido
 - [x] T018 Ponto de controle da fase 3 em `checkpoints.md`; registro e envio
@@ -116,18 +116,18 @@ explicada).
 
 ## Phase 6: US5 — o que depende da coordenada absoluta (Priority: P2)
 
-- [ ] T032 [P] [US5] O céu: a câmera em relação ao centro do planeta pela dupla precisão (`sky_atmosphere.wgsl`)
+- [ ] T032 [P] [US5] O céu: a câmera em relação ao centro do planeta pelo bloco e pela parte local dela (`sky_atmosphere.wgsl`)
 - [ ] T033 [P] [US5] As nuvens: a casca e o deslocamento inteiro do ruído (`cloud_common.wgsl`, `cloud_density.wgsl`,
       `cloud_scatter_grid.wgsl`)
 - [ ] T034 [P] [US5] O ruído dos materiais: `world_position` relativo e o índice inteiro da rede do ruído
       (`src/elements/nodes/input/index.ts`, `nodes/geometry/index.ts`, `nodes/noise.wgsl`, `nodes/pattern.wgsl`,
       `math/noise.wgsl`)
-- [ ] T035 [P] [US5] A luz rebatida: a origem das cascatas pelo índice da célula da câmera (`gi_frame.wgsl`,
-      `gi_frame_origin.wgsl`) e o hash do cache pelo índice global (`gi_cache.wgsl`, `gi_cache_trace.wgsl`)
-- [ ] T036 [P] [US5] As páginas da sombra: o índice global no espaço da luz pela dupla precisão (`shadow_matrix.wgsl`,
+- [x] T035 (`093c81e0`; âncora de bloco, R4 revisto) [P] [US5] A luz rebatida: as cascatas e o cache contados a partir de uma âncora de bloco perto da câmera (`gi_frame.wgsl`,
+      `gi_frame_origin.wgsl`), o hash do cache com o bloco da âncora (`gi_cache.wgsl`, `gi_cache_trace.wgsl`)
+- [x] T036 (`024bdb1b`; âncora de bloco, R4 revisto) [P] [US5] As páginas da sombra: o índice no espaço da luz a partir de uma âncora de bloco perto da câmera (`shadow_matrix.wgsl`,
       `shadow_matrix_origin.wgsl`, `math/shadow_virtual.wgsl`, `shadow_pages.wgsl`)
 - [ ] T037 [US5] Casos do `farOrigin` para o céu, as nuvens, o ruído, a luz rebatida e a sombra a 10^7 m com a câmera em
-      movimento
+      movimento, incluindo a câmera cruzando a troca da âncora (mais de 4 blocos) sem salto na sombra nem na luz rebatida
 - [ ] T038 [GPU] [US5] Smokes `clouds` (em grupos), GI `cornell`, `render` (sombras), materiais por ruído; os casos da
       T037
 - [ ] T039 Ponto de controle da fase 6 em `checkpoints.md`; registro e envio

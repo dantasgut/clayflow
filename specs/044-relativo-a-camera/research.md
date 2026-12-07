@@ -77,7 +77,7 @@ parte local dela (`block`, `origin`) e a posição no referencial (`position`) p
 coordenada absoluta (céu, nuvens, ruído, luz rebatida, páginas da sombra) recebem, até a fase 6, a posição absoluta da
 câmera em `f32` somada (o mesmo resultado de hoje perto da origem); a fase 6 troca isso pelos índices inteiros de R4.
 
-## R4. Contas por quadro em dupla precisão emulada
+## R4. Contas por quadro em dupla precisão emulada (substituída — ver a revisão no fim desta seção)
 
 **Decisão**: os poucos valores por quadro que precisam da posição absoluta inteira — o índice das páginas da sombra no
 espaço da luz, a origem das cascatas da luz rebatida, a posição da câmera em relação ao centro do planeta e ao centro
@@ -92,19 +92,27 @@ referência em 64 bits no adaptador (smoke de cálculo).
 **Alternativas**: fazer na CPU (proibido: CPU por quadro); exigir que todo passo de grade divida `S` (vale para a grade
 da luz rebatida e para o hash da física — R6, R8 —, mas não para a sombra, que gira a posição).
 
-**Revisto em 2026-12-07 (medido)**: a dupla precisão emulada não serve. No smoke `shaderLibrary`,
-`two_sum(16777216, 1)` devolve erro 0 em vez de 1 neste adaptador: o compilador reassocia as somas e desmonta as
-transformações exatas de Knuth e de Dekker. O WGSL não garante a ordem das operações em ponto flutuante, e um recurso que
-depende do compilador não é multiplataforma. O módulo `df64` saiu. Os índices absolutos da fase 6 vêm de aritmética
-inteira e de âncoras de bloco:
+**Revisto em 2026-12-07 (medido)**: a dupla precisão emulada sai. Ela é um algoritmo (as somas exatas de Knuth e de
+Dekker) e não depende do hardware, mas só é exata se as contas rodarem na ordem escrita. O WGSL não obriga o compilador
+a manter essa ordem, e neste adaptador o caminho até o Metal compila com as otimizações rápidas de ponto flutuante: o
+otimizador troca `(a + b) − a` por `b`, e o termo do erro some. Medido no smoke `shaderLibrary`, com as entradas lidas
+de um buffer (o compilador não pode adiantar a conta): `two_sum(16777216, 1)` devolve o erro 0 em vez de 1. Há truques
+para impedir a reescrita (multiplicar por um 1 lido em tempo de execução, por exemplo), mas o que cada compilador
+reescreve muda com o backend (Metal, Vulkan, D3D) e com a versão, e nada garante o resultado nas outras GPUs. O módulo
+`df64` saiu. No lugar fica uma precisão estendida também algorítmica, feita com inteiros, que nenhum compilador
+reassocia: a posição em duas partes (o bloco inteiro e a parte local em `f32`, R1). Os índices absolutos da fase 6 vêm
+de aritmética inteira sobre o bloco e de âncoras de bloco:
 
 - **Grades alinhadas ao mundo** (as células da luz rebatida, o cache de superfície, a rede do ruído): célula de lado
   potência de dois. Se o lado divide `S`, o índice é `B · (S / c) + floor(L / c)` em `i32`; se `S` divide o lado, é a
   divisão inteira de `B` por `c / S` com a correção pela parte local — exatos, sem ponto flutuante grande.
-- **Grades giradas** (as páginas da sombra no espaço da luz): presas a uma âncora de bloco perto da câmera, que muda
-  raramente (com folga). Os pontos chegam relativos a ela e o giro é de números pequenos. Quando a âncora muda, o cache
-  das páginas recomeça uma vez — a sombra não salta (as páginas são redesenhadas iguais no mesmo quadro), só custa o
-  quadro da troca.
+- **Grades giradas** (as páginas da sombra no espaço da luz): presas a uma âncora de bloco perto da câmera, que só muda
+  quando a câmera se afasta dela mais de 4 blocos (~4 km de viagem). Os pontos chegam relativos a ela e o giro é de
+  números pequenos. Quando a âncora muda, o cache das páginas recomeça uma vez: as páginas são redesenhadas no mesmo
+  quadro, e o custo é o desse quadro.
+- **As cascatas e o cache da luz rebatida** (como feito): também presos a uma âncora de bloco com o mesmo alcance; a
+  chave do cache leva o bloco da âncora. Quando ela muda, o cache recomeça e a luz rebatida volta a acumular. A conferir
+  no `farOrigin` (T037), com a câmera cruzando a troca da âncora, se isso aparece na imagem.
 - **O céu e as nuvens**: a altitude e o deslocamento do ruído delas pela âncora (o ruído é periódico).
 
 ## R5. A profundidade invertida e o plano distante infinito
@@ -151,20 +159,20 @@ erro acumulado: recusada); uma âncora por pool rígido (corpos a 10^7 m uns dos
 
 **Decisão**:
 
-- **O céu e o planeta**: a altura e a direção da câmera em relação ao centro do planeta calculadas por quadro em dupla
-  precisão (R4); os raios por pixel partem dela em `f32` em quilômetros, como hoje.
+- **O céu e o planeta**: a altura e a direção da câmera em relação ao centro do planeta calculadas por quadro a partir
+  do bloco e da parte local da câmera (R4 revisto); os raios por pixel partem dela em `f32` em quilômetros, como hoje.
 - **As nuvens**: a casca idem; o ruído amostrado por `(p_rel + frac) / escala`, com o deslocamento inteiro de células
   de ruído calculado por quadro (R4) e somado ao índice da célula dentro do ruído. As texturas de ruído das nuvens são
   periódicas (repetem por construção), e por isso o deslocamento entra módulo o período sem costura.
 - **O ruído dos materiais**: o material recebe `world_position` relativo à câmera mais a origem da câmera em dois
   inteiros por eixo (bloco) e a fração; os nós de ruído por posição no mundo avaliam a rede inteira do ruído pela
-  soma inteira de blocos e células quando a escala do nó divide `S`, e pela dupla precisão do índice de célula quando
-  não divide. O mesmo ruído na mesma posição absoluta dá o mesmo valor, sem degraus a 10^7 m.
-- **A grade da luz rebatida e o cache de superfície**: a origem das cascatas é o índice inteiro da célula da câmera
-  (R4); o hash do cache passa a ser sobre o índice inteiro global (bloco e célula), não sobre `floor(p / size)` em
-  `f32`. As posições guardadas no cache entre quadros ficam em bloco mais local.
-- **As páginas da sombra**: o índice global das páginas é calculado por quadro em dupla precisão no espaço da luz (R4);
-  as páginas continuam ancoradas na origem do mundo, e o endereçamento toroidal segue igual.
+  soma inteira de blocos e células quando a escala do nó divide `S`, e a partir de uma âncora de bloco perto da câmera
+  quando não divide (R4 revisto). O mesmo ruído na mesma posição absoluta dá o mesmo valor, sem degraus a 10^7 m.
+- **A grade da luz rebatida e o cache de superfície**: as cascatas e as células do cache contam a partir de uma âncora
+  de bloco perto da câmera (R4 revisto); o hash do cache leva o bloco da âncora, não `floor(p / size)` da posição
+  absoluta em `f32`.
+- **As páginas da sombra**: o índice das páginas é calculado no espaço da luz a partir de uma âncora de bloco perto da
+  câmera (R4 revisto); o endereçamento toroidal segue igual.
 
 **Razão**: cada um mantém a mesma conta e a mesma imagem perto da origem (bloco 0); longe, os índices inteiros não
 perdem exatidão.

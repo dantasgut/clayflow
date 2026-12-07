@@ -12,8 +12,8 @@ de mundo já relativas à câmera, pela diferença exata de blocos, e a câmera 
 quadros para quem compara com o quadro anterior. Não há salto de origem.
 
 A física simula presa a um bloco por corpo rígido ou por domínio. O que depende da coordenada absoluta (o céu, as
-nuvens, o ruído, a luz rebatida, as páginas da sombra) recebe os índices inteiros calculados uma vez por quadro na GPU,
-em dupla precisão emulada. A profundidade passa a `depth32float` invertida, com o longe infinito.
+nuvens, o ruído, a luz rebatida, as páginas da sombra) recebe os índices calculados na GPU por aritmética inteira sobre o
+bloco e por âncoras de bloco perto da câmera (R4 revisto: a dupla precisão emulada saiu). A profundidade passa a `depth32float` invertida, com o longe infinito.
 
 Sobre essa base, as várias vistas: a `Vista` como Resource, os estágios que dependem dela instanciados por vista, os
 recursos de estado entre quadros por vista, um atlas de páginas de sombra para todas e a malha adaptativa refinada pelo
@@ -64,8 +64,8 @@ _GATE: Must pass before Phase 0 research. Re-check after Phase 1 design._
 | VI. Documentação                  | O guia do `Transform`, da câmera e das vistas; a convenção de profundidade.                                                                    |
 | VII. Série temporal               | O quadro anterior continua na série; nada é copiado nem reprojetado. Os recursos por vista têm séries próprias.                               |
 
-Sem violações. Revisto depois do desenho: a dupla precisão emulada (R4) roda numa invocação por quadro na GPU, não é
-trabalho da CPU.
+Sem violações. Revisto depois do desenho: as contas dos índices absolutos (R4 revisto) rodam na GPU, não são trabalho
+da CPU.
 
 ## Project Structure
 
@@ -94,7 +94,7 @@ src/elements/scene/
 ├── flows/TransformFlow.ts, CameraFlow.ts      # a composição relativa; o deslocamento da câmera
 └── wgsl/ (transform_*, camera_*)              # a diferença exata
 src/scene/descriptors/StructSchema.ts          # a divisão em bloco e local de um campo de posição
-src/elements/math/wgsl/                        # a posição em duas partes e a dupla precisão emulada (WGSL)
+src/elements/gpu/wgsl/math/position_block.wgsl # a posição em duas partes (WGSL)
 src/elements/physics/**                        # o bloco por corpo e a âncora por domínio
 src/elements/{sky,clouds,gi,shadow,raytrace,refraction,particles}/**   # os leitores
 src/elements/nodes/**                          # world_position e o ruído pelo índice inteiro
@@ -105,7 +105,7 @@ src/__smokes__/farOrigin.*, views.*            # os smokes novos
 ```
 
 **Structure Decision**: tudo nos módulos existentes. Peças novas: o campo `block`, as funções WGSL da posição em duas
-partes e da dupla precisão, o Resource `Vista` e os dois arquivos de smoke.
+partes, o Resource `Vista` e os dois arquivos de smoke.
 
 ## Fases
 
@@ -115,7 +115,7 @@ Cada fase termina com um ponto de controle (registro, entrada em `checkpoints.md
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
 | 1    | A referência: a cópia da partida, as medidas de GPU, CPU e memória no bench; o esqueleto dos smokes `farOrigin` com os casos falhando hoje (o tremor e a briga medidos).          | —         |
 | 2    | A profundidade invertida e o longe infinito, em todos os alvos e leitores; os smokes do desenho, do recorte, do céu e da névoa perto da origem.                                   | 2         |
-| 3    | A base: o bloco nos schemas e a divisão no empacotamento; as funções WGSL; a dupla precisão emulada com o teste contra 64 bits no adaptador.                                     | 1         |
+| 3    | A base: o bloco nos schemas e a divisão no empacotamento; as funções WGSL; a diferença exata medida contra 64 bits no adaptador (R4 revisto).                                 | 1         |
 | 4    | A composição relativa: `TransformFlow`, a câmera, o deslocamento, as luzes, e os leitores do desenho, da reconstrução e dos vetores de movimento.                                 | 1, 4      |
 | 5    | Os leitores restantes: raios, refração, partículas, névoa, sombra de área, pós.                                                                                                  | 1         |
 | 6    | O que depende da coordenada absoluta: o céu, as nuvens, o ruído dos materiais, a luz rebatida e o cache, as páginas da sombra, o viés dos raios.                                | 5         |
@@ -132,5 +132,5 @@ de 1 a 5; a 9 depende da 4; a 10 da 9; a 11 fecha.
 
 | Ponto                                           | Por que é preciso                                                                                     | Alternativa mais simples recusada porque                                                       |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Dupla precisão emulada em WGSL (R4)             | A sombra gira a posição absoluta; o índice das páginas precisa de mais de 24 bits de mantissa         | Na CPU é trabalho por quadro (proibido); exigir passos que dividam o bloco não serve à rotação |
+| Âncoras de bloco perto da câmera (R4 revisto)   | A sombra gira a posição; as páginas e as células da luz rebatida precisam de números pequenos         | Na CPU é trabalho por quadro (proibido); a dupla precisão emulada depende da ordem das contas, que o compilador não garante |
 | Instanciação por vista dos 28 estágios (R8)     | Cada vista tem estado entre quadros próprio                                                           | Recursos únicos misturam os históricos das vistas                                              |

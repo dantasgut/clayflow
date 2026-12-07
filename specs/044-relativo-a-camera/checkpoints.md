@@ -147,7 +147,9 @@ GI, `refraction`, `fog`); depois as fases 5 a 7.
 - A diferença de dois pontos em duas partes, a até dois blocos um do outro, em qualquer lugar até 2·10⁷ m: erro máximo
   6,3·10⁻⁷ m (relativo, com piso de 1 m) — dentro do passo da parte local (61 µm): a exatidão do bloco a qualquer
   distância da origem (SC-007).
-- A dupla precisão emulada falha: `two_sum(16777216, 1)` devolve o erro 0 em vez de 1 — o compilador reassocia as somas.
+- A dupla precisão emulada falha neste adaptador: `two_sum(16777216, 1)`, com as entradas lidas de um buffer, devolve o
+  erro 0 em vez de 1. O algoritmo não depende do hardware; o caminho até o Metal compila com as otimizações rápidas de
+  ponto flutuante e o otimizador troca `(a + b) − a` por `b` (redação corrigida em 2026-12-07, ver a entrada da correção).
 
 **Decidido** (R4 revisto): sai o `df64`; os índices absolutos da fase 6 vêm de aritmética inteira (células em potência de
 dois) e de âncoras de bloco perto da câmera (as páginas da sombra), sem depender da ordem das operações em ponto
@@ -207,3 +209,21 @@ flutuante. Escrito em `research.md`.
   do ramo fica entre 0 e ~0,3 ms, dentro do aquecimento: inconclusivo. A medida decide no fechamento (T064), com a máquina
   fria, ordens alternadas e as repetições presas a 60 Hz separadas. A cópia da partida fica para isso
   (`../clayflow-wt-43347f7c`); a da fase 2 foi removida.
+
+## 2026-12-07 — correção: por que a dupla precisão emulada saiu
+
+O usuário: "a implementação é algorítmica, não em hardware" — sobre o relato que dizia que ela "não funciona neste Mac".
+Ele tem razão: a frase estava errada.
+
+- A dupla precisão emulada (as somas exatas de Knuth e de Dekker) é um algoritmo e não depende do hardware. Ela só é
+  exata se as contas rodarem na ordem escrita. O WGSL não obriga o compilador a manter essa ordem, e aqui o caminho até
+  o Metal compila com as otimizações rápidas de ponto flutuante: o otimizador troca `(a + b) − a` por `b` e o termo do
+  erro some. A medida foi com as entradas lidas de um buffer, sem conta que o compilador pudesse adiantar.
+- Há truques para impedir a reescrita, mas cada backend e cada versão decide o que reescreve; nada garante o resultado
+  nas outras GPUs (a 4090 inclusive).
+- O que ficou no lugar também é algorítmico: a posição em duas partes. A parte grande é conta de inteiros, que nenhum
+  compilador reescreve.
+- O custo das âncoras de bloco: quando a câmera anda uns 4 km, a âncora troca e as páginas da sombra e o cache da luz
+  rebatida recomeçam. A T037 ganhou o caso da câmera cruzando a troca, para ver se aparece na imagem.
+- Corrigidos `research.md` (R4 e R7), `plan.md`, `tasks.md` (T016, T032, T035, T036 marcadas com o que foi feito, T037)
+  e esta página.
