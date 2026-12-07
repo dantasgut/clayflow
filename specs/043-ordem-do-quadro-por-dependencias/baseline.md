@@ -124,7 +124,9 @@ que a ordem de hoje grave ao contrário.
 
 São 75 pares de estágios em ordem trocada (a lista está em `reordered`, na fixture). Todos são de estágios sem
 dado em comum: a ordem de hoje respeita todas as 337 dependências, a das dependências também, e um par só troca de
-lugar quando nenhum caminho do grafo o liga. As duas ordens são válidas. Os grupos maiores:
+lugar quando nenhum caminho do grafo o liga. As duas ordens são válidas. (Com o desempate pela ordem de registro,
+adotado em 2026-12-07 na T063, sobram 16 pares: os emissores e a energia contra os solvers, o campo dos fluidos contra
+o céu, as tabelas do PBR contra a transformação e o pós contra o alcance dos froxels.) Os grupos maiores:
 
 - os solvers entre si (cada um nos corpos dele) e os emissores, que só leem os colisores;
 - a câmera, as matrizes de sombra e a transformação contra os estágios de geometria e o céu, que não as leem nas cenas

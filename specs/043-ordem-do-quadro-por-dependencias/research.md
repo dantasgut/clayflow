@@ -49,6 +49,11 @@ uma lista que o `ExecutionSystem` e o `FlowBinder` percorrem.
 **Racional**: o desempate pela fase mantém a ordem nova perto da de hoje (menos diferenças a justificar no SC-003) e
 torna o SC-005 (registro embaralhado) verdadeiro por construção.
 
+**Revisto em 2026-12-07** (T063): o desempate pelo nome mudou a sequência de estágios sem relação e deixou a luz
+rebatida média 1,3 ms mais cara na GPU (18,1 → 19,4 ms; pela ordem de registro, 18,06 ms; `checkpoints.md`). O
+usuário escolheu desempatar pela ordem de registro dentro do rótulo de fase. As dependências continuam vindo só do que
+cada estágio declara; o registro embaralhado dá os mesmos resultados, e o SC-005 foi reescrito para isso.
+
 **Alternativas**: níveis paralelos (todos os Flows de um nível "ao mesmo tempo") — o WebGPU grava num codificador só,
 não há ganho.
 

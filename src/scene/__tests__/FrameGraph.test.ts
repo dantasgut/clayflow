@@ -147,7 +147,7 @@ describe('buildFrameGraph (spec 043)', () => {
         // Act
         const graph = buildFrameGraph([post, sky, particles, forward]);
 
-        // Assert: `ceu` vem antes de `desenho` no desempate por nome; a cadeia é que o põe por último.
+        // Assert: `ceu` vem antes de `desenho` na entrada; a cadeia é que o põe por último.
         expect(types(graph.order)).toEqual(['desenho', 'particulas', 'ceu', 'pos']);
     });
 
@@ -162,7 +162,7 @@ describe('buildFrameGraph (spec 043)', () => {
         // Act
         const graph = buildFrameGraph([post, sky, glass, request, forward]);
 
-        // Assert: `avidro` venceria `pedido` no desempate por nome.
+        // Assert: `avidro` vem antes de `pedido` na entrada; o `after` do pedido é que o põe antes.
         expect(types(graph.order)).toEqual(['desenho', 'pedido', 'avidro', 'ceu', 'pos']);
     });
 
@@ -238,8 +238,8 @@ describe('buildFrameGraph (spec 043)', () => {
         // Act
         const graph = buildFrameGraph([compose, xpbd, lcp]);
 
-        // Assert
-        expect(types(graph.order)).toEqual(['solver[LCP]', 'solver[XPBD]', 'transform']);
+        // Assert: sem sequência entre os dois, a ordem de entrada.
+        expect(types(graph.order)).toEqual(['solver[XPBD]', 'solver[LCP]', 'transform']);
     });
 
     it('pede sequência entre um escritor do dado inteiro e um de parte dele', () => {
@@ -253,7 +253,7 @@ describe('buildFrameGraph (spec 043)', () => {
         expect(() => buildFrameGraph([whole, part])).toThrow(/sem dizer a sequência/);
     });
 
-    it('dá a mesma ordem para qualquer ordem de entrada', () => {
+    it('desempata pela fase e, dentro dela, pela ordem de entrada; a dependência vale para qualquer entrada', () => {
         // Arrange: uma dependência, e três estágios sem relação com ela nem entre si.
         const nodes = [
             node('b', 'forward', [read('A')]),
@@ -263,11 +263,23 @@ describe('buildFrameGraph (spec 043)', () => {
             node('solver', 'physics', [], 'B'),
             node('solver', 'physics', [], 'A'),
         ];
-        const expected = ['solver[A]', 'solver[B]', 'z', 'a', 'b', 'm'];
+        const phase = (name: string): number =>
+            ['z', 'solver[A]', 'solver[B]'].includes(name) ? 0 : name === 'm' ? 2 : 1;
 
-        // Act + Assert
+        // Act + Assert: a entrada dada.
+        expect(types(buildFrameGraph(nodes).order)).toEqual([
+            'z',
+            'solver[B]',
+            'solver[A]',
+            'a',
+            'b',
+            'm',
+        ]);
+        // Qualquer entrada: as fases em ordem e o escritor antes do leitor.
         for (const p of permutations(nodes)) {
-            expect(types(buildFrameGraph(p).order)).toEqual(expected);
+            const order = types(buildFrameGraph(p).order);
+            expect(order.map(phase)).toEqual([...order.map(phase)].sort((x, y) => x - y));
+            expect(order.indexOf('a')).toBeLessThan(order.indexOf('b'));
         }
     });
 

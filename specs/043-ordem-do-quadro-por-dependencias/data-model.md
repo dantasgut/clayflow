@@ -47,12 +47,12 @@ Regras:
 
 ## Grafo do quadro (`FrameGraph`)
 
-| Campo   | Tipo          | Descrição                                                           |
-| ------- | ------------- | ------------------------------------------------------------------- |
-| `nodes` | `FrameNode[]` | Os Flows prontos.                                                   |
-| `edges` | `FrameEdge[]` | As dependências.                                                    |
-| `order` | `FrameNode[]` | A ordem topológica com o desempate fixo (fase, `type`, `bodyType`). |
-| `epoch` | inteiro       | Sobe a cada vez que o grafo é refeito.                              |
+| Campo   | Tipo          | Descrição                                                                   |
+| ------- | ------------- | --------------------------------------------------------------------------- |
+| `nodes` | `FrameNode[]` | Os Flows prontos.                                                           |
+| `edges` | `FrameEdge[]` | As dependências.                                                            |
+| `order` | `FrameNode[]` | A ordem topológica; entre estágios sem relação, a fase e depois o registro. |
+| `epoch` | inteiro       | Sobe a cada vez que o grafo é refeito.                                      |
 
 Estados: refeito quando um Flow fica pronto, é suspenso ou sai. Não é refeito por quadro; `idle` é marca no nó.
 

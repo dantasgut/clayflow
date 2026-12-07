@@ -115,14 +115,13 @@ export function frameNodeName(node: FrameNode): string {
     return node.bodyType === undefined ? node.type : `${node.type}[${node.bodyType}]`;
 }
 
-/** O desempate fixo entre estágios sem relação: o rótulo de fase, o `type`, o `bodyType`. */
+/**
+ * O desempate entre estágios sem relação (spec 043): o rótulo de fase e, dentro dele, a ordem em que os nós chegam — a de
+ * registro (a ordenação é estável). Só decide entre estágios sem dado em comum, sem efeito no resultado; a sequência
+ * escrita nos registros dá à GPU uma ordem melhor que a do nome (a luz rebatida média 1,3 ms mais barata, 2026-12-07).
+ */
 function compareNodes(a: FrameNode, b: FrameNode): number {
-    const phase = PHASE_ORDER.indexOf(a.phase) - PHASE_ORDER.indexOf(b.phase);
-    if (phase !== 0) return phase;
-    if (a.type !== b.type) return a.type < b.type ? -1 : 1;
-    const ab = a.bodyType ?? '';
-    const bb = b.bodyType ?? '';
-    return ab === bb ? 0 : ab < bb ? -1 : 1;
+    return PHASE_ORDER.indexOf(a.phase) - PHASE_ORDER.indexOf(b.phase);
 }
 
 const writes = (a: FrameAccess): boolean => a.lag === 0 && a.access !== 'read';
@@ -273,7 +272,7 @@ export function buildFrameGraph(
     return { nodes, edges, order: orderOf(sorted, edges), missing };
 }
 
-/** A ordenação topológica (Kahn), tirando a cada passo o primeiro estágio livre pelo desempate fixo. */
+/** A ordenação topológica (Kahn), tirando a cada passo o primeiro estágio livre pelo desempate (fase, registro). */
 function orderOf(sorted: readonly FrameNode[], edges: readonly FrameEdge[]): FrameNode[] {
     const pending = new Map<FrameNode, number>(sorted.map((n) => [n, 0]));
     const next = new Map<FrameNode, FrameEdge[]>();

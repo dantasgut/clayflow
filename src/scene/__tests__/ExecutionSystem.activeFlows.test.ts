@@ -33,7 +33,7 @@ function tick(scene: ReturnType<typeof createScene>, n = 1): void {
 }
 
 describe('ExecutionSystem — Flows ativos por flowReady/flowSuspended', () => {
-    it('grava por fase na ordem da regra única (fase → prioridade decrescente → registro)', () => {
+    it('grava pela fase e, sem dependência entre eles, na ordem de registro — a prioridade não ordena (spec 043)', () => {
         const scene = createScene({ core: countingCore().core });
         const log: string[] = [];
         const add = (type: string, phase: 'physics' | 'forward', priority = 0) =>
@@ -43,7 +43,7 @@ describe('ExecutionSystem — Flows ativos por flowReady/flowSuspended', () => {
         add('P', 'physics');
         add('F-tie', 'forward', 0);
         tick(scene);
-        expect(log).toEqual(['P', 'F-high', 'F-low', 'F-tie']);
+        expect(log).toEqual(['P', 'F-low', 'F-high', 'F-tie']);
     });
 
     it('Flow pendente não grava; ao ficar pronto entra; suspenso sai', async () => {

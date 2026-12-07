@@ -261,15 +261,27 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         expect(diagnosis.fixed).toEqual([]);
     }, 180_000);
 
-    /** SC-005: registrados em três ordens embaralhadas, os estágios saem na mesma ordem de quadro (e de preparação). */
-    it('não depende da ordem de registro', async () => {
+    /**
+     * SC-005: registrados em três ordens embaralhadas, os mesmos estágios entram no quadro e cada um vem depois de tudo de
+     * que depende. A ordem entre estágios sem dado em comum segue o registro (o desempate), sem efeito no resultado.
+     */
+    it('não depende da ordem de registro no que importa: as dependências e os estágios', async () => {
         const saved = JSON.parse(readFileSync(DIAGNOSIS, 'utf8')) as Diagnosis;
         for (const seed of [1, 42, 2026]) {
-            const drawing = await diagnoseScene(drawingScene, seededPermutation(seed));
-            const physics = await diagnoseScene(physicsScene, seededPermutation(seed));
-            expect(drawing.order).toEqual({ drawingScene: saved.order.drawingScene });
-            expect(physics.order).toEqual({ physicsScene: saved.order.physicsScene });
-            expect([...drawing.rejected, ...physics.rejected]).toEqual([]);
+            for (const [name, scene] of [
+                ['drawingScene', drawingScene],
+                ['physicsScene', physicsScene],
+            ] as const) {
+                const d = await diagnoseScene(scene, seededPermutation(seed));
+                const order = d.order[name]!;
+                expect([...order].sort()).toEqual([...saved.order[name]!].sort());
+                for (const edge of d.edges) {
+                    const [from, rest] = edge.split(' → ') as [string, string];
+                    const to = rest.slice(0, rest.indexOf(':'));
+                    expect(order.indexOf(from), edge).toBeLessThan(order.indexOf(to));
+                }
+                expect(d.rejected).toEqual([]);
+            }
         }
     }, 600_000);
 });

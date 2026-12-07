@@ -313,8 +313,10 @@ motor já dá.
   onde a ordem nova diferir da antiga, cada diferença está listada com a razão.
 - **SC-004**: Cada erro de declaração (ciclo, dois escritores sem sequência, acesso não declarado, leitura sem
   escritor) é recusado com uma mensagem que nomeia os estágios e o dado, conferido por teste de cada caso.
-- **SC-005**: Registrar os estágios do motor em ordem embaralhada produz a mesma ordem de quadro e os mesmos
-  resultados.
+- **SC-005**: Registrar os estágios do motor em ordem embaralhada produz os mesmos resultados: os mesmos estágios no
+  quadro, cada um depois de tudo de que depende. A ordem entre estágios sem dado em comum segue o registro (revisto em
+  2026-12-07: o desempate pelo nome deixava a luz rebatida 1,3 ms mais cara na GPU; o usuário escolheu desempatar pela
+  ordem de registro).
 - **SC-006**: Nenhum estágio guarda o quadro anterior por cópia feita por ele mesmo.
 - **SC-007**: O tempo de processador por quadro da gravação do quadro não aumenta em relação ao de antes, nas cenas de
   medição; a ordem não é recalculada em quadro nenhum em que nada entrou ou saiu.

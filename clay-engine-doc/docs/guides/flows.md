@@ -487,8 +487,10 @@ app.flows.unregister(reg);                                                      
 ## A ordem do quadro (spec 043)
 
 A ordem sai do que cada estágio lê e escreve: quem escreve um dado vem antes de quem o lê no mesmo quadro. Não há
-número de prioridade nem posição de registro. A fase (`physics`, `transform`, `shadow`, `forward`, `post`, `ui`) é
-rótulo: agrupa a medição (`gpuFrameTimed.phasesMs`) e desempata estágios sem relação.
+número de prioridade, e a posição de registro não cria dependência. A fase (`physics`, `transform`, `shadow`,
+`forward`, `post`, `ui`) é rótulo: agrupa a medição (`gpuFrameTimed.phasesMs`) e desempata estágios sem relação;
+dentro da mesma fase, estágios sem dado em comum seguem a ordem de registro (sem efeito no resultado; a sequência dos
+registros padrão é a que rende melhor na GPU).
 
 O que o estágio lê e escreve vem de três fontes, nesta ordem de precedência:
 
