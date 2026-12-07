@@ -103,14 +103,14 @@ explicada).
 
 ## Phase 5: US1 — os leitores restantes (Priority: P1)
 
-- [ ] T026 [P] [US1] A estrutura de raios no referencial relativo (`ray_instances.wgsl`, `ray_reduce.wgsl`,
+- [x] T026 [P] [US1] A estrutura de raios no referencial relativo (`ray_instances.wgsl`, `ray_reduce.wgsl`,
       `ray_morton.wgsl`, `ray_scene.wgsl`); o viés dos raios pela distância à câmera
-- [ ] T027 [P] [US1] A refração e as cáusticas (registros de raios em `refraction/schemas.ts`, `caustics/schemas.ts` e os
+- [x] T027 [P] [US1] A refração e as cáusticas (registros de raios em `refraction/schemas.ts`, `caustics/schemas.ts` e os
       programas)
-- [ ] T028 [P] [US1] As partículas e as superfícies dos corpos moles no desenho (`soft_vertex_write.wgsl`, sprites)
-- [ ] T029 [P] [US1] A névoa em froxels, a sombra de área, a perspectiva aérea, o pós e o resolvedor temporal
-- [ ] T030 [GPU] [US1] Smokes `rayScene`, `refraction` (`sphere`), `particles`, `clouds` (névoa, em grupos)
-- [ ] T031 Ponto de controle da fase 5 em `checkpoints.md`; registro e envio
+- [x] T028 [P] [US1] As partículas e as superfícies dos corpos moles no desenho (`soft_vertex_write.wgsl`, sprites)
+- [x] T029 [P] [US1] A névoa em froxels, a sombra de área, a perspectiva aérea, o pós e o resolvedor temporal
+- [x] T030 [GPU] [US1] Smokes `rayScene`, `refraction` (`sphere`), `particles`, `clouds` (névoa, em grupos)
+- [x] T031 Ponto de controle da fase 5 em `checkpoints.md`; registro e envio
 
 ---
 

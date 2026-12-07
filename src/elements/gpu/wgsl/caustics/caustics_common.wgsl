@@ -62,6 +62,16 @@ fn caustics_probe_next(slot: u32, level: u32) -> u32 {
     return level * n + (slot - level * n + 1u) % n;
 }
 
+/**
+ * A posição absoluta da câmera ativa (o referencial do quadro, spec 044): a âncora das células fica no mundo absoluto
+ * — os pontos chegam relativos à câmera, e a âncora que andasse com ela recomeçaria o hash. Provisório até os índices
+ * inteiros da fase 6.
+ */
+fn caustics_frame_offset() -> vec3f {
+    let r = frame_reference[0];
+    return block_absolute(r.block.xyz, r.origin.xyz);
+}
+
 /** Lado das células do nível `level` (m). */
 fn caustics_cell_size(level: u32) -> f32 {
     return caustics.extra.x * f32(1u << level);

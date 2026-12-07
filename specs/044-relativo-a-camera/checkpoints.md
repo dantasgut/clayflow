@@ -154,3 +154,18 @@ dois) e de âncoras de bloco perto da câmera (as páginas da sombra), sem depen
 flutuante. Escrito em `research.md`.
 
 **A seguir**: fase 5 (os leitores restantes), 6 (os índices absolutos), 7 (a física com âncora).
+
+## 2026-12-07 — fase 5: os leitores restantes
+
+**Feito**
+
+- As cáusticas: a âncora das células do hash fica no mundo absoluto (o centro dos alvos, que chega relativo à câmera,
+  somado à posição absoluta dela; o ponto do depósito e da leitura idem). Sem isso a âncora andaria com a câmera e
+  recomeçaria o hash a cada 4 m. Provisório em f32 até a fase 6 (o cabeçalho do hash não tem lugar para o bloco).
+- Conferido sem mudança: o viés dos raios `length(p) · 1e-4` já é a distância à câmera; a névoa em froxels, a sombra de
+  área, a perspectiva aérea e o temporal já trabalham no referencial da câmera; os corpos moles e as partículas difusas
+  desenham pela matriz identidade com bloco 0.
+
+**Medido**: `caustics` e `fluidSurface` passam; os da fase 4 seguem valendo.
+
+**A seguir**: fase 6, os índices absolutos (inteiros e âncoras, R4 revisto).

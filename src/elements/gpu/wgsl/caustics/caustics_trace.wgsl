@@ -348,7 +348,7 @@ fn caustics_segments_build(targets: u32, directional_lights: u32) {
     // recomeça o hash — a luz que chega pela água some por quadros e a sombra junto às paredes pisca.
     let held = bitcast<vec3f>(vec3u(atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR]),
         atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR + 1u]), atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR + 2u])));
-    let center = select(held, 0.5 * (lo + hi), targets > 0u);
+    let center = select(held, 0.5 * (lo + hi) + caustics_frame_offset(), targets > 0u);
     var anchor = held;
     if (any(abs(center - held) > CAUSTICS_ANCHOR_REACH)) { anchor = floor(center * 2.0 + 0.5) * 0.5; }
     caustics_targets[CAUSTICS_TARGET_ANCHOR] = anchor.x;
@@ -587,7 +587,7 @@ fn caustics_splat(p: vec3f, n: vec3f, e1in: vec3f, e2in: vec3f, rgb: vec3f, blur
     let nu = u32(clamp(ceil(la / cell), 1.0, f32(CAUSTICS_SPLAT_TAPS)));
     let nv = u32(clamp(ceil(lb / cell), 1.0, f32(CAUSTICS_SPLAT_TAPS)));
     let share = rgb / f32(nu * nv);
-    let q = p - caustics_target_anchor();
+    let q = p + caustics_frame_offset() - caustics_target_anchor();
     for (var i = 0u; i < CAUSTICS_SPLAT_TAPS; i++) {
         if (i >= nu) { break; }
         for (var j = 0u; j < CAUSTICS_SPLAT_TAPS; j++) {
