@@ -16,6 +16,10 @@
 //       domínio das partículas).
 //   (7) `ruido`: uma placa com o ruído fBm periódico (16 m) pela posição de mundo, na origem, a 10^6 m e a 10^7 m —
 //       deslocamentos múltiplos do período: a mesma imagem (US5, o ruído dos materiais pela célula exata da rede).
+//   (9) `nevoa`: um volume de névoa com a densidade por grafo — o ruído fBm periódico (16 m) pela posição de mundo — na
+//       origem, a 10^6 m e a 10^7 m: a mesma imagem (a função de densidade recebe a posição em duas partes).
+//  (10) `campo`: as esferas da `trajetoria` dentro de um vórtice (campo de força com centro), na origem, a 10^6 m e a
+//       10^7 m: as poses contra as da origem (os campos recebem a posição em duas partes).
 //   (6) `viagem`: a câmera percorre 6 km parando em estações iguais, com a sombra virtual e a luz rebatida, a partir da
 //       origem e a partir de 10^7 m; cada estação de uma contra a mesma da outra (US5: as páginas da sombra e as células
 //       da luz rebatida pela conta inteira exata, sem troca de âncora no caminho).
@@ -28,7 +32,9 @@ import {
     Camera,
     createScene,
     DirectionalLight,
+    FogVolume,
     GlobalIllumination,
+    graphArgument,
     FluidBody,
     GravityField,
     MaterialFunction,
@@ -40,6 +46,7 @@ import {
     SphereGeometry,
     StandardMaterial,
     Transform,
+    VortexField,
 } from 'clayflow/web';
 import { diff } from './support/images';
 
@@ -400,6 +407,21 @@ function noiseMaterial(): MaterialFunction {
     });
 }
 
+/** O desvio-padrão do vermelho no meio da imagem (níveis): 0 numa imagem lisa ou vazia. */
+function spreadOf(img: ImageData): number {
+    let sum = 0;
+    let sq = 0;
+    let n = 0;
+    for (let y = 60; y < 130; y++)
+        for (let x = 40; x < 216; x++) {
+            const v = img.data[(y * WIDTH + x) * 4]!;
+            sum += v;
+            sq += v * v;
+            n++;
+        }
+    return Math.sqrt(Math.max(sq / n - (sum / n) ** 2, 0));
+}
+
 async function noiseAt(offset: Vec3): Promise<ImageData> {
     const { app, canvas } = await makeApp(`ruido ${offset[0]}`);
     camera(app, add(offset, [0, 3, 6]), Transform.lookRotation([0, 3, 6], [0, 0, 0]));
@@ -417,10 +439,13 @@ async function noiseAt(offset: Vec3): Promise<ImageData> {
     app.world.insert(plane);
     // O material por grafo compila fora do quadro: quadros com espera até ele entrar (o primeiro app compila; os
     // seguintes acham o pipeline pronto).
+    await app.whenReady({ timeoutMs: 60_000 });
     for (let i = 0; i < 60; i++) {
         app.step(1 / 60);
         await new Promise((r) => setTimeout(r, 5));
     }
+    // O canvas só vale até a página ceder a vez: um quadro e a captura no mesmo instante.
+    app.step(1 / 60);
     const img = capture(canvas);
     close(app, canvas);
     return img;
@@ -428,6 +453,9 @@ async function noiseAt(offset: Vec3): Promise<ImageData> {
 
 async function caseNoise(failures: string[]): Promise<void> {
     const origin = await noiseAt([0, 0, 0]);
+    const contrast = spreadOf(origin);
+    log(`ruído na origem: desvio do brilho ${contrast.toFixed(1)} níveis`);
+    if (contrast < 4) failures.push(`ruído: o padrão não aparece (desvio ${contrast.toFixed(1)})`);
     // Múltiplos de 16 m em x e z (976 e 9766 blocos de 1024 m).
     for (const blocks of [976, 9766]) {
         const far = await noiseAt([blocks * BLOCK, 0, blocks * BLOCK]);
@@ -438,6 +466,74 @@ async function caseNoise(failures: string[]): Promise<void> {
         );
         if (n > PIXEL_FRACTION * WIDTH * HEIGHT)
             failures.push(`ruído a ${blocks * BLOCK} m: ${n} pixels`);
+    }
+}
+
+// ── (9) névoa ───────────────────────────────────────────────────────────────
+
+async function fogAt(offset: Vec3): Promise<ImageData> {
+    const { app, canvas } = await makeApp(`nevoa ${offset[0]}`);
+    camera(app, add(offset, [0, 3, 9]), Transform.lookRotation([0, 3, 9], [0, 1, 0]));
+    app.world.insert(
+        new DirectionalLight({
+            direction: [-0.4, -1, 0.6, 0],
+            color: [1, 1, 1, 1],
+            intensity: 3,
+        }),
+    );
+    solid(app, new PlaneGeometry({ size: [30, 30] }), [0.25, 0.25, 0.3], add(offset, [0, -0.5, 0]));
+    // A densidade relativa: o fBm periódico pela posição de mundo (o negativo vale 0: a névoa em tufos).
+    app.world.insert(
+        new FogVolume({
+            shape: { box: [12, 4, 12] },
+            center: add(offset, [0, 1.5, 0]),
+            density: {
+                graph: new NodeGraph({
+                    nodes: {
+                        p: graphArgument('p'),
+                        n: nodes.noise.fbm3.with({
+                            scale: 2,
+                            period: 32,
+                            octaves: 3,
+                            lacunarity: 2,
+                            gain: 0.5,
+                        }),
+                    },
+                    links: [['p.value', 'n.p']],
+                    output: 'n.value',
+                }),
+            },
+            extinction: 1.5,
+            albedo: [0.9, 0.9, 0.9],
+        }),
+    );
+    await app.whenReady({ timeoutMs: 60_000 });
+    for (let i = 0; i < 90; i++) {
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 5));
+    }
+    // O canvas só vale até a página ceder a vez: um quadro e a captura no mesmo instante.
+    app.step(1 / 60);
+    const img = capture(canvas);
+    close(app, canvas);
+    return img;
+}
+
+async function caseFog(failures: string[]): Promise<void> {
+    const origin = await fogAt([0, 0, 0]);
+    // Sem a névoa, o chão liso: a névoa tem de aparecer na imagem (o desvio dos pixels do meio).
+    const spread = spreadOf(origin);
+    log(`névoa na origem: desvio do brilho no meio da imagem ${spread.toFixed(1)} níveis`);
+    if (spread < 4) failures.push(`névoa: os tufos não aparecem (desvio ${spread.toFixed(1)})`);
+    for (const blocks of [976, 9766]) {
+        const far = await fogAt([blocks * BLOCK, 0, blocks * BLOCK]);
+        const d = diff(origin, far);
+        const k = farPixels(origin, far);
+        log(
+            `névoa a ${blocks * BLOCK} m: ${k} pixels além da tolerância (${d.pixels} diferentes, máx. ${d.max})`,
+        );
+        if (k > PIXEL_FRACTION * WIDTH * HEIGHT)
+            failures.push(`névoa a ${blocks * BLOCK} m: ${k} pixels`);
     }
 }
 
@@ -568,9 +664,19 @@ async function caseDepth(failures: string[]): Promise<void> {
 
 // ── (5) trajetória ──────────────────────────────────────────────────────────
 
-async function dropAt(offset: Vec3): Promise<number[][]> {
+async function dropAt(offset: Vec3, vortex = false): Promise<number[][]> {
     const { app, canvas } = await makeApp(`trajetoria ${offset[0]}`);
     app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    // O campo de força com posição (spec 044): o centro do vórtice em duas partes, a distância pela diferença exata.
+    if (vortex)
+        app.world.insert(
+            new VortexField({
+                axis: [0, 1, 0, 0],
+                center: [...add(offset, [0.3, 1, -0.2]), 1],
+                magnitude: 6,
+                falloff: 0.3,
+            }),
+        );
     app.world.insert(
         new RigidBody({
             shape: 'box',
@@ -614,14 +720,32 @@ async function caseTrajectory(failures: string[]): Promise<void> {
     }
 }
 
+async function caseField(failures: string[]): Promise<void> {
+    const a = await dropAt([0, 0, 0], true);
+    const still = await dropAt([0, 0, 0]);
+    const gap = (p: number[][], q: number[][]): number =>
+        Math.max(...p.map((v, i) => Math.hypot(...v.map((c, k) => c - q[i]![k]!))));
+    const push = gap(a, still);
+    log(`campo: o vórtice desloca as esferas ${push.toFixed(3)} m em 1,5 s`);
+    if (!(push > 0.05)) failures.push(`campo: o vórtice não age (${push.toExponential(2)} m)`);
+    for (const d of [1e6, 1e7]) {
+        const g = gap(a, await dropAt([d, 0, -d], true));
+        log(`campo a ${d.toExponential(0)} m: ${g.toExponential(2)} m da origem`);
+        if (!(g <= TRAJECTORY_M))
+            failures.push(`campo a ${d.toExponential(0)} m: ${g.toExponential(2)} m`);
+    }
+}
+
 const CASES: Record<string, (failures: string[]) => Promise<void>> = {
     imagem: caseImage,
     tremor: caseJitter,
     travessia: caseCrossing,
     profundidade: caseDepth,
     trajetoria: caseTrajectory,
+    campo: caseField,
     viagem: caseTravel,
     ruido: caseNoise,
+    nevoa: caseFog,
     fluido: caseFluid,
 };
 

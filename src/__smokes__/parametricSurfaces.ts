@@ -661,9 +661,11 @@ const CASES: Record<string, Case> = {
         const raw = await readBuffer(app, spec, 'emitter');
         app.dispose();
         const emitted: [number, number, number][] = [];
-        for (let i = 0; i < raw.length / 16; i++)
-            if (raw[i * 16 + 9]! > 0)
-                emitted.push([raw[i * 16]!, raw[i * 16 + 1]!, raw[i * 16 + 2]!]);
+        // O registro da partícula (spec 044: com o bloco no fim; a cena fica no bloco 0).
+        const stride = clayflow.ComputeParticleEmitter.schema.stride / 4;
+        for (let i = 0; i < raw.length / stride; i++)
+            if (raw[i * stride + 9]! > 0)
+                emitted.push([raw[i * stride]!, raw[i * stride + 1]!, raw[i * stride + 2]!]);
         for (const [name, pts, radius] of [
             ['XPBD', xpbd, 0.05],
             ['FEM', fem, 0.05],

@@ -117,7 +117,7 @@ fn sph_forces_main(
     // Campos (spec 009): termo à parte, só quando não são zero — sem campos, a mesma trajetória bit a bit.
     let body = FieldBody(sph_params.inv_particle_mass, sph_params.field_density, mass / sph_params.rest_density, 0.0);
     // Os campos de força no mundo (spec 044): a posição absoluta pela âncora do domínio.
-    let field = field_accel(block_absolute(sph_params.anchor.xyz, xi), vi, time_substep(sph_params.iteration, sph_params.substeps), body);
+    let field = field_accel(WorldPoint(sph_params.anchor.xyz, xi), vi, time_substep(sph_params.iteration, sph_params.substeps), body);
     if (any(field != vec3f(0.0))) { accel += field; }
 
     particles[i].force = vec4f(accel, 0.0);

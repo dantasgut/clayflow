@@ -634,7 +634,7 @@ async function noise(): Promise<void> {
         shape: { box: ROOM_FOG.size },
         center: ROOM_FOG.center,
         density: {
-            code: 'fn density_fn(p: vec3f, time: f32, data: DensityFnParams) -> f32 { return 0.6 + 0.4 * sin(p.x * data.k) * sin(p.z * data.k + 0.7) * cos(p.y * data.k); }',
+            code: 'fn density_fn(w: WorldPoint, time: f32, data: DensityFnParams) -> f32 { let p = world_point_value(w); return 0.6 + 0.4 * sin(p.x * data.k) * sin(p.z * data.k + 0.7) * cos(p.y * data.k); }',
             params: { k: 'f32' },
             values: { k: 4 },
         },

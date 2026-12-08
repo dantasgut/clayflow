@@ -28,6 +28,8 @@ export interface FieldRecordValues {
     readonly a: readonly number[];
     readonly b: readonly number[];
     readonly s: readonly number[];
+    /** O bloco da posição do campo (spec 044), quando ele tem uma (a parte local vai em `a` ou `b`). */
+    readonly block?: readonly number[];
 }
 
 /** Vetor de 4 componentes (as ausentes valem 0). */
@@ -73,6 +75,7 @@ export abstract class ForceField<TData extends object = Record<string, unknown>>
             a: { enumerable: true, get: () => vec4(record().a) },
             b: { enumerable: true, get: () => vec4(record().b) },
             s: { enumerable: true, get: () => vec4(record().s) },
+            block: { enumerable: true, get: () => vec4(record().block ?? []) },
             kind: { enumerable: true, get: () => record().kind },
         });
     }

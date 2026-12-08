@@ -117,13 +117,25 @@ function inputsOf(node: ResolvedNode): readonly string[] {
 
 const isPointInput = (t: SetType | SetPointInput): t is SetPointInput => 'kind' in t;
 
+/** Uma conversão implícita por função de um módulo WGSL (`declareConversion`). */
+interface Conversion {
+    readonly fn: string;
+    readonly module: WgslModule;
+}
+
+const CONVERSIONS = new Map<string, Conversion>();
+
 /**
- * Conversões implícitas declaradas: escalar → vetor do mesmo tipo de componente (repetido); a posição de mundo em duas
- * partes (spec 044, `WorldPoint`) → a posição absoluta em f32, e um `vec3f` → a posição no bloco 0.
+ * Declara uma conversão implícita entre dois tipos de porta: uma saída `from` ligada a uma entrada `to` passa pela
+ * função `fn` do módulo `module`, que entra nos módulos do grafo que a usa (`modules()`). Quem define o tipo declara
+ * as conversões dele (a posição de mundo em duas partes, spec 044: `WorldPoint` ↔ `vec3f`).
  */
+export function declareConversion(from: string, to: string, fn: string, module: WgslModule): void {
+    CONVERSIONS.set(`${from}>${to}`, { fn, module });
+}
+
+/** Conversões implícitas de construtor: escalar → vetor do mesmo tipo de componente (repetido). */
 const SPLAT: Readonly<Record<string, string>> = {
-    'WorldPoint>vec3f': 'world_point_value',
-    'vec3f>WorldPoint': 'world_point_of',
     'f32>vec2f': 'vec2f',
     'f32>vec3f': 'vec3f',
     'f32>vec4f': 'vec4f',
@@ -152,6 +164,8 @@ export class NodeGraph {
     readonly #resolved = new Map<string, ResolvedNode>();
     /** Entrada (`nó.porta`) → origem (`nó.porta`). */
     readonly #sources = new Map<string, string>();
+    /** Os módulos das conversões declaradas que a última compilação usou (`declareConversion`). */
+    readonly #converted = new Set<WgslModule>();
 
     /** Nós com os sub-grafos de conjunto expandidos (`uso_nó`). */
     readonly flatNodes: Readonly<Record<string, FlatNode>>;
@@ -363,6 +377,7 @@ export class NodeGraph {
             const code = this.#resolved.get(id)!.definition?.code;
             if (code !== undefined && !out.includes(code)) out.push(code);
         }
+        for (const m of this.#converted) if (!out.includes(m)) out.push(m);
         return out;
     }
 
@@ -383,6 +398,7 @@ export class NodeGraph {
                 [point.name],
             );
         }
+        this.#converted.clear();
         const sig = point.required;
         const argTypes = new Map<string, string>();
         const names =
@@ -424,6 +440,11 @@ export class NodeGraph {
             if (from === target) return valueOf(ref);
             const splat = SPLAT[`${from}>${target}`];
             if (splat !== undefined) return `${splat}(${valueOf(ref)})`;
+            const declared = CONVERSIONS.get(`${from}>${target}`);
+            if (declared !== undefined) {
+                this.#converted.add(declared.module);
+                return `${declared.fn}(${valueOf(ref)})`;
+            }
             throw new NodeGraphError(
                 'type-mismatch',
                 `NodeGraph: '${ref}' (${from}) não liga em '${where}' (${target})`,

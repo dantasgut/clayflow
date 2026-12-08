@@ -82,7 +82,9 @@ export function sunVolumeNode(m: CloudModel, grid: SunVolumeGrid, g: Vec3): Vec3
     const z = grid.offset[1] + g[2] * grid.cell;
     const alt = m.base + g[1] * grid.spacing;
     const R = m.groundRadius;
-    return [x, alt - (x * x + z * z) / (2 * (R + alt)), z];
+    const cx = x - (m.center?.[0] ?? 0);
+    const cz = z - (m.center?.[1] ?? 0);
+    return [x, alt - (cx * cx + cz * cz) / (2 * (R + alt)), z];
 }
 
 /** As coordenadas contínuas de nó de um ponto (x, z no plano; y pela altitude na casca). */

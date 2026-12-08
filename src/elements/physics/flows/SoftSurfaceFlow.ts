@@ -1,6 +1,5 @@
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { Transform } from '../../scene/Transform';
-import { splitPosition } from '../../../scene/descriptors/blockPosition';
 import { sourceOfDescriptor } from '../../../scene/consumers/strategies/sourceOfDescriptor';
 import { Geometry } from '../../geometry/Geometry';
 import { MPMSoftSchema } from '../../../elements/physics/bodies/schemas/MPMSoftSchema';
@@ -97,8 +96,6 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
     /** Triângulos de cada corpo com normais de face no trabalho (o tamanho do descritor dele). */
     private readonly faceCounts = new Map<EntityId, number>();
     private order: Surface[] = [];
-    /** O `Transform` de cada entidade com superfície (spec 044: os vértices relativos a ele). */
-    private readonly transforms = new Map<EntityId, Transform>();
     private paramsDirty = false;
 
     constructor(ctx: FlowContext) {
@@ -147,7 +144,8 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
                 slotLost: 'ignore',
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
-                poolReallocated: 'ignore',
+                // Os slots das matrizes de mundo podem mudar com o pool: os parâmetros são regravados.
+                poolReallocated: { to: 'idle', run: () => void (this.paramsDirty = true) },
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
@@ -203,8 +201,6 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
             if (entry === undefined || this.surfaces.has(id)) continue;
             const body = entry.get(SoftBody);
             const geometry = entry.get(SurfaceGeometry);
-            const transform = entry.resources.find((r): r is Transform => r instanceof Transform);
-            if (transform !== undefined) this.transforms.set(id, transform);
             const particles = this.poolOf(body);
             if (particles === undefined) continue;
             this.faceCounts.set(id, geometry.triangleCount);
@@ -305,20 +301,13 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
                 blockOffsetVec4: schema.fields.has('block')
                     ? schema.offsetOf('block') / 16
                     : NONE.value,
-                // Os vértices relativos ao `Transform` da entidade (spec 044), em duas partes.
-                ...this.anchorOf(surface.entity),
+                // A matriz de mundo da entidade (spec 044): os vértices saem no espaço do objeto dela.
+                transformSlot:
+                    this.resources.poolSlotOf(Transform.worldSchema.name, surface.entity)
+                    ?? NONE.value,
             });
         });
         this.params.flush(this.order.length);
-    }
-
-    /** A posição do `Transform` da entidade em duas partes (spec 044); sem ele, a origem. */
-    private anchorOf(entity: EntityId): { block: number[]; origin: number[] } {
-        const transform = this.transforms.get(entity);
-        const origin = [0, 0, 0, 0];
-        const block = [0, 0, 0, 0];
-        if (transform !== undefined) splitPosition(transform.data.position, origin, block);
-        return { block, origin };
     }
 
     /** Buffer alocado pela C2 para o descritor da geometria. */

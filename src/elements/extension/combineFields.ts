@@ -29,7 +29,7 @@ export function combineFieldFunctions(
             'fn field_finite(f: vec3f) -> vec3f {',
             '    return select(vec3f(0.0), f, finite3(f));',
             '}',
-            'fn field_accel(x: vec3f, v: vec3f, time: f32, body: FieldBody) -> vec3f {',
+            'fn field_accel(x: WorldPoint, v: vec3f, time: f32, body: FieldBody) -> vec3f {',
             '    var a = field_builtin(x, v, time, body);',
             ...terms,
             '    return a;',

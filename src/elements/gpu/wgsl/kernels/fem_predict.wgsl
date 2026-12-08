@@ -24,7 +24,7 @@ fn fem_predict_main(
     // Campos (spec 009): termo à parte, só quando não são zero — sem campos, a mesma trajetória bit a bit.
     let body = FieldBody(inv_mass, fem_params.field_density, 0.0, 0.0);
     // Os campos de força no mundo (spec 044): a posição absoluta pela âncora do domínio.
-    let field = field_accel(block_absolute(fem_params.anchor.xyz, pos), nodes[i].vel.xyz, time_substep(fem_params.iteration, fem_params.substeps), body);
+    let field = field_accel(WorldPoint(fem_params.anchor.xyz, pos), nodes[i].vel.xyz, time_substep(fem_params.iteration, fem_params.substeps), body);
     if (any(field != vec3f(0.0))) { vel += field * dt; }
 
     nodes[i].vel  = vec4f(vel, nodes[i].vel.w);

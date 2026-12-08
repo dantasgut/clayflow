@@ -1,5 +1,6 @@
 import type { CompositeFunction } from '../../scene/contracts/ExtensionFunction';
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
+import { worldPoint } from '../gpu/shaders/math';
 
 const composed = new Map<string, WgslModule>();
 
@@ -10,10 +11,10 @@ export function composeDensityFunctions(functions: readonly CompositeFunction[])
     if (m === undefined) {
         m = wgslModule({
             name: `fog_density_at_${functions.map((f) => f.module.name).join('_')}`,
-            requires: functions.map((f) => f.module),
+            requires: [worldPoint, ...functions.map((f) => f.module)],
             source: [
                 '// Funções de densidade dos volumes (gerado; spec 033, R12).',
-                'fn fog_density_at(index: u32, p: vec3f, time: f32, slot: u32) -> f32 {',
+                'fn fog_density_at(index: u32, p: WorldPoint, time: f32, slot: u32) -> f32 {',
                 '    switch (index) {',
                 ...functions.map(
                     (f, k) =>

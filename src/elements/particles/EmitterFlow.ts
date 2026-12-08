@@ -1,7 +1,8 @@
 import { sourceOfDescriptor } from '../../scene/consumers/strategies/sourceOfDescriptor';
 import { SurfaceCollider } from '../physics/colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../scene/flows/frameAccess';
-import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
+import { NONE, WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
+import { Transform } from '../scene/Transform';
 import type { Frame } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
@@ -496,6 +497,9 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     shape_kind: shape.kind,
                     base_step: base.step,
                     base_acc: base.acc,
+                    // A matriz de mundo da entidade (spec 044): as partículas nascem por ela.
+                    transform_slot:
+                        this.resources.poolSlotOf(Transform.worldSchema.name, st.id) ?? NONE.value,
                     shape_a: [...shape.a, 0],
                     shape_b: [...shape.b, 0],
                     shape_s: [...shape.s, 0, 0],

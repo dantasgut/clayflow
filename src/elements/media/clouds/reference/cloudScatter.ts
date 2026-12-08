@@ -9,6 +9,7 @@ import {
     drainePhase,
     jdePhase,
     altitude,
+    fromPlanet,
     cloudDensity,
     shellSegments,
     sphereSpan,
@@ -236,7 +237,8 @@ export function scatterWalk(
     };
     for (let s = 0; s < steps; s++) {
         const alt = altitude(m, x);
-        const up: Vec3 = [x[0] / (R + alt), (x[1] + R) / (R + alt), x[2] / (R + alt)];
+        const pc = fromPlanet(m, x);
+        const up: Vec3 = [pc[0] / (R + alt), pc[1] / (R + alt), pc[2] / (R + alt)];
         const rising = up[0] * d[0] + up[1] * d[1] + up[2] * d[2];
         if (alt >= m.top) {
             if (rising >= 0) {
@@ -307,7 +309,9 @@ export function scatterProbePosition(
     const z = g.center[1] + g.x0 * Math.sinh(g.reach * az);
     const alt = m.base + ((j + 0.5) / g.size[1]) * (m.top - m.base);
     const R = m.groundRadius;
-    const y = Math.sqrt(Math.max(0, (R + alt) ** 2 - x * x - z * z)) - R;
+    const cx = x - (m.center?.[0] ?? 0);
+    const cz = z - (m.center?.[1] ?? 0);
+    const y = Math.sqrt(Math.max(0, (R + alt) ** 2 - cx * cx - cz * cz)) - R;
     return [x, y, z];
 }
 

@@ -1,5 +1,5 @@
-// Nuvens volumétricas (spec 041): a casca entre a base e o topo da camada sobre o planeta do `Sky` (centro em
-// (0, −R, 0), R = raio do chão da cena em metros), a altitude e a fração de altura de um ponto, o remapeamento e o
+// Nuvens volumétricas (spec 041): a casca entre a base e o topo da camada sobre o planeta do `Sky` (o centro debaixo da
+// câmera, a R do chão — spec 044, como no céu; R = raio do chão da cena em metros), a altitude e a fração de altura de um ponto, o remapeamento e o
 // perfil de altura por tipo (R5). Espelho de `elements/media/clouds/reference/cloudModel.ts`.
 // Requer: clouds.
 
@@ -13,10 +13,10 @@ fn cloud_remap(v: f32, l0: f32, h0: f32, l1: f32, h1: f32) -> f32 {
 
 /**
  * O ponto `p` do referencial das nuvens (a câmera no centro na horizontal, spec 044) a partir do centro do planeta, que
- * fica em `(0, −R, 0)` do mundo.
+ * fica debaixo da câmera, a `R` do chão: a casca e o horizonte são os mesmos a qualquer distância da origem do mundo.
  */
 fn cloud_planet(p: vec3f) -> vec3f {
-    return vec3f(p.x + clouds.planet.x, p.y + clouds.shell.x, p.z + clouds.planet.z);
+    return vec3f(p.x, p.y + clouds.shell.x, p.z);
 }
 
 /** Altitude (m acima do chão da cena) do ponto `p`. */

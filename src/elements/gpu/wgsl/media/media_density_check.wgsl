@@ -5,5 +5,5 @@
 @compute @workgroup_size(1)
 fn fog_density_check_main() {
     let p = fog_density_check_out[0].xyz;
-    fog_density_check_out[1] = vec4f(density_fn(p, fog_density_check_out[0].w, density_fn_params(0u)));
+    fog_density_check_out[1] = vec4f(density_fn(world_point_of(p), fog_density_check_out[0].w, density_fn_params(0u)));
 }

@@ -1,3 +1,4 @@
+import { declareConversion } from '../../../scene/graph/NodeGraph';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import quatSource from '../wgsl/math/quat.wgsl?raw';
 import mediumPhaseSource from '../wgsl/media/medium_phase.wgsl?raw';
@@ -159,6 +160,10 @@ export const worldPoint = wgslModule({
     source: worldPointSource,
     requires: [positionBlock, wideInt],
 });
+// As conversões implícitas da posição em duas partes nos grafos: ligada a um `vec3f`, a posição em f32; um `vec3f`
+// ligado a ela, o bloco 0.
+declareConversion('WorldPoint', 'vec3f', 'world_point_value', worldPoint);
+declareConversion('vec3f', 'WorldPoint', 'world_point_of', worldPoint);
 
 /** Funções de distância com sinal (esfera, caixa, plano) e gradientes. */
 export const sdf = wgslModule({ name: 'sdf', source: sdfSource });

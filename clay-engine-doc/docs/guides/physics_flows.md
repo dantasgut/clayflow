@@ -266,7 +266,7 @@ app.world.insert(
         params: { radius: 'f32', k: 'f32' },
         values: { radius: 1, k: 6 },
         code: /* wgsl */ `
-fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f {
+fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p);
     let d = vec3f(x.x, 0.0, x.z);
     let r = max(length(d), 1e-4);
     return -d / r * (r - data.radius) * data.k;   // atrai para um anel

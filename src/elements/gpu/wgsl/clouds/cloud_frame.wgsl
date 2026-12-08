@@ -60,6 +60,12 @@ fn cloud_frame_main() {
         cloud_frame_wrap(cloud_frame_wrap(c.anvil.y * t, shape_period) - es.y, shape_period),
     );
     c.coverageMap = vec4f(local, c.coverageMap.z, t);
+    // A câmera no referencial do vento em duas partes exatas: a posição dela menos o deslocamento do vento, em ponto
+    // fixo, dividida em células de um bloco.
+    let wx = wi_cell(wi_sub(ex, wi_fixed(drift.x, WI_FRAC)), BLOCK_SIZE);
+    let wz = wi_cell(wi_sub(ez, wi_fixed(drift.y, WI_FRAC)), BLOCK_SIZE);
+    c.eyeCell = vec4i(wx.index, wz.index, 0, 0);
+    c.eyeRest = vec4f(wx.rest, wz.rest, 0.0, 0.0);
     c.coverageOffset = vec4f(drift, c.coverageOffset.zw);
     // A luz direcional das nuvens (spec 042, T089: a que a camada indica, o sol do céu por padrão), lida da luz pelo
     // slot — a direção para ela, a iluminância (cor × lux) e o raio angular do disco; sem luz, o zênite e apagada.
@@ -93,8 +99,6 @@ fn cloud_frame_main() {
     c.timing = vec4f(time.dt, c.timing.yzw);
     // A câmera no referencial das nuvens: no centro na horizontal, na altitude dela.
     c.eye = vec4f(0.0, eye.y, 0.0, 0.0);
-    // O planeta continua centrado na origem do mundo: a câmera na horizontal, para chegar ao centro dele.
-    c.planet = vec4f(eye.x, 0.0, eye.z, 0.0);
     // O centro da grade do cache de espalhamento: a câmera no referencial do vento, encaixada, e de volta ao referencial
     // das nuvens.
     let snap = c.scatterParams.w;

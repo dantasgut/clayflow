@@ -92,8 +92,7 @@ fn cloud_sun_volume_node(k: u32, n: vec3i) -> vec3f {
     // No referencial das nuvens (spec 044): o nó no referencial do vento menos a câmera nele.
     let xz = vec2f(f32(n.x), f32(n.z)) * cloud_sun_volume_cell(k) - clouds.coverageMap.xy;
     let alt = clouds.shell.y + f32(n.y) * cloud_sun_volume_spacing();
-    // A sagita pela distância horizontal ao centro do planeta, no mundo (spec 044).
-    let w = xz + clouds.planet.xz;
-    let y = alt - dot(w, w) / (2.0 * (clouds.shell.x + alt));
+    // A sagita pela distância horizontal ao centro do planeta (debaixo da câmera, spec 044).
+    let y = alt - dot(xz, xz) / (2.0 * (clouds.shell.x + alt));
     return vec3f(xz.x, y, xz.y);
 }

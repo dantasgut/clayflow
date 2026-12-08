@@ -11,7 +11,7 @@ fn camera_translation(d: vec3f) -> mat4x4f {
  * As matrizes da câmera `slot` no referencial das nuvens (pool `CameraAbsolute`, spec 044, R7): a câmera no centro na
  * horizontal e a altitude absoluta — `(0, y, 0)`, y exato (a altitude é pequena). As posições das nuvens perto da
  * câmera ficam pequenas a qualquer distância da origem; os volumes de ruído recebem o resto exato da posição da câmera
- * pelo período, e o planeta continua centrado na origem do mundo (`clouds.planet`, `cloud_frame.wgsl`).
+ * pelo período (`cloud_frame.wgsl`), e o planeta fica debaixo da câmera, como no céu.
  */
 fn camera_publish_absolute(slot: u32) {
     let m = camera_matrices[slot];

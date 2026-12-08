@@ -1,5 +1,6 @@
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { positionBlock } from '../../gpu/shaders/math';
+import { worldsResource } from '../../scene/resources';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
@@ -47,11 +48,11 @@ export const softSurfaceResources = Object.freeze({
 
 const R = softSurfaceResources;
 
-/** A partícula relativa ao `Transform` da entidade (spec 044): comum às normais de face e à escrita dos vértices. */
+/** A partícula no espaço do objeto da entidade (spec 044): comum às normais de face e à escrita dos vértices. */
 const softParticle = wgslModule({
     name: 'soft_particle',
     source: softParticleSource,
-    requires: [positionBlock, NONE.module, R.surface, R.particles],
+    requires: [positionBlock, NONE.module, R.surface, R.particles, worldsResource],
 });
 
 /** Normal (ponderada pela área) de cada triângulo. */

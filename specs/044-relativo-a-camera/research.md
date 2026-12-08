@@ -180,6 +180,12 @@ erro acumulado: recusada); uma âncora por pool rígido (corpos a 10^7 m uns dos
 - **As nuvens**: a casca idem; o ruído amostrado por `(p_rel + frac) / escala`, com o deslocamento inteiro de células
   de ruído calculado por quadro (R4) e somado ao índice da célula dentro do ruído. As texturas de ruído das nuvens são
   periódicas (repetem por construção), e por isso o deslocamento entra módulo o período sem costura.
+  O planeta das nuvens fica debaixo da câmera, como o do céu (que só usa a altitude): o mundo do motor é plano, e com o
+  planeta preso à origem não havia nuvem a 10^7 m na horizontal. O que fica entre quadros no referencial do vento e mede
+  o movimento da câmera (o cache de espalhamento) guarda a câmera em duas partes exatas — a célula inteira e o resto —,
+  porque a diferença de posições absolutas em f32 vira movimento falso longe da origem.
+- **A névoa por função, os campos de força e os emissores**: as funções `fog_density` e `field` recebem a posição em
+  duas partes (`WorldPoint`, como o ruído dos materiais); as partículas dos emissores guardam o bloco em que nasceram.
 - **O ruído dos materiais**: o material recebe `world_position` relativo à câmera mais a origem da câmera em dois
   inteiros por eixo (bloco) e a fração; os nós de ruído por posição no mundo avaliam a rede inteira do ruído pela
   célula exata da câmera na rede do ruído pela conta inteira (R4 revisto) e a fração do ponto em relação a ela. O mesmo ruído na mesma posição absoluta dá o mesmo valor, sem degraus a 10^7 m.

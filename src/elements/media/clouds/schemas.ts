@@ -67,11 +67,13 @@ export const CloudSchema = new StructSchema(
         sunLight: FieldType.vec4u,
         sunLux: FieldType.vec4f,
         /**
-         * A câmera na horizontal, no mundo (spec 044: x e z em f32; y 0): o referencial das nuvens tem a câmera no centro
-         * na horizontal, e o planeta continua centrado em `(0, −R, 0)` do mundo — o centro dele visto do referencial das
-         * nuvens é `(−x, −R, −z)` (`cloud_planet`).
+         * A câmera no referencial do vento em duas partes exatas (spec 044; x e z): a célula de 1024 m (`eyeCell.xy`,
+         * inteira) e o resto dentro dela (`eyeRest.xy`, m) — a posição da câmera menos o deslocamento do vento, pela
+         * conta inteira. Quem mede o quanto a câmera andou entre dois quadros (o cache de espalhamento) compara as células
+         * por inteiros e os restos, pequenos: a posição absoluta em f32 perde o passo longe da origem.
          */
-        planet: FieldType.vec4f,
+        eyeCell: FieldType.vec4i,
+        eyeRest: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );

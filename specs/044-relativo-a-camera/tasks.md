@@ -117,7 +117,7 @@ explicada).
 ## Phase 6: US5 — o que depende da coordenada absoluta (Priority: P2)
 
 - [x] T032 (a altitude exata pelo bloco e pela parte local; corrigidas três funções que liam `position.y`, 0 desde a fase 4) [P] [US5] O céu: a câmera em relação ao centro do planeta pelo bloco e pela parte local dela (`sky_atmosphere.wgsl`)
-- [x] T033 (o referencial das nuvens com a câmera no centro na horizontal; os volumes de ruído pelo resto exato; o planeta segue na origem do mundo) [P] [US5] As nuvens: a casca e o deslocamento inteiro do ruído (`cloud_common.wgsl`, `cloud_density.wgsl`,
+- [x] T033 (o referencial das nuvens com a câmera no centro na horizontal; os volumes de ruído pelo resto exato; o planeta debaixo da câmera, como no céu; a câmera no referencial do vento em duas partes para o cache de espalhamento) [P] [US5] As nuvens: a casca e o deslocamento inteiro do ruído (`cloud_common.wgsl`, `cloud_density.wgsl`,
       `cloud_scatter_grid.wgsl`)
 - [x] T034 (a posição em duas partes no grafo, `WorldPoint`; a célula exata da rede nos nós de ruído 3D e no xadrez 3D) [P] [US5] O ruído dos materiais: `world_position` relativo e o índice inteiro da rede do ruído
       (`src/elements/nodes/input/index.ts`, `nodes/geometry/index.ts`, `nodes/noise.wgsl`, `nodes/pattern.wgsl`,
@@ -140,7 +140,7 @@ explicada).
       de contato, a normalização da parte local, a pose publicada em bloco e local (`rb_publish_pose.wgsl`)
 - [x] T041 [US3] O hash espacial com célula potência de dois e índice global inteiro (`spatial_hash.wgsl`,
       `rb_broadphase.wgsl`, `LCPFlow.ts`)
-- [x] T042 (âncora única do domínio da `ParticlePhysics` para SPH, PBF, MPM, FEM e XPBD; os emissores ficam no `Transform` deles — pendência) [P] [US3] A âncora por domínio nos solvers de partículas e corpos moles (SPH, PBF, MPM, FEM, XPBD mole, tecido,
+- [x] T042 (âncora única do domínio da `ParticlePhysics` para SPH, PBF, MPM, FEM e XPBD; os emissores com o bloco por partícula e a matriz de mundo da entidade; os campos de força e a densidade da névoa com a posição em duas partes) [P] [US3] A âncora por domínio nos solvers de partículas e corpos moles (SPH, PBF, MPM, FEM, XPBD mole, tecido,
       partículas difusas, emissores): as posições locais à âncora, a grade local (`ParticlePhysics.gridFor`,
       `simParams.ts`), os vértices e as poses publicados com a âncora
 - [x] T043 [US3] As consultas e os colisores no mesmo referencial

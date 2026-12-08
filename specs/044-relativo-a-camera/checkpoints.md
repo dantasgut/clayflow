@@ -400,3 +400,58 @@ do fechamento).
   que se move soma ao ponto o deslocamento entre as duas matrizes.
 - Medido: `gems-still` média 0,06 %, pior 0,15 % (a partida: 0,05 % e 0,13 %; o limite de 0,1 % no pior já falhava na
   partida); `gems-turning` passa.
+
+## 2026-12-08 — as pendências das fases 6 a 8 resolvidas
+
+Pedido do usuário: "Resolva as pendências".
+
+- **As nuvens longe da origem**: o planeta das nuvens passa a ficar debaixo da câmera, como o do céu (que só usa a
+  altitude). O mundo do motor é plano; com o planeta preso à origem, a 10^7 m na horizontal não havia nuvem. A referência
+  da CPU do smoke segue o mesmo modelo (`CloudModel.center`); o `storm`, que tinha regredido na primeira tentativa por
+  comparar com a referência presa à origem, dá 1,2 %.
+- **A luz das nuvens longe da origem** (defeito achado pelo caso novo `clouds` `far-origin`): a transmitância batia, a luz
+  não — até 20 % de diferença a partir de ~130 km, em degraus a cada potência de dois da distância. O cache de
+  espalhamento media o quanto a câmera andou com posições no referencial do vento em f32, e o resto do arredondamento
+  (que o compilador reordena) passava do limiar de "parada": centenas de páginas iam para a fila da mudança e nunca mais
+  caminhavam. A câmera no referencial do vento passa a ser guardada em duas partes exatas (`eyeCell`, `eyeRest`, pela
+  conta inteira), e o movimento sai da diferença inteira das células e da dos restos; parada, zero sem conta.
+- **A densidade da névoa por função**: o ponto `fog_density` recebe a posição em duas partes (`WorldPoint`). Muda a
+  assinatura da função do usuário: `density_fn(p: WorldPoint, …)`; `world_point_value(p)` dá a posição em f32.
+- **Os campos de força** (não estavam na lista; a mesma falta): o ponto `field` recebe a posição em duas partes
+  (`field_fn(x: WorldPoint, …)`), o registro dos campos prontos ganha o bloco da fonte da gravidade e do centro do
+  vórtice, e o ruído do vento sai pela célula exata longe da origem. No bloco 0, as contas de sempre.
+- **As conversões dos grafos**: a conversão implícita `WorldPoint` ↔ `vec3f` passa a ser declarada por quem define o
+  tipo (`declareConversion`), e o grafo que a usa leva o módulo dela — um grafo que ligava a posição a um nó de `vec3f`
+  sem nenhum nó de ruído não montava sozinho.
+- **Os emissores de partículas**: a função de emissão devolve a partícula no espaço do objeto do emissor; ela nasce no
+  mundo pela matriz de mundo da entidade (posição, rotação, escala, pais) e guarda o bloco em que nasceu
+  (`ComputeParticle.block`). A nuvem de pontos é desenhada pela mesma matriz e o vértice a desfaz. Antes, a partícula
+  ficava no espaço do objeto e a gravidade, os campos e os colisores agiam nele como se fosse o mundo.
+- **Os corpos moles**: os vértices desfazem a matriz de mundo inteira da entidade na GPU (a transposta da matriz das
+  normais depois da diferença exata de blocos), não só a translação lida na CPU.
+- **Defeito do smoke**: o caso `ruido` do `farOrigin` capturava depois de a página ceder a vez e comparava imagens pretas
+  ("idêntico" era falso). Captura no mesmo instante do quadro, espera o material ficar pronto e confere que o padrão
+  aparece. O leitor das matrizes de mundo do `extensionPoints` usava o tamanho antigo do registro (112 bytes).
+
+**Medido**
+
+- `farOrigin` inteiro passa: `ruido` idêntico a 10^6 e 10^7 m (desvio do padrão 9,5 níveis); `nevoa` idêntico (6,2
+  níveis); `campo` (esferas num vórtice) 8,3·10⁻⁴ m da origem, com o vórtice deslocando 3,1 m; os demais como antes.
+- `clouds` `far-origin` a 10^7 m: transmitância difere no máximo 0,005; luz somada 100,0 % da da origem. Os outros casos
+  das nuvens passam, menos `timing` `high-sun` (3,04 ms, teto 3) e `interior-timing` (1,69 ms, teto 0,5), que na cópia da
+  partida, na mesma hora, dão 4,13 ms e 1,60 ms (e lá falham também `medium` e `low`).
+- `extensionPoints` `emitters`: o emissor a 10^7 m girado 90° — 400 vivas, todas no cone girado, 1,9 mm do esperado no
+  mundo e no espaço do objeto depois de 2 s. Referência regravada: as assinaturas dos registros que ganharam o bloco
+  (matriz de mundo, partículas FEM, partículas do emissor).
+- `softSurface`: as duas referências idênticas; o tecido com a entidade deslocada, girada e com escala (2; 0,5; 1,5) dá a
+  imagem do tecido sem ela (0 pixels além da tolerância).
+
+- Regressão: `extensionPoints`, `trajectories`, `rigidContacts`, `energy`, `particles`, `parametricSurfaces`,
+  `softSurface`, `fluidSurface`, `wetting`, `contactSet` passam; `fog` só falha no tempo (1,21 ms, teto 1,05; já falhava).
+  `nodeGraphs`: 1 leitura de volta com a cena parada em 1 de 8 rodadas (0 em 5 na partida) — intermitente, a investigar
+  no fechamento.
+
+**Em aberto**: as falhas que são de outras specs e a partida também tem (`specs/PENDENCIAS.md`): `refraction`
+`lights-turning` (042), `fluidField` `edge` (L10), os tempos do `fluidField`, da névoa e das nuvens nesta máquina (a medida
+contra a partida, com a máquina fria e em ordem alternada, é do fechamento).
+

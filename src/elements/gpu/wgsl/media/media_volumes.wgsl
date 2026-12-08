@@ -4,7 +4,7 @@
 // função, primeiro valor da grade) — seguidos dos valores das grades (4 por vec4f). O centro em duas partes (spec 044):
 // a parte local no centro, o bloco em `shape.w`, `refs.z` e `refs.w`. A densidade é a extinção (1/m) no
 // ponto: a da forma com a borda suave, × a relativa da função (`fog_density_at`) ou da grade (trilinear na caixa).
-// Requer: froxels (o tempo), fog_media, MEDIA_MARCH_STEPS, fog_density_at.
+// Requer: froxels (o tempo), fog_media, MEDIA_MARCH_STEPS, fog_density_at, world_point.
 
 const FOG_RECORD_VEC4: u32 = 8u;
 const FOG_SHAPE_BOX: u32 = 0u;
@@ -82,8 +82,11 @@ fn fog_density(v: FogRecord, p: vec3f) -> f32 {
     if (m <= 0.0) { return 0.0; }
     var k = 1.0;
     if (v.shape.y == FOG_DENSITY_FUNCTION) {
-        // A função recebe o ponto no mundo (spec 044: do referencial das matrizes ligadas à posição absoluta em f32).
-        k = fog_density_at(v.shape.z, p + camera_absolute_offset(active_camera.slot), froxels.frame.w, v.refs.x);
+        // A função recebe o ponto no mundo em duas partes (spec 044): o bloco da câmera e, na parte local, o ponto a
+        // partir dela — exato a qualquer distância da origem (no bloco 0, a posição de sempre).
+        let cam = active_camera.slot;
+        let world = WorldPoint(cameras[cam].block.xyz, p + (cameras[cam].origin.xyz - cameras[cam].position.xyz));
+        k = fog_density_at(v.shape.z, world, froxels.frame.w, v.refs.x);
         if (!(k > 0.0)) { k = 0.0; }
     } else if (v.shape.y == FOG_DENSITY_GRID) {
         k = fog_grid_value(v, p);

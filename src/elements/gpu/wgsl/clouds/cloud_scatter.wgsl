@@ -224,7 +224,9 @@ fn cloud_scatter_angle(a: vec3f, b: vec3f) -> f32 {
 /** O registro (página ou panorama) a partir da palavra `w0` do cache: o que o último caminho (desenho) viu. */
 struct CloudScatterSeen {
     sun: vec3f,
+    /** A câmera no referencial do vento em duas partes (spec 044): o resto na célula (x, z) com a altitude (y), e a célula. */
     eye: vec3f,
+    cell: vec2i,
     time: f32,
     signature: u32,
 }
@@ -241,22 +243,21 @@ fn cloud_scatter_seen(w0: u32) -> CloudScatterSeen {
     return CloudScatterSeen(
         cloud_scatter_word_v3(w0 + CLOUD_SCATTER_H_SUN),
         cloud_scatter_word_v3(w0 + CLOUD_SCATTER_H_EYE),
+        vec2i(
+            bitcast<i32>(atomicLoad(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE_CELL])),
+            bitcast<i32>(atomicLoad(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE_CELL + 1u])),
+        ),
         cloud_scatter_word_f(w0 + CLOUD_SCATTER_H_TIME),
         atomicLoad(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_SIGNATURE]),
     );
 }
 
 /**
- * Do referencial das nuvens (a câmera no centro, spec 044) ao do vento, onde ficam os registros entre quadros: mais a
- * câmera no referencial do vento.
+ * A câmera no referencial do vento como o registro a guarda (spec 044): o resto dentro da célula (x, z) e a altitude
+ * (y); a célula vai à parte, inteira (`clouds.eyeCell`).
  */
-fn cloud_scatter_to_wind(p: vec3f) -> vec3f {
-    return p + vec3f(clouds.coverageMap.x, 0.0, clouds.coverageMap.y);
-}
-
-/** A câmera no referencial do vento (a que o registro guarda). */
-fn cloud_scatter_eye_wind() -> vec3f {
-    return cloud_scatter_to_wind(clouds.eye.xyz);
+fn cloud_scatter_eye_rest() -> vec3f {
+    return vec3f(clouds.eyeRest.x, clouds.eye.y, clouds.eyeRest.y);
 }
 
 /** Grava no registro a partir da palavra `w0` o que o quadro vê (o sol, a câmera, o tempo, a assinatura). */
@@ -264,8 +265,10 @@ fn cloud_scatter_see(w0: u32) {
     let sun = clouds.sunDir.xyz;
     for (var c = 0u; c < 3u; c++) {
         atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_SUN + c], bitcast<u32>(sun[c]));
-        atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE + c], bitcast<u32>(cloud_scatter_eye_wind()[c]));
+        atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE + c], bitcast<u32>(cloud_scatter_eye_rest()[c]));
     }
+    atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE_CELL], bitcast<u32>(clouds.eyeCell.x));
+    atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE_CELL + 1u], bitcast<u32>(clouds.eyeCell.y));
     atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_TIME], bitcast<u32>(clouds.coverageMap.w));
     atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_SIGNATURE], clouds.scatterWork.w);
 }
@@ -276,7 +279,18 @@ fn cloud_scatter_see(w0: u32) {
  */
 fn cloud_scatter_forget(seen: CloudScatterSeen, at: vec3f) -> f32 {
     let sun = cloud_scatter_angle(seen.sun, clouds.sunDir.xyz);
-    let view = cloud_scatter_angle(normalize(cloud_scatter_to_wind(at) - seen.eye), normalize(at - clouds.eye.xyz));
+    // O quanto a câmera andou no referencial do vento desde o registro (spec 044): a diferença das células, inteira, e a
+    // dos restos, pequenos. A posição absoluta em f32 perde o passo longe da origem, e o erro dela virava movimento
+    // falso (a página contava como mudada para sempre). Com a câmera parada — as mesmas células e os mesmos bits —, zero
+    // sem conta nenhuma.
+    var view = 0.0;
+    let rest = cloud_scatter_eye_rest();
+    if (any(clouds.eyeCell.xy != seen.cell) || any(bitcast<vec3u>(rest) != bitcast<vec3u>(seen.eye))) {
+        let cells = vec2f(clouds.eyeCell.xy - seen.cell) * BLOCK_SIZE;
+        let moved = vec3f(cells.x, 0.0, cells.y) + (rest - seen.eye);
+        let d = at - clouds.eye.xyz;
+        view = cloud_scatter_angle(normalize(d + moved), normalize(d));
+    }
     let m = clouds.scatterMemory;
     return exp(-(sun / m.x + view / m.y));
 }

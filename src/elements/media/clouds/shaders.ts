@@ -1575,6 +1575,7 @@ export const cloudScatterKernel = wgslModule({
     name: 'cloud_scatter',
     source: cloudScatterSource,
     requires: [
+        positionBlock,
         skySun,
         activeCameraResource,
         WORKGROUP_SIZE.module,

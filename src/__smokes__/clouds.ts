@@ -85,6 +85,7 @@ import {
 } from '../elements/media/clouds/reference/cloudCoverageLevels';
 import {
     altitude as altitudeOf,
+    fromPlanet,
     coneSunDepth,
     opticalDepth,
     shellSegments,
@@ -209,7 +210,13 @@ async function referenceModel(s: CloudScene, layer: CloudLayer, time = 0): Promi
     // O mapa de cobertura em níveis do quadro (o uniforme da camada) e, nos centros de texel, os campos quantizados a 8
     // bits; a leitura pelos níveis como a GPU (`coverageSample`); fora do mapa, o campo no ponto.
     const levels = await coverageLevelsOf(s.app, layer);
-    const off = (await frameParamsOf(s.app, layer)).coverageOffset!;
+    const frame = await frameParamsOf(s.app, layer);
+    const off = frame.coverageOffset!;
+    // O planeta fica debaixo da câmera (spec 044): a câmera no mundo é a do referencial do vento mais o deslocamento dele.
+    const center: [number, number] = [
+        frame.coverageMap![0]! + off[0]!,
+        frame.coverageMap![1]! + off[1]!,
+    ];
     const cache = new Map<string, [number, number]>();
     const c = layer.coverage;
     const t = layer.type;
@@ -229,6 +236,7 @@ async function referenceModel(s: CloudScene, layer: CloudLayer, time = 0): Promi
     const speed = Math.hypot(wind[0], wind[1]);
     return {
         groundRadius: ((radii[0] ?? 6360) + (radii[3] ?? 0.2)) * 1000,
+        center,
         base: layer.base,
         top: layer.top,
         coverage: (x, z) => {
@@ -268,7 +276,13 @@ async function weatherReferenceModel(
     const map = await readTexture(s.app, tex, 'rgba8unorm');
     // O mapa em níveis lido da GPU (4 canais, bilinear pelos níveis como a GPU); fora dele, o tempo bom.
     const levels = await coverageLevelsOf(s.app, layer);
-    const off = (await frameParamsOf(s.app, layer)).coverageOffset!;
+    const frame = await frameParamsOf(s.app, layer);
+    const off = frame.coverageOffset!;
+    // O planeta fica debaixo da câmera (spec 044): a câmera no mundo é a do referencial do vento mais o deslocamento dele.
+    const center: [number, number] = [
+        frame.coverageMap![0]! + off[0]!,
+        frame.coverageMap![1]! + off[1]!,
+    ];
     const read = coverageVolumeReader(map.data, 4);
     const c = layer.coverage;
     const t = layer.type;
@@ -277,6 +291,7 @@ async function weatherReferenceModel(
     const speed = Math.hypot(wind[0], wind[1]);
     return {
         groundRadius: ((radii[0] ?? 6360) + (radii[3] ?? 0.2)) * 1000,
+        center,
         base: layer.base,
         top: layer.shellTop,
         coverage: (x, z) => {
@@ -435,8 +450,9 @@ async function scatterLookupOf(
     const sunDir: Vec3 = [(sd[0] ?? 0) / sl, (sd[1] ?? 1) / sl, (sd[2] ?? 0) / sl];
     const R = model.groundRadius;
     const atm = (x: Vec3): Vec3 => {
-        const r = Math.hypot(x[0], x[1] + R, x[2]);
-        const mu = (x[0] * sunDir[0] + (x[1] + R) * sunDir[1] + x[2] * sunDir[2]) / r;
+        const c = fromPlanet(model, x);
+        const r = Math.hypot(c[0], c[1], c[2]);
+        const mu = (c[0] * sunDir[0] + c[1] * sunDir[1] + c[2] * sunDir[2]) / r;
         return transmittanceToTop(atmosphere, atmosphere.bottomRadius + 0.2 + (r - R) / 1000, mu);
     };
     const eye = s.camera.data.position;
@@ -594,8 +610,9 @@ async function compareView(
     const sunCache = new Map<number, Vec3>();
     const R = model.groundRadius;
     const sunAt = (x: Vec3): Vec3 => {
-        const r = Math.hypot(x[0], x[1] + R, x[2]);
-        const up: Vec3 = [x[0] / r, (x[1] + R) / r, x[2] / r];
+        const c = fromPlanet(model, x);
+        const r = Math.hypot(c[0], c[1], c[2]);
+        const up: Vec3 = [c[0] / r, c[1] / r, c[2] / r];
         const mu = up[0] * sun[0] + up[1] * sun[1] + up[2] * sun[2];
         const key = Math.round((r - R) / 25) * 1000 + Math.round(mu * 500);
         let v = sunCache.get(key);
@@ -926,8 +943,9 @@ async function caseScatterCache(): Promise<void> {
     const lux = s.sun.data.intensity;
     const R = model.groundRadius;
     const sunAt = (x: Vec3): Vec3 => {
-        const r = Math.hypot(x[0], x[1] + R, x[2]);
-        const mu = (x[0] * sun[0] + (x[1] + R) * sun[1] + x[2] * sun[2]) / r;
+        const c = fromPlanet(model, x);
+        const r = Math.hypot(c[0], c[1], c[2]);
+        const mu = (c[0] * sun[0] + c[1] * sun[1] + c[2] * sun[2]) / r;
         const t = transmittanceToTop(
             atmosphere,
             atmosphere.bottomRadius + 0.2 + (r - R) / 1000,
@@ -4139,6 +4157,61 @@ async function caseStormGround(): Promise<void> {
     finish(s);
 }
 
+/**
+ * As nuvens longe da origem do mundo (spec 044): a mesma camada — cúmulos esparsos, a cobertura uniforme por função, sem vento — vista da
+ * origem e de ~10^7 m na horizontal (um múltiplo dos períodos da forma e do detalhe, 36 km). O planeta fica debaixo da
+ * câmera e os volumes de ruído recebem o resto exato da posição dela: a luz e a transmitância da vista têm de ser as
+ * mesmas das da origem.
+ */
+async function caseFarOrigin(): Promise<void> {
+    const code = /* wgsl */ `fn coverage_fn(xz: vec2f, time: f32, data: CoverageFnParams) -> vec3f {
+        return vec3f(0.3, 0.5, 1.0);
+    }`;
+    const view = async (x: number): Promise<Float32Array> => {
+        const s = await cloudScene({
+            width: 320,
+            height: 180,
+            clouds: { coverage: { code }, type: 0.5, wind: [0, 0] },
+            eye: [x, 2, x],
+            target: [x + 1000, 700, x + 200],
+        });
+        await settleFrames(s.app, 120);
+        const v = await cloudView(s);
+        finish(s);
+        return v.data;
+    };
+    const near = await view(0);
+    const far = await view(278 * 36_000);
+    let cloudy = 0;
+    let light = 0;
+    let lightFar = 0;
+    let worstT = 0;
+    let off = 0;
+    const n = near.length / 4;
+    for (let k = 0; k < n; k++) {
+        const t0 = near[k * 4 + 3]!;
+        const t1 = far[k * 4 + 3]!;
+        if (t0 < 0.9) cloudy++;
+        worstT = Math.max(worstT, Math.abs(t0 - t1));
+        if (Math.abs(t0 - t1) > 0.05) off++;
+        light += near[k * 4]! + near[k * 4 + 1]! + near[k * 4 + 2]!;
+        lightFar += far[k * 4]! + far[k * 4 + 1]! + far[k * 4 + 2]!;
+    }
+    const ratio = lightFar / Math.max(light, 1e-9);
+    log(
+        `far-origin: a 10^7 m, ${cloudy} pixels com nuvem na origem; transmitância difere mais de 0,05 em ${off} pixels (pior ${worstT.toFixed(3)}); luz somada ${(ratio * 100).toFixed(1)} % da da origem`,
+    );
+    check(
+        cloudy > 0.2 * n && cloudy < 0.95 * n,
+        `far-origin: a vista da origem devia ter nuvem e céu (${cloudy} pixels com nuvem)`,
+    );
+    check(off <= 0.01 * n, `far-origin: a transmitância difere em ${off} pixels`);
+    check(
+        Math.abs(ratio - 1) <= 0.02,
+        `far-origin: luz somada ${(ratio * 100).toFixed(1)} % da da origem`,
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     coverage: caseCoverage,
     'sun-transmittance': caseSunTransmittance,
@@ -4180,6 +4253,7 @@ const CASES: Record<string, () => Promise<void>> = {
     'pressure-wind': casePressureWind,
     storm: caseStorm,
     'storm-ground': caseStormGround,
+    'far-origin': caseFarOrigin,
     front: caseFront,
     'weather-timing': caseWeatherTiming,
 };

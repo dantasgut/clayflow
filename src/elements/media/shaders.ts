@@ -46,6 +46,7 @@ import {
     temporal as temporalPieces,
     viewSpace,
     mediumPhase,
+    worldPoint,
 } from '../gpu/shaders/math';
 
 // Meios participantes (spec 033, R12): os recursos dos froxels e dos volumes, o ponto `fog_density` das funções de
@@ -212,6 +213,7 @@ const R = mediaResources;
 const densityFnReady = wgslModule({
     name: 'fog_density_fn_ready',
     source: densityFnReadySource,
+    requires: [worldPoint],
 });
 
 /** Kernel de validação das `DensityFunction` (não é despachado). */
@@ -219,6 +221,7 @@ const densityCheck = wgslModule({
     name: 'fog_density_check',
     source: densityCheckSource,
     requires: [
+        worldPoint,
         densityFnReady,
         wgslResource({
             name: 'fog_density_check_out',
@@ -231,8 +234,9 @@ const densityCheck = wgslModule({
 });
 
 /**
- * Ponto `fog_density` (spec 033, R12): `fn density_fn(p: vec3f, time: f32, data: DensityFnParams) -> f32` — a densidade
- * relativa do meio no ponto (mundo) no tempo simulado (multiplica a extinção do `FogVolume`). Por volume: a composição
+ * Ponto `fog_density` (spec 033, R12): `fn density_fn(p: WorldPoint, time: f32, data: DensityFnParams) -> f32` — a
+ * densidade relativa do meio no ponto do mundo em duas partes (spec 044: num grafo, o argumento `p` ligado a um nó de
+ * ruído dá a célula exata longe da origem; ligado a um nó que pede `vec3f`, a posição em f32) no tempo simulado (multiplica a extinção do `FogVolume`). Por volume: a composição
  * das funções da cena escolhe pela do volume (`fogDensityAtPoint`). Disponíveis para a função: os módulos declarados
  * em `requires` (ex.: `wgslLib.noise`) ou os dos nós.
  */
@@ -240,7 +244,7 @@ export const fogDensityPoint = wgslPoint({
     name: 'fog_density',
     required: {
         name: 'density_fn',
-        params: ['vec3f', 'f32', POINT_PARAMS],
+        params: ['WorldPoint', 'f32', POINT_PARAMS],
         returns: 'f32',
         names: ['p', 'time', 'data'],
     },
@@ -252,7 +256,8 @@ export const fogDensityPoint = wgslPoint({
 /** `fog_density_at` pronto: densidade relativa 1 em todo volume. */
 const densityAtReady = wgslModule({
     name: 'fog_density_at_ready',
-    source: 'fn fog_density_at(index: u32, p: vec3f, time: f32, slot: u32) -> f32 {\n    return 1.0;\n}',
+    source: 'fn fog_density_at(index: u32, p: WorldPoint, time: f32, slot: u32) -> f32 {\n    return 1.0;\n}',
+    requires: [worldPoint],
 });
 
 /**
@@ -289,6 +294,7 @@ export const mediaVolumes = wgslModule({
         densityAtReady,
         cameraSpace,
         activeCameraResource,
+        worldPoint,
     ],
 });
 
