@@ -103,13 +103,16 @@ export class SpatialHashGrid implements WorkPart {
     /**
      * Prepara a grade para `count` itens de `items` com células de lado `cellSize`, gravada até `recordsPerFrame`
      * vezes por quadro: recria buffers e kernels quando os itens ou a capacidade mudam e escreve os parâmetros.
-     * Devolve `true` se algum buffer exposto foi recriado (quem consulta religa). Chamado fora da gravação.
+     * Devolve `true` se algum buffer exposto foi recriado (quem consulta religa). Chamado fora da gravação. Com
+     * `blocked` (spec 044), cada item são dois `vec4f` (a parte local com o raio e o bloco) e `cellSize` é potência de
+     * dois até o lado do bloco.
      */
     prepare(
         items: StorageBufferSpec,
         count: number,
         cellSize: number,
         recordsPerFrame = 1,
+        blocked = false,
     ): boolean {
         const table = hashTableSize(count);
         const capacity = Math.max(64, count);
@@ -149,7 +152,7 @@ export class SpatialHashGrid implements WorkPart {
         this.count = count;
         // Enviado pela C2 no próximo envio dos sujos (antes da gravação do quadro).
         this.ctx.work.data[`${this.disc}:params`] = [
-            { count, table_mask: table - 1, cell_size: cellSize },
+            { count, table_mask: table - 1, cell_size: cellSize, blocked: blocked ? 1 : 0 },
         ];
         return changed;
     }

@@ -4,7 +4,7 @@ import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { slot } from '../../../scene/flows/slots';
 import type { BindablePoint } from '../../../scene/shaders/bindPoints';
-import { linalg, quat } from '../../gpu/shaders/math';
+import { linalg, positionBlock, quat } from '../../gpu/shaders/math';
 import bodyEnergySource from '../../gpu/wgsl/kernels/body_energy.wgsl?raw';
 import softEnergySource from '../../gpu/wgsl/kernels/soft_energy.wgsl?raw';
 import softEnergyPartialSource from '../../gpu/wgsl/kernels/soft_energy_partial.wgsl?raw';
@@ -73,6 +73,7 @@ export const bodyEnergy = wgslModule({
     name: 'body_energy_kernel',
     source: bodyEnergySource,
     requires: [
+        positionBlock,
         timeResource,
         WORKGROUP_SIZE.module,
         quat,

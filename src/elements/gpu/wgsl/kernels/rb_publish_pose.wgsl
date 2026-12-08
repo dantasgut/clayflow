@@ -14,8 +14,8 @@ fn rb_publish_pose_main(
     let body = bodies[r.bodySlot];
     // Rotação normalizada; quaternion nulo vira identidade (como a publicação na CPU antes da 007).
     let len = length(body.rot);
-    // A física em f32 absoluto até a âncora por corpo (spec 044, fase 7): a parte local é a posição e o bloco é 0.
+    // A pose em duas partes (spec 044): a parte local e o bloco do corpo.
     transforms[r.transformSlot].position = vec4f(body.pos.xyz, 1.0);
-    transforms[r.transformSlot].block = vec4i(0);
+    transforms[r.transformSlot].block = vec4i(body.block.xyz, 0);
     transforms[r.transformSlot].rotation = select(vec4f(0.0, 0.0, 0.0, 1.0), body.rot / len, len > 1e-6);
 }

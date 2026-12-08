@@ -220,6 +220,7 @@ export const colliderSet = wgslModule({
     name: 'collider_set',
     source: colliderSetSource,
     requires: [
+        positionBlock,
         quat,
         sdf,
         sphKernels,

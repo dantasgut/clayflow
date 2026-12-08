@@ -111,7 +111,11 @@ export const HashGridParamsSchema = new StructSchema(
         count: FieldType.u32,
         table_mask: FieldType.u32,
         cell_size: FieldType.f32,
-        _pad0: FieldType.u32,
+        /**
+         * 1: os itens em duas partes (spec 044) — dois `vec4f` por item, a parte local com o raio e o bloco (`vec4i`
+         * nos bits); o lado da célula é potência de dois até o bloco (`sh_cell_block`). 0: um `vec4f` por item.
+         */
+        blocked: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

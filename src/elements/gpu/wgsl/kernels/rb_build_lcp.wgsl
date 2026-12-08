@@ -45,7 +45,9 @@ fn rb_build_lcp(
         let split_b    = f32(max(body_split[rb_j], 1u));
         let inv_mass_b = bodies[rb_j].pos.w * split_b;
         let I_inv_b    = bodies[rb_j].I_inv.xyz * split_b;
-        let rb         = contacts[ci].point.xyz - bodies[rb_j].pos_pred.xyz;
+        // O contato está no bloco do corpo A (spec 044): o centro de B levado a ele pela diferença exata.
+        let rb         = contacts[ci].point.xyz
+            - relative_point(bodies[rb_j].block.xyz, bodies[rb_j].pos_pred.xyz, bodies[rb_i].block.xyz, vec3f(0.0));
         diag_n  += rigid_generalized_mass(rb, n,  inv_mass_b, I_inv_b);
         diag_t1 += rigid_generalized_mass(rb, t1, inv_mass_b, I_inv_b);
         diag_t2 += rigid_generalized_mass(rb, t2, inv_mass_b, I_inv_b);

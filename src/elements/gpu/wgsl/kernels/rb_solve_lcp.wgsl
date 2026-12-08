@@ -10,6 +10,11 @@
 //   rb_apply_body_delta_main   — Δv/Δω acumulados → vel/omega de cada corpo
 //   rb_warm_store_main         — grava os impulsos na região da tabela deste substep
 
+/** O centro do corpo `j` no bloco do corpo `i`, onde está o contato (spec 044): a diferença exata dos blocos. */
+fn rb_center_in(j: u32, i: u32) -> vec3f {
+    return relative_point(bodies[j].block.xyz, bodies[j].pos_pred.xyz, bodies[i].block.xyz, vec3f(0.0));
+}
+
 fn contact_index(gid3: vec3u, nwg: vec3u) -> u32 {
     return gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
 }
@@ -76,7 +81,7 @@ fn rb_warm_apply_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     let rb_j = dynamic_b(ci);
     let r_a = contacts[ci].point.xyz - bodies[rb_i].pos_pred.xyz;
     var r_b = vec3f(0.0);
-    if (rb_j != NONE) { r_b = contacts[ci].point.xyz - bodies[rb_j].pos_pred.xyz; }
+    if (rb_j != NONE) { r_b = contacts[ci].point.xyz - rb_center_in(rb_j, rb_i); }
     add_contact_impulse(rb_i, rb_j, r_a, r_b, n * lambda_n + t1 * lambda_tx + t2 * lambda_ty, vec3f(0.0));
 }
 
@@ -108,7 +113,7 @@ fn rb_solve_contacts_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
         I_b = bodies[rb_j].I_inv.xyz * s_b;
         v_b = bodies[rb_j].vel.xyz;
         w_b = bodies[rb_j].omega.xyz;
-        r_b = contacts[ci].point.xyz - bodies[rb_j].pos_pred.xyz;
+        r_b = contacts[ci].point.xyz - rb_center_in(rb_j, rb_i);
     }
     let n = contacts[ci].normal.xyz;
 

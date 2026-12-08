@@ -326,3 +326,25 @@ da origem e é decisão de modelo (planetas, fora do escopo). A função de dens
 f32 (o ruído exato pediria a posição em duas partes no ponto `fog_density`, mudança de assinatura).
 
 **A seguir**: a física (fase 7).
+
+## 2026-12-07 — fase 7: os corpos rígidos com bloco por corpo
+
+**Feito**
+
+- O `RigidBody` (LCP): o bloco por corpo (`LCPSchema.block`, `pos` e `pos_pred` locais a ele, divididos no
+  empacotamento). O passo normaliza a parte local (a subtração de múltiplos de `S` é exata) e muda o bloco; a pose sai no
+  `Transform` com o bloco. Os contatos ficam no bloco do corpo i do par; o outro corpo, os colliders estáticos (caixa e
+  esfera com bloco) e os de outros corpos chegam pela diferença exata; o plano tira o deslocamento no bloco pela conta
+  inteira; a superfície paramétrica segue no mundo absoluto em f32.
+- A fase larga: os proxies com o bloco (dois vec4f), a grade hash genérica com o modo de blocos (`sh_cell_block`: a
+  célula global exata, lado potência de dois até o bloco).
+- A energia e os colliders das partículas leem a posição dos corpos pelo bloco (em f32 absoluto até a âncora do domínio
+  das partículas).
+- Os smokes `rigidContacts` e `energy` liam os corpos com o tamanho antigo do registro (40 f32): pelo schema agora. O
+  `trajectories` compara o começo de cada registro, do tamanho gravado (o bloco foi acrescentado no fim): a referência
+  antiga continua valendo.
+
+**Medido**: `farOrigin` `trajetoria` a 10^6 e 10^7 m: 1,7·10⁻⁵ m da origem (era 4,5 cm e 45 cm; limite 1 mm).
+`trajectories` LCP idêntico bit a bit a 60, 30 e 144 Hz; `rigidContacts`, `energy`, `contactSet` passam.
+
+**A seguir**: as partículas (T042) — uma âncora para o domínio da `ParticlePhysics`.

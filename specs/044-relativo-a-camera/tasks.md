@@ -136,9 +136,9 @@ explicada).
 
 ## Phase 7: US3 — a simulação (Priority: P2)
 
-- [ ] T040 [US3] Os corpos rígidos (LCP, XPBD rígido): o bloco por corpo no estado do solver, a diferença exata nos pares
+- [x] T040 (o LCP; o XPBD rígido não é usado pelo `RigidBody`) [US3] Os corpos rígidos (LCP, XPBD rígido): o bloco por corpo no estado do solver, a diferença exata nos pares
       de contato, a normalização da parte local, a pose publicada em bloco e local (`rb_publish_pose.wgsl`)
-- [ ] T041 [US3] O hash espacial com célula potência de dois e índice global inteiro (`spatial_hash.wgsl`,
+- [x] T041 [US3] O hash espacial com célula potência de dois e índice global inteiro (`spatial_hash.wgsl`,
       `rb_broadphase.wgsl`, `LCPFlow.ts`)
 - [ ] T042 [P] [US3] A âncora por domínio nos solvers de partículas e corpos moles (SPH, PBF, MPM, FEM, XPBD mole, tecido,
       partículas difusas, emissores): as posições locais à âncora, a grade local (`ParticlePhysics.gridFor`,

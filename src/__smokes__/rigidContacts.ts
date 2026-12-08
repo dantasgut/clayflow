@@ -9,11 +9,12 @@
 // Registra o tempo de GPU por quadro (quadro sincronizado por leitura de volta).
 //
 // Para rodar: `npm run smoke -- rigidContacts` (servidor do bench). Resultado: `RIGIDCONTACTS SMOKE PASSED` ou `FAIL`.
-import { Application, createScene } from 'clayflow/web';
+import { Application, createScene, LCPSchema } from 'clayflow/web';
 import type { StagingBufferSpec } from 'clayflow/web';
 import { buildRigidPile, GROUND_HALF } from './support/rigidPile';
 
-const BODY_STRIDE_F32 = 40; // RigidBody: pos(0) vel(4) ...
+/** f32 por corpo no pool (RigidBody: pos(0) vel(4) ...; o tamanho pelo schema — spec 044 acrescentou o bloco). */
+const BODY_STRIDE_F32 = LCPSchema.stride / 4;
 const SLOP = 0.005;
 const SIM_SECONDS = 12;
 const REST_SPEED = 0.05;

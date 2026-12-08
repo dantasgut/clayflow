@@ -26,11 +26,13 @@ fn surface_collider_first(i: u32) -> u32 {
     return firsts[i / 4u][i % 4u];
 }
 
-fn collider_pose(owner: u32, center_local: vec3f) -> ColliderPose {
+// As partículas calculam no mundo absoluto em f32 (spec 044: até a âncora por domínio): o estático e o corpo dono com as
+// posições em duas partes somadas.
+fn collider_pose(owner: u32, center_local: vec3f, block: vec3i) -> ColliderPose {
     if (owner == COLLIDER_NO_OWNER) {
-        return ColliderPose(center_local, vec4f(0.0, 0.0, 0.0, 1.0));
+        return ColliderPose(block_absolute(block, center_local), vec4f(0.0, 0.0, 0.0, 1.0));
     }
-    let body_pos = collider_bodies[owner].pos_pred.xyz;
+    let body_pos = block_absolute(collider_bodies[owner].block.xyz, collider_bodies[owner].pos_pred.xyz);
     let body_rot = collider_bodies[owner].rot_pred;
     return ColliderPose(body_pos + quat_rotate_vec(body_rot, center_local), body_rot);
 }
@@ -42,7 +44,7 @@ fn collider_hit_plane(i: u32, p: vec3f) -> ColliderHit {
 }
 
 fn collider_hit_box(i: u32, p: vec3f) -> ColliderHit {
-    let pose  = collider_pose(collider_owners[i], collider_boxes[i].center.xyz);
+    let pose  = collider_pose(collider_owners[i], collider_boxes[i].center.xyz, collider_boxes[i].block.xyz);
     let half  = collider_boxes[i].halfExtents.xyz;
     let local = quat_rotate_vec_inv(pose.rot, p - pose.pos);
     let d     = sdf_box(local, half);
@@ -51,7 +53,8 @@ fn collider_hit_box(i: u32, p: vec3f) -> ColliderHit {
 }
 
 fn collider_hit_sphere(i: u32, p: vec3f) -> ColliderHit {
-    let pose = collider_pose(collider_owners[collider_counts.sphere_owner_base + i], collider_spheres[i].center.xyz);
+    let pose = collider_pose(collider_owners[collider_counts.sphere_owner_base + i], collider_spheres[i].center.xyz,
+        collider_spheres[i].block.xyz);
     let r    = p - pose.pos;
     let len  = length(r);
     let n    = select(vec3f(0.0, 1.0, 0.0), r / len, len > 1e-8);

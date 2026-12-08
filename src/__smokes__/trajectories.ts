@@ -482,7 +482,9 @@ async function compare(): Promise<string[]> {
                 failures.push(`${label}: ausente da fixture`);
                 continue;
             }
-            if (rec.count !== current.count || rec.stride !== current.schema.stride) {
+            // Campos acrescentados no fim do registro (spec 044: o bloco do corpo rígido) não mudam a forma do que foi
+            // gravado: compara-se o começo de cada registro, do tamanho gravado.
+            if (rec.count !== current.count || rec.stride > current.schema.stride) {
                 failures.push(
                     `${label}: forma mudou (${rec.count}×${rec.stride} → ${current.count}×${current.schema.stride})`,
                 );
@@ -491,24 +493,24 @@ async function compare(): Promise<string[]> {
             for (const f of scene.check(poolView(current.bytes, current.count, current.schema))) {
                 failures.push(`${label}: ${f}`);
             }
+            const recorded = prefixRecords(
+                current.bytes,
+                current.count,
+                current.schema.stride,
+                rec.stride,
+            );
             const expected = bin!.subarray(rec.offset, rec.offset + rec.count * rec.stride);
             if (rec.tolerance === 0) {
-                const ok = bitwiseEqual(expected, current.bytes);
+                const ok = bitwiseEqual(expected, recorded);
                 const dev = ok
                     ? 0
-                    : maxDeviation(expected, current.bytes, rec.count, rec.stride, rec.fields);
+                    : maxDeviation(expected, recorded, rec.count, rec.stride, rec.fields);
                 log(
                     `${label}: ${ok ? 'idêntica bit a bit' : `DIVERGIU (desvio ${dev.toExponential(2)})`}`,
                 );
                 if (!ok) failures.push(`${label}: não é bit a bit (desvio ${dev})`);
             } else {
-                const dev = maxDeviation(
-                    expected,
-                    current.bytes,
-                    rec.count,
-                    rec.stride,
-                    rec.fields,
-                );
+                const dev = maxDeviation(expected, recorded, rec.count, rec.stride, rec.fields);
                 log(
                     `${label}: desvio ${dev.toExponential(2)} (tolerância ${rec.tolerance.toExponential(2)})`,
                 );
@@ -517,6 +519,20 @@ async function compare(): Promise<string[]> {
             }
         }
     return failures;
+}
+
+/** Os primeiros `width` bytes de cada um dos `count` registros de `stride` bytes (`width` = `stride`: os próprios). */
+function prefixRecords(
+    bytes: Uint8Array,
+    count: number,
+    stride: number,
+    width: number,
+): Uint8Array {
+    if (width === stride) return bytes;
+    const out = new Uint8Array(count * width);
+    for (let e = 0; e < count; e++)
+        out.set(bytes.subarray(e * stride, e * stride + width), e * width);
+    return out;
 }
 
 async function main(): Promise<void> {

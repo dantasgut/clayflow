@@ -14,10 +14,17 @@ export interface BoxColliderData {
 /** Collider AABB — half-extents em XYZ + center offset. */
 export class BoxCollider extends Collider<BoxColliderData> {
     /** StructSchema do BoxCollider (halfExtents + center, 32 bytes). */
-    static readonly schema = new StructSchema('BoxCollider', {
-        halfExtents: FieldType.vec4f,
-        center: FieldType.vec4f,
-    });
+    static readonly schema = new StructSchema(
+        'BoxCollider',
+        {
+            halfExtents: FieldType.vec4f,
+            center: FieldType.vec4f,
+            // O centro em duas partes (spec 044): no collider de um corpo, o deslocamento dele (bloco 0); no estático,
+            // a posição no mundo, dividida no empacotamento.
+            block: FieldType.vec4i,
+        },
+        { blocks: { center: 'block' } },
+    );
 
     constructor(values: Partial<BoxColliderData> = {}) {
         super();
