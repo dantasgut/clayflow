@@ -1006,7 +1006,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         if (this.ensureProxies(proxyCount)) ctx.bind(this.broadphaseSources());
         if (this.ensurePairs(bodyCount)) ctx.bind(this.broadphaseSources());
         // A célula em potência de dois até o lado do bloco (spec 044): o índice global exato da célula (`sh_cell_block`).
-        const cellSize = Math.min(2 ** Math.ceil(Math.log2(Math.max(2 * shape.maxSmallRadius, 1e-3))), BLOCK_SIZE);
+        const cellSize = Math.min(
+            2 ** Math.ceil(Math.log2(Math.max(2 * shape.maxSmallRadius, 1e-3))),
+            BLOCK_SIZE,
+        );
         if (this.grid.prepare(this.proxies, proxyCount, cellSize, steps, true))
             ctx.bind(this.gridSources());
         const values = {

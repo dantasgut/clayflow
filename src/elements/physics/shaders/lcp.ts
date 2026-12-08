@@ -7,7 +7,16 @@ import {
 } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { fieldAccelReady, fieldPointTypes } from './fields';
-import { positionBlock, wideInt, lcp, lcpState, quat, sdf, surfaceColliderHit, xpbd } from '../../gpu/shaders/math';
+import {
+    positionBlock,
+    wideInt,
+    lcp,
+    lcpState,
+    quat,
+    sdf,
+    surfaceColliderHit,
+    xpbd,
+} from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import rbClockSource from '../../gpu/wgsl/kernels/rb_clock.wgsl?raw';
 import rbPredictSource from '../../gpu/wgsl/kernels/rb_predict.wgsl?raw';
@@ -188,7 +197,7 @@ export const rbPredict = wgslModule({
     source: rbPredictSource,
     requires: [
         positionBlock,
-        
+
         quat,
         lcp,
         fieldPointTypes,
@@ -252,7 +261,7 @@ export const rbBuildLcp = wgslModule({
     source: rbBuildLcpSource,
     requires: [
         positionBlock,
-        
+
         quat,
         lcp,
         xpbd,
@@ -274,7 +283,7 @@ export const rbSolveLcp = wgslModule({
     source: rbSolveLcpSource,
     requires: [
         positionBlock,
-        
+
         quat,
         lcp,
         xpbd,
@@ -317,7 +326,7 @@ export const rbLcpCommit = wgslModule({
     source: rbLcpCommitSource,
     requires: [
         positionBlock,
-        
+
         quat,
         lcp,
         xpbd,
@@ -351,7 +360,7 @@ export const rbBroadphase = wgslModule({
     source: rbBroadphaseSource,
     requires: [
         positionBlock,
-        
+
         quat,
         spatialHash,
         NONE.module,
