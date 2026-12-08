@@ -28,7 +28,8 @@ fn pbf_predict_main(
     p.vel = vec4f(p.vel.xyz + dt * g, 0.0);
     // Campos (spec 009): termo à parte, só quando não são zero — sem campos, a mesma trajetória bit a bit.
     let body = FieldBody(1.0 / pbf_params.particle_mass, pbf_params.field_density, pbf_params.mass_over_density, 0.0);
-    let field = field_accel(p.pos.xyz, v_in, time_substep(pbf_params.iteration, pbf_params.substeps), body);
+    // Os campos de força no mundo (spec 044): a posição absoluta pela âncora do domínio.
+    let field = field_accel(block_absolute(pbf_params.anchor.xyz, p.pos.xyz), v_in, time_substep(pbf_params.iteration, pbf_params.substeps), body);
     if (any(field != vec3f(0.0))) { p.vel = vec4f(p.vel.xyz + dt * field, 0.0); }
 
     // Adesão às fronteiras (spec 030): uma vez por iteração, junto da gravidade (a colisão roda N vezes no solver). Com

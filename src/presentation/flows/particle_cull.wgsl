@@ -4,11 +4,13 @@
 // escondida atrás do que ele desenhou. O valor é o índice da partícula no corpo; o sprite lê `particle_list[instância]`.
 // Requer: cull_test, cameras, materials (PointSpriteMaterial), particles, pc_body, pc_cull_state, dc_hzb.
 
-/** Palavras de `pc_body` (escritas pela CPU quando o corpo, o material ou o descarte mudam; a palavra 4 é reservada). */
+/** Palavras de `pc_body` (escritas pela CPU quando o corpo, o material ou o descarte mudam). */
 const PC_FIRST: u32 = 0u;
 const PC_STRIDE: u32 = 1u;
 const PC_POS: u32 = 2u;
 const PC_MATERIAL: u32 = 3u;
+/** O deslocamento do bloco da posição (spec 044), `NONE` sem ele. */
+const PC_BLOCK: u32 = 4u;
 const PC_FLAGS: u32 = 5u;
 const PC_HZB: u32 = 6u;
 /** A hierarquia deste quadro vale (1): copiado pela CPU no fluxo de comandos, antes da compactação. */
@@ -21,9 +23,12 @@ const PC_DC_BUILD: u32 = 1u;
 
 fn compact_keep(i: u32) -> bool {
     if ((pc_body[PC_FLAGS] & PC_KEEP_ALL) != 0u) { return true; }
-    // As partículas em f32 absoluto até a âncora por domínio (spec 044, fase 7): no referencial da câmera.
-    let center = particles[(pc_body[PC_FIRST] + i) * pc_body[PC_STRIDE] + pc_body[PC_POS]].xyz
-        - block_absolute(cameras[active_camera.slot].block.xyz, cameras[active_camera.slot].origin.xyz);
+    // A partícula em duas partes (spec 044): no referencial da câmera pela diferença exata.
+    let base = (pc_body[PC_FIRST] + i) * pc_body[PC_STRIDE];
+    var block = vec3i(0);
+    if (pc_body[PC_BLOCK] != NONE) { block = bitcast<vec4i>(particles[base + pc_body[PC_BLOCK]]).xyz; }
+    let center = relative_point(block, particles[base + pc_body[PC_POS]].xyz,
+        cameras[active_camera.slot].block.xyz, cameras[active_camera.slot].origin.xyz);
     // Posição não finita (explosão numérica): o sprite não seria desenhado.
     if (!all(abs(center) < vec3f(1e30))) { return false; }
     let e = vec3f(materials[pc_body[PC_MATERIAL]].radius);

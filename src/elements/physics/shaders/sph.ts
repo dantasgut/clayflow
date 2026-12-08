@@ -1,3 +1,4 @@
+import sphRebaseSource from '../../gpu/wgsl/kernels/sph_rebase.wgsl?raw';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
@@ -5,6 +6,7 @@ import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
+    positionBlock,
     colliderSet,
     colliderSurface,
     fluidBoundary,
@@ -137,6 +139,7 @@ export const sphForces = wgslModule({
     name: 'sph_forces',
     source: sphForcesSource,
     requires: [
+        positionBlock,
         poolLive,
         sphKernels,
         fieldPointTypes,
@@ -162,5 +165,13 @@ export const sphCollision = wgslModule({
     name: 'sph_collision',
     source: sphCollisionSource,
     requires: [poolLive, colliderSet, fluidBounds, ...own, neighborParticle, R.neighborCount],
+    structs: [SPHSimParamsSchema, SPHSchema],
+});
+
+/** A mudança das partículas para a âncora do domínio (spec 044), antes do passo. */
+export const sphRebase = wgslModule({
+    name: 'sph_rebase',
+    source: sphRebaseSource,
+    requires: [positionBlock, WORKGROUP_SIZE.module, sphResources.params, sphResources.particles],
     structs: [SPHSimParamsSchema, SPHSchema],
 });

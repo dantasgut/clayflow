@@ -1,3 +1,4 @@
+import { ParticlePhysics } from '../ParticlePhysics';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { Frame } from '../../../scene/contracts/gpu';
@@ -23,7 +24,13 @@ import { Time } from '../../../scene/time/Time';
 import { DistanceConstraint, XPBD_SERIAL_COLOR } from '../constraints/DistanceConstraint';
 import { GravityField } from '../forcefields/GravityField';
 import { SimParamsSchema } from '../schemas/simParams';
-import { xpbdCollide, xpbdDistanceSolve, xpbdPredict, xpbdVelocityUpdate } from '../shaders/xpbd';
+import {
+    xpbdRebase,
+    xpbdCollide,
+    xpbdDistanceSolve,
+    xpbdPredict,
+    xpbdVelocityUpdate,
+} from '../shaders/xpbd';
 import { Collider } from '../colliders/Collider';
 import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -148,6 +155,12 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         });
         this.pipelines = [
             {
+                id: 'xpbd_rebase',
+                role: 'compute',
+                shader: xpbdRebase,
+                entryPoints: ['xpbd_rebase_main'],
+            },
+            {
                 id: 'xpbd_predict',
                 role: 'compute',
                 shader: xpbdPredict,
@@ -246,6 +259,13 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         const ranges = bound.slots.ranges?.count ?? 0;
         const solve =
             distance !== undefined && (bound.slots.constraints?.count ?? 0) > 0 && ranges > 0;
+        // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
+        const rebase = bound.compute('xpbd_rebase');
+        frame.compute('XPBDFlow.rebase', (pass) => {
+            pass.bind.setPipeline(rebase.spec);
+            rebase.bindTo(pass.bind, { draw: [this.params.offset(0)] });
+            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        });
         for (let i = 0; i < iterations; i++) {
             const offset = [this.params.offset(i * COLOR_SLOTS)];
             frame.compute('XPBDFlow.predict', (pass) => {
@@ -352,6 +372,8 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
             this.params.write(r, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
                 substeps: this.substeps,
+                // A âncora do domínio das partículas (spec 044): as posições são locais a ela.
+                anchor: [...ParticlePhysics.of(this.world).anchor, 0],
                 restitution: 0.2,
                 damping: 0.05,
                 particle_radius: 0.05,

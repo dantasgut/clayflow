@@ -13,9 +13,16 @@ export const SoftSurfaceParamsSchema = new StructSchema(
         posOffsetVec4: FieldType.u32,
         vertexCount: FieldType.u32,
         triangleCount: FieldType.u32,
-        _pad0: FieldType.u32,
+        /** Deslocamento do campo `block` da partícula (spec 044); `NONE` sem ele (o bloco 0). */
+        blockOffsetVec4: FieldType.u32,
         _pad1: FieldType.u32,
         _pad2: FieldType.u32,
+        /**
+         * A posição do `Transform` da entidade em duas partes (spec 044): os vértices saem relativos a ela, pela
+         * diferença exata — a malha é desenhada por esse `Transform` (com a identidade, as posições de mundo de sempre).
+         */
+        block: FieldType.vec4i,
+        origin: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );

@@ -111,8 +111,9 @@ export function vec4Of(
     xyz: ArrayLike<number> | undefined,
     count: number,
     wOf: (i: number) => number = () => 0,
-): Float32Array {
-    const out = new Float32Array(count * 4);
+): Float64Array {
+    // Em 64 bits (spec 044): a posição inteira; o empacotamento a divide em bloco e parte local e grava em f32.
+    const out = new Float64Array(count * 4);
     for (let i = 0; i < count; i++) {
         out[i * 4] = xyz?.[i * 3] ?? 0;
         out[i * 4 + 1] = xyz?.[i * 3 + 1] ?? 0;

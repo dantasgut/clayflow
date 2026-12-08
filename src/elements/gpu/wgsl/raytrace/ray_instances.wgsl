@@ -39,18 +39,17 @@ fn ray_instance_update(i: u32) -> array<vec3f, 2> {
         vec4f(0.0, 0.0, 0.0, 1.0));
     var inverse = affine_inverse(world);
     // A inversa de mundo calculada uma vez pelo estágio de transformação (spec 037).
-    // No referencial da câmera ativa (spec 044): a matriz e a inversa pela diferença exata de blocos. As esferas (os
-    // corpos de partículas) guardam posições de mundo em f32 absoluto até a âncora por domínio (fase 7): a matriz delas
-    // é a translação pela posição absoluta da câmera.
+    // No referencial da câmera ativa (spec 044): a matriz e a inversa pela diferença exata de blocos.
     let reference = ray_reference();
     if (src.z != NONE) {
         let w = worlds[src.z];
         world = world_relative(w.world, w.block, reference.block, reference.origin);
         inverse = inverse_relative(world_inverses[src.z].inverse, w.block, reference.block, reference.origin);
     } else {
-        let anchor = block_absolute(reference.block.xyz, reference.origin);
-        world[3] = vec4f(-anchor, 1.0);
-        inverse[3] = vec4f(anchor, 1.0);
+        // As esferas de um corpo de partículas, locais à âncora do domínio (spec 044): a diferença exata até o quadro.
+        let t = relative_point(source.anchor.xyz, vec3f(0.0), reference.block.xyz, reference.origin);
+        world[3] = vec4f(t, 1.0);
+        inverse[3] = vec4f(-t, 1.0);
     }
     // `build.first`: palavra em que começa a região das hierarquias de baixo.
     let blas = ray_bvh_out[build.first + src.x * RAY_BLAS_WORDS].word;

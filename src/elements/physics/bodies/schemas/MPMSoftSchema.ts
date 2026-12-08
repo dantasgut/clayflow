@@ -17,8 +17,10 @@ export const MPMSoftSchema = new StructSchema(
         C_col0: FieldType.vec4f,
         C_col1: FieldType.vec4f,
         C_col2: FieldType.vec4f,
+        // A posição em duas partes (spec 044): o bloco das posições; o passo leva a partícula à âncora do domínio.
+        block: FieldType.vec4i,
     },
-    { wgslName: 'MPMParticle' },
+    { wgslName: 'MPMParticle', blocks: { pos: 'block' } },
 );
 
 /** Gradiente de deformação em repouso (identidade) — estado inicial de toda partícula MPM criada pela fachada. */

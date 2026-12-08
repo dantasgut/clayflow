@@ -1,3 +1,4 @@
+import { BLOCK_SIZE, blockOf } from '../../scene/descriptors/blockPosition';
 import { Entity } from '../../scene/contracts/Entity';
 import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { Resource } from '../../scene/contracts/Resource';
@@ -219,10 +220,15 @@ export interface ParticlePhysicsData {
     poissonRatio: number;
     /** Coesão (tensão superficial), adimensional. */
     cohesion: number;
-    /** Canto mínimo do domínio. */
+    /** Canto mínimo do domínio, relativo à âncora (spec 044). */
     domainMin: number[];
-    /** Canto máximo do domínio. */
+    /** Canto máximo do domínio, relativo à âncora (spec 044). */
     domainMax: number[];
+    /**
+     * A âncora do domínio (spec 044): o bloco do centro dele. As partículas de todos os solvers calculam com as posições
+     * locais a ela (o canto do bloco); o domínio, a grade e os colisores ficam no mesmo referencial.
+     */
+    anchor: number[];
     /** Adesão às fronteiras sólidas, adimensional. */
     adhesion: number;
     /** Suavização de velocidade XSPH. */
@@ -259,6 +265,7 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
         xsph: FieldType.f32,
         _pad0: FieldType.f32,
         _pad1: FieldType.f32,
+        anchor: FieldType.vec4i,
     });
 
     /**
@@ -375,6 +382,8 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
             throw new RangeError('ParticlePhysics: contactAngle só vale com surfaceTension');
         }
         this.contactAngle = contactAngle;
+        // A âncora: o bloco do centro do domínio (spec 044); perto da origem, 0 — as posições de sempre.
+        const anchor = [0, 1, 2].map((i) => blockOf(0.5 * (min[i]! + max[i]!)));
         this.data = {
             cohesion,
             adhesion,
@@ -386,11 +395,15 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
             restitution,
             youngModulus: positive('youngModulus', options.youngModulus ?? 5e4),
             poissonRatio: poisson,
-            // w = 1: domínio aberto (spec 010).
-            domainMin: [...min, options.bounds === 'open' ? 1 : 0],
-            domainMax: [...max, 0],
+            // w = 1: domínio aberto (spec 010). Relativos à âncora (spec 044).
+            domainMin: [
+                ...min.map((v, i) => v - anchor[i]! * BLOCK_SIZE),
+                options.bounds === 'open' ? 1 : 0,
+            ],
+            domainMax: [...max.map((v, i) => v - anchor[i]! * BLOCK_SIZE), 0],
             _pad0: 0,
             _pad1: 0,
+            anchor: [...anchor, 0],
         };
     }
 
@@ -440,6 +453,13 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
         return this.data.domainMin[3] === 1;
     }
 
+    /** A âncora do domínio (spec 044): o bloco cujo canto é a origem das posições das partículas. */
+    get anchor(): [number, number, number] {
+        const v = this.data.anchor;
+        return [v[0]!, v[1]!, v[2]!];
+    }
+
+    /** Canto mínimo do domínio, relativo à âncora (spec 044). */
     get domainMin(): [number, number, number] {
         const v = this.data.domainMin;
         return [v[0]!, v[1]!, v[2]!];

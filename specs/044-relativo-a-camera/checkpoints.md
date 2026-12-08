@@ -348,3 +348,37 @@ f32 (o ruído exato pediria a posição em duas partes no ponto `fog_density`, m
 `trajectories` LCP idêntico bit a bit a 60, 30 e 144 Hz; `rigidContacts`, `energy`, `contactSet` passam.
 
 **A seguir**: as partículas (T042) — uma âncora para o domínio da `ParticlePhysics`.
+
+## 2026-12-07 — fase 7: as partículas com a âncora do domínio
+
+**Feito**
+
+- A `ParticlePhysics` ganhou a âncora (o bloco do centro do domínio); `domainMin`/`domainMax` e a grade ficam relativos a
+  ela. Os schemas das partículas (SPH, PBF, MPM, FEM, XPBD) ganharam o bloco (`pos` e a posição anterior ou predita);
+  um kernel por solver (`*_rebase.wgsl`) leva, antes do passo, a partícula de outro bloco à âncora pela diferença exata.
+  Os parâmetros dos solvers levam a âncora; os campos de força recebem a posição absoluta pela âncora.
+- Os colliders das partículas (`collider_set`) no referencial da âncora (a pose pela diferença exata, o plano pela conta
+  inteira, a superfície no mundo absoluto em f32). O campo dos fluidos, a película e a malha moram no referencial da
+  âncora (`fluid_field.anchor`, `field_frame_offset`).
+- Os leitores dos pools: o desenho e o descarte das partículas e a coleta para os raios leem o bloco de cada partícula
+  (`blockOffsetVec4`); as esferas de um corpo nos raios ficam locais à âncora e a instância chega ao quadro pela
+  diferença exata; os vértices dos corpos moles saem relativos ao `Transform` da entidade (com a identidade, como
+  antes); as partículas difusas são desenhadas pelo `Transform` que o `DiffuseFlow` põe na âncora.
+- O defeito que o caso novo achou: o `FluidBody` e o `SoftBody` guardavam as posições em `Float32Array` (`vec4Of`) — a
+  posição chegava arredondada a f32 antes da divisão em bloco e parte local. Agora em `Float64Array`.
+- Políticas: o rebase em arquivos WGSL (não montado por texto), a função comum dos corpos moles num módulo, o literal
+  da sentinela fora do `wide_int`, a medida da CPU por quadro do `RaySceneFlow` igual à de antes.
+
+**Medido**
+
+- `farOrigin` `fluido` (SPH e PBF num tanque, a ~10^7 m): 9,3·10⁻¹⁰ m da origem.
+- `trajectories` idêntico bit a bit (todos os solvers); `particles`, `fluidSurface`, `wetting`, `caustics` passam.
+  `softSurface` `xpbd-cloth`: 3 pixels de 1 nível no próprio tecido (a sombra que ele recebe, com as coordenadas da luz
+  mais precisas perto da câmera) — referência regravada.
+- Contra a cópia da partida, na mesma rodada: `refraction` `lights-turning` (4,62 / 4,03 %) e `lights-turning-glass`
+  (4,99 / 4,92 %) falham nas duas; os tempos do `fluidField` falham nas duas (o ramo 3–10 % acima, rodando depois — a
+  medida decide no fechamento). `gems-still` piorou: média 0,21 % contra 0,05 % — em investigação (busca pelos
+  registros da 044).
+
+**Em aberto**: os emissores de partículas (`ComputeParticleEmitter`, `ScriptedParticleEmitter`) seguem no `Transform`
+deles, em f32 absoluto; os vértices dos corpos moles relativos só à translação do `Transform`.

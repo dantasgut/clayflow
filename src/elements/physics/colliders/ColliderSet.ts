@@ -1,3 +1,4 @@
+import { ParticlePhysics } from '../ParticlePhysics';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { MAX_SURFACE_COLLIDERS as MAX_SURFACE_COLLIDERS_CONSTANT } from '../../gpu/shaders/constants';
 import type { PoolBufferSpec } from '../../../scene/contracts/PoolDirectory';
@@ -409,6 +410,8 @@ export class ColliderSet implements WorkPart {
             firsts[slot] = first;
         }
         return {
+            // A âncora do domínio das partículas (spec 044).
+            anchor: [...ParticlePhysics.of(this.world).anchor, 0],
             surface_first0: firsts.slice(0, 4),
             surface_first1: firsts.slice(4, 8),
             surface_first2: firsts.slice(8, 12),

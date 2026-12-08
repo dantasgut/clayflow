@@ -13,10 +13,11 @@ struct RefractionVolumeMeshVarying {
 @vertex
 fn refraction_volume_mesh_vs(@builtin(vertex_index) i: u32) -> RefractionVolumeMeshVarying {
     let w = i * 4u;
-    // A malha do campo está no mundo absoluto (spec 044, provisório): no referencial da câmera pela posição dela.
+    // A malha do campo está no referencial da âncora do domínio (spec 044): no da câmera pela diferença exata.
     let cam = cameras[active_camera.slot];
-    let p = vec3f(bitcast<f32>(field_mesh_vertices[w]), bitcast<f32>(field_mesh_vertices[w + 1u]),
-        bitcast<f32>(field_mesh_vertices[w + 2u])) - block_absolute(cam.block.xyz, cam.origin.xyz);
+    let p = relative_point(fluid_field.anchor.xyz, vec3f(bitcast<f32>(field_mesh_vertices[w]),
+        bitcast<f32>(field_mesh_vertices[w + 1u]), bitcast<f32>(field_mesh_vertices[w + 2u])), cam.block.xyz,
+        cam.origin.xyz);
     var out: RefractionVolumeMeshVarying;
     out.clip = cam.viewProjection * vec4f(p, 1.0);
     out.world = p;

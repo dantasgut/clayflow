@@ -2,8 +2,9 @@
 // (ponderado pela área), com as posições lidas da faixa do corpo no pool de partículas — um passo por quadro, antes da
 // escrita dos vértices.
 
+
 fn face_vertex(vertex: u32) -> vec3f {
-    return particles[(surface.first + vertex) * surface.strideVec4 + surface.posOffsetVec4].xyz;
+    return soft_particle(vertex);
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)

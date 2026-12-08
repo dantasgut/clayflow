@@ -98,8 +98,11 @@ export const RayBuildParamsSchema = new StructSchema(
         leaves: FieldType.u32,
         /** Primitivas consecutivas por folha (triângulos; 1 nas esferas e instâncias). */
         leafSize: FieldType.u32,
-        _pad0: FieldType.u32,
+        /** Partículas: deslocamento do campo `block` (spec 044); `NONE` sem ele. */
+        blockOffsetVec4: FieldType.u32,
         _pad1: FieldType.u32,
+        /** Partículas: a âncora do domínio (spec 044); as esferas ficam locais a ela. */
+        anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
 );
@@ -116,4 +119,9 @@ export const RayInstanceSourceSchema = new StructSchema('RayInstanceSource', {
     ids: FieldType.vec4u,
     /** (material: bit 31 = `StandardMaterial`, bits baixos = índice da função `material` + 1; 0, 0, 0). */
     material: FieldType.vec4u,
+    /**
+     * A âncora das esferas de um corpo de partículas (spec 044): as posições delas são locais ao bloco dela, e a instância
+     * chega ao referencial do quadro pela diferença exata. 0 nas outras instâncias.
+     */
+    anchor: FieldType.vec4i,
 });

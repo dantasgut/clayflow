@@ -11,6 +11,9 @@
 //       pixels da placa de trás à mostra (SC-005: zero).
 //   (5) `trajetoria`: esferas caindo num chão rígido na origem, a 10^6 m e a 10^7 m; as poses depois de 1,5 s contra
 //       as da origem (SC-003).
+//   (8) `fluido`: um bloco de fluido (SPH e PBF) num tanque de corpos rígidos, com o domínio da `ParticlePhysics` em
+//       volta, na origem e a ~10^7 m (múltiplo do bloco): as posições depois de 1 s contra as da origem (US3, a âncora do
+//       domínio das partículas).
 //   (7) `ruido`: uma placa com o ruído fBm periódico (16 m) pela posição de mundo, na origem, a 10^6 m e a 10^7 m —
 //       deslocamentos múltiplos do período: a mesma imagem (US5, o ruído dos materiais pela célula exata da rede).
 //   (6) `viagem`: a câmera percorre 6 km parando em estações iguais, com a sombra virtual e a luz rebatida, a partir da
@@ -26,8 +29,10 @@ import {
     createScene,
     DirectionalLight,
     GlobalIllumination,
+    FluidBody,
     GravityField,
     MaterialFunction,
+    ParticlePhysics,
     NodeGraph,
     nodes,
     PlaneGeometry,
@@ -296,6 +301,72 @@ async function caseCrossing(failures: string[]): Promise<void> {
         failures.push(`travessia: ${worst} pixels no quadro ${worstFrame}`);
 }
 
+// ── (8) fluido ──────────────────────────────────────────────────────────────
+
+/** Um bloco de fluido num tanque, tudo deslocado de `offset`; as posições (menos o deslocamento) depois de 60 passos. */
+async function fluidAt(offset: Vec3, algorithm: 'SPH' | 'PBF'): Promise<number[][]> {
+    const { app, canvas } = await makeApp(`fluido ${algorithm} ${offset[0]}`);
+    app.world.insert(
+        new ParticlePhysics({
+            domainMin: add(offset, [-2, -2, -2]),
+            domainMax: add(offset, [2, 2, 2]),
+        }),
+    );
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    const wall = (center: Vec3, half: Vec3): void => {
+        app.world.insert(
+            new RigidBody({
+                shape: 'box',
+                mass: 0,
+                halfExtents: half,
+                position: add(offset, center),
+            }),
+        );
+    };
+    wall([0, -0.5, 0], [4, 0.5, 4]);
+    for (const [x, z, hx, hz] of [
+        [0.6, 0, 0.1, 0.7],
+        [-0.6, 0, 0.1, 0.7],
+        [0, 0.6, 0.5, 0.1],
+        [0, -0.6, 0.5, 0.1],
+    ] as const)
+        wall([x, 0.4, z], [hx, 0.6, hz]);
+    const s = ParticlePhysics.defaults.particleSpacing;
+    const position: number[] = [];
+    for (let i = 0; i < 343; i++)
+        position.push(
+            offset[0] + ((i % 7) - 3) * s,
+            offset[1] + 0.1 + Math.floor(i / 49) * s,
+            offset[2] + ((Math.floor(i / 7) % 7) - 3) * s,
+        );
+    const body = new FluidBody({ algorithm, position });
+    app.world.insert(body);
+    for (let f = 0; f < 60; f++) app.step(1 / 60);
+    const data = await app.resources.read(body);
+    close(app, canvas);
+    const pos = (data?.pos as ArrayLike<number> | undefined) ?? [];
+    const out: number[][] = [];
+    for (let i = 0; i < 343; i++)
+        out.push([
+            pos[4 * i]! - offset[0],
+            pos[4 * i + 1]! - offset[1],
+            pos[4 * i + 2]! - offset[2],
+        ]);
+    return out;
+}
+
+async function caseFluid(failures: string[]): Promise<void> {
+    const gap = (p: number[][], q: number[][]): number =>
+        Math.max(...p.map((v, i) => Math.hypot(...v.map((c, k) => c - (q[i]?.[k] ?? NaN)))));
+    for (const algorithm of ['SPH', 'PBF'] as const) {
+        const a = await fluidAt([0, 0, 0], algorithm);
+        const b = await fluidAt([9766 * BLOCK, 0, -9766 * BLOCK], algorithm);
+        const g = gap(a, b);
+        log(`fluido ${algorithm} a ~1e7 m: ${g.toExponential(2)} m da origem`);
+        if (!(g <= TRAJECTORY_M)) failures.push(`fluido ${algorithm}: ${g.toExponential(2)} m`);
+    }
+}
+
 // ── (7) ruído ───────────────────────────────────────────────────────────────
 
 /** fBm periódico pela posição de mundo: período 32 células a 2 células por metro — repete a cada 16 m. */
@@ -551,6 +622,7 @@ const CASES: Record<string, (failures: string[]) => Promise<void>> = {
     trajetoria: caseTrajectory,
     viagem: caseTravel,
     ruido: caseNoise,
+    fluido: caseFluid,
 };
 
 async function main(): Promise<void> {

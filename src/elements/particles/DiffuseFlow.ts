@@ -1,3 +1,5 @@
+import { BLOCK_SIZE } from '../../scene/descriptors/blockPosition';
+import { Transform } from '../scene/Transform';
 import { sourceOfDescriptor } from '../../scene/consumers/strategies/sourceOfDescriptor';
 import { MPMFluidSchema } from '../../elements/physics/bodies/schemas/MPMFluidSchema';
 import { PBFSchema } from '../../elements/physics/bodies/schemas/PBFSchema';
@@ -305,6 +307,12 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             const id = entry.entityId;
             present.add(id);
             const diffuse = entry.get(DiffuseParticles);
+            // O desenho pela âncora do domínio (spec 044): os pontos saem locais a ela, e o `Transform` da entidade (o
+            // que o `DiffuseParticles` cria) fica no canto dela — gravado só quando ela muda.
+            const transform = entry.resources.find((r): r is Transform => r instanceof Transform);
+            const at = physics.anchor.map((b) => b * BLOCK_SIZE);
+            if (transform !== undefined && at.some((v, k) => transform.data.position[k] !== v))
+                transform.data.position = [...at, 1];
             const particles = this.resources.bufferOf(diffuse, 'particles');
             // Os pontos pela série (spec 043): a fatia atual, que o bind group acompanha.
             const vertices = sourceOfDescriptor(

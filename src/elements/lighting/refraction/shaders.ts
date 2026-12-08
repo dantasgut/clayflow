@@ -708,7 +708,7 @@ function volumeMeshModule(multisampled: boolean): WgslModule {
         name: multisampled ? 'refraction_volume_mesh_ms' : 'refraction_volume_mesh',
         source: refractionVolumeMeshSource,
         requires: [
-        positionBlock,
+            positionBlock,
             activeCameraResource,
             refractionParamsResource,
             camerasResource,
@@ -716,6 +716,7 @@ function volumeMeshModule(multisampled: boolean): WgslModule {
             REFRACTION_REQUEST_BACK_FACE.module,
             multisampled ? transmissionResources.sceneDepthMs : transmissionResources.sceneDepth,
             fieldResources.mesh,
+            fieldResources.params,
         ],
     });
 }

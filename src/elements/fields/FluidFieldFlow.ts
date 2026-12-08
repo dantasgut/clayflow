@@ -890,6 +890,8 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                     physics?.openBounds === true ? 0 : 1,
                 ],
                 filmBoundsMax: [...(physics?.domainMax ?? [2, 2, 2]), 0],
+                // O referencial do campo: a âncora do domínio das partículas (spec 044).
+                anchor: [...(physics ?? ParticlePhysics.defaults).anchor, 0],
                 // A célula da película (a resolução do rastro), γ/ρ, o volume de uma partícula e o raio do contato dela.
                 filmShape: [
                     (FIELD.voxel * spacing) / FIELD_FILM_SUBDIV,

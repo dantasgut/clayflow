@@ -23,6 +23,11 @@ export const ColliderSetCountsSchema = new StructSchema('ColliderSetCounts', {
     surface_first1: FieldType.vec4u,
     surface_first2: FieldType.vec4u,
     surface_first3: FieldType.vec4u,
+    /**
+     * A âncora do domínio das partículas (spec 044): os colliders entram nas contas delas pela diferença exata até ela
+     * (a pose, o plano); a superfície, pela posição absoluta em f32.
+     */
+    anchor: FieldType.vec4i,
 });
 
 const read = (name: string, type: WgslResourceType): ReturnType<typeof wgslResource> =>

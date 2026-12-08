@@ -1,3 +1,4 @@
+import { ParticlePhysics } from '../ParticlePhysics';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { Frame } from '../../../scene/contracts/gpu';
@@ -21,7 +22,7 @@ import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
 import { GravityField } from '../forcefields/GravityField';
 import { FEMSimParamsSchema } from '../schemas/simParams';
-import { femCollide, femPredict, femVelocityUpdate } from '../shaders/fem';
+import { femRebase, femCollide, femPredict, femVelocityUpdate } from '../shaders/fem';
 import { Collider } from '../colliders/Collider';
 import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -128,6 +129,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
     };
 
     private readonly colliderSet: ColliderSet;
+    private readonly world: FlowContext['world'];
     /** Colliders na cena no quadro: grava o passe de colisão (spec 010). */
     private collide = false;
 
@@ -170,7 +172,14 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         });
         this.params.reserve(this.substeps);
         this.colliderSet = new ColliderSet(wctx, ctx.world, { discriminator: 'fem_colliders' });
+        this.world = ctx.world;
         this.pipelines = [
+            {
+                id: 'fem_rebase',
+                role: 'compute',
+                shader: femRebase,
+                entryPoints: ['fem_rebase_main'],
+            },
             {
                 id: 'fem_predict',
                 role: 'compute',
@@ -200,6 +209,13 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         const predict = bound.compute('fem_predict');
         const velocity = bound.compute('fem_velocity_update');
         const collide = bound.compute('fem_collide');
+        // Os nós de outro bloco passam à âncora do domínio antes do passo (spec 044).
+        const rebase = bound.compute('fem_rebase');
+        frame.compute('FEMFlow.rebase', (pass) => {
+            pass.bind.setPipeline(rebase.spec);
+            rebase.bindTo(pass.bind, { draw: [this.params.offset(0)] });
+            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        });
         for (let i = 0; i < iterations; i++) {
             const offset = [this.params.offset(i)];
             frame.compute('FEMFlow.predict', (pass) => {
@@ -269,6 +285,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
                 substeps: this.substeps,
+                // A âncora do domínio das partículas (spec 044): as posições dos nós são locais a ela.
+                anchor: [...ParticlePhysics.of(this.world).anchor, 0],
                 mu: this.mu,
                 lambda: this.lambda,
                 damping: this.damping,

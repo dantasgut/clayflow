@@ -152,6 +152,11 @@ export const FluidFieldSchema = new StructSchema(
          * composição dos acertos dos raios — `RayScene.materialFunctions` —, 0 sem; slot dos parâmetros dela; 0; 0).
          */
         bodies: fieldArray(FieldType.vec4u, FIELD_MAX_BODIES),
+        /**
+         * A âncora do domínio das partículas (spec 044): o campo, a película e a malha moram no referencial dela; o que
+         * a cena passa do referencial do quadro chega pela diferença exata (`field_frame_offset`).
+         */
+        anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
 );

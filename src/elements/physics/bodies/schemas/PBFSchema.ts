@@ -15,6 +15,8 @@ export const PBFSchema = new StructSchema(
         posOld: FieldType.vec4f,
         curl: FieldType.vec4f,
         contact: FieldType.vec4f,
+        // A posição em duas partes (spec 044): o bloco das posições; o passo leva a partícula à âncora do domínio.
+        block: FieldType.vec4i,
     },
-    { wgslName: 'PBFParticle' },
+    { wgslName: 'PBFParticle', blocks: { pos: 'block', posOld: 'block' } },
 );

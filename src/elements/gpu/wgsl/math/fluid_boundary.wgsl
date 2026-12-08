@@ -45,7 +45,7 @@ fn fluid_boundary(p: vec3f, h: f32, reach: f32, bound_min: vec3f) -> ColliderBou
         fluid_boundary_add(&b, collider_hit_sphere(i, p), h, reach);
     }
     for (var i = 0u; i < collider_counts.surface_count; i++) {
-        fluid_boundary_add(&b, collider_hit_surface(surface_collider_first(i), p), h, reach);
+        fluid_boundary_add(&b, collider_surface_hit(surface_collider_first(i), p), h, reach);
     }
     return b;
 }

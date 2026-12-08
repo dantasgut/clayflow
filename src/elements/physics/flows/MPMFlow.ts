@@ -30,7 +30,14 @@ import { GravityField } from '../forcefields/GravityField';
 import { ParticlePhysics } from '../ParticlePhysics';
 import { MPMSimParamsSchema } from '../schemas/simParams';
 import { MPMGridNodeSchema } from '../schemas/simState';
-import { mpmClearGrid, mpmG2P, mpmGridUpdate, mpmP2G, mpmParticleCollision } from '../shaders/mpm';
+import {
+    mpmRebase,
+    mpmClearGrid,
+    mpmG2P,
+    mpmGridUpdate,
+    mpmP2G,
+    mpmParticleCollision,
+} from '../shaders/mpm';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 
 /** Escala do ponto fixo das somas atômicas da grade. */
@@ -157,6 +164,12 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         });
         this.pipelines = [
             {
+                id: 'mpm_rebase',
+                role: 'compute',
+                shader: mpmRebase,
+                entryPoints: ['mpm_rebase_main'],
+            },
+            {
                 id: 'mpm_clear_grid',
                 role: 'compute',
                 shader: mpmClearGrid,
@@ -253,6 +266,8 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
                 pass.dispatch.invocations(invocations, WORKGROUP_SIZE.value);
             });
         };
+        // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
+        run('MPMFlow.rebase', bound.compute('mpm_rebase'), count, [this.params.offset(0)]);
         for (let i = 0; i < this.iterations; i++) {
             const offset = [this.params.offset(i)];
             run('MPMFlow.clear_grid', clear, cells, offset);
@@ -341,6 +356,8 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
                 grid_x: this.grid.gridDim[0],
                 grid_y: this.grid.gridDim[1],
                 grid_z: this.grid.gridDim[2],
+                // A âncora do domínio (spec 044): as posições e a grade são locais a ela.
+                anchor: [...physics.anchor, 0],
                 grid_origin: this.grid.origin,
                 cell_size: this.grid.cellSize,
                 open_bounds: physics.openBounds ? 1 : 0,

@@ -250,15 +250,16 @@ const R = fieldResources;
 
 /** Constantes, chave e balde dos blocos, índices dos voxels. */
 /**
- * O campo mora no mundo absoluto em f32 (spec 044, provisório até a âncora por domínio da fase 7): o que a cena passa
- * (do referencial do quadro) chega a ele somando a posição absoluta da câmera ativa (`frame_reference`).
+ * O campo mora no referencial da âncora do domínio das partículas (spec 044, `fluid_field.anchor`): o que a cena passa
+ * (do referencial do quadro, a câmera ativa em `frame_reference`) chega a ele somando o canto do quadro visto da âncora
+ * — a diferença exata.
  */
 export const fieldFrame = wgslModule({
     name: 'field_frame',
-    requires: [positionBlock, frameReferenceResource],
+    requires: [positionBlock, frameReferenceResource, fieldResources.params],
     source: `fn field_frame_offset() -> vec3f {
     let r = frame_reference[0];
-    return block_absolute(r.block.xyz, r.origin.xyz);
+    return relative_point(r.block.xyz, r.origin.xyz, fluid_field.anchor.xyz, vec3f(0.0));
 }`,
 });
 

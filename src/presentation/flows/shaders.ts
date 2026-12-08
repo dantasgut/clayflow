@@ -484,6 +484,7 @@ export const particleCull = wgslModule({
     source: particleCullSource,
     requires: [
         positionBlock,
+        NONE.module,
         activeCameraResource,
         cullTest,
         camerasResource,

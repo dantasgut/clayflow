@@ -11,6 +11,8 @@ export const XPBDSoftSchema = new StructSchema(
         pos: FieldType.vec4f,
         pred: FieldType.vec4f,
         vel: FieldType.vec4f,
+        // A posição em duas partes (spec 044): o bloco das posições; o passo leva a partícula à âncora do domínio.
+        block: FieldType.vec4i,
     },
-    { wgslName: 'Particle' },
+    { wgslName: 'Particle', blocks: { pos: 'block', pred: 'block' } },
 );

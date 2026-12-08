@@ -33,10 +33,13 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     let slot = particle_draw.first + particle_list[instance];
     let material = materials[particle_draw.materialSlot];
     let camera = cameras[active_camera.slot];
-    // As partículas guardam posições de mundo em f32 absoluto até a âncora por domínio (spec 044, fase 7): no
-    // referencial da câmera pela posição absoluta dela.
-    let center = particles[slot * particle_draw.strideVec4 + particle_draw.posOffsetVec4].xyz
-        - block_absolute(camera.block.xyz, camera.origin.xyz);
+    // A partícula em duas partes (spec 044): no referencial da câmera pela diferença exata.
+    var block = vec3i(0);
+    if (particle_draw.blockOffsetVec4 != NONE) {
+        block = bitcast<vec4i>(particles[slot * particle_draw.strideVec4 + particle_draw.blockOffsetVec4]).xyz;
+    }
+    let center = relative_point(block, particles[slot * particle_draw.strideVec4 + particle_draw.posOffsetVec4].xyz,
+        camera.block.xyz, camera.origin.xyz);
     let corner = sprite_corner(vertex);
     out.corner = corner;
     out.material_slot = particle_draw.materialSlot;

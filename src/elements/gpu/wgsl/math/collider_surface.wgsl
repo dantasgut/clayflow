@@ -24,7 +24,7 @@ fn collider_set_surface(p: vec3f) -> u32 {
     base += collider_counts.sphere_count;
     for (var i = 0u; i < collider_counts.surface_count; i++) {
         let first = surface_collider_first(i);
-        let e = collider_hit_surface(first, p).dist - surface_collider_margin(first);
+        let e = collider_surface_hit(first, p).dist - surface_collider_margin(first);
         if (e < d) { d = e; s = collider_surfaces[base + i]; }
     }
     return s;

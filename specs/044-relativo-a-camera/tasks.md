@@ -140,10 +140,10 @@ explicada).
       de contato, a normalização da parte local, a pose publicada em bloco e local (`rb_publish_pose.wgsl`)
 - [x] T041 [US3] O hash espacial com célula potência de dois e índice global inteiro (`spatial_hash.wgsl`,
       `rb_broadphase.wgsl`, `LCPFlow.ts`)
-- [ ] T042 [P] [US3] A âncora por domínio nos solvers de partículas e corpos moles (SPH, PBF, MPM, FEM, XPBD mole, tecido,
+- [x] T042 (âncora única do domínio da `ParticlePhysics` para SPH, PBF, MPM, FEM e XPBD; os emissores ficam no `Transform` deles — pendência) [P] [US3] A âncora por domínio nos solvers de partículas e corpos moles (SPH, PBF, MPM, FEM, XPBD mole, tecido,
       partículas difusas, emissores): as posições locais à âncora, a grade local (`ParticlePhysics.gridFor`,
       `simParams.ts`), os vértices e as poses publicados com a âncora
-- [ ] T043 [US3] As consultas e os colisores no mesmo referencial
+- [x] T043 [US3] As consultas e os colisores no mesmo referencial
 - [ ] T044 [US3] Os casos de trajetória do `farOrigin` (um por solver, na origem, a 10^6 m e a 10^7 m; a pilha em repouso)
 - [ ] T045 [GPU] [US3] Smokes de física existentes perto da origem (trajetórias) e os casos da T044
 - [ ] T046 Ponto de controle da fase 7 em `checkpoints.md`; registro e envio

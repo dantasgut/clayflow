@@ -178,6 +178,8 @@ export const rayGather = wgslModule({
     name: 'ray_build_gather',
     source: rayGatherSource,
     requires: [
+        positionBlock,
+        NONE.module,
         WORKGROUP_SIZE.module,
         rayCommon,
         B.build,

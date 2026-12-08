@@ -10,7 +10,8 @@
 const WI_FRAC: u32 = 24u;
 
 fn wi_from_i32(x: i32) -> vec2u {
-    return vec2u(bitcast<u32>(x), select(0u, 0xFFFFFFFFu, x < 0));
+    // A palavra alta é o sinal estendido (o deslocamento aritmético).
+    return vec2u(bitcast<u32>(x), bitcast<u32>(x >> 31u));
 }
 
 fn wi_add(a: vec2u, b: vec2u) -> vec2u {

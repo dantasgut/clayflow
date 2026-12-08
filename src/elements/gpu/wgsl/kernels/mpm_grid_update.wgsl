@@ -42,7 +42,8 @@ fn mpm_grid_update_main(
         f32(idx / (mpm_params.grid_x * mpm_params.grid_y)),
     ) * mpm_params.cell_size + mpm_params.grid_origin;
     let field_body = FieldBody(1.0 / m_i, mpm_params.field_density, 0.0, 0.0);
-    let field = field_accel(field_node, v_i, time_substep(mpm_params.iteration, mpm_params.substep_count), field_body);
+    // Os campos de força no mundo (spec 044): a posição absoluta pela âncora do domínio.
+    let field = field_accel(block_absolute(mpm_params.anchor.xyz, field_node), v_i, time_substep(mpm_params.iteration, mpm_params.substep_count), field_body);
     if (any(field != vec3f(0.0))) { v_i += field * mpm_params.dt_sub; }
 
     // ── Coordenadas do nó na grade ────────────────────────────────────────────
