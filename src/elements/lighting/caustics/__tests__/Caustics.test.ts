@@ -156,7 +156,7 @@ describe('Caustics (spec 034, T067c)', () => {
         // A leitura: a soma dos níveis, cada um pela B-spline quadrática (3 × 3 células) a partir da âncora.
         expect(light).toContain('let s = caustics_spline(q, n, level);');
         expect(light).toContain('fn caustics_spline_weights(t: f32) -> vec3f');
-        expect(light).toContain('let q = p + caustics_frame_offset() - anchor;');
+        expect(light).toContain('let q = p + caustics_frame_to_anchor(block, anchor);');
         // Com sinal: sob a água, a irradiância corrige a direta em linha reta.
         expect(light).toContain('if (all(e == vec3f(0.0))) { return vec3f(0.0); }');
     });

@@ -1,7 +1,8 @@
 // Volumes dos meios participantes (spec 033, R12) no buffer dos meios (`fog_media`, vec4f): o cabeçalho (a contagem em
 // x) e 8 vec4f por volume — forma (forma, tipo da densidade, índice da função, 0), centro (w = borda suave), meias-medidas
 // (ou o raio em x), ótica (extinção, anisotropia), albedo (a = vivo), emissão, medidas da grade e (slot do registro da
-// função, primeiro valor da grade) — seguidos dos valores das grades (4 por vec4f). A densidade é a extinção (1/m) no
+// função, primeiro valor da grade) — seguidos dos valores das grades (4 por vec4f). O centro em duas partes (spec 044):
+// a parte local no centro, o bloco em `shape.w`, `refs.z` e `refs.w`. A densidade é a extinção (1/m) no
 // ponto: a da forma com a borda suave, × a relativa da função (`fog_density_at`) ou da grade (trilinear na caixa).
 // Requer: froxels (o tempo), fog_media, MEDIA_MARCH_STEPS, fog_density_at.
 
@@ -28,12 +29,16 @@ fn fog_count() -> u32 {
 
 fn fog_record(k: u32) -> FogRecord {
     let b = 1u + k * FOG_RECORD_VEC4;
-    // O centro vem da cena em f32 absoluto (até a posição em duas partes da fase 6, spec 044): levado ao referencial das
-    // matrizes ligadas.
+    // O centro em duas partes (spec 044): a diferença exata até a câmera, no referencial das matrizes ligadas.
+    let head = bitcast<vec4u>(fog_media[b]);
+    let refs = bitcast<vec4u>(fog_media[b + 7u]);
     let center = fog_media[b + 1u];
-    let at = vec4f(center.xyz - camera_absolute_offset(active_camera.slot), center.w);
-    return FogRecord(bitcast<vec4u>(fog_media[b]), at, fog_media[b + 2u], fog_media[b + 3u],
-        fog_media[b + 4u], fog_media[b + 5u], bitcast<vec4u>(fog_media[b + 6u]), bitcast<vec4u>(fog_media[b + 7u]));
+    let block = bitcast<vec3i>(vec3u(head.w, refs.z, refs.w));
+    let cam = active_camera.slot;
+    let rel = relative_point(block, center.xyz, cameras[cam].block.xyz, cameras[cam].origin.xyz);
+    let at = vec4f(rel + cameras[cam].position.xyz, center.w);
+    return FogRecord(head, at, fog_media[b + 2u], fog_media[b + 3u],
+        fog_media[b + 4u], fog_media[b + 5u], bitcast<vec4u>(fog_media[b + 6u]), refs);
 }
 
 /** Quanto o ponto está dentro da forma (m; negativo fora). */
@@ -77,7 +82,8 @@ fn fog_density(v: FogRecord, p: vec3f) -> f32 {
     if (m <= 0.0) { return 0.0; }
     var k = 1.0;
     if (v.shape.y == FOG_DENSITY_FUNCTION) {
-        k = fog_density_at(v.shape.z, p, froxels.frame.w, v.refs.x);
+        // A função recebe o ponto no mundo (spec 044: do referencial das matrizes ligadas à posição absoluta em f32).
+        k = fog_density_at(v.shape.z, p + camera_absolute_offset(active_camera.slot), froxels.frame.w, v.refs.x);
         if (!(k > 0.0)) { k = 0.0; }
     } else if (v.shape.y == FOG_DENSITY_GRID) {
         k = fog_grid_value(v, p);

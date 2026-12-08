@@ -1,6 +1,6 @@
-// As matrizes da câmera no referencial absoluto em f32 (spec 044), escritas pelo estágio da câmera depois das do
-// referencial dela (a padrão e a de uma função). Requer: structs CameraMatrices, CameraAbsolute; camera_matrices,
-// camera_absolute (escrita); position_block.
+// As matrizes da câmera no referencial das nuvens (spec 044), escritas pelo estágio da câmera depois das do referencial
+// dela (a padrão e a de uma função). Requer: structs CameraMatrices, CameraAbsolute; camera_matrices, camera_absolute
+// (escrita); position_block.
 
 /** A translação por `d`. */
 fn camera_translation(d: vec3f) -> mat4x4f {
@@ -8,13 +8,14 @@ fn camera_translation(d: vec3f) -> mat4x4f {
 }
 
 /**
- * As matrizes da câmera `slot` no referencial absoluto em f32 (pool `CameraAbsolute`, spec 044): as do referencial da
- * câmera com a translação pela posição absoluta dela. Para quem ainda calcula no mundo absoluto (as nuvens) até os
- * índices inteiros da fase 6.
+ * As matrizes da câmera `slot` no referencial das nuvens (pool `CameraAbsolute`, spec 044, R7): a câmera no centro na
+ * horizontal e a altitude absoluta — `(0, y, 0)`, y exato (a altitude é pequena). As posições das nuvens perto da
+ * câmera ficam pequenas a qualquer distância da origem; os volumes de ruído recebem o resto exato da posição da câmera
+ * pelo período, e o planeta continua centrado na origem do mundo (`clouds.planet`, `cloud_frame.wgsl`).
  */
 fn camera_publish_absolute(slot: u32) {
     let m = camera_matrices[slot];
-    let a = block_absolute(m.block.xyz, m.origin.xyz);
+    let a = vec3f(0.0, f32(m.block.y) * BLOCK_SIZE + m.origin.y, 0.0);
     let to = camera_translation(-a);
     let back = camera_translation(a);
     camera_absolute[slot].view = m.view * to;

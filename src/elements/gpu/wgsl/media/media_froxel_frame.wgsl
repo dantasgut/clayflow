@@ -15,8 +15,8 @@
 @compute @workgroup_size(1)
 fn froxel_frame_main() {
     var f = froxel_inputs;
-    // A posição absoluta da câmera (spec 044): os centros dos volumes estão no mundo absoluto.
-    let eye = cameras[active_camera.slot].position.xyz + camera_absolute_offset(active_camera.slot);
+    // Os centros dos volumes em duas partes (spec 044): a diferença exata até a câmera.
+    let cam = cameras[active_camera.slot];
     let camera_far = camera_params[active_camera.slot].far;
     let near = f.depth.x;
     let range = f.depth.y;
@@ -25,7 +25,9 @@ fn froxel_frame_main() {
     let fogs = min(min(f.counts.x, FROXEL_FAR_FOGS), (arrayLength(&fog_media) - 1u) / 8u);
     for (var k = 0u; k < fogs; k++) {
         let b = 1u + k * 8u;
-        let reach = abs(eye - fog_media[b + 1u].xyz) + fog_media[b + 2u].xyz;
+        let block = bitcast<vec3i>(vec3u(bitcast<vec4u>(fog_media[b]).w, bitcast<vec4u>(fog_media[b + 7u]).zw));
+        let reach = abs(relative_point(block, fog_media[b + 1u].xyz, cam.block.xyz, cam.origin.xyz))
+            + fog_media[b + 2u].xyz;
         far = max(far, length(reach));
     }
     far = min(far, camera_far);

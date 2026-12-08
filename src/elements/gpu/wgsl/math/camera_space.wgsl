@@ -60,3 +60,10 @@ fn camera_absolute_offset(slot: u32) -> vec3f {
     // Só os campos (a arena lê cada um pelo acessor dele, sem montar o registro inteiro).
     return block_absolute(cameras[slot].block.xyz, cameras[slot].origin.xyz) - cameras[slot].position.xyz;
 }
+
+// O que somar a um ponto do referencial das matrizes ligadas como `cameras` para chegar ao referencial das nuvens (spec
+// 044, `camera_absolute.wgsl`): a câmera em `(0, altitude, 0)`. Exato: só a altitude, pequena.
+fn camera_cloud_offset(slot: u32) -> vec3f {
+    let y = f32(cameras[slot].block.y) * BLOCK_SIZE + cameras[slot].origin.y;
+    return vec3f(0.0, y, 0.0) - cameras[slot].position.xyz;
+}

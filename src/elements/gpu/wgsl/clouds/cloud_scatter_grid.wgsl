@@ -11,7 +11,9 @@ fn cloud_scatter_probe_at(g: vec3u, size: vec3u, center: vec2f) -> vec3f {
     let a = (vec2f(f32(g.x), f32(g.z)) + 0.5) / vec2f(f32(size.x), f32(size.z)) * 2.0 - 1.0;
     let xz = center + gr.z * sinh(gr.w * a);
     let alt = clouds.shell.y + (f32(g.y) + 0.5) / f32(size.y) * clouds.shell.w;
-    let y = alt - dot(xz, xz) / (2.0 * (clouds.shell.x + alt));
+    // A sagita pela distância horizontal ao centro do planeta, no mundo (spec 044).
+    let w = xz + clouds.planet.xz;
+    let y = alt - dot(w, w) / (2.0 * (clouds.shell.x + alt));
     return vec3f(xz.x, y, xz.y);
 }
 

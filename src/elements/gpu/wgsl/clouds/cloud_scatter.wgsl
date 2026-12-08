@@ -109,7 +109,7 @@ fn cloud_scatter_walk(x0: vec3f, dcam: vec3f, collisions: u32, state: ptr<functi
     let n = min(collisions, CLOUD_SCATTER_COLLISIONS);
     for (var s = 0u; s < CLOUD_SCATTER_STEPS; s++) {
         let alt = cloud_altitude(x);
-        let up = normalize(vec3f(x.x, x.y + r, x.z));
+        let up = normalize(cloud_planet(x));
         let rising = dot(up, d);
         if (alt >= top) {
             if (rising >= 0.0) { return cloud_scatter_escape(light, d, thr); }
@@ -246,12 +246,25 @@ fn cloud_scatter_seen(w0: u32) -> CloudScatterSeen {
     );
 }
 
+/**
+ * Do referencial das nuvens (a câmera no centro, spec 044) ao do vento, onde ficam os registros entre quadros: mais a
+ * câmera no referencial do vento.
+ */
+fn cloud_scatter_to_wind(p: vec3f) -> vec3f {
+    return p + vec3f(clouds.coverageMap.x, 0.0, clouds.coverageMap.y);
+}
+
+/** A câmera no referencial do vento (a que o registro guarda). */
+fn cloud_scatter_eye_wind() -> vec3f {
+    return cloud_scatter_to_wind(clouds.eye.xyz);
+}
+
 /** Grava no registro a partir da palavra `w0` o que o quadro vê (o sol, a câmera, o tempo, a assinatura). */
 fn cloud_scatter_see(w0: u32) {
     let sun = clouds.sunDir.xyz;
     for (var c = 0u; c < 3u; c++) {
         atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_SUN + c], bitcast<u32>(sun[c]));
-        atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE + c], bitcast<u32>(clouds.eye[c]));
+        atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE + c], bitcast<u32>(cloud_scatter_eye_wind()[c]));
     }
     atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_TIME], bitcast<u32>(clouds.coverageMap.w));
     atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_SIGNATURE], clouds.scatterWork.w);
@@ -263,7 +276,7 @@ fn cloud_scatter_see(w0: u32) {
  */
 fn cloud_scatter_forget(seen: CloudScatterSeen, at: vec3f) -> f32 {
     let sun = cloud_scatter_angle(seen.sun, clouds.sunDir.xyz);
-    let view = cloud_scatter_angle(normalize(at - seen.eye), normalize(at - clouds.eye.xyz));
+    let view = cloud_scatter_angle(normalize(cloud_scatter_to_wind(at) - seen.eye), normalize(at - clouds.eye.xyz));
     let m = clouds.scatterMemory;
     return exp(-(sun / m.x + view / m.y));
 }

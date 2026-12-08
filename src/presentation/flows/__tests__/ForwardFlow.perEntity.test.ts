@@ -57,8 +57,10 @@ describe('ForwardFlow/ShadowFlow — custo por entidade', () => {
         // geometria em aglomerados (`sp_cluster_box_main`, spec 041) religa o trabalho que cresce (1 a mais), por dobra.
         // A etapa dos pedidos do quadro anterior no referencial do quadro (`sp_requests_main`) liga o trabalho que
         // cresce: o grupo dela refeito a cada dobra (10 a mais nas dobras deste teste), não por entidade. O início do
-        // quadro (`sp_clear_main`) liga a fatia de agora dos pedidos, que ele esvazia (spec 042, T086): 1 a mais.
-        expect(s.creates().filter((c) => !growth.test(discOf(c))).length).toBeLessThan(148);
+        // quadro (`sp_clear_main`) liga a fatia de agora dos pedidos, que ele esvazia (spec 042, T086): 1 a mais. Os
+        // retângulos das instâncias e dos sprites (spec 044) leem o referencial do quadro anterior, para levar o
+        // retângulo de antes ao quadro de agora: os grupos deles refeitos com os pools que crescem (3 a mais), por dobra.
+        expect(s.creates().filter((c) => !growth.test(discOf(c))).length).toBeLessThan(152);
         expect(s.creates().filter((c) => growth.test(discOf(c))).length).toBeLessThan(20);
         expect(
             s

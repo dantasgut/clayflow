@@ -11,10 +11,17 @@ fn cloud_remap(v: f32, l0: f32, h0: f32, l1: f32, h1: f32) -> f32 {
     return l1 + (v - l0) * (h1 - l1) / (h0 - l0);
 }
 
+/**
+ * O ponto `p` do referencial das nuvens (a câmera no centro na horizontal, spec 044) a partir do centro do planeta, que
+ * fica em `(0, −R, 0)` do mundo.
+ */
+fn cloud_planet(p: vec3f) -> vec3f {
+    return vec3f(p.x + clouds.planet.x, p.y + clouds.shell.x, p.z + clouds.planet.z);
+}
+
 /** Altitude (m acima do chão da cena) do ponto `p`. */
 fn cloud_altitude(p: vec3f) -> f32 {
-    let r = clouds.shell.x;
-    return length(vec3f(p.x, p.y + r, p.z)) - r;
+    return length(cloud_planet(p)) - clouds.shell.x;
 }
 
 /**
@@ -33,7 +40,7 @@ fn cloud_height_fraction(p: vec3f) -> f32 {
 
 /** Interseção com a esfera de raio `radius` (m do centro do planeta): (t0, t1), ou (1, −1) sem interseção. */
 fn cloud_sphere(o: vec3f, d: vec3f, radius: f32) -> vec2f {
-    let oc = vec3f(o.x, o.y + clouds.shell.x, o.z);
+    let oc = cloud_planet(o);
     let b = dot(oc, d);
     let c = dot(oc, oc) - radius * radius;
     let disc = b * b - c;

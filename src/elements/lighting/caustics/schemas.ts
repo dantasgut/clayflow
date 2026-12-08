@@ -9,7 +9,7 @@ export const CAUSTICS_SLOTS = 1 << 21;
 /** Palavras por balde (`caustics_common.wgsl`): a chave, a soma do quadro e a irradiância. */
 export const CAUSTICS_BUCKET_WORDS = 7;
 /** Palavras do buffer das cáusticas: o cabeçalho (12) e os baldes. */
-export const CAUSTICS_BUFFER_WORDS = 12 + CAUSTICS_SLOTS * CAUSTICS_BUCKET_WORDS;
+export const CAUSTICS_BUFFER_WORDS = 16 + CAUSTICS_SLOTS * CAUSTICS_BUCKET_WORDS;
 /**
  * f32 da lista dos alvos dos fótons (`caustics_trace.wgsl`: cabeçalho com a âncora, 64 caixas, áreas de 8 luzes × 64, a
  * contagem dos segmentos da grade e 576 segmentos de 12 palavras).

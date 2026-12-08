@@ -30,6 +30,7 @@ import type { World } from '../../scene/world/World';
 import { Camera } from '../scene/Camera';
 import { Light } from '../scene/Light';
 import { Sky } from '../scene/sky/Sky';
+import { splitPosition } from '../../scene/descriptors/blockPosition';
 import { FogVolume } from './FogVolume';
 import { Froxels } from './Froxels';
 import { FROXEL_NEAR, FroxelsSchema, froxelAmbientGrid } from './schemas';
@@ -500,14 +501,27 @@ export class FroxelFlow extends Flow<FroxelSlots, 'idle'> {
                     ? 0
                     : (this.resources.poolSlotOf(fn.getDescriptors()[0]!.schema!.name, e.entityId)
                       ?? 0);
-            u.set([d.shape, d.density, Math.max(index, 0), 0], b);
-            f.set([d.center[0]!, d.center[1]!, d.center[2]!, d.edge], b + 4);
+            // O centro em duas partes (spec 044): a parte local no centro, o bloco nas palavras livres (w da forma, z e
+            // w das referências); a GPU leva ao referencial da câmera pela diferença exata.
+            const local = [0, 0, 0, 0];
+            const block = [0, 0, 0, 0];
+            splitPosition(d.center, local, block);
+            u.set([d.shape, d.density, Math.max(index, 0), block[0]! >>> 0], b);
+            f.set([local[0]!, local[1]!, local[2]!, d.edge], b + 4);
             f.set([d.extent[0]!, d.extent[1]!, d.extent[2]!, 0], b + 8);
             f.set([d.extinction, d.anisotropy, 0, 0], b + 12);
             f.set([d.albedo[0]!, d.albedo[1]!, d.albedo[2]!, 1], b + 16);
             f.set([d.emission[0]!, d.emission[1]!, d.emission[2]!, 0], b + 20);
             u.set([d.gridSize[0]!, d.gridSize[1]!, d.gridSize[2]!, 0], b + 24);
-            u.set([fnSlot, grids.find((g) => g.fog === fog)?.first ?? 0, 0, 0], b + 28);
+            u.set(
+                [
+                    fnSlot,
+                    grids.find((g) => g.fog === fog)?.first ?? 0,
+                    block[1]! >>> 0,
+                    block[2]! >>> 0,
+                ],
+                b + 28,
+            );
         });
         this.grids = [];
         for (const g of grids) {

@@ -12,9 +12,13 @@
 // leitura pela B-spline quadrática nas mesmas camadas (`caustics_spline`, T066e).
 // Requer: caustics (os baldes em `caustics.counts.y`), hash_cell.
 
-const CAUSTICS_HEADER: u32 = 12u;
-/** Palavras do cabeçalho com a âncora das células (xyz, f32): o centro dos alvos dos fótons, em passos de meio metro. */
+const CAUSTICS_HEADER: u32 = 16u;
+/**
+ * Palavras do cabeçalho com a âncora das células em duas partes (spec 044): a parte local (xyz, f32, em passos de meio
+ * metro) e o bloco (xyz, i32) — o centro dos alvos dos fótons.
+ */
 const CAUSTICS_ANCHOR: u32 = 8u;
+const CAUSTICS_ANCHOR_BLOCK: u32 = 12u;
 const CAUSTICS_WORDS: u32 = 7u;
 /** Níveis de células (lados de 1 a 32 vezes o da célula fina). */
 const CAUSTICS_LEVELS: u32 = 6u;
@@ -63,13 +67,13 @@ fn caustics_probe_next(slot: u32, level: u32) -> u32 {
 }
 
 /**
- * A posição absoluta da câmera ativa (o referencial do quadro, spec 044): a âncora das células fica no mundo absoluto
- * — os pontos chegam relativos à câmera, e a âncora que andasse com ela recomeçaria o hash. Provisório até os índices
- * inteiros da fase 6.
+ * O canto do referencial do quadro (a câmera ativa, spec 044) visto da âncora `(block, local)` das células: a diferença
+ * exata. Um ponto `p` do quadro fica em `p + caustics_frame_to_anchor(...)` a partir da âncora — a âncora fica no mundo
+ * (a que andasse com a câmera recomeçaria o hash), e a conta não perde a exatidão longe da origem.
  */
-fn caustics_frame_offset() -> vec3f {
+fn caustics_frame_to_anchor(block: vec3i, local: vec3f) -> vec3f {
     let r = frame_reference[0];
-    return block_absolute(r.block.xyz, r.origin.xyz);
+    return relative_point(r.block.xyz, r.origin.xyz, block, local);
 }
 
 /** Lado das células do nível `level` (m). */

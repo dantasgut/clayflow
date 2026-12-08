@@ -26,7 +26,9 @@ fn caustics_irradiance(p: vec3f, n: vec3f) -> vec3f {
     if (caustics_hash[1] == 0u) { return vec3f(0.0); }
     let anchor = bitcast<vec3f>(vec3u(caustics_hash[CAUSTICS_ANCHOR], caustics_hash[CAUSTICS_ANCHOR + 1u],
         caustics_hash[CAUSTICS_ANCHOR + 2u]));
-    let q = p + caustics_frame_offset() - anchor;
+    let block = bitcast<vec3i>(vec3u(caustics_hash[CAUSTICS_ANCHOR_BLOCK], caustics_hash[CAUSTICS_ANCHOR_BLOCK + 1u],
+        caustics_hash[CAUSTICS_ANCHOR_BLOCK + 2u]));
+    let q = p + caustics_frame_to_anchor(block, anchor);
     var e = vec3f(0.0);
     for (var level = 0u; level < CAUSTICS_LEVELS; level++) {
         let s = caustics_spline(q, n, level);

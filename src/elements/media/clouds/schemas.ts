@@ -66,6 +66,12 @@ export const CloudSchema = new StructSchema(
         sunVolumeGrid: FieldType.vec4u,
         sunLight: FieldType.vec4u,
         sunLux: FieldType.vec4f,
+        /**
+         * A câmera na horizontal, no mundo (spec 044: x e z em f32; y 0): o referencial das nuvens tem a câmera no centro
+         * na horizontal, e o planeta continua centrado em `(0, −R, 0)` do mundo — o centro dele visto do referencial das
+         * nuvens é `(−x, −R, −z)` (`cloud_planet`).
+         */
+        planet: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );

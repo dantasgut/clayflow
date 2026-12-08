@@ -57,7 +57,8 @@ fn cloud_sun_volume_at(x: vec3f, footprint: f32) -> vec3f {
     var blend = 1.0;
     for (var k = 0u; k < CLOUD_SUN_VOLUME_LEVELS; k++) {
         let cell = cloud_sun_volume_cell(k);
-        let cxz = (x.xz - clouds.coverageOffset.xy) / cell;
+        // Do referencial das nuvens ao do vento (spec 044): mais a câmera no referencial do vento.
+        let cxz = (x.xz + clouds.coverageMap.xy) / cell;
         let rel = cxz / P - vec2f(cloud_sun_volume_window_start(k));
         if (any(rel < vec2f(0.0)) || any(rel >= n)) { continue; }
         let g = vec2i(floor(cxz / P));

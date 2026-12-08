@@ -23,7 +23,8 @@ fn cloud_weather_on() -> bool {
  * cobertura e do tipo com o topo do tempo bom (`clouds.weatherMap.x`; 1 sem o tempo) — e sem bigorna. Uma leitura.
  */
 fn cloud_coverage_at(xz: vec2f) -> vec4f {
-    let w = xz - clouds.coverageOffset.xy;
+    // Do referencial das nuvens (a câmera no centro, spec 044) ao do vento: mais a câmera no referencial do vento.
+    let w = xz + clouds.coverageMap.xy;
     let k = cloud_coverage_level(w);
     if (k >= cloud_coverage_levels()) {
         return vec4f(

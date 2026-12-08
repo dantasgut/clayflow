@@ -1,4 +1,4 @@
-import { positionBlock } from '../../gpu/shaders/math';
+import { positionBlock, wideInt } from '../../gpu/shaders/math';
 import { lightsResource } from '../../scene/resources';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { LightViewAtlas } from '../../scene/LightViewAtlas';
@@ -1124,6 +1124,7 @@ export const cloudFrameKernel = wgslModule({
     source: cloudFrameSource,
     requires: [
         positionBlock,
+        wideInt,
         CLOUD_SHADOW_PIVOT_METERS.module,
         CLOUD_SUN_VOLUME_PAGE_SIZE.module,
         cloudFrameResources.inputs,

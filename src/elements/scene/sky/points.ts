@@ -21,7 +21,7 @@ import {
     skySampler,
 } from './shaders';
 import { activeCameraResource, camerasResource, lightsResource } from '../resources';
-import { viewSpace } from '../../gpu/shaders/math';
+import { positionBlock, viewSpace } from '../../gpu/shaders/math';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { closure, closureEval } from '../../material/pbr/shaders';
 import {
@@ -164,6 +164,7 @@ const skyFog = wgslModule({
         skyParamsResource,
         skySun,
         camerasResource,
+        positionBlock,
         activeCameraResource,
         viewSpace,
     ],
@@ -176,7 +177,8 @@ const skyFog = wgslModule({
     let uv = clamp(ndc_to_uv(c.xy / max(c.w, 1e-6)), vec2f(0.0), vec2f(1.0));
     // O ar acaba no chão do planeta: um ponto abaixo dele (a cena abaixo da altitude 0) lê a tabela no chão, onde a
     // coluna dele termina — as colunas vizinhas, que a leitura interpola, terminam em outras distâncias.
-    let r0 = sky_bottom() + max(sky.radii.w + cam.position.y * 0.001, 0.001);
+    // A altitude da câmera pelo bloco e pela parte local dela (spec 044: a posição é a do referencial do quadro).
+    let r0 = sky_bottom() + max(sky.radii.w + (f32(cam.block.y) * BLOCK_SIZE + cam.origin.y) * 0.001, 0.001);
     let a = sky_aerial(uv, v / d, min(d, sky_segment(r0, v.y / d) * 1000.0));
     return SceneFog(a.scattered * sky_lights_scale(), a.transmittance);
 }`,
@@ -195,12 +197,14 @@ const skyMediumFrame = wgslModule({
         skyParamsResource,
         skySun,
         camerasResource,
+        positionBlock,
         activeCameraResource,
     ],
     source: `fn sky_medium_frame(p: vec3f) -> vec4f {
     let cam = cameras[active_camera.slot];
     let v = (p - cam.position.xyz) * 0.001;
-    let r0 = sky_bottom() + max(sky.radii.w + cam.position.y * 0.001, 0.001);
+    // A altitude da câmera pelo bloco e pela parte local dela (spec 044: a posição é a do referencial do quadro).
+    let r0 = sky_bottom() + max(sky.radii.w + (f32(cam.block.y) * BLOCK_SIZE + cam.origin.y) * 0.001, 0.001);
     let x = vec3f(0.0, r0, 0.0) + v;
     let inside = dot(v, v) <= SKY_AERIAL_RANGE * SKY_AERIAL_RANGE && length(x) >= sky_bottom()
         && length(x) <= sky_top();
@@ -318,6 +322,7 @@ const skyFogFar = wgslModule({
         skyParamsResource,
         skySun,
         camerasResource,
+        positionBlock,
         activeCameraResource,
         viewSpace,
     ],
@@ -328,7 +333,8 @@ const skyFogFar = wgslModule({
     if (d <= 0.0) { return SceneFog(vec3f(0.0), vec3f(1.0)); }
     let c = cam.unjitteredViewProjection * vec4f(p, 1.0);
     let uv = clamp(ndc_to_uv(c.xy / max(c.w, 1e-6)), vec2f(0.0), vec2f(1.0));
-    let r0 = sky_bottom() + max(sky.radii.w + cam.position.y * 0.001, 0.001);
+    // A altitude da câmera pelo bloco e pela parte local dela (spec 044: a posição é a do referencial do quadro).
+    let r0 = sky_bottom() + max(sky.radii.w + (f32(cam.block.y) * BLOCK_SIZE + cam.origin.y) * 0.001, 0.001);
     // O ar acaba no chão do planeta (como na leitura de sempre).
     let end = sky_segment(r0, v.y / d) * 1000.0;
     let near = scene_near_fog(p);

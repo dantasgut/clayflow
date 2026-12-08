@@ -295,3 +295,34 @@ O usuário: "Então vá po" (seguir pelo céu, nuvens, ruído e física).
 
 **A seguir**: as nuvens (T033) — o referencial delas com a câmera no centro na horizontal: a densidade e a casca exatas;
 os mapas de escala de km (cobertura, cache de espalhamento, mapa visto do sol) pela posição absoluta em f32.
+
+## 2026-12-07 — fase 6: as nuvens, o céu, a névoa e as cáusticas
+
+**Feito**
+
+- As nuvens (T033): o referencial delas passou a ter a câmera no centro na horizontal, com a altitude absoluta (o pool
+  `CameraAbsolute` virou o referencial das nuvens). Os deslocamentos dos volumes de ruído (a forma, o detalhe, a
+  bigorna) ganham o resto exato da posição da câmera pelo período (`wide_int`): a densidade exata longe da origem. O que é
+  do vento (a cobertura, o cache de espalhamento, o volume de τ, o pivô do mapa visto do sol) fica no referencial do
+  vento, em f32, como antes; a passagem entre os dois é a câmera no referencial do vento. O planeta continua centrado
+  na origem do mundo (`clouds.planet`): a primeira versão o centrou sob a câmera e o `clouds` `storm` (câmera a 60 km)
+  foi de 2,4 % para 6,5 % da referência; voltou a 2,4 %.
+- O céu (T032): três funções da névoa do céu tomavam a altitude da câmera por `position.y`, que desde a fase 4 é 0 —
+  passaram ao bloco e à parte local (exatos).
+- Os volumes de névoa: o centro em duas partes no registro (a parte local no centro, o bloco nas palavras livres),
+  lido pela diferença exata até a câmera; a função de densidade volta a receber o ponto no mundo (desde a fase 4 recebia
+  o do referencial da câmera).
+- As cáusticas: a âncora das células em duas partes (cabeçalho do hash de 16 palavras); os pontos chegam a ela pela
+  diferença exata.
+- Regra quebrada: editei `src/elements/scene/sky/points.ts` com o smoke das nuvens rodando; a edição quebrou o
+  arquivo e a rodada não avaliou nada — refeita do zero depois.
+
+**Medido**: `clouds` (os quatro grupos sem os casos de tempo), `sky` e `caustics` passam; `materials`
+`subsurface-two-lights` igual à partida. `fog` `timing` 2,26 ms (já falhava na partida: 1,94–2,01 ms).
+
+**Em aberto**: com o planeta das nuvens centrado na origem do mundo (spec 041), a 10^7 m na horizontal a casca fica
+abaixo do horizonte — não há nuvem a comparar longe da origem. Levar o planeta para baixo da câmera muda a imagem perto
+da origem e é decisão de modelo (planetas, fora do escopo). A função de densidade da névoa recebe a posição absoluta em
+f32 (o ruído exato pediria a posição em duas partes no ponto `fog_density`, mudança de assinatura).
+
+**A seguir**: a física (fase 7).

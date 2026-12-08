@@ -116,8 +116,8 @@ explicada).
 
 ## Phase 6: US5 — o que depende da coordenada absoluta (Priority: P2)
 
-- [ ] T032 [P] [US5] O céu: a câmera em relação ao centro do planeta pelo bloco e pela parte local dela (`sky_atmosphere.wgsl`)
-- [ ] T033 [P] [US5] As nuvens: a casca e o deslocamento inteiro do ruído (`cloud_common.wgsl`, `cloud_density.wgsl`,
+- [x] T032 (a altitude exata pelo bloco e pela parte local; corrigidas três funções que liam `position.y`, 0 desde a fase 4) [P] [US5] O céu: a câmera em relação ao centro do planeta pelo bloco e pela parte local dela (`sky_atmosphere.wgsl`)
+- [x] T033 (o referencial das nuvens com a câmera no centro na horizontal; os volumes de ruído pelo resto exato; o planeta segue na origem do mundo) [P] [US5] As nuvens: a casca e o deslocamento inteiro do ruído (`cloud_common.wgsl`, `cloud_density.wgsl`,
       `cloud_scatter_grid.wgsl`)
 - [x] T034 (a posição em duas partes no grafo, `WorldPoint`; a célula exata da rede nos nós de ruído 3D e no xadrez 3D) [P] [US5] O ruído dos materiais: `world_position` relativo e o índice inteiro da rede do ruído
       (`src/elements/nodes/input/index.ts`, `nodes/geometry/index.ts`, `nodes/noise.wgsl`, `nodes/pattern.wgsl`,
