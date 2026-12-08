@@ -786,6 +786,9 @@ async function caseNormal(): Promise<void> {
     s.dispose();
 }
 
+/** Quadros com a cena parada até todo pixel da refração ter sido traçado nela (a volta dos blocos: até 11 quadros). */
+const STILL_FRAMES = 12;
+
 async function caseEdge(): Promise<void> {
     const W = 1280;
     const H = 720;
@@ -796,6 +799,11 @@ async function caseEdge(): Promise<void> {
         eye,
         target: [0.05, 0.16, 0.4],
     });
+    // A imagem parada: a refração traça um pixel de cada bloco 2 × 2 por quadro, e o pixel que não é o da vez guarda o
+    // valor do último traçado dele — no primeiro quadro depois de a simulação parar, o de quando a água ainda se mexia.
+    // A imagem do sol na água (uma linha de um pixel de altura) saía então em colunas alternadas, cada pixel de um
+    // instante. Com a cena parada, todo pixel é traçado de novo em até 11 quadros (`refraction_block.wgsl`).
+    for (let f = 0; f < STILL_FRAMES; f++) s.app.step(0);
     const img = s.capture();
     const rect: Rect = {
         x: Math.round(W * 0.15),
