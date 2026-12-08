@@ -47,6 +47,7 @@ export type NodeJSON =
           readonly type: 'argument';
           readonly name: string;
           readonly fields: Readonly<Record<string, PortType>>;
+          readonly access?: Readonly<Record<string, string>>;
       }
     | {
           readonly id: string;
@@ -101,7 +102,14 @@ export function toJSON(graph: NodeGraph, registry: NodeRegistry): GraphJSON {
         }
     };
     const nodes = Object.entries(graph.nodes).map(([id, node]): NodeJSON => {
-        if ('kind' in node) return { id, type: 'argument', name: node.name, fields: node.fields };
+        if ('kind' in node)
+            return {
+                id,
+                type: 'argument',
+                name: node.name,
+                fields: node.fields,
+                ...(node.access === undefined ? {} : { access: node.access }),
+            };
         const def = 'definition' in node ? node.definition : node;
         const values =
             'definition' in node && Object.keys(node.values).length > 0
@@ -212,7 +220,7 @@ export function fromJSON(json: GraphJSON, registry: NodeRegistry): NodeGraph {
     const nodes: Record<string, GraphNode> = {};
     for (const n of json.nodes) {
         if (n.type === 'argument' && 'name' in n) {
-            nodes[n.id] = graphArgument(n.name, n.fields);
+            nodes[n.id] = graphArgument(n.name, n.fields, n.access);
             continue;
         }
         const values = 'values' in n ? n.values : undefined;

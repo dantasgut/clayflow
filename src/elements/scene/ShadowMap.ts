@@ -210,12 +210,12 @@ export class ShadowMap extends Entity<ShadowMapData> implements Resource {
          */
         sourceOrigin: FieldType.vec4f,
         /**
-         * O canto do plano da luz de onde contam as coordenadas do quadro, na luz direcional (spec 044, R4 revisto), em
-         * páginas do primeiro nível: x e y no plano, z na direção da luz. Calculado a cada quadro pela conta inteira de
-         * `wide_int` (a posição da câmera girada e a célula exata dela), cai numa linha de página de todos os níveis
-         * ativos: as páginas guardam o índice global (`sv_origin` mais o índice do quadro) e a profundidade de referência
-         * em páginas do primeiro nível (`sv_z0`), e o cache vale a qualquer distância da origem. Zero nas vistas em
-         * perspectiva.
+         * O canto do plano da luz de onde contam as coordenadas do quadro, na luz direcional (spec 044, R4 revisto): a
+         * página exata do primeiro nível em que está a câmera (x e y no plano, z na direção da luz, em páginas do
+         * primeiro nível), pela conta inteira de `wide_int` (a posição da câmera girada e a célula exata dela), a cada
+         * quadro. Cada nível soma o resto inteiro da divisão por 2^k (`sv_level_offset`); as páginas guardam o índice
+         * global (`sv_origin` mais o índice do quadro) e a profundidade de referência em páginas do primeiro nível
+         * (`sv_z0`), e o cache vale a qualquer distância da origem. Zero nas vistas em perspectiva.
          */
         originPage: FieldType.vec4i,
     });

@@ -44,6 +44,7 @@ fn ray_hit_surface(hit: RayHit, time: f32, width: f32) -> RayHitSurface {
         vec3f(0.0),
         vec3f(0.0),
         hit.position,
+        WorldPoint(reference.block.xyz, reference.origin.xyz + hit.position),
     );
     return RayHitSurface(inst.ids.w & 0xFFFFu, inst.material1.y, s, m);
 }

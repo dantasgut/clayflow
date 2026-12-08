@@ -538,6 +538,46 @@ const CASES: readonly ReferenceCase[] = [
         tol: 1e-6,
     },
     {
+        // Spec 044 (R7): a célula da rede do ruído (`q = p · scale + offset`) de uma posição em duas partes longe da origem,
+        // contra a conta exata em BigInt — a mesma rede a qualquer distância (o ruído dos materiais sem degraus).
+        name: 'world_point (célula exata da rede do ruído)',
+        requires: [wgslLib.worldPoint],
+        body: `let l = world_lattice(WorldPoint(vec3i(i32(a.x), 0, 0), vec3f(a.y, 0.0, 0.0)), a.z, vec3f(a.w, 0.0, 0.0));
+            let c = bitcast<i32>(l.cell[0].x);
+            return vec4f(f32(c & 4095), f32(c >> 12u), l.frac.x, 0.0);`,
+        input: (r) => [
+            [
+                Math.round((r() * 2 - 1) * 20000),
+                Math.fround((r() - 0.5) * 1024),
+                Math.fround(0.05 + r() * 3),
+                Math.fround(r() * 2 - 1),
+            ],
+            [0, 0, 0, 0],
+        ],
+        cpu: (a) => {
+            // q exato: (bloco · 1024 + local) · escala + deslocamento, com todos os f32 em BigInt na escala 2^-200.
+            const exact = (x: number): bigint => {
+                const { m, e, neg } = f32Parts(x);
+                const v = m << BigInt(e + 200);
+                return neg ? -v : v;
+            };
+            const one = 1n << 200n;
+            const s = exact(a[2]);
+            const q = ((BigInt(a[0]) * 1024n * one + exact(a[1])) * s) / one + exact(a[3]);
+            let cell = q / one;
+            if (q % one !== 0n && q < 0n) cell -= 1n;
+            const c = Number(BigInt.asIntN(32, cell));
+            return [
+                ((c % 4096) + 4096) % 4096,
+                Math.floor(c / 4096),
+                Number(q - cell * one) / 2 ** 200,
+                0,
+            ];
+        },
+        // A fração tem o arredondamento da parte local em f32 (até ~512 · escala · 2⁻²⁴); a célula é exata.
+        tol: 2e-4,
+    },
+    {
         // Spec 007: a vista da câmera é a inversa rígida da matriz de mundo; −Rᵀ·t na translação.
         name: 'mat (inversa rígida: translação −Rᵀ·t)',
         requires: [wgslLib.xformTrs, wgslLib.xformRigid],

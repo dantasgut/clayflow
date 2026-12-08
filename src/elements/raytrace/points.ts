@@ -442,7 +442,8 @@ fn ray_volume_sample(hit: RayVolumeHit, time: f32) -> SurfaceSample {
     let reference = frame_reference[0];
     let world = hit.position + block_absolute(reference.block.xyz, reference.origin.xyz);
     return SurfaceSample(world, hit.normal, vec2f(0.0), time, vec3f(0.0), vec4f(0.0), vec3f(0.0), 0.0,
-        vec2f(0.0), vec2f(0.0), vec3f(0.0), vec3f(0.0), world, vec3f(0.0), vec3f(0.0), hit.position);
+        vec2f(0.0), vec2f(0.0), vec3f(0.0), vec3f(0.0), world, vec3f(0.0), vec3f(0.0), hit.position,
+        WorldPoint(reference.block.xyz, reference.origin.xyz + hit.position));
 }
 
 /** As constantes do material de um volume: as padrão do \`StandardMaterial\`. */

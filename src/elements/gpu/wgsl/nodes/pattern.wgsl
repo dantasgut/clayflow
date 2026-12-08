@@ -23,8 +23,15 @@ fn node_pattern_checker2(p: vec2f, width: f32, scale: f32, offset: vec2f) -> f32
     return 0.5 - 0.5 * s.x * s.y;
 }
 
-fn node_pattern_checker3(p: vec3f, width: f32, scale: f32, offset: vec3f) -> f32 {
-    let s = node_pattern_square(p * scale + offset, vec3f(max(width, 0.0) * abs(scale)));
+fn node_pattern_checker3(p: WorldPoint, width: f32, scale: f32, offset: vec3f) -> f32 {
+    // A onda quadrada tem período 2: no bloco 0, `q` em f32 (a conta de sempre); longe da origem, `q` módulo 2 pela
+    // célula exata (spec 044).
+    var q = p.local * scale + offset;
+    if (!world_point_near(p)) {
+        let l = world_lattice(p, scale, offset);
+        q = vec3f(world_lattice_cell(l) & vec3u(1u)) + l.frac;
+    }
+    let s = node_pattern_square(q, vec3f(max(width, 0.0) * abs(scale)));
     return 0.5 - 0.5 * s.x * s.y * s.z;
 }
 

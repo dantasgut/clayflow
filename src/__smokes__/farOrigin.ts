@@ -11,6 +11,8 @@
 //       pixels da placa de trás à mostra (SC-005: zero).
 //   (5) `trajetoria`: esferas caindo num chão rígido na origem, a 10^6 m e a 10^7 m; as poses depois de 1,5 s contra
 //       as da origem (SC-003).
+//   (7) `ruido`: uma placa com o ruído fBm periódico (16 m) pela posição de mundo, na origem, a 10^6 m e a 10^7 m —
+//       deslocamentos múltiplos do período: a mesma imagem (US5, o ruído dos materiais pela célula exata da rede).
 //   (6) `viagem`: a câmera percorre 6 km parando em estações iguais, com a sombra virtual e a luz rebatida, a partir da
 //       origem e a partir de 10^7 m; cada estação de uma contra a mesma da outra (US5: as páginas da sombra e as células
 //       da luz rebatida pela conta inteira exata, sem troca de âncora no caminho).
@@ -25,6 +27,9 @@ import {
     DirectionalLight,
     GlobalIllumination,
     GravityField,
+    MaterialFunction,
+    NodeGraph,
+    nodes,
     PlaneGeometry,
     RigidBody,
     SphereGeometry,
@@ -291,6 +296,80 @@ async function caseCrossing(failures: string[]): Promise<void> {
         failures.push(`travessia: ${worst} pixels no quadro ${worstFrame}`);
 }
 
+// ── (7) ruído ───────────────────────────────────────────────────────────────
+
+/** fBm periódico pela posição de mundo: período 32 células a 2 células por metro — repete a cada 16 m. */
+function noiseMaterial(): MaterialFunction {
+    return new MaterialFunction({
+        graph: new NodeGraph({
+            nodes: {
+                s: nodes.input.surfaceSample(),
+                n: nodes.noise.fbm3.with({
+                    scale: 2,
+                    period: 32,
+                    octaves: 4,
+                    lacunarity: 2,
+                    gain: 0.5,
+                }),
+                c: nodes.color.ramp.with({
+                    color_a: [0.08, 0.08, 0.1],
+                    color_b: [0.9, 0.75, 0.5],
+                    low: -0.6,
+                    high: 0.6,
+                }),
+                out: nodes.output.surfaceParams,
+            },
+            links: [
+                ['s.world_position', 'n.p'],
+                ['n.value', 'c.t'],
+                ['c.color', 'out.base_color'],
+            ],
+            output: 'out.value',
+        }),
+    });
+}
+
+async function noiseAt(offset: Vec3): Promise<ImageData> {
+    const { app, canvas } = await makeApp(`ruido ${offset[0]}`);
+    camera(app, add(offset, [0, 3, 6]), Transform.lookRotation([0, 3, 6], [0, 0, 0]));
+    app.world.insert(
+        new DirectionalLight({
+            direction: [-0.4, -1, 0.6, 0],
+            color: [1, 1, 1, 1],
+            intensity: 1.5,
+        }),
+    );
+    const plane = new PlaneGeometry({ size: [20, 20] });
+    plane.add(new StandardMaterial({ albedo: [0.7, 0.7, 0.7, 1], roughness: 0.6, metallic: 0 }));
+    plane.add(noiseMaterial());
+    plane.add(new Transform({ position: [...add(offset, [0, -0.5, 0]), 1] }));
+    app.world.insert(plane);
+    // O material por grafo compila fora do quadro: quadros com espera até ele entrar (o primeiro app compila; os
+    // seguintes acham o pipeline pronto).
+    for (let i = 0; i < 60; i++) {
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 5));
+    }
+    const img = capture(canvas);
+    close(app, canvas);
+    return img;
+}
+
+async function caseNoise(failures: string[]): Promise<void> {
+    const origin = await noiseAt([0, 0, 0]);
+    // Múltiplos de 16 m em x e z (976 e 9766 blocos de 1024 m).
+    for (const blocks of [976, 9766]) {
+        const far = await noiseAt([blocks * BLOCK, 0, blocks * BLOCK]);
+        const d = diff(origin, far);
+        const n = farPixels(origin, far);
+        log(
+            `ruído a ${blocks * BLOCK} m: ${n} pixels além da tolerância (${d.pixels} diferentes, máx. ${d.max})`,
+        );
+        if (n > PIXEL_FRACTION * WIDTH * HEIGHT)
+            failures.push(`ruído a ${blocks * BLOCK} m: ${n} pixels`);
+    }
+}
+
 // ── (6) viagem ──────────────────────────────────────────────────────────────
 
 async function travelAt(x0: number, stations: number, step: number): Promise<ImageData[]> {
@@ -471,6 +550,7 @@ const CASES: Record<string, (failures: string[]) => Promise<void>> = {
     profundidade: caseDepth,
     trajetoria: caseTrajectory,
     viagem: caseTravel,
+    ruido: caseNoise,
 };
 
 async function main(): Promise<void> {

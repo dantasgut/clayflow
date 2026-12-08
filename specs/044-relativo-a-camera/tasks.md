@@ -119,14 +119,14 @@ explicada).
 - [ ] T032 [P] [US5] O céu: a câmera em relação ao centro do planeta pelo bloco e pela parte local dela (`sky_atmosphere.wgsl`)
 - [ ] T033 [P] [US5] As nuvens: a casca e o deslocamento inteiro do ruído (`cloud_common.wgsl`, `cloud_density.wgsl`,
       `cloud_scatter_grid.wgsl`)
-- [ ] T034 [P] [US5] O ruído dos materiais: `world_position` relativo e o índice inteiro da rede do ruído
+- [x] T034 (a posição em duas partes no grafo, `WorldPoint`; a célula exata da rede nos nós de ruído 3D e no xadrez 3D) [P] [US5] O ruído dos materiais: `world_position` relativo e o índice inteiro da rede do ruído
       (`src/elements/nodes/input/index.ts`, `nodes/geometry/index.ts`, `nodes/noise.wgsl`, `nodes/pattern.wgsl`,
       `math/noise.wgsl`)
 - [x] T035 (índices globais exatos por `wide_int`, R4 revisto; a âncora de `093c81e0` saiu) [P] [US5] A luz rebatida: as cascatas e o cache pela célula exata da câmera (`gi_frame.wgsl`,
       `gi_frame_origin.wgsl`), o hash do cache pelo índice global (`gi_cache.wgsl`, `gi_cache_trace.wgsl`)
 - [x] T036 (página exata da câmera no plano da luz por `wide_int`, R4 revisto; a âncora de `024bdb1b` saiu) [P] [US5] As páginas da sombra: o índice global no espaço da luz (`shadow_matrix.wgsl`,
       `shadow_matrix_origin.wgsl`, `math/shadow_virtual.wgsl`, `shadow_pages.wgsl`)
-- [ ] T037 (a luz rebatida e a sombra: caso `viagem`, 6 km a 10^7 m; faltam o céu, as nuvens e o ruído) [US5] Casos do `farOrigin` para o céu, as nuvens, o ruído, a luz rebatida e a sombra a 10^7 m com a câmera em
+- [ ] T037 (a luz rebatida e a sombra: caso `viagem`; o ruído: caso `ruido`, idêntico a 10^6 e 10^7 m; faltam o céu e as nuvens) [US5] Casos do `farOrigin` para o céu, as nuvens, o ruído, a luz rebatida e a sombra a 10^7 m com a câmera em
       movimento, por vários km, sem salto na sombra nem na luz rebatida
 - [ ] T038 [GPU] [US5] Smokes `clouds` (em grupos), GI `cornell`, `render` (sombras), materiais por ruído; os casos da
       T037

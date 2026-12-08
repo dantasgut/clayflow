@@ -22,6 +22,7 @@ fn material_check_main() {
         vec3f(0.0),
         vec3f(0.0),
         material_check_out[0].xyz,
+        world_point_of(material_check_out[0].xyz),
     );
     let c = material_eval(s, material_check_materials[0], 0u);
     material_check_out[3] = vec4f(c.diffuse_color + c.emission, c.specular_roughness + c.opacity);

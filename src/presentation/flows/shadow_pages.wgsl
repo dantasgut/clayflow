@@ -86,7 +86,8 @@ fn sp_table_store(m: ShadowMatrix, slot: vec2u, e: vec4u) {
 fn sp_page_rect(m: ShadowMatrix, k: u32, g: vec2i) -> vec4f {
     let p = sv_page_size(m, k);
     let t = sv_texel(m, k);
-    return vec4f(vec2f(g) * p - t, vec2f(g + vec2i(1)) * p + t);
+    let c = sv_page_corner(m, k, g);
+    return vec4f(c - t, c + p + t);
 }
 
 fn sp_overlap(a: vec4f, b: vec4f) -> bool {
@@ -255,7 +256,7 @@ fn sp_instances_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     sp_set_f(w + 2u, -3.0e38);
     sp_set_f(w + 3u, -3.0e38);
     if (group == SP_SKIP || sp_view_reset(v, m)) { return; }
-    let before = sp_rects_previous[series];
+    let before = sp_rect_now(v, m, sp_rects_previous[series]);
     // A geometria deformada neste quadro suja a instância inteira — salvo a em aglomerados (a lista do grupo, palavra
     // 2), cujos aglomerados que mudaram entram sozinhos (`sp_cluster_bounds_main`).
     let clustered = sp_groups[group * SP_GROUP_WORDS + 2u] != 0u;
@@ -279,6 +280,19 @@ fn sp_instances_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
 /** O referencial da vista `v` no quadro anterior (a série `ShadowMatrix`, atraso 1). */
 fn sp_view_matrix_previous(v: u32) -> ShadowMatrix {
     return sv_face(sp_matrices_previous[sp_view_slot(v)], sp_view_face(v));
+}
+
+/**
+ * Um retângulo do plano da luz do quadro anterior (a série dos retângulos) nas coordenadas deste quadro (spec 044): na
+ * luz direcional as coordenadas contam do canto da página da câmera, que muda quando ela anda — a diferença inteira dos
+ * cantos, exata. Quem chama já sabe que o cache segue (a mesma rotação); nas vistas em perspectiva, as coordenadas são da
+ * luz e não mudam.
+ */
+fn sp_rect_now(v: u32, m: ShadowMatrix, rect: vec4f) -> vec4f {
+    if (m.kind != 0u) { return rect; }
+    let before = sp_view_matrix_previous(v);
+    let shift = vec2f(before.originPage.xy - m.originPage.xy) * sv_page_size(m, 0u);
+    return rect + vec4f(shift, shift);
 }
 
 /**
@@ -320,8 +334,9 @@ fn sp_requests_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
         return;
     }
     let s = vec2u((i % (n * n)) % n, (i % (n * n)) / n);
-    let g = vec2f(sp_global(before, k, s));
+    let g = sp_global(before, k, s);
     let p = sv_page_size(m, k);
+    let base = sv_page_corner(before, k, g);
     // O canto do quadro de antes visto do de agora (spec 044): a diferença inteira dos cantos, em páginas do primeiro
     // nível — exata. A câmera que andou desde o quadro de antes: a diferença exata das posições em duas partes.
     let shift = vec3f(before.originPage.xyz - m.originPage.xyz) * sv_page_size(m, 0u);
@@ -329,8 +344,8 @@ fn sp_requests_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     var rect = vec4f(3.0e38, 3.0e38, -3.0e38, -3.0e38);
     for (var c = 0u; c < 8u; c++) {
         let corner = vec3f(
-            (g.x + select(0.0, 1.0, (c & 1u) != 0u)) * p,
-            (g.y + select(0.0, 1.0, (c & 2u) != 0u)) * p,
+            base.x + select(0.0, p, (c & 1u) != 0u),
+            base.y + select(0.0, p, (c & 2u) != 0u),
             sv_unorder(select(lo, hi, (c & 4u) != 0u)),
         );
         // Com a mesma rotação na luz direcional, a translação inteira dos cantos. Senão (a luz que girou, a vista em
@@ -1189,7 +1204,7 @@ fn ss_rect_main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_ind
     let slot = v * sp.rectStride + ss_source.rectSlot;
     sp_rects_out[slot] = rect;
     if (sp_view_reset(v, m)) { return; }
-    let before = sp_rects_previous[slot];
+    let before = sp_rect_now(v, m, sp_rects_previous[slot]);
     let moved = ss_source.dynamic != 0u || any(abs(before - rect) > vec4f(1.0e-5 * (1.0 + abs(rect))));
     if (!moved) { return; }
     sp_push_dynamic(v, vec4f(min(before.xy, rect.xy), max(before.zw, rect.zw)), SP_OVERFLOW_ALL);
@@ -1220,8 +1235,8 @@ fn ss_pairs_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgr
             if (k >= sv_levels(m)) { break; }
             let p = sv_page_size(m, k);
             let reach = vec2f(r + sv_texel(m, k));
-            let g0 = vec2i(floor((l.xy - reach) / p));
-            let g1 = vec2i(floor((l.xy + reach) / p));
+            let g0 = sv_page_of(m, k, l.xy - reach);
+            let g1 = sv_page_of(m, k, l.xy + reach);
             for (var y = 0; y < SS_PAGE_SPAN; y++) {
                 if (g0.y + y > g1.y) { break; }
                 for (var x = 0; x < SS_PAGE_SPAN; x++) {

@@ -15,6 +15,11 @@ export interface GraphArgument {
     readonly name: string;
     /** Campos do struct do argumento expostos como saídas: nome → tipo. */
     readonly fields: Readonly<Record<string, PortType>>;
+    /**
+     * O campo do struct que responde por uma saída, quando o nome difere (spec 044: a saída `world_position` do ponto
+     * `material` é o campo `world`, a posição em duas partes). Sem entrada, o próprio nome.
+     */
+    readonly access?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -83,8 +88,14 @@ export interface NodeGraphOptions {
 export function graphArgument(
     name: string,
     fields: Readonly<Record<string, PortType>> = {},
+    access?: Readonly<Record<string, string>>,
 ): GraphArgument {
-    return Object.freeze({ kind: 'argument' as const, name, fields: Object.freeze({ ...fields }) });
+    return Object.freeze({
+        kind: 'argument' as const,
+        name,
+        fields: Object.freeze({ ...fields }),
+        ...(access === undefined ? {} : { access: Object.freeze({ ...access }) }),
+    });
 }
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -106,8 +117,13 @@ function inputsOf(node: ResolvedNode): readonly string[] {
 
 const isPointInput = (t: SetType | SetPointInput): t is SetPointInput => 'kind' in t;
 
-/** Conversões implícitas declaradas: escalar → vetor do mesmo tipo de componente (repetido). */
+/**
+ * Conversões implícitas declaradas: escalar → vetor do mesmo tipo de componente (repetido); a posição de mundo em duas
+ * partes (spec 044, `WorldPoint`) → a posição absoluta em f32, e um `vec3f` → a posição no bloco 0.
+ */
 const SPLAT: Readonly<Record<string, string>> = {
+    'WorldPoint>vec3f': 'world_point_value',
+    'vec3f>WorldPoint': 'world_point_of',
     'f32>vec2f': 'vec2f',
     'f32>vec3f': 'vec3f',
     'f32>vec4f': 'vec4f',
@@ -395,7 +411,9 @@ export class NodeGraph {
             const [id, port] = split(ref);
             const node = this.#resolved.get(id)!;
             if (node.argument !== undefined)
-                return port === 'value' ? node.argument.name : `${node.argument.name}.${port}`;
+                return port === 'value'
+                    ? node.argument.name
+                    : `${node.argument.name}.${node.argument.access?.[port] ?? port}`;
             return Object.keys(node.definition!.outputs).length === 1
                 ? `v_${id}`
                 : `v_${id}.${port}`;

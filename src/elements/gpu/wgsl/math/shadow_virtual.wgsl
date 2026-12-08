@@ -121,10 +121,9 @@ fn sv_levels(m: ShadowMatrix) -> u32 {
     return u32(m.camera.w);
 }
 
-/** Primeira página global da janela do nível `k` (a câmera no centro, presa à página). */
+/** Primeira página (do quadro) da janela do nível `k` (a câmera no centro, presa à página). */
 fn sv_window(m: ShadowMatrix, k: u32) -> vec2i {
-    let c = vec2i(floor(m.camera.xy / sv_page_size(m, k)));
-    return c - vec2i(i32(m.pagesPerLevel / 2u));
+    return sv_page_of(m, k, m.camera.xy) - vec2i(i32(m.pagesPerLevel / 2u));
 }
 
 /**
@@ -141,12 +140,27 @@ fn sv_in_window(m: ShadowMatrix, k: u32, g: vec2i) -> bool {
 }
 
 /**
- * A página do canto do quadro no nível `k` (spec 044, R4 revisto): na luz direcional as coordenadas do plano da luz contam
- * do canto `originPage` (em páginas do primeiro nível, múltiplo de 2^(níveis − 1): o deslocamento é exato em todo nível
- * ativo), e as páginas `g` das contas do quadro são relativas a ele. Zero nas vistas em perspectiva.
+ * A página do nível `k` onde cai o canto do quadro (spec 044, R4 revisto): na luz direcional as coordenadas do plano da
+ * luz contam do canto da página do primeiro nível em que está a câmera (`originPage`, o índice global exato), e as
+ * páginas `g` das contas do quadro são relativas a esta. Zero nas vistas em perspectiva.
  */
 fn sv_origin(m: ShadowMatrix, k: u32) -> vec2i {
     return select(vec2i(0), m.originPage.xy >> vec2u(k), m.kind == 0u);
+}
+
+/**
+ * Do canto da página `sv_origin(m, k)` até o canto do quadro (m): as páginas do primeiro nível que sobram da divisão por
+ * 2^k (inteiras e exatas, menos de uma página do nível). Somado às coordenadas do quadro, dá as do nível.
+ */
+fn sv_level_offset(m: ShadowMatrix, k: u32) -> vec2f {
+    if (m.kind != 0u) { return vec2f(0.0); }
+    let low = m.originPage.xy - (sv_origin(m, k) << vec2u(k));
+    return vec2f(low) * sv_page_size(m, 0u);
+}
+
+/** O canto da página `g` (do quadro) do nível `k`, nas coordenadas do quadro. */
+fn sv_page_corner(m: ShadowMatrix, k: u32, g: vec2i) -> vec2f {
+    return vec2f(g) * sv_page_size(m, k) - sv_level_offset(m, k);
 }
 
 /** O índice global (preso à origem do mundo) da página `g` do quadro no nível `k`: o da tabela e o do cache. */
@@ -163,7 +177,7 @@ fn sv_slot(m: ShadowMatrix, k: u32, g: vec2i) -> vec2u {
 
 /** Página global do nível `k` que contém o ponto `q` do plano da luz. */
 fn sv_page_of(m: ShadowMatrix, k: u32, q: vec2f) -> vec2i {
-    return vec2i(floor(q / sv_page_size(m, k)));
+    return vec2i(floor((q + sv_level_offset(m, k)) / sv_page_size(m, k)));
 }
 
 /**

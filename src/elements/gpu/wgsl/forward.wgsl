@@ -172,6 +172,7 @@ fn forward_surface(in: VsOut, front: bool) -> ForwardSurface {
         dodu,
         dodv,
         in.world_position,
+        WorldPoint(cameras[active_camera.slot].block.xyz, cameras[active_camera.slot].origin.xyz + in.world_position),
     );
     // A água no ponto, a película e a dos poros (ponto de cena `scene_wetness`, spec 034; seca, nada muda).
     let c = closure_specular_aa(

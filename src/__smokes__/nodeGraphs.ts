@@ -1193,6 +1193,8 @@ async function runNodeCase(app: Application, c: NodeCase, index: number): Promis
     // Tipos de cada porta, campo a campo (struct de entrada, spec 011: `Closure`, construído no kernel).
     const fieldsOf = (type: string): string[] => {
         if (type in LANES) return [type];
+        // A posição em duas partes (spec 044): a amostra é um `vec3f`, entregue no bloco 0 (`world_point_of`).
+        if (type === 'WorldPoint') return ['vec3f'];
         const fields = structOf(def.code, type);
         if (fields === undefined) throw new Error(`(f) ${c.node}: struct '${type}' não achado`);
         return fields.map(([, t]) => t);
@@ -1241,6 +1243,7 @@ async function runNodeCase(app: Application, c: NodeCase, index: number): Promis
             offset += LANES[ft]!.slots;
             return e;
         });
+        if (type === 'WorldPoint') return `world_point_of(${reads[0]!})`;
         return type in LANES ? reads[0]! : `${type}(${reads.join(', ')})`;
     });
     const module = wgslModule({

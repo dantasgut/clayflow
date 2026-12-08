@@ -4,7 +4,7 @@
 // cone e as derivadas do uv (spec 034); as tangentes do uv (spec 011). O ponto `displacement` (spec 011) recebe a mesma
 // amostra, preenchida para o vértice de uma superfície paramétrica (posição e normal locais; o passo da malha no lugar
 // das derivadas do uv).
-// Requer: nada.
+// Requer: world_point.
 
 struct SurfaceSample {
     // A posição de mundo absoluta (spec 044: em f32, a do referencial do quadro mais a posição absoluta da câmera —
@@ -38,4 +38,7 @@ struct SurfaceSample {
     // A posição no referencial do quadro (a câmera ativa, spec 044): a que o motor guarda para iluminar depois (a onda
     // dos acertos).
     frame_position: vec3f,
+    // A posição de mundo em duas partes (spec 044): o bloco e a parte local da câmera mais a posição no quadro — a
+    // entrada `world_position` dos grafos (`WorldPoint`): os nós de rede tiram dela a célula exata.
+    world: WorldPoint,
 }

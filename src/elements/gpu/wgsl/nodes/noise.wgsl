@@ -8,7 +8,10 @@
 // Período (spec 041, R3): `period` > 0 torna o ruído ladrilhável — o índice da célula módulo `period` em unidades de
 // `p · scale` (a saída repete a cada `period / scale` em `p`); 0 = sem período (o ruído de antes, bit a bit). No fBm, a
 // oitava k usa `floor(period · lacunarity^k + 0,5)` (periódico exato com `lacunarity` inteira).
-// Requer: noise.
+// Posição em duas partes (spec 044): os nós 3D recebem `p` como `WorldPoint` (a posição de mundo do ponto `material`,
+// ou um `vec3f` no bloco 0). No bloco 0, a conta de sempre em f32, bit a bit; longe da origem, a célula da rede sai
+// exata pela conta inteira (`world_lattice`) e só a fração fica em f32.
+// Requer: noise, world_point.
 
 struct NodeCellular {
     f1: f32,
@@ -52,37 +55,50 @@ fn node_noise_gradient2(p: vec2f, width: f32, scale: f32, offset: vec2f, seed: u
     return select(v, v * node_noise_band(width * scale), width > 0.0);
 }
 
-fn node_noise_value3(p: vec3f, width: f32, scale: f32, offset: vec3f, seed: u32, period: u32) -> f32 {
-    let q = p * scale + offset;
+// A célula da rede e a fração de `q = p · scale + offset`: no bloco 0, `floor` e `fract` de `q` em f32 (a conta de
+// sempre); longe da origem, a célula exata.
+fn node_noise_lattice3(p: WorldPoint, scale: f32, offset: vec3f) -> WorldLattice {
+    if (!world_point_near(p)) { return world_lattice(p, scale, offset); }
+    let q = p.local * scale + offset;
+    let c = vec3i(floor(q));
+    var l: WorldLattice;
+    l.cell = array<vec2u, 3>(wi_from_i32(c.x), wi_from_i32(c.y), wi_from_i32(c.z));
+    l.frac = fract(q);
+    return l;
+}
+
+fn node_noise_value3(p: WorldPoint, width: f32, scale: f32, offset: vec3f, seed: u32, period: u32) -> f32 {
+    let l = node_noise_lattice3(p, scale, offset);
     var v: f32;
     if (period > 0u) {
-        v = value_noise3_period(noise_wrap3(q, period), fract(q), period, node_noise_seed3(seed));
+        v = value_noise3_period(world_lattice_wrap(l, period), l.frac, period, node_noise_seed3(seed));
     } else {
-        v = value_noise3_cell(noise_cell3(q) + node_noise_seed3(seed), fract(q));
+        v = value_noise3_cell(world_lattice_cell(l) + node_noise_seed3(seed), l.frac);
     }
     return select(v, v * node_noise_band(width * scale), width > 0.0);
 }
 
-fn node_noise_gradient3(p: vec3f, width: f32, scale: f32, offset: vec3f, seed: u32, period: u32) -> f32 {
-    let q = p * scale + offset;
+fn node_noise_gradient3(p: WorldPoint, width: f32, scale: f32, offset: vec3f, seed: u32, period: u32) -> f32 {
+    let l = node_noise_lattice3(p, scale, offset);
     var v: f32;
     if (period > 0u) {
-        v = gradient_noise3_period(noise_wrap3(q, period), fract(q), period, node_noise_seed3(seed));
+        v = gradient_noise3_period(world_lattice_wrap(l, period), l.frac, period, node_noise_seed3(seed));
     } else {
-        v = gradient_noise3_cell(noise_cell3(q) + node_noise_seed3(seed), fract(q));
+        v = gradient_noise3_cell(world_lattice_cell(l) + node_noise_seed3(seed), l.frac);
     }
     return select(v, v * node_noise_band(width * scale), width > 0.0);
 }
 
 // Celular 3D: um ponto por célula, no centro deslocado por `jitter · ([-0,5; 0,5]³ pelo hash)`; distâncias euclidianas
 // ao mais próximo (`f1`) e ao segundo (`f2`) entre as 27 células vizinhas, e o valor em [0, 1] da célula mais próxima.
-fn node_noise_cellular3(p: vec3f, scale: f32, offset: vec3f, seed: u32, jitter: f32, period: u32) -> NodeCellular {
-    let q = p * scale + offset;
+fn node_noise_cellular3(p: WorldPoint, scale: f32, offset: vec3f, seed: u32, jitter: f32, period: u32) -> NodeCellular {
+    let l = node_noise_lattice3(p, scale, offset);
     let periodic = period > 0u;
     let so = node_noise_seed3(seed);
     // Com período, a célula reduzida (sem a semente); a vizinha é `(c + P + d) mod P` mais a semente.
-    let c = select(noise_cell3(q) + so, noise_wrap3(q, period), periodic);
-    let f = fract(q);
+    var c = world_lattice_cell(l) + so;
+    if (periodic) { c = world_lattice_wrap(l, period); }
+    let f = l.frac;
     var d1 = 1e30;
     var d2 = 1e30;
     var h1 = 0u;
@@ -113,7 +129,7 @@ fn node_noise_cellular3(p: vec3f, scale: f32, offset: vec3f, seed: u32, jitter: 
 // cada uma, semente + k na oitava k; normalizada pela soma das amplitudes (em [-1, 1]); cada oitava filtrada pela
 // largura do pixel na frequência dela.
 fn node_noise_fbm3(
-    p: vec3f,
+    p: WorldPoint,
     width: f32,
     scale: f32,
     offset: vec3f,
@@ -123,7 +139,12 @@ fn node_noise_fbm3(
     gain: f32,
     period: u32,
 ) -> f32 {
-    var q = p * scale + offset;
+    // No bloco 0, `q` multiplicado pela lacunaridade a cada oitava (a conta de sempre); longe da origem, a célula exata de
+    // cada oitava pela escala e pelo deslocamento dela.
+    let near = world_point_near(p);
+    var q = p.local * scale + offset;
+    var sk = scale;
+    var ok = offset;
     var pk = f32(period);
     var amp = 1.0;
     var sum = 0.0;
@@ -134,12 +155,24 @@ fn node_noise_fbm3(
     let n = clamp(octaves, 1u, 12u);
     for (var k = 0u; k < n; k++) {
         var v: f32;
-        if (period > 0u) {
-            let pu = max(u32(floor(pk + 0.5)), 1u);
-            v = gradient_noise3_period(noise_wrap3(q, pu), fract(q), pu, node_noise_seed3(seed + k));
+        if (near) {
+            if (period > 0u) {
+                let pu = max(u32(floor(pk + 0.5)), 1u);
+                v = gradient_noise3_period(noise_wrap3(q, pu), fract(q), pu, node_noise_seed3(seed + k));
+            } else {
+                v = gradient_noise3_cell(noise_cell3(q) + node_noise_seed3(seed + k), fract(q));
+            }
         } else {
-            v = gradient_noise3_cell(noise_cell3(q) + node_noise_seed3(seed + k), fract(q));
+            let l = world_lattice(p, sk, ok);
+            if (period > 0u) {
+                let pu = max(u32(floor(pk + 0.5)), 1u);
+                v = gradient_noise3_period(world_lattice_wrap(l, pu), l.frac, pu, node_noise_seed3(seed + k));
+            } else {
+                v = gradient_noise3_cell(world_lattice_cell(l) + node_noise_seed3(seed + k), l.frac);
+            }
         }
+        sk *= lacunarity;
+        ok *= lacunarity;
         pk *= lacunarity;
         sum += amp * select(v, v * node_noise_band(w), width > 0.0);
         norm += amp;

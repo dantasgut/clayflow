@@ -10,7 +10,8 @@ import { nodePattern } from '../shaders';
 function checker(name: 'checker2' | 'checker3', p: 'vec2f' | 'vec3f'): NodeDefinition {
     return defineNode({
         name: `pattern.${name}`,
-        inputs: { p, width: 'f32' },
+        // O 3D recebe a posição em duas partes (spec 044): o xadrez exato longe da origem; um `vec3f` entra no bloco 0.
+        inputs: { p: p === 'vec3f' ? 'WorldPoint' : p, width: 'f32' },
         outputs: { value: 'f32' },
         params: {
             width: { type: 'f32', default: 0 },

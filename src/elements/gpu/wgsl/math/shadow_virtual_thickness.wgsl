@@ -12,7 +12,7 @@ fn sv_stored_depth(m: ShadowMatrix, k: u32, q: vec2f) -> vec2f {
     let e = shadow_table_entry(m, sv_slot(m, k, g));
     if (!sv_readable(m, k, e, g)) { return vec2f(0.0); }
     let t = sv_texel(m, k);
-    let tx = vec2u(clamp(vec2i(floor(1.0 + (q - vec2f(g) * sv_page_size(m, k)) / t)), vec2i(0), vec2i(i32(SV_STRIDE) - 1)));
+    let tx = vec2u(clamp(vec2i(floor(1.0 + (q - sv_page_corner(m, k, g)) / t)), vec2i(0), vec2i(i32(SV_STRIDE) - 1)));
     let d = bitcast<f32>(light_view_atlas[sv_page_word(m, e.z & SV_PHYS_MASK, tx)]);
     return vec2f((d - 0.5) * 2.0 * m.depthRange + sv_z0(m, e.w), 1.0);
 }

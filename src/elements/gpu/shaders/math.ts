@@ -36,6 +36,7 @@ import mpmMaterialSource from '../wgsl/math/mpm_material.wgsl?raw';
 import cameraSource from '../wgsl/math/camera.wgsl?raw';
 import positionBlockSource from '../wgsl/math/position_block.wgsl?raw';
 import wideIntSource from '../wgsl/math/wide_int.wgsl?raw';
+import worldPointSource from '../wgsl/math/world_point.wgsl?raw';
 import finiteSource from '../wgsl/math/finite.wgsl?raw';
 import constantsSource from '../wgsl/math/constants.wgsl?raw';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
@@ -148,6 +149,16 @@ export const positionBlock = wgslModule({ name: 'position_block', source: positi
  * célula exata numa grade do mundo (`wi_position`, `wi_mul_f32`, `wi_cell`), só com operações inteiras.
  */
 export const wideInt = wgslModule({ name: 'wide_int', source: wideIntSource });
+
+/**
+ * A posição de mundo em duas partes dos grafos de nós (spec 044, R7): `WorldPoint`, a conversão de e para `vec3f` e a
+ * célula exata de uma rede inteira (`world_lattice`) — o ruído e o xadrez exatos longe da origem.
+ */
+export const worldPoint = wgslModule({
+    name: 'world_point',
+    source: worldPointSource,
+    requires: [positionBlock, wideInt],
+});
 
 /** Funções de distância com sinal (esfera, caixa, plano) e gradientes. */
 export const sdf = wgslModule({ name: 'sdf', source: sdfSource });

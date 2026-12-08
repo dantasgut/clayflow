@@ -99,9 +99,10 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     let far = max(lens.x, map.firstLevelRadius);
     let levels = u32(clamp(ceil(log2(far / map.firstLevelRadius)) + 1.0, 1.0, f32(SV_MAX_LEVELS)));
     // A câmera no plano da luz, exata (spec 044, R4 revisto): a posição em duas partes em ponto fixo, o produto exato por
-    // cada linha da rotação e a página dela no nível mais grosso ativo — a conta inteira, igual em todo compilador. O
-    // canto dessa página cai numa linha de página de todos os níveis ativos (os lados dobram de um nível ao seguinte).
-    let unit = 2.0 * (map.firstLevelRadius * exp2(f32(levels - 1u))) / f32(map.pagesPerLevel);
+    // cada linha da rotação e a página dela no primeiro nível — a conta inteira, igual em todo compilador. As coordenadas
+    // do quadro contam do canto dessa página: perto da câmera, menos de uma página fina (a exatidão do f32 do nível mais
+    // fino); cada nível soma o resto inteiro da divisão por 2^k (`sv_level_offset`).
+    let unit = 2.0 * (map.firstLevelRadius * exp2(0.0)) / f32(map.pagesPerLevel);
     let px = wi_position(ref_block.x, ref_origin.x);
     let py = wi_position(ref_block.y, ref_origin.y);
     let pz = wi_position(ref_block.z, ref_origin.z);
@@ -109,7 +110,7 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     let cy = wi_cell(wi_add(wi_add(wi_mul_f32(px, y.x), wi_mul_f32(py, y.y)), wi_mul_f32(pz, y.z)), unit);
     let cz = wi_cell(wi_add(wi_add(wi_mul_f32(px, dir.x), wi_mul_f32(py, dir.y)), wi_mul_f32(pz, dir.z)), unit);
     // Mundo → luz: as linhas são x, y e a direção (rotação); a translação é a câmera em relação ao canto (menos de uma
-    // página grossa): os pontos chegam relativos à câmera.
+    // página fina): os pontos chegam relativos à câmera.
     let camera = vec3f(cx.rest, cy.rest, cz.rest);
     let view = mat4x4f(
         vec4f(x.x, y.x, dir.x, 0.0),
@@ -122,7 +123,7 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     m.viewProjection = view_projection;
     m.camera = vec4f((view * vec4f(eye, 1.0)).xyz, f32(levels));
     m.direction = vec4f(dir, select(1.0, 0.0, keep));
-    m.originPage = vec4i(vec3i(cx.index, cy.index, cz.index) << vec3u(levels - 1u), 0);
+    m.originPage = vec4i(cx.index, cy.index, cz.index, 0);
     m.cacheDirection = vec4f(dir, 0.0);
     let seq = shadow_matrix_sample();
     m.kernelRotation = seq.xy;

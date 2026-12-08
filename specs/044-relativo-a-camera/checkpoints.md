@@ -266,3 +266,32 @@ cada ~4 km) não fica.
 
 **A seguir**: o céu, as nuvens e o ruído dos materiais com a mesma conta (T032–T034); depois a física (fase 7), também
 com ela no lugar de âncoras.
+
+## 2026-12-07 — o ruído dos materiais exato; a sombra com o canto na página fina
+
+O usuário: "Então vá po" (seguir pelo céu, nuvens, ruído e física).
+
+**Feito**
+
+- O ruído dos materiais (T034): a posição de mundo do ponto `material` entra nos grafos em duas partes (`WorldPoint`:
+  o bloco e a parte local; `math/world_point.wgsl`). Ligada a um nó que pede `vec3f`, vira a posição absoluta em f32 (a
+  de sempre perto da origem); os nós de ruído 3D (valor, gradiente, celular, fBm) e o xadrez 3D tiram dela a célula exata
+  da rede (`world_lattice`: o bloco vezes `S · escala` pelo produto exato da conta inteira). No bloco 0, a conta de
+  sempre, bit a bit. A amostra de superfície ganhou o campo `world`; o grafo ganhou as conversões `WorldPoint ↔ vec3f`
+  e o argumento com campo de nome diferente (`access`).
+- A sombra: o canto das coordenadas do quadro passou da página do nível mais grosso para a do primeiro nível (cada nível
+  soma o resto inteiro da divisão por 2^k, `sv_level_offset`). Os retângulos das instâncias do quadro anterior passaram
+  a ser levados ao quadro de agora pela diferença inteira dos cantos (`sp_rect_now`): comparados crus, toda instância
+  parecia ter andado quando o canto mudava — o `materials` `subsurface-two-lights` acusava um salto de 1,82 (2,86 com o
+  canto fino) contra 1,04 na partida.
+
+**Medido**
+
+- `shaderLibrary`: a célula da rede do ruído longe da origem exata contra a conta em BigInt (fração com erro de 6·10⁻⁵).
+- `farOrigin` `ruido` (fBm periódico de 16 m, deslocamentos múltiplos do período): a 10^6 e a 10^7 m, a imagem idêntica à
+  da origem, bit a bit. `imagem` 0 e 1 pixel; `travessia` até 7 pixels; `viagem` até 112 (limite 245).
+- `nodeGraphs`, `render`, `lighting` passam; `materials` `subsurface-two-lights` 1,04 (igual à partida). `materials`
+  `gallery` não fica pronto no prazo (L9, de antes da 044).
+
+**A seguir**: as nuvens (T033) — o referencial delas com a câmera no centro na horizontal: a densidade e a casca exatas;
+os mapas de escala de km (cobertura, cache de espalhamento, mapa visto do sol) pela posição absoluta em f32.
