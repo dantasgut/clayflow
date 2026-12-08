@@ -390,3 +390,13 @@ rodada só; a tabela está em `baseline.md`. Fases 6, 7 e 8 fechadas, com as pen
 origem (o planeta na origem), os emissores de partículas em f32 absoluto, a densidade da névoa em f32 absoluto e a
 regressão do `refraction` `gems-still` (média 0,21 % contra 0,05 % na partida; entrou em `d644260d`, a investigar antes
 do fechamento).
+
+## 2026-12-07 — a regressão do `gems-still` corrigida
+
+- Achada pela busca na cópia da partida: entrou em `d644260d`. Com MSAA o ruído das duas era o mesmo (3,0 %); a diferença
+  estava no acúmulo temporal. A causa: `refraction_previous_point` levava o ponto ao objeto pela inversa e de volta pela
+  matriz anterior, e o resto do arredondamento — que o compilador pode reordenar — virava um vetor de movimento falso na
+  pedra parada. Agora o objeto com a matriz e o bloco iguais aos do quadro anterior devolve o mesmo ponto, sem conta; o
+  que se move soma ao ponto o deslocamento entre as duas matrizes.
+- Medido: `gems-still` média 0,06 %, pior 0,15 % (a partida: 0,05 % e 0,13 %; o limite de 0,1 % no pior já falhava na
+  partida); `gems-turning` passa.
