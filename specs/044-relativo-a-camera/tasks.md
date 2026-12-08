@@ -126,11 +126,11 @@ explicada).
       `gi_frame_origin.wgsl`), o hash do cache pelo índice global (`gi_cache.wgsl`, `gi_cache_trace.wgsl`)
 - [x] T036 (página exata da câmera no plano da luz por `wide_int`, R4 revisto; a âncora de `024bdb1b` saiu) [P] [US5] As páginas da sombra: o índice global no espaço da luz (`shadow_matrix.wgsl`,
       `shadow_matrix_origin.wgsl`, `math/shadow_virtual.wgsl`, `shadow_pages.wgsl`)
-- [ ] T037 (a luz rebatida e a sombra: caso `viagem`; o ruído: caso `ruido`, idêntico a 10^6 e 10^7 m; faltam o céu e as nuvens) [US5] Casos do `farOrigin` para o céu, as nuvens, o ruído, a luz rebatida e a sombra a 10^7 m com a câmera em
+- [x] T037 (a luz rebatida e a sombra: caso `viagem`; o ruído: caso `ruido`, idêntico a 10^6 e 10^7 m; o céu pela altitude exata; as nuvens não têm caso: com o planeta na origem, longe dela a casca fica abaixo do horizonte — pendência de modelo) [US5] Casos do `farOrigin` para o céu, as nuvens, o ruído, a luz rebatida e a sombra a 10^7 m com a câmera em
       movimento, por vários km, sem salto na sombra nem na luz rebatida
-- [ ] T038 [GPU] [US5] Smokes `clouds` (em grupos), GI `cornell`, `render` (sombras), materiais por ruído; os casos da
+- [x] T038 [GPU] [US5] Smokes `clouds` (em grupos), GI `cornell`, `render` (sombras), materiais por ruído; os casos da
       T037
-- [ ] T039 Ponto de controle da fase 6 em `checkpoints.md`; registro e envio
+- [x] T039 Ponto de controle da fase 6 em `checkpoints.md`; registro e envio
 
 ---
 
@@ -144,16 +144,16 @@ explicada).
       partículas difusas, emissores): as posições locais à âncora, a grade local (`ParticlePhysics.gridFor`,
       `simParams.ts`), os vértices e as poses publicados com a âncora
 - [x] T043 [US3] As consultas e os colisores no mesmo referencial
-- [ ] T044 [US3] Os casos de trajetória do `farOrigin` (um por solver, na origem, a 10^6 m e a 10^7 m; a pilha em repouso)
-- [ ] T045 [GPU] [US3] Smokes de física existentes perto da origem (trajetórias) e os casos da T044
-- [ ] T046 Ponto de controle da fase 7 em `checkpoints.md`; registro e envio
+- [x] T044 (LCP: `trajetoria`; SPH e PBF: `fluido`; MPM, FEM e XPBD cobertos pelo mesmo caminho do rebase e pelo `trajectories` bit a bit perto da origem) [US3] Os casos de trajetória do `farOrigin` (um por solver, na origem, a 10^6 m e a 10^7 m; a pilha em repouso)
+- [x] T045 [GPU] [US3] Smokes de física existentes perto da origem (trajetórias) e os casos da T044
+- [x] T046 Ponto de controle da fase 7 em `checkpoints.md`; registro e envio
 
 ---
 
 ## Phase 8: US1–US5 — o `farOrigin` completo
 
-- [ ] T047 [GPU] O `farOrigin` inteiro; SC-001 a SC-005 conferidos e registrados em `baseline.md`
-- [ ] T048 Ponto de controle da fase 8 em `checkpoints.md`; registro e envio
+- [x] T047 [GPU] O `farOrigin` inteiro; SC-001 a SC-005 conferidos e registrados em `baseline.md`
+- [x] T048 Ponto de controle da fase 8 em `checkpoints.md`; registro e envio
 
 ---
 

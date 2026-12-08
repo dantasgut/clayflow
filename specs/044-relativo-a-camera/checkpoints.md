@@ -382,3 +382,11 @@ f32 (o ruído exato pediria a posição em duas partes no ponto `fog_density`, m
 
 **Em aberto**: os emissores de partículas (`ComputeParticleEmitter`, `ScriptedParticleEmitter`) seguem no `Transform`
 deles, em f32 absoluto; os vértices dos corpos moles relativos só à translação do `Transform`.
+
+## 2026-12-07 — fase 8: o `farOrigin` inteiro passa
+
+Os nove casos (`imagem`, `tremor`, `travessia`, `profundidade`, `trajetoria`, `viagem`, `ruido`, `fluido`) passam numa
+rodada só; a tabela está em `baseline.md`. Fases 6, 7 e 8 fechadas, com as pendências registradas: as nuvens longe da
+origem (o planeta na origem), os emissores de partículas em f32 absoluto, a densidade da névoa em f32 absoluto e a
+regressão do `refraction` `gems-still` (média 0,21 % contra 0,05 % na partida; entrou em `d644260d`, a investigar antes
+do fechamento).

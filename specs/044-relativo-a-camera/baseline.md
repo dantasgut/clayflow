@@ -53,3 +53,16 @@ A memória do `Transform`: 48 bytes por objeto (`position`, `rotation`, `scale`)
 | trajetória a 10^6 m        | 3,5 cm da origem depois de 1,5 s                                                               | ≤ 1 mm            |
 | trajetória a 10^7 m        | 45 cm da origem                                                                                | ≤ 1 mm            |
 | trajetória, duas na origem | 0 (a simulação é determinística)                                                               | —                 |
+
+## Fase 8 — o `farOrigin` inteiro (2026-12-07)
+
+| Caso | Partida | Agora |
+|---|---|---|
+| `imagem` 10^6 / 10^7 m (SC-001) | 14–30 mil pixels além da tolerância | 0 / 1 pixel (101 e 93 diferentes, até 9 níveis) |
+| `tremor` 10^7 m (SC-002) | a caixa nem aparecia | 0,000 px |
+| `trajetoria` LCP 10^6 / 10^7 m (SC-003) | 3,5 cm / 45 cm | 1,7·10⁻⁵ m |
+| `travessia` 10^7 m (SC-004) | errada já no 1º quadro | até 7 pixels (limite 245) |
+| `profundidade` 10 m, 1 km, 10 km na origem e a 10^7 m (SC-005) | a placa de trás aparecia a 1 km | 0 pixels da placa de trás |
+| `viagem` 6 km a 10^7 m (sombra e luz rebatida) | — | até 112 pixels (limite 245) |
+| `ruido` fBm 10^6 / 10^7 m | — | 0 pixels (idêntico) |
+| `fluido` SPH e PBF ~10^7 m | — | 9,3·10⁻¹⁰ m |
