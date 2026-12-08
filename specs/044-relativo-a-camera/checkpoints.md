@@ -455,3 +455,29 @@ Pedido do usuário: "Resolva as pendências".
 `lights-turning` (042), `fluidField` `edge` (L10), os tempos do `fluidField`, da névoa e das nuvens nesta máquina (a medida
 contra a partida, com a máquina fria e em ordem alternada, é do fechamento).
 
+## 2026-12-08 — o que estava aberto em `PENDENCIAS.md`
+
+Pedido do usuário: "Resolva o que esta aberto registrado em pendências". Tomei como as falhas que o relato anterior
+apontava como registradas lá (a refração com as luzes girando, a borda da água do `fluidField`, os tempos) mais as duas
+minhas (a leitura intermitente do `nodeGraphs` e as nuvens no referencial do vento).
+
+- **`fluidField` `edge` (L10) — resolvido** (`284144b2`). Não era defeito da imagem: o caso capturava no primeiro quadro
+  depois de a simulação parar, e a refração traça um pixel de cada bloco 2 × 2 por quadro — metade dos pixels da linha
+  do sol ainda tinha o valor de quando a água se mexia (as colunas alternadas). Com 12 quadros parados a linha é
+  contínua (5 pixels, 0 % isolados) e fica igual por 260 quadros.
+- **`nodeGraphs`, a leitura intermitente — resolvido** (`284144b2`). A leitura é a medida periódica do descarte por
+  oclusão do desenho (`forward_cull_stats`, a cada ~520 quadros numa cena de um objeto só); a janela parada de 120
+  quadros caía sobre ela numa rodada a cada quatro, na partida também. O smoke conta essa medida à parte.
+- **`fluidField`, os tempos — passam** com a máquina fria (39,2 / 26,7 / 24,9 ms; tetos 45 / 30 / 28).
+- **`refraction` `lights-turning` — não resolvido; causa medida** (L13 do `PENDENCIAS.md`). O traçado acompanha as luzes
+  (0,99 % com MSAA); o desvio de 4–5 % nasce na resolução temporal, que tem uma amostra nova por pixel por quadro
+  enquanto as faíscas mudam por inteiro em ~6 quadros. Cinco ajustes medidos, todos piores. Pede mais amostras por
+  pixel enquanto só a luz muda: peça nova, não construída.
+- **Tempos da névoa e das nuvens — não resolvidos; medidos** (L14). A névoa está 0,10 ms acima da partida (1,19 contra
+  1,09; as duas acima do teto de 1,05). O `interior-timing` das nuvens oscila de −0,55 a +1,69 ms no mesmo dia pela
+  medida (diferença de dois quadros); a soma dos passes das nuvens é 0,57 ms.
+- **Erro meu na investigação**: comparei o tempo da névoa com duas variantes sem a conta do centro do volume e li a
+  diferença (0,10 ms) como custo da conta; sem ela o volume fica fora do lugar em relação à câmera e há menos névoa a
+  calcular. A mudança feita em cima disso não rendeu (1,12 ms) e foi desfeita.
+- **As nuvens no referencial do vento em duas partes**: não feito; virou a tarefa T048b.
+

@@ -157,6 +157,8 @@ explicada).
 
 ---
 
+- [ ] T048b [GPU] [US5] As nuvens no referencial do vento em duas partes: a leitura do mapa de cobertura, do volume de τ até o sol, da grade do cache de espalhamento e do pivô do mapa visto do sol ainda soma a posição da câmera no referencial do vento em f32 (`clouds.coverageMap.xy`): a 10^7 m as bordas das nuvens andam em passos de até 0,5 m (≈ 0,3 pixel a 1,5 km; o `far-origin` passa). Por grade: a página da câmera inteira e o resto dentro dela pela conta inteira (`wi_cell`, como `eyeCell`/`eyeRest` e a `originPage` da sombra), e o ruído da cobertura e do tipo pela célula exata
+
 ## Phase 9: US6 — as várias vistas (Priority: P3)
 
 - [ ] T049 [US6] Ponto de controle antes de construir: conferir o desenho do R8 contra o código e registrar em
