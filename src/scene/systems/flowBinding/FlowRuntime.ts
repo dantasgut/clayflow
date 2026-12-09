@@ -66,6 +66,7 @@ import {
     type FrameDatum,
 } from '../../flows/frameAccess';
 import type { WgslResourceDeclaration } from '../../shaders/WgslResource';
+import type { ViewDeclaration } from '../../contracts/ViewDeclaration';
 import type { ScenePoints } from './ScenePoints';
 import { normalizeSource } from './sources';
 import { boundChannelOf, channelSourceOf } from './channelBinding';
@@ -82,6 +83,12 @@ export interface FlowResourceHost extends ResourceDirectory, InstanceListHost {
     poolIntoArena(poolKey: string, kind?: PoolArenaKind): void;
     /** A vista foi destruída pelo dono (a textura saiu) e não recriada: a fonte privada que a guarda espera. */
     isRetired(view: TextureViewSpec): boolean;
+    /** O diretório no escopo de uma vista do quadro (spec 044): os descritores `scope: 'view'` são os da cópia dela. */
+    directoryOf?(view: string): FlowResourceHost;
+    /** A declaração de uma vista do quadro (o tamanho e o alvo dela). */
+    viewOf?(view: string): ViewDeclaration | undefined;
+    /** O dado é de cada vista. */
+    isViewScoped?(datum: FrameDatum): boolean;
 }
 
 /** O que o runtime de um Flow usa da cena. */
@@ -1479,8 +1486,21 @@ export class FlowRuntime {
             ...(samples !== undefined ? { samples: samples.view } : {}),
             sampleCount,
         };
-        if (color === 'canvas')
+        if (color === 'canvas') {
+            // O "canvas" de uma vista (spec 044) é o alvo dela: a textura de cor do Resource que a vista declara.
+            const view =
+                this.options.view === undefined
+                    ? undefined
+                    : this.host.resources.viewOf?.(this.options.view);
+            const target = view?.target;
+            if (target !== undefined) {
+                const texture = this.host.resources.textureOf(target.resource, target.descId);
+                const at = this.host.resources.textureViewOf(target.resource, target.descId);
+                if (texture === undefined || at === undefined) return undefined;
+                return { color: at, format: texture.format, ...extra };
+            }
             return { color: 'canvas', format: this.host.core.canvasFormat, ...extra };
+        }
         if (color === 'none') return { color: 'none', ...extra };
         const tex = this.textureOf(color);
         return tex === undefined

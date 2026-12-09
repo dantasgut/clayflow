@@ -68,7 +68,8 @@ export class FlowBinder {
             flowIdle: (runtime) => {
                 this.idle.add(runtime.flow);
                 for (const a of runtime.accessesOf())
-                    if (a.lag === 0 && a.access !== 'read') this.idleData.add(a.datum);
+                    if (a.lag === 0 && a.access !== 'read')
+                        this.idleData.add(this.viewDatum(a.datum, runtime.options.view));
             },
             isFresh: (datum) => !this.idleData.has(datum),
             accessesChanged: (type) => {
@@ -119,6 +120,9 @@ export class FlowBinder {
                 this.frame = e.frame;
                 for (const rt of this.timed) rt.timerTick(e.frame);
             }),
+            events.on('viewResized', (e) => {
+                this.viewResized(e.view);
+            }),
             events.on('frameComplete', () => {
                 for (const rt of this.runtimes.values()) rt.frameRecorded();
             }),
@@ -152,7 +156,17 @@ export class FlowBinder {
     /** Cria o runtime do Flow e o reconcilia (fica pronto agora se os slots existem e a compilação é síncrona). */
     ensure(flow: Flow, options: RegisterOptions): void {
         if (this.runtimes.has(flow)) return;
-        const runtime = new FlowRuntime(this.host, flow, options);
+        // A instância de uma vista (spec 044) resolve tudo pelo diretório no escopo dela.
+        const view = options.view;
+        const host: FlowRuntimeHost =
+            view === undefined
+                ? this.host
+                : {
+                      ...this.host,
+                      resources: this.host.resources.directoryOf?.(view) ?? this.host.resources,
+                      isFresh: (datum) => this.host.isFresh(this.viewDatum(datum, view)),
+                  };
+        const runtime = new FlowRuntime(host, flow, options);
         this.runtimes.set(flow, runtime);
         this.ordered = undefined;
         runtime.reconcile(true);
@@ -275,8 +289,29 @@ export class FlowBinder {
         this.markAll();
         this.reconcile();
         for (const rt of this.runtimes.values()) {
-            if (rt.hasTarget) rt.deliverDomain({ type: 'canvasReconfigured', width, height });
+            // Os estágios de uma vista seguem o alvo dela (`viewResized`), não o canvas.
+            if (rt.hasTarget && rt.options.view === undefined)
+                rt.deliverDomain({ type: 'canvasReconfigured', width, height });
         }
+    }
+
+    /** O alvo da vista `view` mudou de tamanho: os estágios dela religam e recebem `canvasReconfigured` com o dele. */
+    private viewResized(view: string): void {
+        const size = this.host.resources.viewOf?.(view)?.size();
+        if (size === undefined) return;
+        for (const rt of this.runtimes.values()) if (rt.options.view === view) rt.dirty = true;
+        this.reconcile();
+        for (const rt of this.runtimes.values()) {
+            if (rt.hasTarget && rt.options.view === view)
+                rt.deliverDomain({ type: 'canvasReconfigured', ...size });
+        }
+    }
+
+    /** O nome do dado no quadro: o de uma vista leva o nome dela quando o dado é de cada vista. */
+    private viewDatum(datum: FrameDatum, view: string | undefined): FrameDatum {
+        return view !== undefined && this.host.resources.isViewScoped?.(datum) === true
+            ? `${datum}@${view}`
+            : datum;
     }
 
     /** O estágio dono do trabalho `work` (`slot.work`), se há. */

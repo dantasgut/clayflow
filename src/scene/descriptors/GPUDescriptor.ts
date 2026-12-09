@@ -116,6 +116,14 @@ export interface GPUDescriptor {
      * redescrição. Offset da região `i`: `i × ResourceDirectory.regionStrideOf(...)`.
      */
     readonly regions?: UniformRegions;
+    /**
+     * `'view'` (spec 044, US6): o descritor é de cada vista do quadro — os alvos, o estado entre quadros de um estágio
+     * que depende da câmera (a névoa, a refração, as sondas de tela), o uniforme da câmera ativa. A vista principal usa
+     * o objeto de sempre; para cada outra vista a C2 aloca uma cópia (a série própria, o tamanho do alvo da vista onde o
+     * descritor pede o do canvas, o mesmo `data` enviado) e a entrega aos estágios dessa vista pelo diretório. Só
+     * descritores individuais (fora de pool).
+     */
+    readonly scope?: 'view';
 }
 
 /** Forma de um uniforme por região (`GPUDescriptor.regions`). */

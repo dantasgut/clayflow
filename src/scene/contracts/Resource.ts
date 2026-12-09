@@ -3,6 +3,7 @@ import type { GPUDescriptor } from '../descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../descriptors/PipelineDescriptor';
 import type { SceneContribution } from '../shaders/WgslPoint';
 import type { ResourceState } from './ResourceState';
+import type { ViewDeclaration } from './ViewDeclaration';
 
 /**
  * Resource é o contrato implementado por todo objeto da Camada 3 (Elements)
@@ -68,4 +69,7 @@ export interface Resource {
      * o contém; os estágios não conhecem os contribuintes.
      */
     getSceneContributions?(): readonly SceneContribution[];
+
+    /** O Resource é uma vista do quadro (spec 044, US6): a chave, se é a principal e o tamanho do alvo. */
+    getView?(): ViewDeclaration;
 }
