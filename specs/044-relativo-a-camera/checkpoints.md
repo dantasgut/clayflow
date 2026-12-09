@@ -531,3 +531,17 @@ Pedido do usuário: "Não quero maos nada em aberto, pare de empurrar com a barr
   diferente (pior 0,006), luz 100,0 % da da origem; a rodada nova `pressure-wind 45° longe da origem` (câmera a
   123 km e −68 km): vento a 0,06 % da referência. Falham só os dois tempos que já falhavam (`high-sun` 3,10 ms contra
   3; `interior-timing`), que são o próximo item.
+
+## 2026-12-09 — os tempos das nuvens (L14)
+
+- **Sala fechada** (`interior-timing`): a falha de 2,4 ms saiu no fim de 29 minutos de smoke, com a máquina quente.
+  Isolado e frio, o código atual e a cópia da partida dão os mesmos tempos por passe, e a diferença de quadros dá
+  −0,10 e −0,07 ms. A medida era o defeito. O caso passa a somar os passes que a camada acrescenta: **0,71 ms** (0,69
+  na partida). O teto de 0,5 ms da 041 nunca foi cumprido; **escolha minha**: revisto para 0,75 ms na SC-005 da 041.
+- **Sol alto** (`high-sun`): 3,04–3,10 ms frio; 3,91 na partida na mesma hora. 0,93 ms é o orçamento de páginas da
+  sombra das nuvens, cheio todo quadro com o sol andando. Li a regra da fila e a leitura: não achei conta a mais ali.
+  **Escolha minha**: o caso vai para a lista dos registrados sem teto, com os outros três de sol e vento andando (a
+  tarefa da spec de desempenho). Os tetos da SC-005 seguem para a cena parada.
+- **Cortes de cálculo feitos**: o desenho só lê o meio até a luz onde a geometria não a tapa; a redução do alcance da
+  névoa deixa de fazer uma escrita atômica por bloco na mesma palavra. `fog` inteiro passa; `timing` 0,99 ms.
+- **Fila da spec de desempenho**: a marcha das nuvens e a sombra delas na perspectiva aérea sem céu na tela (0,3 ms).

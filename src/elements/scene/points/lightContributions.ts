@@ -67,7 +67,10 @@ const poolLights = wgslModule({
         if (!pool_live(light_live[i >> 5u], i) || lights[i].kind == 3u) { continue; }
         let inc = light_incoming(lights[i], p);
         if (all(inc.radiance <= vec3f(0.0))) { continue; }
-        let radiance = inc.radiance * light_visibility(i, p, n) * light_transmission(i, p);
+        // A sombra antes do meio: onde a geometria tapa a luz, o meio até ela (a atmosfera, as nuvens, a água) não é lido.
+        let visible = light_visibility(i, p, n);
+        if (visible <= 0.0) { continue; }
+        let radiance = inc.radiance * visible * light_transmission(i, p);
         // A parte lisa do especular é do raio refletido, onde ele existe: a pontual e a de foco (o raio as vê quando
         // têm tamanho), e a direcional com disco visível (o raio vê o sol no escape, spec 042 T031). A direcional sem
         // disco fica inteira aqui: sem imagem, o ramo não a acha.

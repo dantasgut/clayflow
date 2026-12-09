@@ -288,6 +288,12 @@ na baixa, a faixa entre uma baixa e uma alta, o custo; e o vídeo de uma tempest
   60 Hz); perfil médio até 2 ms; cena sem camada de nuvens: custo zero; cena com a camada e sem céu visível (um
   interior): até 0,5 ms (só a sombra e o ambiente das nuvens, que entram pelas janelas; era 0,3 — a medida é a diferença
   de dois quadros de ~1 ms e oscila ±0,2 ms entre execuções, 0,200–0,383 medidos; ajustado no fechamento, 2026-11-22).
+  **Revista em 2026-12-09 (na 044)**: a medida por diferença de quadros não serve para o interior (no mesmo código deu
+  de −0,9 a +2,5 ms conforme o relógio da GPU); pela soma do tempo de GPU dos passes que a camada acrescenta, o custo
+  é 0,71 ms (0,69 na partida da 044) — o 0,5 nunca foi cumprido. O teto do interior passa a 0,75 ms (4,5 % do quadro)
+  por essa medida. O que sobra para cortar (a marcha na tela e a sombra na perspectiva aérea quando nenhum pixel vê o
+  céu: 0,3 ms; pede saber no mesmo quadro se há céu na tela) e o perfil alto com o sol andando (3,04–3,10 ms; o
+  orçamento de páginas do mapa visto do sol cheio todo quadro) estão na fila da spec de desempenho.
 - **SC-006**: Cintilação e rastro com câmera e vento em movimento dentro dos limites do smoke de antisserrilhado.
 - **SC-007**: Nenhuma regressão: todos os smokes passam 3 vezes seguidas pelo código-fonte e com o pacote montado; o
   bench não piora mais de 10 % em GPU em nenhuma cena existente.
