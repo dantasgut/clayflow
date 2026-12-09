@@ -481,3 +481,21 @@ minhas (a leitura intermitente do `nodeGraphs` e as nuvens no referencial do ven
   calcular. A mudança feita em cima disso não rendeu (1,12 ms) e foi desfeita.
 - **As nuvens no referencial do vento em duas partes**: não feito; virou a tarefa T048b.
 
+## 2026-12-09 — a refração com as luzes girando: os quatro pixels do bloco
+
+Pergunta do usuário sobre as "peças novas" do relato anterior: "São mesmo peças de arquitetura?". Não eram: mudanças de
+cálculo em estágios que existem. Ao "faço a mudança e meço se fecha os 3 %?", a resposta: "Sim".
+
+- **Feito**: com as luzes mudando e a câmera parada, a fila da refração leva os quatro pixels de cada bloco 2 × 2
+  (`refraction_block_traced`), os representantes do começo da fila e os outros do fim (se os lotes despachados não
+  cobrem a fila, nenhum representante fica de fora). O registro do bloco segue do representante; os outros pixels
+  saem do registro dos fins de caminho deles, do quadro. O estágio do filtro passa a ler o estado das luzes.
+- **Medido** (`refraction`, `lights-turning`): 5,13 % → 3,13 % (limite 3 %). **Não fecha.** Com a referência parada
+  de 480 quadros, 3,28 %.
+- **Corrigido no que eu tinha dito**: não era "uma condição a mais na fila" — o resultado traçado é guardado um por
+  bloco, e a mudança tocou a fila, o fechamento, a reconstrução, o número de lotes e o filtro. E o motor já guardava e
+  reiluminava o caminho de cada pixel (spec 042, T048); o que faltava era a posição nova da amostra a cada quadro.
+- **Achado**: `lights-turning-glass` (modo temporal) dá 3,83 % também no registro anterior; não estava na lista de
+  falhas de 2026-12-08.
+- **Em aberto**: L13 (faltam 0,13 ponto), L14 (o alcance da névoa por região da tela, a fazer), T048b, fases 9 a 11.
+

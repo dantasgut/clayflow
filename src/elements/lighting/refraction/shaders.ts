@@ -356,6 +356,7 @@ const refractionBlock = wgslModule({
         REFRACTION_REQUEST_VALID.module,
         refractionParamsResource,
         camerasResource,
+        lightStateRead,
         R.request,
     ],
 });

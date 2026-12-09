@@ -236,6 +236,7 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
     let base = refraction_chain_base();
     let size = textureDimensions(refraction_queue_in);
     let block = refraction_chain_block();
+    let leads = textureLoad(refraction_frame, vec2u(REFRACTION_FRAME_COUNT, 0u), 0).y;
     for (var i = gid.x; i < block; i += nwg.x * WORKGROUP_SIZE) {
         let q = base + i;
         var p: RefractionChainState;
@@ -260,7 +261,9 @@ fn refraction_chain_roots_main(@builtin(global_invocation_id) gid: vec3u, @built
         }
         // Nenhuma vaga de lobo menor tomada ainda neste pixel.
         atomicStore(&refraction_path_queue[refraction_chain_pool(i)], 0u);
-        let pixel = textureLoad(refraction_queue_in, vec2u(q % size.x, q / size.x), 0).x;
+        // A fila: os representantes do começo para a frente, os outros pixels do fim para trás (`refraction_queue.wgsl`).
+        let at = select(size.x * size.y - 1u - (q - leads), q, q < leads);
+        let pixel = textureLoad(refraction_queue_in, vec2u(at % size.x, at / size.x), 0).x;
         let px = vec2u(pixel % size.x, pixel / size.x);
         let ray = camera_ray(active_camera.slot, vec2f(px) + 0.5, vec2f(size));
         // O raio começa pouco antes da interface pedida no pixel (a distância dela no pedido; a margem cobre a diferença
@@ -1073,6 +1076,9 @@ fn refraction_chain_resolve_main(@builtin(global_invocation_id) gid: vec3u, @bui
             }
             refraction_ends_close(at, exact - escaped - opaque - nodes - fronted, opaque + nodes, pixel);
         }
+        // Com as luzes mudando a fila traz os quatro pixels do bloco (`refraction_block_traced`): o registro do bloco é
+        // só do representante; os outros ficam com o registro dos fins deles, que a reconstrução lê.
+        if (!refraction_block_lead(px, size)) { continue; }
         refraction_block_set(refraction_blocks_index(px, size), RefractionBlock(vec4f(radiance, truncated), end,
             vec4f(a, moved), vec4u(time.frame, px.x | (px.y << 16u), request.x, request.y), noisy, width, 0.0));
     }
@@ -1167,11 +1173,6 @@ fn refraction_ends_light(at: u32) -> vec3f {
 /** O primeiro registro do bloco corrente do recálculo. */
 fn refraction_relight_base() -> u32 {
     return atomicLoad(&refraction_ends[3]) * REFRACTION_CHAIN_PIXELS;
-}
-
-/** O recálculo vale neste quadro: as luzes mudaram há pouco e a câmera está parada (a condição da reconstrução). */
-fn refraction_relight_on() -> bool {
-    return refraction_lights_changed() && refraction_camera_still();
 }
 
 /** A primeira palavra do registro `g` das páginas, ou `NONE` fora das páginas dadas. */
@@ -1288,37 +1289,6 @@ fn refraction_chain_relight_gather_main(@builtin(global_invocation_id) gid: vec3
 @compute @workgroup_size(1)
 fn refraction_chain_relight_next_main() {
     atomicAdd(&refraction_ends[3], 1u);
-}
-
-/**
- * Quadros depois da última mudança das luzes em que nenhum valor antigo fica: a volta do representante pelo bloco (6
- * quadros; em xadrez, 11) — até lá todo pixel foi traçado com a luz nova.
- */
-const REFRACTION_LIGHT_FRAMES: u32 = 12u;
-
-/**
- * As luzes mudaram há pouco (`REFRACTION_LIGHT_FRAMES`, pelo estado das fontes da cena: `lights_changed`, spec 042)?
- * Então o que cada pixel mostra mudou mesmo com a câmera e a cena paradas, e o valor exato guardado de quadros atrás
- * não fica — cada pixel do bloco 2 × 2 ficava com a luz de um quadro diferente: a grade de pontos nas gemas com as
- * luzes do estúdio girando e a câmera parada.
- */
-fn refraction_lights_changed() -> bool {
-    return lights_changed(REFRACTION_LIGHT_FRAMES);
-}
-
-/** A câmera da refração não se moveu desde o quadro anterior (a vista-projeção sem o deslocamento da amostra igual)? */
-fn refraction_camera_still() -> bool {
-    let cam = cameras[active_camera.slot];
-    var change = 0.0;
-    var scale = 0.0;
-    for (var c = 0u; c < 4u; c++) {
-        change = max(change, max(max(abs(cam.unjitteredViewProjection[c].x - cam.previousViewProjection[c].x),
-            abs(cam.unjitteredViewProjection[c].y - cam.previousViewProjection[c].y)),
-            max(abs(cam.unjitteredViewProjection[c].z - cam.previousViewProjection[c].z),
-            abs(cam.unjitteredViewProjection[c].w - cam.previousViewProjection[c].w))));
-        scale = max(scale, length(cam.unjitteredViewProjection[c]));
-    }
-    return change <= 1e-6 * scale;
 }
 
 /**
@@ -1642,6 +1612,17 @@ fn refraction_chain_upsample_main(@builtin(global_invocation_id) gid3: vec3u, @b
     var at = 0u;
     if (lit && entry != 0u) { at = refraction_ends_at(entry, q, size); }
     let relit = lit && entry != 0u && refraction_ends_tag(at) == stamp.x;
+    // O pixel traçado agora sem ser o representante do bloco (com as luzes mudando a fila traz os quatro): os caminhos
+    // sem sorteio do registro dele, deste quadro, e a luz dos sorteados pela média em volta, como no representante.
+    if (lit && entry != 0u && still && !moving && weight > 0.0 && refraction_ends_tag(at) == time.frame + 1u) {
+        let radiance = refraction_ends_light(at) + sampled / weight;
+        // O ponto mostrado: o do último traçado guardado do pixel; sem ele, o do representante mais próximo.
+        textureStore(refraction_hit_out, q, select(end, kept, stamp.x != 0u));
+        textureStore(refraction_radiance_out, q, vec4f(radiance, sum.a / weight));
+        refraction_stamp_set(i, vec4u(time.frame + 1u, own.x, bitcast<u32>(luminance(radiance)),
+            bitcast<u32>(sum.a / weight)));
+        return;
+    }
     if (still && !moving && in_range && stamp.x != 0u && time.frame + 1u - stamp.x < stamp_frames
         && abs(ds - d) <= tolerance && (!lit || (relit && weight > 0.0))) {
         textureStore(refraction_hit_out, q, kept);

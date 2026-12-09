@@ -40,8 +40,7 @@ fn temporal_filter_source_footprint(q: vec2u, guide: vec4f) -> f32 {
 }
 
 fn temporal_filter_source_fresh(q: vec2u) -> bool {
-    let rep = refraction_block_rep(q, textureDimensions(refraction_request));
-    return rep.z != 0u && all(rep.xy == q) && refraction_block_turn(q);
+    return refraction_block_traced(q, textureDimensions(refraction_request));
 }
 
 fn temporal_filter_source_change(q: vec2u) -> f32 {
