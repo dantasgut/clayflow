@@ -556,3 +556,29 @@ Pedido do usuário: "Não quero maos nada em aberto, pare de empurrar com a barr
   atraso de 2–3 quadros na borda da sombra. Quatro suspeitos desligados um a um, sem efeito. Causa não achada.
 - **Não fechado — `gems-still`**: 0,15 % (limite 0,1 %). Bisseção na cópia da partida: num registro só de documentos
   dá 0,15 %, e na partida 0,09 / 0,16 / 0,15 %. Não é da 044; a medida fica no limite e varia entre rodadas.
+
+## 2026-12-09 — fase 9, T049: o desenho das vistas conferido contra o código
+
+Conferido por leitura (`FlowRegistry`, `FlowRuntime`, `ResourceSystem`, os resolvedores, `CameraFlow`):
+
+- **O registro** guarda uma instância por registro (`reg.flow`), ou uma por `bodyType`. Para as vistas: o registro
+  marcado `perView` tem uma instância por `Vista` na cena, criada e solta por evento (como a do `bodyType` no
+  `poolCreated`). O nó do grafo ganha a vista (`nome@vista`).
+- **A resolução** de tudo o que um estágio liga passa por três portas do `FlowRuntime`: o mundo (o primeiro Resource
+  de um schema), o diretório (`textureOf`, `bufferOf`, `channelOf`…) e os resolvedores (`Camera.view`, `Froxels.state`…,
+  que recebem o mundo e o diretório). A instância de uma vista recebe as três **no escopo da vista**: o diretório
+  devolve a cópia da vista dos descritores marcados por vista, o mundo devolve os alvos do quadro da vista, e
+  `Camera.view` devolve o uniforme da câmera dela. Os estágios não mudam de código onde leem por essas portas.
+- **Os descritores por vista** (R8: "um descritor por vista no mesmo Resource, com a série própria"): o
+  `ResourceSystem` guarda as alocações por Resource; a cópia de uma vista é alocada pelo mesmo caminho
+  (`allocateDescriptor`), com o tamanho do alvo da vista onde hoje vale o do canvas.
+- **O que o desenho do R8 não previa**: (a) vários estágios escrevem no `data` do Resource valores que dependem do
+  tamanho do alvo (o uniforme é um só): esses passam a escrever pelo diretório (`writeNow`), que no escopo da vista
+  cai na cópia dela; (b) a câmera ativa é um uniforme da primeira câmera, escrito pelo `CameraFlow`: cada vista
+  passa a ter o seu, no Resource `View`.
+- **Sem mudança**: as cascatas, os pedidos de páginas num atlas só e a malha adaptativa pelo maior detalhe seguem
+  como o R8 decidiu (T054, T055).
+
+Ordem de construção: o Resource `View` e a vista principal (T050); o registro e o escopo (T051); as cópias por
+vista (T052); a câmera de cada vista (T053); o alvo fora da tela (T056); depois as sombras e a malha (T054, T055) e o
+smoke (T057).

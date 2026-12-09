@@ -161,7 +161,7 @@ explicada).
 
 ## Phase 9: US6 — as várias vistas (Priority: P3)
 
-- [ ] T049 [US6] Ponto de controle antes de construir: conferir o desenho do R8 contra o código e registrar em
+- [X] T049 [US6] Ponto de controle antes de construir: conferir o desenho do R8 contra o código e registrar em
       `checkpoints.md`
 - [ ] T050 [US6] O Resource `View` (câmera e alvo) e a vista principal criada pelo motor (`src/elements/scene/View.ts`);
       teste de unidade
