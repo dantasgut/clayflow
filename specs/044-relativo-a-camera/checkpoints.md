@@ -545,3 +545,14 @@ Pedido do usuário: "Não quero maos nada em aberto, pare de empurrar com a barr
 - **Cortes de cálculo feitos**: o desenho só lê o meio até a luz onde a geometria não a tapa; a redução do alcance da
   névoa deixa de fazer uma escrita atômica por bloco na mesma palavra. `fog` inteiro passa; `timing` 0,99 ms.
 - **Fila da spec de desempenho**: a marcha das nuvens e a sombra delas na perspectiva aérea sem céu na tela (0,3 ms).
+
+## 2026-12-09 — a refração com as luzes girando fecha; dois vizinhos seguem falhando
+
+- **Fechado**: `lights-turning` 2,69 % (limite 3 %; 4,74 % na partida). Onde só a luz mudou, a resolução temporal
+  guarda ~8 quadros (o tempo em que o padrão das faíscas muda) e recorta em 1,5 σ. Faixa estável: 2,6–2,75 % com o
+  peso de 0,09 a 0,18 e a caixa de 1 a 2 σ. `gems-turning` igual (26 %, sem critério).
+- **Não fechado — `lights-turning-glass`** (modo temporal): 4,0–4,9 %; já falhava na partida da 044 (4,79 %). Girando
+  a luz nos dois sentidos: ganho fixo de ~1,9 % na região vista pelo vidro mais atraso de ~5 quadros; no chão direto,
+  atraso de 2–3 quadros na borda da sombra. Quatro suspeitos desligados um a um, sem efeito. Causa não achada.
+- **Não fechado — `gems-still`**: 0,15 % (limite 0,1 %). Bisseção na cópia da partida: num registro só de documentos
+  dá 0,15 %, e na partida 0,09 / 0,16 / 0,15 %. Não é da 044; a medida fica no limite e varia entre rodadas.
