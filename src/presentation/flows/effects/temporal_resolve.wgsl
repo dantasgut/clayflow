@@ -30,6 +30,15 @@ const TAA_BACKGROUND_DISTANCE: f32 = 1.0e9;
  */
 const TAA_MIN_ALPHA_STILL: f32 = 1.0 / 256.0;
 const TAA_MIN_ALPHA_MOVING: f32 = 0.25;
+/**
+ * Onde só a luz mudou (a marca reativa da refração entre ¼ e 0,45: nada andou na tela, e cada pixel tem uma amostra
+ * nova por quadro): o peso mínimo do quadro novo e a largura da caixa do recorte. O histórico de ~8 quadros é o tempo
+ * em que o padrão das faíscas muda por inteiro com as luzes a 0,5° por quadro; com o de 4 (`TAA_MIN_ALPHA_MOVING`) a
+ * imagem de poucas amostras saía mais escura que a integrada. Medido no `lights-turning` (2026-12-09): de 0,09 a 0,18
+ * e de 1 a 2 σ, 2,6–2,75 % contra a cena parada (3,13 % com 0,25 e 1 σ).
+ */
+const TAA_MIN_ALPHA_LIT: f32 = 0.125;
+const TAA_GAMMA_LIT: f32 = 1.5;
 /** Largura da caixa da variância (desvios-padrão) com o ponto em movimento na tela. */
 const TAA_GAMMA_MOVING: f32 = 1.0;
 /**
@@ -356,15 +365,16 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     }
     stirred = max(stirred, select(relit, 0.0, background));
     let reconstructed = mix(current, filtered / wsum, stirred);
+    let lit_only = reactive > 0.25 && reactive < 0.45 && travelling <= 0.0 && relit <= 0.0;
     let mean = m1 / count;
     let sigma = sqrt(max(m2 / count - mean * mean, vec3f(0.0)));
     let floor_extent = vec3f(TAA_CLIP_FLOOR * max(mean.x, 1e-4));
-    let extent = max(TAA_GAMMA_MOVING * sigma, floor_extent);
+    let extent = max(select(TAA_GAMMA_MOVING, TAA_GAMMA_LIT, lit_only) * sigma, floor_extent);
     let d = ycocg(relighted) - mean;
     let scale = max(abs(d) / extent, vec3f(1.0));
     let clipped = mix(relighted, ycocg_inverse(mean + d / max(scale.x, max(scale.y, scale.z))), stirred);
     // Média exponencial na radiância linear (sem peso por luminância: a média fica sem viés).
-    let alpha = max(1.0 / (frames + 1.0), mix(TAA_MIN_ALPHA_STILL, TAA_MIN_ALPHA_MOVING, stirred));
+    let alpha = max(1.0 / (frames + 1.0), select(mix(TAA_MIN_ALPHA_STILL, TAA_MIN_ALPHA_MOVING, stirred), TAA_MIN_ALPHA_LIT, lit_only));
     out.color = vec4f(taa_finite(select(reconstructed, mix(clipped, reconstructed, alpha), frames > 0.0)), 1.0);
     out.state.z = min(frames + 1.0, TAA_MAX_FRAMES);
     // A luz acumulada como a cor: reiluminada, ela é a de agora.
