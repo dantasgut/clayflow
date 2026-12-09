@@ -12,7 +12,7 @@
 // a até `FROXEL_REACH_MARGIN` colunas — o que a leitura filtrada da grade alcança (1,5 coluna), o que a câmera anda num
 // quadro com o corte valendo (1 coluna, `media_froxel_frame.wgsl`) e meia coluna para o que se move na cena. As palavras
 // das colunas são limpas pelo estágio antes da redução.
-// Requer: WORKGROUP_SIZE, froxels, cameras, media_common, media_froxel_state, scene_medium_open,
+// Requer: WORKGROUP_SIZE, NONE, froxels, cameras, media_common, media_froxel_state, scene_medium_open,
 // froxel_reach_depth_at, froxel_reach_max, froxel_reach_out.
 
 const FROXEL_REACH_TAU: f32 = 1e-3;
@@ -116,7 +116,7 @@ fn froxel_reach_columns_main(@builtin(global_invocation_id) gid3: vec3u, @builti
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= u32(grid.x * grid.y)) { return; }
     let cell = vec2i(i32(i) % grid.x, i32(i) / grid.x);
-    var far = 0xFFFFFFFFu;
+    var far = NONE;
     for (var dy = -FROXEL_REACH_MARGIN; dy <= FROXEL_REACH_MARGIN; dy++) {
         for (var dx = -FROXEL_REACH_MARGIN; dx <= FROXEL_REACH_MARGIN; dx++) {
             let c = cell + vec2i(dx, dy);
@@ -125,6 +125,6 @@ fn froxel_reach_columns_main(@builtin(global_invocation_id) gid3: vec3u, @builti
         }
     }
     // A coluna sem pixel (a palavra limpa: o complemento é o maior u32): o fundo.
-    let z = select(bitcast<f32>(far), 0.0, far == 0xFFFFFFFFu);
+    let z = select(bitcast<f32>(far), 0.0, far == NONE);
     textureStore(froxel_reach_out, vec2u(cell), vec4f(froxel_reach_view_depth(z), 0.0, 0.0, 0.0));
 }

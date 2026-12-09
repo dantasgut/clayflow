@@ -73,6 +73,12 @@ export class FrameTargets extends Entity<FrameTargetsData> implements Resource {
     }
 
     getDescriptors(): readonly GPUDescriptor[] {
+        // Os alvos são de cada vista (spec 044, US6): a principal usa estes; cada outra vista, a cópia dela, do tamanho
+        // do alvo dela.
+        return this.targetDescriptors().map((d) => ({ ...d, scope: 'view' as const }));
+    }
+
+    private targetDescriptors(): readonly GPUDescriptor[] {
         const samples = this.samples;
         return [
             {

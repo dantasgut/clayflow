@@ -89,6 +89,8 @@ export interface FlowResourceHost extends ResourceDirectory, InstanceListHost {
     viewOf?(view: string): ViewDeclaration | undefined;
     /** O dado é de cada vista. */
     isViewScoped?(datum: FrameDatum): boolean;
+    /** O mundo como uma vista o consulta: o primeiro Resource de um schema que ela declara como seu é o dela. */
+    worldOf?(view: string): World;
 }
 
 /** O que o runtime de um Flow usa da cena. */
@@ -317,6 +319,14 @@ export class FlowRuntime {
                 },
             });
         }
+    }
+
+    /** O mundo para as consultas de Resource único: o da vista da instância (spec 044), ou o da cena. */
+    private lookupWorld(): World {
+        const view = this.options.view;
+        return view === undefined
+            ? this.host.world
+            : (this.host.resources.worldOf?.(view) ?? this.host.world);
     }
 
     /** Tipo de corpo do registro (`slot.bodies()`). */
@@ -1020,7 +1030,7 @@ export class FlowRuntime {
                 { flow: this.flow.type, pipeline: state.id, group, variable: entry.name },
             );
         }
-        const ctx = { world: this.host.world, resources: this.host.resources };
+        const ctx = { world: this.lookupWorld(), resources: this.host.resources };
         const poolOverride = state.descriptor.pools?.get(declared);
         if (poolOverride !== undefined) {
             return this.host.consumers.has(poolOverride)
@@ -1514,7 +1524,7 @@ export class FlowRuntime {
         descId: string | undefined,
         select: ((r: Resource) => boolean) | undefined,
     ): Resource | undefined {
-        const world = this.host.world;
+        const world = this.lookupWorld();
         for (const id of world.queryBySchemaName(schema.name)) {
             for (const r of world.resourcesOf(id)) {
                 const descs = r.getDescriptors();

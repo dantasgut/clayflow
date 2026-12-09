@@ -18,4 +18,9 @@ export interface ViewDeclaration {
      * desenham "no canvas" desenham ali. Ausente na principal (o canvas).
      */
     readonly target?: { readonly resource: Resource; readonly descId: string };
+    /**
+     * Os Resources únicos da vista, pelo nome do schema: onde um estágio ou um fornecedor pede "o primeiro Resource do
+     * schema" (a câmera da cena), os estágios da vista recebem o dela.
+     */
+    readonly singletons?: ReadonlyMap<string, Resource>;
 }

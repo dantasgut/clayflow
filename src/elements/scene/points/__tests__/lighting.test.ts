@@ -157,7 +157,8 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
             'if (!pool_live(light_live[i >> 5u], i) || lights[i].kind == 3u) { continue; }',
         );
         expect(loop.source).toContain('min(arrayLength(&lights), LIGHT_LIMIT)');
-        expect(loop.source).toContain('light_visibility(i, p, n) * light_transmission(i, p)');
+        expect(loop.source).toContain('let visible = light_visibility(i, p, n);');
+        expect(loop.source).toContain('inc.radiance * visible * light_transmission(i, p)');
         expect(() => composeWgsl(loop)).not.toThrow();
     });
 

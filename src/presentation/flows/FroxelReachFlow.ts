@@ -77,6 +77,8 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
     private seenLookup = false;
     /** As invocações da redução: um bloco de 4 × 4 pixels cada (`FROXEL_REACH_BLOCK`). */
     private blocks = 0;
+    private clearAt = 0;
+    private clearBytes = 0;
     /** As colunas da grade e as palavras da redução (as das colunas são limpas a cada quadro). */
     private columns = 0;
     private words: AnyBufferSpec | undefined;
@@ -136,8 +138,7 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
             return;
         const blocks = this.blocks;
         const count = this.columns;
-        const word = Uint32Array.BYTES_PER_ELEMENT;
-        frame.clear(words, FROXEL_REACH_WORDS * word, count * word);
+        frame.clear(words, this.clearAt, this.clearBytes);
         frame.compute('FroxelReachFlow', (pass) => {
             pass.bind.setPipeline(reduce.spec);
             reduce.bindTo(pass.bind);
@@ -166,6 +167,9 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
         this.blocks = Math.ceil(depth.texture.width / 4) * Math.ceil(depth.texture.height / 4);
         this.resources.ensureAllocated(froxels, 'reach');
         this.columns = froxels.grid[0] * froxels.grid[1];
+        // As palavras das colunas, limpas antes da redução de cada quadro (os bytes ficam prontos aqui, no evento).
+        this.clearAt = FROXEL_REACH_WORDS * Uint32Array.BYTES_PER_ELEMENT;
+        this.clearBytes = this.columns * Uint32Array.BYTES_PER_ELEMENT;
         this.words = this.resources.bufferOf(froxels, 'reachMax');
         const multisampled = targets.samples > 1;
         if (depth.view !== this.boundDepth) {

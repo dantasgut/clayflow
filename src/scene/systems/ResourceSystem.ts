@@ -278,6 +278,8 @@ interface ViewScope {
     /** Por Resource da cena: a cópia e os descritores que ela tem. */
     readonly twins: Map<Resource, { readonly twin: Resource; readonly ids: ReadonlySet<string> }>;
     directory: FlowResourceHost;
+    /** O mundo como a vista o consulta (só leitura): os Resources únicos dela primeiro. */
+    world: World;
 }
 
 interface Allocation {
@@ -2846,6 +2848,29 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         return this.viewScopes.get(view)?.directory ?? this;
     }
 
+    /** O mundo como a vista `view` o consulta; sem a vista na cena, o da cena. */
+    worldOf(view: string): World {
+        return this.viewScopes.get(view)?.world ?? this.world;
+    }
+
+    /**
+     * O mundo de uma vista, para consulta: a busca por schema devolve só a entidade do Resource que a vista declara como
+     * seu (`ViewDeclaration.singletons`), e as demais como o mundo da cena. Não é para inserir nem remover.
+     */
+    private scopedWorld(declaration: ViewDeclaration): World {
+        const base = this.world;
+        const own = (name: string): readonly EntityId[] | undefined => {
+            const resource = declaration.singletons?.get(name);
+            if (resource === undefined) return undefined;
+            const id = base.entityIdOfResource(resource);
+            return id === undefined ? undefined : [id];
+        };
+        const world = Object.create(base) as World;
+        world.queryBySchemaName = (name) => own(name) ?? base.queryBySchemaName(name);
+        world.queryBySchema = (schema) => world.queryBySchemaName(schema.name);
+        return world;
+    }
+
     /** O tamanho que vale onde o descritor pede o do canvas: o do alvo da vista, numa cópia. */
     private canvasFor(
         resource: Resource | undefined,
@@ -2861,8 +2886,10 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             declaration,
             twins: new Map(),
             directory: this,
+            world: this.world,
         };
         scope.directory = this.scopedDirectory(scope);
+        scope.world = this.scopedWorld(declaration);
         this.viewScopes.set(declaration.key, scope);
         for (const record of this.world.allRecords())
             for (const resource of this.world.resourcesOf(record.id))

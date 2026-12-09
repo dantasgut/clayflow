@@ -656,6 +656,7 @@ const reachKernels = [false, true].map((multisampled) =>
         requires: [
             activeCameraResource,
             WORKGROUP_SIZE.module,
+            NONE.module,
             mediaCommon,
             froxelState,
             sceneMediumOpenReady,

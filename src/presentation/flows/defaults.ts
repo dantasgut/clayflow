@@ -25,6 +25,7 @@ import { TransformFlow } from '../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../elements/scene/flows/ShadowMatrixFlow';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../../elements/physics/flows/defaultFlows';
+import { View } from '../../elements/scene/View';
 import { FrameTargets } from '../app/FrameTargets';
 import { SceneRenderer } from '../resources/SceneRenderer';
 import { PbrTables } from '../../elements/material/pbr/PbrTables';
@@ -126,6 +127,11 @@ export interface PresentationDefaults {
     readonly ambient: HemisphereLight;
     /** Alvos HDR da cena (cor, amostras, profundidade e a cópia com mips). */
     readonly targets: FrameTargets;
+    /**
+     * A vista principal (spec 044, US6): a primeira câmera da cena no canvas. As vistas a mais entram na cena pela
+     * aplicação (`new View({ name, camera, target })`).
+     */
+    readonly view: View;
 }
 
 /** Estágios padrão de uma cena, os registros por factory, os alvos do quadro e quantas aplicações os usam. */
@@ -133,6 +139,7 @@ interface RegisteredDefaults {
     readonly defaults: PresentationDefaults;
     readonly registrations: readonly FlowRegistration[];
     readonly frameTargets: FrameTargets;
+    readonly view: View;
     readonly fluidField: FluidField;
     readonly froxels: Froxels;
     readonly lightState: LightState;
@@ -173,6 +180,9 @@ export function registerPresentationDefaults(
     }
     const frameTargets = new FrameTargets({ samples: options.samples ?? 4 });
     options.world.insert(frameTargets);
+    // A vista principal (spec 044, US6): a primeira câmera da cena no canvas.
+    const view = new View();
+    options.world.insert(view);
     // Campo dos fluidos (spec 033, R11): a superfície contínua dos corpos de fluido (a aparência pelo grafo), na GPU.
     const fluidField = new FluidField();
     options.world.insert(fluidField);
@@ -227,11 +237,13 @@ export function registerPresentationDefaults(
         renderer,
         ambient,
         targets: frameTargets,
+        view,
     };
     DEFAULTS_BY_SCENE.set(flows, {
         defaults,
         registrations,
         frameTargets,
+        view,
         fluidField,
         froxels,
         lightState,
@@ -269,6 +281,7 @@ export function releasePresentationDefaults(flows: FlowRegistry): boolean {
     entry.world.remove(entry.froxels);
     entry.world.remove(entry.lightState);
     entry.world.remove(entry.frameTargets);
+    entry.world.remove(entry.view);
     return true;
 }
 
@@ -478,7 +491,7 @@ function swapAmbientForGi(
 }
 
 function createPresentationDefaults(flows: FlowRegistry): {
-    flows: Omit<PresentationDefaults, 'renderer' | 'ambient' | 'targets'>;
+    flows: Omit<PresentationDefaults, 'renderer' | 'ambient' | 'targets' | 'view'>;
     registrations: readonly FlowRegistration[];
 } {
     // A ordem do quadro — a gravação e a preparação — sai do que cada estágio lê e escreve (spec 043): a fase é rótulo, e
