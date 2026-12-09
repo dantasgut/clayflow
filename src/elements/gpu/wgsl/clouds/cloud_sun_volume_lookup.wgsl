@@ -23,7 +23,10 @@ fn cloud_sun_volume_valid_at(slot: u32, part: u32) -> bool {
     return (cloud_sun_volume_valid[w] & (1u << (slot % 32u))) != 0u;
 }
 
-/** A leitura do nível `k` na página global `g` (x, z) e na camada `gy`: o cone e o resto do nó filtrado e o lugar. */
+/**
+ * A leitura do nível `k` na página global `g` (x, z) e na camada `gy`, no ponto `c` (células) contado do canto da página
+ * `g` no plano e da base da casca na altura: o cone e o resto do nó filtrado e o lugar.
+ */
 fn cloud_sun_volume_sample(k: u32, c: vec3f, g: vec2i, gy: i32) -> vec4f {
     let P = f32(CLOUD_SUN_VOLUME_PAGE);
     let page = vec3u(
@@ -32,7 +35,7 @@ fn cloud_sun_volume_sample(k: u32, c: vec3f, g: vec2i, gy: i32) -> vec4f {
         cloud_sun_volume_wrap(g.y, CLOUD_SUN_VOLUME_PAGES.z),
     );
     let slot = cloud_sun_volume_slot(k, page);
-    let l = clamp(c - vec3f(f32(g.x), f32(gy), f32(g.y)) * P, vec3f(0.0), vec3f(P));
+    let l = clamp(c - vec3f(0.0, f32(gy), 0.0) * P, vec3f(0.0), vec3f(P));
     let uvw = (vec3f(cloud_sun_volume_atlas(k, page)) + l + 0.5) / vec3f(textureDimensions(cloud_sun_volume_tex));
     let v = textureSampleLevel(cloud_sun_volume_tex, cloud_clamp_sampler, uvw, 0.0);
     return vec4f(max(v.r, 0.0), max(v.g, 0.0), f32(slot), 0.0);
@@ -57,12 +60,15 @@ fn cloud_sun_volume_at(x: vec3f, footprint: f32) -> vec3f {
     var blend = 1.0;
     for (var k = 0u; k < CLOUD_SUN_VOLUME_LEVELS; k++) {
         let cell = cloud_sun_volume_cell(k);
-        // Do referencial das nuvens ao do vento (spec 044): mais a câmera no referencial do vento.
-        let cxz = (x.xz + clouds.coverageMap.xy) / cell;
-        let rel = cxz / P - vec2f(cloud_sun_volume_window_start(k));
+        // O ponto em células contado do canto da página da câmera (spec 044, T048b): a célula da câmera dentro da
+        // página (inteira), o resto dela e o ponto no referencial das nuvens — tudo pequeno.
+        let in_page = vec2f(cloud_sun_volume_camera_cell(k) & vec2i(i32(CLOUD_SUN_VOLUME_PAGE) - 1));
+        let cxz = in_page + (x.xz + cloud_sun_volume_camera_rest(k)) / cell;
+        let page = floor(cxz / P);
+        let rel = cxz / P + 0.5 * n;
         if (any(rel < vec2f(0.0)) || any(rel >= n)) { continue; }
-        let g = vec2i(floor(cxz / P));
-        let s = cloud_sun_volume_sample(k, vec3f(cxz.x, cy, cxz.y), g, gy);
+        let g = cloud_sun_volume_camera(k) + vec2i(page);
+        let s = cloud_sun_volume_sample(k, vec3f(cxz.x - page.x * P, cy, cxz.y - page.y * P), g, gy);
         let slot = u32(s.z);
         let valid = cloud_sun_volume_valid_at(slot, 0u);
         if (!found) {

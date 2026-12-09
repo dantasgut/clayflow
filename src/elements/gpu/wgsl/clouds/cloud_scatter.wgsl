@@ -386,10 +386,17 @@ fn cloud_scatter_continues() -> bool {
     return clouds.scatterParams.z > 0.5 && cam.history.x < 0.5;
 }
 
-/** O centro da grade no referencial das nuvens com que o cache foi feito é o de agora (`clouds.scatterMemory.zw`)? */
+/** A célula do centro da grade (referencial do vento, inteira) com que o cache foi feito. */
+fn cloud_scatter_center_before() -> vec2i {
+    return vec2i(
+        bitcast<i32>(atomicLoad(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER])),
+        bitcast<i32>(atomicLoad(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER + 1u])),
+    );
+}
+
+/** O centro da grade com que o cache foi feito é o de agora (`clouds.eyeCell.zw`)? */
 fn cloud_scatter_same_center() -> bool {
-    let c = vec2f(cloud_scatter_word_f(CLOUD_SCATTER_G_CENTER), cloud_scatter_word_f(CLOUD_SCATTER_G_CENTER + 1u));
-    return all(c == clouds.scatterMemory.zw);
+    return all(cloud_scatter_center_before() == clouds.eyeCell.zw);
 }
 
 @compute @workgroup_size(CLOUD_SCATTER_SELECT_GROUP)
@@ -519,9 +526,10 @@ fn cloud_scatter_select_main(@builtin(local_invocation_index) lid: u32) {
         atomicStore(&cloud_scatter_work[CLOUD_SCATTER_WORK_ANY], select(0u, 1u, at > 0u || reset));
     }
     if (lid == 0u) {
-        // O transporte: o centro de antes no mundo (o do referencial das nuvens mais o deslocamento do vento de agora).
-        let before = vec2f(cloud_scatter_word_f(CLOUD_SCATTER_G_CENTER), cloud_scatter_word_f(CLOUD_SCATTER_G_CENTER + 1u));
-        let world = before + (clouds.scatterGrid.xy - clouds.scatterMemory.zw);
+        // O transporte: o centro de antes no referencial das nuvens de agora (a diferença das células, inteira, vezes o
+        // encaixe, a partir do centro de agora).
+        let world = clouds.scatterGrid.xy
+            + vec2f(cloud_scatter_center_before() - clouds.eyeCell.zw) * clouds.scatterParams.w;
         atomicStore(&cloud_scatter_work[CLOUD_SCATTER_WORK_CARRY], select(0u, 1u, carry));
         atomicStore(&cloud_scatter_work[CLOUD_SCATTER_WORK_CARRY_CENTER], bitcast<u32>(world.x));
         atomicStore(&cloud_scatter_work[CLOUD_SCATTER_WORK_CARRY_CENTER + 1u], bitcast<u32>(world.y));
@@ -541,8 +549,8 @@ fn cloud_scatter_select_main(@builtin(local_invocation_index) lid: u32) {
         cloud_scatter_set_global(CLOUD_SCATTER_G_GEN, gen);
         // As provas lidas: a contagem zera (as do quadro de provas seguinte a refazem).
         cloud_scatter_set_global(CLOUD_SCATTER_G_PROBE_COUNT, 0u);
-        atomicStore(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER], bitcast<u32>(clouds.scatterMemory.z));
-        atomicStore(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER + 1u], bitcast<u32>(clouds.scatterMemory.w));
+        atomicStore(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER], bitcast<u32>(clouds.eyeCell.z));
+        atomicStore(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER + 1u], bitcast<u32>(clouds.eyeCell.w));
     }
 }
 

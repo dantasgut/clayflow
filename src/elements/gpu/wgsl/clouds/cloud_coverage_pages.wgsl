@@ -3,8 +3,11 @@
 //
 // Um mapa de recortes no plano horizontal do referencial do vento (os texels andam com as nuvens; R11 revisto):
 // `clouds.coveragePages.w` níveis, o texel do nível `k` é `clouds.coverageOffset.z·2ᵏ`, e cada nível tem
-// `CLOUD_COVERAGE_PAGES²` páginas de `CLOUD_COVERAGE_PAGE²` texels em volta da câmera (`clouds.coverageMap.xy`, no
-// referencial do vento; a janela presa à página). Endereço toroidal (`g mod N`, como o mapa visto do sol e a tabela do
+// `CLOUD_COVERAGE_PAGES²` páginas de `CLOUD_COVERAGE_PAGE²` texels em volta da câmera (no referencial do vento; a janela
+// presa à página). A câmera vai em duas partes (spec 044, T048b): o texel global do nível 0 que a contém
+// (`clouds.windCell.xy`, inteiro) e o resto dentro dele (`clouds.windRest.xy`, m). Os pontos chegam no referencial das
+// nuvens (a câmera no centro) e viram a coordenada de texel do nível `k` contada do texel da câmera nele
+// (`cloud_coverage_local`): as contas ficam pequenas e exatas a qualquer distância da origem. Endereço toroidal (`g mod N`, como o mapa visto do sol e a tabela do
 // mapa de sombra virtual da 034): o nível `k` é a camada `k` de uma textura em camadas de 512² texels, o texel global `i`
 // no texel `i mod 512` — a leitura é uma amostra só com o endereço que se repete (o par do filtro bilinear do outro lado
 // da costura é o vizinho no toro), sem conta de página. Todas as páginas da janela residentes, e a que entra na janela é
@@ -54,13 +57,32 @@ fn cloud_coverage_usable(k: u32) -> f32 {
     return (CLOUD_COVERAGE_REACH - f32(CLOUD_COVERAGE_PAGE)) * cloud_coverage_texel_size(k);
 }
 
-/**
- * A página da câmera no nível `k`: a do nível 0 (`floor(câmera / página₀)`) deslocada `k` bits — a divisão inteira para
- * baixo, igual a `floor(câmera / páginaₖ)` sem um `floor` por nível.
- */
+/** Os bits dos texels por lado de uma página. */
+const CLOUD_COVERAGE_PAGE_SHIFT: u32 = 4u;
+
+/** O texel global do nível `k` que contém a câmera: o do nível 0 deslocado `k` bits (a divisão inteira para baixo). */
+fn cloud_coverage_camera_texel(k: u32) -> vec2i {
+    return clouds.windCell.xy >> vec2u(k);
+}
+
+/** A página da câmera no nível `k`. */
 fn cloud_coverage_camera_page(k: u32) -> vec2i {
-    let s = f32(CLOUD_COVERAGE_PAGE) * clouds.coverageOffset.z;
-    return vec2i(floor(clouds.coverageMap.xy / s)) >> vec2u(k);
+    return clouds.windCell.xy >> vec2u(k + CLOUD_COVERAGE_PAGE_SHIFT);
+}
+
+/**
+ * A coordenada de texel do nível `k` do ponto `x` (m, referencial das nuvens), contada do texel da câmera nele
+ * (`cloud_coverage_camera_texel`).
+ */
+fn cloud_coverage_local(x: vec2f, k: u32) -> vec2f {
+    let low = vec2f(clouds.windCell.xy & vec2i((1i << k) - 1i));
+    return (low + (x + clouds.windRest.xy) / clouds.coverageOffset.z) / f32(1u << k);
+}
+
+/** O ponto (m, referencial das nuvens) da coordenada de texel `l` do nível `k` contada do texel da câmera nele. */
+fn cloud_coverage_point(l: vec2f, k: u32) -> vec2f {
+    let low = vec2f(clouds.windCell.xy & vec2i((1i << k) - 1i));
+    return (l * f32(1u << k) - low) * clouds.coverageOffset.z - clouds.windRest.xy;
 }
 
 /** Primeira página global da janela do nível `k`. */
@@ -90,30 +112,29 @@ fn cloud_coverage_slot_page(slot: u32) -> vec2i {
     return w + (((s - w) % vec2i(n)) + vec2i(n)) % vec2i(n);
 }
 
-/** O ponto (m, referencial do vento) do centro do texel `t` (0…15 por eixo) da página `g` do nível `k`. */
+/** O ponto (m, referencial das nuvens) do centro do texel `t` (0…15 por eixo) da página `g` do nível `k`. */
 fn cloud_coverage_texel_point(k: u32, g: vec2i, t: vec2u) -> vec2f {
     let gt = g * i32(CLOUD_COVERAGE_PAGE) + vec2i(t);
-    return (vec2f(gt) + 0.5) * cloud_coverage_texel_size(k);
-}
-
-/** O centro (texels globais) da janela do nível `k`: o canto da página da câmera. */
-fn cloud_coverage_center(k: u32) -> vec2f {
-    return vec2f(cloud_coverage_camera_page(k) * i32(CLOUD_COVERAGE_PAGE));
-}
-
-/** A distância (texels, Chebyshev) do ponto `w` (m) ao centro da janela do nível `k`. */
-fn cloud_coverage_reach(w: vec2f, k: u32) -> f32 {
-    let x = abs(w / cloud_coverage_texel_size(k) - cloud_coverage_center(k));
-    return max(x.x, x.y);
+    return cloud_coverage_point(vec2f(gt - cloud_coverage_camera_texel(k)) + 0.5, k);
 }
 
 /**
- * O nível que lê o ponto `w` (m, referencial do vento): o menor cuja janela o cobre até `CLOUD_COVERAGE_REACH`;
+ * A distância (texels, Chebyshev) do ponto `x` (m, referencial das nuvens) ao centro da janela do nível `k` (o canto da
+ * página da câmera: o texel da câmera fica a `texel mod 16` dele).
+ */
+fn cloud_coverage_reach(x: vec2f, k: u32) -> f32 {
+    let in_page = vec2f(cloud_coverage_camera_texel(k) & vec2i(i32(CLOUD_COVERAGE_PAGE) - 1));
+    let d = abs(cloud_coverage_local(x, k) + in_page);
+    return max(d.x, d.y);
+}
+
+/**
+ * O nível que lê o ponto `x` (m, referencial das nuvens): o menor cuja janela o cobre até `CLOUD_COVERAGE_REACH`;
  * `cloud_coverage_levels()` fora do mapa. A estimativa pelo expoente da distância à câmera (`frexp`: o menor `k` com o raio
  * útil ≥ d, que sempre cobre) e o anterior, se a janela dele cobre.
  */
-fn cloud_coverage_level(w: vec2f) -> u32 {
-    let c = abs(w - clouds.coverageMap.xy);
+fn cloud_coverage_level(x: vec2f) -> u32 {
+    let c = abs(x);
     let q = max(c.x, c.y) / cloud_coverage_usable(0u);
     var k = 0u;
     if (q > 1.0) {
@@ -122,7 +143,7 @@ fn cloud_coverage_level(w: vec2f) -> u32 {
     }
     let levels = cloud_coverage_levels();
     if (k > levels) { return levels; }
-    if (k > 0u && cloud_coverage_reach(w, k - 1u) <= CLOUD_COVERAGE_REACH) { return k - 1u; }
+    if (k > 0u && cloud_coverage_reach(x, k - 1u) <= CLOUD_COVERAGE_REACH) { return k - 1u; }
     return k;
 }
 
@@ -146,7 +167,8 @@ fn cloud_coverage_store_texel(g: vec2i, t: vec2u) -> vec2u {
     return vec2u(((gt % vec2i(n)) + vec2i(n)) % vec2i(n));
 }
 
-/** A coordenada de amostra (o endereço que se repete) do ponto `w` na camada do nível `k`. */
-fn cloud_coverage_uv(w: vec2f, k: u32) -> vec2f {
-    return w / (f32(CLOUD_COVERAGE_SIDE) * cloud_coverage_texel_size(k));
+/** A coordenada de amostra (o endereço que se repete) do ponto `x` (m, referencial das nuvens) na camada do nível `k`. */
+fn cloud_coverage_uv(x: vec2f, k: u32) -> vec2f {
+    let wrapped = vec2f(cloud_coverage_camera_texel(k) & vec2i(i32(CLOUD_COVERAGE_SIDE) - 1));
+    return (wrapped + cloud_coverage_local(x, k)) / f32(CLOUD_COVERAGE_SIDE);
 }

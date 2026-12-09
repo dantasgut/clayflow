@@ -1,7 +1,7 @@
 // O mapa de cobertura em níveis por páginas (spec 041, R21 rodada 19, T077): a escolha das páginas do quadro
 // (`cloud_coverage_select_main`, um grupo) e o desenho das escolhidas (`cloud_coverage_draw_main`, `clouds.coveragePages.x`
-// grupos, cada um percorre a lista com passo do número de grupos). O valor de um texel é `cloud_coverage_value(w)` no
-// centro dele (m, referencial do vento), do kernel que inclui este módulo: a função de cobertura (ou os campos da camada)
+// grupos, cada um percorre a lista com passo do número de grupos). O valor de um texel é `cloud_coverage_value(x)` no
+// centro dele (m, referencial das nuvens: a câmera no centro), do kernel que inclui este módulo: a função de cobertura (ou os campos da camada)
 // ou o tempo. Espelho de `reference/cloudCoverageLevels.ts`.
 //
 // A página física vale para a página que a janela do quadro põe nela quando está carimbada na época da série (C2), guarda
@@ -40,14 +40,13 @@ fn cloud_coverage_texel_value(p: vec2f, k: u32) -> vec4f {
     var v = cloud_coverage_value(p);
     let b = cloud_coverage_ring(p, k);
     if (b <= 0.0) { return v; }
-    let t = cloud_coverage_texel_size(k + 1u);
-    let x = p / t - 0.5;
+    let x = cloud_coverage_local(p, k + 1u) - 0.5;
     let i = floor(x);
     let f = x - i;
-    let a00 = cloud_coverage_value((i + vec2f(0.5, 0.5)) * t);
-    let a10 = cloud_coverage_value((i + vec2f(1.5, 0.5)) * t);
-    let a01 = cloud_coverage_value((i + vec2f(0.5, 1.5)) * t);
-    let a11 = cloud_coverage_value((i + vec2f(1.5, 1.5)) * t);
+    let a00 = cloud_coverage_value(cloud_coverage_point(i + vec2f(0.5, 0.5), k + 1u));
+    let a10 = cloud_coverage_value(cloud_coverage_point(i + vec2f(1.5, 0.5), k + 1u));
+    let a01 = cloud_coverage_value(cloud_coverage_point(i + vec2f(0.5, 1.5), k + 1u));
+    let a11 = cloud_coverage_value(cloud_coverage_point(i + vec2f(1.5, 1.5), k + 1u));
     let coarse = mix(mix(a00, a10, f.x), mix(a01, a11, f.x), f.y);
     return mix(v, coarse, b);
 }

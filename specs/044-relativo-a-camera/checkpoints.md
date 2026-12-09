@@ -511,3 +511,23 @@ cálculo em estágios que existem. Ao "faço a mudança e meço se fecha os 3 %?
 - **Em aberto**: L13 (3,13 % contra 3 %), os tempos das nuvens (L14), `lights-turning-glass` a conferir, T048b, fases
   9 a 11.
 
+
+## 2026-12-09 — T048b: as nuvens no referencial do vento em duas partes
+
+Pedido do usuário: "Não quero maos nada em aberto, pare de empurrar com a barriga".
+
+- **Feito**: o estágio do quadro das nuvens grava a câmera no referencial do vento em duas partes para cada grade (a
+  célula inteira e o resto, pela conta inteira que já existia): o texel do mapa de cobertura, a célula do volume de τ
+  até o sol, as células dos campos da cobertura e do tipo, o centro do cache de espalhamento, a célula do pivô do mapa
+  visto do sol. Os leitores recebem o ponto no referencial das nuvens (pequeno) e somam ao resto. Mudança de cálculo
+  nos estágios das nuvens; nenhum estágio nem recurso novo (cinco campos a mais no uniforme da camada).
+- **Defeito meu achado e corrigido**: o quadrado do tempo (frentes e pressão) tirava o centro da câmera do referencial
+  das nuvens, que desde a T033 fica sempre em (0, y, 0). Com a câmera fora da origem do mundo o padrão de pressão
+  andava com ela, e o mapa de cobertura lia o quadrado no lugar errado. Os casos do smoke têm a câmera na origem e não
+  viam. Agora o centro (o de agora e o do quadro anterior) vem do estágio do quadro, pela conta inteira.
+- **Limite que fica, por contrato**: a função de cobertura e a de pressão da cena recebem o ponto em metros (f32) no
+  referencial do vento; a 10^7 m o ponto que elas recebem tem passo de 1 m. O valor é fixo por texel (não treme).
+- **Medido**: `clouds` inteiro — passam todos os casos de imagem; `far-origin` a 10^7 m: 0 pixels com a transmitância
+  diferente (pior 0,006), luz 100,0 % da da origem; a rodada nova `pressure-wind 45° longe da origem` (câmera a
+  123 km e −68 km): vento a 0,06 % da referência. Falham só os dois tempos que já falhavam (`high-sun` 3,10 ms contra
+  3; `interior-timing`), que são o próximo item.

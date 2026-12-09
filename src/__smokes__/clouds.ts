@@ -3673,20 +3673,45 @@ function weatherParamsOf(layer: CloudLayer): WeatherParams {
     };
 }
 
-/** O quadrado do tempo: o texel (i, j) → (x, z) do mundo, com a câmera na origem (o centro encaixado é 0). */
-function weatherTexelXZ(layer: CloudLayer, i: number, j: number, size: number): [number, number] {
+/** O quadrado do tempo: o texel (i, j) → (x, z) do mundo, com a câmera em `eye` (o centro encaixado no texel). */
+function weatherTexelXZ(
+    layer: CloudLayer,
+    i: number,
+    j: number,
+    size: number,
+    eye: readonly [number, number] = [0, 0],
+): [number, number] {
     const extent = layer.quality.coverageExtent;
-    return [((i + 0.5) / size - 0.5) * extent, ((j + 0.5) / size - 0.5) * extent];
+    const texel = extent / size;
+    return [
+        Math.floor(eye[0] / texel + 0.5) * texel + ((i + 0.5) / size - 0.5) * extent,
+        Math.floor(eye[1] / texel + 0.5) * texel + ((j + 0.5) / size - 0.5) * extent,
+    ];
 }
 
 async function casePressureWind(): Promise<void> {
     // O vento das nuvens, a subida e a frente da GPU (o quadrado do tempo, `weatherWind`) contra a referência f64 numa
     // baixa gaussiana, no norte, no sul e no equador; o sentido do giro; o mapa de cobertura contra o mapeamento.
+    // A quarta rodada, com a câmera longe da origem do mundo (spec 044, T048b): o quadrado anda com a câmera e a baixa
+    // fica onde está no mundo.
     const pressure = vortexPressure([STORM_LOW]);
-    for (const latitude of [45, -45, 0]) {
+    for (const [latitude, eye] of [
+        [45, [0, 0]],
+        [-45, [0, 0]],
+        [0, [0, 0]],
+        [45, [123_456, -67_890]],
+    ] as const) {
+        const away = eye[0] !== 0 || eye[1] !== 0;
+        const tag = `${latitude}°${away ? ' longe da origem' : ''}`;
         const s = await cloudScene({
             width: 128,
             height: 72,
+            ...(away
+                ? {
+                      eye: [eye[0], 1.6, eye[1]] as const,
+                      target: [eye[0] + 1000, 400, eye[1] + 300] as const,
+                  }
+                : {}),
             clouds: {
                 coverage: 0.4,
                 type: 0.5,
@@ -3716,7 +3741,7 @@ async function casePressureWind(): Promise<void> {
         }[] = [];
         for (let j = 2; j < N; j += 5)
             for (let i = 3; i < N; i += 5) {
-                const [x, z] = weatherTexelXZ(layer, i, j, N);
+                const [x, z] = weatherTexelXZ(layer, i, j, N, eye);
                 const r = weatherAt((a, b) => pressure.fn(a, b), x, z, q);
                 refs.push({ i, j, x, z, r });
                 maxSpeed = Math.max(maxSpeed, Math.hypot(r.windX, r.windZ));
@@ -3748,18 +3773,18 @@ async function casePressureWind(): Promise<void> {
         const o = (mid * N + east) * 4;
         const [vx, vz] = [wind.data[o]!, wind.data[o + 1]!];
         log(
-            `pressure-wind ${latitude}°: ${refs.length} texels — vento ${(worstWind * 100).toFixed(2)} % do máximo (${maxSpeed.toFixed(1)} m/s), w ${(worstW * 100).toFixed(2)} % (máx ${(maxW * 100).toFixed(2)} cm/s), frente ±${worstFront.toFixed(3)} além da sensibilidade; a leste do centro (${vx.toFixed(2)}, ${vz.toFixed(2)}) m/s`,
+            `pressure-wind ${tag}: ${refs.length} texels — vento ${(worstWind * 100).toFixed(2)} % do máximo (${maxSpeed.toFixed(1)} m/s), w ${(worstW * 100).toFixed(2)} % (máx ${(maxW * 100).toFixed(2)} cm/s), frente ±${worstFront.toFixed(3)} além da sensibilidade; a leste do centro (${vx.toFixed(2)}, ${vz.toFixed(2)}) m/s`,
         );
         check(
             worstWind <= 0.01,
-            `pressure-wind ${latitude}°: vento a ${(worstWind * 100).toFixed(2)} % (SC-010)`,
+            `pressure-wind ${tag}: vento a ${(worstWind * 100).toFixed(2)} % (SC-010)`,
         );
         check(
             worstW <= 0.01,
-            `pressure-wind ${latitude}°: subida a ${(worstW * 100).toFixed(2)} % (SC-010)`,
+            `pressure-wind ${tag}: subida a ${(worstW * 100).toFixed(2)} % (SC-010)`,
         );
-        check(worstFront <= 0.02, `pressure-wind ${latitude}°: frente a ${worstFront.toFixed(3)}`);
-        if (latitude > 0)
+        check(worstFront <= 0.02, `pressure-wind ${tag}: frente a ${worstFront.toFixed(3)}`);
+        if (latitude > 0 && !away)
             check(vz < -1, `pressure-wind 45° N: giro não anti-horário (vz ${vz.toFixed(2)})`);
         if (latitude < 0)
             check(vz > 1, `pressure-wind 45° S: giro não horário (vz ${vz.toFixed(2)})`);
@@ -3769,7 +3794,7 @@ async function casePressureWind(): Promise<void> {
                 `pressure-wind equador: o vento não desce o gradiente (${vx.toFixed(2)}, ${vz.toFixed(2)})`,
             );
         // O mapa de cobertura: o estado (parado: o alvo) em cada texel do tempo, bilinear, e as células por cima.
-        if (latitude === 45) await coverageAgainstWeather(s, pressure.fn, q);
+        if (latitude === 45 && !away) await coverageAgainstWeather(s, pressure.fn, q);
         finish(s);
     }
 }

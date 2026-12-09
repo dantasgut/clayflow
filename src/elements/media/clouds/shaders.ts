@@ -31,7 +31,6 @@ import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import {
     CLOUD_SHADOW_PIVOT,
-    CLOUD_SUN_VOLUME_CELL,
     CLOUD_SUN_VOLUME_PAGE,
     CloudSchema,
     CloudShadowPageSchema,
@@ -674,18 +673,31 @@ const shapeAtReady = wgslModule({
     source: 'fn cloud_shape_at(p: vec3f, slot: u32) -> vec4f {\n    return vec4f(1.0);\n}',
 });
 
+/**
+ * O lado (m) da célula da oitava mais fina do campo da cobertura (3 oitavas a partir de 8 km) e do campo do tipo (2 a
+ * partir de 3 km): a câmera vai nelas em duas partes (`cloud_frame.wgsl`), e as oitavas mais grossas saem por
+ * deslocamento de bits.
+ */
+const CLOUD_COVERAGE_FIELD_CELL = sharedConstant('CLOUD_COVERAGE_FIELD_CELL', 2000, 'f32');
+const CLOUD_TYPE_FIELD_CELL = sharedConstant('CLOUD_TYPE_FIELD_CELL', 1500, 'f32');
+
 /** O campo da cobertura global (a área coberta é a cobertura pedida). */
 const coverageField = wgslModule({
     name: 'cloud_coverage_field',
     source: cloudCoverageFieldSource,
-    requires: [nodeNoise],
+    requires: [
+        nodeNoise,
+        cloudParamsResource,
+        CLOUD_COVERAGE_FIELD_CELL.module,
+        CLOUD_TYPE_FIELD_CELL.module,
+    ],
 });
 
 /** `cloud_coverage_fn_at` pronto (sem função de cobertura): os campos da cobertura e do tipo em volta dos da camada. */
 const coverageAtReady = wgslModule({
     name: 'cloud_coverage_fn_at_ready',
     requires: [cloudParamsResource, coverageField],
-    source: 'fn cloud_coverage_fn_at(xz: vec2f, time: f32, slot: u32) -> vec3f {\n    return vec3f(cloud_coverage_field(xz, clouds.layer.x, clouds.layer.y), cloud_type_field(xz, clouds.layer.y), 1.0);\n}',
+    source: 'fn cloud_coverage_fn_at(x: vec2f, time: f32, slot: u32) -> vec3f {\n    return vec3f(cloud_coverage_field(x, clouds.layer.x, clouds.layer.y), cloud_type_field(x, clouds.layer.y), 1.0);\n}',
 });
 
 /** `cloud_pressure_fn_at` pronto (sem função de pressão): o padrão de sistemas. */
@@ -739,8 +751,10 @@ export function cloudCoverageAt(fn: {
 }): WgslModule {
     return wgslModule({
         name: `cloud_coverage_fn_at_${fn.module.name}`,
-        requires: [fn.module],
-        source: `fn cloud_coverage_fn_at(xz: vec2f, time: f32, slot: u32) -> vec3f {\n    return ${fn.functionName}(xz, time, ${fn.loaderName}(slot));\n}`,
+        requires: [fn.module, cloudParamsResource],
+        // A função da cena recebe o ponto em metros no referencial do vento (f32): o ponto no referencial das nuvens
+        // mais a câmera no do vento.
+        source: `fn cloud_coverage_fn_at(x: vec2f, time: f32, slot: u32) -> vec3f {\n    return ${fn.functionName}(x + clouds.coverageMap.xy, time, ${fn.loaderName}(slot));\n}`,
     });
 }
 
@@ -1076,7 +1090,7 @@ export const cloudWeather = wgslModule({
 export const cloudWeatherGrid = wgslModule({
     name: 'cloud_weather_grid',
     source: cloudWeatherGridSource,
-    requires: [activeCameraResource, cloudParamsResource, camerasResource, xformRigid],
+    requires: [cloudParamsResource],
 });
 
 /** O vento das nuvens pelo quadrado do tempo (R19), no lugar `cloud_wind_at`. */
@@ -1090,11 +1104,11 @@ export const cloudWindWeather = wgslModule({
 
 /** O lado (m) da célula da grade do pivô do mapa visto do sol, para o kernel do uniforme do quadro. */
 const CLOUD_SHADOW_PIVOT_METERS = sharedConstant('CLOUD_SHADOW_PIVOT', CLOUD_SHADOW_PIVOT, 'f32');
-/** O lado (m) de uma página do nível 0 do volume de τ até o sol. */
-const CLOUD_SUN_VOLUME_PAGE_SIZE = sharedConstant(
-    'CLOUD_SUN_VOLUME_PAGE_SIZE',
-    CLOUD_SUN_VOLUME_CELL * CLOUD_SUN_VOLUME_PAGE,
-    'f32',
+/** Os bits das células por lado de uma página do volume de τ até o sol (a página de uma célula: o deslocamento). */
+const CLOUD_SUN_VOLUME_PAGE_SHIFT = sharedConstant(
+    'CLOUD_SUN_VOLUME_PAGE_SHIFT',
+    Math.log2(CLOUD_SUN_VOLUME_PAGE),
+    'u32',
 );
 
 /**
@@ -1126,7 +1140,9 @@ export const cloudFrameKernel = wgslModule({
         positionBlock,
         wideInt,
         CLOUD_SHADOW_PIVOT_METERS.module,
-        CLOUD_SUN_VOLUME_PAGE_SIZE.module,
+        CLOUD_SUN_VOLUME_PAGE_SHIFT.module,
+        CLOUD_COVERAGE_FIELD_CELL.module,
+        CLOUD_TYPE_FIELD_CELL.module,
         cloudFrameResources.inputs,
         cloudFrameResources.frame,
         lightsResource,

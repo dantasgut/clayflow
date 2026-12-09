@@ -70,10 +70,25 @@ export const CloudSchema = new StructSchema(
          * A câmera no referencial do vento em duas partes exatas (spec 044; x e z): a célula de 1024 m (`eyeCell.xy`,
          * inteira) e o resto dentro dela (`eyeRest.xy`, m) — a posição da câmera menos o deslocamento do vento, pela
          * conta inteira. Quem mede o quanto a câmera andou entre dois quadros (o cache de espalhamento) compara as células
-         * por inteiros e os restos, pequenos: a posição absoluta em f32 perde o passo longe da origem.
+         * por inteiros e os restos, pequenos: a posição absoluta em f32 perde o passo longe da origem. `eyeCell.zw` é a
+         * célula do centro da grade do cache de espalhamento (o encaixe `scatterParams.w`), inteira.
          */
         eyeCell: FieldType.vec4i,
         eyeRest: FieldType.vec4f,
+        /**
+         * A mesma câmera nas grades do vento (T048b), a célula inteira e o resto (m) dentro dela: o texel do nível 0 do
+         * mapa de cobertura (xy) e a célula do nível 0 do volume de τ até o sol (zw).
+         */
+        windCell: FieldType.vec4i,
+        windRest: FieldType.vec4f,
+        /** Idem nas células da oitava mais fina do campo da cobertura (xy, 2 km) e do campo do tipo (zw, 1,5 km). */
+        fieldCell: FieldType.vec4i,
+        fieldRest: FieldType.vec4f,
+        /**
+         * O centro do quadrado do tempo (encaixado no texel dele no mundo) no referencial das nuvens: o de agora (xy) e o
+         * do quadro anterior (zw).
+         */
+        weatherCenter: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );
