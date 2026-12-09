@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Entity } from '../contracts/Entity';
 import { ResourceState } from '../contracts/ResourceState';
 import type { Resource } from '../contracts/Resource';
@@ -30,7 +30,7 @@ class ViewCam extends ProbeCam {
 }
 
 /** Uma vista de prova: a chave, o tamanho do alvo e se é a principal. */
-class ProbeView extends Entity<{ width: number; height: number }> implements Resource {
+class ProbeView extends Entity implements Resource {
     static readonly schema = new StructSchema('ProbeView', { _unused: FieldType.u32 });
     state: ResourceState = ResourceState.Uninitialized;
     constructor(
@@ -38,8 +38,10 @@ class ProbeView extends Entity<{ width: number; height: number }> implements Res
         private readonly main = false,
     ) {
         super();
-        this.data = { width: 64, height: 32 };
+        this.data = {};
     }
+    /** O tamanho do alvo. */
+    target = { width: 64, height: 32 };
     getDescriptors(): readonly GPUDescriptor[] {
         return [];
     }
@@ -50,7 +52,7 @@ class ProbeView extends Entity<{ width: number; height: number }> implements Res
         return {
             key: this.key,
             main: this.main,
-            size: () => ({ width: this.rawData.width, height: this.rawData.height }),
+            size: () => this.target,
         };
     }
 }
@@ -91,7 +93,8 @@ describe('spec 044, US6 — as vistas na Camada 2', () => {
         const dir = rs.directoryOf('mirror');
         const twin = dir.bufferOf(cam, 'cam')!;
         expect(twin).not.toBe(rs.bufferOf(cam, 'cam'));
-        const destroyed = (): unknown[] => counting.core.destroy.mock.calls.map((c) => c[0]);
+        const destroyed = (): unknown[] =>
+            vi.mocked(counting.core.destroy).mock.calls.map((c) => c[0]);
         scene.world.remove(view);
         expect(rs.views()).toEqual([]);
         expect(destroyed()).toContain(twin);
@@ -106,8 +109,7 @@ describe('spec 044, US6 — as vistas na Camada 2', () => {
         const view = new ProbeView('mirror');
         scene.world.insert(cam);
         scene.world.insert(view);
-        view.rawData.width = 128;
-        view.rawData.height = 96;
+        view.target = { width: 128, height: 96 };
         rs.resizeView('mirror');
         expect(rs.directoryOf('mirror').textureOf(cam, 'history')).toMatchObject({
             width: 128,
