@@ -35,7 +35,9 @@ fn froxel_integrate_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(nu
     var z0 = froxel_slice_depth(0.0);
     for (var k = 0u; k < dims.z; k++) {
         let z1 = froxel_slice_depth(f32(k + 1u));
-        let v = textureLoad(froxel_history, vec3u(cell, k), 0);
+        // A célula que a injeção não refez (`FROXEL_HIDDEN`): vazia.
+        let stored = textureLoad(froxel_history, vec3u(cell, k), 0);
+        let v = select(stored, vec4f(0.0), stored.a < 0.0);
         let dt = (z1 - z0) * stretch;
         let medium = scene_medium_open(froxel_world(cam, froxel_view_point(ndc, 0.5 * (z0 + z1), proj)), ray);
         let sigma = vec3f(v.a) + medium.extinction;

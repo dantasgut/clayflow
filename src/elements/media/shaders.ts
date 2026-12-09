@@ -575,6 +575,7 @@ export const froxelFrame = wgslModule({
         froxelFrameResources.inputs,
         froxelFrameResources.current,
         froxelFrameResources.previous,
+        reachPrevious,
         media,
         timeResource,
         camerasResource,
@@ -668,7 +669,8 @@ const reachKernels = [false, true].map((multisampled) =>
 
 /**
  * A redução do alcance (spec 041, R21): a maior distância da profundidade da cena e a decisão do meio contínuo do quadro
- * seguinte (`froxel_reach_reduce_main`, um pixel por invocação, e `froxel_reach_final_main`, uma invocação).
+ * seguinte (`froxel_reach_reduce_main`, um bloco de pixels por invocação, e `froxel_reach_final_main`, uma invocação), e o
+ * alcance de cada coluna da grade (`froxel_reach_columns_main`, uma coluna por invocação).
  */
 export function froxelReachKernel(multisampled: boolean): WgslModule {
     return reachKernels[multisampled ? 1 : 0]!;

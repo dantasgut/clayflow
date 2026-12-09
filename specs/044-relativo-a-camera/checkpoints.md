@@ -499,3 +499,15 @@ cálculo em estágios que existem. Ao "faço a mudança e meço se fecha os 3 %?
   falhas de 2026-12-08.
 - **Em aberto**: L13 (faltam 0,13 ponto), L14 (o alcance da névoa por região da tela, a fazer), T048b, fases 9 a 11.
 
+## 2026-12-09 — o tempo da névoa: o alcance por coluna da grade
+
+- **Feito**: o alcance da câmera (`FroxelReachFlow`, que já existia para a tela inteira) guardado também por coluna da
+  grade, na mesma série; a injeção pula as células atrás da geometria. Sem estágio nem recurso novo: a textura do
+  alcance e as palavras da redução cresceram, e o estágio do alcance ganhou um kernel.
+- **Medido antes de construir**: cortando só o que fica além do cômodo da cena de tempo, froxels 0,99 ms contra 1,12.
+- **Medido depois**: `fog` `timing` 1,01 ms (froxels 0,92–0,94; teto 1,05). O `fog` inteiro passa.
+- **Escolha minha**: o corte desliga no quadro em que a câmera anda mais de uma coluna (nenhum defeito com a câmera
+  girando depressa; o custo volta ao de antes nesses quadros). Limite: objeto mais rápido que meia coluna por quadro.
+- **Em aberto**: L13 (3,13 % contra 3 %), os tempos das nuvens (L14), `lights-turning-glass` a conferir, T048b, fases
+  9 a 11.
+

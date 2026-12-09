@@ -41,6 +41,8 @@ export const FogMediaWordSchema = new StructSchema('FogMediaWord', { value: Fiel
 
 /** Palavra do máximo da distância vista (spec 041, R21: o `atomicMax` da redução da profundidade). */
 export const FroxelReachWordSchema = new StructSchema('FroxelReachWord', { value: FieldType.u32 });
+/** As palavras da redução do alcance que são da tela inteira; depois delas, uma por coluna da grade. */
+export const FROXEL_REACH_WORDS = 4;
 
 /** Dado dos `Froxels`: o uniform (escrito pelo estágio), a capacidade do buffer dos meios e se há névoa na cena. */
 export interface FroxelsData {
@@ -176,12 +178,20 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
             },
             // Até onde a câmera vê (spec 041, R21), série temporal da 037: no fim do quadro, a maior distância da
             // profundidade da cena (o fundo, infinita) e se o meio contínuo conta no quadro seguinte (`(alcance, decisão
-            // do seguinte, decisão deste, 0)`); a grade do quadro seguinte a lê. A palavra do máximo da redução.
+            // do seguinte, decisão deste, a profundidade mais perto)`, o texel `(0, grade.y)`); a grade do quadro
+            // seguinte a lê. Nos texels `(x, y)` da grade, o alcance de cada coluna (a profundidade da vista mais
+            // longe nela e nas vizinhas): a injeção não refaz as células além dele (spec 044, L14). As palavras da
+            // redução (`reachMax`): 4 da tela e uma por coluna.
             {
                 id: 'reach',
                 role: 'storage-texture',
                 allocation: 'onDemand',
-                textureShape: { format: 'rgba32float', width: 1, height: 1, access: 'write-only' },
+                textureShape: {
+                    format: 'rgba32float',
+                    width: this.rawData.grid[0],
+                    height: this.rawData.grid[1] + 1,
+                    access: 'write-only',
+                },
                 history: { depth: 2 },
             },
             // A decisão do quadro (lida pelo desenho): escrita no começo da grade a partir do alcance.
@@ -204,7 +214,7 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
                 id: 'reachMax',
                 role: 'storage-rw',
                 schema: FroxelReachWordSchema,
-                count: 4,
+                count: FROXEL_REACH_WORDS + this.rawData.grid[0] * this.rawData.grid[1],
                 upload: 'never',
             },
             // Por coluna, a luz que o meio contínuo espalha até o fim da grade sem nenhuma sombra (R21 rodada 16): o que o
