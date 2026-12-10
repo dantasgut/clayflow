@@ -80,6 +80,3 @@ npm run video -- <cena>[,<cena>…] [--frames N] [--out pasta] [--lossless] [--1
   ambiente. Navegador e ffmpeg têm prazo e são encerrados em qualquer saída.
 - Pelo Deno: `deno task video [quadros] [largura altura] [saída]` grava a cena do tanque pela textura
   (`deno/video.ts`), com prazo por quadro.
-
-O motor ainda tem o gravador antigo dos smokes (`npm run video` neste repositório, cenas de
-`src/__smokes__/videoScenes.ts`), com as mesmas opções sem `--profile`; a retirada dele é a T030 da 038.

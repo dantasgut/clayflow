@@ -1,10 +1,13 @@
-// Fase E smoke — Profiler + createAsync + DebugFlow.
-// E.1 valida que GpuProfilerSystem.isSupported reflete a feature do device,
-//     que aloca buffers quando suportado, e que readRange retorna BigInt64Array.
-// E.2 valida que core.createAsync devolve uma compute pipeline funcional
-//     que pode ser dispatched ao igual a uma pipeline sync.
-// E.3 valida que DebugFlow emite `profilerStats` ao receber frameTicks.
-import { Application } from './platform/web/index';
+// Spec 038 (T031) — Smoke do profiler, da criação assíncrona e do `DebugFlow` (a verificação da antiga página do motor,
+// `index.html` + `src/main.ts`, da Fase E).
+//
+//   - profiler: `GpuProfilerSystem.isSupported` reflete a feature do dispositivo; com suporte, `timestampWritesFor`
+//     devolve os índices pedidos; `readRange` devolve sempre um `BigInt64Array`.
+//   - createAsync: `core.createAsync` devolve um pipeline de compute que roda como o criado em sincronia (o buffer sai
+//     com `data[i] = 2i`).
+//   - debug: com o `DebugFlow` ligado, `profilerStats` sai nos quadros; desligado, para.
+// Para rodar: `npm run smoke -- profilerAsync`. Resultado: `PROFILERASYNC SMOKE PASSED` ou `FAIL: …`.
+import { Application, createScene } from 'clayflow/web';
 import type {
     BindGroupSpec,
     ComputePipelineSpec,
@@ -12,26 +15,24 @@ import type {
     ShaderModuleSpec,
     StorageBufferSpec,
     StagingBufferSpec,
-} from './core/contracts/index';
+} from '../core/contracts/index';
 
-const log = (m: string) => {
-    console.log(`[fase-e] ${m}`);
+function log(msg: string): void {
+    console.log(`[profilerAsync] ${msg}`);
     const el = document.getElementById('log');
-    if (el) el.textContent += m + '\n';
-};
-const fail = (m: string) => {
-    console.error(`[fase-e] FAIL: ${m}`);
-    const el = document.getElementById('log');
-    if (el) el.textContent += `FAIL: ${m}\n`;
-    throw new Error(m);
-};
+    if (el !== null) el.textContent += `${msg}\n`;
+}
+
+function fail(msg: string): never {
+    throw new Error(msg);
+}
 
 async function main(): Promise<void> {
-    const canvas = document.getElementById('gpuCanvas') as HTMLCanvasElement;
-    canvas.width = 800;
-    canvas.height = 600;
-    const app = await Application.create({ canvas });
-    log('app created');
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 240;
+    document.body.appendChild(canvas);
+    const app = await Application.create({ canvas, scene: createScene(), autoResize: false });
 
     // ─── E.1: GpuProfilerSystem real ────────────────────────────────────────
     const profiler = app.core.profiler;
@@ -64,25 +65,25 @@ async function main(): Promise<void> {
     const buf = app.core.create<StorageBufferSpec>({
         kind: 'buffer',
         subkind: 'storage',
-        discriminator: 'fase_e_async_buf',
+        discriminator: 'profiler_async_async_buf',
         byteSize: N * 4,
     });
     const staging = app.core.create<StagingBufferSpec>({
         kind: 'buffer',
         subkind: 'staging',
-        discriminator: 'fase_e_async_staging',
+        discriminator: 'profiler_async_async_staging',
         byteSize: N * 4,
     });
     const layout = app.core.create<LayoutSpec>({
         kind: 'layout',
-        discriminator: 'fase_e_async_layout',
+        discriminator: 'profiler_async_async_layout',
         entries: [
             { binding: 0, visibility: GPUShaderStage.COMPUTE, kind: 'buffer', type: 'storage' },
         ],
     });
     const shader = app.core.create<ShaderModuleSpec>({
         kind: 'shader',
-        discriminator: 'fase_e_async_shader',
+        discriminator: 'profiler_async_async_shader',
         source: `
 @group(0) @binding(0) var<storage, read_write> data: array<u32>;
 @compute @workgroup_size(64)
@@ -95,7 +96,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     const pipeline = await app.core.createAsync<ComputePipelineSpec>({
         kind: 'pipeline',
         subkind: 'compute',
-        discriminator: 'fase_e_async_pipeline',
+        discriminator: 'profiler_async_async_pipeline',
         layouts: [layout],
         shader,
         entryPoint: 'main',
@@ -104,14 +105,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
     const bg = app.core.create<BindGroupSpec>({
         kind: 'bindgroup',
-        discriminator: 'fase_e_async_bg',
+        discriminator: 'profiler_async_async_bg',
         layout,
         bindings: [{ binding: 0, kind: 'buffer', buffer: buf }],
     });
     try {
         await app.core.withErrorScope('validation', () => {
             app.core.record((frame) => {
-                frame.compute('FaseE.dispatch', (pass) => {
+                frame.compute('ProfilerAsync.dispatch', (pass) => {
                     pass.bind.setPipeline(pipeline).setBindGroup(0, bg);
                     pass.dispatch.workgroups(1);
                 });
@@ -157,7 +158,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         fail(`stats continuou sendo emitido após disable (count: ${before} → ${statsCount})`);
     log('DebugFlow.setEnabled(false) silencia emissão');
 
-    log('FASE E SMOKE PASSED');
+    app.dispose();
+    canvas.remove();
+    log('PROFILERASYNC SMOKE PASSED');
 }
 
-main().catch((err) => fail(String(err?.message ?? err)));
+main().catch((err: unknown) => {
+    log(`FAIL: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+});

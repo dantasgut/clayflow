@@ -125,13 +125,16 @@ Ficam 17 abertas.
 
 **Independent Test**: a busca não acha cena de vídeo nem página de demonstração no motor; a suíte igual à linha de base
 
-- [ ] T030 [US1] Tirar do motor `src/__smokes__/videoScenes.ts`, `bench/runner/video.ts`, o script `video` do `package.json` e o que só eles usavam
+- [x] T030 [US1] Tirar do motor `src/__smokes__/videoScenes.ts`, `bench/runner/video.ts`, o script `video` do `package.json` e o que só eles usavam
+  - **Feita em 2026-12-10**: `src/__smokes__/videoScenes.ts`, `bench/runner/video.ts` e o script `video` retirados (confirmado pelo usuário: "Ok"); nenhum apoio dos smokes ficou sem uso.
   - **Reconciliação (2026-11-12, 034 T071)**: `src/__smokes__/videoScenes.ts`, `bench/runner/video.ts` e o script `video` do `package.json` seguem no motor. Segue na 038.
   - **Conferência (2026-11-17)**: (d) não entregue: no `origin/develop` (`2fd2429e`) seguem `src/__smokes__/videoScenes.ts`, `bench/runner/video.ts` e o script `video` (`package.json:57`).
-- [ ] T031 [US1] A página antiga `index.html` + `src/main.ts` (verificação da Fase E: profiler, `createAsync`, `DebugFlow`): conferir se um smoke cobre o que ela verifica; se não, virar o smoke `profilerAsync` em `src/__smokes__/`; depois tirar as duas (R7)
+- [x] T031 [US1] A página antiga `index.html` + `src/main.ts` (verificação da Fase E: profiler, `createAsync`, `DebugFlow`): conferir se um smoke cobre o que ela verifica; se não, virar o smoke `profilerAsync` em `src/__smokes__/`; depois tirar as duas (R7)
+  - **Feita em 2026-12-10**: o smoke `profilerAsync` cobre o que a página verificava (profiler, `createAsync`, `DebugFlow`) e passa; `index.html`, `src/main.ts` e os scripts `dev` e `preview` retirados; README e guias atualizados.
   - **Reconciliação (2026-11-12, 034 T071)**: `index.html` e `src/main.ts` seguem no motor; não há smoke `profilerAsync`. Segue na 038.
   - **Conferência (2026-11-17)**: (d) não entregue: `index.html` e `src/main.ts` seguem no motor; nenhum smoke cobre o que a página verifica por inteiro — o `createAsync` está no `readiness`, mas nem o `readRange` do profiler (E.1) nem o `profilerStats` do `DebugFlow` (E.3) aparecem em `src/__smokes__/`; sem smoke `profilerAsync`.
-- [ ] T032 [US1] O apoio dos smokes (`src/__smokes__/support/*`) só com o que os smokes usam (`knip` sem código morto); o `README.md` dos smokes sem as cenas de vídeo
+- [x] T032 [US1] O apoio dos smokes (`src/__smokes__/support/*`) só com o que os smokes usam (`knip` sem código morto); o `README.md` dos smokes sem as cenas de vídeo
+  - **Feita em 2026-12-10**: conferido — todo arquivo de `src/__smokes__/support/` é usado por algum smoke; o README dos smokes não cita cena de vídeo.
   - **Reconciliação (2026-11-12, 034 T071)**: depende da T030. Segue na 038.
   - **Conferência (2026-11-17)**: (d) não entregue: depende da T030; `src/__smokes__/support/` segue com o apoio das cenas de vídeo.
 - [ ] T033 [US1] Verificação: `npm test`, `tsc`, lint, `knip`, `madge`, `build:lib` e os smokes da linha de base com os mesmos resultados (SC-001, SC-004)

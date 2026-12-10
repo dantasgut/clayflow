@@ -20,8 +20,8 @@ const CONTRACT_FILES = new Set([
     'scene/descriptors/GPUDescriptor.ts',
     'core/contracts/specs/BindGroupSpec.ts',
     'core/contracts/specs/PipelineSpec.ts',
-    // Página de desenvolvimento da C1 (`EngineCore` direto, abaixo do contrato de módulos).
-    'main.ts',
+    // O smoke da C1 (`EngineCore` direto, abaixo do contrato de módulos: o `createAsync` de um pipeline de prova).
+    '__smokes__/profilerAsync.ts',
 ]);
 
 describe('contrato de shader estruturado (spec 031)', () => {

@@ -292,7 +292,6 @@ export default tseslint.config(
             'src/**/__tests__/**',
             'src/**/*.test.ts',
             'src/__smokes__/**',
-            'src/main.ts',
         ],
         rules: {
             'no-restricted-globals': [
@@ -382,15 +381,6 @@ export default tseslint.config(
                 tsconfigRootDir: import.meta.dirname,
             },
         },
-        rules: {
-            '@typescript-eslint/no-non-null-assertion': 'off',
-            complexity: 'off',
-        },
-    },
-
-    // main.ts é smoke playground — relaxar.
-    {
-        files: ['src/main.ts'],
         rules: {
             '@typescript-eslint/no-non-null-assertion': 'off',
             complexity: 'off',

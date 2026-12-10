@@ -3,9 +3,6 @@ import { resolve } from 'path';
 import dts from 'vite-plugin-dts';
 
 export default defineConfig({
-    // ── Modo desenvolvimento (vite dev) ─────────────────────────────────────
-    // Nenhuma config especial — usa index.html + src/main.ts normalmente.
-
     // ── Modo biblioteca (vite build) ────────────────────────────────────────
     build: {
         // Três entradas (spec 038): o núcleo e os pontos de entrada do navegador e do Deno; o código comum vai em
@@ -36,9 +33,9 @@ export default defineConfig({
 
     plugins: [
         dts({
-            // Gera os .d.ts a partir de todo src/, exceto a demo e os exemplos
+            // Gera os .d.ts a partir de todo src/, exceto os exemplos
             include: ['src'],
-            exclude: ['src/main.ts', 'src/examples/**'],
+            exclude: ['src/examples/**'],
             // Coloca tudo em dist/
             outDir: 'dist',
         }),

@@ -1,46 +1,44 @@
 name: test
 
 on:
-  push:
-    branches: [main, develop]
-  pull_request:
-    branches: [main, develop]
+    push:
+        branches: [main, develop]
+    pull_request:
+        branches: [main, develop]
 
 jobs:
-  unit:
-    name: Type-check + unit tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-      - name: Install
-        run: npm ci
-      # Static-analysis gates rodam primeiro: feedback rápido se algo viola.
-      - name: Lint
-        run: npm run lint
-      - name: Format check
-        run: npm run format:check
-      - name: Circular dependencies
-        run: npm run check:circular
-      - name: Dead code
-        run: npm run check:dead
-      - name: Type-check
-        run: npx tsc --noEmit
-      # O teste do traçador f64 das nuvens (a referência contra si mesma, sem o motor) fica fora: com a cobertura levou
-      # 265 s na torre de 10 km e estourou o prazo. Roda em `reference.yml`, quando uma referência muda.
-      - name: Unit tests + coverage
-        run: npm run test:coverage -- --exclude src/elements/media/clouds/reference/__tests__/cloudWeather.test.ts
-      - name: Doc coverage (JSDoc on public exports)
-        run: npm run doc:coverage
-      - name: Build lib
-        run: npm run build:lib
+    unit:
+        name: Type-check + unit tests
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: '20'
+                  cache: 'npm'
+            - name: Install
+              run: npm ci
+            # Static-analysis gates rodam primeiro: feedback rápido se algo viola.
+            - name: Lint
+              run: npm run lint
+            - name: Format check
+              run: npm run format:check
+            - name: Circular dependencies
+              run: npm run check:circular
+            - name: Dead code
+              run: npm run check:dead
+            - name: Type-check
+              run: npx tsc --noEmit
+            # O teste do traçador f64 das nuvens (a referência contra si mesma, sem o motor) fica fora: com a cobertura levou
+            # 265 s na torre de 10 km e estourou o prazo. Roda em `reference.yml`, quando uma referência muda.
+            - name: Unit tests + coverage
+              run: npm run test:coverage -- --exclude src/elements/media/clouds/reference/__tests__/cloudWeather.test.ts
+            - name: Doc coverage (JSDoc on public exports)
+              run: npm run doc:coverage
+            - name: Build lib
+              run: npm run build:lib
 
-  # Browser/WebGPU smokes: rodam interativamente via Vite dev server +
-  # Chrome MCP (mcp__claude-in-chrome__*) durante desenvolvimento.
-  # Não rodamos em CI porque WebGPU em headless requer Vulkan drivers
-  # (mesa-vulkan-drivers + libvulkan1) que tornam o pipeline pesado.
-  # Smokes manuais cobrem: compute round-trip, queda livre LCP/XPBD,
-  # demo standalone das 4 camadas (ver engine/src/main.ts variações).
+    # Browser/WebGPU smokes: rodam localmente pelo executor (`npm run smoke -- <nome> --headless`).
+    # Não rodamos em CI porque WebGPU em headless requer Vulkan drivers
+    # (mesa-vulkan-drivers + libvulkan1) que tornam o pipeline pesado.
+    # Os smokes ficam em `src/__smokes__/` (um arquivo por smoke; o motor não tem página de demonstração).
