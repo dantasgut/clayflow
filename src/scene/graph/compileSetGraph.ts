@@ -6,7 +6,7 @@ import { wgslModule, type WgslModule } from '../shaders/WgslModule';
 import { wgslResource, type WgslResource } from '../shaders/WgslResource';
 import type { NodeGraph } from './NodeGraph';
 import { NodeGraphError } from './NodeGraphError';
-import type { SetNodeDefinition, SetPointInput, SetType } from './SetNode';
+import type { PointTarget, SetNodeDefinition, SetPointInput, SetType } from './SetNode';
 
 /** Um conjunto do plano: o schema do elemento, a capacidade, o registro `SetCount` e a origem da contagem. */
 export interface PlannedSet {
@@ -69,20 +69,25 @@ function fnv(text: string): string {
 /**
  * Compila o grafo de ponto ligado à entrada de ponto `input` (spec 031, FR-018): a função do alvo (um `let` por nó), o
  * struct dos parâmetros (uniform, um campo por `nó_parâmetro`) e a função `at` que o kernel chama — a do alvo com os
- * parâmetros do uniform. Memorizado por alvo e código.
+ * parâmetros do uniform. Memorizado por alvo e código. A função do alvo e o nome do struct dos parâmetros levam o nome da
+ * entrada (`<fn>_point`, `<fn>_Params`): duas entradas de ponto do mesmo alvo no mesmo kernel não se chocam (N1).
  */
 function fusePoint(graph: NodeGraph, input: SetPointInput): FusedPointPlan {
-    const target = input.target;
+    const target: PointTarget = {
+        ...input.target,
+        required: { ...input.target.required, name: `${input.fn}_point` },
+        paramsAlias: `${input.fn}_Params`,
+    };
     const code = graph.compile(target);
     const params = graph.params();
-    const key = `${target.name}|${input.fn}|${JSON.stringify(params)}|${code}`;
+    const key = `${input.target.name}|${input.fn}|${JSON.stringify(params)}|${code}`;
     let entry = fused.get(key);
     if (entry === undefined) {
         const hash = fnv(key);
         const fields: Record<string, FieldType> = {};
         for (const [name, type] of Object.entries(params)) fields[name] = fieldOf(type);
         if (Object.keys(fields).length === 0) fields._unused = FieldType.u32;
-        const schema = new StructSchema(`${target.paramsAlias}_${hash}`, fields, {
+        const schema = new StructSchema(`${input.target.paramsAlias}_${hash}`, fields, {
             addressSpace: 'uniform',
         });
         const resource = wgslResource({

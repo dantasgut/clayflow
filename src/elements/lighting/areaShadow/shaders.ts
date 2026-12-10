@@ -51,6 +51,17 @@ export const areaShadowSlots = Object.freeze({
     areaShadowHistory: slot.channel(AreaShadowSchema, 'history', { optional: true }),
 });
 
+/**
+ * O que o quadro seguinte lê (spec 037; constituição VII): o ponto de cada texel e a fração filtrada dos dois jogos,
+ * canais temporais — o `AreaShadowFlow` escreve a fatia do quadro, e quem compõe a leitura (`area_shadow_read`: o
+ * desenho, a névoa) lê a anterior.
+ */
+export const areaShadowReadSlots = Object.freeze({
+    areaShadowPoint: slot.channel(AreaShadowSchema, 'point', { optional: true }),
+    areaShadowOutput: slot.channel(AreaShadowSchema, 'output', { optional: true }),
+    areaShadowOutputB: slot.channel(AreaShadowSchema, 'output_b', { optional: true }),
+});
+
 const read = (name: string): WgslResource =>
     wgslResource({
         name,
@@ -69,7 +80,7 @@ const write = (name: string, format: GPUTextureFormat): WgslResource =>
 
 const series = (
     name: string,
-    channel: keyof typeof areaShadowSlots,
+    channel: keyof typeof areaShadowSlots | keyof typeof areaShadowReadSlots,
     lag: 0 | 1,
     format?: GPUTextureFormat,
 ): WgslResource =>
@@ -105,9 +116,9 @@ export const areaShadowResources = Object.freeze({
         provider: 'private',
     }),
     tracedOut: write('as_traced_out', AREA_SHADOW_FORMAT),
-    pointOut: write('as_point_out', AREA_SHADOW_POINT_FORMAT),
+    pointOut: series('as_point_out', 'areaShadowPoint', 0, AREA_SHADOW_POINT_FORMAT),
     traced: read('as_traced'),
-    point: read('as_point'),
+    point: series('as_point', 'areaShadowPoint', 0),
     accumulatedPrev: series('as_accumulated_prev', 'areaShadowAccumulated', 1),
     accumulatedOut: series('as_accumulated_out', 'areaShadowAccumulated', 0, AREA_SHADOW_FORMAT),
     accumulatedNow: series('as_accumulated_now', 'areaShadowAccumulated', 0),
@@ -116,7 +127,7 @@ export const areaShadowResources = Object.freeze({
     historyNow: series('as_history_now', 'areaShadowHistory', 0),
     workOut: write('as_work_out', AREA_SHADOW_FORMAT),
     work: read('as_work'),
-    outputOut: write('as_output_out', AREA_SHADOW_FORMAT),
+    outputOut: series('as_output_out', 'areaShadowOutput', 0, AREA_SHADOW_FORMAT),
     // O segundo jogo (as luzes além da quarta).
     tracedOutB: write('as_traced_b_out', AREA_SHADOW_FORMAT),
     tracedB: read('as_traced_b'),
@@ -130,7 +141,7 @@ export const areaShadowResources = Object.freeze({
     accumulatedNowB: series('as_accumulated_b_now', 'areaShadowAccumulatedB', 0),
     workOutB: write('as_work_b_out', AREA_SHADOW_FORMAT),
     workB: read('as_work_b'),
-    outputOutB: write('as_output_b_out', AREA_SHADOW_FORMAT),
+    outputOutB: series('as_output_b_out', 'areaShadowOutputB', 0, AREA_SHADOW_FORMAT),
 });
 
 const R = areaShadowResources;
@@ -209,12 +220,12 @@ export const areaShadow = Object.freeze({
     }),
 });
 
-const consumed = (name: string, descId: string): WgslResource =>
+const consumed = (name: string, channel: keyof typeof areaShadowReadSlots): WgslResource =>
     wgslResource({
         name,
         binding: { texture: { sample: 'f32' } },
         frequency: 'frame',
-        provider: { consumer: `AreaShadow.${descId}` },
+        provider: { slot: channel, lag: 1 },
     });
 
 /** O que o desenho lê: a fração filtrada e o ponto de cada texel (os do quadro anterior) e os parâmetros. */
@@ -237,9 +248,9 @@ export const areaShadowRead = wgslModule({
             frequency: 'frame',
             provider: { consumer: 'AreaShadow.params' },
         }),
-        consumed('area_shadow_output', 'output'),
-        consumed('area_shadow_output_b', 'output_b'),
-        consumed('area_shadow_point', 'point'),
+        consumed('area_shadow_output', 'areaShadowOutput'),
+        consumed('area_shadow_output_b', 'areaShadowOutputB'),
+        consumed('area_shadow_point', 'areaShadowPoint'),
     ],
     structs: [AreaShadowSchema],
 });

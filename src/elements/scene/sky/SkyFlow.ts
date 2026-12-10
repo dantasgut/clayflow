@@ -15,7 +15,7 @@ import {
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { World } from '../../../scene/world/World';
 import type { EventBus } from '../../../scene/events/EventBus';
-import { Light } from '../Light';
+import { Light, LIGHT_LOCAL } from '../Light';
 import {
     Sky,
     SKY_LIGHTS,
@@ -263,7 +263,8 @@ export class SkyFlow extends Flow<SkySlots, 'idle'> {
             id === undefined ? undefined : this.resources.poolSlotOf(Light.schema.name, id);
         const sunSlot = slotOf ?? NONE.value;
         if (sunSlot !== sky.data.sunSlot) sky.data.sunSlot = sunSlot;
-        // As direcionais que iluminam a atmosfera: o sol e as outras da cena, na ordem de entrada, até o teto.
+        // As direcionais que iluminam a atmosfera: o sol e as outras da cena que vêm de fora (a nascida na cena, a luz
+        // de estúdio, não ilumina o céu), na ordem de entrada, até o teto.
         // A direcional além do teto não ilumina a atmosfera: avisada uma vez enquanto fica de fora (`lightUnavailable`).
         const lights = [sunSlot];
         const left = new Set<Light>();
@@ -272,6 +273,7 @@ export class SkyFlow extends Flow<SkySlots, 'idle'> {
             const light = this.world.resourcesOf(other).find((r): r is Light => r instanceof Light);
             const at = this.resources.poolSlotOf(Light.schema.name, other);
             if (light?.data.kind !== 0 || at === undefined) continue;
+            if (((light.data.source[3] ?? 0) & LIGHT_LOCAL) !== 0) continue;
             if (lights.length < SKY_LIGHTS) {
                 lights.push(at);
                 continue;

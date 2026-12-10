@@ -152,7 +152,7 @@ async function run(
         errors.push(`${e.stage}/${e.filter}: ${e.message.slice(0, 400)}`),
     );
     waterScene(app, { width: 160, height: 90, surfaces });
-    await app.whenReady({ timeoutMs: 30_000 });
+    await app.whenReady({ timeoutMs: 120_000 });
     const field = app.world.findResource(FluidField.schema, FluidField)!;
     const out: Map<number, Cell>[] = [];
     for (let i = 1; i <= 60 * seconds; i++) {

@@ -144,21 +144,6 @@ const reachMax = wgslResource({
     provider: { consumer: 'Froxels.reachMax' },
 });
 
-/** A decisão do quadro (spec 041, R21; resolver `Froxels.state`): lida por quem consulta a grade. */
-const stateTexture = wgslResource({
-    name: 'froxel_state',
-    binding: { texture: { sample: 'f32' } },
-    frequency: 'frame',
-    provider: { consumer: 'Froxels.state' },
-});
-/** A escrita da decisão no começo da grade (privada do estágio). */
-const stateOut = wgslResource({
-    name: 'froxel_state_out',
-    binding: { storageTexture: { format: 'rgba8unorm', access: 'write' } },
-    frequency: 'stage',
-    provider: 'private',
-});
-
 /** Os argumentos do despacho indireto da grade (resolver `Froxels.dispatch`), escritos pela decisão do quadro. */
 const dispatchArgs = wgslResource({
     name: 'froxel_dispatch',
@@ -189,10 +174,11 @@ export const mediaResources = Object.freeze({
     /** O quadro da injeção (antes do acúmulo): a saída dela e a leitura do acúmulo (T058). */
     currentOut: out3d('froxel_current_out'),
     current: texture3d('froxel_current', 'Froxels.current'),
-    /** A decisão do quadro: a escrita (no começo da grade) e a leitura. */
-    stateOut,
-    state: stateTexture,
-    /** A luz do meio contínuo sem sombra por coluna (R21 rodada 16): a escrita (na integração) e a leitura. */
+    /**
+     * A luz do meio contínuo sem sombra por coluna (R21 rodada 16): a escrita (na integração) e a leitura. Na linha
+     * depois da grade, o texel `(0, grade.y)` é a decisão do quadro (spec 041, R21), escrita no começo da grade e lida
+     * por quem consulta a grade (`froxel_in_use`).
+     */
     openOut: wgslResource({
         name: 'froxel_open_out',
         binding: { storageTexture: { format: 'rgba16float', access: 'write' } },
@@ -313,7 +299,7 @@ const mediaFroxelFog = wgslModule({
         mediaCommon,
         R.scatter,
         R.sampler,
-        R.state,
+        R.open,
         sceneFogType,
         RADIANCE_UNIT.module,
     ],
@@ -355,8 +341,10 @@ export const mediaNearFogMedium = wgslModule({
     let z = -(cam.view * vec4f(p, 1.0)).z;
     if (z <= 0.0) { return SceneNearFog(fog, 0.0, vec3f(0.0)); }
     let f = froxel_locate(cam.view, cam.unjitteredViewProjection, p);
-    let open = textureSampleLevel(froxel_open, froxel_sampler, clamp(f.xy, vec2f(0.0), vec2f(1.0)), 0.0).rgb
-        * FROXEL_RADIANCE_UNIT;
+    // A linha depois da grade é a da decisão do quadro: a leitura fica nos centros das células da grade.
+    let cells = vec2f(froxels.grid.xy);
+    let at = clamp(f.xy * cells, vec2f(0.5), cells - 0.5) / vec2f(textureDimensions(froxel_open));
+    let open = textureSampleLevel(froxel_open, froxel_sampler, at, 0.0).rgb * FROXEL_RADIANCE_UNIT;
     return SceneNearFog(fog, froxels.depth.y * distance(p, cam.position.xyz) / z, open);
 }`,
 });
@@ -586,7 +574,7 @@ export const froxelFrame = wgslModule({
 
 export const froxelDecide = wgslModule({
     name: 'media_froxel_decide',
-    requires: [WORKGROUP_SIZE.module, params, froxelState, R.stateOut, dispatchArgs],
+    requires: [WORKGROUP_SIZE.module, params, froxelState, R.openOut, dispatchArgs],
     source: `/** Os grupos de um despacho linear de \`n\` invocações (como o \`invocations\` da C2; 65 535 por eixo, o mínimo do WebGPU). */
 fn froxel_groups(n: u32, at: u32) {
     let groups = (n + WORKGROUP_SIZE - 1u) / WORKGROUP_SIZE;
@@ -599,7 +587,7 @@ fn froxel_groups(n: u32, at: u32) {
 @compute @workgroup_size(1)
 fn froxel_decide_main() {
     let s = froxel_medium_state();
-    textureStore(froxel_state_out, vec2u(0u), vec4f(select(0.0, 1.0, s.x), select(0.0, 1.0, s.y), 0.0, 1.0));
+    textureStore(froxel_open_out, vec2u(0u, froxels.grid.y), vec4f(select(0.0, 1.0, s.x), select(0.0, 1.0, s.y), 0.0, 1.0));
     // Sem o meio nem névoa neste quadro, a injeção, o acúmulo e a integração não despacham nenhum grupo.
     let d = froxels.grid.xyz;
     froxel_groups(select(0u, d.x * d.y * d.z, s.x), 0u);

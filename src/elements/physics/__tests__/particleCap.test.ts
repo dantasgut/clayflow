@@ -1,15 +1,21 @@
 /**
- * Teto de partículas da busca de vizinhança (spec 008, R10): um pool de SPH ou PBF além de
- * `NEIGHBOR_SEARCH_MAX_PARTICLES` é erro que nomeia o estágio, o pool, a contagem e o teto (antes estourava em silêncio).
+ * Teto de partículas da busca de vizinhança (spec 008, R10; E4): a busca tem o tamanho do pool — a base
+ * (`NEIGHBOR_SEARCH_BASE_PARTICLES`), dobrando até caber — e o teto é o que a lista de vizinhos ocupa numa ligação de
+ * storage do adaptador; além dele, erro que nomeia o estágio, o pool, a contagem e o teto.
  */
 import { describe, expect, it } from 'vitest';
 import { SPHFlow } from '../flows/SPHFlow';
 import { PBFFlow } from '../flows/PBFFlow';
 import { FluidBody } from '../bodies/FluidBody';
-import { NEIGHBOR_SEARCH_MAX_PARTICLES } from '../../gpu/NeighborSearchPipeline';
+import {
+    NEIGHBOR_SEARCH_BASE_PARTICLES,
+    NeighborSearchPipeline,
+} from '../../gpu/NeighborSearchPipeline';
 import { solverScene } from './helpers/solverScene';
 
-const MAX = NEIGHBOR_SEARCH_MAX_PARTICLES;
+const BASE = NEIGHBOR_SEARCH_BASE_PARTICLES;
+/** O teto do adaptador mínimo do WebGPU (128 MiB por ligação), com 128 vizinhos de 4 bytes. */
+const MIN_CEILING = Math.floor(134_217_728 / (128 * 4));
 
 async function scene(algorithm: 'SPH' | 'PBF', count: number) {
     const s = await solverScene();
@@ -24,21 +30,31 @@ async function scene(algorithm: 'SPH' | 'PBF', count: number) {
     return s;
 }
 
-describe('teto de partículas (spec 008)', () => {
+describe('teto de partículas (spec 008; E4)', () => {
+    it('a capacidade da busca: a base, dobrando até caber, até o teto do adaptador', () => {
+        const of = (count: number, limit?: number): number =>
+            NeighborSearchPipeline.capacityFor('X', count, 128, limit);
+        expect(of(1)).toBe(BASE);
+        expect(of(BASE)).toBe(BASE);
+        expect(of(BASE + 1)).toBe(2 * BASE);
+        expect(of(MIN_CEILING)).toBe(MIN_CEILING);
+        // Um adaptador com 4 GiB por ligação comporta 8 milhões de partículas.
+        expect(of(3_000_000, 4_294_967_292)).toBe(32 * BASE);
+        expect(() => of(MIN_CEILING + 1)).toThrow(
+            new RegExp(`X: o pool chegou a ${MIN_CEILING + 1} partículas.*teto.*${MIN_CEILING}`),
+        );
+    });
+
     it.each(['SPH', 'PBF'] as const)(
-        '%s: pool além do teto é erro com o estágio e o teto',
+        '%s: pool além da base simula com a busca maior',
         async (algorithm) => {
-            const s = await scene(algorithm, MAX + 1);
-            expect(() => s.step(1 / 60)).toThrow(
-                new RegExp(
-                    `${algorithm}Flow: o pool '${algorithm}Schema' chegou a ${MAX + 1} partículas.*teto.*${MAX}`,
-                ),
-            );
+            const s = await scene(algorithm, BASE + 1);
+            expect(() => s.step(1 / 60)).not.toThrow();
         },
     );
 
-    it('no teto, simula', async () => {
-        const s = await scene('SPH', MAX);
+    it('na base, simula', async () => {
+        const s = await scene('SPH', BASE);
         expect(() => s.step(1 / 60)).not.toThrow();
     });
 });

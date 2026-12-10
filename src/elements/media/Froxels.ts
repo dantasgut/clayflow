@@ -201,13 +201,6 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
                 },
                 history: { depth: 2 },
             },
-            // A decisão do quadro (lida pelo desenho): escrita no começo da grade a partir do alcance.
-            {
-                id: 'state',
-                role: 'storage-texture',
-                allocation: 'onDemand',
-                textureShape: { format: 'rgba8unorm', width: 1, height: 1, access: 'write-only' },
-            },
             // Os argumentos do despacho indireto da injeção, do acúmulo e da integração (spec 041, R21): a decisão do
             // quadro os escreve — sem o meio nem névoa, nenhum grupo.
             {
@@ -225,7 +218,9 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
                 upload: 'never',
             },
             // Por coluna, a luz que o meio contínuo espalha até o fim da grade sem nenhuma sombra (R21 rodada 16): o que o
-            // fundo tira da vista do céu, na resolução da grade.
+            // fundo tira da vista do céu, na resolução da grade. Na linha depois da grade, o texel `(0, grade.y)` guarda a
+            // decisão do quadro (lida pelo desenho; escrita no começo da grade a partir do alcance) — o mesmo lugar da
+            // decisão no canal do alcance, sem uma textura só para ela.
             {
                 id: 'open',
                 role: 'storage-texture',
@@ -233,7 +228,7 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
                 textureShape: {
                     format: 'rgba16float',
                     width: this.rawData.grid[0],
-                    height: this.rawData.grid[1],
+                    height: this.rawData.grid[1] + 1,
                     access: 'write-only',
                 },
             },

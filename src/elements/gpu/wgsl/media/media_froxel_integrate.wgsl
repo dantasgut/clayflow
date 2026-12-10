@@ -23,7 +23,7 @@ fn froxel_integrate_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(nu
     let proj = froxel_projection(cam);
     // Comprimento do raio por unidade de profundidade da vista nesta coluna (ortográfica: 1).
     let stretch = select(length(froxel_view_point(ndc, 1.0, proj)), 1.0, is_orthographic(cam.projection));
-    // O meio contínuo não conta neste quadro e não há névoa (R21): a grade não é lida (`froxel_state`).
+    // O meio contínuo não conta neste quadro e não há névoa (R21): a grade não é lida (a decisão em `froxel_open`).
     if (!froxel_medium_state().x) { return; }
     var scattered = vec3f(0.0);
     var through = vec3f(1.0);

@@ -27,6 +27,7 @@
 // Para rodar: `npm run smoke -- nodeGraphs [--query part=a.b.c.d.e.f.g]`. Resultado: `NODEGRAPHS SMOKE PASSED` ou `FAIL: …`.
 import { srgbEncode } from '../elements/math/reference/color';
 import {
+    GraphFlow,
     Application,
     BoxGeometry,
     Camera,
@@ -640,7 +641,7 @@ async function runSetGraph(
         indexCapacity: triangleCapacity * 3,
         edgeCapacity: triangleCapacity * 3,
     });
-    app.world.insert(
+    const graphEntity = app.world.insert(
         setGraph
             .add(geometry)
             .add(new StandardMaterial({ albedo: [0.85, 0.55, 0.25, 1] }))
@@ -670,6 +671,29 @@ async function runSetGraph(
     const u32 = (f: Float32Array): Uint32Array => new Uint32Array(f.buffer, f.byteOffset, f.length);
     const counts = u32(await read('counts'));
     const countOf = (key: string): number => counts[slot(key) * 12]!;
+    // As contagens lidas sob pedido pelo caminho do motor (N3): `GraphFlow.countsOf` diz onde estão os registros, e a
+    // leitura devolve a contagem e os descartados por registro — as capacidades do plano bastam: nenhum descartado.
+    const graphFlow = app.flows.frameOrder().find((f): f is GraphFlow => f instanceof GraphFlow);
+    const where = graphFlow?.countsOf(graphEntity);
+    const asked =
+        where === undefined
+            ? undefined
+            : ((await app.resources.read(where.resource, where.descriptor)) as
+                  | { count: number[]; dropped: number[] }
+                  | undefined);
+    if (where === undefined || asked === undefined)
+        failures.push(`(b:${label}) as contagens do grafo não foram lidas sob pedido`);
+    else
+        for (const set of where.sets) {
+            if (asked.count[set.slot] !== counts[set.slot * 12])
+                failures.push(
+                    `(b:${label}) contagem de '${set.key}' sob pedido ${asked.count[set.slot]} ≠ ${counts[set.slot * 12]}`,
+                );
+            if (asked.dropped[set.slot] !== 0)
+                failures.push(
+                    `(b:${label}) '${set.key}' descartou ${asked.dropped[set.slot]} elementos (capacidade ${set.capacity})`,
+                );
+        }
     const normals = await read('n.mesh.vertices');
     const points = await read('s.points.points');
     const sphereVertices = await read('r.mesh.vertices');

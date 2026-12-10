@@ -149,6 +149,29 @@ export const refractionSignalSlots = Object.freeze({
     refractionNoise: slot.channel(Refraction.schema, 'noise', { optional: true }),
 });
 
+/**
+ * O canal temporal do estado do quadro (spec 037; constituição VII): a pilha de meios da câmera — a fatia do quadro
+ * (escrita no começo do traçado e lida por ele) e a anterior (lida pelo pedido do volume, gravado antes do traçado).
+ */
+export const refractionFrameSlot = Object.freeze({
+    refractionFrame: slot.channel(Refraction.schema, 'frame', { optional: true }),
+});
+
+const frameSeries = (
+    name: string,
+    lag: 0 | 1,
+    format?: GPUTextureFormat,
+): ReturnType<typeof wgslResource> =>
+    wgslResource({
+        name,
+        binding:
+            format === undefined
+                ? { texture: { sample: 'u32' } }
+                : { storageTexture: { format, access: 'write' } },
+        frequency: 'frame',
+        provider: { slot: 'refractionFrame', lag },
+    });
+
 /** Uma fatia do sinal da refração pelo canal `slotName`: escrita (`format`), ou lida com o atraso `lag`. */
 const signalSeries = (
     name: string,
@@ -234,8 +257,10 @@ export const refractionResources = Object.freeze({
         frequency: 'frame',
         provider: 'private',
     }),
-    frameOut: storageTexture('refraction_frame_out', 'rgba32uint'),
-    frame: texture('refraction_frame'),
+    frameOut: frameSeries('refraction_frame_out', 0, 'rgba32uint'),
+    frame: frameSeries('refraction_frame', 0),
+    /** O estado do quadro anterior (o pedido do volume, antes do traçado). */
+    framePrevious: frameSeries('refraction_frame', 1),
     radianceOut: signalSeries(
         'refraction_radiance_out',
         'refractionRadiance',
@@ -681,7 +706,7 @@ function volumeRequestModule(multisampled: boolean): WgslModule {
             activeCameraResource,
             NONE.module,
             REFRACTION_MAX_MEDIA.module,
-            R.frame,
+            R.framePrevious,
             refractionScreen,
             refractionParamsResource,
             camerasResource,

@@ -49,6 +49,16 @@ sun.data.direction = [-0.9, -0.1, 0, 0]; // quadro seguinte, sem recompilar
 - o **disco do sol no céu**: o `Sky` lê o raio, a cor e a intensidade da luz. O sol é declarado uma vez — a mesma
   direcional ilumina, faz a sombra, alimenta o céu e aparece com o disco.
 
+Numa cena com `Sky`, toda direcional é um astro: o ar a atenua no caminho dela (a rasante chega fraca e avermelhada) e
+ela ilumina o céu, o sol e até mais três. A luz paralela que nasce dentro da cena — um refletor de estúdio distante, a
+luz principal de uma vitrine — é declarada com `local: true`: não atravessa a atmosfera nem as nuvens e não ilumina o
+céu; a intensidade é a que chega à cena.
+
+```ts
+// A luz de recorte de um estúdio ao ar livre: rasante, e branca como foi declarada.
+world.insert(new DirectionalLight({ direction: [0.65, -0.22, 0.72, 0], intensity: 1.2, local: true }));
+```
+
 ### Sombras: o mapa virtual
 
 `castShadow: true` anexa à direcional um `ShadowMap` (`sun.shadowMap`). É um **mapa de sombra virtual**: níveis em

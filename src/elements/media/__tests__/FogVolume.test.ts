@@ -102,7 +102,6 @@ describe('FogVolume (spec 033, T055)', () => {
             'current',
             'history',
             'reach',
-            'state',
             'dispatch',
             'reachMax',
             'open',

@@ -386,6 +386,19 @@ export interface EngineReadyPayload {
 }
 
 /**
+ * Payload do evento `graphTargetMissing` (spec 031, N2): um nó de saída de um grafo de conjunto pediu o alvo da entidade
+ * (a geometria que ele escreve) e a entidade não o tem — a saída não grava nada até o alvo entrar (`World.attach`).
+ */
+export interface GraphTargetMissingPayload {
+    /** A entidade com o grafo. */
+    readonly entityId: EntityId;
+    /** Os nós do grafo que pediram o alvo. */
+    readonly nodes: readonly string[];
+    /** O nome do tipo do Resource alvo esperado. */
+    readonly target: string;
+}
+
+/**
  * Payload do evento `consumerMissing` (spec 034, H2): o binding de um pipeline de um Flow ativo continua sem fonte
  * depois de 120 quadros — falta o resolvedor ou o pool que o fornece; o pipeline espera e o Flow não grava.
  */
@@ -592,6 +605,8 @@ export interface EventMap {
     engineReady: EngineReadyPayload;
     /** A C2 emite (uma vez por Flow, pipeline e binding) quando um binding de um Flow ativo segue sem fonte (H2). */
     consumerMissing: ConsumerMissingPayload;
+    /** O `GraphFlow` emite quando um nó de saída de um grafo de conjunto fica sem o alvo na entidade (spec 031, N2). */
+    graphTargetMissing: GraphTargetMissingPayload;
     /** A C2 emite uma vez por quadro medido, quando a leitura de tempo de GPU dele chega (spec 034). */
     gpuFrameTimed: GpuFrameTimedPayload;
     /** O `VirtualTextureFlow` pede à fonte de uma imagem virtual os texels de um retângulo (spec 034, T060c). */

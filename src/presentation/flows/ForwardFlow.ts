@@ -3,7 +3,7 @@ import {
     sourceOfDescriptor,
 } from '../../scene/consumers/strategies/sourceOfDescriptor';
 import { VirtualTextures } from '../../elements/material/virtual/VirtualTextures';
-import { AreaShadow } from '../../elements/lighting/areaShadow/AreaShadow';
+import { areaShadowReadSlots } from '../../elements/lighting/areaShadow/shaders';
 import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { EntityId } from '../../scene/world/EntityId';
 import type {
@@ -192,6 +192,10 @@ export interface ForwardSlots extends SlotMap {
     /** As séries do descarte (spec 034, T060d; no trabalho): a hierarquia de profundidade e as medidas da oclusão. */
     readonly hzb: ChannelSlot<true>;
     readonly cullStats: ChannelSlot<true>;
+    /** A sombra de área do quadro anterior (canais temporais): ela é traçada depois do desenho. */
+    readonly areaShadowPoint: ChannelSlot<true>;
+    readonly areaShadowOutput: ChannelSlot<true>;
+    readonly areaShadowOutputB: ChannelSlot<true>;
 }
 
 /** Id dos parâmetros do quadro no trabalho. */
@@ -349,6 +353,7 @@ function slotsOf(output: ForwardOutput, work: ForwardWork): ForwardSlots {
         work: slot.work(() => work),
         hzb: slot.channel(ForwardWork.schema, DRAW_CULL_HZB, { optional: true }),
         cullStats: slot.channel(ForwardWork.schema, DRAW_CULL_STATS, { optional: true }),
+        ...areaShadowReadSlots,
     };
 }
 
@@ -482,10 +487,6 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
         ...SUBSURFACE_TARGETS.map((id) =>
             use.descriptor(Subsurface.schema, id, { access: 'write' }),
         ),
-        // A sombra de área é traçada depois do desenho: ele lê a do quadro anterior (os descritores não são série).,
-        use.descriptor(AreaShadow.schema, 'output', { previous: true }),
-        use.descriptor(AreaShadow.schema, 'output_b', { previous: true }),
-        use.descriptor(AreaShadow.schema, 'point', { previous: true }),
         // Os pedidos de páginas das texturas virtuais: o desenho preenche a fatia que o estágio delas zerou.
         use.descriptor(VirtualTextures.schema, 'requests', {
             access: 'readWrite',

@@ -1,4 +1,4 @@
-import { AreaShadow } from '../lighting/areaShadow/AreaShadow';
+import { areaShadowReadSlots } from '../lighting/areaShadow/shaders';
 import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
 import type {
@@ -65,21 +65,16 @@ export interface FroxelSlots extends SlotMap {
     readonly sky: SingletonSlot<true>;
     /** O alcance da câmera (spec 041, R21): a decisão do meio contínuo, escrita no fim do quadro anterior. */
     readonly froxelReach: ChannelSlot<false>;
+    /** A sombra de área do quadro anterior (canais temporais): ela é traçada depois da névoa. */
+    readonly areaShadowPoint: ChannelSlot<true>;
+    readonly areaShadowOutput: ChannelSlot<true>;
+    readonly areaShadowOutputB: ChannelSlot<true>;
 }
 
 const slots: FroxelSlots = {
     froxels: slot.singleton(Froxels.schema, {
         access: 'readWrite',
-        descriptors: [
-            'frameParams',
-            'media',
-            'scatter',
-            'ambient',
-            'current',
-            'state',
-            'open',
-            'dispatch',
-        ],
+        descriptors: ['frameParams', 'media', 'scatter', 'ambient', 'current', 'open', 'dispatch'],
     }),
     fogs: slot.entities({ all: [FogVolume] }),
     camera: slot.singleton(Camera.schema, { optional: true }),
@@ -87,6 +82,7 @@ const slots: FroxelSlots = {
     sky: slot.singleton(Sky.schema, { optional: true }),
     ...froxelHistorySlot,
     ...froxelReachSlot,
+    ...areaShadowReadSlots,
     ...froxelFrameSlot,
 };
 
@@ -112,16 +108,7 @@ const injectId = (revision: number): string => `froxel_inject:${revision}`;
 /** vec4f de um registro de volume no buffer dos meios. */
 const RECORD_VEC4 = 8;
 /** Os volumes da grade, a escrever antes da injeção. */
-const GRIDS = [
-    'scatter',
-    'current',
-    'history',
-    'ambient',
-    'reach',
-    'reachMax',
-    'state',
-    'open',
-] as const;
+const GRIDS = ['scatter', 'current', 'history', 'ambient', 'reach', 'reachMax', 'open'] as const;
 
 /** Cópia de uma grade de densidade para o buffer dos meios (no início do quadro). */
 interface GridCopy {
@@ -151,10 +138,6 @@ export class FroxelFlow extends Flow<FroxelSlots, 'idle'> {
         use.descriptor(Froxels.schema, 'params'),
         // Só aloca: o rascunho do alcance é do estágio que o reduz, no fim do quadro.
         use.descriptor(Froxels.schema, 'reachMax', { previous: true }),
-        // A sombra de área é traçada depois da névoa: ela lê a do quadro anterior (sem série).
-        use.descriptor(AreaShadow.schema, 'output', { previous: true }),
-        use.descriptor(AreaShadow.schema, 'output_b', { previous: true }),
-        use.descriptor(AreaShadow.schema, 'point', { previous: true }),
     ];
     readonly slots = slots;
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
@@ -380,7 +363,7 @@ export class FroxelFlow extends Flow<FroxelSlots, 'idle'> {
             c.prepare(compute(resolveId(format), froxelResolveFor(format), 'froxel_resolve_main'));
         }
         this.resources.ensurePool(Light.schema);
-        const views = (['scatter', 'ambient', 'current', 'state', 'open'] as const).map((id) =>
+        const views = (['scatter', 'ambient', 'current', 'open'] as const).map((id) =>
             c.bound.slots.froxels.textureViewOf(id),
         );
         if (views.some((v) => v === undefined)) {
@@ -396,8 +379,7 @@ export class FroxelFlow extends Flow<FroxelSlots, 'idle'> {
                     [R.scatterOut, views[0]!],
                     [R.ambientOut, views[1]!],
                     [R.currentOut, views[2]!],
-                    [R.stateOut, views[3]!],
-                    [R.openOut, views[4]!],
+                    [R.openOut, views[3]!],
                 ]),
             );
             if (!this.prepared) {

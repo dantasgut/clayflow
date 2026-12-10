@@ -7,6 +7,10 @@ fn realize_count_main() {
     let n = set_counts[realize.points_slot].count;
     let per_vertex = (realize.segments + 1u) * (realize.rings + 1u);
     let per_triangle = 2u * realize.segments * realize.rings;
-    set_counts[realize.vertices_slot].count = min(n * per_vertex, realize.vertex_capacity);
-    set_counts[realize.triangles_slot].count = min(n * per_triangle, realize.triangle_capacity);
+    let vertices = min(n * per_vertex, realize.vertex_capacity);
+    let triangles = min(n * per_triangle, realize.triangle_capacity);
+    set_counts[realize.vertices_slot].count = vertices;
+    set_counts[realize.vertices_slot].dropped = n * per_vertex - vertices;
+    set_counts[realize.triangles_slot].count = triangles;
+    set_counts[realize.triangles_slot].dropped = n * per_triangle - triangles;
 }

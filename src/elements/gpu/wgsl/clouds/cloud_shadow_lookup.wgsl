@@ -245,11 +245,12 @@ var<private> cloud_shadow_inside: bool = false;
 
 /**
  * A transmitância das nuvens até a luz direcional do slot `light` que não é a da camada (1 para as luzes locais, para
- * a apagada e para o ponto de dentro da nuvem na marcha dela, `cloud_shadow_inside`).
+ * a direcional nascida na cena, para a apagada e para o ponto de dentro da nuvem na marcha dela, `cloud_shadow_inside`).
  */
 fn cloud_shadow_other_light(light: u32, p: vec3f) -> f32 {
     if (cloud_shadow_inside) { return 1.0; }
     if (light >= arrayLength(&lights) || lights[light].kind != 0u || lights[light].intensity <= 0.0) { return 1.0; }
+    if ((u32(lights[light].source.w) & 2u) != 0u) { return 1.0; }
     let d = lights[light].direction.xyz;
     let n = length(d);
     if (n <= 0.0) { return 1.0; }

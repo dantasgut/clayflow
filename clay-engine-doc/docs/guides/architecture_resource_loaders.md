@@ -2185,8 +2185,9 @@ sai antes de quem o referencia gera aviso (os slots ficam com o bit de vivo zera
 (`position` com `x, y, z` por partícula; `velocity`, `mass` por partícula ou única), numa faixa do pool do algoritmo; o
 schema precisa de `pos: vec4f`. `SoftBody({ edges })` (XPBD) declara as restrições de distância internas como um segundo
 descritor em pool (`DistanceConstraint.schema`, `slotRefs` `self:body`); `DistanceConstraint({ a: { body, index }, b })`
-liga partículas de corpos diferentes do mesmo pool. O teto da busca de vizinhança (`NEIGHBOR_SEARCH_MAX_PARTICLES`,
-131 072) é validado pelos estágios de SPH e PBF.
+liga partículas de corpos diferentes do mesmo pool. A busca de vizinhança tem o tamanho do pool (a base
+`NEIGHBOR_SEARCH_BASE_PARTICLES`, 131 072, dobrando até caber); o teto é o do adaptador
+(`NeighborSearchPipeline.capacityFor`), validado pelos estágios de SPH e PBF.
 
 **Desenho de partículas.** O `ParticleFlow` (C4, fase `forward`, depois do forward) desenha cada corpo com
 `PointSpriteMaterial` num `draw.vertices(6, N)`: o vertex shader lê a posição direto do pool do corpo pelo índice da

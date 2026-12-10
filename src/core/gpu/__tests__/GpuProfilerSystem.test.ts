@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GpuProfilerSystem } from '../profiler/GpuProfilerSystem';
+import { GpuProfilerSystem, PROFILER_STAGING_MAX } from '../profiler/GpuProfilerSystem';
 
 function fakeDevice(timestamps: () => BigInt64Array) {
     /** Mapeamentos em voo, na ordem em que foram pedidos. */
@@ -100,17 +100,20 @@ describe('GpuProfilerSystem — profiling por quadro', () => {
         expect(p.lastFrameReading?.stagesNs).toEqual({ trace: 1_000_000, forward: 2_000_000 });
     });
 
-    it('anel de leitura: até 3 quadros em voo; o quarto fica sem amostra e conta em droppedFrames', async () => {
+    it('anel de leitura: cresce com os quadros em voo até o teto; além dele o quadro fica sem amostra e conta em droppedFrames', async () => {
         const { device, encoder, finishMap } = fakeDevice(() => new BigInt64Array(72));
         const p = new GpuProfilerSystem();
         p.configureFrameProfiling(true, 8);
         p.attach(device);
-        for (let i = 0; i < 4; i++) frame(p, i, encoder, ['a']);
-        expect(encoder.resolveQuerySet).toHaveBeenCalledTimes(3);
+        for (let i = 0; i < PROFILER_STAGING_MAX; i++) frame(p, i, encoder, ['a']);
+        expect(encoder.resolveQuerySet).toHaveBeenCalledTimes(PROFILER_STAGING_MAX);
+        expect(p.droppedFrames).toBe(0);
+        frame(p, PROFILER_STAGING_MAX, encoder, ['a']);
+        expect(encoder.resolveQuerySet).toHaveBeenCalledTimes(PROFILER_STAGING_MAX);
         expect(p.droppedFrames).toBe(1);
         await finishMap();
-        frame(p, 4, encoder, ['a']);
-        expect(encoder.resolveQuerySet).toHaveBeenCalledTimes(4);
+        frame(p, PROFILER_STAGING_MAX + 1, encoder, ['a']);
+        expect(encoder.resolveQuerySet).toHaveBeenCalledTimes(PROFILER_STAGING_MAX + 1);
     });
 
     it('cada leitura é entregue uma vez, na ordem de chegada; a última é a mais nova', async () => {

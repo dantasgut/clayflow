@@ -460,7 +460,7 @@ describe('nós de conjunto — grafo', () => {
             }),
         );
         const source = sourceOf(core, 'n:displace_pipeline');
-        expect(source).toContain('fn displace_height_graph(');
+        expect(source).toContain('fn displace_height_point(');
         expect(source).not.toContain('return 0.0;');
         // O uniform do grafo fundido num grupo de ligação (os da C2 não têm nome: os de mesmo conteúdo são um objeto só).
         expect(
@@ -474,5 +474,16 @@ describe('nós de conjunto — grafo', () => {
         for (const def of Object.values(nodes.set))
             expect(defaultNodeRegistry.get(def.name)).toBe(def);
         expect(defaultNodeRegistry.get('set.distributeOnMesh')).toBe(nodes.set.distributeOnMesh);
+    });
+});
+
+describe('tipos de porta dos nós de conjunto no pacote (spec 031, N6)', () => {
+    it('MESH, POINTS, U32S e os registros saem pelo índice do motor e são os das portas da biblioteca', async () => {
+        const api = await import('../../../index');
+        expect(nodes.set.grid.outputs.mesh).toBe(api.MESH);
+        expect(nodes.set.distributeOnMesh.outputs.points).toBe(api.POINTS);
+        expect(api.MESH.sets.triangles).toBe(api.MeshTriangleSchema);
+        expect(api.POINTS.sets.points).toBe(api.SetPointSchema);
+        expect(api.U32S.sets.values).toBe(api.SetU32Schema);
     });
 });

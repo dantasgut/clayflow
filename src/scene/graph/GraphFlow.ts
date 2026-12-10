@@ -97,12 +97,14 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
     private readonly resources: ResourceDirectory;
     private readonly work: WorkContext;
     private readonly target: ResourceType | undefined;
+    private readonly events: FlowContext['events'];
     private readonly running = new Map<EntityId, Running>();
 
     constructor(ctx: FlowContext, options: GraphFlowOptions = {}) {
         super();
         this.core = ctx.core;
         this.resources = ctx.resources;
+        this.events = ctx.events;
         this.target = options.target;
         const work = new GraphWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
@@ -186,6 +188,28 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             for (const instance of r.instances) instance.record(frame);
             r.recorded = true;
         }
+    }
+
+    /**
+     * Onde estão as contagens dos conjuntos do grafo da entidade `id` (N3): o Resource e o descritor dos registros
+     * `SetCount` e, por conjunto, o registro e a capacidade. As contagens decididas na GPU não voltam à CPU sozinhas; quem
+     * quer conferir se um conjunto passou da capacidade lê os registros sob pedido —
+     * `resourceSystem.read(resource, descriptor)` devolve `count` e `dropped` (os descartados) por registro.
+     */
+    countsOf(id: EntityId):
+        | {
+              readonly resource: Resource;
+              readonly descriptor: string;
+              readonly sets: readonly { key: string; slot: number; capacity: number }[];
+          }
+        | undefined {
+        const r = this.running.get(id);
+        if (r === undefined) return undefined;
+        return {
+            resource: this.work.work,
+            descriptor: `${r.disc}:counts`,
+            sets: r.plan.sets.map((s) => ({ key: s.key, slot: s.slot, capacity: s.capacity })),
+        };
     }
 
     /** Grafo da entidade `id` está desatualizado (para testes e depuração). */
@@ -299,15 +323,29 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             recorded: false,
         };
         this.writeInputs(r);
+        // Os nós que pediram o alvo sem a entidade o ter (N2): a saída não grava nada — avisa; quando o alvo entra
+        // (`World.attach`), a entidade troca de entrada no slot e o grafo é refeito com ele.
+        const missing: string[] = [];
         r.instances = plan.nodes.map((node) =>
-            node.definition.create(this.nodeContext(r, node.id, disc)),
+            node.definition.create(this.nodeContext(r, node.id, disc, missing)),
         );
         for (const instance of r.instances) instance.update();
+        if (missing.length > 0 && this.target !== undefined)
+            this.events.emit('graphTargetMissing', {
+                entityId: id,
+                nodes: [...new Set(missing)],
+                target: this.target.name,
+            });
         return r;
     }
 
     /** Contexto de um nó: conjuntos, contagens, grafos de ponto fundidos, valores e o alvo. */
-    private nodeContext(r: Running, nodeId: string, disc: string): SetNodeContext {
+    private nodeContext(
+        r: Running,
+        nodeId: string,
+        disc: string,
+        missing: string[],
+    ): SetNodeContext {
         const node = r.plan.nodes.find((n) => n.id === nodeId)!;
         const setBuffer = (s: PlannedSet | undefined, what: string): SetBuffer => {
             if (s === undefined)
@@ -334,7 +372,10 @@ export class GraphFlow extends Flow<GraphFlowSlots, State> {
             },
             values: () => r.graph.valuesOf(nodeId),
             target: (descId) => {
-                if (r.target === undefined) return undefined;
+                if (r.target === undefined) {
+                    missing.push(nodeId);
+                    return undefined;
+                }
                 const b = this.resources.bufferOf(r.target, descId);
                 return b === undefined || b.subkind === 'staging' ? undefined : b;
             },

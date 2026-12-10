@@ -69,11 +69,12 @@ export interface NeighborSearchOptions {
 }
 
 /**
- * Teto de partículas por pool dos estágios que usam a busca de vizinhança (SPH, PBF): o tamanho das listas da grade.
- * A lista de vizinhos (128 por partícula, 4 bytes cada) fica em 64 MiB — metade do limite padrão do WebGPU por ligação
- * de storage (128 MiB), em qualquer plataforma; alocada só quando um estágio de fluido a usa.
+ * Partículas da busca de vizinhança de um pool pequeno (SPH, PBF): o tamanho das listas da grade. A lista de vizinhos
+ * (128 por partícula, 4 bytes cada) fica em 64 MiB — metade do limite padrão do WebGPU por ligação de storage
+ * (128 MiB), em qualquer plataforma; alocada só quando um estágio de fluido a usa. Um pool maior dobra a busca até caber,
+ * no máximo o que uma ligação de storage do adaptador comporta (`NeighborSearchPipeline.capacityFor`).
  */
-export const NEIGHBOR_SEARCH_MAX_PARTICLES = 131072;
+export const NEIGHBOR_SEARCH_BASE_PARTICLES = 131072;
 
 /**
  * NeighborSearchPipeline implementa busca de vizinhos GPU via spatial
@@ -95,16 +96,31 @@ export const NEIGHBOR_SEARCH_MAX_PARTICLES = 131072;
  */
 export class NeighborSearchPipeline implements WorkPart {
     /**
-     * Confere que o pool cabe no teto da busca (`NEIGHBOR_SEARCH_MAX_PARTICLES`).
-     * @throws RangeError nomeando o estágio, a entidade do corpo que passou do teto, a contagem e o teto.
+     * As partículas da busca para `count` partículas do pool: `NEIGHBOR_SEARCH_BASE_PARTICLES`, dobrando até caber,
+     * no máximo o que a lista de vizinhos (`maxNeighbors` × 4 bytes por partícula) ocupa numa ligação de storage do
+     * adaptador (`limit`, o `maxStorageBufferBindingSize`; ausente, o mínimo do WebGPU).
+     * @throws RangeError acima do teto do adaptador, nomeando o estágio, a contagem, o teto e, com `pool`, a entidade
+     * do corpo que passou dele.
      */
-    static requireCapacity(stage: string, pool: BoundPool): void {
-        if (pool.count <= NEIGHBOR_SEARCH_MAX_PARTICLES) return;
-        const entity = pool.entityAt(NEIGHBOR_SEARCH_MAX_PARTICLES);
-        throw new RangeError(
-            `${stage}: o pool '${pool.poolKey}' chegou a ${pool.count} partículas (corpo da entidade ${entity ?? '?'}); `
-                + `o teto da busca de vizinhança é ${NEIGHBOR_SEARCH_MAX_PARTICLES}.`,
-        );
+    static capacityFor(
+        stage: string,
+        count: number,
+        maxNeighbors: number,
+        limit: number | undefined,
+        pool?: BoundPool,
+    ): number {
+        const ceiling = Math.floor((limit ?? 134_217_728) / (maxNeighbors * 4));
+        if (count > ceiling) {
+            const entity = pool?.entityAt(ceiling);
+            throw new RangeError(
+                `${stage}: o pool${pool === undefined ? '' : ` '${pool.poolKey}'`} chegou a ${count} partículas`
+                    + `${entity === undefined ? '' : ` (corpo da entidade ${entity})`}; `
+                    + `o teto da busca de vizinhança neste adaptador é ${ceiling}.`,
+            );
+        }
+        let capacity = Math.min(NEIGHBOR_SEARCH_BASE_PARTICLES, ceiling);
+        while (capacity < count) capacity = Math.min(capacity * 2, ceiling);
+        return capacity;
     }
 
     private readonly disc: string;
@@ -161,6 +177,11 @@ export class NeighborSearchPipeline implements WorkPart {
             capacity: this.cellCount,
         });
         ctx.work.use(this);
+    }
+
+    /** Partículas que a busca comporta (o passo da lista de vizinhos intercalada). */
+    get capacity(): number {
+        return this.maxParticles;
     }
 
     descriptors(): readonly GPUDescriptor[] {

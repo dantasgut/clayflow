@@ -31,8 +31,9 @@ const water = new FluidBody({ algorithm: 'SPH', position: blockOfPositions });
 numa faixa contígua do pool do algoritmo (a ordem das partículas é a dos arrays); `mass` e `velocity` vêm por partícula
 ou como valor único. O estado é da simulação depois da inserção: para lê-lo na CPU,
 `app.resources.read(corpo, 'body')` devolve o dado por campo. Um corpo removido libera a faixa inteira (os slots ficam
-fora da simulação e da busca de vizinhança). SPH e PBF aceitam até `NEIGHBOR_SEARCH_MAX_PARTICLES` (131 072) partículas
-por pool; acima disso, erro com o teto.
+fora da simulação e da busca de vizinhança). A busca de vizinhança do SPH e do PBF tem o tamanho do pool: `NEIGHBOR_SEARCH_BASE_PARTICLES`
+(131 072) partículas, dobrando quando o pool passa disso, até o que uma ligação de storage do adaptador comporta (mais
+de 8 milhões com 4 GiB por ligação); acima disso, erro com o teto do adaptador.
 
 **Desenho.** Com `PointSpriteMaterial` na entidade, o corpo é desenhado como esferas pelo `ParticleFlow`, que lê as
 posições direto do pool (sem cópia nem leitura de volta). Um `SoftBody({ surface: { triangles } })` vira malha: a

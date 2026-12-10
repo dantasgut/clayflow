@@ -12,18 +12,20 @@ export const AREA_SHADOW_FORMAT: GPUTextureFormat = 'rgba16float';
 export const AREA_SHADOW_POINT_FORMAT: GPUTextureFormat = 'rgba32float';
 /** Quadros da média temporal. */
 export const AREA_SHADOW_HISTORY = 32;
-/** Os canais temporais (spec 037): a média e o ponto com os quadros do histórico. */
-export const AREA_SHADOW_CHANNELS = ['accumulated', 'accumulated_b', 'history'] as const;
-/** Os alvos sem histórico: o traçado do quadro, o ponto de cada texel e o par das passadas do filtro. */
-export const AREA_SHADOW_TARGETS = [
-    'traced',
+/**
+ * Os canais temporais (spec 037): a média e o ponto com os quadros do histórico, e o que o desenho e a névoa do quadro
+ * seguinte leem — a fração filtrada dos dois jogos e o ponto de cada texel (a fatia do quadro anterior).
+ */
+export const AREA_SHADOW_CHANNELS = [
+    'accumulated',
+    'accumulated_b',
+    'history',
     'point',
-    'work',
     'output',
-    'traced_b',
-    'work_b',
     'output_b',
 ] as const;
+/** Os alvos sem histórico: o traçado do quadro e a passada intermediária do filtro. */
+export const AREA_SHADOW_TARGETS = ['traced', 'work', 'traced_b', 'work_b'] as const;
 
 /** Parâmetros da sombra das luzes de área (uniform `AreaShadow`; a câmera é a ativa, `active_camera`): as luzes vivas e os quadros da média. */
 export const AreaShadowSchema = new StructSchema(

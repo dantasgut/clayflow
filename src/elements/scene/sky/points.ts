@@ -44,7 +44,8 @@ import {
 
 /**
  * A luz de toda direcional atenuada pela atmosfera que ela atravessa (spec 042: o sol do céu e qualquer outra — a lua
- * —, pela direção de cada uma); as luzes locais passam sem mudança.
+ * —, pela direção de cada uma); as luzes locais passam sem mudança, e a direcional nascida na cena também (a marca
+ * `LIGHT_LOCAL`, o bit 1 de `source.w`).
  */
 const skyLightTransmission = wgslModule({
     name: 'sky_light_transmission',
@@ -52,6 +53,7 @@ const skyLightTransmission = wgslModule({
     // A altitude pela posição absoluta (spec 044): o ponto chega do referencial das matrizes ligadas.
     source: `fn light_transmission(light: u32, p: vec3f) -> vec3f {
     if (light >= arrayLength(&lights) || lights[light].kind != 0u) { return vec3f(1.0); }
+    if ((u32(lights[light].source.w) & 2u) != 0u) { return vec3f(1.0); }
     let d = lights[light].direction.xyz;
     let n = length(d);
     if (n <= 0.0) { return vec3f(1.0); }

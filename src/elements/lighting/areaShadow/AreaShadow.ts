@@ -31,7 +31,8 @@ interface AreaShadowData extends Record<string, unknown> {
  * tempo (`accumulated`, com `history`: o ponto e os quadros; canais temporais da C2, spec 037) e o par das passadas do
  * filtro (`work`, `output`), e o segundo jogo dos mesmos para as luzes além da quarta (`*_b`) — e as luzes de área com
  * sombra da cena, uma por canal (`lights`, na ordem dos canais; quem
- * as distribui é `areaShadowsByEvent`). O desenho lê `output` e `point` do quadro anterior pelo ponto de mundo do
+ * as distribui é `areaShadowsByEvent`). O desenho lê `output` e `point` do quadro anterior (a fatia anterior das séries
+ * deles) pelo ponto de mundo do
  * fragmento (a sombra de um ponto parado não depende do quadro); sem texel que valha, um raio ao centro da fonte. Uma
  * por cena; entra com a primeira luz de área que projeta e sai sem nenhuma.
  */
@@ -74,16 +75,17 @@ export class AreaShadow extends Entity<AreaShadowData> implements Resource {
         return viewScoped([
             { id: 'params', role: 'uniform', schema: AreaShadow.schema },
             target('traced', AREA_SHADOW_FORMAT),
-            target('point', AREA_SHADOW_POINT_FORMAT),
+            // O ponto e a fração filtrada: séries — o desenho e a névoa do quadro seguinte leem a fatia anterior.
+            { ...target('point', AREA_SHADOW_POINT_FORMAT), history: { depth: 2 } },
             { ...target('accumulated', AREA_SHADOW_FORMAT), history: { depth: 2 } },
             { ...target('accumulated_b', AREA_SHADOW_FORMAT), history: { depth: 2 } },
             { ...target('history', AREA_SHADOW_POINT_FORMAT), history: { depth: 2 } },
             target('work', AREA_SHADOW_FORMAT),
-            target('output', AREA_SHADOW_FORMAT),
+            { ...target('output', AREA_SHADOW_FORMAT), history: { depth: 2 } },
             // O segundo jogo: as luzes além da quarta.
             target('traced_b', AREA_SHADOW_FORMAT),
             target('work_b', AREA_SHADOW_FORMAT),
-            target('output_b', AREA_SHADOW_FORMAT),
+            { ...target('output_b', AREA_SHADOW_FORMAT), history: { depth: 2 } },
         ]);
     }
 
