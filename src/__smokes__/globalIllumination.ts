@@ -454,60 +454,38 @@ function emitterShadow(name: string, tolerance: number): (engine: HdrImage, ref:
 }
 
 /**
- * O custo das superfícies emissoras (spec 042, T036): o estágio das sondas repetido 41× contra 21× por quadro, a
- * 1280 × 720, na caixa com a esfera emissora e na mesma caixa sem ela — (T₄₁ − T₂₁)/20 é o tempo do estágio; a diferença
- * entre as duas cenas, o das emissoras.
+ * O custo das superfícies emissoras (spec 042, T036): o tempo de GPU do estágio das sondas a 1280 × 720 (a mediana de
+ * 120 quadros medidos por estágio), na caixa com a esfera emissora e na mesma caixa sem ela — a diferença entre as duas
+ * cenas é o das emissoras.
  */
 async function emitterCostScene(): Promise<void> {
-    const lib = await import('clayflow/web');
     const size = { width: 1280, height: 720 };
     const stage = async (scene: GiScene): Promise<number> => {
         const session = await openEngine(scene, size, true);
         const app = session.app;
-        const fence = async (): Promise<void> => {
-            const staging = app.core.create<StagingBufferSpec>({
-                kind: 'buffer',
-                subkind: 'staging',
-                discriminator: 'emitter_cost_fence',
-                byteSize: 16,
-            });
-            const texture = app.resources.textureOf(app.defaults.targets, 'color')!;
-            app.core.record('emitter-cost-fence', (frame) => {
-                frame.copyTextureToBuffer(
-                    texture,
-                    staging,
-                    { bytesPerRow: 256, rowsPerImage: 1 },
-                    [1, 1],
-                );
-            });
-            app.core.submit();
-            await app.core.readback(staging);
-            app.core.destroy(staging);
-        };
-        let times = 1;
-        const proto = lib.ProbeFlow.prototype as unknown as {
-            dispatch: (...args: unknown[]) => void;
-        };
-        const original = proto.dispatch;
-        proto.dispatch = function (this: unknown, ...args: unknown[]): void {
-            for (let k = 0; k < times; k++) original.apply(this, args);
-        };
-        const perFrame = async (n: number): Promise<number> => {
-            for (let i = 0; i < 10; i++) app.step(1 / 60);
-            await fence();
-            const t0 = performance.now();
-            for (let i = 0; i < n; i++) app.step(1 / 60);
-            await fence();
-            return (performance.now() - t0) / n;
-        };
         await session.step(60);
-        times = 21;
-        const low = await perFrame(40);
-        times = 41;
-        const high = await perFrame(40);
-        proto.dispatch = original;
+        app.setProfiling('passes', 2048);
+        const times: number[] = [];
+        const off = app.events.on('gpuFrameTimed', (e) => {
+            const ms = e.flowsMs.ProbeFlow;
+            if (ms !== undefined) times.push(ms);
+        });
+        // Um quadro por vez na GPU: a leitura de cada quadro chega antes do seguinte (sem fila de quadros à espera).
+        const drained = async (): Promise<void> => {
+            for (let k = 0; k < 500 && app.core.framesInFlight() > 0; k++)
+                await new Promise((r) => setTimeout(r, 2));
+        };
+        for (let i = 0; i < 130; i++) {
+            app.step(1 / 60);
+            await drained();
+        }
+        // As últimas leituras chegam depois do último quadro.
+        for (let i = 0; i < 40 && times.length < 120; i++)
+            await new Promise((r) => setTimeout(r, 16));
+        off();
         session.close();
-        return Math.max(0, (high - low) / 20);
+        const sorted = times.slice(10).sort((a, b) => a - b);
+        return sorted[sorted.length >> 1] ?? 0;
     };
     const lit = glowCornell();
     // A mesma caixa sem a esfera.
@@ -532,8 +510,8 @@ async function emitterCostScene(): Promise<void> {
     );
     check(withEmitter > 0 && without > 0, 'emitter-cost: o estágio das sondas aparece na medida');
     // O teto: 2 ms por quadro (12 % do quadro de 60 Hz) na qualidade alta — um raio de sombra por raio das sondas de
-    // tela e do cache, mais os candidatos da escolha. A medida varia ±0,3 ms entre rodadas (1,2 a 1,7 ms; a luz
-    // pontual, que traça um raio de sombra por acerto, 0,5 a 0,8 ms).
+    // tela e do cache, mais os candidatos da escolha. Pelo tempo de GPU do estágio, 1,62 a 1,64 ms em três rodadas (a
+    // luz pontual, que traça um raio de sombra por acerto, 0,82 a 0,85 ms).
     check(
         cost <= 2,
         `emitter-cost: as superfícies emissoras custam ${cost.toFixed(2)} ms por quadro (a luz pontual, ${lampCost.toFixed(2)} ms)`,
@@ -1201,37 +1179,49 @@ async function livingScene(): Promise<void> {
         [offset - 0.6, 0, -1.15],
         [offset - 0.12, 0, -0.45],
     ];
+    // Os dois lugares da cortina; a medida é a média de quatro trocas (ida e volta, duas vezes): uma troca só oscila
+    // ±2 pontos com o quadro do rodízio das sondas em que ela cai.
+    const places = [
+        { offset: -0.6, phase: 0 },
+        { offset: 0.6, phase: 1.7 },
+    ] as const;
+    const tint = (img: HdrImage, offset: number): number =>
+        redness(worldWindow(img, scene, ...near(offset)));
     await both(300);
-    const before = await indirect();
-    const [a0, b0] = [
-        redness(worldWindow(before, scene, ...near(-0.6))),
-        redness(worldWindow(before, scene, ...near(0.6))),
-    ];
-    for (const s of [lit, plain]) {
-        s.extra.values.offset = 0.6;
-        s.extra.values.phase = 1.7;
+    let settled = await indirect();
+    const came: number[] = [];
+    const gone: number[] = [];
+    for (let k = 0; k < 4; k++) {
+        const from = places[k % 2]!;
+        const to = places[(k + 1) % 2]!;
+        for (const s of [lit, plain]) {
+            s.extra.values.offset = to.offset;
+            s.extra.values.phase = to.phase;
+        }
+        await both(15);
+        const early = await indirect();
+        await both(300);
+        const after = await indirect();
+        const [a0, a15, a1] = [settled, early, after].map((img) => tint(img, from.offset));
+        const [b0, b15, b1] = [settled, early, after].map((img) => tint(img, to.offset));
+        gone.push((a0! - a15!) / Math.max(a0! - a1!, 1e-9));
+        came.push((b15! - b0!) / Math.max(b1! - b0!, 1e-9));
+        log(
+            `living: troca ${k + 1} — tingimento vermelho no chão junto à cortina: lugar velho ${a0!.toFixed(3)} → ${a15!.toFixed(3)} (0,25 s) → ${a1!.toFixed(3)}, lugar novo ${b0!.toFixed(3)} → ${b15!.toFixed(3)} → ${b1!.toFixed(3)}`,
+        );
+        check(
+            b1! - b0! > 0.1 && a0! - a1! > 0.1,
+            `living: a cortina não tinge o chão (troca ${k + 1})`,
+        );
+        settled = after;
     }
-    await both(15);
-    const early = await indirect();
-    const [a15, b15] = [
-        redness(worldWindow(early, scene, ...near(-0.6))),
-        redness(worldWindow(early, scene, ...near(0.6))),
-    ];
-    await both(300);
-    const after = await indirect();
-    const [a1, b1] = [
-        redness(worldWindow(after, scene, ...near(-0.6))),
-        redness(worldWindow(after, scene, ...near(0.6))),
-    ];
-    const gone = (a0 - a15) / Math.max(a0 - a1, 1e-9);
-    const came = (b15 - b0) / Math.max(b1 - b0, 1e-9);
+    const mean = (v: readonly number[]): number => v.reduce((a, b) => a + b, 0) / v.length;
     log(
-        `living: tingimento vermelho no chão junto à cortina — lugar velho ${a0.toFixed(3)} → ${a15.toFixed(3)} (0,25 s) → ${a1.toFixed(3)}, lugar novo ${b0.toFixed(3)} → ${b15.toFixed(3)} → ${b1.toFixed(3)}; leituras de volta ${lit.readbacks()}`,
+        `living: em 0,25 s, ${(mean(came) * 100).toFixed(1)} % da chegada e ${(mean(gone) * 100).toFixed(1)} % da saída (média de 4 trocas: chegada ${came.map((v) => (v * 100).toFixed(1)).join(', ')}; saída ${gone.map((v) => (v * 100).toFixed(1)).join(', ')}); leituras de volta ${lit.readbacks()}`,
     );
-    check(b1 - b0 > 0.1 && a0 - a1 > 0.1, 'living: a cortina não tinge o chão');
     check(
-        came >= 0.95 && gone >= 0.95,
-        `living: em 0,25 s só ${(Math.min(came, gone) * 100).toFixed(1)} % da mudança`,
+        mean(came) >= 0.95 && mean(gone) >= 0.95,
+        `living: em 0,25 s só ${(Math.min(mean(came), mean(gone)) * 100).toFixed(1)} % da mudança`,
     );
     check(lit.readbacks() === 0, `living: ${lit.readbacks()} leituras de volta nos quadros`);
     lit.close();
