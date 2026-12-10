@@ -353,6 +353,72 @@ async function caseTwoViews(): Promise<void> {
     for (const aa of modes) await compareViews('two-views', aa, [], STRICT);
 }
 
+/**
+ * A segunda vista sai da cena (SC-008): os estágios dela saem do grafo, a memória de GPU volta à da cena com uma vista
+ * só, e a principal segue idêntica à cena só com ela. Depois ela entra de novo e desenha como antes.
+ */
+async function caseRemove(): Promise<void> {
+    const features: readonly Feature[] = ['fog', 'sky'];
+    const { app, canvas } = await appOf(MAIN, 'temporal', 'remove');
+    app.world.insert(cameraAt(EYE_MAIN, MAIN));
+    content(app, features);
+    const run = async (frames: number): Promise<void> => {
+        app.step(1 / 60);
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let f = 0; f < frames; f++) app.step(1 / 60);
+    };
+    await run(FRAMES);
+    const before = app.core.memoryUsage().totalBytes;
+    const camera = cameraAt(EYE_SECOND, SECOND);
+    app.world.insert(camera);
+    const target = new OffscreenRenderTarget({ ...SECOND, colorFormat: app.core.canvasFormat });
+    app.world.insert(target);
+    const view = new View({ name: 'second', camera, target });
+    app.world.insert(view);
+    await run(FRAMES);
+    const withView = app.core.memoryUsage().totalBytes;
+    const named = (): number =>
+        (app.frameGraph()?.order ?? []).filter((n) => n.endsWith('@second')).length;
+    const stages = named();
+    const texture = app.resources.textureOf(target, 'color');
+    if (texture === undefined) throw new Error('remove: o alvo da segunda vista não foi alocado');
+    const first = await texturePixels(app, texture);
+    app.world.remove(view);
+    await run(FRAMES);
+    const after = app.core.memoryUsage().totalBytes;
+    const left = named();
+    const main = canvasPixels(canvas);
+    const mb = (bytes: number): string => (bytes / 2 ** 20).toFixed(1);
+    log(
+        `remove: memória de GPU — uma vista ${mb(before)} MB, duas ${mb(withView)} MB, depois da remoção ${mb(after)} MB; estágios da segunda vista no grafo ${stages} → ${left}`,
+    );
+    check(stages > 0, 'remove: a segunda vista não entrou no grafo');
+    check(left === 0, `remove: ${left} estágios da segunda vista ficaram no grafo`);
+    check(withView > before, 'remove: a segunda vista não ocupou memória');
+    // A câmera e o alvo seguem na cena (a textura de cor do alvo, 0,1 MB): o resto volta.
+    check(
+        after - before <= SECOND.width * SECOND.height * 4 + 2 ** 16,
+        `remove: ${mb(after - before)} MB a mais depois da remoção`,
+    );
+    // A vista entra de novo: desenha como da primeira vez.
+    app.world.insert(view);
+    await run(FRAMES);
+    const again = await texturePixels(app, app.resources.textureOf(target, 'color')!);
+    const d = compare(again, first);
+    log(
+        `remove: a segunda vista de volta contra a primeira vez — média ${d.mean.toFixed(3)}/255, ${(d.beyond * 100).toFixed(2)} % além de 8`,
+    );
+    check(d.mean <= 1 && d.beyond <= 0.005, 'remove: a vista de volta difere da primeira vez');
+    app.dispose();
+    canvas.remove();
+    const ref = await single(EYE_MAIN, MAIN, 'temporal', features);
+    const m = compare(main, ref);
+    log(
+        `remove: a principal depois da remoção contra a cena só com ela — média ${m.mean.toFixed(3)}/255, ${(m.beyond * 100).toFixed(2)} % além de 8`,
+    );
+    check(m.mean <= 1 && m.beyond <= 0.005, 'remove: a principal difere depois da remoção');
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     'two-views': caseTwoViews,
     // Cada vista com a sua névoa, o seu céu e a sua refração (o estado entre quadros de cada uma é próprio).
@@ -360,6 +426,7 @@ const CASES: Record<string, () => Promise<void>> = {
     sky: () => compareViews('sky', 'temporal', ['sky'], STRICT),
     glass: () => compareViews('glass', 'temporal', ['glass'], STRICT),
     gi: () => compareViews('gi', 'temporal', ['gi'], STRICT),
+    remove: caseRemove,
 };
 
 async function main(): Promise<void> {
