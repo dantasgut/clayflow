@@ -191,7 +191,7 @@ explicada).
 
 ## Phase 11: Polish (o fechamento)
 
-- [ ] T062 A documentação: o guia do `Transform`, da câmera, das vistas e da profundidade em `clay-engine-doc/docs/guides/`;
+- [X] T062 A documentação: o guia do `Transform`, da câmera, das vistas e da profundidade em `clay-engine-doc/docs/guides/`;
       o JSDoc das peças novas; o ROADMAP (item 2 feito)
 - [ ] T063 [GPU] A bateria completa de smokes, um por vez
 - [ ] T064 [GPU] O bench contra a partida (SC-009), registrado em `baseline.md`
