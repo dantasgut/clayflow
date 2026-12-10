@@ -31,9 +31,13 @@ const DEFAULT_FRAME_CAPACITY = 256;
 
 /**
  * Buffers de leitura em rodízio: com a CPU gravando à frente da GPU, um só buffer fica mapeando enquanto os quadros
- * seguintes passam sem amostra (e a última leitura se repete). Três cobrem os quadros em voo do laço.
+ * seguintes passam sem amostra (e a última leitura se repete). Três cobrem os quadros em voo do laço; o anel cresce
+ * quando há mais quadros em voo (a CPU gravando vários quadros enquanto a GPU termina um), até `PROFILER_STAGING_MAX`.
  */
 export const PROFILER_STAGING_RING = 3;
+
+/** O teto do anel de leitura: quadros em voo além dele ficam sem amostra (`droppedFrames`). */
+export const PROFILER_STAGING_MAX = 64;
 
 /** Um buffer de leitura do anel e a resolução que ele carrega. */
 interface StagingSlot {
@@ -66,6 +70,8 @@ export class GpuProfilerSystem implements Profiler {
     private querySet: GPUQuerySet | null = null;
     private resolveBuffer: GPUBuffer | null = null;
     private ring: StagingSlot[] = [];
+    /** Bytes de cada buffer do anel (os timestamps do QuerySet). */
+    private stagingBytes = 0;
     /** Buffer do anel com a cópia gravada neste quadro (mapeado no `submitFrame`). */
     private resolvedSlot: StagingSlot | null = null;
     /** Leituras chegadas e ainda não entregues (`takeFrameReadings`), na ordem de chegada. */
@@ -218,7 +224,8 @@ export class GpuProfilerSystem implements Profiler {
 
     /**
      * Adiciona resolveQuerySet + cópia para um buffer livre do anel, só quando há timestamps a ler neste quadro; sem
-     * buffer livre (a GPU atrasada além do anel), o quadro fica sem amostra e conta em `droppedFrames`.
+     * buffer livre o anel cresce e, no teto dele (a GPU atrasada além disso), o quadro fica sem amostra e conta em
+     * `droppedFrames`.
      */
     resolveOnto(encoder: GPUCommandEncoder, count?: number): void {
         if (this.querySet === null || this.resolveBuffer === null || this.ring.length === 0) return;
@@ -227,7 +234,7 @@ export class GpuProfilerSystem implements Profiler {
         const n = count ?? Math.max(frameEnd, manualEnd);
         this.manualUsed = false;
         if (n === 0) return;
-        const slot = this.ring.find((x) => !x.busy);
+        const slot = this.ring.find((x) => !x.busy) ?? this.growRing();
         if (slot === undefined) {
             if (this.frameProfilingActive && this.allocator.pairs.length > 0) this.dropped++;
             return;
@@ -331,14 +338,30 @@ export class GpuProfilerSystem implements Profiler {
             size: byteSize,
             usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
         });
-        this.ring = Array.from({ length: PROFILER_STAGING_RING }, () => ({
+        this.stagingBytes = byteSize;
+        this.ring = Array.from({ length: PROFILER_STAGING_RING }, () =>
+            this.stagingSlot(device, byteSize),
+        );
+    }
+
+    private stagingSlot(device: GPUDevice, byteSize: number): StagingSlot {
+        return {
             buffer: device.createBuffer({
                 size: byteSize,
                 usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
             }),
             busy: false,
             pending: null,
-        }));
+        };
+    }
+
+    /** Mais um buffer no anel quando todos estão em voo, até o teto; `undefined` no teto. */
+    private growRing(): StagingSlot | undefined {
+        if (this.device === null) return undefined;
+        if (this.ring.length >= PROFILER_STAGING_MAX) return undefined;
+        const slot = this.stagingSlot(this.device, this.stagingBytes);
+        this.ring.push(slot);
+        return slot;
     }
 
     private releaseQueries(): void {
