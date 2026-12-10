@@ -3,6 +3,9 @@ import { BoxGeometry } from '../../geometry/BoxGeometry';
 import { SphereGeometry } from '../../geometry/SphereGeometry';
 import { StandardMaterial } from '../../material/StandardMaterial';
 import { Transform } from '../../scene/Transform';
+import { Camera } from '../../scene/Camera';
+import { CameraFlow } from '../../scene/flows/CameraFlow';
+import { TransformFlow } from '../../scene/flows/TransformFlow';
 import {
     renderScene,
     waterMaterial,
@@ -22,8 +25,19 @@ import { hitShade } from '../hitShade';
 
 type Harness = Awaited<ReturnType<typeof renderScene>> & { flow: () => RaySceneFlow };
 
+/** A estrutura de cima fica no referencial da câmera ativa (spec 044): a cena tem uma. */
+function withCamera(s: Awaited<ReturnType<typeof renderScene>>): void {
+    s.scene.flows.register((ctx) => new TransformFlow(ctx), {
+        type: 'transform',
+        phase: 'transform',
+    });
+    s.scene.flows.register((ctx) => new CameraFlow(ctx), { type: 'camera', phase: 'transform' });
+    s.scene.world.insert(new Camera().add(new Transform({ position: [0, 0, 10, 1] })));
+}
+
 async function sceneWith(count: number, shared = true): Promise<Harness> {
     const s = await renderScene();
+    withCamera(s);
     let flow: RaySceneFlow | undefined;
     s.scene.flows.register((ctx) => (flow = new RaySceneFlow(ctx)), {
         type: 'rayScene',
@@ -186,6 +200,7 @@ describe('RayScene e RaySceneFlow (spec 033, T007)', () => {
 
     it('sem RayScene na cena o estágio não grava nada', async () => {
         const s = await renderScene();
+        withCamera(s);
         s.scene.flows.register((ctx) => new RaySceneFlow(ctx), {
             type: 'rayScene',
             phase: 'transform',
@@ -222,6 +237,7 @@ describe('RayScene e RaySceneFlow (spec 033, T007)', () => {
 
     it('funções `material` nos acertos (T025): uma por código, renomeadas pelo hash, compostas num kernel; as de derivada de tela ficam de fora', async () => {
         const s = await renderScene();
+        withCamera(s);
         s.scene.flows.register((ctx) => new RaySceneFlow(ctx), {
             type: 'rayScene',
             phase: 'transform',
@@ -258,6 +274,7 @@ describe('RayScene e RaySceneFlow (spec 033, T007)', () => {
     it('as instâncias cujo material pode emitir são contadas e vêm primeiro (spec 042, T033)', async () => {
         // Arrange: uma caixa só com as constantes, uma com função difusa e uma com função que declara a emissão.
         const s = await renderScene();
+        withCamera(s);
         s.scene.flows.register((ctx) => new RaySceneFlow(ctx), {
             type: 'rayScene',
             phase: 'transform',

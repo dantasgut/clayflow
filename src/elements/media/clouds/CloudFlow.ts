@@ -1,3 +1,4 @@
+import { inCloudFrame } from './cloudFrame';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../../scene/flows/FlowBinding';
 import type { Frame, IndirectBufferSpec } from '../../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../../scene/contracts/ResourceDirectory';
@@ -309,8 +310,12 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
             : kernel;
         if (this.check !== undefined) c.release(this.check);
         const check = id.replace('cloud_reconstruct', 'cloud_check');
-        c.prepare({ id: check, role: 'compute', shader, entryPoints: ['cloud_check_main'] });
-        c.prepare({ id, role: 'compute', shader, entryPoints: ['cloud_reconstruct_main'] });
+        c.prepare(
+            inCloudFrame({ id: check, role: 'compute', shader, entryPoints: ['cloud_check_main'] }),
+        );
+        c.prepare(
+            inCloudFrame({ id, role: 'compute', shader, entryPoints: ['cloud_reconstruct_main'] }),
+        );
         this.check = check;
         this.reconstruct = id;
     }
@@ -418,24 +423,30 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
         }
         if (!this.tilesPrepared) {
             this.tilesPrepared = true;
-            c.prepare({
-                id: TILES_ID,
-                role: 'compute',
-                shader: cloudTilesKernel,
-                entryPoints: ['cloud_tiles_main'],
-            });
-            c.prepare({
-                id: TILE_ARGS_ID,
-                role: 'compute',
-                shader: cloudTilesKernel,
-                entryPoints: ['cloud_tile_args_main'],
-            });
-            c.prepare({
-                id: LIGHT_ARGS_ID,
-                role: 'compute',
-                shader: cloudLightArgsKernel,
-                entryPoints: ['cloud_light_args_main'],
-            });
+            c.prepare(
+                inCloudFrame({
+                    id: TILES_ID,
+                    role: 'compute',
+                    shader: cloudTilesKernel,
+                    entryPoints: ['cloud_tiles_main'],
+                }),
+            );
+            c.prepare(
+                inCloudFrame({
+                    id: TILE_ARGS_ID,
+                    role: 'compute',
+                    shader: cloudTilesKernel,
+                    entryPoints: ['cloud_tile_args_main'],
+                }),
+            );
+            c.prepare(
+                inCloudFrame({
+                    id: LIGHT_ARGS_ID,
+                    role: 'compute',
+                    shader: cloudLightArgsKernel,
+                    entryPoints: ['cloud_light_args_main'],
+                }),
+            );
         }
         const variant = multisampled ? 'ms' : '1';
         // Os orçamentos do transporte (spec 042, T068), constantes de preparação da marcha e das amostras de luz: outros
@@ -465,38 +476,46 @@ export class CloudFlow extends Flow<CloudSlots, 'idle'> {
             this.upsample = `cloud_upsample:${variant}`;
             // A reconstrução lê a profundidade da cena (a superfície de cada texel), como a marcha e o aumento.
             this.prepareReconstruct(c, reconstructId, multisampled, weather);
-            c.prepare({
-                id: this.march,
-                role: 'compute',
-                shader: multisampled ? cloudMarchKernel.multisampled : cloudMarchKernel.single,
-                entryPoints: ['cloud_march_main'],
-                constants: lights,
-            });
-            c.prepare({
-                id: this.light,
-                role: 'compute',
-                shader: multisampled
-                    ? cloudLightSamplesKernel.multisampled
-                    : cloudLightSamplesKernel.single,
-                entryPoints: ['cloud_light_samples_main'],
-                constants: lights,
-            });
-            c.prepare({
-                id: this.compose,
-                role: 'compute',
-                shader: multisampled
-                    ? cloudMarchComposeKernel.multisampled
-                    : cloudMarchComposeKernel.single,
-                entryPoints: ['cloud_march_compose_main'],
-            });
-            c.prepare({
-                id: this.upsample,
-                role: 'compute',
-                shader: multisampled
-                    ? cloudUpsampleKernel.multisampled
-                    : cloudUpsampleKernel.single,
-                entryPoints: ['cloud_upsample_main'],
-            });
+            c.prepare(
+                inCloudFrame({
+                    id: this.march,
+                    role: 'compute',
+                    shader: multisampled ? cloudMarchKernel.multisampled : cloudMarchKernel.single,
+                    entryPoints: ['cloud_march_main'],
+                    constants: lights,
+                }),
+            );
+            c.prepare(
+                inCloudFrame({
+                    id: this.light,
+                    role: 'compute',
+                    shader: multisampled
+                        ? cloudLightSamplesKernel.multisampled
+                        : cloudLightSamplesKernel.single,
+                    entryPoints: ['cloud_light_samples_main'],
+                    constants: lights,
+                }),
+            );
+            c.prepare(
+                inCloudFrame({
+                    id: this.compose,
+                    role: 'compute',
+                    shader: multisampled
+                        ? cloudMarchComposeKernel.multisampled
+                        : cloudMarchComposeKernel.single,
+                    entryPoints: ['cloud_march_compose_main'],
+                }),
+            );
+            c.prepare(
+                inCloudFrame({
+                    id: this.upsample,
+                    role: 'compute',
+                    shader: multisampled
+                        ? cloudUpsampleKernel.multisampled
+                        : cloudUpsampleKernel.single,
+                    entryPoints: ['cloud_upsample_main'],
+                }),
+            );
         }
     }
 }

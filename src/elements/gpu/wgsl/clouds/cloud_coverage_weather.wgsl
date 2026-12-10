@@ -21,13 +21,12 @@ fn cloud_weather_state(xz: vec2f, fair: vec4f) -> vec4f {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-/** O valor do mapa no ponto `w` (m, referencial do vento): o `cloud_coverage_value` do kernel do tempo. */
-fn cloud_coverage_weather_value(w: vec2f) -> vec4f {
-    let xz = w + clouds.coverageOffset.xy;
-    let c = abs(w - clouds.coverageMap.xy);
+/** O valor do mapa no ponto `xz` (m, referencial das nuvens): o `cloud_coverage_value` do kernel do tempo. */
+fn cloud_coverage_weather_value(xz: vec2f) -> vec4f {
+    let c = abs(xz);
     let fair = vec4f(clouds.layer.x, clouds.layer.y, clouds.weatherMap.x, 0.0);
     let edge = smoothstep(0.4375, 0.5, max(c.x, c.y) / clouds.coverageMap.z);
     let s = mix(cloud_weather_state(xz, fair), fair, edge);
-    let v = vec4f(cloud_coverage_field(w, s.x, s.y), cloud_type_field(w, s.y), s.w, s.z);
+    let v = vec4f(cloud_coverage_field(xz, s.x, s.y), cloud_type_field(xz, s.y), s.w, s.z);
     return select(vec4f(0.0, 0.0, 0.0, 1.0), v, v == v);
 }

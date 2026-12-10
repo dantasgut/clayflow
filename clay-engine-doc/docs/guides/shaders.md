@@ -363,7 +363,7 @@ o struct dos parâmetros declarados em `params` (alias do ponto, ex. `TransformF
 | `camera`    | `camera_fn(c: Camera, world: mat4x4f, aspect: f32, data, time: f32) -> CameraOut`         | `camera_project(view_pos: vec3f, data) -> vec4f` | câmera                | perspectiva/ortográfica             |
 | `surface`   | `surface_fn(u: f32, v: f32, time: f32, data) -> vec3f`                                    | `surface_du`, `surface_dv`; `surface_duu`, `surface_duv`, `surface_dvv` (spec 010) | `ParametricSurface`        | plano, esfera, toro, terreno        |
 | `space`     | `space_fn(x: vec3f, time: f32, data) -> vec3f`                                            | `space_jacobian(x, time, data) -> mat3x3f`  | cena (superfícies)         | identidade                          |
-| `field`     | `field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data) -> vec3f`                 | —                                           | cena (todos os solvers)    | gravidade pontual, vento, vórtice, arrasto, empuxo |
+| `field`     | `field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data) -> vec3f`                 | —                                           | cena (todos os solvers)    | gravidade pontual, vento, vórtice, arrasto, empuxo |
 | `material`  | `material_fn(s: SurfaceSample, m: StandardMaterial, data) -> SurfaceParams`               | —                                           | entidade (`StandardMaterial`) | as constantes do material        |
 | `emit`      | `emit_fn(i: u32, time: f32, seed: u32, data) -> EmittedParticle`                          | —                                           | `ComputeParticleEmitter`   | ponto, esfera, cone                 |
 
@@ -452,7 +452,9 @@ consome; sem contribuinte, vale o pronto.
 | `ray_volume_transmittance` | `fn ray_volume_transmittance(origin: vec3f, dir: vec3f, t_max: f32) -> vec3f` | produto | o `FluidField`, os `Froxels` |
 
 A densidade da névoa por função é um ponto de extensão do usuário (`fog_density`,
-`density_fn(p: vec3f, time: f32, data) -> f32`, por `FogVolume`). A consulta da estrutura de raios
+`density_fn(p: WorldPoint, time: f32, data) -> f32`, por `FogVolume`; `p` é a posição do mundo em duas partes:
+`world_point_value(p)` dá a posição em f32 e `world_lattice(p, escala, deslocamento)` a célula exata de uma rede longe
+da origem). A consulta da estrutura de raios
 (`ray_scene_hit`, `ray_scene_occluded`) é um módulo comum: ver [Estrutura de raios](./raytracing.md).
 
 ## Fora desta versão

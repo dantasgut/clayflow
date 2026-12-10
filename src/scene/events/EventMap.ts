@@ -78,6 +78,12 @@ export interface FrameDatumMissingPayload {
     readonly datum: FrameDatum;
 }
 
+/** Payload de `viewAdded`, `viewRemoved` e `viewResized` (spec 044, US6): a vista (não a principal) pela chave. */
+export interface ViewPayload {
+    /** A chave da vista (`ViewDeclaration.key`). */
+    readonly view: string;
+}
+
 /** Payload de `poolCreated`: a C2 criou o pool `poolKey` (primeiro recurso com o schema/algoritmo). */
 export interface PoolCreatedPayload {
     /** Chave do pool criado. */
@@ -512,6 +518,12 @@ export interface EventMap {
     frameDatumMissing: FrameDatumMissingPayload;
     /** A C2 criou um pool — registros de Flow com esse `bodyType` são instanciados. */
     poolCreated: PoolCreatedPayload;
+    /** Uma vista entrou na cena e as cópias dela estão alocadas — os registros `perView` ganham a instância dela. */
+    viewAdded: ViewPayload;
+    /** Uma vista saiu da cena — as instâncias dela são descartadas e as cópias, liberadas. */
+    viewRemoved: ViewPayload;
+    /** O alvo de uma vista mudou de tamanho e as cópias que o seguem foram recriadas. */
+    viewResized: ViewPayload;
     /** Pool teve buffer realocado (capacity 2× growth) — flows invalidam bindings. */
     poolReallocated: PoolReallocatedEvent;
     /** A C2 recriou um bind group de um pipeline de Flow porque uma fonte foi recriada. */

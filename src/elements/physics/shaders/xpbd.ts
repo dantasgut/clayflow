@@ -1,9 +1,10 @@
+import xpbdRebaseSource from '../../gpu/wgsl/kernels/xpbd_rebase.wgsl?raw';
 import { poolLive } from '../../gpu/compute/shaders';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { SoftBodyRangeSchema } from '../energy/schemas';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import { colliderSet, xpbd } from '../../gpu/shaders/math';
+import { positionBlock, colliderSet, xpbd } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import predictSource from '../../gpu/wgsl/kernels/predict.wgsl?raw';
 import velocityUpdateSource from '../../gpu/wgsl/kernels/velocity_update.wgsl?raw';
@@ -77,6 +78,7 @@ export const xpbdPredict = wgslModule({
     name: 'xpbd_predict',
     source: predictSource,
     requires: [
+        positionBlock,
         poolLive,
         fieldPointTypes,
         fieldAccelReady,
@@ -130,4 +132,12 @@ export const xpbdDistanceSolve = wgslModule({
         R.ranges,
     ],
     structs: [SoftBodyRangeSchema],
+});
+
+/** A mudança das partículas para a âncora do domínio (spec 044), antes do passo. */
+export const xpbdRebase = wgslModule({
+    name: 'xpbd_rebase',
+    source: xpbdRebaseSource,
+    requires: [positionBlock, WORKGROUP_SIZE.module, xpbdResources.params, xpbdResources.particles],
+    structs: [SimParamsSchema, XPBDSoftSchema],
 });

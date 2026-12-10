@@ -3,8 +3,15 @@ import { FrameTargets } from '../FrameTargets';
 import { renderScene } from '../../flows/__tests__/helpers/renderHarness';
 
 describe('FrameTargets', () => {
-    it('descritores (spec 011, 034): cor HDR rgba16float, movimento rgba16float, máscara reativa r8unorm, luz rgba16float (as três com storage de leitura e escrita quando o device permite) e profundidade depth24plus, do tamanho do canvas (sem MSAA)', () => {
-        expect(new FrameTargets({ samples: 1 }).getDescriptors()).toEqual([
+    it('descritores (spec 011, 034): cor HDR rgba16float, movimento rgba16float, máscara reativa r8unorm, luz rgba16float (as três com storage de leitura e escrita quando o device permite) e profundidade depth32float, do tamanho do canvas (sem MSAA)', () => {
+        // Todos de cada vista (spec 044, US6): a marca sai antes da comparação da forma.
+        const shapes = new FrameTargets({ samples: 1 }).getDescriptors().map((d) => {
+            expect(d.scope).toBe('view');
+            const { scope, ...rest } = d;
+            void scope;
+            return rest;
+        });
+        expect(shapes).toEqual([
             {
                 id: 'color',
                 role: 'texture',
@@ -45,7 +52,7 @@ describe('FrameTargets', () => {
             {
                 id: 'depth',
                 role: 'texture',
-                textureShape: { format: 'depth24plus', sizeFromCanvas: true },
+                textureShape: { format: 'depth32float', sizeFromCanvas: true },
             },
         ]);
     });
@@ -79,7 +86,7 @@ describe('FrameTargets', () => {
         const color = s.scene.resourceSystem.textureOf(targets, 'color')!;
         const depth = s.scene.resourceSystem.textureOf(targets, 'depth')!;
         expect([color.width, color.height, color.format]).toEqual([800, 600, 'rgba16float']);
-        expect([depth.width, depth.height, depth.format]).toEqual([800, 600, 'depth24plus']);
+        expect([depth.width, depth.height, depth.format]).toEqual([800, 600, 'depth32float']);
         expect(s.scene.resourceSystem.textureViewOf(targets, 'color')).toBeDefined();
     });
 

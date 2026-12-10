@@ -1,3 +1,4 @@
+import { declareViewScope } from '../../scene/flows/frameAccess';
 import { Entity } from '../../scene/contracts/Entity';
 import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { Resource } from '../../scene/contracts/Resource';
@@ -51,13 +52,18 @@ export const OVERFLOW_UNIT = 65536;
 
 /**
  * Alvos da cena do quadro (Camada 4): a cor (`color`, HDR em `rgba16float`, lida pelo pós e pela apresentação) e a
- * profundidade (`depth`, `depth24plus`), do tamanho do canvas e recriadas pela C2 quando ele muda. Com MSAA (spec 008,
+ * profundidade (`depth`, `depth32float` invertida: perto 1, longe 0 — spec 044), do tamanho do canvas e recriadas pela C2 quando ele muda. Com MSAA (spec 008,
  * `samples: 4`, o padrão), também a cor multiamostrada (`samples`): os passes da cena desenham nela e resolvem na
  * `color`; a profundidade tem as mesmas amostras. Um por cena, inserido pela aplicação.
  */
 export class FrameTargets extends Entity<FrameTargetsData> implements Resource {
     /** Identidade dos alvos na cena (o World indexa pelo schema da classe); sem dados de GPU próprios. */
     static readonly schema = new StructSchema('FrameTargets', { _unused: FieldType.u32 });
+
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(FrameTargets.schema.name);
+    }
 
     state: ResourceState = ResourceState.Uninitialized;
     /** Amostras por pixel (1 = sem MSAA). */
@@ -73,6 +79,12 @@ export class FrameTargets extends Entity<FrameTargetsData> implements Resource {
     }
 
     getDescriptors(): readonly GPUDescriptor[] {
+        // Os alvos são de cada vista (spec 044, US6): a principal usa estes; cada outra vista, a cópia dela, do tamanho
+        // do alvo dela.
+        return this.targetDescriptors().map((d) => ({ ...d, scope: 'view' as const }));
+    }
+
+    private targetDescriptors(): readonly GPUDescriptor[] {
         const samples = this.samples;
         return [
             {
@@ -136,7 +148,7 @@ export class FrameTargets extends Entity<FrameTargetsData> implements Resource {
                 id: 'depth',
                 role: 'texture',
                 textureShape: {
-                    format: 'depth24plus',
+                    format: 'depth32float',
                     sizeFromCanvas: true,
                     ...(samples > 1 ? { sampleCount: samples } : {}),
                 },

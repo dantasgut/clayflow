@@ -155,7 +155,7 @@ fn emitters_reflected_put(w: u32, r: u32, frame: u32) {
     let s = ray_hit_surface(hit, emitter_points_time(), 0.0);
     let dist = hit.t + radius;
     let area = solid * dist * dist * f32(count) / f32(reflected);
-    ray_wave_put_surface(w, s.index, s.slot, s.sample.world_position, s.sample.normal, s.sample.uv,
+    ray_wave_put_surface(w, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv,
         emitter_points_time(), 0.0, 0.0, s.material, vec4f(area, -1.0 - f32(i), 0.0, 0.0));
     // O lado de onde a luz chega (o que reflete) na etiqueta do registro.
     ray_wave_tag(w, pack2x16snorm(oct_encode(select(-s.sample.normal, s.sample.normal, dot(s.sample.normal, dir) < 0.0))));

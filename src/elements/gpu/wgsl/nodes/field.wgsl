@@ -5,7 +5,7 @@
 // Requer: field_point_types; field_accel (pronto: `field_accel_ready`).
 
 fn node_field_sample(
-    x: vec3f,
+    x: WorldPoint,
     v: vec3f,
     time: f32,
     inv_mass: f32,

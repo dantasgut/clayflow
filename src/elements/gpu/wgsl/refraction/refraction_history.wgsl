@@ -14,10 +14,24 @@ fn refraction_previous_point(hit: vec4f) -> vec3f {
     let record = bitcast<u32>(hit.w);
     if (record == NONE) { return hit.xyz; }
     let slot = renderables[record].transformSlot;
-    let previous = previous_worlds[slot].world;
-    if (previous[3].w == 0.0) { return hit.xyz; }
-    let object = affine_point(world_inverses[slot].inverse, hit.xyz);
-    return (previous * vec4f(object, 1.0)).xyz;
+    let pw = previous_worlds[slot];
+    if (pw.world[3].w == 0.0) { return hit.xyz; }
+    // O objeto parado (a matriz e o bloco iguais aos do quadro anterior) não se moveu: o mesmo ponto, sem conta (spec
+    // 044). A conta de ida e volta pelo objeto deixava um resto de arredondamento — o compilador pode reordenar as
+    // somas — e o resto virava movimento falso: a pedra parada nunca assentava (`refraction` `gems-still`).
+    let w = worlds[slot];
+    if (all(pw.block == w.block) && all(pw.world[0] == w.world[0]) && all(pw.world[1] == w.world[1])
+        && all(pw.world[2] == w.world[2]) && all(pw.world[3] == w.world[3])) { return hit.xyz; }
+    // O ponto (no referencial da câmera de agora) no objeto e o quanto a matriz anterior o leva para longe da de agora:
+    // o deslocamento somado ao ponto.
+    let cam = cameras[active_camera.slot];
+    let object = vec4f(
+        affine_point(inverse_relative(world_inverses[slot].inverse, w.block, cam.block, cam.origin.xyz), hit.xyz),
+        1.0,
+    );
+    let now = (world_relative(w.world, w.block, cam.block, cam.origin.xyz) * object).xyz;
+    let before = (world_relative(pw.world, pw.block, cam.block, cam.origin.xyz) * object).xyz;
+    return hit.xyz + (before - now);
 }
 
 /** Distância entre o ponto mostrado `hit` e o do pixel `q` (o mesmo objeto; senão 0). */

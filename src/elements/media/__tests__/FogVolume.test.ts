@@ -37,7 +37,7 @@ import {
 // recompilar ao mudar valores.
 
 const NOISE =
-    'fn density_fn(p: vec3f, time: f32, data: DensityFnParams) -> f32 { return 0.5 + 0.5 * sin(p.x * data.k + time); }';
+    'fn density_fn(w: WorldPoint, time: f32, data: DensityFnParams) -> f32 { let p = world_point_value(w); return 0.5 + 0.5 * sin(p.x * data.k + time); }';
 
 describe('FogVolume (spec 033, T055)', () => {
     it('valores: forma, densidade constante, albedo, anisotropia, emissão, borda', () => {

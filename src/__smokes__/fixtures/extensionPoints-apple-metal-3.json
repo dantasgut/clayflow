@@ -2,7 +2,7 @@
   "profile": "apple-metal-3",
   "cases": {
     "orbit": {
-      "worlds": "693a78ef"
+      "worlds": "cc95d1ef"
     },
     "fisheye": {
       "perspective": "1a796ecf",
@@ -12,10 +12,10 @@
     "fields": {},
     "builtinFields": {},
     "ring": {
-      "ring": "18815c61"
+      "ring": "55d3e8a1"
     },
     "emitters": {
-      "spiral": "a471ec46"
+      "spiral": "2cda2586"
     },
     "surfaces": {
       "sphere": "62b135d5",
@@ -30,8 +30,8 @@
     },
     "errors": {},
     "rates": {
-      "field": "176507e5",
-      "emit": "dbe82e6f",
+      "field": "11bc2525",
+      "emit": "9c89f5ef",
       "surface": "a4bf2e05"
     }
   }

@@ -20,11 +20,17 @@ function noiseParams(offset: 'vec2f' | 'vec3f') {
     } as const;
 }
 
+/**
+ * A entrada `p` dos nós 3D (spec 044): a posição em duas partes (`WorldPoint`) — a posição de mundo do ponto `material`
+ * dá a célula da rede exata longe da origem; um `vec3f` entra no bloco 0, a conta de sempre.
+ */
+const point = (p: 'vec2f' | 'vec3f'): string => (p === 'vec3f' ? 'WorldPoint' : p);
+
 /** Ruído escalar em [-1, 1] sobre `p` de tipo `vec2f`/`vec3f`, filtrado pela largura `width` (0 = sem filtragem). */
 function lattice(name: string, p: 'vec2f' | 'vec3f'): NodeDefinition {
     return defineNode({
         name: `noise.${name}`,
-        inputs: { p, width: 'f32' },
+        inputs: { p: point(p), width: 'f32' },
         outputs: { value: 'f32' },
         params: { width: { type: 'f32', default: 0 }, ...noiseParams(p), ...period },
         code: nodeNoise,
@@ -38,7 +44,7 @@ function lattice(name: string, p: 'vec2f' | 'vec3f'): NodeDefinition {
  */
 const cellular3 = defineNode({
     name: 'noise.cellular3',
-    inputs: { p: 'vec3f' },
+    inputs: { p: 'WorldPoint' },
     outputs: { f1: 'f32', f2: 'f32', cell: 'f32' },
     params: { ...noiseParams('vec3f'), jitter: { type: 'f32', default: 1 }, ...period },
     code: nodeNoise,
@@ -51,7 +57,7 @@ const cellular3 = defineNode({
  */
 const fbm3 = defineNode({
     name: 'noise.fbm3',
-    inputs: { p: 'vec3f', width: 'f32' },
+    inputs: { p: 'WorldPoint', width: 'f32' },
     outputs: { value: 'f32' },
     params: {
         width: { type: 'f32', default: 0 },

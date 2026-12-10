@@ -1,4 +1,5 @@
-import { colliderSet } from '../../gpu/shaders/math';
+import femRebaseSource from '../../gpu/wgsl/kernels/fem_rebase.wgsl?raw';
+import { positionBlock, colliderSet } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { poolLive } from '../../gpu/compute/shaders';
 import { fieldAccelReady, fieldPointTypes } from './fields';
@@ -50,6 +51,7 @@ export const femPredict = wgslModule({
     name: 'fem_predict',
     source: femPredictSource,
     requires: [
+        positionBlock,
         poolLive,
         fieldPointTypes,
         fieldAccelReady,
@@ -73,4 +75,12 @@ export const femVelocityUpdate = wgslModule({
     name: 'fem_velocity_update',
     source: femVelocityUpdateSource,
     requires: [poolLive, stepClock, WORKGROUP_SIZE.module, R.params, R.nodes, R.live],
+});
+
+/** A mudança das partículas para a âncora do domínio (spec 044), antes do passo. */
+export const femRebase = wgslModule({
+    name: 'fem_rebase',
+    source: femRebaseSource,
+    requires: [positionBlock, WORKGROUP_SIZE.module, femResources.params, femResources.nodes],
+    structs: [FEMSimParamsSchema, XPBDSoftSchema],
 });

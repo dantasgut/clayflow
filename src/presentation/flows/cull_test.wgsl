@@ -8,7 +8,10 @@
 const HZB_LEVELS_MAX: u32 = 16u;
 /** Abaixo deste `w` um canto está no plano da câmera ou atrás (`CULL_NEAR_W`). */
 const CULL_NEAR_W: f32 = 1e-5;
-/** Folga da profundidade no teste de oclusão (`CULL_DEPTH_BIAS`, 2⁻²⁰): a face da própria caixa não a esconde. */
+/**
+ * Folga relativa da profundidade no teste de oclusão (`CULL_DEPTH_BIAS`, 2⁻²⁰): a face da própria caixa não a esconde.
+ * Relativa porque a profundidade invertida em ponto flutuante (spec 044) tem precisão relativa.
+ */
 const CULL_DEPTH_BIAS: f32 = 9.5367431640625e-7;
 
 /** Os lados do nível `k` da hierarquia. */
@@ -27,7 +30,8 @@ fn hzb_level_offset(hzb: vec3u, k: u32) -> u32 {
     return offset;
 }
 
-/** A caixa está toda fora de algum plano do tronco de `vp` (Gribb–Hartmann, profundidade em [0, 1]). */
+/** A caixa está toda fora de algum plano do tronco de `vp` (Gribb–Hartmann, profundidade em [0, 1]; com a perspectiva
+ * invertida e infinita da spec 044, o plano do longe nunca descarta). */
 fn cull_outside(vp: mat4x4f, c: vec3f, e: vec3f) -> bool {
     let r0 = vec4f(vp[0].x, vp[1].x, vp[2].x, vp[3].x);
     let r1 = vec4f(vp[0].y, vp[1].y, vp[2].y, vp[3].y);
@@ -43,7 +47,8 @@ fn cull_outside(vp: mat4x4f, c: vec3f, e: vec3f) -> bool {
 
 /**
  * O retângulo de uma caixa na hierarquia: `test` falso quando ela não pode ser escondida (um canto no plano da câmera
- * ou atrás, ou à frente do plano próximo); senão a profundidade mais perto dela (`near`) e os texels a ler — os 2 × 2
+ * ou atrás, ou à frente do plano próximo); senão a profundidade mais perto dela (`near`, a maior: profundidade invertida,
+ * spec 044) e os texels a ler — os 2 × 2
  * cantos `(x0|x1, y0|y1)` do nível em que o retângulo (aumentado de um texel do nível 0 de cada lado) cabe, a partir da
  * posição `offset` com `width` texels por linha.
  */
@@ -73,7 +78,7 @@ fn hzb_rect(hzb: vec3u, vp: mat4x4f, c: vec3f, e: vec3f) -> HzbRect {
         lo = min(lo, ndc);
         hi = max(hi, ndc);
     }
-    if (lo.z <= 0.0) { return out; }
+    if (hi.z >= 1.0) { return out; }
     // O retângulo em uv (y para baixo: o y mais alto em NDC é o v menor), em texels do nível 0 com a margem.
     let size0 = vec2f(hzb.xy);
     let a = clamp(ndc_to_uv(vec2f(lo.x, hi.y)), vec2f(0.0), vec2f(1.0)) * size0 - 1.0;
@@ -92,7 +97,7 @@ fn hzb_rect(hzb: vec3u, vp: mat4x4f, c: vec3f, e: vec3f) -> HzbRect {
     );
     out.offset = hzb_level_offset(hzb, level);
     out.width = dims.x;
-    out.near = lo.z;
+    out.near = hi.z;
     out.test = true;
     return out;
 }

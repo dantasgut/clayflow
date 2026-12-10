@@ -1,3 +1,4 @@
+import { splitPosition } from '../../../scene/descriptors/blockPosition';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -81,9 +82,14 @@ export class GravityField extends ForceField<GravityFieldData> {
     /** Fonte pontual (spec 009): atração G·M / r² para a posição da fonte; uniforme fica fora do laço. */
     protected fieldRecord(d: Readonly<GravityFieldData>): FieldRecordValues {
         if (d.sourceMode !== 1) return { kind: FieldKind.none, a: [], b: [], s: [] };
+        // A fonte em duas partes (spec 044): o bloco e a parte local, divididos em 64 bits.
+        const local = [0, 0, 0, 0];
+        const block = [0, 0, 0, 0];
+        splitPosition(d.sourcePosition, local, block);
         return {
             kind: FieldKind.gravityPoint,
-            a: [...d.sourcePosition],
+            a: local,
+            block,
             b: [],
             s: [d.gravitationalConstant * d.sourceMass, 1e-4, 0, 0],
         };

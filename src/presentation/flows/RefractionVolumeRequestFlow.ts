@@ -185,7 +185,7 @@ export class RefractionVolumeRequestFlow extends Flow<RefractionVolumeRequestSlo
             topology: 'triangle-list',
             cullMode: 'none',
             colorTargets: [{ format: REFRACTION_REQUEST_FORMAT }],
-            depth: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+            depth: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
             multisample: { count: 1 },
         });
         c.prepare({
@@ -199,7 +199,7 @@ export class RefractionVolumeRequestFlow extends Flow<RefractionVolumeRequestSlo
             cullMode: 'none',
             colorTargets: [{ format: REFRACTION_REQUEST_FORMAT }],
             // A interface mais próxima por pixel: a mesma profundidade do pedido dos transmissivos.
-            depth: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+            depth: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
             multisample: { count: 1 },
         });
     }

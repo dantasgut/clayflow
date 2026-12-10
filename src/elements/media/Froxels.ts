@@ -1,8 +1,9 @@
+import { declareViewScope } from '../../scene/flows/frameAccess';
 import { Entity } from '../../scene/contracts/Entity';
 import type { CompositeFunction } from '../../scene/contracts/ExtensionFunction';
 import type { Resource } from '../../scene/contracts/Resource';
 import { ResourceState } from '../../scene/contracts/ResourceState';
-import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
+import { viewScoped, type GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
@@ -41,6 +42,8 @@ export const FogMediaWordSchema = new StructSchema('FogMediaWord', { value: Fiel
 
 /** Palavra do máximo da distância vista (spec 041, R21: o `atomicMax` da redução da profundidade). */
 export const FroxelReachWordSchema = new StructSchema('FroxelReachWord', { value: FieldType.u32 });
+/** As palavras da redução do alcance que são da tela inteira; depois delas, uma por coluna da grade. */
+export const FROXEL_REACH_WORDS = 4;
 
 /** Dado dos `Froxels`: o uniform (escrito pelo estágio), a capacidade do buffer dos meios e se há névoa na cena. */
 export interface FroxelsData {
@@ -80,6 +83,11 @@ function grow(current: number, needed: number): number {
 export class Froxels extends Entity<FroxelsData> implements Resource {
     /** Parâmetros (uniform). */
     static readonly schema = FroxelsSchema;
+
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(Froxels.schema.name);
+    }
 
     state: ResourceState = ResourceState.Uninitialized;
     /** As funções de densidade dos volumes, na ordem dos índices gravados neles (índice k + 1 → `functions[k]`). */
@@ -153,7 +161,8 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
                 access: 'write-only',
             },
         });
-        return [
+        // Tudo da névoa é de cada vista (spec 044, US6): as grades seguem a câmera, e o alcance e o quadro são dela.
+        return viewScoped([
             // Os parâmetros (spec 042): `params` é o que vem da cena (enviado quando muda); o estágio dos froxels monta
             // na GPU o registro do quadro (`frame`, uma série: o quadro anterior diz se o histórico vale) e o copia para
             // `frameParams`, o uniforme que os shaders leem (`froxels`).
@@ -176,12 +185,20 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
             },
             // Até onde a câmera vê (spec 041, R21), série temporal da 037: no fim do quadro, a maior distância da
             // profundidade da cena (o fundo, infinita) e se o meio contínuo conta no quadro seguinte (`(alcance, decisão
-            // do seguinte, decisão deste, 0)`); a grade do quadro seguinte a lê. A palavra do máximo da redução.
+            // do seguinte, decisão deste, a profundidade mais perto)`, o texel `(0, grade.y)`); a grade do quadro
+            // seguinte a lê. Nos texels `(x, y)` da grade, o alcance de cada coluna (a profundidade da vista mais
+            // longe nela e nas vizinhas): a injeção não refaz as células além dele (spec 044, L14). As palavras da
+            // redução (`reachMax`): 4 da tela e uma por coluna.
             {
                 id: 'reach',
                 role: 'storage-texture',
                 allocation: 'onDemand',
-                textureShape: { format: 'rgba32float', width: 1, height: 1, access: 'write-only' },
+                textureShape: {
+                    format: 'rgba32float',
+                    width: this.rawData.grid[0],
+                    height: this.rawData.grid[1] + 1,
+                    access: 'write-only',
+                },
                 history: { depth: 2 },
             },
             // A decisão do quadro (lida pelo desenho): escrita no começo da grade a partir do alcance.
@@ -204,7 +221,7 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
                 id: 'reachMax',
                 role: 'storage-rw',
                 schema: FroxelReachWordSchema,
-                count: 4,
+                count: FROXEL_REACH_WORDS + this.rawData.grid[0] * this.rawData.grid[1],
                 upload: 'never',
             },
             // Por coluna, a luz que o meio contínuo espalha até o fim da grade sem nenhuma sombra (R21 rodada 16): o que o
@@ -242,7 +259,7 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
                 upload: 'never',
                 history: { depth: 2 },
             },
-        ];
+        ]);
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {

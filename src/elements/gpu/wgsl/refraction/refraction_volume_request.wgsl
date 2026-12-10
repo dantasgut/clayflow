@@ -39,7 +39,7 @@ fn refraction_volume_request_fs(@builtin(position) frag: vec4f) -> RefractionVol
     // A distância até o opaco do pixel, ao longo do raio (a profundidade dele na vista sobre o cosseno com o eixo).
     let ndc = textureLoad(scene_depth, vec2i(frag.xy), 0);
     var t_scene = REFRACTION_VOLUME_FAR;
-    if (ndc < 1.0) {
+    if (ndc > 0.0) {
         let forward = -normalize(cam.inverseView[2].xyz);
         t_scene = view_depth(ndc, cam.projection) / max(dot(ray.dir, forward), 1e-6);
     }

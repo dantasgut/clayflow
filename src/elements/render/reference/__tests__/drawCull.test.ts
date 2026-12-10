@@ -19,16 +19,15 @@ import {
     worldBox,
 } from '../drawCull';
 
-/** Perspectiva do WebGPU (profundidade em [0, 1], olhando para −z), em colunas. */
-function perspective(fovY: number, aspect: number, near: number, far: number): number[] {
+/** A perspectiva da câmera (spec 044: invertida com o longe infinito, olhando para −z), em colunas. */
+function perspective(fovY: number, aspect: number, near: number): number[] {
     const f = 1 / Math.tan(fovY / 2);
-    const a = far / (near - far);
-    return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, a, -1, 0, 0, a * near, 0];
+    return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, 0, -1, 0, 0, near, 0];
 }
 
 /** Câmera em `z = 5` olhando para a origem (a vista é a translação inversa). */
 const VIEW: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -5, 1];
-const VP = mat4Multiply(perspective(Math.PI / 3, 2, 0.1, 100), VIEW);
+const VP = mat4Multiply(perspective(Math.PI / 3, 2, 0.1), VIEW);
 
 /** Profundidade de um alvo `w × h` com um plano de frente em `z` (mundo) cobrindo `[x0, x1] × [y0, y1]`. */
 function wallDepth(
@@ -37,7 +36,7 @@ function wallDepth(
     z: number,
     rect: readonly [number, number, number, number],
 ): Float64Array {
-    const depth = new Float64Array(w * h).fill(1);
+    const depth = new Float64Array(w * h).fill(0);
     const clip = mat4Apply(VP, [0, 0, z, 1]);
     const d = clip[2]! / clip[3]!;
     const project = (x: number, y: number): [number, number] => {
@@ -92,9 +91,9 @@ describe('descarte do desenho pela GPU (spec 034, T060d) — referência', () =>
             for (let x = 0; x < hw; x++) {
                 const [x0, x1] = hzbPixelRange(x, hw, w);
                 const [y0, y1] = hzbPixelRange(y, hh, h);
-                let far = 0;
+                let far = 1;
                 for (let j = y0; j < y1; j++)
-                    for (let i = x0; i < x1; i++) far = Math.max(far, depth[j * w + i]!);
+                    for (let i = x0; i < x1; i++) far = Math.min(far, depth[j * w + i]!);
                 expect(hzb[y * hw + x]).toBe(far);
             }
         for (let k = 1; k < hzbLevels(hw, hh); k++) {
@@ -102,10 +101,10 @@ describe('descarte do desenho pela GPU (spec 034, T060d) — referência', () =>
             const [bw, bh] = hzbLevelSize(k - 1, hw, hh);
             for (let y = 0; y < lh; y++)
                 for (let x = 0; x < lw; x++) {
-                    let far = 0;
+                    let far = 1;
                     for (let j = 2 * y; j < Math.min(bh, 2 * y + 2); j++)
                         for (let i = 2 * x; i < Math.min(bw, 2 * x + 2); i++)
-                            far = Math.max(far, hzb[hzbLevelOffset(k - 1, hw, hh) + j * bw + i]!);
+                            far = Math.min(far, hzb[hzbLevelOffset(k - 1, hw, hh) + j * bw + i]!);
                     expect(hzb[hzbLevelOffset(k, hw, hh) + y * lw + x]).toBe(far);
                 }
         }
@@ -114,7 +113,7 @@ describe('descarte do desenho pela GPU (spec 034, T060d) — referência', () =>
     it('texel que cobre pixels demais fica longe (nunca esconde)', () => {
         const pixels = HZB_SPAN_MAX * 4 + 1;
         const hzb = buildHzb(new Float64Array(pixels).fill(0.2), pixels, 1, 2, 1);
-        expect(hzb[0]).toBe(1);
+        expect(hzb[0]).toBe(0);
     });
 
     it('a caixa em mundo contém os cantos transformados', () => {
@@ -138,12 +137,13 @@ describe('descarte do desenho pela GPU (spec 034, T060d) — referência', () =>
         for (let k = 0; k < 3; k++) expect(box.extent[k]).toBeCloseTo(max[k]!, 12);
     });
 
-    it('o tronco: dentro, atrás da câmera, longe e de lado', () => {
+    it('o tronco: dentro, atrás da câmera, longe (o longe é infinito: fica) e de lado', () => {
         const planes = frustumPlanes(VP);
         const one: Vec3 = [0.5, 0.5, 0.5];
         expect(outsideFrustum(planes, [0, 0, 0], one)).toBe(false);
         expect(outsideFrustum(planes, [0, 0, 10], one)).toBe(true);
-        expect(outsideFrustum(planes, [0, 0, -200], one)).toBe(true);
+        // Spec 044: a perspectiva invertida tem o longe no infinito; o que está longe não sai do tronco.
+        expect(outsideFrustum(planes, [0, 0, -1e6], one)).toBe(false);
         expect(outsideFrustum(planes, [40, 0, 0], one)).toBe(true);
         expect(outsideFrustum(planes, [0, -40, 0], one)).toBe(true);
         // Cruzando o lado: dentro.

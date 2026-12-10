@@ -531,7 +531,10 @@ async function partD(failures: string[]): Promise<void> {
 /** Buffers do grafo criados no núcleo (`graph:<entidade>:<revisão>:<chave>`), pela chave. */
 type GraphBuffers = Map<string, { readonly byteSize: number }>;
 
-/** Envolve o núcleo: guarda os buffers do grafo, conta leituras de volta e passes `set.*` gravados. */
+/**
+ * Envolve o núcleo: guarda os buffers do grafo, conta leituras de volta (fora a medida periódica do desenho) e passes
+ * `set.*` gravados.
+ */
 function instrument(app: Application): {
     readonly buffers: GraphBuffers;
     readonly readbacks: () => number;
@@ -556,19 +559,34 @@ function instrument(app: Application): {
             buffers.set(d.split(':').slice(3, -1).join(':'), out as { byteSize: number });
         return out;
     };
+    // A medida periódica do desenho não é do grafo: com o descarte por oclusão ligado, o `ForwardFlow` lê de volta as
+    // contagens dele (`forward_cull_stats`, 32 bytes) para decidir se as listas da GPU se pagam — numa cena de um objeto
+    // só, a cada ~520 quadros (`CULL_DIRECT` + `CULL_SETTLE`). A janela parada de 120 quadros caía sobre essa leitura
+    // numa rodada a cada quatro. As leituras cujas cópias vêm só desse registro ficam fora da contagem.
+    const stagingSources = new Map<unknown, boolean>();
     core.readback = (s: unknown): Promise<ArrayBuffer> => {
-        readbacks++;
+        if (stagingSources.get(s) !== true) readbacks++;
+        stagingSources.delete(s);
         return readback(s);
     };
     core.record = (label: unknown, body?: unknown): void => {
         const wrap =
             (fn: (frame: { compute: (...a: unknown[]) => void }) => void) =>
-            (frame: { compute: (...a: unknown[]) => void }) => {
+            (frame: { compute: (...a: unknown[]) => void; copy?: (...a: unknown[]) => void }) => {
                 const compute = frame.compute.bind(frame);
                 frame.compute = (...a: unknown[]) => {
                     if (typeof a[0] === 'string' && a[0].startsWith('set.')) setPasses++;
                     compute(...a);
                 };
+                if (frame.copy !== undefined) {
+                    const copy = frame.copy.bind(frame);
+                    frame.copy = (...a: unknown[]) => {
+                        const from = (a[0] as { discriminator?: string }).discriminator ?? '';
+                        const measure = from.startsWith('forward_cull_stats:');
+                        stagingSources.set(a[1], (stagingSources.get(a[1]) ?? true) && measure);
+                        copy(...a);
+                    };
+                }
                 fn(frame);
             };
         if (typeof label === 'function') record(wrap(label as never));
@@ -1193,6 +1211,8 @@ async function runNodeCase(app: Application, c: NodeCase, index: number): Promis
     // Tipos de cada porta, campo a campo (struct de entrada, spec 011: `Closure`, construído no kernel).
     const fieldsOf = (type: string): string[] => {
         if (type in LANES) return [type];
+        // A posição em duas partes (spec 044): a amostra é um `vec3f`, entregue no bloco 0 (`world_point_of`).
+        if (type === 'WorldPoint') return ['vec3f'];
         const fields = structOf(def.code, type);
         if (fields === undefined) throw new Error(`(f) ${c.node}: struct '${type}' não achado`);
         return fields.map(([, t]) => t);
@@ -1241,6 +1261,7 @@ async function runNodeCase(app: Application, c: NodeCase, index: number): Promis
             offset += LANES[ft]!.slots;
             return e;
         });
+        if (type === 'WorldPoint') return `world_point_of(${reads[0]!})`;
         return type in LANES ? reads[0]! : `${type}(${reads.join(', ')})`;
     });
     const module = wgslModule({

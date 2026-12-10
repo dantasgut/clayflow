@@ -341,6 +341,7 @@ export class ParametricSurface extends Geometry<ParametricSurfaceData> {
         if (
             old?.kind === view.kind
             && old.source === view.source
+            && old.index === view.index
             && old.error === view.error
             && old.segment === view.segment
         )

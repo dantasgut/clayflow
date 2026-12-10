@@ -4,8 +4,12 @@
 
 /** A amostra de superfície do registro `h` (a geometria diferencial fica zerada nos acertos dos raios). */
 fn ray_wave_sample(h: RayWaveHit) -> SurfaceSample {
-    return SurfaceSample(h.position, h.normal, h.uv, h.time, vec3f(0.0), vec4f(0.0), vec3f(0.0), h.width,
-        vec2f(h.duv, 0.0), vec2f(0.0, h.duv), vec3f(0.0), vec3f(0.0), h.position, vec3f(0.0), vec3f(0.0));
+    // A posição de mundo absoluta para o material; a do quadro, a que a onda guarda (spec 044).
+    let reference = frame_reference[0];
+    let world = h.position + block_absolute(reference.block.xyz, reference.origin.xyz);
+    return SurfaceSample(world, h.normal, h.uv, h.time, vec3f(0.0), vec4f(0.0), vec3f(0.0), h.width,
+        vec2f(h.duv, 0.0), vec2f(0.0, h.duv), vec3f(0.0), vec3f(0.0), world, vec3f(0.0), vec3f(0.0), h.position,
+        WorldPoint(reference.block.xyz, reference.origin.xyz + h.position));
 }
 
 /** As constantes do `StandardMaterial` do registro `h`. */

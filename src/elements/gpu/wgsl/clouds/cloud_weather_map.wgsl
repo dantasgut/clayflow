@@ -38,7 +38,8 @@ fn cloud_weather_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     let center = cloud_weather_center_now();
     let xz = center + ((vec2f(g) + 0.5) / vec2f(size) - 0.5) * clouds.weatherMap.z;
     let time = clouds.coverageMap.w;
-    let d = cloud_pressure_stencil(xz - clouds.coverageOffset.xy, time, clouds.weatherMap.w, clouds.weatherFlags.y);
+    // A pressão mora no referencial do vento de condução: o ponto (referencial das nuvens) mais a câmera nele.
+    let d = cloud_pressure_stencil(xz + clouds.coverageMap.xy, time, clouds.weatherMap.w, clouds.weatherFlags.y);
     let q = clouds.weather;
     let balanced = cloud_balanced_wind(d, q.x, q.y);
     let wind = clouds.wind.zw + vec2f(balanced.x, -balanced.y);

@@ -82,11 +82,12 @@ fn dc_hzb_at(current: bool, i: u32) -> f32 {
 fn dc_occluded(vp: mat4x4f, c: vec3f, e: vec3f, current: bool) -> bool {
     let r = hzb_rect(dc.hzb.xyz, vp, c, e);
     if (!r.test) { return false; }
-    let far = max(
-        max(dc_hzb_at(current, r.offset + r.y.x * r.width + r.x.x), dc_hzb_at(current, r.offset + r.y.x * r.width + r.x.y)),
-        max(dc_hzb_at(current, r.offset + r.y.y * r.width + r.x.x), dc_hzb_at(current, r.offset + r.y.y * r.width + r.x.y)),
+    let far = min(
+        min(dc_hzb_at(current, r.offset + r.y.x * r.width + r.x.x), dc_hzb_at(current, r.offset + r.y.x * r.width + r.x.y)),
+        min(dc_hzb_at(current, r.offset + r.y.y * r.width + r.x.x), dc_hzb_at(current, r.offset + r.y.y * r.width + r.x.y)),
     );
-    return r.near > far + CULL_DEPTH_BIAS;
+    // Profundidade invertida (spec 044): o mais longe é o menor; escondida se o ponto mais perto dela está mais longe.
+    return r.near < far * (1.0 - CULL_DEPTH_BIAS);
 }
 
 /** A caixa da instância na posição `s` (centro e meia-extensão) e se o grupo dela descarta. */
@@ -105,7 +106,11 @@ fn dc_instance(s: u32, g: u32) -> DcInstance {
     // A caixa vazia: a geometria ainda sem vértices (ou o kernel dela ainda não rodou) desenha.
     if (any(lo > hi)) { return out; }
     let r = renderables[instances[s].renderable];
-    let box = dc_world_box(worlds[r.transformSlot].world, lo, hi);
+    let w = worlds[r.transformSlot];
+    // A caixa no referencial da câmera (spec 044), o da vista-projeção (só os campos da câmera).
+    let model = world_relative(w.world, w.block, cameras[active_camera.slot].block,
+        cameras[active_camera.slot].origin.xyz);
+    let box = dc_world_box(model, lo, hi);
     out.center = box[0];
     out.extent = box[1];
     out.cull = true;
@@ -394,9 +399,9 @@ fn dc_hzb_tile(lid: vec2u, wid: vec2u, far: f32) {
         if (inside) {
             let o = 2u * lid.y * 16u + 2u * lid.x;
             if ((k & 1u) == 1u) {
-                v = max(max(dc_tile_a[o], dc_tile_a[o + 1u]), max(dc_tile_a[o + 16u], dc_tile_a[o + 17u]));
+                v = min(min(dc_tile_a[o], dc_tile_a[o + 1u]), min(dc_tile_a[o + 16u], dc_tile_a[o + 17u]));
             } else {
-                v = max(max(dc_tile_b[o], dc_tile_b[o + 1u]), max(dc_tile_b[o + 16u], dc_tile_b[o + 17u]));
+                v = min(min(dc_tile_b[o], dc_tile_b[o + 1u]), min(dc_tile_b[o + 16u], dc_tile_b[o + 17u]));
             }
         }
         workgroupBarrier();
@@ -419,12 +424,12 @@ fn dc_hzb_top_main(@builtin(local_invocation_index) lid: u32) {
         for (var i = lid; i < dims.x * dims.y; i += 256u) {
             let x = i % dims.x;
             let y = i / dims.x;
-            var far = 0.0;
+            var far = 1.0;
             for (var dy = 0u; dy < 2u; dy++) {
                 for (var dx = 0u; dx < 2u; dx++) {
                     let sx = min(below.x - 1u, 2u * x + dx);
                     let sy = min(below.y - 1u, 2u * y + dy);
-                    far = max(far, dc_hzb[o + sy * below.x + sx]);
+                    far = min(far, dc_hzb[o + sy * below.x + sx]);
                 }
             }
             dc_hzb[hzb_level_offset(dc.hzb.xyz, k) + i] = far;

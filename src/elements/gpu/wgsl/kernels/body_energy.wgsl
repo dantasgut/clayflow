@@ -17,7 +17,8 @@ fn body_energy_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
         let wc = quat_rotate_vec_inv(b.rot, b.omega.xyz);
         let inertia = select(vec3f(0.0), 1.0 / b.I_inv.xyz, b.I_inv.xyz > vec3f(0.0));
         kinetic = 0.5 * m * dot(b.vel.xyz, b.vel.xyz) + 0.5 * dot(inertia * wc, wc);
-        potential = -m * dot(energy_meter.gravity.xyz, b.pos.xyz);
+        // A altura pela posição em duas partes (spec 044): o bloco e a parte local, somados em f32.
+        potential = -m * (dot(energy_meter.gravity.xyz, vec3f(b.block.xyz) * BLOCK_SIZE) + dot(energy_meter.gravity.xyz, b.pos.xyz));
     }
     let e = kinetic + potential;
     var power = 0.0;

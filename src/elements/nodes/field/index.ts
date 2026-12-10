@@ -10,7 +10,7 @@ import { nodeField } from '../shaders';
  */
 const sample = defineNode({
     name: 'field.sample',
-    inputs: { x: 'vec3f', v: 'vec3f', time: 'f32' },
+    inputs: { x: 'WorldPoint', v: 'vec3f', time: 'f32' },
     outputs: { value: 'vec3f' },
     defaults: { v: 'vec3f(0.0)', time: '0.0' },
     params: {

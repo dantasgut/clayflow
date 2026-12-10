@@ -48,6 +48,7 @@ import {
     pbfVorticity,
     pbfXsph,
     pbfResources,
+    pbfRebase,
 } from '../shaders/pbf';
 import { FLUID_BOUNDARY_POLY6 } from '../../gpu/shaders/math';
 import { PBFSchema } from '../bodies/schemas/PBFSchema';
@@ -209,6 +210,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
             entryPoints: [entry],
         });
         this.pipelines = [
+            compute('pbf_rebase', pbfRebase, 'pbf_rebase_main'),
             compute('pbf_predict', pbfPredict, 'pbf_predict_main'),
             {
                 ...compute('pbf_boundary', pbfBoundary, 'pbf_boundary_main'),
@@ -302,6 +304,11 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
             k.bindTo(pass.bind, { draw: offset });
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         };
+        // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
+        const rebase = p('pbf_rebase');
+        frame.compute('PBFFlow.rebase', (pass) =>
+            run(pass, rebase, [this.params.offset(0)], 'PBFFlow.rebase'),
+        );
         for (let i = 0; i < this.iterations; i++) {
             const offset = [this.params.offset(i)];
             // A vizinhança acompanha cada iteração (as posições mudam entre elas).
@@ -441,6 +448,8 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                 wet_neighbors: physics.contactAngle < 90 ? ParticlePhysics.WET_NEIGHBORS : 0,
                 wet_pinning: pinning,
                 collision_radius: physics.particleSpacing / 2,
+                // A âncora do domínio (spec 044): as posições, o domínio e a grade são locais a ela.
+                anchor: [...physics.anchor, 0],
                 bound_min: physics.domainMin,
                 bound_max: physics.domainMax,
                 open_bounds: physics.openBounds ? 1 : 0,

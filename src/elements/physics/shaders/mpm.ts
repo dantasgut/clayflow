@@ -1,10 +1,18 @@
+import mpmRebaseSource from '../../gpu/wgsl/kernels/mpm_rebase.wgsl?raw';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import { colliderSet, fluidBounds, mat, mpmMaterial, mpmWeights } from '../../gpu/shaders/math';
+import {
+    positionBlock,
+    colliderSet,
+    fluidBounds,
+    mat,
+    mpmMaterial,
+    mpmWeights,
+} from '../../gpu/shaders/math';
 import mpmClearGridSource from '../../gpu/wgsl/kernels/mpm_clear_grid.wgsl?raw';
 import mpmP2GSource from '../../gpu/wgsl/kernels/mpm_p2g.wgsl?raw';
 import mpmGridUpdateSource from '../../gpu/wgsl/kernels/mpm_grid_update.wgsl?raw';
@@ -91,6 +99,7 @@ export const mpmGridUpdate = wgslModule({
     name: 'mpm_grid_update',
     source: mpmGridUpdateSource,
     requires: [
+        positionBlock,
         WORKGROUP_SIZE.module,
         colliderSet,
         mpmMaterial,
@@ -138,5 +147,13 @@ export const mpmParticleCollision = wgslModule({
         R.particles,
         R.live,
     ],
+    structs: [MPMSimParamsSchema, MPMFluidSchema],
+});
+
+/** A mudança das partículas para a âncora do domínio (spec 044), antes do passo. */
+export const mpmRebase = wgslModule({
+    name: 'mpm_rebase',
+    source: mpmRebaseSource,
+    requires: [positionBlock, WORKGROUP_SIZE.module, mpmResources.params, mpmResources.particles],
     structs: [MPMSimParamsSchema, MPMFluidSchema],
 });

@@ -82,6 +82,28 @@ export const cameraMatricesWriteResource = poolArenaWriter({
     schema: Camera.matricesSchema,
 });
 
+/** As matrizes das câmeras no referencial absoluto (pool `CameraAbsolute`, arena da GPU; spec 044), escrita. */
+export const cameraAbsoluteWriteResource = poolArenaWriter({
+    name: 'camera_absolute',
+    pool: Camera.absoluteSchema.name,
+    schema: Camera.absoluteSchema,
+});
+
+/** O referencial do quadro (pool `FrameReference`, arena da GPU; spec 044), leitura: `frame_reference[0]`. */
+export const frameReferenceResource = poolArenaReader({
+    name: 'frame_reference',
+    pool: Camera.frameReferenceSchema.name,
+    schema: Camera.frameReferenceSchema,
+    arena: 'gpu',
+});
+
+/** O referencial do quadro, escrita (o estágio da câmera). */
+export const frameReferenceWriteResource = poolArenaWriter({
+    name: 'frame_reference',
+    pool: Camera.frameReferenceSchema.name,
+    schema: Camera.frameReferenceSchema,
+});
+
 /** Matrizes das câmeras (pool `CameraMatrices`, arena da GPU), leitura no desenho. */
 export const camerasResource = poolArenaReader({
     name: 'cameras',
@@ -114,9 +136,27 @@ export const timeResource = wgslResource({
     provider: { consumer: Time.schema.name },
 });
 
-/** Luzes (pool `Light`), leitura. */
+/**
+ * As luzes do quadro (pool `LightFrame`, arena da GPU), leitura: a posição já no referencial da câmera (spec 044),
+ * escrita pelo estado das luzes. É o que quem ilumina lê.
+ */
 export const lightsResource = poolArenaReader({
     name: 'lights',
+    pool: Light.frameSchema.name,
+    schema: Light.frameSchema,
+    arena: 'gpu',
+});
+
+/** As luzes do quadro, escrita (só o estado das luzes). */
+export const lightsWriteResource = poolArenaWriter({
+    name: 'lights',
+    pool: Light.frameSchema.name,
+    schema: Light.frameSchema,
+});
+
+/** O dado das luzes da aplicação (pool `Light`, arena da CPU; no WGSL `LightSource`), leitura: só o estado das luzes. */
+export const lightSourcesResource = poolArenaReader({
+    name: 'light_sources',
     pool: Light.schema.name,
     schema: Light.schema,
 });

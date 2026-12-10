@@ -1,4 +1,7 @@
-import { WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import {
+    NONE,
+    WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE,
+} from '../../../scene/shaders/engineConstants';
 import type { Frame } from '../../../scene/contracts/gpu';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -23,6 +26,7 @@ import { Light } from '../Light';
 import { LightViewAtlas } from '../LightViewAtlas';
 import { ShadowMap } from '../ShadowMap';
 import { TemporalAntialiasing } from '../TemporalAntialiasing';
+import { targetViews } from '../View';
 import {
     ShadowMatrixInstanceSchema,
     ShadowMatrixParamsSchema,
@@ -98,6 +102,8 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
     /** O core só para consultas (o tamanho do canvas). */
     private readonly core: FlowContext['core'];
     private count = 0;
+    /** As vistas do quadro (um referencial por luz e por vista). */
+    private views = 1;
     /** Os parâmetros esperam escrita: só os eventos os marcam (a lista, a câmera, a tela, o antisserrilhado). */
     private paramsDirty = true;
     /** A continuidade da série escrita nos parâmetros (a fatia anterior gravada no quadro imediatamente anterior). */
@@ -105,8 +111,8 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
     /** Há câmera ativa (o pipeline com a câmera, quando pronto) e ele já foi pedido. */
     private hasCamera = false;
     private cameraPrepared = false;
-    /** O cancelamento da escuta do antisserrilhado da cena. */
-    private readonly offAntialiasing: () => void;
+    /** O cancelamento das escutas (o antisserrilhado da cena, a entrada e a saída das vistas). */
+    private readonly offs: (() => void)[];
 
     constructor(ctx: FlowContext) {
         super();
@@ -146,9 +152,17 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
             work: slot.work(() => work),
         };
         // O antisserrilhado da cena foi enviado (o modo ou a sequência mudou): os parâmetros são reescritos.
-        this.offAntialiasing = ctx.events.on('resourceReady', (e) => {
-            if (e.payload.resource instanceof TemporalAntialiasing) this.paramsDirty = true;
-        });
+        const dirty = (): void => {
+            this.paramsDirty = true;
+        };
+        this.offs = [
+            ctx.events.on('resourceReady', (e) => {
+                if (e.payload.resource instanceof TemporalAntialiasing) this.paramsDirty = true;
+            }),
+            // As vistas do quadro mudaram: as câmeras delas nos parâmetros.
+            ctx.events.on('viewAdded', dirty),
+            ctx.events.on('viewRemoved', dirty),
+        ];
         const changed = {
             to: 'idle' as const,
             run: (): void => {
@@ -181,9 +195,9 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
         };
     }
 
-    /** Solta a escuta do antisserrilhado. */
+    /** Solta as escutas. */
     override dispose(): void {
-        this.offAntialiasing();
+        for (const off of this.offs) off();
         super.dispose();
     }
 
@@ -196,7 +210,7 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
         frame.compute('ShadowMatrixFlow', (pass) => {
             pass.bind.setPipeline(p.spec);
             p.bindTo(pass.bind);
-            pass.dispatch.invocations(this.count, WORKGROUP_SIZE);
+            pass.dispatch.invocations(this.count * this.views, WORKGROUP_SIZE);
         });
         bound.slots.matrices.written();
     }
@@ -222,6 +236,16 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
         }
         const aa = ctx.bound.slots.antialiasing?.resource as TemporalAntialiasing | undefined;
         this.writtenContinuous = ctx.bound.slots.matrices.age(1) === 1;
+        // A câmera de cada vista com alvo, pelo índice da vista (o 0 é a ativa); sem a câmera no pool, a vista fica sem
+        // referencial e o estágio volta aqui quando o pool mudar.
+        const cameras = new Array<number>(16).fill(NONE.value);
+        const targets = targetViews(this.world);
+        this.views = Math.min(1 + targets.length, 16);
+        targets.slice(0, 15).forEach((view, k) => {
+            const id = this.world.entityIdOfResource(view.camera!);
+            const at = id === undefined ? undefined : ctx.bound.slots.cameras?.slotOf(id);
+            if (at !== undefined) cameras[k + 1] = at;
+        });
         this.resources.writeNow(
             this.work,
             'shadow_matrix_params',
@@ -231,6 +255,11 @@ export class ShadowMatrixFlow extends Flow<ShadowMatrixSlots, 'idle'> {
                 sequence: aa?.jitters === true ? Math.max(1, aa.data.sequence) : 0,
                 canvas_height: this.core.canvasSize()?.height ?? 1,
                 continuous: this.writtenContinuous ? 1 : 0,
+                views: this.views,
+                cameras0: cameras.slice(0, 4),
+                cameras1: cameras.slice(4, 8),
+                cameras2: cameras.slice(8, 12),
+                cameras3: cameras.slice(12, 16),
             }),
         );
     }

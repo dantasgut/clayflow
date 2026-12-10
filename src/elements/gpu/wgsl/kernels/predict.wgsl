@@ -23,7 +23,8 @@ fn predict_main(
     let dt = time_substep_dt(params.substeps);
     var vel = particles[i].vel.xyz + params.gravity * dt;
     let body = FieldBody(inv_mass, params.field_density, 0.0, 0.0);
-    let field = field_accel(particles[i].pos.xyz, particles[i].vel.xyz, time_substep(params.iteration, params.substeps), body);
+    // Os campos de força no mundo (spec 044): a posição absoluta pela âncora do domínio.
+    let field = field_accel(WorldPoint(params.anchor.xyz, particles[i].pos.xyz), particles[i].vel.xyz, time_substep(params.iteration, params.substeps), body);
     if (any(field != vec3f(0.0))) { vel += field * dt; }
 
     // 2. Predição de posição (replica SoftBodyPredictStage)

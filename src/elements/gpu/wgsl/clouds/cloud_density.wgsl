@@ -23,17 +23,16 @@ fn cloud_weather_on() -> bool {
  * cobertura e do tipo com o topo do tempo bom (`clouds.weatherMap.x`; 1 sem o tempo) — e sem bigorna. Uma leitura.
  */
 fn cloud_coverage_at(xz: vec2f) -> vec4f {
-    let w = xz - clouds.coverageOffset.xy;
-    let k = cloud_coverage_level(w);
+    let k = cloud_coverage_level(xz);
     if (k >= cloud_coverage_levels()) {
         return vec4f(
-            cloud_coverage_field(w, clouds.layer.x, clouds.layer.y),
-            cloud_type_field(w, clouds.layer.y),
+            cloud_coverage_field(xz, clouds.layer.x, clouds.layer.y),
+            cloud_type_field(xz, clouds.layer.y),
             select(1.0, 0.0, cloud_weather_on()),
             clouds.weatherMap.x,
         );
     }
-    return textureSampleLevel(cloud_coverage_tex, cloud_noise_sampler, cloud_coverage_uv(w, k), k, 0.0);
+    return textureSampleLevel(cloud_coverage_tex, cloud_noise_sampler, cloud_coverage_uv(xz, k), k, 0.0);
 }
 
 /**

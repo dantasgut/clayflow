@@ -1,5 +1,5 @@
-// A grade do volume de τ até o sol perto da câmera (spec 041, T074): nós no referencial das nuvens (o plano a partir do
-// deslocamento do vento `clouds.coverageOffset.xy`; a altura da base ao topo da casca em `CLOUD_SUN_VOLUME_PAGES.y ·
+// A grade do volume de τ até o sol perto da câmera (spec 041, T074): nós no referencial do vento (a câmera nele em duas
+// partes, spec 044: a célula do nível 0 `clouds.windCell.zw` e o resto `clouds.windRest.zw`; a altura da base ao topo da casca em `CLOUD_SUN_VOLUME_PAGES.y ·
 // CLOUD_SUN_VOLUME_PAGE` células), em `CLOUD_SUN_VOLUME_LEVELS` níveis — o nível `k` com células de `clouds.sunVolume.x ·
 // 2^k` m no plano e a janela de `CLOUD_SUN_VOLUME_PAGES` páginas de `CLOUD_SUN_VOLUME_PAGE³` células em volta da câmera;
 // no plano, o endereço toroidal: a página global `g` mora no lugar físico `g mod páginas`, e a janela que anda com a
@@ -87,10 +87,22 @@ fn cloud_sun_volume_global(k: u32, p: vec3u) -> vec3i {
     );
 }
 
+/** A célula global (x, z) do nível `k` que contém a câmera: a do nível 0 (`clouds.windCell.zw`) deslocada `k` bits. */
+fn cloud_sun_volume_camera_cell(k: u32) -> vec2i {
+    return clouds.windCell.zw >> vec2u(k);
+}
+
+/** A câmera (m) dentro da célula dela no nível `k`: as células do nível 0 abaixo dela mais o resto (`clouds.windRest.zw`). */
+fn cloud_sun_volume_camera_rest(k: u32) -> vec2f {
+    return vec2f(clouds.windCell.zw & vec2i((1i << k) - 1i)) * clouds.sunVolume.x + clouds.windRest.zw;
+}
+
 /** O ponto de mundo do nó global `n` do nível `k` (a altura pela sagita, como a grade do cache de espalhamento). */
 fn cloud_sun_volume_node(k: u32, n: vec3i) -> vec3f {
-    let xz = clouds.coverageOffset.xy + vec2f(f32(n.x), f32(n.z)) * cloud_sun_volume_cell(k);
+    // No referencial das nuvens (spec 044): o nó contado da célula da câmera (inteiro, pequeno) menos o resto dela.
+    let xz = vec2f(n.xz - cloud_sun_volume_camera_cell(k)) * cloud_sun_volume_cell(k) - cloud_sun_volume_camera_rest(k);
     let alt = clouds.shell.y + f32(n.y) * cloud_sun_volume_spacing();
+    // A sagita pela distância horizontal ao centro do planeta (debaixo da câmera, spec 044).
     let y = alt - dot(xz, xz) / (2.0 * (clouds.shell.x + alt));
     return vec3f(xz.x, y, xz.y);
 }

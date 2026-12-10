@@ -1,5 +1,5 @@
-// Nuvens volumétricas (spec 041): a casca entre a base e o topo da camada sobre o planeta do `Sky` (centro em
-// (0, −R, 0), R = raio do chão da cena em metros), a altitude e a fração de altura de um ponto, o remapeamento e o
+// Nuvens volumétricas (spec 041): a casca entre a base e o topo da camada sobre o planeta do `Sky` (o centro debaixo da
+// câmera, a R do chão — spec 044, como no céu; R = raio do chão da cena em metros), a altitude e a fração de altura de um ponto, o remapeamento e o
 // perfil de altura por tipo (R5). Espelho de `elements/media/clouds/reference/cloudModel.ts`.
 // Requer: clouds.
 
@@ -11,10 +11,17 @@ fn cloud_remap(v: f32, l0: f32, h0: f32, l1: f32, h1: f32) -> f32 {
     return l1 + (v - l0) * (h1 - l1) / (h0 - l0);
 }
 
+/**
+ * O ponto `p` do referencial das nuvens (a câmera no centro na horizontal, spec 044) a partir do centro do planeta, que
+ * fica debaixo da câmera, a `R` do chão: a casca e o horizonte são os mesmos a qualquer distância da origem do mundo.
+ */
+fn cloud_planet(p: vec3f) -> vec3f {
+    return vec3f(p.x, p.y + clouds.shell.x, p.z);
+}
+
 /** Altitude (m acima do chão da cena) do ponto `p`. */
 fn cloud_altitude(p: vec3f) -> f32 {
-    let r = clouds.shell.x;
-    return length(vec3f(p.x, p.y + r, p.z)) - r;
+    return length(cloud_planet(p)) - clouds.shell.x;
 }
 
 /**
@@ -33,7 +40,7 @@ fn cloud_height_fraction(p: vec3f) -> f32 {
 
 /** Interseção com a esfera de raio `radius` (m do centro do planeta): (t0, t1), ou (1, −1) sem interseção. */
 fn cloud_sphere(o: vec3f, d: vec3f, radius: f32) -> vec2f {
-    let oc = vec3f(o.x, o.y + clouds.shell.x, o.z);
+    let oc = cloud_planet(o);
     let b = dot(oc, d);
     let c = dot(oc, oc) - radius * radius;
     let disc = b * b - c;

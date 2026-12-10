@@ -20,6 +20,8 @@
 // taa_history_distance, taa_history_light, taa_depth, taa_motion, taa_reactive, src_smp.
 
 const TAA_ACCUMULATE: u32 = 3u;
+/** A distância do fundo (m): o longe da projeção é infinito (spec 044); o histórico guarda esta, além de qualquer cena. */
+const TAA_BACKGROUND_DISTANCE: f32 = 1.0e9;
 /**
  * Peso mínimo do quadro novo no modo temporal: parado, 256 quadros de memória (quatro voltas da sequência de 64
  * posições da amostra; a média de n quadros até lá); em movimento, ≈ 10 (responde rápido ao que muda). Com 64, cada
@@ -28,6 +30,15 @@ const TAA_ACCUMULATE: u32 = 3u;
  */
 const TAA_MIN_ALPHA_STILL: f32 = 1.0 / 256.0;
 const TAA_MIN_ALPHA_MOVING: f32 = 0.25;
+/**
+ * Onde só a luz mudou (a marca reativa da refração entre ¼ e 0,45: nada andou na tela, e cada pixel tem uma amostra
+ * nova por quadro): o peso mínimo do quadro novo e a largura da caixa do recorte. O histórico de ~8 quadros é o tempo
+ * em que o padrão das faíscas muda por inteiro com as luzes a 0,5° por quadro; com o de 4 (`TAA_MIN_ALPHA_MOVING`) a
+ * imagem de poucas amostras saía mais escura que a integrada. Medido no `lights-turning` (2026-12-09): de 0,09 a 0,18
+ * e de 1 a 2 σ, 2,6–2,75 % contra a cena parada (3,13 % com 0,25 e 1 σ).
+ */
+const TAA_MIN_ALPHA_LIT: f32 = 0.125;
+const TAA_GAMMA_LIT: f32 = 1.5;
 /** Largura da caixa da variância (desvios-padrão) com o ponto em movimento na tela. */
 const TAA_GAMMA_MOVING: f32 = 1.0;
 /**
@@ -99,16 +110,32 @@ struct TaaReprojection {
     behind_uv: vec2f,
 }
 
+/**
+ * O ponto de mundo da profundidade `depth` no NDC `ndc`. No fundo (profundidade 0: a projeção invertida tem o longe no
+ * infinito, spec 044), o ponto do raio a `TAA_BACKGROUND_DISTANCE` — o papel do plano distante de antes, finito para as
+ * distâncias guardadas no histórico.
+ */
+fn taa_world(cam: CameraMatrices, ndc: vec2f, depth: f32) -> vec3f {
+    let h = projective_inverse(cam.unjitteredViewProjection) * vec4f(ndc, depth, 1.0);
+    return select(h.xyz / h.w, cam.position.xyz + normalize(h.xyz) * TAA_BACKGROUND_DISTANCE, depth <= 0.0);
+}
+
+/** A distância à frente da câmera da profundidade `depth` (no fundo, `TAA_BACKGROUND_DISTANCE`). */
+fn taa_view_distance(cam: CameraMatrices, depth: f32) -> f32 {
+    return select(view_depth(depth, cam.projection), TAA_BACKGROUND_DISTANCE, depth <= 0.0);
+}
+
 fn taa_reproject(pixel: vec2i, uv: vec2f) -> TaaReprojection {
     let cam = cameras[active_camera.slot];
     let depth = textureLoad(taa_depth, pixel, 0);
     let ndc = uv_to_ndc(uv);
     let world_h = projective_inverse(cam.unjitteredViewProjection) * vec4f(ndc, depth, 1.0);
-    let world = world_h.xyz / world_h.w;
+    let world = taa_world(cam, ndc, depth);
     let motion = textureLoad(taa_motion, pixel, 0);
     var prev_uv = uv + motion.xy;
-    if (depth >= 1.0) {
-        let prev = cam.previousViewProjection * vec4f(world, 1.0);
+    if (depth <= 0.0) {
+        // O fundo: a direção (w 0) pela projeção anterior — só a rotação da câmera move o céu.
+        let prev = cam.previousViewProjection * world_h;
         prev_uv = ndc_to_uv(prev.xy / prev.w);
     }
     return TaaReprojection(prev_uv, world, depth, uv + motion.zw);
@@ -119,8 +146,7 @@ fn taa_pixel_distance(pixel: vec2i, size: vec2f) -> f32 {
     let cam = cameras[active_camera.slot];
     let q = clamp(pixel, vec2i(0), vec2i(size) - 1);
     let ndc = uv_to_ndc((vec2f(q) + 0.5) / size);
-    let w = projective_inverse(cam.unjitteredViewProjection) * vec4f(ndc, textureLoad(taa_depth, q, 0), 1.0);
-    return length(w.xyz / w.w - cam.position.xyz);
+    return length(taa_world(cam, ndc, textureLoad(taa_depth, q, 0)) - cam.position.xyz);
 }
 
 /**
@@ -196,7 +222,8 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
         for (var dx = -1; dx <= 1; dx++) {
             let q = clamp(pixel + vec2i(dx, dy), vec2i(0), vec2i(dims) - 1);
             let dq = textureLoad(taa_depth, q, 0);
-            if (dq < near_depth) {
+            // Profundidade invertida (spec 044): o mais perto é o maior.
+            if (dq > near_depth) {
                 near_depth = dq;
                 near_pixel = q;
             }
@@ -232,7 +259,7 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     // rente). Em movimento, só os 5 %: o ponto reprojetado é o do mesmo lugar da superfície, e a folga deixaria passar o
     // histórico do que andou (o meio turvo da água com a câmera girando, `waterOrbit` do `antialiasing`).
     let tolerance = 0.05 * near_distance
-        + select(0.0, taa_distance_slope(pixel, size, distance), stirred <= 0.0 && depth < 1.0);
+        + select(0.0, taa_distance_slope(pixel, size, distance), stirred <= 0.0 && depth > 0.0);
     var occluded = true;
     for (var dy = -reach; dy <= reach; dy++) {
         for (var dx = -reach; dx <= reach; dx++) {
@@ -265,7 +292,7 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     // lado. A reconstrução só com as amostras da mesma superfície do centro (a profundidade de vista a até 5 %, o
     // critério da desoclusão): a amostra de um objeto vizinho (um sprite, a borda de outro objeto) não entra na cor do
     // fundo.
-    let center_depth = view_depth(depth, cam.projection);
+    let center_depth = taa_view_distance(cam, depth);
     var m1 = vec3f(0.0);
     var m2 = vec3f(0.0);
     var count = 0.0;
@@ -290,7 +317,7 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
             m2 += c * c;
             count += 1.0;
             if (stirred > 0.0) {
-                let near = view_depth(textureLoad(taa_depth, q, 0), cam.projection);
+                let near = taa_view_distance(cam, textureLoad(taa_depth, q, 0));
                 if (abs(near - center_depth) > 0.05 * center_depth) { continue; }
             }
             // A amostra do vizinho caiu em (vizinho − deslocamento): o peso é o da distância dela ao centro. Com movimento
@@ -320,7 +347,7 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     let prev_light = textureLoad(taa_history_light, prev_pixel, 0).rg;
     let beyond = max(prev_light.r - light_hi.r, light_lo.r - prev_light.r) / max(max(light_hi.r, prev_light.r), 1e-4);
     let relit = select(0.0, smoothstep(TAA_LIGHT_CHANGE, 2.0 * TAA_LIGHT_CHANGE, beyond), frames > 0.0);
-    let background = depth >= 1.0;
+    let background = depth <= 0.0;
     let kept = clamp(prev_light, light_lo * (1.0 - TAA_LIGHT_TOLERANCE), light_hi * (1.0 + TAA_LIGHT_TOLERANCE));
     // A luz acumulada depois da reiluminação (direta, total).
     let relight_to = select(mix(kept, light, relit), vec2f(kept.r), background);
@@ -338,15 +365,16 @@ fn fs_temporal_resolve(in: VsOut) -> TaaOut {
     }
     stirred = max(stirred, select(relit, 0.0, background));
     let reconstructed = mix(current, filtered / wsum, stirred);
+    let lit_only = reactive > 0.25 && reactive < 0.45 && travelling <= 0.0 && relit <= 0.0;
     let mean = m1 / count;
     let sigma = sqrt(max(m2 / count - mean * mean, vec3f(0.0)));
     let floor_extent = vec3f(TAA_CLIP_FLOOR * max(mean.x, 1e-4));
-    let extent = max(TAA_GAMMA_MOVING * sigma, floor_extent);
+    let extent = max(select(TAA_GAMMA_MOVING, TAA_GAMMA_LIT, lit_only) * sigma, floor_extent);
     let d = ycocg(relighted) - mean;
     let scale = max(abs(d) / extent, vec3f(1.0));
     let clipped = mix(relighted, ycocg_inverse(mean + d / max(scale.x, max(scale.y, scale.z))), stirred);
     // Média exponencial na radiância linear (sem peso por luminância: a média fica sem viés).
-    let alpha = max(1.0 / (frames + 1.0), mix(TAA_MIN_ALPHA_STILL, TAA_MIN_ALPHA_MOVING, stirred));
+    let alpha = max(1.0 / (frames + 1.0), select(mix(TAA_MIN_ALPHA_STILL, TAA_MIN_ALPHA_MOVING, stirred), TAA_MIN_ALPHA_LIT, lit_only));
     out.color = vec4f(taa_finite(select(reconstructed, mix(clipped, reconstructed, alpha), frames > 0.0)), 1.0);
     out.state.z = min(frames + 1.0, TAA_MAX_FRAMES);
     // A luz acumulada como a cor: reiluminada, ela é a de agora.

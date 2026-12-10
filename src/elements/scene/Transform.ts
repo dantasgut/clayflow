@@ -40,20 +40,32 @@ export interface TransformData {
  * Mudança incompatível: o antigo campo `model` foi removido — ver o guia de migração.
  */
 export class Transform extends Entity<TransformData> implements Resource {
-    /** Intenção do desenvolvedor: posição, rotação e escala (pool `Transform`). */
-    static readonly schema = new StructSchema('Transform', {
-        position: FieldType.vec4f,
-        rotation: FieldType.vec4f,
-        scale: FieldType.vec4f,
-    });
+    /**
+     * Intenção do desenvolvedor: posição, rotação e escala (pool `Transform`). A posição é guardada em duas partes (spec
+     * 044): o bloco inteiro (`block`) e a parte local dentro dele (`position`), divididos no empacotamento a partir dos
+     * números do JS — `data.position` continua a posição inteira, exata a qualquer distância da origem. Num filho da
+     * hierarquia, a posição é o deslocamento até o pai (`position + block · S`).
+     */
+    static readonly schema = new StructSchema(
+        'Transform',
+        {
+            position: FieldType.vec4f,
+            rotation: FieldType.vec4f,
+            scale: FieldType.vec4f,
+            block: FieldType.vec4i,
+        },
+        { blocks: { position: 'block' } },
+    );
 
     /**
-     * Produto do estágio de transformação, só na GPU (pool `WorldTransform`):
-     * `world = T·R·S` e `normal = R·S⁻¹` (matriz para normais).
+     * Produto do estágio de transformação, só na GPU (pool `WorldTransform`): `world = T·R·S` e `normal = R·S⁻¹` (matriz
+     * para normais). A translação de `world` é local ao bloco `block` (spec 044): quem lê leva a matriz ao referencial
+     * da câmera pela diferença exata de blocos (`world_relative`).
      */
     static readonly worldSchema = new StructSchema('WorldTransform', {
         world: FieldType.mat4x4f,
         normal: FieldType.mat3x3f,
+        block: FieldType.vec4i,
     });
 
     /**

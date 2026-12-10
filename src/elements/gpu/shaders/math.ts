@@ -1,3 +1,4 @@
+import { declareConversion } from '../../../scene/graph/NodeGraph';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import quatSource from '../wgsl/math/quat.wgsl?raw';
 import mediumPhaseSource from '../wgsl/media/medium_phase.wgsl?raw';
@@ -34,6 +35,9 @@ import bsdfSource from '../wgsl/math/bsdf.wgsl?raw';
 import shadowVirtualSource from '../wgsl/math/shadow_virtual.wgsl?raw';
 import mpmMaterialSource from '../wgsl/math/mpm_material.wgsl?raw';
 import cameraSource from '../wgsl/math/camera.wgsl?raw';
+import positionBlockSource from '../wgsl/math/position_block.wgsl?raw';
+import wideIntSource from '../wgsl/math/wide_int.wgsl?raw';
+import worldPointSource from '../wgsl/math/world_point.wgsl?raw';
 import finiteSource from '../wgsl/math/finite.wgsl?raw';
 import constantsSource from '../wgsl/math/constants.wgsl?raw';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
@@ -135,6 +139,32 @@ export const camera = wgslModule({
     requires: [viewSpace, xformRigid],
 });
 
+/**
+ * A posição em duas partes (spec 044, R1): `BLOCK_SIZE`, a diferença exata de blocos (`relative_point`), a matriz de
+ * mundo e a inversa dela num referencial (`world_relative`, `inverse_relative`).
+ */
+export const positionBlock = wgslModule({ name: 'position_block', source: positionBlockSource });
+
+/**
+ * Inteiros de 64 bits em dois `u32` (spec 044, R4 revisto): a posição absoluta em ponto fixo, o produto por um f32 e a
+ * célula exata numa grade do mundo (`wi_position`, `wi_mul_f32`, `wi_cell`), só com operações inteiras.
+ */
+export const wideInt = wgslModule({ name: 'wide_int', source: wideIntSource });
+
+/**
+ * A posição de mundo em duas partes dos grafos de nós (spec 044, R7): `WorldPoint`, a conversão de e para `vec3f` e a
+ * célula exata de uma rede inteira (`world_lattice`) — o ruído e o xadrez exatos longe da origem.
+ */
+export const worldPoint = wgslModule({
+    name: 'world_point',
+    source: worldPointSource,
+    requires: [positionBlock, wideInt],
+});
+// As conversões implícitas da posição em duas partes nos grafos: ligada a um `vec3f`, a posição em f32; um `vec3f`
+// ligado a ela, o bloco 0.
+declareConversion('WorldPoint', 'vec3f', 'world_point_value', worldPoint);
+declareConversion('vec3f', 'WorldPoint', 'world_point_of', worldPoint);
+
 /** Funções de distância com sinal (esfera, caixa, plano) e gradientes. */
 export const sdf = wgslModule({ name: 'sdf', source: sdfSource });
 
@@ -195,6 +225,8 @@ export const colliderSet = wgslModule({
     name: 'collider_set',
     source: colliderSetSource,
     requires: [
+        positionBlock,
+        wideInt,
         quat,
         sdf,
         sphKernels,

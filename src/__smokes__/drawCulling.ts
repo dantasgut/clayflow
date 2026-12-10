@@ -167,11 +167,10 @@ async function groupCounts(
     return out;
 }
 
-/** Perspectiva do WebGPU (a da `Camera`: profundidade em [0, 1]), em colunas. */
+/** A perspectiva da `Camera` (spec 044: invertida, com o longe infinito — profundidade `NEAR / distância`), em colunas. */
 function perspective(): number[] {
     const f = 1 / Math.tan(FOV / 2);
-    const a = FAR / (NEAR - FAR);
-    return [f / (WIDTH / HEIGHT), 0, 0, 0, 0, f, 0, 0, 0, 0, a, -1, 0, 0, a * NEAR, 0];
+    return [f / (WIDTH / HEIGHT), 0, 0, 0, 0, f, 0, 0, 0, 0, 0, -1, 0, 0, NEAR, 0];
 }
 
 /** A câmera em (x, 0, 10) olhando para −z. */
@@ -197,7 +196,7 @@ function referenceVisible(x: number): { visible: number; byKind: Record<string, 
             hi: b.position.map((v) => v + BOX / 2) as unknown as Vec3,
         })),
     ];
-    const depth = new Float64Array(WIDTH * HEIGHT).fill(1);
+    const depth = new Float64Array(WIDTH * HEIGHT).fill(0);
     const f = 1 / Math.tan(FOV / 2);
     const aspect = WIDTH / HEIGHT;
     for (let j = 0; j < HEIGHT; j++)
@@ -221,9 +220,8 @@ function referenceVisible(x: number): { visible: number; byKind: Record<string, 
                 if (t0 <= t1 && t0 < tMin) tMin = t0;
             }
             if (tMin === Infinity) continue;
-            // A profundidade do WebGPU do ponto na distância de vista `tMin` (d.z = −1: a distância é t).
-            const clip = [0, 0, (FAR / (NEAR - FAR)) * -tMin + (FAR * NEAR) / (NEAR - FAR), tMin];
-            depth[j * WIDTH + i] = clip[2]! / clip[3]!;
+            // A profundidade invertida do ponto na distância de vista `tMin` (d.z = −1: a distância é t).
+            depth[j * WIDTH + i] = NEAR / tMin;
         }
     const hzb = buildHzb(depth, WIDTH, HEIGHT);
     const byKind: Record<string, number> = {};

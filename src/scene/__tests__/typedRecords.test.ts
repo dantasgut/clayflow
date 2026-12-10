@@ -117,7 +117,7 @@ const FUNCTIONS: readonly (readonly [string, string, () => ExtensionFunction])[]
         () =>
             new FieldFunction({
                 params: PARAMS,
-                code: 'fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { return data.offset * data.k; }',
+                code: 'fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p); return data.offset * data.k; }',
             }),
     ],
     [
@@ -224,7 +224,7 @@ describe('registro tipado das funções de ponto (spec 031, R8)', () => {
         expect(new Set([a.record, d.record, e.record]).size).toBe(3);
         // Mesmos parâmetros noutro ponto: outro pool (a chave tem o ponto).
         const f = new FieldFunction({
-            code: 'fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { return x * data.k; }',
+            code: 'fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p); return x * data.k; }',
             params: { k: 'f32' },
         });
         expect(f.record.name).toMatch(/^field:/);
@@ -342,7 +342,7 @@ describe('um pool por forma nos shaders, conferido contra o limite de storage (s
     const field = (params: Readonly<Record<string, 'f32' | 'vec3f'>>) =>
         new FieldFunction({
             params,
-            code: 'fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { return vec3f(0.0); }',
+            code: 'fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p); return vec3f(0.0); }',
         });
     const storageOf = (shader: Parameters<typeof composeWgsl>[0]) =>
         composeWgsl(shader).bindings.filter((b) => 'storage' in b.resource.resource.binding).length;
@@ -397,6 +397,7 @@ describe('FieldBuiltinRecord: registro próprio dos campos prontos (spec 031, R8
             ['a', FieldType.vec4f],
             ['b', FieldType.vec4f],
             ['s', FieldType.vec4f],
+            ['block', FieldType.vec4i],
             ['kind', FieldType.u32],
         ]);
         expect(FieldKind).toEqual({
@@ -415,7 +416,9 @@ describe('FieldBuiltinRecord: registro próprio dos campos prontos (spec 031, R8
         const f = new Float32Array(packed.buffer, packed.byteOffset, 12);
         expect([...f.slice(0, 4)]).toEqual([0, 1, 0, 0]);
         expect([...f.slice(4, 8)]).toEqual([1, 0, 0, 1]);
-        const kind = new Uint32Array(packed.buffer, packed.byteOffset, 13)[12];
+        const kind = new Uint32Array(packed.buffer, packed.byteOffset)[
+            FieldBuiltinRecordSchema.offsetOf('kind') / 4
+        ];
         expect(kind).toBe(FieldKind.vortex);
     });
 

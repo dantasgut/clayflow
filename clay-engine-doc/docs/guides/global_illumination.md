@@ -110,7 +110,7 @@ app.world.insert(new FogVolume({ shape: { box: [40, 8, 40] }, center: [0, 4, 0],
 // Densidade por função (ponto `fog_density`) ou grafo de nós: × `extinction`.
 app.world.insert(new FogVolume({
     shape: { sphere: 6 },
-    density: { code: 'fn density_fn(p: vec3f, time: f32, data: DensityFnParams) -> f32 { return 0.5 + 0.5 * sin(p.x + time); }' },
+    density: { code: 'fn density_fn(w: WorldPoint, time: f32, data: DensityFnParams) -> f32 { let p = world_point_value(w); return 0.5 + 0.5 * sin(p.x + time); }' },
     extinction: 0.2,
 }));
 ```

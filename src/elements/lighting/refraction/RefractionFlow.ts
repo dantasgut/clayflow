@@ -482,6 +482,8 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         )
             return;
         frame.clear(count, 0, 4);
+        // Os representantes e os outros pixels da fila (as palavras 9 e 10 da contagem).
+        frame.clear(count, 36, 8);
         frame.compute('RefractionFlow.queue', (pass) => {
             pass.bind.setPipeline(queue.spec);
             queue.bindTo(pass.bind);
@@ -886,7 +888,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         this.tracing = (refraction.enabled || refraction.reflection) && rays !== undefined;
         if (rays !== undefined) {
             // As luzes nos acertos: o pool existe mesmo sem nenhuma luz na cena (só emissores ou só o céu).
-            this.resources.ensurePool(Light.schema);
+            this.resources.ensurePool(Light.frameSchema, true);
             this.syncBudget(c, refraction);
             this.syncPaths(c);
             this.syncWave(c, rays);
@@ -934,11 +936,12 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             CHAIN_KERNELS.map((k) => [k, kernel(this.chainId(b, k))]),
         ) as Record<ChainKernel, Kernel>;
         // Os blocos do quadro: os que cobrem a fila medida, com folga de um quarto (a fila cresce entre a leitura e o
-        // uso), no máximo os que cobrem a tela. As rodadas (spec 011, T114): as que os caminhos usaram mais uma e a
+        // uso), no máximo os que cobrem a tela — todos os pixels: com as luzes mudando a fila leva os quatro de cada
+        // bloco 2×2 (`refraction_queue.wgsl`). As rodadas (spec 011, T114): as que os caminhos usaram mais uma e a
         // folga, até o teto da cena — o teto com caminho vivo depois da última dada. Sem leitura ainda, a tela inteira e
         // o teto.
         const m = this.measured;
-        const whole = Math.ceil(this.blocks / b.pixels);
+        const whole = Math.ceil(this.pixels / b.pixels);
         this.chunkCount =
             m === undefined
                 ? whole

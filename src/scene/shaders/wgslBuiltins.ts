@@ -173,6 +173,7 @@ export const WGSL_BUILTIN_CALLABLES: ReadonlySet<string> = new Set([
     'transpose',
     'fma',
     'frexp',
+    'ldexp',
     'dpdx',
     'dpdy',
     'dpdxFine',

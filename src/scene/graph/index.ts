@@ -7,7 +7,7 @@ export type {
     NodeContext,
     PortType,
 } from './NodeDefinition';
-export { NodeGraph, graphArgument } from './NodeGraph';
+export { NodeGraph, declareConversion, graphArgument } from './NodeGraph';
 export type {
     NodeGraphOptions,
     GraphNode,

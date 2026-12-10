@@ -6,15 +6,20 @@ afterEach(() => {
 });
 
 describe('Transform', () => {
-    it('schema de intenção tem só posição, rotação e escala (stride 48)', () => {
-        expect([...Transform.schema.fields.keys()]).toEqual(['position', 'rotation', 'scale']);
-        expect(Transform.schema.stride).toBe(48);
+    it('schema de intenção tem posição, rotação, escala e o bloco da posição (spec 044; stride 64)', () => {
+        expect([...Transform.schema.fields.keys()]).toEqual([
+            'position',
+            'rotation',
+            'scale',
+            'block',
+        ]);
+        expect(Transform.schema.stride).toBe(64);
     });
 
-    it('worldSchema descreve o produto do estágio (stride 112)', () => {
+    it('worldSchema descreve o produto do estágio, com o bloco da translação (spec 044; stride 128)', () => {
         expect(Transform.worldSchema.name).toBe('WorldTransform');
-        expect([...Transform.worldSchema.fields.keys()]).toEqual(['world', 'normal']);
-        expect(Transform.worldSchema.stride).toBe(112);
+        expect([...Transform.worldSchema.fields.keys()]).toEqual(['world', 'normal', 'block']);
+        expect(Transform.worldSchema.stride).toBe(128);
     });
 
     it('declara intenção (always) e matriz de mundo (never) em pools', () => {

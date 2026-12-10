@@ -62,8 +62,9 @@ const CAUSTICS_TILE_PROBES: u32 = 3u;
  * paredes do tanque escurecia e voltava a cada ~20 quadros.
  */
 const CAUSTICS_ANCHOR_REACH: vec3f = vec3f(4.0, 2.0, 4.0);
-/** A âncora das células do hash em `caustics_targets` (xyz). */
+/** A âncora das células do hash em `caustics_targets`: a parte local (xyz) e o bloco (xyz, i32 nos bits; spec 044). */
 const CAUSTICS_TARGET_ANCHOR: u32 = 2u;
+const CAUSTICS_TARGET_ANCHOR_BLOCK: u32 = 1024u;
 /** Vagas por fóton principal: ele e os dois canais extras da dispersão (`i + count`, `i + 2·count`). */
 const CAUSTICS_PHOTON_SLOTS_PER: u32 = 3u;
 /** Taps no máximo por eixo da pegada de um depósito (mais que isso, o nível de cima). */
@@ -348,12 +349,30 @@ fn caustics_segments_build(targets: u32, directional_lights: u32) {
     // recomeça o hash — a luz que chega pela água some por quadros e a sombra junto às paredes pisca.
     let held = bitcast<vec3f>(vec3u(atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR]),
         atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR + 1u]), atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR + 2u])));
-    let center = select(held, 0.5 * (lo + hi), targets > 0u);
+    let held_block = bitcast<vec3i>(vec3u(atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR_BLOCK]),
+        atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR_BLOCK + 1u]),
+        atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR_BLOCK + 2u])));
     var anchor = held;
-    if (any(abs(center - held) > CAUSTICS_ANCHOR_REACH)) { anchor = floor(center * 2.0 + 0.5) * 0.5; }
+    var anchor_block = held_block;
+    if (targets > 0u) {
+        // O centro dos alvos visto da âncora de antes (spec 044: a diferença exata).
+        let center = 0.5 * (lo + hi);
+        if (any(abs(center + caustics_frame_to_anchor(held_block, held)) > CAUSTICS_ANCHOR_REACH)) {
+            // A âncora nova: o centro em duas partes (o bloco do quadro mais o que a parte local passa dele), a parte
+            // local em passos de meio metro.
+            let r = frame_reference[0];
+            let local = r.origin.xyz + center;
+            let k = vec3i(floor(local / BLOCK_SIZE + 0.5));
+            anchor_block = r.block.xyz + k;
+            anchor = floor((local - vec3f(k) * BLOCK_SIZE) * 2.0 + 0.5) * 0.5;
+        }
+    }
     caustics_targets[CAUSTICS_TARGET_ANCHOR] = anchor.x;
     caustics_targets[CAUSTICS_TARGET_ANCHOR + 1u] = anchor.y;
     caustics_targets[CAUSTICS_TARGET_ANCHOR + 2u] = anchor.z;
+    caustics_targets[CAUSTICS_TARGET_ANCHOR_BLOCK] = bitcast<f32>(anchor_block.x);
+    caustics_targets[CAUSTICS_TARGET_ANCHOR_BLOCK + 1u] = bitcast<f32>(anchor_block.y);
+    caustics_targets[CAUSTICS_TARGET_ANCHOR_BLOCK + 2u] = bitcast<f32>(anchor_block.z);
     let count = caustics_photon_count();
     let lightCount = min(min(caustics.counts.x, arrayLength(&lights)), LIGHT_LIMIT);
     let volume = u32(caustics_targets[CAUSTICS_VOLUME_TARGET]);
@@ -534,6 +553,12 @@ fn caustics_target_anchor() -> vec3f {
         caustics_targets[CAUSTICS_TARGET_ANCHOR + 2u]);
 }
 
+/** O bloco da âncora das células (spec 044). */
+fn caustics_target_anchor_block() -> vec3i {
+    return bitcast<vec3i>(vec3f(caustics_targets[CAUSTICS_TARGET_ANCHOR_BLOCK],
+        caustics_targets[CAUSTICS_TARGET_ANCHOR_BLOCK + 1u], caustics_targets[CAUSTICS_TARGET_ANCHOR_BLOCK + 2u]));
+}
+
 /**
  * Deposita a vazão `rgb` (frações da potência por fóton, com sinal) no ponto `q` (a partir da âncora) de normal `n`,
  * pela tenda 2D no plano tangente, no nível `level` — ou no primeiro acima em que a célula cabe na chave. A parte que não
@@ -587,7 +612,7 @@ fn caustics_splat(p: vec3f, n: vec3f, e1in: vec3f, e2in: vec3f, rgb: vec3f, blur
     let nu = u32(clamp(ceil(la / cell), 1.0, f32(CAUSTICS_SPLAT_TAPS)));
     let nv = u32(clamp(ceil(lb / cell), 1.0, f32(CAUSTICS_SPLAT_TAPS)));
     let share = rgb / f32(nu * nv);
-    let q = p - caustics_target_anchor();
+    let q = p + caustics_frame_to_anchor(caustics_target_anchor_block(), caustics_target_anchor());
     for (var i = 0u; i < CAUSTICS_SPLAT_TAPS; i++) {
         if (i >= nu) { break; }
         for (var j = 0u; j < CAUSTICS_SPLAT_TAPS; j++) {
@@ -739,10 +764,13 @@ fn caustics_trace_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
         atomicStore(&caustics_hash_atomic[1], atomicLoad(&caustics_hash_atomic[2]));
         atomicStore(&caustics_hash_atomic[2], 0u);
         let anchor = bitcast<vec3u>(caustics_target_anchor());
+        let anchor_block = bitcast<vec3u>(caustics_target_anchor_block());
         var moved = false;
         for (var k = 0u; k < 3u; k++) {
-            moved = moved || atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR + k]) != anchor[k];
+            moved = moved || atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR + k]) != anchor[k]
+                || atomicLoad(&caustics_hash_atomic[CAUSTICS_ANCHOR_BLOCK + k]) != anchor_block[k];
             atomicStore(&caustics_hash_atomic[CAUSTICS_ANCHOR + k], anchor[k]);
+            atomicStore(&caustics_hash_atomic[CAUSTICS_ANCHOR_BLOCK + k], anchor_block[k]);
         }
         // Com outra âncora as células antigas mudaram de lugar: tudo recomeça (`caustics_resolve_main`).
         if (moved) { atomicStore(&caustics_hash_atomic[1], caustics_slots()); }

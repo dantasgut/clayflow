@@ -35,6 +35,7 @@ import {
     type TemporalFilterVariant,
 } from '../../elements/lighting/temporal/shaders';
 import { Refraction } from '../../elements/lighting/refraction/Refraction';
+import { lightStateSlot } from '../../elements/scene/lightState/shaders';
 import {
     refractionDenoiseSource,
     refractionHitSlots,
@@ -70,6 +71,8 @@ export interface RefractionDenoiseSlots extends SlotMap {
     readonly refractionRadiance: ChannelSlot<true>;
     readonly refractionAlbedo: ChannelSlot<true>;
     readonly refractionNoise: ChannelSlot<true>;
+    /** O estado das fontes: com as luzes mudando, todo pixel pedido é traçado no quadro (`refraction_block_traced`). */
+    readonly lightState: ChannelSlot<false>;
 }
 
 type Ctx = TransitionContext<RefractionDenoiseSlots>;
@@ -165,6 +168,7 @@ export class RefractionDenoiseFlow extends Flow<RefractionDenoiseSlots, 'idle'> 
         ...temporalFilterSlots,
         ...refractionHitSlots,
         ...refractionSignalSlots,
+        ...lightStateSlot,
     };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'idle' as const;

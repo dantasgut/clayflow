@@ -153,6 +153,7 @@ describe('TransformFlow (slots)', () => {
             'linalg',
             'mat',
             'xform_trs',
+            'position_block',
             'transform_local',
             'const:WORKGROUP_SIZE',
             'transforms',

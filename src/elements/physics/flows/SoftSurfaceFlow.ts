@@ -1,3 +1,5 @@
+import { NONE } from '../../../scene/shaders/engineConstants';
+import { Transform } from '../../scene/Transform';
 import { sourceOfDescriptor } from '../../../scene/consumers/strategies/sourceOfDescriptor';
 import { Geometry } from '../../geometry/Geometry';
 import { MPMSoftSchema } from '../../../elements/physics/bodies/schemas/MPMSoftSchema';
@@ -142,7 +144,8 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
                 slotLost: 'ignore',
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
-                poolReallocated: 'ignore',
+                // Os slots das matrizes de mundo podem mudar com o pool: os parâmetros são regravados.
+                poolReallocated: { to: 'idle', run: () => void (this.paramsDirty = true) },
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
@@ -295,6 +298,13 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
                 posOffsetVec4: schema.offsetOf('pos') / 16,
                 vertexCount: surface.geometry.vertexCount,
                 triangleCount: surface.geometry.triangleCount,
+                blockOffsetVec4: schema.fields.has('block')
+                    ? schema.offsetOf('block') / 16
+                    : NONE.value,
+                // A matriz de mundo da entidade (spec 044): os vértices saem no espaço do objeto dela.
+                transformSlot:
+                    this.resources.poolSlotOf(Transform.worldSchema.name, surface.entity)
+                    ?? NONE.value,
             });
         });
         this.params.flush(this.order.length);

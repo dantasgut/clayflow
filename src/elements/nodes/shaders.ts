@@ -12,6 +12,7 @@ import {
     color,
     constants,
     noise,
+    worldPoint,
     xformAffine,
     xformProjective,
     xformRigid,
@@ -40,7 +41,11 @@ export const nodeMath = wgslModule({ name: 'node_math', source: mathSource });
 export const nodeMap = wgslModule({ name: 'node_map', source: mapSource });
 
 /** Nós de ruído (spec 031): valor, gradiente, celular e fBm com semente, sobre a `wgslLib.noise`. */
-export const nodeNoise = wgslModule({ name: 'node_noise', source: noiseSource, requires: [noise] });
+export const nodeNoise = wgslModule({
+    name: 'node_noise',
+    source: noiseSource,
+    requires: [noise, worldPoint],
+});
 
 /**
  * Nós de padrão procedural: o xadrez em 2D e 3D, filtrado pela largura do pixel (spec 038); a trama, as células, os anéis
@@ -49,7 +54,7 @@ export const nodeNoise = wgslModule({ name: 'node_noise', source: noiseSource, r
 export const nodePattern = wgslModule({
     name: 'node_pattern',
     source: patternSource,
-    requires: [noise, constants],
+    requires: [noise, constants, worldPoint],
 });
 
 /** Nós de rampa de cor (spec 031). */

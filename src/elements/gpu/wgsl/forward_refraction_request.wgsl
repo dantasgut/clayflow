@@ -10,7 +10,7 @@
 
 @fragment
 fn fs_refraction_request(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4u {
-    if (in.clip_position.z >= textureLoad(scene_depth, vec2i(in.clip_position.xy), 0)) { discard; }
+    if (in.clip_position.z <= textureLoad(scene_depth, vec2i(in.clip_position.xy), 0)) { discard; }
     let cam = cameras[active_camera.slot];
     let marks = select(REFRACTION_REQUEST_VALID | REFRACTION_REQUEST_BACK_FACE, REFRACTION_REQUEST_VALID, front);
     let to = in.world_position - cam.position.xyz;

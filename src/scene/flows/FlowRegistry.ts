@@ -20,6 +20,13 @@ export interface FlowContext {
     readonly events: EventBus;
     /** Tipo de corpo (chave do pool) da instância, nos registros com `bodyType`. */
     readonly bodyType?: string;
+    /** A vista da instância (spec 044), nos registros `perView`; ausente na da vista principal. */
+    readonly view?: string;
+    /**
+     * O tamanho (pixels) do alvo em que a instância desenha: o do canvas, ou o do alvo da vista dela (spec 044, US6).
+     * Quem dimensiona pelo alvo lê daqui, não do canvas.
+     */
+    targetSize(): { readonly width: number; readonly height: number } | undefined;
 }
 
 /** Construtor de um Flow, chamado pela C2 quando o Flow é necessário. */
@@ -39,6 +46,14 @@ export interface RegisterOptions {
     readonly bodyType?: string;
     /** Maior vence na seleção do `bodyType` (não ordena o quadro). Default 0. */
     readonly priority?: number;
+    /**
+     * O estágio depende da vista (spec 044, US6): além da instância de sempre (a da vista principal), a C2 cria uma por
+     * vista que entra na cena (`viewAdded`) e a descarta quando a vista sai. A instância de uma vista recebe os
+     * descritores `scope: 'view'` dela pelo diretório.
+     */
+    readonly perView?: boolean;
+    /** A vista da instância (preenchida pelo registro; ausente na da vista principal). */
+    readonly view?: string;
 }
 
 /** Um estágio na ordem do quadro pelas dependências (spec 043): o que ele é e o que lê e escreve. */
@@ -47,6 +62,8 @@ export interface FrameNode {
     readonly type: string;
     /** O `bodyType` do registro, quando há. */
     readonly bodyType?: string;
+    /** A vista da instância (spec 044), quando não é a principal. */
+    readonly view?: string;
     /** O rótulo de fase: agrupa a medição e desempata estágios sem relação entre si. */
     readonly phase: Phase;
     /** Tudo o que o estágio lê e escreve. */
@@ -112,7 +129,8 @@ export class FrameGraphError extends Error {
 
 /** O nome de um estágio nas mensagens. */
 export function frameNodeName(node: FrameNode): string {
-    return node.bodyType === undefined ? node.type : `${node.type}[${node.bodyType}]`;
+    const name = node.bodyType === undefined ? node.type : `${node.type}[${node.bodyType}]`;
+    return node.view === undefined ? name : `${name}@${node.view}`;
 }
 
 /**
@@ -202,8 +220,14 @@ export function buildFrameGraph(
         const before = new Map<FrameNode, Set<FrameNode>>(writers.map((w) => [w.node, new Set()]));
         for (const w of writers) {
             for (const type of w.access.after) {
+                // O `after` nomeia o estágio pelo `type`: com as vistas (spec 044, US6), vale o da mesma vista de quem
+                // declara, quando há; senão, todos os desse tipo (o estágio da cena, sem vista).
+                const sameView = sorted.some(
+                    (n) => n.type === type && n !== w.node && n.view === w.node.view,
+                );
                 for (const other of sorted) {
                     if (other.type !== type || other === w.node) continue;
+                    if (sameView && other.view !== w.node.view) continue;
                     link(other, w.node, datum);
                     if (before.has(other)) before.get(w.node)!.add(other);
                 }
@@ -224,6 +248,15 @@ export function buildFrameGraph(
                 const b = writers[j]!;
                 // Dois escritores de partes (entidades ou corpos) não se sobrepõem.
                 if (a.access.scope !== 'all' && b.access.scope !== 'all') continue;
+                // O mesmo estágio em duas vistas (spec 044, US6) escrevendo um dado da cena — os pedidos que as vistas
+                // somam (as páginas da sombra, as texturas virtuais): sem sequência entre si; quem lê vem depois das
+                // duas. A ordem entre as vistas sai dos outros dados (a vista lida por outra roda antes dela).
+                if (
+                    a.node.type === b.node.type
+                    && a.node.bodyType === b.node.bodyType
+                    && a.node.view !== b.node.view
+                )
+                    continue;
                 if (reaches(a.node, b.node) || reaches(b.node, a.node)) continue;
                 const names = [frameNodeName(a.node), frameNodeName(b.node)];
                 throw new FrameGraphError(
@@ -338,6 +371,8 @@ export interface FrameGraphViewNode {
     readonly name: string;
     readonly type: string;
     readonly bodyType?: string;
+    /** A vista do estágio (spec 044, US7), quando não é a principal. */
+    readonly view?: string;
     /** O rótulo de fase. */
     readonly phase: Phase;
     /** Parou no quadro (`ctx.idle()`). */
@@ -391,12 +426,20 @@ export interface FlowAllocator {
     frameOrderChanged?(order: readonly Flow[]): void;
     /** O dado só é escrito na GPU (a CPU não o envia): lido sem escritor no quadro, falta. */
     isGpuOnly?(datum: FrameDatum): boolean;
+    /** As vistas da cena além da principal (spec 044), pela chave. */
+    views?(): readonly string[];
+    /** O diretório no escopo da vista `view`: os descritores `scope: 'view'` são os da cópia dela. */
+    directoryOf?(view: string): ResourceDirectory;
+    /** O dado é de cada vista (um descritor `scope: 'view'`): no grafo, o de uma vista leva o nome dela. */
+    isViewScoped?(datum: FrameDatum): boolean;
+    /** O tamanho do alvo da vista `view`, ou `undefined` se ela não está na cena. */
+    viewSize?(view: string): { readonly width: number; readonly height: number } | undefined;
 }
 
 /** Contexto e alocador da cena, ligados na criação da cena. */
 export interface FlowRegistryHost {
-    /** Contexto passado às factories (sem `bodyType`, que vem do registro). */
-    readonly context: Omit<FlowContext, 'bodyType'>;
+    /** Contexto passado às factories (sem `bodyType`, a vista e o tamanho do alvo, que vêm do registro). */
+    readonly context: Omit<FlowContext, 'bodyType' | 'view' | 'targetSize'>;
     /** Quem aloca as instâncias (`ResourceSystem`). */
     readonly allocator: FlowAllocator;
 }
@@ -404,7 +447,7 @@ export interface FlowRegistryHost {
 /** Um registro (factory + opções) e a instância corrente, quando existe. */
 export interface FlowRegistration<F extends Flow = Flow> {
     /** Opções do registro, com `priority` resolvida (0 por padrão). */
-    readonly options: Required<Omit<RegisterOptions, 'bodyType'>> & {
+    readonly options: Required<Omit<RegisterOptions, 'bodyType' | 'view'>> & {
         /** Chave do pool atendido, quando o registro é por tipo de corpo. */
         readonly bodyType?: string;
     };
@@ -419,6 +462,8 @@ export interface FlowRegistration<F extends Flow = Flow> {
 interface MutableRegistration extends FlowRegistration {
     flow: Flow | undefined;
     readonly order: number;
+    /** As instâncias das vistas além da principal (registros `perView`), pela chave da vista. */
+    readonly viewFlows: Map<string, Flow>;
 }
 
 /**
@@ -456,6 +501,12 @@ export class FlowRegistry {
             this.subscriptions.push(
                 host.context.events.on('poolCreated', (e) => {
                     this.refreshBodyType(e.poolKey);
+                }),
+                host.context.events.on('viewAdded', (e) => {
+                    for (const reg of this.registrations) this.refreshViews(reg, e.view);
+                }),
+                host.context.events.on('viewRemoved', (e) => {
+                    for (const reg of this.registrations) this.releaseView(reg, e.view);
                 }),
             );
             const stale = (): void => {
@@ -528,7 +579,9 @@ export class FlowRegistry {
     flowsInPhase(phase: Phase): readonly Flow[] {
         const out: Flow[] = [];
         for (const reg of this.registrations) {
-            if (reg.options.phase === phase && reg.flow !== undefined) out.push(reg.flow);
+            if (reg.options.phase !== phase) continue;
+            if (reg.flow !== undefined) out.push(reg.flow);
+            out.push(...reg.viewFlows.values());
         }
         return out;
     }
@@ -557,6 +610,7 @@ export class FlowRegistry {
                 name: frameNodeName(n),
                 type: n.type,
                 ...(n.bodyType !== undefined ? { bodyType: n.bodyType } : {}),
+                ...(n.view !== undefined ? { view: n.view } : {}),
                 phase: n.phase,
                 idle: flow !== undefined && this.isIdle(flow),
                 ...(ms !== undefined ? { ms } : {}),
@@ -593,6 +647,7 @@ export class FlowRegistry {
         const inOrder = new Set(this.ordered);
         for (const reg of this.registrations) {
             if (reg.flow !== undefined && !inOrder.has(reg.flow)) yield reg.flow;
+            for (const flow of reg.viewFlows.values()) if (!inOrder.has(flow)) yield flow;
         }
     }
 
@@ -695,19 +750,39 @@ export class FlowRegistry {
     /** Os Flows prontos, cada um como um nó com o que lê e escreve. */
     private readyNodes(allocator: FlowAllocator): Map<FrameNode, Flow> {
         const flows = new Map<FrameNode, Flow>();
-        for (const reg of this.registrations) {
-            const flow = reg.flow;
-            if (flow?.lifecycle !== 'ready') continue;
+        const add = (reg: MutableRegistration, flow: Flow | undefined, view?: string): void => {
+            if (flow?.lifecycle !== 'ready') return;
             const bodyType = reg.options.bodyType;
+            let accesses = allocator.flowAccesses?.(flow) ?? [];
+            // O dado de cada vista leva o nome dela: as instâncias de duas vistas não escrevem o mesmo dado.
+            if (view !== undefined && allocator.isViewScoped !== undefined)
+                accesses = accesses.map((a) =>
+                    allocator.isViewScoped!(a.datum) ? { ...a, datum: `${a.datum}@${view}` } : a,
+                );
+            // A vista que lê o que ela mesma apresenta (o material com a imagem da vista, visto por ela): o valor é o
+            // do quadro anterior — o estágio que desenha vem antes do que apresenta.
+            if (view !== undefined) {
+                const own = `desc:canvas.color@${view}`;
+                accesses = accesses.map((a) =>
+                    a.datum === own && a.access === 'read' && a.lag === 0 && a.after.length === 0
+                        ? { ...a, previous: true }
+                        : a,
+                );
+            }
             flows.set(
                 {
                     type: flow.type,
                     ...(bodyType !== undefined ? { bodyType } : {}),
+                    ...(view !== undefined ? { view } : {}),
                     phase: reg.options.phase,
-                    accesses: allocator.flowAccesses?.(flow) ?? [],
+                    accesses,
                 },
                 flow,
             );
+        };
+        for (const reg of this.registrations) {
+            add(reg, reg.flow);
+            for (const [view, flow] of reg.viewFlows) add(reg, flow, view);
         }
         return flows;
     }
@@ -746,12 +821,14 @@ export class FlowRegistry {
                 type: options.type,
                 phase: options.phase,
                 priority: options.priority ?? 0,
+                perView: options.perView === true,
                 ...(options.bodyType !== undefined ? { bodyType: options.bodyType } : {}),
             },
             factory,
             flow: undefined,
             override,
             order: this.order++,
+            viewFlows: new Map(),
         };
         this.registrations.push(reg);
         if (reg.options.bodyType === undefined) this.instantiate(reg);
@@ -783,6 +860,13 @@ export class FlowRegistry {
     }
 
     private instantiate(reg: MutableRegistration): void {
+        reg.flow = this.create(reg, undefined);
+        // As vistas que já estão na cena ganham a instância delas junto.
+        for (const view of this.host?.allocator.views?.() ?? []) this.refreshViews(reg, view);
+    }
+
+    /** A instância do registro para a vista `view` (a principal: `undefined`), criada e alocada. */
+    private create(reg: MutableRegistration, view: string | undefined): Flow {
         const host = this.host;
         if (host === undefined) {
             throw new FlowRegistrationError(
@@ -790,25 +874,57 @@ export class FlowRegistry {
             );
         }
         // O diretório que o estágio recebe avisa a C2 de cada dado que ele pede (spec 043). Os pedidos feitos dentro do
-        // construtor, antes de o Flow existir, não têm a quem atribuir e passam.
+        // construtor, antes de o Flow existir, não têm a quem atribuir e passam. O de uma vista é o do escopo dela.
         const watched: { flow: Flow | undefined } = { flow: undefined };
+        const directory =
+            view === undefined
+                ? host.context.resources
+                : (host.allocator.directoryOf?.(view) ?? host.context.resources);
         const flow = reg.factory({
             ...host.context,
-            resources: watchDirectory(host.context.resources, (access) => {
+            resources: watchDirectory(directory, (access) => {
                 if (watched.flow !== undefined) host.allocator.flowAccessed?.(watched.flow, access);
             }),
             ...(reg.options.bodyType !== undefined ? { bodyType: reg.options.bodyType } : {}),
+            ...(view !== undefined ? { view } : {}),
+            targetSize: () =>
+                view === undefined
+                    ? host.context.core.canvasSize()
+                    : host.allocator.viewSize?.(view),
         });
         watched.flow = flow;
-        reg.flow = flow;
         this.phases.set(flow, reg.options.phase);
-        host.allocator.ensureFlowAllocated(flow, reg.options);
+        host.allocator.ensureFlowAllocated(
+            flow,
+            view === undefined ? reg.options : { ...reg.options, view },
+        );
+        return flow;
+    }
+
+    /** O registro `perView` instanciado ganha a instância da vista `view`, se ainda não a tem. */
+    private refreshViews(reg: MutableRegistration, view: string): void {
+        if (!reg.options.perView || reg.flow === undefined || reg.viewFlows.has(view)) return;
+        reg.viewFlows.set(view, this.create(reg, view));
+        this.frameDirty = true;
+    }
+
+    /** Descarta a instância do registro para a vista `view`. */
+    private releaseView(reg: MutableRegistration, view: string): void {
+        const flow = reg.viewFlows.get(view);
+        if (flow === undefined) return;
+        reg.viewFlows.delete(view);
+        this.discard(flow);
     }
 
     private release(reg: MutableRegistration): void {
+        for (const view of [...reg.viewFlows.keys()]) this.releaseView(reg, view);
         if (reg.flow === undefined) return;
         const flow = reg.flow;
         reg.flow = undefined;
+        this.discard(flow);
+    }
+
+    private discard(flow: Flow): void {
         this.phases.delete(flow);
         this.readyAt.delete(flow);
         this.frameDirty = true;

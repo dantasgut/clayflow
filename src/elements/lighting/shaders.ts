@@ -68,6 +68,8 @@ import {
     xformRigid,
     octahedral,
     mediumPhase,
+    positionBlock,
+    wideInt,
 } from '../gpu/shaders/math';
 
 // Módulos da iluminação global (spec 033, R2/R5/R6/R7): as sondas (endereçamento, pesos, leitura dos atlas e dos
@@ -112,7 +114,15 @@ const giFrameResources = Object.freeze({
 const giFrameCommon = wgslModule({
     name: 'gi_frame_common',
     source: giFrameSource,
-    requires: [constants, random, giFrameResources.inputs, giFrameResources.record, timeResource],
+    requires: [
+        positionBlock,
+        wideInt,
+        constants,
+        random,
+        giFrameResources.inputs,
+        giFrameResources.record,
+        timeResource,
+    ],
 });
 
 /** As entradas do registro do quadro: com a câmera ativa (`camera`) e sem câmera (`origin`, em volta da origem). */
@@ -120,7 +130,7 @@ export const giFrame = {
     camera: wgslModule({
         name: 'gi_frame_camera',
         source: giFrameCameraSource,
-        requires: [giFrameCommon, camerasResource, activeCameraResource],
+        requires: [positionBlock, giFrameCommon, camerasResource, activeCameraResource],
     }),
     origin: wgslModule({
         name: 'gi_frame_origin',

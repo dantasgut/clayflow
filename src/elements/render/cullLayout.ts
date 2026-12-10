@@ -12,7 +12,8 @@ export const HZB_TILE_LEVELS = 5;
 /** Abaixo deste `w` um canto da caixa está no plano da câmera ou atrás dele: a caixa conta como visível. */
 export const CULL_NEAR_W = 1e-5;
 /**
- * Folga da profundidade no teste de oclusão (2⁻²⁰): a face da própria caixa no alvo (24 bits, arredondada) não a esconde.
+ * Folga relativa da profundidade no teste de oclusão (2⁻²⁰): a face da própria caixa no alvo (ponto flutuante invertido,
+ * spec 044, arredondada) não a esconde.
  * Conservadora: o que fica atrás por menos que isso desenha.
  */
 export const CULL_DEPTH_BIAS = 2 ** -20;

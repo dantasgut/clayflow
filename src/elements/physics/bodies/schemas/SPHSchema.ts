@@ -15,6 +15,8 @@ export const SPHSchema = new StructSchema(
         force: FieldType.vec4f,
         color: FieldType.vec4f,
         contact: FieldType.vec4f,
+        // A posição em duas partes (spec 044): o bloco das posições; o passo leva a partícula à âncora do domínio.
+        block: FieldType.vec4i,
     },
-    { wgslName: 'SPHParticle' },
+    { wgslName: 'SPHParticle', blocks: { pos: 'block' } },
 );

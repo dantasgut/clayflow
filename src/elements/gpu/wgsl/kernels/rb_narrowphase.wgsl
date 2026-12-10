@@ -161,15 +161,35 @@ struct ColliderFrame {
     rot: vec4f,    // rotação do collider em mundo (identidade se estático)
 }
 
-fn collider_frame_dynamic(owner_rb: u32, col_center_local: vec3f) -> ColliderFrame {
-    let body_pos = bodies[owner_rb].pos_pred.xyz;
+// O referencial das contas de um par é o bloco do corpo `rb_i` (spec 044): as posições dele já estão nele, as dos outros
+// chegam pela diferença exata; o contato fica gravado nele.
+fn np_block(ctx: TestContext) -> vec3i {
+    return bodies[ctx.rb_i].block.xyz;
+}
+
+fn collider_frame_dynamic(ctx: TestContext, col_center_local: vec3f) -> ColliderFrame {
+    let owner_rb = ctx.owner_rb;
+    let body_pos = relative_point(bodies[owner_rb].block.xyz, bodies[owner_rb].pos_pred.xyz, np_block(ctx), vec3f(0.0));
     let body_rot = bodies[owner_rb].rot_pred;
     let center_world = body_pos + quat_rotate_vec(body_rot, col_center_local);
     return ColliderFrame(center_world, body_rot);
 }
 
-fn collider_frame_static(col_center_world: vec3f) -> ColliderFrame {
-    return ColliderFrame(col_center_world, vec4f(0.0, 0.0, 0.0, 1.0));
+fn collider_frame_static(ctx: TestContext, col_center: vec3f, col_block: vec3i) -> ColliderFrame {
+    return ColliderFrame(relative_point(col_block, col_center, np_block(ctx), vec3f(0.0)), vec4f(0.0, 0.0, 0.0, 1.0));
+}
+
+/**
+ * O deslocamento do plano `dot(p, n) = offset` (no mundo) no bloco `block` (spec 044): `offset − n · (bloco · S)`, pela
+ * conta inteira exata. No bloco 0, o próprio deslocamento.
+ */
+fn plane_offset_in(offset: f32, n: vec3f, block: vec3i) -> f32 {
+    if (all(block == vec3i(0))) { return offset; }
+    var s = wi_neg(wi_fixed(offset, WI_FRAC));
+    for (var a = 0u; a < 3u; a++) {
+        s = wi_add(s, wi_mul_f32(wi_position(block[a], 0.0), n[a]));
+    }
+    return -wi_to_f32(s);
 }
 
 // Transforma ponto-mundo para o frame local do collider.
@@ -349,7 +369,8 @@ fn narrowphase_body_vs_surface(ctx: TestContext, i: u32) {
         var sdfs:    array<f32, 8>;
         var n_active = 0u;
         for (var k: u32 = 0u; k < 8u; k++) {
-            let hit = collider_hit_surface(narrowphase_surface_first(i), corners[k]);
+            // A superfície está no mundo absoluto (spec 044: o ponto do bloco do corpo levado a ele, em f32).
+            let hit = collider_hit_surface(narrowphase_surface_first(i), block_absolute(np_block(ctx), corners[k]));
             sdfs[k] = hit.dist - margin;
             normals[k] = hit.normal;
             depths[k] = 1e30;
@@ -369,7 +390,7 @@ fn narrowphase_body_vs_surface(ctx: TestContext, i: u32) {
         return;
     }
     let radius = bodies[ctx.rb_i].body_shape.y;
-    let hit = collider_hit_surface(narrowphase_surface_first(i), world_cm);
+    let hit = collider_hit_surface(narrowphase_surface_first(i), block_absolute(np_block(ctx), world_cm));
     if (hit.dist >= 1e30) { return; }
     emit_single(ctx, hit.normal, hit.dist - margin - radius, world_cm, vec3f(0.0), radius);
 }
@@ -402,7 +423,7 @@ fn rb_narrowphase_plane_main(
     let col_j = idx % np_params.pool_count;
     let plane = planes[col_j];
     let normal = normalize(plane.normal.xyz);
-    narrowphase_body_vs_plane(ctx, normal, plane.offset);
+    narrowphase_body_vs_plane(ctx, normal, plane_offset_in(plane.offset, normal, np_block(ctx)));
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -419,9 +440,9 @@ fn rb_narrowphase_box_main(
     let box = boxes[pair.slot];
     var frame: ColliderFrame;
     if (ctx.is_dynamic_col) {
-        frame = collider_frame_dynamic(ctx.owner_rb, box.center.xyz);
+        frame = collider_frame_dynamic(ctx, box.center.xyz);
     } else {
-        frame = collider_frame_static(box.center.xyz);
+        frame = collider_frame_static(ctx, box.center.xyz, box.block.xyz);
     }
     narrowphase_body_vs_box(ctx, frame, box.halfExtents.xyz);
 }
@@ -440,10 +461,9 @@ fn rb_narrowphase_sphere_main(
     let sph = spheres[pair.slot];
     var center_world: vec3f;
     if (ctx.is_dynamic_col) {
-        center_world = bodies[ctx.owner_rb].pos_pred.xyz
-                     + quat_rotate_vec(bodies[ctx.owner_rb].rot_pred, sph.center.xyz);
+        center_world = collider_frame_dynamic(ctx, sph.center.xyz).pos;
     } else {
-        center_world = sph.center.xyz;
+        center_world = collider_frame_static(ctx, sph.center.xyz, sph.block.xyz).pos;
     }
     narrowphase_body_vs_sphere(ctx, center_world, sph.radius);
 }

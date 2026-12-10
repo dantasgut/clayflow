@@ -5,5 +5,5 @@
 @compute @workgroup_size(1)
 fn field_check_main() {
     let body = FieldBody(1.0, 1000.0, 1.0, 0.0);
-    field_out[0] = vec4f(field_accel(field_out[0].xyz, field_out[1].xyz, field_out[2].w, body), 0.0);
+    field_out[0] = vec4f(field_accel(world_point_of(field_out[0].xyz), field_out[1].xyz, field_out[2].w, body), 0.0);
 }

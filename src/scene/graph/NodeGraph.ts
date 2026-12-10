@@ -15,6 +15,11 @@ export interface GraphArgument {
     readonly name: string;
     /** Campos do struct do argumento expostos como saídas: nome → tipo. */
     readonly fields: Readonly<Record<string, PortType>>;
+    /**
+     * O campo do struct que responde por uma saída, quando o nome difere (spec 044: a saída `world_position` do ponto
+     * `material` é o campo `world`, a posição em duas partes). Sem entrada, o próprio nome.
+     */
+    readonly access?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -83,8 +88,14 @@ export interface NodeGraphOptions {
 export function graphArgument(
     name: string,
     fields: Readonly<Record<string, PortType>> = {},
+    access?: Readonly<Record<string, string>>,
 ): GraphArgument {
-    return Object.freeze({ kind: 'argument' as const, name, fields: Object.freeze({ ...fields }) });
+    return Object.freeze({
+        kind: 'argument' as const,
+        name,
+        fields: Object.freeze({ ...fields }),
+        ...(access === undefined ? {} : { access: Object.freeze({ ...access }) }),
+    });
 }
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -106,7 +117,24 @@ function inputsOf(node: ResolvedNode): readonly string[] {
 
 const isPointInput = (t: SetType | SetPointInput): t is SetPointInput => 'kind' in t;
 
-/** Conversões implícitas declaradas: escalar → vetor do mesmo tipo de componente (repetido). */
+/** Uma conversão implícita por função de um módulo WGSL (`declareConversion`). */
+interface Conversion {
+    readonly fn: string;
+    readonly module: WgslModule;
+}
+
+const CONVERSIONS = new Map<string, Conversion>();
+
+/**
+ * Declara uma conversão implícita entre dois tipos de porta: uma saída `from` ligada a uma entrada `to` passa pela
+ * função `fn` do módulo `module`, que entra nos módulos do grafo que a usa (`modules()`). Quem define o tipo declara
+ * as conversões dele (a posição de mundo em duas partes, spec 044: `WorldPoint` ↔ `vec3f`).
+ */
+export function declareConversion(from: string, to: string, fn: string, module: WgslModule): void {
+    CONVERSIONS.set(`${from}>${to}`, { fn, module });
+}
+
+/** Conversões implícitas de construtor: escalar → vetor do mesmo tipo de componente (repetido). */
 const SPLAT: Readonly<Record<string, string>> = {
     'f32>vec2f': 'vec2f',
     'f32>vec3f': 'vec3f',
@@ -136,6 +164,8 @@ export class NodeGraph {
     readonly #resolved = new Map<string, ResolvedNode>();
     /** Entrada (`nó.porta`) → origem (`nó.porta`). */
     readonly #sources = new Map<string, string>();
+    /** Os módulos das conversões declaradas que a última compilação usou (`declareConversion`). */
+    readonly #converted = new Set<WgslModule>();
 
     /** Nós com os sub-grafos de conjunto expandidos (`uso_nó`). */
     readonly flatNodes: Readonly<Record<string, FlatNode>>;
@@ -347,6 +377,7 @@ export class NodeGraph {
             const code = this.#resolved.get(id)!.definition?.code;
             if (code !== undefined && !out.includes(code)) out.push(code);
         }
+        for (const m of this.#converted) if (!out.includes(m)) out.push(m);
         return out;
     }
 
@@ -367,6 +398,7 @@ export class NodeGraph {
                 [point.name],
             );
         }
+        this.#converted.clear();
         const sig = point.required;
         const argTypes = new Map<string, string>();
         const names =
@@ -395,7 +427,9 @@ export class NodeGraph {
             const [id, port] = split(ref);
             const node = this.#resolved.get(id)!;
             if (node.argument !== undefined)
-                return port === 'value' ? node.argument.name : `${node.argument.name}.${port}`;
+                return port === 'value'
+                    ? node.argument.name
+                    : `${node.argument.name}.${node.argument.access?.[port] ?? port}`;
             return Object.keys(node.definition!.outputs).length === 1
                 ? `v_${id}`
                 : `v_${id}.${port}`;
@@ -406,6 +440,11 @@ export class NodeGraph {
             if (from === target) return valueOf(ref);
             const splat = SPLAT[`${from}>${target}`];
             if (splat !== undefined) return `${splat}(${valueOf(ref)})`;
+            const declared = CONVERSIONS.get(`${from}>${target}`);
+            if (declared !== undefined) {
+                this.#converted.add(declared.module);
+                return `${declared.fn}(${valueOf(ref)})`;
+            }
             throw new NodeGraphError(
                 'type-mismatch',
                 `NodeGraph: '${ref}' (${from}) não liga em '${where}' (${target})`,

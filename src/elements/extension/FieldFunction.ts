@@ -8,7 +8,7 @@ import { fieldPoint } from '../physics/shaders/fields';
  * Função do ponto `field` (spec 009) — um campo de força escrito pelo usuário em WGSL:
  *
  * ```wgsl
- * fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f
+ * fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f
  * ```
  *
  * Devolve a aceleração (m/s²) na posição `x` com velocidade `v`, no tempo simulado `time`; `body` traz massa inversa,

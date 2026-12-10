@@ -40,7 +40,8 @@ export const ParticleDrawParamsSchema = new StructSchema(
         materialSlot: FieldType.u32,
         /** Deslocamento do campo `vel` (spec 034: o movimento do sprite); `NONE` sem ele (o sprite fica sem movimento). */
         velOffsetVec4: FieldType.u32,
-        _pad0: FieldType.u32,
+        /** Deslocamento do campo `block` (spec 044: a posição em duas partes); `NONE` sem ele (o bloco 0). */
+        blockOffsetVec4: FieldType.u32,
         _pad1: FieldType.u32,
         _pad2: FieldType.u32,
     },

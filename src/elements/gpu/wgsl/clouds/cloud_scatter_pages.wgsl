@@ -22,6 +22,8 @@ const CLOUD_SCATTER_H_SUN: u32 = 0u;
 const CLOUD_SCATTER_H_FRAME: u32 = 3u;
 const CLOUD_SCATTER_H_GEN: u32 = 4u;
 const CLOUD_SCATTER_H_CLOUDY: u32 = 5u;
+/** A célula (x, z; i32) da câmera no referencial do vento (spec 044); o resto dela e a altitude em `CLOUD_SCATTER_H_EYE`. */
+const CLOUD_SCATTER_H_EYE_CELL: u32 = 6u;
 const CLOUD_SCATTER_H_PATHS: u32 = 8u;
 const CLOUD_SCATTER_H_EYE: u32 = 9u;
 const CLOUD_SCATTER_H_TIME: u32 = 12u;

@@ -45,7 +45,10 @@ fn vs_main(
     var out: VsOut;
     let r = renderables[draw_visible[instance]];
     let w = worlds[r.transformSlot];
-    let world = w.world * vec4<f32>(in.position, 1.0);
+    let cam = cameras[active_camera.slot];
+    // A matriz no referencial da câmera, pela diferença exata de blocos (spec 044).
+    let model = world_relative(w.world, w.block, cam.block, cam.origin.xyz);
+    let world = model * vec4<f32>(in.position, 1.0);
     out.clip_position = camera_clip(active_camera.slot, world);
     out.world_position = world.xyz;
     out.object_position = in.position;
@@ -53,10 +56,12 @@ fn vs_main(
     out.material_slot = r.materialSlot;
     out.uv = in.uv;
     out.fn_slot = r.fnSlot;
-    out.origin = w.world[3].xyz;
-    let cam = cameras[active_camera.slot];
+    out.origin = model[3].xyz;
     out.motion_current = cam.unjitteredViewProjection * world;
-    out.motion_previous = cam.previousViewProjection * (previous_worlds[r.transformSlot].world * vec4<f32>(in.previous_position, 1.0));
+    // O quadro anterior levado ao referencial da câmera de agora; a vista-projeção anterior já está nele.
+    let pw = previous_worlds[r.transformSlot];
+    let previous_model = world_relative(pw.world, pw.block, cam.block, cam.origin.xyz);
+    out.motion_previous = cam.previousViewProjection * (previous_model * vec4<f32>(in.previous_position, 1.0));
     if (r.diffSlot != NONE) {
         let d = surface_diff[r.diffSlot + vertex];
         out.metric = d.metric.xyz;
@@ -151,7 +156,7 @@ fn forward_surface(in: VsOut, front: bool) -> ForwardSurface {
     ) * m_inv, smooth_ok);
     // Fechamento pelo ponto `material` (spec 009/011; pronto: o das constantes do material).
     let sample = SurfaceSample(
-        in.world_position,
+        in.world_position + camera_absolute_offset(active_camera.slot),
         n,
         in.uv,
         time.simulated,
@@ -166,6 +171,8 @@ fn forward_surface(in: VsOut, front: bool) -> ForwardSurface {
         in.object_position,
         dodu,
         dodv,
+        in.world_position,
+        WorldPoint(cameras[active_camera.slot].block.xyz, cameras[active_camera.slot].origin.xyz + in.world_position),
     );
     // A água no ponto, a película e a dos poros (ponto de cena `scene_wetness`, spec 034; seca, nada muda).
     let c = closure_specular_aa(

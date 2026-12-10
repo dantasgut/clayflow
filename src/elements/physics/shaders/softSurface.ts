@@ -1,8 +1,12 @@
+import { NONE } from '../../../scene/shaders/engineConstants';
+import { positionBlock } from '../../gpu/shaders/math';
+import { worldsResource } from '../../scene/resources';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import softFaceNormalsSource from '../../gpu/wgsl/kernels/soft_face_normals.wgsl?raw';
 import softVertexWriteSource from '../../gpu/wgsl/kernels/soft_vertex_write.wgsl?raw';
+import softParticleSource from '../../gpu/wgsl/kernels/soft_particle.wgsl?raw';
 import { MeshVertexSchema } from '../../geometry/MeshVertexSchema';
 import { SoftSurfaceParamsSchema } from '../schemas/softSurface';
 
@@ -44,11 +48,25 @@ export const softSurfaceResources = Object.freeze({
 
 const R = softSurfaceResources;
 
+/** A partícula no espaço do objeto da entidade (spec 044): comum às normais de face e à escrita dos vértices. */
+const softParticle = wgslModule({
+    name: 'soft_particle',
+    source: softParticleSource,
+    requires: [positionBlock, NONE.module, R.surface, R.particles, worldsResource],
+});
+
 /** Normal (ponderada pela área) de cada triângulo. */
 export const softFaceNormals = wgslModule({
     name: 'soft_face_normals',
     source: softFaceNormalsSource,
-    requires: [WORKGROUP_SIZE.module, R.surface, R.particles, R.indices, R.faceNormalsWrite],
+    requires: [
+        softParticle,
+        WORKGROUP_SIZE.module,
+        R.surface,
+        R.particles,
+        R.indices,
+        R.faceNormalsWrite,
+    ],
 });
 
 /** Posição e normal média de cada vértice no vertex buffer da geometria. */
@@ -56,6 +74,7 @@ export const softVertexWrite = wgslModule({
     name: 'soft_vertex_write',
     source: softVertexWriteSource,
     requires: [
+        softParticle,
         WORKGROUP_SIZE.module,
         R.surface,
         R.particles,

@@ -6,8 +6,9 @@
 // os pools de material. E se a instância se moveu desde o quadro anterior (a matriz de mundo nova contra a do próprio
 // registro, antes de sobrescrever; `material1.z`, spec 034): quem acumula o que os raios veem recomeça onde um caminho
 // tocou algo em movimento.
+// O referencial do quadro vem de `ray_reference` (a câmera ativa, ou a origem numa cena sem câmera; spec 044).
 // Requer: WORKGROUP_SIZE, NONE, ray_common, ray_reduce, build, ray_instance_sources, worlds, renderables, materials,
-// ray_bvh_out, ray_aabbs.
+// ray_bvh_out, ray_aabbs, ray_reference, position_block.
 
 /** Bit das instâncias com `StandardMaterial` (o registro aponta o pool dele). */
 const RAY_MATERIAL_STANDARD: u32 = 0x80000000u;
@@ -38,9 +39,17 @@ fn ray_instance_update(i: u32) -> array<vec3f, 2> {
         vec4f(0.0, 0.0, 0.0, 1.0));
     var inverse = affine_inverse(world);
     // A inversa de mundo calculada uma vez pelo estágio de transformação (spec 037).
+    // No referencial da câmera ativa (spec 044): a matriz e a inversa pela diferença exata de blocos.
+    let reference = ray_reference();
     if (src.z != NONE) {
-        world = worlds[src.z].world;
-        inverse = world_inverses[src.z].inverse;
+        let w = worlds[src.z];
+        world = world_relative(w.world, w.block, reference.block, reference.origin);
+        inverse = inverse_relative(world_inverses[src.z].inverse, w.block, reference.block, reference.origin);
+    } else {
+        // As esferas de um corpo de partículas, locais à âncora do domínio (spec 044): a diferença exata até o quadro.
+        let t = relative_point(source.anchor.xyz, vec3f(0.0), reference.block.xyz, reference.origin);
+        world[3] = vec4f(t, 1.0);
+        inverse[3] = vec4f(-t, 1.0);
     }
     // `build.first`: palavra em que começa a região das hierarquias de baixo.
     let blas = ray_bvh_out[build.first + src.x * RAY_BLAS_WORDS].word;
@@ -79,9 +88,13 @@ fn ray_instance_update(i: u32) -> array<vec3f, 2> {
     }
     let w = build.primFirst + i * RAY_INSTANCE_WORDS;
     var moved = false;
-    for (var c = 0u; c < 4u; c++) {
+    for (var c = 0u; c < 3u; c++) {
         moved = moved || any(bitcast<vec4u>(world[c]) != ray_bvh_out[w + 4u + c].word);
     }
+    // A translação guardada é a do referencial da câmera daquele quadro (spec 044): levada ao de agora pelo deslocamento
+    // da câmera, com a folga do arredondamento da diferença — a câmera que anda não move as instâncias.
+    let before = bitcast<vec4f>(ray_bvh_out[w + 7u].word).xyz - reference.motion;
+    moved = moved || distance(world[3].xyz, before) > 1.0e-5 * (1.0 + length(world[3].xyz));
     ray_store_matrix(w, inverse);
     ray_store_matrix(w + 4u, world);
     ray_bvh_out[w + 8u].word = vec4u(src.x, src.y, src.w, flags);

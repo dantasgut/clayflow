@@ -119,10 +119,14 @@ fn sky_aerial_main(
     let cam = cameras[active_camera.slot];
     let uv = (vec2f(g) + 0.5) / vec2f(size.xy);
     let ndc = uv_to_ndc(uv);
-    let far = cam.inverseUnjitteredViewProjection * vec4f(ndc, 1.0, 1.0);
-    let near = cam.inverseUnjitteredViewProjection * vec4f(ndc, 0.0, 1.0);
-    let view = normalize(far.xyz / far.w - near.xyz / near.w);
-    let r0 = sky_bottom() + max(sky.radii.w + cam.position.y * 0.001, 0.001);
+    // Profundidade invertida com o longe infinito (spec 044): o longe é a profundidade 0, um ponto no infinito (w 0); a
+    // diferença em coordenadas homogêneas dá a direção sem dividir por ele.
+    let far = cam.inverseUnjitteredViewProjection * vec4f(ndc, 0.0, 1.0);
+    let near = cam.inverseUnjitteredViewProjection * vec4f(ndc, 1.0, 1.0);
+    let view = normalize(far.xyz * near.w - near.xyz * far.w);
+    // A altitude pela posição absoluta da câmera (spec 044).
+    let altitude = cam.position.y + camera_absolute_offset(active_camera.slot).y;
+    let r0 = sky_bottom() + max(sky.radii.w + altitude * 0.001, 0.001);
     var ray: SkyAerialRay;
     ray.pos = vec3f(0.0, r0, 0.0);
     ray.dir = view;

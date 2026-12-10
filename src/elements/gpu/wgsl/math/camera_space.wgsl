@@ -24,8 +24,8 @@ fn camera_ray_ndc(slot: u32, ndc: vec2f) -> RayCamera {
     let cam = cameras[slot];
     let p = cam.projection;
     let rot = mat3x3f(cam.inverseView[0].xyz, cam.inverseView[1].xyz, cam.inverseView[2].xyz);
-    // Clip z em [0, 1] (`camera_perspective`, `camera_orthographic`): nas duas, near = p[3][2] / p[2][2].
-    let near = p[3][2] / p[2][2];
+    // Profundidade invertida (spec 044): o plano próximo é a profundidade 1, nas duas projeções.
+    let near = view_depth(1.0, p);
     if (!is_orthographic(p)) {
         let q = ndc - cam.jitter.xy;
         let view_dir = vec3f(q.x / p[0][0], q.y / p[1][1], -1.0);
@@ -51,4 +51,21 @@ fn pixel_footprint(slot: u32, size: vec2f, world: vec3f) -> f32 {
     let footprint = 2.0 / (cam.projection[1][1] * size.y);
     if (is_orthographic(cam.projection)) { return footprint; }
     return footprint * length(world - cam.position.xyz);
+}
+
+// O que somar a um ponto do referencial das matrizes ligadas como `cameras` para chegar à posição absoluta em f32 (spec
+// 044): a posição absoluta do referencial (`block`, `origin`) menos a translação destas matrizes em relação a ele
+// (`shift`: 0 nas da câmera). Para quem ainda calcula no mundo absoluto.
+fn camera_absolute_offset(slot: u32) -> vec3f {
+    // Só os campos (a arena lê cada um pelo acessor dele, sem montar o registro inteiro).
+    return block_absolute(cameras[slot].block.xyz, cameras[slot].origin.xyz) - cameras[slot].shift.xyz;
+}
+
+// O que somar a um ponto do referencial das matrizes ligadas como `cameras` para chegar ao referencial das nuvens (spec
+// 044, `camera_absolute.wgsl`): a câmera em `(0, altitude, 0)`. Exato: só a altitude, pequena.
+fn camera_cloud_offset(slot: u32) -> vec3f {
+    let y = f32(cameras[slot].block.y) * BLOCK_SIZE + cameras[slot].origin.y;
+    // A câmera no referencial de (`block`, `origin`): a posição dela menos a translação destas matrizes.
+    let at = cameras[slot].position.xyz - cameras[slot].shift.xyz;
+    return vec3f(-at.x, y, -at.z) - cameras[slot].shift.xyz;
 }

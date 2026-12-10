@@ -86,8 +86,9 @@ fn refraction_motion_fs(@builtin(position) frag: vec4f) -> RefractionMotionOut {
     var out: RefractionMotionOut;
     out.motion = vec4f(0.0, 0.0, behind);
     // A cena em volta mudou: recomeça; se as luzes mudaram há pouco e o ponto mostrado não andou além da amostra
-    // deslocada, a mudança é da luz — o meio da máscara (em movimento, sem recomeçar).
+    // deslocada, a mudança é da luz — a faixa do meio da máscara (sem recomeçar), no valor 0,375 que a resolução
+    // temporal reconhece como "só a luz mudou" (o histórico um pouco mais longo, `TAA_MIN_ALPHA_LIT`).
     let lit = lights_changed(REFRACTION_MOTION_LIGHT_FRAMES) && shown <= 0.0;
-    out.reactive = select(0.0, select(1.0, 0.5, lit), change > REFRACTION_REACTIVE_CHANGE);
+    out.reactive = select(0.0, select(1.0, 0.375, lit), change > REFRACTION_REACTIVE_CHANGE);
     return out;
 }

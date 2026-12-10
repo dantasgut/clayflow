@@ -1,3 +1,4 @@
+import { declareViewScope } from '../../../scene/flows/frameAccess';
 import { Entity } from '../../../scene/contracts/Entity';
 import { ResourceState } from '../../../scene/contracts/ResourceState';
 import type { Resource } from '../../../scene/contracts/Resource';
@@ -122,9 +123,26 @@ const MIE_EXTINCTION = 4.44e-3;
  * atmosfera entre a câmera e ela pelo ponto `scene_fog` (atrás da névoa dos volumes), no desenho de cada superfície. Sem `Sky`, a cena fica como na 011 (o
  * hemisfério e o fundo de limpeza).
  */
+/** Os descritores do `Sky` que são de cada vista do quadro (spec 044, US6). */
+const SKY_VIEW_SCOPED = [
+    'view',
+    'aerial',
+    'aerialTransmittance',
+    'aerialShadowFar',
+    'aerialShadow',
+    'sunTrack',
+    'sunVisibility',
+    'diskWork',
+] as const;
+
 export class Sky extends Entity<SkyData> implements Resource {
     /** Parâmetros do céu (uniform). */
     static readonly schema = SkySchema;
+
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(Sky.schema.name, SKY_VIEW_SCOPED);
+    }
 
     state: ResourceState = ResourceState.Uninitialized;
 
@@ -204,7 +222,10 @@ export class Sky extends Entity<SkyData> implements Resource {
             role: 'storage-texture',
             textureShape: { format: 'rgba16float', width, height, access: 'write-only' },
         });
-        return [
+        // De cada vista (spec 044, US6) o que depende da câmera: a vista do céu (a altitude dela), a perspectiva aérea
+        // e o disco do sol. As tabelas da atmosfera e a luz média do céu são da cena.
+        const perView = new Set<string>(SKY_VIEW_SCOPED);
+        const all: GPUDescriptor[] = [
             { id: 'params', role: 'uniform', schema: Sky.schema },
             table('transmittance', SKY_TRANSMITTANCE_SIZE),
             table('multiscatter', SKY_MULTISCATTER_SIZE),
@@ -292,6 +313,7 @@ export class Sky extends Entity<SkyData> implements Resource {
                 },
             },
         ];
+        return all.map((d) => (perView.has(d.id) ? { ...d, scope: 'view' as const } : d));
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {

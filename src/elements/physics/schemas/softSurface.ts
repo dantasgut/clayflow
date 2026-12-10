@@ -13,8 +13,14 @@ export const SoftSurfaceParamsSchema = new StructSchema(
         posOffsetVec4: FieldType.u32,
         vertexCount: FieldType.u32,
         triangleCount: FieldType.u32,
-        _pad0: FieldType.u32,
-        _pad1: FieldType.u32,
+        /** Deslocamento do campo `block` da partícula (spec 044); `NONE` sem ele (o bloco 0). */
+        blockOffsetVec4: FieldType.u32,
+        /**
+         * O slot da matriz de mundo da entidade (pool `WorldTransform`, spec 044); `NONE` sem `Transform`. A malha é
+         * desenhada por essa matriz, e os vértices saem no espaço do objeto: a posição, a rotação e a escala da
+         * entidade (e as dos pais dela) desfeitas na GPU, pela diferença exata de blocos.
+         */
+        transformSlot: FieldType.u32,
         _pad2: FieldType.u32,
     },
     { addressSpace: 'uniform' },

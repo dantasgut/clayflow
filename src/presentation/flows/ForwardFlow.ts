@@ -499,6 +499,8 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     protected readonly transitions: FlowTransitions<DrawMode, TransitionContext<ForwardSlots>>;
 
     private readonly core: EngineCore;
+    /** O tamanho do alvo em que a vista deste estágio desenha. */
+    private readonly targetSize: FlowContext['targetSize'];
     private readonly world: World;
     private readonly resources: ResourceDirectory;
     private readonly preferAsync: boolean;
@@ -738,9 +740,9 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                                 writeMask: 0,
                             })),
                             depth: {
-                                format: 'depth24plus',
+                                format: 'depth32float',
                                 depthWriteEnabled: true,
-                                depthCompare: 'less',
+                                depthCompare: 'greater',
                             },
                             multisample: unsampled.multisample,
                         });
@@ -761,7 +763,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                                 ...unsampled.colorTargets,
                             ],
                             depth: {
-                                format: 'depth24plus',
+                                format: 'depth32float',
                                 depthWriteEnabled: false,
                                 depthCompare: 'equal',
                             },
@@ -777,7 +779,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                             constants: { ...constants, SUBSURFACE_SAMPLES: samples },
                             ...unsampled,
                             depth: {
-                                format: 'depth24plus',
+                                format: 'depth32float',
                                 depthWriteEnabled: false,
                                 depthCompare: 'equal',
                             },
@@ -796,7 +798,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                                 ...this.lightTargets(ctx, false),
                             ],
                             depth: {
-                                format: 'depth24plus',
+                                format: 'depth32float',
                                 depthWriteEnabled: false,
                                 depthCompare: 'equal',
                             },
@@ -830,9 +832,9 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                                 { format: REFRACTION_REFLECTANCE_FORMAT },
                             ],
                             depth: {
-                                format: 'depth24plus',
+                                format: 'depth32float',
                                 depthWriteEnabled: true,
-                                depthCompare: 'less',
+                                depthCompare: 'greater',
                             },
                             multisample: { count: 1 },
                         });
@@ -857,9 +859,9 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                         cullMode: 'none',
                         colorTargets: [{ format: REFRACTION_REQUEST_FORMAT }],
                         depth: {
-                            format: 'depth24plus',
+                            format: 'depth32float',
                             depthWriteEnabled: true,
-                            depthCompare: 'less',
+                            depthCompare: 'greater',
                         },
                         multisample: { count: 1 },
                     }).ready;
@@ -922,6 +924,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     constructor(ctx: FlowContext, options: ForwardFlowOptions = {}) {
         super();
         this.core = ctx.core;
+        this.targetSize = ctx.targetSize;
         this.world = ctx.world;
         this.resources = ctx.resources;
         this.preferAsync = options.preferAsync === true;
@@ -1424,7 +1427,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                 load === 'clear'
                     ? {
                           view: target.depth!,
-                          depthClearValue: 1.0,
+                          depthClearValue: 0,
                           depthLoadOp: 'clear',
                           depthStoreOp: 'store',
                       }
@@ -1516,7 +1519,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                 colorAttachments: [cleared(irradiance), cleared(local), cleared(exit)],
                 depthStencilAttachment: {
                     view: depth,
-                    depthClearValue: 1,
+                    depthClearValue: 0,
                     depthLoadOp: 'clear',
                     depthStoreOp: 'store',
                 },
@@ -1700,7 +1703,11 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
             topology: 'triangle-list',
             cullMode: 'none',
             colorTargets: [{ format }, ...this.lightTargets(ctx, true)],
-            depth: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' },
+            depth: {
+                format: 'depth32float',
+                depthWriteEnabled: false,
+                depthCompare: 'greater-equal',
+            },
             multisample: { count: samples },
         });
         this.backgroundId = id;
@@ -1746,7 +1753,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                     ? { view: depth, depthLoadOp: 'load', depthStoreOp: 'store' }
                     : {
                           view: depth,
-                          depthClearValue: 1,
+                          depthClearValue: 0,
                           depthLoadOp: 'clear',
                           depthStoreOp: 'store',
                       },
@@ -1785,7 +1792,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                 colorAttachments: [cleared(view), cleared(reflectance)],
                 depthStencilAttachment: {
                     view: depth,
-                    depthClearValue: 1,
+                    depthClearValue: 0,
                     depthLoadOp: 'clear',
                     depthStoreOp: 'store',
                 },
@@ -2042,9 +2049,9 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                     // Depois do passe de profundidade só o fragmento visível passa (o igual); sem o passe, `less-equal`
                     // dá o mesmo que o teste comum fora dos empates exatos.
                     depth: {
-                        format: 'depth24plus',
+                        format: 'depth32float',
                         depthWriteEnabled: true,
-                        depthCompare: this.depthPrepass ? 'less-equal' : 'less',
+                        depthCompare: this.depthPrepass ? 'greater-equal' : 'greater',
                     },
                     multisample: { count: samples },
                     ...(this.preferAsync ? { preferAsync: true } : {}),
@@ -2063,9 +2070,9 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                         ],
                         colorTargets: [{ format, writeMask: 0 }, ...this.lightTargets(ctx, false)],
                         depth: {
-                            format: 'depth24plus',
+                            format: 'depth32float',
                             depthWriteEnabled: true,
-                            depthCompare: 'less',
+                            depthCompare: 'greater',
                         },
                     };
                     ctx.prepare(depth);
@@ -2092,7 +2099,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                             },
                         ],
                         depth: {
-                            format: 'depth24plus',
+                            format: 'depth32float',
                             depthWriteEnabled: false,
                             depthCompare: 'equal',
                         },
@@ -2182,7 +2189,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                 topology: 'triangle-list',
                 cullMode: 'none',
                 colorTargets: [{ format }, ...this.lightTargets(ctx, false)],
-                depth: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+                depth: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
                 // Arame sem mistura: escreve profundidade como um opaco e a ordem de desenho não importa. A borda é
                 // suavizada pelo MSAA; o alfa da cor vira a fração das amostras cobertas (alpha-to-coverage).
                 multisample: {
@@ -2202,7 +2209,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
                     ],
                     colorTargets: [{ format: 'rgba16float' }],
                     depth: {
-                        format: 'depth24plus',
+                        format: 'depth32float',
                         depthWriteEnabled: false,
                         depthCompare: 'equal',
                     },
@@ -2347,7 +2354,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
      */
     private writeFrameParams(): void {
         // Tamanho do alvo em pixels: a espessura das linhas do arame é em pixels de tela.
-        const { width, height } = this.core.canvasSize() ?? { width: 1, height: 1 };
+        const { width, height } = this.targetSize() ?? { width: 1, height: 1 };
         const key = `${width}x${height}:${this.cameraFnSlot}`;
         if (key === this.writtenFrame) return;
         this.resources.writeNow(

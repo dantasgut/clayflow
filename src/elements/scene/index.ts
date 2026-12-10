@@ -42,6 +42,7 @@ export {
     type CanvasRenderTargetData,
 } from './RenderTarget';
 export type { RenderTargetOptions } from './RenderTarget';
+export { View, MAIN_VIEW, type ViewValues, type ViewData } from './View';
 export { TransformFlow } from './flows/TransformFlow';
 export type { TransformSlots, TransformState } from './flows/TransformFlow';
 export { CameraFlow } from './flows/CameraFlow';

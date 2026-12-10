@@ -44,6 +44,7 @@ import {
     xformAffine,
     octahedral,
     mediumPhase,
+    positionBlock,
 } from '../../gpu/shaders/math';
 import { temporalFilterResources } from '../temporal/shaders';
 import { lightStateRead } from '../../scene/lightState/shaders';
@@ -89,6 +90,7 @@ import {
     previousWorldsResource,
     renderablesResource,
     worldInversesResource,
+    worldsResource,
 } from '../../scene/resources';
 import { RenderableSchema } from '../../scene/Renderable';
 import {
@@ -354,6 +356,7 @@ const refractionBlock = wgslModule({
         REFRACTION_REQUEST_VALID.module,
         refractionParamsResource,
         camerasResource,
+        lightStateRead,
         R.request,
     ],
 });
@@ -615,6 +618,8 @@ export const refractionHistory = wgslModule({
     name: 'refraction_history',
     source: refractionHistorySource,
     requires: [
+        positionBlock,
+        worldsResource,
         activeCameraResource,
         xformAffine,
         cameraSpace,
@@ -704,6 +709,7 @@ function volumeMeshModule(multisampled: boolean): WgslModule {
         name: multisampled ? 'refraction_volume_mesh_ms' : 'refraction_volume_mesh',
         source: refractionVolumeMeshSource,
         requires: [
+            positionBlock,
             activeCameraResource,
             refractionParamsResource,
             camerasResource,
@@ -711,6 +717,7 @@ function volumeMeshModule(multisampled: boolean): WgslModule {
             REFRACTION_REQUEST_BACK_FACE.module,
             multisampled ? transmissionResources.sceneDepthMs : transmissionResources.sceneDepth,
             fieldResources.mesh,
+            fieldResources.params,
         ],
     });
 }

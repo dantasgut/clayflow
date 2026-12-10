@@ -22,7 +22,7 @@ import { FieldFunction } from '../FieldFunction';
 const record = (data: object) => data as { kind: number; a: number[]; b: number[]; s: number[] };
 
 const RING = `
-fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f {
+fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p);
     let d = vec3f(x.x, 0.0, x.z);
     let r = max(length(d), 1e-4);
     return -d / r * (r - data.radius) * data.k;
@@ -135,7 +135,7 @@ describe('pontos de cena (spec 009)', () => {
         const { points } = setup();
         const a = ring();
         const b = new FieldFunction({
-            code: 'fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { return vec3f(0.0, 1.0, 0.0); }',
+            code: 'fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p); return vec3f(0.0, 1.0, 0.0); }',
         });
         points.resourcesChanged([a, b], []);
         const src = composeWgsl(points.bind(xpbdPredict, vi.fn()).shader).spec.source;
@@ -176,7 +176,7 @@ describe('pontos de cena (spec 009)', () => {
         expect(
             () =>
                 new FieldFunction({
-                    code: 'fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { return nada(x); }',
+                    code: 'fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p); return nada(x); }',
                 }),
         ).toThrow(/nada/);
     });

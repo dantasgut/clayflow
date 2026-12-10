@@ -3,7 +3,11 @@
 // pedido na ordem que começa no da vez (a vez gira a cada quadro: cada pixel pedido é traçado ao menos a cada 6
 // quadros; em xadrez, 11). Só o representante entra na fila; o fechamento grava o resultado dele nos pixels pedidos do bloco à mesma
 // distância (a mesma superfície); os outros guardam o valor anterior até a vez deles.
-// Requer: REFRACTION_REQUEST_VALID, refraction, cameras, refraction_request.
+// Com as luzes mudando e a câmera parada (`refraction_relight_on`, spec 042 L13) os quatro pixels do bloco são traçados
+// (`refraction_block_traced`): cada pixel recebe a amostra do quadro, e não a de até 6 quadros atrás com a luz
+// recalculada — a resolução temporal, com o histórico curto desses quadros, juntava uma ou duas posições da amostra
+// por pixel, e as faíscas das gemas saíam até 5 % fora da cena parada. O registro do bloco segue do representante.
+// Requer: REFRACTION_REQUEST_VALID, refraction, cameras, active_camera, refraction_request, light_state_read.
 
 /** A ordem dos pixels no bloco (a vez gira por ela). */
 const REFRACTION_BLOCK_ORDER = array<vec2u, 4>(vec2u(0u, 0u), vec2u(1u, 1u), vec2u(1u, 0u), vec2u(0u, 1u));
@@ -64,4 +68,54 @@ fn refraction_block_shares(q: vec2u, rep: vec2u, size: vec2u) -> bool {
     let da = bitcast<f32>(a.x);
     let db = bitcast<f32>(b.x);
     return a.y == b.y && abs(da - db) <= 0.02 * db + 1e-3;
+}
+
+/**
+ * Quadros depois da última mudança das luzes em que nenhum valor antigo fica: a volta do representante pelo bloco (6
+ * quadros; em xadrez, 11) — até lá todo pixel foi traçado com a luz nova.
+ */
+const REFRACTION_LIGHT_FRAMES: u32 = 12u;
+
+/**
+ * As luzes mudaram há pouco (`REFRACTION_LIGHT_FRAMES`, pelo estado das fontes da cena: `lights_changed`, spec 042)?
+ * Então o que cada pixel mostra mudou mesmo com a câmera e a cena paradas, e o valor exato guardado de quadros atrás
+ * não fica — cada pixel do bloco 2 × 2 ficava com a luz de um quadro diferente: a grade de pontos nas gemas com as
+ * luzes do estúdio girando e a câmera parada.
+ */
+fn refraction_lights_changed() -> bool {
+    return lights_changed(REFRACTION_LIGHT_FRAMES);
+}
+
+/** A câmera da refração não se moveu desde o quadro anterior (a vista-projeção sem o deslocamento da amostra igual)? */
+fn refraction_camera_still() -> bool {
+    let cam = cameras[active_camera.slot];
+    var change = 0.0;
+    var scale = 0.0;
+    for (var c = 0u; c < 4u; c++) {
+        change = max(change, max(max(abs(cam.unjitteredViewProjection[c].x - cam.previousViewProjection[c].x),
+            abs(cam.unjitteredViewProjection[c].y - cam.previousViewProjection[c].y)),
+            max(abs(cam.unjitteredViewProjection[c].z - cam.previousViewProjection[c].z),
+            abs(cam.unjitteredViewProjection[c].w - cam.previousViewProjection[c].w))));
+        scale = max(scale, length(cam.unjitteredViewProjection[c]));
+    }
+    return change <= 1e-6 * scale;
+}
+
+/**
+ * O recálculo vale neste quadro: as luzes mudaram há pouco e a câmera está parada (a condição da reconstrução).
+ * Nesses quadros os quatro pixels de cada bloco são traçados (`refraction_block_traced`).
+ */
+fn refraction_relight_on() -> bool {
+    return refraction_lights_changed() && refraction_camera_still();
+}
+
+/** O pixel `p` é o representante do bloco dele traçado neste quadro? */
+fn refraction_block_lead(p: vec2u, size: vec2u) -> bool {
+    let rep = refraction_block_rep(p, size);
+    return rep.z != 0u && all(rep.xy == p) && refraction_block_turn(p);
+}
+
+/** O pixel `p` é traçado neste quadro: o representante do bloco, ou qualquer pixel pedido com as luzes mudando? */
+fn refraction_block_traced(p: vec2u, size: vec2u) -> bool {
+    return refraction_block_lead(p, size) || (refraction_relight_on() && refraction_block_requested(p, size));
 }

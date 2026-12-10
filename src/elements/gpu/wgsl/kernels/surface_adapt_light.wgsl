@@ -1,7 +1,7 @@
 // O nível de cada retalho na vista da luz (spec 041, R20): o erro da malha medido em texels do mapa de sombra virtual
 // onde o retalho cai — o nível do mapa é o do ponto do retalho mais perto da câmera no plano da luz (a distância de
 // Chebyshev da caixa dos pontos do retalho, a mesma regra de `sv_level`), lido do `ShadowMatrix` do quadro
-// (`adapt.view_slot`). Os segmentos por lado: o erro de corda κ·h²/8 abaixo de `view_error` texels (a profundidade e a
+// (`adapt.view_slot`, mais `adapt.view_index`: o da vista do quadro). Os segmentos por lado: o erro de corda κ·h²/8 abaixo de `view_error` texels (a profundidade e a
 // silhueta no mapa erram menos que o viés), sem segmento menor que `view_segment` texels (nenhum triângulo abaixo do
 // texel). A curvatura e a caixa por 3 × 3 pontos do retalho. Sem o referencial do quadro (antes do primeiro), o nível
 // máximo.
@@ -10,7 +10,7 @@
 /** Segmentos por lado que o retalho `idx` pede na vista da luz. */
 fn adapt_light_segments(idx: u32) -> f32 {
     let top = exp2(f32(adapt.max_level));
-    let m = shadow_matrices[adapt.view_slot];
+    let m = shadow_matrices[adapt.view_slot + adapt.view_index];
     if (!(m.firstLevelRadius > 0.0) || m.pagesPerLevel <= 4u) { return top; }
     let pi = idx % adapt.patches_u;
     let qi = idx / adapt.patches_u;

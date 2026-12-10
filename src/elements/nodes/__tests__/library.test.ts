@@ -53,6 +53,8 @@ const SIZE: Readonly<Record<string, number>> = {
     vec2f: 2,
     vec3f: 3,
     vec4f: 4,
+    // A posição em duas partes (spec 044): as amostras dão a posição (o bloco 0).
+    WorldPoint: 3,
     mat4x4f: 16,
     SurfaceParams: 9,
     Closure: CLOSURE_SIZE,
@@ -273,11 +275,12 @@ describe('biblioteca base de nós (spec 031, T085–T091)', () => {
         const sinOf = math.sin;
         // Pontos com retorno vetorial: a saída escalar é convertida (repetida); os outros, retorno trocado na prova.
         const material = returning(materialPoint, 'vec3f');
+        // A posição de mundo em duas partes (spec 044): o campo `world`, convertido para o `vec3f` do nó.
         expect(probe(input.surfaceSample(), 'world_position', material, lengthOf)).toContain(
-            '(s.world_position)',
+            '(world_point_value(s.world))',
         );
         expect(probe(input.worldPosition(), 'world_position', material, lengthOf)).toContain(
-            '(s.world_position)',
+            '(world_point_value(s.world))',
         );
         expect(probe(input.material(), 'roughness', material, sinOf)).toContain('(m.roughness)');
         expect(probe(input.time(), 'value', surfacePoint, sinOf)).toContain('(time)');

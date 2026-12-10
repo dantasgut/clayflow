@@ -29,7 +29,11 @@ export const EmitterParamsSchema = new StructSchema(
         base_step: FieldType.u32,
         /** A fração acumulada da taxa na base, em 2⁻³². */
         base_acc: FieldType.u32,
-        _pad2: FieldType.u32,
+        /**
+         * O slot da matriz de mundo da entidade do emissor (pool `WorldTransform`, spec 044); `NONE` sem `Transform`. As
+         * partículas nascem por ela e a nuvem de pontos é desenhada por ela.
+         */
+        transform_slot: FieldType.u32,
         shape_a: FieldType.vec4f,
         shape_b: FieldType.vec4f,
         shape_s: FieldType.vec4f,

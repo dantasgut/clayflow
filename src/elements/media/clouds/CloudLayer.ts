@@ -1,7 +1,7 @@
 import { Entity } from '../../../scene/contracts/Entity';
 import { ResourceState } from '../../../scene/contracts/ResourceState';
 import type { Resource } from '../../../scene/contracts/Resource';
-import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
+import { viewScoped, type GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
 import type { ShadowMediumView } from '../../scene/LightViewAtlas';
@@ -245,7 +245,8 @@ export interface CloudWindOffsets {
  * Os descritores do reservatório da vista de meio em coluna (o mapa visto do sol por páginas), alocados no `LightViewAtlas`
  * da cena (spec 042, R17).
  */
-const CLOUD_COLUMN_DESCRIPTORS: readonly GPUDescriptor[] = [
+// De cada vista do quadro (spec 044, US6): o mapa é feito em volta da câmera da vista.
+const CLOUD_COLUMN_DESCRIPTORS: readonly GPUDescriptor[] = viewScoped([
     // O mapa visto do sol por páginas (spec 041, R11 revisto): 16 nós de profundidade ótica por coluna, 4 por
     // camada, no atlas das páginas dos níveis — série por páginas (o alvo só; a C2 guarda o carimbo de cada
     // página física e a época): só as páginas inválidas são refeitas, as demais seguem onde estão.
@@ -293,7 +294,10 @@ const CLOUD_COLUMN_DESCRIPTORS: readonly GPUDescriptor[] = [
         count: 4,
         upload: 'never',
     },
-];
+]);
+
+/** Os volumes de ruído da forma e do detalhe: da cena (os mesmos para todas as vistas). */
+const CLOUD_SCENE_DESCRIPTORS: ReadonlySet<string> = new Set(['shape', 'detail']);
 
 /**
  * Camada de nuvens volumétricas (Camada 3, spec 041): um meio participante entre duas altitudes sobre o planeta do
@@ -628,7 +632,9 @@ export class CloudLayer extends Entity<CloudLayerData> implements Resource {
                 addressModeW: address,
             },
         });
-        return [
+        // De cada vista (spec 044, US6) tudo o que segue a câmera — o registro do quadro, o mapa de cobertura, os caches
+        // da luz e a marcha; os volumes de ruído são da cena.
+        const all: GPUDescriptor[] = [
             // O uniforme das nuvens (spec 042): `params` é o que vem da cena (enviado quando a camada muda, sem o que
             // muda a cada quadro); o estágio dos volumes monta na GPU o registro do quadro (`frame`: o tempo, a câmera
             // e o sol sobre `params`) e o copia para `frameParams`, o uniforme que os shaders leem (`clouds`).
@@ -860,6 +866,9 @@ export class CloudLayer extends Entity<CloudLayerData> implements Resource {
             sampler('noiseSampler', 'repeat'),
             sampler('clampSampler', 'clamp-to-edge'),
         ];
+        return all.map((x) =>
+            CLOUD_SCENE_DESCRIPTORS.has(x.id) ? x : { ...x, scope: 'view' as const },
+        );
     }
 
     /**

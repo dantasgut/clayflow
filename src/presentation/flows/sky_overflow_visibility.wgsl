@@ -22,7 +22,7 @@ fn sky_overflow_visibility_main(@builtin(local_invocation_index) li: u32) {
         let q = disk.xy + g * disk.w;
         if (length(g) <= 1.0 && all(q >= vec2f(0.0)) && all(q < size)) {
             let px = vec2i(q);
-            let open = select(0.0, 1.0, sky_overflow_depth(px) >= 1.0);
+            let open = select(0.0, 1.0, sky_overflow_depth(px) <= 0.0);
             sample = vec2f(open * sky_disk_cover(vec2u(px)).a, 1.0);
         }
     }

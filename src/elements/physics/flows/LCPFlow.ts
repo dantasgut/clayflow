@@ -1,3 +1,4 @@
+import { BLOCK_SIZE } from '../../../scene/descriptors/blockPosition';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type {
@@ -518,7 +519,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 typed('lcp_body_delta', RBBodyDeltaSchema, this.bodyCapacity),
                 wordBuffer('lcp_body_split', this.bodyCapacity * 4),
             );
-        if (this.proxyCapacity > 0) out.push(wordBuffer('lcp_proxies', this.proxyCapacity * 16));
+        // Dois vec4f por proxy (spec 044): o centro local com o raio e o bloco.
+        if (this.proxyCapacity > 0) out.push(wordBuffer('lcp_proxies', this.proxyCapacity * 32));
         if (this.pairCapacity > 0)
             out.push(
                 typed('lcp_box_pairs', CandidatePairSchema, this.pairCapacity),
@@ -1003,8 +1005,12 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const proxyCount = shape.boxCount + shape.sphereCount;
         if (this.ensureProxies(proxyCount)) ctx.bind(this.broadphaseSources());
         if (this.ensurePairs(bodyCount)) ctx.bind(this.broadphaseSources());
-        const cellSize = Math.max(2 * shape.maxSmallRadius, 1e-3);
-        if (this.grid.prepare(this.proxies, proxyCount, cellSize, steps))
+        // A célula em potência de dois até o lado do bloco (spec 044): o índice global exato da célula (`sh_cell_block`).
+        const cellSize = Math.min(
+            2 ** Math.ceil(Math.log2(Math.max(2 * shape.maxSmallRadius, 1e-3))),
+            BLOCK_SIZE,
+        );
+        if (this.grid.prepare(this.proxies, proxyCount, cellSize, steps, true))
             ctx.bind(this.gridSources());
         const values = {
             box_count: shape.boxCount,

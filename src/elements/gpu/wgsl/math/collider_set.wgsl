@@ -7,6 +7,9 @@
 // e `SurfaceCollider` (gerados dos schemas); `quat.wgsl`; `sdf.wgsl`; `surface_collider_hit.wgsl`.
 
 
+// O referencial das contas é o da âncora do domínio das partículas (spec 044, `collider_counts.anchor`): a pose dos
+// colliders e o plano chegam a ele pela diferença exata; a superfície (no mundo absoluto) recebe o ponto em f32.
+
 // Collider sem corpo dono: o centro é a posição de mundo, sem rotação.
 const COLLIDER_NO_OWNER: u32 = NONE;
 
@@ -26,11 +29,14 @@ fn surface_collider_first(i: u32) -> u32 {
     return firsts[i / 4u][i % 4u];
 }
 
-fn collider_pose(owner: u32, center_local: vec3f) -> ColliderPose {
+// O estático e o corpo dono no referencial da âncora (spec 044): a diferença exata dos blocos.
+fn collider_pose(owner: u32, center_local: vec3f, block: vec3i) -> ColliderPose {
+    let anchor = collider_counts.anchor.xyz;
     if (owner == COLLIDER_NO_OWNER) {
-        return ColliderPose(center_local, vec4f(0.0, 0.0, 0.0, 1.0));
+        return ColliderPose(relative_point(block, center_local, anchor, vec3f(0.0)), vec4f(0.0, 0.0, 0.0, 1.0));
     }
-    let body_pos = collider_bodies[owner].pos_pred.xyz;
+    let body_pos = relative_point(collider_bodies[owner].block.xyz, collider_bodies[owner].pos_pred.xyz, anchor,
+        vec3f(0.0));
     let body_rot = collider_bodies[owner].rot_pred;
     return ColliderPose(body_pos + quat_rotate_vec(body_rot, center_local), body_rot);
 }
@@ -38,11 +44,28 @@ fn collider_pose(owner: u32, center_local: vec3f) -> ColliderPose {
 // Plano em espaço de mundo (como na narrowphase): f(p) = dot(p, n) − offset.
 fn collider_hit_plane(i: u32, p: vec3f) -> ColliderHit {
     let n = normalize(collider_planes[i].normal.xyz);
-    return ColliderHit(sdf_plane(p, n, collider_planes[i].offset), n);
+    return ColliderHit(sdf_plane(p, n, collider_plane_offset(collider_planes[i].offset, n)), n);
+}
+
+// O deslocamento do plano `dot(p, n) = offset` (no mundo) no referencial da âncora (spec 044): `offset − n · (âncora ·
+// S)`, pela conta inteira exata. Na âncora 0, o próprio deslocamento.
+fn collider_plane_offset(offset: f32, n: vec3f) -> f32 {
+    let anchor = collider_counts.anchor.xyz;
+    if (all(anchor == vec3i(0))) { return offset; }
+    var s = wi_neg(wi_fixed(offset, WI_FRAC));
+    for (var a = 0u; a < 3u; a++) {
+        s = wi_add(s, wi_mul_f32(wi_position(anchor[a], 0.0), n[a]));
+    }
+    return -wi_to_f32(s);
+}
+
+// O colisor de superfície `first` no ponto `p` do referencial da âncora (spec 044): a superfície está no mundo absoluto.
+fn collider_surface_hit(first: u32, p: vec3f) -> ColliderHit {
+    return collider_hit_surface(first, block_absolute(collider_counts.anchor.xyz, p));
 }
 
 fn collider_hit_box(i: u32, p: vec3f) -> ColliderHit {
-    let pose  = collider_pose(collider_owners[i], collider_boxes[i].center.xyz);
+    let pose  = collider_pose(collider_owners[i], collider_boxes[i].center.xyz, collider_boxes[i].block.xyz);
     let half  = collider_boxes[i].halfExtents.xyz;
     let local = quat_rotate_vec_inv(pose.rot, p - pose.pos);
     let d     = sdf_box(local, half);
@@ -51,7 +74,8 @@ fn collider_hit_box(i: u32, p: vec3f) -> ColliderHit {
 }
 
 fn collider_hit_sphere(i: u32, p: vec3f) -> ColliderHit {
-    let pose = collider_pose(collider_owners[collider_counts.sphere_owner_base + i], collider_spheres[i].center.xyz);
+    let pose = collider_pose(collider_owners[collider_counts.sphere_owner_base + i], collider_spheres[i].center.xyz,
+        collider_spheres[i].block.xyz);
     let r    = p - pose.pos;
     let len  = length(r);
     let n    = select(vec3f(0.0, 1.0, 0.0), r / len, len > 1e-8);
@@ -86,7 +110,7 @@ fn collider_set_push_out(p: ptr<function, vec3f>, v: ptr<function, vec3f>, radiu
         collider_resolve_particle(collider_hit_sphere(i, *p), p, v, radius, restitution);
     }
     for (var i = 0u; i < collider_counts.surface_count; i++) {
-        collider_resolve_particle(collider_hit_surface(surface_collider_first(i), *p), p, v, radius + surface_collider_margin(surface_collider_first(i)), restitution);
+        collider_resolve_particle(collider_surface_hit(surface_collider_first(i), *p), p, v, radius + surface_collider_margin(surface_collider_first(i)), restitution);
     }
 }
 
@@ -98,7 +122,7 @@ fn collider_set_distance(p: vec3f) -> f32 {
     for (var i = 0u; i < collider_counts.sphere_count; i++) { d = min(d, collider_hit_sphere(i, p).dist); }
     for (var i = 0u; i < collider_counts.surface_count; i++) {
         let first = surface_collider_first(i);
-        d = min(d, collider_hit_surface(first, p).dist - surface_collider_margin(first));
+        d = min(d, collider_surface_hit(first, p).dist - surface_collider_margin(first));
     }
     return d;
 }
@@ -159,7 +183,7 @@ fn collider_set_constrain(p: vec3f, v: ptr<function, vec3f>, band: f32) {
         collider_constrain_node(collider_hit_sphere(i, p), v, band);
     }
     for (var i = 0u; i < collider_counts.surface_count; i++) {
-        collider_constrain_node(collider_hit_surface(surface_collider_first(i), p), v, band);
+        collider_constrain_node(collider_surface_hit(surface_collider_first(i), p), v, band);
     }
 }
 
@@ -212,7 +236,7 @@ fn collider_set_adhesion(
         collider_adhesion_contact(collider_hit_sphere(i, p), v, H, accel, tangential, dt);
     }
     for (var i = 0u; i < collider_counts.surface_count; i++) {
-        collider_adhesion_contact(collider_hit_surface(surface_collider_first(i), p), v, H, accel, tangential, dt);
+        collider_adhesion_contact(collider_surface_hit(surface_collider_first(i), p), v, H, accel, tangential, dt);
     }
 }
 

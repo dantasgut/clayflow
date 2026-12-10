@@ -5,7 +5,7 @@ import { poolArenaReader } from '../../../scene/shaders/poolArena';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import { linalg, noise, xformAffine } from '../../gpu/shaders/math';
+import { linalg, noise, xformAffine, positionBlock } from '../../gpu/shaders/math';
 import surfaceColliderBuildSource from '../../gpu/wgsl/kernels/surface_collider_build.wgsl?raw';
 import surfaceColliderCommonSource from '../../gpu/wgsl/kernels/surface_collider_common.wgsl?raw';
 import surfaceColliderPointsSource from '../../gpu/wgsl/kernels/surface_collider_points.wgsl?raw';
@@ -121,6 +121,7 @@ export const surfaceColliderBuild = wgslModule({
     name: 'surface_collider_build',
     source: surfaceColliderBuildSource,
     requires: [
+        positionBlock,
         linalg,
         xformAffine,
         transformLocal,

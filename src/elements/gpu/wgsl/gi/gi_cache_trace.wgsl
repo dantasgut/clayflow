@@ -21,10 +21,18 @@ fn gi_cache_ray(j: u32) -> GiCacheRay {
     return GiCacheRay(slot, j % gi.cache.z, cell);
 }
 
+/** O canto da célula do cache no referencial da câmera (spec 044): o índice global guardado, o nível e a conta inteira. */
+fn gi_cache_cell_corner(cell: u32) -> vec3f {
+    let at = gi_cache_at(cell, 4u);
+    let g = bitcast<vec3i>(vec3u(atomicLoad(&gi_cache[at]), atomicLoad(&gi_cache[at + 1u]), atomicLoad(&gi_cache[at + 2u])));
+    return gi_cache_corner(g, atomicLoad(&gi_cache[gi_cache_at(cell, 11u)]));
+}
+
 /** O ponto e a normal da célula. */
 fn gi_cache_point(cell: u32) -> vec3f {
-    let at = gi_cache_at(cell, 4u);
-    return bitcast<vec3f>(vec3u(atomicLoad(&gi_cache[at]), atomicLoad(&gi_cache[at + 1u]), atomicLoad(&gi_cache[at + 2u])));
+    let at = gi_cache_at(cell, 8u);
+    let local = bitcast<vec3f>(vec3u(atomicLoad(&gi_cache[at]), atomicLoad(&gi_cache[at + 1u]), atomicLoad(&gi_cache[at + 2u])));
+    return gi_cache_cell_corner(cell) + local;
 }
 
 fn gi_cache_normal(cell: u32) -> vec3f {
@@ -51,7 +59,8 @@ fn gi_cache_dir(cell: u32, k: u32, n: vec3f) -> vec3f {
 fn gi_cache_origin(cell: u32, k: u32, n: vec3f) -> vec3f {
     let p = gi_cache_point(cell);
     let size = bitcast<f32>(atomicLoad(&gi_cache[gi_cache_at(cell, 7u)]));
-    let center = (floor(p / size) + 0.5) * size;
+    // O centro da célula da grade do mundo (spec 044: pelo índice global, não pelo ponto do referencial da câmera).
+    let center = gi_cache_cell_corner(cell) + 0.5 * size;
     let q = center - n * dot(center - p, n);
     let h = random_seed(RANDOM_STREAM_GI_CACHE, cell ^ 0x68bc21ebu, gi.rays.y * 64u + k);
     let t = vec2f(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0 - 0.5;
@@ -90,7 +99,7 @@ fn gi_cache_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
         return;
     }
     let s = ray_hit_surface(hit, gi.extra.w, 0.0);
-    ray_wave_put_surface(w, s.index, s.slot, s.sample.world_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
+    ray_wave_put_surface(w, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
         0.0, s.material, vec4f(through, hit.t));
     ray_wave_tag(w, pack2x16snorm(oct_encode(dir)));
 }

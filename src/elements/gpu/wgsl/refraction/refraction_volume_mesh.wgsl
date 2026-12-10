@@ -13,10 +13,13 @@ struct RefractionVolumeMeshVarying {
 @vertex
 fn refraction_volume_mesh_vs(@builtin(vertex_index) i: u32) -> RefractionVolumeMeshVarying {
     let w = i * 4u;
-    let p = vec3f(bitcast<f32>(field_mesh_vertices[w]), bitcast<f32>(field_mesh_vertices[w + 1u]),
-        bitcast<f32>(field_mesh_vertices[w + 2u]));
+    // A malha do campo está no referencial da âncora do domínio (spec 044): no da câmera pela diferença exata.
+    let cam = cameras[active_camera.slot];
+    let p = relative_point(fluid_field.anchor.xyz, vec3f(bitcast<f32>(field_mesh_vertices[w]),
+        bitcast<f32>(field_mesh_vertices[w + 1u]), bitcast<f32>(field_mesh_vertices[w + 2u])), cam.block.xyz,
+        cam.origin.xyz);
     var out: RefractionVolumeMeshVarying;
-    out.clip = cameras[active_camera.slot].viewProjection * vec4f(p, 1.0);
+    out.clip = cam.viewProjection * vec4f(p, 1.0);
     out.world = p;
     return out;
 }
@@ -32,7 +35,7 @@ fn refraction_volume_mesh_fs(in: RefractionVolumeMeshVarying, @builtin(front_fac
     let cam = cameras[slot];
     // O opaco do pixel na frente da superfície: nada a pedir.
     let ndc = textureLoad(scene_depth, vec2i(in.clip.xy), 0);
-    if (ndc < 1.0 && in.clip.z >= ndc) { discard; }
+    if (ndc > 0.0 && in.clip.z <= ndc) { discard; }
     var out: RefractionVolumeMeshOut;
     let marks = select(REFRACTION_REQUEST_VALID | REFRACTION_REQUEST_BACK_FACE, REFRACTION_REQUEST_VALID, front);
     out.request = vec4u(bitcast<u32>(distance(cam.position.xyz, in.world)), marks, 0u, 0u);

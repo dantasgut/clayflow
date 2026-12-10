@@ -1,7 +1,7 @@
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { POINT_PARAMS, wgslPoint } from '../../../scene/shaders/WgslPoint';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
-import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
     camera,
     constants,
@@ -14,15 +14,20 @@ import {
     xformProjective,
     viewSpace,
     xformTrs,
+    positionBlock,
+    wideInt,
     shadowVirtual,
 } from '../../gpu/shaders/math';
 import {
     activeCameraResource,
+    cameraAbsoluteWriteResource,
+    frameReferenceWriteResource,
     cameraMatricesWriteResource,
     cameraParamsResource,
     camerasResource,
     timeResource,
     lightsResource,
+    lightSourcesResource,
     shadowMapsResource,
     transformsResource,
     worldInversesWriteResource,
@@ -40,6 +45,7 @@ import cameraComposeSource from '../../gpu/wgsl/kernels/camera_compose.wgsl?raw'
 import cameraPointTypesSource from '../../gpu/wgsl/kernels/camera_point_types.wgsl?raw';
 import cameraFnReadySource from '../../gpu/wgsl/kernels/camera_fn_ready.wgsl?raw';
 import cameraComposeFnSource from '../../gpu/wgsl/kernels/camera_compose_fn.wgsl?raw';
+import cameraAbsoluteSource from '../../gpu/wgsl/kernels/camera_absolute.wgsl?raw';
 import shadowMatrixSource from '../../gpu/wgsl/kernels/shadow_matrix.wgsl?raw';
 import shadowMatrixEyeSource from '../../gpu/wgsl/kernels/shadow_matrix_eye.wgsl?raw';
 import shadowMatrixOriginSource from '../../gpu/wgsl/kernels/shadow_matrix_origin.wgsl?raw';
@@ -186,7 +192,7 @@ export const shadowMatrixResources = Object.freeze({
 export const transformLocal = wgslModule({
     name: 'transform_local',
     source: transformLocalSource,
-    requires: [quat, mat, xformTrs],
+    requires: [quat, mat, xformTrs, positionBlock],
     structs: [Transform.schema, Transform.worldSchema],
 });
 
@@ -225,7 +231,7 @@ export const transformInverse = wgslModule({
 export const cameraSpace = wgslModule({
     name: 'camera_space',
     source: cameraSpaceSource,
-    requires: [camerasResource, viewSpace],
+    requires: [camerasResource, viewSpace, positionBlock],
 });
 
 /** Um nível da hierarquia: `world = world[pai] · M` para cada elo do nível (spec 007). */
@@ -294,14 +300,26 @@ export const transformPoint = wgslPoint({
     hosts: () => [transformComposeFn],
 });
 
+/** As matrizes da câmera no referencial absoluto em f32 (spec 044), depois das do referencial dela. */
+const cameraAbsolute = wgslModule({
+    name: 'camera_absolute',
+    source: cameraAbsoluteSource,
+    requires: [positionBlock, cameraMatricesWriteResource, cameraAbsoluteWriteResource],
+    structs: [Camera.matricesSchema, Camera.absoluteSchema],
+});
+
 /** Matrizes de cada câmera viva a partir dos parâmetros e da matriz de mundo do seu `Transform` (spec 007). */
 export const cameraCompose = wgslModule({
     name: 'camera_compose',
     source: cameraComposeSource,
     requires: [
+        frameReferenceWriteResource,
+        activeCameraResource,
+        cameraAbsolute,
         camera,
         sampling,
         xformProjective,
+        positionBlock,
         WORKGROUP_SIZE.module,
         cameraParamsResource,
         cameraMatricesWriteResource,
@@ -311,6 +329,7 @@ export const cameraCompose = wgslModule({
         cameraResources.compose,
     ],
     structs: [
+        Camera.frameReferenceSchema,
         Camera.schema,
         Camera.matricesSchema,
         Transform.worldSchema,
@@ -340,6 +359,7 @@ export const cameraComposeFn = wgslModule({
     source: cameraComposeFnSource,
     // `camera` (perspectiva, ortográfica, vista, lookAt) e os tipos ficam à mão da função do usuário.
     requires: [
+        cameraAbsolute,
         cameraPointTypes,
         camera,
         xformAffine,
@@ -395,6 +415,9 @@ const shadowMatrixCommon = wgslModule({
         sampling,
         timeResource,
         lightsResource,
+        lightSourcesResource,
+        positionBlock,
+        wideInt,
         shadowMapsResource,
         shadowMatrixResources.current,
         shadowMatrixResources.previous,
@@ -405,6 +428,7 @@ const shadowMatrixCommon = wgslModule({
     ],
     structs: [
         Light.schema,
+        Light.frameSchema,
         ShadowMap.schema,
         ShadowMap.matrixSchema,
         LightViewAtlas.schema,
@@ -423,6 +447,7 @@ export const shadowMatrix = {
         name: 'shadow_matrix_eye',
         source: shadowMatrixEyeSource,
         requires: [
+            NONE.module,
             activeCameraResource,
             cameraParamsResource,
             shadowMatrixCommon,

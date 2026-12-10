@@ -78,10 +78,24 @@ fn gi_cell_wrap(cell: vec3i) -> vec3i {
     return ((cell % GI_CELL_WRAP) + GI_CELL_WRAP) % GI_CELL_WRAP;
 }
 
-/** Célula de mundo de uma sonda (endereçamento circular a partir do canto da cascata). */
+/**
+ * A célula da câmera na cascata `c` (spec 044): a da cascata 0 (`gi.cell`, o índice global exato) dividida por 2^c. Os
+ * cantos das cascatas (`gi_cascade(c).xyz`) e as coordenadas contínuas de grade (`gi_grid_coord`) contam a partir dela.
+ */
+fn gi_cascade_root(c: u32) -> vec3i {
+    return gi.cell.xyz >> vec3u(c);
+}
+
+/** A câmera em relação ao canto da célula `gi_cascade_root(c)` (m): números do tamanho de uma célula da cascata. */
+fn gi_cascade_shift(c: u32) -> vec3f {
+    let low = gi.cell.xyz - (gi_cascade_root(c) << vec3u(c));
+    return vec3f(low) * gi.cascade0.w + gi.cellOffset.xyz;
+}
+
+/** Célula de mundo de uma sonda (endereçamento circular a partir do canto da cascata): o índice global. */
 fn gi_probe_cell(index: u32) -> vec3i {
     let l = gi_probe_local(index);
-    let base = vec3i(floor(gi_cascade(l.w).xyz));
+    let base = gi_cascade_root(l.w) + vec3i(floor(gi_cascade(l.w).xyz));
     let dims = vec3i(gi.grid.xyz);
     return base + gi_mod(vec3i(l.xyz) - base, dims);
 }
@@ -91,12 +105,16 @@ fn gi_probe_cell(index: u32) -> vec3i {
  * múltiplos inteiros do espaçamento, onde as cenas costumam ter chão e paredes.
  */
 fn gi_cell_position(cell: vec3i, c: u32) -> vec3f {
-    return (vec3f(cell) + 0.5) * gi_cascade(c).w;
+    // No referencial da câmera (spec 044): a diferença inteira até a célula dela, depois a fração.
+    return (vec3f(cell - gi_cascade_root(c)) + 0.5) * gi_cascade(c).w - gi_cascade_shift(c);
 }
 
-/** Coordenada contínua de grade de um ponto na cascata (a sonda da célula k fica em k). */
+/**
+ * Coordenada contínua de grade de um ponto (do referencial da câmera) na cascata, contada da célula da câmera
+ * (`gi_cascade_root`; a sonda da célula k fica em k): a mesma conta dos cantos das cascatas.
+ */
 fn gi_grid_coord(p: vec3f, c: u32) -> vec3f {
-    return p / gi_cascade(c).w - 0.5;
+    return (p + gi_cascade_shift(c)) / gi_cascade(c).w - 0.5;
 }
 
 /** Posição local (índice na grade) de uma célula de mundo da cascata. */

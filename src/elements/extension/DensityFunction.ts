@@ -9,10 +9,11 @@ import { fogDensityPoint } from '../media/shaders';
  * grafo de nós:
  *
  * ```wgsl
- * fn density_fn(p: vec3f, time: f32, data: DensityFnParams) -> f32
+ * fn density_fn(p: WorldPoint, time: f32, data: DensityFnParams) -> f32
  * ```
  *
- * A densidade relativa (≥ 0) no ponto `p` (mundo) no tempo simulado `time`, × a extinção do `FogVolume` da entidade;
+ * A densidade relativa (≥ 0) no ponto `p` do mundo em duas partes (spec 044: `world_point_value(p)` é a posição em f32;
+ * `world_lattice(p, escala, deslocamento)`, a célula exata de uma rede longe da origem) no tempo simulado `time`, × a extinção do `FogVolume` da entidade;
  * `data` os parâmetros declarados. Criada pelo `FogVolume` com `density: { code }` ou `{ graph }` (ruído, campos) e
  * anexada à entidade dele; mudar valores não recompila. Resultado não finito ou negativo vale 0.
  */

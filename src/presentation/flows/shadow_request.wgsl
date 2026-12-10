@@ -22,7 +22,7 @@ fn shadow_request_view(v: u32) -> ShadowMatrix {
 }
 
 fn shadow_request_at(pixel: vec2u, depth: f32, dims: vec2u) {
-    if (depth >= 1.0) { return; }
+    if (depth <= 0.0) { return; }
     let size = vec2f(dims);
     let cam = sr_cameras[active_camera.slot];
     let ndc = pixel_to_ndc(vec2f(pixel) + 0.5, size);

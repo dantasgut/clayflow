@@ -3,6 +3,7 @@
 // buffer da geometria (`array<MeshVertex>`; o uv fica como foi enviado). Sem atômicos: cada vértice
 // soma as suas faces — determinístico.
 
+
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn soft_vertex_write_main(
     @builtin(global_invocation_id) gid3: vec3u,
@@ -10,7 +11,7 @@ fn soft_vertex_write_main(
 ) {
     let v = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (v >= surface.vertexCount) { return; }
-    let p = particles[(surface.first + v) * surface.strideVec4 + surface.posOffsetVec4].xyz;
+    let p = soft_particle(v);
     var n = vec3f(0.0);
     let begin = adjacency[v];
     let end = adjacency[v + 1u];

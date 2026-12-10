@@ -1,4 +1,4 @@
-import type { Frame } from '../../scene/contracts/gpu';
+import type { AnyBufferSpec, Frame } from '../../scene/contracts/gpu';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
 import type { FlowTransitions } from '../../scene/flows/FlowTransitions';
 import { Flow } from '../../scene/flows/Flow';
@@ -13,7 +13,7 @@ import type { WgslResource } from '../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import type { FlowContext } from '../../scene/flows/FlowRegistry';
-import { Froxels } from '../../elements/media/Froxels';
+import { FROXEL_REACH_WORDS, Froxels } from '../../elements/media/Froxels';
 import { froxelReachDepth, froxelReachKernel, froxelReachSlot } from '../../elements/media/shaders';
 import { FrameTargets } from '../app/FrameTargets';
 
@@ -32,8 +32,15 @@ export interface FroxelReachSlots extends SlotMap {
 type Ctx = TransitionContext<FroxelReachSlots>;
 
 /** Ids dos pipelines (a redução e a decisão) pelas amostras da profundidade. */
-const kernelIds = (multisampled: boolean): readonly [string, string] => [
+const ENTRIES = [
+    'froxel_reach_reduce_main',
+    'froxel_reach_columns_main',
+    'froxel_reach_final_main',
+] as const;
+
+const kernelIds = (multisampled: boolean): readonly [string, string, string] => [
     `froxel_reach_reduce${multisampled ? '_ms' : ''}`,
+    `froxel_reach_columns${multisampled ? '_ms' : ''}`,
     `froxel_reach_final${multisampled ? '_ms' : ''}`,
 ];
 
@@ -58,7 +65,7 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
 
     private readonly resources: ResourceDirectory;
     private readonly prepared = new Set<string>();
-    private current: readonly [string, string] | undefined;
+    private current: readonly [string, string, string] | undefined;
     private boundDepth: unknown;
     /**
      * A ligação, os kernels e as invocações esperam ser refeitos: só os eventos os marcam (os slots, a tela) — e a
@@ -70,6 +77,11 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
     private seenLookup = false;
     /** As invocações da redução: um bloco de 4 × 4 pixels cada (`FROXEL_REACH_BLOCK`). */
     private blocks = 0;
+    private clearAt = 0;
+    private clearBytes = 0;
+    /** As colunas da grade e as palavras da redução (as das colunas são limpas a cada quadro). */
+    private columns = 0;
+    private words: AnyBufferSpec | undefined;
 
     constructor(ctx: FlowContext) {
         super();
@@ -111,19 +123,30 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
         const depth = bound.slots.depth;
         if (this.current === undefined || depth === undefined) return;
         const reduce = bound.pipelines.get(this.current[0]);
-        const final = bound.pipelines.get(this.current[1]);
+        const columns = bound.pipelines.get(this.current[1]);
+        const final = bound.pipelines.get(this.current[2]);
+        const words = this.words;
         if (
-            reduce?.role !== 'compute'
+            words === undefined
+            || reduce?.role !== 'compute'
             || !reduce.ready
+            || columns?.role !== 'compute'
+            || !columns.ready
             || final?.role !== 'compute'
             || !final.ready
         )
             return;
         const blocks = this.blocks;
+        const count = this.columns;
+        frame.clear(words, this.clearAt, this.clearBytes);
         frame.compute('FroxelReachFlow', (pass) => {
             pass.bind.setPipeline(reduce.spec);
             reduce.bindTo(pass.bind);
             pass.dispatch.invocations(blocks, WORKGROUP_SIZE.value);
+            // O alcance de cada coluna da grade, pelas palavras que a redução encheu.
+            pass.bind.setPipeline(columns.spec);
+            columns.bindTo(pass.bind);
+            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
             pass.bind.setPipeline(final.spec);
             final.bindTo(pass.bind);
             pass.dispatch.invocations(1, 1);
@@ -143,6 +166,11 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
         if (!froxels.lookup || targets === undefined || depth === undefined) return;
         this.blocks = Math.ceil(depth.texture.width / 4) * Math.ceil(depth.texture.height / 4);
         this.resources.ensureAllocated(froxels, 'reach');
+        this.columns = froxels.grid[0] * froxels.grid[1];
+        // As palavras das colunas, limpas antes da redução de cada quadro (os bytes ficam prontos aqui, no evento).
+        this.clearAt = FROXEL_REACH_WORDS * Uint32Array.BYTES_PER_ELEMENT;
+        this.clearBytes = this.columns * Uint32Array.BYTES_PER_ELEMENT;
+        this.words = this.resources.bufferOf(froxels, 'reachMax');
         const multisampled = targets.samples > 1;
         if (depth.view !== this.boundDepth) {
             c.bind(
@@ -163,7 +191,7 @@ export class FroxelReachFlow extends Flow<FroxelReachSlots, 'idle'> {
                 id,
                 role: 'compute',
                 shader: froxelReachKernel(multisampled),
-                entryPoints: [k === 0 ? 'froxel_reach_reduce_main' : 'froxel_reach_final_main'],
+                entryPoints: [ENTRIES[k]!],
             });
         });
         this.current = ids;

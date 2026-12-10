@@ -25,6 +25,7 @@ import { TransformFlow } from '../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../elements/scene/flows/ShadowMatrixFlow';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../../elements/physics/flows/defaultFlows';
+import { View, viewIndicesByEvent } from '../../elements/scene/View';
 import { FrameTargets } from '../app/FrameTargets';
 import { SceneRenderer } from '../resources/SceneRenderer';
 import { PbrTables } from '../../elements/material/pbr/PbrTables';
@@ -126,6 +127,11 @@ export interface PresentationDefaults {
     readonly ambient: HemisphereLight;
     /** Alvos HDR da cena (cor, amostras, profundidade e a cópia com mips). */
     readonly targets: FrameTargets;
+    /**
+     * A vista principal (spec 044, US6): a primeira câmera da cena no canvas. As vistas a mais entram na cena pela
+     * aplicação (`new View({ name, camera, target })`).
+     */
+    readonly view: View;
 }
 
 /** Estágios padrão de uma cena, os registros por factory, os alvos do quadro e quantas aplicações os usam. */
@@ -133,6 +139,7 @@ interface RegisteredDefaults {
     readonly defaults: PresentationDefaults;
     readonly registrations: readonly FlowRegistration[];
     readonly frameTargets: FrameTargets;
+    readonly view: View;
     readonly fluidField: FluidField;
     readonly froxels: Froxels;
     readonly lightState: LightState;
@@ -173,6 +180,9 @@ export function registerPresentationDefaults(
     }
     const frameTargets = new FrameTargets({ samples: options.samples ?? 4 });
     options.world.insert(frameTargets);
+    // A vista principal (spec 044, US6): a primeira câmera da cena no canvas.
+    const view = new View();
+    options.world.insert(view);
     // Campo dos fluidos (spec 033, R11): a superfície contínua dos corpos de fluido (a aparência pelo grafo), na GPU.
     const fluidField = new FluidField();
     options.world.insert(fluidField);
@@ -206,6 +216,7 @@ export function registerPresentationDefaults(
         followRenderer(options.world, events, renderer),
         // Depois do renderizador: o mapa entra nas vistas do atlas já com o tamanho do perfil, e o atlas nasce com os
         // tetos dele (as vistas, as páginas) e o limite do adaptador.
+        viewIndicesByEvent(options.world, events),
         shadowViewsByEvent(options.world, events, () => ({
             views: renderer.shadows.views,
             atlasPagesMax: renderer.shadows.atlasPages,
@@ -227,11 +238,13 @@ export function registerPresentationDefaults(
         renderer,
         ambient,
         targets: frameTargets,
+        view,
     };
     DEFAULTS_BY_SCENE.set(flows, {
         defaults,
         registrations,
         frameTargets,
+        view,
         fluidField,
         froxels,
         lightState,
@@ -269,6 +282,7 @@ export function releasePresentationDefaults(flows: FlowRegistry): boolean {
     entry.world.remove(entry.froxels);
     entry.world.remove(entry.lightState);
     entry.world.remove(entry.frameTargets);
+    entry.world.remove(entry.view);
     return true;
 }
 
@@ -478,7 +492,7 @@ function swapAmbientForGi(
 }
 
 function createPresentationDefaults(flows: FlowRegistry): {
-    flows: Omit<PresentationDefaults, 'renderer' | 'ambient' | 'targets'>;
+    flows: Omit<PresentationDefaults, 'renderer' | 'ambient' | 'targets' | 'view'>;
     registrations: readonly FlowRegistration[];
 } {
     // A ordem do quadro — a gravação e a preparação — sai do que cada estágio lê e escreve (spec 043): a fase é rótulo, e
@@ -526,6 +540,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const skyRegistration = flows.register((ctx) => new SkyFlow(ctx), {
         type: 'sky',
         phase: 'transform',
+        perView: true,
     });
     // Nuvens (spec 041): o uniforme do quadro e os volumes de ruído.
     const cloudNoiseRegistration = flows.register(
@@ -533,6 +548,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
         {
             type: 'cloudNoise',
             phase: 'transform',
+            perView: true,
         },
     );
     // Campo dos fluidos (spec 033, R11): as partículas no campo e a caixa do volume.
@@ -558,6 +574,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const cloudLightRegistration = flows.register((ctx) => new CloudLightFlow(ctx), {
         type: 'cloudLight',
         phase: 'shadow',
+        perView: true,
     });
     // A luz do céu nas superfícies sem GI (spec 041).
     const skyAmbientRegistration = flows.register((ctx) => new SkyAmbientFlow(ctx), {
@@ -573,6 +590,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const probeRegistration = flows.register((ctx) => new ProbeFlow(ctx), {
         type: 'globalIllumination',
         phase: 'shadow',
+        perView: true,
     });
     // Cáusticas (spec 034, T067c): os fótons pela estrutura de raios e pela superfície da água.
     const causticsRegistration = flows.register((ctx) => new CausticsFlow(ctx), {
@@ -583,11 +601,13 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const froxelRegistration = flows.register((ctx) => new FroxelFlow(ctx), {
         type: 'froxels',
         phase: 'shadow',
+        perView: true,
     });
     // A perspectiva aérea da câmera (spec 041), com a sombra das nuvens no ar.
     const skyAerialRegistration = flows.register((ctx) => new SkyAerialFlow(ctx), {
         type: 'skyAerial',
         phase: 'shadow',
+        perView: true,
     });
     // Texturas virtuais dos materiais (spec 034, T060c): as cargas no atlas, a tabela renovada pelos pedidos do quadro
     // anterior e a fatia de agora dos pedidos zerada. Sem `VirtualTextures`, pendente.
@@ -598,21 +618,25 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const forwardRegistration = flows.register((ctx) => new ForwardFlow(ctx, { output: 'scene' }), {
         type: 'forward',
         phase: 'forward',
+        perView: true,
     });
     // Corpos de partículas em sprites.
     const particleRegistration = flows.register((ctx) => new ParticleFlow(ctx), {
         type: 'particles',
         phase: 'forward',
+        perView: true,
     });
     // Pedidos de páginas do mapa de sombra virtual (spec 034, T060), para o estágio de sombra do quadro seguinte.
     const shadowRequestRegistration = flows.register((ctx) => new ShadowRequestFlow(ctx), {
         type: 'shadowRequest',
         phase: 'forward',
+        perView: true,
     });
     // Sombra das luzes de área por raios (spec 013, R5), para o desenho do quadro seguinte.
     const areaShadowRegistration = flows.register((ctx) => new AreaShadowFlow(ctx), {
         type: 'areaShadow',
         phase: 'forward',
+        perView: true,
     });
     // Pedido da refração pelos volumes (spec 034, T065f): a superfície da água à frente dos opacos (ou todo pixel com a
     // câmera dentro dela).
@@ -621,55 +645,65 @@ function createPresentationDefaults(flows: FlowRegistry): {
         {
             type: 'refractionVolumeRequest',
             phase: 'forward',
+            perView: true,
         },
     );
     // Refração traçada (spec 034, R1).
     const refractionRegistration = flows.register((ctx) => new RefractionFlow(ctx), {
         type: 'refraction',
         phase: 'forward',
+        perView: true,
     });
     // Filtro do sinal traçado da refração (T044a), com o antisserrilhado temporal.
     const refractionDenoiseRegistration = flows.register((ctx) => new RefractionDenoiseFlow(ctx), {
         type: 'refractionDenoise',
         phase: 'forward',
+        perView: true,
     });
     // Composição da refração traçada (T045): a cor e a profundidade dos transmissivos nos alvos.
     const refractionCompositeRegistration = flows.register(
         (ctx) => new RefractionCompositeFlow(ctx),
-        { type: 'refractionComposite', phase: 'forward' },
+        { type: 'refractionComposite', phase: 'forward', perView: true },
     );
     // Movimento do que a refração mostra (T044a).
     const refractionMotionRegistration = flows.register((ctx) => new RefractionMotionFlow(ctx), {
         type: 'refractionMotion',
         phase: 'forward',
+        perView: true,
     });
     // As nuvens na tela (spec 041) e a composição do céu (a perspectiva aérea em toda a geometria e as nuvens).
     const cloudRegistration = flows.register((ctx) => new CloudFlow(ctx, FrameTargets.schema), {
         type: 'clouds',
         phase: 'forward',
+        perView: true,
     });
     const skyCompositeRegistration = flows.register((ctx) => new SkyCompositeFlow(ctx), {
         type: 'skyComposite',
         phase: 'forward',
+        perView: true,
     });
     // O disco do sol acima do teto da cor (spec 041), para o espalhamento da lente no pós.
     const skyOverflowRegistration = flows.register((ctx) => new SkyOverflowFlow(ctx), {
         type: 'skyOverflow',
         phase: 'forward',
+        perView: true,
     });
     // O alcance da câmera (spec 041, R21): a decisão da GPU sobre a atmosfera nos froxels do quadro seguinte.
     const froxelReachRegistration = flows.register((ctx) => new FroxelReachFlow(ctx), {
         type: 'froxelReach',
         phase: 'post',
+        perView: true,
     });
     // A máscara reativa do disco do sol (spec 041).
     const skyReactiveRegistration = flows.register((ctx) => new SkyReactiveFlow(ctx), {
         type: 'skyReactive',
         phase: 'forward',
+        perView: true,
     });
     const postRegistration = flows.register((ctx) => new PostFlow(ctx), {
         type: 'post',
         phase: 'post',
+        perView: true,
     });
     const debugRegistration = flows.register((ctx) => new DebugFlow(ctx), {
         type: 'debug',

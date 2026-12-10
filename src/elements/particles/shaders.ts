@@ -1,7 +1,9 @@
-import { basis, colliderSet, finite, noise, sampling } from '../gpu/shaders/math';
+import { basis, colliderSet, finite, noise, positionBlock, sampling } from '../gpu/shaders/math';
+import { worldsResource } from '../scene/resources';
+import emitFrameSource from '../gpu/wgsl/kernels/emit_frame.wgsl?raw';
 import { stepClock } from '../gpu/shaders/stepClock';
 import emitClockSource from '../gpu/wgsl/kernels/emit_clock.wgsl?raw';
-import { WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
+import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import { wgslModule } from '../../scene/shaders/WgslModule';
 import { wgslResource } from '../../scene/shaders/WgslResource';
 import { POINT_PARAMS, wgslPoint } from '../../scene/shaders/WgslPoint';
@@ -68,6 +70,14 @@ export const emitClock = wgslModule({
     structs: [EmitterParamsSchema],
 });
 
+/** O referencial das partículas (spec 044): a matriz de mundo da entidade do emissor e o vértice no espaço do objeto. */
+export const emitFrame = wgslModule({
+    name: 'emit_frame',
+    source: emitFrameSource,
+    requires: [positionBlock, NONE.module, worldsResource, R.params],
+    structs: [EmitterParamsSchema],
+});
+
 /** Criação das partículas de um passo pela função `emit_fn`. */
 export const emitSpawn = wgslModule({
     name: 'emit_spawn',
@@ -81,6 +91,7 @@ export const emitSpawn = wgslModule({
         WORKGROUP_SIZE.module,
         R.params,
         emitClock,
+        emitFrame,
         R.particles,
     ],
     structs: [EmitterParamsSchema, ComputeParticleEmitter.schema],
@@ -96,6 +107,7 @@ export const emitUpdate = wgslModule({
         WORKGROUP_SIZE.module,
         R.params,
         emitClock,
+        emitFrame,
         R.particles,
         R.vertices,
     ],
@@ -106,7 +118,15 @@ export const emitUpdate = wgslModule({
 export const emitCollide = wgslModule({
     name: 'emit_collide',
     source: emitCollideSource,
-    requires: [colliderSet, WORKGROUP_SIZE.module, R.params, emitClock, R.particles, R.vertices],
+    requires: [
+        colliderSet,
+        WORKGROUP_SIZE.module,
+        R.params,
+        emitClock,
+        emitFrame,
+        R.particles,
+        R.vertices,
+    ],
     structs: [EmitterParamsSchema, ComputeParticleEmitter.schema],
 });
 

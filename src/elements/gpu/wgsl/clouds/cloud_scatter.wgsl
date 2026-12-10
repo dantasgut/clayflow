@@ -109,7 +109,7 @@ fn cloud_scatter_walk(x0: vec3f, dcam: vec3f, collisions: u32, state: ptr<functi
     let n = min(collisions, CLOUD_SCATTER_COLLISIONS);
     for (var s = 0u; s < CLOUD_SCATTER_STEPS; s++) {
         let alt = cloud_altitude(x);
-        let up = normalize(vec3f(x.x, x.y + r, x.z));
+        let up = normalize(cloud_planet(x));
         let rising = dot(up, d);
         if (alt >= top) {
             if (rising >= 0.0) { return cloud_scatter_escape(light, d, thr); }
@@ -224,7 +224,9 @@ fn cloud_scatter_angle(a: vec3f, b: vec3f) -> f32 {
 /** O registro (página ou panorama) a partir da palavra `w0` do cache: o que o último caminho (desenho) viu. */
 struct CloudScatterSeen {
     sun: vec3f,
+    /** A câmera no referencial do vento em duas partes (spec 044): o resto na célula (x, z) com a altitude (y), e a célula. */
     eye: vec3f,
+    cell: vec2i,
     time: f32,
     signature: u32,
 }
@@ -241,9 +243,21 @@ fn cloud_scatter_seen(w0: u32) -> CloudScatterSeen {
     return CloudScatterSeen(
         cloud_scatter_word_v3(w0 + CLOUD_SCATTER_H_SUN),
         cloud_scatter_word_v3(w0 + CLOUD_SCATTER_H_EYE),
+        vec2i(
+            bitcast<i32>(atomicLoad(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE_CELL])),
+            bitcast<i32>(atomicLoad(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE_CELL + 1u])),
+        ),
         cloud_scatter_word_f(w0 + CLOUD_SCATTER_H_TIME),
         atomicLoad(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_SIGNATURE]),
     );
+}
+
+/**
+ * A câmera no referencial do vento como o registro a guarda (spec 044): o resto dentro da célula (x, z) e a altitude
+ * (y); a célula vai à parte, inteira (`clouds.eyeCell`).
+ */
+fn cloud_scatter_eye_rest() -> vec3f {
+    return vec3f(clouds.eyeRest.x, clouds.eye.y, clouds.eyeRest.y);
 }
 
 /** Grava no registro a partir da palavra `w0` o que o quadro vê (o sol, a câmera, o tempo, a assinatura). */
@@ -251,8 +265,10 @@ fn cloud_scatter_see(w0: u32) {
     let sun = clouds.sunDir.xyz;
     for (var c = 0u; c < 3u; c++) {
         atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_SUN + c], bitcast<u32>(sun[c]));
-        atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE + c], bitcast<u32>(clouds.eye[c]));
+        atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE + c], bitcast<u32>(cloud_scatter_eye_rest()[c]));
     }
+    atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE_CELL], bitcast<u32>(clouds.eyeCell.x));
+    atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_EYE_CELL + 1u], bitcast<u32>(clouds.eyeCell.y));
     atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_TIME], bitcast<u32>(clouds.coverageMap.w));
     atomicStore(&cloud_scatter_cache[w0 + CLOUD_SCATTER_H_SIGNATURE], clouds.scatterWork.w);
 }
@@ -263,7 +279,18 @@ fn cloud_scatter_see(w0: u32) {
  */
 fn cloud_scatter_forget(seen: CloudScatterSeen, at: vec3f) -> f32 {
     let sun = cloud_scatter_angle(seen.sun, clouds.sunDir.xyz);
-    let view = cloud_scatter_angle(normalize(at - seen.eye), normalize(at - clouds.eye.xyz));
+    // O quanto a câmera andou no referencial do vento desde o registro (spec 044): a diferença das células, inteira, e a
+    // dos restos, pequenos. A posição absoluta em f32 perde o passo longe da origem, e o erro dela virava movimento
+    // falso (a página contava como mudada para sempre). Com a câmera parada — as mesmas células e os mesmos bits —, zero
+    // sem conta nenhuma.
+    var view = 0.0;
+    let rest = cloud_scatter_eye_rest();
+    if (any(clouds.eyeCell.xy != seen.cell) || any(bitcast<vec3u>(rest) != bitcast<vec3u>(seen.eye))) {
+        let cells = vec2f(clouds.eyeCell.xy - seen.cell) * BLOCK_SIZE;
+        let moved = vec3f(cells.x, 0.0, cells.y) + (rest - seen.eye);
+        let d = at - clouds.eye.xyz;
+        view = cloud_scatter_angle(normalize(d + moved), normalize(d));
+    }
     let m = clouds.scatterMemory;
     return exp(-(sun / m.x + view / m.y));
 }
@@ -359,10 +386,17 @@ fn cloud_scatter_continues() -> bool {
     return clouds.scatterParams.z > 0.5 && cam.history.x < 0.5;
 }
 
-/** O centro da grade no referencial das nuvens com que o cache foi feito é o de agora (`clouds.scatterMemory.zw`)? */
+/** A célula do centro da grade (referencial do vento, inteira) com que o cache foi feito. */
+fn cloud_scatter_center_before() -> vec2i {
+    return vec2i(
+        bitcast<i32>(atomicLoad(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER])),
+        bitcast<i32>(atomicLoad(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER + 1u])),
+    );
+}
+
+/** O centro da grade com que o cache foi feito é o de agora (`clouds.eyeCell.zw`)? */
 fn cloud_scatter_same_center() -> bool {
-    let c = vec2f(cloud_scatter_word_f(CLOUD_SCATTER_G_CENTER), cloud_scatter_word_f(CLOUD_SCATTER_G_CENTER + 1u));
-    return all(c == clouds.scatterMemory.zw);
+    return all(cloud_scatter_center_before() == clouds.eyeCell.zw);
 }
 
 @compute @workgroup_size(CLOUD_SCATTER_SELECT_GROUP)
@@ -492,9 +526,10 @@ fn cloud_scatter_select_main(@builtin(local_invocation_index) lid: u32) {
         atomicStore(&cloud_scatter_work[CLOUD_SCATTER_WORK_ANY], select(0u, 1u, at > 0u || reset));
     }
     if (lid == 0u) {
-        // O transporte: o centro de antes no mundo (o do referencial das nuvens mais o deslocamento do vento de agora).
-        let before = vec2f(cloud_scatter_word_f(CLOUD_SCATTER_G_CENTER), cloud_scatter_word_f(CLOUD_SCATTER_G_CENTER + 1u));
-        let world = before + (clouds.scatterGrid.xy - clouds.scatterMemory.zw);
+        // O transporte: o centro de antes no referencial das nuvens de agora (a diferença das células, inteira, vezes o
+        // encaixe, a partir do centro de agora).
+        let world = clouds.scatterGrid.xy
+            + vec2f(cloud_scatter_center_before() - clouds.eyeCell.zw) * clouds.scatterParams.w;
         atomicStore(&cloud_scatter_work[CLOUD_SCATTER_WORK_CARRY], select(0u, 1u, carry));
         atomicStore(&cloud_scatter_work[CLOUD_SCATTER_WORK_CARRY_CENTER], bitcast<u32>(world.x));
         atomicStore(&cloud_scatter_work[CLOUD_SCATTER_WORK_CARRY_CENTER + 1u], bitcast<u32>(world.y));
@@ -514,8 +549,8 @@ fn cloud_scatter_select_main(@builtin(local_invocation_index) lid: u32) {
         cloud_scatter_set_global(CLOUD_SCATTER_G_GEN, gen);
         // As provas lidas: a contagem zera (as do quadro de provas seguinte a refazem).
         cloud_scatter_set_global(CLOUD_SCATTER_G_PROBE_COUNT, 0u);
-        atomicStore(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER], bitcast<u32>(clouds.scatterMemory.z));
-        atomicStore(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER + 1u], bitcast<u32>(clouds.scatterMemory.w));
+        atomicStore(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER], bitcast<u32>(clouds.eyeCell.z));
+        atomicStore(&cloud_scatter_cache[CLOUD_SCATTER_G_CENTER + 1u], bitcast<u32>(clouds.eyeCell.w));
     }
 }
 

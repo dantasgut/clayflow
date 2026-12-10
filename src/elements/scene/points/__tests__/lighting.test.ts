@@ -117,7 +117,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
             p.name === 'Light' ? light : shadow;
         // O mapa da luz: só para ela (pelo slot no pool `Light`).
         expect(view!.point).toBe(lightShadowViewPoint);
-        expect(view!.pools).toEqual([Light.schema, ShadowMap.schema]);
+        expect(view!.pools).toEqual([Light.schema, ShadowMap.schema, ShadowMap.matrixSchema]);
         const mine = view!.build(slots(3, 1))!;
         expect(mine.source).toContain('if (light == 3u) { return 1u; }');
         expect(mine.source).toContain('return NONE;');
@@ -126,14 +126,16 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
         const shadow = visibility!.build(slots(3, 1))!;
         expect(shadow.source).toContain('let view = light_shadow_view(light);');
         expect(shadow.source).toContain('if (view == NONE) { return 1.0; }');
-        expect(shadow.source).toContain('let m = shadow_matrices[view];');
+        expect(shadow.source).toContain('let m = shadow_matrices[light_shadow_matrix(view)];');
         expect(shadow.source.match(/shadow_light_visibility\(/g)).toHaveLength(1);
         expect(() => composeWgsl(shadow)).not.toThrow();
         // A espessura atravessada pela luz, do mesmo mapa; e a luz que atravessa a subsuperfície (T113).
         expect(thickness!.point).toBe(lightThicknessPoint);
         const through = thickness!.build(slots(3, 1))!;
         expect(through.source).toContain('if (view == NONE) { return vec2f(-1.0, 0.0); }');
-        expect(through.source).toContain('shadow_light_thickness(shadow_matrices[view], p, n, l)');
+        expect(through.source).toContain(
+            'shadow_light_thickness(shadow_matrices[light_shadow_matrix(view)], p, n, l)',
+        );
         expect(() => composeWgsl(through)).not.toThrow();
         expect(thickness!.build(slots(undefined, 1))).toBeUndefined();
         expect(transmitted).toBe(poolTransmittedContribution);
@@ -157,7 +159,8 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
             'if (!pool_live(light_live[i >> 5u], i) || lights[i].kind == 3u) { continue; }',
         );
         expect(loop.source).toContain('min(arrayLength(&lights), LIGHT_LIMIT)');
-        expect(loop.source).toContain('light_visibility(i, p, n) * light_transmission(i, p)');
+        expect(loop.source).toContain('let visible = light_visibility(i, p, n);');
+        expect(loop.source).toContain('inc.radiance * visible * light_transmission(i, p)');
         expect(() => composeWgsl(loop)).not.toThrow();
     });
 
@@ -254,7 +257,7 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
             expect(reader!.source).toContain('let view = light_shadow_view(light);');
             expect(reader!.source).toContain('if (view == NONE) { return vec2f(-1.0, 0.0); }');
             expect(reader!.source).toContain(
-                'shadow_light_thickness(shadow_matrices[view], p, n, l)',
+                'shadow_light_thickness(shadow_matrices[light_shadow_matrix(view)], p, n, l)',
             );
             // Vários contribuintes da espessura (de outra origem): a do primeiro que a conhece, sem depender da ordem.
             const stub = (k: number) =>

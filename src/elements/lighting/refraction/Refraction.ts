@@ -1,3 +1,4 @@
+import { declareViewScope } from '../../../scene/flows/frameAccess';
 import { Entity } from '../../../scene/contracts/Entity';
 import {
     TRANSPORT_BUDGET,
@@ -6,7 +7,7 @@ import {
 } from '../../scene/transportBudget';
 import { ResourceState } from '../../../scene/contracts/ResourceState';
 import type { Resource } from '../../../scene/contracts/Resource';
-import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
+import { viewScoped, type GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -173,6 +174,11 @@ export class Refraction extends Entity<RefractionData> implements Resource {
         { addressSpace: 'uniform' },
     );
 
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(Refraction.schema.name);
+    }
+
     state: ResourceState = ResourceState.Uninitialized;
 
     constructor(values: RefractionValues = {}) {
@@ -270,7 +276,8 @@ export class Refraction extends Entity<RefractionData> implements Resource {
                 ...(canvasDivisor === 1 ? {} : { canvasDivisor }),
             },
         });
-        return [
+        // Tudo da refração é de cada vista (spec 044, US6): os alvos por pixel, as séries, a fila e as contagens.
+        return viewScoped([
             { id: 'params', role: 'uniform', schema: Refraction.schema },
             // Pedido por pixel (alvo de render do desenho dos transmissivos, sem amostras): x a distância da câmera à
             // primeira interface (bits de f32), y as marcas; e a profundidade própria desse desenho.
@@ -284,7 +291,7 @@ export class Refraction extends Entity<RefractionData> implements Resource {
                 id: 'requestDepth',
                 role: 'texture',
                 allocation: 'onDemand',
-                textureShape: { format: 'depth24plus', sizeFromCanvas: true },
+                textureShape: { format: 'depth32float', sizeFromCanvas: true },
             },
             // O peso do reflexo traçado dos opacos lisos (alvo de render do pedido de reflexo; sob demanda, por quem
             // desenha um opaco liso).
@@ -340,7 +347,7 @@ export class Refraction extends Entity<RefractionData> implements Resource {
                     access: 'write-only',
                 },
             },
-        ];
+        ]);
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {

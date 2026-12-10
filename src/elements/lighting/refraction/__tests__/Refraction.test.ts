@@ -60,7 +60,15 @@ describe('Refraction (spec 034, T040)', () => {
     });
 
     it('descritores: parâmetros; pedido (alvo de render) e a profundidade dele, radiâncias, ponto mostrado e fila (storage) do tamanho do canvas; contagem indireta e estado do quadro — tudo sob demanda menos os parâmetros', () => {
-        const byId = new Map(new Refraction().getDescriptors().map((d) => [d.id, d]));
+        // Todos de cada vista do quadro (spec 044, US6): a marca é conferida e sai antes da comparação da forma.
+        const byId = new Map(
+            new Refraction().getDescriptors().map((d) => {
+                expect(d.scope).toBe('view');
+                const { scope, ...rest } = d;
+                void scope;
+                return [d.id, rest];
+            }),
+        );
         expect(byId.get('params')).toEqual({
             id: 'params',
             role: 'uniform',
@@ -93,7 +101,7 @@ describe('Refraction (spec 034, T040)', () => {
             id: 'requestDepth',
             role: 'texture',
             allocation: 'onDemand',
-            textureShape: { format: 'depth24plus', sizeFromCanvas: true },
+            textureShape: { format: 'depth32float', sizeFromCanvas: true },
         });
         expect(byId.get('queueCount')).toMatchObject({
             role: 'indirect',

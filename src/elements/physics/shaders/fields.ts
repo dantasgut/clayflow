@@ -1,4 +1,4 @@
-import { finite, noise } from '../../gpu/shaders/math';
+import { finite, noise, positionBlock, worldPoint } from '../../gpu/shaders/math';
 import {
     FIELD_BUOYANCY,
     FIELD_DRAG,
@@ -27,6 +27,8 @@ export const FieldBuiltinRecordSchema = new StructSchema('FieldBuiltinRecord', {
     a: FieldType.vec4f,
     b: FieldType.vec4f,
     s: FieldType.vec4f,
+    /** O bloco da posição do campo (spec 044): a fonte da gravidade (`a`) ou o centro do vórtice (`b`), locais a ele. */
+    block: FieldType.vec4i,
     kind: FieldType.u32,
 });
 
@@ -49,6 +51,8 @@ export const fieldResources = Object.freeze({
 export const fieldPointTypes = wgslModule({
     name: 'field_point_types',
     source: fieldPointTypesSource,
+    // A posição do ponto `field` em duas partes (spec 044): à mão de toda função de campo.
+    requires: [positionBlock, worldPoint],
 });
 
 /** Campos prontos (gravidade pontual, vento, vórtice, arrasto, empuxo) sobre o global `field_builtin_records`. */
@@ -93,8 +97,9 @@ export const fieldCheck = wgslModule({
 });
 
 /**
- * Ponto `field` (spec 009) — de cena: `fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data:
- * FieldFnParams) -> vec3f` (aceleração, m/s²). As funções da cena somam-se aos campos prontos em todo solver que chama
+ * Ponto `field` (spec 009) — de cena: `fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data:
+ * FieldFnParams) -> vec3f` (aceleração, m/s²); `x` é a posição do mundo em duas partes (spec 044:
+ * `world_point_value(x)` dá a posição em f32; num grafo, o argumento `x` ligado a um nó que pede `vec3f` também). As funções da cena somam-se aos campos prontos em todo solver que chama
  * `field_accel` (a C2 compõe e troca o pronto). Os kernels declaram o global dos campos prontos
  * (`field_builtin_records: array<FieldBuiltinRecord>`; a C2 o liga); cada função traz o pool da sua forma (registro
  * tipado, spec 031 R8), lido pelo carregador dela. Disponíveis para a função: `noise`.
@@ -103,7 +108,7 @@ export const fieldPoint = wgslPoint({
     name: 'field',
     required: {
         name: 'field_fn',
-        params: ['vec3f', 'vec3f', 'f32', 'FieldBody', POINT_PARAMS],
+        params: ['WorldPoint', 'vec3f', 'f32', 'FieldBody', POINT_PARAMS],
         returns: 'vec3f',
         names: ['x', 'v', 'time', 'body', 'data'],
     },

@@ -417,7 +417,7 @@ export class CloudNoiseFlow extends Flow<CloudNoiseSlots, 'idle'> {
                 this.scatterSignature(cloud, sky, shadowMap.signature),
             ],
             scatterSize: [...q.scatter.size, q.scatter.motion],
-            // Do kernel: o centro da grade no referencial das nuvens (zw).
+            // As memórias do sol e da câmera (xy).
             scatterMemory: [CLOUD_SCATTER_SUN_MEMORY, CLOUD_SCATTER_VIEW_MEMORY, 0, 0],
             ...weather,
             // Do kernel: o deslocamento da bigorna (zw); daqui, o vento da alta troposfera.

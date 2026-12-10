@@ -70,19 +70,49 @@ export interface LightValues extends Partial<
  * `kind`: 0 = direcional, 1 = pontual, 2 = spot, 3 = área retangular.
  */
 export abstract class Light extends Entity<LightData> implements Resource {
-    /** Schema unified — todos os tipos de light usam o mesmo layout. */
-    static readonly schema = new StructSchema('Light', {
-        kind: FieldType.u32,
-        castShadow: FieldType.u32,
-        intensity: FieldType.f32,
-        range: FieldType.f32,
-        position: FieldType.vec4f,
-        direction: FieldType.vec4f,
-        color: FieldType.vec4f,
-        cones: FieldType.vec4f,
-        axis: FieldType.vec4f,
-        source: FieldType.vec4f,
-    });
+    /**
+     * O dado da aplicação (pool `Light`, no WGSL `LightSource`): todos os tipos de luz usam o mesmo layout. A posição é
+     * guardada em duas partes (spec 044): `position` é a parte local e `block` o bloco, divididos no empacotamento.
+     */
+    static readonly schema = new StructSchema(
+        'Light',
+        {
+            kind: FieldType.u32,
+            castShadow: FieldType.u32,
+            intensity: FieldType.f32,
+            range: FieldType.f32,
+            position: FieldType.vec4f,
+            direction: FieldType.vec4f,
+            color: FieldType.vec4f,
+            cones: FieldType.vec4f,
+            axis: FieldType.vec4f,
+            source: FieldType.vec4f,
+            block: FieldType.vec4i,
+        },
+        { wgslName: 'LightSource', blocks: { position: 'block' } },
+    );
+
+    /**
+     * A luz do quadro (pool `LightFrame`, no WGSL `Light`), só na GPU: o mesmo dado com a posição no referencial da
+     * câmera do quadro (spec 044), escrito pelo estado das luzes a cada quadro pela diferença exata de blocos. É o que
+     * quem ilumina lê (`lights`).
+     */
+    static readonly frameSchema = new StructSchema(
+        'LightFrame',
+        {
+            kind: FieldType.u32,
+            castShadow: FieldType.u32,
+            intensity: FieldType.f32,
+            range: FieldType.f32,
+            position: FieldType.vec4f,
+            direction: FieldType.vec4f,
+            color: FieldType.vec4f,
+            cones: FieldType.vec4f,
+            axis: FieldType.vec4f,
+            source: FieldType.vec4f,
+        },
+        { wgslName: 'Light' },
+    );
 
     /**
      * O campo `source` de uma fonte de medidas `a` e `b` e forma `shape`: medida negativa vale 0; a fonte sem medida
@@ -112,6 +142,14 @@ export abstract class Light extends Entity<LightData> implements Resource {
                 // Slot liberado volta a zero (intensidade 0): quem percorre o pool sem o bitset de vivos (os acertos da
                 // iluminação global, spec 033) não ilumina com uma luz que saiu.
                 clearOnRelease: true,
+            },
+            {
+                // Escrito a cada quadro pelo estado das luzes a partir do dado (que volta a zero no slot liberado).
+                id: 'frame',
+                role: 'storage-rw',
+                schema: Light.frameSchema,
+                storage: 'pool',
+                upload: 'never',
             },
         ];
     }

@@ -66,7 +66,7 @@ function stage(app: Application): void {
 }
 
 /** Tecido horizontal a 1,4 m, preso pelos dois cantos de trás; arestas estruturais e de cisalhamento; malha de triângulos. */
-function cloth(app: Application): void {
+function cloth(app: Application, transform: Transform = new Transform()): void {
     const position: number[] = [];
     const mass: number[] = [];
     const uvs: number[] = [];
@@ -123,7 +123,7 @@ function cloth(app: Application): void {
                     doubleSided: true,
                 }),
             )
-            .add(new Transform()),
+            .add(transform),
     );
 }
 
@@ -315,6 +315,41 @@ async function main(): Promise<void> {
             `${scene.name}: ${d.pixels === 0 ? 'idêntica' : `${d.pixels} pixels diferentes (máx. ${d.max})`}`,
         );
         if (d.pixels > 0) failures.push(`${scene.name}: ${d.pixels} pixels diferentes`);
+    }
+    // Spec 044: a malha é desenhada pela matriz de mundo da entidade, e os vértices a desfazem na GPU — o tecido com a
+    // entidade deslocada, girada e com escala cai no mesmo lugar do mundo e dá a mesma imagem do tecido sem ela.
+    {
+        const plain = await run((app) => {
+            stage(app);
+            cloth(app);
+        }, 'cloth-identity');
+        const half = Math.PI / 6;
+        const posed = await run((app) => {
+            stage(app);
+            cloth(
+                app,
+                new Transform({
+                    position: [0.7, -0.3, 0.4, 1],
+                    rotation: [Math.sin(half) * 0.6, Math.sin(half) * 0.8, 0, Math.cos(half)],
+                    scale: [2, 0.5, 1.5, 1],
+                }),
+            );
+        }, 'cloth-posed');
+        let far = 0;
+        for (let i = 0; i < plain.late.data.length; i += 4) {
+            let d = 0;
+            for (let k = 0; k < 3; k++)
+                d = Math.max(d, Math.abs(plain.late.data[i + k]! - posed.late.data[i + k]!));
+            if (d > 8) far++;
+        }
+        const d = diff(plain.late, posed.late);
+        log(
+            `tecido com a entidade girada: ${far} pixels além da tolerância (${d.pixels} diferentes, máx. ${d.max})`,
+        );
+        if (far > 0.002 * WIDTH * HEIGHT)
+            failures.push(
+                `tecido com a entidade girada: ${far} pixels diferentes do tecido sem ela`,
+            );
     }
     failures.push(...new Set(engineErrors));
     if (failures.length > 0) log(`FAIL: ${failures.join(' | ')}`);

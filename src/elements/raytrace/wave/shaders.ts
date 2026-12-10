@@ -1,3 +1,5 @@
+import { frameReferenceResource } from '../../scene/resources';
+import { positionBlock } from '../../gpu/shaders/math';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema, fieldStruct } from '../../../scene/descriptors/StructSchema';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
@@ -124,7 +126,7 @@ export const rayWave = wgslModule({
 export const rayWaveRead = wgslModule({
     name: 'ray_wave_read',
     source: rayWaveReadSource,
-    requires: [materialPointTypes],
+    requires: [positionBlock, frameReferenceResource, materialPointTypes],
     structs: [StandardMaterialSchema, RayWaveHitSchema],
 });
 

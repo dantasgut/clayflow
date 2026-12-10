@@ -48,6 +48,7 @@ import {
     sphNormals,
     sphPressure,
     sphResources,
+    sphRebase,
 } from '../shaders/sph';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 
@@ -190,6 +191,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             entryPoints: [entry],
         });
         this.pipelines = [
+            compute('sph_rebase', sphRebase, 'sph_rebase_main'),
             compute('sph_boundary', sphBoundary, 'sph_boundary_main'),
             compute('sph_density', sphDensity, 'sph_density_main'),
             compute('sph_normals', sphNormals, 'sph_normals_main'),
@@ -273,6 +275,11 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             p.bindTo(pass.bind, { draw: offset });
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         };
+        // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
+        const rebase = bound.compute('sph_rebase');
+        frame.compute('SPHFlow.rebase', (pass) =>
+            run(pass, rebase, [this.params.offset(0)], 'SPHFlow.rebase'),
+        );
         for (let i = 0; i < this.iterations; i++) {
             const offset = [this.params.offset(i)];
             // A vizinhança acompanha cada iteração (as posições mudam entre elas).
@@ -403,6 +410,8 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                 restitution: physics.restitution,
                 wet_neighbors: physics.contactAngle < 90 ? ParticlePhysics.WET_NEIGHBORS : 0,
                 wet_pinning: pinning,
+                // A âncora do domínio (spec 044): as posições, o domínio e a grade são locais a ela.
+                anchor: [...physics.anchor, 0],
                 bound_min: physics.domainMin,
                 bound_max: physics.domainMax,
                 open_bounds: physics.openBounds ? 1 : 0,

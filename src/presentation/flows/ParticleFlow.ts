@@ -432,7 +432,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             topology: 'triangle-list',
             cullMode: 'none',
             colorTargets: [{ format }],
-            depth: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+            depth: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
             multisample: { count: samples },
         };
         const descriptors = [descriptor];
@@ -442,7 +442,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 id: motionId,
                 entryPoints: ['vs_main', 'fs_motion'],
                 colorTargets: [{ format: 'rgba16float' }],
-                depth: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'equal' },
+                depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' },
             });
         this.pending.set(entity, descriptors);
         return { pipeline: id, motion: motionId };
@@ -471,6 +471,9 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 first: range?.first ?? 0,
                 strideVec4: schema.stride / 16,
                 posOffsetVec4: schema.offsetOf('pos') / 16,
+                blockOffsetVec4: schema.fields.has('block')
+                    ? schema.offsetOf('block') / 16
+                    : NONE.value,
                 materialSlot:
                     this.resources.poolSlotOf(PointSpriteMaterial.schema.name, drawn.entity) ?? 0,
                 enabled,
@@ -534,6 +537,9 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 posOffsetVec4: schema.offsetOf('pos') / 16,
                 materialSlot: material ?? 0,
                 velOffsetVec4: schema.fields.has('vel') ? schema.offsetOf('vel') / 16 : NONE.value,
+                blockOffsetVec4: schema.fields.has('block')
+                    ? schema.offsetOf('block') / 16
+                    : NONE.value,
             });
         });
         this.draws.flush(this.order.length);

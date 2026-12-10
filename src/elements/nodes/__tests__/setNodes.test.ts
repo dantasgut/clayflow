@@ -434,7 +434,7 @@ describe('nós de conjunto — grafo', () => {
             'fn displace_height(position: vec3f, normal: vec3f, uv: vec2f) -> f32',
         );
         expect(fused.module.source).toContain(
-            'node_noise_gradient3(position, data.h_width, data.h_scale, data.h_offset, data.h_seed, data.h_period)',
+            'node_noise_gradient3(world_point_of(position), data.h_width, data.h_scale, data.h_offset, data.h_seed, data.h_period)',
         );
         expect(plan.nodes.find((n) => n.id === 's')!.points.get('density')).toBeDefined();
     });

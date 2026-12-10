@@ -5,6 +5,7 @@ import type * as Clayflow from 'clayflow/web';
 import type { Application, EntityId, StagingBufferSpec, StructSchema } from 'clayflow/web';
 import type { Froxels } from '../../elements/media/Froxels';
 import { FroxelsSchema } from '../../elements/media/schemas';
+import { Transform as TransformResource } from '../../elements/scene/Transform';
 
 /** O módulo `clayflow` (os smokes importam o barril público). */
 type ClayflowLib = typeof Clayflow;
@@ -38,7 +39,8 @@ export async function readWorlds(
 ): Promise<{ bytes: Uint8Array; worlds: Float32Array[] }> {
     const bytes = await readPool(app, 'WorldTransform');
     const all = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
-    const stride = 112 / 4;
+    // O registro inteiro (a matriz, a das normais e o bloco, spec 044); as cenas daqui ficam no bloco 0.
+    const stride = TransformResource.worldSchema.stride / 4;
     const worlds = ids.map((id) => {
         const slot = app.resources.poolSlotOf('WorldTransform', id);
         if (slot === undefined) throw new Error(`entidade ${id} sem WorldTransform`);
@@ -224,13 +226,13 @@ export async function meanOf(
 
 /** Aceleração constante (0, 0, data.a) — a função do usuário mais simples, para conferir a soma em cada solver. */
 export const PUSH_CODE = /* wgsl */ `
-fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f {
+fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p);
     return vec3f(0.0, 0.0, data.a);
 }`;
 
 /** Atração para um anel horizontal de raio `radius` na altura `y` (mola radial e vertical de rigidez `k`). */
 export const RING_CODE = /* wgsl */ `
-fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f {
+fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p);
     let d = vec3f(x.x, 0.0, x.z);
     let r = max(length(d), 1e-4);
     let radial = -d / r * (r - data.radius);

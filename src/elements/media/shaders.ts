@@ -1,3 +1,4 @@
+import { cameraSpace } from '../scene/flows/shaders';
 import { mediumLight } from '../scene/lightSource/shaders';
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
 import { slot } from '../../scene/flows/slots';
@@ -45,6 +46,7 @@ import {
     temporal as temporalPieces,
     viewSpace,
     mediumPhase,
+    worldPoint,
 } from '../gpu/shaders/math';
 
 // Meios participantes (spec 033, R12): os recursos dos froxels e dos volumes, o ponto `fog_density` das funções de
@@ -133,7 +135,7 @@ const reachOut = wgslResource({
     frequency: 'stage',
     provider: { slot: 'froxelReach', lag: 0 },
 });
-/** A palavra do máximo da redução (resolver `Froxels.reachMax`). */
+/** A palavra do extremo da redução (a profundidade mais longe; resolver `Froxels.reachMax`). */
 const reachMax = wgslResource({
     name: 'froxel_reach_max',
     binding: { storage: 'read_write' },
@@ -211,6 +213,7 @@ const R = mediaResources;
 const densityFnReady = wgslModule({
     name: 'fog_density_fn_ready',
     source: densityFnReadySource,
+    requires: [worldPoint],
 });
 
 /** Kernel de validação das `DensityFunction` (não é despachado). */
@@ -218,6 +221,7 @@ const densityCheck = wgslModule({
     name: 'fog_density_check',
     source: densityCheckSource,
     requires: [
+        worldPoint,
         densityFnReady,
         wgslResource({
             name: 'fog_density_check_out',
@@ -230,8 +234,9 @@ const densityCheck = wgslModule({
 });
 
 /**
- * Ponto `fog_density` (spec 033, R12): `fn density_fn(p: vec3f, time: f32, data: DensityFnParams) -> f32` — a densidade
- * relativa do meio no ponto (mundo) no tempo simulado (multiplica a extinção do `FogVolume`). Por volume: a composição
+ * Ponto `fog_density` (spec 033, R12): `fn density_fn(p: WorldPoint, time: f32, data: DensityFnParams) -> f32` — a
+ * densidade relativa do meio no ponto do mundo em duas partes (spec 044: num grafo, o argumento `p` ligado a um nó de
+ * ruído dá a célula exata longe da origem; ligado a um nó que pede `vec3f`, a posição em f32) no tempo simulado (multiplica a extinção do `FogVolume`). Por volume: a composição
  * das funções da cena escolhe pela do volume (`fogDensityAtPoint`). Disponíveis para a função: os módulos declarados
  * em `requires` (ex.: `wgslLib.noise`) ou os dos nós.
  */
@@ -239,7 +244,7 @@ export const fogDensityPoint = wgslPoint({
     name: 'fog_density',
     required: {
         name: 'density_fn',
-        params: ['vec3f', 'f32', POINT_PARAMS],
+        params: ['WorldPoint', 'f32', POINT_PARAMS],
         returns: 'f32',
         names: ['p', 'time', 'data'],
     },
@@ -251,7 +256,8 @@ export const fogDensityPoint = wgslPoint({
 /** `fog_density_at` pronto: densidade relativa 1 em todo volume. */
 const densityAtReady = wgslModule({
     name: 'fog_density_at_ready',
-    source: 'fn fog_density_at(index: u32, p: vec3f, time: f32, slot: u32) -> f32 {\n    return 1.0;\n}',
+    source: 'fn fog_density_at(index: u32, p: WorldPoint, time: f32, slot: u32) -> f32 {\n    return 1.0;\n}',
+    requires: [worldPoint],
 });
 
 /**
@@ -281,7 +287,15 @@ const froxelState = wgslModule({
 export const mediaVolumes = wgslModule({
     name: 'media_volumes',
     source: mediaVolumesSource,
-    requires: [params, media, MEDIA_STEPS.module, densityAtReady],
+    requires: [
+        params,
+        media,
+        MEDIA_STEPS.module,
+        densityAtReady,
+        cameraSpace,
+        activeCameraResource,
+        worldPoint,
+    ],
 });
 
 /** Lugar dos volumes (a composição das funções de densidade troca o módulo uma vez para todos que o usam). */
@@ -554,12 +568,14 @@ export const froxelFrame = wgslModule({
     name: 'media_froxel_frame',
     source: froxelFrameSource,
     requires: [
+        cameraSpace,
         FROXEL_FAR_STEP.module,
         FROXEL_FAR_FOGS.module,
         sampling,
         froxelFrameResources.inputs,
         froxelFrameResources.current,
         froxelFrameResources.previous,
+        reachPrevious,
         media,
         timeResource,
         camerasResource,
@@ -640,6 +656,7 @@ const reachKernels = [false, true].map((multisampled) =>
         requires: [
             activeCameraResource,
             WORKGROUP_SIZE.module,
+            NONE.module,
             mediaCommon,
             froxelState,
             sceneMediumOpenReady,
@@ -653,7 +670,8 @@ const reachKernels = [false, true].map((multisampled) =>
 
 /**
  * A redução do alcance (spec 041, R21): a maior distância da profundidade da cena e a decisão do meio contínuo do quadro
- * seguinte (`froxel_reach_reduce_main`, um pixel por invocação, e `froxel_reach_final_main`, uma invocação).
+ * seguinte (`froxel_reach_reduce_main`, um bloco de pixels por invocação, e `froxel_reach_final_main`, uma invocação), e o
+ * alcance de cada coluna da grade (`froxel_reach_columns_main`, uma coluna por invocação).
  */
 export function froxelReachKernel(multisampled: boolean): WgslModule {
     return reachKernels[multisampled ? 1 : 0]!;

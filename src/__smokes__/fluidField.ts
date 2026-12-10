@@ -114,7 +114,7 @@ import {
 } from './support/waterScene';
 import { lumaSrgb8 } from './support/images';
 import { lcg } from './support/random';
-import { queryRays, queryVolumeHits } from './support/volumeQuery';
+import { cameraPosition, queryRays, queryVolumeHits } from './support/volumeQuery';
 import { materialGraph } from './support/materialScenes';
 
 /** Espaçamento das cenas paradas (sem a simulação). */
@@ -786,6 +786,9 @@ async function caseNormal(): Promise<void> {
     s.dispose();
 }
 
+/** Quadros com a cena parada até todo pixel da refração ter sido traçado nela (a volta dos blocos: até 11 quadros). */
+const STILL_FRAMES = 12;
+
 async function caseEdge(): Promise<void> {
     const W = 1280;
     const H = 720;
@@ -796,6 +799,11 @@ async function caseEdge(): Promise<void> {
         eye,
         target: [0.05, 0.16, 0.4],
     });
+    // A imagem parada: a refração traça um pixel de cada bloco 2 × 2 por quadro, e o pixel que não é o da vez guarda o
+    // valor do último traçado dele — no primeiro quadro depois de a simulação parar, o de quando a água ainda se mexia.
+    // A imagem do sol na água (uma linha de um pixel de altura) saía então em colunas alternadas, cada pixel de um
+    // instante. Com a cena parada, todo pixel é traçado de novo em até 11 quadros (`refraction_block.wgsl`).
+    for (let f = 0; f < STILL_FRAMES; f++) s.app.step(0);
     const img = s.capture();
     const rect: Rect = {
         x: Math.round(W * 0.15),
@@ -1411,8 +1419,10 @@ async function caseClosure(): Promise<void> {
     const raysBuf = storage('rays', count * 32);
     const outBuf = storage('out', count * 128);
     const data = new Float32Array(count * 8);
+    // Os pontos dos volumes são do referencial do quadro (spec 044): a origem relativa à câmera ativa.
+    const eye = cameraPosition(s.app);
     rays.forEach((ray, i) => {
-        data.set([...ray.o, 0, ...ray.d, 0], i * 8);
+        data.set([ray.o[0] - eye[0], ray.o[1] - eye[1], ray.o[2] - eye[2], 0, ...ray.d, 0], i * 8);
     });
     s.app.core.write(raysBuf, data);
     const query = new ClosureQueryFlow(s.app.core, s.app.resources, raysBuf, outBuf, count);

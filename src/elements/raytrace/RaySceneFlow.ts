@@ -1,3 +1,4 @@
+import { ParticlePhysics } from '../physics/ParticlePhysics';
 import { sourceOfDescriptor } from '../../scene/consumers/strategies/sourceOfDescriptor';
 import { MPMSoftSchema } from '../../elements/physics/bodies/schemas/MPMSoftSchema';
 import { FEMSchema } from '../../elements/physics/bodies/schemas/FEMSchema';
@@ -51,6 +52,7 @@ import { LOBES } from '../material/pbr/lobes';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import { renderableRecord } from '../scene/Renderable';
 import { Transform } from '../scene/Transform';
+import { Camera } from '../scene/Camera';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
 import { RayScene, type RaySceneCapacity } from './RayScene';
 import {
@@ -97,6 +99,8 @@ const REBUILD_WAIT = REFIT_FRAMES + 1;
 export interface RaySceneSlots extends SlotMap {
     /** A estrutura da cena (sem ela o estágio não faz nada). */
     readonly scene: SingletonSlot<false>;
+    /** A câmera ativa, se houver: o referencial da hierarquia de cima (spec 044). Sem ela, a origem. */
+    readonly camera: SingletonSlot<true>;
     /** Tudo o que é desenhado: geometria, material e transformação, com o registro `Renderable` do forward. */
     readonly renderables: EntitiesSlot;
     /** Corpos de partículas desenhados como sprites: esferas na estrutura (a posição lida do pool do corpo). */
@@ -116,6 +120,9 @@ class RaySceneWork extends FlowWork {
 }
 
 /** Capacidades dos temporários da construção (crescem por dobra). */
+/** Palavras do registro de origem de uma instância (`RayInstanceSource`). */
+const SOURCE_WORDS = RayInstanceSourceSchema.stride / 4;
+
 interface ScratchSize {
     /** Primitivas comportadas (caixas, chaves, valores, contadores). */
     readonly prims: number;
@@ -153,6 +160,12 @@ interface SphereSource {
     readonly material: PointSpriteMaterial;
     /** As marcas da instância das esferas: a cor constante e, se o material não projeta sombra, `MATERIAL_NO_SHADOW`. */
     readonly marks: number;
+    /**
+     * A âncora do domínio das partículas (spec 044, com o 0 de `vec4i`) e o deslocamento do campo `block` no registro
+     * (`NONE` sem ele): as esferas locais a ela. Sem corpo de partículas, 0 e `NONE`.
+     */
+    readonly anchor: readonly number[];
+    readonly blockOffsetVec4: number;
 }
 
 /** Hierarquia de baixo de um conteúdo de geometria ou de um corpo de partículas (esferas). */
@@ -251,6 +264,8 @@ interface Instance {
     readonly material: number;
     /** Albedo da cor constante (`MATERIAL_CONSTANT`). */
     readonly color: readonly [number, number, number];
+    /** A âncora das esferas de partículas (spec 044, `vec4i`); sem ela, 0. */
+    readonly anchor?: readonly number[];
 }
 
 /** Material de uma entidade: `StandardMaterial` (o slot aponta o pool dele) e a função `material`, se houver. */
@@ -394,6 +409,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
             scene: slot.singleton(RayScene.schema),
+            camera: slot.singleton(Camera.schema, { optional: true }),
             renderables: slot.entities({
                 all: [Geometry, Material, Transform],
                 record: renderableRecord,
@@ -465,6 +481,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
+                        this.hasCamera = c.bound.slots.camera !== undefined;
                         this.prepare(c.bound.slots.scene.resource as RayScene);
                     },
                 },
@@ -556,7 +573,14 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         // afrouxam as caixas); nos outros, só as caixas são reajustadas.
         const rebuild = this.tlasStale;
         frame.compute('RaySceneFlow.tlas', (pass) => {
-            this.run(pass, shared.instances, offset, n);
+            const camera = this.instancesCamera;
+            const instances =
+                this.hasCamera
+                && camera !== undefined
+                && this.work.work.pipelines.compute(camera) !== undefined
+                    ? camera
+                    : shared.instances;
+            this.run(pass, instances, offset, n);
             if (rebuild)
                 this.recordHierarchy(frame, pass, shared, scratch, offset, n, n, TLAS_KEY_BITS);
             this.run(pass, shared.clear, offset, n - 1);
@@ -814,6 +838,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 scale,
                 material,
                 marks: sphereMarks(material),
+                anchor: [0, 0, 0, 0],
+                blockOffsetVec4: NONE.value,
             },
             count: geometry.vertexCount,
             leaves: geometry.vertexCount,
@@ -869,6 +895,10 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     scale: 1,
                     material: entry.get(PointSpriteMaterial),
                     marks: sphereMarks(entry.get(PointSpriteMaterial)),
+                    anchor: [...ParticlePhysics.of(this.world).anchor, 0],
+                    blockOffsetVec4: body.particleSchema.fields.has('block')
+                        ? body.particleSchema.offsetOf('block') / 16
+                        : NONE.value,
                 },
                 count: body.count,
                 leaves: body.count,
@@ -1051,6 +1081,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 world,
                 material: b.particles!.marks,
                 color: [c[0]!, c[1]!, c[2]!],
+                // As esferas de um corpo de partículas: locais à âncora do domínio (spec 044).
+                anchor: b.particles!.anchor,
             });
         }
         // Capacidades por todas as instâncias (prontas ou não): ficar pronta não realoca os pools.
@@ -1161,14 +1193,17 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         }
         this.ensureScratch();
         if (this.scratchSize !== undefined && this.instances.length > 0) {
-            const words = new Uint32Array(this.instances.length * 8);
+            const words = new Uint32Array(this.instances.length * SOURCE_WORDS);
             const floats = new Float32Array(words.buffer);
             this.instances.forEach((inst, i) => {
+                const base = i * SOURCE_WORDS;
                 words.set(
                     [inst.blas.index, inst.renderable, inst.world, inst.blas.kind, inst.material],
-                    i * 8,
+                    base,
                 );
-                floats.set(inst.color, i * 8 + 5);
+                floats.set(inst.color, base + 5);
+                // A âncora em i32 (spec 044): o `Uint32Array` guarda os mesmos bits do complemento de dois.
+                if (inst.anchor !== undefined) words.set(inst.anchor, base + 8);
             });
             this.work.work.data['ray_scene:sources'] = words;
         }
@@ -1313,12 +1348,27 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     [B.counters, scratch.counters],
                     [B.boxes, scratch.boxes],
                 ]),
-                instances: kernel('instances', rayInstances, 'ray_instances_main', [
+                instances: kernel('instances', rayInstances.origin, 'ray_instances_main', [
                     [B.instanceSources, scratch.sources],
                     [B.aabbs, scratch.aabbs],
                     [B.bounds, scratch.bounds],
                 ]),
             };
+            // Com a câmera ativa, a hierarquia de cima no referencial dela (spec 044): o kernel só nasce com uma câmera
+            // na cena (sem ela, o uniform da câmera ativa não existe e o kernel esperaria para sempre).
+            this.makeInstancesCamera = () =>
+                kernel('instances_camera', rayInstances.camera, 'ray_instances_main', [
+                    [B.instanceSources, scratch.sources],
+                    [B.aabbs, scratch.aabbs],
+                    [B.bounds, scratch.bounds],
+                ]);
+        }
+        if (
+            this.hasCamera
+            && this.instancesCamera === undefined
+            && this.makeInstancesCamera !== undefined
+        ) {
+            this.instancesCamera = this.makeInstancesCamera();
         }
         for (const b of this.order) {
             if (b.kind === KIND_SPHERES) this.ensureGatherSpheres(b, build);
@@ -1447,6 +1497,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                             : (this.resources.poolRangeOf(p.poolKey, p.entity)?.first ?? 0),
                     strideVec4: (schema?.stride ?? MeshVertexSchema.stride) / 16,
                     posOffsetVec4: schema === undefined ? 0 : schema.offsetOf('pos') / 16,
+                    blockOffsetVec4: p.blockOffsetVec4,
+                    anchor: p.anchor,
                     radius: p.material.data.radius / p.scale,
                     kind: KIND_SPHERES,
                     keyShift: 0,
@@ -1518,6 +1570,16 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
             s.instances,
         ])
             this.work.work.pipelines.release(k);
+        if (this.instancesCamera !== undefined)
+            this.work.work.pipelines.release(this.instancesCamera);
+        this.instancesCamera = undefined;
+        this.makeInstancesCamera = undefined;
         this.shared = undefined;
     }
+
+    /** Há câmera ativa na cena (o slot dela, no `framePrepare`). */
+    private hasCamera = false;
+    /** O kernel das instâncias no referencial da câmera, quando ela existe. */
+    private instancesCamera: string | undefined;
+    private makeInstancesCamera: (() => string) | undefined;
 }

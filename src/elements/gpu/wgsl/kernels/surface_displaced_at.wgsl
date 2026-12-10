@@ -21,6 +21,9 @@ fn surface_displaced_at(u: f32, v: f32, su: f32, sv: f32, spacing: vec2f, time: 
     s.dpdu = f.du * (surface_params.u1 - surface_params.u0);
     s.dpdv = f.dv * (surface_params.v1 - surface_params.v0);
     s.object_position = f.position;
+    s.frame_position = f.position;
+    // No espaço do objeto: o bloco 0.
+    s.world = world_point_of(f.position);
     s.dodu = s.dpdu;
     s.dodv = s.dpdv;
     s.footprint = max(length(s.dpdu) * spacing.x, length(s.dpdv) * spacing.y);

@@ -110,5 +110,6 @@ export const defaultNodeRegistry = new NodeRegistry([
     ...Object.values(material),
     ...Object.values(relief),
     ...Object.values(height),
-    ...Object.values(image),
+    // O nó da imagem de uma vista é criado por nome de vista (`image.view(nome)`): fora do registro.
+    image.virtual,
 ]);

@@ -1,4 +1,4 @@
-import { finite, linalg, noise } from '../gpu/shaders/math';
+import { finite, linalg, noise, positionBlock } from '../gpu/shaders/math';
 import { timeResource } from '../scene/resources';
 import { wgslResource, type WgslResourceType } from '../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
@@ -271,6 +271,7 @@ export const surfaceAdapt = wgslModule({
     name: 'surface_adapt',
     source: surfaceAdaptSource,
     requires: [
+        positionBlock,
         timeResource,
         noise,
         linalg,

@@ -22,7 +22,11 @@ export interface CameraValues {
     readonly orthoHeight?: number;
     /** Plano próximo. Default 0,1. */
     readonly near?: number;
-    /** Plano distante. Default 1000. */
+    /**
+     * Alcance da câmera (m). Default 1000. Na perspectiva não corta nada: a projeção invertida tem o longe no infinito
+     * (spec 044); o alcance é lido por quem precisa de um (a névoa em froxels, a extensão das sombras). Na ortográfica,
+     * é o plano distante.
+     */
     readonly far?: number;
     /** Razão de aspecto usada com `aspectMode: 'fixed'`. Default 16/9. */
     readonly aspect?: number;
@@ -53,6 +57,18 @@ export interface CameraData {
      * sequência das posições da amostra volta ao início. Nada na CPU desliga o corte.
      */
     cut: number;
+    /**
+     * O tamanho (pixels) do alvo em que a câmera é desenhada, quando não é o canvas (spec 044: a câmera de uma `View`
+     * com alvo fora da tela; a vista o preenche); `[0, 0]`: o canvas. É a escala do deslocamento da amostra dentro do
+     * pixel.
+     */
+    targetSize: [number, number];
+    /**
+     * O índice da vista do quadro em que a câmera é desenhada (spec 044, US6): 0 na vista principal; 1, 2… nas vistas
+     * com alvo, na ordem de entrada (posto por `viewIndicesByEvent`). Quem guarda um dado por vista num pool da cena
+     * (o referencial da sombra de cada luz) o acha por ele.
+     */
+    view: number;
 }
 
 /**
@@ -81,6 +97,8 @@ export class Camera extends Entity<CameraData> implements Resource {
         far: FieldType.f32,
         aspect: FieldType.f32,
         cut: FieldType.u32,
+        targetSize: FieldType.vec2f,
+        view: FieldType.u32,
     });
 
     /**
@@ -120,7 +138,48 @@ export class Camera extends Entity<CameraData> implements Resource {
         inverseUnjitteredViewProjection: FieldType.mat4x4f,
         /** A `view` do quadro anterior (igual à atual no primeiro quadro e no corte), spec 037. */
         previousView: FieldType.mat4x4f,
+        /**
+         * O referencial das matrizes em duas partes (spec 044): o bloco (xyz) e a parte local dentro dele (`origin`, xyz)
+         * da câmera ativa da cena. Na ativa `position` é 0 e a `view` só gira; nas outras (as das vistas a mais, US6)
+         * `position` é a diferença exata entre as duas câmeras e a `view` leva essa translação. As matrizes de mundo são
+         * levadas a ele por `world_relative`.
+         */
+        block: FieldType.vec4i,
+        origin: FieldType.vec4f,
+        /**
+         * O deslocamento exato da câmera desde o quadro anterior (xyz). As matrizes do quadro anterior
+         * (`previousViewProjection`, `previousView`) já vêm levadas ao referencial deste quadro.
+         */
+        motion: FieldType.vec4f,
+        /**
+         * A translação do referencial destas matrizes em relação ao de (`block`, `origin`) (xyz): 0 nas matrizes da
+         * câmera; nas do referencial das nuvens (`CameraAbsolute`), o que leva um ponto do referencial da câmera ativa
+         * ao das nuvens desta câmera. `w`: 1 na câmera desenhada numa vista do quadro (a ativa ou a de uma `View`).
+         */
+        shift: FieldType.vec4f,
     });
+
+    /**
+     * O referencial do quadro (pool `FrameReference`, um elemento, na GPU; spec 044): o bloco, a parte local e o
+     * deslocamento da câmera ativa, escritos pelo estágio da câmera. Existe também sem câmera (zerado: a origem do mundo)
+     * — quem precisa do referencial sem depender de haver câmera o lê aqui (`frame_reference[0]`).
+     */
+    static readonly frameReferenceSchema = new StructSchema('FrameReference', {
+        block: FieldType.vec4i,
+        origin: FieldType.vec4f,
+        motion: FieldType.vec4f,
+    });
+
+    /**
+     * As mesmas matrizes no referencial absoluto em f32 (pool `CameraAbsolute`, mesmo slot; spec 044), escritas junto pelo
+     * estágio da câmera: a posição absoluta da câmera e as matrizes com a translação dela. Para quem ainda calcula no mundo
+     * absoluto — as nuvens, presas à casca do planeta — até os índices inteiros da fase 6: um pipeline as liga no lugar de
+     * `cameras` pelos `pools` dele. Longe da origem perdem a exatidão do f32.
+     */
+    static readonly absoluteSchema = new StructSchema(
+        'CameraAbsolute',
+        Object.fromEntries(Camera.matricesSchema.fields),
+    );
 
     state: ResourceState = ResourceState.Uninitialized;
 
@@ -135,6 +194,8 @@ export class Camera extends Entity<CameraData> implements Resource {
             far: values.far ?? 1000,
             aspect: values.aspect ?? 16 / 9,
             cut: 0,
+            targetSize: [0, 0],
+            view: 0,
         };
     }
 
@@ -158,6 +219,16 @@ export class Camera extends Entity<CameraData> implements Resource {
                 role: 'storage-rw',
                 storage: 'pool',
                 schema: Camera.matricesSchema,
+                upload: 'never',
+                // A câmera que sai da cena deixa o slot zerado: quem percorre o pool (a malha adaptativa, pelas câmeras
+                // das vistas) não a conta mais.
+                clearOnRelease: true,
+            },
+            {
+                id: 'absolute',
+                role: 'storage-rw',
+                storage: 'pool',
+                schema: Camera.absoluteSchema,
                 upload: 'never',
             },
             { id: 'view', role: 'uniform', schema: Camera.viewSchema, upload: 'never' },

@@ -6,7 +6,7 @@ import { graphArgument, type GraphArgument } from '../../../scene/graph/NodeGrap
 
 /** Campos da amostra de superfície do ponto `material` (`SurfaceSample`). */
 const SURFACE_SAMPLE_FIELDS = {
-    world_position: 'vec3f',
+    world_position: 'WorldPoint',
     normal: 'vec3f',
     uv: 'vec2f',
     time: 'f32',
@@ -22,6 +22,12 @@ const SURFACE_SAMPLE_FIELDS = {
     dodu: 'vec3f',
     dodv: 'vec3f',
 } as const;
+
+/**
+ * A saída `world_position` é o campo `world` da amostra (spec 044): a posição em duas partes (`WorldPoint`). Num nó que
+ * pede `vec3f` ela vira a posição absoluta em f32; nos nós de rede (ruído, xadrez 3D) a célula sai exata longe da origem.
+ */
+const SURFACE_SAMPLE_ACCESS = { world_position: 'world' } as const;
 
 /** Campos do corpo do ponto `field` (`FieldBody`). */
 const FIELD_BODY_FIELDS = { inv_mass: 'f32', density: 'f32', volume: 'f32' } as const;
@@ -55,9 +61,11 @@ export const input = {
      * tangentes do uv em mundo (`dpdu`, `dpdv`: ∂posição/∂u e ∂posição/∂v; zero nos acertos dos raios) — o referencial
      * dos padrões com relevo (`surface.uvSpace`, `surface.bump`; spec 011).
      */
-    surfaceSample: (): GraphArgument => graphArgument('s', SURFACE_SAMPLE_FIELDS),
-    /** A posição de mundo da amostra do ponto `material` (`s.world_position`). */
-    worldPosition: (): GraphArgument => graphArgument('s', { world_position: 'vec3f' }),
+    surfaceSample: (): GraphArgument =>
+        graphArgument('s', SURFACE_SAMPLE_FIELDS, SURFACE_SAMPLE_ACCESS),
+    /** A posição de mundo da amostra do ponto `material` (`s.world`, em duas partes: `WorldPoint`). */
+    worldPosition: (): GraphArgument =>
+        graphArgument('s', { world_position: 'WorldPoint' }, SURFACE_SAMPLE_ACCESS),
     /** As constantes do material da entidade (`m`, ponto `material`). */
     material: (): GraphArgument =>
         graphArgument('m', { albedo: 'vec4f', roughness: 'f32', metallic: 'f32' }),

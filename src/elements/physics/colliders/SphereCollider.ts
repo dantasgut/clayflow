@@ -20,13 +20,20 @@ export interface SphereColliderData {
 /** Collider esférico — center + radius. */
 export class SphereCollider extends Collider<SphereColliderData> {
     /** StructSchema do SphereCollider (center + radius). */
-    static readonly schema = new StructSchema('SphereCollider', {
-        center: FieldType.vec4f,
-        radius: FieldType.f32,
-        _pad0: FieldType.f32,
-        _pad1: FieldType.f32,
-        _pad2: FieldType.f32,
-    });
+    static readonly schema = new StructSchema(
+        'SphereCollider',
+        {
+            center: FieldType.vec4f,
+            radius: FieldType.f32,
+            _pad0: FieldType.f32,
+            _pad1: FieldType.f32,
+            _pad2: FieldType.f32,
+            // O centro em duas partes (spec 044): no collider de um corpo, o deslocamento dele (bloco 0); no estático,
+            // a posição no mundo, dividida no empacotamento.
+            block: FieldType.vec4i,
+        },
+        { blocks: { center: 'block' } },
+    );
 
     constructor(values: Partial<SphereColliderData> = {}) {
         super();

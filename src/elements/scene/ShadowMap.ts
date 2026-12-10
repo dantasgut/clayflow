@@ -198,13 +198,35 @@ export class ShadowMap extends Entity<ShadowMapData> implements Resource {
         bias: FieldType.f32,
         normalBias: FieldType.f32,
         penumbraSamples: FieldType.u32,
+        /**
+         * O referencial do quadro (spec 044): o bloco e a parte local da câmera ativa. As matrizes de mundo chegam a este
+         * referencial por `world_relative`; os pontos que os leitores passam já estão nele.
+         */
+        refBlock: FieldType.vec4i,
+        refOrigin: FieldType.vec4f,
+        /**
+         * A posição absoluta (aproximada em f32) da luz local, para a validade do cache das páginas: a `origin` é
+         * relativa à câmera e muda quando a câmera anda.
+         */
+        sourceOrigin: FieldType.vec4f,
+        /**
+         * O canto do plano da luz de onde contam as coordenadas do quadro, na luz direcional (spec 044, R4 revisto): a
+         * página exata do primeiro nível em que está a câmera (x e y no plano, z na direção da luz, em páginas do
+         * primeiro nível), pela conta inteira de `wide_int` (a posição da câmera girada e a célula exata dela), a cada
+         * quadro. Cada nível soma o resto inteiro da divisão por 2^k (`sv_level_offset`); as páginas guardam o índice
+         * global (`sv_origin` mais o índice do quadro) e a profundidade de referência em páginas do primeiro nível
+         * (`sv_z0`), e o cache vale a qualquer distância da origem. Zero nas vistas em perspectiva.
+         */
+        originPage: FieldType.vec4i,
     });
 
     state: ResourceState = ResourceState.Uninitialized;
     /** Os valores fixados pela autoria (nas opções): o perfil do `Renderer` não os muda (spec 034, T079). */
     readonly authored: ReadonlySet<ShadowMapProfileField>;
     /** As vistas de sombra da luz do mapa: uma ortográfica (direcional), uma em perspectiva (foco) ou seis (pontual). */
-    readonly views: readonly ShadowViewDeclaration[];
+    readonly faces: readonly ShadowViewDeclaration[];
+    /** As vistas do quadro (spec 044, US6): a principal e as com alvo. Um referencial do mapa por vista. */
+    private scene = 1;
     /** O atlas onde o mapa tem a vista (posto por ele; `undefined` fora das vistas vivas). */
     private host: ShadowMapHost | undefined;
 
@@ -213,7 +235,7 @@ export class ShadowMap extends Entity<ShadowMapData> implements Resource {
         views: readonly ShadowViewDeclaration[] = DIRECTIONAL_SHADOW_VIEWS,
     ) {
         super();
-        this.views = views;
+        this.faces = views;
         const samples = options.penumbraSamples ?? 9;
         checkSamples(samples);
         if (options.size !== undefined) checkSize(options.size);
@@ -235,6 +257,40 @@ export class ShadowMap extends Entity<ShadowMapData> implements Resource {
             pagesPerLevel: pages,
             view: NONE.value,
         };
+    }
+
+    /**
+     * As faixas do mapa no atlas. A luz direcional tem os níveis em volta da câmera: uma faixa por vista do quadro (a
+     * de cada vista centrada na câmera dela). As luzes locais (foco, pontual) têm as páginas no espaço da luz: as
+     * mesmas faixas para todas as vistas do quadro.
+     */
+    get views(): readonly ShadowViewDeclaration[] {
+        if (!this.perSceneView || this.scene === 1) return this.faces;
+        return Array.from({ length: this.scene }, () => this.faces).flat();
+    }
+
+    /** As faixas do mapa são por vista do quadro (a luz direcional)? */
+    get perSceneView(): boolean {
+        return this.faces[0]?.projection === 'orthographic';
+    }
+
+    /** As vistas do quadro que o mapa atende (um referencial por vista). */
+    get sceneViews(): number {
+        return this.scene;
+    }
+
+    /**
+     * As vistas do quadro mudaram (spec 044, US6): o mapa passa a ter `count` referenciais (a C2 realoca a faixa dele no
+     * pool `ShadowMatrix`). Quem chama tira antes o mapa do atlas (as faixas dele mudam de número) e o põe de volta.
+     * @throws RangeError com `count` que não é um inteiro positivo.
+     */
+    setSceneViews(count: number): void {
+        if (!(Number.isInteger(count) && count >= 1))
+            throw new RangeError(`ShadowMap: ${count} vistas do quadro (um inteiro ≥ 1).`);
+        if (count === this.scene) return;
+        const previous = this.getDescriptors();
+        this.scene = count;
+        this.redescribe(previous, { ...this.rawData });
     }
 
     /**
@@ -278,6 +334,8 @@ export class ShadowMap extends Entity<ShadowMapData> implements Resource {
                 storage: 'pool',
                 schema: ShadowMap.matrixSchema,
                 upload: 'never',
+                // Um referencial por vista do quadro (spec 044, US6): a faixa `[slot, slot + vistas)`.
+                ...(this.scene > 1 ? { count: this.scene } : {}),
                 // A luz e o primeiro nível do quadro anterior: mudados, o cache recomeça.
                 history: { depth: 2 },
             },

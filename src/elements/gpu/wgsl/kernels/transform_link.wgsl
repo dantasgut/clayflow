@@ -15,11 +15,15 @@ fn transform_link_main(
     let child = link.child & 0x7fffffffu;
     var local: WorldTransform;
     if ((link.child & 0x80000000u) != 0u) {
+        // A matriz da função é local ao bloco do Transform do filho: o deslocamento até o pai soma o bloco.
         local = worlds[child];
+        local.world[3] = vec4f(local.world[3].xyz + vec3f(local.block.xyz) * BLOCK_SIZE, local.world[3].w);
     } else {
-        local = transform_local(transforms[child]);
+        local = transform_offset(transforms[child]);
     }
     let parent = worlds[link.parent];
     worlds[child].world = parent.world * local.world;
     worlds[child].normal = parent.normal * local.normal;
+    // O filho fica no bloco do pai (spec 044); a translação composta é local a ele.
+    worlds[child].block = parent.block;
 }

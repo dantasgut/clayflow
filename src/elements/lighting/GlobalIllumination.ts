@@ -1,7 +1,8 @@
+import { declareViewScope } from '../../scene/flows/frameAccess';
 import { Entity } from '../../scene/contracts/Entity';
 import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { Resource } from '../../scene/contracts/Resource';
-import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
+import { viewScoped, type GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import type { SceneContribution } from '../../scene/shaders/WgslPoint';
 import {
@@ -292,6 +293,11 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
     /** Parâmetros (uniform). */
     static readonly schema = GlobalIlluminationSchema;
 
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(GlobalIlluminationSchema.name);
+    }
+
     state: ResourceState = ResourceState.Uninitialized;
     /**
      * Os valores fixados pela autoria (na construção; os da qualidade, todos por `quality`): o perfil do `Renderer` não
@@ -374,12 +380,27 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
         validate(this.rawData);
     }
 
+    /** O que cada estágio das sondas (um por vista do quadro, spec 044) reservou do histórico das sondas de tela. */
+    private readonly screenReserves = new Map<object, number>();
+
     /**
-     * Reserva o histórico das sondas de tela para `records` vec4f por fatia (o estágio das sondas, quando o alvo ou as
-     * gerações mudam): realoca as duas fatias do canal (o histórico recomeça).
+     * Reserva o histórico das sondas de tela para `records` vec4f por fatia (o estágio das sondas `owner`, quando o alvo
+     * dele ou as gerações mudam): vale o maior pedido entre os estágios das vistas — cada vista tem a cópia dela, todas
+     * do mesmo tamanho. Quando o tamanho muda, as fatias do canal são realocadas (o histórico recomeça).
      */
-    reserveScreenHistory(records: number): void {
-        const n = Math.max(1, Math.ceil(records));
+    reserveScreenHistory(records: number, owner: object = this): void {
+        this.screenReserves.set(owner, Math.max(1, Math.ceil(records)));
+        this.applyScreenReserve();
+    }
+
+    /** O estágio `owner` saiu (a vista dele saiu da cena): o pedido dele deixa de contar. */
+    releaseScreenHistory(owner: object): void {
+        if (this.screenReserves.delete(owner) && this.screenReserves.size > 0)
+            this.applyScreenReserve();
+    }
+
+    private applyScreenReserve(): void {
+        const n = Math.max(1, ...this.screenReserves.values());
         if (n === this.rawData.screenRecords) return;
         this.redescribe(this.getDescriptors(), { ...this.rawData, screenRecords: n });
     }
@@ -393,9 +414,11 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
                 textureShape: { format, width, height, access: 'write-only' },
             };
         };
+        // Os alvos do tamanho da tela são de cada vista (spec 044, US6).
         const screen = (id: string, format: GPUTextureFormat): GPUDescriptor => ({
             id,
             role: 'storage-texture',
+            scope: 'view',
             textureShape: {
                 format,
                 sizeFromCanvas: true,
@@ -403,7 +426,9 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
                 access: 'write-only',
             },
         });
-        return [
+        // Tudo da luz rebatida é de cada vista (spec 044, US6): as cascatas das sondas seguem a câmera, e as sondas de
+        // tela e o histórico delas são dela.
+        return viewScoped([
             { id: 'params', role: 'uniform', schema: GlobalIllumination.schema },
             {
                 id: 'probes',
@@ -473,7 +498,7 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
                     addressModeV: 'clamp-to-edge',
                 },
             },
-        ];
+        ]);
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {

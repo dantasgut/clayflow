@@ -22,6 +22,11 @@ fn froxel_resolve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     if (!state.x) { return; }
     let cell = vec3u(i % dims.x, (i / dims.x) % dims.y, i / (dims.x * dims.y));
     let current = textureLoad(froxel_current, cell, 0);
+    // A célula que a injeção não refez (atrás da geometria, `FROXEL_HIDDEN`) segue marcada no histórico.
+    if (current.a < 0.0) {
+        textureStore(froxel_history_out, cell, current);
+        return;
+    }
     var out = current;
     // Sem histórico no corte de câmera (`history.x`, spec 037) ou com o acúmulo desligado.
     let cam = cameras[active_camera.slot];
@@ -42,6 +47,7 @@ fn froxel_resolve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
                 let c = vec3i(cell) + d;
                 if (any(c < vec3i(0)) || any(c >= vec3i(dims))) { continue; }
                 let v = textureLoad(froxel_current, vec3u(c), 0);
+                if (v.a < 0.0) { continue; }
                 m1 += v;
                 m2 += v * v;
                 n += 1.0;
@@ -50,7 +56,9 @@ fn froxel_resolve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
             let sd = sqrt(max(m2 / n - mean * mean, vec4f(0.0)));
             let history = textureSampleLevel(froxel_history, froxel_sampler, vec3f(f.xy, w), 0.0);
             let clipped = clamp(history, max(mean - FROXEL_CLIP * sd, vec4f(0.0)), mean + FROXEL_CLIP * sd);
-            out = temporal_hysteresis(current, clipped, FROXEL_HISTORY);
+            // O histórico com uma célula que não foi refeita (a marca domina a leitura trilinear) não vale: a célula que
+            // volta a ser vista recomeça do quadro.
+            if (history.a >= 0.0) { out = temporal_hysteresis(current, clipped, FROXEL_HISTORY); }
         }
     }
     textureStore(froxel_history_out, cell, out);

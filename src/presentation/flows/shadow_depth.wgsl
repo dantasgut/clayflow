@@ -16,7 +16,7 @@ struct VsIn {
     @location(0) position: vec3<f32>,
 }
 
-/** A página suja `d`: a vista, o nível, a página global, a física e a referência de profundidade. */
+/** A página suja `d`: a vista, o nível, a página (do quadro: a partir do canto `sv_origin`), a física e a referência de profundidade. */
 struct ShadowDirtyPage {
     view: u32,
     level: u32,
@@ -28,12 +28,14 @@ struct ShadowDirtyPage {
 fn shadow_dirty(d: u32) -> ShadowDirtyPage {
     let r = sp.dirtyBase + d * 4u;
     let w = sp_scratch_read[r];
+    let view = (w >> SP_DIRTY_VIEW_SHIFT) & SP_DIRTY_FIELD_MASK;
     return ShadowDirtyPage(
-        (w >> SP_DIRTY_VIEW_SHIFT) & SP_DIRTY_FIELD_MASK,
+        view,
         (w >> SP_DIRTY_LEVEL_SHIFT) & SP_DIRTY_FIELD_MASK,
         vec2i(bitcast<i32>(sp_scratch_read[r + 1u]), bitcast<i32>(sp_scratch_read[r + 2u])),
         w & SP_DIRTY_PHYS_MASK,
-        bitcast<f32>(sp_scratch_read[r + 3u]),
+        // A profundidade de referência guardada (spec 044: na luz direcional, em páginas a partir da origem do mundo).
+        sv_z0(sp_view_matrix(view), sp_scratch_read[r + 3u]),
     );
 }
 
@@ -54,9 +56,11 @@ struct ShadowVsOut {
 fn shadow_depth_place(p: vec3f, pair: u32) -> ShadowVsOut {
     let page = shadow_dirty(pair >> SP_PAIR_SHIFT);
     let m = sp_view_matrix(page.view);
-    let world = worlds[instances[pair & SP_PAIR_MASK].world].world * vec4f(p, 1.0);
+    let w = worlds[instances[pair & SP_PAIR_MASK].world];
+    // A matriz no referencial do quadro (spec 044), o de `m`.
+    let world = world_relative(w.world, w.block, m.refBlock, m.refOrigin.xyz) * vec4f(p, 1.0);
     let t = sv_texel(m, page.level);
-    let origin = vec2f(page.global) * sv_page_size(m, page.level) - t;
+    let origin = sv_page_corner(m, page.level, page.global) - t;
     var out: ShadowVsOut;
     out.phys = page.phys;
     if (m.kind == 1u) {
@@ -154,7 +158,7 @@ fn shadow_sprite_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) inst
     let page = shadow_dirty(ss_list_read[e + 4u]);
     let m = sp_view_matrix(page.view);
     let t = sv_texel(m, page.level);
-    let origin = vec2f(page.global) * sv_page_size(m, page.level) - t;
+    let origin = sv_page_corner(m, page.level, page.global) - t;
     let center = (l.xy - origin) / t;
     let corners = array<vec2f, 6>(
         vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),

@@ -25,8 +25,8 @@ export const GI_SCREEN_TILE_MIN = 4;
  * das sondas do mundo (que, fora do plano da superfície, ficam mais perto ou mais longe da luz do que ela).
  */
 export const GI_CACHE_CELLS = 32768;
-/** Palavras de 32 bits do índice do cache por célula (chave, época, uso, normal, ponto e lado). */
-export const GI_CACHE_WORDS = 8;
+/** Palavras de 32 bits do índice do cache por célula (chave, época, uso, normal, a célula global, o lado, o ponto nela e o nível). */
+export const GI_CACHE_WORDS = 12;
 /** vec4 dos valores do cache por célula (a chave e a época, o estado da resposta e 8 rebatimentos). */
 export const GI_CACHE_DATA = 10;
 /**
@@ -124,6 +124,17 @@ export const GlobalIlluminationSchema = new StructSchema(
         cache: FieldType.vec4u,
         /** (lado da célula mais fina em m, distância à câmera em lados até a célula dobrar, 0, 0). */
         cacheSize: FieldType.vec4f,
+        /**
+         * A célula exata da câmera na grade do mundo da cascata 0 (spec 044, R4 revisto: a conta inteira de `wide_int`):
+         * as células das sondas são índices globais, e os cantos das cascatas contam a partir de `cell >> c`.
+         */
+        cell: FieldType.vec4i,
+        /** A câmera em relação ao canto da célula `cell` (m, em [0, espaçamento)). */
+        cellOffset: FieldType.vec4f,
+        /** A célula exata da câmera na grade do nível 0 do cache de superfície (lado `cacheSize.x`). */
+        cacheCell: FieldType.vec4i,
+        /** A câmera em relação ao canto da célula `cacheCell` (m). */
+        cacheOffset: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );

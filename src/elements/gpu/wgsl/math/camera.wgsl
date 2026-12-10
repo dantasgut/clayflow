@@ -1,27 +1,28 @@
 // Câmera (spec 007, research R10): projeções perspectiva e ortográfica e a vista a partir da matriz de mundo da
-// câmera. Clip z em [0, 1], a convenção do WebGPU: o plano `near` vai a 0 e o `far` a 1.
+// câmera. Profundidade invertida (spec 044, R5): o plano `near` vai a 1 e o longe a 0 — com a profundidade em ponto
+// flutuante, o erro relativo fica quase constante com a distância. A perspectiva tem o longe no infinito.
 // Requer `mat`.
 
-// Perspectiva: campo de visão vertical `fov` (rad), razão `aspect`, planos `near`/`far`.
+// Perspectiva invertida com o longe infinito: campo de visão vertical `fov` (rad), razão `aspect`, plano `near`.
+// `far` não entra (a profundidade de clip é `near / distância`); fica na assinatura para as funções de câmera do autor.
 fn camera_perspective(fov: f32, aspect: f32, near: f32, far: f32) -> mat4x4f {
     let f = 1.0 / tan(fov * 0.5);
-    let nf = 1.0 / (near - far);
     return mat4x4f(
         vec4f(f / aspect, 0.0, 0.0, 0.0),
         vec4f(0.0, f, 0.0, 0.0),
-        vec4f(0.0, 0.0, far * nf, -1.0),
-        vec4f(0.0, 0.0, far * near * nf, 0.0),
+        vec4f(0.0, 0.0, 0.0, -1.0),
+        vec4f(0.0, 0.0, near, 0.0),
     );
 }
 
-// Ortográfica: altura visível `height`, razão `aspect`, planos `near`/`far`.
+// Ortográfica invertida: altura visível `height`, razão `aspect`, planos `near` (profundidade 1) e `far` (0).
 fn camera_orthographic(height: f32, aspect: f32, near: f32, far: f32) -> mat4x4f {
-    let nf = 1.0 / (near - far);
+    let span = 1.0 / (far - near);
     return mat4x4f(
         vec4f(2.0 / (height * aspect), 0.0, 0.0, 0.0),
         vec4f(0.0, 2.0 / height, 0.0, 0.0),
-        vec4f(0.0, 0.0, nf, 0.0),
-        vec4f(0.0, 0.0, near * nf, 1.0),
+        vec4f(0.0, 0.0, span, 0.0),
+        vec4f(0.0, 0.0, far * span, 1.0),
     );
 }
 

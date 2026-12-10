@@ -20,7 +20,9 @@ struct SubsurfaceIrradianceOut {
 fn fs_subsurface_irradiance(in: VsOut, @builtin(front_facing) front: bool) -> SubsurfaceIrradianceOut {
     let surface = forward_surface(in, front);
     let slope = fwidth(in.clip_position.z);
-    if (in.clip_position.z > textureLoad(scene_depth, vec2i(in.clip_position.xy), 0) + 2.0 * slope + 1e-6) { discard; }
+    // Profundidade invertida (spec 044): escondido é mais longe, menor; folga relativa.
+    let scene = textureLoad(scene_depth, vec2i(in.clip_position.xy), 0);
+    if (in.clip_position.z < scene - 2.0 * slope - 1e-6 * scene) { discard; }
     let c = surface.c;
     let cam = cameras[active_camera.slot];
     let v = forward_view_dir(cam, in.world_position);

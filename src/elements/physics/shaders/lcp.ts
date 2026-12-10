@@ -7,7 +7,16 @@ import {
 } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { fieldAccelReady, fieldPointTypes } from './fields';
-import { lcp, lcpState, quat, sdf, surfaceColliderHit, xpbd } from '../../gpu/shaders/math';
+import {
+    positionBlock,
+    wideInt,
+    lcp,
+    lcpState,
+    quat,
+    sdf,
+    surfaceColliderHit,
+    xpbd,
+} from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import rbClockSource from '../../gpu/wgsl/kernels/rb_clock.wgsl?raw';
 import rbPredictSource from '../../gpu/wgsl/kernels/rb_predict.wgsl?raw';
@@ -187,6 +196,8 @@ export const rbPredict = wgslModule({
     name: 'rb_predict',
     source: rbPredictSource,
     requires: [
+        positionBlock,
+
         quat,
         lcp,
         fieldPointTypes,
@@ -204,6 +215,8 @@ export const rbNarrowphase = wgslModule({
     name: 'rb_narrowphase',
     source: rbNarrowphaseSource,
     requires: [
+        positionBlock,
+        wideInt,
         lcpState,
         atomicAlloc,
         quat,
@@ -247,6 +260,8 @@ export const rbBuildLcp = wgslModule({
     name: 'rb_build_lcp',
     source: rbBuildLcpSource,
     requires: [
+        positionBlock,
+
         quat,
         lcp,
         xpbd,
@@ -267,6 +282,8 @@ export const rbSolveLcp = wgslModule({
     name: 'rb_solve_lcp',
     source: rbSolveLcpSource,
     requires: [
+        positionBlock,
+
         quat,
         lcp,
         xpbd,
@@ -308,6 +325,8 @@ export const rbLcpCommit = wgslModule({
     name: 'rb_lcp_commit',
     source: rbLcpCommitSource,
     requires: [
+        positionBlock,
+
         quat,
         lcp,
         xpbd,
@@ -340,6 +359,8 @@ export const rbBroadphase = wgslModule({
     name: 'rb_broadphase',
     source: rbBroadphaseSource,
     requires: [
+        positionBlock,
+
         quat,
         spatialHash,
         NONE.module,

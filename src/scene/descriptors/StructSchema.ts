@@ -1,5 +1,5 @@
 import {
-    type FieldType,
+    FieldType,
     fieldAlign,
     fieldBytes,
     fieldCtor,
@@ -9,6 +9,7 @@ import {
     fieldWgsl,
 } from './FieldType';
 import { Schema } from './Schema';
+import { joinPosition, splitPosition } from './blockPosition';
 
 /** Array de tamanho fixo `array<E, N>`. */
 export interface ArrayFieldSpec {
@@ -66,6 +67,12 @@ export interface StructSchemaOptions {
     readonly wgslName?: string;
     /** Regras de layout (default `storage`; `uniform` arredonda alinhamentos de arrays e structs aninhados a 16). */
     readonly addressSpace?: AddressSpace;
+    /**
+     * Posições em duas partes (spec 044): campo de posição (`vec4f`) → campo do bloco (`vec4i`). No empacotamento, a
+     * posição do dado (números do JS) é dividida em bloco e parte local (`blockPosition`); na leitura de volta, as duas
+     * são somadas em 64 bits e o campo do bloco não aparece no dado.
+     */
+    readonly blocks?: Readonly<Record<string, string>>;
 }
 
 interface StructFieldLayout {
@@ -228,6 +235,13 @@ export class StructSchema extends Schema {
     /** Passos de empacotamento (offset em palavras, componentes, vista), calculados na primeira chamada. */
     private packSteps: readonly PackStep[] | undefined;
     private compactVertexLayout: VertexLayout | null = null;
+    /** As posições em duas partes: (offset da posição, offset do bloco, nomes), na ordem das opções. */
+    private readonly blockPairs: readonly {
+        readonly position: string;
+        readonly block: string;
+        readonly positionOffset: number;
+        readonly blockOffset: number;
+    }[];
 
     constructor(
         name: string,
@@ -270,6 +284,16 @@ export class StructSchema extends Schema {
         this.stride = alignTo(offset, maxAlign);
         this.layout = layout;
         this.dependencies = deps;
+        this.blockPairs = Object.entries(options.blocks ?? {}).map(([position, block]) => {
+            const p = layout.get(position);
+            const b = layout.get(block);
+            if (p?.type !== FieldType.vec4f || b?.type !== FieldType.vec4i) {
+                throw new TypeError(
+                    `StructSchema(${name}): posição em duas partes pede '${position}' vec4f e '${block}' vec4i`,
+                );
+            }
+            return { position, block, positionOffset: p.offset, blockOffset: b.offset };
+        });
     }
 
     private validateField(fieldName: string, type: FieldSpec, last: boolean): void {
@@ -420,6 +444,17 @@ export class StructSchema extends Schema {
                 }
             } else writeField(views, buffer, base + step.offset, step.type, value, this);
         }
+        for (const pair of this.blockPairs) {
+            const value = data[pair.position];
+            if (value === undefined || typeof value === 'number') continue;
+            splitPosition(
+                value as ArrayLike<number>,
+                views.f32,
+                views.i32,
+                word + (pair.positionOffset >>> 2),
+                word + (pair.blockOffset >>> 2),
+            );
+        }
     }
 
     /**
@@ -514,7 +549,28 @@ export class StructSchema extends Schema {
             }
             out[name] = values;
         }
-        return out;
+        for (const pair of this.blockPairs) {
+            const local = out[pair.position] as Float32Array;
+            const block = out[pair.block] as Int32Array;
+            const joined = new Float64Array(4 * count);
+            for (let i = 0; i < count; i++)
+                joined.set(
+                    joinPosition(
+                        local.subarray(4 * i, 4 * i + 4),
+                        block.subarray(4 * i, 4 * i + 4),
+                    ),
+                    4 * i,
+                );
+            out[pair.position] = joined;
+        }
+        return this.withoutBlocks(out);
+    }
+
+    /** O dado sem os campos de bloco das posições em duas partes (o dado da aplicação não os tem). */
+    private withoutBlocks(out: Record<string, unknown>): Record<string, unknown> {
+        if (this.blockPairs.length === 0) return out;
+        const hidden = new Set(this.blockPairs.map((pair) => pair.block));
+        return Object.fromEntries(Object.entries(out).filter(([name]) => !hidden.has(name)));
     }
 
     /**
@@ -530,7 +586,13 @@ export class StructSchema extends Schema {
             const value = readField(buffer, base + entry.offset, entry.type, this);
             if (value !== undefined) out[name] = value;
         }
-        return out;
+        for (const pair of this.blockPairs) {
+            out[pair.position] = joinPosition(
+                out[pair.position] as number[],
+                out[pair.block] as number[],
+            );
+        }
+        return this.withoutBlocks(out);
     }
 
     /**

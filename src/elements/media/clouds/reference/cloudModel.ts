@@ -3,7 +3,8 @@
 // forma e erosão a partir dos volumes de ruído, que aqui são montados pela mesma função de forma em u32), a
 // transmitância por marcha, o mapa de transmitância visto do sol e a aproximação do espalhamento múltiplo por oitavas
 // (Wrenninge 2013; Hillaire 2016). Só para testes e smokes: a produção não importa daqui.
-// Unidades: metros na cena, +y para cima; o planeta centrado em (0, −R, 0), R = raio do chão da cena (y = 0).
+// Unidades: metros na cena, +y para cima; o planeta centrado debaixo da câmera (`center`; sem ela, em (0, −R, 0)),
+// R = raio do chão da cena (y = 0).
 
 import { noiseCellular3, noiseFbm3, noiseGradient2 } from '../../../nodes/reference/noiseNodes';
 
@@ -368,6 +369,11 @@ export const CLOUD_SKEW = 0.5;
 export interface CloudModel {
     /** Distância do centro do planeta ao chão da cena (m). */
     readonly groundRadius: number;
+    /**
+     * O centro do planeta na horizontal (m, x e z do mundo): a câmera (spec 044 — o planeta fica debaixo dela, como no
+     * céu). Sem ele, a origem.
+     */
+    readonly center?: readonly [number, number];
     readonly base: number;
     readonly top: number;
     /**
@@ -403,10 +409,15 @@ export interface CloudModel {
     };
 }
 
+/** O ponto `x` a partir do centro do planeta (debaixo de `center`, a `groundRadius` do chão). */
+export function fromPlanet(m: CloudModel, x: Vec3): Vec3 {
+    return [x[0] - (m.center?.[0] ?? 0), x[1] + m.groundRadius, x[2] - (m.center?.[1] ?? 0)];
+}
+
 /** Altitude (m acima do chão da cena) de um ponto. */
 export function altitude(m: CloudModel, x: Vec3): number {
-    const R = m.groundRadius;
-    return Math.hypot(x[0], x[1] + R, x[2]) - R;
+    const p = fromPlanet(m, x);
+    return Math.hypot(p[0], p[1], p[2]) - m.groundRadius;
 }
 
 /** Fração de altura na camada (pode sair de [0, 1]). */
@@ -629,14 +640,14 @@ export function cloudDensity(
     return result;
 }
 
-/** Interseção do raio com a esfera de raio `r` centrada em (0, −R, 0): [t0, t1] ou nada. */
+/** Interseção do raio com a esfera de raio `r` centrada no planeta: [t0, t1] ou nada. */
 export function sphereSpan(
     m: CloudModel,
     o: Vec3,
     d: Vec3,
     radius: number,
 ): [number, number] | undefined {
-    const oc: Vec3 = [o[0], o[1] + m.groundRadius, o[2]];
+    const oc = fromPlanet(m, o);
     const b = oc[0] * d[0] + oc[1] * d[1] + oc[2] * d[2];
     const c = oc[0] * oc[0] + oc[1] * oc[1] + oc[2] * oc[2] - radius * radius;
     const disc = b * b - c;

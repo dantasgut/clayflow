@@ -6,8 +6,13 @@
 // retrato só troca na mudança: a luz que anda devagar, abaixo da folga a cada quadro, muda quando se afasta do
 // guardado. O primeiro retrato (a cena que começa, a série refeita) não é mudança. É o único detector de mudança das
 // luzes e a única contagem delas: todo sistema com histórico lê `light_state` (`light_state_read.wgsl`).
-// Requer: WORKGROUP_SIZE, PI, lights, LIGHT_LIMIT, light_source, light_state_params, light_state_out,
-// light_state_previous, LIGHT_STATE_HEADER, LIGHT_STATE_VISIBLE, LIGHT_STATE_WORDS.
+// Produz também a luz do quadro (spec 044): o pool `lights` (`LightFrame`) é o dado da aplicação (`light_sources`) com
+// a posição no referencial da câmera ativa, pela diferença exata de blocos — o que quem ilumina lê. Os retratos guardam
+// a posição absoluta (aproximada em f32 longe da origem: a mesma luz parada dá o mesmo valor, e não há mudança).
+// O referencial do quadro vem de `light_state_reference` (a câmera ativa, ou a origem numa cena sem câmera).
+// Requer: WORKGROUP_SIZE, PI, lights (escrita), light_sources, light_state_reference, position_block, LIGHT_LIMIT,
+// light_source, light_state_params, light_state_out, light_state_previous, LIGHT_STATE_HEADER, LIGHT_STATE_VISIBLE,
+// LIGHT_STATE_WORDS.
 
 /** Palavras de um retrato: os campos da luz (4 escalares e 6 vetores) e, na última livre, o quadro da mudança + 1. */
 const LIGHT_STATE_SNAPSHOT: u32 = 32u;
@@ -88,11 +93,18 @@ fn light_state_keep(at: u32) {
     for (var w = 0u; w < LIGHT_STATE_SNAPSHOT; w++) { light_state_out[at + w] = light_state_previous[at + w]; }
 }
 
+/** A luz `s` da aplicação como `Light`, com a posição `position`. */
+fn light_state_light(s: LightSource, position: vec3f) -> Light {
+    return Light(s.kind, s.castShadow, s.intensity, s.range, vec4f(position, s.position.w), s.direction, s.color,
+        s.cones, s.axis, s.source);
+}
+
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn light_state_main(@builtin(local_invocation_index) lid: u32) {
     // Todos os slots do pool (os livres ficam zerados, `clearOnRelease`: iguais ao retrato, sem área): a contagem não
     // passa pela CPU.
-    let count = min(arrayLength(&lights), LIGHT_LIMIT);
+    let count = min(arrayLength(&light_sources), LIGHT_LIMIT);
+    let reference = light_state_reference();
     let valid = light_state_previous[2] == 1u;
     let before = light_state_previous[1];
     let frame = light_state_previous[0] + 1u;
@@ -104,7 +116,11 @@ fn light_state_main(@builtin(local_invocation_index) lid: u32) {
     }
     workgroupBarrier();
     for (var i = lid; i < count; i += WORKGROUP_SIZE) {
-        let l = lights[i];
+        let s = light_sources[i];
+        // A luz do quadro: a posição no referencial da câmera ativa.
+        lights[i] = light_state_light(s, relative_point(s.block.xyz, s.position.xyz, reference.block, reference.origin));
+        // Os retratos pela posição absoluta.
+        let l = light_state_light(s, block_absolute(s.block.xyz, s.position.xyz));
         let at = light_state_at(i);
         // A luz que não tinha retrato (a cena que começa, a luz que entrou) ganha os dois.
         let fresh = !valid || i >= before;
@@ -133,7 +149,8 @@ fn light_state_main(@builtin(local_invocation_index) lid: u32) {
     var visible = 0u;
     for (var i = 0u; i < LIGHT_LIMIT; i++) {
         if (i >= count) { break; }
-        let l = lights[i];
+        let s = light_sources[i];
+        let l = light_state_light(s, s.position.xyz);
         if (l.intensity <= 0.0 || light_source_shape(l) == LIGHT_SHAPE_NONE || !light_source_visible(l)) { continue; }
         if (visible < min(light_state_params.visible, LIGHT_STATE_VISIBLE)) {
             light_state_out[LIGHT_STATE_HEADER + visible] = i;

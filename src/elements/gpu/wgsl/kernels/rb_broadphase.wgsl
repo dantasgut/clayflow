@@ -6,8 +6,10 @@
 // (uma vez por passo); os pares são gerados em cada substep com a velocidade daquele substep, e a esfera envolvente do
 // corpo ampliada por `margin_scale × (|v| + |ω|·R) · dt_sub + skin` cobre todos os pares com contato — o conjunto de
 // contatos é o da narrowphase exaustiva (FR-015).
+// A posição em duas partes (spec 044): cada proxy são dois vec4f — o centro local ao bloco com o raio, e o bloco — e a
+// grade usa o índice global exato da célula (`sh_cell_block`); as distâncias entre corpo e proxy pela diferença exata.
 // Requer: structs RigidBody, RBSimParams, BoxCollider, SphereCollider, CandidatePair, BroadphaseParams,
-// HashGridParams; spatial_hash; quat.
+// HashGridParams; spatial_hash; quat; position_block.
 
 const BP_BODY_BOX: u32 = 1u;
 const NO_OWNER: u32 = NONE;
@@ -17,9 +19,26 @@ fn proxy_of(center: vec3f, radius: f32) -> vec4f {
     return vec4f(center, select(radius, -radius, radius > bp_params.large_radius));
 }
 
-fn owner_center(owner: u32, local_center: vec3f, static_center: vec3f) -> vec3f {
-    if (owner == NO_OWNER || owner >= rb_params.body_count) { return static_center; }
-    return bodies[owner].pos_pred.xyz + quat_rotate_vec(bodies[owner].rot_pred, local_center);
+/** O centro de um collider em duas partes: o do dono (no bloco dele) ou o do estático (no bloco do collider). */
+struct ProxyAt {
+    center: vec3f,
+    block: vec3i,
+}
+
+fn owner_center(owner: u32, local_center: vec3f, static_center: vec3f, static_block: vec3i) -> ProxyAt {
+    if (owner == NO_OWNER || owner >= rb_params.body_count) { return ProxyAt(static_center, static_block); }
+    return ProxyAt(bodies[owner].pos_pred.xyz + quat_rotate_vec(bodies[owner].rot_pred, local_center),
+        bodies[owner].block.xyz);
+}
+
+/** Grava o proxy `j`: o centro local com o raio e o bloco. */
+fn proxy_write(j: u32, at: ProxyAt, radius: f32) {
+    proxies[2u * j] = proxy_of(at.center, radius);
+    proxies[2u * j + 1u] = bitcast<vec4f>(vec4i(at.block, 0));
+}
+
+fn proxy_block(j: u32) -> vec3i {
+    return bitcast<vec4i>(proxies[2u * j + 1u]).xyz;
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -30,8 +49,8 @@ fn rb_proxies_box_main(
     let j = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (j >= bp_params.box_count) { return; }
     let box = boxes[j];
-    let center = owner_center(box_owners[j], box.center.xyz, box.center.xyz);
-    proxies[j] = proxy_of(center, length(box.halfExtents.xyz));
+    proxy_write(j, owner_center(box_owners[j], box.center.xyz, box.center.xyz, box.block.xyz),
+        length(box.halfExtents.xyz));
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -42,8 +61,8 @@ fn rb_proxies_sphere_main(
     let j = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (j >= bp_params.sphere_count) { return; }
     let sph = spheres[j];
-    let center = owner_center(sphere_owners[j], sph.center.xyz, sph.center.xyz);
-    proxies[bp_params.box_count + j] = proxy_of(center, abs(sph.radius));
+    proxy_write(bp_params.box_count + j, owner_center(sphere_owners[j], sph.center.xyz, sph.center.xyz,
+        sph.block.xyz), abs(sph.radius));
 }
 
 // ── Pares candidatos ─────────────────────────────────────────────────────────
@@ -64,9 +83,10 @@ fn emit_pair(body: u32, proxy: u32) {
     }
 }
 
-fn overlaps(center: vec3f, reach: f32, proxy: vec4f) -> bool {
+fn overlaps(center: vec3f, block: vec3i, reach: f32, p: u32) -> bool {
+    let proxy = proxies[2u * p];
     let r = reach + abs(proxy.w);
-    let d = center - proxy.xyz;
+    let d = relative_point(block, center, proxy_block(p), proxy.xyz);
     return dot(d, d) < r * r;
 }
 
@@ -81,6 +101,7 @@ fn rb_candidate_pairs_main(
     // Corpo estático não gera contato (a narrowphase descarta inv_mass = 0).
     if (body.pos.w == 0.0) { return; }
     let center = body.pos_pred.xyz;
+    let block = body.block.xyz;
     let radius = select(body.body_shape.y, length(body.body_shape.yzw), u32(body.body_shape.x) == BP_BODY_BOX);
     // Rodado em cada substep, depois da gravidade e antes da narrowphase: a velocidade é a mesma que a narrowphase usa
     // na profundidade preditiva (d + v·n·dt_sub), então a margem cobre exatamente os pares que podem gerar contato.
@@ -90,12 +111,12 @@ fn rb_candidate_pairs_main(
     // Grandes: testados contra todos os corpos.
     for (var t = 0u; t < bp_params.large_count; t++) {
         let p = large[t];
-        if (overlaps(center, reach, proxies[p])) { emit_pair(i, p); }
+        if (overlaps(center, block, reach, p)) { emit_pair(i, p); }
     }
     // Pequenos: células que a esfera ampliada alcança (o centro de um proxy dista no máximo o maior raio da borda).
     let span = reach + bp_params.max_small_radius;
-    let lo = sh_cell(center - vec3f(span), grid.cell_size);
-    let hi = sh_cell(center + vec3f(span), grid.cell_size);
+    let lo = sh_cell_block(center - vec3f(span), block, grid.cell_size);
+    let hi = sh_cell_block(center + vec3f(span), block, grid.cell_size);
     for (var cz = lo.z; cz <= hi.z; cz++) {
         for (var cy = lo.y; cy <= hi.y; cy++) {
             for (var cx = lo.x; cx <= hi.x; cx++) {
@@ -105,10 +126,9 @@ fn rb_candidate_pairs_main(
                 let n = cell_count[b];
                 for (var t = 0u; t < n; t++) {
                     let p = cell_items[start + t];
-                    let proxy = proxies[p];
                     // Balde compartilhado por outra célula: o item é de lá.
-                    if (any(sh_cell(proxy.xyz, grid.cell_size) != cell)) { continue; }
-                    if (overlaps(center, reach, proxy)) { emit_pair(i, p); }
+                    if (any(sh_cell_block(proxies[2u * p].xyz, proxy_block(p), grid.cell_size) != cell)) { continue; }
+                    if (overlaps(center, block, reach, p)) { emit_pair(i, p); }
                 }
             }
         }

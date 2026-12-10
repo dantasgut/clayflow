@@ -33,6 +33,8 @@ export const SimParamsSchema = new StructSchema(
         constraint_color: FieldType.u32,
         /** Iterações das restrições por substep (XPBD; spec 034, T061b). */
         constraint_iterations: FieldType.u32,
+        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
+        anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
 );
@@ -69,6 +71,8 @@ export const FEMSimParamsSchema = new StructSchema(
         field_density: FieldType.f32,
         _field_pad0: FieldType.f32,
         _field_pad1: FieldType.f32,
+        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
+        anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
 );
@@ -115,6 +119,8 @@ export const MPMSimParamsSchema = new StructSchema(
         bound_max: FieldType.vec3f,
         /** Domínio aberto (spec 010): sem paredes nem adesão nos planos do domínio; quem sai da caixa é retirado. */
         open_bounds: FieldType.u32,
+        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
+        anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
 );
@@ -182,6 +188,8 @@ export const SPHSimParamsSchema = new StructSchema(
          * entrada k da tabela das `SurfacePhysics` (0 a padrão; `collider_surfaces`) em `[k / 4][k % 4]`.
          */
         wet_pinning: fieldArray(FieldType.vec4f, WET_PINNING_VECS),
+        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
+        anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
 );
@@ -247,6 +255,8 @@ export const PBFSimParamsSchema = new StructSchema(
          * entrada k da tabela das `SurfacePhysics` (0 a padrão; `collider_surfaces`) em `[k / 4][k % 4]`.
          */
         wet_pinning: fieldArray(FieldType.vec4f, WET_PINNING_VECS),
+        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
+        anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
 );

@@ -18,7 +18,14 @@
 // esperada menos 1.
 //
 // Para rodar: `npm run smoke -- energy`. Resultado: `ENERGY SMOKE PASSED` ou `FAIL: …`.
-import { Application, createScene, EnergyMeter, GravityField, RigidBody } from 'clayflow/web';
+import {
+    Application,
+    createScene,
+    EnergyMeter,
+    GravityField,
+    LCPSchema,
+    RigidBody,
+} from 'clayflow/web';
 import type { StagingBufferSpec } from 'clayflow/web';
 import {
     bodyEnergy,
@@ -32,8 +39,8 @@ const ENERGY_TOL = 48 * U;
 /** O amortecimento do solver LCP (`LCPFlow`: linear_damping = angular_damping = 0,1) e o passo de física. */
 const DAMPING = 0.1;
 const DT = 1 / 60;
-/** f32 por corpo no pool do LCP e na série da energia. */
-const BODY_F32 = 40;
+/** f32 por corpo no pool do LCP (pelo schema: a spec 044 acrescentou o bloco). */
+const BODY_F32 = LCPSchema.stride / 4;
 const ENERGY_F32 = 4;
 
 const failures: string[] = [];

@@ -14,19 +14,25 @@ fn camera_compose_fn_main(
     if (i >= camera_fn_group.count) { return; }
     let e = camera_fn_list[camera_fn_group.first + i];
     let p = camera_params[e.camera];
-    let world = worlds[e.world].world;
+    // O referencial é a câmera (spec 044): a função recebe a matriz de mundo dela sem a translação.
+    var world = worlds[e.world].world;
+    world[3] = vec4f(0.0, 0.0, 0.0, 1.0);
     let aspect = select(p.aspect, camera_fn_group.canvas_aspect, p.aspectMode == 0u);
     let out = camera_fn(p, world, aspect, camera_fn_params(e.record), time.simulated);
     if (!finite_mat4(out.view) || !finite_mat4(out.projection)) { return; }
     // A anterior já foi guardada pelo estágio padrão neste quadro: só as matrizes da função, com o mesmo deslocamento.
     let jittered = camera_shift(out.projection, camera_matrices[e.camera].jitter.xy);
-    camera_matrices[e.camera].view = out.view;
+    // A posição da câmera no referencial do quadro (0 na ativa; a diferença exata das câmeras nas outras, que o estágio
+    // padrão já publicou): a vista da função leva essa translação.
+    var view = out.view;
+    view[3] = out.view * vec4f(-camera_matrices[e.camera].position.xyz, 1.0);
+    camera_matrices[e.camera].view = view;
     // A vista de uma função não é garantidamente rígida: a inversa afim.
-    camera_matrices[e.camera].inverseView = affine_inverse(out.view);
+    camera_matrices[e.camera].inverseView = affine_inverse(view);
     camera_matrices[e.camera].projection = jittered;
-    camera_matrices[e.camera].viewProjection = jittered * out.view;
-    let unjittered = out.projection * out.view;
+    camera_matrices[e.camera].viewProjection = jittered * view;
+    let unjittered = out.projection * view;
     camera_matrices[e.camera].unjitteredViewProjection = unjittered;
     camera_matrices[e.camera].inverseUnjitteredViewProjection = projective_inverse(unjittered);
-    camera_matrices[e.camera].position = vec4f(world[3].xyz, 1.0);
+    camera_publish_absolute(e.camera);
 }

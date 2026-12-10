@@ -258,7 +258,13 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         // dependências declaradas (`fixed` vazio): os pares em ordem trocada (`reordered`) não têm dado em comum.
         expect(diagnosis.notReady).toEqual([]);
         expect(diagnosis.rejected).toEqual([]);
-        expect(diagnosis.fixed).toEqual([]);
+        // Spec 044: as luzes do quadro (`LightFrame`, a posição no referencial da câmera) são escritas pelo estado das
+        // luzes; o céu, o ruído das nuvens e as matrizes de sombra, que rodavam antes dele, passam a rodar depois.
+        expect(diagnosis.fixed).toEqual([
+            'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
+            'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',
+            'LightStateFlow → SkyFlow: pool:LightFrame',
+        ]);
     }, 180_000);
 
     /**

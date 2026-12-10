@@ -62,6 +62,12 @@ fn rb_lcp_commit_main(
 
     // Avança posição pela velocidade corrigida (não por pos_pred!)
     var new_pos = bodies[i].pos.xyz + final_vel * dt + pos_correction;
+    // A parte local que passa de meio bloco muda de bloco (spec 044): a subtração de múltiplos de `BLOCK_SIZE` é exata.
+    let shift = vec3i(floor(new_pos / BLOCK_SIZE + 0.5));
+    if (any(shift != vec3i(0))) {
+        new_pos = new_pos - vec3f(shift) * BLOCK_SIZE;
+        bodies[i].block = vec4i(bodies[i].block.xyz + shift, 0);
+    }
 
     let new_rot = quat_normalize(quat_integrate(bodies[i].rot, final_omega, dt));
 

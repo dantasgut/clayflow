@@ -64,7 +64,13 @@ fn ray_gather_triangles_indirect_main(@builtin(global_invocation_id) gid3: vec3u
 fn ray_gather_spheres_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = ray_gather_index(gid3, nwg);
     if (i >= build.count) { return; }
-    let p = src_particles[(build.first + i) * build.strideVec4 + build.posOffsetVec4].xyz;
+    // A esfera local à âncora do domínio (spec 044): a diferença exata a partir do bloco da partícula.
+    let base = (build.first + i) * build.strideVec4;
+    var p = src_particles[base + build.posOffsetVec4].xyz;
+    if (build.blockOffsetVec4 != NONE) {
+        p = relative_point(bitcast<vec4i>(src_particles[base + build.blockOffsetVec4]).xyz, p, build.anchor.xyz,
+            vec3f(0.0));
+    }
     ray_geometry_out[build.primFirst + (build.primBase + i) * RAY_SPHERE_WORDS] =
         RayGeometry(bitcast<vec4u>(vec4f(p, build.radius)));
 }

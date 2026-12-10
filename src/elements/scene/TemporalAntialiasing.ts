@@ -1,7 +1,8 @@
+import { declareViewScope } from '../../scene/flows/frameAccess';
 import { Entity } from '../../scene/contracts/Entity';
 import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { Resource } from '../../scene/contracts/Resource';
-import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
+import { viewScoped, type GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
@@ -100,6 +101,11 @@ export class TemporalAntialiasing extends Entity<TemporalAntialiasingData> imple
         { addressSpace: 'uniform' },
     );
 
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(TemporalAntialiasing.schema.name);
+    }
+
     state: ResourceState = ResourceState.Uninitialized;
 
     constructor(options: TemporalAntialiasingOptions = {}) {
@@ -155,7 +161,8 @@ export class TemporalAntialiasing extends Entity<TemporalAntialiasingData> imple
             textureShape: { format, sizeFromCanvas: true },
             history,
         });
-        return [
+        // De cada vista (spec 044, US6): os alvos do tamanho da tela e as séries deles.
+        return viewScoped([
             { id: 'params', role: 'uniform', schema: TemporalAntialiasing.schema },
             series('history', TAA_HISTORY_FORMAT, {
                 depth: 2,
@@ -164,7 +171,7 @@ export class TemporalAntialiasing extends Entity<TemporalAntialiasingData> imple
             }),
             series('state', TAA_STATE_FORMAT, { depth: 2 }),
             series('light', TAA_LIGHT_FORMAT, { depth: 2 }),
-        ];
+        ]);
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {

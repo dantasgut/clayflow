@@ -407,7 +407,11 @@ depende de peças que estavam na fila do MorphSociety para depois; elas passam �
 2. **O desenho e a simulação relativos à câmera, com a profundidade invertida** (o pedido 4); junto, **as várias
    vistas** (a história 7 da 043, que saiu para spec própria: os recursos por vista, a junção dos pedidos de páginas da
    sombra, as cascatas e a malha adaptativa por vista): condição de um mundo do
-   tamanho de um oceano em float32.
+   tamanho de um oceano em float32. **Feito** na spec 044 (2026-12-09): a posição em duas partes (bloco inteiro e
+   parte local), o referencial do quadro na câmera ativa, a simulação no referencial de cada domínio, a profundidade
+   invertida (`depth32float`, plano distante no infinito) e as vistas (a `View`, os estágios e o estado entre quadros
+   por vista, as sombras e a malha adaptativa por vista, o material que mostra outra vista). Guia:
+   `clay-engine-doc/docs/guides/camera_relative.md`.
 3. **O estágio temporal e o antisserrilhado únicos** (seção 5.6): depois dos dois primeiros, de que depende.
 4. **A carga por região** (o pedido 2): a região como unidade de carga e descarga, a fila com prioridade e a geração
    por semente nas páginas — a carga à frente da câmera.
@@ -480,7 +484,7 @@ WebGPU não tem traçado de raios pelo hardware, e um traçador de caminhos úni
 | Os raios: uma estrutura e uma onda de acertos comuns | Feita (033, 039) |
 | O desenho conduzido pela GPU, com recorte            | Feito (034)      |
 | A ordem do quadro por dependências                   | Fila, item 1     |
-| Tudo relativo à câmera                               | Fila, item 2     |
+| Tudo relativo à câmera                               | Feito (044)      |
 | Um estágio temporal e de antisserrilhado             | Fila, item 3     |
 | O mundo carregado por regiões                        | Fila, item 4     |
 

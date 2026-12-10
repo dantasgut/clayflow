@@ -8,7 +8,7 @@ type Vec3 = readonly [number, number, number];
 type Rgb = [number, number, number];
 
 /** Palavras do cabeçalho e a âncora nele (`caustics_common.wgsl`: `CAUSTICS_HEADER`, `CAUSTICS_ANCHOR`). */
-const HEADER = 12;
+const HEADER = 16;
 const ANCHOR = 8;
 /** Níveis (`CAUSTICS_LEVELS`). */
 const LEVELS = 6;

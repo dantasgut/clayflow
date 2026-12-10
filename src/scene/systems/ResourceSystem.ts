@@ -23,6 +23,7 @@ import { PoolArena } from './PoolArena';
 import type { ResolvedSource } from '../consumers/ResolvedSource';
 import { ResourceState } from '../contracts/ResourceState';
 import type { Resource } from '../contracts/Resource';
+import type { ViewDeclaration } from '../contracts/ViewDeclaration';
 import type { ResourceDirectory } from '../contracts/ResourceDirectory';
 import { fullPrecisionOf } from '../descriptors/HistoryShape';
 import type { PoolBufferSpec, PoolInfo } from '../contracts/PoolDirectory';
@@ -42,9 +43,15 @@ import type { Flow } from '../flows/Flow';
 import { RECORD_NONE, type EntityRecordDeclaration, type ResourceType } from '../flows/slots';
 import type { FlowAllocator, RegisterOptions } from '../flows/FlowRegistry';
 import type { DirectoryAccess } from '../flows/FlowDirectoryView';
-import { resourceDatum, type FrameAccess, type FrameDatum } from '../flows/frameAccess';
+import {
+    declaredViewScope,
+    resourceDatum,
+    type FrameAccess,
+    type FrameDatum,
+} from '../flows/frameAccess';
 import { FlowWork } from '../flows/FlowWork';
 import { FlowBinder } from './flowBinding/FlowBinder';
+import type { FlowResourceHost } from './flowBinding/FlowRuntime';
 import type { EngineReadiness } from '../readiness/EngineReadiness';
 import { LayoutInferencer } from './LayoutInferencer';
 import { FreeRanges } from './FreeRanges';
@@ -268,6 +275,16 @@ interface RecordSet {
     readonly all: readonly ResourceType[];
     readonly entry: PoolEntry;
     users: number;
+}
+
+/** Uma vista além da principal (spec 044): a declaração, as cópias dos Resources e o diretório no escopo dela. */
+interface ViewScope {
+    readonly declaration: ViewDeclaration;
+    /** Por Resource da cena: a cópia e os descritores que ela tem. */
+    readonly twins: Map<Resource, { readonly twin: Resource; readonly ids: ReadonlySet<string> }>;
+    directory: FlowResourceHost;
+    /** O mundo como a vista o consulta (só leitura): os Resources únicos dela primeiro. */
+    world: World;
 }
 
 interface Allocation {
@@ -612,6 +629,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             });
         };
         for (const [resource, own] of this.allocations) {
+            // As cópias das vistas (spec 044) têm textura própria: fora da divisão dos temporários.
+            if (this.twinScope.has(resource)) continue;
             for (const allocation of own.values()) {
                 if (allocation === born?.allocation) continue;
                 const format = allocation.texture?.format;
@@ -650,6 +669,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         this.sharedVagas = new Set([...occupants].filter(([, n]) => n >= 2).map(([v]) => v));
         const moved: Allocation[] = [];
         for (const [resource, own] of this.allocations) {
+            if (this.twinScope.has(resource)) continue;
             for (const allocation of own.values()) {
                 if (allocation.desc.textureShape?.transient !== true) continue;
                 if (allocation.texture === undefined) continue;
@@ -947,11 +967,13 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         return this.arenas[poolArenaKindOf(`pool:${entry.poolKey}`) ?? 'cpu'];
     }
 
-    ensurePool(schema: Schema): void {
+    ensurePool(schema: Schema, produced = false): void {
         if (this.pools.has(schema.name)) return;
         this.createPool(
             schema.name,
-            { id: schema.name, role: 'storage-ro', storage: 'pool', schema },
+            produced
+                ? { id: schema.name, role: 'storage-rw', storage: 'pool', schema, upload: 'never' }
+                : { id: schema.name, role: 'storage-ro', storage: 'pool', schema },
             schema,
         );
         for (const created of this.createdPools.splice(0)) {
@@ -1362,7 +1384,14 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         if (own === undefined) this.allocations.set(resource, new Map([[desc.id, allocation]]));
         else own.set(desc.id, allocation);
         // Um objeto próprio alocado agora: quem monta o quadro por evento (os planos de desenho) o vê chegar.
-        this.events.emit('resourceAllocated', { resource, descId });
+        // A cópia de uma vista (spec 044) é anunciada pelo Resource da cena: quem escuta o conhece por ele e busca o
+        // objeto pelo diretório da própria vista.
+        this.events.emit('resourceAllocated', {
+            resource: this.twinScope.has(resource)
+                ? (Object.getPrototypeOf(resource) as Resource)
+                : resource,
+            descId,
+        });
         return allocation.buffer;
     }
 
@@ -1738,7 +1767,19 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         for (const entry of this.createdPools.splice(0)) {
             this.events.emit('poolCreated', { poolKey: entry.poolKey, schema: entry.schema });
         }
-        for (const r of removed) this.release(r);
+        // As vistas (spec 044): o Resource novo ganha a cópia em cada vista da cena; a vista nova, as cópias de todos.
+        for (const r of added)
+            for (const scope of this.viewScopes.values()) this.allocateTwin(scope, r);
+        for (const r of added) {
+            const view = r.getView?.();
+            if (view !== undefined) this.addView(view);
+        }
+        for (const r of removed) {
+            const view = r.getView?.();
+            if (view !== undefined) this.removeView(view.key);
+            for (const scope of this.viewScopes.values()) this.releaseTwin(scope, r);
+            this.release(r);
+        }
     }
 
     // ── Dado reativo e fila de sujos ────────────────────────────────────────
@@ -1806,8 +1847,10 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             for (const resource of batch) {
                 if (trackedOf(resource)?.allocated !== true) continue;
                 // Os slots de pool já foram marcados na mutação; aqui só os objetos próprios.
-                if (!this.stateRegistry.get(resource.state).suppressCpuUpload())
+                if (!this.stateRegistry.get(resource.state).suppressCpuUpload()) {
                     this.uploadOwn(resource);
+                    if (this.viewScopes.size > 0) this.uploadTwins(resource);
+                }
                 this.transition(resource, ResourceState.Ready);
                 if (this.allocations.has(resource))
                     this.events.emit('resourceReady', { payload: { resource } });
@@ -2278,13 +2321,44 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             );
             return;
         }
-        const buffer = this.allocations.get(resource)?.get(descId)?.buffer;
+        const allocation = this.allocations.get(resource)?.get(descId);
+        const buffer = allocation?.buffer;
         if (buffer === undefined || buffer.subkind === 'staging') {
             throw new Error(
                 `ResourceSystem: writeNow em '${descId}' de '${this.schemaNameOf(resource)}' — buffer próprio não alocado.`,
             );
         }
         this.core.write(buffer, padTo4(bytes), offset);
+        // O descritor de cada vista (spec 044): o que o estágio da vista escreveu na cópia dela fica guardado e volta a
+        // valer depois de qualquer envio do `data` do Resource — que é um só, e o estágio de outra vista pode tê-lo
+        // deixado com o valor dela.
+        if (allocation?.desc.scope === 'view' && offset === 0 && this.viewScopes.size > 0) {
+            const scope = this.twinScope.get(resource);
+            const base =
+                scope === undefined ? resource : (Object.getPrototypeOf(resource) as Resource);
+            const key = scope?.declaration.key ?? '';
+            let byView = this.viewWrites.get(base);
+            if (byView === undefined) this.viewWrites.set(base, (byView = new Map()));
+            byView.set(
+                `${key}:${descId}`,
+                new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).slice(),
+            );
+        }
+    }
+
+    /** A última escrita direta (`writeNow`) em cada descritor de cada vista, por Resource: `vista:descritor` → bytes. */
+    private readonly viewWrites = new WeakMap<Resource, Map<string, Uint8Array>>();
+
+    /** Depois de um envio do `data`: a escrita direta da vista na cópia dela volta a valer. */
+    private restoreViewWrite(resource: Resource, allocation: Allocation): void {
+        if (allocation.desc.scope !== 'view' || allocation.buffer === undefined) return;
+        const scope = this.twinScope.get(resource);
+        const base = scope === undefined ? resource : (Object.getPrototypeOf(resource) as Resource);
+        const bytes = this.viewWrites
+            .get(base)
+            ?.get(`${scope?.declaration.key ?? ''}:${allocation.desc.id}`);
+        if (bytes === undefined || bytes.byteLength > allocation.buffer.byteSize) return;
+        this.core.write(allocation.buffer, padTo4(bytes), 0);
     }
 
     writeRegions(
@@ -2469,7 +2543,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             }
             case 'texture':
             case 'storage-texture':
-                this.createTexture(allocation, disc, this.core.canvasSize(), resource);
+                this.createTexture(allocation, disc, this.canvasFor(resource), resource);
                 if (policyOf(desc) !== 'never') this.writeTextureContent(resource, allocation);
                 break;
             case 'sampler':
@@ -2652,7 +2726,10 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         const format = this.textureFormatOf(desc, disc);
         // O alvo temporário (spec 043): a textura da vaga dele entre os de mesma forma — o núcleo reaproveita o objeto de
         // mesma especificação, contando os usuários.
-        const transient = shape.transient === true && desc.history === undefined;
+        const transient =
+            shape.transient === true
+            && desc.history === undefined
+            && (resource === undefined || !this.twinScope.has(resource));
         let slot = transient ? this.transientSlots.get(allocation) : undefined;
         if (
             transient
@@ -2768,6 +2845,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     /** Recria as texturas `sizeFromCanvas` com o tamanho novo, destruindo as anteriores. */
     private resizeCanvasTextures(width: number, height: number): void {
         for (const [resource, own] of this.allocations) {
+            // As cópias das vistas seguem o alvo da vista (`resizeView`), não o canvas.
+            if (this.twinScope.has(resource)) continue;
             for (const allocation of own.values()) {
                 if (allocation.desc.textureShape?.sizeFromCanvas !== true) continue;
                 this.releaseTexture(allocation);
@@ -2778,6 +2857,259 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
                 );
             }
         }
+    }
+
+    // ── Vistas (spec 044, US6) ───────────────────────────────────────────────
+
+    /** As vistas da cena além da principal, pela chave. */
+    private readonly viewScopes = new Map<string, ViewScope>();
+    /** A vista de cada cópia (a cópia de um Resource numa vista é um objeto que herda dele, com as alocações dela). */
+    private readonly twinScope = new WeakMap<Resource, ViewScope>();
+    /** O nome de cada cópia nos discriminadores (`schema#entidade@vista`). */
+    private readonly twinIdentity = new WeakMap<Resource, string>();
+    /** Os dados que são de cada vista (os descritores `scope: 'view'` vistos até aqui). */
+    private readonly viewScopedData = new Set<FrameDatum>();
+
+    views(): readonly string[] {
+        return [...this.viewScopes.keys()];
+    }
+
+    isViewScoped(datum: FrameDatum): boolean {
+        // O dado que já nomeia uma vista (o que outra vista apresenta, lido pelo nó `image.view`) fica como está.
+        if (datum.includes('@')) return false;
+        // O canvas de uma vista é o alvo dela; o trabalho de um estágio (`slot.work`) é de cada instância.
+        if (datum.startsWith('desc:canvas.') || datum.startsWith('work:')) return true;
+        if (this.viewScopedData.has(datum) || declaredViewScope(datum)) return true;
+        const dot = datum.indexOf('.');
+        return (
+            dot > 0 && datum.startsWith('desc:') && this.viewWorkSchemas.has(datum.slice(5, dot))
+        );
+    }
+
+    /** O Resource de trabalho de um estágio de uma vista: os dados dele levam o nome da vista no grafo. */
+    noteViewWork(work: Resource): void {
+        // O nome da classe (o da família e o próprio schema dela): os dois aparecem nos dados do trabalho.
+        this.viewWorkSchemas.add(resourceDatum(work.constructor, '').slice(5, -1));
+        const own = (work.constructor as { readonly schema?: Schema }).schema?.name;
+        if (own !== undefined) this.viewWorkSchemas.add(own);
+    }
+
+    /** Os schemas cujos dados são todos de cada vista: os Resources de trabalho dos estágios por vista e os alvos. */
+    private readonly viewWorkSchemas = new Set<string>();
+
+    viewSize(view: string): { readonly width: number; readonly height: number } | undefined {
+        return this.viewScopes.get(view)?.declaration.size();
+    }
+
+    /** A declaração da vista `view` (o tamanho do alvo), ou `undefined` se ela não está na cena. */
+    viewOf(view: string): ViewDeclaration | undefined {
+        return this.viewScopes.get(view)?.declaration;
+    }
+
+    /**
+     * O diretório no escopo da vista `view`: tudo como o da cena, menos os descritores `scope: 'view'`, que são os da
+     * cópia da vista. Sem a vista na cena, o da cena.
+     */
+    directoryOf(view: string): FlowResourceHost {
+        return this.viewScopes.get(view)?.directory ?? this;
+    }
+
+    /** O mundo como a vista `view` o consulta; sem a vista na cena, o da cena. */
+    worldOf(view: string): World {
+        return this.viewScopes.get(view)?.world ?? this.world;
+    }
+
+    /**
+     * O mundo de uma vista, para consulta: a busca por schema devolve só a entidade do Resource que a vista declara como
+     * seu (`ViewDeclaration.singletons`), e as demais como o mundo da cena. Não é para inserir nem remover.
+     */
+    private scopedWorld(declaration: ViewDeclaration): World {
+        const base = this.world;
+        const own = (name: string): readonly EntityId[] | undefined => {
+            const resource = declaration.singletons?.get(name);
+            if (resource === undefined) return undefined;
+            const id = base.entityIdOfResource(resource);
+            return id === undefined ? undefined : [id];
+        };
+        const world = Object.create(base) as World;
+        world.queryBySchemaName = (name) => own(name) ?? base.queryBySchemaName(name);
+        world.queryBySchema = (schema) => world.queryBySchemaName(schema.name);
+        return world;
+    }
+
+    /** O tamanho que vale onde o descritor pede o do canvas: o do alvo da vista, numa cópia. */
+    private canvasFor(
+        resource: Resource | undefined,
+    ): { readonly width: number; readonly height: number } | undefined {
+        const scope = resource === undefined ? undefined : this.twinScope.get(resource);
+        return scope === undefined ? this.core.canvasSize() : scope.declaration.size();
+    }
+
+    /** Uma vista entrou na cena: as cópias dos descritores por vista de todos os Resources alocados. */
+    private addView(declaration: ViewDeclaration): void {
+        if (declaration.main || this.viewScopes.has(declaration.key)) return;
+        const scope: ViewScope = {
+            declaration,
+            twins: new Map(),
+            directory: this,
+            world: this.world,
+        };
+        scope.directory = this.scopedDirectory(scope);
+        scope.world = this.scopedWorld(declaration);
+        this.viewScopes.set(declaration.key, scope);
+        // O que a vista apresenta, para quem o lê na cena (o nó `image.view`): o fornecedor `view:<chave>` — a textura
+        // de cor do alvo dela; o dado é o "canvas" da vista, que o estágio de apresentação dela escreve (quem lê vem
+        // depois, pela ordem do quadro). Sem a vista na cena, nenhuma fonte (quem liga espera).
+        const key = declaration.key;
+        this.consumers.registerDefault({
+            name: `view:${key}`,
+            typeName: 'texture_2d<f32>',
+            datum: `desc:canvas.color@${key}`,
+            resolve: () => {
+                const target = this.viewScopes.get(key)?.declaration.target;
+                const view =
+                    target === undefined
+                        ? undefined
+                        : this.textureViewOf(target.resource, target.descId);
+                return view === undefined ? undefined : { kind: 'textureView', view };
+            },
+        });
+        for (const record of this.world.allRecords())
+            for (const resource of this.world.resourcesOf(record.id))
+                if (trackedOf(resource)?.allocated === true) this.allocateTwin(scope, resource);
+        this.events.emit('viewAdded', { view: declaration.key });
+    }
+
+    /** Uma vista saiu da cena: as instâncias dela são descartadas (`viewRemoved`) e as cópias, liberadas. */
+    private removeView(key: string): void {
+        const scope = this.viewScopes.get(key);
+        if (scope === undefined) return;
+        this.events.emit('viewRemoved', { view: key });
+        for (const resource of [...scope.twins.keys()]) this.releaseTwin(scope, resource);
+        this.viewScopes.delete(key);
+    }
+
+    /**
+     * O alvo da vista `view` mudou de tamanho: as texturas das cópias que seguem o tamanho do alvo são recriadas, e os
+     * estágios da vista avisados (`viewResized`).
+     */
+    resizeView(view: string): void {
+        const scope = this.viewScopes.get(view);
+        if (scope === undefined) return;
+        const size = scope.declaration.size();
+        for (const { twin } of scope.twins.values()) {
+            for (const allocation of this.allocations.get(twin)?.values() ?? []) {
+                if (allocation.desc.textureShape?.sizeFromCanvas !== true) continue;
+                this.releaseTexture(allocation);
+                this.createTexture(
+                    allocation,
+                    `${allocation.desc.id}:${this.identityOf(twin)}`,
+                    size,
+                );
+            }
+        }
+        this.events.emit('viewResized', { view });
+    }
+
+    /** A cópia de `resource` na vista: os descritores individuais `scope: 'view'`, alocados pelo caminho de sempre. */
+    private allocateTwin(scope: ViewScope, resource: Resource): void {
+        if (scope.twins.has(resource) || this.twinScope.has(resource)) return;
+        const descs = resource
+            .getDescriptors()
+            .filter((d) => d.scope === 'view' && d.storage !== 'pool');
+        if (descs.length === 0) return;
+        for (const desc of descs)
+            this.viewScopedData.add(resourceDatum(resource.constructor, desc.id));
+        // O Resource só com descritores de cada vista (os alvos do quadro): a classe inteira é da vista — também o
+        // descritor que um estágio declara e ela não tem agora (as amostras sem MSAA).
+        if (resource.getDescriptors().every((d) => d.scope === 'view'))
+            this.viewWorkSchemas.add(resourceDatum(resource.constructor, '').slice(5, -1));
+        const twin = Object.create(resource) as Resource;
+        this.twinScope.set(twin, scope);
+        this.twinIdentity.set(twin, `${this.identityOf(resource)}@${scope.declaration.key}`);
+        scope.twins.set(resource, { twin, ids: new Set(descs.map((d) => d.id)) });
+        const own = new Map<string, Allocation>();
+        for (const desc of descs) {
+            if (desc.allocation === 'onDemand') {
+                if (desc.history !== undefined) this.pendChannel(twin, desc);
+                continue;
+            }
+            own.set(desc.id, this.allocateDescriptor(twin, desc));
+        }
+        this.allocations.set(twin, own);
+    }
+
+    private releaseTwin(scope: ViewScope, resource: Resource): void {
+        const entry = scope.twins.get(resource);
+        if (entry === undefined) return;
+        scope.twins.delete(resource);
+        const twin = entry.twin;
+        this.closePending(twin);
+        for (const allocation of this.allocations.get(twin)?.values() ?? []) {
+            this.releaseBuffer(allocation);
+            this.releaseTexture(allocation);
+            this.closeChannel(allocation);
+            if (allocation.sampler !== undefined) this.core.destroy(allocation.sampler);
+        }
+        this.allocations.delete(twin);
+    }
+
+    /** O `data` do Resource foi enviado: as cópias das vistas recebem o mesmo (os descritores com envio da CPU). */
+    private uploadTwins(resource: Resource): void {
+        for (const scope of this.viewScopes.values()) {
+            const twin = scope.twins.get(resource)?.twin;
+            if (twin === undefined) continue;
+            for (const allocation of this.allocations.get(twin)?.values() ?? []) {
+                if (policyOf(allocation.desc) !== 'always') continue;
+                if (allocation.texture !== undefined) this.writeTextureContent(twin, allocation);
+                else this.writeBufferContent(twin, allocation);
+            }
+        }
+    }
+
+    /** O diretório de uma vista: as chamadas por (Resource, descritor) caem na cópia quando o descritor é da vista. */
+    private scopedDirectory(scope: ViewScope): FlowResourceHost {
+        const at = (resource: Resource, descId: string | undefined): Resource => {
+            const entry = scope.twins.get(resource);
+            return entry !== undefined && descId !== undefined && entry.ids.has(descId)
+                ? entry.twin
+                : resource;
+        };
+        const directory = Object.create(this) as ResourceSystem;
+        const scoped: Partial<FlowResourceHost> = {
+            bufferOf: (r, id) => this.bufferOf(at(r, id), id),
+            ensureAllocated: (r, id) => this.ensureAllocated(at(r, id), id),
+            textureOf: (r, id) => this.textureOf(at(r, id), id),
+            textureViewOf: (r, id) => this.textureViewOf(at(r, id), id),
+            samplerOf: (r, id) => this.samplerOf(at(r, id), id),
+            channelOf: (r, id) => this.channelOf(at(r, id), id),
+            markWritten: (r, id) => {
+                this.markWritten(at(r, id), id);
+            },
+            invalidateChannel: (r, id) => {
+                this.invalidateChannel(at(r, id), id);
+            },
+            writeNow: (r, id, bytes, offset) => {
+                this.writeNow(at(r, id), id, bytes, offset);
+            },
+            writeRegions: (r, id, records, first) => {
+                this.writeRegions(at(r, id), id, records, first);
+            },
+            regionStrideOf: (r, id) => this.regionStrideOf(at(r, id), id),
+            read: (r, id) => this.read(at(r, id), id),
+            hasGpuWriter: (r, id) => this.hasGpuWriter(at(r, id), id),
+            isProduced: (r, id) => this.isProduced(at(r, id), id),
+            markProduced: (owner, r, id, produced) => {
+                this.markProduced(owner, at(r, id), id, produced);
+            },
+            acquireOwnership: (owner, r, id) => {
+                this.acquireOwnership(owner, at(r, id), id);
+            },
+            releaseOwnership: (owner, r, id) => {
+                this.releaseOwnership(owner, at(r, id), id);
+            },
+        };
+        return Object.assign(directory, scoped);
     }
 
     /**
@@ -2816,6 +3148,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         const content = bufferContent(resource, allocation.desc);
         if (content === undefined) return;
         this.core.write(buffer, padTo4(content));
+        this.restoreViewWrite(resource, allocation);
     }
 
     /**
@@ -3447,6 +3780,11 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         for (const entry of this.createdPools.splice(0)) {
             this.events.emit('poolCreated', { poolKey: entry.poolKey, schema: entry.schema });
         }
+        // As cópias das vistas (spec 044) seguem os descritores novos.
+        for (const scope of this.viewScopes.values()) {
+            this.releaseTwin(scope, resource);
+            this.allocateTwin(scope, resource);
+        }
         const id = this.world.entityIdOfResource(resource);
         if (id !== undefined) this.events.emit('entitiesRecomposed', { entityIds: [id] });
     }
@@ -3633,6 +3971,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     }
 
     private identityOf(resource: Resource): string {
+        const twin = this.twinIdentity.get(resource);
+        if (twin !== undefined) return twin;
         const schemaName = this.schemaNameOf(resource);
         const id = this.world.entityIdOfResource(resource);
         return id !== undefined ? `${schemaName}#${id}` : `${schemaName}@anon${this.anonCounter++}`;

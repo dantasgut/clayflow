@@ -462,7 +462,7 @@ const CASES: Record<string, Case> = {
             let alive = 0;
             let outside = 0;
             for (let i = 0; i < 4096; i++) {
-                const o = i * 16;
+                const o = i * (clayflow.ComputeParticleEmitter.schema.stride / 4);
                 if (!(f[o + 9]! > 0)) continue;
                 alive++;
                 const v = [f[o + 4]!, f[o + 5]!, f[o + 6]!];
@@ -505,7 +505,7 @@ const CASES: Record<string, Case> = {
             let worst = 0;
             let alive = 0;
             for (let i = 0; i < 512; i++) {
-                const o = i * 16;
+                const o = i * (clayflow.ComputeParticleEmitter.schema.stride / 4);
                 if (!(f[o + 9]! > 0)) continue;
                 alive++;
                 const a = i * 0.1;
@@ -523,6 +523,87 @@ const CASES: Record<string, Case> = {
             c.check(alive === 120, `espiral: ${alive} vivas (esperado 120)`);
             c.check(worst <= 1e-5, `espiral fora da função (${worst})`);
             c.hash('spiral', bytes);
+            app.dispose();
+        }
+        {
+            // Spec 044: a entidade do emissor a 10^7 m da origem e girada 90° em z — o cone local em +y sai no mundo em
+            // −x; a partícula nasce pela matriz de mundo da entidade e guarda o bloco dela (a posição, local ao bloco).
+            const app = await createApp();
+            app.world.insert(new clayflow.GravityField({ acceleration: [0, 0, 0, 0] }));
+            const half = Math.PI / 8;
+            const at = [10_000_003.25, 1.5, -2_000_000.5] as const;
+            const emitter = new clayflow.ComputeParticleEmitter({
+                maxParticles: 1024,
+                rate: 200,
+                lifetime: 2,
+                shape: new clayflow.ConeEmitterShape([0, 0, 0], [0, 1, 0], half, 2),
+            });
+            const cloud = new clayflow.PointCloudGeometry({ maxPoints: 1024 });
+            app.world.insert(
+                emitter
+                    .add(cloud)
+                    .add(new clayflow.PointSpriteMaterial())
+                    .add(
+                        new Transform({
+                            position: [...at, 1],
+                            rotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2],
+                        }),
+                    ),
+            );
+            await settle(app);
+            for (let k = 0; k < 180; k++) app.step(1 / 60);
+            const bytes = await read(app, emitter);
+            const f = new Float32Array(bytes.buffer);
+            const blocks = new Int32Array(bytes.buffer);
+            const stride = clayflow.ComputeParticleEmitter.schema.stride / 4;
+            const vertices = await readBuffer(
+                app,
+                app.resources.bufferOf(cloud, 'vertices')!,
+                'far_emitter_vertices',
+            );
+            const vertexStride = vertices.length / 1024;
+            let alive = 0;
+            let outside = 0;
+            let worst = 0;
+            let worstObject = 0;
+            for (let i = 0; i < 1024; i++) {
+                const o = i * stride;
+                const age = f[o + 8]!;
+                if (!(f[o + 9]! > 0)) continue;
+                alive++;
+                const v = [f[o + 4]!, f[o + 5]!, f[o + 6]!];
+                // O eixo do cone no mundo: −x.
+                if (-v[0]! / Math.hypot(...v) < Math.cos(half) - 1e-5) outside++;
+                // A posição no mundo (bloco · 1024 + local, em f64) contra a do emissor mais a velocidade × a idade.
+                const world = [0, 1, 2].map((a) => blocks[o + 16 + a]! * 1024 + f[o + a]!);
+                worst = Math.max(
+                    worst,
+                    Math.hypot(...[0, 1, 2].map((a) => world[a]! - at[a]! - v[a]! * age)),
+                );
+                // O vértice no espaço do objeto do emissor: a partícula andou `velocidade × idade` no eixo +y dele (o
+                // giro desfeito: o x do mundo é o −y do objeto).
+                const q = i * vertexStride;
+                worstObject = Math.max(
+                    worstObject,
+                    Math.hypot(
+                        vertices[q]! - v[1]! * age,
+                        vertices[q + 1]! + v[0]! * age,
+                        vertices[q + 2]! - v[2]! * age,
+                    ),
+                );
+            }
+            c.measure('longe: vivas', alive);
+            c.measure('longe: erro máximo no mundo (m)', worst);
+            c.measure('longe: erro máximo no espaço do objeto (m)', worstObject);
+            c.check(
+                Math.abs(alive / 400 - 1) <= 0.02,
+                `longe: ${alive} vivas (esperado 400 ± 2 %)`,
+            );
+            c.check(outside === 0, `longe: ${outside} partículas fora do cone girado`);
+            // A parte local ao bloco chega a 1 km: o passo do f32 ali é de 0,06 mm, e os 120 passos da integração somam
+            // até alguns milímetros (na posição absoluta em f32, a 10^7 m, o passo seria de 1 m).
+            c.check(worst <= 5e-3, `longe: partícula a ${worst} m de onde devia estar no mundo`);
+            c.check(worstObject <= 5e-3, `longe: vértice a ${worstObject} m no espaço do objeto`);
             app.dispose();
         }
         return c.result();
@@ -817,7 +898,7 @@ fn transform_fn(slot: u32, t: Transform, data: TransformFnParams, time: f32) -> 
     let k: f32 = 1u;
     return out;
 }`,
-            field: `fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f {
+            field: `fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p);
     var a = vec3f(0.0);
     let k: f32 = 1u;
     return a;
@@ -937,7 +1018,7 @@ fn transform_fn(slot: u32, t: Transform, data: TransformFnParams, time: f32) -> 
     async rates() {
         const c = collector();
         const GUST = `
-fn field_fn(x: vec3f, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f {
+fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p);
     return vec3f(sin(3.0 * time), 0.0, cos(2.0 * time)) * data.a;
 }`;
         const PULSE = `

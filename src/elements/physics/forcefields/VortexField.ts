@@ -1,3 +1,4 @@
+import { splitPosition } from '../../../scene/descriptors/blockPosition';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -54,10 +55,15 @@ export class VortexField extends ForceField<VortexFieldData> {
     protected fieldRecord(d: Readonly<VortexFieldData>): FieldRecordValues {
         const [x = 0, y = 1, z = 0] = d.axis;
         const len = Math.hypot(x, y, z) || 1;
+        // O centro em duas partes (spec 044): o bloco e a parte local, divididos em 64 bits.
+        const local = [0, 0, 0, 0];
+        const block = [0, 0, 0, 0];
+        splitPosition(d.center, local, block);
         return {
             kind: FieldKind.vortex,
             a: [x / len, y / len, z / len, 0],
-            b: [...d.center],
+            b: local,
+            block,
             s: [d.magnitude, d.falloff, 0, 0],
         };
     }

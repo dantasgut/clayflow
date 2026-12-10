@@ -10,6 +10,7 @@ import {
     type ShadowMediumSource,
 } from './LightViewAtlas';
 import { ShadowMap } from './ShadowMap';
+import { targetViews } from './View';
 
 /**
  * As vistas de sombra da cena por evento (spec 013, R2/R3/R8): cada `ShadowMap` de uma luz que projeta (`castShadow`
@@ -135,8 +136,28 @@ export function shadowViewsByEvent(
         settling = false;
     };
     const isMap = (r: Resource): r is ShadowMap => r instanceof ShadowMap;
-    settle();
+    /**
+     * As vistas do quadro mudaram (spec 044, US6): cada mapa passa a ter um referencial por vista; o da luz direcional,
+     * também uma faixa por vista — sai do atlas e volta com as faixas de agora.
+     */
+    const resettle = (): void => {
+        const count = 1 + targetViews(world).length;
+        let fewer = false;
+        for (const map of maps) {
+            if (map.sceneViews === count) continue;
+            fewer ||= count < map.sceneViews;
+            atlas?.release(map);
+            map.setSceneViews(count);
+        }
+        settle();
+        // Uma vista do quadro saiu: as faixas foram refeitas (o cache delas recomeça de todo jeito) e o reservatório
+        // devolve as páginas que eram dela.
+        if (fewer) atlas?.fit(true);
+    };
+    resettle();
     const offs = [
+        events.on('viewAdded', resettle),
+        events.on('viewRemoved', resettle),
         events.on('resourcesChanged', (e) => {
             const removed = e.removed.filter(isMap);
             const added = e.added.filter(isMap);
@@ -175,7 +196,7 @@ export function shadowViewsByEvent(
                 unlit.delete(r);
             }
             maps.push(...added.filter((m) => !maps.includes(m)));
-            settle();
+            resettle();
         }),
         // O pool das luzes foi enviado: alguma ligou ou desligou a sombra?
         events.on('poolWritten', (e) => {
@@ -201,6 +222,11 @@ export interface LiveShadowView {
     readonly map: ShadowMap;
     readonly entity: EntityId;
     readonly face: number;
+    /**
+     * A vista do quadro a que a faixa serve (spec 044, US6): o índice dela (0 a principal) na luz direcional, que tem
+     * uma faixa por vista; `undefined` nas luzes locais, cujas faixas servem a todas as vistas.
+     */
+    readonly sceneView: number | undefined;
 }
 
 /**
@@ -213,7 +239,16 @@ export function liveShadowViews(world: World, atlas: LightViewAtlas): readonly L
     atlas.views.forEach((map, view) => {
         if (map === undefined) return;
         const entity = world.entityIdOfResource(map);
-        if (entity !== undefined) out.push({ view, map, entity, face: view - map.data.view });
+        if (entity === undefined) return;
+        const strip = view - map.data.view;
+        const faces = map.faces.length;
+        out.push({
+            view,
+            map,
+            entity,
+            face: strip % faces,
+            sceneView: map.perSceneView ? Math.floor(strip / faces) : undefined,
+        });
     });
     return out;
 }

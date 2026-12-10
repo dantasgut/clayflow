@@ -1,3 +1,5 @@
+import { frameReferenceResource } from '../../scene/resources';
+import { positionBlock } from '../../gpu/shaders/math';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
@@ -114,7 +116,7 @@ export const causticsCapable = wgslModule({
 const causticsCommon = wgslModule({
     name: 'caustics_common',
     source: causticsCommonSource,
-    requires: [R.params, hashAddress],
+    requires: [R.params, hashAddress, positionBlock, frameReferenceResource],
 });
 
 /** Irradiância das cáusticas num ponto (o desenho). */
