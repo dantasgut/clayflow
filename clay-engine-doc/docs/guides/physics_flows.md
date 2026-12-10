@@ -221,7 +221,7 @@ grava a cada passo de física a energia de cada `SoftBody` no canal `SoftBodyEne
 | ----------- | ---------------------------------------------------------------------------------------------------------- |
 | `kinetic`   | Σ ½·m·\|v\|² das partículas (partícula fixa, de massa 0, fica fora)                                         |
 | `potential` | Σ −m·g·x no campo uniforme do `GravityField` (os demais campos de força não entram)                          |
-| `elastic`   | XPBD: Σ ½·C²/α das arestas do corpo com α > 0; MPM: Σ V₀·ψ(F), Neo-Hookean do `ParticlePhysics`; FEM: 0     |
+| `elastic`   | XPBD: Σ ½·C²/α das arestas do corpo com α > 0; MPM: Σ V₀·ψ(F), Neo-Hookean do `ParticlePhysics`; FEM: a dos tetraedros |
 | `power`     | (E do passo anterior − E)/dt, E = cinética + potencial + elástica (W)                                      |
 | `window`    | E de 7 passos atrás − E (J)                                                                                |
 
@@ -230,8 +230,8 @@ grava a cada passo de física a energia de cada `SoftBody` no canal `SoftBodyEne
   entram na energia de nenhum corpo.
 - **MPM**: ψ = μ/2·(tr FᵀF − 3) − μ·ln J + λ/2·(ln J)², o mesmo modelo do P2G, com a massa, o volume de repouso e μ, λ
   do `ParticlePhysics` da cena.
-- **FEM**: o corpo com `tetrahedra` tem força elástica (ver abaixo), mas a série de energia ainda não soma a energia
-  elástica dos tetraedros: a elástica do FEM vale 0 na série.
+- **FEM**: Σ V·(μ/2·(tr FᵀF − 3) + λ/2·((det F − 1 − μ/λ)² − (μ/λ)²)) dos tetraedros do corpo, o Neo-Hookeano estável
+  que o solve minimiza (zero no repouso); sem `tetrahedra`, 0.
 
 Cada corpo declara a sua faixa (`SoftBodyRange`: as partículas, as arestas, o algoritmo e os blocos, com os inícios
 resolvidos pela C2) e blocos de 1024 elementos. A conta tem duas passadas: um grupo por bloco soma o bloco, pela fonte
@@ -413,16 +413,35 @@ world.insert(new JointConstraint({ a: teto, b: peso, kind: 'ball', anchor: [0, 2
 world.insert(new SpringConstraint({ a: teto, b: peso, stiffness: 200, damping: 2 }));
 ```
 
-| `kind`    | O que mantém                                   |
-| --------- | ---------------------------------------------- |
-| `'ball'`  | um ponto em comum (giram livres em volta dele) |
-| `'hinge'` | o ponto e um eixo (`axis`): giram só em volta  |
-| `'fixed'` | o ponto e a rotação relativa (soldados)        |
+| `kind`     | O que mantém                                                  |
+| ---------- | ------------------------------------------------------------- |
+| `'ball'`   | um ponto em comum (giram livres em volta dele)                |
+| `'hinge'`  | o ponto e um eixo (`axis`): giram só em volta dele            |
+| `'fixed'`  | o ponto e a rotação relativa (soldados)                       |
+| `'slider'` | o segundo corpo só anda ao longo do eixo (`axis`), sem girar  |
 
-O ponto (`anchor`) e o eixo são dados no mundo, na pose inicial dos corpos. A mola aplica
-F = −k·(|d| − repouso) − c·v nos pontos de fixação (`anchorA`, `anchorB`, no espaço de cada corpo; o padrão é o centro).
-Limites: sem limite de ângulo nem motor; as restrições são resolvidas uma a uma (até 16 384 por tipo); a mola é
-explícita — estável com k·dt² bem abaixo da massa, com dt o do substep.
+O ponto (`anchor`) e o eixo são dados no mundo, na pose inicial dos corpos. A dobradiça e a deslizante aceitam
+`limits: [mínimo, máximo]` (rad em volta do eixo, ou m ao longo dele, contados da pose inicial) e
+`motor: { speed, maxForce }` (a velocidade alvo e o torque ou a força máxima com que o motor a busca):
+
+```ts
+// Uma porta que abre até 90° e um motor que a fecha devagar.
+world.insert(
+    new JointConstraint({
+        a: batente,
+        b: porta,
+        kind: 'hinge',
+        anchor: [0, 1, 0],
+        axis: [0, 1, 0],
+        limits: [0, Math.PI / 2],
+        motor: { speed: -0.5, maxForce: 2 },
+    }),
+);
+```
+
+A mola aplica F = −k·(|d| − repouso) − c·v nos pontos de fixação (`anchorA`, `anchorB`, no espaço de cada corpo; o
+padrão é o centro). As restrições são resolvidas uma a uma (até 16 384 por tipo); a mola é explícita — estável com
+k·dt² bem abaixo da massa, com dt o do substep.
 
 ### Corpo elástico por elementos finitos
 
@@ -444,8 +463,8 @@ world.insert(
 O solve é o Neo-Hookeano estável por restrições (Macklin e Müller 2021) em passos pequenos: uma passada por substep,
 os tetraedros de cada corpo resolvidos por cor num grupo de trabalho da GPU. Com tetraedros na cena o `FEMFlow` usa
 `elasticSubsteps` (padrão 10) substeps por passo; mais substeps deixam o corpo mais perto da rigidez pedida. Sem
-`tetrahedra`, os nós só caem e colidem. Limites: até 63 cores por corpo (um nó com tetraedros demais em volta é erro na
-criação); o material é por corpo; sem plasticidade nem fratura.
+`tetrahedra`, os nós só caem e colidem. Até 63 cores por corpo (um nó com tetraedros demais em volta é erro na criação); o
+material é por corpo.
 
 > [Pipeline FEM](./pipeline_fem.md) e [Pipeline MPM](./pipeline_mpm.md);
 > a comparação de abordagens de soft body em [SoftBody](./SoftBody.md).

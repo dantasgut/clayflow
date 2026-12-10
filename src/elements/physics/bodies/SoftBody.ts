@@ -237,7 +237,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
 
     /** Blocos da energia do corpo (um grupo da GPU por bloco). */
     get energyChunks(): number {
-        return softEnergyChunks(this.count, this.edgeCount);
+        return softEnergyChunks(this.count, Math.max(this.edgeCount, this.elementCount));
     }
 
     /**
@@ -251,8 +251,9 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             range: {
                 first: [0],
                 count: [this.count],
+                // As arestas do XPBD ou, no FEM, os tetraedros (a energia elástica soma uns ou outros, pelo algoritmo).
                 first_edge: [0],
-                edge_count: [this.edgeCount],
+                edge_count: [Math.max(this.edgeCount, this.elementCount)],
                 algorithm: [SOFT_ENERGY_ALGORITHM[this.algorithm]],
                 first_chunk: [0],
                 chunk_count: [chunks],
@@ -320,10 +321,10 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                 upload: 'initial',
                 count: 1,
                 slotRefs:
-                    this.edgeCount > 0
+                    this.edgeCount > 0 || this.elementCount > 0
                         ? {
                               first: 'self:body',
-                              first_edge: 'self:edges',
+                              first_edge: this.edgeCount > 0 ? 'self:edges' : 'self:elements',
                               first_chunk: 'self:chunks',
                           }
                         : { first: 'self:body', first_chunk: 'self:chunks' },

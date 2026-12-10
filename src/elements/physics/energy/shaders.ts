@@ -12,6 +12,8 @@ import softEnergyReadySource from '../../gpu/wgsl/kernels/soft_energy_source_rea
 import softEnergyNodesSource from '../../gpu/wgsl/kernels/soft_energy_nodes.wgsl?raw';
 import softEnergySourceNodes from '../../gpu/wgsl/kernels/soft_energy_source_nodes.wgsl?raw';
 import softEnergySourceEdges from '../../gpu/wgsl/kernels/soft_energy_source_edges.wgsl?raw';
+import softEnergySourceElements from '../../gpu/wgsl/kernels/soft_energy_source_elements.wgsl?raw';
+import { FEMElementSchema } from '../bodies/schemas/FEMElementSchema';
 import softEnergySourceMpm from '../../gpu/wgsl/kernels/soft_energy_source_mpm.wgsl?raw';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
@@ -167,6 +169,14 @@ export const softEnergyResources = Object.freeze({
         frequency: 'stage',
         provider: { pool: DistanceConstraint.schema.name },
     }),
+    /** Os tetraedros dos corpos FEM (P1). */
+    elements: wgslResource({
+        name: 'soft_elements',
+        binding: { storage: 'read' },
+        type: { schema: FEMElementSchema, array: true },
+        frequency: 'stage',
+        provider: { pool: FEMElementSchema.name },
+    }),
     mpm: particles('soft_mpm_particles', MPMSoftSchema),
 });
 
@@ -250,7 +260,20 @@ export const softEnergySources = Object.freeze({
         requires: [xpbdNodes],
         structs: [SoftBodyRangeSchema],
     }),
-    /** FEM (sem modelo elástico no motor). */
+    /** FEM com tetraedros (o pool `FEMElement` na cena): o Neo-Hookeano que o solve minimiza. */
+    femElements: wgslModule({
+        name: 'soft_energy_source_elements',
+        source: softEnergySourceElements,
+        requires: [
+            WORKGROUP_SIZE.module,
+            SOFT_ENERGY_CHUNK.module,
+            femNodes,
+            SR.femNodes,
+            SR.elements,
+        ],
+        structs: [SoftBodyRangeSchema],
+    }),
+    /** FEM sem tetraedros na cena (os nós só caem e colidem: sem energia elástica). */
     femNodes: wgslModule({
         name: 'soft_energy_source_nodes_fem',
         source: softEnergySourceNodes,

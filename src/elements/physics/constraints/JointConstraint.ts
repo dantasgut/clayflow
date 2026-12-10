@@ -5,11 +5,22 @@ import type { RigidBody } from '../bodies/RigidBody';
 import { Constraint } from './Constraint';
 import { conjugate, multiply, poseOf, rotate } from './anchors';
 
-/** Os tipos de junta: esférica (um ponto em comum), dobradiça (um ponto e um eixo em comum) e fixa (soldada). */
-export type JointKind = 'ball' | 'hinge' | 'fixed';
+/**
+ * Os tipos de junta: esférica (um ponto em comum), dobradiça (um ponto e um eixo em comum), fixa (soldada) e deslizante
+ * (o segundo corpo só anda ao longo do eixo, sem girar).
+ */
+export type JointKind = 'ball' | 'hinge' | 'fixed' | 'slider';
+
+/** O motor de uma junta: a velocidade que ele busca e a força máxima com que busca. */
+export interface JointMotor {
+    /** Velocidade alvo: rad/s em volta do eixo (dobradiça) ou m/s ao longo dele (deslizante). */
+    readonly speed: number;
+    /** O máximo que o motor faz: torque em N·m (dobradiça) ou força em N (deslizante). */
+    readonly maxForce: number;
+}
 
 /** O código de cada tipo no layout (`JointConstraint.schema.kind`; o mesmo do kernel `rb_joints.wgsl`). */
-export const JOINT_KIND = Object.freeze({ ball: 0, hinge: 1, fixed: 2 } as const);
+export const JOINT_KIND = Object.freeze({ ball: 0, hinge: 1, fixed: 2, slider: 3 } as const);
 
 /** Dado de um `JointConstraint` (layout de `JointConstraint.schema`; `bodyA`/`bodyB` resolvidos pela C2). */
 export interface JointConstraintData {
@@ -31,6 +42,10 @@ export interface JointConstraintData {
     axisB: number[];
     /** A rotação de repouso do segundo corpo em relação ao primeiro (quatérnio; a junta fixa a mantém). */
     rest: number[];
+    /** Os limites do movimento livre: `[mínimo, máximo, ligado, 0]` (rad na dobradiça, m na deslizante). */
+    limits: number[];
+    /** O motor: `[velocidade alvo, força máxima, ligado, 0]`. */
+    motor: number[];
 }
 
 /** Valores do construtor do `JointConstraint`. */
@@ -43,8 +58,15 @@ export interface JointConstraintValues {
     readonly kind?: JointKind;
     /** O ponto da junta, no mundo (na pose inicial dos corpos). Default: o centro do primeiro corpo. */
     readonly anchor?: readonly [number, number, number];
-    /** O eixo da dobradiça, no mundo (na pose inicial). Default `[0, 1, 0]`. */
+    /** O eixo da dobradiça ou da deslizante, no mundo (na pose inicial). Default `[0, 1, 0]`. */
     readonly axis?: readonly [number, number, number];
+    /**
+     * Os limites do movimento livre, contados a partir da pose inicial: o ângulo em volta do eixo (rad, dentro de
+     * ±π) na dobradiça; o deslocamento ao longo do eixo (m) na deslizante. Sem eles, livre.
+     */
+    readonly limits?: readonly [number, number];
+    /** O motor no movimento livre (dobradiça e deslizante). Sem ele, solto. */
+    readonly motor?: JointMotor;
 }
 
 /**
@@ -52,7 +74,8 @@ export interface JointConstraintValues {
  * correção de posição: a esférica mantém um ponto em comum (os corpos giram livres em volta dele); a dobradiça, o ponto
  * e um eixo (giram só em volta do eixo); a fixa, o ponto e a rotação relativa (soldados). O ponto e o eixo são dados no
  * mundo, na pose inicial dos corpos, e guardados no espaço de cada um. Os dois corpos precisam estar na cena antes da
- * junta; um corpo de massa 0 prende a junta ao mundo. Sem limites de ângulo nem motor.
+ * junta; um corpo de massa 0 prende a junta ao mundo. A deslizante deixa o segundo corpo andar só ao longo do eixo. A
+ * dobradiça e a deslizante aceitam limites do movimento livre e um motor (velocidade alvo com força máxima).
  */
 export class JointConstraint extends Constraint<JointConstraintData> {
     /** StructSchema do JointConstraint (os corpos, o tipo, os pontos, os eixos e a rotação de repouso). */
@@ -66,6 +89,8 @@ export class JointConstraint extends Constraint<JointConstraintData> {
         axisA: FieldType.vec4f,
         axisB: FieldType.vec4f,
         rest: FieldType.vec4f,
+        limits: FieldType.vec4f,
+        motor: FieldType.vec4f,
     });
 
     constructor(values: JointConstraintValues) {
@@ -81,6 +106,21 @@ export class JointConstraint extends Constraint<JointConstraintData> {
             axis[1] / length,
             axis[2] / length,
         ];
+        const kind = values.kind ?? 'ball';
+        const free = kind === 'hinge' || kind === 'slider';
+        if ((values.limits !== undefined || values.motor !== undefined) && !free) {
+            throw new Error(
+                `JointConstraint: limits e motor são da dobradiça e da deslizante; a junta '${kind}' não tem movimento livre num eixo.`,
+            );
+        }
+        if (values.limits !== undefined && !(values.limits[0] <= values.limits[1])) {
+            throw new RangeError(
+                `JointConstraint: limits [${values.limits[0]}, ${values.limits[1]}] com o mínimo acima do máximo.`,
+            );
+        }
+        if (values.motor !== undefined && !(values.motor.maxForce >= 0)) {
+            throw new RangeError(`JointConstraint: motor.maxForce ${values.motor.maxForce} < 0.`);
+        }
         const local = (
             pose: ReturnType<typeof poseOf>,
             p: readonly [number, number, number],
@@ -95,7 +135,7 @@ export class JointConstraint extends Constraint<JointConstraintData> {
         this.data = {
             bodyA: { body: values.a, index: 0 },
             bodyB: { body: values.b, index: 0 },
-            kind: JOINT_KIND[values.kind ?? 'ball'],
+            kind: JOINT_KIND[kind],
             _pad0: 0,
             anchorA: local(a, anchor),
             anchorB: local(b, anchor),
@@ -103,6 +143,14 @@ export class JointConstraint extends Constraint<JointConstraintData> {
             axisB: [...rotate(conjugate(b.rotation), unit), 0],
             // q_B = q_A · rest na pose inicial.
             rest: multiply(conjugate(a.rotation), b.rotation),
+            limits:
+                values.limits === undefined
+                    ? [0, 0, 0, 0]
+                    : [values.limits[0], values.limits[1], 1, 0],
+            motor:
+                values.motor === undefined
+                    ? [0, 0, 0, 0]
+                    : [values.motor.speed, values.motor.maxForce, 1, 0],
         };
     }
 

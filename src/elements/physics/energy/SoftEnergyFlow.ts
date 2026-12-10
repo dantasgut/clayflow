@@ -1,6 +1,7 @@
 import type { Frame } from '../../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../../scene/contracts/ResourceDirectory';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
+import { FEMElementSchema } from '../bodies/schemas/FEMElementSchema';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { Flow } from '../../../scene/flows/Flow';
 import { FlowWork } from '../../../scene/flows/FlowWork';
@@ -62,6 +63,8 @@ export interface SoftEnergySlots extends SlotMap {
     readonly fem: PoolSlot<true>;
     readonly mpm: PoolSlot<true>;
     readonly edges: PoolSlot<true>;
+    /** Os tetraedros dos corpos FEM (a energia elástica deles). */
+    readonly elements: PoolSlot<true>;
     /** A série da energia (o canal do pool `SoftBodyEnergy`). */
     readonly softEnergy: ChannelSlot<false>;
     /** O espaço de trabalho: as regiões de parâmetros por algoritmo e a da soma (spec 039). */
@@ -102,6 +105,7 @@ const PIPELINES = Object.freeze({
     xpbdEdges: pipeline('soft_energy_xpbd_edges', softEnergySources.xpbdEdges),
     xpbdNodes: pipeline('soft_energy_xpbd_nodes', softEnergySources.xpbdNodes),
     fem: pipeline('soft_energy_fem', softEnergySources.femNodes),
+    femElements: pipeline('soft_energy_fem_elements', softEnergySources.femElements),
     mpm: pipeline('soft_energy_mpm', softEnergySources.mpm),
 });
 
@@ -129,6 +133,7 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
         fem: slot.pool(FEMSchema.name, { optional: true }),
         mpm: slot.pool(MPMSoftSchema.name, { optional: true }),
         edges: slot.pool(DistanceConstraint.schema.name, { optional: true }),
+        elements: slot.pool(FEMElementSchema.name, { optional: true }),
         ...softEnergySlots,
         work: slot.work(() => this.work),
     };
@@ -231,7 +236,8 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
         const want = new Map<Algorithm, PipelineDescriptor>();
         if (s.xpbd !== undefined)
             want.set('XPBD', s.edges !== undefined ? PIPELINES.xpbdEdges : PIPELINES.xpbdNodes);
-        if (s.fem !== undefined) want.set('FEM', PIPELINES.fem);
+        if (s.fem !== undefined)
+            want.set('FEM', s.elements !== undefined ? PIPELINES.femElements : PIPELINES.fem);
         if (s.mpm !== undefined) want.set('MPM', PIPELINES.mpm);
         for (const [algorithm, desc] of this.active) {
             if (want.get(algorithm) !== desc) c.release(desc.id);

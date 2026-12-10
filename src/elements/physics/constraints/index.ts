@@ -10,6 +10,7 @@ export {
     type JointConstraintData,
     type JointConstraintValues,
     type JointKind,
+    type JointMotor,
 } from './JointConstraint';
 export {
     DistanceConstraint,

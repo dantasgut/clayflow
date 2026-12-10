@@ -1,5 +1,5 @@
-// Fonte da energia de um corpo mole de nós sem termo elástico (ponto `soft_energy_source`, spec 037): o FEM (o motor
-// ainda não tem o modelo elástico dele) e o XPBD sem restrições na cena.
+// Fonte da energia de um corpo mole de nós sem termo elástico (ponto `soft_energy_source`, spec 037): o FEM sem
+// tetraedros na cena e o XPBD sem restrições na cena.
 // Requer: soft_energy_nodes.
 
 fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> vec3f {

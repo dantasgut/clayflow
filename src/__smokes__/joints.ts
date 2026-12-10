@@ -8,6 +8,11 @@
 //     no plano (o centro a menos de 1 cm dele, o eixo da barra a menos de 2° do eixo da dobradiça) e o ponto da
 //     dobradiça fica no lugar (± 1 cm).
 //   - fixed: uma caixa soldada a um corpo fixo, em balanço: em 3 s o centro sai menos de 1,5 cm e ela gira menos de 2°.
+//   - hinge-limit: a barra na dobradiça com limite de ±0,5 rad cai e para no limite (não passa de 0,56 rad; fica a
+//     0,03 rad dele).
+//   - hinge-motor: sem gravidade, o motor forte leva a barra a 2 rad/s ± 0,1; o de 0,01 N·m a acelera com τ/I ± 10 %.
+//   - slider: a caixa no trilho ao longo de x anda ½·a·t² ± 5 % sem sair do trilho (< 1 cm) nem girar (< 2°); com
+//     limite de 30 cm para nele (± 2 cm); com motor a 0,5 m/s anda a essa velocidade ± 5 %.
 // Para rodar: `npm run smoke -- joints`. Resultado: `JOINTS SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
@@ -273,11 +278,154 @@ async function fixedJoint(): Promise<void> {
     close();
 }
 
+/** O ângulo da rotação `q` em volta de z (rad), para um corpo que só gira em volta dele. */
+function angleZ(q: Pose['q']): number {
+    return 2 * Math.atan2(q[2], q[3]);
+}
+
+/** Uma barra de 40 cm presa pela ponta numa dobradiça de eixo z, com as opções da junta dadas. */
+async function hingedBar(
+    gravity: Vec3,
+    joint: { limits?: readonly [number, number]; motor?: { speed: number; maxForce: number } },
+    frames: number,
+): Promise<Pose[]> {
+    const { app, close } = await open(gravity);
+    const pivot: Vec3 = [0, 2, 0];
+    const fixed = anchor(app, pivot);
+    const bar = new RigidBody({
+        shape: 'box',
+        halfExtents: [0.2, 0.02, 0.02],
+        mass: 1,
+        position: [0.2, 2, 0],
+        linearDamping: 0,
+        angularDamping: 0,
+    });
+    app.world.insert(bar);
+    app.world.insert(
+        new JointConstraint({
+            a: fixed,
+            b: bar,
+            kind: 'hinge',
+            anchor: pivot,
+            axis: [0, 0, 1],
+            ...joint,
+        }),
+    );
+    await app.whenReady({ timeoutMs: 120_000 });
+    const poses = await track(app, bar, frames);
+    close();
+    return poses;
+}
+
+async function hingeLimit(): Promise<void> {
+    // A barra cai em volta da dobradiça (o ângulo desce) e para no limite de −0,5 rad.
+    const poses = await hingedBar([0, -G, 0], { limits: [-0.5, 0.5] }, 300);
+    const angles = poses.map((s) => angleZ(s.q));
+    const lowest = Math.min(...angles);
+    const last = angles[angles.length - 1]!;
+    log(
+        `hinge-limit: limite em −0,500 rad — o menor ângulo ${lowest.toFixed(3)} rad, no fim ${last.toFixed(3)} rad`,
+    );
+    check(lowest > -0.56, `hinge-limit: a barra passou do limite (${lowest.toFixed(3)} rad)`);
+    check(Math.abs(last + 0.5) < 0.03, `hinge-limit: não ficou no limite (${last.toFixed(3)} rad)`);
+}
+
+async function hingeMotor(): Promise<void> {
+    const speedAt = (poses: readonly Pose[], k: number): number =>
+        (angleZ(poses[k]!.q) - angleZ(poses[k - 6]!.q)) / (6 * DT);
+    // Sem gravidade: o motor forte leva a barra a 2 rad/s; o fraco (0,01 N·m) a acelera com τ/I.
+    const strong = await hingedBar([0, 0, 0], { motor: { speed: 2, maxForce: 50 } }, 60);
+    const reached = speedAt(strong, 59);
+    const weak = await hingedBar([0, 0, 0], { motor: { speed: 100, maxForce: 0.01 } }, 60);
+    const gained = speedAt(weak, 59);
+    // A inércia da barra em volta da ponta: m·(a² + b²)/3 no centro (meias medidas 0,2 e 0,02) mais m·d².
+    const inertia = (0.2 * 0.2 + 0.02 * 0.02) / 3 + 0.2 * 0.2;
+    // A velocidade medida é a média dos últimos 6 quadros: a do instante 1 s − 3 quadros.
+    const expected = (0.01 / inertia) * (1 - 3 * DT);
+    log(
+        `hinge-motor: motor forte a 2 rad/s — ${reached.toFixed(3)} rad/s em 1 s; motor de 0,01 N·m — ${gained.toFixed(4)} rad/s em 1 s (τ/I: ${expected.toFixed(4)} rad/s, ${((gained / expected - 1) * 100).toFixed(1)} %)`,
+    );
+    check(Math.abs(reached - 2) < 0.1, `hinge-motor: ${reached.toFixed(3)} rad/s (alvo 2 ± 0,1)`);
+    check(
+        Math.abs(gained / expected - 1) < 0.1,
+        `hinge-motor: o motor fraco deu ${gained.toFixed(4)} rad/s (τ/I: ${expected.toFixed(4)} ± 10 %)`,
+    );
+}
+
+async function slider(): Promise<void> {
+    /** Uma caixa de 1 kg num trilho ao longo de x, com a gravidade puxando para baixo e para x. */
+    const ride = async (
+        joint: { limits?: readonly [number, number]; motor?: { speed: number; maxForce: number } },
+        pull: number,
+        frames: number,
+    ): Promise<Pose[]> => {
+        const { app, close } = await open([pull, -G, 0]);
+        const base = anchor(app, [0, 2, 0]);
+        const box = new RigidBody({
+            shape: 'box',
+            halfExtents: [0.05, 0.05, 0.05],
+            mass: 1,
+            position: [0, 2, 0],
+            linearDamping: 0,
+            angularDamping: 0,
+        });
+        app.world.insert(box);
+        app.world.insert(
+            new JointConstraint({
+                a: base,
+                b: box,
+                kind: 'slider',
+                anchor: [0, 2, 0],
+                axis: [1, 0, 0],
+                ...joint,
+            }),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        const poses = await track(app, box, frames);
+        close();
+        return poses;
+    };
+    // Livre: anda ½·a·t² no trilho, sem cair nem girar.
+    const free = await ride({}, 2, 60);
+    const end = free[free.length - 1]!;
+    let sag = 0;
+    let turned = 0;
+    for (const s of free) {
+        sag = Math.max(sag, Math.hypot(s.p[1] - 2, s.p[2]));
+        turned = Math.max(turned, 2 * Math.acos(Math.min(1, Math.abs(s.q[3]))));
+    }
+    // Com limite: para a 30 cm. Com motor (sem puxão): anda a 0,5 m/s.
+    const limited = await ride({ limits: [-0.3, 0.3] }, 2, 180);
+    const stop = limited[limited.length - 1]!.p[0];
+    const driven = await ride({ motor: { speed: 0.5, maxForce: 100 } }, 0, 60);
+    const pace = (driven[59]!.p[0] - driven[29]!.p[0]) / (30 * DT);
+    log(
+        `slider: livre, em 1 s andou ${(end.p[0] * 100).toFixed(1)} cm (½·a·t² = 100 cm), saiu ${(sag * 100).toFixed(2)} cm do trilho e girou ${((turned * 180) / Math.PI).toFixed(2)}°; com limite de 30 cm parou em ${(stop * 100).toFixed(1)} cm; com motor a 0,5 m/s andou a ${pace.toFixed(3)} m/s`,
+    );
+    check(
+        Math.abs(end.p[0] - 1) < 0.05,
+        `slider: andou ${(end.p[0] * 100).toFixed(1)} cm (100 ± 5)`,
+    );
+    check(sag < 0.01, `slider: saiu ${(sag * 100).toFixed(2)} cm do trilho`);
+    check(turned < (2 * Math.PI) / 180, `slider: girou ${((turned * 180) / Math.PI).toFixed(2)}°`);
+    check(
+        Math.abs(stop - 0.3) < 0.02,
+        `slider: com limite parou em ${(stop * 100).toFixed(1)} cm (30 ± 2)`,
+    );
+    check(
+        Math.abs(pace - 0.5) < 0.025,
+        `slider: com motor andou a ${pace.toFixed(3)} m/s (0,5 ± 5 %)`,
+    );
+}
+
 async function main(): Promise<void> {
     await pendulum();
     await spring();
     await hinge();
     await fixedJoint();
+    await hingeLimit();
+    await hingeMotor();
+    await slider();
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('JOINTS SMOKE PASSED');
 }

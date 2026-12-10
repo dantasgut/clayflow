@@ -6,7 +6,7 @@
 //     para (velocidade média < 5 cm/s). Os mesmos nós sem os tetraedros desabam (altura < 10 cm): a força é do solve.
 //   - drop: o mesmo cubo solto de 30 cm de altura: quica, e em 6 s está pousado com a mesma forma do `rest` (± 2 cm).
 // Para rodar: `npm run smoke -- femElastic`. Resultado: `FEMELASTIC SMOKE PASSED` ou `FAIL: …`.
-import { Application, createScene, SoftBody } from 'clayflow/web';
+import { Application, createScene, EnergyMeter, SoftBody } from 'clayflow/web';
 import { FEMSchema } from '../elements/physics/bodies/schemas';
 import { readPool } from './support/extensionScenes';
 import { ground } from './support/particleScenes';
@@ -70,6 +70,8 @@ interface Shape {
     readonly depth: number;
     readonly speed: number;
     readonly finite: boolean;
+    /** A energia elástica do corpo na série de energia (J). */
+    readonly elastic: number;
 }
 
 /** Simula `frames` quadros e mede o corpo: a altura (a média do topo menos a da base), os lados e a velocidade média. */
@@ -88,16 +90,14 @@ async function run(lift: number, elastic: boolean, frames: number): Promise<Shap
     ground(app);
     const { position, tetrahedra } = cube(lift);
     const nodes = position.length / 3;
-    app.world.insert(
-        new SoftBody({
-            algorithm: 'FEM',
-            position,
-            mass: (DENSITY * SIDE ** 3) / nodes,
-            ...(elastic
-                ? { tetrahedra, elastic: { youngModulus: YOUNG, poissonRatio: POISSON } }
-                : {}),
-        }),
-    );
+    app.world.insert(new EnergyMeter());
+    const body = new SoftBody({
+        algorithm: 'FEM',
+        position,
+        mass: (DENSITY * SIDE ** 3) / nodes,
+        ...(elastic ? { tetrahedra, elastic: { youngModulus: YOUNG, poissonRatio: POISSON } } : {}),
+    });
+    app.world.insert(body);
     await app.whenReady({ timeoutMs: 120_000 });
     for (let i = 0; i < frames; i++) {
         app.step(1 / 60);
@@ -124,9 +124,11 @@ async function run(lift: number, elastic: boolean, frames: number): Promise<Shap
         for (let k = 0; k < 3; k++) if (!Number.isFinite(f[o + k]!)) finite = false;
         speed += Math.hypot(f[o + 8]!, f[o + 9]!, f[o + 10]!) / nodes;
     }
+    const energy = (await app.resources.read(body, 'energy')) as { elastic?: number } | undefined;
     app.dispose();
     canvas.remove();
     return {
+        elastic: energy?.elastic ?? NaN,
         height: mean((_x, y) => y === CELLS, 1) - mean((_x, y) => y === 0, 1),
         width: mean((x) => x === CELLS, 0) - mean((x) => x === 0, 0),
         depth: mean((_x, _y, z) => z === CELLS, 2) - mean((_x, _y, z) => z === 0, 2),
@@ -155,6 +157,15 @@ async function main(): Promise<void> {
         check(Math.abs(v - SIDE) < 0.1 * SIDE, `rest: ${name} ${(v * 100).toFixed(2)} cm (40 ± 4)`);
     check(Math.abs(volume - 1) < 0.1, `rest: volume ${(volume * 100).toFixed(1)} % do repouso`);
     check(rest.speed < 0.05, `rest: não parou (${(rest.speed * 100).toFixed(2)} cm/s)`);
+    // A energia elástica na série: a de uma coluna comprimida pelo próprio peso é ρ²·g²·H³·A/(6E).
+    const column = (DENSITY ** 2 * 9.81 ** 2 * SIDE ** 3 * SIDE ** 2) / (6 * YOUNG);
+    log(
+        `rest: energia elástica na série ${rest.elastic.toFixed(3)} J (a coluna comprimida pelo próprio peso: ${column.toFixed(3)} J, ${(rest.elastic / column).toFixed(2)}×)`,
+    );
+    check(
+        rest.elastic > 0.5 * column && rest.elastic < 3 * column,
+        `rest: energia elástica ${rest.elastic.toFixed(3)} J (a coluna: ${column.toFixed(3)} J; de 0,5× a 3×)`,
+    );
 
     const loose = await run(0.002, false, 240);
     log(
@@ -164,6 +175,7 @@ async function main(): Promise<void> {
         loose.height < 0.1,
         `rest: sem tetraedros a altura ficou em ${(loose.height * 100).toFixed(2)} cm`,
     );
+    check(loose.elastic === 0, `rest: sem tetraedros a energia elástica é ${loose.elastic} J`);
 
     const fallen = await run(0.3, true, 360);
     log(

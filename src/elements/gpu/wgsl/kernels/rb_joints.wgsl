@@ -5,7 +5,9 @@
 //     velocidade e a velocidade angular dos dois corpos.
 //   - Junta: a restrição de velocidade no ponto (v_B + ω_B × r_B − v_A − ω_A × r_A = −β·C/dt, com C o afastamento dos
 //     dois pontos), resolvida pela massa efetiva 3 × 3 dos dois corpos; a dobradiça e a fixa somam a restrição angular
-//     (a velocidade angular relativa, menos a componente no eixo na dobradiça, com a correção do desalinhamento).
+//     (a velocidade angular relativa, menos a componente no eixo na dobradiça, com a correção do desalinhamento); a
+//     deslizante solta o ponto ao longo do eixo e trava a rotação. No eixo livre da dobradiça e da deslizante entram os
+//     limites (fora deles, a velocidade que traz de volta) e o motor (a velocidade alvo, com a força máxima).
 // As posições só avançam no fim do passo (`rb_lcp_commit`): o erro de posição é o do começo do passo e o prazo da
 // correção é o passo inteiro (`rb_params.dt_frame`).
 // Requer: quat, linalg (mat3_inverse), position_block, pool_live, rb_params, bodies, e os pools de cada entrada (rb_springs, rb_spring_live;
@@ -16,8 +18,10 @@ const RB_JOINT_BUDGET: u32 = 16384u;
 const RB_JOINT_ITERATIONS: u32 = 8u;
 /** A fração do erro de posição corrigida por passo (Baumgarte). */
 const RB_JOINT_BIAS: f32 = 0.2;
+const RB_JOINT_BALL: u32 = 0u;
 const RB_JOINT_HINGE: u32 = 1u;
 const RB_JOINT_FIXED: u32 = 2u;
+const RB_JOINT_SLIDER: u32 = 3u;
 
 /** O inverso do tensor de inércia do corpo `b` no mundo, aplicado a `v` (zero no corpo fixo). */
 fn rb_inertia_apply(b: u32, v: vec3f) -> vec3f {
