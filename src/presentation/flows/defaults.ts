@@ -622,6 +622,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const shadowRequestRegistration = flows.register((ctx) => new ShadowRequestFlow(ctx), {
         type: 'shadowRequest',
         phase: 'forward',
+        perView: true,
     });
     // Sombra das luzes de área por raios (spec 013, R5), para o desenho do quadro seguinte.
     const areaShadowRegistration = flows.register((ctx) => new AreaShadowFlow(ctx), {

@@ -67,6 +67,7 @@ export class View extends Entity<ViewData> implements Resource {
             const { width, height } = this.target.data;
             this.camera.data.aspectMode = 1;
             this.camera.data.aspect = height > 0 ? width / height : 1;
+            this.camera.data.targetSize = [width, height];
         }
     }
 

@@ -22,14 +22,17 @@ fn camera_compose_fn_main(
     if (!finite_mat4(out.view) || !finite_mat4(out.projection)) { return; }
     // A anterior já foi guardada pelo estágio padrão neste quadro: só as matrizes da função, com o mesmo deslocamento.
     let jittered = camera_shift(out.projection, camera_matrices[e.camera].jitter.xy);
-    camera_matrices[e.camera].view = out.view;
+    // A posição da câmera no referencial do quadro (0 na ativa; a diferença exata das câmeras nas outras, que o estágio
+    // padrão já publicou): a vista da função leva essa translação.
+    var view = out.view;
+    view[3] = out.view * vec4f(-camera_matrices[e.camera].position.xyz, 1.0);
+    camera_matrices[e.camera].view = view;
     // A vista de uma função não é garantidamente rígida: a inversa afim.
-    camera_matrices[e.camera].inverseView = affine_inverse(out.view);
+    camera_matrices[e.camera].inverseView = affine_inverse(view);
     camera_matrices[e.camera].projection = jittered;
-    camera_matrices[e.camera].viewProjection = jittered * out.view;
-    let unjittered = out.projection * out.view;
+    camera_matrices[e.camera].viewProjection = jittered * view;
+    let unjittered = out.projection * view;
     camera_matrices[e.camera].unjitteredViewProjection = unjittered;
     camera_matrices[e.camera].inverseUnjitteredViewProjection = projective_inverse(unjittered);
-    camera_matrices[e.camera].position = vec4f(0.0, 0.0, 0.0, 1.0);
     camera_publish_absolute(e.camera);
 }

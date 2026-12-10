@@ -54,16 +54,18 @@ fn pixel_footprint(slot: u32, size: vec2f, world: vec3f) -> f32 {
 }
 
 // O que somar a um ponto do referencial das matrizes ligadas como `cameras` para chegar à posição absoluta em f32 (spec
-// 044): no referencial da câmera (`position` 0), a posição absoluta dela; com as matrizes absolutas (`CameraAbsolute`,
-// as nuvens), 0. Para quem ainda calcula no mundo absoluto, até os índices inteiros da fase 6.
+// 044): a posição absoluta do referencial (`block`, `origin`) menos a translação destas matrizes em relação a ele
+// (`shift`: 0 nas da câmera). Para quem ainda calcula no mundo absoluto.
 fn camera_absolute_offset(slot: u32) -> vec3f {
     // Só os campos (a arena lê cada um pelo acessor dele, sem montar o registro inteiro).
-    return block_absolute(cameras[slot].block.xyz, cameras[slot].origin.xyz) - cameras[slot].position.xyz;
+    return block_absolute(cameras[slot].block.xyz, cameras[slot].origin.xyz) - cameras[slot].shift.xyz;
 }
 
 // O que somar a um ponto do referencial das matrizes ligadas como `cameras` para chegar ao referencial das nuvens (spec
 // 044, `camera_absolute.wgsl`): a câmera em `(0, altitude, 0)`. Exato: só a altitude, pequena.
 fn camera_cloud_offset(slot: u32) -> vec3f {
     let y = f32(cameras[slot].block.y) * BLOCK_SIZE + cameras[slot].origin.y;
-    return vec3f(0.0, y, 0.0) - cameras[slot].position.xyz;
+    // A câmera no referencial de (`block`, `origin`): a posição dela menos a translação destas matrizes.
+    let at = cameras[slot].position.xyz - cameras[slot].shift.xyz;
+    return vec3f(-at.x, y, -at.z) - cameras[slot].shift.xyz;
 }

@@ -57,6 +57,12 @@ export interface CameraData {
      * sequência das posições da amostra volta ao início. Nada na CPU desliga o corte.
      */
     cut: number;
+    /**
+     * O tamanho (pixels) do alvo em que a câmera é desenhada, quando não é o canvas (spec 044: a câmera de uma `View`
+     * com alvo fora da tela; a vista o preenche); `[0, 0]`: o canvas. É a escala do deslocamento da amostra dentro do
+     * pixel.
+     */
+    targetSize: [number, number];
 }
 
 /**
@@ -85,6 +91,7 @@ export class Camera extends Entity<CameraData> implements Resource {
         far: FieldType.f32,
         aspect: FieldType.f32,
         cut: FieldType.u32,
+        targetSize: FieldType.vec2f,
     });
 
     /**
@@ -125,9 +132,10 @@ export class Camera extends Entity<CameraData> implements Resource {
         /** A `view` do quadro anterior (igual à atual no primeiro quadro e no corte), spec 037. */
         previousView: FieldType.mat4x4f,
         /**
-         * A posição da câmera em duas partes (spec 044): o bloco (xyz) e a parte local dentro dele (`origin`, xyz). O
-         * referencial das matrizes é a câmera: `position` é 0, a `view` só gira, e as matrizes de mundo são levadas a ele
-         * por `world_relative`.
+         * O referencial das matrizes em duas partes (spec 044): o bloco (xyz) e a parte local dentro dele (`origin`, xyz)
+         * da câmera ativa da cena. Na ativa `position` é 0 e a `view` só gira; nas outras (as das vistas a mais, US6)
+         * `position` é a diferença exata entre as duas câmeras e a `view` leva essa translação. As matrizes de mundo são
+         * levadas a ele por `world_relative`.
          */
         block: FieldType.vec4i,
         origin: FieldType.vec4f,
@@ -136,6 +144,12 @@ export class Camera extends Entity<CameraData> implements Resource {
          * (`previousViewProjection`, `previousView`) já vêm levadas ao referencial deste quadro.
          */
         motion: FieldType.vec4f,
+        /**
+         * A translação do referencial destas matrizes em relação ao de (`block`, `origin`) (xyz): 0 nas matrizes da
+         * câmera; nas do referencial das nuvens (`CameraAbsolute`), o que leva um ponto do referencial da câmera ativa
+         * ao das nuvens desta câmera.
+         */
+        shift: FieldType.vec4f,
     });
 
     /**
@@ -173,6 +187,7 @@ export class Camera extends Entity<CameraData> implements Resource {
             far: values.far ?? 1000,
             aspect: values.aspect ?? 16 / 9,
             cut: 0,
+            targetSize: [0, 0],
         };
     }
 

@@ -169,7 +169,7 @@ explicada).
       `src/scene/systems/flowBinding/FlowBinder.ts`); a ordem entre vistas pelos dados; teste de unidade
 - [ ] T052 [US6] Os recursos com estado entre quadros por vista (névoa, refração, sondas de tela, sombra de área, marcha
       das nuvens, pirâmide, histórico do antisserrilhado)
-- [ ] T053 [US6] A matriz de vista de cada vista pela diferença exata entre as câmeras (uma composição de transformações
+- [X] T053 [US6] A matriz de vista de cada vista pela diferença exata entre as câmeras (uma composição de transformações
       por quadro)
 - [ ] T054 [US6] As sombras: um atlas físico, a tabela de páginas e a janela por vista, os pedidos juntos; as cascatas
       por vista

@@ -15,13 +15,15 @@ fn camera_translation(d: vec3f) -> mat4x4f {
  */
 fn camera_publish_absolute(slot: u32) {
     let m = camera_matrices[slot];
-    let a = vec3f(0.0, f32(m.block.y) * BLOCK_SIZE + m.origin.y, 0.0);
+    // Do referencial da câmera ativa ao das nuvens desta câmera: menos a posição dela na horizontal, mais a altitude do
+    // referencial (a câmera fica em `(0, altitude dela, 0)`).
+    let a = vec3f(-m.position.x, f32(m.block.y) * BLOCK_SIZE + m.origin.y, -m.position.z);
     let to = camera_translation(-a);
     let back = camera_translation(a);
     camera_absolute[slot].view = m.view * to;
     camera_absolute[slot].projection = m.projection;
     camera_absolute[slot].viewProjection = m.viewProjection * to;
-    camera_absolute[slot].position = vec4f(a, 1.0);
+    camera_absolute[slot].position = vec4f(m.position.xyz + a, 1.0);
     camera_absolute[slot].unjitteredViewProjection = m.unjitteredViewProjection * to;
     camera_absolute[slot].previousViewProjection = m.previousViewProjection * to;
     camera_absolute[slot].jitter = m.jitter;
@@ -32,4 +34,5 @@ fn camera_publish_absolute(slot: u32) {
     camera_absolute[slot].block = m.block;
     camera_absolute[slot].origin = m.origin;
     camera_absolute[slot].motion = m.motion;
+    camera_absolute[slot].shift = vec4f(a, 0.0);
 }

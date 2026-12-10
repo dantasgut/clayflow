@@ -85,7 +85,7 @@ fn fog_density(v: FogRecord, p: vec3f) -> f32 {
         // A função recebe o ponto no mundo em duas partes (spec 044): o bloco da câmera e, na parte local, o ponto a
         // partir dela — exato a qualquer distância da origem (no bloco 0, a posição de sempre).
         let cam = active_camera.slot;
-        let world = WorldPoint(cameras[cam].block.xyz, p + (cameras[cam].origin.xyz - cameras[cam].position.xyz));
+        let world = WorldPoint(cameras[cam].block.xyz, p + (cameras[cam].origin.xyz - cameras[cam].shift.xyz));
         k = fog_density_at(v.shape.z, world, froxels.frame.w, v.refs.x);
         if (!(k > 0.0)) { k = 0.0; }
     } else if (v.shape.y == FOG_DENSITY_GRID) {

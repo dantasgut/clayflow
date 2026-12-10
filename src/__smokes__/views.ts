@@ -23,6 +23,7 @@ import {
     type StagingBufferSpec,
     type TextureSpec,
 } from 'clayflow/web';
+import { writeFixture } from './support/fixtures';
 
 const MAIN = { width: 256, height: 192 };
 const SECOND = { width: 192, height: 128 };
@@ -217,6 +218,34 @@ async function single(
     return pixels;
 }
 
+/** Diagnóstico (`?dump=1`): a referência, a vista e a diferença × 8 lado a lado (fixture `zz-views-*.png`, fora do registro). */
+async function dump(
+    name: string,
+    ref: Uint8ClampedArray,
+    img: Uint8ClampedArray,
+    size: { width: number; height: number },
+): Promise<void> {
+    const { width: W, height: H } = size;
+    const data = new ImageData(W * 3, H);
+    for (let i = 0; i < W * H; i++) {
+        const y = Math.floor(i / W);
+        const x = i % W;
+        for (let k = 0; k < 3; k++) {
+            data.data[(y * W * 3 + x) * 4 + k] = ref[i * 4 + k]!;
+            data.data[(y * W * 3 + W + x) * 4 + k] = img[i * 4 + k]!;
+            data.data[(y * W * 3 + 2 * W + x) * 4 + k] = Math.min(
+                255,
+                8 * Math.abs(img[i * 4 + k]! - ref[i * 4 + k]!),
+            );
+        }
+        for (let c = 0; c < 3; c++) data.data[(y * W * 3 + c * W + x) * 4 + 3] = 255;
+    }
+    const canvas = new OffscreenCanvas(W * 3, H);
+    canvas.getContext('2d')!.putImageData(data, 0, 0);
+    const blob = await canvas.convertToBlob({ type: 'image/png' });
+    await writeFixture(name, new Uint8Array(await blob.arrayBuffer()));
+}
+
 async function caseTwoViews(): Promise<void> {
     const modes = (new URLSearchParams(location.search).get('aa') ?? 'off_temporal').split(
         '_',
@@ -231,6 +260,8 @@ async function caseTwoViews(): Promise<void> {
         two.canvas.remove();
         const refMain = await single(EYE_MAIN, MAIN, aa);
         const refSecond = await single(EYE_SECOND, SECOND, aa);
+        if (new URLSearchParams(location.search).get('dump') === '1')
+            await dump(`zz-views-second-${aa}.png`, refSecond, two.second, SECOND);
         const m = compare(two.main, refMain);
         const s = compare(two.second, refSecond);
         log(
