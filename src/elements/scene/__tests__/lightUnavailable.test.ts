@@ -5,6 +5,7 @@ import { World } from '../../../scene/world/World';
 import { renderScene } from '../../../presentation/flows/__tests__/helpers/renderHarness';
 import { FluidField } from '../../fields/FluidField';
 import { DirectionalLight } from '../DirectionalLight';
+import { LIGHT_LOCAL } from '../Light';
 import { PointLight } from '../PointLight';
 import { shadowViewsByEvent } from '../shadowCaster';
 import { SKY_LIGHTS, Sky } from '../sky/Sky';
@@ -70,5 +71,33 @@ describe('lightUnavailable (spec 042, T032)', () => {
         expect(warnings).toEqual([
             { light: others[SKY_LIGHTS - 1], limit: SKY_LIGHTS, system: 'sky' },
         ]);
+    });
+    it('a direcional nascida na cena (`local`: a luz de estúdio) leva a marca e não ilumina a atmosfera', async () => {
+        // Arrange: o sol do céu, uma direcional de fora e uma de estúdio.
+        const s = await renderScene();
+        const sun = new DirectionalLight({ direction: [0, -1, 0, 0], intensity: 100000 });
+        s.scene.world.insert(sun);
+        const sky = new Sky({ sun });
+        s.scene.world.insert(sky);
+        s.scene.flows.register((ctx) => new SkyFlow(ctx), {
+            type: 'sky',
+            phase: 'transform',
+            priority: -55,
+        });
+        const moon = new DirectionalLight({ direction: [1, -1, 0, 0], intensity: 1 });
+        const studio = new DirectionalLight({
+            direction: [1, -0.2, 0, 0],
+            intensity: 4,
+            local: true,
+        });
+        s.scene.world.insert(moon);
+        s.scene.world.insert(studio);
+        // Act
+        s.step();
+        s.step();
+        // Assert: a marca no dado da luz; no céu, só o sol e a de fora.
+        expect((studio.data.source[3] ?? 0) & LIGHT_LOCAL).toBe(LIGHT_LOCAL);
+        expect((moon.data.source[3] ?? 0) & LIGHT_LOCAL).toBe(0);
+        expect(sky.data.lights.filter((slot) => slot !== 0xffffffff)).toHaveLength(2);
     });
 });

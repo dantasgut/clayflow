@@ -36,7 +36,8 @@ export interface LightData {
     /**
      * A fonte (spec 042): `[a, b, forma, marcas]` — a medida `a` (o raio angular do disco da direcional, em radianos; o
      * raio da pontual e da de foco, em metros; a meia largura ou o raio da de área), a medida `b` (a meia altura do
-     * retângulo), a forma (`LIGHT_SHAPE`) e as marcas (`LIGHT_VISIBLE`: a fonte aparece aos raios que a atingem).
+     * retângulo), a forma (`LIGHT_SHAPE`) e as marcas (`LIGHT_VISIBLE`: a fonte aparece aos raios que a atingem;
+     * `LIGHT_LOCAL`: a direcional nasce dentro da cena).
      */
     source: number[];
 }
@@ -47,6 +48,11 @@ export const LIGHT_SHAPE = Object.freeze({ none: 0, disc: 1, rect: 2, sphere: 3 
 export type LightShape = 'disc' | 'rect' | 'sphere';
 /** Marca de `source[3]`: a fonte é visível aos raios que a atingem (reflexos, transmissivos, luz rebatida). */
 export const LIGHT_VISIBLE = 1;
+/**
+ * Marca de `source[3]`: a direcional nasce dentro da cena (um refletor de estúdio distante, de raios paralelos) — não
+ * atravessa a atmosfera do `Sky` nem as nuvens e não ilumina o céu. Sem a marca, a direcional vem de fora (o sol, a lua).
+ */
+export const LIGHT_LOCAL = 2;
 
 /** Valores do construtor das luzes: os campos do dado exceto `kind`, com `castShadow` booleano. */
 export interface LightValues extends Partial<

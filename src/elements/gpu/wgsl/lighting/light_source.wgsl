@@ -30,6 +30,11 @@ fn light_source_visible(light: Light) -> bool {
     return (u32(light.source.w) & 1u) != 0u;
 }
 
+/** A direcional nasce dentro da cena (a luz de estúdio): não atravessa a atmosfera nem as nuvens. */
+fn light_source_local(light: Light) -> bool {
+    return (u32(light.source.w) & 2u) != 0u;
+}
+
 /** O canal da sombra de área da luz + 1 (0: sem sombra de área). */
 fn light_source_shadow_channel(light: Light) -> u32 {
     return u32(light.source.w) >> 8u;

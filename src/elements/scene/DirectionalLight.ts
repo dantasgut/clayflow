@@ -1,6 +1,6 @@
 import { NONE } from '../../scene/shaders/engineConstants';
 import type { SceneContribution } from '../../scene/shaders/WgslPoint';
-import { Light, LIGHT_SHAPE, type LightValues } from './Light';
+import { Light, LIGHT_LOCAL, LIGHT_SHAPE, type LightValues } from './Light';
 import { poolLightContribution, poolTransmittedContribution } from './points/lightContributions';
 import { shadowCasterContributions } from './points/shadowContribution';
 import { ShadowMap, type ShadowMapOptions } from './ShadowMap';
@@ -19,10 +19,18 @@ export class DirectionalLight extends Light {
         values: LightValues & {
             readonly shadow?: ShadowMapOptions;
             readonly angularRadius?: number;
+            /**
+             * A luz nasce dentro da cena (um refletor de estúdio distante, de raios paralelos): não atravessa a
+             * atmosfera do `Sky` nem as nuvens e não ilumina o céu — a intensidade é a que chega à cena. Default
+             * `false`: a luz vem de fora (o sol, a lua), atenuada pelo ar no caminho dela.
+             */
+            readonly local?: boolean;
         } = {},
     ) {
         super();
         const castShadow = values.castShadow === true;
+        const source = Light.source(values.angularRadius ?? 0, 0, LIGHT_SHAPE.disc, values.visible);
+        if (values.local === true) source[3] = (source[3] ?? 0) + LIGHT_LOCAL;
         this.data = {
             kind: 0,
             castShadow: castShadow ? 1 : 0,
@@ -33,7 +41,7 @@ export class DirectionalLight extends Light {
             color: values.color ?? [1, 1, 1, 1],
             cones: [0, 0, 0, 0],
             axis: [0, 0, 0, 0],
-            source: Light.source(values.angularRadius ?? 0, 0, LIGHT_SHAPE.disc, values.visible),
+            source,
         };
         this.shadowMap = castShadow ? new ShadowMap(values.shadow) : undefined;
         if (this.shadowMap !== undefined) this.add(this.shadowMap);

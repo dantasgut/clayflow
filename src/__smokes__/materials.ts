@@ -2456,6 +2456,8 @@ async function galleryShot(
         app.world.insert(
             new DirectionalLight({
                 direction: [...GALLERY_RIM.map((c) => -c), 0],
+                // A luz de estúdio (`local`): não é um astro — o ar do céu não a atenua nem ela ilumina o céu (spec 042).
+                local: true,
                 intensity: backlit ? 5 : (family.rim ?? 1.2),
                 ...(backlit ? { castShadow: true } : {}),
             }),
@@ -2788,6 +2790,8 @@ async function reliefShot(width: number, height: number): Promise<ReliefShot> {
         );
     const key = new DirectionalLight({
         direction: [...RELIEF_KEY.map((c) => -c), 0],
+        // A luz de estúdio (`local`): não é um astro — o ar do céu não a atenua nem ela ilumina o céu (spec 042).
+        local: true,
         intensity: 4,
         castShadow: true,
     });
@@ -2912,7 +2916,11 @@ async function reliefShot(width: number, height: number): Promise<ReliefShot> {
     // A mesma vista com a luz rasante sem sombra (trocada por outra igual que não projeta): o que muda é a sombra.
     app.world.remove(key);
     app.world.insert(
-        new DirectionalLight({ direction: [...RELIEF_KEY.map((c) => -c), 0], intensity: 4 }),
+        new DirectionalLight({
+            direction: [...RELIEF_KEY.map((c) => -c), 0],
+            local: true,
+            intensity: 4,
+        }),
     );
     const nearUnshadowed = await renderHdr(app, 60, 1500);
     disposeApp(app, canvas);
@@ -2951,13 +2959,15 @@ async function galleryRelief(width: number, height: number): Promise<void> {
                 const a = ((5 + (45 * k) / 79) * Math.PI) / 180;
                 const dx = (side === 0 ? -1 : 1) * Math.cos(a);
                 const dy = -Math.sin(a);
-                const inside = chroma(cx + 0.88 * rp * dx, cy + 0.88 * rp * dy);
-                const outside = chroma(cx + 1.14 * rp * dx, cy + 1.14 * rp * dy);
+                // A madeira e o chão a 7 % do raio do contorno, de cada lado: perto dele, a sombra de outra peça que
+                // cruza o chão atrás da esfera não entra na comparação (a 14 % entrava e mexia o limiar).
+                const inside = chroma(cx + 0.93 * rp * dx, cy + 0.93 * rp * dy);
+                const outside = chroma(cx + 1.07 * rp * dx, cy + 1.07 * rp * dy);
                 if (!(inside - outside > 0.05)) continue;
                 const mid = (inside + outside) / 2;
                 // De fora para dentro, em passos de um quarto de pixel: o primeiro ponto com a cor da madeira.
                 let prev = outside;
-                for (let r = 1.14 * rp; r > 0.88 * rp; r -= 0.25) {
+                for (let r = 1.07 * rp; r > 0.93 * rp; r -= 0.25) {
                     const v = chroma(cx + r * dx, cy + r * dy);
                     if (v >= mid) {
                         radii[side]!.push(r + (0.25 * (v - mid)) / Math.max(v - prev, 1e-6));
@@ -3636,6 +3646,8 @@ async function galleryDisplaced(
     app.world.insert(
         new DirectionalLight({
             direction: [...(frame.key ?? RELIEF_KEY).map((c) => -c), 0],
+            // A luz de estúdio (`local`): não é um astro — o ar do céu não a atenua nem ela ilumina o céu (spec 042).
+            local: true,
             intensity: 3.5,
             castShadow: true,
         }),
@@ -3932,6 +3944,8 @@ async function galleryRoofs(width: number, height: number): Promise<void> {
     app.world.insert(
         new DirectionalLight({
             direction: [...key.map((c) => -c), 0],
+            // A luz de estúdio (`local`): não é um astro — o ar do céu não a atenua nem ela ilumina o céu (spec 042).
+            local: true,
             intensity: 6,
             castShadow: true,
         }),
@@ -4284,6 +4298,8 @@ async function clothShot(width: number, height: number): Promise<ClothShot> {
     app.world.insert(
         new DirectionalLight({
             direction: [...GALLERY_RIM.map((c) => -c), 0],
+            // A luz de estúdio (`local`): não é um astro — o ar do céu não a atenua nem ela ilumina o céu (spec 042).
+            local: true,
             intensity: 3.5,
             castShadow: true,
         }),
