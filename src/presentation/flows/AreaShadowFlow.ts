@@ -27,6 +27,7 @@ import {
     areaShadow,
     areaShadowResources,
     AreaShadowParamsSchema,
+    areaShadowReadSlots,
     areaShadowSlots,
 } from '../../elements/lighting/areaShadow/shaders';
 import { lightStateSlot } from '../../elements/scene/lightState/shaders';
@@ -43,6 +44,10 @@ export interface AreaShadowSlots extends SlotMap {
     readonly areaShadowAccumulated: ChannelSlot<true>;
     readonly areaShadowAccumulatedB: ChannelSlot<true>;
     readonly areaShadowHistory: ChannelSlot<true>;
+    /** O ponto e a fração filtrada (canais temporais): a fatia do quadro, que o desenho seguinte lê como anterior. */
+    readonly areaShadowPoint: ChannelSlot<true>;
+    readonly areaShadowOutput: ChannelSlot<true>;
+    readonly areaShadowOutputB: ChannelSlot<true>;
     /** O estado das fontes da cena (spec 042): a mudança de cada luz, lida na média temporal. */
     readonly lightState: ChannelSlot<false>;
     /** A profundidade da cena deste quadro. */
@@ -132,6 +137,7 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
                 descriptors: AREA_SHADOW_TARGETS,
             }),
             ...areaShadowSlots,
+            ...areaShadowReadSlots,
             ...lightStateSlot,
             // A profundidade dos opacos e dos sprites, antes de o vidro ser composto por cima.
             sceneDepth: slot.texture(FrameTargets.schema, 'depth', {
@@ -229,6 +235,10 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
         bound.slots.areaShadowHistory?.written();
         run('AreaShadowFlow.atrous_a', atrousA);
         run('AreaShadowFlow.atrous_b', atrousB);
+        // O que o desenho e a névoa do quadro seguinte leem como a fatia anterior.
+        bound.slots.areaShadowPoint?.written();
+        bound.slots.areaShadowOutput?.written();
+        bound.slots.areaShadowOutputB?.written();
     }
 
     /**
@@ -261,18 +271,13 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
             this.resources.ensureAllocated(shadow, id);
         const view = (r: Resource, id: string): BindingSource | undefined =>
             this.resources.textureViewOf(r, id);
-        const [traced, point, work, output, tracedB, workB, outputB] = AREA_SHADOW_TARGETS.map(
-            (id) => view(shadow, id),
-        );
+        const [traced, work, tracedB, workB] = AREA_SHADOW_TARGETS.map((id) => view(shadow, id));
         const params = this.resources.bufferOf(this.work, PARAMS);
         if (
             traced === undefined
-            || point === undefined
             || work === undefined
-            || output === undefined
             || tracedB === undefined
             || workB === undefined
-            || outputB === undefined
             || params === undefined
         ) {
             // Os alvos ainda por alocar: tenta de novo no próximo quadro.
@@ -284,6 +289,9 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
             s.areaShadowAccumulated === undefined
             || s.areaShadowAccumulatedB === undefined
             || s.areaShadowHistory === undefined
+            || s.areaShadowPoint === undefined
+            || s.areaShadowOutput === undefined
+            || s.areaShadowOutputB === undefined
             || size === undefined
         ) {
             this.setupDirty = true;
@@ -307,35 +315,20 @@ export class AreaShadowFlow extends Flow<AreaShadowSlots, 'idle'> {
             }),
         );
         const multisampled = (depth.texture.sampleCount ?? 1) > 1;
-        const sources = [
-            depth.view,
-            params,
-            traced,
-            point,
-            work,
-            output,
-            tracedB,
-            workB,
-            outputB,
-            multisampled,
-        ];
+        const sources = [depth.view, params, traced, work, tracedB, workB, multisampled];
         if (sources.some((v, k) => v !== this.bound[k])) {
             c.bind(
                 new Map<WgslResource, BindingSource>([
                     [multisampled ? R.depthMs : R.depth, depth.view],
                     [R.params, params as BindingSource],
                     [R.tracedOut, traced],
-                    [R.pointOut, point],
                     [R.traced, traced],
-                    [R.point, point],
                     [R.workOut, work],
                     [R.work, work],
-                    [R.outputOut, output],
                     [R.tracedOutB, tracedB],
                     [R.tracedB, tracedB],
                     [R.workOutB, workB],
                     [R.workB, workB],
-                    [R.outputOutB, outputB],
                 ]),
             );
             this.bound = sources;

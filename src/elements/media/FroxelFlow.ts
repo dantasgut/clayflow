@@ -1,4 +1,4 @@
-import { AreaShadow } from '../lighting/areaShadow/AreaShadow';
+import { areaShadowReadSlots } from '../lighting/areaShadow/shaders';
 import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/flows/FlowBinding';
 import type {
@@ -65,6 +65,10 @@ export interface FroxelSlots extends SlotMap {
     readonly sky: SingletonSlot<true>;
     /** O alcance da câmera (spec 041, R21): a decisão do meio contínuo, escrita no fim do quadro anterior. */
     readonly froxelReach: ChannelSlot<false>;
+    /** A sombra de área do quadro anterior (canais temporais): ela é traçada depois da névoa. */
+    readonly areaShadowPoint: ChannelSlot<true>;
+    readonly areaShadowOutput: ChannelSlot<true>;
+    readonly areaShadowOutputB: ChannelSlot<true>;
 }
 
 const slots: FroxelSlots = {
@@ -78,6 +82,7 @@ const slots: FroxelSlots = {
     sky: slot.singleton(Sky.schema, { optional: true }),
     ...froxelHistorySlot,
     ...froxelReachSlot,
+    ...areaShadowReadSlots,
     ...froxelFrameSlot,
 };
 
@@ -133,10 +138,6 @@ export class FroxelFlow extends Flow<FroxelSlots, 'idle'> {
         use.descriptor(Froxels.schema, 'params'),
         // Só aloca: o rascunho do alcance é do estágio que o reduz, no fim do quadro.
         use.descriptor(Froxels.schema, 'reachMax', { previous: true }),
-        // A sombra de área é traçada depois da névoa: ela lê a do quadro anterior (sem série).
-        use.descriptor(AreaShadow.schema, 'output', { previous: true }),
-        use.descriptor(AreaShadow.schema, 'output_b', { previous: true }),
-        use.descriptor(AreaShadow.schema, 'point', { previous: true }),
     ];
     readonly slots = slots;
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
