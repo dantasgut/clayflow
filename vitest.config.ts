@@ -16,6 +16,9 @@ export default defineConfig({
     test: {
         environment: 'happy-dom',
         globals: false,
+        // O prazo de um teste: os das referências em precisão dupla e os que montam o motor inteiro levam de 5 a 8 s na
+        // máquina da verificação automática com a cobertura ligada (2 a 4 s aqui); 5 s, o padrão, reprovava sem defeito.
+        testTimeout: 30_000,
         setupFiles: ['src/__tests__/setup.ts'],
         include: ['src/**/__tests__/**/*.test.ts', 'bench/**/__tests__/**/*.test.ts'],
         exclude: ['src/legacy/**', 'src/**/__tests__/browser/**'],
