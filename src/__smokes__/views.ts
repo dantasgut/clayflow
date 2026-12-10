@@ -14,6 +14,7 @@ import {
     createScene,
     DirectionalLight,
     FogVolume,
+    GlobalIllumination,
     nodes,
     OffscreenRenderTarget,
     PlaneGeometry,
@@ -32,7 +33,7 @@ import { materialGraph } from './support/materialScenes';
 const MAIN = { width: 256, height: 192 };
 const SECOND = { width: 192, height: 128 };
 /** Quadros antes da leitura: a compilação, as páginas da sombra virtual e o histórico do antisserrilhado. */
-const FRAMES = 24;
+const FRAMES = Number(new URLSearchParams(location.search).get('frames') ?? 24);
 
 const failures: string[] = [];
 const engineErrors: string[] = [];
@@ -70,7 +71,7 @@ function cameraAt(eye: Vec3, size: { width: number; height: number }): Camera {
 }
 
 /** O que a cena tem além do chão, dos corpos e da luz: a névoa, o céu, uma esfera de vidro. */
-type Feature = 'fog' | 'sky' | 'glass';
+type Feature = 'fog' | 'sky' | 'glass' | 'gi';
 
 /** O conteúdo da cena (sem câmera): o chão, três corpos e uma luz direcional com sombra, mais o pedido em `features`. */
 function content(app: Application, features: readonly Feature[] = []): void {
@@ -82,6 +83,7 @@ function content(app: Application, features: readonly Feature[] = []): void {
     });
     app.world.insert(sun);
     if (features.includes('sky')) app.world.insert(new Sky({ sun, sunDisk: false }));
+    if (features.includes('gi')) app.world.insert(new GlobalIllumination({ quality: 'medium' }));
     if (features.includes('fog'))
         app.world.insert(
             new FogVolume({
@@ -357,6 +359,11 @@ const CASES: Record<string, () => Promise<void>> = {
     fog: () => compareViews('fog', 'temporal', ['fog'], STRICT),
     sky: () => compareViews('sky', 'temporal', ['sky'], STRICT),
     glass: () => compareViews('glass', 'temporal', ['glass'], STRICT),
+    // A luz rebatida: a segunda vista difere da cena só com ela em 0,3/255 na média e em 0,7 % dos pixels além de
+    // 8/255, junto aos contatos, e a diferença não some com mais quadros (medido com 24 e com 120, 2026-12-09) — o
+    // referencial da segunda vista é o da câmera principal, e as contas das sondas partem de outra origem. A causa
+    // exata não foi isolada; o limite daqui é o dobro do medido.
+    gi: () => compareViews('gi', 'temporal', ['gi'], { mean: 1, beyond: 0.015 }),
 };
 
 async function main(): Promise<void> {

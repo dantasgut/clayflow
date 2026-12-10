@@ -35,9 +35,10 @@ fn gi_frame_corner(center: vec3i, cell: vec3i, c: u32, half: vec3f, spacing: f32
     return vec4f(vec3f((center >> k) - (cell >> k)) - half, spacing * exp2(f32(c)));
 }
 
-// O registro do quadro com as cascatas em volta da câmera em `(eye_block, eye_local)` (o centro da autoria tem a vez, se
-// dado).
-fn gi_frame_write(eye_block: vec3i, eye_local: vec3f) {
+// O registro do quadro no referencial com a origem em `(eye_block, eye_local)` e as cascatas em volta do ponto `at`
+// dele — a câmera da vista: 0 na câmera ativa, a posição dela no referencial nas outras (spec 044, US6); o centro da
+// autoria tem a vez, se dado.
+fn gi_frame_write(eye_block: vec3i, eye_local: vec3f, at: vec3f) {
     var g = gi_inputs;
     let spacing = g.cascade0.w;
     let cache_size = select(1.0, g.cacheSize.x, g.cacheSize.x > 0.0);
@@ -56,7 +57,8 @@ fn gi_frame_write(eye_block: vec3i, eye_local: vec3f) {
         cache_cell[a] = k.index;
         cache_offset[a] = k.rest;
         // O centro da autoria vem da cena em f32 absoluto.
-        center[a] = select(c.index, wi_cell(wi_fixed(g.cascade0[a], WI_FRAC), spacing).index, g.extra.y != 0.0);
+        let around = wi_cell(wi_add(p, wi_fixed(at[a], WI_FRAC)), spacing).index;
+        center[a] = select(around, wi_cell(wi_fixed(g.cascade0[a], WI_FRAC), spacing).index, g.extra.y != 0.0);
     }
     g.cell = vec4i(cell, 0);
     g.cellOffset = vec4f(offset, 0.0);

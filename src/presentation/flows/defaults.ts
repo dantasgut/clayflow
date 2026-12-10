@@ -587,6 +587,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const probeRegistration = flows.register((ctx) => new ProbeFlow(ctx), {
         type: 'globalIllumination',
         phase: 'shadow',
+        perView: true,
     });
     // Cáusticas (spec 034, T067c): os fótons pela estrutura de raios e pela superfície da água.
     const causticsRegistration = flows.register((ctx) => new CausticsFlow(ctx), {

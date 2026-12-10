@@ -1,7 +1,8 @@
+import { declareViewScope } from '../../scene/flows/frameAccess';
 import { Entity } from '../../scene/contracts/Entity';
 import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { Resource } from '../../scene/contracts/Resource';
-import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
+import { viewScoped, type GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import type { SceneContribution } from '../../scene/shaders/WgslPoint';
 import {
@@ -292,6 +293,11 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
     /** Parâmetros (uniform). */
     static readonly schema = GlobalIlluminationSchema;
 
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(GlobalIlluminationSchema.name);
+    }
+
     state: ResourceState = ResourceState.Uninitialized;
     /**
      * Os valores fixados pela autoria (na construção; os da qualidade, todos por `quality`): o perfil do `Renderer` não
@@ -405,7 +411,9 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
                 access: 'write-only',
             },
         });
-        return [
+        // Tudo da luz rebatida é de cada vista (spec 044, US6): as cascatas das sondas seguem a câmera, e as sondas de
+        // tela e o histórico delas são dela.
+        return viewScoped([
             { id: 'params', role: 'uniform', schema: GlobalIllumination.schema },
             {
                 id: 'probes',
@@ -475,7 +483,7 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
                     addressModeV: 'clamp-to-edge',
                 },
             },
-        ];
+        ]);
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {
