@@ -222,6 +222,20 @@ export function buildFrameGraph(
                 }
             }
         }
+        // O mesmo estágio em duas vistas (spec 044, US6) escrevendo um dado da cena — os pedidos que as vistas juntam (as
+        // páginas da sombra, as texturas virtuais): a da vista principal antes, as outras pela chave.
+        for (const a of writers) {
+            for (const b of writers) {
+                if (a === b || a.node.type !== b.node.type || a.node.bodyType !== b.node.bodyType)
+                    continue;
+                const first =
+                    a.node.view === undefined
+                    || (b.node.view !== undefined && a.node.view < b.node.view);
+                if (!first || a.node.view === b.node.view) continue;
+                link(a.node, b.node, datum);
+                before.get(b.node)?.add(a.node);
+            }
+        }
         // O fecho transitivo: quem vem antes de quem, entre os escritores deste dado.
         const reaches = (from: FrameNode, to: FrameNode, guard = new Set<FrameNode>()): boolean => {
             if (guard.has(to)) return false;

@@ -611,6 +611,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const forwardRegistration = flows.register((ctx) => new ForwardFlow(ctx, { output: 'scene' }), {
         type: 'forward',
         phase: 'forward',
+        perView: true,
     });
     // Corpos de partículas em sprites.
     const particleRegistration = flows.register((ctx) => new ParticleFlow(ctx), {
@@ -683,6 +684,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const postRegistration = flows.register((ctx) => new PostFlow(ctx), {
         type: 'post',
         phase: 'post',
+        perView: true,
     });
     const debugRegistration = flows.register((ctx) => new DebugFlow(ctx), {
         type: 'debug',

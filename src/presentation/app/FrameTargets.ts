@@ -1,3 +1,4 @@
+import { declareViewScope } from '../../scene/flows/frameAccess';
 import { Entity } from '../../scene/contracts/Entity';
 import { ResourceState } from '../../scene/contracts/ResourceState';
 import type { Resource } from '../../scene/contracts/Resource';
@@ -58,6 +59,11 @@ export const OVERFLOW_UNIT = 65536;
 export class FrameTargets extends Entity<FrameTargetsData> implements Resource {
     /** Identidade dos alvos na cena (o World indexa pelo schema da classe); sem dados de GPU próprios. */
     static readonly schema = new StructSchema('FrameTargets', { _unused: FieldType.u32 });
+
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(FrameTargets.schema.name);
+    }
 
     state: ResourceState = ResourceState.Uninitialized;
     /** Amostras por pixel (1 = sem MSAA). */

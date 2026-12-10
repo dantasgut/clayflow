@@ -45,7 +45,14 @@ describe('TemporalFilter (spec 034, T044a)', () => {
     });
 
     it('descritores: parâmetros e os alvos do filtro (storage, do tamanho do canvas, sob demanda)', () => {
-        const byId = new Map(new TemporalFilter().getDescriptors().map((d) => [d.id, d]));
+        // Todos de cada vista do quadro (spec 044, US6): a marca é conferida e sai antes da comparação da forma.
+        const byId = new Map(
+            new TemporalFilter().getDescriptors().map((d) => {
+                expect(d.scope).toBe('view');
+                const { scope: _scope, ...rest } = d;
+                return [d.id, rest];
+            }),
+        );
         expect(byId.get('params')).toEqual({
             id: 'params',
             role: 'uniform',

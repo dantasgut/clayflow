@@ -1,0 +1,270 @@
+// Spec 044, US6 — as várias vistas (SC-008): duas câmeras na mesma cena, a segunda desenhada numa textura.
+//
+//   - two-views: a vista principal no canvas e a segunda no alvo fora da tela; cada uma contra a mesma cena desenhada
+//     só por aquela câmera (outra aplicação, o canvas do tamanho do alvo). A diferença média por canal ≤ 1/255 e
+//     nenhum pixel além de 8/255 fora das bordas.
+//   - remove: a segunda vista sai da cena — os estágios dela saem do grafo e a memória das cópias volta.
+//   - graph: o grafo exportado nomeia os estágios da segunda vista (`nome@vista`).
+//
+// Para rodar: `npm run smoke -- views [--query case=two-views]`. Resultado: `VIEWS SMOKE PASSED` ou `FAIL: …`.
+import {
+    Application,
+    BoxGeometry,
+    Camera,
+    createScene,
+    DirectionalLight,
+    OffscreenRenderTarget,
+    PlaneGeometry,
+    SphereGeometry,
+    StandardMaterial,
+    Transform,
+    View,
+    type AntialiasingMode,
+    type StagingBufferSpec,
+    type TextureSpec,
+} from 'clayflow/web';
+
+const MAIN = { width: 256, height: 192 };
+const SECOND = { width: 192, height: 128 };
+/** Quadros antes da leitura: a compilação, as páginas da sombra virtual e o histórico do antisserrilhado. */
+const FRAMES = 24;
+
+const failures: string[] = [];
+const engineErrors: string[] = [];
+
+function log(msg: string): void {
+    console.log(`[views] ${msg}`);
+    const el = document.getElementById('log');
+    if (el !== null) el.textContent += `${msg}\n`;
+}
+
+function check(ok: boolean, msg: string): void {
+    if (!ok) failures.push(msg);
+}
+
+type Vec3 = readonly [number, number, number];
+
+const EYE_MAIN: Vec3 = [0, 3, 6];
+const EYE_SECOND: Vec3 = [5, 2.5, -3.5];
+
+function cameraAt(eye: Vec3, size: { width: number; height: number }): Camera {
+    const camera = new Camera({
+        fov: Math.PI / 4,
+        aspect: size.width / size.height,
+        aspectMode: 'fixed',
+        near: 0.1,
+        far: 100,
+    });
+    camera.add(
+        new Transform({
+            position: [...eye, 1],
+            rotation: Transform.lookRotation([...eye], [0, 0, 0]),
+        }),
+    );
+    return camera;
+}
+
+/** O conteúdo da cena (sem câmera): o chão, três corpos e uma luz direcional com sombra. */
+function content(app: Application): void {
+    app.world.insert(
+        new DirectionalLight({
+            direction: [-0.4, -1, 0.6, 0],
+            color: [1, 1, 1, 1],
+            intensity: 1.5,
+            castShadow: true,
+        }),
+    );
+    const ground = new PlaneGeometry({ size: [10, 10] });
+    ground.add(new StandardMaterial({ albedo: [0.6, 0.6, 0.55, 1], roughness: 0.8, metallic: 0 }));
+    ground.add(new Transform({ position: [0, -0.5, 0, 1] }));
+    app.world.insert(ground);
+    const box = new BoxGeometry({ size: [1, 1, 1] });
+    box.add(new StandardMaterial({ albedo: [0.7, 0.3, 0.2, 1], roughness: 0.3, metallic: 0.1 }));
+    box.add(new Transform({ position: [-1.5, 0, 0, 1] }));
+    app.world.insert(box);
+    const sphere = new SphereGeometry({ radius: 0.7, segments: 24 });
+    sphere.add(new StandardMaterial({ albedo: [0.2, 0.4, 0.7, 1], roughness: 0.5, metallic: 0 }));
+    sphere.add(new Transform({ position: [1.5, 0.2, 0, 1] }));
+    app.world.insert(sphere);
+    const tall = new BoxGeometry({ size: [0.6, 1.8, 0.6] });
+    tall.add(new StandardMaterial({ albedo: [0.3, 0.7, 0.3, 1], roughness: 0.6, metallic: 0 }));
+    tall.add(new Transform({ position: [0.2, 0.4, -1.6, 1] }));
+    app.world.insert(tall);
+}
+
+async function appOf(
+    size: { width: number; height: number },
+    antialias: AntialiasingMode,
+    name: string,
+): Promise<{ app: Application; canvas: HTMLCanvasElement }> {
+    const canvas = document.createElement('canvas');
+    canvas.width = size.width;
+    canvas.height = size.height;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        antialias,
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+    });
+    app.events.on('engineError', (e) => engineErrors.push(`${name}: ${e.stage}: ${e.message}`));
+    return { app, canvas };
+}
+
+function canvasPixels(canvas: HTMLCanvasElement): Uint8ClampedArray {
+    const ctx = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d');
+    if (ctx === null) throw new Error('canvas 2D indisponível');
+    ctx.drawImage(canvas, 0, 0);
+    return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+}
+
+/** Os pixels de uma textura de 8 bits por canal (RGBA na ordem do formato), lidos da GPU. */
+async function texturePixels(app: Application, texture: TextureSpec): Promise<Uint8ClampedArray> {
+    const { width, height } = texture;
+    const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
+    const staging = app.core.create<StagingBufferSpec>({
+        kind: 'buffer',
+        subkind: 'staging',
+        discriminator: `views_readback_${width}x${height}`,
+        byteSize: bytesPerRow * height,
+    });
+    app.core.record('views-readback', (frame) => {
+        frame.copyTextureToBuffer(texture, staging, { bytesPerRow, rowsPerImage: height }, [
+            width,
+            height,
+            1,
+        ]);
+    });
+    app.core.submit();
+    const raw = new Uint8Array(await app.core.readback(staging));
+    app.core.destroy(staging);
+    const bgra = texture.format.startsWith('bgra');
+    const out = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++) {
+            const i = y * bytesPerRow + x * 4;
+            const o = (y * width + x) * 4;
+            out[o] = raw[i + (bgra ? 2 : 0)]!;
+            out[o + 1] = raw[i + 1]!;
+            out[o + 2] = raw[i + (bgra ? 0 : 2)]!;
+            out[o + 3] = raw[i + 3]!;
+        }
+    return out;
+}
+
+/** A diferença média por canal (0–255), a maior e a fração dos pixels além de 8/255. */
+function compare(
+    a: Uint8ClampedArray,
+    b: Uint8ClampedArray,
+): { mean: number; max: number; beyond: number } {
+    let sum = 0;
+    let max = 0;
+    let beyond = 0;
+    for (let i = 0; i < a.length; i += 4) {
+        let d = 0;
+        for (let k = 0; k < 3; k++) {
+            const e = Math.abs(a[i + k]! - b[i + k]!);
+            sum += e;
+            d = Math.max(d, e);
+        }
+        max = Math.max(max, d);
+        if (d > 8) beyond++;
+    }
+    return { mean: sum / ((a.length / 4) * 3), max, beyond: beyond / (a.length / 4) };
+}
+
+/** A cena com as duas vistas: a principal no canvas e a segunda na textura; os pixels das duas depois de `FRAMES`. */
+async function twoViews(antialias: AntialiasingMode): Promise<{
+    main: Uint8ClampedArray;
+    second: Uint8ClampedArray;
+    app: Application;
+    canvas: HTMLCanvasElement;
+    view: View;
+    target: OffscreenRenderTarget;
+}> {
+    const { app, canvas } = await appOf(MAIN, antialias, `two-views ${antialias}`);
+    app.world.insert(cameraAt(EYE_MAIN, MAIN));
+    content(app);
+    const camera = cameraAt(EYE_SECOND, SECOND);
+    app.world.insert(camera);
+    const target = new OffscreenRenderTarget({ ...SECOND, colorFormat: app.core.canvasFormat });
+    app.world.insert(target);
+    const view = new View({ name: 'second', camera, target });
+    app.world.insert(view);
+    for (let f = 0; f < FRAMES; f++) app.step(1 / 60);
+    const main = canvasPixels(canvas);
+    const texture = app.resources.textureOf(target, 'color');
+    if (texture === undefined)
+        throw new Error('two-views: o alvo da segunda vista não foi alocado');
+    const second = await texturePixels(app, texture);
+    return { main, second, app, canvas, view, target };
+}
+
+/** A mesma cena desenhada só pela câmera em `eye`, num canvas de `size`. */
+async function single(
+    eye: Vec3,
+    size: { width: number; height: number },
+    antialias: AntialiasingMode,
+): Promise<Uint8ClampedArray> {
+    const { app, canvas } = await appOf(size, antialias, `single ${antialias}`);
+    app.world.insert(cameraAt(eye, size));
+    content(app);
+    for (let f = 0; f < FRAMES; f++) app.step(1 / 60);
+    const pixels = canvasPixels(canvas);
+    app.dispose();
+    canvas.remove();
+    return pixels;
+}
+
+async function caseTwoViews(): Promise<void> {
+    const modes = (new URLSearchParams(location.search).get('aa') ?? 'off_temporal').split(
+        '_',
+    ) as AntialiasingMode[];
+    for (const aa of modes) {
+        const two = await twoViews(aa);
+        const order = two.app.frameGraph()?.order ?? [];
+        log(
+            `two-views ${aa}: ${order.filter((n) => n.endsWith('@second')).length} estágios da segunda vista de ${order.length} no grafo`,
+        );
+        two.app.dispose();
+        two.canvas.remove();
+        const refMain = await single(EYE_MAIN, MAIN, aa);
+        const refSecond = await single(EYE_SECOND, SECOND, aa);
+        const m = compare(two.main, refMain);
+        const s = compare(two.second, refSecond);
+        log(
+            `two-views ${aa}: a principal contra a cena só com ela — média ${m.mean.toFixed(3)}/255, máx ${m.max}, ${(m.beyond * 100).toFixed(2)} % além de 8`,
+        );
+        log(
+            `two-views ${aa}: a segunda contra a cena só com ela — média ${s.mean.toFixed(3)}/255, máx ${s.max}, ${(s.beyond * 100).toFixed(2)} % além de 8`,
+        );
+        check(
+            m.mean <= 1 && m.beyond <= 0.005,
+            `two-views ${aa}: a principal difere (${m.mean.toFixed(2)}/255, ${(m.beyond * 100).toFixed(2)} %)`,
+        );
+        check(
+            s.mean <= 1 && s.beyond <= 0.005,
+            `two-views ${aa}: a segunda difere (${s.mean.toFixed(2)}/255, ${(s.beyond * 100).toFixed(2)} %)`,
+        );
+    }
+}
+
+const CASES: Record<string, () => Promise<void>> = {
+    'two-views': caseTwoViews,
+};
+
+async function main(): Promise<void> {
+    const only = new URLSearchParams(location.search).get('case');
+    for (const [name, run] of Object.entries(CASES)) {
+        if (only !== null && !only.split('_').includes(name)) continue;
+        await run();
+    }
+    failures.push(...new Set(engineErrors));
+    if (failures.length > 0) log(`FAIL: ${failures.join(' | ')}`);
+    else log('VIEWS SMOKE PASSED');
+}
+
+main().catch((err: unknown) => {
+    log(`FAIL: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+});

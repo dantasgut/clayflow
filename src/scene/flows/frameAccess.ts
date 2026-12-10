@@ -66,6 +66,28 @@ export function poolDatum(poolKey: string): FrameDatum {
     return `pool:${poolKey}`;
 }
 
+/** Os schemas cujos descritores individuais são todos de cada vista, e os dados de cada vista dos demais. */
+const VIEW_SCHEMAS = new Set<string>();
+const VIEW_DATA = new Set<FrameDatum>();
+
+/**
+ * Declara, uma vez por classe de Resource (spec 044, US6), o que dela é de cada vista do quadro: sem `descIds`, todos
+ * os descritores individuais; com eles, só esses. É o que dá nome por vista ao dado no grafo do quadro (`dado@vista`)
+ * também quando o Resource ainda não está na cena e um estágio já declara que o escreve. A alocação segue a marca do
+ * descritor (`scope: 'view'`).
+ */
+export function declareViewScope(schemaName: string, descIds?: readonly string[]): void {
+    if (descIds === undefined) VIEW_SCHEMAS.add(schemaName);
+    else for (const id of descIds) VIEW_DATA.add(descriptorDatum(schemaName, id));
+}
+
+/** O dado foi declarado como de cada vista (`declareViewScope`)? */
+export function declaredViewScope(datum: FrameDatum): boolean {
+    if (VIEW_DATA.has(datum)) return true;
+    const dot = datum.indexOf('.');
+    return dot > 0 && datum.startsWith('desc:') && VIEW_SCHEMAS.has(datum.slice(5, dot));
+}
+
 /** A chave do dado do descritor `descId` de um Resource de `schemaName`. */
 export function descriptorDatum(schemaName: string, descId: string): FrameDatum {
     return `desc:${schemaName}.${descId}`;

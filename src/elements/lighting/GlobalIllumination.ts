@@ -393,9 +393,11 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
                 textureShape: { format, width, height, access: 'write-only' },
             };
         };
+        // Os alvos do tamanho da tela são de cada vista (spec 044, US6).
         const screen = (id: string, format: GPUTextureFormat): GPUDescriptor => ({
             id,
             role: 'storage-texture',
+            scope: 'view',
             textureShape: {
                 format,
                 sizeFromCanvas: true,

@@ -91,6 +91,8 @@ export interface FlowResourceHost extends ResourceDirectory, InstanceListHost {
     isViewScoped?(datum: FrameDatum): boolean;
     /** O mundo como uma vista o consulta: o primeiro Resource de um schema que ela declara como seu é o dela. */
     worldOf?(view: string): World;
+    /** O Resource de trabalho de um estágio de uma vista: os dados dele são dessa instância. */
+    noteViewWork?(work: Resource): void;
 }
 
 /** O que o runtime de um Flow usa da cena. */
@@ -218,6 +220,7 @@ export class FlowRuntime {
             if (decl.kind !== 'work') continue;
             const resource = decl.create();
             this.works.set(name, resource);
+            if (options.view !== undefined) host.resources.noteViewWork?.(resource);
             host.world.insert(resource as unknown as Entity);
         }
         for (const [name, decl] of Object.entries(flow.slots)) {

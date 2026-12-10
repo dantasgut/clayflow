@@ -43,7 +43,12 @@ import type { Flow } from '../flows/Flow';
 import { RECORD_NONE, type EntityRecordDeclaration, type ResourceType } from '../flows/slots';
 import type { FlowAllocator, RegisterOptions } from '../flows/FlowRegistry';
 import type { DirectoryAccess } from '../flows/FlowDirectoryView';
-import { resourceDatum, type FrameAccess, type FrameDatum } from '../flows/frameAccess';
+import {
+    declaredViewScope,
+    resourceDatum,
+    type FrameAccess,
+    type FrameDatum,
+} from '../flows/frameAccess';
 import { FlowWork } from '../flows/FlowWork';
 import { FlowBinder } from './flowBinding/FlowBinder';
 import type { FlowResourceHost } from './flowBinding/FlowRuntime';
@@ -2832,8 +2837,25 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     }
 
     isViewScoped(datum: FrameDatum): boolean {
-        return this.viewScopedData.has(datum);
+        // O canvas de uma vista é o alvo dela; o trabalho de um estágio (`slot.work`) é de cada instância.
+        if (datum.startsWith('desc:canvas.') || datum.startsWith('work:')) return true;
+        if (this.viewScopedData.has(datum) || declaredViewScope(datum)) return true;
+        const dot = datum.indexOf('.');
+        return (
+            dot > 0 && datum.startsWith('desc:') && this.viewWorkSchemas.has(datum.slice(5, dot))
+        );
     }
+
+    /** O Resource de trabalho de um estágio de uma vista: os dados dele levam o nome da vista no grafo. */
+    noteViewWork(work: Resource): void {
+        // O nome da classe (o da família e o próprio schema dela): os dois aparecem nos dados do trabalho.
+        this.viewWorkSchemas.add(resourceDatum(work.constructor, '').slice(5, -1));
+        const own = (work.constructor as { readonly schema?: Schema }).schema?.name;
+        if (own !== undefined) this.viewWorkSchemas.add(own);
+    }
+
+    /** Os schemas cujos dados são todos de cada vista: os Resources de trabalho dos estágios por vista e os alvos. */
+    private readonly viewWorkSchemas = new Set<string>();
 
     /** A declaração da vista `view` (o tamanho do alvo), ou `undefined` se ela não está na cena. */
     viewOf(view: string): ViewDeclaration | undefined {
@@ -2937,6 +2959,10 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         if (descs.length === 0) return;
         for (const desc of descs)
             this.viewScopedData.add(resourceDatum(resource.constructor, desc.id));
+        // O Resource só com descritores de cada vista (os alvos do quadro): a classe inteira é da vista — também o
+        // descritor que um estágio declara e ela não tem agora (as amostras sem MSAA).
+        if (resource.getDescriptors().every((d) => d.scope === 'view'))
+            this.viewWorkSchemas.add(resourceDatum(resource.constructor, '').slice(5, -1));
         const twin = Object.create(resource) as Resource;
         this.twinScope.set(twin, scope);
         this.twinIdentity.set(twin, `${this.identityOf(resource)}@${scope.declaration.key}`);

@@ -1,7 +1,8 @@
+import { declareViewScope } from '../../../scene/flows/frameAccess';
 import { Entity } from '../../../scene/contracts/Entity';
 import { ResourceState } from '../../../scene/contracts/ResourceState';
 import type { Resource } from '../../../scene/contracts/Resource';
-import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
+import { viewScoped, type GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -77,6 +78,11 @@ export class TemporalFilter extends Entity<TemporalFilterData> implements Resour
         { addressSpace: 'uniform' },
     );
 
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(TemporalFilter.schema.name);
+    }
+
     state: ResourceState = ResourceState.Uninitialized;
 
     constructor(values: TemporalFilterValues = {}) {
@@ -143,7 +149,8 @@ export class TemporalFilter extends Entity<TemporalFilterData> implements Resour
             ...target(id, TEMPORAL_FILTER_FORMAT),
             history: { depth: 2, precision },
         });
-        return [
+        // De cada vista (spec 044, US6): as séries e os temporários do tamanho da tela.
+        return viewScoped([
             { id: 'params', role: 'uniform', schema: TemporalFilter.schema },
             series('accumulated'),
             series('accumulatedMoments'),
@@ -151,7 +158,7 @@ export class TemporalFilter extends Entity<TemporalFilterData> implements Resour
             // Temporários (spec 043): o conteúdo não passa do quadro — dividem a memória pela ordem do quadro.
             transient(target('work', format)),
             transient(target('output', format)),
-        ];
+        ]);
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {

@@ -1,7 +1,8 @@
+import { declareViewScope } from '../../../scene/flows/frameAccess';
 import { Entity } from '../../../scene/contracts/Entity';
 import { ResourceState } from '../../../scene/contracts/ResourceState';
 import type { Resource } from '../../../scene/contracts/Resource';
-import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
+import { viewScoped, type GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import type { SceneContribution } from '../../../scene/shaders/WgslPoint';
 import type { Light } from '../../scene/Light';
@@ -38,6 +39,11 @@ export class AreaShadow extends Entity<AreaShadowData> implements Resource {
     /** Parâmetros (uniform `AreaShadow`). */
     static readonly schema = AreaShadowSchema;
 
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(AreaShadow.schema.name);
+    }
+
     state: ResourceState = ResourceState.Uninitialized;
 
     private casting: readonly Light[] = [];
@@ -64,7 +70,8 @@ export class AreaShadow extends Entity<AreaShadowData> implements Resource {
             allocation: 'onDemand',
             textureShape: { format, sizeFromCanvas: true, access: 'write-only', canvasDivisor: 2 },
         });
-        return [
+        // De cada vista (spec 044, US6): os alvos do tamanho da tela e as séries deles.
+        return viewScoped([
             { id: 'params', role: 'uniform', schema: AreaShadow.schema },
             target('traced', AREA_SHADOW_FORMAT),
             target('point', AREA_SHADOW_POINT_FORMAT),
@@ -77,7 +84,7 @@ export class AreaShadow extends Entity<AreaShadowData> implements Resource {
             target('traced_b', AREA_SHADOW_FORMAT),
             target('work_b', AREA_SHADOW_FORMAT),
             target('output_b', AREA_SHADOW_FORMAT),
-        ];
+        ]);
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {

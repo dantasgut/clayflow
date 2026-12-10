@@ -24,6 +24,14 @@ export type GPUDescriptorRole =
     | 'sampler';
 
 /**
+ * Os descritores individuais de `descriptors` marcados como de cada vista (`scope: 'view'`, spec 044); os de pool passam
+ * como estão (um pool é da cena).
+ */
+export function viewScoped(descriptors: readonly GPUDescriptor[]): GPUDescriptor[] {
+    return descriptors.map((d) => (d.storage === 'pool' ? d : { ...d, scope: 'view' as const }));
+}
+
+/**
  * GPUDescriptor declara um binding GPU que um Resource expõe ao
  * ResourceSystem. Comparado com `ResourceSpec` (Camada 1, materializável),
  * o GPUDescriptor é declarativo: schema + role + storage strategy. O

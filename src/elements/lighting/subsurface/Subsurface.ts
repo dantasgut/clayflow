@@ -1,7 +1,8 @@
+import { declareViewScope } from '../../../scene/flows/frameAccess';
 import { Entity } from '../../../scene/contracts/Entity';
 import { ResourceState } from '../../../scene/contracts/ResourceState';
 import type { Resource } from '../../../scene/contracts/Resource';
-import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
+import { viewScoped, type GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -62,6 +63,11 @@ export class Subsurface extends Entity<SubsurfaceData> implements Resource {
         samples: FieldType.u32,
     });
 
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(Subsurface.schema.name);
+    }
+
     state: ResourceState = ResourceState.Uninitialized;
 
     constructor(values: SubsurfaceValues = {}) {
@@ -101,13 +107,14 @@ export class Subsurface extends Entity<SubsurfaceData> implements Resource {
             allocation: 'onDemand',
             textureShape: { format, sizeFromCanvas: true },
         });
-        return [
+        // De cada vista (spec 044, US6): os alvos do tamanho da tela e as séries deles.
+        return viewScoped([
             target('irradiance', SUBSURFACE_IRRADIANCE_FORMAT),
             target('local', SUBSURFACE_IRRADIANCE_FORMAT),
             target('exit', SUBSURFACE_IRRADIANCE_FORMAT),
             target('depth', 'depth32float'),
             target('diffused', SUBSURFACE_IRRADIANCE_FORMAT),
-        ];
+        ]);
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {
