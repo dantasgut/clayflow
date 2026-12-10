@@ -608,3 +608,28 @@ smoke (T057).
 - **A seguir**: os demais estágios por vista (os pedidos de sombra, a névoa, a perspectiva aérea, a refração, as
   sondas de tela, as nuvens, o céu, as partículas), as luzes e os raios pela diferença das câmeras (T053), as
   cascatas e a malha (T054, T055), o material que lê a textura da vista, a remoção e a memória (T057).
+
+## 2026-12-09 (noite) — fase 9: a segunda vista com sombra, névoa, céu, vidro e luz rebatida
+
+- **T053 feita** (`f15628f0`): o referencial do quadro é o da câmera ativa; a câmera de outra vista fica nele, com a
+  posição dela igual à diferença exata entre as duas câmeras e a vista levando essa translação. As luzes do quadro, as
+  sombras e a estrutura de raios servem às duas vistas sem mudar cada leitor. As matrizes ganharam `shift` (a
+  translação do referencial em relação ao de `block`/`origin`): três lugares usavam a posição da câmera com esse
+  sentido (o deslocamento ao absoluto, o das nuvens e o centro dos volumes de névoa). A câmera ganhou `targetSize` (o
+  pixel do alvo da vista, para a amostra dentro do pixel). **Limite**: a exatidão da segunda vista cai com a distância
+  entre as câmeras (as posições dela são relativas à principal): ~0,06 mm a 1 km, ~6 mm a 100 km.
+- **Por vista agora**: os alvos, a refração, a subsuperfície, a sombra de área, o filtro temporal, o antisserrilhado, a
+  névoa inteira, o céu no que depende da câmera, a luz rebatida inteira (as cascatas em volta da câmera da vista).
+  Estágios por vista: 17 (o desenho, as partículas, os pedidos de sombra, a sombra de área, os cinco da refração, a
+  névoa e o alcance, o céu e a perspectiva aérea, a composição, o excesso e a máscara do céu, a luz rebatida, o pós).
+- **Regra nova na C2**: um descritor sob demanda alocado marca os estágios para religar (o estágio de outra vista
+  podia preparar o pipeline antes de o dono da cópia pedi-la).
+- **Medido** (`views`, a segunda vista contra a cena só com ela, modo temporal): sem nada 0,009/255; névoa 0,004;
+  céu 0,014; vidro 0,046; luz rebatida 0,30–0,44 (0,7 % dos pixels além de 8/255, junto aos contatos; não some com
+  mais quadros; causa não isolada — o limite desse caso é 1,5 %). A principal: idêntica ou a menos de 0,07/255.
+- **Uma vista (regressão)**: `render`, `fog`, `sky`, `farOrigin`, `antialiasing` passam.
+- **Achado**: o caso `caustics` do `globalIllumination` falhava desde a fase 6 (`b0e4c0a9`): o leitor do hash no smoke
+  ficou com o cabeçalho de 12 palavras quando o motor passou a 16. Corrigido no smoke; o motor estava certo.
+- **Falta na fase 9**: as nuvens por vista (com o mapa visto do sol delas), a remoção de uma vista com a memória de
+  volta e o grafo (T057, T060), o material que lê a textura de outra vista (T056), as cascatas e os pedidos de páginas
+  com as vistas longe uma da outra (T054), a malha adaptativa pelo maior detalhe (T055).
