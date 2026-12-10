@@ -158,7 +158,6 @@ export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
             'ambient',
             'sampler',
             'reachMax',
-            'state',
             'dispatch',
             'open',
         ] as const

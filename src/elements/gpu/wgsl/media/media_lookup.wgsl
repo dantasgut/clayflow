@@ -5,7 +5,7 @@
 // Com o meio contínuo na grade (a atmosfera, R21), a transmitância guardada é só a dos volumes; a do meio fica com quem
 // soma o resto dele (a perspectiva aérea do `Sky`).
 // A luz guardada em unidades de `FROXEL_RADIANCE_UNIT` (spec 041, T075).
-// Requer: froxels, cameras, media_common, froxel_scatter, froxel_sampler, froxel_state, scene_fog_type,
+// Requer: froxels, cameras, media_common, froxel_scatter, froxel_sampler, froxel_open, scene_fog_type,
 // FROXEL_RADIANCE_UNIT.
 
 /**
@@ -39,12 +39,12 @@ fn froxel_tricubic(uvw: vec3f) -> vec4f {
 }
 
 /**
- * A grade vale neste quadro (spec 041, R21): há névoa ou meio contínuo e a decisão do quadro (`froxel_state`, escrita no
- * começo da grade pelo canal do alcance) diz que ela foi integrada — sem isso, nada (a perspectiva aérea do `Sky` soma
+ * A grade vale neste quadro (spec 041, R21): há névoa ou meio contínuo e a decisão do quadro (o texel `(0, grade.y)` de
+ * `froxel_open`, escrito no começo da grade pelo canal do alcance) diz que ela foi integrada — sem isso, nada (a perspectiva aérea do `Sky` soma
  * tudo, como sem os froxels).
  */
 fn froxel_in_use() -> bool {
-    return froxels.depth.w != 0.0 && textureLoad(froxel_state, vec2u(0u), 0).x > 0.5;
+    return froxels.depth.w != 0.0 && textureLoad(froxel_open, vec2u(0u, froxels.grid.y), 0).x > 0.5;
 }
 
 /** O que os froxels guardam entre a câmera ativa e o ponto `p` (mundo). */
