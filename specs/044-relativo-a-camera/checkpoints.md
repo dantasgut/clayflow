@@ -582,3 +582,29 @@ Conferido por leitura (`FlowRegistry`, `FlowRuntime`, `ResourceSystem`, os resol
 Ordem de construção: o Resource `View` e a vista principal (T050); o registro e o escopo (T051); as cópias por
 vista (T052); a câmera de cada vista (T053); o alvo fora da tela (T056); depois as sombras e a malha (T054, T055) e o
 smoke (T057).
+
+## 2026-12-09 — fase 9: o núcleo das vistas e a segunda vista desenhando
+
+- **Feito (T050, parte da T051, T052 e T056)**:
+  - Na Camada 2: o descritor marcado `scope: 'view'` ganha uma cópia por vista (o objeto herda do Resource; as
+    alocações pelo caminho de sempre, com o tamanho do alvo da vista e a série própria); o diretório no escopo da
+    vista devolve a cópia; o registro `perView` tem uma instância por vista, criada no `viewAdded` e descartada no
+    `viewRemoved`; no grafo, o dado de cada vista leva o nome dela (`dado@vista`) e o estágio também (`nome@vista`).
+  - O Resource `View` (a câmera e o alvo) e a vista principal criada pelo motor (`app.defaults.view`); o
+    `OffscreenRenderTarget` passou a ter a textura de cor.
+  - Por vista até aqui: os alvos do quadro, a refração, a subsuperfície, a sombra de área, o filtro temporal, o
+    histórico do antisserrilhado e os alvos de tela da luz rebatida. Estágios por vista: o desenho e o pós.
+- **Regras novas do grafo**: o mesmo estágio em duas vistas escrevendo um dado da cena (os pedidos de páginas, as
+  texturas virtuais) fica em sequência, a principal antes; a classe declara o que é de cada vista
+  (`declareViewScope`), para o nome valer também com o Resource fora da cena.
+- **Achado (T053)**: as matrizes de mundo já são levadas ao referencial da câmera de quem lê (`world_relative`). O
+  que está no referencial da câmera principal é o que os estágios da cena produzem (as luzes do quadro, a estrutura de
+  raios, as cáusticas): a segunda vista precisa da diferença exata entre as câmeras ao lê-los. A fazer.
+- **Medido** (`views`, sem antisserrilhado): com duas vistas, a principal é idêntica à cena só com ela (0/255); a
+  segunda, média 0,51/255, 1,26 % dos pixels além de 8/255 — a sombra ainda é pedida só pela câmera principal.
+  `render` passa (uma vista, igual a antes).
+- **Achado nos portões**: os testes de unidade mostraram três quebras de ontem e de hoje (a constante `NONE` repetida
+  e a conta de bytes no despacho do alcance da névoa; a ordem da sombra e do meio no laço das luzes) — corrigidas.
+- **A seguir**: os demais estágios por vista (os pedidos de sombra, a névoa, a perspectiva aérea, a refração, as
+  sondas de tela, as nuvens, o céu, as partículas), as luzes e os raios pela diferença das câmeras (T053), as
+  cascatas e a malha (T054, T055), o material que lê a textura da vista, a remoção e a memória (T057).
