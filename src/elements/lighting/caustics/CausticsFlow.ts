@@ -1,5 +1,3 @@
-import { Froxels } from '../../media/Froxels';
-import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { BindingSource, BoundFlow, TransitionContext } from '../../../scene/flows/FlowBinding';
 import type {
     ComputePass,
@@ -171,12 +169,6 @@ type EmissionState = 'emit' | 'hold';
  */
 export class CausticsFlow extends Flow<CausticsSlots, EmissionState> {
     readonly type = 'CausticsFlow';
-    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
-    override readonly uses: readonly FrameAccess[] = [
-        // A névoa é gravada depois das cáusticas: os fótons leem a do quadro anterior (sem série).,
-        use.descriptor(Froxels.schema, 'media', { previous: true }),
-        use.descriptor(Froxels.schema, 'frameParams', { previous: true }),
-    ];
     readonly slots: CausticsSlots;
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'emit' as const;

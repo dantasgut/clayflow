@@ -21,7 +21,8 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     'elements/material/pbr/PbrTablesFlow.ts#PbrTablesFlow': 1,
     'elements/material/virtual/VirtualTextureFlow.ts#VirtualTextureFlow': 62,
 
-    'elements/media/FroxelFlow.ts#FroxelFlow': 1,
+    // O laço das cópias das grades de densidade (uma por volume com grade): veio do `FroxelFlow` com os dados da névoa.
+    'elements/media/FroxelFrameFlow.ts#FroxelFrameFlow': 1,
     'elements/particles/DiffuseFlow.ts#DiffuseFlow': 25,
     'elements/particles/EmitterFlow.ts#EmitterFlow': 19,
     'elements/physics/energy/EnergyFlow.ts#EnergyFlow': 1,

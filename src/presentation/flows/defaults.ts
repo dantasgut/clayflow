@@ -50,6 +50,7 @@ import { Froxels } from '../../elements/media/Froxels';
 import { LightState } from '../../elements/scene/LightState';
 import { LightStateFlow } from '../../elements/scene/LightStateFlow';
 import { FroxelFlow } from '../../elements/media/FroxelFlow';
+import { FroxelFrameFlow } from '../../elements/media/FroxelFrameFlow';
 import { EnergyFlow } from '../../elements/physics/energy/EnergyFlow';
 import { SoftEnergyFlow } from '../../elements/physics/energy/SoftEnergyFlow';
 import { SkyFlow } from '../../elements/scene/sky/SkyFlow';
@@ -597,6 +598,13 @@ function createPresentationDefaults(flows: FlowRegistry): {
         type: 'caustics',
         phase: 'shadow',
     });
+    // Os dados da névoa do quadro (os parâmetros e os registros dos volumes), antes de quem os lê: as sondas, as
+    // cáusticas, a luz das nuvens e a grade.
+    const froxelFrameRegistration = flows.register((ctx) => new FroxelFrameFlow(ctx), {
+        type: 'froxelFrame',
+        phase: 'shadow',
+        perView: true,
+    });
     // Névoa (spec 033, R12).
     const froxelRegistration = flows.register((ctx) => new FroxelFlow(ctx), {
         type: 'froxels',
@@ -764,6 +772,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
             lightStateRegistration,
             probeRegistration,
             causticsRegistration,
+            froxelFrameRegistration,
             froxelRegistration,
             forwardRegistration,
             particleRegistration,

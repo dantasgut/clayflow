@@ -260,7 +260,10 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         expect(diagnosis.rejected).toEqual([]);
         // Spec 044: as luzes do quadro (`LightFrame`, a posição no referencial da câmera) são escritas pelo estado das
         // luzes; o céu, o ruído das nuvens e as matrizes de sombra, que rodavam antes dele, passam a rodar depois.
+        // O estágio dos dados da névoa (`FroxelFrameFlow`) não existia na ordem de antes: a dependência dele da câmera
+        // conta aqui.
         expect(diagnosis.fixed).toEqual([
+            'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',
             'LightStateFlow → SkyFlow: pool:LightFrame',

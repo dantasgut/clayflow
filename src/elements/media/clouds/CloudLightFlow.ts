@@ -1,6 +1,4 @@
 import { inCloudFrame } from './cloudFrame';
-import { Froxels } from '../Froxels';
-import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type {
     BindingSource,
     BoundFlow,
@@ -237,12 +235,6 @@ interface LightPlan {
  */
 export class CloudLightFlow extends Flow<CloudLightSlots, 'idle'> {
     readonly type = 'CloudLightFlow';
-    /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
-    override readonly uses: readonly FrameAccess[] = [
-        // A névoa é gravada depois deste estágio: ele lê a grade e os meios do quadro anterior (sem série).,
-        use.descriptor(Froxels.schema, 'frameParams', { previous: true }),
-        use.descriptor(Froxels.schema, 'media', { previous: true }),
-    ];
     readonly slots: CloudLightSlots = {
         cloud: slot.singleton(CloudLayer.schema, {
             access: 'write',
