@@ -12,6 +12,7 @@ import {
     wideInt,
     lcp,
     lcpState,
+    linalg,
     quat,
     sdf,
     surfaceColliderHit,
@@ -27,7 +28,18 @@ import rbContactAccumulateSource from '../../gpu/wgsl/kernels/rb_contact_accumul
 import rbLcpCommitSource from '../../gpu/wgsl/kernels/rb_lcp_commit.wgsl?raw';
 import rbPublishPoseSource from '../../gpu/wgsl/kernels/rb_publish_pose.wgsl?raw';
 import rbBroadphaseSource from '../../gpu/wgsl/kernels/rb_broadphase.wgsl?raw';
-import { atomicAlloc, fixedPoint, hashGridResources, spatialHash } from '../../gpu/compute/shaders';
+import rbJointsSource from '../../gpu/wgsl/kernels/rb_joints.wgsl?raw';
+import rbJointsMainSource from '../../gpu/wgsl/kernels/rb_joints_main.wgsl?raw';
+import rbSpringsMainSource from '../../gpu/wgsl/kernels/rb_springs_main.wgsl?raw';
+import { JointConstraint } from '../constraints/JointConstraint';
+import { SpringConstraint } from '../constraints/SpringConstraint';
+import {
+    atomicAlloc,
+    fixedPoint,
+    hashGridResources,
+    poolLive,
+    spatialHash,
+} from '../../gpu/compute/shaders';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
 import {
     BroadphaseParamsSchema,
@@ -189,6 +201,46 @@ export const rbClock = wgslModule({
     name: 'rb_clock',
     source: rbClockSource,
     requires: [stepClock, R.params],
+});
+
+/** As funções comuns das molas e das juntas (P4). */
+const rbJointCommon = wgslModule({
+    name: 'rb_joints',
+    source: rbJointsSource,
+    requires: [positionBlock, quat, linalg, poolLive, R.params, R.bodies],
+    structs: [LCPSchema, RBSimParamsSchema],
+});
+
+/** As molas entre corpos rígidos (P4): o pool `SpringConstraint` (slot `springs`), uma a uma. */
+export const rbSprings = wgslModule({
+    name: 'rb_springs_main',
+    source: rbSpringsMainSource,
+    requires: [
+        rbJointCommon,
+        stageBuffer(
+            'rb_springs',
+            'read',
+            { schema: SpringConstraint.schema, array: true },
+            { slot: 'springs' },
+        ),
+        stageBuffer('rb_spring_live', 'read', u32s, { slot: 'springs', part: 'live' }),
+    ],
+});
+
+/** As juntas entre corpos rígidos (P4): o pool `JointConstraint` (slot `joints`), uma a uma. */
+export const rbJoints = wgslModule({
+    name: 'rb_joints_main',
+    source: rbJointsMainSource,
+    requires: [
+        rbJointCommon,
+        stageBuffer(
+            'rb_joints_pool',
+            'read',
+            { schema: JointConstraint.schema, array: true },
+            { slot: 'joints' },
+        ),
+        stageBuffer('rb_joint_live', 'read', u32s, { slot: 'joints', part: 'live' }),
+    ],
 });
 
 /** Predição e gravidade por substep. */

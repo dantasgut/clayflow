@@ -1,52 +1,108 @@
-import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
+import type { GPUDescriptor, SlotRef } from '../../../scene/descriptors/GPUDescriptor';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
+import type { RigidBody } from '../bodies/RigidBody';
 import { Constraint } from './Constraint';
+import { conjugate, multiply, poseOf, rotate } from './anchors';
 
-/** Dado de um `JointConstraint` (layout de `JointConstraint.schema`). */
+/** Os tipos de junta: esférica (um ponto em comum), dobradiça (um ponto e um eixo em comum) e fixa (soldada). */
+export type JointKind = 'ball' | 'hinge' | 'fixed';
+
+/** O código de cada tipo no layout (`JointConstraint.schema.kind`; o mesmo do kernel `rb_joints.wgsl`). */
+export const JOINT_KIND = Object.freeze({ ball: 0, hinge: 1, fixed: 2 } as const);
+
+/** Dado de um `JointConstraint` (layout de `JointConstraint.schema`; `bodyA`/`bodyB` resolvidos pela C2). */
 export interface JointConstraintData {
-    /** Primeiro corpo. */
-    bodyA: number;
-    /** Segundo corpo. */
-    bodyB: number;
-    /** Tipo (código numérico do layout). */
+    /** Primeiro corpo (slot resolvido pela C2). */
+    bodyA: SlotRef;
+    /** Segundo corpo (slot resolvido pela C2). */
+    bodyB: SlotRef;
+    /** Tipo (`JOINT_KIND`). */
     kind: number;
-    /** Cor RGBA linear. */
-    color: number;
-    /** Ancoragem no primeiro corpo. */
+    /** Preenchimento do layout. */
+    _pad0: number;
+    /** O ponto da junta no primeiro corpo (no espaço dele). */
     anchorA: number[];
-    /** Ancoragem no segundo corpo. */
+    /** O ponto da junta no segundo corpo (no espaço dele). */
     anchorB: number[];
-    /** Limites da junta. */
-    limits: number[];
+    /** O eixo da dobradiça no primeiro corpo (no espaço dele, unitário). */
+    axisA: number[];
+    /** O eixo da dobradiça no segundo corpo (no espaço dele, unitário). */
+    axisB: number[];
+    /** A rotação de repouso do segundo corpo em relação ao primeiro (quatérnio; a junta fixa a mantém). */
+    rest: number[];
+}
+
+/** Valores do construtor do `JointConstraint`. */
+export interface JointConstraintValues {
+    /** Primeiro corpo (na cena antes da junta; massa 0 = fixo no mundo). */
+    readonly a: RigidBody;
+    /** Segundo corpo. */
+    readonly b: RigidBody;
+    /** Tipo. Default `'ball'`. */
+    readonly kind?: JointKind;
+    /** O ponto da junta, no mundo (na pose inicial dos corpos). Default: o centro do primeiro corpo. */
+    readonly anchor?: readonly [number, number, number];
+    /** O eixo da dobradiça, no mundo (na pose inicial). Default `[0, 1, 0]`. */
+    readonly axis?: readonly [number, number, number];
 }
 
 /**
- * Constraint articulação entre 2 bodies — kind discrimina hinge/ball/slider/etc.
- * limits codifica ângulos/extensões mín/máx específicos do kind.
+ * Junta entre dois corpos rígidos (P4), resolvida pelo `LCPFlow` em cada substep como restrição de velocidade com
+ * correção de posição: a esférica mantém um ponto em comum (os corpos giram livres em volta dele); a dobradiça, o ponto
+ * e um eixo (giram só em volta do eixo); a fixa, o ponto e a rotação relativa (soldados). O ponto e o eixo são dados no
+ * mundo, na pose inicial dos corpos, e guardados no espaço de cada um. Os dois corpos precisam estar na cena antes da
+ * junta; um corpo de massa 0 prende a junta ao mundo. Sem limites de ângulo nem motor.
  */
 export class JointConstraint extends Constraint<JointConstraintData> {
-    /** StructSchema do JointConstraint (bodyA/B + kind + anchors + limits). */
+    /** StructSchema do JointConstraint (os corpos, o tipo, os pontos, os eixos e a rotação de repouso). */
     static readonly schema = new StructSchema('JointConstraint', {
         bodyA: FieldType.u32,
         bodyB: FieldType.u32,
         kind: FieldType.u32,
-        color: FieldType.u32,
+        _pad0: FieldType.u32,
         anchorA: FieldType.vec4f,
         anchorB: FieldType.vec4f,
-        limits: FieldType.vec4f,
+        axisA: FieldType.vec4f,
+        axisB: FieldType.vec4f,
+        rest: FieldType.vec4f,
     });
 
-    constructor(values: Partial<Omit<JointConstraintData, 'color'>> = {}) {
+    constructor(values: JointConstraintValues) {
         super();
+        const a = poseOf(values.a);
+        const b = poseOf(values.b);
+        const anchor = values.anchor ?? a.position;
+        const axis = values.axis ?? [0, 1, 0];
+        const length = Math.hypot(axis[0], axis[1], axis[2]);
+        if (!(length > 0)) throw new RangeError('JointConstraint: axis nulo.');
+        const unit: [number, number, number] = [
+            axis[0] / length,
+            axis[1] / length,
+            axis[2] / length,
+        ];
+        const local = (
+            pose: ReturnType<typeof poseOf>,
+            p: readonly [number, number, number],
+        ): number[] => [
+            ...rotate(conjugate(pose.rotation), [
+                p[0] - pose.position[0],
+                p[1] - pose.position[1],
+                p[2] - pose.position[2],
+            ]),
+            0,
+        ];
         this.data = {
-            bodyA: values.bodyA ?? 0,
-            bodyB: values.bodyB ?? 0,
-            kind: values.kind ?? 0,
-            color: 0,
-            anchorA: values.anchorA ?? [0, 0, 0, 0],
-            anchorB: values.anchorB ?? [0, 0, 0, 0],
-            limits: values.limits ?? [0, 0, 0, 0],
+            bodyA: { body: values.a, index: 0 },
+            bodyB: { body: values.b, index: 0 },
+            kind: JOINT_KIND[values.kind ?? 'ball'],
+            _pad0: 0,
+            anchorA: local(a, anchor),
+            anchorB: local(b, anchor),
+            axisA: [...rotate(conjugate(a.rotation), unit), 0],
+            axisB: [...rotate(conjugate(b.rotation), unit), 0],
+            // q_B = q_A · rest na pose inicial.
+            rest: multiply(conjugate(a.rotation), b.rotation),
         };
     }
 
@@ -57,6 +113,7 @@ export class JointConstraint extends Constraint<JointConstraintData> {
                 role: 'storage-rw',
                 schema: JointConstraint.schema,
                 storage: 'pool',
+                slotRefs: { bodyA: 'ref:body', bodyB: 'ref:body' },
             },
         ];
     }

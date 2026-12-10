@@ -397,6 +397,33 @@ que um despacho de dezenas de milhares de partículas; dentro do passe, cada des
 
 > **Veja também:** os pipelines internos de cada flow em
 > [Pipeline XPBD](./pipeline_xpbd.md), [Pipeline LCP](./pipeline_lcp.md),
+### Molas e juntas entre corpos rígidos
+
+`SpringConstraint` e `JointConstraint` ligam dois `RigidBody` (os dois na cena antes da restrição; um corpo de massa 0
+prende ao mundo). O `LCPFlow` as resolve em cada substep, depois da gravidade e antes dos contatos.
+
+```ts
+const teto = new RigidBody({ shape: 'sphere', radius: 0.01, mass: 0, position: [0, 2, 0] });
+const peso = new RigidBody({ shape: 'sphere', radius: 0.05, mass: 1, position: [0.1, 1.5, 0] });
+world.insert(teto);
+world.insert(peso);
+// Um pêndulo: os dois corpos com o ponto [0, 2, 0] em comum.
+world.insert(new JointConstraint({ a: teto, b: peso, kind: 'ball', anchor: [0, 2, 0] }));
+// Uma mola de 200 N/m entre os centros, com o comprimento de repouso da distância inicial.
+world.insert(new SpringConstraint({ a: teto, b: peso, stiffness: 200, damping: 2 }));
+```
+
+| `kind`    | O que mantém                                   |
+| --------- | ---------------------------------------------- |
+| `'ball'`  | um ponto em comum (giram livres em volta dele) |
+| `'hinge'` | o ponto e um eixo (`axis`): giram só em volta  |
+| `'fixed'` | o ponto e a rotação relativa (soldados)        |
+
+O ponto (`anchor`) e o eixo são dados no mundo, na pose inicial dos corpos. A mola aplica
+F = −k·(|d| − repouso) − c·v nos pontos de fixação (`anchorA`, `anchorB`, no espaço de cada corpo; o padrão é o centro).
+Limites: sem limite de ângulo nem motor; as restrições são resolvidas uma a uma (até 16 384 por tipo); a mola é
+explícita — estável com k·dt² bem abaixo da massa, com dt o do substep.
+
 ### Corpo elástico por elementos finitos
 
 Um `SoftBody` do FEM com `tetrahedra` (4 índices locais de partícula por tetraedro) volta à forma de repouso — a das

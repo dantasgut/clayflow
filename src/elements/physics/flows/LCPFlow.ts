@@ -29,6 +29,7 @@ import {
     slot,
     type BodiesSlot,
     type EntitiesSlot,
+    type PoolSlot,
     type PoolsSlot,
     type SingletonSlot,
     type SlotMap,
@@ -67,9 +68,13 @@ import {
     rbLcpCommit,
     rbNarrowphase,
     rbPredict,
+    rbJoints,
     rbPublishPose,
     rbSolveLcp,
+    rbSprings,
 } from '../shaders/lcp';
+import { JointConstraint } from '../constraints/JointConstraint';
+import { SpringConstraint } from '../constraints/SpringConstraint';
 import { PosePublishParamsSchema, RigidPoseInstanceSchema, rigidPoseRecord } from '../schemas/pose';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 
@@ -161,6 +166,9 @@ export interface LCPSlots extends SlotMap {
     readonly time: SingletonSlot<false>;
     /** Campo de gravidade (opcional; padrão `[0, −9,81, 0]`). */
     readonly gravity: SingletonSlot<true>;
+    /** As molas e as juntas entre corpos rígidos (P4; opcionais). */
+    readonly springs: PoolSlot<true>;
+    readonly joints: PoolSlot<true>;
     /** Pools de colliders e de corpos rígidos (cada um presente ou não). */
     readonly colliderPools: PoolsSlot;
     /** Entidades com collider (donos dos registros nos pools de collider). */
@@ -187,6 +195,8 @@ function slotsOf(bodiesPoolKey: string, work: LCPWork): LCPSlots {
         bodies: slot.bodies(),
         time: slot.singleton(Time.schema),
         gravity: slot.singleton(GravityField.schema, { optional: true }),
+        springs: slot.pool(SpringConstraint.schema.name, { optional: true }),
+        joints: slot.pool(JointConstraint.schema.name, { optional: true }),
         colliderPools: slot.pools([...COLLIDER_POOL_KEYS, bodiesPoolKey]),
         colliders: slot.entities({ all: [Collider] }),
         poses: POSES_SLOT,
@@ -203,6 +213,20 @@ const POSES_SLOT = slot.entities({
 });
 
 type Ctx = TransitionContext<LCPSlots>;
+
+/** As molas e as juntas (P4): preparadas só com os pools delas na cena. */
+const SPRINGS: PipelineDescriptor = {
+    id: 'lcp_springs',
+    role: 'compute',
+    shader: rbSprings,
+    entryPoints: ['rb_springs_main'],
+};
+const JOINTS: PipelineDescriptor = {
+    id: 'lcp_joints',
+    role: 'compute',
+    shader: rbJoints,
+    entryPoints: ['rb_joints_main'],
+};
 
 /** Contagens do quadro decididas em `framePrepare`. */
 interface FrameWork {
@@ -248,6 +272,8 @@ type LcpState = 'running' | 'reading';
  */
 export class LCPFlow extends Flow<LCPSlots, LcpState> {
     readonly type = 'LCPFlow';
+    private springsPrepared = false;
+    private jointsPrepared = false;
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
         ...COLLIDER_POOL_KEYS.map((key) => use.pool(key)),
@@ -421,6 +447,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 framePrepare: {
                     run: (_e, c) => {
                         this.syncColliders(c);
+                        this.prepareLinks(c);
                         this.prepareFrame(c);
                     },
                 },
@@ -684,6 +711,21 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 pass.dispatch.workgroupsIndirect(this.npArgs, argsOffset);
             });
         };
+        // As molas e as juntas: o pipeline de cada uma, se o pool tem alguma e o kernel está pronto.
+        const linked = (id: string, count: number): PreparedCompute | undefined => {
+            const p = bound.pipelines.get(id);
+            return count > 0 && p?.role === 'compute' && p.ready ? p : undefined;
+        };
+        const springs = linked(SPRINGS.id, bound.slots.springs?.count ?? 0);
+        const joints = linked(JOINTS.id, bound.slots.joints?.count ?? 0);
+        const link = (label: string, p: PreparedCompute | undefined, offset: number[]): void => {
+            if (p === undefined) return;
+            frame.compute(label, (pass) => {
+                pass.bind.setPipeline(p.spec);
+                p.bindTo(pass.bind, { draw: offset });
+                pass.dispatch.workgroups(1);
+            });
+        };
         const { boxCount, sphereCount } = work;
         const warmRegionBytes = this.warmCapacity * RBWarmEntrySchema.stride;
         // Slots dos corpos mudaram (pool realocado): o warm start recomeça do zero.
@@ -717,6 +759,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             for (let k = 0; k < this.substeps; k++) {
                 const subOffset = [this.params.offset(step * perStep + 1 + k)];
                 run('LCPFlow.gravity', gravity, subOffset, bodyCount);
+                // As molas e as juntas (P4), uma a uma numa invocação cada: a força das molas e a restrição das juntas
+                // entram na velocidade antes dos contatos do substep.
+                link('LCPFlow.springs', springs, subOffset);
+                link('LCPFlow.joints', joints, subOffset);
                 if (totalCol === 0) continue;
                 // Lista compactada, contatos por corpo e somas do solve recomeçam a cada substep; a região da
                 // tabela de warm start que este substep grava é zerada (no fluxo de comandos).
@@ -785,6 +831,22 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         // Pose de cada corpo vivo no seu Transform, na GPU (a composição da matriz vem depois, na fase transform).
         if (this.publishCount > 0)
             run('LCPFlow.publishPose', bound.compute('lcp_publish_pose'), [], this.publishCount);
+    }
+
+    /** Os pipelines das molas e das juntas seguem os pools delas: preparados quando existem, soltos quando somem. */
+    private prepareLinks(ctx: Ctx): void {
+        const springs = ctx.bound.slots.springs !== undefined;
+        const joints = ctx.bound.slots.joints !== undefined;
+        if (springs !== this.springsPrepared) {
+            this.springsPrepared = springs;
+            if (springs) ctx.prepare(SPRINGS);
+            else ctx.release(SPRINGS.id);
+        }
+        if (joints !== this.jointsPrepared) {
+            this.jointsPrepared = joints;
+            if (joints) ctx.prepare(JOINTS);
+            else ctx.release(JOINTS.id);
+        }
     }
 
     /** Libera os kernels da grade hash (os buffers são do `LCPWork` e saem da cena com ele). */
