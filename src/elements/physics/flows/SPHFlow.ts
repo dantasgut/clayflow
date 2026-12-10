@@ -27,7 +27,7 @@ import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
 import { Time } from '../../../scene/time/Time';
 import {
-    NEIGHBOR_SEARCH_MAX_PARTICLES,
+    NEIGHBOR_SEARCH_BASE_PARTICLES,
     NeighborSearchPipeline,
 } from '../../gpu/NeighborSearchPipeline';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -178,8 +178,8 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             discriminator: 'sph_colliders',
         });
         const grid = gridOf(ParticlePhysics.defaults);
-        this.neighborKey = gridKeyOf(grid);
-        this.neighborSearch = this.createNeighborSearch(grid);
+        this.neighborKey = gridKeyOf(grid, NEIGHBOR_SEARCH_BASE_PARTICLES);
+        this.neighborSearch = this.createNeighborSearch(grid, NEIGHBOR_SEARCH_BASE_PARTICLES);
         const compute = (
             id: string,
             shader: PipelineDescriptor['shader'],
@@ -303,12 +303,13 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
 
     private createNeighborSearch(
         grid: ReturnType<ParticlePhysics['gridFor']>,
+        capacity: number,
     ): NeighborSearchPipeline {
         const ns = new NeighborSearchPipeline(this.work, {
             // Uma geração por grade: a busca recriada (a física mudou) não pode repetir as specs da anterior — a C1
             // devolveria os bind groups antigos, ligados aos buffers destruídos.
             discriminator: `sph:gen${this.neighborGeneration++}`,
-            maxParticles: NEIGHBOR_SEARCH_MAX_PARTICLES,
+            maxParticles: capacity,
             maxNeighbors: this.maxNeighbors,
             particleStrideF32: SPHSchema.stride / 4,
             cellSize: grid.cellSize,
@@ -355,7 +356,6 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         if (!this.paramsDirty) return;
         this.paramsDirty = false;
         const bound = ctx.bound;
-        NeighborSearchPipeline.requireCapacity('SPHFlow', bound.slots.bodies);
         const time = bound.slots.time.resource as Time;
         this.seenStepDt = time.stepDt;
         this.seenSteps = this.stepLimit(time);
@@ -363,10 +363,18 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             (bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;
         const grid = gridOf(physics);
-        const key = gridKeyOf(grid);
+        // A busca do tamanho do pool (dobrando a partir da base), até o que o adaptador comporta: refeita quando muda.
+        const capacity = NeighborSearchPipeline.capacityFor(
+            'SPHFlow',
+            bound.slots.bodies.count,
+            this.maxNeighbors,
+            this.work.core.capabilities().limits.maxStorageBufferBindingSize,
+            bound.slots.bodies,
+        );
+        const key = gridKeyOf(grid, capacity);
         if (key !== this.neighborKey) {
             this.neighborSearch.dispose();
-            this.neighborSearch = this.createNeighborSearch(grid);
+            this.neighborSearch = this.createNeighborSearch(grid, capacity);
             this.neighborKey = key;
             ctx.bind(this.neighborSources());
         }
@@ -406,7 +414,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                 collision_radius: physics.particleSpacing / 2,
                 particle_count: count,
                 max_neighbors: this.maxNeighbors,
-                neighbor_stride: NEIGHBOR_SEARCH_MAX_PARTICLES,
+                neighbor_stride: this.neighborSearch.capacity,
                 restitution: physics.restitution,
                 wet_neighbors: physics.contactAngle < 90 ? ParticlePhysics.WET_NEIGHBORS : 0,
                 wet_pinning: pinning,
@@ -447,6 +455,6 @@ function gridOf(physics: ParticlePhysics): ReturnType<ParticlePhysics['gridFor']
     return physics.gridFor(2 * physics.sphSmoothingLength);
 }
 
-function gridKeyOf(grid: ReturnType<ParticlePhysics['gridFor']>): string {
-    return `${grid.cellSize}|${grid.gridDim.join(',')}|${grid.origin.join(',')}`;
+function gridKeyOf(grid: ReturnType<ParticlePhysics['gridFor']>, capacity: number): string {
+    return `${grid.cellSize}|${grid.gridDim.join(',')}|${grid.origin.join(',')}|${capacity}`;
 }

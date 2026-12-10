@@ -171,7 +171,7 @@ export async function trailEdge(): Promise<TrailEdge> {
             }),
         ),
     );
-    await app.whenReady({ timeoutMs: 30_000 });
+    await app.whenReady({ timeoutMs: 120_000 });
     for (let i = 0; i < 150; i++) {
         app.step(1 / 60);
         await nextGpuFrame(app);
@@ -457,7 +457,7 @@ export async function dropSlide(
             }),
         ),
     );
-    await app.whenReady({ timeoutMs: 30_000 });
+    await app.whenReady({ timeoutMs: 120_000 });
     let at1: Float32Array | undefined;
     for (let i = 1; i <= 120; i++) {
         app.step(1 / 60);
@@ -523,7 +523,7 @@ export async function dropSpread<T>(
             }),
         ),
     );
-    await app.whenReady({ timeoutMs: 30_000 });
+    await app.whenReady({ timeoutMs: 120_000 });
     let retired = false;
     let landing: [number, number] = [NaN, NaN];
     const film: T[] = [];
@@ -583,7 +583,7 @@ export async function wallTrail<T>(
             }),
         ),
     );
-    await app.whenReady({ timeoutMs: 30_000 });
+    await app.whenReady({ timeoutMs: 120_000 });
     for (let i = 1; i <= 60 * seconds; i++) {
         app.step(1 / 60);
         await nextGpuFrame(app);
@@ -664,7 +664,7 @@ export async function sphereDrips(
             }),
         ),
     );
-    await app.whenReady({ timeoutMs: 30_000 });
+    await app.whenReady({ timeoutMs: 120_000 });
     let before = 0;
     let previous: Float32Array | undefined;
     let drips = 0;

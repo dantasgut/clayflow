@@ -300,7 +300,7 @@ MSAA por padrão.
 Novos: `ParticleBody`, `SurfaceGeometry`, `ParticleFlow`, `SoftSurfaceFlow`, `GPUDescriptor.count` em pool,
 `GPUDescriptor.slotRefs`, `GPUDescriptor.indexFormat`, `StructSchema.packRange`/`unpackRange`, `BoundPool.rangeOf`/
 `live`, `resources.poolRangeOf`/`poolLiveBuffer`/`hasGpuWriter`, `slot.target({ samples })`,
-`RenderFlow.colorAttachment`, `NEIGHBOR_SEARCH_MAX_PARTICLES`, `Geometry.data.wireEdges`.
+`RenderFlow.colorAttachment`, `NEIGHBOR_SEARCH_MAX_PARTICLES` (hoje `NEIGHBOR_SEARCH_BASE_PARTICLES`), `Geometry.data.wireEdges`.
 
 **Imagem:** as fixtures `render-*` mudam pelo arame (arestas no lugar da caixa preenchida), pela caixa de sprites
 acrescentada e pelo MSAA (bordas). **Trajetórias:** SPH e PBF regravadas (a ordem dos vizinhos mudou com a busca nova;

@@ -259,6 +259,29 @@ async function main(): Promise<void> {
             `oclusão: centro ${center(covered.late).join(',')} ≠ ${center(alone.late).join(',')} (só a caixa)`,
         );
     } else log('oclusão: a caixa cobre o fluido no centro');
+    // Acima da base da busca de vizinhança (E4: 131 072 partículas): a busca dobra com o pool e o fluido simula e
+    // aparece, sem erro dos estágios.
+    for (const algorithm of ['SPH', 'PBF'] as const) {
+        const name = `${algorithm.toLowerCase()}-140k`;
+        const before = engineErrors.length;
+        const big = await run((app) => {
+            stage(app);
+            const position = block(
+                140_000,
+                SPACING,
+                [-26 * SPACING, 0.1, -26 * SPACING],
+                11,
+            ).flat();
+            app.world.insert(new FluidBody({ algorithm, position }).add(sprite()));
+        }, name);
+        const seen = spritePixels(big.late);
+        const moved = diff(big.early, big.late).pixels;
+        log(
+            `${name}: sprites ${seen} px no quadro 90, ${moved} px mudaram, ${engineErrors.length - before} erros dos estágios`,
+        );
+        if (seen < 200) failures.push(`${name}: sem sprites na imagem (${seen} px)`);
+        if (moved === 0) failures.push(`${name}: a imagem não mudou entre os quadros 30 e 90`);
+    }
     failures.push(...new Set(engineErrors));
     if (failures.length > 0) log(`FAIL: ${failures.join(' | ')}`);
     else log('PARTICLES SMOKE PASSED');
