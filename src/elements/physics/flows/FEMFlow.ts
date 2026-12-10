@@ -13,6 +13,7 @@ import {
     slot,
     type BodiesSlot,
     type EntitiesSlot,
+    type PoolSlot,
     type PoolsSlot,
     type SingletonSlot,
     type SlotMap,
@@ -22,7 +23,8 @@ import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
 import { GravityField } from '../forcefields/GravityField';
 import { FEMSimParamsSchema } from '../schemas/simParams';
-import { femRebase, femCollide, femPredict, femVelocityUpdate } from '../shaders/fem';
+import { femRebase, femCollide, femPredict, femSolve, femVelocityUpdate } from '../shaders/fem';
+import { FEMBodySchema, FEMElementSchema } from '../bodies/schemas/FEMElementSchema';
 import { Collider } from '../colliders/Collider';
 import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -32,6 +34,11 @@ import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 export interface FEMFlowOptions {
     /** Substeps por passo de física (padrão 1). O passo vem do `Time` da cena. */
     readonly substeps?: number;
+    /**
+     * Substeps por passo quando há tetraedros na cena (padrão 10): o solve elástico é de passos pequenos, uma passada
+     * por substep — mais substeps, mais rígido e mais estável. Vale o maior entre este e `substeps`.
+     */
+    readonly elasticSubsteps?: number;
     /** Primeiro parâmetro de Lamé μ (rigidez ao cisalhamento, Pa). Padrão 5e3. */
     readonly mu?: number;
     /** Segundo parâmetro de Lamé λ (resistência à variação de volume, Pa). Padrão 5e3. */
@@ -48,6 +55,9 @@ export interface FEMSlots extends SlotMap {
     readonly time: SingletonSlot<false>;
     /** Campo de gravidade (opcional; padrão `[0, −9,81, 0]`). */
     readonly gravity: SingletonSlot<true>;
+    /** Os tetraedros dos corpos e as faixas deles por corpo (opcionais: sem eles os nós só caem e colidem). */
+    readonly elements: PoolSlot<true>;
+    readonly femBodies: PoolSlot<true>;
     /** Pools dos colliders e dos corpos donos (spec 010: os nós colidem com os colliders). */
     readonly colliderPools: PoolsSlot;
     /** Entidades com collider. */
@@ -63,8 +73,20 @@ class FEMWork extends FlowWork {
 
 type Ctx = TransitionContext<FEMSlots>;
 
+/** Invocações do grupo de um corpo no solve elástico (`FEM_BODY_THREADS`, `fem_solve.wgsl`). */
+const BODY_THREADS = 256;
+/** O solve elástico, preparado só com os pools dos tetraedros na cena. */
+const SOLVE: PipelineDescriptor = {
+    id: 'fem_solve',
+    role: 'compute',
+    shader: femSolve,
+    entryPoints: ['fem_solve_main'],
+};
+
 /**
- * FEMFlow — corpos macios por elementos finitos (predict + atualização de velocidade). O quadro executa
+ * FEMFlow — corpos macios por elementos finitos (predição, solve elástico dos tetraedros, colisão e atualização de
+ * velocidade). Com tetraedros na cena (`SoftBody({ tetrahedra })`), o solve Neo-Hookeano por restrições roda uma
+ * passada por substep (`elasticSubsteps`); sem eles, os nós só caem e colidem. O quadro executa
  * `time.steps × substeps` iterações, cada uma com a sua região de `FEMSimParams` (`dt_sub = stepDt / substeps`,
  * `dt_frame = stepDt`) ligada por offset dinâmico.
  *
@@ -83,6 +105,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             slotsResolved: {
                 to: 'running',
                 run: (_e, c) => {
+                    this.prepareSolve(c);
                     this.refreshColliders(c);
                     this.paramsDirty = true;
                 },
@@ -90,6 +113,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             slotChanged: {
                 to: 'running',
                 run: (_e, c) => {
+                    this.prepareSolve(c);
                     this.refreshColliders(c);
                     this.paramsDirty = true;
                 },
@@ -117,11 +141,16 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                     this.syncColliders(c);
                     this.collide = this.colliderSet.totalCount > 0;
                     // Nada por quadro: os parâmetros só com um evento, ou com outra contagem ou outro teto de passos.
+                    const elements = c.bound.slots.elements?.count ?? 0;
                     if (
                         c.bound.slots.bodies.count !== this.seenCount
                         || this.stepLimit(c.bound) !== this.seenSteps
+                        || elements !== this.seenElements
                     )
                         this.paramsDirty = true;
+                    // Com tetraedros, os substeps do solve elástico (passos pequenos).
+                    this.seenElements = elements;
+                    this.substeps = elements > 0 ? this.elasticSubsteps : this.baseSubsteps;
                     this.writeParams(c);
                 },
             },
@@ -133,7 +162,13 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
     /** Colliders na cena no quadro: grava o passe de colisão (spec 010). */
     private collide = false;
 
-    private readonly substeps: number;
+    /** Substeps do quadro: os da base, ou os do solve elástico com tetraedros na cena. */
+    private substeps: number;
+    private readonly baseSubsteps: number;
+    private readonly elasticSubsteps: number;
+    /** Tetraedros na cena no quadro (o solve elástico é gravado). */
+    private seenElements = -1;
+    private solvePrepared = false;
     private readonly mu: number;
     private readonly lambda: number;
     private readonly damping: number;
@@ -158,11 +193,15 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             bodies: slot.bodies(),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
+            elements: slot.pool(FEMElementSchema.name, { optional: true }),
+            femBodies: slot.pool(FEMBodySchema.name, { optional: true }),
             colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
             colliders: slot.entities({ all: [Collider] }),
             work: slot.work(() => work),
         };
-        this.substeps = Math.max(1, options.substeps ?? 1);
+        this.baseSubsteps = Math.max(1, options.substeps ?? 1);
+        this.elasticSubsteps = Math.max(this.baseSubsteps, options.elasticSubsteps ?? 10);
+        this.substeps = this.baseSubsteps;
         this.mu = options.mu ?? 5e3;
         this.lambda = options.lambda ?? 5e3;
         this.damping = options.damping ?? 0.05;
@@ -209,6 +248,15 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         const predict = bound.compute('fem_predict');
         const velocity = bound.compute('fem_velocity_update');
         const collide = bound.compute('fem_collide');
+        const prepared = bound.pipelines.get(SOLVE.id);
+        const femBodies = bound.slots.femBodies?.count ?? 0;
+        const solve =
+            prepared?.role === 'compute'
+            && prepared.ready
+            && femBodies > 0
+            && (bound.slots.elements?.count ?? 0) > 0
+                ? prepared
+                : undefined;
         // Os nós de outro bloco passam à âncora do domínio antes do passo (spec 044).
         const rebase = bound.compute('fem_rebase');
         frame.compute('FEMFlow.rebase', (pass) => {
@@ -223,6 +271,13 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                 predict.bindTo(pass.bind, { draw: offset });
                 pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
             });
+            if (solve !== undefined)
+                // Um grupo de trabalho por corpo: as cores dos tetraedros dentro dele (Gauss-Seidel por cor).
+                frame.compute('FEMFlow.solve', (pass) => {
+                    pass.bind.setPipeline(solve.spec);
+                    solve.bindTo(pass.bind, { draw: offset });
+                    pass.dispatch.invocations(femBodies * BODY_THREADS, BODY_THREADS);
+                });
             if (this.collide)
                 frame.compute('FEMFlow.collide', (pass) => {
                     pass.bind.setPipeline(collide.spec);
@@ -235,6 +290,16 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                 pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
             });
         }
+    }
+
+    /** O pipeline do solve elástico segue os pools dos tetraedros: preparado quando existem, solto quando somem. */
+    private prepareSolve(ctx: Ctx): void {
+        const has =
+            ctx.bound.slots.elements !== undefined && ctx.bound.slots.femBodies !== undefined;
+        if (has === this.solvePrepared) return;
+        this.solvePrepared = has;
+        if (has) ctx.prepare(SOLVE);
+        else ctx.release(SOLVE.id);
     }
 
     /** Mapas de dono e contagens dos colliders; religa as fontes do grupo de colliders. */

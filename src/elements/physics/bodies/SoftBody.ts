@@ -4,6 +4,7 @@ import { DistanceConstraint, XPBD_SERIAL_COLOR } from '../constraints/DistanceCo
 import { SurfaceGeometry } from '../../geometry/SurfaceGeometry';
 import { XPBDSoftSchema } from './schemas/XPBDSoftSchema';
 import { FEMSchema } from './schemas/FEMSchema';
+import { FEM_MAX_COLORS, FEMBodySchema, FEMElementSchema } from './schemas/FEMElementSchema';
 import { MPM_REST_DEFORMATION, MPMSoftSchema } from './schemas/MPMSoftSchema';
 import {
     BODY_ENERGY_HISTORY,
@@ -42,6 +43,14 @@ function algorithmOf(schema: StructSchema): SoftBodyAlgorithm | undefined {
     );
 }
 
+/** O material elástico de um corpo FEM (isotrópico): a rigidez e o quanto ele resiste a mudar de volume. */
+export interface SoftBodyElastic {
+    /** Módulo de Young (Pa). Default 12 500 (uma gelatina firme). */
+    readonly youngModulus?: number;
+    /** Coeficiente de Poisson, em (0; 0,5): perto de 0,5 o material não muda de volume. Default 0,25. */
+    readonly poissonRatio?: number;
+}
+
 /** Restrições de distância internas de um corpo XPBD: pares de índices locais de partícula. */
 export interface SoftBodyEdges {
     /** Primeira partícula de cada aresta (índice local, `< N`). */
@@ -71,6 +80,14 @@ export interface SoftBodyDomainOptions {
     /** Restrições de distância internas (só XPBD), resolvidas na faixa do próprio corpo. */
     readonly edges?: SoftBodyEdges;
     /**
+     * Os tetraedros do corpo (só FEM): 4 índices locais de partícula por tetraedro. Com eles o corpo tem força elástica
+     * (volta à forma de repouso, a das posições iniciais); sem eles, os nós só caem e colidem. Um tetraedro de volume
+     * zero é erro; o de orientação invertida é reordenado.
+     */
+    readonly tetrahedra?: ArrayLike<number>;
+    /** O material elástico dos tetraedros (só FEM). */
+    readonly elastic?: SoftBodyElastic;
+    /**
      * Superfície desenhada como malha (spec 008): triângulos sobre as partículas (índices locais) e uvs opcionais. Cria
      * uma `SurfaceGeometry` como parte do corpo, cujos vértices um estágio recalcula na GPU a cada quadro; com um
      * material de superfície e um `Transform` na entidade, o corpo é desenhado (e projeta sombra) como malha.
@@ -96,6 +113,10 @@ export type SoftBodyOptions = SoftBodyDomainOptions | SoftBodyRawOptions;
 export interface SoftBodyData extends ParticleBodyData {
     /** Arestas no layout de `DistanceConstraint` (`i`/`j` locais, resolvidos pela C2 na faixa do corpo). */
     edges?: ParticleFields;
+    /** Os tetraedros no layout de `FEMElement` (nós locais, resolvidos pela C2 na faixa do corpo). */
+    elements?: ParticleFields;
+    /** A faixa dos tetraedros (`FEMBody`; o início local, resolvido pela C2). */
+    femBody?: ParticleFields;
     /** A faixa do corpo para a série de energia (`SoftBodyRange`; inícios locais, resolvidos pela C2). */
     range?: ParticleFields;
     /** Os blocos da energia (`SoftBodyChunk`: a faixa, resolvida pela C2, e o índice de cada um). */
@@ -124,6 +145,8 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
     readonly algorithm: SoftBodyAlgorithm | undefined;
     /** Cores das arestas (spec 034, T061b): os despachos de cor que o solver precisa para este corpo (0 sem arestas). */
     readonly edgeColors: number = 0;
+    /** Número de tetraedros (só FEM; 0 sem força elástica). */
+    readonly elementCount: number = 0;
 
     constructor(options: SoftBodyOptions) {
         if (isRaw(options)) {
@@ -185,10 +208,31 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         }
         const fields = edges === undefined ? undefined : edgeFields(edges, options.position, count);
         if (fields !== undefined) this.edgeColors = 1 + Math.max(...(fields.color as Uint32Array));
-        this.data =
-            fields === undefined
-                ? { body, ...this.rangeData() }
-                : { body, edges: fields, ...this.rangeData() };
+        if (options.tetrahedra !== undefined && options.algorithm !== 'FEM') {
+            throw new Error(
+                `SoftBody: tetrahedra (elementos finitos) são do FEM; o algoritmo '${options.algorithm}' não os resolve.`,
+            );
+        }
+        const elements =
+            options.tetrahedra === undefined
+                ? undefined
+                : elementFields(options.tetrahedra, options.position, count, options.elastic);
+        if (elements !== undefined) this.elementCount = (elements.i0 as Uint32Array).length;
+        this.data = {
+            body,
+            ...(fields === undefined ? {} : { edges: fields }),
+            ...(elements === undefined
+                ? {}
+                : {
+                      elements,
+                      femBody: {
+                          first_element: [0],
+                          element_count: [this.elementCount],
+                          colors: [1 + Math.max(...(elements.color as Uint32Array))],
+                      },
+                  }),
+            ...this.rangeData(),
+        };
     }
 
     /** Blocos da energia do corpo (um grupo da GPU por bloco). */
@@ -239,6 +283,32 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                 count: this.edgeCount,
                 slotRefs: { i: 'self:body', j: 'self:body' },
             });
+        if (this.elementCount > 0)
+            out.push(
+                {
+                    id: 'elements',
+                    role: 'storage-ro',
+                    schema: FEMElementSchema,
+                    storage: 'pool',
+                    upload: 'initial',
+                    count: this.elementCount,
+                    slotRefs: {
+                        i0: 'self:body',
+                        i1: 'self:body',
+                        i2: 'self:body',
+                        i3: 'self:body',
+                    },
+                },
+                {
+                    id: 'femBody',
+                    role: 'storage-ro',
+                    schema: FEMBodySchema,
+                    storage: 'pool',
+                    upload: 'initial',
+                    count: 1,
+                    slotRefs: { first_element: 'self:elements' },
+                },
+            );
         if (this.algorithm === undefined) return out;
         const chunks = this.energyChunks;
         out.push(
@@ -290,6 +360,132 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         );
         return out;
     }
+}
+
+/**
+ * Tetraedros por campo no layout de `FEMElement`, validados contra as `count` partículas: as linhas da inversa da
+ * matriz de repouso, o volume, os parâmetros de Lamé do material e a cor (os da mesma cor não compartilham nó), em
+ * ordem de cor.
+ */
+function elementFields(
+    tetrahedra: ArrayLike<number>,
+    position: ParticlePositions,
+    count: number,
+    elastic: SoftBodyElastic = {},
+): ParticleFields {
+    if (tetrahedra.length < 4 || tetrahedra.length % 4 !== 0) {
+        throw new RangeError(
+            `SoftBody: tetrahedra tem ${tetrahedra.length} índices (4 por tetraedro, ao menos um).`,
+        );
+    }
+    const young = elastic.youngModulus ?? 12_500;
+    const poisson = elastic.poissonRatio ?? 0.25;
+    if (!(young > 0)) throw new RangeError(`SoftBody: youngModulus ${young} deve ser > 0.`);
+    if (!(poisson > 0 && poisson < 0.5))
+        throw new RangeError(`SoftBody: poissonRatio ${poisson} fora de (0; 0,5).`);
+    const mu = young / (2 * (1 + poisson));
+    const lambda = (young * poisson) / ((1 + poisson) * (1 - 2 * poisson));
+    const n = tetrahedra.length / 4;
+    const nodes = [0, 1, 2, 3].map(() => new Uint32Array(n));
+    const q = [0, 1, 2].map(() => new Float32Array(n * 4));
+    const at = (i: number): [number, number, number] => [
+        position[i * 3]!,
+        position[i * 3 + 1]!,
+        position[i * 3 + 2]!,
+    ];
+    const minus = (a: readonly number[], b: readonly number[]): [number, number, number] => [
+        a[0]! - b[0]!,
+        a[1]! - b[1]!,
+        a[2]! - b[2]!,
+    ];
+    const cross = (a: readonly number[], b: readonly number[]): [number, number, number] => [
+        a[1]! * b[2]! - a[2]! * b[1]!,
+        a[2]! * b[0]! - a[0]! * b[2]!,
+        a[0]! * b[1]! - a[1]! * b[0]!,
+    ];
+    for (let k = 0; k < n; k++) {
+        const ids = [0, 1, 2, 3].map((c) => tetrahedra[k * 4 + c]!);
+        ids.forEach((v, c) => {
+            if (!Number.isInteger(v) || v < 0 || v >= count) {
+                throw new RangeError(
+                    `SoftBody: tetrahedra[${k * 4 + c}] = ${v} fora das ${count} partículas do corpo.`,
+                );
+            }
+        });
+        const volumeOf = (i: readonly number[]): number => {
+            const [d1, d2, d3] = [1, 2, 3].map((c) => minus(at(i[c]!), at(i[0]!)));
+            const c23 = cross(d2!, d3!);
+            return d1![0] * c23[0] + d1![1] * c23[1] + d1![2] * c23[2];
+        };
+        // Orientação invertida: troca dois nós (o volume com sinal passa a positivo).
+        if (volumeOf(ids) < 0) [ids[1], ids[2]] = [ids[2]!, ids[1]!];
+        const det = volumeOf(ids);
+        if (!(det > 1e-18)) {
+            throw new RangeError(`SoftBody: o tetraedro ${k} tem volume zero (nós coplanares).`);
+        }
+        const [d1, d2, d3] = [1, 2, 3].map((c) => minus(at(ids[c]!), at(ids[0]!)));
+        // As linhas da inversa de [d1 d2 d3]: (d2 × d3, d3 × d1, d1 × d2) / det.
+        const rows = [cross(d2!, d3!), cross(d3!, d1!), cross(d1!, d2!)];
+        for (let c = 0; c < 4; c++) nodes[c]![k] = ids[c]!;
+        for (let r = 0; r < 3; r++)
+            q[r]!.set([rows[r]![0] / det, rows[r]![1] / det, rows[r]![2] / det, 0], k * 4);
+        q[0]![k * 4 + 3] = det / 6;
+        q[1]![k * 4 + 3] = mu;
+        q[2]![k * 4 + 3] = lambda;
+    }
+    const color = elementColors(nodes, count);
+    const order = Array.from({ length: n }, (_, k) => k).sort(
+        (x, y) => color[x]! - color[y]! || x - y,
+    );
+    const pickU = (src: Uint32Array): Uint32Array => Uint32Array.from(order, (k) => src[k]!);
+    const pickQ = (src: Float32Array): Float32Array => {
+        const out = new Float32Array(n * 4);
+        order.forEach((k, at2) => out.set(src.subarray(k * 4, k * 4 + 4), at2 * 4));
+        return out;
+    };
+    return {
+        i0: pickU(nodes[0]!),
+        i1: pickU(nodes[1]!),
+        i2: pickU(nodes[2]!),
+        i3: pickU(nodes[3]!),
+        q0: pickQ(q[0]!),
+        q1: pickQ(q[1]!),
+        q2: pickQ(q[2]!),
+        color: pickU(color),
+    };
+}
+
+/**
+ * Coloração gulosa dos tetraedros: os da mesma cor não compartilham nó. A menor cor livre nos quatro nós de cada um;
+ * erro acima de `FEM_MAX_COLORS` (nó com tetraedros demais em volta para o solver).
+ */
+function elementColors(nodes: readonly Uint32Array[], count: number): Uint32Array {
+    const n = nodes[0]!.length;
+    // As cores ocupadas em cada nó, em duas palavras de 32 bits.
+    const low = new Uint32Array(count);
+    const high = new Uint32Array(count);
+    const color = new Uint32Array(n);
+    for (let k = 0; k < n; k++) {
+        let busyLow = 0;
+        let busyHigh = 0;
+        for (const list of nodes) {
+            busyLow |= low[list[k]!]!;
+            busyHigh |= high[list[k]!]!;
+        }
+        let c = 0;
+        while (c < FEM_MAX_COLORS && ((c < 32 ? busyLow : busyHigh) & (1 << (c & 31))) !== 0) c++;
+        if (c >= FEM_MAX_COLORS) {
+            throw new RangeError(
+                `SoftBody: os tetraedros pedem mais de ${FEM_MAX_COLORS} cores (nó com tetraedros demais em volta para o solver).`,
+            );
+        }
+        color[k] = c;
+        for (const list of nodes) {
+            if (c < 32) low[list[k]!]! |= 1 << c;
+            else high[list[k]!]! |= 1 << (c - 32);
+        }
+    }
+    return color;
 }
 
 /** Arestas por campo no layout de `DistanceConstraint`, validadas contra as `count` partículas. */

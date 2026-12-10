@@ -1,0 +1,144 @@
+// O solve elástico do FEM (spec 016, P1): Neo-Hookeano estável por restrições (Macklin e Müller 2021, "A
+// Constraint-based Formulation of Stable Neo-Hookean Materials") em XPBD de passos pequenos. Cada tetraedro tem duas
+// restrições: a desviadora C_D = ‖F‖_F, de complacência 1/(μ·V), e a hidrostática C_H = det(F) − (1 + μ/λ), de
+// complacência 1/(λ·V) — o repouso (F = I) é o mínimo da soma. O gradiente de deformação é F = Σ (pⱼ₊₁ − p₀) ⊗ qⱼ, com
+// qⱼ as linhas de D_m⁻¹ guardadas no elemento; ∂C/∂pⱼ₊₁ = (∂C/∂F)·qⱼ e o do nó 0 é menos a soma dos outros.
+// Os tetraedros de um corpo vêm ordenados por cor (os da mesma cor não compartilham nó) e cada corpo é resolvido por um
+// grupo de trabalho (um grupo por registro `FEMBody`): as invocações dividem os elementos da cor corrente e uma barreira
+// separa as cores (Gauss-Seidel por cor) — um despacho por substep, uma passada por substep (λ parte de zero).
+// Requer: fem_params, nodes, live, fem_elements, fem_bodies, pool_live, step_clock.
+
+/** Invocações do grupo de um corpo (o máximo portátil por grupo): mais invocações dividem cada cor. */
+const FEM_BODY_THREADS: u32 = 256u;
+/** Teto das cores de um corpo (`FEM_MAX_COLORS` da CPU) e das rodadas de elementos por invocação (orçamento dos laços). */
+const FEM_COLOR_LIMIT: u32 = 63u;
+const FEM_ELEMENT_ROUNDS: u32 = 4096u;
+
+var<workgroup> fem_body_first: u32;
+var<workgroup> fem_body_elements: u32;
+var<workgroup> fem_body_colors: u32;
+/** Início de cada cor nos elementos do corpo (ordenados por cor na criação); a última, o fim. */
+var<workgroup> fem_color_start: array<u32, 64>;
+
+/** O gradiente de deformação do tetraedro de nós `p` com as linhas `q` da inversa de repouso. */
+fn fem_deformation(p0: vec3f, p1: vec3f, p2: vec3f, p3: vec3f, q0: vec3f, q1: vec3f, q2: vec3f) -> mat3x3f {
+    let d1 = p1 - p0;
+    let d2 = p2 - p0;
+    let d3 = p3 - p0;
+    return mat3x3f(
+        d1 * q0.x + d2 * q1.x + d3 * q2.x,
+        d1 * q0.y + d2 * q1.y + d3 * q2.y,
+        d1 * q0.z + d2 * q1.z + d3 * q2.z,
+    );
+}
+
+/** Resolve as duas restrições do elemento `e` (vivo, entre nós vivos). */
+fn fem_solve_element(e: u32, dt2: f32) {
+    let el = fem_elements[e];
+    if (!pool_live(fem_element_live[e >> 5u], e)) { return; }
+    let volume = el.q0.w;
+    let mu = el.q1.w;
+    let lambda = el.q2.w;
+    if (!(volume > 0.0) || !(mu > 0.0) || !(lambda > 0.0)) { return; }
+    if (!pool_live(live[el.i0 >> 5u], el.i0) || !pool_live(live[el.i1 >> 5u], el.i1)
+        || !pool_live(live[el.i2 >> 5u], el.i2) || !pool_live(live[el.i3 >> 5u], el.i3)) { return; }
+    let w0 = nodes[el.i0].pos.w;
+    let w1 = nodes[el.i1].pos.w;
+    let w2 = nodes[el.i2].pos.w;
+    let w3 = nodes[el.i3].pos.w;
+    if (w0 + w1 + w2 + w3 <= 0.0) { return; }
+    var p0 = nodes[el.i0].pred.xyz;
+    var p1 = nodes[el.i1].pred.xyz;
+    var p2 = nodes[el.i2].pred.xyz;
+    var p3 = nodes[el.i3].pred.xyz;
+    let q0 = el.q0.xyz;
+    let q1 = el.q1.xyz;
+    let q2 = el.q2.xyz;
+
+    // A desviadora: C = ‖F‖_F; ∂C/∂F = F/‖F‖.
+    {
+        let f = fem_deformation(p0, p1, p2, p3, q0, q1, q2);
+        let r = sqrt(dot(f[0], f[0]) + dot(f[1], f[1]) + dot(f[2], f[2]));
+        if (r > 1.0e-9) {
+            let g1 = (f * q0) / r;
+            let g2 = (f * q1) / r;
+            let g3 = (f * q2) / r;
+            let g0 = -(g1 + g2 + g3);
+            let w = w0 * dot(g0, g0) + w1 * dot(g1, g1) + w2 * dot(g2, g2) + w3 * dot(g3, g3);
+            let alpha = 1.0 / (mu * volume * dt2);
+            let dl = -r / max(w + alpha, 1.0e-20);
+            p0 += w0 * dl * g0;
+            p1 += w1 * dl * g1;
+            p2 += w2 * dl * g2;
+            p3 += w3 * dl * g3;
+        }
+    }
+    // A hidrostática: C = det(F) − (1 + μ/λ); ∂det/∂F = a matriz dos cofatores (vale também com o elemento invertido).
+    {
+        let f = fem_deformation(p0, p1, p2, p3, q0, q1, q2);
+        let c = mat3x3f(cross(f[1], f[2]), cross(f[2], f[0]), cross(f[0], f[1]));
+        let j = dot(f[0], c[0]);
+        let g1 = c * q0;
+        let g2 = c * q1;
+        let g3 = c * q2;
+        let g0 = -(g1 + g2 + g3);
+        let w = w0 * dot(g0, g0) + w1 * dot(g1, g1) + w2 * dot(g2, g2) + w3 * dot(g3, g3);
+        let alpha = 1.0 / (lambda * volume * dt2);
+        let dl = -(j - 1.0 - mu / lambda) / max(w + alpha, 1.0e-20);
+        p0 += w0 * dl * g0;
+        p1 += w1 * dl * g1;
+        p2 += w2 * dl * g2;
+        p3 += w3 * dl * g3;
+    }
+    nodes[el.i0].pred = vec4f(p0, nodes[el.i0].pred.w);
+    nodes[el.i1].pred = vec4f(p1, nodes[el.i1].pred.w);
+    nodes[el.i2].pred = vec4f(p2, nodes[el.i2].pred.w);
+    nodes[el.i3].pred = vec4f(p3, nodes[el.i3].pred.w);
+}
+
+/** Os tetraedros do corpo de cada grupo (um grupo por registro `FEMBody`), uma cor depois da outra. */
+@compute @workgroup_size(256)
+fn fem_solve_main(
+    @builtin(global_invocation_id) gid3: vec3u,
+    @builtin(num_workgroups) nwg: vec3u,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let dt = time_substep_dt(fem_params.substeps);
+    let dt2 = dt * dt;
+    // Índice linear (Dispatcher.invocations: os grupos em x/y); o grupo é o corpo.
+    let body = (gid3.x + gid3.y * nwg.x * 256u) / FEM_BODY_THREADS;
+    if (lid == 0u) {
+        let b = fem_bodies[min(body, arrayLength(&fem_bodies) - 1u)];
+        let solving = body < arrayLength(&fem_bodies) && pool_live(fem_body_live[body >> 5u], body)
+            && b.element_count > 0u && dt2 > 0.0;
+        fem_body_first = b.first_element;
+        fem_body_elements = select(0u, b.element_count, solving);
+        fem_body_colors = select(0u, min(b.colors, FEM_COLOR_LIMIT), solving);
+    }
+    // Uniformes no grupo (as barreiras do laço pedem o mesmo caminho em todas as invocações).
+    let elements = workgroupUniformLoad(&fem_body_elements);
+    let colors = workgroupUniformLoad(&fem_body_colors);
+    let first = workgroupUniformLoad(&fem_body_first);
+    // Os trechos das cores: onde a cor muda nos elementos ordenados.
+    if (lid == 0u) { fem_color_start[colors] = elements; }
+    for (var t = 0u; t < FEM_ELEMENT_ROUNDS; t++) {
+        let k = lid + t * FEM_BODY_THREADS;
+        if (k >= elements) { break; }
+        let c = fem_elements[first + k].color;
+        if (c < FEM_COLOR_LIMIT && (k == 0u || fem_elements[first + k - 1u].color != c)) { fem_color_start[c] = k; }
+    }
+    workgroupBarrier();
+    for (var color = 0u; color < FEM_COLOR_LIMIT; color++) {
+        if (color >= colors) { break; }
+        let begin = fem_color_start[color];
+        let end = fem_color_start[color + 1u];
+        for (var t = 0u; t < FEM_ELEMENT_ROUNDS; t++) {
+            let k = begin + lid + t * FEM_BODY_THREADS;
+            if (k >= end) { break; }
+            fem_solve_element(first + k, dt2);
+        }
+        // A cor seguinte vê as posições desta (Gauss-Seidel por cor).
+        storageBarrier();
+        workgroupBarrier();
+    }
+}

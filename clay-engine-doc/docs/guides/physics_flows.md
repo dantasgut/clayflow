@@ -93,7 +93,7 @@ Os nomes de campo de cada schema (`pos`, `vel`, `F_col0…`) estão na definiç�
 |--------------|----------------------|-----------------|----------------------------------|
 | `RigidBody`  | `LCPSchema`          | `LCPFlow`       | LCP solver + position projection |
 | `SoftBody`   | `XPBDSoftSchema`     | `XPBDFlow`      | Position-Based Dynamics (XPBD)   |
-| `SoftBody`   | `FEMSchema`          | `FEMFlow`       | FEM tetraedral co-rotacional     |
+| `SoftBody`   | `FEMSchema`          | `FEMFlow`       | FEM tetraedral Neo-Hookeano      |
 | `SoftBody`   | `MPMSoftSchema`      | `MPMFlow`       | Material Point Method (soft)     |
 | `FluidBody`  | `SPHSchema`          | `SPHFlow`       | WCSPH                            |
 | `FluidBody`  | `PBFSchema`          | `PBFFlow`       | Position-Based Fluids            |
@@ -230,8 +230,8 @@ grava a cada passo de física a energia de cada `SoftBody` no canal `SoftBodyEne
   entram na energia de nenhum corpo.
 - **MPM**: ψ = μ/2·(tr FᵀF − 3) − μ·ln J + λ/2·(ln J)², o mesmo modelo do P2G, com a massa, o volume de repouso e μ, λ
   do `ParticlePhysics` da cena.
-- **FEM**: o motor ainda não tem o modelo elástico do FEM (o `FEMFlow` só integra a gravidade); a elástica vale 0 até
-  ele existir.
+- **FEM**: o corpo com `tetrahedra` tem força elástica (ver abaixo), mas a série de energia ainda não soma a energia
+  elástica dos tetraedros: a elástica do FEM vale 0 na série.
 
 Cada corpo declara a sua faixa (`SoftBodyRange`: as partículas, as arestas, o algoritmo e os blocos, com os inícios
 resolvidos pela C2) e blocos de 1024 elementos. A conta tem duas passadas: um grupo por bloco soma o bloco, pela fonte
@@ -397,5 +397,28 @@ que um despacho de dezenas de milhares de partículas; dentro do passe, cada des
 
 > **Veja também:** os pipelines internos de cada flow em
 > [Pipeline XPBD](./pipeline_xpbd.md), [Pipeline LCP](./pipeline_lcp.md),
+### Corpo elástico por elementos finitos
+
+Um `SoftBody` do FEM com `tetrahedra` (4 índices locais de partícula por tetraedro) volta à forma de repouso — a das
+posições iniciais. O material é isotrópico, pelo módulo de Young e pelo coeficiente de Poisson:
+
+```ts
+world.insert(
+    new SoftBody({
+        algorithm: 'FEM',
+        position, // x, y, z por nó
+        mass: 0.5, // kg por nó
+        tetrahedra, // 4 nós por tetraedro
+        elastic: { youngModulus: 50_000, poissonRatio: 0.3 },
+    }),
+);
+```
+
+O solve é o Neo-Hookeano estável por restrições (Macklin e Müller 2021) em passos pequenos: uma passada por substep,
+os tetraedros de cada corpo resolvidos por cor num grupo de trabalho da GPU. Com tetraedros na cena o `FEMFlow` usa
+`elasticSubsteps` (padrão 10) substeps por passo; mais substeps deixam o corpo mais perto da rigidez pedida. Sem
+`tetrahedra`, os nós só caem e colidem. Limites: até 63 cores por corpo (um nó com tetraedros demais em volta é erro na
+criação); o material é por corpo; sem plasticidade nem fratura.
+
 > [Pipeline FEM](./pipeline_fem.md) e [Pipeline MPM](./pipeline_mpm.md);
 > a comparação de abordagens de soft body em [SoftBody](./SoftBody.md).
