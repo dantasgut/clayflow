@@ -144,16 +144,12 @@ describe('spec 044, US6 — as vistas na Camada 2', () => {
         expect(mirror.lifecycle).toBe('ready');
         expect(main.lifecycle).toBe('ready');
         // O estágio de prova escreve o pool dos corpos, que é da cena e não da vista: o mesmo estágio em duas vistas
-        // escrevendo um dado da cena fica em sequência — a da vista principal antes —, sem recusa.
+        // escrevendo um dado da cena não é recusado nem ganha sequência entre as vistas.
         frame();
         scene.flows.refreshFrameOrder();
         const graph = scene.flows.exportFrameGraph()!;
         expect(graph.order).toEqual(['ProbeFlow[ProbeBody]', 'ProbeFlow[ProbeBody]@mirror']);
-        expect(graph.edges).toContainEqual({
-            from: 'ProbeFlow[ProbeBody]',
-            to: 'ProbeFlow[ProbeBody]@mirror',
-            datum: 'pool:ProbeBody',
-        });
+        expect(graph.edges).toEqual([]);
         expect(graph.nodes[1]).toMatchObject({ type: 'ProbeFlow', view: 'mirror' });
         expect(errors).toEqual([]);
         scene.world.remove(view);

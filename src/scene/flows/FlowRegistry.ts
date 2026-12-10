@@ -220,25 +220,17 @@ export function buildFrameGraph(
         const before = new Map<FrameNode, Set<FrameNode>>(writers.map((w) => [w.node, new Set()]));
         for (const w of writers) {
             for (const type of w.access.after) {
+                // O `after` nomeia o estágio pelo `type`: com as vistas (spec 044, US6), vale o da mesma vista de quem
+                // declara, quando há; senão, todos os desse tipo (o estágio da cena, sem vista).
+                const sameView = sorted.some(
+                    (n) => n.type === type && n !== w.node && n.view === w.node.view,
+                );
                 for (const other of sorted) {
                     if (other.type !== type || other === w.node) continue;
+                    if (sameView && other.view !== w.node.view) continue;
                     link(other, w.node, datum);
                     if (before.has(other)) before.get(w.node)!.add(other);
                 }
-            }
-        }
-        // O mesmo estágio em duas vistas (spec 044, US6) escrevendo um dado da cena — os pedidos que as vistas juntam (as
-        // páginas da sombra, as texturas virtuais): a da vista principal antes, as outras pela chave.
-        for (const a of writers) {
-            for (const b of writers) {
-                if (a === b || a.node.type !== b.node.type || a.node.bodyType !== b.node.bodyType)
-                    continue;
-                const first =
-                    a.node.view === undefined
-                    || (b.node.view !== undefined && a.node.view < b.node.view);
-                if (!first || a.node.view === b.node.view) continue;
-                link(a.node, b.node, datum);
-                before.get(b.node)?.add(a.node);
             }
         }
         // O fecho transitivo: quem vem antes de quem, entre os escritores deste dado.
@@ -256,6 +248,15 @@ export function buildFrameGraph(
                 const b = writers[j]!;
                 // Dois escritores de partes (entidades ou corpos) não se sobrepõem.
                 if (a.access.scope !== 'all' && b.access.scope !== 'all') continue;
+                // O mesmo estágio em duas vistas (spec 044, US6) escrevendo um dado da cena — os pedidos que as vistas
+                // somam (as páginas da sombra, as texturas virtuais): sem sequência entre si; quem lê vem depois das
+                // duas. A ordem entre as vistas sai dos outros dados (a vista lida por outra roda antes dela).
+                if (
+                    a.node.type === b.node.type
+                    && a.node.bodyType === b.node.bodyType
+                    && a.node.view !== b.node.view
+                )
+                    continue;
                 if (reaches(a.node, b.node) || reaches(b.node, a.node)) continue;
                 const names = [frameNodeName(a.node), frameNodeName(b.node)];
                 throw new FrameGraphError(
@@ -758,6 +759,16 @@ export class FlowRegistry {
                 accesses = accesses.map((a) =>
                     allocator.isViewScoped!(a.datum) ? { ...a, datum: `${a.datum}@${view}` } : a,
                 );
+            // A vista que lê o que ela mesma apresenta (o material com a imagem da vista, visto por ela): o valor é o
+            // do quadro anterior — o estágio que desenha vem antes do que apresenta.
+            if (view !== undefined) {
+                const own = `desc:canvas.color@${view}`;
+                accesses = accesses.map((a) =>
+                    a.datum === own && a.access === 'read' && a.lag === 0 && a.after.length === 0
+                        ? { ...a, previous: true }
+                        : a,
+                );
+            }
             flows.set(
                 {
                     type: flow.type,

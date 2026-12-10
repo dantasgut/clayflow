@@ -2875,6 +2875,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     }
 
     isViewScoped(datum: FrameDatum): boolean {
+        // O dado que já nomeia uma vista (o que outra vista apresenta, lido pelo nó `image.view`) fica como está.
+        if (datum.includes('@')) return false;
         // O canvas de uma vista é o alvo dela; o trabalho de um estágio (`slot.work`) é de cada instância.
         if (datum.startsWith('desc:canvas.') || datum.startsWith('work:')) return true;
         if (this.viewScopedData.has(datum) || declaredViewScope(datum)) return true;
@@ -2955,6 +2957,23 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         scope.directory = this.scopedDirectory(scope);
         scope.world = this.scopedWorld(declaration);
         this.viewScopes.set(declaration.key, scope);
+        // O que a vista apresenta, para quem o lê na cena (o nó `image.view`): o fornecedor `view:<chave>` — a textura
+        // de cor do alvo dela; o dado é o "canvas" da vista, que o estágio de apresentação dela escreve (quem lê vem
+        // depois, pela ordem do quadro). Sem a vista na cena, nenhuma fonte (quem liga espera).
+        const key = declaration.key;
+        this.consumers.registerDefault({
+            name: `view:${key}`,
+            typeName: 'texture_2d<f32>',
+            datum: `desc:canvas.color@${key}`,
+            resolve: () => {
+                const target = this.viewScopes.get(key)?.declaration.target;
+                const view =
+                    target === undefined
+                        ? undefined
+                        : this.textureViewOf(target.resource, target.descId);
+                return view === undefined ? undefined : { kind: 'textureView', view };
+            },
+        });
         for (const record of this.world.allRecords())
             for (const resource of this.world.resourcesOf(record.id))
                 if (trackedOf(resource)?.allocated === true) this.allocateTwin(scope, resource);

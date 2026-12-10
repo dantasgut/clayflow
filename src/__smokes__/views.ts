@@ -468,6 +468,153 @@ async function caseRemove(): Promise<void> {
     check(m.mean <= 1 && m.beyond <= 0.005, 'remove: a principal difere depois da remoção');
 }
 
+type Quat = [number, number, number, number];
+
+function quatMul(a: readonly number[], b: readonly number[]): Quat {
+    const [ax, ay, az, aw] = a as Quat;
+    const [bx, by, bz, bw] = b as Quat;
+    return [
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ];
+}
+
+/** A luminância (0–255) de uma imagem reduzida a `n × m` blocos, na janela `[x0, x1) × [y0, y1)` dela. */
+function blocks(
+    img: Uint8ClampedArray,
+    width: number,
+    rect: readonly [number, number, number, number],
+    n: number,
+    m: number,
+): number[] {
+    const [x0, y0, x1, y1] = rect;
+    const out: number[] = [];
+    for (let j = 0; j < m; j++)
+        for (let i = 0; i < n; i++) {
+            let sum = 0;
+            let count = 0;
+            const xa = Math.floor(x0 + ((x1 - x0) * i) / n);
+            const xb = Math.max(xa + 1, Math.floor(x0 + ((x1 - x0) * (i + 1)) / n));
+            const ya = Math.floor(y0 + ((y1 - y0) * j) / m);
+            const yb = Math.max(ya + 1, Math.floor(y0 + ((y1 - y0) * (j + 1)) / m));
+            for (let y = ya; y < yb; y++)
+                for (let x = xa; x < xb; x++) {
+                    const o = (y * width + x) * 4;
+                    sum += 0.2126 * img[o]! + 0.7152 * img[o + 1]! + 0.0722 * img[o + 2]!;
+                    count++;
+                }
+            out.push(sum / Math.max(count, 1));
+        }
+    return out;
+}
+
+function correlation(a: readonly number[], b: readonly number[]): number {
+    const mean = (v: readonly number[]): number => v.reduce((s, x) => s + x, 0) / v.length;
+    const ma = mean(a);
+    const mb = mean(b);
+    let ab = 0;
+    let aa = 0;
+    let bb = 0;
+    for (let k = 0; k < a.length; k++) {
+        ab += (a[k]! - ma) * (b[k]! - mb);
+        aa += (a[k]! - ma) ** 2;
+        bb += (b[k]! - mb) ** 2;
+    }
+    return ab / Math.max(Math.sqrt(aa * bb), 1e-9);
+}
+
+/**
+ * O monitor (T056): na cena principal, um retângulo de frente para a câmera com o material que mostra a segunda vista
+ * (`nodes.image.view`). A imagem no retângulo acompanha a da textura da segunda vista (a correlação da luminância em
+ * 12 × 8 blocos ≥ 0,9), e o estágio que apresenta a segunda vista roda antes do desenho da principal.
+ */
+async function caseMonitor(): Promise<void> {
+    const { app, canvas } = await appOf(MAIN, 'temporal', 'monitor');
+    app.world.insert(cameraAt(EYE_MAIN, MAIN));
+    content(app);
+    const camera = cameraAt(EYE_SECOND, SECOND);
+    app.world.insert(camera);
+    const target = new OffscreenRenderTarget({ ...SECOND, colorFormat: app.core.canvasFormat });
+    app.world.insert(target);
+    app.world.insert(new View({ name: 'second', camera, target }));
+    // O retângulo a `d` m da câmera principal, no eixo dela, com a razão do alvo: de frente para ela (o plano tem a
+    // normal em +y; a rotação da câmera vezes 90° em x o põe de pé, virado para a câmera).
+    const d = 3;
+    const height = 1.2;
+    const width = (height * SECOND.width) / SECOND.height;
+    const len = Math.hypot(...EYE_MAIN);
+    const dir = EYE_MAIN.map((v) => -v / len);
+    const center = EYE_MAIN.map((v, k) => v + dir[k]! * d);
+    const look = Transform.lookRotation([...EYE_MAIN], [0, 0, 0]);
+    const s = Math.SQRT1_2;
+    const monitor = new PlaneGeometry({ size: [width, height] });
+    monitor.add(new StandardMaterial({ albedo: [0, 0, 0, 1], roughness: 1, metallic: 0 }));
+    monitor.add(
+        materialGraph(
+            { img: nodes.image.view('second'), emit: nodes.bsdf.emission.with({ luminance: 1 }) },
+            [['img.color', 'emit.color']],
+            'emit.value',
+        ),
+    );
+    monitor.add(
+        new Transform({
+            position: [center[0]!, center[1]!, center[2]!, 1],
+            rotation: quatMul(look, [s, 0, 0, s]),
+        }),
+    );
+    app.world.insert(monitor);
+    app.step(1 / 60);
+    await app.whenReady({ timeoutMs: 120_000 });
+    for (let f = 0; f < FRAMES; f++) app.step(1 / 60);
+    const main = canvasPixels(canvas);
+    const second = await texturePixels(app, app.resources.textureOf(target, 'color')!);
+    const order = app.frameGraph()?.order ?? [];
+    const present = order.indexOf('PostFlow@second');
+    const draw = order.indexOf('ForwardFlow');
+    // O retângulo na tela: centrado, a meia altura em NDC é (altura/2) / (d · tan(fov/2)).
+    const half = height / 2 / (d * Math.tan(Math.PI / 8));
+    const hh = (half * MAIN.height) / 2;
+    const hw = (hh * SECOND.width) / SECOND.height;
+    const rect: [number, number, number, number] = [
+        MAIN.width / 2 - hw,
+        MAIN.height / 2 - hh,
+        MAIN.width / 2 + hw,
+        MAIN.height / 2 + hh,
+    ];
+    const shown = blocks(main, MAIN.width, rect, 12, 8);
+    const source = blocks(second, SECOND.width, [0, 0, SECOND.width, SECOND.height], 12, 8);
+    const c = correlation(shown, source);
+    if (new URLSearchParams(location.search).get('dump') === '1') {
+        const blob = await canvasBlob(main, MAIN);
+        await writeFixture('zz-views-monitor-main.png', blob);
+    }
+    log(
+        `monitor: a imagem no retângulo contra a textura da segunda vista — correlação ${c.toFixed(3)} (12 × 8 blocos); a apresentação da segunda vista na posição ${present} do quadro, o desenho da principal na ${draw}`,
+    );
+    check(c >= 0.9, `monitor: correlação ${c.toFixed(3)} (≥ 0,9)`);
+    check(
+        present >= 0 && draw > present,
+        'monitor: a segunda vista não é apresentada antes do desenho da principal',
+    );
+    app.dispose();
+    canvas.remove();
+}
+
+async function canvasBlob(
+    pixels: Uint8ClampedArray,
+    size: { width: number; height: number },
+): Promise<Uint8Array> {
+    const c = new OffscreenCanvas(size.width, size.height);
+    c.getContext('2d')!.putImageData(
+        new ImageData(new Uint8ClampedArray(pixels), size.width, size.height),
+        0,
+        0,
+    );
+    return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+}
+
 const CASES: Record<string, () => Promise<void>> = {
     'two-views': caseTwoViews,
     // Cada vista com a sua névoa, o seu céu e a sua refração (o estado entre quadros de cada uma é próprio).
@@ -492,6 +639,7 @@ const CASES: Record<string, () => Promise<void>> = {
         eyeSecond = EYE_SECOND;
         lookSecond = [0, 0, 0];
     },
+    monitor: caseMonitor,
     remove: caseRemove,
 };
 

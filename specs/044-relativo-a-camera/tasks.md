@@ -174,7 +174,7 @@ explicada).
 - [ ] T054 [US6] As sombras: um atlas físico, a tabela de páginas e a janela por vista, os pedidos juntos; as cascatas
       por vista — **parcial (2026-12-09)**: os pedidos de páginas das vistas vão juntos para o mesmo atlas e as sombras da segunda vista batem com as câmeras perto uma da outra (`views`). **Aberto**: a janela das páginas é feita em volta da câmera principal — com a segunda câmera a 300 m, a segunda vista perde as sombras (`views` `far-views`: 0,22/255, 0,63 % dos pixels além de 8/255). Falta uma faixa do atlas por luz e por vista, com a janela em volta da câmera da vista
 - [X] T055 [US6] A malha adaptativa refinada pelo maior detalhe pedido por vista
-- [ ] T056 [US6] O `OffscreenRenderTarget` consumido como alvo de vista e lido como textura por material — **parcial (2026-12-09)**: o `OffscreenRenderTarget` tem a textura de cor e é o alvo da vista (`views`). **Aberto**: o material que lê essa textura — pede um nó novo e um jeito de o nó ligar a textura de um Resource específico
+- [X] T056 [US6] O `OffscreenRenderTarget` consumido como alvo de vista e lido como textura por material — **feito em 2026-12-09**: o nó `nodes.image.view(nome)` lê a textura do que a vista apresentou (o fornecedor `view:<nome>`, registrado quando a vista entra); a vista lida roda antes de quem a lê, e a que enxerga o próprio monitor lê a imagem do quadro anterior (`views` `monitor`: correlação 0,999)
 - [X] T057 [US6] O smoke `src/__smokes__/views.ts`: duas câmeras, a segunda numa textura; cada vista contra a cena só com
       ela; a remoção libera a memória
 - [X] T058 [GPU] [US6] Rodar `views` e o `render`
