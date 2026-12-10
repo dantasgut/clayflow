@@ -36,7 +36,8 @@ fn fog_record(k: u32) -> FogRecord {
     let block = bitcast<vec3i>(vec3u(head.w, refs.z, refs.w));
     let cam = active_camera.slot;
     let rel = relative_point(block, center.xyz, cameras[cam].block.xyz, cameras[cam].origin.xyz);
-    let at = vec4f(rel + cameras[cam].position.xyz, center.w);
+    // Mais a translação do referencial das matrizes ligadas (0 nas da câmera; a do referencial das nuvens).
+    let at = vec4f(rel + cameras[cam].shift.xyz, center.w);
     return FogRecord(head, at, fog_media[b + 2u], fog_media[b + 3u],
         fog_media[b + 4u], fog_media[b + 5u], bitcast<vec4u>(fog_media[b + 6u]), refs);
 }

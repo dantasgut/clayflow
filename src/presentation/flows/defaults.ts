@@ -539,6 +539,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const skyRegistration = flows.register((ctx) => new SkyFlow(ctx), {
         type: 'sky',
         phase: 'transform',
+        perView: true,
     });
     // Nuvens (spec 041): o uniforme do quadro e os volumes de ruído.
     const cloudNoiseRegistration = flows.register(
@@ -596,11 +597,13 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const froxelRegistration = flows.register((ctx) => new FroxelFlow(ctx), {
         type: 'froxels',
         phase: 'shadow',
+        perView: true,
     });
     // A perspectiva aérea da câmera (spec 041), com a sombra das nuvens no ar.
     const skyAerialRegistration = flows.register((ctx) => new SkyAerialFlow(ctx), {
         type: 'skyAerial',
         phase: 'shadow',
+        perView: true,
     });
     // Texturas virtuais dos materiais (spec 034, T060c): as cargas no atlas, a tabela renovada pelos pedidos do quadro
     // anterior e a fatia de agora dos pedidos zerada. Sem `VirtualTextures`, pendente.
@@ -617,6 +620,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const particleRegistration = flows.register((ctx) => new ParticleFlow(ctx), {
         type: 'particles',
         phase: 'forward',
+        perView: true,
     });
     // Pedidos de páginas do mapa de sombra virtual (spec 034, T060), para o estágio de sombra do quadro seguinte.
     const shadowRequestRegistration = flows.register((ctx) => new ShadowRequestFlow(ctx), {
@@ -628,6 +632,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const areaShadowRegistration = flows.register((ctx) => new AreaShadowFlow(ctx), {
         type: 'areaShadow',
         phase: 'forward',
+        perView: true,
     });
     // Pedido da refração pelos volumes (spec 034, T065f): a superfície da água à frente dos opacos (ou todo pixel com a
     // câmera dentro dela).
@@ -636,27 +641,31 @@ function createPresentationDefaults(flows: FlowRegistry): {
         {
             type: 'refractionVolumeRequest',
             phase: 'forward',
+            perView: true,
         },
     );
     // Refração traçada (spec 034, R1).
     const refractionRegistration = flows.register((ctx) => new RefractionFlow(ctx), {
         type: 'refraction',
         phase: 'forward',
+        perView: true,
     });
     // Filtro do sinal traçado da refração (T044a), com o antisserrilhado temporal.
     const refractionDenoiseRegistration = flows.register((ctx) => new RefractionDenoiseFlow(ctx), {
         type: 'refractionDenoise',
         phase: 'forward',
+        perView: true,
     });
     // Composição da refração traçada (T045): a cor e a profundidade dos transmissivos nos alvos.
     const refractionCompositeRegistration = flows.register(
         (ctx) => new RefractionCompositeFlow(ctx),
-        { type: 'refractionComposite', phase: 'forward' },
+        { type: 'refractionComposite', phase: 'forward', perView: true },
     );
     // Movimento do que a refração mostra (T044a).
     const refractionMotionRegistration = flows.register((ctx) => new RefractionMotionFlow(ctx), {
         type: 'refractionMotion',
         phase: 'forward',
+        perView: true,
     });
     // As nuvens na tela (spec 041) e a composição do céu (a perspectiva aérea em toda a geometria e as nuvens).
     const cloudRegistration = flows.register((ctx) => new CloudFlow(ctx, FrameTargets.schema), {
@@ -666,21 +675,25 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const skyCompositeRegistration = flows.register((ctx) => new SkyCompositeFlow(ctx), {
         type: 'skyComposite',
         phase: 'forward',
+        perView: true,
     });
     // O disco do sol acima do teto da cor (spec 041), para o espalhamento da lente no pós.
     const skyOverflowRegistration = flows.register((ctx) => new SkyOverflowFlow(ctx), {
         type: 'skyOverflow',
         phase: 'forward',
+        perView: true,
     });
     // O alcance da câmera (spec 041, R21): a decisão da GPU sobre a atmosfera nos froxels do quadro seguinte.
     const froxelReachRegistration = flows.register((ctx) => new FroxelReachFlow(ctx), {
         type: 'froxelReach',
         phase: 'post',
+        perView: true,
     });
     // A máscara reativa do disco do sol (spec 041).
     const skyReactiveRegistration = flows.register((ctx) => new SkyReactiveFlow(ctx), {
         type: 'skyReactive',
         phase: 'forward',
+        perView: true,
     });
     const postRegistration = flows.register((ctx) => new PostFlow(ctx), {
         type: 'post',

@@ -13,8 +13,11 @@ import {
     Camera,
     createScene,
     DirectionalLight,
+    FogVolume,
+    nodes,
     OffscreenRenderTarget,
     PlaneGeometry,
+    Sky,
     SphereGeometry,
     StandardMaterial,
     Transform,
@@ -24,6 +27,7 @@ import {
     type TextureSpec,
 } from 'clayflow/web';
 import { writeFixture } from './support/fixtures';
+import { materialGraph } from './support/materialScenes';
 
 const MAIN = { width: 256, height: 192 };
 const SECOND = { width: 192, height: 128 };
@@ -65,16 +69,60 @@ function cameraAt(eye: Vec3, size: { width: number; height: number }): Camera {
     return camera;
 }
 
-/** O conteúdo da cena (sem câmera): o chão, três corpos e uma luz direcional com sombra. */
-function content(app: Application): void {
-    app.world.insert(
-        new DirectionalLight({
-            direction: [-0.4, -1, 0.6, 0],
-            color: [1, 1, 1, 1],
-            intensity: 1.5,
-            castShadow: true,
-        }),
-    );
+/** O que a cena tem além do chão, dos corpos e da luz: a névoa, o céu, uma esfera de vidro. */
+type Feature = 'fog' | 'sky' | 'glass';
+
+/** O conteúdo da cena (sem câmera): o chão, três corpos e uma luz direcional com sombra, mais o pedido em `features`. */
+function content(app: Application, features: readonly Feature[] = []): void {
+    const sun = new DirectionalLight({
+        direction: [-0.4, -1, 0.6, 0],
+        color: [1, 1, 1, 1],
+        intensity: features.includes('sky') ? 20 : 1.5,
+        castShadow: true,
+    });
+    app.world.insert(sun);
+    if (features.includes('sky')) app.world.insert(new Sky({ sun, sunDisk: false }));
+    if (features.includes('fog'))
+        app.world.insert(
+            new FogVolume({
+                shape: { box: [6, 3, 6] },
+                center: [0, 1, 0],
+                density: 0.25,
+                albedo: [0.9, 0.9, 0.9],
+            }),
+        );
+    if (features.includes('glass')) {
+        const ball = new SphereGeometry({ radius: 0.6, segments: 32 });
+        ball.add(new StandardMaterial({ albedo: [1, 1, 1, 1], roughness: 1 }));
+        ball.add(
+            materialGraph(
+                {
+                    reflect: nodes.bsdf.dielectric.with({
+                        ior: 1.5,
+                        tint: [1, 1, 1],
+                        roughness: 0,
+                        anisotropy: 0,
+                        tangent: [0, 0, 0],
+                    }),
+                    transmit: nodes.bsdf.transmission.with({
+                        ior: 1.5,
+                        color: [1, 1, 1],
+                        depth: 0,
+                        abbe: 0,
+                        roughness: 0,
+                    }),
+                    glass: nodes.closure.add,
+                },
+                [
+                    ['reflect.value', 'glass.a'],
+                    ['transmit.value', 'glass.b'],
+                ],
+                'glass.value',
+            ),
+        );
+        ball.add(new Transform({ position: [0.3, 0.4, 0.9, 1] }));
+        app.world.insert(ball);
+    }
     const ground = new PlaneGeometry({ size: [10, 10] });
     ground.add(new StandardMaterial({ albedo: [0.6, 0.6, 0.55, 1], roughness: 0.8, metallic: 0 }));
     ground.add(new Transform({ position: [0, -0.5, 0, 1] }));
@@ -176,7 +224,10 @@ function compare(
 }
 
 /** A cena com as duas vistas: a principal no canvas e a segunda na textura; os pixels das duas depois de `FRAMES`. */
-async function twoViews(antialias: AntialiasingMode): Promise<{
+async function twoViews(
+    antialias: AntialiasingMode,
+    features: readonly Feature[] = [],
+): Promise<{
     main: Uint8ClampedArray;
     second: Uint8ClampedArray;
     app: Application;
@@ -186,13 +237,16 @@ async function twoViews(antialias: AntialiasingMode): Promise<{
 }> {
     const { app, canvas } = await appOf(MAIN, antialias, `two-views ${antialias}`);
     app.world.insert(cameraAt(EYE_MAIN, MAIN));
-    content(app);
+    content(app, features);
     const camera = cameraAt(EYE_SECOND, SECOND);
     app.world.insert(camera);
     const target = new OffscreenRenderTarget({ ...SECOND, colorFormat: app.core.canvasFormat });
     app.world.insert(target);
     const view = new View({ name: 'second', camera, target });
     app.world.insert(view);
+    // Os materiais por grafo e os traçados compilam fora do quadro: os quadros contam com o motor pronto.
+    app.step(1 / 60);
+    await app.whenReady({ timeoutMs: 120_000 });
     for (let f = 0; f < FRAMES; f++) app.step(1 / 60);
     const main = canvasPixels(canvas);
     const texture = app.resources.textureOf(target, 'color');
@@ -207,10 +261,14 @@ async function single(
     eye: Vec3,
     size: { width: number; height: number },
     antialias: AntialiasingMode,
+    features: readonly Feature[] = [],
 ): Promise<Uint8ClampedArray> {
     const { app, canvas } = await appOf(size, antialias, `single ${antialias}`);
     app.world.insert(cameraAt(eye, size));
-    content(app);
+    content(app, features);
+    // Os materiais por grafo e os traçados compilam fora do quadro: os quadros contam com o motor pronto.
+    app.step(1 / 60);
+    await app.whenReady({ timeoutMs: 120_000 });
     for (let f = 0; f < FRAMES; f++) app.step(1 / 60);
     const pixels = canvasPixels(canvas);
     app.dispose();
@@ -246,43 +304,59 @@ async function dump(
     await writeFixture(name, new Uint8Array(await blob.arrayBuffer()));
 }
 
+/** As duas vistas de uma cena com `features`, cada uma contra a mesma cena desenhada só pela câmera dela. */
+async function compareViews(
+    name: string,
+    aa: AntialiasingMode,
+    features: readonly Feature[],
+    limit: { mean: number; beyond: number },
+): Promise<void> {
+    const two = await twoViews(aa, features);
+    const order = two.app.frameGraph()?.order ?? [];
+    log(
+        `${name} ${aa}: ${order.filter((n) => n.endsWith('@second')).length} estágios da segunda vista de ${order.length} no grafo: ${order.join(' ')}`,
+    );
+    two.app.dispose();
+    two.canvas.remove();
+    const refMain = await single(EYE_MAIN, MAIN, aa, features);
+    const refSecond = await single(EYE_SECOND, SECOND, aa, features);
+    if (new URLSearchParams(location.search).get('dump') === '1') {
+        await dump(`zz-views-${name}-main-${aa}.png`, refMain, two.main, MAIN);
+        await dump(`zz-views-${name}-second-${aa}.png`, refSecond, two.second, SECOND);
+    }
+    const m = compare(two.main, refMain);
+    const s = compare(two.second, refSecond);
+    log(
+        `${name} ${aa}: a principal contra a cena só com ela — média ${m.mean.toFixed(3)}/255, máx ${m.max}, ${(m.beyond * 100).toFixed(2)} % além de 8`,
+    );
+    log(
+        `${name} ${aa}: a segunda contra a cena só com ela — média ${s.mean.toFixed(3)}/255, máx ${s.max}, ${(s.beyond * 100).toFixed(2)} % além de 8`,
+    );
+    check(
+        m.mean <= limit.mean && m.beyond <= limit.beyond,
+        `${name} ${aa}: a principal difere (${m.mean.toFixed(2)}/255, ${(m.beyond * 100).toFixed(2)} %)`,
+    );
+    check(
+        s.mean <= limit.mean && s.beyond <= limit.beyond,
+        `${name} ${aa}: a segunda difere (${s.mean.toFixed(2)}/255, ${(s.beyond * 100).toFixed(2)} %)`,
+    );
+}
+
+const STRICT = { mean: 1, beyond: 0.005 };
+
 async function caseTwoViews(): Promise<void> {
     const modes = (new URLSearchParams(location.search).get('aa') ?? 'off_temporal').split(
         '_',
     ) as AntialiasingMode[];
-    for (const aa of modes) {
-        const two = await twoViews(aa);
-        const order = two.app.frameGraph()?.order ?? [];
-        log(
-            `two-views ${aa}: ${order.filter((n) => n.endsWith('@second')).length} estágios da segunda vista de ${order.length} no grafo`,
-        );
-        two.app.dispose();
-        two.canvas.remove();
-        const refMain = await single(EYE_MAIN, MAIN, aa);
-        const refSecond = await single(EYE_SECOND, SECOND, aa);
-        if (new URLSearchParams(location.search).get('dump') === '1')
-            await dump(`zz-views-second-${aa}.png`, refSecond, two.second, SECOND);
-        const m = compare(two.main, refMain);
-        const s = compare(two.second, refSecond);
-        log(
-            `two-views ${aa}: a principal contra a cena só com ela — média ${m.mean.toFixed(3)}/255, máx ${m.max}, ${(m.beyond * 100).toFixed(2)} % além de 8`,
-        );
-        log(
-            `two-views ${aa}: a segunda contra a cena só com ela — média ${s.mean.toFixed(3)}/255, máx ${s.max}, ${(s.beyond * 100).toFixed(2)} % além de 8`,
-        );
-        check(
-            m.mean <= 1 && m.beyond <= 0.005,
-            `two-views ${aa}: a principal difere (${m.mean.toFixed(2)}/255, ${(m.beyond * 100).toFixed(2)} %)`,
-        );
-        check(
-            s.mean <= 1 && s.beyond <= 0.005,
-            `two-views ${aa}: a segunda difere (${s.mean.toFixed(2)}/255, ${(s.beyond * 100).toFixed(2)} %)`,
-        );
-    }
+    for (const aa of modes) await compareViews('two-views', aa, [], STRICT);
 }
 
 const CASES: Record<string, () => Promise<void>> = {
     'two-views': caseTwoViews,
+    // Cada vista com a sua névoa, o seu céu e a sua refração (o estado entre quadros de cada uma é próprio).
+    fog: () => compareViews('fog', 'temporal', ['fog'], STRICT),
+    sky: () => compareViews('sky', 'temporal', ['sky'], STRICT),
+    glass: () => compareViews('glass', 'temporal', ['glass'], STRICT),
 };
 
 async function main(): Promise<void> {

@@ -1,8 +1,9 @@
+import { declareViewScope } from '../../scene/flows/frameAccess';
 import { Entity } from '../../scene/contracts/Entity';
 import type { CompositeFunction } from '../../scene/contracts/ExtensionFunction';
 import type { Resource } from '../../scene/contracts/Resource';
 import { ResourceState } from '../../scene/contracts/ResourceState';
-import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
+import { viewScoped, type GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
@@ -83,6 +84,11 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
     /** Parâmetros (uniform). */
     static readonly schema = FroxelsSchema;
 
+    static {
+        // O que desta classe é de cada vista do quadro (spec 044, US6).
+        declareViewScope(Froxels.schema.name);
+    }
+
     state: ResourceState = ResourceState.Uninitialized;
     /** As funções de densidade dos volumes, na ordem dos índices gravados neles (índice k + 1 → `functions[k]`). */
     densityFunctions: readonly CompositeFunction[] = [];
@@ -155,7 +161,8 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
                 access: 'write-only',
             },
         });
-        return [
+        // Tudo da névoa é de cada vista (spec 044, US6): as grades seguem a câmera, e o alcance e o quadro são dela.
+        return viewScoped([
             // Os parâmetros (spec 042): `params` é o que vem da cena (enviado quando muda); o estágio dos froxels monta
             // na GPU o registro do quadro (`frame`, uma série: o quadro anterior diz se o histórico vale) e o copia para
             // `frameParams`, o uniforme que os shaders leem (`froxels`).
@@ -252,7 +259,7 @@ export class Froxels extends Entity<FroxelsData> implements Resource {
                 upload: 'never',
                 history: { depth: 2 },
             },
-        ];
+        ]);
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {

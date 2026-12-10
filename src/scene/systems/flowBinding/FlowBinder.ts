@@ -120,6 +120,12 @@ export class FlowBinder {
                 this.frame = e.frame;
                 for (const rt of this.timed) rt.timerTick(e.frame);
             }),
+            // Um descritor sob demanda foi alocado (o da cena ou a cópia de uma vista, spec 044): quem esperava a fonte
+            // dele a resolve na próxima reconciliação — o estágio de outra vista pode ter preparado o pipeline antes de
+            // o dono da cópia a pedir.
+            events.on('resourceAllocated', () => {
+                this.markAll();
+            }),
             events.on('viewResized', (e) => {
                 this.viewResized(e.view);
             }),

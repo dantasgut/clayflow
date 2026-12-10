@@ -1384,7 +1384,14 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         if (own === undefined) this.allocations.set(resource, new Map([[desc.id, allocation]]));
         else own.set(desc.id, allocation);
         // Um objeto próprio alocado agora: quem monta o quadro por evento (os planos de desenho) o vê chegar.
-        this.events.emit('resourceAllocated', { resource, descId });
+        // A cópia de uma vista (spec 044) é anunciada pelo Resource da cena: quem escuta o conhece por ele e busca o
+        // objeto pelo diretório da própria vista.
+        this.events.emit('resourceAllocated', {
+            resource: this.twinScope.has(resource)
+                ? (Object.getPrototypeOf(resource) as Resource)
+                : resource,
+            descId,
+        });
         return allocation.buffer;
     }
 
