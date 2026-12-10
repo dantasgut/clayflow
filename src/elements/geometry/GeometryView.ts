@@ -22,6 +22,8 @@ export interface GeometryViewRequest {
     readonly kind: GeometryViewKind;
     /** A entidade da vista: a da `Camera` (`'camera'`) ou a do `ShadowMap` (`'light'`). */
     readonly source: EntityId;
+    /** `'light'`: qual dos referenciais do mapa (spec 044, US6: um por vista do quadro; 0 a principal). Padrão 0. */
+    readonly index?: number;
     /** `'light'`: erro de corda tolerado em texels do nível do mapa. Padrão 0,5. */
     readonly error?: number;
     /** `'light'`: o menor segmento em texels do nível (nenhum triângulo menor que o texel). Padrão 1. */
@@ -33,6 +35,7 @@ export interface GeometryView {
     readonly key: string;
     readonly kind: GeometryViewKind;
     readonly source: EntityId;
+    readonly index: number;
     readonly error: number;
     readonly segment: number;
 }
@@ -57,5 +60,10 @@ export function resolveGeometryView(request: GeometryViewRequest): GeometryView 
             throw new RangeError(`GeometryView '${request.key}': ${name} ${v} inválido (> 0).`);
     }
     if (request.key.length === 0) throw new RangeError('GeometryView: nome vazio.');
-    return { key: request.key, kind: request.kind, source: request.source, error, segment };
+    const index = request.index ?? 0;
+    if (!(Number.isInteger(index) && index >= 0))
+        throw new RangeError(
+            `GeometryView '${request.key}': índice ${index} inválido (inteiro ≥ 0).`,
+        );
+    return { key: request.key, kind: request.kind, source: request.source, index, error, segment };
 }

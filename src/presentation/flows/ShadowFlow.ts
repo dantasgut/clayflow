@@ -1143,7 +1143,8 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
                 continue;
             }
             live.push(view);
-            slots.set(view.view, { slot: matrix, face: view.face });
+            // O referencial da faixa: o da vista do quadro dela (a luz direcional); o primeiro nas luzes locais.
+            slots.set(view.view, { slot: matrix + (view.sceneView ?? 0), face: view.face });
         }
         this.live = live;
         const groups = s.casters.groups;
@@ -1210,10 +1211,17 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             casting.add(geometry);
             const requested = this.viewed.get(geometry) ?? new Map<number, string>();
             const produced = this.lightViews.get(geometry) ?? new Set<number>();
-            for (const { view, entity } of wanted) {
+            for (const { view, entity, sceneView } of wanted) {
                 const key = lightViewKey(view);
                 // O pedido novo ou mudado (outra luz na mesma faixa): a malha de antes não vale.
-                if (geometry.requestView({ key, kind: 'light', source: entity })) {
+                if (
+                    geometry.requestView({
+                        key,
+                        kind: 'light',
+                        source: entity,
+                        index: sceneView ?? 0,
+                    })
+                ) {
                     this.regroup = true;
                     produced.delete(view);
                 }
@@ -1433,7 +1441,9 @@ export class ShadowFlow extends Flow<ShadowSlots, 'idle'> {
             spriteList: grow(c.spriteList, sprites.spriteList),
             pagesPerLevel: atlas.pagesPerLevel,
             atlasPages: atlas.atlasPages,
-            views: grow(c.views, atlas.views),
+            // As faixas vivas mudam só por evento (uma luz ou uma vista do quadro que entra ou sai): a capacidade as
+            // acompanha nos dois sentidos — a vista que sai devolve a memória das faixas dela.
+            views: grow(1, atlas.views),
         };
         if (
             next.groups === c.groups

@@ -25,7 +25,7 @@ import { TransformFlow } from '../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../elements/scene/flows/ShadowMatrixFlow';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../../elements/physics/flows/defaultFlows';
-import { View } from '../../elements/scene/View';
+import { View, viewIndicesByEvent } from '../../elements/scene/View';
 import { FrameTargets } from '../app/FrameTargets';
 import { SceneRenderer } from '../resources/SceneRenderer';
 import { PbrTables } from '../../elements/material/pbr/PbrTables';
@@ -216,6 +216,7 @@ export function registerPresentationDefaults(
         followRenderer(options.world, events, renderer),
         // Depois do renderizador: o mapa entra nas vistas do atlas já com o tamanho do perfil, e o atlas nasce com os
         // tetos dele (as vistas, as páginas) e o limite do adaptador.
+        viewIndicesByEvent(options.world, events),
         shadowViewsByEvent(options.world, events, () => ({
             views: renderer.shadows.views,
             atlasPagesMax: renderer.shadows.atlasPages,

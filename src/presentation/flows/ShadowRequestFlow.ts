@@ -122,7 +122,9 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
         // das faixas) e um recurso que entra ou sai (a luz retirada). Os envios são anteriores ao preparo do quadro.
         this.offs = [
             ctx.events.on('poolWritten', (e) => {
-                if (e.schema.name === ShadowMap.schema.name) this.viewsDirty = true;
+                // O pool das câmeras também: o índice da vista do quadro desta câmera.
+                if (e.schema.name === ShadowMap.schema.name || e.schema.name === Camera.schema.name)
+                    this.viewsDirty = true;
             }),
             ctx.events.on('resourceReady', (e) => {
                 if (e.payload.resource instanceof LightViewAtlas) this.viewsDirty = true;
@@ -198,11 +200,15 @@ export class ShadowRequestFlow extends Flow<ShadowRequestSlots, 'idle'> {
         const s = c.bound.slots;
         const atlas = s.lightViewAtlas.resource as LightViewAtlas;
         const slots = new Map<number, { slot: number; face: number }>();
+        // A vista do quadro deste estágio (spec 044, US6): o índice dela, o da câmera dela.
+        const scene = (s.camera?.resource as Camera | undefined)?.data.view ?? 0;
         for (const live of liveShadowViews(this.world, atlas)) {
+            // A faixa da luz direcional de outra vista do quadro: os pedidos dela são os da vista dela.
+            if (live.sceneView !== undefined && live.sceneView !== scene) continue;
             const matrix = s.matrices.slotOf(live.entity);
             // O referencial ainda sem slot no pool: a vista entra no quadro em que ele existir.
-            if (matrix === undefined) this.viewsDirty = true;
-            else slots.set(live.view, { slot: matrix, face: live.face });
+            if (matrix === undefined || scene >= live.map.sceneViews) this.viewsDirty = true;
+            else slots.set(live.view, { slot: matrix + scene, face: live.face });
         }
         this.live = slots.size > 0;
         if (!this.live) return;

@@ -41,15 +41,25 @@ fn shadow_matrix_continues() -> bool {
     return shadow_params.continuous == 1u;
 }
 
+/** A luz `i` da lista sem referencial na vista `j` do quadro (a vista sem câmera): nenhum nível. */
+fn shadow_matrix_clear(i: u32, j: u32) {
+    if (i >= shadow_params.count) { return; }
+    let r = shadow_records[shadow_list[shadow_params.first + i].record];
+    var none: ShadowMatrix;
+    none.direction = vec4f(0.0, 0.0, 0.0, 1.0);
+    shadow_matrices[r.matrixSlot + j] = none;
+}
+
 /**
- * O referencial da luz `i` da lista com a câmera em `eye` e a vista-projeção `view_projection`; `lens` = (o plano
+ * O referencial da luz `i` da lista na vista `j` do quadro (spec 044, US6: um por vista, em slots seguidos a partir de
+ * `matrixSlot`), com a câmera da vista em `eye` e a vista-projeção `view_projection`; `lens` = (o plano
  * distante da câmera, o ângulo de um pixel dela em perspectiva, o tamanho de um pixel na ortográfica). O referencial do
- * quadro (spec 044) é a câmera: `eye` é 0 e `(ref_block, ref_origin)` a posição dela em duas partes. Os pontos chegam
- * relativos a ela. Na luz direcional, as páginas continuam presas à origem do mundo: a posição da câmera girada para o
+ * quadro (spec 044) é a câmera ativa: `(ref_block, ref_origin)` é a posição dela em duas partes e `eye`, a da câmera da
+ * vista a partir dela (0 na principal). Os pontos chegam relativos à ativa. Na luz direcional, as páginas continuam presas à origem do mundo: a posição da câmera girada para o
  * plano da luz e a página exata dela no nível mais grosso ativo saem da conta inteira (`wide_int`); o canto dessa
  * página é o de onde contam as coordenadas do quadro (`originPage`), e a câmera fica a menos de uma página dele.
  */
-fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f, ref_block: vec4i, ref_origin: vec3f) {
+fn shadow_matrix_write(i: u32, j: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f, ref_block: vec4i, ref_origin: vec3f) {
     if (i >= shadow_params.count) { return; }
     let r = shadow_records[shadow_list[shadow_params.first + i].record];
     let map = shadow_maps[r.shadowSlot];
@@ -60,18 +70,27 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
         // Fora das vistas vivas: o referencial vazio, com o cache por recomeçar quando voltar.
         var none: ShadowMatrix;
         none.direction = vec4f(0.0, 0.0, 0.0, 1.0);
-        shadow_matrices[r.shadowSlot] = none;
+        shadow_matrices[r.matrixSlot + j] = none;
         return;
     }
-    let previous = shadow_matrices_previous[r.shadowSlot];
-    let table_base = map.view * light_view_atlas_params.stripTableWords;
-    let request_base = map.view * light_view_atlas_params.stripRequestWords;
+    let previous = shadow_matrices_previous[r.matrixSlot + j];
+    // A faixa: a da vista do quadro na luz direcional (os níveis em volta da câmera de cada vista); a mesma para todas
+    // as vistas nas luzes locais (as páginas são do espaço da luz).
+    let strip = map.view + select(0u, j, emitter.kind == 0u);
+    if (strip >= light_view_atlas_params.views) {
+        var none: ShadowMatrix;
+        none.direction = vec4f(0.0, 0.0, 0.0, 1.0);
+        shadow_matrices[r.matrixSlot + j] = none;
+        return;
+    }
+    let table_base = strip * light_view_atlas_params.stripTableWords;
+    let request_base = strip * light_view_atlas_params.stripRequestWords;
     if (emitter.kind != 0u) {
         var local = shadow_matrix_local(emitter, map, previous, eye, view_projection, lens, table_base, request_base,
             source_origin);
         local.refBlock = ref_block;
         local.refOrigin = vec4f(ref_origin, 0.0);
-        shadow_matrices[r.shadowSlot] = local;
+        shadow_matrices[r.matrixSlot + j] = local;
         return;
     }
     let light = normalize(emitter.direction.xyz);
@@ -103,20 +122,21 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     // do quadro contam do canto dessa página: perto da câmera, menos de uma página fina (a exatidão do f32 do nível mais
     // fino); cada nível soma o resto inteiro da divisão por 2^k (`sv_level_offset`).
     let unit = 2.0 * (map.firstLevelRadius * exp2(0.0)) / f32(map.pagesPerLevel);
-    let px = wi_position(ref_block.x, ref_origin.x);
-    let py = wi_position(ref_block.y, ref_origin.y);
-    let pz = wi_position(ref_block.z, ref_origin.z);
+    // A câmera da vista: a ativa mais `eye` (a parte local soma em f32; o bloco é o da ativa).
+    let px = wi_position(ref_block.x, ref_origin.x + eye.x);
+    let py = wi_position(ref_block.y, ref_origin.y + eye.y);
+    let pz = wi_position(ref_block.z, ref_origin.z + eye.z);
     let cx = wi_cell(wi_add(wi_add(wi_mul_f32(px, x.x), wi_mul_f32(py, x.y)), wi_mul_f32(pz, x.z)), unit);
     let cy = wi_cell(wi_add(wi_add(wi_mul_f32(px, y.x), wi_mul_f32(py, y.y)), wi_mul_f32(pz, y.z)), unit);
     let cz = wi_cell(wi_add(wi_add(wi_mul_f32(px, dir.x), wi_mul_f32(py, dir.y)), wi_mul_f32(pz, dir.z)), unit);
-    // Mundo → luz: as linhas são x, y e a direção (rotação); a translação é a câmera em relação ao canto (menos de uma
-    // página fina): os pontos chegam relativos à câmera.
+    // Mundo → luz: as linhas são x, y e a direção (rotação); a translação leva a câmera da vista ao que ela dista do
+    // canto (menos de uma página fina): os pontos chegam relativos à câmera ativa, e a da vista está em `eye`.
     let camera = vec3f(cx.rest, cy.rest, cz.rest);
     let view = mat4x4f(
         vec4f(x.x, y.x, dir.x, 0.0),
         vec4f(x.y, y.y, dir.y, 0.0),
         vec4f(x.z, y.z, dir.z, 0.0),
-        vec4f(camera + (mat3x3f(vec3f(x.x, y.x, dir.x), vec3f(x.y, y.y, dir.y), vec3f(x.z, y.z, dir.z)) * eye), 1.0),
+        vec4f(camera - (mat3x3f(vec3f(x.x, y.x, dir.x), vec3f(x.y, y.y, dir.y), vec3f(x.z, y.z, dir.z)) * eye), 1.0),
     );
     var m: ShadowMatrix;
     m.lightView = view;
@@ -149,7 +169,7 @@ fn shadow_matrix_write(i: u32, eye: vec3f, view_projection: mat4x4f, lens: vec3f
     m.penumbraSamples = map.penumbraSamples;
     m.refBlock = ref_block;
     m.refOrigin = vec4f(ref_origin, 0.0);
-    shadow_matrices[r.shadowSlot] = m;
+    shadow_matrices[r.matrixSlot + j] = m;
 }
 
 /** O plano próximo de uma vista em perspectiva, como fração do alcance dela (o que está mais perto da luz não projeta). */

@@ -7,6 +7,8 @@ import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescrip
 import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
 import { Camera } from './Camera';
+import type { EventBus } from '../../scene/events/EventBus';
+import type { World } from '../../scene/world/World';
 import type { OffscreenRenderTarget } from './RenderTarget';
 
 /** O que uma vista além da principal recebe: o nome, a câmera e o alvo em que ela é desenhada. */
@@ -95,4 +97,36 @@ export class View extends Entity<ViewData> implements Resource {
                 : {}),
         };
     }
+}
+
+/** As vistas com alvo da cena, na ordem de entrada. */
+export function targetViews(world: World): readonly View[] {
+    const out: View[] = [];
+    for (const record of world.allRecords())
+        for (const r of record.resources)
+            if (r instanceof View && r.camera !== undefined && r.target !== undefined) out.push(r);
+    return out;
+}
+
+/**
+ * O índice de cada vista por evento (spec 044, US6): a entrada e a saída de uma vista (`viewAdded`, `viewRemoved`)
+ * renumeram as vistas com alvo na ordem de entrada — 1, 2… na câmera de cada uma (`Camera.data.view`; 0 é a principal).
+ * A câmera da vista que saiu volta a 0. Devolve o cancelamento.
+ */
+export function viewIndicesByEvent(world: World, events: EventBus): () => void {
+    let numbered: Camera[] = [];
+    const settle = (): void => {
+        const cameras = targetViews(world).map((v) => v.camera!);
+        for (const camera of numbered)
+            if (!cameras.includes(camera) && camera.data.view !== 0) camera.data.view = 0;
+        cameras.forEach((camera, k) => {
+            if (camera.data.view !== k + 1) camera.data.view = k + 1;
+        });
+        numbered = cameras;
+    };
+    settle();
+    const offs = [events.on('viewAdded', settle), events.on('viewRemoved', settle)];
+    return () => {
+        for (const off of offs) off();
+    };
 }

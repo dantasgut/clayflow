@@ -11,6 +11,9 @@ import { SpotLight } from '../SpotLight';
 import { lightVisibilityPoint } from '../points/lighting';
 import { LightViewAtlas } from '../LightViewAtlas';
 import { liveShadowViews, shadowViewsByEvent } from '../shadowCaster';
+import { Camera } from '../Camera';
+import { OffscreenRenderTarget } from '../RenderTarget';
+import { View, viewIndicesByEvent } from '../View';
 
 /** Uma cena com as vistas de sombra por evento, o teto `views` e os avisos recebidos. */
 function scene(views: number) {
@@ -218,5 +221,53 @@ describe('vistas de sombra por evento (spec 013, R8)', () => {
         const late = s.add();
         expect(s.viewOf(late)).toBe(NONE.value);
         expect(s.unavailable).toEqual([]);
+    });
+
+    it('com vistas do quadro (spec 044, US6): cada mapa tem um referencial por vista; o da direcional, uma faixa por vista; a câmera de cada vista leva o índice dela', () => {
+        const s = scene(16);
+        const offIndices = viewIndicesByEvent(s.world, s.events);
+        const sun = s.add();
+        const lamp = new PointLight({ castShadow: true });
+        s.world.insert(lamp);
+        expect(sun.shadowMap!.sceneViews).toBe(1);
+        expect(
+            liveShadowViews(s.world, s.atlas()!).map((v) => [v.view, v.face, v.sceneView]),
+        ).toEqual([[0, 0, 0], ...[0, 1, 2, 3, 4, 5].map((f) => [1 + f, f, undefined])]);
+        // A segunda vista entra: a C2 anuncia `viewAdded`.
+        const camera = new Camera();
+        const target = new OffscreenRenderTarget({ width: 64, height: 32 });
+        const view = new View({ name: 'second', camera, target });
+        s.world.insert(camera);
+        s.world.insert(target);
+        s.world.insert(view);
+        s.events.emit('viewAdded', { view: 'second' });
+        expect(camera.data.view).toBe(1);
+        expect(sun.shadowMap!.sceneViews).toBe(2);
+        expect(lamp.shadowMap!.sceneViews).toBe(2);
+        // A direcional: duas faixas (uma por vista); a pontual: as seis de sempre.
+        expect(sun.shadowMap!.views.length).toBe(2);
+        expect(lamp.shadowMap!.views.length).toBe(6);
+        expect(sun.shadowMap!.getDescriptors().find((d) => d.id === 'matrix')!.count).toBe(2);
+        const live = liveShadowViews(s.world, s.atlas()!);
+        expect(live.length).toBe(8);
+        expect(
+            live.filter((v) => v.map === sun.shadowMap).map((v) => [v.face, v.sceneView]),
+        ).toEqual([
+            [0, 0],
+            [0, 1],
+        ]);
+        expect(live.filter((v) => v.map === lamp.shadowMap).map((v) => v.sceneView)).toEqual(
+            new Array(6).fill(undefined),
+        );
+        // A vista sai: um referencial por mapa, a câmera volta ao índice 0.
+        s.world.remove(view);
+        s.events.emit('viewRemoved', { view: 'second' });
+        expect(camera.data.view).toBe(0);
+        expect(sun.shadowMap!.sceneViews).toBe(1);
+        expect(
+            sun.shadowMap!.getDescriptors().find((d) => d.id === 'matrix')!.count,
+        ).toBeUndefined();
+        expect(liveShadowViews(s.world, s.atlas()!).length).toBe(7);
+        offIndices();
     });
 });

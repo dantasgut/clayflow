@@ -49,7 +49,7 @@ describe('ForwardFlow — luz pelos pontos de cena (spec 007, 031)', () => {
             `if (light == ${rs.poolSlotOf('Light', s.lightId)}u) { return ${rs.poolSlotOf('ShadowMap', s.lightId)}u; }`,
         );
         // Os vieses e as amostras do mapa vêm no referencial (spec 042, T088): a leitura liga só ele e o atlas.
-        expect(src).toContain('let m = shadow_matrices[view];');
+        expect(src).toContain('let m = shadow_matrices[light_shadow_matrix(view)];');
         // O atlas em buffer (T060h): a tabela e as páginas lidas de `light_view_atlas`, sem textura nem amostrador.
         expect(src).toContain('shadow_light_visibility(m, p, n, l,');
         expect(src).toMatch(/var<storage, read> light_view_atlas: array<u32>/);

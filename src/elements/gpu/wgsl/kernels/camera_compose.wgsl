@@ -37,7 +37,7 @@ fn camera_compose_main(
     var world = w.world;
     world[3] = vec4f(0.0, 0.0, 0.0, 1.0);
     camera_publish(r.cameraSlot, p.cut, camera_translated(camera_view(world), -at), projection, frame.block,
-        frame.origin, at, p.targetSize);
+        frame.origin, at, p.targetSize, p.view);
     camera_publish_absolute(r.cameraSlot);
     // O referencial do quadro é o da câmera ativa (spec 044).
     if (r.cameraSlot == active_camera.slot) {
@@ -87,7 +87,7 @@ fn camera_jitter(n: u32, target_size: vec2f) -> vec4f {
 // de cortes): os quadros desde o corte são o relógio de quem sequencia amostras por câmera — o deslocamento da amostra
 // daqui, a vez do representante da refração —, contado na GPU.
 fn camera_publish(slot: u32, cut: u32, view: mat4x4f, projection: mat4x4f, block: vec3i, origin: vec3f,
-    at: vec3f, target_size: vec2f) {
+    at: vec3f, target_size: vec2f, view_index: u32) {
     let unjittered = projection * view;
     let previous = camera_matrices[slot].unjitteredViewProjection;
     let before_history = camera_matrices[slot].history;
@@ -115,10 +115,12 @@ fn camera_publish(slot: u32, cut: u32, view: mat4x4f, projection: mat4x4f, block
     camera_matrices[slot].block = vec4i(block, 0);
     camera_matrices[slot].origin = vec4f(origin, 0.0);
     camera_matrices[slot].motion = vec4f(motion, 0.0);
-    // `shift.w`: a câmera é desenhada numa vista do quadro (a ativa, ou a de uma vista com alvo): quem serve a todas
-    // as vistas de uma vez (a malha adaptativa das superfícies) a conta.
+    // `shift.w`: a câmera é desenhada numa vista do quadro (a ativa, ou a de uma vista com alvo) — 0 fora delas, 1 mais o
+    // índice da vista nas outras (1 na principal). Quem serve a todas as vistas de uma vez (a malha adaptativa das
+    // superfícies) a conta; quem guarda um dado por vista num pool da cena (o referencial da sombra) o acha por ele.
     let drawn = slot == active_camera.slot || target_size.x > 0.0;
-    camera_matrices[slot].shift = vec4f(0.0, 0.0, 0.0, select(0.0, 1.0, drawn));
+    let index = select(0u, view_index, slot != active_camera.slot);
+    camera_matrices[slot].shift = vec4f(0.0, 0.0, 0.0, select(0.0, 1.0 + f32(index), drawn));
     // `select` não aceita matrizes.
     var before = camera_translated(previous, motion);
     if (fresh) { before = unjittered; }

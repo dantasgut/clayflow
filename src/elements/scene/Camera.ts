@@ -63,6 +63,12 @@ export interface CameraData {
      * pixel.
      */
     targetSize: [number, number];
+    /**
+     * O índice da vista do quadro em que a câmera é desenhada (spec 044, US6): 0 na vista principal; 1, 2… nas vistas
+     * com alvo, na ordem de entrada (posto por `viewIndicesByEvent`). Quem guarda um dado por vista num pool da cena
+     * (o referencial da sombra de cada luz) o acha por ele.
+     */
+    view: number;
 }
 
 /**
@@ -92,6 +98,7 @@ export class Camera extends Entity<CameraData> implements Resource {
         aspect: FieldType.f32,
         cut: FieldType.u32,
         targetSize: FieldType.vec2f,
+        view: FieldType.u32,
     });
 
     /**
@@ -188,6 +195,7 @@ export class Camera extends Entity<CameraData> implements Resource {
             aspect: values.aspect ?? 16 / 9,
             cut: 0,
             targetSize: [0, 0],
+            view: 0,
         };
     }
 

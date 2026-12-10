@@ -7,7 +7,8 @@
 //     nuvens (as câmeras olhando para o céu) e uma superfície de malha adaptativa perto da segunda câmera.
 //   - remove: a segunda vista sai da cena — os estágios dela saem do grafo e a memória das cópias volta; ela entra
 //     de novo e desenha como antes.
-//   - far-views (só a pedido; T054 aberta): a segunda câmera a 300 m da principal, com as sombras dela.
+//   - far-views (T054): a segunda câmera a 300 m da principal, com as sombras dela — cada luz tem um referencial por
+//     vista, e a direcional uma faixa do atlas por vista, com os níveis em volta da câmera daquela vista.
 //
 // Para rodar: `npm run smoke -- views [--query case=two-views]`. Resultado: `VIEWS SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -33,6 +34,7 @@ import {
     type TextureSpec,
 } from 'clayflow/web';
 import { writeFixture } from './support/fixtures';
+import { luminance } from '../elements/math/reference/color';
 import { materialGraph } from './support/materialScenes';
 
 const MAIN = { width: 256, height: 192 };
@@ -502,7 +504,7 @@ function blocks(
             for (let y = ya; y < yb; y++)
                 for (let x = xa; x < xb; x++) {
                     const o = (y * width + x) * 4;
-                    sum += 0.2126 * img[o]! + 0.7152 * img[o + 1]! + 0.0722 * img[o + 2]!;
+                    sum += luminance([img[o]!, img[o + 1]!, img[o + 2]!]);
                     count++;
                 }
             out.push(sum / Math.max(count, 1));
@@ -647,9 +649,6 @@ async function main(): Promise<void> {
     const only = new URLSearchParams(location.search).get('case');
     for (const [name, run] of Object.entries(CASES)) {
         if (only !== null && !only.split('_').includes(name)) continue;
-        // Só a pedido (`case=far-views`): a T054 está aberta — com as vistas longe uma da outra a segunda perde as
-        // sombras (as páginas são feitas em volta da câmera principal); medido em 2026-12-09: 0,22/255, 0,63 % além de 8.
-        if (only === null && name === 'far-views') continue;
         await run();
     }
     failures.push(...new Set(engineErrors));

@@ -654,3 +654,23 @@ smoke (T057).
   apontada pelo usuário: "É intensional essa cena com luz estourada?"); o pixel saturado escondia diferença.
 - **Falta**: T054 e T056 (acima), T059; fase 10 (T061: o grafo com as vistas já sai nomeado e tem teste); fase 11
   (documentação, bateria completa, bench contra a partida, portões, remover a cópia da partida, pedido de integração).
+
+## 2026-12-09 — fases 9 e 10 fechadas (T054, T056, T059, T061)
+
+- **T056** (`36c42571`): o nó `nodes.image.view(nome)` mostra num material o que outra vista apresentou. A vista lida
+  roda antes de quem a lê; a vista que enxerga o próprio monitor lê a imagem do quadro anterior. `views` `monitor`:
+  correlação 0,999 entre o retângulo na tela e a textura da segunda vista.
+- **T054**: as sombras com as vistas longe uma da outra. Cada luz com sombra passa a ter um referencial por vista do
+  quadro; a direcional, também uma faixa do atlas por vista (os níveis em volta da câmera daquela vista). As luzes
+  locais (foco, pontual) usam as mesmas faixas em todas as vistas: as páginas são do espaço da luz. Nenhum Resource,
+  estágio ou canal novo: mudança de cálculo no estágio do referencial (`ShadowMatrixFlow`), a contagem do descritor
+  `matrix` do `ShadowMap`, um campo na câmera (`view`) e a leitura no desenho pelo índice da vista.
+  - `views` `far-views` (câmeras a 300 m): a segunda vista contra a cena só com ela — 0,001/255, 0 % além de 8
+    (antes 0,22/255; 0,63 %). O caso roda por padrão.
+  - `views` `remove`: 144,9 → 207,2 → 145,0 MB. Para a memória voltar, o reservatório do atlas encolhe quando uma
+    vista do quadro sai e a capacidade das faixas do estágio de sombra acompanha as faixas vivas nos dois sentidos.
+  - Passam depois da mudança: testes de unidade (2629), `views`, `render`, `lighting`, `parametricSurfaces`,
+    `farOrigin`.
+- **Fase 10** (T060, T061): o grafo exportado já nomeia `estágio@vista` e `dado@vista`, com teste de unidade.
+- **Falta**: fase 11 (documentação, bateria completa, bench contra a partida, portões, remover a cópia da partida,
+  pedido de integração).

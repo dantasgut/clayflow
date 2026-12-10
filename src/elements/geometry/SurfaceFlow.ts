@@ -1189,6 +1189,8 @@ export class SurfaceFlow extends Flow<SurfaceSlots, 'idle'> {
                     view_error: v.view.error,
                     view_segment: v.view.segment,
                     view_slot: slot ?? NONE,
+                    // Na vista da luz: o referencial do mapa para a vista do quadro dela (slots seguidos).
+                    view_index: v.view.index,
                     levels_base: v.levelsBase,
                     levels_valid: valid ? 1 : 0,
                     force: force ? 1 : 0,

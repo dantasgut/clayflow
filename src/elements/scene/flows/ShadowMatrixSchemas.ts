@@ -8,6 +8,8 @@ import { ShadowMap } from '../ShadowMap';
 export const ShadowRecordSchema = new StructSchema('ShadowRecord', {
     lightSlot: FieldType.u32,
     shadowSlot: FieldType.u32,
+    /** O primeiro referencial do mapa no pool `ShadowMatrix` (um por vista do quadro, em slots seguidos). */
+    matrixSlot: FieldType.u32,
 });
 
 /** Lista dos mapas vivos (grupo único da C2): o estágio percorre só luzes que projetam. */
@@ -31,9 +33,18 @@ export const ShadowMatrixParamsSchema = new StructSchema(
         canvas_height: FieldType.f32,
         /** O referencial do quadro anterior foi gravado no quadro imediatamente anterior (a idade da série temporal). */
         continuous: FieldType.u32,
-        _pad0: FieldType.u32,
+        /** As vistas do quadro (spec 044, US6): um referencial por luz e por vista. */
+        views: FieldType.u32,
         _pad1: FieldType.u32,
         _pad2: FieldType.u32,
+        /**
+         * O slot da câmera de cada vista com alvo no pool das matrizes, pelo índice da vista (o 0, a principal, é a
+         * câmera ativa); `NONE` na vista sem câmera no pool.
+         */
+        cameras0: FieldType.vec4u,
+        cameras1: FieldType.vec4u,
+        cameras2: FieldType.vec4u,
+        cameras3: FieldType.vec4u,
     },
     { addressSpace: 'uniform' },
 );
@@ -44,5 +55,6 @@ export const shadowRecord: EntityRecordDeclaration = {
     fields: {
         lightSlot: [Light, 'light'],
         shadowSlot: [ShadowMap, 'shadowmap'],
+        matrixSlot: [ShadowMap, 'matrix'],
     },
 };

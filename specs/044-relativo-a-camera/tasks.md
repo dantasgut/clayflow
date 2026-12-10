@@ -171,21 +171,21 @@ explicada).
       das nuvens, pirâmide, histórico do antisserrilhado)
 - [X] T053 [US6] A matriz de vista de cada vista pela diferença exata entre as câmeras (uma composição de transformações
       por quadro)
-- [ ] T054 [US6] As sombras: um atlas físico, a tabela de páginas e a janela por vista, os pedidos juntos; as cascatas
-      por vista — **parcial (2026-12-09)**: os pedidos de páginas das vistas vão juntos para o mesmo atlas e as sombras da segunda vista batem com as câmeras perto uma da outra (`views`). **Aberto**: a janela das páginas é feita em volta da câmera principal — com a segunda câmera a 300 m, a segunda vista perde as sombras (`views` `far-views`: 0,22/255, 0,63 % dos pixels além de 8/255). Falta uma faixa do atlas por luz e por vista, com a janela em volta da câmera da vista
+- [X] T054 [US6] As sombras: um atlas físico, a tabela de páginas e a janela por vista, os pedidos juntos; as cascatas
+      por vista — **feito em 2026-12-09**: cada luz com sombra tem um referencial por vista do quadro (slots seguidos no pool `ShadowMatrix`); a direcional, também uma faixa do atlas por vista, com os níveis em volta da câmera daquela vista; as luzes locais usam as mesmas faixas em todas as vistas. A câmera leva o índice da vista (`Camera.view`, em `shift.w`). `views` `far-views` (câmeras a 300 m): 0,001/255 contra a cena só com a segunda câmera (antes 0,22; 0,63 % além de 8), agora por padrão
 - [X] T055 [US6] A malha adaptativa refinada pelo maior detalhe pedido por vista
 - [X] T056 [US6] O `OffscreenRenderTarget` consumido como alvo de vista e lido como textura por material — **feito em 2026-12-09**: o nó `nodes.image.view(nome)` lê a textura do que a vista apresentou (o fornecedor `view:<nome>`, registrado quando a vista entra); a vista lida roda antes de quem a lê, e a que enxerga o próprio monitor lê a imagem do quadro anterior (`views` `monitor`: correlação 0,999)
 - [X] T057 [US6] O smoke `src/__smokes__/views.ts`: duas câmeras, a segunda numa textura; cada vista contra a cena só com
       ela; a remoção libera a memória
 - [X] T058 [GPU] [US6] Rodar `views` e o `render`
-- [ ] T059 Ponto de controle da fase 9 em `checkpoints.md`; registro e envio
+- [X] T059 Ponto de controle da fase 9 em `checkpoints.md`; registro e envio
 
 ---
 
 ## Phase 10: US7 — o grafo com as vistas (Priority: P3)
 
 - [X] T060 [US7] O grafo exportado (`Application.frameGraph()`) com `nome@vista`; teste de unidade
-- [ ] T061 Ponto de controle da fase 10 em `checkpoints.md`; registro e envio
+- [X] T061 Ponto de controle da fase 10 em `checkpoints.md`; registro e envio
 
 ---
 

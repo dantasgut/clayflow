@@ -1,7 +1,7 @@
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { POINT_PARAMS, wgslPoint } from '../../../scene/shaders/WgslPoint';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
-import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
     camera,
     constants,
@@ -447,6 +447,7 @@ export const shadowMatrix = {
         name: 'shadow_matrix_eye',
         source: shadowMatrixEyeSource,
         requires: [
+            NONE.module,
             activeCameraResource,
             cameraParamsResource,
             shadowMatrixCommon,

@@ -5,7 +5,12 @@ import { shadowVirtualRead, shadowVirtualThickness } from './shaders';
 import { Light } from '../Light';
 import { lightIncoming } from '../lightSource/shaders';
 import { ShadowMap } from '../ShadowMap';
-import { lightsResource, shadowMatricesResource } from '../resources';
+import {
+    activeCameraResource,
+    camerasResource,
+    lightsResource,
+    shadowMatricesResource,
+} from '../resources';
 import {
     lightShadowViewPoint,
     lightShadowViewReady,
@@ -37,6 +42,19 @@ function viewModule(lightSlot: number, shadowSlot: number): WgslModule {
 }
 
 /**
+ * O referencial do mapa para a vista do quadro de quem lê (spec 044, US6): o mapa tem um por vista, em slots seguidos a
+ * partir do primeiro (`first`, o de `light_shadow_view`) — o da vista é o do índice dela, que a câmera ativa de quem lê
+ * traz em `shift.w` (1 mais o índice; 0 ou 1: a principal).
+ */
+const sceneView = wgslModule({
+    name: 'light_shadow_scene_view',
+    requires: [camerasResource, activeCameraResource],
+    source: `fn light_shadow_matrix(first: u32) -> u32 {
+    return first + u32(max(cameras[active_camera.slot].shift.w, 1.0)) - 1u;
+}`,
+});
+
+/**
  * Visibilidade da luz `light` pelo mapa de sombra virtual dela (`light_shadow_view`; sem mapa, 1): a leitura no atlas
  * único (`shadow_light_visibility`), com os vieses e as amostras do mapa, a direção do ponto à luz pelo tipo dela (a
  * direcional, pela direção; a de foco e a pontual, pela posição) e a largura da penumbra pelo tamanho da fonte
@@ -54,11 +72,12 @@ const visibility = wgslModule({
         lightIncoming,
         shadowMatricesResource,
         lightShadowViewReady,
+        sceneView,
     ],
     source: `fn light_visibility(light: u32, p: vec3f, n: vec3f) -> f32 {
     let view = light_shadow_view(light);
     if (view == NONE) { return 1.0; }
-    let m = shadow_matrices[view];
+    let m = shadow_matrices[light_shadow_matrix(view)];
     let emitter = lights[light];
     let directional = emitter.kind == 0u;
     let l = select(normalize(emitter.position.xyz - p), -normalize(emitter.direction.xyz), directional);
@@ -78,13 +97,14 @@ const thickness = wgslModule({
         lightsResource,
         shadowMatricesResource,
         lightShadowViewReady,
+        sceneView,
     ],
     source: `fn light_thickness(light: u32, p: vec3f, n: vec3f) -> vec2f {
     let view = light_shadow_view(light);
     if (view == NONE) { return vec2f(-1.0, 0.0); }
     let emitter = lights[light];
     let l = select(normalize(emitter.position.xyz - p), -normalize(emitter.direction.xyz), emitter.kind == 0u);
-    return shadow_light_thickness(shadow_matrices[view], p, n, l);
+    return shadow_light_thickness(shadow_matrices[light_shadow_matrix(view)], p, n, l);
 }`,
 });
 
@@ -99,10 +119,11 @@ export function shadowCasterContributions(casting: () => boolean): readonly Scen
         {
             point: lightShadowViewPoint,
             order: 0,
-            pools: [Light.schema, ShadowMap.schema],
+            pools: [Light.schema, ShadowMap.schema, ShadowMap.matrixSchema],
             build: (slotOf) => {
                 const light = slotOf(Light.schema);
-                const shadow = slotOf(ShadowMap.schema);
+                // O primeiro referencial do mapa (um por vista do quadro, em slots seguidos).
+                const shadow = slotOf(ShadowMap.matrixSchema);
                 return !casting() || light === undefined || shadow === undefined
                     ? undefined
                     : viewModule(light, shadow);

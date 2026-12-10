@@ -57,7 +57,8 @@ export const SurfaceAdaptParamsSchema = new StructSchema(
         patches_v: FieldType.u32,
         max_level: FieldType.u32,
         budget: FieldType.u32,
-        _pad0: FieldType.u32,
+        /** Na vista de uma luz: qual dos referenciais do mapa (um por vista do quadro, a partir de `view_slot`). */
+        view_index: FieldType.u32,
         transform_slot: FieldType.u32,
         diff_first: FieldType.u32,
         force_max: FieldType.u32,
