@@ -39,6 +39,7 @@ import type { World } from '../../scene/world/World';
 import { RayScene } from '../raytrace/RayScene';
 import { wordBuffer } from '../gpu/compute/schemas';
 import { RayWave } from '../raytrace/RayWave';
+import { RayWaveEntrySchema } from '../raytrace/wave/shaders';
 import { PerStepUniforms } from '../gpu/compute/PerStepUniforms';
 import { Camera } from '../scene/Camera';
 import { CameraInstanceSchema, CameraRecordSchema } from '../scene/flows/CameraSchemas';
@@ -959,31 +960,60 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         }
         const probes = GI_GRID[0] * GI_GRID[1] * GI_GRID[2] * d.cascades;
         const canvas = this.targetSize();
-        const tile = screenTile(d.screenTile, canvas?.height ?? 1080);
-        const tilesX = canvas === undefined ? 0 : Math.max(1, Math.ceil(canvas.width / tile));
-        const tilesY = canvas === undefined ? 0 : Math.max(1, Math.ceil(canvas.height / tile));
+        const updated = Math.min(probes, Math.max(1, Math.ceil(probes * d.probeFraction)));
+        const kept = Math.min(GI_SCREEN_KEPT, d.screenRays);
+        const cacheRays = Math.min(GI_CACHE_RAYS, Math.max(2, d.screenRays / 2));
+        // As sondas de tela que a onda dos raios comporta: o registro de cada raio numa ligação de storage do
+        // adaptador, descontados os raios das sondas do mundo, do cache e dos pontos de luz. Acima disso o ladrilho
+        // dobra, e as vagas das sondas extras ficam com o que sobra (em 4K no perfil alto a onda inteira pediria 4,7 GB).
+        const limits = this.core.capabilities().limits;
+        const binding = Math.min(
+            limits.maxStorageBufferBindingSize ?? 134_217_728,
+            limits.maxBufferSize ?? 268_435_456,
+        );
+        const room = Math.max(
+            1,
+            Math.floor(
+                (Math.floor(binding / RayWaveEntrySchema.stride)
+                    - this.waveFixedRays(updated * d.raysPerProbe, GI_CACHE_BUDGET * cacheRays))
+                    / (d.screenRays + kept),
+            ),
+        );
+        const tilesOf = (side: number): [number, number] =>
+            canvas === undefined
+                ? [0, 0]
+                : [
+                      Math.max(1, Math.ceil(canvas.width / side)),
+                      Math.max(1, Math.ceil(canvas.height / side)),
+                  ];
+        let tile = screenTile(d.screenTile, canvas?.height ?? 1080);
+        while (tilesOf(tile)[0] * tilesOf(tile)[1] > room) tile *= 2;
+        const [tilesX, tilesY] = tilesOf(tile);
         // As sondas extras a meio ladrilho quando ele cabe nas texturas (meio ladrilho de pelo menos o menor): vagas
         // para metade dos ladrilhos.
         const refine = tile / 2 >= GI_SCREEN_TILE_MIN ? 2 : 1;
         const sizes: Sizes = {
             probes,
-            updated: Math.min(probes, Math.max(1, Math.ceil(probes * d.probeFraction))),
+            updated,
             rays: d.raysPerProbe,
             bounces: d.bounces,
             tilesX,
             tilesY,
             tile,
             screenRays: d.screenRays,
-            kept: Math.min(GI_SCREEN_KEPT, d.screenRays),
+            kept,
             refine,
-            adaptive: refine === 2 ? Math.ceil((tilesX * tilesY) / 2) : 0,
+            adaptive:
+                refine === 2
+                    ? Math.min(Math.ceil((tilesX * tilesY) / 2), room - tilesX * tilesY)
+                    : 0,
             // A vaga do cache: o trabalho dele acompanha o das sondas de tela (T059) — a fração delas por quadro divide a
             // vaga na GPU (`gi_cache_budget`), inteira só na janela de resposta a uma luz ou à cena que mudou (T060e). Na
             // qualidade média, 2048 células com 8 raios fora da janela — com o orçamento inteiro, os raios dele custavam
             // 0,6 ms a 1280 × 720, metade do traçado das sondas de tela; com 4 raios, o bloco baixo da caixa de Cornell
             // média ia de −1 a −8 % conforme a rodada.
             cacheBudget: GI_CACHE_BUDGET,
-            cacheRays: Math.min(GI_CACHE_RAYS, Math.max(2, d.screenRays / 2)),
+            cacheRays,
         };
         // O histórico das sondas de tela (o canal): uma fatia de 3 + gerações vec4f por sonda (as dos ladrilhos e as vagas
         // das extras) e o mapa fino de cada ladrilho; os raios das sondas do mundo também o leem (a luz das superfícies
@@ -1120,12 +1150,14 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     private waveRays(sizes: Sizes): number {
         return Math.max(
             1,
-            sizes.updated * sizes.rays
-                + this.screenProbes(sizes) * (sizes.screenRays + sizes.kept)
-                + sizes.cacheBudget * sizes.cacheRays
-                + GI_EMITTER_POINTS
-                + 2 * GI_REFLECTED_POINTS,
+            this.waveFixedRays(sizes.updated * sizes.rays, sizes.cacheBudget * sizes.cacheRays)
+                + this.screenProbes(sizes) * (sizes.screenRays + sizes.kept),
         );
+    }
+
+    /** Os registros da onda que não são das sondas de tela: os raios das sondas do mundo, os do cache e os pontos de luz. */
+    private waveFixedRays(world: number, cache: number): number {
+        return world + cache + GI_EMITTER_POINTS + 2 * GI_REFLECTED_POINTS;
     }
 
     /**
