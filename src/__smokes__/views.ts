@@ -18,6 +18,7 @@ import {
     GlobalIllumination,
     nodes,
     OffscreenRenderTarget,
+    ParametricSurface,
     PlaneGeometry,
     Sky,
     SphereGeometry,
@@ -77,7 +78,7 @@ function cameraAt(eye: Vec3, size: { width: number; height: number }): Camera {
 }
 
 /** O que a cena tem além do chão, dos corpos e da luz: a névoa, o céu, uma esfera de vidro. */
-type Feature = 'fog' | 'sky' | 'glass' | 'gi' | 'clouds';
+type Feature = 'fog' | 'sky' | 'glass' | 'gi' | 'clouds' | 'surface';
 
 /** O conteúdo da cena (sem câmera): o chão, três corpos e uma luz direcional com sombra, mais o pedido em `features`. */
 function content(app: Application, features: readonly Feature[] = []): void {
@@ -92,6 +93,21 @@ function content(app: Application, features: readonly Feature[] = []): void {
     if (features.includes('sky') || features.includes('clouds'))
         app.world.insert(new Sky({ sun, sunDisk: false }));
     if (features.includes('clouds')) app.world.insert(new CloudLayer({ coverage: 0.6 }));
+    if (features.includes('surface')) {
+        // Uma superfície paramétrica de malha adaptativa perto da segunda câmera e longe da principal: a malha é uma só
+        // e se refina pelo maior detalhe pedido entre as vistas.
+        const torus = new ParametricSurface({
+            preset: 'torus',
+            params: [0.5, 0.2],
+            resolution: [16, 8],
+            adaptive: { patches: [16, 8], maxLevel: 4, tolerance: 0.004, screen: 0.02 },
+        });
+        torus.add(
+            new StandardMaterial({ albedo: [0.8, 0.6, 0.2, 1], roughness: 0.4, metallic: 0 }),
+        );
+        torus.add(new Transform({ position: [3.6, 1.2, -2.4, 1] }));
+        app.world.insert(torus);
+    }
     if (features.includes('gi')) app.world.insert(new GlobalIllumination({ quality: 'medium' }));
     if (features.includes('fog'))
         app.world.insert(
@@ -443,6 +459,7 @@ const CASES: Record<string, () => Promise<void>> = {
         lookMain = [0, 0, 0];
         lookSecond = [0, 0, 0];
     },
+    surface: () => compareViews('surface', 'temporal', ['surface'], STRICT),
     remove: caseRemove,
 };
 

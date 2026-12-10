@@ -147,7 +147,7 @@ export class Camera extends Entity<CameraData> implements Resource {
         /**
          * A translação do referencial destas matrizes em relação ao de (`block`, `origin`) (xyz): 0 nas matrizes da
          * câmera; nas do referencial das nuvens (`CameraAbsolute`), o que leva um ponto do referencial da câmera ativa
-         * ao das nuvens desta câmera.
+         * ao das nuvens desta câmera. `w`: 1 na câmera desenhada numa vista do quadro (a ativa ou a de uma `View`).
          */
         shift: FieldType.vec4f,
     });
@@ -212,6 +212,9 @@ export class Camera extends Entity<CameraData> implements Resource {
                 storage: 'pool',
                 schema: Camera.matricesSchema,
                 upload: 'never',
+                // A câmera que sai da cena deixa o slot zerado: quem percorre o pool (a malha adaptativa, pelas câmeras
+                // das vistas) não a conta mais.
+                clearOnRelease: true,
             },
             {
                 id: 'absolute',

@@ -165,26 +165,26 @@ explicada).
       `checkpoints.md`
 - [X] T050 [US6] O Resource `View` (câmera e alvo) e a vista principal criada pelo motor (`src/elements/scene/View.ts`);
       teste de unidade
-- [ ] T051 [US6] A instanciação por vista dos estágios que dependem dela no grafo da 043 (`src/scene/flows/FlowRegistry.ts`,
+- [X] T051 [US6] A instanciação por vista dos estágios que dependem dela no grafo da 043 (`src/scene/flows/FlowRegistry.ts`,
       `src/scene/systems/flowBinding/FlowBinder.ts`); a ordem entre vistas pelos dados; teste de unidade
-- [ ] T052 [US6] Os recursos com estado entre quadros por vista (névoa, refração, sondas de tela, sombra de área, marcha
+- [X] T052 [US6] Os recursos com estado entre quadros por vista (névoa, refração, sondas de tela, sombra de área, marcha
       das nuvens, pirâmide, histórico do antisserrilhado)
 - [X] T053 [US6] A matriz de vista de cada vista pela diferença exata entre as câmeras (uma composição de transformações
       por quadro)
 - [ ] T054 [US6] As sombras: um atlas físico, a tabela de páginas e a janela por vista, os pedidos juntos; as cascatas
       por vista
-- [ ] T055 [US6] A malha adaptativa refinada pelo maior detalhe pedido por vista
+- [X] T055 [US6] A malha adaptativa refinada pelo maior detalhe pedido por vista
 - [ ] T056 [US6] O `OffscreenRenderTarget` consumido como alvo de vista e lido como textura por material
-- [ ] T057 [US6] O smoke `src/__smokes__/views.ts`: duas câmeras, a segunda numa textura; cada vista contra a cena só com
+- [X] T057 [US6] O smoke `src/__smokes__/views.ts`: duas câmeras, a segunda numa textura; cada vista contra a cena só com
       ela; a remoção libera a memória
-- [ ] T058 [GPU] [US6] Rodar `views` e o `render`
+- [X] T058 [GPU] [US6] Rodar `views` e o `render`
 - [ ] T059 Ponto de controle da fase 9 em `checkpoints.md`; registro e envio
 
 ---
 
 ## Phase 10: US7 — o grafo com as vistas (Priority: P3)
 
-- [ ] T060 [US7] O grafo exportado (`Application.frameGraph()`) com `nome@vista`; teste de unidade
+- [X] T060 [US7] O grafo exportado (`Application.frameGraph()`) com `nome@vista`; teste de unidade
 - [ ] T061 Ponto de controle da fase 10 em `checkpoints.md`; registro e envio
 
 ---

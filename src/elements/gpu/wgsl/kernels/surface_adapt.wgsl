@@ -95,18 +95,27 @@ fn adapt_camera_segments(idx: u32, camera_slot: u32) -> f32 {
     // Erro de corda: n ≥ L·√(κ/(8τ)) com κ em mundo (κ local / escala).
     var n = world_size * sqrt(kappa / max(scale, 1e-12) / (8.0 * max(adapt.tolerance, 1e-9)));
     if (camera_slot != ADAPT_NONE) {
-        let cam = adapt_cameras[camera_slot];
-        // O centro no referencial da câmera (spec 044): a matriz pela diferença exata de blocos.
         var block = vec4i(0);
         if (adapt.transform_slot != ADAPT_NONE) { block = adapt_worlds[adapt.transform_slot].block; }
-        let center_world = (world_relative(w, block, cam.block, cam.origin.xyz) * vec4f(center, 1.0)).xyz;
-        let d = max(distance(center_world, cam.position.xyz) - 0.5 * world_size, 1e-3);
-        // Fração da altura da imagem que o retalho ocupa: tamanho / distância · cot(fov/2) / 2.
-        let fraction = world_size / d * cam.projection[1][1] * 0.5;
-        n = max(n, fraction / max(adapt.screen, 1e-6));
+        // A malha é uma só para todas as vistas do quadro (spec 044, US6): o maior detalhe pedido entre a câmera dada
+        // e as outras câmeras desenhadas numa vista (`shift.w`, do estágio da câmera).
+        let cameras = min(arrayLength(&adapt_cameras), ADAPT_VIEW_CAMERAS);
+        for (var s = 0u; s < cameras; s++) {
+            let cam = adapt_cameras[s];
+            if (s != camera_slot && cam.shift.w < 0.5) { continue; }
+            // O centro no referencial da câmera (spec 044): a matriz pela diferença exata de blocos.
+            let center_world = (world_relative(w, block, cam.block, cam.origin.xyz) * vec4f(center, 1.0)).xyz;
+            let d = max(distance(center_world, cam.position.xyz) - 0.5 * world_size, 1e-3);
+            // Fração da altura da imagem que o retalho ocupa: tamanho / distância · cot(fov/2) / 2.
+            let fraction = world_size / d * cam.projection[1][1] * 0.5;
+            n = max(n, fraction / max(adapt.screen, 1e-6));
+        }
     }
     return max(n, 1.0);
 }
+
+/** Câmeras do pool que a escolha do nível percorre (teto constante): as das vistas do quadro. */
+const ADAPT_VIEW_CAMERAS: u32 = 16u;
 
 // Nível para `n` segmentos por lado (o menor com 2^l ≥ n), até o máximo; `n` não finito: o máximo.
 fn adapt_level_of(n: f32, fallback: u32) -> u32 {

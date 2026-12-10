@@ -115,7 +115,10 @@ fn camera_publish(slot: u32, cut: u32, view: mat4x4f, projection: mat4x4f, block
     camera_matrices[slot].block = vec4i(block, 0);
     camera_matrices[slot].origin = vec4f(origin, 0.0);
     camera_matrices[slot].motion = vec4f(motion, 0.0);
-    camera_matrices[slot].shift = vec4f(0.0);
+    // `shift.w`: a câmera é desenhada numa vista do quadro (a ativa, ou a de uma vista com alvo): quem serve a todas
+    // as vistas de uma vez (a malha adaptativa das superfícies) a conta.
+    let drawn = slot == active_camera.slot || target_size.x > 0.0;
+    camera_matrices[slot].shift = vec4f(0.0, 0.0, 0.0, select(0.0, 1.0, drawn));
     // `select` não aceita matrizes.
     var before = camera_translated(previous, motion);
     if (fresh) { before = unjittered; }

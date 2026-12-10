@@ -34,5 +34,5 @@ fn camera_publish_absolute(slot: u32) {
     camera_absolute[slot].block = m.block;
     camera_absolute[slot].origin = m.origin;
     camera_absolute[slot].motion = m.motion;
-    camera_absolute[slot].shift = vec4f(a, 0.0);
+    camera_absolute[slot].shift = vec4f(a, m.shift.w);
 }
