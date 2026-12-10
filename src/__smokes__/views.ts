@@ -3,8 +3,11 @@
 //   - two-views: a vista principal no canvas e a segunda no alvo fora da tela; cada uma contra a mesma cena desenhada
 //     só por aquela câmera (outra aplicação, o canvas do tamanho do alvo). A diferença média por canal ≤ 1/255 e
 //     nenhum pixel além de 8/255 fora das bordas.
-//   - remove: a segunda vista sai da cena — os estágios dela saem do grafo e a memória das cópias volta.
-//   - graph: o grafo exportado nomeia os estágios da segunda vista (`nome@vista`).
+//   - fog, sky, glass, gi, clouds, surface: o mesmo com a névoa, o céu, uma esfera de vidro, a luz rebatida, as
+//     nuvens (as câmeras olhando para o céu) e uma superfície de malha adaptativa perto da segunda câmera.
+//   - remove: a segunda vista sai da cena — os estágios dela saem do grafo e a memória das cópias volta; ela entra
+//     de novo e desenha como antes.
+//   - far-views (só a pedido; T054 aberta): a segunda câmera a 300 m da principal, com as sombras dela.
 //
 // Para rodar: `npm run smoke -- views [--query case=two-views]`. Resultado: `VIEWS SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -54,13 +57,17 @@ type Vec3 = readonly [number, number, number];
 
 const EYE_MAIN: Vec3 = [0, 3, 6];
 const EYE_SECOND: Vec3 = [5, 2.5, -3.5];
+/** A distância (m, em x) do segundo conjunto de objetos e da segunda câmera no caso das vistas longe uma da outra. */
+const FAR = 300;
 
 /** Para onde as câmeras olham: a origem (os corpos), ou o céu nos casos das nuvens. */
 let lookMain: Vec3 = [0, 0, 0];
 let lookSecond: Vec3 = [0, 0, 0];
+/** Onde fica a segunda câmera (o padrão, ou longe da principal). */
+let eyeSecond: Vec3 = EYE_SECOND;
 
 function cameraAt(eye: Vec3, size: { width: number; height: number }): Camera {
-    const target = eye === EYE_SECOND ? lookSecond : lookMain;
+    const target = eye === eyeSecond ? lookSecond : lookMain;
     const camera = new Camera({
         fov: Math.PI / 4,
         aspect: size.width / size.height,
@@ -78,7 +85,7 @@ function cameraAt(eye: Vec3, size: { width: number; height: number }): Camera {
 }
 
 /** O que a cena tem além do chão, dos corpos e da luz: a névoa, o céu, uma esfera de vidro. */
-type Feature = 'fog' | 'sky' | 'glass' | 'gi' | 'clouds' | 'surface';
+type Feature = 'fog' | 'sky' | 'glass' | 'gi' | 'clouds' | 'surface' | 'far';
 
 /** O conteúdo da cena (sem câmera): o chão, três corpos e uma luz direcional com sombra, mais o pedido em `features`. */
 function content(app: Application, features: readonly Feature[] = []): void {
@@ -93,6 +100,23 @@ function content(app: Application, features: readonly Feature[] = []): void {
     if (features.includes('sky') || features.includes('clouds'))
         app.world.insert(new Sky({ sun, sunDisk: false }));
     if (features.includes('clouds')) app.world.insert(new CloudLayer({ coverage: 0.6 }));
+    if (features.includes('far')) {
+        // Um segundo conjunto de objetos a `FAR` m, com o chão dele: o que a segunda câmera vê.
+        const ground = new PlaneGeometry({ size: [10, 10] });
+        ground.add(
+            new StandardMaterial({ albedo: [0.55, 0.6, 0.6, 1], roughness: 0.8, metallic: 0 }),
+        );
+        ground.add(new Transform({ position: [FAR, -0.5, 0, 1] }));
+        app.world.insert(ground);
+        const box = new BoxGeometry({ size: [1.2, 1.6, 0.8] });
+        box.add(new StandardMaterial({ albedo: [0.8, 0.5, 0.2, 1], roughness: 0.4, metallic: 0 }));
+        box.add(new Transform({ position: [FAR - 0.8, 0.3, 0.4, 1] }));
+        app.world.insert(box);
+        const ball = new SphereGeometry({ radius: 0.6, segments: 24 });
+        ball.add(new StandardMaterial({ albedo: [0.3, 0.3, 0.8, 1], roughness: 0.5, metallic: 0 }));
+        ball.add(new Transform({ position: [FAR + 1.2, 0.1, -0.6, 1] }));
+        app.world.insert(ball);
+    }
     if (features.includes('surface')) {
         // Uma superfície paramétrica de malha adaptativa perto da segunda câmera e longe da principal: a malha é uma só
         // e se refina pelo maior detalhe pedido entre as vistas.
@@ -265,7 +289,7 @@ async function twoViews(
     const { app, canvas } = await appOf(MAIN, antialias, `two-views ${antialias}`);
     app.world.insert(cameraAt(EYE_MAIN, MAIN));
     content(app, features);
-    const camera = cameraAt(EYE_SECOND, SECOND);
+    const camera = cameraAt(eyeSecond, SECOND);
     app.world.insert(camera);
     const target = new OffscreenRenderTarget({ ...SECOND, colorFormat: app.core.canvasFormat });
     app.world.insert(target);
@@ -346,7 +370,7 @@ async function compareViews(
     two.app.dispose();
     two.canvas.remove();
     const refMain = await single(EYE_MAIN, MAIN, aa, features);
-    const refSecond = await single(EYE_SECOND, SECOND, aa, features);
+    const refSecond = await single(eyeSecond, SECOND, aa, features);
     if (new URLSearchParams(location.search).get('dump') === '1') {
         await dump(`zz-views-${name}-main-${aa}.png`, refMain, two.main, MAIN);
         await dump(`zz-views-${name}-second-${aa}.png`, refSecond, two.second, SECOND);
@@ -460,6 +484,14 @@ const CASES: Record<string, () => Promise<void>> = {
         lookSecond = [0, 0, 0];
     },
     surface: () => compareViews('surface', 'temporal', ['surface'], STRICT),
+    // As vistas longe uma da outra (T054): a segunda câmera a `FAR` m, com os objetos e as sombras dela.
+    'far-views': async () => {
+        eyeSecond = [FAR + 5, 2.5, -3.5];
+        lookSecond = [FAR, 0, 0];
+        await compareViews('far-views', 'temporal', ['far'], STRICT);
+        eyeSecond = EYE_SECOND;
+        lookSecond = [0, 0, 0];
+    },
     remove: caseRemove,
 };
 
@@ -467,6 +499,9 @@ async function main(): Promise<void> {
     const only = new URLSearchParams(location.search).get('case');
     for (const [name, run] of Object.entries(CASES)) {
         if (only !== null && !only.split('_').includes(name)) continue;
+        // Só a pedido (`case=far-views`): a T054 está aberta — com as vistas longe uma da outra a segunda perde as
+        // sombras (as páginas são feitas em volta da câmera principal); medido em 2026-12-09: 0,22/255, 0,63 % além de 8.
+        if (only === null && name === 'far-views') continue;
         await run();
     }
     failures.push(...new Set(engineErrors));

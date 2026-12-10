@@ -633,3 +633,24 @@ smoke (T057).
 - **Falta na fase 9**: as nuvens por vista (com o mapa visto do sol delas), a remoção de uma vista com a memória de
   volta e o grafo (T057, T060), o material que lê a textura de outra vista (T056), as cascatas e os pedidos de páginas
   com as vistas longe uma da outra (T054), a malha adaptativa pelo maior detalhe (T055).
+
+## 2026-12-09 (fim do dia) — fase 9: o que está feito e o que para antes de criar peça nova
+
+- **Feito desde o ponto anterior**: cada estágio dimensiona pelo alvo da vista dele (`FlowContext.targetSize`); a
+  escrita direta de uma vista num descritor dela volta a valer depois do envio do `data` comum (os estágios de duas
+  vistas gravam o mesmo `data`); a reserva do histórico das sondas de tela vale pelo maior pedido entre as vistas; a
+  luz rebatida bate nas duas vistas (0,007 e 0,037/255); as nuvens por vista (20 estágios; 0,002/255 olhando para o
+  céu); a remoção de uma vista (144,9 → 206,9 → 145,0 MB; 16 estágios → 0; a vista volta igual); a malha adaptativa
+  pelo maior detalhe entre as vistas (T055: 0,002/255 com um toro perto da segunda câmera).
+- **`views` inteiro passa**: duas vistas (sem antisserrilhado e temporal), névoa, céu, vidro, luz rebatida, nuvens,
+  superfície, remoção.
+- **Parado antes de criar peça nova** (regra: reportar antes):
+  - **T054**: com as vistas longe uma da outra (300 m) a segunda perde as sombras — as páginas são feitas em volta da
+    câmera principal. Fecha com uma faixa do atlas por luz e por vista (a janela em volta da câmera da vista), nas
+    5 300 linhas das sombras. O caso `far-views` do smoke mede (0,22/255; 0,63 %) e roda só a pedido.
+  - **T056**: o material que mostra a textura de outra vista pede um nó novo e um jeito de o nó ligar a textura de um
+    Resource específico (hoje os nós só leem o atlas das texturas virtuais).
+- **Corrigido no smoke**: as cenas com céu estavam com o sol forte demais para a exposição padrão (imagem estourada,
+  apontada pelo usuário: "É intensional essa cena com luz estourada?"); o pixel saturado escondia diferença.
+- **Falta**: T054 e T056 (acima), T059; fase 10 (T061: o grafo com as vistas já sai nomeado e tem teste); fase 11
+  (documentação, bateria completa, bench contra a partida, portões, remover a cópia da partida, pedido de integração).
