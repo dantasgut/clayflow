@@ -5304,7 +5304,7 @@ estágios abaixo leem pelos slots. Um estágio sem o recurso que lê (sem `Refra
 | 11 | `shadow` | 0 | `ShadowFlow` | compute `ShadowFlow.pages`; render `ShadowFlow` (uma página suja por vez no atlas da sombra virtual) |
 | 12 | `shadow` | −5 | `ProbeFlow` (GI) | `ProbeFlow.trace`, `.guide`, `.screenTrace`, `.through`, `.shade`, `.direct`, `.blend`, `.atlas`, `.screen` |
 | 13 | `shadow` | −10 | `CausticsFlow` | compute `CausticsFlow` — fótons pela estrutura de raios e pela água |
-| 14 | `shadow` | −30 | `FroxelFlow` | compute `FroxelFlow` — névoa |
+| 14 | `shadow` | −30 | `FroxelFrameFlow`, `FroxelFlow` | compute `FroxelFrameFlow.frame` (os dados da névoa do quadro, antes das sondas) e `FroxelFlow` (a grade) — névoa |
 | 15 | `forward` | 0 | `ForwardFlow` | render `ForwardFlow`: **pré-passagem** de profundidade dos opacos (só vértice, quando ligada), cor dos opacos e fundo; render `ForwardFlow.motion` (com AA temporal); render `ForwardFlow.refractionRequest` (transmissivos, com `Refraction`); render `ForwardFlow.surfaceMotion` |
 | 16 | `forward` | −50 | `ParticleFlow` | render `ParticleFlow`, `ParticleFlow.motion` — sprites |
 | 17 | `forward` | −55 | `ShadowRequestFlow` | compute `ShadowRequestFlow` — páginas da sombra pedidas pela profundidade deste quadro (lidas no seguinte) |
