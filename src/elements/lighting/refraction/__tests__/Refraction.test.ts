@@ -64,7 +64,8 @@ describe('Refraction (spec 034, T040)', () => {
         const byId = new Map(
             new Refraction().getDescriptors().map((d) => {
                 expect(d.scope).toBe('view');
-                const { scope: _scope, ...rest } = d;
+                const { scope, ...rest } = d;
+                void scope;
                 return [d.id, rest];
             }),
         );

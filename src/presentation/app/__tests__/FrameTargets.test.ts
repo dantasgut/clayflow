@@ -7,7 +7,8 @@ describe('FrameTargets', () => {
         // Todos de cada vista (spec 044, US6): a marca sai antes da comparação da forma.
         const shapes = new FrameTargets({ samples: 1 }).getDescriptors().map((d) => {
             expect(d.scope).toBe('view');
-            const { scope: _scope, ...rest } = d;
+            const { scope, ...rest } = d;
+            void scope;
             return rest;
         });
         expect(shapes).toEqual([

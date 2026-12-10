@@ -447,15 +447,13 @@ export class StructSchema extends Schema {
         for (const pair of this.blockPairs) {
             const value = data[pair.position];
             if (value === undefined || typeof value === 'number') continue;
-            const local = views.f32.subarray(
+            splitPosition(
+                value as ArrayLike<number>,
+                views.f32,
+                views.i32,
                 word + (pair.positionOffset >>> 2),
-                word + (pair.positionOffset >>> 2) + 4,
-            );
-            const block = views.i32.subarray(
                 word + (pair.blockOffset >>> 2),
-                word + (pair.blockOffset >>> 2) + 4,
             );
-            splitPosition(value as ArrayLike<number>, local, block);
         }
     }
 

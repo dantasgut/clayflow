@@ -59,6 +59,7 @@ import {
     substepEnergyRatio,
     xpbdDampingFactor,
 } from '../elements/physics/reference/energy';
+import { MPMSoftSchema, XPBDSoftSchema } from '../elements/physics/bodies/schemas';
 import { block, ground, SPACING } from './support/particleScenes';
 
 type Vec3 = [number, number, number];
@@ -76,8 +77,8 @@ const FEM_SUBSTEPS = 1;
 const GRAVITY: Vec3 = [0, -9.81, 0];
 const HISTORY = 8;
 /** f32 por registro: partícula XPBD/FEM, MPM, faixa (u32), aresta, energia. */
-const NODE_F32 = 12;
-const MPM_F32 = 32;
+const NODE_F32 = XPBDSoftSchema.stride / 4;
+const MPM_F32 = MPMSoftSchema.stride / 4;
 const RANGE_U32 = 8;
 const EDGE_U32 = 5;
 const ENERGY_F32 = 8;

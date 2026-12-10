@@ -193,10 +193,10 @@ explicada).
 
 - [X] T062 A documentação: o guia do `Transform`, da câmera, das vistas e da profundidade em `clay-engine-doc/docs/guides/`;
       o JSDoc das peças novas; o ROADMAP (item 2 feito)
-- [ ] T063 [GPU] A bateria completa de smokes, um por vez
-- [ ] T064 [GPU] O bench contra a partida (SC-009), registrado em `baseline.md`
-- [ ] T065 Os portões (tipos, lint, formato, testes); `PENDENCIAS.md` atualizado; a cópia da partida removida
-- [ ] T066 Ponto de controle de fechamento em `checkpoints.md`; registro e envio
+- [X] T063 [GPU] A bateria completa de smokes, um por vez
+- [X] T064 [GPU] O bench contra a partida (SC-009), registrado em `baseline.md`
+- [X] T065 Os portões (tipos, lint, formato, testes); `PENDENCIAS.md` atualizado; a cópia da partida removida
+- [X] T066 Ponto de controle de fechamento em `checkpoints.md`; registro e envio
 
 ---
 

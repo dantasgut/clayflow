@@ -674,3 +674,24 @@ smoke (T057).
 - **Fase 10** (T060, T061): o grafo exportado já nomeia `estágio@vista` e `dado@vista`, com teste de unidade.
 - **Falta**: fase 11 (documentação, bateria completa, bench contra a partida, portões, remover a cópia da partida,
   pedido de integração).
+
+## 2026-12-10 — fechamento (fase 11: T063–T066)
+
+- **Bateria completa** (T063): os 48 smokes, um por vez. 36 passaram na bateria; das 12 falhas, 5 eram da 044 e
+  estão corrigidas, as outras já existiam ou são do estado da máquina no dia (`baseline.md`, "Fechamento").
+  - `time` e `softEnergy`: os smokes liam os registros dos corpos com tamanho fixo e a 044 acrescentou o bloco da
+    posição; passam a ler o tamanho do próprio registro. A física estava certa.
+  - `fluidBehavior` e `pointCloud`: referências regravadas (o hash cobre o registro inteiro, que ganhou o bloco; 4
+    pixels com 1 nível de diferença).
+  - `wetting`: passa isolado (na bateria, a máquina carregada).
+  - `fog` `timing` e `clouds` `interior-timing`: acima do teto no ramo **e** na cópia da partida no mesmo dia (1,91
+    contra 2,13 ms; 2,19 contra 2,14 ms). Não é da 044.
+  - Seguem as de antes: `gpuTiming` (H7), `globalIllumination` `cornell4k` (L15), `materials` `gallery` (L9), as três
+    da refração (042). Novas na lista, iguais na partida: `living` e `emitter-cost` (L16).
+- **Bench contra a partida** (T064, SC-009): GPU por quadro igual ou abaixo da partida em todas as cenas (ramo ÷
+  partida de 0,90 a 1,02). CPU igual, menos na cena que grava 10 mil posições por quadro: a divisão da posição criava
+  duas vistas temporárias por objeto; escrevendo direto no buffer sobram 0,19 ms (3,93 contra 3,75 ms).
+- **Portões** (T065): tipos, lint (0 erros), formato e os 2629 testes de unidade passam. `PENDENCIAS.md` atualizado
+  (L14, L16, a linha da 044). A cópia da partida removida.
+- **Falta**: o pedido de integração no `develop`, a confirmar com o usuário.
+

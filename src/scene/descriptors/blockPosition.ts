@@ -21,20 +21,23 @@ export function blockOf(x: number): number {
 /**
  * Divide as três primeiras coordenadas de `position` em bloco e parte local. `local` recebe a parte local (o quarto
  * componente de `position` é copiado sem mudança) e `block` os três índices (o quarto fica 0).
+ * `localAt` e `blockAt` são onde cada parte começa no seu destino (0 por omissão).
  */
 export function splitPosition(
     position: ArrayLike<number>,
     local: number[] | Float32Array,
     block: number[] | Int32Array,
+    localAt = 0,
+    blockAt = 0,
 ): void {
     for (let k = 0; k < 3; k++) {
         const x = position[k] ?? 0;
         const b = blockOf(x);
-        block[k] = b;
-        local[k] = x - b * BLOCK_SIZE;
+        block[blockAt + k] = b;
+        local[localAt + k] = x - b * BLOCK_SIZE;
     }
-    block[3] = 0;
-    local[3] = position[3] ?? 0;
+    block[blockAt + 3] = 0;
+    local[localAt + 3] = position[3] ?? 0;
 }
 
 /** A posição de volta: `local + bloco · S` em 64 bits (o quarto componente, o de `local`). */

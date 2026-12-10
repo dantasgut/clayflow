@@ -133,7 +133,9 @@ describe('pontos de cena do sombreamento (spec 011, T039)', () => {
         expect(thickness!.point).toBe(lightThicknessPoint);
         const through = thickness!.build(slots(3, 1))!;
         expect(through.source).toContain('if (view == NONE) { return vec2f(-1.0, 0.0); }');
-        expect(through.source).toContain('shadow_light_thickness(shadow_matrices[light_shadow_matrix(view)], p, n, l)');
+        expect(through.source).toContain(
+            'shadow_light_thickness(shadow_matrices[light_shadow_matrix(view)], p, n, l)',
+        );
         expect(() => composeWgsl(through)).not.toThrow();
         expect(thickness!.build(slots(undefined, 1))).toBeUndefined();
         expect(transmitted).toBe(poolTransmittedContribution);

@@ -201,7 +201,9 @@ describe('FluidField (spec 033, R11)', () => {
         expect(moving).toContain(
             'fn scene_wetness_moving(p: vec3f, n: vec3f, footprint: f32) -> bool',
         );
-        expect(moving).toContain('return field_film_moving(p + field_frame_offset(), n, footprint);');
+        expect(moving).toContain(
+            'return field_film_moving(p + field_frame_offset(), n, footprint);',
+        );
         // A caixa do campo, alvo dos fótons das cáusticas (spec 034, T067c).
         expect(composeWgsl(modules[6]!).spec.source).toContain('let b = field_box();');
         // Os raios que passam por algum bloco do campo (a emissão dos fótons só onde há água), sem amostrar φ.

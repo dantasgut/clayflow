@@ -49,7 +49,8 @@ describe('TemporalFilter (spec 034, T044a)', () => {
         const byId = new Map(
             new TemporalFilter().getDescriptors().map((d) => {
                 expect(d.scope).toBe('view');
-                const { scope: _scope, ...rest } = d;
+                const { scope, ...rest } = d;
+                void scope;
                 return [d.id, rest];
             }),
         );
