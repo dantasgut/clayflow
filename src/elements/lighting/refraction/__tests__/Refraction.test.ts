@@ -122,6 +122,8 @@ describe('Refraction (spec 034, T040)', () => {
                 height: 1,
                 access: 'write-only',
             },
+            // Série (spec 037): o pedido do volume, gravado antes do traçado, lê a fatia anterior.
+            history: { depth: 2 },
         });
         // O ponto que o pixel mostra e o registro do objeto (T044a), série temporal (spec 037): o de agora e o do
         // quadro anterior (o quanto a imagem que a água leva andou: o movimento da refração).

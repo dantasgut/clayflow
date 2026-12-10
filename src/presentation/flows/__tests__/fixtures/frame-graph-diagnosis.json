@@ -403,7 +403,6 @@
     "RefractionVolumeRequestFlow → RefractionCompositeFlow: desc:Refraction.request",
     "RefractionVolumeRequestFlow → RefractionCompositeFlow: desc:Refraction.requestDepth",
     "RefractionVolumeRequestFlow → RefractionDenoiseFlow: desc:Refraction.request",
-    "RefractionVolumeRequestFlow → RefractionFlow: desc:Refraction.frame",
     "RefractionVolumeRequestFlow → RefractionFlow: desc:Refraction.request",
     "RefractionVolumeRequestFlow → RefractionMotionFlow: desc:Refraction.request",
     "SPHFlow[SPHSchema] → DiffuseFlow: pool:SPHSchema",

@@ -5,7 +5,13 @@ import type { BindingSource, BoundFlow, TransitionContext } from '../../scene/fl
 import type { FlowContext } from '../../scene/flows/FlowRegistry';
 import type { FlowTransitions } from '../../scene/flows/FlowTransitions';
 import { Flow } from '../../scene/flows/Flow';
-import { slot, type SingletonSlot, type SlotMap, type TextureSlot } from '../../scene/flows/slots';
+import {
+    slot,
+    type ChannelSlot,
+    type SingletonSlot,
+    type SlotMap,
+    type TextureSlot,
+} from '../../scene/flows/slots';
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import { FluidField } from '../../elements/fields/FluidField';
 import {
@@ -13,7 +19,7 @@ import {
     REFRACTION_REQUEST_FORMAT,
 } from '../../elements/lighting/refraction/Refraction';
 import {
-    refractionResources,
+    refractionFrameSlot,
     refractionVolumeMesh,
     refractionVolumeRequest,
 } from '../../elements/lighting/refraction/shaders';
@@ -31,6 +37,8 @@ export interface RefractionVolumeRequestSlots extends SlotMap {
     readonly sceneDepth: TextureSlot<true>;
     /** A câmera (obrigatória: sem câmera não há pedido, e o estágio fica fora da prontidão). */
     readonly camera: SingletonSlot<false>;
+    /** O estado do quadro da refração (canal temporal): a pilha de meios que o traçado do quadro anterior deixou. */
+    readonly refractionFrame: ChannelSlot<true>;
 }
 
 type Ctx = TransitionContext<RefractionVolumeRequestSlots>;
@@ -56,8 +64,6 @@ export class RefractionVolumeRequestFlow extends Flow<RefractionVolumeRequestSlo
             access: 'readWrite',
             after: ['ForwardFlow'],
         }),
-        // A pilha de meios que o traçado do quadro anterior deixou (o descritor não é série).,
-        use.descriptor(Refraction.schema, 'frame', { previous: true }),
         use.descriptor(FluidField.schema, 'meshArgs'),
     ];
     readonly slots: RefractionVolumeRequestSlots = {
@@ -70,6 +76,7 @@ export class RefractionVolumeRequestFlow extends Flow<RefractionVolumeRequestSlo
             after: ['ForwardFlow', 'ParticleFlow'],
         }),
         camera: slot.singleton(Camera.schema),
+        ...refractionFrameSlot,
     };
     override readonly bindings: ReadonlyMap<WgslResource, BindingSource> = new Map();
     protected readonly initialState = 'idle' as const;
@@ -81,7 +88,6 @@ export class RefractionVolumeRequestFlow extends Flow<RefractionVolumeRequestSlo
     private meshPipeline: string | undefined;
     /** A profundidade dos opacos e o estado do quadro ligados (outros = religa). */
     private bound: unknown;
-    private boundFrame: unknown;
     /** Há volume a pedir neste quadro. */
     private active = false;
 
@@ -150,13 +156,8 @@ export class RefractionVolumeRequestFlow extends Flow<RefractionVolumeRequestSlo
         this.resources.ensureAllocated(refraction, 'requestDepth');
         // O estado do quadro (a pilha de meios da câmera, do traçado anterior): a tela cheia só com a câmera dentro.
         this.resources.ensureAllocated(refraction, 'frame');
-        const frameView = this.resources.textureViewOf(refraction, 'frame');
-        if (frameView === undefined) {
-            this.active = false;
-            return;
-        }
         const multisampled = (sceneDepth.texture.sampleCount ?? 1) > 1;
-        if (sceneDepth.view !== this.bound || frameView !== this.boundFrame) {
+        if (sceneDepth.view !== this.bound) {
             c.bind(
                 new Map<WgslResource, BindingSource>([
                     [
@@ -165,11 +166,9 @@ export class RefractionVolumeRequestFlow extends Flow<RefractionVolumeRequestSlo
                             : transmissionResources.sceneDepth,
                         sceneDepth.view,
                     ],
-                    [refractionResources.frame, frameView],
                 ]),
             );
             this.bound = sceneDepth.view;
-            this.boundFrame = frameView;
         }
         const id = `refraction_volume_request:${multisampled ? 'ms' : '1'}`;
         if (id === this.pipeline) return;

@@ -43,6 +43,7 @@ import {
     refractionQueue,
     refractionResources,
     refractionHitSlots,
+    refractionFrameSlot,
     refractionSignalSlots,
     refractionTraceSlots,
     refractionChain,
@@ -100,6 +101,8 @@ export interface RefractionSlots extends SlotMap {
     readonly refractionRadiance: ChannelSlot<true>;
     readonly refractionAlbedo: ChannelSlot<true>;
     readonly refractionNoise: ChannelSlot<true>;
+    /** O estado do quadro (a pilha de meios da câmera): a fatia do quadro, que o pedido do volume seguinte lê. */
+    readonly refractionFrame: ChannelSlot<true>;
 }
 
 /** Resource de trabalho do `RefractionFlow` (spec 039). */
@@ -363,7 +366,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         this.slots = {
             refraction: slot.singleton(Refraction.schema, {
                 access: 'write',
-                descriptors: ['queue', 'frame', 'gradient', 'queueCount', 'roundCount'],
+                descriptors: ['queue', 'gradient', 'queueCount', 'roundCount'],
             }),
             rays: slot.singleton(RayScene.schema, { optional: true }),
             camera: slot.singleton(Camera.schema),
@@ -373,6 +376,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
             ...refractionHitSlots,
             ...refractionTraceSlots,
             ...refractionSignalSlots,
+            ...refractionFrameSlot,
             ...lightStateSlot,
             refractionMeasure: slot.channel(RefractionWork.schema, MEASURE_SERIES, {
                 optional: true,
@@ -612,6 +616,7 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         bound.slots.refractionRadiance?.written();
         bound.slots.refractionAlbedo?.written();
         bound.slots.refractionNoise?.written();
+        bound.slots.refractionFrame?.written();
     }
 
     /**
@@ -821,10 +826,11 @@ export class RefractionFlow extends Flow<RefractionSlots, MeasureState> {
         const textures = [
             ['request', [R.request]],
             ['queue', [R.queueOut, R.queueIn]],
-            ['frame', [R.frameOut, R.frame]],
             ...(measures ? ([['gradient', [R.gradientOut]]] as const) : []),
         ] as const;
         for (const [id] of textures.slice(1)) this.resources.ensureAllocated(refraction, id);
+        // O estado do quadro: ligado pelo canal (a fatia do quadro; a anterior é do pedido do volume).
+        this.resources.ensureAllocated(refraction, 'frame');
         this.seenQueue = this.resources.textureOf(refraction, 'queue');
         // O ponto mostrado e o sinal: ligados pelo canal (a fatia de agora e a anterior giram a cada quadro).
         this.resources.ensureAllocated(refraction, 'hit');

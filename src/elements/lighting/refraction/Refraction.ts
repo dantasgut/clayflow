@@ -346,6 +346,9 @@ export class Refraction extends Entity<RefractionData> implements Resource {
                     height: 1,
                     access: 'write-only',
                 },
+                // Série (spec 037): o traçado escreve a fatia do quadro; o pedido do volume, gravado antes dele, lê a
+                // anterior (a pilha de meios que o traçado do quadro anterior deixou).
+                history: { depth: 2 },
             },
         ]);
     }
