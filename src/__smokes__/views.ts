@@ -11,6 +11,7 @@ import {
     Application,
     BoxGeometry,
     Camera,
+    CloudLayer,
     createScene,
     DirectionalLight,
     FogVolume,
@@ -53,7 +54,12 @@ type Vec3 = readonly [number, number, number];
 const EYE_MAIN: Vec3 = [0, 3, 6];
 const EYE_SECOND: Vec3 = [5, 2.5, -3.5];
 
+/** Para onde as câmeras olham: a origem (os corpos), ou o céu nos casos das nuvens. */
+let lookMain: Vec3 = [0, 0, 0];
+let lookSecond: Vec3 = [0, 0, 0];
+
 function cameraAt(eye: Vec3, size: { width: number; height: number }): Camera {
+    const target = eye === EYE_SECOND ? lookSecond : lookMain;
     const camera = new Camera({
         fov: Math.PI / 4,
         aspect: size.width / size.height,
@@ -64,25 +70,28 @@ function cameraAt(eye: Vec3, size: { width: number; height: number }): Camera {
     camera.add(
         new Transform({
             position: [...eye, 1],
-            rotation: Transform.lookRotation([...eye], [0, 0, 0]),
+            rotation: Transform.lookRotation([...eye], [...target]),
         }),
     );
     return camera;
 }
 
 /** O que a cena tem além do chão, dos corpos e da luz: a névoa, o céu, uma esfera de vidro. */
-type Feature = 'fog' | 'sky' | 'glass' | 'gi';
+type Feature = 'fog' | 'sky' | 'glass' | 'gi' | 'clouds';
 
 /** O conteúdo da cena (sem câmera): o chão, três corpos e uma luz direcional com sombra, mais o pedido em `features`. */
 function content(app: Application, features: readonly Feature[] = []): void {
     const sun = new DirectionalLight({
         direction: [-0.4, -1, 0.6, 0],
         color: [1, 1, 1, 1],
-        intensity: features.includes('sky') ? 20 : 1.5,
+        // Com o céu, o sol mais fraco: na exposição padrão a imagem não satura (o pixel saturado esconde a diferença).
+        intensity: features.includes('clouds') || features.includes('sky') ? 3 : 1.5,
         castShadow: true,
     });
     app.world.insert(sun);
-    if (features.includes('sky')) app.world.insert(new Sky({ sun, sunDisk: false }));
+    if (features.includes('sky') || features.includes('clouds'))
+        app.world.insert(new Sky({ sun, sunDisk: false }));
+    if (features.includes('clouds')) app.world.insert(new CloudLayer({ coverage: 0.6 }));
     if (features.includes('gi')) app.world.insert(new GlobalIllumination({ quality: 'medium' }));
     if (features.includes('fog'))
         app.world.insert(
@@ -426,6 +435,14 @@ const CASES: Record<string, () => Promise<void>> = {
     sky: () => compareViews('sky', 'temporal', ['sky'], STRICT),
     glass: () => compareViews('glass', 'temporal', ['glass'], STRICT),
     gi: () => compareViews('gi', 'temporal', ['gi'], STRICT),
+    // As nuvens: as duas câmeras olham para o céu, cada uma para um lado.
+    clouds: async () => {
+        lookMain = [1000, 500, 0];
+        lookSecond = [-600, 700, 900];
+        await compareViews('clouds', 'temporal', ['clouds'], STRICT);
+        lookMain = [0, 0, 0];
+        lookSecond = [0, 0, 0];
+    },
     remove: caseRemove,
 };
 

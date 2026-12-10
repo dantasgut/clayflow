@@ -547,6 +547,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
         {
             type: 'cloudNoise',
             phase: 'transform',
+            perView: true,
         },
     );
     // Campo dos fluidos (spec 033, R11): as partículas no campo e a caixa do volume.
@@ -572,6 +573,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const cloudLightRegistration = flows.register((ctx) => new CloudLightFlow(ctx), {
         type: 'cloudLight',
         phase: 'shadow',
+        perView: true,
     });
     // A luz do céu nas superfícies sem GI (spec 041).
     const skyAmbientRegistration = flows.register((ctx) => new SkyAmbientFlow(ctx), {
@@ -672,6 +674,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
     const cloudRegistration = flows.register((ctx) => new CloudFlow(ctx, FrameTargets.schema), {
         type: 'clouds',
         phase: 'forward',
+        perView: true,
     });
     const skyCompositeRegistration = flows.register((ctx) => new SkyCompositeFlow(ctx), {
         type: 'skyComposite',

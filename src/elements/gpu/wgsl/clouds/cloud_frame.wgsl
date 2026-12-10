@@ -30,10 +30,13 @@ fn cloud_frame_main() {
     let t = time.simulated;
     // A posição absoluta da câmera em f32 (spec 044): o que é do vento (escala de km); a altitude, exata.
     let cam = cameras[active_camera.slot];
-    let eye = block_absolute(cam.block.xyz, cam.origin.xyz);
+    // A câmera no referencial de (`block`, `origin`) — o da câmera ativa da cena: 0 nela; na câmera de outra vista
+    // (spec 044, US6), a diferença exata entre as duas (a posição menos a translação destas matrizes).
+    let at = cam.position.xyz - cam.shift.xyz;
+    let eye = block_absolute(cam.block.xyz, cam.origin.xyz) + at;
     // A câmera em duas partes, para o resto exato pelos períodos dos volumes (x e z).
-    let ex = wi_position(cam.block.x, cam.origin.x);
-    let ez = wi_position(cam.block.z, cam.origin.z);
+    let ex = wi_add(wi_position(cam.block.x, cam.origin.x), wi_fixed(at.x, WI_FRAC));
+    let ez = wi_add(wi_position(cam.block.z, cam.origin.z), wi_fixed(at.z, WI_FRAC));
     let wind = c.wind.zw;
     let speed = length(wind);
     // A cobertura anda com o vento; a câmera no referencial das nuvens.

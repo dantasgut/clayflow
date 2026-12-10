@@ -186,7 +186,7 @@ describe('o uniforme das nuvens montado na GPU (spec 042)', () => {
         expect(cloudFrameKernel.source).toContain('let drift = wind * t;');
         // Spec 044: a posição absoluta da câmera, em duas partes (as nuvens calculam no mundo absoluto).
         expect(cloudFrameKernel.source).toContain(
-            'let eye = block_absolute(cam.block.xyz, cam.origin.xyz);',
+            'let eye = block_absolute(cam.block.xyz, cam.origin.xyz) + at;',
         );
         expect(cloudFrameKernel.source).toContain('cloud_frame[0] = c;');
     });
