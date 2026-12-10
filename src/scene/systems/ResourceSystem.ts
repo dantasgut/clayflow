@@ -2321,13 +2321,44 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             );
             return;
         }
-        const buffer = this.allocations.get(resource)?.get(descId)?.buffer;
+        const allocation = this.allocations.get(resource)?.get(descId);
+        const buffer = allocation?.buffer;
         if (buffer === undefined || buffer.subkind === 'staging') {
             throw new Error(
                 `ResourceSystem: writeNow em '${descId}' de '${this.schemaNameOf(resource)}' — buffer próprio não alocado.`,
             );
         }
         this.core.write(buffer, padTo4(bytes), offset);
+        // O descritor de cada vista (spec 044): o que o estágio da vista escreveu na cópia dela fica guardado e volta a
+        // valer depois de qualquer envio do `data` do Resource — que é um só, e o estágio de outra vista pode tê-lo
+        // deixado com o valor dela.
+        if (allocation?.desc.scope === 'view' && offset === 0 && this.viewScopes.size > 0) {
+            const scope = this.twinScope.get(resource);
+            const base =
+                scope === undefined ? resource : (Object.getPrototypeOf(resource) as Resource);
+            const key = scope?.declaration.key ?? '';
+            let byView = this.viewWrites.get(base);
+            if (byView === undefined) this.viewWrites.set(base, (byView = new Map()));
+            byView.set(
+                `${key}:${descId}`,
+                new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).slice(),
+            );
+        }
+    }
+
+    /** A última escrita direta (`writeNow`) em cada descritor de cada vista, por Resource: `vista:descritor` → bytes. */
+    private readonly viewWrites = new WeakMap<Resource, Map<string, Uint8Array>>();
+
+    /** Depois de um envio do `data`: a escrita direta da vista na cópia dela volta a valer. */
+    private restoreViewWrite(resource: Resource, allocation: Allocation): void {
+        if (allocation.desc.scope !== 'view' || allocation.buffer === undefined) return;
+        const scope = this.twinScope.get(resource);
+        const base = scope === undefined ? resource : (Object.getPrototypeOf(resource) as Resource);
+        const bytes = this.viewWrites
+            .get(base)
+            ?.get(`${scope?.declaration.key ?? ''}:${allocation.desc.id}`);
+        if (bytes === undefined || bytes.byteLength > allocation.buffer.byteSize) return;
+        this.core.write(allocation.buffer, padTo4(bytes), 0);
     }
 
     writeRegions(
@@ -2864,6 +2895,10 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     /** Os schemas cujos dados são todos de cada vista: os Resources de trabalho dos estágios por vista e os alvos. */
     private readonly viewWorkSchemas = new Set<string>();
 
+    viewSize(view: string): { readonly width: number; readonly height: number } | undefined {
+        return this.viewScopes.get(view)?.declaration.size();
+    }
+
     /** A declaração da vista `view` (o tamanho do alvo), ou `undefined` se ela não está na cena. */
     viewOf(view: string): ViewDeclaration | undefined {
         return this.viewScopes.get(view)?.declaration;
@@ -3094,6 +3129,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         const content = bufferContent(resource, allocation.desc);
         if (content === undefined) return;
         this.core.write(buffer, padTo4(content));
+        this.restoreViewWrite(resource, allocation);
     }
 
     /**

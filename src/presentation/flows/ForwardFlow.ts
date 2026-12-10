@@ -499,6 +499,8 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     protected readonly transitions: FlowTransitions<DrawMode, TransitionContext<ForwardSlots>>;
 
     private readonly core: EngineCore;
+    /** O tamanho do alvo em que a vista deste estágio desenha. */
+    private readonly targetSize: FlowContext['targetSize'];
     private readonly world: World;
     private readonly resources: ResourceDirectory;
     private readonly preferAsync: boolean;
@@ -922,6 +924,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
     constructor(ctx: FlowContext, options: ForwardFlowOptions = {}) {
         super();
         this.core = ctx.core;
+        this.targetSize = ctx.targetSize;
         this.world = ctx.world;
         this.resources = ctx.resources;
         this.preferAsync = options.preferAsync === true;
@@ -2351,7 +2354,7 @@ export class ForwardFlow extends RenderFlow<ForwardSlots, DrawMode> {
      */
     private writeFrameParams(): void {
         // Tamanho do alvo em pixels: a espessura das linhas do arame é em pixels de tela.
-        const { width, height } = this.core.canvasSize() ?? { width: 1, height: 1 };
+        const { width, height } = this.targetSize() ?? { width: 1, height: 1 };
         const key = `${width}x${height}:${this.cameraFnSlot}`;
         if (key === this.writtenFrame) return;
         this.resources.writeNow(

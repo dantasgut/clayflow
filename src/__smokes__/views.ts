@@ -359,11 +359,7 @@ const CASES: Record<string, () => Promise<void>> = {
     fog: () => compareViews('fog', 'temporal', ['fog'], STRICT),
     sky: () => compareViews('sky', 'temporal', ['sky'], STRICT),
     glass: () => compareViews('glass', 'temporal', ['glass'], STRICT),
-    // A luz rebatida: a segunda vista difere da cena só com ela em 0,3/255 na média e em 0,7 % dos pixels além de
-    // 8/255, junto aos contatos, e a diferença não some com mais quadros (medido com 24 e com 120, 2026-12-09) — o
-    // referencial da segunda vista é o da câmera principal, e as contas das sondas partem de outra origem. A causa
-    // exata não foi isolada; o limite daqui é o dobro do medido.
-    gi: () => compareViews('gi', 'temporal', ['gi'], { mean: 1, beyond: 0.015 }),
+    gi: () => compareViews('gi', 'temporal', ['gi'], STRICT),
 };
 
 async function main(): Promise<void> {

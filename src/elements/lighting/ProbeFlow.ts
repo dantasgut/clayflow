@@ -449,10 +449,14 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     /** Os cancelamentos das escutas do barramento. */
     private readonly offs: readonly (() => void)[];
 
+    /** O tamanho do alvo em que a vista deste estágio desenha (as sondas de tela são dele). */
+    private readonly targetSize: FlowContext['targetSize'];
+
     constructor(ctx: FlowContext) {
         super();
         const work = new ProbeWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
+        this.targetSize = ctx.targetSize;
         this.slots = {
             gi: slot.singleton(GlobalIllumination.schema, {
                 access: 'readWrite',
@@ -797,8 +801,12 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
     override dispose(): void {
         for (const off of this.offs) off();
         this.plan = undefined;
+        this.reservedIn?.releaseScreenHistory(this);
         super.dispose();
     }
+
+    /** A `GlobalIllumination` em que este estágio reservou o histórico das sondas de tela. */
+    private reservedIn: GlobalIllumination | undefined;
 
     private get core(): EngineCore {
         return this.work.core;
@@ -950,7 +958,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             return;
         }
         const probes = GI_GRID[0] * GI_GRID[1] * GI_GRID[2] * d.cascades;
-        const canvas = this.core.canvasSize();
+        const canvas = this.targetSize();
         const tile = screenTile(d.screenTile, canvas?.height ?? 1080);
         const tilesX = canvas === undefined ? 0 : Math.max(1, Math.ceil(canvas.width / tile));
         const tilesY = canvas === undefined ? 0 : Math.max(1, Math.ceil(canvas.height / tile));
@@ -983,7 +991,9 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
         gi.reserveScreenHistory(
             this.screenProbes(sizes) * (SCREEN_HISTORY_FIXED + sizes.bounces)
                 + (refine === 2 ? sizes.tilesX * sizes.tilesY : 0),
+            this,
         );
+        this.reservedIn = gi;
         this.resources.ensureAllocated(gi, 'screenHistory');
         const sameSizes =
             this.buffers !== undefined
@@ -1187,7 +1197,7 @@ export class ProbeFlow extends Flow<ProbeSlots, 'idle'> {
             });
         });
         this.filterSteps.flush(FILTER_STEPS.length);
-        const canvas = this.core.canvasSize();
+        const canvas = this.targetSize();
         const centered = d.center.length >= 3;
         const coarsest = d.probeSpacing * 2 ** (d.cascades - 1);
         const record: Record<string, number[]> = {

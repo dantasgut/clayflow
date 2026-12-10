@@ -22,6 +22,11 @@ export interface FlowContext {
     readonly bodyType?: string;
     /** A vista da instância (spec 044), nos registros `perView`; ausente na da vista principal. */
     readonly view?: string;
+    /**
+     * O tamanho (pixels) do alvo em que a instância desenha: o do canvas, ou o do alvo da vista dela (spec 044, US6).
+     * Quem dimensiona pelo alvo lê daqui, não do canvas.
+     */
+    targetSize(): { readonly width: number; readonly height: number } | undefined;
 }
 
 /** Construtor de um Flow, chamado pela C2 quando o Flow é necessário. */
@@ -426,12 +431,14 @@ export interface FlowAllocator {
     directoryOf?(view: string): ResourceDirectory;
     /** O dado é de cada vista (um descritor `scope: 'view'`): no grafo, o de uma vista leva o nome dela. */
     isViewScoped?(datum: FrameDatum): boolean;
+    /** O tamanho do alvo da vista `view`, ou `undefined` se ela não está na cena. */
+    viewSize?(view: string): { readonly width: number; readonly height: number } | undefined;
 }
 
 /** Contexto e alocador da cena, ligados na criação da cena. */
 export interface FlowRegistryHost {
-    /** Contexto passado às factories (sem `bodyType`, que vem do registro). */
-    readonly context: Omit<FlowContext, 'bodyType'>;
+    /** Contexto passado às factories (sem `bodyType`, a vista e o tamanho do alvo, que vêm do registro). */
+    readonly context: Omit<FlowContext, 'bodyType' | 'view' | 'targetSize'>;
     /** Quem aloca as instâncias (`ResourceSystem`). */
     readonly allocator: FlowAllocator;
 }
@@ -869,6 +876,10 @@ export class FlowRegistry {
             }),
             ...(reg.options.bodyType !== undefined ? { bodyType: reg.options.bodyType } : {}),
             ...(view !== undefined ? { view } : {}),
+            targetSize: () =>
+                view === undefined
+                    ? host.context.core.canvasSize()
+                    : host.allocator.viewSize?.(view),
         });
         watched.flow = flow;
         this.phases.set(flow, reg.options.phase);

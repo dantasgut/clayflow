@@ -380,12 +380,27 @@ export class GlobalIllumination extends Entity<GlobalIlluminationData> implement
         validate(this.rawData);
     }
 
+    /** O que cada estágio das sondas (um por vista do quadro, spec 044) reservou do histórico das sondas de tela. */
+    private readonly screenReserves = new Map<object, number>();
+
     /**
-     * Reserva o histórico das sondas de tela para `records` vec4f por fatia (o estágio das sondas, quando o alvo ou as
-     * gerações mudam): realoca as duas fatias do canal (o histórico recomeça).
+     * Reserva o histórico das sondas de tela para `records` vec4f por fatia (o estágio das sondas `owner`, quando o alvo
+     * dele ou as gerações mudam): vale o maior pedido entre os estágios das vistas — cada vista tem a cópia dela, todas
+     * do mesmo tamanho. Quando o tamanho muda, as fatias do canal são realocadas (o histórico recomeça).
      */
-    reserveScreenHistory(records: number): void {
-        const n = Math.max(1, Math.ceil(records));
+    reserveScreenHistory(records: number, owner: object = this): void {
+        this.screenReserves.set(owner, Math.max(1, Math.ceil(records)));
+        this.applyScreenReserve();
+    }
+
+    /** O estágio `owner` saiu (a vista dele saiu da cena): o pedido dele deixa de contar. */
+    releaseScreenHistory(owner: object): void {
+        if (this.screenReserves.delete(owner) && this.screenReserves.size > 0)
+            this.applyScreenReserve();
+    }
+
+    private applyScreenReserve(): void {
+        const n = Math.max(1, ...this.screenReserves.values());
         if (n === this.rawData.screenRecords) return;
         this.redescribe(this.getDescriptors(), { ...this.rawData, screenRecords: n });
     }

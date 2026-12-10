@@ -288,6 +288,8 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
     protected readonly transitions: FlowTransitions<'idle', TransitionContext<PostSlots>>;
 
     private readonly core: EngineCore;
+    /** O tamanho do alvo em que a vista deste estágio desenha. */
+    private readonly targetSize: FlowContext['targetSize'];
     private readonly events: EventBus;
     private readonly effects: PostProcessEffect[] = [];
     private readonly passes = new Map<PostProcessEffect, EffectPass>();
@@ -350,6 +352,7 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
     constructor(ctx: FlowContext) {
         super();
         this.core = ctx.core;
+        this.targetSize = ctx.targetSize;
         this.events = ctx.events;
         this.world = ctx.world;
         this.resources = ctx.resources;
@@ -584,7 +587,7 @@ export class PostFlow extends RenderFlow<PostSlots, 'idle'> {
      * recria quando ele muda, antes de os Flows reagirem); a cadeia é religada às vistas novas.
      */
     private resizePingPong(ctx: Ctx): void {
-        const size = this.core.canvasSize();
+        const size = this.targetSize();
         if (size === undefined || size.width === 0 || size.height === 0) return;
         if (!this.work.sized) {
             this.work.sized = true;
