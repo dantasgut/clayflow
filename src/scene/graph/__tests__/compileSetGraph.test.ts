@@ -3,9 +3,10 @@ import { composeWgsl } from '../../shaders/composeWgsl';
 import { compileSetGraph } from '../compileSetGraph';
 import { graphArgument, NodeGraph } from '../NodeGraph';
 import { NodeGraphError } from '../NodeGraphError';
-import { defineSetNode } from '../SetNode';
+import { wgslModule } from '../../shaders/WgslModule';
+import { defineSetNode, setPointInput } from '../SetNode';
 import { add } from './probeGraph';
-import { filter, map, NUMS, other, sink, source, weightAt } from './probeSetGraph';
+import { filter, map, NUMS, other, sink, source, weightAt, weightTarget } from './probeSetGraph';
 
 const chain = () =>
     new NodeGraph({
@@ -74,10 +75,10 @@ describe('compileSetGraph (spec 031, T067)', () => {
         expect(fused.graph.order()).toEqual(['x', 'w']);
         expect(fused.params).toEqual([]);
         expect(fused.module.source).toContain(
-            'fn probe_weight_fn(x: f32, data: ProbeWeightParams) -> f32 {',
+            'fn probe_weight_point(x: f32, data: probe_weight_Params) -> f32 {',
         );
         expect(fused.module.source).toContain('fn probe_weight(x: f32) -> f32 {');
-        expect(fused.module.source).toContain('return probe_weight_fn(x, probe_weight_params);');
+        expect(fused.module.source).toContain('return probe_weight_point(x, probe_weight_params);');
         expect(fused.resource.name).toBe('probe_weight_params');
         expect(() => composeWgsl(fused.module)).not.toThrow();
         // Mesma forma em outro grafo: o mesmo módulo.
@@ -89,6 +90,58 @@ describe('compileSetGraph (spec 031, T067)', () => {
         const bare = new NodeGraph({ nodes: { s: source, m: map }, links: [['s.out', 'm.in']] });
         expect(compileSetGraph(bare, values(bare)).nodes[1]!.points.size).toBe(0);
         expect(weightAt.ready.source).toContain('return 1.0');
+    });
+
+    it('duas entradas de ponto do mesmo alvo no mesmo nó: os dois grafos fundidos compõem juntos (N1)', () => {
+        const gainAt = {
+            name: 'probe_gain_at',
+            ready: wgslModule({
+                name: 'probe_gain_ready',
+                source: 'fn probe_gain(x: f32) -> f32 { return 1.0; }',
+            }),
+        };
+        const two = defineSetNode({
+            name: 'probe.two',
+            inputs: {
+                in: NUMS,
+                weight: setPointInput(weightTarget, weightAt, 'probe_weight'),
+                gain: setPointInput(weightTarget, gainAt, 'probe_gain'),
+            },
+            outputs: { out: NUMS },
+            capacity: (c) => ({ 'out.values': c.input('in', 'values') }),
+            counts: { 'out.values': { same: 'in.values' } },
+            create: () => null!,
+        });
+        const g = new NodeGraph({
+            nodes: {
+                src: source.with({ n: 10 }),
+                t: two,
+                snk: sink,
+                x: graphArgument('x'),
+                w: add.with({}),
+                y: graphArgument('x'),
+                k: add.with({}),
+            },
+            links: [
+                ['src.out', 't.in'],
+                ['t.out', 'snk.in'],
+                ['x.value', 'w.a'],
+                ['w.value', 't.weight'],
+                ['y.value', 'k.a'],
+                ['k.value', 't.gain'],
+            ],
+        });
+        const points = compileSetGraph(g, values(g)).nodes[1]!.points;
+        const [weight, gain] = [points.get('weight')!, points.get('gain')!];
+        expect(weight.resource.name).toBe('probe_weight_params');
+        expect(gain.resource.name).toBe('probe_gain_params');
+        // O kernel do nó requer os dois: nenhum símbolo em comum.
+        const kernel = wgslModule({
+            name: 'probe_two_kernel',
+            source: 'fn probe_two(x: f32) -> f32 { return probe_weight(x) * probe_gain(x); }',
+            requires: [weight.module, gain.module],
+        });
+        expect(() => composeWgsl(kernel)).not.toThrow();
     });
 
     it('validação: conjunto de outro tipo, conjunto em entrada de ponto, entrada de conjunto solta, capacidade inválida', () => {

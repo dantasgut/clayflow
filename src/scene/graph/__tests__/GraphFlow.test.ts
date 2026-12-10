@@ -149,6 +149,64 @@ describe('GraphFlow (spec 031, T068)', () => {
         expect(s.scene.resourceSystem.isProduced(target, 'vertices')).toBe(false);
     });
 
+    it('nó que pede o alvo sem a entidade o ter: avisa; o alvo acrescentado depois é entregue ao nó (N2)', async () => {
+        const s = await probeScene();
+        s.scene.flows.register((ctx) => new GraphFlow(ctx, { target: ProbeTarget }), {
+            type: 'setGraph',
+            phase: 'transform',
+        });
+        const missing: { nodes: readonly string[]; target: string }[] = [];
+        s.scene.events.on('graphTargetMissing', (e) => missing.push(e));
+        const set = new SetGraph({ graph: chain() });
+        s.scene.world.insert(set);
+        s.frame();
+        // Os nós de prova não pedem o alvo ao serem criados: nenhum aviso.
+        expect(missing).toEqual([]);
+        const sinkOf = () => created.findLast((i) => i.ctx.id.endsWith(':snk'))!;
+        expect(sinkOf().ctx.target('vertices')).toBeUndefined();
+        // Um nó que pede o alvo na criação (como `set.meshOutput`): o grafo refeito avisa.
+        const asking = {
+            ...sink,
+            create: (c: Parameters<typeof sink.create>[0]) => (
+                c.target('vertices'),
+                sink.create(c)
+            ),
+        };
+        set.setGraph(
+            new NodeGraph({
+                nodes: { src: source.with({ n: 8 }), snk: asking },
+                links: [['src.out', 'snk.in']],
+            }),
+        );
+        s.frame();
+        expect(missing).toEqual([
+            { entityId: expect.anything(), nodes: ['snk'], target: 'ProbeTarget' },
+        ]);
+        // A geometria entra depois: a entidade troca de entrada no slot e o grafo é refeito com o alvo.
+        const target = new ProbeTarget();
+        s.scene.world.attach(set, target);
+        s.frame();
+        expect(missing).toHaveLength(1);
+        expect(sinkOf().ctx.target('vertices')).toBe(
+            s.scene.resourceSystem.bufferOf(target, 'vertices'),
+        );
+        expect(s.scene.resourceSystem.isProduced(target, 'vertices')).toBe(true);
+    });
+
+    it('as contagens do grafo podem ser lidas sob pedido: o descritor dos registros e os conjuntos (N3)', async () => {
+        const s = await scene(chain(100));
+        s.frame();
+        const counts = s.flow!.countsOf(s.id)!;
+        expect(counts.descriptor).toMatch(/:counts$/);
+        expect(counts.sets.map((c) => c.capacity)).toEqual([100, 100, 100]);
+        // O descritor é o dos registros `SetCount` do trabalho do estágio (com o campo `dropped`): lido de volta só sob
+        // pedido (`resourceSystem.read`); a leitura na GPU é conferida no smoke `nodeGraphs`.
+        const descriptor = counts.resource.getDescriptors().find((d) => d.id === counts.descriptor);
+        expect(descriptor?.schema).toBe(SetCountSchema);
+        expect(SetCountSchema.unpack(SetCountSchema.pack({ dropped: 7 })).dropped).toBe(7);
+        expect(s.flow!.countsOf(999 as never)).toBeUndefined();
+    });
+
     it('saída da entidade: instâncias liberadas', async () => {
         const s = await scene(chain());
         s.frame();

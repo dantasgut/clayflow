@@ -33,6 +33,11 @@ import { surface } from './surface';
 
 export { compareOps } from './condition';
 export { SetNodeKernels } from './set/SetNodeKernels';
+/**
+ * Os tipos de porta dos nós de conjunto e os registros deles (spec 031, N6): com eles um nó de conjunto escrito fora do
+ * motor (`defineSetNode`) liga as portas de malha, de pontos e de inteiros aos nós da biblioteca.
+ */
+export { MESH, POINTS, U32S, MeshTriangleSchema, SetPointSchema, SetU32Schema } from './set';
 /** `meshSource(geometry.data)`: o nó de conjunto fonte de uma malha dada (`set.mesh`). */
 export { mesh as meshSource, type MeshSourceData } from './set';
 export type { CameraArgument, ParticleArgument } from './input';
