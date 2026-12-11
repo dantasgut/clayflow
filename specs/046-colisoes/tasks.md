@@ -201,10 +201,12 @@ os colisores.
 - [x] T048 [US2] `collision_contact_at` (partícula contra qualquer forma, distância exata): em `collider_set.wgsl`, e
       não em `collision_near.wgsl` — a consulta das formas não tem recursos de pose, e o contato precisa da pose do
       corpo dono
-- [ ] T049 [US2] Testes de unidade das formas e dos testes de par contra referência em 64 bits na mesma representação
-      — **feito**: `physics/reference/shapes.ts` e `collisionShapes.test.ts` (a distância direta contra a distância
-      pela função de suporte, a normal contra a derivada, o suporte sobre a superfície, a caixa envolvente justa).
-      **Falta**: `collisionPairs.test.ts` (com os testes de par)
+- [x] T049 [US2] Testes de unidade das formas e dos testes de par contra referência em 64 bits na mesma
+      representação: `physics/reference/shapes.ts` com `collisionShapes.test.ts` (a distância direta contra a que sai
+      da função de suporte, a normal contra a derivada, o suporte sobre a superfície, a caixa envolvente justa, o
+      casco) e `physics/reference/pairs.ts` com `collisionPairs.test.ts` (a tabela de classes; os segmentos; o GJK e o
+      EPA contra a folga entre os planos de apoio; os eixos separadores; a face recortada; a aresta contra aresta; a
+      cápsula deitada e em pé; o cilindro em pé e o cone deitado; o plano; todo par nos dois sentidos)
 - [ ] T050 [US2] Smoke novo `src/__smokes__/shapePairs.ts` pelo caminho de autoria — **feito**: as formas contra a
       referência (raios e partículas). **Falta**: a matriz de pares em repouso e em queda
 - [ ] T051 [GPU] [US2] Rodar `shapePairs`, `rigidShapes`, `rigidContacts`, `contactSet`; medir o SAT de cascos com

@@ -258,3 +258,33 @@ de par.
 
 **Próximo**: separar o registro de contato da linha do solve (T042); depois os pares por classe e a fase estreita nova
 do solver rígido (T041, T043 a T047).
+
+## 2026-12-11 — fase D, quarta parte: a referência em 64 bits da fase estreita entre formas
+
+**Feito**
+
+- `physics/reference/pairs.ts`: os algoritmos da fase estreita nova, em 64 bits — a esfera contra qualquer forma; a
+  cápsula (os dois eixos mais próximos; o mínimo da distância ao longo do eixo); os poliedros por eixos separadores com
+  a face recortada e a aresta contra aresta; os convexos por GJK e EPA com os pontos do contato por direções vizinhas
+  da normal; o plano.
+- É a definição que os programas da GPU seguem (a próxima parte) e contra a qual o smoke compara os contatos.
+
+**Achados ao testar**
+
+- O EPA partia de um politopo que podia não conter a origem quando o GJK terminava num triângulo ou num segmento
+  (duas formas com a mesma orientação dão pontos de apoio coplanares com a origem). Passou a partir de um tetraedro
+  com as faces orientadas pelo vértice oposto, e a parar, com o politopo como estava, quando o ponto novo cai sobre
+  faces coplanares e o horizonte não fecha.
+- Os eixos separadores dão a profundidade exata quando os poliedros se cobrem. Afastados, a separação que eles dão
+  pode ficar abaixo da distância (a feição mais próxima é um vértice contra um vértice ou contra uma aresta): o
+  contato previsto sai um pouco antes, nunca depois.
+- Os pontos por direções vizinhas davam quatro contatos numa esfera sobre um plano. A esfera e a cápsula contra o
+  plano ficaram pela conta direta (um e dois contatos).
+
+**Conferido**
+
+- Testes de unidade: 14 casos novos (`collisionPairs.test.ts`), todos por um caminho independente (a folga entre os
+  planos de apoio das duas formas, por procura sobre as direções; um algoritmo contra o outro).
+
+**Próximo**: os programas da GPU (`gjk.wgsl`, `sat.wgsl`, `collision_narrow_*.wgsl`), os pares por classe e o solver
+rígido sobre eles.
