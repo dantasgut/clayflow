@@ -1,29 +1,18 @@
 // portado de legacy/elements/physics/gpu/wgsl/math/lcp.wgsl.ts
 // ── Núcleo LCP/PGS ────────────────────────────────────────────────────────────
 
-/// Elemento diagonal da matriz de Delassus para constraint normal entre dois corpos.
-/// Soma as contribuições de massa generalizada de cada corpo.
-/// rb_i: corpo i (com inv_mass em pos.w e I_inv em I_inv.xyz)
-/// rb_j: corpo j
-/// ra: vetor CM_i → contato (world frame)
-/// rb_vec: vetor CM_j → contato (world frame)
-/// n:  normal de contato (world frame)
-fn delassus_diagonal(rb_i: RigidBody, rb_j: RigidBody, ra: vec3f, rb_vec: vec3f, n: vec3f) -> f32 {
-    return rigid_generalized_mass(ra, n, rb_i.pos.w, rb_i.I_inv.xyz)
-         + rigid_generalized_mass(rb_vec, n, rb_j.pos.w, rb_j.I_inv.xyz);
-}
-
 /// Bias escalar b_k do constraint LCP.
 /// gap: profundidade de penetração (< 0 = penetração, pois depth_eff = -depth)
 /// v_rel_n: velocidade relativa escalar na normal (J·v)
 /// restitution: coeficiente de restituição do par
-/// params: RBSimParams (lê baumgarte_beta, penetration_slop, restitution_threshold, gravity.w como dt)
+/// params: RBSimParams (lê baumgarte_beta, penetration_slop, push_limit, restitution_threshold, gravity.w como dt)
 fn lcp_bias(gap: f32, v_rel_n: f32, restitution: f32, params: RBSimParams) -> f32 {
     let dt        = params.gravity.w;
     let beta      = params.baumgarte_beta;
     let slop      = params.penetration_slop;
     let gap_eff   = min(gap + slop, 0.0);
-    let baumgarte = beta * gap_eff / dt;
+    // O teto da velocidade que desfaz a penetração: formas muito sobrepostas se afastam, não são lançadas.
+    let baumgarte = max(beta * gap_eff / dt, -params.push_limit);
     let rest_term = select(0.0, restitution * v_rel_n,
                            v_rel_n < -params.restitution_threshold);
     return baumgarte + rest_term;

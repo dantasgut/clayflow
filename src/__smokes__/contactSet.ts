@@ -106,7 +106,8 @@ async function scenario(
         const bodies = app.resources.poolCount('LCPSchema');
         const colliders =
             app.resources.poolCount('BoxCollider') + app.resources.poolCount('SphereCollider');
-        pairs.tested += (pc[0] ?? 0) + (pc[1] ?? 0);
+        // Os pares das quatro classes (ponto, segmento, poliedros, convexos).
+        pairs.tested += (pc[0] ?? 0) + (pc[1] ?? 0) + (pc[2] ?? 0) + (pc[3] ?? 0);
         pairs.exhaustive += bodies * colliders;
         if (contacts === null) {
             digests.push({ count: 0, hash: '' });

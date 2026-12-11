@@ -107,7 +107,7 @@ fn collision_table_main(
     if (k >= finite + collider_counts.surface_count) { return; }
 
     collision_table_put(k, COLLISION_WORD_LAYER, 1u);
-    collision_table_put(k, COLLISION_WORD_MASK, 0xffffffffu);
+    collision_table_put(k, COLLISION_WORD_MASK, ~0u);
     let identity = vec4f(0.0, 0.0, 0.0, 1.0);
     let typed = planes + collision_table_typed();
     if (k < planes || k >= finite) {

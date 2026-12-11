@@ -36,8 +36,8 @@ fn rb_reaction_main(
     let scale = min(vec3f(1.0), vec3f(1.0) / max(0.5 * touching.xyz * inv_mass, vec3f(1e-9)));
     let j = scale * linear.xyz;
     let t = min(scale.x, min(scale.y, scale.z)) * angular.xyz;
-    let rot = reaction_bodies[i].rot;
-    let dw = quat_rotate_vec(rot, reaction_bodies[i].I_inv.xyz * quat_rotate_vec_inv(rot, t));
+    let frame = rigid_inertia_frame(reaction_bodies[i].rot, reaction_bodies[i].inertia_axes.xyz);
+    let dw = rigid_inertia_apply(frame, reaction_bodies[i].I_inv.xyz, t);
     // Acorda: a marca de sono (`vel.w`) e o tempo parado (`_rb_pad.x`) voltam a zero.
     reaction_bodies[i].vel = vec4f(reaction_bodies[i].vel.xyz + j * inv_mass, 0.0);
     reaction_bodies[i].omega = vec4f(reaction_bodies[i].omega.xyz + dw, reaction_bodies[i].omega.w);

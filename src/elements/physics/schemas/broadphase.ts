@@ -1,15 +1,33 @@
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 
-/** Par candidato da broadphase (spec 007): corpo e slot do collider no pool da sua forma. */
-export const CandidatePairSchema = new StructSchema('CandidatePair', {
-    body: FieldType.u32,
-    slot: FieldType.u32,
+// Os pares candidatos entre formas (spec 046, R4 e R6): o par, os parâmetros e as contagens por classe.
+
+/** Um par candidato: a forma A (de um corpo que se move; com os dois se movendo, a de menor índice) e a forma B. */
+export const CollisionPairSchema = new StructSchema('CollisionPair', {
+    a: FieldType.u32,
+    b: FieldType.u32,
 });
 
+/** As classes de par (a tabela de `collision_pair.wgsl`), na ordem das listas. */
+export const COLLISION_CLASS = Object.freeze({
+    /** Uma das formas é esfera. */
+    point: 0,
+    /** Uma é cápsula (e nenhuma é esfera). */
+    segment: 1,
+    /** Caixa e casco sem arredondamento. */
+    polyhedra: 2,
+    /** O resto: cilindro, cone, caixa e casco arredondados. */
+    convex: 3,
+});
+
+/** Quantas classes de par há (uma lista de pares e uma entrada do despacho indireto por classe). */
+export const COLLISION_CLASSES = 4;
+
 /**
- * Parâmetros dos pares candidatos entre formas (spec 046, R4; uniform `collision_pairs`): a capacidade de pares por
- * tipo de forma e a margem do movimento do subpasso (`margin_scale × (|v| + |ω|·R) · dt_sub + skin`).
+ * Parâmetros dos pares candidatos e da fase estreita (uniform `collision_pairs`): a capacidade de pares por classe, a
+ * margem do movimento do subpasso (`margin_scale × (|v| + |ω|·R) · dt_sub + skin`), o eixo da varredura e poda, a
+ * capacidade da lista de contatos e se o contato é previsto (as formas que vão se tocar no subpasso).
  */
 export const CollisionPairParamsSchema = new StructSchema(
     'CollisionPairParams',
@@ -21,30 +39,34 @@ export const CollisionPairParamsSchema = new StructSchema(
         skin: FieldType.f32,
         /** O eixo da varredura e poda (0 x, 1 y, 2 z). */
         axis: FieldType.u32,
+        /** Contatos que cabem na lista. */
+        max_contacts: FieldType.u32,
+        /** ≠ 0: o contato entre formas que vão se tocar no subpasso é criado antes do toque. */
+        predictive: FieldType.u32,
         _pad0: FieldType.u32,
-        _pad1: FieldType.u32,
-        _pad2: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
 
-/** Contagens de pares candidatos por forma, o excedente e a maior margem (atômicos), zerados a cada subpasso. */
-export const CandidatePairCountsSchema = new StructSchema('CandidatePairCounts', {
-    boxes: FieldType.atomicU32,
-    spheres: FieldType.atomicU32,
-    overflow: FieldType.atomicU32,
-    /** A maior margem de movimento do subpasso (os bits de um f32 positivo; a varredura e poda). */
-    margin: FieldType.atomicU32,
+/**
+ * As contagens dos pares (palavras atômicas, zeradas a cada subpasso): os pares de cada classe, os que não couberam e
+ * a maior margem de movimento do subpasso (os bits de um f32 positivo).
+ */
+export const CollisionPairCountsSchema = new StructSchema('CollisionPairCounts', {
+    point: FieldType.u32,
+    segment: FieldType.u32,
+    polyhedra: FieldType.u32,
+    convex: FieldType.u32,
+    overflow: FieldType.u32,
+    margin: FieldType.u32,
+    _pad0: FieldType.u32,
+    _pad1: FieldType.u32,
 });
 
-/** Argumentos do despacho indireto da narrowphase (grupos x/y/z das caixas e das esferas). */
-export const NarrowphaseDispatchSchema = new StructSchema('NarrowphaseDispatch', {
-    box_x: FieldType.u32,
-    box_y: FieldType.u32,
-    box_z: FieldType.u32,
-    _pad0: FieldType.u32,
-    sphere_x: FieldType.u32,
-    sphere_y: FieldType.u32,
-    sphere_z: FieldType.u32,
-    _pad1: FieldType.u32,
+/** Os argumentos do despacho indireto da fase estreita: uma entrada (x, y, z de grupos de trabalho) por classe de par. */
+export const CollisionPairArgsSchema = new StructSchema('CollisionPairArgs', {
+    point: FieldType.vec4u,
+    segment: FieldType.vec4u,
+    polyhedra: FieldType.vec4u,
+    convex: FieldType.vec4u,
 });

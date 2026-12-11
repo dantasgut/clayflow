@@ -25,8 +25,8 @@ const RB_JOINT_SLIDER: u32 = 3u;
 
 /** O inverso do tensor de inércia do corpo `b` no mundo, aplicado a `v` (zero no corpo fixo). */
 fn rb_inertia_apply(b: u32, v: vec3f) -> vec3f {
-    let q = bodies[b].rot;
-    return quat_rotate_vec(q, bodies[b].I_inv.xyz * quat_rotate_vec_inv(q, v));
+    let frame = rigid_inertia_frame(bodies[b].rot, bodies[b].inertia_axes.xyz);
+    return rigid_inertia_apply(frame, bodies[b].I_inv.xyz, v);
 }
 
 /** O braço do ponto `anchor` (no espaço do corpo `b`) no mundo. */

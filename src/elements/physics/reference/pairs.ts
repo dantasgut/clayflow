@@ -335,8 +335,16 @@ function lowest(p: Polyhedron, n: Vec3): number {
 
 /** Folga a favor da face sobre a aresta e da face de A sobre a de B (a feição não troca por arredondamento). */
 export const SAT_FACE_BIAS = 1e-4;
+/** Com penetração, a fração da profundidade pela qual a aresta tem de vencer a face, e a face de B a de A (Gregorius). */
+export const SAT_EDGE_RELATIVE = 0.1;
+export const SAT_FACE_RELATIVE = 0.02;
 /** Pontos de um contorno recortado, no máximo. */
 export const SAT_CLIP_POINTS = 16;
+/**
+ * Seno do ângulo abaixo do qual duas arestas contam como paralelas e o produto delas não é eixo (Gregorius): a direção
+ * dele não é confiável, e a separação entre arestas quase paralelas é a de uma face.
+ */
+export const SAT_PARALLEL = 5e-3;
 
 /** O resultado dos eixos separadores: a separação (negativa com penetração) e a feição vencedora. */
 export interface SatAxis {
@@ -385,7 +393,7 @@ export function satAxis(a: Polyhedron, b: Polyhedron): SatAxis {
             if (!(cba * dba < 0 && adc * bdc < 0 && cba * bdc > 0)) return;
             let axis = cross(da, db);
             const l = length(axis);
-            if (l <= 1e-9 * length(da) * length(db)) return;
+            if (l <= SAT_PARALLEL * length(da) * length(db)) return;
             axis = scale(axis, 1 / l);
             // Para fora de A.
             if (dot(axis, sub(pa, a.center)) < 0) axis = neg(axis);
@@ -394,7 +402,9 @@ export function satAxis(a: Polyhedron, b: Polyhedron): SatAxis {
         });
     });
     const face = Math.max(bestA.separation, bestB.separation);
-    if (bestE.separation > face + SAT_FACE_BIAS)
+    // Com penetração, a aresta só vence a face por uma fração da profundidade (um eixo de aresta quase igual à normal
+    // de uma face daria um ponto só onde a face dá o contorno inteiro); e a face de B, a de A.
+    if (bestE.separation > face + SAT_EDGE_RELATIVE * Math.max(-face, 0) + SAT_FACE_BIAS)
         return {
             separation: bestE.separation,
             kind: 'edges',
@@ -402,7 +412,10 @@ export function satAxis(a: Polyhedron, b: Polyhedron): SatAxis {
             other: bestE.other,
             axis: bestE.axis,
         };
-    if (bestB.separation > bestA.separation + SAT_FACE_BIAS)
+    if (
+        bestB.separation
+        > bestA.separation + SAT_FACE_RELATIVE * Math.max(-bestA.separation, 0) + SAT_FACE_BIAS
+    )
         return {
             separation: bestB.separation,
             kind: 'faceB',
@@ -419,17 +432,41 @@ export function satAxis(a: Polyhedron, b: Polyhedron): SatAxis {
     };
 }
 
-/** Recorta o contorno `points` pelo semiespaço dot(n, p) ≤ offset (Sutherland–Hodgman). */
-function clip(points: Vec3[], n: Vec3, offset: number): Vec3[] {
-    const out: Vec3[] = [];
+/**
+ * Um ponto do contorno que se recorta: a posição, a identidade (estável enquanto o contato existe: um vértice da face
+ * incidente, o cruzamento de um lado dela com um lado da de referência, ou um canto da de referência) e o lado que sai
+ * dele (um lado da incidente, ou `SAT_SIDE_REFERENCE` mais um lado da de referência).
+ */
+interface OutlinePoint {
+    readonly point: Vec3;
+    readonly id: number;
+    readonly side: number;
+}
+
+const SAT_SIDE_REFERENCE = 64;
+
+/** A identidade do ponto em que o lado `side` do contorno cruza o lado `by` da face de referência. */
+function crossingId(side: number, by: number): number {
+    if (side >= SAT_SIDE_REFERENCE) return (2 << 12) | ((side & 63) << 6) | by;
+    return (1 << 12) | (side << 6) | by;
+}
+
+/** Recorta o contorno pelo semiespaço dot(n, p) ≤ offset — o lado `by` da face de referência (Sutherland–Hodgman). */
+function clip(points: OutlinePoint[], n: Vec3, offset: number, by: number): OutlinePoint[] {
+    const out: OutlinePoint[] = [];
     for (let k = 0; k < points.length; k++) {
         const p = points[k]!;
         const q = points[(k + 1) % points.length]!;
-        const dp = dot(n, p) - offset;
-        const dq = dot(n, q) - offset;
+        const dp = dot(n, p.point) - offset;
+        const dq = dot(n, q.point) - offset;
         if (dp <= 0) out.push(p);
         if ((dp < 0 && dq > 0) || (dp > 0 && dq < 0))
-            out.push(add(p, scale(sub(q, p), dp / (dp - dq))));
+            out.push({
+                point: add(p.point, scale(sub(q.point, p.point), dp / (dp - dq))),
+                id: crossingId(p.side, by),
+                // Saindo do semiespaço, o contorno segue pelo lado da de referência; entrando, pelo lado em que estava.
+                side: dp < 0 ? SAT_SIDE_REFERENCE | by : p.side,
+            });
     }
     return out.slice(0, SAT_CLIP_POINTS);
 }
@@ -485,7 +522,7 @@ export function polyhedraPair(sa: PlacedShape, sb: PlacedShape, margin: number):
                 point: q,
                 normal: neg(axis.axis),
                 depth: -axis.separation,
-                feature: 0x8000 | (axis.index << 8) | axis.other,
+                feature: ((1 << 31) | (axis.index << 12) | axis.other) >>> 0,
             },
         ];
     }
@@ -499,23 +536,29 @@ export function polyhedraPair(sa: PlacedShape, sb: PlacedShape, margin: number):
         if (dot(f.normal, face.normal) < dot(inc.faces[incident]!.normal, face.normal))
             incident = i;
     });
-    let points = inc.faces[incident]!.loop.map((v) => inc.vertices[v]!);
+    let points: OutlinePoint[] = inc.faces[incident]!.loop.map((v, k) => ({
+        point: inc.vertices[v]!,
+        id: k,
+        side: k,
+    }));
     face.loop.forEach((v, k) => {
         const p = ref.vertices[v]!;
         const q = ref.vertices[face.loop[(k + 1) % face.loop.length]!]!;
         // O lado da face de referência: o plano que passa pela aresta, para fora do contorno.
         const side = unit(cross(sub(q, p), face.normal));
-        points = clip(points, side, dot(side, p));
+        points = clip(points, side, dot(side, p), k);
     });
+    // A feição: as duas faces e a identidade do ponto no contorno.
+    const facesId = ((refIsA ? 0 : 1) << 30) | (axis.index << 22) | (incident << 14);
     const contacts = points
-        .map((p, k) => {
+        .map(({ point: p, id }) => {
             const gap = dot(face.normal, p) - face.offset;
             // O ponto em B: o do contorno de B (referência em A), ou a projeção na face de B (referência em B).
             return {
                 point: refIsA ? p : sub(p, scale(face.normal, gap)),
                 normal: refIsA ? neg(face.normal) : face.normal,
                 depth: -gap,
-                feature: ((refIsA ? 0 : 1) << 14) | (axis.index << 6) | k,
+                feature: (facesId | id) >>> 0,
             };
         })
         .filter((c) => -c.depth <= margin);
@@ -776,7 +819,8 @@ export function epa(
         if (!sound || next.length < 4) break;
         faces = next;
     }
-    // O ponto da face mais próxima mais perto da origem, pelos pesos dos três vértices.
+    // A face mais próxima do politopo final e o ponto dela mais perto da origem, pelos pesos dos três vértices.
+    closest = faces.reduce((best, f) => (f.distance < best.distance ? f : best), faces[0]!);
     const used = closest.v.map((i) => vertices[i]!);
     const r = closestOnSimplex(used);
     let pointA: Vec3 = [0, 0, 0];

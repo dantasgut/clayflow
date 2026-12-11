@@ -11,7 +11,13 @@
 // Para rodar: `npm run smoke -- rigidContacts` (servidor do bench). Resultado: `RIGIDCONTACTS SMOKE PASSED` ou `FAIL`.
 import { Application, createScene, LCPSchema } from 'clayflow/web';
 import type { StagingBufferSpec } from 'clayflow/web';
-import { buildRigidPile, GROUND_HALF } from './support/rigidPile';
+import {
+    BOX_HALF,
+    buildRigidPile,
+    ENCLOSURE_BODIES,
+    GROUND_HALF,
+    RADIUS,
+} from './support/rigidPile';
 
 /** f32 por corpo no pool (RigidBody: pos(0) vel(4) ...; o tamanho pelo schema — spec 044 acrescentou o bloco). */
 const BODY_STRIDE_F32 = LCPSchema.stride / 4;
@@ -29,9 +35,14 @@ function log(msg: string): void {
 }
 
 /** Ponto mais baixo do corpo: esfera pelo raio; caixa pelo canto mais baixo (rotação no quatérnio em f32 12..15). */
-function lowestPoint(pool: Float32Array, base: number): number {
+/**
+ * O ponto mais baixo do corpo do slot `slot`. A forma não está no registro do corpo (é do colisor): a pilha alterna
+ * esferas e caixas na ordem de inserção, depois do chão e das quatro paredes (`buildRigidPile`).
+ */
+function lowestPoint(pool: Float32Array, slot: number): number {
+    const base = slot * BODY_STRIDE_F32;
     const y = pool[base + 1]!;
-    if (pool[base + 32] === 0) return y - pool[base + 33]!; // body_shape.x = 0 (esfera), .y = raio
+    if ((slot - ENCLOSURE_BODIES) % 2 === 0) return y - RADIUS;
     const [qx, qy, qz, qw] = [
         pool[base + 12]!,
         pool[base + 13]!,
@@ -40,8 +51,7 @@ function lowestPoint(pool: Float32Array, base: number): number {
     ];
     // Linha y da matriz de rotação: extensão vertical da caixa = Σ |R_yk| · h_k.
     const ry = [2 * (qx * qy + qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qw * qx)];
-    const h = [pool[base + 33]!, pool[base + 34]!, pool[base + 35]!];
-    return y - (Math.abs(ry[0]!) * h[0]! + Math.abs(ry[1]!) * h[1]! + Math.abs(ry[2]!) * h[2]!);
+    return y - (Math.abs(ry[0]!) + Math.abs(ry[1]!) + Math.abs(ry[2]!)) * BOX_HALF;
 }
 
 async function readPool(app: Application): Promise<Float32Array> {
@@ -116,7 +126,7 @@ async function scenario(count: number, failures: string[]): Promise<void> {
     for (let slot = 0; slot < bodies; slot++) {
         const base = slot * BODY_STRIDE_F32;
         if (pool[base + 3] === 0) continue; // recinto estático (inv_mass 0)
-        const bottom = lowestPoint(pool, base);
+        const bottom = lowestPoint(pool, slot);
         lowest = Math.min(lowest, bottom);
         if (bottom < -(SLOP + 0.01)) through++;
         if (Math.max(Math.abs(pool[base]!), Math.abs(pool[base + 2]!)) > GROUND_HALF) escaped++;

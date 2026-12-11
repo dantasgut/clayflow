@@ -37,10 +37,11 @@ import { Time } from '../../../scene/time/Time';
 import type { World } from '../../../scene/world/World';
 import { AtomicAllocCounterSchema, wordBuffer } from '../../gpu/compute/schemas';
 import {
-    CandidatePairCountsSchema,
-    CandidatePairSchema,
+    COLLISION_CLASSES,
+    CollisionPairArgsSchema,
+    CollisionPairCountsSchema,
     CollisionPairParamsSchema,
-    NarrowphaseDispatchSchema,
+    CollisionPairSchema,
 } from '../schemas/broadphase';
 import { Transform } from '../../scene/Transform';
 import { RigidBody } from '../bodies/RigidBody';
@@ -54,15 +55,22 @@ import {
 } from '../collision/ShapeIndex';
 import { COLLISION_PAIRS_SWEEP, COLLISION_SWEEP_KEYS, PairSweep } from '../collision/PairSweep';
 import { COLLISION_PAIRS_TREE, COLLISION_TREE_BOXES, PairTree } from '../collision/PairTree';
-import type { CollisionPairStructure } from '../collision/schemas';
+import { CollisionContactSchema, type CollisionPairStructure } from '../collision/schemas';
+import { PlaneCollider } from '../colliders/PlaneCollider';
 import {
+    COLLISION_NARROW_GJK,
+    COLLISION_NARROW_PLANE,
+    COLLISION_NARROW_POINT,
+    COLLISION_NARROW_SAT,
+    COLLISION_NARROW_SDF,
+    COLLISION_NARROW_SEGMENT,
     COLLISION_PAIRS_ARGS,
     COLLISION_PAIRS_GRID,
     COLLISION_PAIRS_MARGIN,
     collisionPairResources as P,
 } from '../shaders/collision';
 import { GravityField } from '../forcefields/GravityField';
-import { NarrowphaseParamsSchema, RBSimParamsSchema } from '../schemas/simParams';
+import { RBSimParamsSchema } from '../schemas/simParams';
 import {
     RBBodyCorrectionSchema,
     RBBodyDeltaSchema,
@@ -74,8 +82,8 @@ import {
     rbBuildLcp,
     rbContactAccumulate,
     rbLcpCommit,
-    rbNarrowphase,
     rbPredict,
+    rbJointPairs,
     rbJoints,
     rbPublishPose,
     rbSolveLcp,
@@ -86,8 +94,8 @@ import { SpringConstraint } from '../constraints/SpringConstraint';
 import { PosePublishParamsSchema, RigidPoseInstanceSchema, rigidPoseRecord } from '../schemas/pose';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 
-/** Contatos por par no máximo: manifold de cantos de uma caixa. */
-const RB_MAX_CONTACTS_PER_PAIR = 8;
+/** Contatos por par no máximo: o conjunto reduzido da fase estreita. */
+const RB_MAX_CONTACTS_PER_PAIR = 4;
 /** Contatos por corpo na capacidade padrão da lista compactada (research R19). */
 const DEFAULT_MAX_CONTACTS_PER_BODY = 32;
 /** Pares candidatos por corpo e por forma na capacidade padrão da broadphase (spec 007). */
@@ -96,6 +104,11 @@ const DEFAULT_MAX_PAIRS_PER_BODY = 64;
 const BROADPHASE_MARGIN_SCALE = 1;
 /** Folga absoluta da broadphase (m), contra arredondamento na fronteira do par. */
 const BROADPHASE_SKIN = 1e-3;
+/**
+ * O teto da velocidade com que o contato desfaz a penetração (m/s): acima dele a sobreposição se desfaz em mais de um
+ * substep (formas muito sobrepostas se afastam, não são lançadas).
+ */
+const CONTACT_PUSH_LIMIT = 3;
 /** Passos de física entre duas leituras do contador de excedente de contatos (diagnóstico, sem bloquear). */
 const OVERFLOW_CHECK_FRAMES = 60;
 /**
@@ -105,36 +118,23 @@ const OVERFLOW_CHECK_FRAMES = 60;
  */
 const TREE_REBUILD_FRAMES = 10;
 
-interface ShapePool {
-    readonly poolKey: string;
-    /** Id do pipeline de narrowphase da forma. */
-    readonly pipeline: string;
-    readonly entryPoint: string;
-}
-
-const SHAPE_POOLS: readonly ShapePool[] = [
-    {
-        poolKey: 'PlaneCollider',
-        pipeline: 'lcp_narrowphase_plane',
-        entryPoint: 'rb_narrowphase_plane_main',
-    },
-    {
-        poolKey: 'BoxCollider',
-        pipeline: 'lcp_narrowphase_box',
-        entryPoint: 'rb_narrowphase_box_main',
-    },
-    {
-        poolKey: 'SphereCollider',
-        pipeline: 'lcp_narrowphase_sphere',
-        entryPoint: 'rb_narrowphase_sphere_main',
-    },
-    // Por último: a faixa das superfícies vem depois das existentes na linha de contatos (ids de par inalterados).
-    {
-        poolKey: 'SurfaceCollider',
-        pipeline: 'lcp_narrowphase_surface',
-        entryPoint: 'rb_narrowphase_surface_main',
-    },
-];
+/**
+ * A fase estreita por classe de par (spec 046, R6): o programa de cada classe, disparado pela lista dela (a entrada da
+ * classe nos argumentos do despacho indireto), na ordem das classes.
+ */
+const NARROW_CLASSES = (
+    [
+        [COLLISION_NARROW_POINT, 'point'],
+        [COLLISION_NARROW_SEGMENT, 'segment'],
+        [COLLISION_NARROW_SAT, 'polyhedra'],
+        [COLLISION_NARROW_GJK, 'convex'],
+    ] as const
+).map(([pipeline, args]) => ({
+    id: pipeline.id,
+    pipeline,
+    label: `LCPFlow.narrow.${args}`,
+    offset: CollisionPairArgsSchema.offsetOf(args),
+}));
 
 /** Fontes de ligação do Flow: por recurso (todos os pipelines) ou por recurso num pipeline. */
 type Sources = Map<BindingKey, BindingSource>;
@@ -232,14 +232,27 @@ const JOINTS: PipelineDescriptor = {
     entryPoints: ['rb_joints_main'],
 };
 
+/** Os pares de corpos ligados por junta (spec 046, R6): a tabela dos pares que não colidem, refeita por quadro. */
+const JOINT_PAIRS: PipelineDescriptor = {
+    id: 'lcp_joint_pairs',
+    role: 'compute',
+    shader: rbJointPairs,
+    entryPoints: ['rb_joint_pairs_main'],
+};
+/** Entradas da tabela dos pares que não colidem por junta (a sondagem fica curta) e o mínimo dela. */
+const EXEMPT_ENTRIES_PER_JOINT = 4;
+const EXEMPT_ENTRIES_MIN = 16;
+
 /** Contagens do quadro decididas em `framePrepare`. */
 interface FrameWork {
     readonly bodyCount: number;
+    /** As formas da cena (0: nenhum contato a procurar). */
     readonly totalCol: number;
-    readonly poolCounts: ReadonlyMap<string, number>;
-    /** Formas de caixa finita (caixas, esferas): as que formam pares. */
-    readonly boxCount: number;
-    readonly sphereCount: number;
+    /** Os planos e as superfícies da cena: testados contra toda forma (sem par). */
+    readonly planes: number;
+    readonly surfaces: number;
+    /** Formas de caixa finita: as que formam pares. */
+    readonly finite: number;
     /** Formas do índice (todas: os planos e as superfícies também têm linha na tabela). */
     readonly shapes: number;
 }
@@ -257,7 +270,8 @@ type LcpState = 'running' | 'reading';
  * (`PerStepUniforms`, offset dinâmico). Etapas:
  *
  *   1. `rb_predict`        — integra gravidade + damping em `pos_pred`/`rot_pred`/`vel`
- *   2. narrowphase × N     — uma variante por pool de Collider (Plane/Box/Sphere/Mesh)
+ *   2. fase estreita       — um programa por classe de par de formas, mais o plano e a superfície (spec 046, R6):
+ *                            o registro de contato, só geometria
  *   3. `rb_build_lcp`      — preenche bias `b_vec` + diagonais Delassus por contato (massas divididas)
  *   4. `rb_solve_lcp`      — warm start + K iterações Jacobi com divisão de massa, paralelas por contato e por
  *                            corpo (research R19)
@@ -265,7 +279,7 @@ type LcpState = 'running' | 'reading';
  *
  * Modelo de slots: o pool de corpos, o `Time`, o `GravityField` (opcional), os pools de collider e a cena de
  * colisão (`CollisionScene`, spec 046: os mapas de dono, as contagens e a lista dos grandes). O espaço de trabalho — parâmetros por iteração, lista de contatos e tabela de warm start (pela capacidade),
- * buffers por corpo, broadphase, parâmetros de narrowphase por forma — é do Resource de trabalho
+ * buffers por corpo, listas de pares por classe — é do Resource de trabalho
  * (`LCPWork`, spec 039): redimensionado e religado em transições (`framePrepare`, pools realocados, colliders), nunca no
  * `dispatch`. Os proxies da broadphase (caixas seguidas das esferas, de dois pools de collider) ficam no trabalho pela
  * capacidade: não são de um pool só, então não cabem como descritor de uma entidade.
@@ -297,8 +311,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private readonly bodiesPoolKey: string;
     /** A revisão da cena de colisão já vista. */
     private seenCollision = -1;
-    /** O mapa de donos ligado a cada narrowphase (religado quando a C2 o troca). */
-    private readonly boundOwners = new Map<string, unknown>();
     private readonly substeps: number;
     private readonly solveIters: number;
     private readonly maxContactsPerBody: number;
@@ -325,6 +337,11 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     /** O offset dinâmico dos parâmetros da montagem (uma região). */
     private indexParams: number[] = [0];
     private pairCapacity = 0;
+    /** Entradas da tabela dos pares que não colidem (potência de 2) e se ela tem pares gravados. */
+    private exemptEntries = EXEMPT_ENTRIES_MIN;
+    private exemptFilled = false;
+    /** A capacidade das juntas pode ter mudado (um evento marcou): a tabela é conferida no próximo quadro. */
+    private exemptDirty = true;
     private writtenBroadphase = '';
 
     /** Região por passo (predict/commit) + uma por substep, ligadas por offset dinâmico. */
@@ -405,7 +422,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         this.pipelines = [
             compute('lcp_predict', rbPredict, 'rb_predict_main'),
             compute('lcp_gravity', rbPredict, 'rb_apply_gravity_main'),
-            ...SHAPE_POOLS.map((s) => compute(s.pipeline, rbNarrowphase, s.entryPoint)),
             compute('lcp_build', rbBuildLcp, 'rb_build_lcp'),
             compute('lcp_warm_apply', rbSolveLcp, 'rb_warm_apply_main'),
             compute('lcp_solve_contacts', rbSolveLcp, 'rb_solve_contacts_main'),
@@ -419,6 +435,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             COLLISION_PAIRS_MARGIN,
             COLLISION_PAIRS_GRID,
             COLLISION_PAIRS_ARGS,
+            // A fase estreita (spec 046, R6): por classe de par, o plano e a superfície.
+            ...NARROW_CLASSES.map((c) => c.pipeline),
+            COLLISION_NARROW_PLANE,
+            COLLISION_NARROW_SDF,
             {
                 id: 'lcp_publish_pose',
                 role: 'compute',
@@ -430,6 +450,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             run: (_e: unknown, c: Ctx) => {
                 this.syncColliders(c);
                 this.paramsDirty = true;
+                this.exemptDirty = true;
             },
         };
         this.transitions = {
@@ -446,6 +467,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                                 ...this.contactSources(),
                                 ...this.bodySources(),
                                 ...this.broadphaseSources(),
+                                ...this.exemptSources(),
                             ]),
                         );
                         this.syncColliders(c);
@@ -463,6 +485,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     run: (e, c) => {
                         this.onPoolReallocated(e, c);
                         this.paramsDirty = true;
+                        this.exemptDirty = true;
                     },
                 },
                 slotLost: 'ignore',
@@ -545,13 +568,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const out: GPUDescriptor[] = [
             uniform('lcp_pair_params', CollisionPairParamsSchema),
             uniform('lcp_publish_params', PosePublishParamsSchema),
-            ...SHAPE_POOLS.map((shape) =>
-                uniform(npParamsId(shape.poolKey), NarrowphaseParamsSchema),
-            ),
             {
                 id: 'lcp_pair_counts',
                 role: 'storage-rw',
-                schema: CandidatePairCountsSchema,
+                schema: CollisionPairCountsSchema,
                 upload: 'never',
             },
             {
@@ -563,16 +583,19 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             {
                 id: 'lcp_np_args',
                 role: 'indirect',
-                schema: NarrowphaseDispatchSchema,
+                schema: CollisionPairArgsSchema,
                 upload: 'never',
             },
         ];
         if (this.contactsCapacity > 0)
             out.push(
-                typed('lcp_contacts', RBContactSchema, this.contactsCapacity),
+                typed('lcp_contacts', CollisionContactSchema, this.contactsCapacity),
+                typed('lcp_rows', RBContactSchema, this.contactsCapacity),
                 wordBuffer('lcp_bvec', Math.max(16, this.contactsCapacity * 4)),
                 typed('lcp_warm', RBWarmEntrySchema, 2 * this.warmCapacity),
             );
+        // A tabela dos pares de corpos que não colidem: duas palavras por entrada.
+        out.push(wordBuffer('lcp_exempt', this.exemptEntries * 8));
         if (this.bodyCapacity > 0)
             out.push(
                 typed('lcp_body_contact', RBBodyCorrectionSchema, this.bodyCapacity),
@@ -581,8 +604,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             );
         if (this.pairCapacity > 0)
             out.push(
-                typed('lcp_box_pairs', CandidatePairSchema, this.pairCapacity),
-                typed('lcp_sphere_pairs', CandidatePairSchema, this.pairCapacity),
+                typed('lcp_pairs', CollisionPairSchema, COLLISION_CLASSES * this.pairCapacity),
             );
         return out;
     }
@@ -598,7 +620,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private get publishParams(): UniformBufferSpec {
         return this.own('lcp_publish_params');
     }
-    /** Contagens de pares candidatos da broadphase (`CandidatePairCounts`). */
+    /** Contagens de pares candidatos por classe (`CollisionPairCounts`). */
     private get pairCounts(): StorageBufferSpec {
         return this.own('lcp_pair_counts');
     }
@@ -609,8 +631,12 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private get npArgs(): IndirectBufferSpec {
         return this.own('lcp_np_args');
     }
+    /** Os contatos da fase estreita (só geometria) e as linhas do solve, no mesmo índice. */
     private get contacts(): StorageBufferSpec {
         return this.own('lcp_contacts');
+    }
+    private get rows(): StorageBufferSpec {
+        return this.own('lcp_rows');
     }
     private get bVec(): StorageBufferSpec {
         return this.own('lcp_bvec');
@@ -628,48 +654,42 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private get bodySplit(): StorageBufferSpec {
         return this.own('lcp_body_split');
     }
-    private get boxPairs(): StorageBufferSpec {
-        return this.own('lcp_box_pairs');
+    private get exempt(): StorageBufferSpec {
+        return this.own('lcp_exempt');
     }
-    private get spherePairs(): StorageBufferSpec {
-        return this.own('lcp_sphere_pairs');
+    /** Os pares candidatos: uma faixa de `pairCapacity` por classe. */
+    private get pairs(): StorageBufferSpec {
+        return this.own('lcp_pairs');
     }
 
-    /** Fontes privadas fixas: parâmetros, contadores, publicação, broadphase e os parâmetros de narrowphase por forma. */
+    /** Fontes privadas fixas: parâmetros, contadores, publicação e as contagens dos pares. */
     private privateSources(): Sources {
-        const sources: Sources = new Map<BindingKey, BindingSource>([
+        return new Map<BindingKey, BindingSource>([
             [R.params, this.params.source()],
-            [R.counterAlloc, this.counter],
+            [P.contactCounter, this.counter],
             [R.counter, this.counter],
             [R.publish, this.publishParams],
             [P.params, this.pairParams],
             [P.counts, this.pairCounts],
-            [R.pairCountsRead, this.pairCounts],
+            [P.countsRead, this.pairCounts],
             [P.args, { kind: 'buffer', buffer: this.npArgs }],
         ]);
-        for (const shape of SHAPE_POOLS)
-            sources.set(
-                { pipeline: shape.pipeline, resource: R.npParams },
-                this.own<UniformBufferSpec>(npParamsId(shape.poolKey)),
-            );
-        return sources;
     }
 
     contactBuffers(): {
-        /** Contatos do último substep (`RBContact`), ou `null` antes da primeira alocação. */
+        /** Contatos do último substep (`CollisionContact`: só geometria), ou `null` antes da primeira alocação. */
         readonly contacts: StorageBufferSpec | null;
         /** Contador de contatos reservados (`AtomicAllocCounter`). */
         readonly counter: StorageBufferSpec;
         /** Contatos que cabem no buffer. */
         readonly capacity: number;
-        /** Bytes por contato (stride do struct `RBContact`). */
+        /** Bytes por contato (stride do struct `CollisionContact`). */
         readonly recordBytes: number;
-        /** Contagens de pares candidatos do último substep (`CandidatePairCounts`: caixas, esferas, excedente). */
+        /** Contagens de pares candidatos do último substep (`CollisionPairCounts`: por classe, excedente, margem). */
         readonly pairCounts: StorageBufferSpec;
-        /** Os pares candidatos do último substep por tipo da segunda forma (`CandidatePair`: corpo, slot da forma). */
-        readonly boxPairs: StorageBufferSpec;
-        readonly spherePairs: StorageBufferSpec;
-        /** Pares que cabem em cada lista. */
+        /** Os pares candidatos do último substep (`CollisionPair`: forma A, forma B), uma faixa por classe. */
+        readonly pairs: StorageBufferSpec;
+        /** Pares que cabem em cada faixa. */
         readonly pairCapacity: number;
         /** A estrutura de que os pares saíram na última gravação (a escolhida, com os programas dela prontos). */
         readonly pairStructure: CollisionPairStructure;
@@ -681,17 +701,16 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     | undefined) ?? null,
             counter: this.counter,
             capacity: this.contactsCapacity,
-            recordBytes: RBContactSchema.stride,
+            recordBytes: CollisionContactSchema.stride,
             pairCounts: this.pairCounts,
-            boxPairs: this.boxPairs,
-            spherePairs: this.spherePairs,
+            pairs: this.pairs,
             pairCapacity: this.pairCapacity,
             pairStructure: this.recorded,
         };
     }
 
     /**
-     * Capacidade da lista compactada de contatos (research R19): no máximo 8 contatos por par (cantos),
+     * Capacidade da lista compactada de contatos (research R19): no máximo 4 contatos por par,
      * `maxContactsPerBody` por corpo e o que cabe num binding de storage do device.
      */
     contactCapacity(bodyCount: number, totalCol: number): number {
@@ -702,7 +721,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             Math.min(
                 bodyCount * totalCol * RB_MAX_CONTACTS_PER_PAIR,
                 bodyCount * this.maxContactsPerBody,
-                Math.floor(maxBinding / RBContactSchema.stride),
+                Math.floor(
+                    maxBinding / Math.max(RBContactSchema.stride, CollisionContactSchema.stride),
+                ),
             ),
         );
     }
@@ -738,18 +759,16 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 pass.dispatch.invocations(invocations, WORKGROUP_SIZE.value);
             });
         };
-        const runIndirect = (
-            label: string,
-            p: PreparedCompute,
-            offset: number[],
-            argsOffset: number,
-        ): void => {
+        // A fase estreita não lê os parâmetros do solver: os dela são os dos pares, e o subpasso vem do relógio.
+        const narrow = (label: string, p: PreparedCompute, invocations: number): void => {
             frame.compute(label, (pass) => {
                 pass.bind.setPipeline(p.spec);
-                p.bindTo(pass.bind, { draw: offset });
-                pass.dispatch.workgroupsIndirect(this.npArgs, argsOffset);
+                p.bindTo(pass.bind);
+                pass.dispatch.invocations(invocations, WORKGROUP_SIZE.value);
             });
         };
+        const narrowPlane = bound.compute(COLLISION_NARROW_PLANE.id);
+        const narrowSdf = bound.compute(COLLISION_NARROW_SDF.id);
         // As molas e as juntas: o pipeline de cada uma, se o pool tem alguma e o kernel está pronto.
         const linked = (id: string, count: number): PreparedCompute | undefined => {
             const p = bound.pipelines.get(id);
@@ -765,7 +784,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 pass.dispatch.workgroups(1);
             });
         };
-        const { boxCount, sphereCount, shapes } = work;
+        const { finite, planes, surfaces, shapes } = work;
         const tableBegin = bound.compute(COLLISION_INDEX_BEGIN.id);
         const table = bound.compute(COLLISION_TABLE.id);
         const pairs = bound.compute(COLLISION_PAIRS_GRID.id);
@@ -799,13 +818,25 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             frame.clear(this.warm);
             this.clearWarm = false;
         }
+        // Os pares de corpos ligados por junta: a tabela refeita das juntas do quadro (e zerada quando elas somem).
+        const jointPairs = linked(JOINT_PAIRS.id, bound.slots.joints?.count ?? 0);
+        if (jointPairs !== undefined || this.exemptFilled) {
+            frame.clear(this.exempt);
+            this.exemptFilled = jointPairs !== undefined;
+        }
+        if (jointPairs !== undefined)
+            frame.compute('LCPFlow.jointPairs', (pass) => {
+                pass.bind.setPipeline(jointPairs.spec);
+                jointPairs.bindTo(pass.bind);
+                pass.dispatch.workgroups(1);
+            });
         for (let step = 0; step < this.steps; step++) {
             const stepOffset = [this.params.offset(step * perStep)];
             // Predict 1× por passo: damping, giroscópico e pose predita.
             run('LCPFlow.predict', predict, stepOffset, bodyCount);
             // A tabela de formas (e a grade, com muitas) 1× por passo: a pose predita é a do passo inteiro; os pares, em
             // cada substep.
-            if (boxCount + sphereCount > 0) {
+            if (shapes > 0) {
                 frame.compute('LCPFlow.shapes', (pass) => {
                     pass.bind.setPipeline(tableBegin.spec);
                     tableBegin.bindTo(pass.bind, { draw: indexParams });
@@ -857,61 +888,38 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 frame.clear(this.bodySplit);
                 frame.clear(this.bodyDelta);
                 frame.clear(this.warm, (stamp & 1) * warmRegionBytes, warmRegionBytes);
-                // Pares candidatos com a velocidade deste substep (a mesma da profundidade preditiva da narrowphase).
-                if (boxCount + sphereCount > 0) {
+                // Pares candidatos com a velocidade deste substep (a mesma com que a fase estreita prevê o contato).
+                if (finite > 0) {
                     frame.clear(this.pairCounts);
                     frame.compute('LCPFlow.pairs', (pass) => {
-                        if (treePairs !== undefined) {
-                            pass.bind.setPipeline(treePairs.spec);
-                            treePairs.bindTo(pass.bind);
-                        } else {
-                            // A maior margem de movimento do subpasso, antes dos pares pelo índice ou pela varredura.
-                            pass.bind.setPipeline(pairMargin.spec);
-                            pairMargin.bindTo(pass.bind);
-                            pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
-                            const by = sweepPairs ?? pairs;
-                            pass.bind.setPipeline(by.spec);
-                            by.bindTo(pass.bind);
-                        }
+                        // A maior margem de movimento do subpasso, antes dos pares por qualquer estrutura.
+                        pass.bind.setPipeline(pairMargin.spec);
+                        pairMargin.bindTo(pass.bind);
+                        pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
+                        const by = treePairs ?? sweepPairs ?? pairs;
+                        pass.bind.setPipeline(by.spec);
+                        by.bindTo(pass.bind);
                         pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
                         pass.bind.setPipeline(pairArgs.spec);
                         pairArgs.bindTo(pass.bind);
                         pass.dispatch.workgroups(1);
                     });
                 }
-                // Fase 1 — DetectContacts: planos contra todos os corpos; caixas e esferas pelos pares candidatos
-                // (despacho indireto); malha não gera contato (P2).
-                const planes = work.poolCounts.get('PlaneCollider') ?? 0;
-                if (planes > 0)
-                    run(
-                        'LCPFlow.narrowphase.PlaneCollider',
-                        bound.compute('lcp_narrowphase_plane'),
-                        subOffset,
-                        bodyCount * planes,
-                    );
-                if (boxCount > 0)
-                    runIndirect(
-                        'LCPFlow.narrowphase.BoxCollider',
-                        bound.compute('lcp_narrowphase_box'),
-                        subOffset,
-                        NarrowphaseDispatchSchema.offsetOf('box_x'),
-                    );
-                if (sphereCount > 0)
-                    runIndirect(
-                        'LCPFlow.narrowphase.SphereCollider',
-                        bound.compute('lcp_narrowphase_sphere'),
-                        subOffset,
-                        NarrowphaseDispatchSchema.offsetOf('sphere_x'),
-                    );
-                // Superfícies (spec 010): contra todos os corpos, como os planos.
-                const surfaces = work.poolCounts.get('SurfaceCollider') ?? 0;
+                // Fase 1 — DetectContacts: os planos e as superfícies contra toda forma; os pares, pela lista da classe
+                // (despacho indireto).
+                if (planes > 0) narrow('LCPFlow.narrow.plane', narrowPlane, shapes * planes);
+                if (finite > 0)
+                    frame.compute('LCPFlow.narrow', (pass) => {
+                        for (const c of NARROW_CLASSES) {
+                            const p = bound.compute(c.id);
+                            pass.marker(c.label);
+                            pass.bind.setPipeline(p.spec);
+                            p.bindTo(pass.bind);
+                            pass.dispatch.workgroupsIndirect(this.npArgs, c.offset);
+                        }
+                    });
                 if (surfaces > 0)
-                    run(
-                        'LCPFlow.narrowphase.SurfaceCollider',
-                        bound.compute('lcp_narrowphase_surface'),
-                        subOffset,
-                        bodyCount * surfaces,
-                    );
+                    narrow('LCPFlow.narrow.surface', narrowSdf, (shapes - surfaces) * surfaces);
                 // Fase 2 — AssembleA
                 run('LCPFlow.buildLcp', build, subOffset, this.contactsCapacity);
                 // Fase 3 — warm start + K iterações Jacobi (contatos em paralelo, depois corpos em paralelo)
@@ -946,9 +954,30 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         }
         if (joints !== this.jointsPrepared) {
             this.jointsPrepared = joints;
-            if (joints) ctx.prepare(JOINTS);
-            else ctx.release(JOINTS.id);
+            if (joints) {
+                ctx.prepare(JOINTS);
+                ctx.prepare(JOINT_PAIRS);
+            } else {
+                ctx.release(JOINTS.id);
+                ctx.release(JOINT_PAIRS.id);
+            }
         }
+        if (this.exemptDirty) this.sizeExempt(ctx);
+    }
+
+    /**
+     * A tabela dos pares que não colidem acompanha a capacidade do pool das juntas (a C2 realoca): só quando um evento
+     * marca (o slot das juntas, um pool realocado).
+     */
+    private sizeExempt(ctx: Ctx): void {
+        this.exemptDirty = false;
+        let entries = EXEMPT_ENTRIES_MIN;
+        const wanted = EXEMPT_ENTRIES_PER_JOINT * (ctx.bound.slots.joints?.capacity ?? 0);
+        while (entries < wanted) entries *= 2;
+        if (entries <= this.exemptEntries) return;
+        this.exemptEntries = entries;
+        this.lcpWork.work.refresh();
+        ctx.bind(this.exemptSources());
     }
 
     /** Libera os kernels da grade hash (os buffers são do `LCPWork` e saem da cena com ele). */
@@ -960,41 +989,23 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     }
 
     /**
-     * A cena de colisão mudou (a revisão dela, ou um mapa de donos realocado): as contagens e a forma da fase larga
-     * entram nos parâmetros, e o mapa de donos de cada narrowphase (um por pipeline) é religado.
+     * A cena de colisão mudou (a revisão dela): as contagens e a forma da fase larga entram nos parâmetros.
      */
     private syncColliders(ctx: Ctx): void {
-        const bound = ctx.bound.slots.collision;
-        const scene = bound.resource as CollisionScene;
+        const scene = ctx.bound.slots.collision.resource as CollisionScene;
         if (scene.revision !== this.seenCollision) {
             this.seenCollision = scene.revision;
             this.paramsDirty = true;
         }
-        const sources: Sources = new Map();
-        for (const shape of SHAPE_POOLS) {
-            const owners = bound.bufferOf(`owners:${shape.poolKey}`);
-            if (
-                owners === undefined
-                || owners.subkind === 'staging'
-                || this.boundOwners.get(shape.poolKey) === owners
-            )
-                continue;
-            this.boundOwners.set(shape.poolKey, owners);
-            sources.set({ pipeline: shape.pipeline, resource: R.bodyOwners }, owners);
-        }
-        if (sources.size > 0) ctx.bind(sources);
     }
 
     /**
      * Pool de corpos ou de collider recriado: contatos refeitos do zero no próximo `framePrepare` (os atuais seguem
-     * ligados até lá); mapas de dono e pools da narrowphase religados.
+     * ligados até lá).
      */
     private onPoolReallocated(event: FlowEvent, ctx: Ctx): void {
         if (event.type !== 'poolReallocated') return;
-        if (
-            event.poolKey === this.bodiesPoolKey
-            || SHAPE_POOLS.some((s) => s.poolKey === event.poolKey)
-        ) {
+        if (event.poolKey === this.bodiesPoolKey || COLLIDER_POOL_KEYS.includes(event.poolKey)) {
             this.contactsStale = true;
         }
         this.syncColliders(ctx);
@@ -1002,8 +1013,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
 
     private contactSources(): Sources {
         return new Map<BindingKey, BindingSource>([
-            [R.contacts, this.contacts],
-            [R.contactsRead, this.contacts],
+            [P.contacts, this.contacts],
+            [P.contactsRead, this.contacts],
+            [R.contacts, this.rows],
+            [R.contactsRead, this.rows],
             [R.bVec, this.bVec],
             [R.bVecRead, this.bVec],
             [R.warmTable, this.warm],
@@ -1014,7 +1027,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         return new Map<BindingKey, BindingSource>([
             [R.bodyCorrection, this.bodyCorrection],
             [R.bodyDelta, this.bodyDelta],
-            [R.bodySplitCount, this.bodySplit],
+            [P.contactBodies, this.bodySplit],
             [R.bodySplit, this.bodySplit],
         ]);
     }
@@ -1073,7 +1086,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     }
 
     /**
-     * Quando um evento marca: contagens dos pools, parâmetros de narrowphase, capacidades (contatos, warm start, buffers
+     * Quando um evento marca: contagens das formas, capacidades (contatos, warm start, buffers
      * por corpo — recriados e religados aqui), as regiões de `RBSimParams` de todos os passos que um quadro pode ter (o
      * teto de passos do relógio) e a broadphase. O carimbo de cada substep e o tempo dos campos saem do relógio da cena
      * nos kernels (`rb_clock.wgsl`); cada região leva só o passo e a posição dela dentro do passo.
@@ -1092,38 +1105,19 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             this.work = {
                 bodyCount,
                 totalCol: 0,
-                poolCounts: new Map(),
-                boxCount: 0,
-                sphereCount: 0,
+                planes: 0,
+                surfaces: 0,
+                finite: 0,
                 shapes: 0,
             };
             return;
         }
-        // Contagens por pool; offsets cumulativos dos pools na linha de contatos do corpo.
-        const poolCounts = new Map<string, number>();
-        let totalCol = 0;
-        const bases = new Map<string, number>();
-        for (const shape of SHAPE_POOLS) {
-            const count = (ctx.bound.slots.collision.resource as CollisionScene).count(
-                shape.poolKey,
-            );
-            poolCounts.set(shape.poolKey, count);
-            bases.set(shape.poolKey, totalCol);
-            totalCol += count;
-        }
-        for (const shape of SHAPE_POOLS) {
-            const count = poolCounts.get(shape.poolKey) ?? 0;
-            if (count === 0) continue;
-            this.resources.writeNow(
-                this.lcpWork.work,
-                npParamsId(shape.poolKey),
-                NarrowphaseParamsSchema.pack({
-                    pool_count: count,
-                    pool_base: bases.get(shape.poolKey) ?? 0,
-                    total_col_count: totalCol,
-                }),
-            );
-        }
+        // As formas da cena: as que não são deste corpo são as outras de um par.
+        const scene = ctx.bound.slots.collision.resource as CollisionScene;
+        const shapes = scene.indexLayout.shapes;
+        const planes = scene.count(PlaneCollider.schema.name);
+        const surfaces = scene.count(SurfaceCollider.schema.name);
+        const totalCol = shapes;
         // Regiões: por passo, uma para predict/commit (dt do passo) e uma por substep.
         const perStep = this.substeps + 1;
         const regions = steps * perStep;
@@ -1155,10 +1149,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         this.work = {
             bodyCount,
             totalCol,
-            poolCounts,
-            boxCount: poolCounts.get('BoxCollider') ?? 0,
-            sphereCount: poolCounts.get('SphereCollider') ?? 0,
-            shapes: (ctx.bound.slots.collision.resource as CollisionScene).indexLayout.shapes,
+            planes,
+            surfaces,
+            finite: shapes - planes - surfaces,
+            shapes,
         };
     }
 
@@ -1222,6 +1216,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             margin_scale: BROADPHASE_MARGIN_SCALE,
             skin: BROADPHASE_SKIN,
             axis: scene.sweepAxis,
+            max_contacts: this.contactsCapacity,
+            predictive: 1,
         };
         const key = JSON.stringify(values);
         if (key === this.writtenBroadphase) return;
@@ -1233,7 +1229,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         this.writtenBroadphase = key;
     }
 
-    /** Listas de pares por forma (`bodyCount × maxPairsPerBody`); devolve se recriou. */
+    /** As listas de pares, uma faixa por classe (`bodyCount × maxPairsPerBody` cada); devolve se recriou. */
     private ensurePairs(bodyCount: number): boolean {
         const capacity = Math.max(64, bodyCount * this.maxPairsPerBody);
         if (this.pairCapacity > 0 && this.pairCapacity >= capacity) return false;
@@ -1244,12 +1240,17 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         return true;
     }
 
+    private exemptSources(): Sources {
+        return new Map<BindingKey, BindingSource>([
+            [P.exempt, this.exempt],
+            [P.exemptRead, this.exempt],
+        ]);
+    }
+
     private broadphaseSources(): Sources {
         return new Map<BindingKey, BindingSource>([
-            [P.boxPairs, this.boxPairs],
-            [P.spherePairs, this.spherePairs],
-            [{ pipeline: 'lcp_narrowphase_box', resource: R.pairs }, this.boxPairs],
-            [{ pipeline: 'lcp_narrowphase_sphere', resource: R.pairs }, this.spherePairs],
+            [P.list, this.pairs],
+            [P.listRead, this.pairs],
         ]);
     }
 
@@ -1303,6 +1304,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             step,
             substeps: this.substeps,
             field_density: 0,
+            push_limit: CONTACT_PUSH_LIMIT,
         });
     }
 
@@ -1313,7 +1315,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         if (overflow === 0 || this.pairOverflowWarned) return;
         this.pairOverflowWarned = true;
         console.warn(
-            `[LCPFlow] ${overflow} pares candidatos acima da capacidade (${this.pairCapacity} por forma) foram `
+            `[LCPFlow] ${overflow} pares candidatos acima da capacidade (${this.pairCapacity} por classe) foram `
                 + 'ignorados — aumente LCPFlowOptions.maxPairsPerBody.',
         );
     }
@@ -1327,9 +1329,4 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 + 'último substep) foram ignorados — aumente LCPFlowOptions.maxContactsPerBody.',
         );
     }
-}
-
-/** Id do descritor dos parâmetros de narrowphase da forma no trabalho. */
-function npParamsId(poolKey: string): string {
-    return `lcp_np_params_${poolKey}`;
 }

@@ -1,11 +1,7 @@
 export { PhysicsBody } from './PhysicsBody';
 export { RigidBody } from './RigidBody';
-export type {
-    RigidBodyOptions,
-    RigidBodyDomainOptions,
-    RigidBodyRawOptions,
-    RigidBodyShape,
-} from './RigidBody';
+export type { RigidBodyOptions, RigidBodyDomainOptions, RigidBodyRawOptions } from './RigidBody';
+export type { RigidBodyPart, RigidBodyPartShape, RigidBodyShape } from './massProperties';
 export { ParticleBody } from './ParticleBody';
 export type {
     ParticleBodyData,

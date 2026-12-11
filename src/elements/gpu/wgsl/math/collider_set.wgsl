@@ -79,16 +79,9 @@ fn collider_hit_plane(k: u32, p: vec3f) -> ColliderHit {
     return ColliderHit(sdf_plane(p, n, collider_plane_offset(plane.w, n)), n);
 }
 
-// O deslocamento do plano `dot(p, n) = offset` (no mundo) no referencial da âncora (spec 044): `offset − n · (âncora ·
-// S)`, pela conta inteira exata. Na âncora 0, o próprio deslocamento.
+// O deslocamento do plano `dot(p, n) = offset` (no mundo) no referencial da âncora (spec 044).
 fn collider_plane_offset(offset: f32, n: vec3f) -> f32 {
-    let anchor = collider_counts.anchor.xyz;
-    if (all(anchor == vec3i(0))) { return offset; }
-    var s = wi_neg(wi_fixed(offset, WI_FRAC));
-    for (var a = 0u; a < 3u; a++) {
-        s = wi_add(s, wi_mul_f32(wi_position(anchor[a], 0.0), n[a]));
-    }
-    return -wi_to_f32(s);
+    return collision_plane_offset(offset, n, collider_counts.anchor.xyz);
 }
 
 // O colisor de superfície `first` no ponto `p` do referencial da âncora (spec 044): a superfície está no mundo absoluto.
@@ -191,21 +184,14 @@ fn collider_set_contact(k: u32, p: vec3f) -> ColliderContact {
 }
 
 // O contato de um ponto de raio `radius` com a forma corrente da consulta `near` (contrato da fase de contato, spec
-// 046): o ponto na superfície da forma, a normal dela para o ponto e a profundidade (positiva com penetração). Só
-// geometria: a resposta é de quem chama.
-struct CollisionContact {
-    point: vec3f,
-    depth: f32,
-    normal: vec3f,
-    feature: u32,
-    a: u32,
-    b: u32,
-}
-
+// 046): o ponto na superfície da forma, a normal dela para o ponto e a profundidade (positiva com penetração), no
+// registro comum (`CollisionContact`; A é o ponto: sem forma nem corpo). Só geometria: a resposta é de quem chama.
 fn collision_contact_at(near: CollisionCursor, p: vec3f, radius: f32) -> CollisionContact {
     let c = collider_set_contact(near.shape, p);
     let dist = c.hit.dist - c.margin;
-    return CollisionContact(p - dist * c.hit.normal, radius - dist, c.hit.normal, 0u, NONE, near.shape);
+    return CollisionContact(
+        p - dist * c.hit.normal, radius - dist, c.hit.normal, 0u, NONE, near.shape, NONE, c.owner, 1u, 0u, 0u, 0u,
+    );
 }
 
 // Menor distância com sinal de `p` aos colliders (plano, caixa, esfera, superfície) cuja caixa chega a `reach` dele;

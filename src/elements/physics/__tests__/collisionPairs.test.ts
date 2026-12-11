@@ -19,6 +19,7 @@ import {
     worldDistance,
     worldSupport,
     type PlacedShape,
+    SAT_EDGE_RELATIVE,
 } from '../reference/pairs';
 import type { Quat, Vec3 } from '../reference/shapes';
 
@@ -241,7 +242,7 @@ describe('a fase estreita entre formas, em 64 bits (spec 046, R6)', () => {
         }
     });
 
-    it('eixos separadores: com penetração, a separação é a menor sobreposição entre os planos de apoio; afastados, não passa da distância', () => {
+    it('eixos separadores: com penetração, a separação é a menor sobreposição entre os planos de apoio (ou a de uma face pouco mais funda); afastados, não passa da distância', () => {
         const pairs = scatter((r, gap) => {
             const a =
                 r() < 0.5 ? box([0.3, 0.2, 0.25], [0, 0, 0], spin(r)) : prism([0, 0, 0], spin(r));
@@ -266,11 +267,14 @@ describe('a fase estreita entre formas, em 64 bits (spec 046, R6)', () => {
                 expect(axis.separation).toBeLessThan(want + 2e-3);
             } else {
                 deep++;
-                expect(Math.abs(axis.separation - want)).toBeLessThan(2e-3);
-                // O GJK e o EPA, por outro algoritmo, dão a mesma profundidade.
+                // A face é preferida à aresta por uma fração da profundidade (`SAT_EDGE_RELATIVE`): a separação do eixo
+                // escolhido é a menor sobreposição, ou a de uma face até essa fração mais funda.
+                expect(axis.separation).toBeLessThan(want + 2e-3);
+                expect(axis.separation).toBeGreaterThan((1 + SAT_EDGE_RELATIVE) * want - 2e-3);
+                // O GJK e o EPA, por outro algoritmo, dão a menor sobreposição.
                 const g = gjk(a, b);
                 expect(g.overlap).toBe(true);
-                expect(Math.abs(epa(a, b, g.simplex).depth + axis.separation)).toBeLessThan(2e-3);
+                expect(Math.abs(epa(a, b, g.simplex).depth + want)).toBeLessThan(2e-3);
             }
         }
         expect(apart).toBeGreaterThan(5);
@@ -309,7 +313,8 @@ describe('a fase estreita entre formas, em 64 bits (spec 046, R6)', () => {
         // As arestas de baixo de A e de cima de B: a diagonal de 0,1·√2 de cada lado do centro.
         expect(c.depth).toBeCloseTo(2 * 0.1 * Math.SQRT2 - 0.27, 6);
         expect(Math.hypot(c.point[0], c.point[2])).toBeLessThan(1e-6);
-        expect(c.feature & 0x8000).not.toBe(0);
+        // A feição de aresta contra aresta leva o bit mais alto.
+        expect(c.feature >>> 31).toBe(1);
     });
 
     it('afastados além da margem: nenhum contato; a profundidade do mais fundo é a separação', () => {

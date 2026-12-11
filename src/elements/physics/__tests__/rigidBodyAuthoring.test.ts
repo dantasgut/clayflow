@@ -1,14 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import {
-    RigidBody,
-    invMassOf,
-    packMatProps,
-    packBodyShape,
-    inertiaInv,
-    shapeVolume,
-} from '../bodies/RigidBody';
+import { RigidBody, invMassOf, packMatProps, inertiaInv, shapeVolume } from '../bodies/RigidBody';
 import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
+import { partMass, principalAxes, rotate } from '../bodies/massProperties';
+import { CompoundCollider } from '../colliders/CompoundCollider';
+import { ConeCollider } from '../colliders/ConeCollider';
+import { ConvexCollider } from '../colliders/ConvexCollider';
+import { CylinderCollider } from '../colliders/CylinderCollider';
+import { Transform } from '../../scene/Transform';
 
 describe('RigidBody authoring — invMass (T007)', () => {
     it('mass > 0 → 1/mass', () => {
@@ -34,17 +33,6 @@ describe('RigidBody authoring — matProps ordem canônica (T008)', () => {
     });
     it('aplica defaults (0.2 / 0.5 / 0.05 / 0.05)', () => {
         expect(packMatProps({})).toEqual([0.2, 0.5, 0.05, 0.05]);
-    });
-});
-
-describe('RigidBody authoring — body_shape (T009)', () => {
-    it('sphere → [0, r, r, r]', () => {
-        expect(packBodyShape({ shape: 'sphere', radius: 0.4 })).toEqual([0, 0.4, 0.4, 0.4]);
-    });
-    it('box → [1, hx, hy, hz]', () => {
-        expect(packBodyShape({ shape: 'box', halfExtents: [0.1, 0.2, 0.3] })).toEqual([
-            1, 0.1, 0.2, 0.3,
-        ]);
     });
 });
 
@@ -91,7 +79,6 @@ describe('RigidBody authoring — equivalência domínio↔cru (T011 / FR-006)',
                 rot_pred: [0, 0, 0, 1],
                 I_inv: inertiaInv(1, { shape: 'sphere', radius: 0.4 }),
                 mat_props: [0.45, 0.3, 0.05, 0.05],
-                body_shape: [0, 0.4, 0.4, 0.4],
                 _rb_pad: [0, 0, 0, 0],
             },
         });
@@ -147,17 +134,18 @@ describe('RigidBody authoring — composição (colisor + transform auto)', () =
 });
 
 describe('formas arredondadas do RigidBody (P8)', () => {
-    it('a cápsula é a caixa interna (0, meia altura, 0) com o raio; o colisor é a caixa arredondada', async () => {
+    it('a cápsula anexa o colisor de cápsula, com a meia altura e o raio', async () => {
         const { RigidBody } = await import('../bodies/RigidBody');
-        const { BoxCollider } = await import('../colliders/BoxCollider');
+        const { CapsuleCollider } = await import('../colliders/CapsuleCollider');
         const body = new RigidBody({ shape: 'capsule', radius: 0.1, halfHeight: 0.2, mass: 2 });
-        const d = body.data as { body_shape: number[]; _rb_pad: number[]; I_inv: number[] };
-        expect(d.body_shape).toEqual([1, 0, 0.2, 0]);
-        expect(d._rb_pad[2]).toBeCloseTo(0.1, 6);
+        const d = body.data as { inertia_axes: number[]; com: number[]; I_inv: number[] };
+        // Os eixos principais são os da forma e o centro de massa é a origem dela.
+        expect(d.inertia_axes).toEqual([0, 0, 0, 0]);
+        expect(d.com).toEqual([0, 0, 0, 0]);
         const collider = body.attached.find(
-            (r): r is InstanceType<typeof BoxCollider> => r instanceof BoxCollider,
+            (r): r is InstanceType<typeof CapsuleCollider> => r instanceof CapsuleCollider,
         )!;
-        expect(collider.data.halfExtents).toEqual([0, 0.2, 0, 0.1]);
+        expect(collider.data.dims).toEqual([0.2, 0.1, 0, 0]);
         // A inércia: em volta do eixo (y) menor que atravessada; atravessada, entre a do cilindro e a de uma vara.
         const [ix, iy, iz] = d.I_inv.map((v) => 1 / v);
         expect(ix).toBeCloseTo(iz!, 9);
@@ -175,7 +163,7 @@ describe('formas arredondadas do RigidBody (P8)', () => {
         );
     });
 
-    it('a caixa com radius guarda o raio de arredondamento no corpo e no colisor; valores inválidos são erro', async () => {
+    it('a caixa com radius guarda o raio de arredondamento no colisor; valores inválidos são erro', async () => {
         const { RigidBody } = await import('../bodies/RigidBody');
         const { BoxCollider } = await import('../colliders/BoxCollider');
         const body = new RigidBody({
@@ -184,9 +172,6 @@ describe('formas arredondadas do RigidBody (P8)', () => {
             radius: 0.05,
             mass: 1,
         });
-        const d = body.data as { body_shape: number[]; _rb_pad: number[] };
-        expect(d.body_shape).toEqual([1, 0.1, 0.2, 0.3]);
-        expect(d._rb_pad[2]).toBeCloseTo(0.05, 6);
         const collider = body.attached.find(
             (r): r is InstanceType<typeof BoxCollider> => r instanceof BoxCollider,
         )!;
@@ -261,5 +246,145 @@ describe('RigidBody com material mecânico (spec 045, T014)', () => {
         expect(data(body).pos![3]).toBe(0);
         expect(data(body).mat_props).toEqual([0.2, 0.5, 0.05, 0.05]);
         expect(body.material).toBeUndefined();
+    });
+});
+
+describe('formas do RigidBody pelos colisores (spec 046, T041)', () => {
+    const data = (b: RigidBody): Record<string, number[]> =>
+        b.data as unknown as Record<string, number[]>;
+
+    it('cilindro: o colisor de cilindro; Iy = m·r²/2, Ix = m·(r²/4 + h²/3)', () => {
+        const [r, h, m] = [0.3, 0.5, 4];
+        const body = new RigidBody({ shape: 'cylinder', radius: r, halfHeight: h, mass: m });
+        expect(body.attached.some((c) => c instanceof CylinderCollider)).toBe(true);
+        const [ix, iy, iz] = data(body).I_inv!.map((v) => 1 / v);
+        expect(iy).toBeCloseTo((m * r * r) / 2, 12);
+        expect(ix).toBeCloseTo(m * ((r * r) / 4 + (h * h) / 3), 12);
+        expect(iz).toBeCloseTo(ix!, 12);
+        expect(shapeVolume({ shape: 'cylinder', radius: r, halfHeight: h })).toBeCloseTo(
+            Math.PI * r * r * 2 * h,
+            12,
+        );
+    });
+
+    it('cone: o centro de massa a um quarto da altura acima da base — a posição do corpo é a dele, e o colisor fica a partir dele', () => {
+        const [r, h, m] = [0.4, 0.6, 3];
+        const body = new RigidBody({
+            shape: 'cone',
+            radius: r,
+            halfHeight: h,
+            mass: m,
+            position: [1, 2, 3],
+        });
+        const d = data(body);
+        expect(d.com!.slice(0, 3)).toEqual([0, -h / 2, 0]);
+        // A origem da forma em (1, 2, 3): o centro de massa meia meia-altura abaixo.
+        expect(d.pos![1]).toBeCloseTo(2 - h / 2, 12);
+        const cone = body.attached.find((c): c is ConeCollider => c instanceof ConeCollider)!;
+        expect(cone.data.center.slice(0, 3)).toEqual([0, h / 2, 0]);
+        // A entidade fica na origem da forma.
+        const transform = body.attached.find((c): c is Transform => c instanceof Transform)!;
+        expect((transform.data.position as number[]).slice(0, 3)).toEqual([1, 2, 3]);
+        const [ix, iy] = d.I_inv!.map((v) => 1 / v);
+        expect(iy).toBeCloseTo((3 * m * r * r) / 10, 12);
+        expect(ix).toBeCloseTo(m * ((3 * r * r) / 20 + (3 * (2 * h) ** 2) / 80), 12);
+        expect(shapeVolume({ shape: 'cone', radius: r, halfHeight: h })).toBeCloseTo(
+            (Math.PI * r * r * 2 * h) / 3,
+            12,
+        );
+    });
+
+    it('casco convexo: o de um cubo tem o volume e a inércia da caixa; o deslocado, o centro de massa no meio dele', () => {
+        const cube = (c: number, half: number): number[] => {
+            const out: number[] = [];
+            for (const x of [-1, 1])
+                for (const y of [-1, 1])
+                    for (const z of [-1, 1]) out.push(c + x * half, y * half, z * half);
+            return out;
+        };
+        const mass = partMass({ shape: 'convex', points: cube(0, 0.5) });
+        const box = partMass({ shape: 'box', halfExtents: [0.5, 0.5, 0.5] });
+        expect(mass.volume).toBeCloseTo(box.volume, 12);
+        for (let i = 0; i < 3; i++)
+            for (let j = 0; j < 3; j++)
+                expect(mass.inertia[i]![j]).toBeCloseTo(box.inertia[i]![j]!, 12);
+        const body = new RigidBody({ shape: 'convex', points: cube(2, 0.5), mass: 1 });
+        expect(data(body).com![0]).toBeCloseTo(2, 12);
+        expect(data(body).pos![0]).toBeCloseTo(2, 12);
+        const hull = body.attached.find((c): c is ConvexCollider => c instanceof ConvexCollider)!;
+        // O casco fica em volta do centro de massa (a origem do corpo no solver).
+        expect(hull.data.center[0]).toBeCloseTo(0, 12);
+    });
+
+    it('casco sem simetria: os eixos principais reconstroem o tensor (R · diag · Rᵀ) e são uma rotação', () => {
+        const points = [0, 0, 0, 1, 0, 0, 0.2, 0.7, 0, 0.3, 0.1, 0.5, 0.9, 0.8, 0.4];
+        const { inertia } = partMass({ shape: 'convex', points });
+        const { moments, axes } = principalAxes(inertia);
+        expect(Math.hypot(...axes)).toBeCloseTo(1, 12);
+        expect(axes[3]).toBeGreaterThanOrEqual(0);
+        expect(moments.every((m) => m > 0)).toBe(true);
+        // I · (eixo k) = momento k · (eixo k).
+        for (let k = 0; k < 3; k++) {
+            const unit: [number, number, number] = [0, 0, 0];
+            unit[k] = 1;
+            const axis = rotate(axes, unit);
+            for (let i = 0; i < 3; i++) {
+                const applied =
+                    inertia[i]![0]! * axis[0]
+                    + inertia[i]![1]! * axis[1]
+                    + inertia[i]![2]! * axis[2];
+                expect(applied).toBeCloseTo(moments[k]! * axis[i]!, 10);
+            }
+        }
+        const body = new RigidBody({ shape: 'convex', points, mass: 2 });
+        const d = data(body);
+        expect(d.inertia_axes!.slice(0, 3)).toEqual([axes[0], axes[1], axes[2]]);
+        expect(d.I_inv![0]).toBeCloseTo(1 / (2 * moments[0]), 9);
+    });
+
+    it('composição: dois pesos iguais numa barra — o centro de massa no meio e a inércia pelos eixos paralelos', () => {
+        const [r, d, m] = [0.1, 0.5, 2];
+        const body = new RigidBody({
+            shape: 'compound',
+            mass: m,
+            parts: [
+                { shape: 'sphere', radius: r, center: [-d, 0, 0] },
+                { shape: 'sphere', radius: r, center: [d, 0, 0] },
+            ],
+        });
+        const data0 = data(body);
+        expect(data0.com!.slice(0, 3)).toEqual([0, 0, 0]);
+        const own = (2 / 5) * r * r;
+        const [ix, iy, iz] = data0.I_inv!.map((v) => 1 / v);
+        expect(ix).toBeCloseTo(m * own, 12);
+        expect(iy).toBeCloseTo(m * (own + d * d), 12);
+        expect(iz).toBeCloseTo(iy!, 12);
+        const compound = body.attached.find(
+            (c): c is CompoundCollider => c instanceof CompoundCollider,
+        )!;
+        expect(compound.shapes.map((s) => s.center[0])).toEqual([-d, d]);
+        // Pesos diferentes: o centro de massa vai para o maior, e as filhas ficam a partir dele.
+        const uneven = new RigidBody({
+            shape: 'compound',
+            mass: 1,
+            parts: [
+                { shape: 'sphere', radius: 0.1, center: [0, 0, 0] },
+                { shape: 'sphere', radius: 0.2, center: [0.9, 0, 0] },
+            ],
+        });
+        expect(data(uneven).com![0]).toBeCloseTo(0.8, 12);
+        const parts = uneven.attached.find(
+            (c): c is CompoundCollider => c instanceof CompoundCollider,
+        )!;
+        expect(parts.shapes[0]!.center[0]).toBeCloseTo(-0.8, 12);
+        expect(parts.shapes[1]!.center[0]).toBeCloseTo(0.1, 12);
+    });
+
+    it('valores inválidos são erro', () => {
+        expect(() => new RigidBody({ shape: 'cylinder', radius: 0, halfHeight: 1 })).toThrow(
+            /cilindro/,
+        );
+        expect(() => new RigidBody({ shape: 'convex', points: [0, 0, 0] })).toThrow(/casco/);
+        expect(() => new RigidBody({ shape: 'compound', parts: [] })).toThrow(/composição/);
     });
 });

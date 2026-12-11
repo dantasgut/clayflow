@@ -83,7 +83,6 @@ export interface GridCells {
     readonly items?: WgslResource;
 }
 
-
 /** Teto de vizinhos por partícula (tamanho da região de cada partícula na lista de vizinhos). */
 export const GRID_MAX_NEIGHBORS = 128;
 

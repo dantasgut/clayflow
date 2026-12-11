@@ -40,7 +40,9 @@ fn rb_predict_main(
     // I_inv.xyz = 1/I_diagonal → I_diagonal = 1/I_inv (onde I_inv > 0)
     let I_inv = bodies[i].I_inv.xyz;
     let I_safe = select(vec3f(1e6), 1.0 / I_inv, I_inv > vec3f(1e-12));
-    let omega_g = gyroscopic_correction(omega, I_safe, dt);
+    // Nos eixos principais de inércia do corpo (a diagonal vale neles), e de volta ao mundo.
+    let frame = rigid_inertia_frame(rot, bodies[i].inertia_axes.xyz);
+    let omega_g = quat_rotate_vec(frame, gyroscopic_correction(quat_rotate_vec_inv(frame, omega), I_safe, dt));
 
     // Damping exponencial: frame-rate independent (exp(-k*dt) correto para k*dt qualquer).
     let vel_d   = vel_ext * exp(-lin_damping * dt);

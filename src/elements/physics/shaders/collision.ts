@@ -2,12 +2,16 @@ import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDesc
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
-import { gridKernels, hashGridResources } from '../../gpu/compute/shaders';
+import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
+import { atomicAlloc, gridKernels, hashGridResources } from '../../gpu/compute/shaders';
 import {
-    collisionLayout,
-    collisionShapes,
-    collisionNear,
+    colliderSet,
+    hashAddress,
     collisionIndexRead,
+    collisionLayout,
+    collisionNear,
+    collisionShapes,
+    collisionWorld,
     positionBlock,
     quat,
 } from '../../gpu/shaders/math';
@@ -20,6 +24,15 @@ import collisionPairsSweepSource from '../../gpu/wgsl/kernels/collision_pairs_sw
 import collisionPairsTreeSource from '../../gpu/wgsl/kernels/collision_pairs_tree.wgsl?raw';
 import collisionTreeBoxesSource from '../../gpu/wgsl/kernels/collision_tree_boxes.wgsl?raw';
 import collisionPairSource from '../../gpu/wgsl/math/collision_pair.wgsl?raw';
+import collisionPairExemptSource from '../../gpu/wgsl/math/collision_pair_exempt.wgsl?raw';
+import collisionContactSource from '../../gpu/wgsl/math/collision_contact.wgsl?raw';
+import collisionNarrowSource from '../../gpu/wgsl/math/collision_narrow.wgsl?raw';
+import gjkSource from '../../gpu/wgsl/math/gjk.wgsl?raw';
+import satSource from '../../gpu/wgsl/math/sat.wgsl?raw';
+import collisionNarrowAnalyticSource from '../../gpu/wgsl/kernels/collision_narrow_analytic.wgsl?raw';
+import collisionNarrowGjkSource from '../../gpu/wgsl/kernels/collision_narrow_gjk.wgsl?raw';
+import collisionNarrowSatSource from '../../gpu/wgsl/kernels/collision_narrow_sat.wgsl?raw';
+import collisionNarrowSdfSource from '../../gpu/wgsl/kernels/collision_narrow_sdf.wgsl?raw';
 import collisionTableSource from '../../gpu/wgsl/kernels/collision_table.wgsl?raw';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { BoxCollider } from '../colliders/BoxCollider';
@@ -29,14 +42,13 @@ import { CylinderCollider } from '../colliders/CylinderCollider';
 import { CollisionSceneSchema, colliderResources } from '../colliders/colliderResources';
 import { PlaneCollider } from '../colliders/PlaneCollider';
 import { SphereCollider } from '../colliders/SphereCollider';
-import { CollisionBuildSchema, CollisionExtraShapeSchema } from '../collision/schemas';
-import { RayBvhSchema } from '../../raytrace/schemas';
 import {
-    CandidatePairCountsSchema,
-    CandidatePairSchema,
-    CollisionPairParamsSchema,
-    NarrowphaseDispatchSchema,
-} from '../schemas/broadphase';
+    CollisionBuildSchema,
+    CollisionContactSchema,
+    CollisionExtraShapeSchema,
+} from '../collision/schemas';
+import { RayBvhSchema } from '../../raytrace/schemas';
+import { CollisionPairParamsSchema, CollisionPairSchema } from '../schemas/broadphase';
 
 // A montagem do índice das formas da cena de colisão (spec 046, R3 e R4): a tabela de formas, a grade por níveis
 // (`SpatialHashGrid` com a função de célula das formas) e a passagem da grade ao índice. Programas escritos contra o
@@ -169,23 +181,32 @@ export const COLLISION_INDEX_PACK = compute(
     'collision_index_pack_main',
 );
 
-// ── Os pares candidatos entre formas (spec 046, R4) ───────────────────────────────────────────────────────────────
-// Para o solver de corpos com formas: os programas leem o índice das formas e gravam as listas de pares do solver
-// (privadas dele: o estágio as liga).
+// ── Os pares candidatos entre formas (spec 046, R4 e R6) ──────────────────────────────────────────────────────────
+// Para o solver de corpos com formas: os programas leem o índice das formas e gravam as listas de pares do solver, uma
+// por classe de par (privadas dele: o estágio as liga).
 
-const pairBuffer = (
+const privateBuffer = (
     name: string,
+    access: 'read' | 'read_write',
     type: Parameters<typeof wgslResource>[0]['type'],
 ): ReturnType<typeof wgslResource> =>
     wgslResource({
         name,
-        binding: { storage: 'read_write' },
+        binding: { storage: access },
         type: type!,
         frequency: 'stage',
         provider: 'private',
     });
 
-/** Os recursos dos pares: os parâmetros, as contagens (atômicas), as listas por tipo e os argumentos do despacho. */
+const pairList = { schema: CollisionPairSchema, array: true } as const;
+const contactList = { schema: CollisionContactSchema, array: true } as const;
+
+/**
+ * Os recursos dos pares e dos contatos (privados do solver que os usa): os parâmetros; as contagens dos pares por
+ * classe (atômicas na fase larga, lidas na estreita); a lista de pares, uma faixa por classe; os argumentos do
+ * despacho indireto, uma entrada por classe; as listas da varredura e poda; a lista de contatos, o contador dela e os
+ * contatos por corpo.
+ */
 export const collisionPairResources = Object.freeze({
     params: wgslResource({
         name: 'collision_pairs',
@@ -194,25 +215,37 @@ export const collisionPairResources = Object.freeze({
         frequency: 'stage',
         provider: 'private',
     }),
-    counts: pairBuffer('pair_counts', { schema: CandidatePairCountsSchema }),
-    boxPairs: pairBuffer('box_pairs', { schema: CandidatePairSchema, array: true }),
-    spherePairs: pairBuffer('sphere_pairs', { schema: CandidatePairSchema, array: true }),
-    args: pairBuffer('np_args', { schema: NarrowphaseDispatchSchema }),
+    counts: privateBuffer('pair_counts', 'read_write', atomicWords),
+    countsRead: privateBuffer('pair_counts_read', 'read', words),
+    list: privateBuffer('collision_pair_list', 'read_write', pairList),
+    listRead: privateBuffer('collision_pair_list_read', 'read', pairList),
+    args: privateBuffer('np_args', 'read_write', { wgsl: 'vec4u', array: true }),
+    /** Os pares de corpos que não colidem entre si (os ligados por junta): escrita pelo dono das juntas, lida aqui. */
+    exempt: privateBuffer('collision_pair_exempt', 'read_write', words),
+    exemptRead: privateBuffer('collision_pair_exempt_read', 'read', words),
     /** A varredura e poda: a chave de cada forma no eixo e a forma, ordenadas (`PairSweep`). */
-    sweepKeys: pairBuffer('collision_sweep_keys', words),
-    sweepValues: pairBuffer('collision_sweep_values', words),
+    sweepKeys: privateBuffer('collision_sweep_keys', 'read_write', words),
+    sweepValues: privateBuffer('collision_sweep_values', 'read_write', words),
+    /** A lista compactada de contatos (só geometria), escrita pela fase estreita e lida pelo solver. */
+    contacts: privateBuffer('collision_contacts', 'read_write', contactList),
+    contactsRead: privateBuffer('collision_contacts', 'read', contactList),
+    contactCounter: privateBuffer('collision_contact_counter', 'read_write', {
+        schema: AtomicAllocCounterSchema,
+    }),
+    /** Contatos de cada corpo no subpasso (a divisão de massa do solve). */
+    contactBodies: privateBuffer('collision_contact_bodies', 'read_write', atomicWords),
 });
 
 const P = collisionPairResources;
 
-const pairStructs = [
-    LCPSchema,
-    CollisionPairParamsSchema,
-    CandidatePairSchema,
-    CandidatePairCountsSchema,
-];
+/** A tabela dos pares de corpos que não colidem entre si: o endereço de um par. */
+export const collisionPairExempt = wgslModule({
+    name: 'collision_pair_exempt_table',
+    source: collisionPairExemptSource,
+    requires: [hashAddress],
+});
 
-/** O que as estruturas têm em comum: quem gera par, a margem do subpasso, o filtro, o toque e a gravação do par. */
+/** O que as estruturas têm em comum: a classe do par, a margem do subpasso, a decisão do par e a gravação dele. */
 const collisionPair = wgslModule({
     name: 'collision_pair',
     source: collisionPairSource,
@@ -224,21 +257,21 @@ const collisionPair = wgslModule({
         colliderResources.bodies,
         P.params,
         P.counts,
-        P.boxPairs,
-        P.spherePairs,
+        P.list,
+        collisionPairExempt,
+        P.exemptRead,
     ],
-    structs: pairStructs,
+    structs: [LCPSchema, CollisionPairParamsSchema, CollisionPairSchema],
 });
 
-/** Os pares candidatos pelo índice das formas e os argumentos do despacho indireto da fase estreita. */
+/** Os pares candidatos pelo índice das formas, a maior margem do subpasso e os argumentos do despacho indireto. */
 const collisionPairs = wgslModule({
     name: 'collision_pair_kernels',
     source: collisionPairsSource,
     requires: [collisionPair, collisionNear, WORKGROUP_SIZE.module, P.args],
-    structs: [NarrowphaseDispatchSchema],
 });
 
-/** A varredura e poda num eixo: as chaves, a maior margem do subpasso e os pares. */
+/** A varredura e poda num eixo: as chaves e os pares. */
 const collisionPairsSweep = wgslModule({
     name: 'collision_pair_sweep',
     source: collisionPairsSweepSource,
@@ -266,7 +299,7 @@ export const COLLISION_SWEEP_KEYS = compute(
     'collision_sweep_keys_main',
 );
 
-/** A maior margem de movimento do subpasso (uma invocação por forma), antes dos pares pelo índice ou pela varredura. */
+/** A maior margem de movimento do subpasso (uma invocação por forma), antes dos pares por qualquer estrutura. */
 export const COLLISION_PAIRS_MARGIN = compute(
     'collision_pairs_margin',
     collisionPairs,
@@ -339,4 +372,106 @@ export const COLLISION_PAIRS_TREE = compute(
     'collision_pairs_tree',
     collisionPairsTree,
     'collision_pairs_tree_main',
+);
+
+// ── A fase estreita entre formas (spec 046, R6) ───────────────────────────────────────────────────────────────────
+// Um programa por classe de par, disparado pela lista da classe (despacho indireto); o plano e o colisor de superfície,
+// por (forma, plano) e (forma, superfície). Todos gravam o mesmo registro de contato (só geometria).
+
+/** O registro de contato: os candidatos de um par, a redução a quatro, a regra do contato previsto e a gravação. */
+const collisionContact = wgslModule({
+    name: 'collision_contact',
+    source: collisionContactSource,
+    requires: [
+        collisionWorld,
+        atomicAlloc,
+        stepClock,
+        NONE.module,
+        P.params,
+        P.contacts,
+        P.contactCounter,
+        P.contactBodies,
+    ],
+    structs: [CollisionPairParamsSchema, CollisionContactSchema],
+});
+
+/** O par de uma invocação da fase estreita: as duas formas no mundo e a margem do par. */
+const collisionNarrow = wgslModule({
+    name: 'collision_narrow',
+    source: collisionNarrowSource,
+    requires: [collisionPair, collisionWorld, collisionContact, P.listRead, P.countsRead],
+    structs: [CollisionPairSchema],
+});
+
+/** Eixos separadores entre poliedros, com a face recortada. */
+const sat = wgslModule({
+    name: 'sat',
+    source: satSource,
+    requires: [collisionWorld, collisionContact],
+});
+
+/** GJK e EPA sobre a função de suporte. */
+const gjk = wgslModule({ name: 'gjk', source: gjkSource, requires: [collisionWorld] });
+
+const narrow = (
+    name: string,
+    source: string,
+    requires: Parameters<typeof wgslModule>[0]['requires'],
+) =>
+    wgslModule({
+        name,
+        source,
+        requires: [collisionNarrow, WORKGROUP_SIZE.module, ...(requires ?? [])],
+    });
+
+const collisionNarrowAnalytic = narrow('collision_narrow_analytic', collisionNarrowAnalyticSource, [
+    sat,
+]);
+const collisionNarrowSat = narrow('collision_narrow_sat', collisionNarrowSatSource, [sat]);
+const collisionNarrowGjk = narrow('collision_narrow_gjk', collisionNarrowGjkSource, [gjk]);
+const collisionNarrowSdf = narrow('collision_narrow_sdf', collisionNarrowSdfSource, [
+    sat,
+    colliderSet,
+]);
+
+/** A esfera contra qualquer forma (despacho indireto pela lista da classe). */
+export const COLLISION_NARROW_POINT = compute(
+    'collision_narrow_point',
+    collisionNarrowAnalytic,
+    'collision_narrow_point_main',
+);
+
+/** A cápsula contra qualquer forma. */
+export const COLLISION_NARROW_SEGMENT = compute(
+    'collision_narrow_segment',
+    collisionNarrowAnalytic,
+    'collision_narrow_segment_main',
+);
+
+/** O plano contra toda forma de corpo que se move (uma invocação por forma e plano). */
+export const COLLISION_NARROW_PLANE = compute(
+    'collision_narrow_plane',
+    collisionNarrowAnalytic,
+    'collision_narrow_plane_main',
+);
+
+/** Os poliedros, por eixos separadores. */
+export const COLLISION_NARROW_SAT = compute(
+    'collision_narrow_sat',
+    collisionNarrowSat,
+    'collision_narrow_sat_main',
+);
+
+/** Os convexos quaisquer, por GJK e EPA. */
+export const COLLISION_NARROW_GJK = compute(
+    'collision_narrow_gjk',
+    collisionNarrowGjk,
+    'collision_narrow_gjk_main',
+);
+
+/** O colisor de superfície contra toda forma de corpo que se move (uma invocação por forma e superfície). */
+export const COLLISION_NARROW_SDF = compute(
+    'collision_narrow_sdf',
+    collisionNarrowSdf,
+    'collision_narrow_sdf_main',
 );

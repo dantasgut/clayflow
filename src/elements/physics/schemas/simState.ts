@@ -3,24 +3,28 @@ import { StructSchema } from '../../../scene/descriptors/StructSchema';
 
 // Estado interno dos estágios de física em buffers de storage (spec 005, R5).
 
-/** Contato compactado do LCP (spec 004, R19): par, normal, ponto, multiplicadores e diagonais de Delassus. */
+/**
+ * A linha do solve de um contato do solver rígido (spec 046, R7): os dois corpos, os impulsos acumulados (normal e
+ * tangentes), as diagonais de Delassus, a restituição do par, a folga efetiva, o peso do contato no par e o impulso de
+ * rolamento. A geometria do contato (ponto, normal, profundidade, feição) é o registro `CollisionContact`, no mesmo
+ * índice.
+ */
 export const RBContactSchema = new StructSchema('RBContact', {
-    normal: FieldType.vec4f,
-    point: FieldType.vec4f,
     rb_idx: FieldType.u32,
-    col_idx: FieldType.u32,
-    is_active: FieldType.u32,
     rb_idx_b: FieldType.u32,
+    lambda_n: FieldType.f32,
     lambda_tx: FieldType.f32,
     lambda_ty: FieldType.f32,
     diagonal_n: FieldType.f32,
     diagonal_t1: FieldType.f32,
-    restitution: FieldType.f32,
     diagonal_t2: FieldType.f32,
-    _pad3: FieldType.f32,
+    restitution: FieldType.f32,
+    /** A folga efetiva: a real com penetração (negativa); no contato previsto, a do fim do substep. */
+    gap: FieldType.f32,
     weight: FieldType.f32,
+    _pad0: FieldType.f32,
     rolling: FieldType.vec3f,
-    feature: FieldType.u32,
+    _pad1: FieldType.f32,
 });
 
 /** Entrada da tabela de warm start (chave por CAS + multiplicadores). */

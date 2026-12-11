@@ -4,9 +4,10 @@
 // Sondagem linear limitada: sem entrada em até RB_WARM_PROBES slots, o contato começa sem warm start.
 const RB_WARM_PROBES: u32 = 32u;
 
-// Chave do contato (par, feature) na tabela; 0 é reservado para vazia.
+// Chave do contato (par, feature) na tabela: os dois misturados em 32 bits (a chave do par já é uma mistura das duas
+// formas, e a feição ocupa os 32 bits); 0 é reservado para vazia.
 fn rb_warm_key(pair: u32, feature: u32) -> u32 {
-    return pair * 8u + feature + 1u;
+    return max(hash_knuth(pair) ^ (feature * 0x85EBCA6Bu), 1u);
 }
 
 // Slot inicial da chave numa região (capacidade potência de 2).

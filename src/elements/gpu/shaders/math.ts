@@ -44,8 +44,11 @@ import collisionLayoutSource from '../wgsl/math/collision_layout.wgsl?raw';
 import collisionIndexReadSource from '../wgsl/math/collision_index_read.wgsl?raw';
 import collisionNearSource from '../wgsl/math/collision_near.wgsl?raw';
 import collisionShapesSource from '../wgsl/math/collision_shapes.wgsl?raw';
+import rigidInertiaSource from '../wgsl/math/rigid_inertia.wgsl?raw';
 import collisionHullSource from '../wgsl/math/collision_hull.wgsl?raw';
+import collisionWorldSource from '../wgsl/math/collision_world.wgsl?raw';
 import { HashGridParamsSchema } from '../compute/schemas';
+import { CollisionContactSchema } from '../../physics/collision/schemas';
 import wideIntSource from '../wgsl/math/wide_int.wgsl?raw';
 import worldPointSource from '../wgsl/math/world_point.wgsl?raw';
 import finiteSource from '../wgsl/math/finite.wgsl?raw';
@@ -88,6 +91,16 @@ export const finite = wgslModule({ name: 'finite', source: finiteSource });
 
 /** Quaternions: produto, rotação de vetor (e inversa), normalização, integração, Δ de velocidade angular. */
 export const quat = wgslModule({ name: 'quat', source: quatSource });
+
+/**
+ * A inércia de um corpo rígido no mundo: os eixos principais (a rotação do corpo composta com a deles) e o inverso do
+ * tensor aplicado a um vetor.
+ */
+export const rigidInertia = wgslModule({
+    name: 'rigid_inertia',
+    source: rigidInertiaSource,
+    requires: [quat],
+});
 
 /** Álgebra 3×3: determinante, inversa, transposta, produto, norma de Frobenius. */
 export const linalg = wgslModule({ name: 'linalg', source: linalgSource });
@@ -279,6 +292,26 @@ export const collisionHull = wgslModule({
 });
 
 /**
+ * Uma forma da tabela no mundo (spec 046, R6): a pose no referencial de um bloco, a distância com sinal, a função de
+ * suporte e a velocidade de um ponto dela; e o deslocamento de um plano num bloco.
+ */
+export const collisionWorld = wgslModule({
+    name: 'collision_world',
+    source: collisionWorldSource,
+    requires: [
+        collisionIndexRead,
+        collisionShapes,
+        collisionHull,
+        positionBlock,
+        wideInt,
+        quat,
+        NONE.module,
+        colliderResources.bodies,
+    ],
+    structs: [LCPSchema],
+});
+
+/**
  * Conjunto de colliders: a geometria do contato, a mesma para todos os solvers — a pose pelo corpo dono, a distância e
  * a normal de cada collider (`collider_set_contact`), a menor distância, o trajeto e o corpo mais próximo. A mecânica
  * (o que o corpo faz com o contato) é dos módulos `contactResponse`, `contactReaction`, `fluidBoundary` e
@@ -297,11 +330,12 @@ export const colliderSet = wgslModule({
         collisionNear,
         collisionShapes,
         collisionHull,
+        collisionWorld,
         colliderResources.counts,
         colliderResources.bodies,
         colliderResources.surfaceField,
     ],
-    structs: [CollisionSceneSchema, LCPSchema],
+    structs: [CollisionSceneSchema, LCPSchema, CollisionContactSchema],
 });
 
 /**

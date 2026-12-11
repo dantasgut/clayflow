@@ -18,7 +18,7 @@ function collisionOf(s: Awaited<ReturnType<typeof lcpScene>>): CollisionScene {
 }
 
 describe('LCPFlow — mapas de dono pela cena de colisão (spec 046)', () => {
-    it('collider novo além da capacidade: mapa recriado antes da gravação, anterior destruído, narrowphase religada', async () => {
+    it('collider novo além da capacidade: mapa recriado antes da gravação, anterior destruído, a tabela das formas religada', async () => {
         const s = await lcpScene();
         s.scene.world.insert(new RigidBody({ shape: 'sphere', radius: 0.5, mass: 1 }));
         s.step();
@@ -37,7 +37,8 @@ describe('LCPFlow — mapas de dono pela cena de colisão (spec 046)', () => {
         s.step();
         expect(owners()).not.toBe(first);
         expect(s.core.destroy).toHaveBeenCalledWith(first);
-        expect(replaced).toContain('lcp_narrowphase_sphere');
+        // A tabela das formas lê o mapa de donos (a fase estreita lê a forma da tabela).
+        expect(replaced).toContain('collision_table');
         expect(collision.count('SphereCollider')).toBe(5);
         expect(s.createdWhileRecording()).toBe(0);
     });

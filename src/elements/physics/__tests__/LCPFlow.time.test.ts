@@ -76,18 +76,16 @@ describe('LCPFlow — avanço governado pelo Time (slots)', () => {
             'LCPFlow.pairs',
         ]);
         const seen = sim
-            .filter((p) => !inner.has(p.label) && !p.label.includes('narrowphase'))
+            // A fase estreita (spec 046, R6) lê os parâmetros dos pares e o relógio, não a região do passo.
+            .filter((p) => !inner.has(p.label) && !p.label.startsWith('LCPFlow.narrow'))
             .map((p) => [p.label, offsetOf(p)]);
         expect(seen).toEqual(expected);
         // Passes internos do substep ligam a região do substep, nunca a do passo.
         const substepOffsets = new Set([256, 512, 1024, 1280]);
         const substepPasses = sim.filter(
             (x) =>
-                (inner.has(x.label)
-                    && !['LCPFlow.publishPose', 'LCPFlow.shapes', 'LCPFlow.pairs'].includes(
-                        x.label,
-                    ))
-                || x.label.includes('narrowphase'),
+                inner.has(x.label)
+                && !['LCPFlow.publishPose', 'LCPFlow.shapes', 'LCPFlow.pairs'].includes(x.label),
         );
         for (const p of substepPasses) {
             expect(substepOffsets.has(offsetOf(p))).toBe(true);

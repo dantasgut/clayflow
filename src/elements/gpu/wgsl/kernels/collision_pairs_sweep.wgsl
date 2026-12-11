@@ -4,9 +4,9 @@
 // ── Varredura e poda num eixo (R4) ───────────────────────────────────────────────────────────────────────────────
 // As formas de caixa finita ordenadas pelo canto mínimo no eixo `collision_pairs.axis` (uma vez por passo: a chave, a
 // ordenação). A cada subpasso, cada forma percorre as seguintes na ordem enquanto o mínimo delas não passa do máximo
-// dela mais a maior margem de movimento do subpasso (`pair_counts.margin`, de `collision_pairs_margin_main`, em
-// `collision_pairs.wgsl`): um par de
-// caixas que se tocam com a margem de qualquer das duas é visto pela que vem antes, e ela emite os dois sentidos.
+// dela mais a margem dela e a maior margem de movimento do subpasso (`pair_counts.margin`, de
+// `collision_pairs_margin_main`, em `collision_pairs.wgsl`): um par de caixas que se tocam com a margem do par é visto
+// uma vez, pela que vem antes.
 
 // Formas à frente que uma forma percorre, no máximo (o que passa conta como estouro).
 const COLLISION_SWEEP_BUDGET: u32 = 1024u;
@@ -50,23 +50,17 @@ fn collision_pairs_sweep_main(
     if (i >= count) { return; }
     let a = collision_sweep_values[i];
     if (collision_shape_word(a, COLLISION_WORD_LEVEL) == NONE) { return; }
-    let body_a = collision_pair_body(a);
-    var margin_a = 0.0;
-    if (body_a != NONE) { margin_a = collision_pair_margin_of(a, body_a); }
-    let side = collision_pair_side(a, body_a, margin_a);
-    let reach = bitcast<f32>(atomicLoad(&pair_counts.margin));
+    let reach = collision_pair_margin_of(a) + bitcast<f32>(atomicLoad(&pair_counts[COLLISION_PAIR_MARGIN]));
     let bound = collision_sweep_key(collision_sweep_coord(
         collision_shape_vec(a, COLLISION_WORD_MAX) + vec3f(reach), collision_shape_block(a)));
     var budget = COLLISION_SWEEP_BUDGET;
     for (var j = i + 1u; j < count; j++) {
         if (collision_sweep_keys[j] > bound) { break; }
         if (budget == 0u) {
-            atomicAdd(&pair_counts.overflow, 1u);
+            atomicAdd(&pair_counts[COLLISION_PAIR_OVERFLOW], 1u);
             break;
         }
         budget -= 1u;
-        let b = collision_sweep_values[j];
-        if (body_a != NONE && collision_pair_hits(side, b)) { collision_pair_emit(body_a, b); }
-        collision_pair_back(b, a);
+        collision_pair_try(a, collision_sweep_values[j]);
     }
 }

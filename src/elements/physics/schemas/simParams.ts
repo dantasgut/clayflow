@@ -256,19 +256,11 @@ export const RBSimParamsSchema = new StructSchema(
         field_density: FieldType.f32,
         /** Substeps por passo. */
         substeps: FieldType.u32,
-        _field_pad1: FieldType.f32,
-    },
-    { addressSpace: 'uniform' },
-);
-
-/** Narrowphase do LCP: pool de collider corrente e posição dele na linha de contatos do corpo. */
-export const NarrowphaseParamsSchema = new StructSchema(
-    'NarrowphaseParams',
-    {
-        pool_count: FieldType.u32,
-        pool_base: FieldType.u32,
-        total_col_count: FieldType.u32,
-        _pad0: FieldType.u32,
+        /**
+         * O teto da velocidade com que o contato desfaz a penetração (m/s): duas formas muito sobrepostas se afastam a
+         * essa velocidade no máximo, em vez de serem lançadas (a profundidade vezes `baumgarte_beta / dt` não tem teto).
+         */
+        push_limit: FieldType.f32,
     },
     { addressSpace: 'uniform' },
 );

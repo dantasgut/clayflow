@@ -42,21 +42,23 @@ afterEach(() => {
 });
 
 describe('LCPFlow — contatos compactados (R19)', () => {
-    it('capacidade = min(N·M·8, N × maxContactsPerBody, limite de binding / 96)', async () => {
+    it('capacidade = min(N·M·4, N × maxContactsPerBody, limite de binding / 64)', async () => {
         expect((await setup(0)).flow().contactCapacity(1000, 1001)).toBe(32_000);
         expect((await setup(0, { maxContactsPerBody: 4 })).flow().contactCapacity(1000, 1001)).toBe(
             4000,
         );
-        expect((await setup(0)).flow().contactCapacity(3, 2)).toBe(48); // 3 × 2 pares × 8 cantos
-        expect((await setup(0, { maxBinding: 8000 })).flow().contactCapacity(1000, 1001)).toBe(83); // 8000 / 96
+        expect((await setup(0)).flow().contactCapacity(3, 2)).toBe(24); // 3 × 2 pares × 4 contatos
+        expect((await setup(0, { maxBinding: 8000 })).flow().contactCapacity(1000, 1001)).toBe(125); // 8000 / 64
     });
 
     it('buffers de contatos, bias e warm start dimensionados pela capacidade, não por N·M (em framePrepare)', async () => {
         const s = await setup(40);
         s.step(1 / 60);
-        // 41 corpos × 41 colliders; capacidade = 41 × 32 = 1312 < 41 × 41 × 8 (descritores do trabalho, spec 039)
+        // 41 corpos × 41 colliders; capacidade = 41 × 32 = 1312 < 41 × 41 × 4 (descritores do trabalho, spec 039)
         const capacity = 41 * 32;
-        expect(created(s.core, 'lcp_contacts:').at(-1)!.byteSize).toBe(capacity * 96);
+        // O contato (só geometria) e a linha do solve, no mesmo índice: 64 B cada.
+        expect(created(s.core, 'lcp_contacts:').at(-1)!.byteSize).toBe(capacity * 64);
+        expect(created(s.core, 'lcp_rows:').at(-1)!.byteSize).toBe(capacity * 64);
         expect(created(s.core, 'lcp_bvec:').at(-1)!.byteSize).toBe(capacity * 4);
         expect(created(s.core, 'lcp_warm:').at(-1)!.byteSize).toBe(2 * 4096 * 16); // 2 regiões de 2^k ≥ 2C
         // Um registro AtomicAllocCounter (a C2 alinha os buffers próprios a 16 B).
@@ -66,7 +68,7 @@ describe('LCPFlow — contatos compactados (R19)', () => {
         expect(s.createdWhileRecording()).toBe(0);
     });
 
-    it('por substep: contador, contatos por corpo, somas do solve e a região de warm start zerados antes da narrowphase; correção zerada antes do commit', async () => {
+    it('por substep: contador, contatos por corpo, somas do solve e a região de warm start zerados antes da fase estreita; correção zerada antes do commit', async () => {
         const s = await setup(3);
         s.step(1 / 60);
         const seq = s.sequence().filter(
@@ -75,22 +77,22 @@ describe('LCPFlow — contatos compactados (R19)', () => {
                 (e.startsWith('clear:')
                     && !e.startsWith('clear:lcp_pair_counts')
                     && !e.startsWith('clear:lcp_broadphase_grid'))
-                || e === 'pass:LCPFlow.narrowphase.BoxCollider'
+                || e === 'pass:LCPFlow.narrow.convex'
                 || e === 'pass:LCPFlow.warmStore'
                 || e === 'pass:LCPFlow.accumulate'
                 || e === 'pass:LCPFlow.commit',
         );
-        // Capacidade 128 ⇒ regiões de 256 entradas × 16 B; carimbos 1 e 2 alternam as regiões.
+        // Capacidade 64 ⇒ regiões de 128 entradas × 16 B; carimbos 1 e 2 alternam as regiões.
         const substep = (warmOffset: number): unknown[] => [
             expect.stringMatching(/^clear:lcp_contact_counter:[^@]*$/),
             expect.stringMatching(/^clear:lcp_body_split:/),
             expect.stringMatching(/^clear:lcp_body_delta:/),
             expect.stringMatching(new RegExp(`^clear:lcp_warm:[^@]*@${warmOffset}$`)),
-            'pass:LCPFlow.narrowphase.BoxCollider',
+            'pass:LCPFlow.narrow.convex',
             'pass:LCPFlow.warmStore',
         ];
         expect(seq).toEqual([
-            ...substep(4096),
+            ...substep(2048),
             ...substep(0),
             expect.stringMatching(/^clear:lcp_body_contact:/),
             'pass:LCPFlow.accumulate',
@@ -101,7 +103,7 @@ describe('LCPFlow — contatos compactados (R19)', () => {
     it('build percorre a capacidade (guarda pela contagem no shader)', async () => {
         const s = await setup(3);
         const build = s.step(1 / 60).find((p) => p.label === 'LCPFlow.buildLcp')!;
-        expect(build.dispatches[0]).toEqual([4 * 4 * 8, 64]); // 4 corpos × 4 colliders × 8 = 4 × 32
+        expect(build.dispatches[0]).toEqual([4 * 4 * 4, 64]); // 4 corpos × 4 formas × 4 contatos
     });
 
     it('cada região leva o passo e a posição dentro dele (o carimbo sai do relógio no kernel); capacidades nas regiões', async () => {
@@ -121,8 +123,8 @@ describe('LCPFlow — contatos compactados (R19)', () => {
         expect(rbClock.source).toContain(
             'return (time.stepCount + rb_params.step) * rb_params.substeps + rb_params.substep;',
         );
-        expect(u32[64 + 6]).toBe(128); // max_contacts
-        expect(u32[64 + 17]).toBe(256); // warm_capacity = 2^k ≥ 2 × 128
+        expect(u32[64 + 6]).toBe(64); // max_contacts
+        expect(u32[64 + 17]).toBe(128); // warm_capacity = 2^k ≥ 2 × 64
     });
 
     it('excedente de contatos gera um único aviso', async () => {

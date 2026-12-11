@@ -16,6 +16,8 @@
 //   - moving: uma esfera rígida que cai: a caixa dela na tabela acompanha o corpo quadro a quadro e cobre o caminho
 //     do quadro.
 // Para rodar: `npm run smoke -- broadphase`. Resultado: `BROADPHASE SMOKE PASSED` ou `FAIL: …`.
+import { COLLISION_CLASSES } from '../elements/physics/schemas/broadphase';
+import { NONE } from '../scene/shaders/engineConstants';
 import { Application, createScene, FluidBody, LCPFlow, RigidBody, SoftBody } from 'clayflow/web';
 import type { StagingBufferSpec, StorageBufferSpec } from 'clayflow/web';
 import {
@@ -48,7 +50,6 @@ function check(ok: boolean, msg: string): void {
     if (!ok) failures.push(msg);
 }
 
-const NONE = 0xffffffff;
 /** O nível da grade cuja célula tem 1 m (`COLLISION_LEVEL_BASE` = −9). */
 const LEVEL_OF_ONE_METER = 9;
 /** Partículas por lado da folha. */
@@ -249,7 +250,7 @@ function checkTable(name: string, index: Uint32Array, grid: boolean): void {
         const hit = records.find(
             (r) =>
                 r.type === type
-                && (r.owner !== NONE) === s.body
+                && (r.owner !== NONE.value) === s.body
                 && r.min.every((v, a) => Math.abs(v - lo[a]!) <= tol)
                 && r.max.every((v, a) => Math.abs(v - hi[a]!) <= tol),
         );
@@ -481,23 +482,21 @@ async function pairsOf(
         app.step(1 / 60);
         const b = flow.contactBuffers();
         const counts = await readBuffer(app, b.pairCounts, b.pairCounts.byteSize, 'counts');
+        // Os pares de cada classe (uma faixa da lista por classe), como chaves (forma A, forma B) em ordem.
         const lists: string[] = [];
-        for (const [k, list] of [b.boxPairs, b.spherePairs].entries()) {
+        const all = await readBuffer(app, b.pairs, b.pairs.byteSize, 'pairs');
+        for (let k = 0; k < COLLISION_CLASSES; k++) {
             const n = Math.min(counts[k] ?? 0, b.pairCapacity);
             total += n;
-            if (n === 0) {
-                lists.push('');
-                continue;
-            }
-            const words = await readBuffer(app, list, n * 8, `pairs${k}`);
+            const base = 2 * k * b.pairCapacity;
             const keys = Array.from(
                 { length: n },
-                (_, i) => words[2 * i]! * 4294967296 + words[2 * i + 1]!,
+                (_, i) => all[base + 2 * i]! * 4294967296 + all[base + 2 * i + 1]!,
             );
             keys.sort((x, y) => x - y);
             lists.push(keys.join(','));
         }
-        overflow += counts[2] ?? 0;
+        overflow += counts[COLLISION_CLASSES] ?? 0;
         out.push(lists.join('|'));
     }
     check(

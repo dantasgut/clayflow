@@ -14,7 +14,8 @@ fn body_energy_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     var potential = 0.0;
     if (b.pos.w > 0.0) {
         let m = 1.0 / b.pos.w;
-        let wc = quat_rotate_vec_inv(b.rot, b.omega.xyz);
+        // A velocidade angular nos eixos principais de inércia do corpo.
+        let wc = quat_rotate_vec_inv(rigid_inertia_frame(b.rot, b.inertia_axes.xyz), b.omega.xyz);
         let inertia = select(vec3f(0.0), 1.0 / b.I_inv.xyz, b.I_inv.xyz > vec3f(0.0));
         kinetic = 0.5 * m * dot(b.vel.xyz, b.vel.xyz) + 0.5 * dot(inertia * wc, wc);
         // A altura pela posição em duas partes (spec 044): o bloco e a parte local, somados em f32.

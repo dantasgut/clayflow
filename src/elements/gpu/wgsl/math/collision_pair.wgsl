@@ -1,22 +1,55 @@
-// Os pares candidatos entre formas (spec 046, R4), para o solver de corpos com formas: cada forma de um corpo que se
-// move contra as formas de caixa finita cuja caixa toca a dela, alargada pela margem do movimento do subpasso
-// (`margin_scale · (|v| + |ω|·R) · dt_sub + skin`, com a velocidade do subpasso — a mesma da profundidade preditiva da
-// fase estreita). Um par é (o corpo dono da forma A, o slot da forma B no pool do tipo dela), numa lista por tipo de B,
-// com teto e contador de estouro. Os planos e as superfícies não entram: são testados contra todos os corpos.
-// O filtro: formas do mesmo corpo não formam par; a camada de uma tem de estar na máscara da outra.
-// Aqui, o que as estruturas da fase larga têm em comum: quem gera par, a margem (e a maior do subpasso,
-// `pair_counts.margin`), o filtro e o toque das caixas (`collision_pair_hits`) e a gravação do par. Os mesmos pares saem das três estruturas (`collision_pairs.wgsl`, `collision_pairs_sweep.wgsl`,
-// `collision_pairs_tree.wgsl`), escolhidas pela cena medida.
+// Os pares candidatos entre formas (spec 046, R4 e R6), para o solver de corpos com formas. Um par é (forma A, forma
+// B), uma vez por par: A é de um corpo que se move; se B também, A é a de menor índice. As caixas das duas se tocam com
+// a margem do par — a soma das margens de movimento das duas no subpasso (`margin_scale · (|v| + |ω|·R) · dt_sub +
+// skin`, com a velocidade do subpasso, a mesma com que a fase estreita prevê o contato). Formas do mesmo corpo não
+// formam par, nem as de corpos ligados por junta; a camada de uma tem de estar na máscara da outra. Os planos e as superfícies não entram: a fase estreita
+// os testa contra todas as formas dos corpos que se movem.
+//
+// Cada par vai para a lista da classe do teste dele (a tabela de classes), com teto e contador de estouro:
+//   ponto — uma das formas é esfera; segmento — uma é cápsula (e nenhuma é esfera); poliedros — caixa e casco sem
+//   arredondamento; convexos — o resto.
+//
+// Aqui, o que as estruturas da fase larga têm em comum (a decisão do par e a gravação); os mesmos pares saem das três
+// (`collision_pairs.wgsl`, `collision_pairs_sweep.wgsl`, `collision_pairs_tree.wgsl`), escolhidas pela cena medida.
 //
 // Requer: `collision_index_read` (o índice das formas), `position_block`, `collider_bodies`, `collision_pairs` (os
-// parâmetros), `pair_counts`, `box_pairs`, `sphere_pairs`, `time`.
+// parâmetros), `pair_counts`, `collision_pair_list`, `collision_pair_exempt` (a tabela dos pares que não colidem),
+// `time`.
 
-// A forma `k` é de um corpo que se move? Devolve o corpo (`NONE`: não gera pares).
+const COLLISION_CLASS_POINT: u32 = 0u;
+const COLLISION_CLASS_SEGMENT: u32 = 1u;
+const COLLISION_CLASS_POLYHEDRA: u32 = 2u;
+const COLLISION_CLASS_CONVEX: u32 = 3u;
+const COLLISION_CLASSES: u32 = 4u;
+
+// As contagens dos pares (`pair_counts`, palavras atômicas zeradas a cada subpasso): os pares de cada classe, os que
+// não couberam e a maior margem de movimento do subpasso (os bits de um f32 positivo).
+const COLLISION_PAIR_OVERFLOW: u32 = 4u;
+const COLLISION_PAIR_MARGIN: u32 = 5u;
+
+// A forma `k` é um poliedro de cantos vivos (caixa ou casco sem arredondamento)?
+fn collision_shape_sharp(k: u32) -> bool {
+    let kind = collision_shape_word(k, COLLISION_WORD_TYPE);
+    return (kind == COLLISION_SHAPE_BOX || kind == COLLISION_SHAPE_CONVEX)
+        && collision_shape_vec4(k, COLLISION_WORD_DIMS).w == 0.0;
+}
+
+// A classe do teste do par: pelo tipo e pelo arredondamento das duas formas.
+fn collision_pair_class(a: u32, b: u32) -> u32 {
+    let ka = collision_shape_word(a, COLLISION_WORD_TYPE);
+    let kb = collision_shape_word(b, COLLISION_WORD_TYPE);
+    if (ka == COLLISION_SHAPE_SPHERE || kb == COLLISION_SHAPE_SPHERE) { return COLLISION_CLASS_POINT; }
+    if (ka == COLLISION_SHAPE_CAPSULE || kb == COLLISION_SHAPE_CAPSULE) { return COLLISION_CLASS_SEGMENT; }
+    if (collision_shape_sharp(a) && collision_shape_sharp(b)) { return COLLISION_CLASS_POLYHEDRA; }
+    return COLLISION_CLASS_CONVEX;
+}
+
+// A forma `k` é de um corpo que se move? Devolve o corpo (`NONE`: a forma não gera par por si).
 fn collision_pair_body(k: u32) -> u32 {
     if (collision_shape_word(k, COLLISION_WORD_LEVEL) == NONE) { return NONE; }
     let owner = collision_shape_owner(k);
     if (owner == NONE) { return NONE; }
-    // Corpo fixo não gera contato (a fase estreita descarta inv_mass = 0).
+    // Corpo fixo não gera contato.
     if (collider_bodies[owner].pos.w == 0.0) { return NONE; }
     return owner;
 }
@@ -29,73 +62,81 @@ fn collision_pair_margin(owner: u32, lo: vec3f, hi: vec3f) -> f32 {
     return collision_pairs.margin_scale * speed * time_substep_dt(collision_pairs.substeps) + collision_pairs.skin;
 }
 
-// O lado de um par que gera contato: a forma de um corpo que se move, com o que o teste contra cada candidata usa — a
-// caixa já alargada pela margem do subpasso, o bloco e o filtro —, lido uma vez por forma (não a cada candidata).
-struct CollisionPairSide {
-    shape: u32,
-    body: u32,
-    block: vec3i,
-    lo: vec3f,
-    hi: vec3f,
-    layer: u32,
-    mask: u32,
+// A margem do movimento da forma `k` neste subpasso (0 na forma de corpo que não se move).
+fn collision_pair_margin_of(k: u32) -> f32 {
+    let body = collision_pair_body(k);
+    if (body == NONE) { return 0.0; }
+    return collision_pair_margin(body, collision_shape_vec(k, COLLISION_WORD_MIN),
+        collision_shape_vec(k, COLLISION_WORD_MAX));
 }
 
-fn collision_pair_side(a: u32, body: u32, margin: f32) -> CollisionPairSide {
-    return CollisionPairSide(
-        a, body, collision_shape_block(a),
-        collision_shape_vec(a, COLLISION_WORD_MIN) - vec3f(margin),
-        collision_shape_vec(a, COLLISION_WORD_MAX) + vec3f(margin),
-        collision_shape_word(a, COLLISION_WORD_LAYER), collision_shape_word(a, COLLISION_WORD_MASK),
-    );
+// A caixa da forma `x`, alargada de `margin`, toca a da forma `y`? No referencial do bloco de `x`.
+fn collision_pair_touch(x: u32, margin: f32, y: u32) -> bool {
+    let block = collision_shape_block(x);
+    let lo = collision_shape_vec(x, COLLISION_WORD_MIN) - vec3f(margin);
+    let hi = collision_shape_vec(x, COLLISION_WORD_MAX) + vec3f(margin);
+    let other = collision_shape_block(y);
+    let y_lo = relative_point(other, collision_shape_vec(y, COLLISION_WORD_MIN), block, vec3f(0.0));
+    let y_hi = relative_point(other, collision_shape_vec(y, COLLISION_WORD_MAX), block, vec3f(0.0));
+    return all(hi >= y_lo) && all(lo <= y_hi);
 }
 
-// A forma `b` forma par com o lado `s`? O filtro (outra forma, de caixa finita, de outro corpo, com a camada de cada
-// uma na máscara da outra) e o toque das caixas, no referencial do bloco do lado (a mesma conta da consulta das
-// formas, `collision_near_reaches`): a decisão é a mesma em qualquer estrutura.
-fn collision_pair_hits(s: CollisionPairSide, b: u32) -> bool {
-    if (b == s.shape || collision_shape_word(b, COLLISION_WORD_LEVEL) == NONE) { return false; }
-    if (collision_shape_owner(b) == s.body) { return false; }
-    if ((s.layer & collision_shape_word(b, COLLISION_WORD_MASK)) == 0u
-        || (collision_shape_word(b, COLLISION_WORD_LAYER) & s.mask) == 0u) { return false; }
-    let other = collision_shape_block(b);
-    let b_lo = relative_point(other, collision_shape_vec(b, COLLISION_WORD_MIN), s.block, vec3f(0.0));
-    let b_hi = relative_point(other, collision_shape_vec(b, COLLISION_WORD_MAX), s.block, vec3f(0.0));
-    return all(s.hi >= b_lo) && all(s.lo <= b_hi);
-}
-
-// O par no sentido contrário, descoberto por quem percorre: a forma `b`, se é de um corpo que se move, contra `a`.
-fn collision_pair_back(b: u32, a: u32) {
-    let body = collision_pair_body(b);
-    if (body == NONE) { return; }
-    if (collision_pair_hits(collision_pair_side(b, body, collision_pair_margin_of(b, body)), a)) {
-        collision_pair_emit(body, a);
-    }
-}
-
-// A margem do movimento da forma `a` do corpo `body` neste subpasso.
-fn collision_pair_margin_of(a: u32, body: u32) -> f32 {
-    return collision_pair_margin(body, collision_shape_vec(a, COLLISION_WORD_MIN),
-        collision_shape_vec(a, COLLISION_WORD_MAX));
-}
-
-fn collision_pair_emit(body: u32, b: u32) {
-    let kind = collision_shape_word(b, COLLISION_WORD_TYPE);
-    // As listas são as das formas que a fase estreita do solver testa (caixa, esfera).
-    if (kind != COLLISION_SHAPE_BOX && kind != COLLISION_SHAPE_SPHERE) { return; }
-    let is_box = kind == COLLISION_SHAPE_BOX;
-    let slot = collision_shape_word(b, COLLISION_WORD_SLOT);
-    var k: u32;
-    if (is_box) { k = atomicAdd(&pair_counts.boxes, 1u); } else { k = atomicAdd(&pair_counts.spheres, 1u); }
+// Grava o par (a, b) na lista da classe dele.
+fn collision_pair_emit(a: u32, b: u32) {
+    let group = collision_pair_class(a, b);
+    let k = atomicAdd(&pair_counts[group], 1u);
     if (k >= collision_pairs.pair_capacity) {
-        atomicAdd(&pair_counts.overflow, 1u);
+        atomicAdd(&pair_counts[COLLISION_PAIR_OVERFLOW], 1u);
         return;
     }
-    if (is_box) {
-        box_pairs[k] = CandidatePair(body, slot);
-    } else {
-        sphere_pairs[k] = CandidatePair(body, slot);
+    collision_pair_list[group * collision_pairs.pair_capacity + k] = CollisionPair(a, b);
+}
+
+// As formas `x` e `y` (de caixa finita, distintas), achadas por uma estrutura da fase larga: decide se formam par e o
+// grava. A decisão é a mesma em qualquer estrutura (a conta do toque é feita da forma de menor índice para a outra);
+// cada estrutura chama uma vez por par.
+fn collision_pair_try(x: u32, y: u32) {
+    let lo = min(x, y);
+    let hi = max(x, y);
+    if (lo == hi) { return; }
+    if (collision_shape_word(lo, COLLISION_WORD_LEVEL) == NONE || collision_shape_word(hi, COLLISION_WORD_LEVEL) == NONE) {
+        return;
     }
+    let body_lo = collision_pair_body(lo);
+    let body_hi = collision_pair_body(hi);
+    if (body_lo == NONE && body_hi == NONE) { return; }
+    // Formas do mesmo corpo (as filhas de uma composição) não colidem entre si.
+    let owner = collision_shape_owner(lo);
+    let other = collision_shape_owner(hi);
+    if (owner != NONE && owner == other) { return; }
+    // Nem as de corpos ligados por junta.
+    if (owner != NONE && other != NONE && collision_pair_exempt_has(owner, other)) { return; }
+    if ((collision_shape_word(lo, COLLISION_WORD_LAYER) & collision_shape_word(hi, COLLISION_WORD_MASK)) == 0u
+        || (collision_shape_word(hi, COLLISION_WORD_LAYER) & collision_shape_word(lo, COLLISION_WORD_MASK)) == 0u) {
+        return;
+    }
+    if (!collision_pair_touch(lo, collision_pair_margin_of(lo) + collision_pair_margin_of(hi), hi)) { return; }
+    // A é de um corpo que se move; com os dois se movendo, a de menor índice.
+    if (body_lo != NONE) {
+        collision_pair_emit(lo, hi);
+    } else {
+        collision_pair_emit(hi, lo);
+    }
+}
+
+// Os corpos `x` e `y` estão na tabela dos pares que não colidem (os ligados por junta)?
+fn collision_pair_exempt_has(x: u32, y: u32) -> bool {
+    let entries = arrayLength(&collision_pair_exempt_read) / 2u;
+    let lo = min(x, y);
+    let hi = max(x, y);
+    let home = collision_pair_exempt_home(lo, hi, entries);
+    for (var p = 0u; p < COLLISION_EXEMPT_PROBES; p++) {
+        let at = 2u * ((home + p) & (entries - 1u));
+        let held = collision_pair_exempt_read[at];
+        if (held == 0u) { return false; }
+        if (held == lo + 1u && collision_pair_exempt_read[at + 1u] == hi + 1u) { return true; }
+    }
+    return false;
 }
 
 // O referencial das estruturas que guardam coordenadas em f32 (a varredura, a árvore): o bloco da primeira forma de
