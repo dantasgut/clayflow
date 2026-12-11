@@ -69,3 +69,26 @@ export const MATERIAL_COMBINE = Object.freeze({
 
 /** O nome de uma regra de combinação. */
 export type MaterialCombine = keyof typeof MATERIAL_COMBINE;
+
+/**
+ * As grandezas do material de um corpo no domínio de um solver de fluido (spec 045, R2), uma linha por corpo (indexada
+ * pelo slot do registro do corpo, que cada partícula guarda em `block.w`): o que depende do material e do espaçamento
+ * das partículas, calculado na CPU por evento. 32 bytes.
+ */
+export const FluidMaterialRowSchema = new StructSchema('FluidMaterialRow', {
+    /** A massa de uma partícula: ρ₀s³ (kg). */
+    mass: FieldType.f32,
+    /** O inverso da massa (1/kg). */
+    inv_mass: FieldType.f32,
+    /** A densidade de repouso ρ₀ (kg/m³). */
+    rest_density: FieldType.f32,
+    /** A rigidez da equação de estado do solver (Pa). */
+    stiffness: FieldType.f32,
+    /** A viscosidade. */
+    viscosity: FieldType.f32,
+    /** A restituição no contato. */
+    restitution: FieldType.f32,
+    /** O material do corpo (o slot dele; 0: o padrão): dois corpos do mesmo material têm o mesmo valor. */
+    material: FieldType.u32,
+    _pad0: FieldType.u32,
+});

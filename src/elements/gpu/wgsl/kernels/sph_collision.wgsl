@@ -14,7 +14,9 @@ fn sph_collision_main(
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= sph_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
 
-    let restitution    = sph_params.restitution;
+    // A massa e a restituição do material do corpo da partícula (spec 045), que a integração deixou em `force.xy`.
+    let mass           = particles[i].force.x;
+    let restitution    = particles[i].force.y;
     let bound_min      = sph_params.bound_min;
 
     var pos = particles[i].pos.xyz;
@@ -22,7 +24,7 @@ fn sph_collision_main(
     // O coeficiente da pressão da fronteira sólida deste substep (`sph_forces`), lido e devolvido a zero: o registro
     // da partícula sai do passo como sempre saiu.
     let boundary_coef = particles[i].force.w;
-    particles[i].force.w = 0.0;
+    particles[i].force = vec4f(0.0);
 
     // ── Adesão às fronteiras (spec 030): só com adesão > 0, antes do empurrão para fora. Com tensão superficial, só o
     // arrasto tangencial: a molhagem da borda resolvida vem do ângulo de contato e a força normal fica com a não
@@ -58,7 +60,7 @@ fn sph_collision_main(
     // Partícula como esfera de raio s/2 (ocupa o próprio espaçamento).
     // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade dela.
     contact_push_out_coupled(
-        &pos, &vel, sph_params.collision_radius, restitution, vel, 1.0, 0.0, sph_params.particle_mass,
+        &pos, &vel, sph_params.collision_radius, restitution, vel, 1.0, 0.0, mass,
         1.0 / f32(max(sph_params.substeps * time.steps, 1u)),
     );
 
@@ -67,7 +69,7 @@ fn sph_collision_main(
     // A pressão da fronteira sólida (`sph_forces`: o coeficiente lido de `force.w`) empurrou a partícula para fora do
     // sólido neste substep: o corpo rígido mais próximo recebe o impulso oposto (P7).
     let boundary_accel = boundary_coef * sph_boundary[i].xyz;
-    contact_react_pressure(pos, sph_params.support, sph_params.particle_mass * sph_params.dt * boundary_accel);
+    contact_react_pressure(pos, sph_params.support, mass * sph_params.dt * boundary_accel);
 
     particles[i].pos = vec4f(pos, particles[i].pos.w);
     particles[i].vel = vec4f(vel, particles[i].vel.w);

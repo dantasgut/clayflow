@@ -12,9 +12,15 @@ import {
 } from '../material';
 import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
 import { defaultMaterialByEvent } from '../material/defaultMaterial';
-import { bodyMaterial, bodyMaterialResources } from '../material/shaders';
+import {
+    bodyMaterial,
+    bodyMaterialResources,
+    bodyRecord,
+    fluidMaterial,
+    fluidMaterialRows,
+} from '../material/shaders';
 import { ParticlePhysics } from '../ParticlePhysics';
-import bodyMaterialSource from '../../gpu/wgsl/math/body_material.wgsl?raw';
+import bodyRecordSource from '../../gpu/wgsl/math/body_record.wgsl?raw';
 
 describe('MechanicalMaterial', () => {
     it('o padrão documentado: água em densidade, E = 50 kPa, ν = 0,3, atrito 0,5, restituição 0,2', () => {
@@ -159,7 +165,7 @@ describe('o material padrão da cena (spec 045, R2)', () => {
         // Um material do autor entra depois: o padrão fica no slot que os programas leem (`MATERIAL_DEFAULT`).
         h.world.insert(new MechanicalMaterial(MechanicalMaterial.STEEL));
         expect(h.resources.poolSlotOf('MechanicalMaterial', id)).toBe(0);
-        expect(/const MATERIAL_DEFAULT: u32 = (\d+)u;/.exec(bodyMaterialSource)![1]).toBe('0');
+        expect(/const MATERIAL_DEFAULT: u32 = (\d+)u;/.exec(bodyRecordSource)![1]).toBe('0');
         stop();
         expect(h.world.entityIdOfResource(material)).toBeUndefined();
     });
@@ -201,11 +207,11 @@ describe('o material padrão da cena (spec 045, R2)', () => {
         expect(bodyMaterialResources.materials.resource.provider).toEqual({
             pool: 'MechanicalMaterial',
         });
-        expect(bodyMaterial.requires).toEqual(
-            expect.arrayContaining([
-                bodyMaterialResources.records,
-                bodyMaterialResources.materials,
-            ]),
-        );
+        expect(bodyRecord.requires).toContain(bodyMaterialResources.records);
+        expect(bodyMaterial.requires).toEqual([bodyRecord, bodyMaterialResources.materials]);
+        // A tabela por corpo de um solver de fluido é do estágio (fonte privada) e a única ligação que a leitura do
+        // material custa a um programa: a linha é a do registro do corpo, que a partícula guarda no bloco.
+        expect(fluidMaterialRows.resource.provider).toBe('private');
+        expect(fluidMaterial.requires).toEqual([fluidMaterialRows]);
     });
 });

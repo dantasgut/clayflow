@@ -70,3 +70,38 @@ com ele, cada um com a faixa do corpo).
 **Próximo**: os solvers de fluido lendo o material por corpo (T010–T012). É a parte que muda contas: o SPH com
 densidades diferentes pede a formulação por densidade de número, e a leitura do material do vizinho entra no laço
 interno (a medida T017 decide se as propriedades lidas ali passam ao registro do corpo).
+
+## 2026-12-11 — fase A, quarta parte: o SPH com o material de cada corpo
+
+**Feito**
+
+- O SPH lê a massa da partícula, a densidade de repouso, a rigidez, a viscosidade e a restituição do material do corpo
+  de cada partícula. Dois corpos de materiais diferentes convivem no mesmo pool.
+- Na interface entre materiais a conta é a da densidade de número (Solenthaler e Pajarola 2008), escolhida por par: a
+  força do par é a mesma nos dois (o momento se conserva). Entre partículas do mesmo material a conta é a de antes.
+- Smoke novo `materials2`: o líquido leve (500 kg/m³), que começa embaixo do pesado (1000 kg/m³), sobe de 16 cm para
+  41,6 cm de altura média e o pesado desce para 20 cm, em 10 s, sem perder partícula. Com densidades iguais os dois
+  ficam onde estavam.
+
+**Mudança de rumo no caminho até o material**
+
+- A primeira versão lia o registro do corpo e depois a linha do material (duas ligações a mais por programa). O
+  programa de colisão do SPH já usa as dez ligações de armazenamento que este adaptador permite por estágio, e a
+  composição recusou. Ficou uma tabela por corpo no trabalho do solver, indexada direto por `block.w`: uma ligação e
+  uma leitura. Na colisão, nenhuma: a integração deixa a massa e a restituição no campo da força, que ela já zerava, e
+  a colisão lê e zera.
+
+**Referência regravada, com a explicação**
+
+- `fluidBehavior` (os casos do SPH com tensão superficial): o estado mudou nos últimos bits. Bisseção: a diferença
+  nasce no programa de forças, só no trecho da tensão superficial, e só quando a densidade de repouso vem da tabela em
+  vez do parâmetro — conferi dentro do programa que os dois valores são bit a bit iguais. O compilador da GPU reagrupa
+  a conta de ponto flutuante de outro jeito, e a cena (respingos) amplia a diferença de último bit. As conferências
+  físicas do smoke passam; os casos sem tensão superficial e os do PBF continuam idênticos à referência antiga.
+
+**Conferido**
+
+- Testes de unidade: 1 823 do motor passam. Smokes: `materials2` (novo), `fluidBehavior` (regravado; a segunda rodada
+  bate), `trajectories`, `coupling`, `particles`, `wetting`, `fluidSurface`, `farOrigin` com as mesmas referências.
+
+**Próximo**: o PBF (T011) e o MPM (T012) pelo mesmo caminho; os outros leitores (T015); a medida T017.

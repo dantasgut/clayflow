@@ -2,6 +2,7 @@ import sphRebaseSource from '../../gpu/wgsl/kernels/sph_rebase.wgsl?raw';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
+import { fluidMaterial } from '../material/shaders';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
@@ -115,7 +116,7 @@ export const sphBoundary = wgslModule({
 export const sphDensity = wgslModule({
     name: 'sph_density',
     source: sphDensitySource,
-    requires: [poolLive, sphKernels, ...own, ...neighbors, R.boundaryRead],
+    requires: [poolLive, sphKernels, fluidMaterial, ...own, ...neighbors, R.boundaryRead],
     structs: [SPHSimParamsSchema, SPHSchema],
 });
 
@@ -123,7 +124,7 @@ export const sphDensity = wgslModule({
 export const sphPressure = wgslModule({
     name: 'sph_pressure',
     source: sphPressureSource,
-    requires: [poolLive, ...own],
+    requires: [poolLive, fluidMaterial, ...own],
     structs: [SPHSimParamsSchema, SPHSchema],
 });
 
@@ -131,7 +132,7 @@ export const sphPressure = wgslModule({
 export const sphNormals = wgslModule({
     name: 'sph_normals',
     source: sphNormalsSource,
-    requires: [poolLive, sphKernels, ...own, ...neighbors, R.normal],
+    requires: [poolLive, sphKernels, fluidMaterial, ...own, ...neighbors, R.normal],
     structs: [SPHSimParamsSchema, SPHSchema],
 });
 
@@ -145,6 +146,7 @@ export const sphForces = wgslModule({
         sphKernels,
         fieldPointTypes,
         fieldAccelReady,
+        fluidMaterial,
         ...own,
         ...neighbors,
         R.normalRead,
@@ -157,7 +159,7 @@ export const sphForces = wgslModule({
 export const sphIntegrate = wgslModule({
     name: 'sph_integrate',
     source: sphIntegrateSource,
-    requires: [poolLive, ...own],
+    requires: [poolLive, fluidMaterial, ...own],
     structs: [SPHSimParamsSchema, SPHSchema],
 });
 

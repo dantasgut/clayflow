@@ -9,6 +9,8 @@ import type { WriteCall } from '../../../scene/__tests__/helpers/fakeResourceCor
 import { countPasses } from './helpers/recordingFrame';
 import { solverScene } from './helpers/solverScene';
 import { PBFSimParamsSchema, SPHSimParamsSchema } from '../schemas/simParams';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { FluidMaterialRowSchema } from '../material/schemas';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 
 /** Índice f32/u32 de um campo do schema. */
@@ -58,15 +60,51 @@ describe('SPHFlow — parâmetros do ParticlePhysics', () => {
         const s = await sph();
         s.step(1 / 60);
         const { f32 } = lastWrite(s.writes, 'sph_params:');
-        expect(f32[at(SPHSimParamsSchema, 'rest_density')]).toBeCloseTo(900);
         expect(f32[at(SPHSimParamsSchema, 'h')]).toBeCloseTo(material.sphSmoothingLength, 6);
-        expect(f32[at(SPHSimParamsSchema, 'stiffness')]).toBeCloseTo((900 * 144) / TAIT_GAMMA, 1);
         expect(f32[at(SPHSimParamsSchema, 'gamma')]).toBe(TAIT_GAMMA);
-        expect(f32[at(SPHSimParamsSchema, 'viscosity')]).toBeCloseTo(0.02);
         expect(f32[at(SPHSimParamsSchema, 'bound_min')]).toBe(-1);
         expect(f32[at(SPHSimParamsSchema, 'bound_min') + 1]).toBe(-0.5);
-        expect(f32[at(SPHSimParamsSchema, 'restitution')]).toBeCloseTo(0.3);
-        expect(f32[at(SPHSimParamsSchema, 'particle_mass')]).toBeCloseTo(material.particleMass, 6);
+        // O que é do material (spec 045) está na linha dele na tabela do solver: a 0 é a do material padrão da cena,
+        // que recebe as propriedades de material do ParticlePhysics.
+        const row = lastWrite(s.writes, 'sph_materials:rows').f32;
+        expect(row[at(FluidMaterialRowSchema, 'rest_density')]).toBeCloseTo(900);
+        expect(row[at(FluidMaterialRowSchema, 'stiffness')]).toBeCloseTo(
+            (900 * 144) / TAIT_GAMMA,
+            1,
+        );
+        expect(row[at(FluidMaterialRowSchema, 'viscosity')]).toBeCloseTo(0.02);
+        expect(row[at(FluidMaterialRowSchema, 'restitution')]).toBeCloseTo(0.3);
+        expect(row[at(FluidMaterialRowSchema, 'mass')]).toBeCloseTo(material.particleMass, 6);
+        expect(row[at(FluidMaterialRowSchema, 'inv_mass')]).toBeCloseTo(
+            1 / material.particleMass,
+            2,
+        );
+    });
+
+    it('dois corpos de materiais diferentes: cada um na linha do registro dele, com a massa pela densidade (spec 045)', async () => {
+        const s = await sph();
+        const oil = new MechanicalMaterial(MechanicalMaterial.OIL);
+        s.scene.world.insert(oil);
+        s.scene.world.insert(
+            new FluidBody({ algorithm: 'SPH', position: [0.5, 0, 0], material: oil }),
+        );
+        s.step(1 / 60);
+        const row = lastWrite(s.writes, 'sph_materials:rows').f32;
+        const stride = FluidMaterialRowSchema.stride / 4;
+        const volume = material.particleSpacing ** 3;
+        expect(row[at(FluidMaterialRowSchema, 'rest_density')]).toBeCloseTo(900);
+        expect(row[stride + at(FluidMaterialRowSchema, 'rest_density')]).toBeCloseTo(920);
+        expect(row[stride + at(FluidMaterialRowSchema, 'mass')]).toBeCloseTo(920 * volume, 6);
+        expect(row[stride + at(FluidMaterialRowSchema, 'viscosity')]).toBeCloseTo(0.06);
+        expect(row[stride + at(FluidMaterialRowSchema, 'stiffness')]).toBeCloseTo(
+            (920 * 144) / TAIT_GAMMA,
+            1,
+        );
+        // O material de cada corpo: o padrão da cena (slot 0) e o óleo (slot 1) — é por ele que os programas sabem
+        // que dois vizinhos são de materiais diferentes.
+        const u32 = lastWrite(s.writes, 'sph_materials:rows').u32;
+        expect(u32[at(FluidMaterialRowSchema, 'material')]).toBe(0);
+        expect(u32[stride + at(FluidMaterialRowSchema, 'material')]).toBe(1);
     });
 
     it('substeps pelo passo estável (CFL 0,4 h/c)', async () => {
@@ -165,8 +203,8 @@ describe('SPHFlow — parâmetros do ParticlePhysics', () => {
     it('sem material no World usa os padrões', async () => {
         const s = await sph(false);
         s.step(1 / 60);
-        const { f32 } = lastWrite(s.writes, 'sph_params:');
-        expect(f32[at(SPHSimParamsSchema, 'particle_mass')]).toBeCloseTo(
+        const { f32 } = lastWrite(s.writes, 'sph_materials:rows');
+        expect(f32[at(FluidMaterialRowSchema, 'mass')]).toBeCloseTo(
             ParticlePhysics.defaults.particleMass,
             6,
         );

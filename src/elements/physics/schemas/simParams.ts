@@ -128,18 +128,19 @@ export const MPMSimParamsSchema = new StructSchema(
 /** `vec4f` da tabela do ancoramento das gotas: as `SurfacePhysics.MAX` + 1 entradas, quatro por vetor. */
 export const WET_PINNING_VECS = 9;
 
-/** SPH fracamente compressível (Tait). */
+/**
+ * SPH fracamente compressível (Tait). O que é do material de cada corpo (a massa da partícula, a densidade de repouso,
+ * a rigidez, a viscosidade, a restituição) não está aqui: vem da tabela por material do solver (`FluidMaterialRow`,
+ * spec 045).
+ */
 export const SPHSimParamsSchema = new StructSchema(
     'SPHSimParams',
     {
         gravity: FieldType.vec3f,
         /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
         substeps: FieldType.u32,
-        rest_density: FieldType.f32,
         h: FieldType.f32,
-        stiffness: FieldType.f32,
         gamma: FieldType.f32,
-        viscosity: FieldType.f32,
         xsph_c: FieldType.f32,
         /**
          * A duração de um substep (s), escrita por evento (o passo do relógio dividido pelos substeps do passo estável,
@@ -149,10 +150,7 @@ export const SPHSimParamsSchema = new StructSchema(
         collision_radius: FieldType.f32,
         particle_count: FieldType.u32,
         max_neighbors: FieldType.u32,
-        restitution: FieldType.f32,
         bound_min: FieldType.vec3f,
-        particle_mass: FieldType.f32,
-        inv_particle_mass: FieldType.f32,
         /** Passo da lista de vizinhos intercalada (`k * neighbor_stride + i`). */
         neighbor_stride: FieldType.u32,
         /** γ da coesão de Akinci, a tensão da borda não resolvida (0 = desligada; spec 030, T066e). */
@@ -168,8 +166,6 @@ export const SPHSimParamsSchema = new StructSchema(
          * relógio da cena (`time_substep`).
          */
         iteration: FieldType.u32,
-        /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
-        field_density: FieldType.f32,
         /**
          * Gota solta (spec 034): a partícula com menos vizinhas que isto (0 = desligado) encostada num sólido que a
          * água molha tem a borda ancorada nele, com a aceleração de `wet_pinning` da superfície dele.

@@ -8,6 +8,7 @@ import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
 import type { World } from '../../scene/world/World';
 import type { SurfacePhysics } from './wetting/SurfacePhysics';
+import type { MechanicalMaterial } from './material/MechanicalMaterial';
 import { dropPinning } from './wetting/wetting';
 
 /** Opções de domínio da física das partículas (fluidos SPH/PBF/MPM e sólidos MPM). */
@@ -524,6 +525,36 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
     /** Rigidez da equação de Tait do SPH: k₀ = ρ₀c²/γ. */
     get taitStiffness(): number {
         return this.bulkModulus / TAIT_GAMMA;
+    }
+
+    /**
+     * As grandezas de um material mecânico neste domínio, para um solver de fluido (spec 045, R2; a linha
+     * `FluidMaterialRow`): a massa de uma partícula (ρ₀s³), a densidade de repouso, a rigidez de Tait (ρ₀c²/γ), a
+     * viscosidade e a restituição do material, com o slot dele (`slot`).
+     */
+    fluidRow(
+        material: MechanicalMaterial,
+        slot: number,
+    ): {
+        mass: number;
+        inv_mass: number;
+        rest_density: number;
+        stiffness: number;
+        viscosity: number;
+        restitution: number;
+        material: number;
+    } {
+        const m = material.data;
+        const mass = m.density * this.particleVolume;
+        return {
+            mass,
+            inv_mass: 1 / mass,
+            rest_density: m.density,
+            stiffness: (m.density * this.speedOfSound ** 2) / TAIT_GAMMA,
+            viscosity: m.viscosity,
+            restitution: m.restitution,
+            material: slot,
+        };
     }
 
     /** Parâmetros de Lamé (μ, λ) dos sólidos MPM, de E e ν. */

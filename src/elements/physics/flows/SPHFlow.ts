@@ -35,6 +35,10 @@ import { ParticlePhysics, TAIT_GAMMA, type SurfaceStep } from '../ParticlePhysic
 import { SPHSchema } from '../bodies/schemas/SPHSchema';
 import { SPHBoundarySchema, SPHNormalSchema } from '../bodies/schemas/fluidWork';
 import { SPHSimParamsSchema, WET_PINNING_VECS } from '../schemas/simParams';
+import { MaterialTable } from '../material/MaterialTable';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { FluidMaterialRowSchema } from '../material/schemas';
+import { fluidMaterialRows } from '../material/shaders';
 import { SurfacePhysics } from '../wetting/SurfacePhysics';
 import {
     sphBoundary,
@@ -144,6 +148,8 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
     private readonly offs: readonly (() => void)[];
 
     private readonly world: World;
+    /** As grandezas de cada material mecânico no domínio do solver (spec 045). */
+    private readonly materials: MaterialTable;
 
     constructor(ctx: FlowContext, options: SPHFlowOptions = {}) {
         super();
@@ -155,6 +161,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                     r instanceof GravityField
                     || r instanceof ParticlePhysics
                     || r instanceof SurfacePhysics
+                    || r instanceof MechanicalMaterial
                 )
                     this.paramsDirty = true;
             }),
@@ -184,6 +191,10 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             schema: SPHSimParamsSchema,
         });
         this.params.reserve(1);
+        this.materials = new MaterialTable(this.work, {
+            discriminator: 'sph_materials',
+            schema: FluidMaterialRowSchema,
+        });
         const grid = gridOf(ParticlePhysics.defaults);
         this.neighborKey = gridKeyOf(grid, NEIGHBOR_SEARCH_BASE_PARTICLES);
         this.neighborSearch = this.createNeighborSearch(grid, NEIGHBOR_SEARCH_BASE_PARTICLES);
@@ -325,6 +336,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
 
     private neighborSources(): Map<WgslResource, BindingSource> {
         return new Map<WgslResource, BindingSource>([
+            [fluidMaterialRows, this.materials.buffer],
             [sphResources.neighborList, this.neighborSearch.neighborList],
             [sphResources.neighborCount, this.neighborSearch.neighborCount],
             [sphResources.neighborOrder, this.neighborSearch.neighborOrder],
@@ -358,6 +370,14 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         const physics =
             (bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;
+        // A tabela por corpo (spec 045): a massa da partícula, a densidade de repouso, a rigidez, a viscosidade e a
+        // restituição do material de cada corpo neste domínio.
+        if (
+            this.materials.rebuild(this.world, bound.slots.bodies, (m, slot) =>
+                physics.fluidRow(m, slot),
+            )
+        )
+            ctx.bind(new Map([[fluidMaterialRows, this.materials.buffer]]));
         const grid = gridOf(physics);
         // A busca do tamanho do pool (dobrando a partir da base), até o que o adaptador comporta: refeita quando muda.
         const capacity = SpatialHashGrid.neighborCapacityFor(
@@ -405,17 +425,13 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
                 substeps: this.substeps,
                 dt: time.stepDt / this.substeps,
-                rest_density: physics.restDensity,
                 h: physics.sphSmoothingLength,
-                stiffness: physics.taitStiffness,
                 gamma: TAIT_GAMMA,
-                viscosity: physics.viscosity,
                 xsph_c: physics.xsph,
                 collision_radius: physics.particleSpacing / 2,
                 particle_count: count,
                 max_neighbors: this.maxNeighbors,
                 neighbor_stride: this.neighborSearch.particleCapacity,
-                restitution: physics.restitution,
                 wet_neighbors: physics.contactAngle < 90 ? ParticlePhysics.WET_NEIGHBORS : 0,
                 wet_pinning: pinning,
                 // A âncora do domínio (spec 044): as posições, o domínio e a grade são locais a ela.
@@ -423,8 +439,6 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                 bound_min: physics.domainMin,
                 bound_max: physics.domainMax,
                 open_bounds: physics.openBounds ? 1 : 0,
-                particle_mass: physics.particleMass,
-                inv_particle_mass: 1 / physics.particleMass,
                 cohesion_gamma: physics.cohesionGamma(surface.cohesion),
                 adhesion_accel: physics.adhesionAccel(surface.adhesion),
                 adhesion_tangential: physics.adhesionTangential(surface.adhesion),
@@ -433,7 +447,6 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                 support: 2 * physics.sphSmoothingLength,
                 // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).
                 iteration: i,
-                field_density: physics.restDensity,
             });
         }
         this.params.flush(iterations);

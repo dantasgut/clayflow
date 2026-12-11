@@ -2,31 +2,31 @@
   "profile": "apple-metal-3",
   "cases": {
     "drop": {
-      "SPH-water": "6d5cd02b",
+      "SPH-water": "d703f702",
       "SPH-zero": "77685097",
       "PBF-water": "aa0c6c05",
       "PBF-zero": "af559d0d"
     },
     "filament": {
-      "water": "9d451dce",
+      "water": "21901594",
       "zero": "380d2e23"
     },
     "dam": {
-      "water": "a1c9c501",
+      "water": "ea0b961e",
       "zero": "88724397"
     },
     "meniscus": {
-      "water": "e26afdfa",
+      "water": "64cf887d",
       "zero": "69e75ddc"
     },
     "slope": {
-      "water": "cfa3d7e8",
-      "zero": "392d6a13"
+      "water": "da7d62a0",
+      "zero": "9f438079"
     },
     "puddle": {
-      "adesão 0": "c1b10254",
-      "adesão 0.5": "94185e6a",
-      "adesão 1": "526fecfb"
+      "adesão 0": "be2f5438",
+      "adesão 0.5": "89a4fa25",
+      "adesão 1": "2cb44d0a"
     },
     "material": {
       "mpm-baixa": "eca3edd9",
@@ -36,12 +36,12 @@
     },
     "live": {
       "sempre-zero": "ce895d33",
-      "ligada-em-N": "8f5e3563"
+      "ligada-em-N": "aa0b9e18"
     },
     "rates": {
-      "SPH@60Hz": "3b910c7a",
-      "SPH@30Hz": "3b910c7a",
-      "SPH@144Hz": "3b910c7a",
+      "SPH@60Hz": "588e3829",
+      "SPH@30Hz": "588e3829",
+      "SPH@144Hz": "588e3829",
       "PBF@60Hz": "d8d08cef",
       "PBF@30Hz": "d8d08cef",
       "PBF@144Hz": "d8d08cef"

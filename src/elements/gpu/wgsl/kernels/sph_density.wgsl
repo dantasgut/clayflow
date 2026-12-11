@@ -12,23 +12,36 @@ fn sph_density_main(
     if (i == NONE) { return; }
 
     let h      = sph_params.h;
-    let mass   = sph_params.particle_mass;
+    // O material do corpo da partícula (spec 045): a massa e a densidade de repouso são dele.
+    let mat_i  = fluid_material_index(particles[i].block);
+    let mass   = fluid_materials[mat_i].mass;
     let max_nb = sph_params.max_neighbors;
     let nb_n   = neighbor_count[t];
     let xi     = particles[i].pos.xyz;
 
     // Auto-contribuição
     var rho = mass * W_cubic(0.0, h);
+    // A densidade de número, δ = Σ W (Solenthaler e Pajarola 2008), e se algum vizinho é de outro material.
+    var number = W_cubic(0.0, h);
+    var mixed  = false;
 
     for (var k: u32 = 0u; k < nb_n && k < max_nb; k++) {
         let j  = neighbor_list[k * sph_params.neighbor_stride + t];
         let xj = particles[j].pos.xyz;
         let r  = length(xi - xj);
-        rho   += mass * W_cubic(r, h);
+        let w  = W_cubic(r, h);
+        let mat_j = fluid_material_index(particles[j].block);
+        rho    += fluid_materials[mat_j].mass * w;
+        number += w;
+        mixed   = mixed || fluid_material_differs(mat_j, mat_i);
     }
 
+    // Na interface entre materiais, ρ = m δ: a soma das massas dos vizinhos borraria a densidade através dela (o
+    // fluido leve ao lado do pesado ficaria comprimido sem estar). Longe da interface as duas contas são a mesma.
+    if (mixed) { rho = mass * number; }
+
     // Fronteira sólida (Akinci et al. 2012): o sólido conta como fluido em repouso no volume do núcleo dentro dele.
-    rho += sph_params.rest_density * sph_boundary[i].w;
+    rho += fluid_materials[mat_i].rest_density * sph_boundary[i].w;
 
     particles[i].pos.w = rho;
 }
