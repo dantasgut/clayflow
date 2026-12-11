@@ -54,6 +54,7 @@ import { FroxelFrameFlow } from '../../elements/media/FroxelFrameFlow';
 import { EnergyFlow } from '../../elements/physics/energy/EnergyFlow';
 import { RigidReactionFlow } from '../../elements/physics/flows/RigidReactionFlow';
 import { ParticleContactFlow } from '../../elements/physics/coupling/ParticleContactFlow';
+import { SpatialQueryFlow } from '../../elements/physics/queries/SpatialQueryFlow';
 import { SoftEnergyFlow } from '../../elements/physics/energy/SoftEnergyFlow';
 import { SkyFlow } from '../../elements/scene/sky/SkyFlow';
 import { SkyAerialFlow } from '../../elements/scene/sky/SkyAerialFlow';
@@ -728,6 +729,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // Partículas secundárias dos fluidos (spec 010: spray, espuma, bolhas).
     const diffuseRegistration = flows.register((ctx) => new DiffuseFlow(ctx), {
         type: 'diffuse',
+        phase: 'physics',
+    });
+    // As consultas espaciais e o controlador de personagem (P9): contra os colliders, depois do solver rígido.
+    flows.register((ctx) => new SpatialQueryFlow(ctx), {
+        type: 'spatialQuery',
         phase: 'physics',
     });
     // O contato entre partículas de solvers diferentes (P7): depois dos solvers de partículas.

@@ -320,6 +320,41 @@ corpo rígido e o fluido (ou o corpo mole) na mesma cena.
   partículas de largura desloca mais fluido do que o volume dele e boia um pouco alto. Com mais resolução a diferença
   diminui.
 
+## Consultas espaciais e o controlador de personagem (P9)
+
+As consultas contra os colliders da cena — planos, caixas, esferas, superfícies e malhas, parados ou de corpos
+rígidos — são Resources que o `SpatialQueryFlow` resolve na GPU a cada quadro de física.
+
+```ts
+// Um raio: o primeiro collider no caminho.
+const ray = new RayQuery({ origin: [0, 5, 0], direction: [0, -1, 0], maxDistance: 20 });
+// Uma esfera lançada (a consulta de forma): onde o centro dela para.
+const cast = new RayQuery({ origin: [0, 5, 0], direction: [0, -1, 0], radius: 0.25 });
+app.world.insert(ray);
+app.world.insert(cast);
+// A leitura é assíncrona: o acerto do último quadro simulado.
+const hit = await app.resources.read(ray, 'hit');
+if (hit.point[3] >= 0) console.log('a', hit.point[3], 'm, normal', hit.normal.slice(0, 3));
+ray.origin = [2, 5, 0]; // a consulta acompanha
+```
+
+`hit.point` é o ponto (`xyz`, no bloco da origem) e a distância (`w`, negativa sem acerto); `hit.normal`, a normal da
+superfície. O raio é marchado pela distância livre até os colliders: o acerto numa malha ou numa superfície tem a
+precisão do campo de distância dela.
+
+O `CharacterController` é uma cápsula em pé que a aplicação dirige pela velocidade:
+
+```ts
+const hero = new CharacterController({ position: [0, 2, 0], radius: 0.3, halfHeight: 0.6, slopeLimit: 50 });
+app.world.insert(hero.add(new StandardMaterial())); // a posição vai para o Transform da entidade (hero.transform)
+hero.move = [1.5, 0, 0]; // m/s, a cada mudança de comando
+hero.jump = 4; // enquanto > 0 e no chão
+const state = await app.resources.read(hero, 'state'); // pos, vel e, em vel[3], se está no chão
+```
+
+Ele cai com a gravidade da cena (`gravityScale`), para no chão, sobe as rampas até `slopeLimit` sem escorregar, e na
+parede ou na rampa íngreme demais desliza. Não é um corpo rígido: nada o empurra e ele não empurra os corpos.
+
 ## Partículas de solvers diferentes se tocam (P7)
 
 Fluidos e corpos moles de solvers diferentes colidem entre si: o fluido enche o pano e o faz ceder, o corpo elástico

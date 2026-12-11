@@ -266,7 +266,11 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         // do solver rígido e dos solvers de partículas, antes de quem lê os corpos prontos) contam, e só elas.
         // O do contato entre partículas de solvers diferentes (`ParticleContactFlow`, P7), idem: depois de cada solver.
         const reaction = diagnosis.fixed.filter(
-            (edge) => edge.includes('RigidReactionFlow') || edge.includes('ParticleContactFlow'),
+            (edge) =>
+                edge.includes('RigidReactionFlow')
+                || edge.includes('ParticleContactFlow')
+                // As consultas espaciais (`SpatialQueryFlow`, P9), idem: depois do solver rígido.
+                || edge.includes('SpatialQueryFlow'),
         );
         expect(reaction).toContain('LCPFlow[LCPSchema] → RigidReactionFlow: pool:LCPSchema');
         expect(reaction).toContain('PBFFlow[PBFSchema] → RigidReactionFlow: pool:RigidReaction');
