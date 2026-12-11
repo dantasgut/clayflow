@@ -24,16 +24,22 @@ fn sph_density_main(
     // A densidade de número, δ = Σ W (Solenthaler e Pajarola 2008), e se algum vizinho é de outro material.
     var number = W_cubic(0.0, h);
     var mixed  = false;
+    let several = sph_params.mixed_materials != 0u;
 
     for (var k: u32 = 0u; k < nb_n && k < max_nb; k++) {
         let j  = neighbor_list[k * sph_params.neighbor_stride + t];
         let xj = particles[j].pos.xyz;
         let r  = length(xi - xj);
         let w  = W_cubic(r, h);
-        let mat_j = fluid_material_index(particles[j].block);
-        rho    += fluid_materials[mat_j].mass * w;
+        // Com um material só na cena, a massa do vizinho é a da própria partícula: nada a ler.
+        var mass_j = mass;
+        if (several) {
+            let mat_j = fluid_material_index(particles[j].block);
+            mass_j = fluid_materials[mat_j].mass;
+            mixed  = mixed || fluid_material_differs(mat_j, mat_i);
+        }
+        rho    += mass_j * w;
         number += w;
-        mixed   = mixed || fluid_material_differs(mat_j, mat_i);
     }
 
     // Na interface entre materiais, ρ = m δ: a soma das massas dos vizinhos borraria a densidade através dela (o

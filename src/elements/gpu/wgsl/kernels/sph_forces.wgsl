@@ -20,6 +20,7 @@ fn sph_forces_main(
     let xsph_c = sph_params.xsph_c;
     let mass   = fluid_materials[mat_i].mass;
     let rho0   = fluid_materials[mat_i].rest_density;
+    let several = sph_params.mixed_materials != 0u;
     let max_nb = sph_params.max_neighbors;
     let nb_n   = neighbor_count[t];
     let g      = sph_params.gravity;
@@ -58,15 +59,21 @@ fn sph_forces_main(
 
         let gw = grad_W_cubic(r_vec, r, h);
 
-        let mat_j  = fluid_material_index(particles[j].block);
-        let mass_j = fluid_materials[mat_j].mass;
+        // Com um material só na cena, o vizinho é do mesmo material: nada a ler.
+        var mat_j  = mat_i;
+        var mass_j = mass;
+        var other  = false;
+        if (several) {
+            mat_j  = fluid_material_index(particles[j].block);
+            mass_j = fluid_materials[mat_j].mass;
+            other  = fluid_material_differs(mat_j, mat_i);
+        }
 
         // Pressão simétrica
         var term_p = 0.0f;
         if (rho_i > 0.001 && rho_j > 0.001) {
             term_p = p_i / (rho_i * rho_i) + p_j / (rho_j * rho_j);
         }
-        let other  = fluid_material_differs(mat_j, mat_i);
         if (!other) {
             f_press -= mass_j * term_p * gw;
         } else if (rho_i > 0.001 && rho_j > 0.001) {

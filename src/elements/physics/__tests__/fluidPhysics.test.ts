@@ -359,3 +359,40 @@ describe('MPMFlow — parâmetros do ParticlePhysics', () => {
         expect(row[at(MPMMaterialRowSchema, 'lambda')]! / lambda).toBeCloseTo(1, 5);
     });
 });
+
+describe('o atalho do material único (spec 045, T017)', () => {
+    async function sph() {
+        const s = await solverScene();
+        s.scene.flows.register((ctx) => new SPHFlow(ctx), {
+            type: 'SPHFlow',
+            phase: 'physics',
+            bodyType: 'SPHSchema',
+        });
+        s.scene.world.insert(new ParticlePhysics(OPTIONS));
+        s.scene.world.insert(new FluidBody({ algorithm: 'SPH', position: [0, 0, 0] }));
+        return s;
+    }
+    const mixed = (s: Awaited<ReturnType<typeof sph>>): number =>
+        lastWrite(s.writes, 'sph_params:').u32[at(SPHSimParamsSchema, 'mixed_materials')]!;
+
+    it('um material só entre os corpos: o laço dos vizinhos não lê o material do vizinho', async () => {
+        const s = await sph();
+        // Dois corpos sem material: os dois com o padrão da cena.
+        s.scene.world.insert(new FluidBody({ algorithm: 'SPH', position: [0.5, 0, 0] }));
+        s.step(1 / 60);
+        expect(mixed(s)).toBe(0);
+    });
+
+    it('um corpo de outro material entra: o solver passa a ler o material de cada vizinho', async () => {
+        const s = await sph();
+        s.step(1 / 60);
+        expect(mixed(s)).toBe(0);
+        const oil = new MechanicalMaterial(MechanicalMaterial.OIL);
+        s.scene.world.insert(oil);
+        s.scene.world.insert(
+            new FluidBody({ algorithm: 'SPH', position: [0.5, 0, 0], material: oil }),
+        );
+        s.step(1 / 60);
+        expect(mixed(s)).toBe(1);
+    });
+});

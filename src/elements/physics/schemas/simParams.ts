@@ -180,6 +180,11 @@ export const SPHSimParamsSchema = new StructSchema(
          */
         wet_pinning: fieldArray(FieldType.vec4f, WET_PINNING_VECS),
         /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
+        /**
+         * 1: os corpos do solver têm mais de um material (spec 045) — o laço dos vizinhos lê o material de cada vizinho;
+         * 0: um material só, e a linha da própria partícula vale para todos.
+         */
+        mixed_materials: FieldType.u32,
         anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
@@ -246,6 +251,11 @@ export const PBFSimParamsSchema = new StructSchema(
          */
         wet_pinning: fieldArray(FieldType.vec4f, WET_PINNING_VECS),
         /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
+        /**
+         * 1: os corpos do solver têm mais de um material (spec 045) — o laço dos vizinhos lê o material de cada vizinho;
+         * 0: um material só, e a linha da própria partícula vale para todos.
+         */
+        mixed_materials: FieldType.u32,
         anchor: FieldType.vec4i,
         /** Iterações do solver por substep: a colisão roda em cada uma (a fração do quadro de cada passada, P7). */
         solver_iters: FieldType.u32,

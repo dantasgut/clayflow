@@ -30,6 +30,7 @@ const MIN_ROWS = 4;
 export class MaterialTable implements WorkPart {
     private readonly id: string;
     private rows = MIN_ROWS;
+    private distinct = false;
 
     constructor(
         private readonly ctx: WorkContext,
@@ -41,6 +42,14 @@ export class MaterialTable implements WorkPart {
 
     descriptors(): readonly GPUDescriptor[] {
         return [{ id: this.id, role: 'storage-ro', schema: this.options.schema, count: this.rows }];
+    }
+
+    /**
+     * Os corpos da última reconstrução têm mais de um material? Com um só, o programa não precisa ler o material do
+     * vizinho (todas as linhas têm os mesmos valores): o estágio leva isto aos parâmetros dele.
+     */
+    get mixed(): boolean {
+        return this.distinct;
     }
 
     /** O buffer da tabela (o que a C2 alocou). */
@@ -79,6 +88,7 @@ export class MaterialTable implements WorkPart {
         }
         const fallback = MechanicalMaterial.of(world);
         const bytes = new Uint8Array(this.rows * schema.stride);
+        const seen = new Set<number>();
         // Os corpos de cada pool, de faixa em faixa (cada corpo ocupa uma faixa contígua de partículas).
         for (const pool of Array.isArray(bodies)
             ? (bodies as readonly BoundPool[])
@@ -100,6 +110,7 @@ export class MaterialTable implements WorkPart {
                     const owner = world.entityIdOfResource(material);
                     const materialSlot =
                         owner === undefined ? 0 : (resources.poolSlotOf(materials, owner) ?? 0);
+                    seen.add(materialSlot);
                     bytes.set(
                         schema.pack(rowOf(material, materialSlot, fallback)),
                         slot * schema.stride,
@@ -107,6 +118,7 @@ export class MaterialTable implements WorkPart {
                 }
             }
         }
+        this.distinct = seen.size > 1;
         this.ctx.work.data[this.id] = bytes;
         return grown;
     }

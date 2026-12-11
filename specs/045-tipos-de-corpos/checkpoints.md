@@ -170,3 +170,23 @@ passam ao material junto com a tensão superficial (T009).
 
 **Próximo**: a medida T017 (o custo da leitura por corpo contra a partida) e o fechamento do que falta na fase A
 (T005, T009, T013).
+
+## 2026-12-11 — fase A, oitava parte: a medida do custo e o atalho do material único
+
+**Medido** (`baseline.md`): 64 000 partículas, a árvore de partida contra a atual, rodadas alternadas.
+
+- A primeira versão custou +19 % no SPH (3,75 → 4,47 ms) e +3 % no PBF.
+- Pelo critério da tarefa, o laço dos vizinhos deixou de ler o material do vizinho quando os corpos do solver têm um
+  material só (o estágio escreve isso nos parâmetros por evento). SPH: 3,82–3,86 ms (+2,6 %); PBF: 4,34–4,38 ms (na
+  variação da partida, 4,19–4,38).
+- A cena com dois materiais paga a leitura por vizinho.
+
+**Conferido**
+
+- Testes de unidade: 1 827 do motor passam. Smokes com as mesmas referências depois do atalho: `fluidBehavior`,
+  `materials2`, `trajectories`, `coupling`, `particles`.
+- A cópia da árvore de partida e o smoke de rascunho da medida foram removidos.
+
+**O que falta da fase A**: `BodyRecord` no lugar de `SoftBodyRange`/`FEMBody` (T005); a tensão superficial, o ângulo
+de contato e a película por material (T009, T015); no XPBD e no FEM, a restituição, o μ e o λ dos elementos e a
+complacência das arestas pelo material (T013).

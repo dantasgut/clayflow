@@ -27,6 +27,8 @@ fn pbf_density_lambda_main(
     // A densidade de número, δ = Σ W (Solenthaler e Pajarola 2008), e se algum vizinho é de outro material.
     var number = W_poly6(0.0, h);
     var mixed  = false;
+    let several  = pbf_params.mixed_materials != 0u;
+    let weight_i = fluid_materials[mat_i].weight;
     var sum_grad_sq = 0.0;
     var grad_i = vec3f(0.0);
 
@@ -38,16 +40,23 @@ fn pbf_density_lambda_main(
         let r    = sqrt(r_sq);
 
         let w_ij  = W_poly6(r_sq, h);
-        let mat_j = fluid_material_index(particles[j].block);
-        rho    += fluid_materials[mat_j].mass * w_ij;
+        // Com um material só na cena, a massa e o peso do vizinho são os da própria partícula: nada a ler.
+        var mass_j   = mass;
+        var weight_j = weight_i;
+        if (several) {
+            let mat_j = fluid_material_index(particles[j].block);
+            mass_j   = fluid_materials[mat_j].mass;
+            weight_j = fluid_materials[mat_j].weight;
+            mixed    = mixed || fluid_material_differs(mat_j, mat_i);
+        }
+        rho    += mass_j * w_ij;
         number += w_ij;
-        mixed   = mixed || fluid_material_differs(mat_j, mat_i);
 
         // ∇_{xi} C_i acumula; ∇_{xj} C_i = −gw → ‖−gw‖² = ‖gw‖², com o peso do inverso da massa de j (a restrição
         // move mais a partícula mais leve; com um material só o peso é 1).
         let gw = m_rho0 * grad_W_spiky(dv, r, h);
         grad_i      += gw;
-        sum_grad_sq += fluid_materials[mat_j].weight * dot(gw, gw);   // contribuição de j (∇_{xj} C_i)
+        sum_grad_sq += weight_j * dot(gw, gw);   // contribuição de j (∇_{xj} C_i)
     }
     // Na interface entre materiais, ρ = m δ: a soma das massas dos vizinhos borraria a densidade através dela. A
     // restrição fica a do volume (ρ/ρ₀ = s³ Σ W), a mesma em todo material.
@@ -59,7 +68,7 @@ fn pbf_density_lambda_main(
     grad_i -= boundary.xyz;
 
     // Contribuição de i (∇_{xi} C_i) — adicionada UMA vez fora do loop
-    sum_grad_sq += fluid_materials[mat_i].weight * dot(grad_i, grad_i);
+    sum_grad_sq += weight_i * dot(grad_i, grad_i);
 
     // Restrição unilateral: só resiste a compressão (na superfície livre ρ < ρ₀ atrairia partículas e aglomeraria).
     let C = max(rho / rho0 - 1.0, 0.0);

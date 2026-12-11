@@ -434,6 +434,8 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                 neighbor_stride: this.neighborSearch.particleCapacity,
                 wet_neighbors: physics.contactAngle < 90 ? ParticlePhysics.WET_NEIGHBORS : 0,
                 wet_pinning: pinning,
+                // Mais de um material entre os corpos (spec 045): o laço dos vizinhos lê o de cada vizinho.
+                mixed_materials: this.materials.mixed ? 1 : 0,
                 // A âncora do domínio (spec 044): as posições, o domínio e a grade são locais a ela.
                 anchor: [...physics.anchor, 0],
                 bound_min: physics.domainMin,

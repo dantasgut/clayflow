@@ -39,11 +39,9 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
 
 **⚠️ A fase A da 047 espera esta fase.**
 
-- [ ] T001 Criar o ramo `feature/045-tipos-de-corpos` a partir do `develop`; criar
-      `specs/045-tipos-de-corpos/checkpoints.md` e `specs/045-tipos-de-corpos/baseline.md` com o método da medida de
-      partida (o tempo de GPU por estágio de física nas cenas dos smokes `trajectories` e `fluidBehavior`)
-- [ ] T002 [GPU] Medir a partida e gravar a tabela em `baseline.md` (é a referência do SC-005 e das medidas T017, T046
-      e do fechamento)
+- [x] T001 O ramo `feature/045-tipos-de-corpos` saiu de `feature/046-colisoes` (as fases A e B da 046 já estão nele; o
+      `develop` ainda não tem as specs); `specs/045-tipos-de-corpos/checkpoints.md` e `baseline.md` criados
+- [x] T002 [GPU] A medida de partida foi feita junto da T017, alternando partida e atual (`baseline.md`)
 - [x] T003 [US2] `MechanicalMaterial` como Resource em pool em `src/elements/physics/material/MechanicalMaterial.ts`,
       com o esquema em `src/elements/physics/material/schemas.ts` e o `index.ts` da pasta: as propriedades do
       data-model em unidades físicas, gravadas já nas unidades do solve (Lamé a partir de Young e Poisson); a regra de
@@ -117,11 +115,10 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
 - [x] T016 [US2] O smoke `src/__smokes__/materials2.ts` pelo caminho de autoria, com a linha no inventário de
       `src/__smokes__/README.md`: caso `agua-oleo` (o leve embaixo do pesado trocam de lugar; a altura média de cada
       um), o controle com densidades iguais e o caso `padrao`, no SPH e no PBF
-- [ ] T017 [GPU] **Medida** (plano, Performance Goals): o custo da leitura do material por partícula. Tempo de GPU
-      por estágio nas cenas da T002 contra `baseline.md`. **Critério**: fica como está se nenhum estágio subir além do
-      ruído da medida (a variação entre três repetições da partida). Se subir, as propriedades lidas no laço interno
-      passam ao `BodyRecord` (uma leitura a menos por partícula) e mede-se de novo. O resultado vai para
-      `baseline.md`
+- [x] T017 [GPU] **Medida** (`baseline.md`): 64 000 partículas, partida contra atual, alternadas. A primeira versão
+      custou +19 % no SPH e +3 % no PBF. Pelo critério (passou do ruído), o laço dos vizinhos deixou de ler o material
+      do vizinho quando os corpos do solver têm um material só (`mixed_materials`, escrito por evento): SPH +2,6 %,
+      PBF na variação da partida
 - [ ] T018 Testes de unidade do que mudou: `npm run test -- src/elements/physics src/elements/__tests__`
 - [ ] T019 [GPU] Smokes dos casos que mudaram: `materials2`, `trajectories`, `fluidBehavior`, `softEnergy`; referência
       regravada só com a diferença explicada e relatada
