@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { RigidBody, invMassOf, packMatProps, packBodyShape, inertiaInv } from '../bodies/RigidBody';
+import {
+    RigidBody,
+    invMassOf,
+    packMatProps,
+    packBodyShape,
+    inertiaInv,
+    shapeVolume,
+} from '../bodies/RigidBody';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 
 describe('RigidBody authoring — invMass (T007)', () => {
@@ -191,5 +199,67 @@ describe('formas arredondadas do RigidBody (P8)', () => {
                 new RigidBody({ shape: 'box', halfExtents: [0.1, 0.1, 0.1], radius: -1, mass: 1 }),
         ).toThrow(/radius/);
         expect(() => new BoxCollider({ radius: -0.1 })).toThrow(/radius/);
+    });
+});
+
+describe('RigidBody com material mecânico (spec 045, T014)', () => {
+    const data = (b: RigidBody): Record<string, number[]> =>
+        b.data as unknown as Record<string, number[]>;
+
+    it('volume da forma: esfera, caixa (com o arredondamento) e cápsula', () => {
+        expect(shapeVolume({ shape: 'sphere', radius: 0.5 })).toBeCloseTo(
+            (4 / 3) * Math.PI * 0.125,
+            12,
+        );
+        expect(shapeVolume({ shape: 'box', halfExtents: [1, 0.5, 0.25] })).toBeCloseTo(1, 12);
+        expect(
+            shapeVolume({ shape: 'box', halfExtents: [0.4, 0.4, 0.4], radius: 0.1 }),
+        ).toBeCloseTo(1, 12);
+        expect(shapeVolume({ shape: 'capsule', radius: 0.5, halfHeight: 1 })).toBeCloseTo(
+            Math.PI * 0.25 * 2 + (4 / 3) * Math.PI * 0.125,
+            12,
+        );
+    });
+
+    it('sem massa dada: a densidade do material vezes o volume; o atrito, a restituição e o rolamento do material', () => {
+        const steel = new MechanicalMaterial({
+            ...MechanicalMaterial.STEEL,
+            rollingResistance: 0.01,
+        });
+        const body = new RigidBody({ shape: 'sphere', radius: 0.1, material: steel });
+        const mass = 7850 * (4 / 3) * Math.PI * 0.001;
+        expect(data(body).pos![3]).toBeCloseTo(1 / mass, 10);
+        // A inércia segue a massa derivada: esfera sólida, I = 2/5·m·r².
+        expect(data(body).I_inv![0]).toBeCloseTo(5 / (2 * mass * 0.01), 6);
+        expect(data(body).mat_props!.slice(0, 2)).toEqual([0.6, 0.6]);
+        expect(data(body)._rb_pad![1]).toBe(0.01);
+        expect(body.material).toBe(steel);
+    });
+
+    it('o que é dado à mão vale sobre o material; massa 0 continua cinemático', () => {
+        const rubber = new MechanicalMaterial(MechanicalMaterial.RUBBER);
+        const body = new RigidBody({
+            shape: 'box',
+            halfExtents: [0.5, 0.5, 0.5],
+            material: rubber,
+            mass: 3,
+            friction: 0.1,
+        });
+        expect(data(body).pos![3]).toBeCloseTo(1 / 3, 12);
+        expect(data(body).mat_props!.slice(0, 2)).toEqual([0.8, 0.1]);
+        const floor = new RigidBody({
+            shape: 'box',
+            halfExtents: [5, 0.5, 5],
+            material: rubber,
+            mass: 0,
+        });
+        expect(data(floor).pos![3]).toBe(0);
+    });
+
+    it('sem material nada muda: massa ausente é cinemático, padrões de antes', () => {
+        const body = new RigidBody({ shape: 'sphere', radius: 1 });
+        expect(data(body).pos![3]).toBe(0);
+        expect(data(body).mat_props).toEqual([0.2, 0.5, 0.05, 0.05]);
+        expect(body.material).toBeUndefined();
     });
 });

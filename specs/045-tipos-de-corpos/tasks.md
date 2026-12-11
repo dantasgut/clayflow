@@ -90,9 +90,10 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       `XPBDFlow.ts`; `restitution: 0.2` em `FEMFlow.ts`); o μ e o λ por elemento do FEM saem do material na criação
       (`SoftBody.ts`, `FEMElementSchema.ts`); a complacência das arestas do XPBD sai do Young do material quando o
       autor não a der
-- [ ] T014 [P] [US2] LCP: `mat_props` e a resistência ao rolamento preenchidos do material na criação
-      (`src/elements/physics/bodies/RigidBody.ts`, `LCPSchema.ts`, `src/elements/physics/flows/LCPFlow.ts`), sem mudar
-      o layout; a massa à mão continua valendo; ajustar `rigidBodyAuthoring.test.ts`
+- [x] T014 [P] [US2] LCP: a massa (pela densidade vezes o volume da forma, quando não é dada), o atrito, a restituição
+      e a resistência ao rolamento preenchidos do material na criação (`src/elements/physics/bodies/RigidBody.ts`),
+      sem mudar o layout; o que é dado à mão continua valendo; `rigidBodyAuthoring.test.ts`. O amortecimento do
+      material (por segundo) entra na fase C (T038), quando o do rígido deixa de ser por subpasso
 - [ ] T015 [US2] Os outros leitores da massa e do material únicos da cena, achados por busca
       (`src/elements/physics/coupling/ParticleContactFlow.ts`, `soft_energy_source_mpm.wgsl`,
       `src/elements/physics/shaders/diffuse.ts`, `src/elements/physics/wetting/`), passam a ler por corpo

@@ -1,3 +1,4 @@
+import type { MechanicalMaterial } from '../material/MechanicalMaterial';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { Transform } from '../../scene/Transform';
@@ -46,15 +47,23 @@ export type RigidBodyShape =
  * inv_mass, `mat_props`, `body_shape`, `I_inv`) é derivado internamente.
  */
 export type RigidBodyDomainOptions = RigidBodyShape & {
-    /** Massa em kg (> 0). 0 ou ausente ⇒ corpo cinemático (inv_mass = 0). */
+    /**
+     * Massa em kg (> 0). 0 ⇒ corpo cinemático (inv_mass = 0). Ausente: com `material`, a densidade dele vezes o volume
+     * da forma; sem material, cinemático.
+     */
     readonly mass?: number;
-    /** Coeficiente de atrito (default 0.5). */
+    /**
+     * O material mecânico do corpo (spec 045): dá a massa (pela densidade, se `mass` não é dada), o atrito, a
+     * restituição e a resistência ao rolamento. Os valores dados à mão nestas opções valem sobre os do material.
+     */
+    readonly material?: MechanicalMaterial;
+    /** Coeficiente de atrito (default: o atrito dinâmico do material, ou 0.5). */
     readonly friction?: number;
-    /** Restituição / "quique" (default 0.2). */
+    /** Restituição / "quique" (default: a do material, ou 0.2). */
     readonly restitution?: number;
     /**
-     * Resistência ao rolamento em metros (default 0): limita o impulso angular de contato a `rollingFriction × λn`,
-     * freando esferas que rolam sobre superfícies.
+     * Resistência ao rolamento em metros (default: a do material, ou 0): limita o impulso angular de contato a
+     * `rollingFriction × λn`, freando esferas que rolam sobre superfícies.
      */
     readonly rollingFriction?: number;
     /** Amortecimento linear por substep (default 0.05). */
@@ -196,6 +205,36 @@ function validateDomain(o: RigidBodyDomainOptions): void {
     }
 }
 
+/** O volume da forma do corpo (m³): a esfera, a caixa pelas medidas de fora (com o arredondamento) e a cápsula. */
+export function shapeVolume(shape: RigidBodyShape): number {
+    if (shape.shape === 'sphere') return (4 / 3) * Math.PI * shape.radius ** 3;
+    if (shape.shape === 'capsule') {
+        const r = shape.radius;
+        return Math.PI * r * r * 2 * shape.halfHeight + (4 / 3) * Math.PI * r ** 3;
+    }
+    const round = shape.radius ?? 0;
+    const [hx, hy, hz] = shape.halfExtents.map((v) => v + round) as [number, number, number];
+    return 8 * hx * hy * hz;
+}
+
+/**
+ * As opções com o que vem do material (spec 045): a massa pela densidade quando não é dada, e o atrito, a restituição
+ * e a resistência ao rolamento que as opções não dão. O amortecimento do material (por segundo) não entra aqui: o do
+ * corpo rígido ainda é por subpasso.
+ */
+function withMaterial(o: RigidBodyDomainOptions): RigidBodyDomainOptions {
+    const material = o.material;
+    if (material === undefined) return o;
+    const m = material.options();
+    return {
+        ...o,
+        mass: o.mass ?? m.density * shapeVolume(o),
+        friction: o.friction ?? m.dynamicFriction,
+        restitution: o.restitution ?? m.restitution,
+        rollingFriction: o.rollingFriction ?? m.rollingResistance,
+    };
+}
+
 /** Constrói o `data` do LCPSchema a partir das opções de domínio. */
 function buildLcpData(o: RigidBodyDomainOptions): Record<string, unknown> {
     const [px, py, pz] = o.position ?? [0, 0, 0];
@@ -237,6 +276,8 @@ function colliderFor(o: RigidBodyShape): BoxCollider | SphereCollider {
  */
 export class RigidBody extends PhysicsBody {
     private readonly schema: StructSchema;
+    /** O material mecânico do corpo (spec 045), ou `undefined`. */
+    readonly material: MechanicalMaterial | undefined = undefined;
 
     constructor(options: RigidBodyOptions) {
         super();
@@ -247,7 +288,8 @@ export class RigidBody extends PhysicsBody {
         }
         validateDomain(options);
         this.schema = LCPSchema;
-        this.data = this.schema.applyDefaults(buildLcpData(options));
+        this.material = options.material;
+        this.data = this.schema.applyDefaults(buildLcpData(withMaterial(options)));
         // Fonte única de transform: a mesma `position` alimenta pos e Transform.
         const [px, py, pz] = options.position ?? [0, 0, 0];
         const rot = options.rotation ?? [0, 0, 0, 1];
