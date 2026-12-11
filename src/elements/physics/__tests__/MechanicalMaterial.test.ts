@@ -11,7 +11,6 @@ import {
     lameOf,
 } from '../material';
 import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
-import type { StorageBufferSpec } from '../../../scene/contracts/gpu';
 
 describe('MechanicalMaterial', () => {
     it('o padrão documentado: água em densidade, E = 50 kPa, ν = 0,3, atrito 0,5, restituição 0,2', () => {
