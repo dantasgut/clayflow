@@ -60,7 +60,10 @@ export interface SoftBodyEdges {
     readonly b: ArrayLike<number>;
     /** Comprimento de repouso de cada aresta (m). Default: a distância inicial entre as duas partículas. */
     readonly restLength?: ArrayLike<number>;
-    /** Compliance de cada aresta (m/N; 0 = rígida), ou um valor para todas. Default 0. */
+    /**
+     * Compliance de cada aresta (m/N; 0 = rígida), ou um valor para todas. Default: com `material` no corpo, a de uma
+     * barra do material (1 / (E × comprimento de repouso)); sem material, 0.
+     */
     readonly compliance?: ArrayLike<number> | number;
 }
 
@@ -88,7 +91,7 @@ export interface SoftBodyDomainOptions {
      * zero é erro; o de orientação invertida é reordenado.
      */
     readonly tetrahedra?: ArrayLike<number>;
-    /** O material elástico dos tetraedros (só FEM). */
+    /** O material elástico dos tetraedros (só FEM). O que não for dado vem do `material` do corpo, se houver. */
     readonly elastic?: SoftBodyElastic;
     /**
      * Superfície desenhada como malha (spec 008): triângulos sobre as partículas (índices locais) e uvs opcionais. Cria
@@ -178,7 +181,13 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         const count = particleCount('SoftBody', options.position);
         super('SoftBody', schema, count, options.material);
         this.algorithm = options.algorithm;
-        const mass = options.mass ?? 0;
+        // Sem massa dada, num corpo de tetraedros com material (spec 045): a de cada nó pela densidade do material — um
+        // quarto da massa de cada tetraedro em volta dele.
+        const mass =
+            options.mass
+            ?? (options.material !== undefined && options.tetrahedra !== undefined
+                ? lumpedMass(options.position, count, options.tetrahedra, options.material.density)
+                : 0);
         if (typeof mass !== 'number') requireLength('SoftBody', 'mass', mass, count, 1);
         const massOf = (i: number): number => (typeof mass === 'number' ? mass : (mass[i] ?? 0));
         for (let i = 0; i < count; i++) {
@@ -226,7 +235,10 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             );
             this.add(this.surface);
         }
-        const fields = edges === undefined ? undefined : edgeFields(edges, options.position, count);
+        const fields =
+            edges === undefined
+                ? undefined
+                : edgeFields(edges, options.position, count, options.material);
         if (fields !== undefined) this.edgeColors = 1 + Math.max(...(fields.color as Uint32Array));
         if (options.tetrahedra !== undefined && options.algorithm !== 'FEM') {
             throw new Error(
@@ -236,7 +248,12 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         const elements =
             options.tetrahedra === undefined
                 ? undefined
-                : elementFields(options.tetrahedra, options.position, count, options.elastic);
+                : elementFields(
+                      options.tetrahedra,
+                      options.position,
+                      count,
+                      elasticOf(options.elastic, options.material),
+                  );
         if (elements !== undefined) this.elementCount = (elements.i0 as Uint32Array).length;
         this.data = {
             ...this.bodyData(body),
@@ -388,6 +405,47 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
  * matriz de repouso, o volume, os parâmetros de Lamé do material e a cor (os da mesma cor não compartilham nó), em
  * ordem de cor.
  */
+/**
+ * O material elástico dos tetraedros: o que as opções dão; o que falta, do material mecânico do corpo (spec 045); sem
+ * ele, os padrões de `elementFields`.
+ */
+function elasticOf(
+    elastic: SoftBodyElastic | undefined,
+    material: MechanicalMaterial | undefined,
+): SoftBodyElastic {
+    if (material === undefined) return elastic ?? {};
+    const m = material.options();
+    return {
+        youngModulus: elastic?.youngModulus ?? m.youngModulus,
+        poissonRatio: elastic?.poissonRatio ?? m.poissonRatio,
+    };
+}
+
+/** A massa de cada nó de um corpo de tetraedros de densidade `density`: um quarto da massa de cada tetraedro dele. */
+function lumpedMass(
+    position: ParticlePositions,
+    count: number,
+    tetrahedra: ArrayLike<number>,
+    density: number,
+): Float64Array {
+    const mass = new Float64Array(count);
+    for (let k = 0; k + 3 < tetrahedra.length; k += 4) {
+        const ids = [0, 1, 2, 3].map((c) => tetrahedra[k + c]!);
+        if (ids.some((v) => !Number.isInteger(v) || v < 0 || v >= count)) continue;
+        const d = [1, 2, 3].map((c) =>
+            [0, 1, 2].map((a) => position[ids[c]! * 3 + a]! - position[ids[0]! * 3 + a]!),
+        );
+        const volume =
+            Math.abs(
+                d[0]![0]! * (d[1]![1]! * d[2]![2]! - d[1]![2]! * d[2]![1]!)
+                    - d[0]![1]! * (d[1]![0]! * d[2]![2]! - d[1]![2]! * d[2]![0]!)
+                    + d[0]![2]! * (d[1]![0]! * d[2]![1]! - d[1]![1]! * d[2]![0]!),
+            ) / 6;
+        for (const v of ids) mass[v]! += (density * volume) / 4;
+    }
+    return mass;
+}
+
 function elementFields(
     tetrahedra: ArrayLike<number>,
     position: ParticlePositions,
@@ -514,6 +572,7 @@ function edgeFields(
     edges: SoftBodyEdges,
     position: ParticlePositions,
     count: number,
+    material?: MechanicalMaterial,
 ): ParticleFields {
     const e = edges.a.length;
     if (e < 1) throw new RangeError('SoftBody: edges sem arestas (a vazio).');
@@ -549,7 +608,14 @@ function edgeFields(
                 position[b * 3 + 1]! - position[a * 3 + 1]!,
                 position[b * 3 + 2]! - position[a * 3 + 2]!,
             );
-        comp[k] = typeof compliance === 'number' ? compliance : compliance[k]!;
+        // Sem compliance dada, com material (spec 045): a de uma barra do material com o comprimento de repouso da
+        // aresta e seção de um espaçamento ao quadrado — α = L / (E A) = 1 / (E L).
+        comp[k] =
+            edges.compliance === undefined && material !== undefined && rest[k]! > 0
+                ? 1 / (material.options().youngModulus * rest[k]!)
+                : typeof compliance === 'number'
+                  ? compliance
+                  : compliance[k]!;
     }
     const color = edgeColors(i, j, count);
     // As arestas em ordem de cor (estável): cada cor é um trecho contíguo, que o grupo de trabalho do corpo percorre

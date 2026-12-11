@@ -13,7 +13,7 @@ import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { BodyRecordSchema } from '../bodies/schemas/BodyRecordSchema';
-import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { MechanicalMaterial, lameOf } from '../material/MechanicalMaterial';
 import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
 
 const list = (v: ArrayLike<number> | undefined): number[] => Array.from(v ?? []);
@@ -285,5 +285,90 @@ describe('o registro do corpo e o índice dele em cada partícula (spec 045, R2)
         const [particles, record] = body.getDescriptors();
         expect(particles!.slotRefs).toBeUndefined();
         expect(record!.id).toBe('record');
+    });
+});
+
+describe('o corpo mole com material mecânico (spec 045, T013)', () => {
+    // Um tetraedro de catetos 0,2 m: volume 0,2³/6.
+    const position = [0, 0, 0, 0.2, 0, 0, 0, 0.2, 0, 0, 0, 0.2];
+    const tetrahedra = [0, 1, 2, 3];
+    const volume = 0.2 ** 3 / 6;
+
+    it('FEM sem massa dada: a massa de cada nó pela densidade — um quarto da de cada tetraedro em volta', () => {
+        const rubber = new MechanicalMaterial(MechanicalMaterial.RUBBER);
+        const body = new SoftBody({ algorithm: 'FEM', position, tetrahedra, material: rubber });
+        const invMass = [0, 1, 2, 3].map((i) => list(body.data.body.pos)[i * 4 + 3]!);
+        for (const w of invMass) expect(1 / w).toBeCloseTo((1100 * volume) / 4, 10);
+        // A massa dada à mão continua valendo.
+        const given = new SoftBody({
+            algorithm: 'FEM',
+            position,
+            tetrahedra,
+            material: rubber,
+            mass: 2,
+        });
+        expect(list(given.data.body.pos)[3]).toBe(0.5);
+    });
+
+    it('FEM: μ e λ dos elementos saem do material; o que `elastic` dá vale sobre ele', () => {
+        const rubber = new MechanicalMaterial(MechanicalMaterial.RUBBER);
+        const [mu, lambda] = lameOf(5e6, 0.48);
+        const body = new SoftBody({ algorithm: 'FEM', position, tetrahedra, material: rubber });
+        const elements = body.data.elements as Record<string, ArrayLike<number>>;
+        const lame = (e: Record<string, ArrayLike<number>>): number[] => {
+            // μ e λ ficam nos quartos componentes de duas colunas do elemento (o layout de `FEMElementSchema`).
+            const all = Object.values(e).flatMap((v) => Array.from(v));
+            return [all.find((v) => Math.abs(v / mu - 1) < 1e-5) ?? NaN];
+        };
+        expect(lame(elements)[0]! / mu).toBeCloseTo(1, 5);
+        const all = Object.values(elements).flatMap((v) => Array.from(v));
+        expect(all.some((v) => Math.abs(v / lambda - 1) < 1e-5)).toBe(true);
+        const softer = new SoftBody({
+            algorithm: 'FEM',
+            position,
+            tetrahedra,
+            material: rubber,
+            elastic: { youngModulus: 1e4 },
+        });
+        const [mu2] = lameOf(1e4, 0.48);
+        const all2 = Object.values(
+            softer.data.elements as Record<string, ArrayLike<number>>,
+        ).flatMap((v) => Array.from(v));
+        expect(all2.some((v) => Math.abs(v / mu2 - 1) < 1e-5)).toBe(true);
+    });
+
+    it('XPBD sem compliance dada: a de uma barra do material, 1 / (E × comprimento de repouso)', () => {
+        const wood = new MechanicalMaterial(MechanicalMaterial.WOOD);
+        const edges = { a: [0, 1], b: [1, 2] };
+        const line = [0, 0, 0, 0.5, 0, 0, 0.5, 0.25, 0];
+        const body = new SoftBody({
+            algorithm: 'XPBD',
+            position: line,
+            mass: 1,
+            edges,
+            material: wood,
+        });
+        const compliance = list(body.data.edges?.compliance);
+        // Gravada em f32.
+        expect(compliance[0]).toBe(Math.fround(1 / (1e10 * 0.5)));
+        expect(compliance[1]).toBe(Math.fround(1 / (1e10 * 0.25)));
+        // Dada à mão, vale a dada; sem material, 0 como antes.
+        expect(
+            list(
+                new SoftBody({
+                    algorithm: 'XPBD',
+                    position: line,
+                    mass: 1,
+                    edges: { ...edges, compliance: 1e-6 },
+                    material: wood,
+                }).data.edges?.compliance,
+            ),
+        ).toEqual([Math.fround(1e-6), Math.fround(1e-6)]);
+        expect(
+            list(
+                new SoftBody({ algorithm: 'XPBD', position: line, mass: 1, edges }).data.edges
+                    ?.compliance,
+            ),
+        ).toEqual([0, 0]);
     });
 });

@@ -97,11 +97,11 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       continua a do pool (fluido ou sólido elástico) até a plasticidade e o granular entrarem; a densidade dos campos
       (o empuxo) na grade continua a da cena, porque o nó da grade mistura materiais
 - [ ] T013 [P] [US2] XPBD e FEM leem do material o que hoje é fixo no código — **feito**: o amortecimento do XPBD
-      (`velocity_update.wgsl` lê `material_of(body_of(…)).linear_damping`; mesmas trajetórias com o material padrão).
-      **Falta**: o do FEM (hoje por subpasso; passa a por segundo na T024, com a referência regravada), a restituição
-      dos dois (entra com a resposta ao contato, fase C); o μ e o λ por elemento do FEM saírem do material na criação
-      (`SoftBody.ts`, `FEMElementSchema.ts`); a complacência das arestas do XPBD sair do Young do material quando o
-      autor não a der
+      (`velocity_update.wgsl` lê `material_of(body_of(…)).linear_damping`; mesmas trajetórias com o material padrão);
+      no FEM com tetraedros, a massa de cada nó pela densidade (quando não é dada) e μ, λ dos elementos pelo material
+      (`SoftBody.ts`); no XPBD, a complacência das arestas pelo Young do material quando o autor não a dá
+      (1 / (E × comprimento de repouso)). **Falta**: o amortecimento do FEM (hoje por subpasso; passa a por segundo na
+      T024, com a referência regravada) e a restituição dos dois (entra com a resposta ao contato, fase C)
 - [x] T014 [P] [US2] LCP: a massa (pela densidade vezes o volume da forma, quando não é dada), o atrito, a restituição
       e a resistência ao rolamento preenchidos do material na criação (`src/elements/physics/bodies/RigidBody.ts`),
       sem mudar o layout; o que é dado à mão continua valendo; `rigidBodyAuthoring.test.ts`. O amortecimento do
