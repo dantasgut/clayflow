@@ -15,11 +15,16 @@ import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 const at = (schema: StructSchema, field: string): number => schema.offsetOf(field) / 4;
 
 /** Última escrita de um buffer cujo discriminador contém `part`, como f32/u32. */
-function lastWrite(writes: WriteCall[], part: string): { f32: Float32Array; u32: Uint32Array } {
-    const w = [...writes]
-        .reverse()
-        .find((x) => (x.spec as { discriminator?: string }).discriminator?.includes(part));
-    if (w === undefined) throw new Error(`sem escrita em ${part}`);
+function lastWrite(
+    writes: WriteCall[],
+    part: string | RegExp,
+): { f32: Float32Array; u32: Uint32Array } {
+    const w = [...writes].reverse().find((x) => {
+        const d = (x.spec as { discriminator?: string }).discriminator;
+        if (d === undefined) return false;
+        return typeof part === 'string' ? d.includes(part) : part.test(d);
+    });
+    if (w === undefined) throw new Error(`sem escrita em ${String(part)}`);
     const buf = w.bytes.buffer.slice(w.bytes.byteOffset, w.bytes.byteOffset + w.bytes.byteLength);
     return { f32: new Float32Array(buf), u32: new Uint32Array(buf) };
 }
@@ -75,7 +80,7 @@ describe('SPHFlow — parâmetros do ParticlePhysics', () => {
     it('vizinhança com raio = 2h e grade pelo domínio', async () => {
         const s = await sph();
         s.step(1 / 60);
-        const { f32, u32 } = lastWrite(s.writes, 'ns:sph:gen');
+        const { f32, u32 } = lastWrite(s.writes, /ns:sph:gen\d+:params/);
         const cell = 2 * material.sphSmoothingLength;
         expect(f32[0]).toBe(-1);
         expect(f32[3]).toBeCloseTo(cell, 6);
@@ -216,7 +221,7 @@ describe('PBFFlow — parâmetros do ParticlePhysics', () => {
     it('vizinhança com raio = h', async () => {
         const s = await pbf();
         s.step(1 / 60);
-        expect(lastWrite(s.writes, 'ns:pbf:gen').f32[3]).toBeCloseTo(0.08, 6);
+        expect(lastWrite(s.writes, /ns:pbf:gen\d+:params/).f32[3]).toBeCloseTo(0.08, 6);
     });
 });
 

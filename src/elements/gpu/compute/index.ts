@@ -26,3 +26,16 @@ export {
     CountToArgsParamsSchema,
     ScanLevelSchema,
 } from './schemas';
+export {
+    GRID_MAX_NEIGHBORS,
+    GRID_TABLE_AXIS,
+    NEIGHBOR_SEARCH_BASE_PARTICLES,
+    SpatialHashGrid,
+    hashTableSize,
+} from './SpatialHashGrid';
+export type {
+    GridNeighbors,
+    GridTable,
+    GridTableView,
+    SpatialHashGridOptions,
+} from './SpatialHashGrid';

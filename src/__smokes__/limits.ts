@@ -9,13 +9,7 @@
 // Para rodar: `npm run smoke -- limits` (servidor do bench). Resultado: `LIMITS SMOKE PASSED` ou `FAIL: …`.
 import { wgslResource, type WgslResource } from '../scene/shaders/WgslResource';
 import type { BindingSource } from '../scene/flows/FlowBinding';
-import {
-    Application,
-    createScene,
-    FlowWork,
-    NeighborSearchPipeline,
-    wgslModule,
-} from 'clayflow/web';
+import { Application, createScene, FlowWork, SpatialHashGrid, wgslModule } from 'clayflow/web';
 import type {
     StagingBufferSpec,
     StorageBufferSpec,
@@ -177,16 +171,19 @@ async function checkNeighbors(app: App, owner: LimitsWork, failures: string[]): 
         byteSize: data.byteLength,
     });
     app.core.write(particles, data);
-    const ns = new NeighborSearchPipeline(
+    const ns = new SpatialHashGrid(
         { core: app.core, resources: app.resources, work: owner },
         {
             discriminator: 'limits',
-            maxParticles: n,
-            maxNeighbors,
-            particleStrideF32: stride,
-            cellSize: h,
-            gridDim: [dim, dim, dim],
-            origin: [0, 0, 0],
+            label: 'NS',
+            table: {
+                maxParticles: n,
+                particleStrideF32: stride,
+                cellSize: h,
+                gridDim: [dim, dim, dim],
+                origin: [0, 0, 0],
+            },
+            neighbors: { max: maxNeighbors },
         },
     );
     // Todas as partículas vivas (bitset de ocupação com os n bits ligados).
@@ -198,13 +195,13 @@ async function checkNeighbors(app: App, owner: LimitsWork, failures: string[]): 
         byteSize: liveBits.byteLength,
     });
     app.core.write(live, liveBits);
-    ns.prepare(particles, live);
+    ns.prepareParticles(particles, live);
     app.core.record('limits-ns', (frame) => {
-        ns.rebuild(frame, n);
+        ns.record(frame, n);
     });
     app.core.submit();
-    const list = new Uint32Array(await readBuffer(app, ns.neighborList!, n * maxNeighbors * 4));
-    const counts = new Uint32Array(await readBuffer(app, ns.neighborCount!, n * 4));
+    const list = new Uint32Array(await readBuffer(app, ns.neighborList, n * maxNeighbors * 4));
+    const counts = new Uint32Array(await readBuffer(app, ns.neighborCount, n * 4));
 
     // Referência: hash espacial na CPU com o mesmo critério (dist² < h², j ≠ i).
     const cellOf = (x: number): number => Math.floor(x / h);

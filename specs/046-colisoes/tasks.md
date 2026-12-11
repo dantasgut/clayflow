@@ -75,20 +75,20 @@ dela.
 **Independent Test**: SPH, PBF, secundárias, campo e contato entre partículas com as mesmas trajetórias; o custo da
 busca de vizinhos não sobe.
 
-- [ ] T017 [US1] `src/elements/gpu/compute/SpatialHashGrid.ts` e `compute/wgsl/spatial_hash.wgsl`: a função da célula
+- [x] T017 [US1] `src/elements/gpu/compute/SpatialHashGrid.ts` e `compute/wgsl/spatial_hash.wgsl`: a função da célula
       como ponto de extensão (tabela periódica ou espalhamento); os estágios opcionais de ordenação dentro da célula e
       de lista de vizinhos (o que hoje são `ns_sort_cells.wgsl` e `ns_find.wgsl`), os dois com teto e contador de
       estouro
-- [ ] T018 [US1] `src/elements/gpu/NeighborSearchPipeline.ts` vira configuração de `SpatialHashGrid`; os programas
+- [x] T018 [US1] `src/elements/gpu/NeighborSearchPipeline.ts` vira configuração de `SpatialHashGrid`; os programas
       `ns_*.wgsl` que ficarem duplicados saem
 - [ ] T019 [US1] A grade de um pool publicada pelo solver dono como recurso lido por slot (`SPHFlow.ts`,
       `PBFFlow.ts`)
 - [ ] T020 [US1] Medir o alcance das secundárias e do campo dos fluidos contra a célula do solver; onde couber,
       `DiffuseFlow.ts` e `FluidFieldFlow.ts` leem a grade publicada em vez de montar outra. Critério: alcance ≤ célula
       → reusa; senão mantém a própria, pela mesma implementação
-- [ ] T021 [US1] `src/elements/physics/coupling/ParticleContactFlow.ts` e `particle_contact.wgsl`: sai a lista
+- [x] T021 [US1] `src/elements/physics/coupling/ParticleContactFlow.ts` e `particle_contact.wgsl`: sai a lista
       ligada; entra `SpatialHashGrid` com a ordem determinística
-- [ ] T022 [US1] Testes de unidade de `SpatialHashGrid` (as duas funções de célula, a ordenação, os tetos) em
+- [x] T022 [US1] Testes de unidade de `SpatialHashGrid` (as duas funções de célula, a ordenação, os tetos) em
       `src/elements/gpu/compute/__tests__/`; `ParticleContact.test.ts` ajustado
 - [ ] T023 [GPU] [US1] Smokes `fluidBehavior`, `trajectories`, `coupling`, `fluidField`, `particles`; medir o custo da
       ordenação por célula como opção e registrar

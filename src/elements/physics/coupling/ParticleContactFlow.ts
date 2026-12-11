@@ -18,8 +18,7 @@ import {
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
 import { Time } from '../../../scene/time/Time';
-import { GpuWordSchema } from '../../gpu/compute/schemas';
-import { hashTableSize } from '../../gpu/compute/SpatialHashGrid';
+import { SpatialHashGrid, hashTableSize } from '../../gpu/compute/SpatialHashGrid';
 import { SoftBody } from '../bodies/SoftBody';
 import {
     FEMSchema,
@@ -53,8 +52,11 @@ const KINDS = [
     { id: 'fem', schema: FEMSchema, solver: 'FEMFlow', soft: true, grid: false },
 ] as const;
 
-/** Rodadas do contato por quadro (juntar, pôr na grade, resolver, devolver): uma só deixa o contato mole. */
-const ROUNDS = 4;
+/**
+ * Rodadas do contato por quadro (juntar, pôr na grade, resolver, devolver): uma só deixa o contato mole. O `dispatch`
+ * grava uma chamada por rodada.
+ */
+const ROUNDS = 4 as const;
 
 type KindId = (typeof KINDS)[number]['id'];
 
@@ -110,10 +112,8 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
     /** Os pools no contato (menos de dois: o estágio não roda). */
     private active: ActiveKind[] = [];
     private solve: string | null = null;
-    private insert: string | null = null;
-    private clear: string | null = null;
-    /** Baldes da grade. */
-    private table = 0;
+    /** A grade de pontos sobre a lista comum, com a ordem fixa dentro do balde (spec 046, R5). */
+    private readonly grid: SpatialHashGrid;
     private total = 0;
     /** Refazer a lista: só um evento marca (os slots, as contagens, um pool realocado). */
     private dirty = true;
@@ -129,6 +129,11 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
         const work = new ParticleContactWork();
         this.workContext = { core: ctx.core, resources: ctx.resources, work };
         work.use({ descriptors: () => this.descriptors() });
+        this.grid = new SpatialHashGrid(this.workContext, {
+            discriminator: 'contact_grid',
+            label: 'ParticleContactFlow.grid',
+            sort: true,
+        });
         const pools = Object.fromEntries(
             KINDS.map((k) => [
                 k.id,
@@ -179,31 +184,37 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
 
     dispatch(frame: Frame): void {
         const solve = this.solve;
-        const insert = this.insert;
-        const clear = this.clear;
-        if (this.steps === 0 || solve === null || insert === null || clear === null) return;
+        if (this.steps === 0 || solve === null) return;
+        // As rodadas do quadro (`ROUNDS`), cada uma com a sua grade.
+        this.round(frame, solve);
+        this.round(frame, solve);
+        this.round(frame, solve);
+        this.round(frame, solve);
+    }
+
+    /** Uma rodada: juntar os pools na lista comum, montar a grade sobre ela e, no último passe dela, resolver e devolver. */
+    private round(frame: Frame, solve: string): void {
         const pipelines = this.workContext.work.pipelines;
         const active = this.active;
         const total = this.total;
-        const table = this.table;
-        frame.compute('ParticleContactFlow', (pass) => {
-            for (let round = 0; round < ROUNDS; round++) {
-                pipelines.use(pass.bind, clear);
-                pass.dispatch.invocations(table, WORKGROUP_SIZE.value);
-                for (const kind of active) {
-                    pipelines.use(pass.bind, kind.gather);
-                    pass.dispatch.invocations(kind.count, WORKGROUP_SIZE.value);
-                }
-                pipelines.use(pass.bind, insert);
-                pass.dispatch.invocations(total, WORKGROUP_SIZE.value);
-                pipelines.use(pass.bind, solve);
-                pass.dispatch.invocations(total, WORKGROUP_SIZE.value);
-                for (const kind of active) {
-                    pipelines.use(pass.bind, kind.scatter);
-                    pass.dispatch.invocations(kind.count, WORKGROUP_SIZE.value);
-                }
+        frame.compute('ParticleContactFlow.gather', (pass) => {
+            for (const kind of active) {
+                pipelines.use(pass.bind, kind.gather);
+                pass.dispatch.invocations(kind.count, WORKGROUP_SIZE.value);
             }
         });
+        this.grid.record(frame, undefined, (pass) => {
+            pipelines.use(pass.bind, solve);
+            pass.dispatch.invocations(total, WORKGROUP_SIZE.value);
+            for (const kind of active) {
+                pipelines.use(pass.bind, kind.scatter);
+                pass.dispatch.invocations(kind.count, WORKGROUP_SIZE.value);
+            }
+        });
+    }
+
+    override dispose(): void {
+        this.grid.destroy();
     }
 
     private descriptors(): GPUDescriptor[] {
@@ -214,20 +225,10 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
             upload: 'never',
             count: this.capacity * perParticle,
         });
-        const words = (id: string, count: number): GPUDescriptor => ({
-            id,
-            role: 'storage-rw',
-            schema: GpuWordSchema,
-            upload: 'never',
-            count,
-        });
         return [
             list('contact_proxies', 1),
             list('contact_state', 1),
             list('contact_deltas', 2),
-            // A grade: os baldes (o dobro das partículas, potência de dois) e a lista encadeada.
-            words('contact_heads', hashTableSize(this.capacity)),
-            words('contact_next', this.capacity),
             {
                 id: 'contact_ranges',
                 role: 'uniform',
@@ -259,12 +260,8 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
             work.pipelines.release(kind.scatter);
         }
         if (this.solve !== null) work.pipelines.release(this.solve);
-        if (this.insert !== null) work.pipelines.release(this.insert);
-        if (this.clear !== null) work.pipelines.release(this.clear);
         this.active = [];
         this.solve = null;
-        this.insert = null;
-        this.clear = null;
         const pools = c.bound.slots;
         this.seen = {
             sph: pools.sph?.count,
@@ -318,7 +315,8 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
             ParticleContactRangesSchema.pack({
                 base: [bases.slice(0, 4), bases.slice(4, 8)],
                 total,
-                table_mask: hashTableSize(this.capacity) - 1,
+                // A tabela da grade de pontos para a lista comum (`SpatialHashGrid.prepare`).
+                table_mask: hashTableSize(total) - 1,
                 // A célula do dobro do maior raio: o par em contato está na célula da partícula ou numa vizinha.
                 cell_size: 2 * largest,
                 rounds: ROUNDS,
@@ -347,32 +345,20 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
                 });
             return { gather: kernel('gather'), scatter: kernel('scatter'), count: pool.count };
         });
-        const heads = this.own<StorageBufferSpec>('contact_heads');
-        const grid: [WgslResource, BindingSource][] = [
-            ...lists,
-            [R.ranges, this.own<UniformBufferSpec>('contact_ranges')],
-            [R.heads, heads],
-            [R.next, this.own<StorageBufferSpec>('contact_next')],
-        ];
-        this.insert = work.pipelines.kernel({
-            discriminator: 'contact:insert',
-            shader: particleContact,
-            entryPoint: 'particle_contact_insert_main',
-            bindings: new Map(grid),
-        });
+        // A grade sobre a lista comum, uma reconstrução por rodada.
+        this.grid.prepare(proxies, total, 2 * largest, ROUNDS);
         this.solve = work.pipelines.kernel({
             discriminator: 'contact:solve',
             shader: particleContact,
             entryPoint: 'particle_contact_solve_main',
-            bindings: new Map(grid),
+            bindings: new Map<WgslResource, BindingSource>([
+                ...lists,
+                [R.ranges, this.own<UniformBufferSpec>('contact_ranges')],
+                [R.cellStart, this.grid.cellStart],
+                [R.cellCount, this.grid.cellCount],
+                [R.cellItems, this.grid.cellItems],
+            ]),
         });
-        this.clear = work.pipelines.kernel({
-            discriminator: 'contact:clear',
-            shader: particleContact,
-            entryPoint: 'particle_contact_clear_main',
-            bindings: new Map(grid),
-        });
-        this.table = hashTableSize(this.capacity);
         this.total = total;
     }
 }

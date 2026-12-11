@@ -1,11 +1,12 @@
 /**
- * Grade hash espacial (`SpatialHashGrid`, spec 007): tamanho da tabela, preparação em duas fases (buffers e kernels
- * recriados só quando mudam, parâmetros escritos), sequência gravada e o hash/célula de referência que o WGSL usa.
+ * Grade de pontos (`SpatialHashGrid`; spec 007 e spec 046, R5): por espalhamento — tamanho da tabela, preparação em
+ * duas fases (buffers e kernels recriados só quando mudam, parâmetros escritos), sequência gravada e o hash/célula de
+ * referência que o WGSL usa — e por tabela periódica com a lista de vizinhos (a busca de vizinhança dos fluidos).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SpatialHashGrid, hashTableSize } from '../compute/SpatialHashGrid';
 import { HashGridParamsSchema } from '../compute/schemas';
-import { workHarness } from './helpers/workHarness';
+import { specName, workHarness } from './helpers/workHarness';
 import { recordingFrame } from '../../physics/__tests__/helpers/recordingFrame';
 import type { StorageBufferSpec } from '../../../scene/contracts/gpu';
 
@@ -99,5 +100,159 @@ describe('SpatialHashGrid (spec 007)', () => {
         for (const spec of [...own, level]) expect(s.core.destroy).toHaveBeenCalledWith(spec);
         expect(s.resources.bufferOf(s.work, 'g:counts')).toBeUndefined();
         expect(() => s.grid.cellStart).toThrow(/prepare/);
+    });
+});
+
+const particles: StorageBufferSpec = {
+    kind: 'buffer',
+    subkind: 'storage',
+    discriminator: 'particles',
+    byteSize: 1024 * 64,
+};
+const live: StorageBufferSpec = {
+    kind: 'buffer',
+    subkind: 'storage',
+    discriminator: 'particles:live',
+    byteSize: 128,
+};
+
+function tableSetup(gridDim: [number, number, number]) {
+    const h = workHarness();
+    const grid = new SpatialHashGrid(h.ctx, {
+        discriminator: 'ns:test',
+        label: 'NS',
+        table: {
+            maxParticles: 1024,
+            particleStrideF32: 16,
+            gridDim,
+            cellSize: 0.1,
+            origin: [-1.6, -1.6, -1.6],
+        },
+        neighbors: { max: 16 },
+    });
+    /** Nome do buffer que a C2 alocou para o descritor `name` da grade. */
+    const own = (name: string): string => specName(h.resources.bufferOf(h.work, `ns:test:${name}`));
+    return { ...h, grid, own };
+}
+
+describe('SpatialHashGrid por tabela periódica, com a lista de vizinhos (spec 046, R5)', () => {
+    const table = {
+        maxParticles: 8,
+        particleStrideF32: 16,
+        gridDim: [4, 4, 4],
+        cellSize: 1,
+        origin: [0, 0, 0],
+    } as const;
+
+    it('neighbors.max fora de [1, 128] → RangeError; a lista de vizinhos requer a tabela', () => {
+        const { ctx } = workHarness();
+        expect(
+            () => new SpatialHashGrid(ctx, { discriminator: 'x', table, neighbors: { max: 0 } }),
+        ).toThrow(RangeError);
+        expect(
+            () => new SpatialHashGrid(ctx, { discriminator: 'y', table, neighbors: { max: 129 } }),
+        ).toThrow(RangeError);
+        expect(
+            () => new SpatialHashGrid(ctx, { discriminator: 'z', neighbors: { max: 16 } }),
+        ).toThrow(/table/);
+    });
+
+    it('a função da célula certa em cada chamada: prepare é do espalhamento, prepareParticles da tabela', () => {
+        const s = tableSetup([16, 16, 16]);
+        expect(() => s.grid.prepare(particles, 10, 1)).toThrow(/prepareParticles/);
+        const h = setup();
+        expect(() => {
+            h.grid.prepareParticles(particles, live);
+        }).toThrow(/prepare/);
+        expect(() => h.grid.tableView).toThrow(/tabela/);
+    });
+
+    it('sequência: contagem, soma de prefixos das células, espalhamento, ordenação, posições e busca num passe', () => {
+        const { grid } = tableSetup([64, 64, 64]);
+        const rec = recordingFrame();
+        grid.prepareParticles(particles, live);
+        grid.record(rec.frame, 100);
+        expect(rec.passes.map((p) => [p.label, p.dispatches[0]])).toEqual([
+            // As 64³ células da grade e a extra das partículas fora dela.
+            ['NS.count', [100, 64]],
+            ['NS.scan.scan_local', [262_145, 256]],
+            ['NS.scan.scan_local', [1025, 256]],
+            ['NS.scan.scan_top', [1]],
+            ['NS.scan.scan_combine', [1025, 256]],
+            ['NS.scan.scan_combine', [262_145, 256]],
+            ['NS.scatter', [100, 64]],
+            ['NS.sort', [262_145, 64]],
+            ['NS.gather', [100, 64]],
+            ['NS.neighbors', [100, 64]],
+        ]);
+        // contagens → inícios (a soma roda no lugar nos inícios) e inícios → cursores.
+        expect(rec.copies).toBe(2);
+    });
+
+    it('zera contagens no fluxo de comandos a cada reconstrução', () => {
+        const { grid, own } = tableSetup([16, 16, 16]);
+        const rec = recordingFrame();
+        grid.prepareParticles(particles, live, 2);
+        grid.record(rec.frame, 10);
+        grid.record(rec.frame, 10);
+        const once = ['counts', 'ncount', 'order'].map((n) => `clear:${own(n)}@0`);
+        expect(rec.sequence.filter((s) => s.startsWith('clear:'))).toEqual([...once, ...once]);
+    });
+
+    it('contagem 0 não grava nada; gravar sem prepareParticles → erro; a gravação não cria objetos de GPU', () => {
+        const { grid, core } = tableSetup([16, 16, 16]);
+        const empty = recordingFrame();
+        grid.record(empty.frame, 0);
+        expect(empty.passes).toHaveLength(0);
+        expect(() => {
+            grid.record(recordingFrame().frame, 10);
+        }).toThrow(/prepareParticles/);
+        grid.prepareParticles(particles, live, 3);
+        const created = vi.mocked(core.create).mock.calls.length;
+        const rec = recordingFrame();
+        for (let i = 0; i < 3; i++) grid.record(rec.frame, 10);
+        expect(vi.mocked(core.create).mock.calls.length).toBe(created);
+    });
+
+    it('prepareParticles com outro buffer de partículas refaz os kernels; com o mesmo, nada', () => {
+        const { grid, core } = tableSetup([16, 16, 16]);
+        grid.prepareParticles(particles, live);
+        const before = vi.mocked(core.destroy).mock.calls.length;
+        grid.prepareParticles(particles, live);
+        expect(vi.mocked(core.destroy).mock.calls.length).toBe(before);
+        grid.prepareParticles({ ...particles, discriminator: 'particles2' }, live);
+        const destroyed = vi.mocked(core.destroy).mock.calls.map((c) => specName(c[0]));
+        expect(destroyed.filter((d) => d.endsWith('_pipeline')).sort()).toEqual([
+            'ns:test:count_pipeline',
+            'ns:test:gather_pipeline',
+            'ns:test:neighbors_pipeline',
+            'ns:test:scatter_pipeline',
+            'ns:test:sort_pipeline',
+        ]);
+    });
+
+    it('a tabela dobra o domínio em 80 células por eixo; a vista dá a grade para quem consulta um ponto', () => {
+        const { grid } = tableSetup([200, 40, 200]);
+        const view = grid.tableView;
+        expect(view.gridDim).toEqual([200, 40, 200]);
+        expect(view.tableDim).toEqual([80, 40, 80]);
+        expect(view.cellStart.byteSize).toBeGreaterThanOrEqual((80 * 40 * 80 + 1) * 4);
+        expect(view.sortedParticles).toBe(grid.cellItems);
+        expect(grid.particleCapacity).toBe(1024);
+        expect(grid.neighborList.byteSize).toBe(1024 * 16 * 4);
+    });
+
+    it('os buffers da grade e os da soma de prefixos são do trabalho: dispose os solta e a C2 os libera', () => {
+        const { grid, core, own, world, work } = tableSetup([64, 64, 64]);
+        grid.prepareParticles(particles, live);
+        grid.record(recordingFrame().frame, 100);
+        const cellStart = own('starts');
+        const nlist = own('nlist');
+        grid.dispose();
+        world.remove(work);
+        const destroyed = vi.mocked(core.destroy).mock.calls.map((c) => specName(c[0]));
+        expect(destroyed.filter((d) => d.startsWith('ns:test:scan:scan_level:'))).toHaveLength(2);
+        expect(destroyed).toContain(cellStart);
+        expect(destroyed).toContain(nlist);
     });
 });

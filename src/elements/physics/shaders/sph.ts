@@ -83,7 +83,7 @@ export const sphResources = Object.freeze({
     }),
     neighborList: privateStorage('neighbor_list', 'read', u32s),
     neighborCount: privateStorage('neighbor_count', 'read', u32s),
-    /** A ordem por célula da busca (`NeighborSearchPipeline.neighborOrder`): no posto, a partícula + 1. */
+    /** A ordem por célula da busca (`SpatialHashGrid.neighborOrder`): no posto, a partícula + 1. */
     neighborOrder: privateStorage('neighbor_order', 'read', u32s),
     normal: slotStorage('sph_normal', 'read_write', 'normals'),
     normalRead: slotStorage('sph_normal', 'read', 'normals'),

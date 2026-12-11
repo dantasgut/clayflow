@@ -3,10 +3,10 @@
 // (`contact_proxies`: o centro e o raio; `contact_state`: a velocidade e o inverso da massa), monta uma grade sobre ela e
 // resolve os pares de solvers diferentes que se sobrepõem — cada partícula sai da sobreposição e perde a velocidade
 // de aproximação na proporção do inverso da massa dela (o par conserva o momento) —, e devolve o resultado a cada pool.
-// As passadas: juntar (por pool), pôr na grade e resolver (a lista inteira), devolver (por pool).
-// A grade é uma tabela de baldes por célula com lista encadeada: `contact_heads[balde]` guarda a última partícula posta
-// (mais um; 0 = vazio) e `contact_next[i]` a anterior — montada numa passada só, sem ordenar. A ordem dentro do balde
-// depende das threads, e a soma dos pares também (a diferença fica no último bit).
+// As passadas: juntar (por pool), montar a grade sobre a lista comum, resolver (a lista inteira), devolver (por pool).
+// A grade é a grade de pontos do motor (`SpatialHashGrid`, por espalhamento, com a ordem por índice dentro do balde —
+// spec 046, R5): `contact_cell_start[balde]` e `contact_cell_count[balde]` dão a faixa do balde em
+// `contact_cell_items`. Os pares de cada partícula são somados sempre na mesma ordem: o resultado é determinístico.
 // Requer: structs ParticleContactKind, ParticleContactRanges; spatial_hash; pool_live; time.
 
 // Partículas percorridas por balde, no máximo (um balde tem as de várias células; acima disso o contato é ignorado).
@@ -42,17 +42,6 @@ fn particle_contact_gather_main(@builtin(global_invocation_id) gid3: vec3u, @bui
     contact_state[o] = vec4f(contact_pool[v], contact_pool[v + 1u], contact_pool[v + 2u], inv_mass);
 }
 
-// Pôr na grade: a partícula `i` entra na frente da lista do balde da célula dela.
-@compute @workgroup_size(WORKGROUP_SIZE)
-fn particle_contact_insert_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    let i = contact_linear(gid3, nwg);
-    if (i >= contact_ranges.total) { return; }
-    let p = contact_proxies[i];
-    if (p.w < 0.0) { return; }
-    let bucket = sh_hash(sh_cell(p.xyz, contact_ranges.cell_size), contact_ranges.table_mask);
-    contact_next[i] = atomicExchange(&contact_heads[bucket], i + 1u);
-}
-
 // O pool da partícula `i` da lista comum: quantos inícios de pool ficam antes dela.
 fn contact_kind_of(i: u32) -> u32 {
     var kind = 0u;
@@ -83,10 +72,11 @@ fn particle_contact_solve_main(@builtin(global_invocation_id) gid3: vec3u, @buil
         for (var y = -1; y <= 1; y++) {
             for (var x = -1; x <= 1; x++) {
                 let cell = home + vec3i(x, y, z);
-                var link = atomicLoad(&contact_heads[sh_hash(cell, contact_ranges.table_mask)]);
-                for (var k = 0u; k < CONTACT_BUCKET_WALK && link != 0u; k++) {
-                    let j = link - 1u;
-                    link = contact_next[j];
+                let bucket = sh_hash(cell, contact_ranges.table_mask);
+                let start = contact_cell_start[bucket];
+                let count = min(contact_cell_count[bucket], CONTACT_BUCKET_WALK);
+                for (var k = 0u; k < count; k++) {
+                    let j = contact_cell_items[start + k];
                     if (j == i) { continue; }
                     let pj = contact_proxies[j];
                     // O balde é de várias células: só as partículas da célula consultada.
@@ -109,14 +99,6 @@ fn particle_contact_solve_main(@builtin(global_invocation_id) gid3: vec3u, @buil
     if (pairs == 0.0) { return; }
     contact_deltas[2u * i] = vec4f(dx / pairs, 1.0);
     contact_deltas[2u * i + 1u] = vec4f(dv / pairs, 0.0);
-}
-
-// Esvaziar a grade, entre as rodadas do contato.
-@compute @workgroup_size(WORKGROUP_SIZE)
-fn particle_contact_clear_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    let b = contact_linear(gid3, nwg);
-    if (b > contact_ranges.table_mask) { return; }
-    atomicStore(&contact_heads[b], 0u);
 }
 
 // Devolver: a correção da partícula `i` do pool, na posição e na velocidade dela. No solver de grade (MPM,

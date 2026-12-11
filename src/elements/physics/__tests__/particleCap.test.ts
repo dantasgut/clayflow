@@ -7,10 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { SPHFlow } from '../flows/SPHFlow';
 import { PBFFlow } from '../flows/PBFFlow';
 import { FluidBody } from '../bodies/FluidBody';
-import {
-    NEIGHBOR_SEARCH_BASE_PARTICLES,
-    NeighborSearchPipeline,
-} from '../../gpu/NeighborSearchPipeline';
+import { NEIGHBOR_SEARCH_BASE_PARTICLES, SpatialHashGrid } from '../../gpu/compute/SpatialHashGrid';
 import { solverScene } from './helpers/solverScene';
 
 const BASE = NEIGHBOR_SEARCH_BASE_PARTICLES;
@@ -33,7 +30,7 @@ async function scene(algorithm: 'SPH' | 'PBF', count: number) {
 describe('teto de partículas (spec 008; E4)', () => {
     it('a capacidade da busca: a base, dobrando até caber, até o teto do adaptador', () => {
         const of = (count: number, limit?: number): number =>
-            NeighborSearchPipeline.capacityFor('X', count, 128, limit);
+            SpatialHashGrid.neighborCapacityFor('X', count, 128, limit);
         expect(of(1)).toBe(BASE);
         expect(of(BASE)).toBe(BASE);
         expect(of(BASE + 1)).toBe(2 * BASE);

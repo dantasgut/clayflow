@@ -32,9 +32,9 @@ describe('PBFFlow — avanço governado pelo Time (slots)', () => {
         expect(countPasses(passes, 'PBFFlow.density_lambda')).toBe(12);
         const order = passes
             .map((p) => p.label)
-            .filter((l) => l === 'NS.find' || l === 'PBFFlow.predict');
+            .filter((l) => l === 'NS.neighbors' || l === 'PBFFlow.predict');
         expect(order).toEqual(
-            Array.from({ length: 4 }, () => ['NS.find', 'PBFFlow.predict']).flat(),
+            Array.from({ length: 4 }, () => ['NS.neighbors', 'PBFFlow.predict']).flat(),
         );
         const xsph = passes.filter((p) => p.label === 'PBFFlow.xsph');
         // Grupos por frequência (spec 031): `frame` (o relógio), `stage` (pool, vizinhança) e `draw` (parâmetros, único

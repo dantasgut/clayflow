@@ -44,7 +44,7 @@ export const ParticleContactRangesSchema = new StructSchema(
         base: fieldArray(FieldType.vec4u, PARTICLE_CONTACT_KINDS / 4),
         /** Partículas na lista. */
         total: FieldType.u32,
-        /** Baldes da grade menos um (a tabela é potência de dois). */
+        /** Baldes da grade menos um (a tabela da grade de pontos, potência de dois). */
         table_mask: FieldType.u32,
         /** O lado da célula da grade (m): o dobro do maior raio de contato. */
         cell_size: FieldType.f32,
@@ -103,10 +103,12 @@ export const particleContactResources = Object.freeze({
     state: priv('contact_state', 'read_write', vec4s),
     /** A correção de posição (com a marca de contato em `w`) e a de velocidade, dois `vec4f` por partícula. */
     deltas: priv('contact_deltas', 'read_write', vec4s),
-    /** A grade sobre a lista comum: a última partícula posta em cada balde (mais um; 0 = vazio). */
-    heads: priv('contact_heads', 'read_write', { wgsl: 'atomic<u32>', array: true }),
-    /** A partícula anterior no balde de cada partícula (mais um; 0 = fim). */
-    next: priv('contact_next', 'read_write', words),
+    /** A grade sobre a lista comum (`SpatialHashGrid`): o início de cada balde nos itens. */
+    cellStart: priv('contact_cell_start', 'read', words),
+    /** As partículas de cada balde. */
+    cellCount: priv('contact_cell_count', 'read', words),
+    /** Os índices das partículas da lista comum, agrupados por balde e em ordem dentro dele. */
+    cellItems: priv('contact_cell_items', 'read', words),
 });
 const R = particleContactResources;
 
@@ -127,8 +129,9 @@ export const particleContact = wgslModule({
         R.proxies,
         R.state,
         R.deltas,
-        R.heads,
-        R.next,
+        R.cellStart,
+        R.cellCount,
+        R.cellItems,
     ],
     structs: [ParticleContactKindSchema, ParticleContactRangesSchema],
 });

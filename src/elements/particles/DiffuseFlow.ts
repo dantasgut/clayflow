@@ -36,7 +36,7 @@ import type { EntityId } from '../../scene/world/EntityId';
 import { PerStepUniforms } from '../gpu/compute/PerStepUniforms';
 import { PrefixSum } from '../gpu/compute/PrefixSum';
 import { wordBuffer } from '../gpu/compute/schemas';
-import { NeighborSearchPipeline } from '../gpu/NeighborSearchPipeline';
+import { SpatialHashGrid } from '../gpu/compute/SpatialHashGrid';
 import { neighborResources } from '../gpu/shaders/neighborSearch';
 import { PointCloudGeometry } from '../geometry/PointCloudGeometry';
 import { LCPSchema } from '../physics/bodies/schemas/LCPSchema';
@@ -92,7 +92,7 @@ const SPAWN_ENTRIES = ['normals', 'potential', 'spawn', 'head'] as const;
 interface DiffuseState {
     readonly id: EntityId;
     readonly params: PerStepUniforms;
-    readonly search: NeighborSearchPipeline;
+    readonly search: SpatialHashGrid;
     readonly scan: PrefixSum;
     /** Os buffers próprios da entidade no trabalho (normais, contagens, posições, estado). */
     readonly part: WorkPart;
@@ -250,7 +250,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                     else pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
                 });
             };
-            st.search.rebuild(frame, st.fluidCount);
+            st.search.record(frame, st.fluidCount);
             run('DiffuseFlow.normals', normals!, 0, st.fluidCount);
             run('DiffuseFlow.potential', potential!, 0, st.fluidCount);
             st.scan.record(frame, { src: st.counts, dst: st.offsets, count: st.fluidCount });
@@ -312,7 +312,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             const schema = diffuse.source.particleSchema;
             // A busca e os buffers por partícula do tamanho do pool do fluido (dobrando a partir da base), até o que o
             // adaptador comporta: o estado é refeito quando muda.
-            const capacity = NeighborSearchPipeline.capacityFor(
+            const capacity = SpatialHashGrid.neighborCapacityFor(
                 'DiffuseFlow',
                 this.resources.poolCount(schema.name),
                 MAX_NEIGHBORS,
@@ -339,16 +339,16 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 st = this.createState(id, schema.stride / 4, grid, gridKey, capacity);
                 this.states.set(id, st);
             }
-            st.search.prepare(pool, live, 1);
+            st.search.prepareParticles(pool, live, 1);
             st.scan.prepare(st.offsets, 1);
             st.pool = pool;
-            const g = st.search.grid!;
+            const g = st.search.tableView;
             const shared: [WgslResource, BindingSource][] = [
                 [R.params, st.params.source()],
                 [R.fluid, pool],
                 [R.fluidLive, live],
-                [R.neighborList, st.search.neighborList!],
-                [R.neighborCount, st.search.neighborCount!],
+                [R.neighborList, st.search.neighborList],
+                [R.neighborCount, st.search.neighborCount],
                 [R.normals, st.normals],
                 [R.counts, st.counts],
                 [R.offsets, st.offsets],
@@ -407,16 +407,18 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         this.work.work.use(part);
         const storage = (name: string): StorageBufferSpec =>
             this.resources.bufferOf(this.work.work, own(name)) as StorageBufferSpec;
-        const search = new NeighborSearchPipeline(this.work, {
-            discriminator: `diffuse:${id}:${gridKey}`,
-            maxParticles: capacity,
-            maxNeighbors: MAX_NEIGHBORS,
-            particleStrideF32: strideF32,
-            cellSize: grid.cellSize,
-            gridDim: grid.gridDim,
-            origin: grid.origin,
+        const search = new SpatialHashGrid(this.work, {
+            discriminator: `ns:diffuse:${id}:${gridKey}`,
+            label: 'NS',
+            table: {
+                maxParticles: capacity,
+                particleStrideF32: strideF32,
+                cellSize: grid.cellSize,
+                gridDim: grid.gridDim,
+                origin: grid.origin,
+            },
+            neighbors: { max: MAX_NEIGHBORS },
         });
-        search.allocate();
         const params = new PerStepUniforms(this.work, {
             id: `diffuse_params:${id}:${gridKey}`,
             schema: DiffuseParamsSchema,
@@ -475,12 +477,12 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             if (entry === undefined) continue;
             const count = Math.min(
                 this.resources.poolCount(entry.get(DiffuseParticles).source.particleSchema.name),
-                st.search.capacity,
+                st.search.particleCapacity,
             );
             // O pool cresceu além da busca: o estado é refeito do tamanho novo.
             if (
                 this.resources.poolCount(entry.get(DiffuseParticles).source.particleSchema.name)
-                > st.search.capacity
+                > st.search.particleCapacity
             )
                 this.dirty = true;
             if (count !== st.fluidCount) this.paramsDirty = true;
@@ -512,7 +514,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             const d = entry.get(DiffuseParticles);
             const schema = d.source.particleSchema;
             if (st.params.reserve(1 + steps)) this.dirty = true;
-            const grid = st.search.grid!;
+            const grid = st.search.tableView;
             const data = d.data;
             const s = physics.particleSpacing;
             const base = {
@@ -521,7 +523,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 pos_offset: schema.offsetOf('pos') / 4,
                 vel_offset: schema.offsetOf('vel') / 4,
                 max_neighbors: MAX_NEIGHBORS,
-                list_stride: st.search.capacity,
+                list_stride: st.search.particleCapacity,
                 capacity: data.maxParticles,
                 grid_x: grid.tableDim[0],
                 grid_y: grid.tableDim[1],

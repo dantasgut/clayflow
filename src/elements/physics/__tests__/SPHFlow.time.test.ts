@@ -32,12 +32,12 @@ describe('SPHFlow — avanço governado pelo Time (slots)', () => {
         const { step } = await setup(2);
         const passes = step(2 / 60);
         expect(countPasses(passes, 'SPHFlow.density')).toBe(4);
-        expect(countPasses(passes, 'NS.find')).toBe(4);
+        expect(countPasses(passes, 'NS.neighbors')).toBe(4);
         const order = passes
             .map((p) => p.label)
-            .filter((l) => l === 'NS.find' || l === 'SPHFlow.density');
+            .filter((l) => l === 'NS.neighbors' || l === 'SPHFlow.density');
         expect(order).toEqual(
-            Array.from({ length: 4 }, () => ['NS.find', 'SPHFlow.density']).flat(),
+            Array.from({ length: 4 }, () => ['NS.neighbors', 'SPHFlow.density']).flat(),
         );
         const integrate = passes.filter((p) => p.label === 'SPHFlow.integrate');
         // Grupos por frequência (spec 031): `frame` (o relógio), `stage` (pool, vizinhança) e `draw` (parâmetros, único
@@ -93,7 +93,7 @@ describe('SPHFlow — avanço governado pelo Time (slots)', () => {
         s.scene.time.pausePhysics();
         expect(s.step(1 / 60)).toHaveLength(0);
         s.scene.time.resumePhysics();
-        expect(countPasses(s.step(4 / 60), 'NS.find')).toBe(4);
+        expect(countPasses(s.step(4 / 60), 'NS.neighbors')).toBe(4);
         expect(s.createdWhileRecording()).toBe(0);
     });
 

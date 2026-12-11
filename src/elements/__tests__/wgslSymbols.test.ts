@@ -16,6 +16,10 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), '../..');
  * ponto de extensão com pronto e adaptador em arquivos distintos (spec 009).
  */
 const ALLOWED: Readonly<Record<string, string>> = {
+    grid_item_count:
+        'função da célula da grade de pontos (spec 046): o espalhamento ou a tabela periódica — cada kernel da grade é montado com uma das duas, nunca as duas',
+    grid_bucket: 'função da célula da grade de pontos (spec 046): idem `grid_item_count`',
+    grid_sort_cells: 'função da célula da grade de pontos (spec 046): idem `grid_item_count`',
     vs_main: 'entrada de vértice de cada pipeline de render',
     fs_main: 'entrada de fragmento de cada pipeline de render',
     fs_motion:

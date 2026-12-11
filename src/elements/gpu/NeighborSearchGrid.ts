@@ -27,7 +27,7 @@ export interface NeighborSearchGridData {
 /**
  * Grid uniforme de spatial hashing — particiona o espaço em células de
  * lado `cellSize` para acelerar neighbor search SPH/PBF (O(N) vs. O(N²)).
- * Compartilhado entre `NeighborSearchPipeline` e os flows fluido.
+ * Compartilhado entre a grade de pontos (`SpatialHashGrid`) e os flows de fluido.
  */
 export class NeighborSearchGrid extends Entity<NeighborSearchGridData> implements Resource {
     /** StructSchema do NeighborSearchGrid (cellSize + gridDim + origin + cellCount). */

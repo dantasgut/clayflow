@@ -26,10 +26,7 @@ import {
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
 import { Time } from '../../../scene/time/Time';
-import {
-    NEIGHBOR_SEARCH_BASE_PARTICLES,
-    NeighborSearchPipeline,
-} from '../../gpu/NeighborSearchPipeline';
+import { NEIGHBOR_SEARCH_BASE_PARTICLES, SpatialHashGrid } from '../../gpu/compute/SpatialHashGrid';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
@@ -125,7 +122,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
     private cohesionOn = false;
     /** Materiais já avisados de coesão/adesão grampeadas. */
     private readonly warnedClamp = new WeakSet<ParticlePhysics>();
-    private neighborSearch: NeighborSearchPipeline;
+    private neighborSearch: SpatialHashGrid;
     /** Grade com que a vizinhança foi criada. */
     private neighborKey: string;
     /** Geração da busca de vizinhança (discriminador próprio a cada recriação). */
@@ -286,7 +283,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         for (let i = 0; i < this.iterations; i++) {
             const offset = [this.params.offset(i)];
             // A vizinhança acompanha cada iteração (as posições mudam entre elas).
-            this.neighborSearch.rebuild(frame, count, (pass) => {
+            this.neighborSearch.record(frame, count, (pass) => {
                 run(pass, boundary, offset, 'SPHFlow.boundary');
                 run(pass, density, offset, 'SPHFlow.density');
                 if (this.cohesionOn) run(pass, normals, offset, 'SPHFlow.normals');
@@ -308,28 +305,29 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
     private createNeighborSearch(
         grid: ReturnType<ParticlePhysics['gridFor']>,
         capacity: number,
-    ): NeighborSearchPipeline {
-        const ns = new NeighborSearchPipeline(this.work, {
+    ): SpatialHashGrid {
+        const ns = new SpatialHashGrid(this.work, {
             // Uma geração por grade: a busca recriada (a física mudou) não pode repetir as specs da anterior — a C1
             // devolveria os bind groups antigos, ligados aos buffers destruídos.
-            discriminator: `sph:gen${this.neighborGeneration++}`,
-            maxParticles: capacity,
-            maxNeighbors: this.maxNeighbors,
-            particleStrideF32: SPHSchema.stride / 4,
-            cellSize: grid.cellSize,
-            gridDim: grid.gridDim,
-            origin: grid.origin,
-            byRank: true,
+            discriminator: `ns:sph:gen${this.neighborGeneration++}`,
+            label: 'NS',
+            table: {
+                maxParticles: capacity,
+                particleStrideF32: SPHSchema.stride / 4,
+                cellSize: grid.cellSize,
+                gridDim: grid.gridDim,
+                origin: grid.origin,
+            },
+            neighbors: { max: this.maxNeighbors, byRank: true },
         });
-        ns.allocate();
         return ns;
     }
 
     private neighborSources(): Map<WgslResource, BindingSource> {
         return new Map<WgslResource, BindingSource>([
-            [sphResources.neighborList, this.neighborSearch.neighborList!],
-            [sphResources.neighborCount, this.neighborSearch.neighborCount!],
-            [sphResources.neighborOrder, this.neighborSearch.neighborOrder!],
+            [sphResources.neighborList, this.neighborSearch.neighborList],
+            [sphResources.neighborCount, this.neighborSearch.neighborCount],
+            [sphResources.neighborOrder, this.neighborSearch.neighborOrder],
         ]);
     }
 
@@ -362,7 +360,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             ?? ParticlePhysics.defaults;
         const grid = gridOf(physics);
         // A busca do tamanho do pool (dobrando a partir da base), até o que o adaptador comporta: refeita quando muda.
-        const capacity = NeighborSearchPipeline.capacityFor(
+        const capacity = SpatialHashGrid.neighborCapacityFor(
             'SPHFlow',
             bound.slots.bodies.count,
             this.maxNeighbors,
@@ -382,7 +380,11 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         this.cohesionOn = surface.cohesion > 0;
         // As regiões de todas as iterações que um quadro pode ter (o teto de passos do relógio).
         const iterations = this.seenSteps * this.substeps;
-        this.neighborSearch.prepare(bound.slots.bodies.buffer, bound.slots.bodies.live, iterations);
+        this.neighborSearch.prepareParticles(
+            bound.slots.bodies.buffer,
+            bound.slots.bodies.live,
+            iterations,
+        );
         // Uma região por iteração (a C2 realoca e religa o fornecedor do trabalho quando cresce).
         this.params.reserve(iterations);
         const accel = (
@@ -412,7 +414,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                 collision_radius: physics.particleSpacing / 2,
                 particle_count: count,
                 max_neighbors: this.maxNeighbors,
-                neighbor_stride: this.neighborSearch.capacity,
+                neighbor_stride: this.neighborSearch.particleCapacity,
                 restitution: physics.restitution,
                 wet_neighbors: physics.contactAngle < 90 ? ParticlePhysics.WET_NEIGHBORS : 0,
                 wet_pinning: pinning,

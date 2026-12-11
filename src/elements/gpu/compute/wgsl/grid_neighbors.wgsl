@@ -1,8 +1,13 @@
-// portado de legacy/elements/physics/gpu/wgsl/kernels/ns_find.wgsl.ts
-// Posições na ordem de `sorted_particles` (escritas por `ns_sort_cells`): leitura contígua dos candidatos.
+// Grade de pontos por tabela (spec 046, R5), etapa opcional: a lista de vizinhos de cada partícula (os que estão a menos
+// de uma célula). Posições na ordem de `sorted_particles` (escritas por `grid_gather`): leitura contígua dos candidatos.
+//
+// Orçamento: cada partícula examina até `GRID_NEIGHBOR_CANDIDATES` candidatos no total; a vizinhança mais cheia que
+// isso (fluido muito comprimido) fica com os primeiros na ordem fixa das células.
+
+const GRID_NEIGHBOR_CANDIDATES: u32 = 4096u;
 
 @compute @workgroup_size(WORKGROUP_SIZE)
-fn ns_find_main(
+fn grid_neighbors_main(
     @builtin(global_invocation_id) gid3: vec3u,
     @builtin(num_workgroups) nwg: vec3u,
 ) {
@@ -39,9 +44,10 @@ fn ns_find_main(
     let iz0 = i32(floor((pz - origin.z) / cell_size));
 
     var nb_count: u32 = 0u;
+    var scanned: u32 = 0u;
     // Lista intercalada: o vizinho k de i em k * list_stride + i (contíguo entre threads vizinhas).
     let list_stride = ns_params.list_stride;
-    // Cada célula já vem ordenada por índice (`ns_sort_cells`) e as células são percorridas numa ordem fixa: a lista
+    // Cada célula já vem ordenada por índice (`grid_sort`) e as células são percorridas numa ordem fixa: a lista
     // sai determinística gravada direto, sem vetor local nem ordenação por partícula.
 
     // Stencil 3×3×3 em 9 faixas: as 3 células vizinhas em x são contíguas na ordem por célula (mesma ordem de visita
@@ -68,6 +74,8 @@ fn ns_find_main(
                 let start = cell_start[a];
                 let end = cell_start[a + n - 1u] + cell_count_buf[a + n - 1u];
                 for (var k: u32 = start; k < end; k++) {
+                    if (scanned >= GRID_NEIGHBOR_CANDIDATES) { break; }
+                    scanned++;
                     let j = sorted_particles[k];
                     if (j == i) { continue; }
                     let q = sorted_positions[k].xyz - vec3f(px, py, pz);

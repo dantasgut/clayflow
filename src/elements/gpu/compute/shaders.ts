@@ -31,8 +31,10 @@ import compactCountGpuSource from './wgsl/compact_count_gpu.wgsl?raw';
 import reduceCountSource from './wgsl/reduce_count.wgsl?raw';
 import reduceCountGpuSource from './wgsl/reduce_count_gpu.wgsl?raw';
 import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
-import shCountSource from './wgsl/sh_count.wgsl?raw';
-import shScatterSource from './wgsl/sh_scatter.wgsl?raw';
+import gridCountSource from './wgsl/grid_count.wgsl?raw';
+import gridScatterSource from './wgsl/grid_scatter.wgsl?raw';
+import gridSortSource from './wgsl/grid_sort.wgsl?raw';
+import gridCellsHashSource from './wgsl/grid_cells_hash.wgsl?raw';
 import { hashAddress, noise, positionBlock } from '../shaders/math';
 import {
     AtomicAllocCounterSchema,
@@ -242,6 +244,10 @@ export const hashGridResources = Object.freeze({
     counts: stageBuffer('counts', 'read_write', atomicU32s),
     cursors: stageBuffer('cursors', 'read_write', atomicU32s),
     cellItems: stageBuffer('cell_items', 'read_write', u32s),
+    /** O início de cada célula (a soma de prefixos das contagens), para a ordenação. */
+    starts: stageBuffer('cell_start', 'read', u32s),
+    /** As contagens por célula lidas como `u32`, para a ordenação. */
+    countsRead: stageBuffer('cell_count_buf', 'read', u32s),
 });
 
 /** Alocação atômica numa lista compactada, com contagem do excedente (`AtomicAllocCounter`). */
@@ -524,32 +530,49 @@ export const spatialHash = wgslModule({
     structs: [HashGridParamsSchema],
 });
 
-/** Grade hash: contagem dos itens por balde. */
-export const shCount = wgslModule({
-    name: 'sh_count',
-    source: shCountSource,
-    requires: [
-        spatialHash,
-        WORKGROUP_SIZE.module,
-        hashGridResources.grid,
-        hashGridResources.items,
-        hashGridResources.counts,
-    ],
+/**
+ * Os três kernels da grade de pontos (spec 046, R5) para uma função de célula: a contagem por célula, o espalhamento
+ * dos índices e a ordenação por índice dentro da célula (opcional, para quem precisa de ordem determinística). `cells`
+ * é o módulo que dá `grid_item_count`, `grid_bucket` e `grid_sort_cells` — o espalhamento (`gridCellsHash`) ou a
+ * tabela periódica (`gridCellsTable`, de `shaders/neighborSearch`).
+ */
+export function gridKernels(
+    variant: string,
+    cells: WgslModule,
+): {
+    readonly count: WgslModule;
+    readonly scatter: WgslModule;
+    readonly sort: WgslModule;
+} {
+    const G = hashGridResources;
+    return {
+        count: wgslModule({
+            name: `grid_count_${variant}`,
+            source: gridCountSource,
+            requires: [NONE.module, WORKGROUP_SIZE.module, cells, G.counts],
+        }),
+        scatter: wgslModule({
+            name: `grid_scatter_${variant}`,
+            source: gridScatterSource,
+            requires: [NONE.module, WORKGROUP_SIZE.module, cells, G.cursors, G.cellItems],
+        }),
+        sort: wgslModule({
+            name: `grid_sort_${variant}`,
+            source: gridSortSource,
+            requires: [WORKGROUP_SIZE.module, cells, G.starts, G.countsRead, G.cellItems],
+        }),
+    };
+}
+
+/** A função da célula por espalhamento: itens `array<vec4f>` (ou dois por item, com blocos), sem volume fixo. */
+const gridCellsHash = wgslModule({
+    name: 'grid_cells_hash',
+    source: gridCellsHashSource,
+    requires: [NONE.module, spatialHash, hashGridResources.grid, hashGridResources.items],
 });
 
-/** Grade hash: espalhamento dos índices nos baldes. */
-export const shScatter = wgslModule({
-    name: 'sh_scatter',
-    source: shScatterSource,
-    requires: [
-        spatialHash,
-        WORKGROUP_SIZE.module,
-        hashGridResources.grid,
-        hashGridResources.items,
-        hashGridResources.cursors,
-        hashGridResources.cellItems,
-    ],
-});
+/** Os kernels da grade por espalhamento. */
+export const hashGridKernels = gridKernels('hash', gridCellsHash);
 
 /** Recursos da conversão contagem → argumentos. */
 export const countToArgsResources = Object.freeze({
