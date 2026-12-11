@@ -19,6 +19,11 @@ import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
 import { Time } from '../../../scene/time/Time';
 import { SpatialHashGrid, hashTableSize } from '../../gpu/compute/SpatialHashGrid';
+import { ParticleBody } from '../bodies/ParticleBody';
+import { MaterialTable } from '../material/MaterialTable';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { FluidMaterialRowSchema } from '../material/schemas';
+import { fluidMaterialRows } from '../material/shaders';
 import { SoftBody } from '../bodies/SoftBody';
 import {
     FEMSchema,
@@ -114,6 +119,9 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
     private solve: string | null = null;
     /** A grade de pontos sobre a lista comum, com a ordem fixa dentro do balde (spec 046, R5). */
     private readonly grid: SpatialHashGrid;
+    /** A massa das partículas de fluido pelo material do corpo de cada uma (spec 045). */
+    private readonly materials: MaterialTable;
+    private readonly offs: readonly (() => void)[];
     private total = 0;
     /** Refazer a lista: só um evento marca (os slots, as contagens, um pool realocado). */
     private dirty = true;
@@ -129,6 +137,10 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
         const work = new ParticleContactWork();
         this.workContext = { core: ctx.core, resources: ctx.resources, work };
         work.use({ descriptors: () => this.descriptors() });
+        this.materials = new MaterialTable(this.workContext, {
+            discriminator: 'contact_materials',
+            schema: FluidMaterialRowSchema,
+        });
         this.grid = new SpatialHashGrid(this.workContext, {
             discriminator: 'contact_grid',
             label: 'ParticleContactFlow.grid',
@@ -151,6 +163,19 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
                 this.dirty = true;
             },
         };
+        // Um corpo ou um material que entra, sai ou muda: a tabela por corpo é refeita (spec 045).
+        const concerns = (r: unknown): boolean =>
+            r instanceof ParticleBody
+            || r instanceof MechanicalMaterial
+            || r instanceof ParticlePhysics;
+        this.offs = [
+            ctx.events.on('resourcesChanged', (e) => {
+                if (e.added.some(concerns) || e.removed.some(concerns)) this.dirty = true;
+            }),
+            ctx.events.on('resourceReady', (e) => {
+                if (concerns(e.payload.resource)) this.dirty = true;
+            }),
+        ];
         this.transitions = {
             '*': {
                 slotsResolved: mark,
@@ -214,6 +239,7 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
     }
 
     override dispose(): void {
+        for (const off of this.offs) off();
         this.grid.destroy();
     }
 
@@ -301,7 +327,9 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
                     count: pool.count,
                     base,
                     radius,
-                    inv_mass: k.soft ? -1 : 1 / physics.particleMass,
+                    // O corpo mole guarda o inverso da massa na partícula; os demais, pelo material do corpo.
+                    inv_mass: k.soft ? -1 : 0,
+                    body_at: k.schema.offsetOf('block') / 4 + 3,
                     // O corpo mole guarda o raio de contato de cada partícula em `pred.w` (`SoftBody`).
                     radius_at: k.soft ? k.schema.offsetOf('pred') / 4 + 3 : NONE.value,
                     by_velocity: k.grid ? 1 : 0,
@@ -322,6 +350,13 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
                 rounds: ROUNDS,
             }),
         );
+        // A massa das partículas de fluido pelo material do corpo de cada uma (spec 045): a tabela por corpo dos pools
+        // que não guardam a massa na partícula (os registros dos corpos são um pool só para todos).
+        this.materials.rebuild(
+            this.world,
+            present.filter((p) => !p.k.soft).map((p) => p.pool),
+            (m, slot, reference) => physics.fluidRow(m, slot, reference),
+        );
         const proxies = this.own<StorageBufferSpec>('contact_proxies');
         const lists: [WgslResource, BindingSource][] = [
             [R.proxies, proxies],
@@ -334,6 +369,7 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
                 [R.live, pool.live],
                 [R.kind, this.own<UniformBufferSpec>(kindParams(k.id))],
                 [R.ranges, this.own<UniformBufferSpec>('contact_ranges')],
+                [fluidMaterialRows, this.materials.buffer],
                 ...lists,
             ];
             const kernel = (entry: string): string =>

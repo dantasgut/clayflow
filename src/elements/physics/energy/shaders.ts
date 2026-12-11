@@ -31,6 +31,8 @@ import {
     SoftBodyRangeSchema,
     SoftEnergyParamsSchema,
 } from './schemas';
+import { mpmMaterialRows } from '../material/shaders';
+import { MPMMaterialRowSchema } from '../material/schemas';
 
 // Módulos da energia dos corpos rígidos (spec 037): os corpos do LCP (lidos), a série `BodyEnergy` (canal temporal da C2:
 // a fatia do passo, a anterior e a mais antiga da janela) e os parâmetros do medidor.
@@ -284,7 +286,14 @@ export const softEnergySources = Object.freeze({
     mpm: wgslModule({
         name: 'soft_energy_source_mpm',
         source: softEnergySourceMpm,
-        requires: [WORKGROUP_SIZE.module, SOFT_ENERGY_CHUNK.module, linalg, SR.params, SR.mpm],
-        structs: [SoftBodyRangeSchema],
+        requires: [
+            WORKGROUP_SIZE.module,
+            SOFT_ENERGY_CHUNK.module,
+            linalg,
+            SR.params,
+            SR.mpm,
+            mpmMaterialRows,
+        ],
+        structs: [SoftBodyRangeSchema, MPMMaterialRowSchema],
     }),
 });

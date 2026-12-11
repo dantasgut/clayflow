@@ -150,3 +150,23 @@ interno (a medida T017 decide se as propriedades lidas ali passam ao registro do
 
 **Próximo**: os outros leitores da massa única (T015: o contato entre partículas, a energia dos corpos moles, as
 secundárias, a molhagem), a medida T017, e o que falta das T005, T009 e T013.
+
+## 2026-12-11 — fase A, sétima parte: os outros leitores da massa única
+
+**Feito**
+
+- O contato entre partículas de solvers diferentes lê o inverso da massa de cada partícula de fluido pelo material do
+  corpo dela (antes: uma massa por pool, a da cena). A tabela por corpo aceita vários pools de uma vez (os registros
+  dos corpos são um pool só).
+- A energia dos corpos moles do MPM soma com a massa e μ, λ do material de cada corpo.
+
+**Falta da T015**: a película e a molhagem usam um líquido só por cena (viscosidade, densidade, tensão superficial);
+passam ao material junto com a tensão superficial (T009).
+
+**Conferido**
+
+- Testes de unidade: 1 826 do motor passam. Smokes com as mesmas referências: `coupling`, `softEnergy`,
+  `trajectories`, `energy`, `materials2`.
+
+**Próximo**: a medida T017 (o custo da leitura por corpo contra a partida) e o fechamento do que falta na fase A
+(T005, T009, T013).

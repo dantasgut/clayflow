@@ -100,7 +100,8 @@ export const SoftBodyEnergySchema = new StructSchema('SoftBodyEnergy', {
 /**
  * Parâmetros de um despacho da energia dos corpos moles (uniform, uma região por algoritmo): a gravidade uniforme (xyz)
  * e o tempo simulado do quadro (w); os registros, os passos gravados seguidos na série, as fatias dela e o algoritmo
- * deste despacho; e, no MPM, a massa e o volume de repouso da partícula e os parâmetros de Lamé (μ, λ) do material.
+ * deste despacho; e, no MPM, o volume de repouso da partícula em `material.y` (a massa e os parâmetros de Lamé são do
+ * material de cada corpo, na tabela por corpo — spec 045).
  */
 export const SoftEnergyParamsSchema = new StructSchema(
     'SoftEnergyParams',

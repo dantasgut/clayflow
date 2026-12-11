@@ -27,6 +27,12 @@ import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { DistanceConstraint } from '../constraints/DistanceConstraint';
 import { GravityField } from '../forcefields/GravityField';
 import { ParticlePhysics } from '../ParticlePhysics';
+import type { World } from '../../../scene/world/World';
+import { ParticleBody } from '../bodies/ParticleBody';
+import { MaterialTable } from '../material/MaterialTable';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { MPMMaterialRowSchema } from '../material/schemas';
+import { mpmMaterialRows } from '../material/shaders';
 import { EnergyMeter } from './EnergyMeter';
 import {
     BODY_ENERGY_HISTORY,
@@ -157,19 +163,43 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
     private seenRanges = -1;
     private seenFrames = -1;
     private readonly stopListening: () => void;
+    private readonly world: World;
+    /** A massa e μ, λ do material de cada corpo do MPM neste domínio (spec 045). */
+    private readonly materials: MaterialTable;
 
     constructor(ctx: FlowContext) {
         super();
         this.resources = ctx.resources;
-        this.stopListening = ctx.events.on('resourceReady', (e) => {
-            const r = e.payload.resource;
-            if (r instanceof GravityField || r instanceof ParticlePhysics) this.paramsDirty = true;
-        });
+        this.world = ctx.world;
+        const offs = [
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (
+                    r instanceof GravityField
+                    || r instanceof ParticlePhysics
+                    || r instanceof MechanicalMaterial
+                )
+                    this.paramsDirty = true;
+            }),
+            // Um corpo ou um material que entra ou sai: a tabela por corpo é refeita (spec 045).
+            ctx.events.on('resourcesChanged', (e) => {
+                const concerns = (r: unknown): boolean =>
+                    r instanceof ParticleBody || r instanceof MechanicalMaterial;
+                if (e.added.some(concerns) || e.removed.some(concerns)) this.paramsDirty = true;
+            }),
+        ];
+        this.stopListening = () => {
+            for (const off of offs) off();
+        };
         this.params = new PerStepUniforms(
             { core: ctx.core, resources: ctx.resources, work: this.work },
             { id: 'soft_energy_params', schema: SoftEnergyParamsSchema },
         );
         this.params.reserve(ALGORITHMS.length + 1);
+        this.materials = new MaterialTable(
+            { core: ctx.core, resources: ctx.resources, work: this.work },
+            { discriminator: 'soft_energy_materials', schema: MPMMaterialRowSchema },
+        );
         const reconcile = {
             to: 'idle' as const,
             run: (_e: unknown, c: Ctx) => {
@@ -184,6 +214,8 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
                     run: (_e, c) => {
                         this.resources.ensurePoolAllocated(SoftBodyEnergySchema.name);
                         this.resources.ensurePoolAllocated(SoftBodyPartialSchema.name);
+                        // A tabela por corpo do MPM (fonte privada) liga ao que a C2 alocou.
+                        c.bind(new Map([[mpmMaterialRows, this.materials.buffer]]));
                         this.reconcile(c);
                         this.paramsDirty = true;
                     },
@@ -285,11 +317,17 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
         ];
         const physics =
             (s.physics?.resource as ParticlePhysics | undefined) ?? ParticlePhysics.defaults;
-        const { mu, lambda } = physics.lame;
+        // A massa e μ, λ do material de cada corpo do MPM (spec 045), pela tabela por corpo.
+        if (
+            s.mpm !== undefined
+            && this.materials.rebuild(this.world, s.mpm, (m, slot) => physics.mpmRow(m, slot))
+        )
+            c.bind(new Map([[mpmMaterialRows, this.materials.buffer]]));
         const region = (records: number, algorithm: number) => ({
             gravity: [g[0] ?? 0, g[1] ?? 0, g[2] ?? 0, 0],
             counts: [records, this.seenFrames, BODY_ENERGY_HISTORY, algorithm],
-            material: [physics.particleMass, physics.particleVolume, mu, lambda],
+            // O volume de repouso da partícula do MPM (s³), o mesmo em todo material.
+            material: [0, physics.particleVolume, 0, 0],
         });
         // Passada 1: os blocos, filtrados pelo algoritmo; passada 2: as faixas.
         for (const algorithm of ALGORITHMS)

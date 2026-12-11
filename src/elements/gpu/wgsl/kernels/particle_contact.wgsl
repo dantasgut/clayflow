@@ -7,7 +7,8 @@
 // A grade é a grade de pontos do motor (`SpatialHashGrid`, por espalhamento, com a ordem por índice dentro do balde —
 // spec 046, R5): `contact_cell_start[balde]` e `contact_cell_count[balde]` dão a faixa do balde em
 // `contact_cell_items`. Os pares de cada partícula são somados sempre na mesma ordem: o resultado é determinístico.
-// Requer: structs ParticleContactKind, ParticleContactRanges; spatial_hash; pool_live; time.
+// Requer: structs ParticleContactKind, ParticleContactRanges, FluidMaterialRow; spatial_hash; pool_live; time;
+// `fluid_materials` (a tabela por corpo dos pools de fluido).
 
 // Partículas percorridas por balde, no máximo (um balde tem as de várias células; acima disso o contato é ignorado).
 const CONTACT_BUCKET_WALK: u32 = 256u;
@@ -35,7 +36,12 @@ fn particle_contact_gather_main(@builtin(global_invocation_id) gid3: vec3u, @bui
         return;
     }
     let v = w + contact_kind.vel;
-    let inv_mass = select(contact_kind.inv_mass, contact_pool[w + 3u], contact_kind.inv_mass < 0.0);
+    // O inverso da massa: o que a partícula guarda (corpo mole), ou o do material do corpo dela (spec 045: a tabela
+    // por corpo, pelo registro que a partícula guarda no bloco).
+    var inv_mass = contact_pool[w + 3u];
+    if (contact_kind.inv_mass >= 0.0) {
+        inv_mass = fluid_materials[bitcast<u32>(contact_pool[w + contact_kind.body_at])].inv_mass;
+    }
     var radius = contact_kind.radius;
     if (contact_kind.radius_at != NONE) { radius = contact_pool[w + contact_kind.radius_at]; }
     contact_proxies[o] = vec4f(p, radius);

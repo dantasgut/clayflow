@@ -52,13 +52,14 @@ export class MaterialTable implements WorkPart {
     }
 
     /**
-     * Refaz as linhas: para cada corpo de partículas do pool `bodies` (o do solver), `rowOf` dá a linha do material
+     * Refaz as linhas: para cada corpo de partículas dos pools `bodies` (o do solver; ou vários, no estágio que
+     * junta partículas de solvers diferentes — os registros dos corpos são um pool só), `rowOf` dá a linha do material
      * dele (com o slot do material, 0 no padrão, e o material padrão da cena), gravada no slot do registro do corpo. Devolve `true` quando a tabela cresceu e o buffer
      * foi trocado (quem a liga religa).
      */
     rebuild(
         world: World,
-        bodies: BoundPool,
+        bodies: BoundPool | readonly BoundPool[],
         rowOf: (
             material: MechanicalMaterial,
             slot: number,
@@ -78,28 +79,32 @@ export class MaterialTable implements WorkPart {
         }
         const fallback = MechanicalMaterial.of(world);
         const bytes = new Uint8Array(this.rows * schema.stride);
-        // Os corpos do pool, de faixa em faixa (cada corpo ocupa uma faixa contígua de partículas).
-        let next = 0;
-        while (next < bodies.count) {
-            const id = bodies.entityAt(next);
-            const range = id === undefined ? undefined : bodies.rangeOf(id);
-            if (id === undefined || range === undefined) {
-                next++;
-                continue;
-            }
-            next = range.first + range.count;
-            const slot = resources.poolSlotOf(records, id);
-            if (slot === undefined || slot >= this.rows) continue;
-            for (const r of world.resourcesOf(id)) {
-                if (!(r instanceof ParticleBody)) continue;
-                const material = r.material ?? fallback;
-                const owner = world.entityIdOfResource(material);
-                const materialSlot =
-                    owner === undefined ? 0 : (resources.poolSlotOf(materials, owner) ?? 0);
-                bytes.set(
-                    schema.pack(rowOf(material, materialSlot, fallback)),
-                    slot * schema.stride,
-                );
+        // Os corpos de cada pool, de faixa em faixa (cada corpo ocupa uma faixa contígua de partículas).
+        for (const pool of Array.isArray(bodies)
+            ? (bodies as readonly BoundPool[])
+            : [bodies as BoundPool]) {
+            let next = 0;
+            while (next < pool.count) {
+                const id = pool.entityAt(next);
+                const range = id === undefined ? undefined : pool.rangeOf(id);
+                if (id === undefined || range === undefined) {
+                    next++;
+                    continue;
+                }
+                next = range.first + range.count;
+                const slot = resources.poolSlotOf(records, id);
+                if (slot === undefined || slot >= this.rows) continue;
+                for (const r of world.resourcesOf(id)) {
+                    if (!(r instanceof ParticleBody)) continue;
+                    const material = r.material ?? fallback;
+                    const owner = world.entityIdOfResource(material);
+                    const materialSlot =
+                        owner === undefined ? 0 : (resources.poolSlotOf(materials, owner) ?? 0);
+                    bytes.set(
+                        schema.pack(rowOf(material, materialSlot, fallback)),
+                        slot * schema.stride,
+                    );
+                }
             }
         }
         this.ctx.work.data[this.id] = bytes;

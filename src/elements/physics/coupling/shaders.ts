@@ -5,6 +5,8 @@ import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { poolLive, spatialHash } from '../../gpu/compute/shaders';
 import { timeResource } from '../../scene/resources';
+import { FluidMaterialRowSchema } from '../material/schemas';
+import { fluidMaterialRows } from '../material/shaders';
 import particleContactSource from '../../gpu/wgsl/kernels/particle_contact.wgsl?raw';
 
 /** Pools que entram no contato entre solvers, no máximo (`CONTACT_KINDS` no kernel). */
@@ -27,12 +29,20 @@ export const ParticleContactKindSchema = new StructSchema(
         base: FieldType.u32,
         /** O raio de contato das partículas do pool (m), quando a partícula não guarda o dela (`radius_at`). */
         radius: FieldType.f32,
-        /** O inverso da massa das partículas (1/kg); negativo: cada partícula guarda o dela em `pos.w`. */
+        /**
+         * De onde vem o inverso da massa de cada partícula: negativo — ela o guarda em `pos.w` (corpo mole); senão, do
+         * material do corpo dela (a tabela por corpo, pelo registro em `body_at`).
+         */
         inv_mass: FieldType.f32,
         /** A palavra, dentro da partícula, do raio de contato dela; `NONE`: o raio é o do pool. */
         radius_at: FieldType.u32,
         /** 1: o pool é de um solver de grade (MPM) — a correção de posição entra como velocidade (ver o kernel). */
         by_velocity: FieldType.u32,
+        /** A palavra, dentro da partícula, do registro do corpo dela (`block.w`, spec 045). */
+        body_at: FieldType.u32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
+        _pad2: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
@@ -132,6 +142,7 @@ export const particleContact = wgslModule({
         R.cellStart,
         R.cellCount,
         R.cellItems,
+        fluidMaterialRows,
     ],
-    structs: [ParticleContactKindSchema, ParticleContactRangesSchema],
+    structs: [ParticleContactKindSchema, ParticleContactRangesSchema, FluidMaterialRowSchema],
 });

@@ -108,9 +108,12 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       e a resistência ao rolamento preenchidos do material na criação (`src/elements/physics/bodies/RigidBody.ts`),
       sem mudar o layout; o que é dado à mão continua valendo; `rigidBodyAuthoring.test.ts`. O amortecimento do
       material (por segundo) entra na fase C (T038), quando o do rígido deixa de ser por subpasso
-- [ ] T015 [US2] Os outros leitores da massa e do material únicos da cena, achados por busca
-      (`src/elements/physics/coupling/ParticleContactFlow.ts`, `soft_energy_source_mpm.wgsl`,
-      `src/elements/physics/shaders/diffuse.ts`, `src/elements/physics/wetting/`), passam a ler por corpo
+- [ ] T015 [US2] Os outros leitores da massa e do material únicos da cena passam a ler por corpo — **feito**: o
+      contato entre partículas de solvers diferentes (`ParticleContactFlow.ts`, `particle_contact.wgsl`: o inverso da
+      massa pelo material do corpo de cada partícula) e a energia dos corpos moles do MPM (`SoftEnergyFlow.ts`,
+      `soft_energy_source_mpm.wgsl`: a massa e μ, λ por corpo). **Falta**: a película e a molhagem
+      (`FluidFieldFlow.ts`, `wetting/`), que usam a viscosidade, a densidade e a tensão superficial de um líquido só
+      da cena — entra com a tensão superficial por material (T009)
 - [x] T016 [US2] O smoke `src/__smokes__/materials2.ts` pelo caminho de autoria, com a linha no inventário de
       `src/__smokes__/README.md`: caso `agua-oleo` (o leve embaixo do pesado trocam de lugar; a altura média de cada
       um), o controle com densidades iguais e o caso `padrao`, no SPH e no PBF

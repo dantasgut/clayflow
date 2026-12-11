@@ -66,8 +66,12 @@ describe('o contato entre partículas de solvers diferentes (P7)', () => {
             expect(schema.fields.has('pred')).toBe(true);
     });
 
-    it('os parâmetros: um registro de 32 bytes por pool e os inícios de até 8 pools', () => {
-        expect(ParticleContactKindSchema.stride).toBe(32);
+    it('os parâmetros: um registro de 48 bytes por pool (com a palavra do registro do corpo) e os inícios de até 8 pools', () => {
+        expect(ParticleContactKindSchema.stride).toBe(48);
+        // O registro do corpo de cada partícula (`block.w`, spec 045): por ele a massa vem do material do corpo.
+        expect(ParticleContactKindSchema.fields.has('body_at')).toBe(true);
+        for (const schema of [SPHSchema, PBFSchema, MPMFluidSchema, MPMSoftSchema])
+            expect(schema.offsetOf('block') % 4).toBe(0);
         expect([...ParticleContactRangesSchema.fields.keys()]).toEqual([
             'base',
             'total',
