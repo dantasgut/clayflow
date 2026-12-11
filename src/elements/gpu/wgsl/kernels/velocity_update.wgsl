@@ -18,7 +18,9 @@ fn velocity_update_main(
     // v = (pred - pos) / dt  (derivada de posição via deslocamento real)
     let dt         = time_substep_dt(params.substeps);
     let inv_dt     = 1.0 / dt;
-    let damp       = max(0.0, 1.0 - params.damping * dt);  // replicao CPU
+    // O amortecimento é do material do corpo da partícula (spec 045), por segundo.
+    let damping    = material_of(body_of(particles[i].block)).linear_damping;
+    let damp       = max(0.0, 1.0 - damping * dt);
     var vel        = (particles[i].pred.xyz - particles[i].pos.xyz) * inv_dt * damp;
 
     // Clamp de velocidade (replica SoftBodyVelocityUpdateStage — evita explosão por colisão profunda)

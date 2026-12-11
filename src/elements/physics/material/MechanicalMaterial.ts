@@ -3,6 +3,7 @@ import { ResourceState } from '../../../scene/contracts/ResourceState';
 import type { Resource } from '../../../scene/contracts/Resource';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
+import type { World } from '../../../scene/world/World';
 import { MATERIAL_COMBINE, MechanicalMaterialSchema, type MaterialCombine } from './schemas';
 
 /** As propriedades de um material mecânico, em unidades físicas (SI; ângulos em graus). */
@@ -196,10 +197,28 @@ export class MechanicalMaterial extends Entity<MechanicalMaterialData> implement
      */
     static readonly defaults = new MechanicalMaterial();
 
+    /**
+     * O material padrão da cena `world`: o que `defaultMaterialByEvent` mantém nela, ou os valores documentados
+     * (`MechanicalMaterial.defaults`) na cena sem ele.
+     */
+    static of(world: World): MechanicalMaterial {
+        for (const id of world.queryBySchemaName(MechanicalMaterial.schema.name))
+            for (const r of world.resourcesOf(id))
+                if (r instanceof MechanicalMaterial && r.sceneDefault) return r;
+        return MechanicalMaterial.defaults;
+    }
+
     state: ResourceState = ResourceState.Uninitialized;
 
-    constructor(options: MechanicalMaterialOptions = {}) {
+    /** Este é o material padrão da cena (o dos corpos que não declaram um; `defaultMaterialByEvent`). */
+    readonly sceneDefault: boolean;
+
+    constructor(
+        options: MechanicalMaterialOptions = {},
+        role: { readonly sceneDefault?: boolean } = {},
+    ) {
         super();
+        this.sceneDefault = role.sceneDefault === true;
         this.data = MechanicalMaterial.dataOf(options);
     }
 

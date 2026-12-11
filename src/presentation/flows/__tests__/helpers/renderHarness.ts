@@ -12,6 +12,7 @@ import { defaultCapabilities } from '../../../../scene/__tests__/helpers/default
 import { ELEMENT_CONSUMERS } from '../../../../elements/consumers';
 import { CollisionScene } from '../../../../elements/physics/collision/CollisionScene';
 import { CollisionSceneFlow } from '../../../../elements/physics/collision/CollisionSceneFlow';
+import { defaultMaterialByEvent } from '../../../../elements/physics/material/defaultMaterial';
 import { TransformFlow } from '../../../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../../../elements/scene/flows/ShadowMatrixFlow';
@@ -497,8 +498,9 @@ export function waterMaterial(): MaterialFunction {
 }
 
 /**
- * A cena de colisão (spec 046) e o estágio que a mantém, como na cena padrão: para o teste que registra à mão um
- * estágio que colide (todo estágio desses a lê por slot).
+ * A cena de colisão (spec 046) com o estágio que a mantém e o material mecânico padrão (spec 045), como na cena
+ * padrão: para o teste que registra à mão um estágio de física (todo estágio que colide lê a primeira por slot, e os
+ * solvers leem o material de cada corpo).
  */
 export function withCollisionScene(scene: SceneContext): void {
     scene.flows.register((ctx) => new CollisionSceneFlow(ctx), {
@@ -506,4 +508,6 @@ export function withCollisionScene(scene: SceneContext): void {
         phase: 'physics',
     });
     scene.world.insert(new CollisionScene());
+    // O material mecânico padrão da cena (spec 045): os solvers leem o material de cada corpo.
+    defaultMaterialByEvent(scene.world, scene.events);
 }

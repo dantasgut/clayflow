@@ -6,6 +6,7 @@ import type { WriteCall } from '../../../../scene/__tests__/helpers/fakeResource
 import { ELEMENT_CONSUMERS } from '../../../consumers';
 import { CollisionScene } from '../../collision/CollisionScene';
 import { CollisionSceneFlow } from '../../collision/CollisionSceneFlow';
+import { defaultMaterialByEvent } from '../../material/defaultMaterial';
 import { recordingFrame, type RecordedPass } from './recordingFrame';
 
 /**
@@ -93,6 +94,8 @@ export async function solverScene(): Promise<{
         phase: 'physics',
     });
     scene.world.insert(new CollisionScene());
+    // O material mecânico padrão da cena (spec 045), como na cena padrão: no slot 0 do pool.
+    defaultMaterialByEvent(scene.world, scene.events);
     let frame = 0;
     return {
         scene,

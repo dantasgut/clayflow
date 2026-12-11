@@ -25,6 +25,7 @@ import { TransformFlow } from '../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../elements/scene/flows/ShadowMatrixFlow';
 import { CollisionScene } from '../../elements/physics/collision/CollisionScene';
+import { defaultMaterialByEvent } from '../../elements/physics/material/defaultMaterial';
 import { CollisionSceneFlow } from '../../elements/physics/collision/CollisionSceneFlow';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../../elements/physics/flows/defaultFlows';
 import { View, viewIndicesByEvent } from '../../elements/scene/View';
@@ -197,6 +198,8 @@ export function registerPresentationDefaults(
     // A cena de colisão (spec 046): os dados derivados dos colliders, uma vez, lidos por todo estágio que colide.
     const collisionScene = new CollisionScene();
     options.world.insert(collisionScene);
+    // O material mecânico padrão da cena (spec 045): o dos corpos que não declaram um, no slot 0 do pool.
+    const stopDefaultMaterial = defaultMaterialByEvent(options.world, options.events);
     // Froxels dos meios participantes (spec 033, R12): a névoa dos `FogVolume`, sem nada a fazer enquanto não há.
     const froxels = new Froxels();
     options.world.insert(froxels);
@@ -240,6 +243,7 @@ export function registerPresentationDefaults(
         // A luz com sombra pedida além de um desses tetos (spec 042, T084): no desenho, a sombra de um raio por pixel.
         rayShadowsByEvent(options.world, events),
         warnShadowUnavailable(events),
+        stopDefaultMaterial,
     ];
     const unsubscribe = (): void => {
         for (const off of offs) off();

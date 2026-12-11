@@ -64,15 +64,18 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       por corpo e só documenta). Conferir que o empacotamento da posição em duas partes
       (`src/scene/descriptors/StructSchema.ts`) e as mudanças para a âncora preservam `block.w`; teste em
       `src/elements/physics/__tests__/particleBody.test.ts`
-- [ ] T007 [US2] O módulo WGSL `src/elements/gpu/wgsl/math/body_material.wgsl` (`body_of(i)`, `material_of(corpo)`),
+- [x] T007 [US2] O módulo WGSL `src/elements/gpu/wgsl/math/body_material.wgsl` (`body_of(i)`, `material_of(corpo)`),
       contra os slots `bodies` e `materials`, registrado em `src/elements/gpu/shaders/math.ts`; os testes de contrato
       `src/elements/__tests__/wgslSymbols.test.ts` e `wgslInventory.test.ts` atualizados
-- [ ] T008 [US2] A opção `material` em `src/elements/physics/bodies/PhysicsBody.ts`, `ParticleBody.ts`,
-      `RigidBody.ts`, `SoftBody.ts` e `FluidBody.ts`; o corpo sem material aponta para o padrão; o espaçamento de
-      partículas diferente do espaçamento do domínio é erro na criação (o espaçamento continua um por domínio)
+- [x] T008 [US2] A opção `material` em `ParticleBody.ts`, `RigidBody.ts`, `SoftBody.ts` e `FluidBody.ts`; o corpo sem
+      material aponta para o padrão da cena (`defaultMaterialByEvent`: um material inserido na montagem da cena, no
+      slot 0 do pool, que os programas leem quando o registro do corpo não declara material). O espaçamento continua
+      um por domínio: o corpo não o declara
 - [ ] T009 [US2] `src/elements/physics/ParticlePhysics.ts` só com o domínio numérico (espaçamento, caixa, limites,
-      âncora, velocidade do som); os campos de material de hoje continuam aceitos e criam o material padrão dos corpos
-      que não declararem um; ajustar `ParticlePhysics.test.ts`, `ParticlePhysics.surface.test.ts` e
+      âncora, velocidade do som) — **feito**: os campos de material de hoje continuam aceitos e valem para o material
+      padrão da cena (densidade, viscosidade, restituição, Young, Poisson; `defaultMaterial.ts`). **Falta**: os solvers
+      deixarem de ler esses campos do `ParticlePhysics` (T010–T012, T015) e a tensão superficial e o ângulo de contato
+      passarem ao material; ajustar `ParticlePhysics.test.ts`, `ParticlePhysics.surface.test.ts` e
       `fluidPhysics.test.ts`
 - [ ] T010 [P] [US2] SPH lê o material por corpo: `src/elements/physics/flows/SPHFlow.ts`,
       `src/elements/physics/shaders/sph.ts`, `sph_density.wgsl`, `sph_pressure.wgsl`, `sph_forces.wgsl`,
@@ -86,9 +89,11 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       `src/elements/physics/shaders/mpm.ts`, `mpm_p2g.wgsl`, `mpm_g2p.wgsl`, `mpm_grid_update.wgsl`,
       `mpm_particle_collision.wgsl`, `src/elements/gpu/wgsl/math/mpm_material.wgsl`; o `material_id` deixa de ser do
       pool (`src/elements/physics/schemas/simParams.ts`) e vem do material do corpo
-- [ ] T013 [P] [US2] XPBD e FEM leem do material o que hoje é fixo no código (`restitution: 0.2` e `damping: 0.05` em
-      `XPBDFlow.ts`; `restitution: 0.2` em `FEMFlow.ts`); o μ e o λ por elemento do FEM saem do material na criação
-      (`SoftBody.ts`, `FEMElementSchema.ts`); a complacência das arestas do XPBD sai do Young do material quando o
+- [ ] T013 [P] [US2] XPBD e FEM leem do material o que hoje é fixo no código — **feito**: o amortecimento do XPBD
+      (`velocity_update.wgsl` lê `material_of(body_of(…)).linear_damping`; mesmas trajetórias com o material padrão).
+      **Falta**: o do FEM (hoje por subpasso; passa a por segundo na T024, com a referência regravada), a restituição
+      dos dois (entra com a resposta ao contato, fase C); o μ e o λ por elemento do FEM saírem do material na criação
+      (`SoftBody.ts`, `FEMElementSchema.ts`); a complacência das arestas do XPBD sair do Young do material quando o
       autor não a der
 - [x] T014 [P] [US2] LCP: a massa (pela densidade vezes o volume da forma, quando não é dada), o atrito, a restituição
       e a resistência ao rolamento preenchidos do material na criação (`src/elements/physics/bodies/RigidBody.ts`),

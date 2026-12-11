@@ -11,6 +11,10 @@ import {
     lameOf,
 } from '../material';
 import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
+import { defaultMaterialByEvent } from '../material/defaultMaterial';
+import { bodyMaterial, bodyMaterialResources } from '../material/shaders';
+import { ParticlePhysics } from '../ParticlePhysics';
+import bodyMaterialSource from '../../gpu/wgsl/math/body_material.wgsl?raw';
 
 describe('MechanicalMaterial', () => {
     it('o padrão documentado: água em densidade, E = 50 kPa, ν = 0,3, atrito 0,5, restituição 0,2', () => {
@@ -140,6 +144,68 @@ describe('MechanicalMaterial', () => {
         const u32 = new Uint32Array(bytes.buffer, bytes.byteOffset + slot * 96, 24);
         expect(u32[MechanicalMaterialSchema.offsetOf('friction_combine') / 4]).toBe(
             MATERIAL_COMBINE.geometric,
+        );
+    });
+});
+
+describe('o material padrão da cena (spec 045, R2)', () => {
+    it('entra na montagem da cena, no slot 0 do pool, e é o que `MechanicalMaterial.of` devolve', () => {
+        const h = workHarness();
+        expect(MechanicalMaterial.of(h.world)).toBe(MechanicalMaterial.defaults);
+        const stop = defaultMaterialByEvent(h.world, h.events);
+        const material = MechanicalMaterial.of(h.world);
+        expect(material.sceneDefault).toBe(true);
+        const id = h.world.entityIdOfResource(material)!;
+        // Um material do autor entra depois: o padrão fica no slot que os programas leem (`MATERIAL_DEFAULT`).
+        h.world.insert(new MechanicalMaterial(MechanicalMaterial.STEEL));
+        expect(h.resources.poolSlotOf('MechanicalMaterial', id)).toBe(0);
+        expect(/const MATERIAL_DEFAULT: u32 = (\d+)u;/.exec(bodyMaterialSource)![1]).toBe('0');
+        stop();
+        expect(h.world.entityIdOfResource(material)).toBeUndefined();
+    });
+
+    it('as propriedades de material do ParticlePhysics da cena valem para o padrão (compatibilidade)', () => {
+        const h = workHarness();
+        defaultMaterialByEvent(h.world, h.events);
+        const material = MechanicalMaterial.of(h.world);
+        expect(material.options()).toMatchObject({
+            density: 1000,
+            viscosity: 0.01,
+            restitution: 0.2,
+        });
+        const physics = new ParticlePhysics({
+            restDensity: 900,
+            viscosity: 0.02,
+            restitution: 0.3,
+            youngModulus: 2e5,
+            poissonRatio: 0.4,
+        });
+        h.world.insert(physics);
+        h.frame();
+        expect(material.options()).toMatchObject({
+            density: 900,
+            viscosity: 0.02,
+            restitution: 0.3,
+            youngModulus: 2e5,
+            poissonRatio: 0.4,
+        });
+        // O que o padrão tem e o ParticlePhysics não dá fica como documentado.
+        expect(material.options().linearDamping).toBe(0.05);
+        h.world.remove(physics);
+        h.frame();
+        expect(material.options().density).toBe(1000);
+    });
+
+    it('o módulo `body_material` lê os registros e os materiais pelos pools da cena, sem fonte privada', () => {
+        expect(bodyMaterialResources.records.resource.provider).toEqual({ pool: 'BodyRecord' });
+        expect(bodyMaterialResources.materials.resource.provider).toEqual({
+            pool: 'MechanicalMaterial',
+        });
+        expect(bodyMaterial.requires).toEqual(
+            expect.arrayContaining([
+                bodyMaterialResources.records,
+                bodyMaterialResources.materials,
+            ]),
         );
     });
 });

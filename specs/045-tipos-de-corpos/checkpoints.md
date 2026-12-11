@@ -42,3 +42,31 @@ com ele, cada um com a faixa do corpo).
   `particles`, `farOrigin`.
 
 **Próximo**: o módulo WGSL `body_material` (T007), o material padrão da cena e a leitura do material pelos solvers.
+
+## 2026-12-11 — fase A, terceira parte: o caminho até o material na GPU
+
+**Feito**
+
+- O módulo WGSL `body_material` (`body_of`, `material_of`): do bloco da partícula ao registro do corpo e dele ao
+  material. Os dois pools são da cena; o estágio não liga nada.
+- O material padrão da cena (`defaultMaterialByEvent`): entra na montagem da cena e ocupa o slot 0 do pool, onde os
+  programas o leem quando o corpo não declara material. As propriedades de material do `ParticlePhysics` (densidade,
+  viscosidade, restituição, Young, Poisson) valem para ele, por compatibilidade.
+- O primeiro leitor: o amortecimento do XPBD sai do material do corpo de cada partícula. Com o material padrão as
+  trajetórias são as mesmas.
+- O corpo rígido com `material`: a massa pela densidade vezes o volume da forma, o atrito, a restituição e o
+  rolamento (T014).
+
+**Decisão**
+
+- O material padrão é um Resource da cena (como a cena de colisão), não um valor embutido nos programas: o pool de
+  materiais existe sempre, e um valor só vale para a CPU e para a GPU.
+
+**Conferido**
+
+- Testes de unidade: 2 454 passam. Smokes com as mesmas referências: `softEnergy`, `trajectories`, `coupling`,
+  `softSurface`.
+
+**Próximo**: os solvers de fluido lendo o material por corpo (T010–T012). É a parte que muda contas: o SPH com
+densidades diferentes pede a formulação por densidade de número, e a leitura do material do vizinho entra no laço
+interno (a medida T017 decide se as propriedades lidas ali passam ao registro do corpo).

@@ -14,6 +14,7 @@ import { DistanceConstraint } from '../../physics/constraints/DistanceConstraint
 import { XPBDSoftSchema } from '../../physics/bodies/schemas/XPBDSoftSchema';
 import { SimParamsSchema } from '../../physics/schemas/simParams';
 import { fieldAccelReady, fieldPointTypes } from './fields';
+import { bodyMaterial } from '../material/shaders';
 
 // Kernels do XPBD de partículas.
 
@@ -109,7 +110,15 @@ export const xpbdCollide = wgslModule({
 export const xpbdVelocityUpdate = wgslModule({
     name: 'xpbd_velocity_update',
     source: velocityUpdateSource,
-    requires: [poolLive, stepClock, WORKGROUP_SIZE.module, R.params, R.particles, R.live],
+    requires: [
+        poolLive,
+        stepClock,
+        bodyMaterial,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.particles,
+        R.live,
+    ],
 });
 
 /**
