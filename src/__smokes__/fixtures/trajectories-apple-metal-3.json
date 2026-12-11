@@ -6,7 +6,7 @@
       "name": "lcp",
       "pool": "LCPSchema",
       "count": 49,
-      "stride": 160,
+      "stride": 176,
       "offset": 0,
       "fields": {
         "pos": 0,
@@ -19,8 +19,8 @@
       "name": "xpbd",
       "pool": "XPBDSoftSchema",
       "count": 32,
-      "stride": 48,
-      "offset": 7840,
+      "stride": 64,
+      "offset": 8624,
       "fields": {
         "pos": 0,
         "vel": 32
@@ -32,8 +32,8 @@
       "name": "fem",
       "pool": "FEMSchema",
       "count": 64,
-      "stride": 48,
-      "offset": 9376,
+      "stride": 64,
+      "offset": 10672,
       "fields": {
         "pos": 0,
         "vel": 32
@@ -45,8 +45,8 @@
       "name": "mpm-soft",
       "pool": "MPMSoftSchema",
       "count": 512,
-      "stride": 128,
-      "offset": 12448,
+      "stride": 144,
+      "offset": 14768,
       "fields": {
         "pos": 0,
         "vel": 16
@@ -58,8 +58,8 @@
       "name": "mpm-fluid",
       "pool": "MPMFluidSchema",
       "count": 1000,
-      "stride": 128,
-      "offset": 77984,
+      "stride": 144,
+      "offset": 88496,
       "fields": {
         "pos": 0,
         "vel": 16
@@ -71,8 +71,8 @@
       "name": "sph",
       "pool": "SPHSchema",
       "count": 1000,
-      "stride": 80,
-      "offset": 205984,
+      "stride": 96,
+      "offset": 232496,
       "fields": {
         "pos": 0,
         "vel": 16
@@ -84,8 +84,8 @@
       "name": "pbf",
       "pool": "PBFSchema",
       "count": 1000,
-      "stride": 80,
-      "offset": 285984,
+      "stride": 96,
+      "offset": 328496,
       "fields": {
         "pos": 0,
         "vel": 16

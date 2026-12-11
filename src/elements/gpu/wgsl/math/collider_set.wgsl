@@ -69,8 +69,13 @@ fn collider_hit_box(i: u32, p: vec3f) -> ColliderHit {
     let half  = collider_boxes[i].halfExtents.xyz;
     let local = quat_rotate_vec_inv(pose.rot, p - pose.pos);
     let d     = sdf_box(local, half);
-    let g     = sdf_gradient_rb(local, d, 1u, vec4f(half, 0.0));
-    return ColliderHit(d, normalize(quat_rotate_vec(pose.rot, g)));
+    // Fora da caixa por mais de um eixo (uma aresta, um canto, a caixa interna achatada de uma cápsula), a normal é a
+    // direção do ponto mais perto da caixa; senão, a da face mais próxima. O raio de arredondamento (`halfExtents.w`,
+    // P8) só desloca a distância.
+    let out   = max(abs(local) - half, vec3f(0.0));
+    var g     = sdf_gradient_rb(local, d, 1u, vec4f(half, 0.0));
+    if (u32(out.x > 0.0) + u32(out.y > 0.0) + u32(out.z > 0.0) > 1u) { g = sign(local) * out; }
+    return ColliderHit(d - collider_boxes[i].halfExtents.w, normalize(quat_rotate_vec(pose.rot, g)));
 }
 
 fn collider_hit_sphere(i: u32, p: vec3f) -> ColliderHit {

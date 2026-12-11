@@ -9,8 +9,8 @@ import { PhysicsBody } from './PhysicsBody';
 
 /**
  * Forma associada a um RigidBody dinâmico, em vocabulário de domínio.
- * `sphere` → raio; `box` → half-extents. Determina `body_shape` (struct GPU)
- * e o colisor anexado automaticamente.
+ * `sphere` → raio; `box` → half-extents (com `radius`, de cantos redondos); `capsule` → raio e meia altura do eixo (em y).
+ * Determina `body_shape` (struct GPU) e o colisor anexado automaticamente.
  */
 export type RigidBodyShape =
     | {
@@ -24,6 +24,19 @@ export type RigidBodyShape =
           readonly shape: 'box';
           /** Meias-extensões em metros (x, y, z). */
           readonly halfExtents: readonly [number, number, number];
+          /**
+           * Raio de arredondamento em metros (P8): a superfície fica a `radius` da caixa de meias medidas `halfExtents`
+           * (a medida total em cada eixo é `halfExtents + radius`). Default 0: cantos vivos.
+           */
+          readonly radius?: number;
+      }
+    | {
+          /** Cápsula: um cilindro de eixo y fechado por duas meias esferas (P8). */
+          readonly shape: 'capsule';
+          /** Raio em metros. */
+          readonly radius: number;
+          /** Meia altura do eixo em metros (do centro ao centro de cada meia esfera). */
+          readonly halfHeight: number;
       };
 
 /**
@@ -106,13 +119,29 @@ export function packBodyShape(shape: RigidBodyShape): [number, number, number, n
     if (shape.shape === 'sphere') {
         return [SHAPE_SPHERE, shape.radius, shape.radius, shape.radius];
     }
-    const [hx, hy, hz] = shape.halfExtents;
+    const [hx, hy, hz] = innerHalf(shape);
     return [SHAPE_BOX, hx, hy, hz];
+}
+
+/** A caixa interna da forma (P8): as meias medidas da caixa; na cápsula, o eixo `(0, meia altura, 0)`. */
+function innerHalf(shape: RigidBodyShape): [number, number, number] {
+    if (shape.shape === 'capsule') return [0, shape.halfHeight, 0];
+    if (shape.shape === 'box') return [...shape.halfExtents];
+    return [0, 0, 0];
+}
+
+/** O raio de arredondamento da forma (P8): o da caixa arredondada e o da cápsula; 0 nas outras. */
+function roundOf(shape: RigidBodyShape): number {
+    if (shape.shape === 'capsule') return shape.radius;
+    return shape.shape === 'box' ? (shape.radius ?? 0) : 0;
 }
 
 /**
  * Diagonal do tensor de inércia inverso (setup-time), derivada de massa+forma.
- * Esfera sólida: I = 2/5·m·r². Caixa sólida (half-extents h): Ix = 1/3·m·(hy²+hz²).
+ * Esfera sólida: I = 2/5·m·r². Caixa sólida (half-extents h): Ix = 1/3·m·(hy²+hz²); a arredondada, a da caixa das
+ * medidas totais (`halfExtents + radius`: os cantos redondos tiram pouca massa de longe do centro). Cápsula sólida de
+ * eixo y: o cilindro (massa m_c) mais as duas meias esferas (massa m_s), divididas pelo volume —
+ * Iy = m_c·r²/2 + m_s·2r²/5; Ix = Iz = m_c·(r²/4 + h²/3) + m_s·(2r²/5 + h² + 3hr/4).
  * Corpo cinemático (mass ≤ 0) ⇒ [0,0,0,0].
  */
 export function inertiaInv(
@@ -125,7 +154,20 @@ export function inertiaInv(
         const inv = i > 0 ? 1 / i : 0;
         return [inv, inv, inv, 0];
     }
-    const [hx, hy, hz] = shape.halfExtents;
+    if (shape.shape === 'capsule') {
+        const r = shape.radius;
+        const h = shape.halfHeight;
+        const cylinder = Math.PI * r * r * 2 * h;
+        const caps = (4 / 3) * Math.PI * r * r * r;
+        const mc = (mass * cylinder) / (cylinder + caps);
+        const ms = mass - mc;
+        const along = (mc * r * r) / 2 + (ms * 2 * r * r) / 5;
+        const across =
+            mc * ((r * r) / 4 + (h * h) / 3) + ms * ((2 * r * r) / 5 + h * h + (3 * h * r) / 4);
+        return [1 / across, 1 / along, 1 / across, 0];
+    }
+    const round = shape.radius ?? 0;
+    const [hx, hy, hz] = shape.halfExtents.map((v) => v + round) as [number, number, number];
     const ix = (1 / 3) * mass * (hy * hy + hz * hz);
     const iy = (1 / 3) * mass * (hx * hx + hz * hz);
     const iz = (1 / 3) * mass * (hx * hx + hy * hy);
@@ -141,6 +183,12 @@ function validateDomain(o: RigidBodyDomainOptions): void {
     }
     if (o.shape === 'box' && !o.halfExtents.every((h) => h > 0)) {
         throw new Error('RigidBody: halfExtents devem ser > 0');
+    }
+    if (o.shape === 'box' && o.radius !== undefined && !(o.radius >= 0)) {
+        throw new Error('RigidBody: radius da caixa deve ser ≥ 0');
+    }
+    if (o.shape === 'capsule' && !(o.radius > 0 && o.halfHeight > 0)) {
+        throw new Error('RigidBody: radius e halfHeight da cápsula devem ser > 0');
     }
     if (o.rollingFriction !== undefined && !(o.rollingFriction >= 0)) {
         throw new Error('RigidBody: rollingFriction deve ser ≥ 0');
@@ -161,8 +209,8 @@ function buildLcpData(o: RigidBodyDomainOptions): Record<string, unknown> {
         I_inv: inertiaInv(o.mass, o),
         mat_props: packMatProps(o),
         body_shape: packBodyShape(o),
-        // x = temporizador de sono (runtime), y = resistência ao rolamento.
-        _rb_pad: [0, o.rollingFriction ?? 0, 0, 0],
+        // x = temporizador de sono (runtime), y = resistência ao rolamento, z = raio de arredondamento (P8).
+        _rb_pad: [0, o.rollingFriction ?? 0, roundOf(o), 0],
     };
 }
 
@@ -171,8 +219,8 @@ function colliderFor(o: RigidBodyShape): BoxCollider | SphereCollider {
     if (o.shape === 'sphere') {
         return new SphereCollider({ radius: o.radius, center: [0, 0, 0, 1] });
     }
-    const [hx, hy, hz] = o.halfExtents;
-    return new BoxCollider({ halfExtents: [hx, hy, hz, 0], center: [0, 0, 0, 1] });
+    const [hx, hy, hz] = innerHalf(o);
+    return new BoxCollider({ halfExtents: [hx, hy, hz, roundOf(o)], center: [0, 0, 0, 1] });
 }
 
 /**

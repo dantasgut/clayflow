@@ -137,3 +137,59 @@ describe('RigidBody authoring — composição (colisor + transform auto)', () =
         expect((body.data.pos as number[]).slice(0, 3)).toEqual([1, 2, 3]);
     });
 });
+
+describe('formas arredondadas do RigidBody (P8)', () => {
+    it('a cápsula é a caixa interna (0, meia altura, 0) com o raio; o colisor é a caixa arredondada', async () => {
+        const { RigidBody } = await import('../bodies/RigidBody');
+        const { BoxCollider } = await import('../colliders/BoxCollider');
+        const body = new RigidBody({ shape: 'capsule', radius: 0.1, halfHeight: 0.2, mass: 2 });
+        const d = body.data as { body_shape: number[]; _rb_pad: number[]; I_inv: number[] };
+        expect(d.body_shape).toEqual([1, 0, 0.2, 0]);
+        expect(d._rb_pad[2]).toBeCloseTo(0.1, 6);
+        const collider = body.attached.find(
+            (r): r is InstanceType<typeof BoxCollider> => r instanceof BoxCollider,
+        )!;
+        expect(collider.data.halfExtents).toEqual([0, 0.2, 0, 0.1]);
+        // A inércia: em volta do eixo (y) menor que atravessada; atravessada, entre a do cilindro e a de uma vara.
+        const [ix, iy, iz] = d.I_inv.map((v) => 1 / v);
+        expect(ix).toBeCloseTo(iz!, 9);
+        expect(iy!).toBeLessThan(ix!);
+        // O cilindro (massa m_c) e as meias esferas (m_s), pelo volume.
+        const [r, h, m] = [0.1, 0.2, 2];
+        const vc = Math.PI * r * r * 2 * h;
+        const vs = (4 / 3) * Math.PI * r ** 3;
+        const mc = (m * vc) / (vc + vs);
+        const ms = m - mc;
+        expect(iy!).toBeCloseTo((mc * r * r) / 2 + (ms * 2 * r * r) / 5, 9);
+        expect(ix!).toBeCloseTo(
+            mc * ((r * r) / 4 + (h * h) / 3) + ms * ((2 * r * r) / 5 + h * h + (3 * h * r) / 4),
+            9,
+        );
+    });
+
+    it('a caixa com radius guarda o raio de arredondamento no corpo e no colisor; valores inválidos são erro', async () => {
+        const { RigidBody } = await import('../bodies/RigidBody');
+        const { BoxCollider } = await import('../colliders/BoxCollider');
+        const body = new RigidBody({
+            shape: 'box',
+            halfExtents: [0.1, 0.2, 0.3],
+            radius: 0.05,
+            mass: 1,
+        });
+        const d = body.data as { body_shape: number[]; _rb_pad: number[] };
+        expect(d.body_shape).toEqual([1, 0.1, 0.2, 0.3]);
+        expect(d._rb_pad[2]).toBeCloseTo(0.05, 6);
+        const collider = body.attached.find(
+            (r): r is InstanceType<typeof BoxCollider> => r instanceof BoxCollider,
+        )!;
+        expect(collider.data.halfExtents).toEqual([0.1, 0.2, 0.3, 0.05]);
+        expect(
+            () => new RigidBody({ shape: 'capsule', radius: 0, halfHeight: 0.2, mass: 1 }),
+        ).toThrow(/cápsula/);
+        expect(
+            () =>
+                new RigidBody({ shape: 'box', halfExtents: [0.1, 0.1, 0.1], radius: -1, mass: 1 }),
+        ).toThrow(/radius/);
+        expect(() => new BoxCollider({ radius: -0.1 })).toThrow(/radius/);
+    });
+});

@@ -50,7 +50,7 @@ fn rb_proxies_box_main(
     if (j >= bp_params.box_count) { return; }
     let box = boxes[j];
     proxy_write(j, owner_center(box_owners[j], box.center.xyz, box.center.xyz, box.block.xyz),
-        length(box.halfExtents.xyz));
+        length(box.halfExtents.xyz) + box.halfExtents.w);
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -102,7 +102,9 @@ fn rb_candidate_pairs_main(
     if (body.pos.w == 0.0) { return; }
     let center = body.pos_pred.xyz;
     let block = body.block.xyz;
-    let radius = select(body.body_shape.y, length(body.body_shape.yzw), u32(body.body_shape.x) == BP_BODY_BOX);
+    // A esfera envolvente: o raio, ou a meia diagonal da caixa interna mais o raio de arredondamento (P8).
+    let radius = select(body.body_shape.y, length(body.body_shape.yzw) + body._rb_pad.z,
+        u32(body.body_shape.x) == BP_BODY_BOX);
     // Rodado em cada substep, depois da gravidade e antes da narrowphase: a velocidade é a mesma que a narrowphase usa
     // na profundidade preditiva (d + v·n·dt_sub), então a margem cobre exatamente os pares que podem gerar contato.
     let dt_sub = rb_params.gravity.w;

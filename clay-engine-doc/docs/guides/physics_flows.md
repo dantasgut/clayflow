@@ -397,6 +397,26 @@ que um despacho de dezenas de milhares de partículas; dentro do passe, cada des
 
 > **Veja também:** os pipelines internos de cada flow em
 > [Pipeline XPBD](./pipeline_xpbd.md), [Pipeline LCP](./pipeline_lcp.md),
+### Formas do corpo rígido
+
+| `shape`     | Medidas                                   | O que é                                                    |
+| ----------- | ----------------------------------------- | ---------------------------------------------------------- |
+| `'sphere'`  | `radius`                                  | esfera                                                     |
+| `'box'`     | `halfExtents`, `radius` (opcional)        | caixa; com `radius`, de cantos redondos                    |
+| `'capsule'` | `radius`, `halfHeight`                    | cilindro de eixo y fechado por duas meias esferas          |
+
+A cápsula e a caixa arredondada são a mesma forma por dentro: uma caixa interna mais um raio (a cápsula é a caixa
+interna `(0, halfHeight, 0)`). O colisor anexado é o `BoxCollider` com `radius`, e todos os solvers que colidem com
+caixas colidem com elas (fluidos, corpos macios, emissores).
+
+```ts
+world.insert(new RigidBody({ shape: 'capsule', radius: 0.1, halfHeight: 0.2, mass: 1, position: [0, 1, 0] }));
+world.insert(new RigidBody({ shape: 'box', halfExtents: [0.1, 0.1, 0.1], radius: 0.05, mass: 1 }));
+```
+
+Um corpo de forma livre se monta com várias dessas formas soldadas por juntas `fixed`. Fora de uma caixa, perto de uma
+aresta ou de um canto, a normal do contato aponta do ponto mais próximo da caixa (não da face).
+
 ### Molas e juntas entre corpos rígidos
 
 `SpringConstraint` e `JointConstraint` ligam dois `RigidBody` (os dois na cena antes da restrição; um corpo de massa 0

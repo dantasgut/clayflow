@@ -20,8 +20,8 @@
       "zero": "69e75ddc"
     },
     "slope": {
-      "water": "7ecbcc44",
-      "zero": "708ff9e4"
+      "water": "cfa3d7e8",
+      "zero": "392d6a13"
     },
     "puddle": {
       "adesão 0": "c1b10254",
@@ -29,7 +29,7 @@
       "adesão 1": "526fecfb"
     },
     "material": {
-      "mpm-baixa": "3c374382",
+      "mpm-baixa": "eca3edd9",
       "mpm-alta": "c0b2140e",
       "xsph-0": "732e6a8e",
       "xsph-0.3": "8517256a"

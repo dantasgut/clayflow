@@ -25,6 +25,18 @@ fn combine_restitution(a: f32, b: f32) -> f32 {
     return max(a, b);
 }
 
+// A caixa arredondada (P8): o corpo de forma `box` é uma caixa interna (as meias medidas em `body_shape.yzw`) mais um
+// raio de arredondamento (`_rb_pad.z`) — a caixa (raio 0), a caixa de cantos redondos e a cápsula (meias medidas
+// (0, h, 0) e o raio). Os pontos de teste são os cantos da caixa interna, cada um uma esfera do raio.
+fn body_round(i: u32) -> f32 {
+    return bodies[i]._rb_pad.z;
+}
+
+// O canto `k` repete outro numa caixa interna achatada (a cápsula tem dois pontos distintos, não oito).
+fn body_corner_repeated(he: vec3f, k: u32) -> bool {
+    return (he.x == 0.0 && (k & 1u) != 0u) || (he.y == 0.0 && (k & 2u) != 0u) || (he.z == 0.0 && (k & 4u) != 0u);
+}
+
 // Gera os 8 cantos de um OBB em espaço-mundo.
 fn box_corners_world(cm: vec3f, q: vec4f, he: vec3f, corners: ptr<function, array<vec3f, 8>>) {
     let sx = he.x; let sy = he.y; let sz = he.z;
@@ -218,12 +230,15 @@ fn narrowphase_body_vs_plane(ctx: TestContext, normal: vec3f, offset: f32) {
         // Manifold: um contato por canto que penetra (ou vai penetrar no substep) — a face apoiada fica sustentada
         // pelos seus cantos, sem torque espúrio nem balanço entre cantos.
         let he = bodies[ctx.rb_i].body_shape.yzw;
+        let round = body_round(ctx.rb_i);
         var corners: array<vec3f, 8>;
         box_corners_world(world_cm, rot_pred, he, &corners);
         var depths: array<f32, 8>;
         var n_active = 0u;
         for (var k: u32 = 0u; k < 8u; k++) {
-            let cd = contact_depth(ctx, normal, sdf_plane(corners[k], normal, offset), corners[k] - world_cm);
+            depths[k] = 1e30;
+            if (body_corner_repeated(he, k)) { continue; }
+            let cd = contact_depth(ctx, normal, sdf_plane(corners[k], normal, offset) - round, corners[k] - world_cm);
             depths[k] = select(1e30, cd.depth_eff, cd.hit);
             if (cd.hit) { n_active++; }
         }
@@ -231,7 +246,7 @@ fn narrowphase_body_vs_plane(ctx: TestContext, normal: vec3f, offset: f32) {
         let weight = 1.0 / f32(n_active);
         for (var k: u32 = 0u; k < 8u; k++) {
             if (depths[k] >= 1e30) { continue; }
-            emit_contact(ctx, normal, sdf_plane(corners[k], normal, offset), depths[k], corners[k], 0.0, k, weight);
+            emit_contact(ctx, normal, sdf_plane(corners[k], normal, offset) - round, depths[k], corners[k], round, k, weight);
         }
         return;
     }
@@ -244,7 +259,13 @@ fn narrowphase_body_vs_plane(ctx: TestContext, normal: vec3f, offset: f32) {
 fn box_face_normal(test_local: vec3f, half: vec3f, frame: ColliderFrame) -> vec3f {
     let pen = half - abs(test_local);
     var grad_local: vec3f;
-    if (pen.x <= pen.y && pen.x <= pen.z)      { grad_local = vec3f(sign(test_local.x), 0.0, 0.0); }
+    // Fora da caixa por mais de um eixo (perto de uma aresta ou de um canto — e sempre, na caixa interna achatada de
+    // uma cápsula): a normal aponta do ponto mais perto da caixa para o ponto de teste. Dentro, ou fora por um eixo só,
+    // a da face mais próxima.
+    let out = max(-pen, vec3f(0.0));
+    let axes = u32(out.x > 0.0) + u32(out.y > 0.0) + u32(out.z > 0.0);
+    if (axes > 1u)                             { grad_local = sign(test_local) * out; }
+    else if (pen.x <= pen.y && pen.x <= pen.z) { grad_local = vec3f(sign(test_local.x), 0.0, 0.0); }
     else if (pen.y <= pen.z)                   { grad_local = vec3f(0.0, sign(test_local.y), 0.0); }
     else                                       { grad_local = vec3f(0.0, 0.0, sign(test_local.z)); }
     let wn_raw = collider_local_to_world(grad_local, frame);
@@ -254,7 +275,7 @@ fn box_face_normal(test_local: vec3f, half: vec3f, frame: ColliderFrame) -> vec3
 }
 
 // Para BoxCollider — usa frame (estático: identity rot; dinâmico: owner rot).
-fn narrowphase_body_vs_box(ctx: TestContext, frame: ColliderFrame, half: vec3f) {
+fn narrowphase_body_vs_box(ctx: TestContext, frame: ColliderFrame, half: vec3f, col_round: f32) {
     let world_cm = bodies[ctx.rb_i].pos_pred.xyz;
     let rot_pred = bodies[ctx.rb_i].rot_pred;
 
@@ -262,6 +283,7 @@ fn narrowphase_body_vs_box(ctx: TestContext, frame: ColliderFrame, half: vec3f) 
         // Manifold: um contato por canto da caixa dentro (ou entrando no substep) do box collider, cada um com a
         // normal da face mais próxima do canto.
         let he = bodies[ctx.rb_i].body_shape.yzw;
+        let round = body_round(ctx.rb_i);
         var corners: array<vec3f, 8>;
         box_corners_world(world_cm, rot_pred, he, &corners);
         var depths:  array<f32, 8>;
@@ -271,21 +293,54 @@ fn narrowphase_body_vs_box(ctx: TestContext, frame: ColliderFrame, half: vec3f) 
         for (var k: u32 = 0u; k < 8u; k++) {
             let cl = world_to_collider_local(corners[k], frame);
             let wn = box_face_normal(cl, half, frame);
-            sdfs[k] = sdf_box(cl, half);
+            sdfs[k] = sdf_box(cl, half) - col_round - round;
             normals[k] = wn;
             depths[k] = 1e30;
-            if (dot(wn, wn) == 0.0) { continue; }
+            if (dot(wn, wn) == 0.0 || body_corner_repeated(he, k)) { continue; }
             let cd = contact_depth(ctx, wn, sdfs[k], corners[k] - world_cm);
             if (cd.hit) {
                 depths[k] = cd.depth_eff;
                 n_active++;
             }
         }
+        // Com uma forma arredondada no par (P8), o toque pode ficar longe dos cantos — duas cápsulas atravessadas, uma
+        // caixa sobre uma cápsula: mais um contato, pelo par de pontos mais próximos das duas caixas internas (projeções
+        // alternadas entre elas, que convergem em conjuntos convexos). Fica na vaga de um canto sem contato.
+        if (col_round + round > 0.0 && n_active < 8u) {
+            var q = clamp(world_to_collider_local(world_cm, frame), -half, half);
+            var b = vec3f(0.0);
+            for (var it = 0u; it < 8u; it++) {
+                let qw = frame.pos + quat_rotate_vec(frame.rot, q);
+                b = clamp(quat_rotate_vec_inv(rot_pred, qw - world_cm), -he, he);
+                q = clamp(world_to_collider_local(world_cm + quat_rotate_vec(rot_pred, b), frame), -half, half);
+            }
+            let bw = world_cm + quat_rotate_vec(rot_pred, b);
+            let diff = bw - (frame.pos + quat_rotate_vec(frame.rot, q));
+            let dist = length(diff);
+            // O ponto do corpo num canto já tem o contato do canto.
+            let at_corner = all(abs(abs(b) - he) < vec3f(1.0e-6));
+            if (dist > 1.0e-6 && !at_corner) {
+                let wn = diff / dist;
+                let d = dist - col_round - round;
+                let cd = contact_depth(ctx, wn, d, bw - world_cm);
+                if (cd.hit) {
+                    var free = 0u;
+                    for (var k: u32 = 0u; k < 8u; k++) {
+                        if (depths[k] >= 1e30) { free = k; break; }
+                    }
+                    corners[free] = bw;
+                    normals[free] = wn;
+                    sdfs[free] = d;
+                    depths[free] = cd.depth_eff;
+                    n_active++;
+                }
+            }
+        }
         if (n_active == 0u) { return; }
         let weight = 1.0 / f32(n_active);
         for (var k: u32 = 0u; k < 8u; k++) {
             if (depths[k] >= 1e30) { continue; }
-            emit_contact(ctx, normals[k], sdfs[k], depths[k], corners[k], 0.0, k, weight);
+            emit_contact(ctx, normals[k], sdfs[k], depths[k], corners[k], round, k, weight);
         }
         return;
     }
@@ -293,7 +348,7 @@ fn narrowphase_body_vs_box(ctx: TestContext, frame: ColliderFrame, half: vec3f) 
     let test_local = world_to_collider_local(world_cm, frame);
     let wn         = box_face_normal(test_local, half, frame);
     if (dot(wn, wn) == 0.0) { return; }
-    emit_single(ctx, wn, sdf_box(test_local, half) - radius, world_cm, vec3f(0.0), radius);
+    emit_single(ctx, wn, sdf_box(test_local, half) - col_round - radius, world_cm, vec3f(0.0), radius);
 }
 
 // Para SphereCollider — frame contém center; raio é parâmetro escalar.
@@ -308,6 +363,7 @@ fn narrowphase_body_vs_sphere(ctx: TestContext, sphere_center_world: vec3f, sphe
 
     if (ctx.body_shape_type == SHAPE_TYPE_BODY_BOX) {
         let he = bodies[ctx.rb_i].body_shape.yzw;
+        let round = body_round(ctx.rb_i);
         var corners: array<vec3f, 8>;
         box_corners_world(world_cm, rot_pred, he, &corners);
         var best_d:     f32   = 1e30;
@@ -322,9 +378,17 @@ fn narrowphase_body_vs_sphere(ctx: TestContext, sphere_center_world: vec3f, sphe
                 best_diff  = diff;
             }
         }
+        if (round > 0.0) {
+            // A caixa arredondada: o ponto da caixa interna mais perto do centro da esfera (na cápsula, o do eixo).
+            let local = quat_rotate_vec_inv(rot_pred, sphere_center_world - world_cm);
+            best_world = world_cm + quat_rotate_vec(rot_pred, clamp(local, -he, he));
+            best_diff = best_world - sphere_center_world;
+            best_d = length(best_diff) - sphere_r;
+        }
         test_world = best_world;
         diff_world = best_diff;
-        d          = best_d;
+        d          = best_d - round;
+        sphere_radius_offset = round;
         r_body     = test_world - world_cm;
     } else {
         let body_r = bodies[ctx.rb_i].body_shape.y;
@@ -362,6 +426,7 @@ fn narrowphase_body_vs_surface(ctx: TestContext, i: u32) {
     let margin = surfaces[i].margin;
     if (ctx.body_shape_type == SHAPE_TYPE_BODY_BOX) {
         let he = bodies[ctx.rb_i].body_shape.yzw;
+        let round = body_round(ctx.rb_i);
         var corners: array<vec3f, 8>;
         box_corners_world(world_cm, bodies[ctx.rb_i].rot_pred, he, &corners);
         var depths:  array<f32, 8>;
@@ -371,10 +436,10 @@ fn narrowphase_body_vs_surface(ctx: TestContext, i: u32) {
         for (var k: u32 = 0u; k < 8u; k++) {
             // A superfície está no mundo absoluto (spec 044: o ponto do bloco do corpo levado a ele, em f32).
             let hit = collider_hit_surface(narrowphase_surface_first(i), block_absolute(np_block(ctx), corners[k]));
-            sdfs[k] = hit.dist - margin;
+            sdfs[k] = hit.dist - margin - round;
             normals[k] = hit.normal;
             depths[k] = 1e30;
-            if (hit.dist >= 1e30) { continue; }
+            if (hit.dist >= 1e30 || body_corner_repeated(he, k)) { continue; }
             let cd = contact_depth(ctx, hit.normal, sdfs[k], corners[k] - world_cm);
             if (cd.hit) {
                 depths[k] = cd.depth_eff;
@@ -385,7 +450,7 @@ fn narrowphase_body_vs_surface(ctx: TestContext, i: u32) {
         let weight = 1.0 / f32(n_active);
         for (var k: u32 = 0u; k < 8u; k++) {
             if (depths[k] >= 1e30) { continue; }
-            emit_contact(ctx, normals[k], sdfs[k], depths[k], corners[k], 0.0, k, weight);
+            emit_contact(ctx, normals[k], sdfs[k], depths[k], corners[k], round, k, weight);
         }
         return;
     }
@@ -444,7 +509,7 @@ fn rb_narrowphase_box_main(
     } else {
         frame = collider_frame_static(ctx, box.center.xyz, box.block.xyz);
     }
-    narrowphase_body_vs_box(ctx, frame, box.halfExtents.xyz);
+    narrowphase_body_vs_box(ctx, frame, box.halfExtents.xyz, box.halfExtents.w);
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)

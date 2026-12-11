@@ -475,7 +475,10 @@ export class ColliderSet implements WorkPart {
         this.put('surfaces', all);
     }
 
-    /** Raio da esfera envolvente do collider (caixa: meia-diagonal; esfera: o raio); 0 para outras formas. */
+    /**
+     * Raio da esfera envolvente do collider (caixa: meia-diagonal mais o raio de arredondamento; esfera: o raio); 0
+     * para outras formas.
+     */
     private boundingRadius(poolKey: string, id: Parameters<World['resourcesOf']>[0]): number {
         if (poolKey !== BoxCollider.schema.name && poolKey !== SphereCollider.schema.name) return 0;
         for (const r of this.world.resourcesOf(id)) {
@@ -483,7 +486,7 @@ export class ColliderSet implements WorkPart {
                 return Math.abs(r.data.radius);
             if (poolKey === BoxCollider.schema.name && r instanceof BoxCollider) {
                 const h = r.data.halfExtents;
-                return Math.hypot(h[0] ?? 0, h[1] ?? 0, h[2] ?? 0);
+                return Math.hypot(h[0] ?? 0, h[1] ?? 0, h[2] ?? 0) + (h[3] ?? 0);
             }
         }
         return 0;
