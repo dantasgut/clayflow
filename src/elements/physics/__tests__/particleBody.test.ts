@@ -11,6 +11,10 @@ import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { DistanceConstraint } from '../constraints/DistanceConstraint';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { FieldType } from '../../../scene/descriptors/FieldType';
+import { NONE } from '../../../scene/shaders/engineConstants';
+import { BodyRecordSchema } from '../bodies/schemas/BodyRecordSchema';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
 
 const list = (v: ArrayLike<number> | undefined): number[] => Array.from(v ?? []);
 
@@ -97,7 +101,7 @@ describe('SoftBody — contêiner de partículas', () => {
             mass: 1,
             edges: { a: [0, 1], b: [1, 2], compliance: 1e-6 },
         });
-        const edges = b.getDescriptors()[1]!;
+        const edges = b.getDescriptors().find((d) => d.id === 'edges')!;
         expect(edges.schema).toBe(DistanceConstraint.schema);
         expect(edges.count).toBe(2);
         expect(edges.slotRefs).toEqual({ i: 'self:body', j: 'self:body' });
@@ -184,5 +188,102 @@ describe('DistanceConstraint — entre corpos', () => {
             () =>
                 new DistanceConstraint({ a: { body: a, index: 0 }, b: { body: fluid, index: 0 } }),
         ).toThrow(/pools diferentes/);
+    });
+});
+
+describe('o registro do corpo e o índice dele em cada partícula (spec 045, R2)', () => {
+    it('todo corpo de partículas declara o registro; a partícula o referencia em `block.w`', () => {
+        for (const body of [
+            new FluidBody({ algorithm: 'SPH', position: [0, 0, 0, 1, 0, 0] }),
+            new FluidBody({ algorithm: 'PBF', position: [0, 0, 0, 1, 0, 0] }),
+            new FluidBody({ algorithm: 'MPM', position: [0, 0, 0, 1, 0, 0] }),
+            new SoftBody({ algorithm: 'XPBD', position: [0, 0, 0, 1, 0, 0], mass: 1 }),
+            new SoftBody({ algorithm: 'FEM', position: [0, 0, 0, 1, 0, 0], mass: 1 }),
+            new SoftBody({ algorithm: 'MPM', position: [0, 0, 0, 1, 0, 0] }),
+        ]) {
+            const [particles, record] = body.getDescriptors();
+            expect(particles!.slotRefs).toEqual({ 'block.w': 'self:record' });
+            expect(record).toMatchObject({
+                id: 'record',
+                schema: BodyRecordSchema,
+                storage: 'pool',
+                upload: 'initial',
+                count: 1,
+                slotRefs: { first: 'self:body' },
+            });
+            expect(body.data.record).toEqual({
+                first: [0],
+                count: [2],
+                material: [NONE.value],
+                flags: [0],
+                rest_time: [0],
+            });
+        }
+        expect(BodyRecordSchema.stride).toBe(32);
+    });
+
+    it('na GPU: `first` é a faixa do corpo no pool, `block.w` de cada partícula o slot do registro, o bloco fica', () => {
+        const h = workHarness();
+        const a = new FluidBody({ algorithm: 'PBF', position: [0, 0, 0, 1, 0, 0, 2, 0, 0] });
+        // Longe da origem: o empacotamento divide a posição em bloco e parte local (spec 044).
+        const b = new FluidBody({ algorithm: 'PBF', position: [5000, 1, 0, 5001, 1, 0] });
+        h.world.insert(a);
+        const idB = h.world.insert(b);
+        h.frame();
+        const u32 = (pool: string): Uint32Array => {
+            const bytes = h.bytesOf(h.resources.poolBufferSpec(pool)!);
+            return new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+        };
+        const records = u32('BodyRecord');
+        const slotB = h.resources.poolSlotOf('BodyRecord', idB)!;
+        expect(slotB).toBe(1);
+        // O corpo b: as partículas 3 e 4 do pool, sem material declarado.
+        expect([...records.slice(slotB * 8, slotB * 8 + 4)]).toEqual([3, 2, NONE.value, 0]);
+        expect([...records.slice(0, 2)]).toEqual([0, 3]);
+        const stride = PBFSchema.stride / 4;
+        const block = PBFSchema.offsetOf('block') / 4;
+        const particles = new Int32Array(u32(PBFSchema.name).buffer);
+        const blocksOf = (i: number): number[] => [
+            ...particles.slice(i * stride + block, i * stride + block + 4),
+        ];
+        expect(blocksOf(0)[3]).toBe(0);
+        expect(blocksOf(2)[3]).toBe(0);
+        expect(blocksOf(3)[3]).toBe(1);
+        expect(blocksOf(4)[3]).toBe(1);
+        // O bloco da posição continua o do empacotamento.
+        expect(blocksOf(3).slice(0, 3)).not.toEqual([0, 0, 0]);
+        expect(blocksOf(0).slice(0, 3)).toEqual([0, 0, 0]);
+    });
+
+    it('com material: o registro guarda o slot dele; o material tem de estar na cena antes do corpo', () => {
+        const h = workHarness();
+        const oil = new MechanicalMaterial(MechanicalMaterial.OIL);
+        const body = new FluidBody({ algorithm: 'SPH', position: [0, 0, 0], material: oil });
+        expect(body.material).toBe(oil);
+        expect(body.getDescriptors()[1]!.slotRefs).toEqual({
+            first: 'self:body',
+            material: 'ref:material',
+        });
+        expect(() => h.world.insert(body)).toThrow(/insira-o antes/);
+        const h2 = workHarness();
+        h2.world.insert(new MechanicalMaterial());
+        const idOil = h2.world.insert(oil);
+        const idBody = h2.world.insert(
+            new FluidBody({ algorithm: 'SPH', position: [0, 0, 0], material: oil }),
+        );
+        h2.frame();
+        const bytes = h2.bytesOf(h2.resources.poolBufferSpec('BodyRecord')!);
+        const records = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+        const slot = h2.resources.poolSlotOf('BodyRecord', idBody)!;
+        expect(records[slot * 8 + 2]).toBe(h2.resources.poolSlotOf('MechanicalMaterial', idOil));
+        expect(records[slot * 8 + 2]).toBe(1);
+    });
+
+    it('corpo cru com esquema sem `block`: tem o registro, sem a referência por partícula', () => {
+        const other = new StructSchema('OtherParticle', { pos: FieldType.vec4f });
+        const body = new FluidBody({ schema: other, count: 2 });
+        const [particles, record] = body.getDescriptors();
+        expect(particles!.slotRefs).toBeUndefined();
+        expect(record!.id).toBe('record');
     });
 });

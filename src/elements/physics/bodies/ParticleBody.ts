@@ -1,15 +1,34 @@
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
+import { NONE } from '../../../scene/shaders/engineConstants';
+import type { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { PhysicsBody } from './PhysicsBody';
+import { BodyRecordSchema } from './schemas/BodyRecordSchema';
 
 /** Dado por campo das partículas de um corpo: um array por campo do schema, com os componentes de cada partícula. */
 export type ParticleFields = Record<string, ArrayLike<number>>;
+
+/**
+ * O registro do corpo (`BodyRecord`), por campo (um valor: o corpo tem um registro): os índices locais que a C2 resolve
+ * e o que o corpo declara.
+ */
+export interface BodyRecordData {
+    /** Índice local da primeira partícula na faixa do corpo (0; a C2 grava o slot absoluto). */
+    first: number[];
+    count: number[];
+    /** O material do corpo (a C2 grava o slot dele), ou `NONE`. */
+    material: (number | { readonly body: MechanicalMaterial; readonly index: number })[];
+    flags: number[];
+    rest_time: number[];
+}
 
 /** Dado de um `ParticleBody`: as partículas por campo (descritor `body`, uma faixa de `count` slots). */
 export interface ParticleBodyData {
     /** Partículas por campo. */
     body: ParticleFields;
+    /** O registro do corpo (descritor `record`). */
+    record?: BodyRecordData;
 }
 
 /** Opções cruas de um corpo de partículas: schema do struct de GPU, contagem e dado por campo. */
@@ -20,6 +39,8 @@ export interface ParticleBodyRawOptions {
     readonly count: number;
     /** Dado por campo do schema (`fieldElements(tipo)` números por partícula); campos ausentes ficam com zero. */
     readonly data?: ParticleFields;
+    /** O material mecânico do corpo (spec 045). Sem ele, o material padrão da cena. */
+    readonly material?: MechanicalMaterial;
 }
 
 /** Posições de domínio de um corpo: `x, y, z` por partícula. */
@@ -31,6 +52,10 @@ export type ParticlePositions = ArrayLike<number>;
  * do pool. O estado é da simulação depois da inserção (`upload: 'initial'`); leia-o com `resources.read(corpo, 'body')`.
  *
  * O schema precisa de um campo `pos: vec4f` (posição em `xyz`), que os estágios de desenho leem direto do pool.
+ *
+ * Cada corpo tem também um registro (`BodyRecord`, descritor `record`: a faixa das partículas, o material mecânico, as
+ * marcas), e cada partícula guarda o slot dele em `block.w` (spec 045, R2) — no schema que tem o campo `block: vec4i`.
+ * O material é o das opções (`material`), que precisa estar na cena antes do corpo; sem ele, o padrão.
  */
 export abstract class ParticleBody<
     TData extends ParticleBodyData = ParticleBodyData,
@@ -39,8 +64,10 @@ export abstract class ParticleBody<
     readonly count: number;
     /** Schema do struct da partícula (o do pool). */
     readonly particleSchema: StructSchema;
+    /** O material mecânico do corpo (spec 045), ou `undefined`: o padrão da cena. */
+    readonly material: MechanicalMaterial | undefined;
 
-    constructor(kind: string, schema: StructSchema, count: number) {
+    constructor(kind: string, schema: StructSchema, count: number, material?: MechanicalMaterial) {
         super();
         if (!Number.isInteger(count) || count < 1) {
             throw new RangeError(
@@ -54,11 +81,36 @@ export abstract class ParticleBody<
         }
         this.count = count;
         this.particleSchema = schema;
+        this.material = material;
     }
 
-    /** Partículas numa faixa do pool do schema (a simulação é dona do estado depois da inserção). */
+    /** A partícula guarda o registro do corpo (o schema tem `block: vec4i`)? */
+    private get indexed(): boolean {
+        return this.particleSchema.fields.get('block') === FieldType.vec4i;
+    }
+
+    /**
+     * O dado do corpo a partir das partículas por campo: acrescenta o registro do corpo e, em cada partícula, a
+     * referência a ele (`block.w`, que a C2 troca pelo slot do registro).
+     */
+    protected bodyData(body: ParticleFields): ParticleBodyData {
+        const material = this.material;
+        return {
+            // Um índice local só (0: o registro do corpo), para todas as partículas da faixa.
+            body: this.indexed ? { ...body, 'block.w': 0 as unknown as ArrayLike<number> } : body,
+            record: {
+                first: [0],
+                count: [this.count],
+                material: [material === undefined ? NONE.value : { body: material, index: 0 }],
+                flags: [0],
+                rest_time: [0],
+            },
+        };
+    }
+
+    /** As partículas numa faixa do pool do schema e o registro do corpo (a simulação é dona depois da inserção). */
     getDescriptors(): readonly GPUDescriptor[] {
-        return [this.bodyDescriptor()];
+        return [this.bodyDescriptor(), this.recordDescriptor()];
     }
 
     /** Descritor das partículas: pool do schema, `count` slots, enviado só na inserção. */
@@ -70,6 +122,23 @@ export abstract class ParticleBody<
             storage: 'pool',
             upload: 'initial',
             count: this.count,
+            ...(this.indexed ? { slotRefs: { 'block.w': 'self:record' } } : {}),
+        };
+    }
+
+    /** Descritor do registro do corpo (`BodyRecord`): um slot, enviado na inserção, com os slots resolvidos pela C2. */
+    protected recordDescriptor(): GPUDescriptor {
+        return {
+            id: 'record',
+            role: 'storage-rw',
+            schema: BodyRecordSchema,
+            storage: 'pool',
+            upload: 'initial',
+            count: 1,
+            slotRefs:
+                this.material === undefined
+                    ? { first: 'self:body' }
+                    : { first: 'self:body', material: 'ref:material' },
         };
     }
 }

@@ -1,3 +1,4 @@
+import type { MechanicalMaterial } from '../material/MechanicalMaterial';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { SPHSchema } from './schemas/SPHSchema';
 import { PBFSchema } from './schemas/PBFSchema';
@@ -47,6 +48,8 @@ export interface FluidBodyDomainOptions {
     readonly position: ParticlePositions;
     /** Velocidades iniciais: `x, y, z` por partícula. Default zero. */
     readonly velocity?: ArrayLike<number>;
+    /** O material mecânico do fluido (spec 045). Sem ele, o material padrão da cena. */
+    readonly material?: MechanicalMaterial;
 }
 
 /** Opções cruas do FluidBody: schema, contagem e dado por campo. */
@@ -72,8 +75,8 @@ function isRaw(o: FluidBodyOptions): o is FluidBodyRawOptions {
 export class FluidBody extends ParticleBody {
     constructor(options: FluidBodyOptions) {
         if (isRaw(options)) {
-            super('FluidBody', options.schema, options.count);
-            this.data = { body: { ...options.data } };
+            super('FluidBody', options.schema, options.count, options.material);
+            this.data = this.bodyData({ ...options.data });
             return;
         }
         const schema = FLUID_SCHEMAS[options.algorithm] as StructSchema | undefined;
@@ -81,7 +84,7 @@ export class FluidBody extends ParticleBody {
             throw new Error(`FluidBody: algoritmo desconhecido '${options.algorithm}'`);
         }
         const count = particleCount('FluidBody', options.position);
-        super('FluidBody', schema, count);
+        super('FluidBody', schema, count, options.material);
         if (options.velocity !== undefined)
             requireLength('FluidBody', 'velocity', options.velocity, count, 3);
         // pos.w / vel.w são do algoritmo (densidade, pressão, lambda): zero para o solver inicializar.
@@ -94,11 +97,15 @@ export class FluidBody extends ParticleBody {
             for (const [field, value] of Object.entries(MPM_REST_DEFORMATION))
                 body[field] = repeated(value, count);
         }
-        this.data = { body };
+        this.data = this.bodyData(body);
     }
 
     /** As partículas e o trabalho por partícula do solver no mesmo slot (spec 039: o pool do próprio corpo). */
     override getDescriptors(): readonly GPUDescriptor[] {
-        return [this.bodyDescriptor(), ...fluidWorkDescriptors(this.particleSchema, this.count)];
+        return [
+            this.bodyDescriptor(),
+            this.recordDescriptor(),
+            ...fluidWorkDescriptors(this.particleSchema, this.count),
+        ];
     }
 }

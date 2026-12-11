@@ -27,7 +27,7 @@ import type { ViewDeclaration } from '../contracts/ViewDeclaration';
 import type { ResourceDirectory } from '../contracts/ResourceDirectory';
 import { fullPrecisionOf } from '../descriptors/HistoryShape';
 import type { PoolBufferSpec, PoolInfo } from '../contracts/PoolDirectory';
-import type { GPUDescriptor } from '../descriptors/GPUDescriptor';
+import type { GPUDescriptor, SlotRef } from '../descriptors/GPUDescriptor';
 import type { Schema } from '../descriptors/Schema';
 import { StructSchema } from '../descriptors/StructSchema';
 import { FieldType } from '../descriptors/FieldType';
@@ -1996,7 +1996,7 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
 
     /**
      * Reescreve, nos bytes já empacotados de `n` registros a partir de `byteOffset`, os campos de `slotRefs` com o slot
-     * absoluto — dado por campo (`count`), só alvos `self:` (índices locais em arrays).
+     * absoluto — dado por campo (`count`): índices locais em arrays (`self:`) ou `{ body, index }` por registro (`ref:`).
      */
     private patchSlotRefs(
         target: ArrayBuffer | Uint8Array,
@@ -2017,25 +2017,30 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         const view = new DataView(buffer);
         for (const [field, ref] of Object.entries(refs)) {
             const [kind, descId] = splitTarget(ref);
-            if (kind !== 'self') {
+            const values = soa[field] as ArrayLike<number> | number | undefined;
+            if (values === undefined) continue;
+            // O campo, ou um componente de um campo vetorial (`block.w`).
+            const dot = field.indexOf('.');
+            const component = dot < 0 ? 0 : 'xyzw'.indexOf(field.slice(dot + 1));
+            if (component < 0) {
                 throw new TypeError(
-                    `ResourceSystem: '${this.schemaNameOf(resource)}', descritor '${desc.id}': referência '${ref}' `
-                        + "no campo '"
-                        + field
-                        + "' de um dado por campo (count) — só 'self:' é aceito.",
+                    `ResourceSystem: '${this.schemaNameOf(resource)}', descritor '${desc.id}': componente desconhecido `
+                        + `em '${field}' (x, y, z ou w).`,
                 );
             }
-            const values = soa[field] as ArrayLike<number> | undefined;
-            if (values === undefined) continue;
-            const offset = schema.offsetOf(field);
+            const offset = schema.offsetOf(dot < 0 ? field : field.slice(0, dot)) + 4 * component;
             for (let k = 0; k < n; k++) {
+                // Um número só: o mesmo índice local para todos os registros da faixa.
+                const value: unknown = typeof values === 'number' ? values : values[start + k];
+                // `ref:`: `{ body, index }` por registro — o slot na faixa de outro Resource.
+                const other = kind === 'ref' ? (value as Partial<SlotRef> | undefined) : undefined;
                 const slot = this.refSlot(
                     resource,
                     desc,
                     field,
-                    resource,
+                    other === undefined ? resource : (other.body as Resource),
                     descId,
-                    values[start + k],
+                    other === undefined ? value : other.index,
                 );
                 view.setUint32(base + k * schema.stride + offset, slot, true);
             }

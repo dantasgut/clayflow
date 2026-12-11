@@ -51,13 +51,14 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
 - [x] T004 [US2] A validação na criação do material: valor fora do domínio físico é erro (Poisson ≥ 0,5, densidade ≤
       0, atrito ou restituição negativos); testes em `src/elements/physics/__tests__/MechanicalMaterial.test.ts`
 - [ ] T005 [US2] `BodyRecord` em `src/elements/physics/bodies/schemas/BodyRecordSchema.ts` (primeira partícula,
-      contagem, slot do material, marcas, tempo de repouso), num pool paralelo no slot do corpo, para todo corpo de
-      partículas. Ele toma o lugar do `SoftBodyRange` (`src/elements/physics/energy/schemas.ts`) e absorve o que o
-      `FEMBody` (`src/elements/physics/bodies/schemas/FEMElementSchema.ts`) repete; os leitores passam a ele
+      contagem, slot do material, marcas, tempo de repouso), num pool, para todo corpo de partículas — **feito** (o
+      registro, o descritor `record` em `ParticleBody`, o slot do material resolvido pela C2). **Falta**: ele tomar o
+      lugar do `SoftBodyRange` (`src/elements/physics/energy/schemas.ts`) e absorver o que o `FEMBody`
+      (`src/elements/physics/bodies/schemas/FEMElementSchema.ts`) repete; os leitores passam a ele
       (`SoftEnergyFlow.ts`, `energy/shaders.ts`, `shaders/fem.ts`, `shaders/xpbd.ts`, `XPBDFlow.ts`, `SoftBody.ts`).
       Não ficam dois registros por corpo com o mesmo conteúdo; ajustar
       `src/elements/physics/energy/__tests__/softBodyRange.test.ts`
-- [ ] T006 [US2] O índice do corpo em `block.w` de cada partícula, gravado na criação em
+- [x] T006 [US2] O índice do corpo em `block.w` de cada partícula, gravado na criação em
       `src/elements/physics/bodies/ParticleBody.ts`, nos sete esquemas (`SPHSchema.ts`, `PBFSchema.ts`,
       `MPMFluidSchema.ts`, `MPMSoftSchema.ts`, `XPBDSoftSchema.ts`, `FEMSchema.ts`; o `LCPSchema.ts` já é um registro
       por corpo e só documenta). Conferir que o empacotamento da posição em duas partes

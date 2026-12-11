@@ -7,3 +7,4 @@ export { MPMSoftSchema } from './MPMSoftSchema';
 export { MPMFluidSchema } from './MPMFluidSchema';
 export { SPHSchema } from './SPHSchema';
 export { PBFSchema } from './PBFSchema';
+export { BODY_FLAG, BodyRecordSchema } from './BodyRecordSchema';

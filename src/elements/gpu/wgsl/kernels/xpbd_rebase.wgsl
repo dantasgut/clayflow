@@ -12,5 +12,6 @@ fn xpbd_rebase_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     if (all(b == a)) { return; }
     particles[i].pos = vec4f(relative_point(b, particles[i].pos.xyz, a, vec3f(0.0)), particles[i].pos.w);
     particles[i].pred = vec4f(relative_point(b, particles[i].pred.xyz, a, vec3f(0.0)), particles[i].pred.w);
-    particles[i].block = vec4i(a, 0);
+    // O quarto componente é o registro do corpo da partícula (spec 045): fica.
+    particles[i].block = vec4i(a, particles[i].block.w);
 }

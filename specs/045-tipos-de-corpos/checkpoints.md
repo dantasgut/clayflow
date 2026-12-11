@@ -18,3 +18,27 @@ colisão e a grade única). O `develop` ainda não tem as specs; os pedidos de i
   junto da medida T017, antes de os solvers passarem a ler o material — até lá nenhum programa muda.
 
 **Próximo**: `BodyRecord` e o índice do corpo em cada partícula (T005, T006).
+
+## 2026-12-11 — fase A, segunda parte: o registro por corpo e o índice em cada partícula
+
+**Feito**
+
+- `BodyRecord` (32 bytes, em pool): a faixa das partículas do corpo, o slot do material (ou nenhum: o padrão), as
+  marcas e o tempo em repouso. Todo corpo de partículas (fluido e mole, nos seis esquemas) o declara.
+- Cada partícula guarda o slot do registro do corpo dela no quarto componente do bloco (`block.w`), que estava livre.
+  Quem grava é o mesmo mecanismo que já resolvia índices de slot no envio; ele ganhou duas extensões pequenas: a chave
+  pode ser o componente de um vetor (`block.w`) e o dado por campo aceita a referência a outro Resource.
+- Os cinco programas de mudança de âncora zeravam esse componente; agora o preservam.
+- A opção `material` nos corpos de fluido e moles. O material tem de estar na cena antes do corpo (o erro diz isso).
+
+**Falta da T005**: o `BodyRecord` tomar o lugar do `SoftBodyRange` e do que o `FEMBody` repete (hoje os dois convivem
+com ele, cada um com a faixa do corpo).
+
+**Conferido**
+
+- Testes de unidade: 2 447 passam (o registro e o índice por partícula conferidos no conteúdo enviado à GPU, perto e
+  longe da origem).
+- Smokes com as mesmas referências: `trajectories`, `fluidBehavior`, `softEnergy`, `femElastic`, `coupling`,
+  `particles`, `farOrigin`.
+
+**Próximo**: o módulo WGSL `body_material` (T007), o material padrão da cena e a leitura do material pelos solvers.

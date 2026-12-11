@@ -1,3 +1,4 @@
+import type { MechanicalMaterial } from '../material/MechanicalMaterial';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { DistanceConstraint, XPBD_SERIAL_COLOR } from '../constraints/DistanceConstraint';
@@ -68,6 +69,8 @@ export interface SoftBodyEdges {
  * internas. `pos.w` carrega o inverso da massa.
  */
 export interface SoftBodyDomainOptions {
+    /** O material mecânico do corpo (spec 045). Sem ele, o material padrão da cena. */
+    readonly material?: MechanicalMaterial;
     /**
      * Seleciona o schema e o estágio que simula: XPBD, FEM ou MPM (sólido elástico; massa, volume e rigidez vêm do
      * `ParticlePhysics` da cena).
@@ -162,10 +165,10 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
 
     constructor(options: SoftBodyOptions) {
         if (isRaw(options)) {
-            super('SoftBody', options.schema, options.count);
+            super('SoftBody', options.schema, options.count, options.material);
             this.edgeCount = 0;
             this.algorithm = algorithmOf(options.schema);
-            this.data = { body: { ...options.data }, ...this.rangeData() };
+            this.data = { ...this.bodyData({ ...options.data }), ...this.rangeData() };
             return;
         }
         const schema = SOFT_SCHEMAS[options.algorithm] as StructSchema | undefined;
@@ -173,7 +176,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             throw new Error(`SoftBody: algoritmo desconhecido '${options.algorithm}'`);
         }
         const count = particleCount('SoftBody', options.position);
-        super('SoftBody', schema, count);
+        super('SoftBody', schema, count, options.material);
         this.algorithm = options.algorithm;
         const mass = options.mass ?? 0;
         if (typeof mass !== 'number') requireLength('SoftBody', 'mass', mass, count, 1);
@@ -236,7 +239,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                 : elementFields(options.tetrahedra, options.position, count, options.elastic);
         if (elements !== undefined) this.elementCount = (elements.i0 as Uint32Array).length;
         this.data = {
-            body,
+            ...this.bodyData(body),
             ...(fields === undefined ? {} : { edges: fields }),
             ...(elements === undefined
                 ? {}
@@ -290,7 +293,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
      * fatias, no mesmo slot da faixa) — as duas últimas alocadas só quando um `EnergyMeter` as pede.
      */
     override getDescriptors(): readonly GPUDescriptor[] {
-        const out: GPUDescriptor[] = [this.bodyDescriptor()];
+        const out: GPUDescriptor[] = [this.bodyDescriptor(), this.recordDescriptor()];
         if (this.edgeCount > 0)
             out.push({
                 id: 'edges',

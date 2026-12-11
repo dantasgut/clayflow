@@ -128,6 +128,7 @@ describe('SoftBody — faixa e série da energia (spec 037)', () => {
         expect(raw.algorithm).toBe('XPBD');
         expect(raw.getDescriptors().map((d) => d.id)).toEqual([
             'body',
+            'record',
             'range',
             'chunks',
             'partials',
@@ -136,6 +137,6 @@ describe('SoftBody — faixa e série da energia (spec 037)', () => {
         const other = new StructSchema('OtherSoft', { pos: FieldType.vec4f });
         const foreign = new SoftBody({ schema: other, count: 2 });
         expect(foreign.algorithm).toBeUndefined();
-        expect(foreign.getDescriptors().map((d) => d.id)).toEqual(['body']);
+        expect(foreign.getDescriptors().map((d) => d.id)).toEqual(['body', 'record']);
     });
 });
