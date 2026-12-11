@@ -81,18 +81,18 @@ busca de vizinhos não sobe.
       estouro
 - [x] T018 [US1] `src/elements/gpu/NeighborSearchPipeline.ts` vira configuração de `SpatialHashGrid`; os programas
       `ns_*.wgsl` que ficarem duplicados saem
-- [ ] T019 [US1] A grade de um pool publicada pelo solver dono como recurso lido por slot (`SPHFlow.ts`,
-      `PBFFlow.ts`)
-- [ ] T020 [US1] Medir o alcance das secundárias e do campo dos fluidos contra a célula do solver; onde couber,
-      `DiffuseFlow.ts` e `FluidFieldFlow.ts` leem a grade publicada em vez de montar outra. Critério: alcance ≤ célula
-      → reusa; senão mantém a própria, pela mesma implementação
+- [x] T019 [US1] A publicação da grade de um pool pelo solver dono: não criada — nenhum leitor pode usá-la (T020)
+- [x] T020 [US1] Conferido caso a caso (`research.md`, R5): as secundárias leem as posições do fim do quadro e a grade
+      do solver é a de uma iteração atrás; o campo dos fluidos tem outros itens e outra célula; o contato entre
+      partículas refaz a lista a cada rodada. Os três ficam com instância própria da mesma implementação
 - [x] T021 [US1] `src/elements/physics/coupling/ParticleContactFlow.ts` e `particle_contact.wgsl`: sai a lista
       ligada; entra `SpatialHashGrid` com a ordem determinística
 - [x] T022 [US1] Testes de unidade de `SpatialHashGrid` (as duas funções de célula, a ordenação, os tetos) em
       `src/elements/gpu/compute/__tests__/`; `ParticleContact.test.ts` ajustado
-- [ ] T023 [GPU] [US1] Smokes `fluidBehavior`, `trajectories`, `coupling`, `fluidField`, `particles`; medir o custo da
-      ordenação por célula como opção e registrar
-- [ ] T024 Ponto de controle da fase B; registro e envio
+- [x] T023 [GPU] [US1] Smokes `limits`, `fluidBehavior`, `trajectories`, `coupling`, `particles`, `contactSet`,
+      `rigidContacts` com as mesmas referências; `fluidField` falha só no tempo do caso `high`, como antes (C19). O
+      custo da ordenação por célula sai na medida por etapa da T035
+- [x] T024 Ponto de controle da fase B; registro e envio
 
 ---
 
@@ -259,7 +259,8 @@ teto.
 - [ ] T081 [US6] `layer` e `mask` em todos os colisores (`Collider.ts`) e na tabela de formas; o teste na fase larga;
       a exceção por par das juntas
 - [ ] T082 [US6] Teto e contador de estouro nos laços que restarem da lista de `baseline.md`; o aviso lido como os
-      outros contadores
+      outros contadores. Inclui o contador de estouro dos dois tetos postos na fase B (a ordenação por célula,
+      `GRID_SORT_MAX`; os candidatos da busca de vizinhos, `GRID_NEIGHBOR_CANDIDATES`), que hoje cortam sem avisar
 - [ ] T083 [US6] `SpatialQueries.test.ts` com as formas novas e os filtros
 - [ ] T084 [GPU] [US6] `spatialQueries`
 - [ ] T085 Ponto de controle da fase H; registro e envio

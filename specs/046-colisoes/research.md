@@ -111,7 +111,20 @@ outra.
 **Por quê**: os três algoritmos são o mesmo (contar, prefixar, espalhar). A tabela periódica de 80 por eixo e a de
 espalhamento diferem só na função da célula.
 
-**A medir**: o custo da ordenação por célula como opção; o alcance do campo dos fluidos contra a célula do solver.
+**Conferido na fase B (2026-12-11), caso a caso — nenhum dos três reusa a grade do solver, e a grade não é publicada**
+(não se cria a publicação sem leitor):
+
+- **Secundárias** (`DiffuseFlow`): a célula e o domínio são os do solver, mas o instante não é. O solver monta a grade
+  no começo de cada iteração, antes de integrar; as secundárias rodam depois dele e leem as posições do fim do quadro.
+  A grade do solver é a das posições de uma iteração atrás.
+- **Campo dos fluidos** (`FluidFieldFlow`): os itens são outros (as partículas de todos os corpos de fluido juntas, de
+  vários pools) e a célula é o alcance do campo (`FIELD.neighborhood` × espaçamento), não o núcleo do solver.
+- **Contato entre partículas** (`ParticleContactFlow`): a lista é a de todos os pools juntos, refeita a cada rodada
+  depois de as partículas andarem.
+
+Os três usam a mesma implementação (`SpatialHashGrid`), cada um com a sua instância.
+
+**A medir**: o custo da ordenação por célula como opção (na medida por etapa da fase C, T035).
 
 ### R6 — Fase estreita: um programa por classe de par, disparado pelos pares
 

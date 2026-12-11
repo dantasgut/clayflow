@@ -38,3 +38,34 @@
   `softSurface`, `femElastic`, `energy`, `softEnergy`.
 
 **Próximo**: fase B (uma grade de pontos).
+
+## 2026-12-11 — fase B: uma grade de pontos
+
+**Feito**
+
+- `SpatialHashGrid` é a única grade: contar, somar prefixos e espalhar existem uma vez, com a função da célula
+  trocável (espalhamento ou tabela periódica num domínio). A ordenação por índice dentro da célula e a lista de
+  vizinhos são etapas opcionais. `NeighborSearchPipeline` e os programas `ns_*` repetidos saíram.
+- O contato entre partículas de solvers diferentes trocou a lista ligada pela grade única com ordem fixa: a soma dos
+  pares é determinística.
+- A ordenação por célula e a busca de vizinhos ganharam teto (1 024 itens ordenados por célula; 4 096 candidatos por
+  partícula).
+- Os buffers que a gravação toca são guardados na preparação: nada é procurado por nome a cada quadro.
+
+**Desvios do plano**
+
+- A grade do solver não é publicada e ninguém a reusa (T019, T020; `research.md`, R5): as secundárias leem posições de
+  outro instante, o campo tem outros itens e outra célula.
+- Os dois tetos novos cortam sem contador de estouro; o contador entra com os outros na fase H (T082).
+- A conferência de CPU por quadro (`noCpuPerFrame.test.ts`) passou a tratar como gravação de passe a função que a
+  grade executa dentro do passe que ela abre (`record(frame, …, (pass) => …)`). É a mesma regra já escrita no teste
+  (gravar comandos não é processamento), estendida a esse caso.
+
+**Conferido**
+
+- Testes de unidade: 1 788 do motor passam. A dívida de CPU por quadro caiu em SPH, PBF, rígido e campo dos fluidos.
+- Smokes com as mesmas referências: `coupling`, `limits`, `fluidBehavior`, `trajectories`, `particles`,
+  `contactSet`, `rigidContacts`. `fluidField`: só o tempo do caso `high` falha (53,5 ms contra 45), como já estava
+  registrado (C19); os passes da grade somam 0,05 ms nesse caso.
+
+**Próximo**: fase C (tabela de formas e fase larga).
