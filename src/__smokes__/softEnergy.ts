@@ -12,7 +12,7 @@
 //     idem;
 //   - mixed: os três algoritmos na mesma cena (cada despacho toma só os registros do seu), idem;
 //   - xpbd-damping / fem-damping: um corpo de partículas soltas (sem arestas, sem gravidade) em translação uniforme: o
-//     solver multiplica a velocidade a cada substep (XPBD: 1 − c·dt; FEM: 1 − c; c = 0,05), então a potência e a janela,
+//     solver multiplica a velocidade a cada substep por 1 − c·dt (c = 0,05/s, o do material padrão), então a potência e a janela,
 //     que a GPU tira das fatias anteriores do canal, valem E·(f^(−2·substeps) − 1)/dt e E·(f^(−14·substeps) − 1) — a
 //     solução analítica da lei discreta; antes de a série ter as fatias, zero; quadros sem passo de física não giram o
 //     anel. No XPBD sem restrições na cena roda a fonte sem arestas;
@@ -53,11 +53,10 @@ import type { AnyBufferSpec, GpuFrameTimedPayload, StagingBufferSpec } from 'cla
 import {
     det3,
     edgeElasticEnergy,
-    femDampingFactor,
     neoHookeanEnergy,
     particleEnergy,
     substepEnergyRatio,
-    xpbdDampingFactor,
+    positionDampingFactor,
 } from '../elements/physics/reference/energy';
 import { MPMSoftSchema, XPBDSoftSchema } from '../elements/physics/bodies/schemas';
 import { block, ground, SPACING } from './support/particleScenes';
@@ -70,7 +69,7 @@ const LANES = 64;
 const LEVELS = 6;
 /** Elementos de um bloco da passada 1. */
 const CHUNK = 1024;
-/** O amortecimento dos solvers (`XPBDFlow`: damping 0,05 por segundo; `FEMFlow`: 0,05 por substep) e os substeps. */
+/** O amortecimento linear do material padrão (0,05 por segundo; o XPBD e o FEM o leem, spec 045) e os substeps. */
 const DAMPING = 0.05;
 const XPBD_SUBSTEPS = 8;
 const FEM_SUBSTEPS = 1;
@@ -852,11 +851,17 @@ async function main(): Promise<void> {
                 'xpbd-damping',
                 'XPBD',
                 XPBD_SUBSTEPS,
-                xpbdDampingFactor(DAMPING, DT / XPBD_SUBSTEPS),
+                positionDampingFactor(DAMPING, DT / XPBD_SUBSTEPS),
                 9,
             ),
         'fem-damping': () =>
-            caseDamping('fem-damping', 'FEM', FEM_SUBSTEPS, femDampingFactor(DAMPING), 7),
+            caseDamping(
+                'fem-damping',
+                'FEM',
+                FEM_SUBSTEPS,
+                positionDampingFactor(DAMPING, DT / FEM_SUBSTEPS),
+                7,
+            ),
         cost: caseCost,
         pinned: casePinned,
     };

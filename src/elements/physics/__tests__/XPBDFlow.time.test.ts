@@ -37,12 +37,12 @@ describe('XPBDFlow — avanço governado pelo Time (slots)', () => {
         expect(
             passes.filter((p) => p.label === 'XPBDFlow.predict').map((p) => paramsOffset(p)),
         ).toEqual([0, 256, 512, 768, 1024, 1280]);
-        // A velocidade lê os parâmetros do XPBD, que não mudam de uma iteração para a outra: uma região só.
+        // A velocidade também é fase comum: a mesma região da iteração.
         expect(
             passes
                 .filter((p) => p.label === 'XPBDFlow.velocity_update')
                 .map((p) => paramsOffset(p)),
-        ).toEqual([0, 0, 0, 0, 0, 0]);
+        ).toEqual([0, 256, 512, 768, 1024, 1280]);
     });
 
     it('os parâmetros por evento: cada região leva os substeps e a iteração dela; o quadro seguinte não escreve nada', async () => {

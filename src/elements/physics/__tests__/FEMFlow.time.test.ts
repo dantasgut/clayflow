@@ -27,10 +27,10 @@ describe('FEMFlow — avanço governado pelo Time (slots)', () => {
         expect(passes.filter((p) => p.label === 'FEMFlow.predict').map(paramsOffset)).toEqual([
             0, 256, 512, 768,
         ]);
-        // A velocidade lê os parâmetros do FEM, que não mudam de uma iteração para a outra: uma região só.
+        // A velocidade também é fase comum: a mesma região da iteração.
         expect(
             passes.filter((p) => p.label === 'FEMFlow.velocity_update').map(paramsOffset),
-        ).toEqual([0, 0, 0, 0]);
+        ).toEqual([0, 256, 512, 768]);
     });
 
     it('os parâmetros por evento: cada região leva os substeps e a iteração dela; o quadro seguinte não escreve nada', async () => {

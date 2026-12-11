@@ -234,3 +234,29 @@ complacência das arestas pelo material (T013).
 **Próximo**: a velocidade comum (T024). Ela muda o FEM: hoje ele perde 5 % da velocidade por subpasso (com 10
 subpassos, cerca de 30 por segundo); a unidade única é por segundo, vinda do material. As referências do FEM mudam e
 são regravadas com essa explicação.
+
+## 2026-12-11 — fase B, terceira parte: a velocidade comum e o amortecimento numa unidade só
+
+**Feito**
+
+- `position_velocity`: a velocidade do XPBD e do FEM num programa só. O amortecimento é o do material do corpo, por
+  segundo, nos dois.
+- O FEM perdia 5 % da velocidade a cada subpasso (cerca de 3 por segundo sem tetraedros e 30 por segundo com eles);
+  agora usa o do material (0,05 por segundo no padrão), como o XPBD. A opção `damping` do estágio do FEM saiu.
+
+**Referências regravadas, com a explicação**
+
+- `trajectories` (os três casos do FEM): os nós sem tetraedros caem agora quase sem freio — o desvio contra a
+  referência antiga, 59,9 m em 4 s, é o da queda livre contra a queda com 5 % de perda por passo.
+- `softSurface`, caso `fem-sprites`: a imagem do mesmo corpo no fim da queda.
+- `softEnergy`, caso `fem-damping`: a conta esperada passou à lei única (1 − c·dt por subpasso) e a potência dissipada
+  da GPU bate com ela dentro do limite de antes.
+- `femElastic` passa sem mudança: o cubo de gelatina se sustenta e para com o amortecimento do material padrão.
+
+**Conferido**
+
+- Testes de unidade: 2 459 passam. Smokes: `trajectories` e `softSurface` (regravados; a segunda rodada bate),
+  `femElastic`, `coupling`, `softEnergy`, `farOrigin`.
+
+**Inventário**: dos 11 programas repetidos na partida (5 mudanças de âncora, 2 predições, 2 colisões, 2 velocidades)
+ficaram 4 comuns.

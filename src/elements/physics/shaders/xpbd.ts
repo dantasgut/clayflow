@@ -5,12 +5,10 @@ import { SoftBodyRangeSchema } from '../energy/schemas';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { xpbd } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
-import velocityUpdateSource from '../../gpu/wgsl/kernels/velocity_update.wgsl?raw';
 import distanceSolveSource from '../../gpu/wgsl/kernels/distance_solve.wgsl?raw';
 import { DistanceConstraint } from '../../physics/constraints/DistanceConstraint';
 import { XPBDSoftSchema } from '../../physics/bodies/schemas/XPBDSoftSchema';
 import { SimParamsSchema } from '../../physics/schemas/simParams';
-import { bodyMaterial } from '../material/shaders';
 
 // Kernels do XPBD de partículas: as restrições de distância e a velocidade. A predição e a colisão são as fases comuns
 // dos corpos resolvidos por posição (`positionStep.ts`, spec 045).
@@ -70,21 +68,6 @@ export const xpbdResources = Object.freeze({
 });
 
 const R = xpbdResources;
-
-/** Velocidade a partir de `pred − pos` e avanço de `pos`. */
-export const xpbdVelocityUpdate = wgslModule({
-    name: 'xpbd_velocity_update',
-    source: velocityUpdateSource,
-    requires: [
-        poolLive,
-        stepClock,
-        bodyMaterial,
-        WORKGROUP_SIZE.module,
-        R.params,
-        R.particles,
-        R.live,
-    ],
-});
 
 /**
  * Restrições de distância por cor (spec 034 T061b): um grupo de trabalho por corpo, as cores em sequência com barreira

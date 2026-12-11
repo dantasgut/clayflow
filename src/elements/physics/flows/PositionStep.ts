@@ -2,7 +2,7 @@ import type { WorkContext } from '../../../scene/flows/FlowWork';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 import { POSITION_STEP_PARAMS, PositionStepParamsSchema } from '../shaders/positionStep';
 
-export { POSITION_COLLIDE, POSITION_PREDICT } from '../shaders/positionStep';
+export { POSITION_COLLIDE, POSITION_PREDICT, POSITION_VELOCITY } from '../shaders/positionStep';
 
 /** O que as fases comuns de um passo recebem, igual em todas as iterações do quadro. */
 export interface PositionStepValues {
@@ -17,7 +17,7 @@ export interface PositionStepValues {
 /**
  * Os parâmetros das fases comuns dos corpos resolvidos por posição (XPBD e FEM; spec 045, R4) — parte do espaço de
  * trabalho do estágio: uma região de `position_step` por iteração do quadro, escrita por evento (`write`). O estágio
- * declara os pipelines `POSITION_PREDICT` e `POSITION_COLLIDE` e liga a cada despacho a região da iteração (`offset`).
+ * declara os pipelines `POSITION_PREDICT`, `POSITION_COLLIDE` e `POSITION_VELOCITY` e liga a cada despacho a região da iteração (`offset`).
  */
 export class PositionStep {
     private readonly params: PerStepUniforms;

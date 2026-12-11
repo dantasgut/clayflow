@@ -2,8 +2,6 @@ import { stepClock } from '../../gpu/shaders/stepClock';
 import { poolLive } from '../../gpu/compute/shaders';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
-import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import femVelocityUpdateSource from '../../gpu/wgsl/kernels/fem_velocity_update.wgsl?raw';
 import femSolveSource from '../../gpu/wgsl/kernels/fem_solve.wgsl?raw';
 import { FEMBodySchema, FEMElementSchema } from '../../physics/bodies/schemas/FEMElementSchema';
 import { XPBDSoftSchema } from '../../physics/bodies/schemas/XPBDSoftSchema';
@@ -89,11 +87,4 @@ export const femSolve = wgslModule({
         R.femBodies,
         R.femBodyLive,
     ],
-});
-
-/** Velocidade e avanço dos nós. */
-export const femVelocityUpdate = wgslModule({
-    name: 'fem_velocity_update',
-    source: femVelocityUpdateSource,
-    requires: [poolLive, stepClock, WORKGROUP_SIZE.module, R.params, R.nodes, R.live],
 });

@@ -1,4 +1,9 @@
-import { POSITION_COLLIDE, POSITION_PREDICT, PositionStep } from './PositionStep';
+import {
+    POSITION_COLLIDE,
+    POSITION_PREDICT,
+    POSITION_VELOCITY,
+    PositionStep,
+} from './PositionStep';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
 import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { ParticlePhysics } from '../ParticlePhysics';
@@ -27,7 +32,7 @@ import { Time } from '../../../scene/time/Time';
 import { DistanceConstraint } from '../constraints/DistanceConstraint';
 import { GravityField } from '../forcefields/GravityField';
 import { SimParamsSchema } from '../schemas/simParams';
-import { xpbdDistanceSolve, xpbdVelocityUpdate } from '../shaders/xpbd';
+import { xpbdDistanceSolve } from '../shaders/xpbd';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
@@ -160,17 +165,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         this.stopListening = ctx.events.on('resourceReady', (e) => {
             if (e.payload.resource instanceof GravityField) this.paramsDirty = true;
         });
-        this.pipelines = [
-            PARTICLE_REBASE,
-            POSITION_PREDICT,
-            POSITION_COLLIDE,
-            {
-                id: 'xpbd_velocity_update',
-                role: 'compute',
-                shader: xpbdVelocityUpdate,
-                entryPoints: ['velocity_update_main'],
-            },
-        ];
+        this.pipelines = [PARTICLE_REBASE, POSITION_PREDICT, POSITION_COLLIDE, POSITION_VELOCITY];
         this.distance = {
             id: DISTANCE,
             role: 'compute',
@@ -225,7 +220,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         const count = bound.slots.bodies.count;
         if (iterations === 0 || count === 0) return;
         const predict = bound.compute(POSITION_PREDICT.id);
-        const velocity = bound.compute('xpbd_velocity_update');
+        const velocity = bound.compute(POSITION_VELOCITY.id);
         const collide = bound.compute(POSITION_COLLIDE.id);
         const prepared = bound.pipelines.get(DISTANCE);
         const distance = prepared?.role === 'compute' && prepared.ready ? prepared : undefined;
@@ -273,7 +268,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
                 });
             frame.compute('XPBDFlow.velocity_update', (pass) => {
                 pass.bind.setPipeline(velocity.spec);
-                velocity.bindTo(pass.bind, { draw: offset });
+                velocity.bindTo(pass.bind, { draw: step });
                 pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
             });
         }
@@ -346,10 +341,9 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
             radius: SoftBody.CONTACT_RADIUS,
             fieldDensity: 0,
         });
-        // O que as restrições e a velocidade leem não muda de uma iteração para a outra: uma região só.
+        // O que as restrições leem não muda de uma iteração para a outra: uma região só.
         this.params.write(0, {
             substeps: this.substeps,
-            particle_count: count,
             constraint_count: constraintCount,
             constraint_iterations: this.solverIters,
         });

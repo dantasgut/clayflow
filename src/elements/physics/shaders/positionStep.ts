@@ -9,11 +9,13 @@ import { contactReaction, positionBlock } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import positionCollideSource from '../../gpu/wgsl/kernels/position_collide.wgsl?raw';
 import positionPredictSource from '../../gpu/wgsl/kernels/position_predict.wgsl?raw';
+import positionVelocitySource from '../../gpu/wgsl/kernels/position_velocity.wgsl?raw';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
+import { bodyMaterial } from '../material/shaders';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 
-// As fases comuns dos corpos resolvidos por posição (XPBD e FEM; spec 045, R4): a predição e a colisão, as mesmas nos
-// dois, escritas contra o slot `bodies` (as partículas e os nós têm o mesmo layout) e os parâmetros do passo no slot
+// As fases comuns dos corpos resolvidos por posição (XPBD e FEM; spec 045, R4): a predição, a colisão e a velocidade, as
+// mesmas nos dois, escritas contra o slot `bodies` (as partículas e os nós têm o mesmo layout) e os parâmetros do passo no slot
 // `work` (`PositionStep`). Cada solver declara os pipelines e dispara no seu estágio.
 
 /** O id do descritor dos parâmetros do passo no Resource de trabalho do estágio. */
@@ -105,6 +107,22 @@ export const positionCollide = wgslModule({
     structs: [PositionStepParamsSchema],
 });
 
+/** Velocidade a partir de `pred − pos`, com o amortecimento do material do corpo, e avanço de `pos`. */
+export const positionVelocity = wgslModule({
+    name: 'position_velocity',
+    source: positionVelocitySource,
+    requires: [
+        poolLive,
+        stepClock,
+        bodyMaterial,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.particles,
+        R.live,
+    ],
+    structs: [PositionStepParamsSchema],
+});
+
 /** O pipeline da predição, declarado igual pelo XPBD e pelo FEM. */
 export const POSITION_PREDICT: PipelineDescriptor = {
     id: 'position_predict',
@@ -119,4 +137,12 @@ export const POSITION_COLLIDE: PipelineDescriptor = {
     role: 'compute',
     shader: positionCollide,
     entryPoints: ['position_collide_main'],
+};
+
+/** O pipeline da velocidade, declarado igual pelo XPBD e pelo FEM. */
+export const POSITION_VELOCITY: PipelineDescriptor = {
+    id: 'position_velocity',
+    role: 'compute',
+    shader: positionVelocity,
+    entryPoints: ['position_velocity_main'],
 };

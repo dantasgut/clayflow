@@ -5,7 +5,7 @@ import { fieldArray, StructSchema } from '../../../scene/descriptors/StructSchem
 // é a fonte única do struct WGSL correspondente e do empacotamento (spec 005, R5).
 
 /**
- * XPBD (as restrições de distância e a velocidade): o que não muda de uma iteração para a outra — uma região só. A
+ * XPBD (as restrições de distância): o que não muda de uma iteração para a outra — uma região só. A
  * gravidade, a âncora, o raio de colisão e a iteração são das fases comuns (`PositionStepParams`); o amortecimento, do
  * material do corpo (spec 045).
  */
@@ -14,27 +14,27 @@ export const SimParamsSchema = new StructSchema(
     {
         /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
         substeps: FieldType.u32,
-        particle_count: FieldType.u32,
         constraint_count: FieldType.u32,
         /** Iterações das restrições por substep (spec 034, T061b). */
         constraint_iterations: FieldType.u32,
+        _pad0: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
 
 /**
- * FEM (a velocidade): uma região só. As constantes elásticas são dos elementos (`FEMElement`, do material do corpo); a
- * gravidade, a âncora, o raio de colisão e a iteração, das fases comuns (`PositionStepParams`).
+ * FEM (o solve elástico): uma região só. As constantes elásticas são dos elementos (`FEMElement`, do material do
+ * corpo); a gravidade, a âncora, o raio de colisão, a contagem e a iteração, das fases comuns (`PositionStepParams`); o
+ * amortecimento, do material do corpo (spec 045).
  */
 export const FEMSimParamsSchema = new StructSchema(
     'FEMSimParams',
     {
         /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
         substeps: FieldType.u32,
-        node_count: FieldType.u32,
-        /** Amortecimento da velocidade por substep. */
-        damping: FieldType.f32,
         _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
+        _pad2: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

@@ -117,14 +117,12 @@ export function neoHookeanEnergy(
     return volume * (0.5 * mu * (trace - 3) - mu * logJ + 0.5 * lambda * logJ * logJ);
 }
 
-/** O amortecimento do XPBD num substep (`velocity_update.wgsl`): a velocidade multiplicada por max(1 − c·dt, 0). */
-export function xpbdDampingFactor(c: number, dtSub: number): number {
+/**
+ * O amortecimento dos corpos resolvidos por posição (XPBD e FEM) num substep (`position_velocity.wgsl`): a velocidade
+ * multiplicada por max(1 − c·dt, 0), com `c` o amortecimento linear do material do corpo, por segundo (spec 045).
+ */
+export function positionDampingFactor(c: number, dtSub: number): number {
     return Math.max(1 - c * dtSub, 0);
-}
-
-/** O amortecimento do FEM num substep (`fem_velocity_update.wgsl`): a velocidade multiplicada por max(1 − c, 0). */
-export function femDampingFactor(c: number): number {
-    return Math.max(1 - c, 0);
 }
 
 /**

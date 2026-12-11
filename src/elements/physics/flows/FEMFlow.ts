@@ -1,4 +1,9 @@
-import { POSITION_COLLIDE, POSITION_PREDICT, PositionStep } from './PositionStep';
+import {
+    POSITION_COLLIDE,
+    POSITION_PREDICT,
+    POSITION_VELOCITY,
+    PositionStep,
+} from './PositionStep';
 import { FEMSchema } from '../bodies/schemas/FEMSchema';
 import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { ParticlePhysics } from '../ParticlePhysics';
@@ -26,7 +31,7 @@ import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
 import { GravityField } from '../forcefields/GravityField';
 import { FEMSimParamsSchema } from '../schemas/simParams';
-import { femSolve, femVelocityUpdate } from '../shaders/fem';
+import { femSolve } from '../shaders/fem';
 import { FEMBodySchema, FEMElementSchema } from '../bodies/schemas/FEMElementSchema';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -42,8 +47,6 @@ export interface FEMFlowOptions {
      * por substep — mais substeps, mais rígido e mais estável. Vale o maior entre este e `substeps`.
      */
     readonly elasticSubsteps?: number;
-    /** Amortecimento da velocidade por passo, em [0, 1]. Padrão 0,05. */
-    readonly damping?: number;
 }
 
 /** Slots do FEM. */
@@ -162,7 +165,6 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
     /** Tetraedros na cena no quadro (o solve elástico é gravado). */
     private seenElements = -1;
     private solvePrepared = false;
-    private readonly damping: number;
     private readonly params: PerStepUniforms;
     /**
      * Os parâmetros das iterações esperam ser escritos: só um evento os marca (os slots, a gravidade enviada) — e o que
@@ -195,7 +197,6 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         this.baseSubsteps = Math.max(1, options.substeps ?? 1);
         this.elasticSubsteps = Math.max(this.baseSubsteps, options.elasticSubsteps ?? 10);
         this.substeps = this.baseSubsteps;
-        this.damping = options.damping ?? 0.05;
         this.params = new PerStepUniforms(wctx, {
             id: 'fem_sim_params',
             schema: FEMSimParamsSchema,
@@ -204,17 +205,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         this.rebase = new ParticleRebase(wctx, FEMSchema);
         this.step = new PositionStep(wctx);
         this.world = ctx.world;
-        this.pipelines = [
-            PARTICLE_REBASE,
-            POSITION_PREDICT,
-            POSITION_COLLIDE,
-            {
-                id: 'fem_velocity_update',
-                role: 'compute',
-                shader: femVelocityUpdate,
-                entryPoints: ['fem_velocity_update_main'],
-            },
-        ];
+        this.pipelines = [PARTICLE_REBASE, POSITION_PREDICT, POSITION_COLLIDE, POSITION_VELOCITY];
     }
 
     /** Grava as iterações do quadro com a região de parâmetros de cada uma. */
@@ -223,7 +214,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         const count = bound.slots.bodies.count;
         if (iterations === 0 || count === 0) return;
         const predict = bound.compute(POSITION_PREDICT.id);
-        const velocity = bound.compute('fem_velocity_update');
+        const velocity = bound.compute(POSITION_VELOCITY.id);
         const collide = bound.compute(POSITION_COLLIDE.id);
         const prepared = bound.pipelines.get(SOLVE.id);
         const femBodies = bound.slots.femBodies?.count ?? 0;
@@ -265,7 +256,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                 });
             frame.compute('FEMFlow.velocity_update', (pass) => {
                 pass.bind.setPipeline(velocity.spec);
-                velocity.bindTo(pass.bind, { draw: offset });
+                velocity.bindTo(pass.bind, { draw: step });
                 pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
             });
         }
@@ -323,8 +314,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             radius: SoftBody.CONTACT_RADIUS,
             fieldDensity: 0,
         });
-        // O que a velocidade lê não muda de uma iteração para a outra: uma região só.
-        this.params.write(0, { substeps: this.substeps, node_count: count, damping: this.damping });
+        // O que o solve elástico lê não muda de uma iteração para a outra: uma região só.
+        this.params.write(0, { substeps: this.substeps });
         this.params.flush(1);
     }
 }

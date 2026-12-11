@@ -37,3 +37,12 @@ junto da integração.
 
 Os parâmetros por iteração das fases comuns ficam numa peça (`PositionStep`). Os próprios de cada solver (as
 contagens, as iterações das restrições, o amortecimento do FEM) são uma região só.
+
+## Depois da T024
+
+| Fase       | XPBD e FEM                                                                         |
+| ---------- | ---------------------------------------------------------------------------------- |
+| Velocidade | **comum**: `position_velocity` (o amortecimento do material do corpo, por segundo) |
+
+Restam próprios de cada um só os solves (`distance_solve`, `fem_solve`). De 5 + 2 + 2 + 2 = 11 programas repetidos na
+partida ficaram 4 comuns (âncora, predição, colisão, velocidade).

@@ -96,12 +96,12 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       volumétrico, a viscosidade, μ e λ. **Fica para a fase G (T081 em diante)**: a lei do material (`material_id`)
       continua a do pool (fluido ou sólido elástico) até a plasticidade e o granular entrarem; a densidade dos campos
       (o empuxo) na grade continua a da cena, porque o nó da grade mistura materiais
-- [ ] T013 [P] [US2] XPBD e FEM leem do material o que hoje é fixo no código — **feito**: o amortecimento do XPBD
+- [x] T013 [P] [US2] XPBD e FEM leem do material o que hoje é fixo no código — **feito**: o amortecimento do XPBD
       (`velocity_update.wgsl` lê `material_of(body_of(…)).linear_damping`; mesmas trajetórias com o material padrão);
       no FEM com tetraedros, a massa de cada nó pela densidade (quando não é dada) e μ, λ dos elementos pelo material
       (`SoftBody.ts`); no XPBD, a complacência das arestas pelo Young do material quando o autor não a dá
-      (1 / (E × comprimento de repouso)). **Falta**: o amortecimento do FEM (hoje por subpasso; passa a por segundo na
-      T024, com a referência regravada) e a restituição dos dois (entra com a resposta ao contato, fase C)
+      (1 / (E × comprimento de repouso)). O amortecimento do FEM passou a por segundo na T024. A restituição dos dois entra com a resposta ao contato (fase
+      C, T032 em diante)
 - [x] T014 [P] [US2] LCP: a massa (pela densidade vezes o volume da forma, quando não é dada), o atrito, a restituição
       e a resistência ao rolamento preenchidos do material na criação (`src/elements/physics/bodies/RigidBody.ts`),
       sem mudar o layout; o que é dado à mão continua valendo; `rigidBodyAuthoring.test.ts`. O amortecimento do
@@ -143,9 +143,12 @@ passo num `WorkPart`; os parâmetros mortos fora.
 - [x] T023 `src/elements/gpu/wgsl/kernels/position_predict.wgsl` no lugar de `predict.wgsl` e `fem_predict.wgsl`:
       escrito contra o slot `bodies` (as partículas do XPBD e os nós do FEM têm o mesmo layout) e os parâmetros do
       passo no slot `work`; cada solver declara o mesmo pipeline (`POSITION_PREDICT`) e dispara no seu Flow
-- [ ] T024 A velocidade num módulo só no lugar de `velocity_update.wgsl` e `fem_velocity_update.wgsl`; o
-      amortecimento numa unidade só (por segundo), vinda do material, exponencial. Hoje o XPBD usa por segundo e o FEM
-      por subpasso: a referência do FEM que mudar é regravada com a diferença explicada
+- [x] T024 A velocidade num módulo só (`position_velocity.wgsl`) no lugar de `velocity_update.wgsl` e
+      `fem_velocity_update.wgsl`; o amortecimento numa unidade só (por segundo), do material do corpo. A conta é a que
+      o XPBD já fazia, 1 − c·dt por subpasso (a primeira ordem da exponencial; as trajetórias do XPBD não mudam). O
+      FEM usava por subpasso (5 % a cada um) e passou a por segundo: as referências dele foram regravadas
+      (`trajectories`, `softSurface` no caso `fem-sprites`), e o caso `fem-damping` do `softEnergy` confere a potência
+      dissipada contra a lei única. A opção `damping` do estágio do FEM saiu (o amortecimento é do material)
 - [x] T025 A colisão num módulo só (`position_collide.wgsl`) no lugar de `xpbd_collide.wgsl` e `fem_collide.wgsl`,
       com a resposta por `contact_response.wgsl` e `contact_reaction.wgsl` e a geometria pela cena de colisão (046-A)
 - [ ] T026 A parte de CPU do passo num `WorkPart` comum — **feito**: os parâmetros por iteração das fases comuns
