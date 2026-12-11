@@ -1,0 +1,216 @@
+# Pesquisa: a colisão única dos solvers (046)
+
+Data: 2026-12-11. Fontes: leitura do código (com arquivo e linha) e os guias do legado (`colisoes.md`,
+`pipeline_lcp.md`, `pipeline_rigidbody_gpu.md`). Nada foi medido ainda; o que depende de medida está marcado.
+
+## Estado de partida (fatos do código)
+
+- **Colisores**: os registros (planos, caixas, esferas), o campo das superfícies, os corpos rígidos e a soma das
+  reações são pools únicos da cena. `ColliderSet` (`physics/colliders/ColliderSet.ts`) monta em cada estágio os dados
+  derivados (`owners`, `surfaces`, `large`, `counts`, sete buffers vazios de reserva) no Resource de trabalho do
+  estágio; todos os recursos de `colliderResources.ts` são `'private'`, e por isso cada estágio os liga à mão. Dez
+  instâncias (onze com o MPM em dois pools).
+- **O solver rígido não usa o módulo comum**: `rb_narrowphase.wgsl` tem as suas funções de pose e os seus recursos
+  (`physics/shaders/lcp.ts:103-194`); só o campo da superfície é comum.
+- **Formas do corpo rígido**: esfera ou caixa com raio de arredondamento (a cápsula é uma caixa de meias medidas
+  (0, h, 0) mais raio). Todo teste é ponto contra distância: oito cantos da caixa interna e um ponto mais próximo por
+  oito projeções alternadas. Não há GJK, EPA, SAT nem aresta contra aresta.
+- **Fase larga**: só no rígido (`SpatialHashGrid`, célula pelo dobro do maior raio pequeno; os "grandes" numa lista
+  percorrida inteira; planos e superfícies testados contra todos). As partículas e as consultas percorrem todos os
+  colisores (`collider_set_count()`); o raio físico anda por passos de distância (até 192), cada passo por todos os
+  colisores.
+- **Grades**: `NeighborSearchPipeline` (tabela periódica de até 80 células por eixo, ordenada, com lista de vizinhos;
+  SPH, PBF e uma por conjunto de secundárias), `SpatialHashGrid` (tabela de espalhamento por contagem e soma de
+  prefixos; rígido e campo dos fluidos) e a lista ligada do `ParticleContactFlow` (ordem não determinística).
+- **Registro de contato** (`RBContact`): geometria (normal, ponto, profundidade, par, feição) misturada com o solve
+  (impulsos, diagonais, restituição, peso).
+- **Estabilizadores**: partida a quente por (par, feição) em tabela de espalhamento com duas regiões; viés de
+  penetração na velocidade (`lcp_bias`, β = 0,2) **e** correção de posição (fator 0,1) — os dois juntos; sono só no
+  rígido, e **o contato não acorda um corpo dormindo** (`rb_solve_lcp.wgsl:194` preserva a marca); o atrito lê só o
+  corpo A; o amortecimento é aplicado duas vezes (por corpo no predict e global no commit).
+- **Juntas e molas**: um fio só (`@workgroup_size(1)`), Gauss-Seidel sobre todas.
+- **Contato contínuo**: `collider_set_sweep` (8 amostras e 12 bisseções), usado só no PBF.
+- **Laços sem orçamento**: a ordenação por célula (`ns_sort_cells`), os candidatos em `ns_find`, a faixa de células e
+  os baldes da fase larga rígida, a repetição de troca atômica em `rb_warm_store`, e todo laço sobre
+  `collider_set_count()`.
+- **Utilidades de compute prontas**: `RadixSort`, `PrefixSum`, `Compaction`, `CountToArgs`, `Reduce`, `GraphColorer`
+  (este só usado num smoke), `atomic_alloc`.
+- **Mecanismos de partilha que já existem**: singleton de cena com descritores lido por slot (`LightViewAtlas`,
+  `RayScene`); pool publicado por um estágio e lido por outros com ordem declarada (`SurfaceColliderCell`,
+  `RigidReaction`); módulo WGSL com recursos nomeados por slot; `WorkPart` para a parte de CPU de um trecho do passo.
+
+## Decisões
+
+### R1 — Os dados derivados dos colisores viram um singleton de cena
+
+**Decisão**: um Resource singleton, `CollisionScene`, com os descritores que hoje são de cada `ColliderSet`, e um
+estágio, `CollisionSceneFlow`, que o mantém (por evento, como hoje) e roda a fase larga das formas. Os recursos de
+`colliderResources.ts` deixam de ser `'private'` e passam a `{ slot: 'collision', descriptor }` (os derivados) e
+`{ pool }` (os registros). Cada solver declara `slot.singleton(CollisionScene.schema)`.
+
+**Por quê**: é o molde de `LightViewAtlas` e `RayScene`. Remove as dez cópias, as dez ligações à mão e a lógica de
+`syncColliders` copiada em cada estágio.
+
+**Alternativas**: um estágio ler o Resource de trabalho de outro (não há precedente; cria dependência entre estágios);
+manter `ColliderSet` e partilhar só os buffers (continua com dez donos).
+
+### R2 — Toda forma é um colisor; a forma do corpo é o colisor dele
+
+**Decisão**: mantém-se o que já existe — o corpo rígido anexa um colisor com dono. Entram pools novos por tipo de
+forma (cápsula, cilindro, cone, casco convexo, composição), no molde de `BoxCollider`. `body_shape` do registro do
+corpo deixa de carregar geometria: o corpo aponta para a sua faixa de formas. A malha e a superfície continuam com o
+campo assado; a malha ganha também os triângulos com árvore própria (R6).
+
+**Por quê**: uma descrição de forma só, lida igual por rígidos, partículas e consultas. Um pool por tipo permite
+disparar um programa por tipo de par, sem ramos.
+
+**Alternativas**: um pool único com um registro genérico (registro do tamanho do maior tipo, ramo por tipo em todo
+teste).
+
+### R3 — Uma tabela de formas por quadro, montada na GPU
+
+**Decisão**: o `CollisionSceneFlow` grava a cada passo, na GPU, a tabela de formas: por forma, a caixa envolvente no
+referencial da âncora (com o movimento do passo), o tipo, o slot no pool do tipo, o dono, a camada de filtro. É a
+entrada de toda fase larga e substitui os "proxies" do rígido.
+
+### R4 — Fase larga: uma estrutura das formas, consultada por pares e por pontos
+
+**Decisão**: as formas entram numa **grade hierárquica** (níveis por potência de dois do tamanho; a tabela de
+espalhamento de hoje é um nível dela), construída com `SpatialHashGrid`. Dela saem (a) os pares candidatos entre
+formas e (b) a consulta "formas perto deste ponto" usada pelas partículas, pelo contato contínuo e pelas consultas,
+com orçamento por consulta. As outras estruturas entram como alternativas escolhidas pela cena medida:
+
+- **Varredura e poda** num eixo (ordenação por `RadixSort`, eixo de maior variância): para cenas alongadas e para
+  pares entre formas.
+- **Árvore de volumes** (códigos de Morton e `RadixSort`): para as formas paradas (reconstruída só por evento) e para
+  as consultas por raio e por forma varrida.
+
+A escolha é do `CollisionSceneFlow`, por estatísticas lidas da GPU a cada N quadros (contagem, razão de tamanhos,
+variância por eixo, pares candidatos por forma), com histerese. O autor não configura.
+
+**Por quê**: a grade hierárquica resolve os tamanhos mistos sem a lista de "grandes" percorrida inteira e serve às
+partículas sem lista de pares. As três estruturas pedidas ficam disponíveis e conferidas uma contra a outra (os mesmos
+pares).
+
+**A medir**: os limiares da escolha; o custo da árvore reconstruída por quadro contra a grade.
+
+**Sobre a árvore dos raios**: a estrutura de raios é da iluminação e não é usada. O construtor (Morton, ordenação,
+ligação dos nós) é uma utilidade de compute; se o que está em `gpu/wgsl/raytrace/ray_lbvh.wgsl` puder ser usado sem
+os dados da cena de raios, usa-se o mesmo programa com outros recursos por slot. Se não, a peça comum é extraída para
+`gpu/compute`. Não se escreve um segundo construtor.
+
+### R5 — Uma implementação de grade de pontos
+
+**Decisão**: `SpatialHashGrid` passa a ser a única grade (contagem, soma de prefixos, espalhamento), com dois estágios
+opcionais que hoje são do `NeighborSearchPipeline`: a ordenação dentro da célula (determinismo) e a lista de vizinhos.
+`NeighborSearchPipeline` vira essa configuração; a lista ligada do `ParticleContactFlow` sai. A grade de um pool é
+publicada pelo solver dono do pool como recurso lido por slot: as secundárias, o campo dos fluidos e o contato entre
+partículas leem a grade do solver quando o alcance deles cabe na célula (a conferir caso a caso), em vez de montar
+outra.
+
+**Por quê**: os três algoritmos são o mesmo (contar, prefixar, espalhar). A tabela periódica de 80 por eixo e a de
+espalhamento diferem só na função da célula.
+
+**A medir**: o custo da ordenação por célula como opção; o alcance do campo dos fluidos contra a célula do solver.
+
+### R6 — Fase estreita: um programa por classe de par, disparado pelos pares
+
+Os pares candidatos são separados por classe (compactação por classe e disparo indireto, como o rígido já faz para
+caixa e esfera). Classes e testes:
+
+| Par                                                                           | Teste                                                                                                                                                    |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| esfera, cápsula, plano entre si                                               | analítico                                                                                                                                                |
+| poliedro contra poliedro (caixa, casco)                                       | eixos separadores: normais das faces e arestas contra arestas, com a feição vencedora; a face de contato recortada dá o conjunto de pontos (até 4)       |
+| convexo arredondado (cilindro, cone, cápsula, formas com raio) contra convexo | distância por GJK sobre a função de suporte; penetração por EPA; orçamento fixo de iterações e politopo de tamanho fixo                                  |
+| convexo contra malha de triângulos                                            | árvore da malha → triângulos na caixa do convexo (com orçamento) → convexo contra triângulo; as arestas internas usam a normal dos vizinhos (sem tranco) |
+| convexo contra campo de distância (superfície, altura, forma côncava assada)  | pontos de amostra do convexo no campo (o teste de hoje, generalizado)                                                                                    |
+| côncavo em movimento contra qualquer                                          | o corpo carrega o campo assado e pontos de superfície; ou a composição de convexos dada pelo autor                                                       |
+| partícula (ponto com raio) contra qualquer forma                              | distância exata da forma: analítica, planos e regiões do casco, triângulo mais próximo pela árvore, campo                                                |
+| triângulo e aresta de corpo mole e tecido                                     | vértice contra triângulo e aresta contra aresta, pela grade de pontos                                                                                    |
+
+**Decisão sobre SAT e GJK**: SAT para poliedros (dá feição estável para o contato persistente); GJK e EPA para o que
+tem curva. **A medir**: o custo do SAT de cascos com muitas faces contra GJK com conjunto de pontos por
+perturbação.
+
+**Decomposição convexa automática** de malha côncava: fora. É trabalho pesado de CPU na criação; o campo assado na
+GPU já existe e cobre o caso. O autor que tiver a decomposição a declara como composição.
+
+### R7 — O registro de contato é só geometria
+
+**Decisão**: `Contact` = ponto, normal, profundidade, os dois participantes, a feição. O que é do solve (impulsos
+acumulados, diagonais, peso, restituição) fica numa linha do solver rígido, no mesmo índice. As partículas não gravam
+lista: recebem o contato pela função do módulo comum (`collision_contact_at`), no próprio programa, e guardam o que
+precisa persistir (a forma tocada, a âncora de atrito, o impulso) num pool no mesmo slot da partícula.
+
+**Por quê**: a lista de contatos para milhões de partículas custaria memória sem ganho; a interface é a mesma
+(mesmos campos), a entrega difere.
+
+### R8 — A fase de contato é um trecho reusado por slot
+
+**Decisão**: "fase" aqui é um conjunto de módulos WGSL escritos contra nomes de slot (`collision`, `bodies`,
+`contacts`) mais um `WorkPart` para a parte de CPU. Um solver a adota declarando os slots e incluindo os programas na
+sua lista; não há código de geometria no solver. O solver rígido passa a usar o mesmo módulo de formas que as
+partículas.
+
+**Por quê**: é o uso dos slots que o usuário descreveu ("reuso de fase entre solvers que tenham fases idênticas").
+Hoje slot é declaração de dado; nenhum estágio recebe um trecho por slot — esta é a primeira aplicação, sem mecanismo
+novo.
+
+### R9 — Contato contínuo
+
+**Decisão**: (a) corpos: o contato preditivo de hoje para o caso geral; para o corpo marcado como rápido (anda mais
+que a sua menor medida no passo), avanço conservador pela distância do GJK até o tempo de impacto, com orçamento, e o
+passo do corpo é cortado ali. (b) partículas: a varredura de `collider_set_sweep` passa a valer para todo solver de
+partículas, sobre as formas vindas da fase larga com a caixa do movimento.
+
+### R10 — Correção de penetração sem criar energia
+
+**Decisão**: sai o par viés na velocidade + correção de posição a 0,1. Entra um mecanismo só: a penetração é
+corrigida por uma velocidade à parte, que move o corpo e não fica na velocidade dele (impulso separado). A folga
+continua. Critério: a pilha em repouso não ganha energia (SC-004) e não afunda.
+
+**Alternativa a medir**: contato "mole" por subpasso (rigidez e amortecimento do contato derivados de uma frequência),
+que também não acumula energia e dispensa o segundo vetor de velocidade.
+
+### R11 — Ordem por cores no lugar de Jacobi; juntas e molas em paralelo
+
+**Decisão**: o grafo de contatos e juntas do passo é colorido na GPU com o `GraphColorer` existente; o solve roda cor
+a cor (Gauss-Seidel por cores). O que passar do teto de cores continua pela divisão de massa de hoje. As juntas e as
+molas entram no mesmo grafo e deixam o fio único.
+
+**A medir**: o custo de colorir a cada subpasso contra colorir por passo e reusar; o teto de cores.
+
+### R12 — Ilhas
+
+**Decisão**: rótulo de componente conexo na GPU sobre o grafo de contatos e juntas (propagação do menor rótulo com
+salto de ponteiro, rodadas com orçamento). A ilha dorme e acorda inteira; o contato com um corpo acordado acorda a
+ilha (corrige o defeito de hoje). O estado da ilha passa pelo canal temporal.
+
+### R13 — Âncoras de atrito e contato persistente para partículas
+
+**Decisão**: o contato persistente guarda o ponto de contato no referencial de cada participante; a deriva
+tangencial entre os dois é corrigida dentro do cone de atrito. Para partícula contra sólido, o mesmo num pool no slot
+da partícula (R7). O coeficiente vem do material (045), combinado dos dois lados.
+
+### R14 — Consultas
+
+**Decisão**: `SpatialQueryFlow` lê `CollisionScene`. O raio e a forma varrida atravessam a árvore das formas com
+teste exato por forma (não mais passos de distância por todos os colisores); o controlador de personagem usa a
+consulta "formas perto do ponto".
+
+### R15 — Orçamento em todo laço
+
+**Decisão**: os laços listados no estado de partida ganham teto fixo com contador de estouro lido como os outros
+(aviso, não silêncio). A repetição de troca atômica da tabela de partida a quente passa a sondagem com teto.
+
+### R16 — Filtros
+
+**Decisão**: camada e máscara por forma (dois `u32` na tabela de formas), testadas na fase larga; exceções por par
+como juntas que desligam a colisão entre os dois corpos.
+
+## O que do legado não volta
+
+O solve em série num fio (R11 o remove também das juntas); o passo único sem subpassos; o corpo rígido por posição; o
+grampo contra arremesso (o contato profundo no primeiro quadro separa pela velocidade limitada do impulso separado,
+R10).

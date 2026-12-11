@@ -32,12 +32,18 @@ foi tocado. A resposta e a reação saíram dele.
 
 **O que está repetido.**
 
-- O conjunto de colisores é montado **uma vez por estágio**: dez cópias dos mesmos dados na GPU (SPH, PBF, MPM, XPBD,
-  FEM, LCP, emissores, partículas secundárias, campo dos fluidos, consultas).
-- Há **três grades espaciais**: a de vizinhos das partículas, a tabela de espalhamento dos rígidos e a lista ligada do
-  contato entre partículas de solvers diferentes.
-- O solver rígido lê os colisores por um caminho próprio e tem o seu registro de contato; o contato entre partículas
-  tem outro.
+- Os registros dos colisores (planos, caixas, esferas, campo das superfícies) existem uma vez na GPU. O que se repete
+  são os **dados derivados** deles — quem é o dono de cada colisor, a física de superfície de cada um, as contagens, a
+  lista dos grandes: cada estágio monta a sua cópia. São dez estágios (SPH, PBF, MPM, XPBD, FEM, LCP, emissores,
+  partículas secundárias, campo dos fluidos, consultas), onze quando o MPM roda como fluido e como sólido.
+- Há **três implementações de grade espacial**, em várias instâncias: a tabela de células com lista de vizinhos (uma
+  no SPH, uma no PBF, uma por conjunto de partículas secundárias), a tabela de espalhamento (uma no solver rígido, uma
+  no campo dos fluidos) e a lista ligada do contato entre partículas de solvers diferentes.
+- O solver rígido lê os colisores por um caminho próprio (não usa o módulo comum) e tem o seu registro de contato, que
+  mistura geometria e dados do solve.
+- Juntas e molas entre rígidos são resolvidas em série, num único fio da GPU — o mesmo defeito que o legado tinha nos
+  contatos.
+- Todo teste de partícula e toda consulta percorre **todos** os colisores, sem fase larga.
 
 **O que falta na geometria.**
 
@@ -85,15 +91,15 @@ Os colisores e as formas dos corpos são montados uma vez por quadro. Todo solve
 (ponto, normal, profundidade, quem tocou, feição). A fase que detecta o contato é uma fase só, ligada por slot em cada
 solver; cada solver continua no seu estágio e decide a resposta.
 
-**Why this priority**: é o pedido: o sistema único. Remove as dez cópias e as três grades.
+**Why this priority**: é o pedido: o sistema único. Remove as cópias por estágio e as três grades.
 
 **Independent Test**: uma cena com corpos de todos os solvers e os mesmos colisores; os dados dos colisores existem uma
 vez na GPU; os smokes de física passam com as mesmas referências.
 
 **Acceptance Scenarios**:
 
-1. **Given** uma cena com seis solvers ativos, **When** o quadro roda, **Then** os colisores são montados uma vez e a
-   grade espacial é uma só por tamanho de célula pedido.
+1. **Given** uma cena com seis solvers ativos, **When** o quadro roda, **Then** os dados derivados dos colisores são
+   montados uma vez e há uma implementação só de grade espacial, com uma instância por conjunto de pontos e alcance.
 2. **Given** um colisor novo acrescentado ao motor, **When** ele é registrado, **Then** todos os solvers colidem com
    ele sem mudar nenhum solver.
 3. **Given** um solver novo, **When** ele liga a fase de contato pelo slot, **Then** recebe os contatos sem código de
@@ -230,7 +236,8 @@ contra toda forma suportada.
 - **FR-010**: O contato contínuo MUST existir para todo solver: nada atravessa por velocidade.
 - **FR-011**: O motor MUST oferecer, a todo solver que resolve contato: contato persistente, partida a quente, folga,
   correção de penetração sem criar energia, âncoras de atrito, ilhas e ordem por cores.
-- **FR-012**: O solve dos contatos MUST continuar paralelo e com subpassos. Os quatro problemas do legado listados no
+- **FR-012**: O solve dos contatos MUST continuar paralelo e com subpassos; o das juntas e molas MUST passar a ser
+  paralelo. Os quatro problemas do legado listados no
   contexto MUST NOT voltar.
 - **FR-013**: Partícula contra sólido MUST ter atrito, folga e contato persistente quando o solver resolve contato.
 - **FR-014**: O autor MUST poder filtrar pares (camadas e exceções).
@@ -256,8 +263,8 @@ contra toda forma suportada.
 
 ### Measurable Outcomes
 
-- **SC-001**: Com todos os solvers ativos, os dados dos colisores ocupam uma cópia (hoje dez) e há uma grade espacial
-  por necessidade (hoje três).
+- **SC-001**: Com todos os solvers ativos, os dados derivados dos colisores ocupam uma cópia (hoje dez ou onze) e há
+  uma implementação de grade espacial (hoje três).
 - **SC-002**: Em toda a matriz de pares de formas, a penetração em repouso fica dentro da folga e o erro de ponto,
   normal e profundidade contra a referência fica dentro do limiar publicado.
 - **SC-003**: Nenhum corpo e nenhuma partícula atravessa uma placa de espessura igual a um décimo da sua medida, até a

@@ -1,0 +1,162 @@
+# Pesquisa: os tipos de corpos da física (045)
+
+Data: 2026-12-11. Fonte: leitura do código (com arquivo e linha). Nada foi medido ainda; o que depende de medida está
+marcado.
+
+## Estado de partida (fatos do código)
+
+**Roteamento.** O corpo vai para o estágio pelo nome do esquema das partículas (`schema.name` → `Flow.bodyType`); um
+estágio por pool. `FluidBody` e `SoftBody` escolhem o esquema por `algorithm`.
+
+**Material.**
+
+- Fluidos e sólidos MPM: `ParticlePhysics`, singleton da cena. Os estágios copiam os valores para os seus parâmetros
+  (um uniforme por iteração). A massa da partícula é uma só (ρ₀s³). O `material_id` do MPM é por pool.
+- Não há registro por corpo na GPU para fluidos nem para o sólido MPM, e nenhuma partícula sabe a que corpo pertence.
+- Corpo mole XPBD: massa por partícula (`pos.w` = 1/m) e complacência por aresta. `restitution` e `damping` fixos no
+  código (0,2 e 0,05); nenhum programa lê `restitution` (o contato passa 0).
+- FEM: μ e λ por elemento (`FEMElement`), dados por corpo. Os parâmetros `mu`, `lambda`, `alpha_*`, `restitution`,
+  `solve_iters` do uniforme são gravados e não lidos.
+- Rígido: `mat_props` por corpo (restituição, atrito, amortecimentos) e resistência ao rolamento. Defeitos: o atrito
+  lê só o corpo A; o amortecimento é aplicado duas vezes (por corpo no predict, global no commit).
+
+**Campos livres por partícula**: `block.w` (inteiro) está livre em todos os esquemas de partícula.
+
+**Registros por corpo que existem**: `SoftBodyRange` (XPBD e FEM, 8 inteiros, sem folga), `FEMBody` (uma folga),
+`LCPSchema` (rígido). Pools paralelos no mesmo slot são um mecanismo pronto (energia e reação do rígido, trabalho dos
+fluidos).
+
+**Fases repetidas entre solvers.**
+
+| Fase                        | Situação                                                                                            |
+| --------------------------- | --------------------------------------------------------------------------------------------------- |
+| mudança para a âncora (044) | cinco programas de 15 linhas (`sph/pbf/mpm/xpbd/fem_rebase`), diferem em nomes; no rígido, embutida |
+| predição (XPBD e FEM)       | quase idênticos (`predict.wgsl`, `fem_predict.wgsl`)                                                |
+| velocidade (XPBD e FEM)     | mesma estrutura, amortecimento com unidades diferentes (por segundo num, por subpasso no outro)     |
+| colisão (XPBD e FEM)        | idênticos fora os nomes                                                                             |
+| campos de força             | já é um módulo só (`field_accel_ready`)                                                             |
+| busca de vizinhos           | já é uma classe só; o PBF importa os recursos do SPH                                                |
+| lógica de CPU do passo      | `stepLimit`, `syncColliders`, parâmetros sujos: copiados em cada estágio                            |
+
+O esquema dos nós do FEM tem o mesmo layout do XPBD e o FEM já usa o tipo WGSL do XPBD.
+
+**Energia**: série no canal temporal para o rígido (`EnergyFlow`) e para o corpo mole XPBD, FEM e MPM
+(`SoftEnergyFlow`, com a fonte por algoritmo ligada por ponto de extensão). Fluidos não têm.
+
+**Sono, cinemático, estático**: só o rígido dorme. Massa zero é "fixo" (no rígido e nas partículas XPBD e FEM); não há
+corpo movido à mão por velocidade ou pose. Fluidos: nada.
+
+**Modelos**: XPBD só distância (sem flexão, volume, forma); coloração de arestas na CPU na criação (teto de 15
+cores). FEM: tetraedro linear, Neo-Hookean estável como duas restrições. MPM: elástico Neo-Hookean e fluido
+fracamente compressível; sem plasticidade, neve, areia ou ruptura. Rígido: inércia diagonal, centro de massa na
+origem, sem composição; juntas esférica, dobradiça, fixa e deslizante com limites e motor.
+
+## Decisões
+
+### R1 — Tipos de corpo como classes de autoria; o solver como opção
+
+**Decisão**: o autor cria pelo tipo: `RigidBody` (qualquer forma da 046, composição, densidade), `ArticulatedBody`,
+`Cloth` (tecido e casca), `Rod` (haste e corda), `SoftBody` (volume deformável), `GranularBody`, `FluidBody`
+(líquido). O gás é da 047. Cada classe traduz o vocabulário do tipo para o esquema do solver; a opção `solver`
+substitui `algorithm` (que fica como sinônimo aceito). O caminho cru (esquema e dados) continua.
+
+| Tipo                     | Solver padrão | Outros        |
+| ------------------------ | ------------- | ------------- |
+| rígido, articulado       | LCP           | —             |
+| tecido, casca, haste     | XPBD          | —             |
+| volume elástico          | FEM           | XPBD, MPM     |
+| volume plástico, ruptura | MPM           | FEM (ruptura) |
+| granular                 | MPM           | —             |
+| líquido                  | PBF           | SPH, MPM      |
+
+**Por quê**: vocabulário de domínio na borda (princípio II); o roteamento por esquema não muda.
+
+**A medir**: o padrão do líquido (PBF contra SPH) nas cenas existentes; hoje o autor sempre escolhe.
+
+### R2 — O material mecânico é um Resource, referido pelo corpo
+
+**Decisão**: `MechanicalMaterial`, em pool, com as propriedades em unidades físicas: densidade, módulo de Young e
+Poisson, atrito (estático e dinâmico), restituição, resistência ao rolamento, amortecimento linear e angular (por
+segundo), viscosidade, tensão superficial e ângulo de contato, limite de escoamento e endurecimento, limite de
+ruptura, ângulo de atrito interno e coesão. O corpo aponta para um material (um padrão documentado se ausente).
+`ParticlePhysics` fica só com o que é do domínio numérico (espaçamento, caixa, âncora, velocidade do som) e, por
+compatibilidade, cria o material padrão dos corpos que não declararem um.
+
+**Como chega à GPU**: um registro por corpo (`BodyRecord`: faixa de partículas, slot do material, marcas de sono e
+de cinemático) num pool no slot do corpo, para todo corpo de partículas — generaliza `SoftBodyRange` e `FEMBody`. A
+partícula leva o índice do corpo em `block.w`, que está livre em todos os esquemas. Os programas leem o material por
+`material_of(body_of(i))`.
+
+**Por quê**: dois corpos de materiais diferentes no mesmo pool sem mudar o layout das partículas nem acrescentar
+ligações por partícula.
+
+**Consequência nos solvers**: SPH com densidades diferentes pede a formulação por densidade de número (Solenthaler e
+Pajarola 2008) na interface; PBF pondera a restrição pela massa; MPM já soma massa por partícula. O espaçamento
+continua um por domínio.
+
+### R3 — Combinação no contato
+
+**Decisão**: atrito e restituição do par combinados dos dois materiais (média geométrica no atrito, máximo na
+restituição; a regra é declarável no material). Vale em todo solver. Corrige o atrito lido só do corpo A.
+
+### R4 — Fases iguais viram uma, por slot
+
+**Decisão**:
+
+- **Mudança para a âncora**: um programa só, escrito contra o slot `bodies`, com os campos a mover dados por um ponto
+  de extensão ligado por esquema (o molde de `soft_energy_source`).
+- **XPBD e FEM**: predição, colisão e velocidade passam a ser os mesmos módulos (o layout dos nós já é o mesmo). O
+  amortecimento passa a uma unidade só (por segundo), vinda do material.
+- **Parte de CPU do passo** (limite de passos, parâmetros por iteração, sincronização): um `WorkPart` comum.
+- **Sono, cinemático, energia**: fases novas já nascem comuns (R6, R7).
+
+A colisão comum é da 046.
+
+### R5 — O que cria energia sai
+
+**Decisão**: o amortecimento duplo do rígido é removido (um só, do material, exponencial). A correção de penetração
+sem energia é a R10 da 046. O grampo de velocidade do XPBD (30 m/s) deixa de ser silencioso: vira limite declarado
+com contador.
+
+### R6 — Sono, cinemático e estático para todo corpo
+
+**Decisão**: as marcas ficam no `BodyRecord` (partículas) e no registro do rígido. Sono por corpo: energia cinética
+por massa abaixo do limiar durante o tempo de sono, medida pela fase de energia; o corpo dormindo não roda as fases do
+solver (a faixa dele sai do disparo por compactação). Acorda por contato (ilhas da 046), por força ou por edição.
+Cinemático: a pose ou a velocidade vem do autor (o `Transform` da entidade ou uma função); o solver o trata como
+massa infinita com velocidade. O estado de sono passa pelo canal temporal.
+
+**A medir**: o custo de compactar faixas acordadas contra testar a marca por partícula.
+
+### R7 — Energia para todo corpo
+
+**Decisão**: os fluidos e o granular ganham a série (cinética, potencial; a de pressão no fluido), pela mesma
+`SoftEnergyFlow` com uma fonte por solver no ponto de extensão que já existe. O formato da série é o mesmo para todos.
+
+### R8 — Mecânicas novas
+
+| Mecânica        | Onde              | Método                                                                                                                                                                                                            |
+| --------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| flexão          | XPBD              | restrição de flexão entre triângulos vizinhos (ângulo diedro), colorida com as arestas                                                                                                                            |
+| haste e corda   | XPBD              | distância mais flexão ao longo da cadeia; torção por haste de Cosserat                                                                                                                                            |
+| volume no XPBD  | XPBD              | restrição de volume por tetraedro (dá o `SoftBody` em XPBD sem FEM)                                                                                                                                               |
+| plasticidade    | MPM e FEM         | retorno ao limite de escoamento no gradiente de deformação (von Mises); neve (Stomakhin 2013)                                                                                                                     |
+| granular        | MPM               | Drucker-Prager com o ângulo de atrito interno (Klár 2016)                                                                                                                                                         |
+| ruptura         | XPBD, FEM, rígido | a ligação ou o elemento que passa do limite é desligado; os pedaços são rotulados pelo componente conexo (a mesma fase das ilhas da 046) e passam a corpos; rígido: composição pré-partida com juntas que quebram |
+| articulado      | LCP               | o conjunto de rígidos e juntas declarado como um corpo; as juntas no solve por cores da 046                                                                                                                       |
+| rígido composto | LCP               | várias formas; massa, centro e inércia calculados na criação da densidade e das formas, no referencial principal (a inércia continua diagonal na GPU)                                                             |
+
+A coloração das restrições novas usa o `GraphColorer` da GPU (hoje só num smoke) no lugar da coloração na CPU, que
+tem teto de 15 cores e roda na criação.
+
+**A medir**: o passo estável do MPM com plasticidade; o custo da ruptura (re-rotular) por evento.
+
+### R9 — Limpeza
+
+Saem os parâmetros gravados e nunca lidos (FEM: `mu`, `lambda`, `alpha_*`, `restitution`, `solve_iters`; XPBD:
+`shape_stiffness`, `collision_radius`, `collider_count`, `restitution`). O comentário velho sobre a energia do FEM é
+corrigido.
+
+## O que do legado não volta
+
+O corpo rígido por posição (PBD). Os corpos deformáveis por posição são o XPBD.
