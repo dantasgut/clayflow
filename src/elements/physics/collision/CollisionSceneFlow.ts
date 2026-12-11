@@ -24,7 +24,6 @@ const WRITTEN = [
     'counts',
     'owners',
     'surfaces',
-    'large',
     ...COLLIDER_POOLS.map((s) => `owners:${s.name}`),
 ] as const;
 

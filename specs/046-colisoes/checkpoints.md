@@ -102,3 +102,26 @@ ninguém consulta por ponto.
 
 **Próximo**: os pares entre formas (grade, varredura e poda, árvore) e o solver rígido lendo esses pares (T026 a
 T033).
+
+## 2026-12-11 — fase C, segunda parte: os pares entre formas e o solver rígido sobre eles
+
+**Feito**
+
+- A consulta das formas vale também para uma caixa (a de outra forma). Os pares candidatos saem dela
+  (`collision_pairs.wgsl`): cada forma de um corpo que se move contra as formas cuja caixa toca a dela, alargada pela
+  margem do movimento do subpasso; formas do mesmo corpo não formam par; camada e máscara filtram.
+- O solver rígido deixou a fase larga própria (os proxies por esfera envolvente, a grade de um tamanho só, a lista dos
+  "grandes" testados contra todos). Ele grava a tabela de formas a cada passo, no mesmo índice da cena, e lê os pares.
+- Dois estágios escrevem o índice, em ordem declarada: o solver rígido (a cada passo dele) e depois o
+  `CollisionIndexFlow` (o do quadro, com o caminho das formas, para quem roda em subpassos).
+
+**Conferido**
+
+- Testes de unidade: 2 467 passam.
+- `contactSet`: o conjunto de contatos é igual ao da referência gravada nos 60 passos, com 1 000 e com 10 000 corpos;
+  os pares testados são 0,052 % e 0,039 % de todos os pares possíveis (o critério é até 1 %).
+- `rigidContacts`, `rigidShapes`, `joints`, `trajectories`, `coupling`, `farOrigin`, `meshCollider`, `spatialQueries`,
+  `broadphase`: passam com as mesmas referências.
+
+**Próximo**: a varredura e poda (T028), a árvore (T029, T030), as estatísticas e a escolha (T031), a comparação dos
+pares das três estruturas no smoke (T034) e as medidas (T035).

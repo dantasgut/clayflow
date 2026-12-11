@@ -1,4 +1,3 @@
-import { BLOCK_SIZE } from '../../../scene/descriptors/blockPosition';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type {
@@ -37,18 +36,27 @@ import {
 import { Time } from '../../../scene/time/Time';
 import type { World } from '../../../scene/world/World';
 import { AtomicAllocCounterSchema, wordBuffer } from '../../gpu/compute/schemas';
-import { SpatialHashGrid } from '../../gpu/compute/SpatialHashGrid';
 import {
-    BroadphaseParamsSchema,
     CandidatePairCountsSchema,
     CandidatePairSchema,
+    CollisionPairParamsSchema,
     NarrowphaseDispatchSchema,
 } from '../schemas/broadphase';
-import { hashGridResources } from '../../gpu/compute/shaders';
 import { Transform } from '../../scene/Transform';
 import { RigidBody } from '../bodies/RigidBody';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
+import {
+    COLLISION_INDEX_BEGIN,
+    COLLISION_INDEX_PACK,
+    COLLISION_TABLE,
+    ShapeIndex,
+} from '../collision/ShapeIndex';
+import {
+    COLLISION_PAIRS_ARGS,
+    COLLISION_PAIRS_GRID,
+    collisionPairResources as P,
+} from '../shaders/collision';
 import { GravityField } from '../forcefields/GravityField';
 import { NarrowphaseParamsSchema, RBSimParamsSchema } from '../schemas/simParams';
 import {
@@ -59,7 +67,6 @@ import {
 } from '../schemas/simState';
 import {
     lcpResources as R,
-    rbBroadphase,
     rbBuildLcp,
     rbContactAccumulate,
     rbLcpCommit,
@@ -181,7 +188,11 @@ function slotsOf(bodiesPoolKey: string, work: LCPWork): LCPSlots {
         springs: slot.pool(SpringConstraint.schema.name, { optional: true }),
         joints: slot.pool(JointConstraint.schema.name, { optional: true }),
         colliderPools: slot.pools([...COLLIDER_POOL_KEYS, bodiesPoolKey]),
-        collision: slot.singleton(CollisionScene.schema),
+        // O índice das formas: o solver o grava a cada passo (a pose predita do passo) e lê dele os pares.
+        collision: slot.singleton(CollisionScene.schema, {
+            access: 'write',
+            descriptors: ['index'],
+        }),
         poses: POSES_SLOT,
         work: slot.work(() => work),
     };
@@ -216,9 +227,11 @@ interface FrameWork {
     readonly bodyCount: number;
     readonly totalCol: number;
     readonly poolCounts: ReadonlyMap<string, number>;
-    /** Proxies da broadphase (caixas, esferas). */
+    /** Formas de caixa finita (caixas, esferas): as que formam pares. */
     readonly boxCount: number;
     readonly sphereCount: number;
+    /** Formas do índice (todas: os planos e as superfícies também têm linha na tabela). */
+    readonly shapes: number;
 }
 
 /**
@@ -280,9 +293,15 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private readonly solveIters: number;
     private readonly maxContactsPerBody: number;
     private readonly maxPairsPerBody: number;
-    /** Broadphase: proxies, grade hash, pares por forma, contagens e argumentos indiretos (spec 007). */
-    private readonly grid: SpatialHashGrid;
-    private proxyCapacity = 0;
+    /** A montagem do índice das formas a cada passo: a tabela e, com muitas formas, a grade (spec 046). */
+    private readonly index: ShapeIndex;
+    /** O buffer do índice e a revisão da cena de colisão para os quais a montagem está preparada. */
+    private indexTarget: StorageBufferSpec | undefined;
+    private indexRevision = -1;
+    private indexSteps = 0;
+    private packPrepared = false;
+    /** O offset dinâmico dos parâmetros da montagem (uma região). */
+    private indexParams: number[] = [0];
     private pairCapacity = 0;
     private writtenBroadphase = '';
 
@@ -339,7 +358,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         this.slots = slotsOf(this.bodiesPoolKey, work);
         // Os buffers do solver pelas capacidades atuais (contatos, corpos, proxies, pares), os parâmetros e contadores.
         work.use({ descriptors: () => this.descriptors() });
-        this.grid = new SpatialHashGrid(this.lcpWork, { discriminator: 'lcp_broadphase_grid' });
+        // Só pares saem deste índice: a ordem dos itens na célula não importa.
+        this.index = new ShapeIndex(this.lcpWork, { label: 'LCPFlow', sweep: false, sort: false });
         this.params = new PerStepUniforms(this.lcpWork, {
             id: 'lcp_sim_params',
             schema: RBSimParamsSchema,
@@ -347,7 +367,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         this.params.reserve(this.substeps + 1);
         this.ensureContacts(1, 1);
         this.ensureBodyBuffers(1);
-        this.ensureProxies(1);
         this.ensurePairs(1);
         const compute = (
             id: string,
@@ -370,10 +389,11 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             compute('lcp_warm_store', rbSolveLcp, 'rb_warm_store_main'),
             compute('lcp_accumulate', rbContactAccumulate, 'rb_contact_accumulate_main'),
             compute('lcp_commit', rbLcpCommit, 'rb_lcp_commit_main'),
-            compute('lcp_bp_proxies_box', rbBroadphase, 'rb_proxies_box_main'),
-            compute('lcp_bp_proxies_sphere', rbBroadphase, 'rb_proxies_sphere_main'),
-            compute('lcp_bp_pairs', rbBroadphase, 'rb_candidate_pairs_main'),
-            compute('lcp_bp_indirect', rbBroadphase, 'rb_pairs_indirect_main'),
+            // A fase larga das formas (spec 046): a tabela a cada passo e os pares a cada substep.
+            COLLISION_INDEX_BEGIN,
+            COLLISION_TABLE,
+            COLLISION_PAIRS_GRID,
+            COLLISION_PAIRS_ARGS,
             {
                 id: 'lcp_publish_pose',
                 role: 'compute',
@@ -395,14 +415,12 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     run: (_e, c) => {
                         // A amostragem do contador de excedente: a primeira espera.
                         c.timer(OVERFLOW_CHECK_FRAMES);
-                        this.grid.prepare(this.proxies, 0, 1);
                         c.bind(
                             new Map<BindingKey, BindingSource>([
                                 ...this.privateSources(),
                                 ...this.contactSources(),
                                 ...this.bodySources(),
                                 ...this.broadphaseSources(),
-                                ...this.gridSources(),
                             ]),
                         );
                         this.syncColliders(c);
@@ -491,7 +509,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             count,
         });
         const out: GPUDescriptor[] = [
-            uniform('lcp_broadphase_params', BroadphaseParamsSchema),
+            uniform('lcp_pair_params', CollisionPairParamsSchema),
             uniform('lcp_publish_params', PosePublishParamsSchema),
             ...SHAPE_POOLS.map((shape) =>
                 uniform(npParamsId(shape.poolKey), NarrowphaseParamsSchema),
@@ -527,8 +545,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 typed('lcp_body_delta', RBBodyDeltaSchema, this.bodyCapacity),
                 wordBuffer('lcp_body_split', this.bodyCapacity * 4),
             );
-        // Dois vec4f por proxy (spec 044): o centro local com o raio e o bloco.
-        if (this.proxyCapacity > 0) out.push(wordBuffer('lcp_proxies', this.proxyCapacity * 32));
         if (this.pairCapacity > 0)
             out.push(
                 typed('lcp_box_pairs', CandidatePairSchema, this.pairCapacity),
@@ -542,8 +558,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         return this.resources.bufferOf(this.lcpWork.work, id) as T;
     }
 
-    private get bpParams(): UniformBufferSpec {
-        return this.own('lcp_broadphase_params');
+    private get pairParams(): UniformBufferSpec {
+        return this.own('lcp_pair_params');
     }
     private get publishParams(): UniformBufferSpec {
         return this.own('lcp_publish_params');
@@ -578,9 +594,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private get bodySplit(): StorageBufferSpec {
         return this.own('lcp_body_split');
     }
-    private get proxies(): StorageBufferSpec {
-        return this.own('lcp_proxies');
-    }
     private get boxPairs(): StorageBufferSpec {
         return this.own('lcp_box_pairs');
     }
@@ -595,10 +608,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             [R.counterAlloc, this.counter],
             [R.counter, this.counter],
             [R.publish, this.publishParams],
-            [R.bpParams, this.bpParams],
-            [R.pairCounts, this.pairCounts],
+            [P.params, this.pairParams],
+            [P.counts, this.pairCounts],
             [R.pairCountsRead, this.pairCounts],
-            [R.npArgs, { kind: 'buffer', buffer: this.npArgs }],
+            [P.args, { kind: 'buffer', buffer: this.npArgs }],
         ]);
         for (const shape of SHAPE_POOLS)
             sources.set(
@@ -707,7 +720,17 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 pass.dispatch.workgroups(1);
             });
         };
-        const { boxCount, sphereCount } = work;
+        const { boxCount, sphereCount, shapes } = work;
+        const tableBegin = bound.compute(COLLISION_INDEX_BEGIN.id);
+        const table = bound.compute(COLLISION_TABLE.id);
+        const pairs = bound.compute(COLLISION_PAIRS_GRID.id);
+        const pairArgs = bound.compute(COLLISION_PAIRS_ARGS.id);
+        const indexParams = this.indexParams;
+        // A passagem da grade ao índice: só na grade, com o programa pronto.
+        const packed = bound.pipelines.get(COLLISION_INDEX_PACK.id);
+        const pack =
+            this.index.gridded && packed?.role === 'compute' && packed.ready ? packed : undefined;
+        const cells = this.index.table;
         const warmRegionBytes = this.warmCapacity * RBWarmEntrySchema.stride;
         // Slots dos corpos mudaram (pool realocado): o warm start recomeça do zero.
         if (this.clearWarm) {
@@ -718,23 +741,24 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             const stepOffset = [this.params.offset(step * perStep)];
             // Predict 1× por passo: damping, giroscópico e pose predita.
             run('LCPFlow.predict', predict, stepOffset, bodyCount);
-            // Broadphase: proxies e grade 1× por passo (a pose predita é a do passo inteiro); os pares, em cada substep.
+            // A tabela de formas (e a grade, com muitas) 1× por passo: a pose predita é a do passo inteiro; os pares, em
+            // cada substep.
             if (boxCount + sphereCount > 0) {
-                if (boxCount > 0)
-                    run(
-                        'LCPFlow.proxiesBox',
-                        bound.compute('lcp_bp_proxies_box'),
-                        stepOffset,
-                        boxCount,
-                    );
-                if (sphereCount > 0)
-                    run(
-                        'LCPFlow.proxiesSphere',
-                        bound.compute('lcp_bp_proxies_sphere'),
-                        stepOffset,
-                        sphereCount,
-                    );
-                this.grid.record(frame);
+                frame.compute('LCPFlow.shapes', (pass) => {
+                    pass.bind.setPipeline(tableBegin.spec);
+                    tableBegin.bindTo(pass.bind, { draw: indexParams });
+                    pass.dispatch.workgroups(1);
+                    pass.bind.setPipeline(table.spec);
+                    table.bindTo(pass.bind, { draw: indexParams });
+                    pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
+                });
+                if (pack !== undefined)
+                    this.index.grid.record(frame, undefined, (pass) => {
+                        pass.marker('LCPFlow.shapesPack');
+                        pass.bind.setPipeline(pack.spec);
+                        pack.bindTo(pass.bind, { draw: indexParams });
+                        pass.dispatch.invocations(cells, WORKGROUP_SIZE.value);
+                    });
             }
             // Substeps: gravidade (g · dtSub), detecção de contato e solve — predict e commit ficam fora.
             for (let k = 0; k < this.substeps; k++) {
@@ -755,8 +779,14 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 // Pares candidatos com a velocidade deste substep (a mesma da profundidade preditiva da narrowphase).
                 if (boxCount + sphereCount > 0) {
                     frame.clear(this.pairCounts);
-                    run('LCPFlow.pairs', bound.compute('lcp_bp_pairs'), subOffset, bodyCount);
-                    run('LCPFlow.pairsIndirect', bound.compute('lcp_bp_indirect'), subOffset, 1);
+                    frame.compute('LCPFlow.pairs', (pass) => {
+                        pass.bind.setPipeline(pairs.spec);
+                        pairs.bindTo(pass.bind);
+                        pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
+                        pass.bind.setPipeline(pairArgs.spec);
+                        pairArgs.bindTo(pass.bind);
+                        pass.dispatch.workgroups(1);
+                    });
                 }
                 // Fase 1 — DetectContacts: planos contra todos os corpos; caixas e esferas pelos pares candidatos
                 // (despacho indireto); malha não gera contato (P2).
@@ -833,7 +863,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     /** Libera os kernels da grade hash (os buffers são do `LCPWork` e saem da cena com ele). */
     override dispose(): void {
         this.stopListening();
-        this.grid.destroy();
+        this.index.destroy();
     }
 
     /**
@@ -972,6 +1002,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 poolCounts: new Map(),
                 boxCount: 0,
                 sphereCount: 0,
+                shapes: 0,
             };
             return;
         }
@@ -1027,62 +1058,57 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 );
         }
         this.params.flush(regions);
-        const shape = (ctx.bound.slots.collision.resource as CollisionScene).broadphase;
         this.prepareBroadphase(ctx, bodyCount, steps);
         this.work = {
             bodyCount,
             totalCol,
             poolCounts,
-            boxCount: shape.boxCount,
-            sphereCount: shape.sphereCount,
+            boxCount: poolCounts.get('BoxCollider') ?? 0,
+            sphereCount: poolCounts.get('SphereCollider') ?? 0,
+            shapes: (ctx.bound.slots.collision.resource as CollisionScene).indexLayout.shapes,
         };
     }
 
     /**
-     * Broadphase do quadro: proxies (caixas e esferas) e listas de pares pela capacidade, grade hash para os proxies
-     * (célula = 2 × o maior raio dos pequenos; `steps` gravações) e parâmetros — recriados e religados aqui.
+     * A fase larga do quadro: a montagem do índice das formas preparada para a cena de colisão corrente (até `steps`
+     * montagens por quadro), as listas de pares pela capacidade e os parâmetros dos pares — recriados e religados aqui.
      */
     private prepareBroadphase(ctx: Ctx, bodyCount: number, steps: number): void {
-        const shape = (ctx.bound.slots.collision.resource as CollisionScene).broadphase;
-        const proxyCount = shape.boxCount + shape.sphereCount;
-        if (this.ensureProxies(proxyCount)) ctx.bind(this.broadphaseSources());
+        const collision = ctx.bound.slots.collision;
+        const scene = collision.resource as CollisionScene;
+        const target = collision.bufferOf('index') as StorageBufferSpec | undefined;
+        if (
+            target !== undefined
+            && (target !== this.indexTarget
+                || scene.revision !== this.indexRevision
+                || steps !== this.indexSteps)
+        ) {
+            this.indexTarget = target;
+            this.indexRevision = scene.revision;
+            this.indexSteps = steps;
+            const regrid = this.index.prepare(scene.indexLayout, target, steps);
+            this.indexParams = [this.index.offset()];
+            if (this.index.gridded && (regrid || !this.packPrepared)) {
+                ctx.bind(this.index.gridSources());
+                if (!this.packPrepared) ctx.prepare(COLLISION_INDEX_PACK);
+                this.packPrepared = true;
+            }
+        }
         if (this.ensurePairs(bodyCount)) ctx.bind(this.broadphaseSources());
-        // A célula em potência de dois até o lado do bloco (spec 044): o índice global exato da célula (`sh_cell_block`).
-        const cellSize = Math.min(
-            2 ** Math.ceil(Math.log2(Math.max(2 * shape.maxSmallRadius, 1e-3))),
-            BLOCK_SIZE,
-        );
-        if (this.grid.prepare(this.proxies, proxyCount, cellSize, steps, true))
-            ctx.bind(this.gridSources());
         const values = {
-            box_count: shape.boxCount,
-            sphere_count: shape.sphereCount,
-            large_count: shape.largeCount,
             pair_capacity: this.pairCapacity,
-            large_radius: Number.isFinite(shape.largeRadius) ? shape.largeRadius : 3.0e38,
-            max_small_radius: shape.maxSmallRadius,
+            substeps: this.substeps,
             margin_scale: BROADPHASE_MARGIN_SCALE,
             skin: BROADPHASE_SKIN,
-            substeps: this.substeps,
         };
         const key = JSON.stringify(values);
         if (key === this.writtenBroadphase) return;
         this.resources.writeNow(
             this.lcpWork.work,
-            'lcp_broadphase_params',
-            BroadphaseParamsSchema.pack(values),
+            'lcp_pair_params',
+            CollisionPairParamsSchema.pack(values),
         );
         this.writtenBroadphase = key;
-    }
-
-    /** Buffer de proxies (`vec4f` por collider de caixa e de esfera); devolve se recriou. */
-    private ensureProxies(count: number): boolean {
-        if (this.proxyCapacity > 0 && this.proxyCapacity >= count) return false;
-        let capacity = Math.max(64, this.proxyCapacity);
-        while (capacity < count) capacity *= 2;
-        this.proxyCapacity = capacity;
-        this.lcpWork.work.refresh();
-        return true;
     }
 
     /** Listas de pares por forma (`bodyCount × maxPairsPerBody`); devolve se recriou. */
@@ -1098,20 +1124,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
 
     private broadphaseSources(): Sources {
         return new Map<BindingKey, BindingSource>([
-            [R.proxies, this.proxies],
-            [R.boxPairs, this.boxPairs],
-            [R.spherePairs, this.spherePairs],
+            [P.boxPairs, this.boxPairs],
+            [P.spherePairs, this.spherePairs],
             [{ pipeline: 'lcp_narrowphase_box', resource: R.pairs }, this.boxPairs],
             [{ pipeline: 'lcp_narrowphase_sphere', resource: R.pairs }, this.spherePairs],
-        ]);
-    }
-
-    private gridSources(): Sources {
-        return new Map<BindingKey, BindingSource>([
-            [hashGridResources.grid, this.grid.params],
-            [R.cellStart, this.grid.cellStart],
-            [R.cellCount, this.grid.cellCount],
-            [R.cellItems, this.grid.cellItems],
         ]);
     }
 

@@ -10,7 +10,6 @@ export {
     COLLIDER_POOL_KEYS,
     MAX_SURFACE_COLLIDERS,
     NO_OWNER,
-    type BroadphaseShape,
 } from '../collision/CollisionScene';
 export { CollisionSceneFlow } from '../collision/CollisionSceneFlow';
 export { CollisionSceneSchema } from './colliderResources';

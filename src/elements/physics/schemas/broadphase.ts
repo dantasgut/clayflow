@@ -8,25 +8,17 @@ export const CandidatePairSchema = new StructSchema('CandidatePair', {
 });
 
 /**
- * Parâmetros da broadphase do LCP (spec 007, research R9): contagens dos proxies (caixas, depois esferas), grandes,
- * capacidade de pares por forma, limiar de "grande", maior raio na grade e a margem preditiva
- * (`margin_scale × (|v| + |ω|·R + |g|·dt) · dt_sub + skin`).
+ * Parâmetros dos pares candidatos entre formas (spec 046, R4; uniform `collision_pairs`): a capacidade de pares por
+ * tipo de forma e a margem do movimento do subpasso (`margin_scale × (|v| + |ω|·R) · dt_sub + skin`).
  */
-export const BroadphaseParamsSchema = new StructSchema(
-    'BroadphaseParams',
+export const CollisionPairParamsSchema = new StructSchema(
+    'CollisionPairParams',
     {
-        box_count: FieldType.u32,
-        sphere_count: FieldType.u32,
-        large_count: FieldType.u32,
         pair_capacity: FieldType.u32,
-        large_radius: FieldType.f32,
-        max_small_radius: FieldType.f32,
+        /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`). */
+        substeps: FieldType.u32,
         margin_scale: FieldType.f32,
         skin: FieldType.f32,
-        substeps: FieldType.u32,
-        _pad0: FieldType.u32,
-        _pad1: FieldType.u32,
-        _pad2: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

@@ -8,6 +8,7 @@ import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { SurfacePhysics } from '../wetting/SurfacePhysics';
 import { RigidBody } from '../bodies/RigidBody';
 import { colliderResources } from '../colliders/colliderResources';
+import { COLLISION_MODE } from '../collision/schemas';
 import type { StorageBufferSpec } from '../../../scene/contracts/gpu';
 import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
 
@@ -51,7 +52,7 @@ describe('CollisionScene', () => {
         const s = setup();
         const ids = s.scene.getDescriptors().map((d) => d.id);
         expect(ids).toEqual(
-            expect.arrayContaining(['counts', 'owners', 'surfaces', 'large', 'owners:BoxCollider']),
+            expect.arrayContaining(['counts', 'owners', 'surfaces', 'index', 'owners:BoxCollider']),
         );
         for (const schema of COLLISION_POOL_SCHEMAS) {
             const empty = s.resources.bufferOf(s.scene, `empty:${schema.name}`);
@@ -157,15 +158,21 @@ describe('CollisionScene', () => {
         expect(CollisionScene.surfacePhysics(s.world)).toHaveLength(2);
     });
 
-    it('fase larga do rígido: os grandes (acima de 4× o raio mediano) ficam na lista, fora da grade', () => {
+    it('o índice das formas: o formato acompanha a contagem e o descritor cresce com ela; corpo dono marca a cena', () => {
         const s = setup();
+        s.rebuild();
+        expect(s.scene.indexLayout).toMatchObject({ shapes: 0, mode: COLLISION_MODE.direct });
+        expect(s.scene.hasOwners).toBe(false);
         for (let i = 0; i < 4; i++) s.world.insert(new SphereCollider({ radius: 0.5 }));
         s.world.insert(new BoxCollider({ halfExtents: [20, 1, 20, 0] }));
         s.rebuild();
-        const shape = s.scene.broadphase;
-        expect(shape).toMatchObject({ boxCount: 1, sphereCount: 4, largeCount: 1 });
-        expect(shape.maxSmallRadius).toBeCloseTo(0.5);
-        expect(s.words('large')[0]).toBe(0); // a caixa é o proxy 0
+        expect(s.scene.indexLayout).toMatchObject({ shapes: 5, mode: COLLISION_MODE.direct });
+        const index = s.scene.getDescriptors().find((d) => d.id === 'index');
+        expect(index).toMatchObject({ role: 'storage-rw', upload: 'never' });
+        expect(index?.count).toBe(s.scene.indexLayout.words);
+        s.world.insert(new RigidBody({ shape: 'sphere', radius: 0.3, mass: 1 }));
+        s.rebuild();
+        expect(s.scene.hasOwners).toBe(true);
     });
 
     it('os buffers são da cena de colisão: a C2 os libera quando ela sai da cena', () => {

@@ -108,10 +108,11 @@ os colisores.
       `gpu/wgsl/kernels/`. Quem o roda é um estágio novo, `CollisionIndexFlow`, uma vez por quadro: o
       `CollisionSceneFlow` vem antes do solver rígido (que lê os dados derivados dele) e a tabela precisa da pose que
       o solver rígido deixa — um estágio só não fica nos dois lugares da ordem do quadro (R4, adendo)
-- [ ] T026 [US4] A grade hierárquica das formas (níveis por potência de dois, via `SpatialHashGrid`) — **feito**: a
-      função de célula das formas (`collision_grid_cells.wgsl`, opção `cells` da `SpatialHashGrid`), a grade gravada
-      pelo `CollisionIndexFlow` e passada ao índice (`collision_index_pack.wgsl`). **Falta**:
-      `collision_pairs_grid.wgsl` — os pares candidatos com teto e contador de estouro (entra com a T033)
+- [x] T026 [US4] A grade hierárquica das formas (níveis por potência de dois, via `SpatialHashGrid`): a função de
+      célula das formas (`collision_grid_cells.wgsl`, opção `cells` da `SpatialHashGrid`), a grade passada ao índice
+      (`collision_index_pack.wgsl`) e os pares candidatos por ela (`collision_pairs.wgsl`, entrada
+      `collision_pairs_grid_main`), com teto e contador de estouro. A consulta das formas vale para ponto e para caixa
+      (`collision_box_begin`)
 - [x] T027 [US4] A consulta por ponto em `gpu/wgsl/math/collision_near.wgsl`: `collision_near_begin_at`,
       `collision_near_next` (orçamento por consulta), conforme o contrato; `collision_near_begin` (no referencial da
       âncora) em `collider_set.wgsl`
@@ -130,8 +131,10 @@ os colisores.
       secundárias. O dono e a superfície física de cada collider vêm da tabela de formas (uma ligação de storage no
       lugar de duas). A película e as consultas espaciais pedem a distância sem alcance: percorrem a tabela inteira
       até a fase H (a árvore)
-- [ ] T033 [US4] `LCPFlow.ts`: sai `rb_broadphase.wgsl` com a lista de "grandes"; o rígido lê os pares do
-      `CollisionScene`
+- [x] T033 [US4] `LCPFlow.ts`: saíram `rb_broadphase.wgsl`, os proxies, a grade própria e a lista de "grandes" (com o
+      descritor `large` e a forma da fase larga do `CollisionScene`). O rígido grava a tabela de formas a cada passo
+      (a pose predita) com os mesmos programas (`ShapeIndex`), no índice do `CollisionScene`, e lê dele os pares a cada
+      subpasso. O conjunto de contatos é o da referência (`contactSet`, 1 000 e 10 000 corpos, 60 passos)
 - [ ] T034 [US4] Smoke novo `src/__smokes__/broadphase.ts` pelo caminho de autoria — **feito**: tamanhos mistos (1 mm
       a 100 m), a tabela lida de volta, as partículas nos dois modos (todas as formas e a grade), os três fluidos, a
       caixa da forma que se move. **Falta**: cena compacta e cena alongada, e a comparação dos pares das três

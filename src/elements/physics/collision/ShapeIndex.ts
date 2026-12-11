@@ -19,6 +19,11 @@ export interface ShapeIndexOptions {
     readonly label: string;
     /** A caixa da forma de um corpo que se move cobre o caminho dele no quadro (quem lê roda em substeps). */
     readonly sweep: boolean;
+    /**
+     * Os itens de cada célula em ordem de índice (padrão): quem percorre as formas perto de um ponto tem resultado
+     * determinístico. Quem só gera pares (a ordem deles não importa) dispensa.
+     */
+    readonly sort?: boolean;
 }
 
 /**
@@ -44,16 +49,17 @@ export class ShapeIndex {
         this.grid = new SpatialHashGrid(ctx, {
             discriminator: `${options.label}:shapes`,
             label: `${options.label}.grid`,
-            sort: true,
+            sort: options.sort ?? true,
             cells: collisionGrid,
         });
     }
 
     /**
      * Prepara a montagem para o formato `layout` no buffer `index` (por evento, fora da gravação): os parâmetros e, na
-     * grade, a tabela de células. Devolve `true` se os buffers da grade mudaram (o estágio religa `gridSources`).
+     * grade, a tabela de células, para até `records` montagens por quadro. Devolve `true` se os buffers da grade
+     * mudaram (o estágio religa `gridSources`).
      */
-    prepare(layout: CollisionIndexLayout, index: StorageBufferSpec): boolean {
+    prepare(layout: CollisionIndexLayout, index: StorageBufferSpec, records = 1): boolean {
         this.layout = layout;
         this.params.write(0, {
             mode: layout.mode,
@@ -64,7 +70,7 @@ export class ShapeIndex {
         });
         this.params.flush(1);
         if (layout.mode !== COLLISION_MODE.grid) return false;
-        return this.grid.prepare(index, layout.shapes, 1);
+        return this.grid.prepare(index, layout.shapes, 1, records);
     }
 
     /** O índice preparado é o da grade (a grade e a passagem dela são gravadas). */
@@ -84,6 +90,11 @@ export class ShapeIndex {
             [collisionBuildResources.cellCount, this.grid.cellCount],
             [collisionBuildResources.cellItems, this.grid.cellItems],
         ]);
+    }
+
+    /** Libera os programas da grade (os buffers são do trabalho do estágio e saem da cena com ele). */
+    destroy(): void {
+        this.grid.destroy();
     }
 
     /** O offset dinâmico da região dos parâmetros. */

@@ -3,16 +3,23 @@ import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { gridKernels, hashGridResources } from '../../gpu/compute/shaders';
-import { collisionLayout, collisionShapes, quat } from '../../gpu/shaders/math';
+import { collisionLayout, collisionNear, collisionShapes, quat } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import collisionGridCellsSource from '../../gpu/wgsl/kernels/collision_grid_cells.wgsl?raw';
 import collisionIndexPackSource from '../../gpu/wgsl/kernels/collision_index_pack.wgsl?raw';
+import collisionPairsSource from '../../gpu/wgsl/kernels/collision_pairs.wgsl?raw';
 import collisionTableSource from '../../gpu/wgsl/kernels/collision_table.wgsl?raw';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { BoxCollider } from '../colliders/BoxCollider';
 import { CollisionSceneSchema, colliderResources } from '../colliders/colliderResources';
 import { SphereCollider } from '../colliders/SphereCollider';
 import { CollisionBuildSchema } from '../collision/schemas';
+import {
+    CandidatePairCountsSchema,
+    CandidatePairSchema,
+    CollisionPairParamsSchema,
+    NarrowphaseDispatchSchema,
+} from '../schemas/broadphase';
 
 // A montagem do índice das formas da cena de colisão (spec 046, R3 e R4): a tabela de formas, a grade por níveis
 // (`SpatialHashGrid` com a função de célula das formas) e a passagem da grade ao índice. Programas escritos contra o
@@ -133,4 +140,76 @@ export const COLLISION_INDEX_PACK = compute(
     'collision_index_pack',
     collisionIndexPack,
     'collision_index_pack_main',
+);
+
+// ── Os pares candidatos entre formas (spec 046, R4) ───────────────────────────────────────────────────────────────
+// Para o solver de corpos com formas: os programas leem o índice das formas e gravam as listas de pares do solver
+// (privadas dele: o estágio as liga).
+
+const pairBuffer = (
+    name: string,
+    type: Parameters<typeof wgslResource>[0]['type'],
+): ReturnType<typeof wgslResource> =>
+    wgslResource({
+        name,
+        binding: { storage: 'read_write' },
+        type: type!,
+        frequency: 'stage',
+        provider: 'private',
+    });
+
+/** Os recursos dos pares: os parâmetros, as contagens (atômicas), as listas por tipo e os argumentos do despacho. */
+export const collisionPairResources = Object.freeze({
+    params: wgslResource({
+        name: 'collision_pairs',
+        binding: { uniform: true },
+        type: { schema: CollisionPairParamsSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    counts: pairBuffer('pair_counts', { schema: CandidatePairCountsSchema }),
+    boxPairs: pairBuffer('box_pairs', { schema: CandidatePairSchema, array: true }),
+    spherePairs: pairBuffer('sphere_pairs', { schema: CandidatePairSchema, array: true }),
+    args: pairBuffer('np_args', { schema: NarrowphaseDispatchSchema }),
+});
+
+const P = collisionPairResources;
+
+/** Os pares candidatos pelo índice das formas e os argumentos do despacho indireto da fase estreita. */
+export const collisionPairs = wgslModule({
+    name: 'collision_pair_kernels',
+    source: collisionPairsSource,
+    requires: [
+        collisionNear,
+        stepClock,
+        NONE.module,
+        WORKGROUP_SIZE.module,
+        colliderResources.bodies,
+        P.params,
+        P.counts,
+        P.boxPairs,
+        P.spherePairs,
+        P.args,
+    ],
+    structs: [
+        LCPSchema,
+        CollisionPairParamsSchema,
+        CandidatePairSchema,
+        CandidatePairCountsSchema,
+        NarrowphaseDispatchSchema,
+    ],
+});
+
+/** Os pares pelo índice das formas (uma invocação por forma). */
+export const COLLISION_PAIRS_GRID = compute(
+    'collision_pairs_grid',
+    collisionPairs,
+    'collision_pairs_grid_main',
+);
+
+/** Os argumentos do despacho indireto da fase estreita (um grupo de trabalho). */
+export const COLLISION_PAIRS_ARGS = compute(
+    'collision_pairs_args',
+    collisionPairs,
+    'collision_pairs_args_main',
 );

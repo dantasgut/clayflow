@@ -27,27 +27,15 @@ import rbSolveLcpSource from '../../gpu/wgsl/kernels/rb_solve_lcp.wgsl?raw';
 import rbContactAccumulateSource from '../../gpu/wgsl/kernels/rb_contact_accumulate.wgsl?raw';
 import rbLcpCommitSource from '../../gpu/wgsl/kernels/rb_lcp_commit.wgsl?raw';
 import rbPublishPoseSource from '../../gpu/wgsl/kernels/rb_publish_pose.wgsl?raw';
-import rbBroadphaseSource from '../../gpu/wgsl/kernels/rb_broadphase.wgsl?raw';
 import rbJointsSource from '../../gpu/wgsl/kernels/rb_joints.wgsl?raw';
 import rbJointsMainSource from '../../gpu/wgsl/kernels/rb_joints_main.wgsl?raw';
 import rbSpringsMainSource from '../../gpu/wgsl/kernels/rb_springs_main.wgsl?raw';
 import rbReactionMainSource from '../../gpu/wgsl/kernels/rb_reaction_main.wgsl?raw';
 import { JointConstraint } from '../constraints/JointConstraint';
 import { SpringConstraint } from '../constraints/SpringConstraint';
-import {
-    atomicAlloc,
-    fixedPoint,
-    hashGridResources,
-    poolLive,
-    spatialHash,
-} from '../../gpu/compute/shaders';
+import { atomicAlloc, fixedPoint, poolLive } from '../../gpu/compute/shaders';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
-import {
-    BroadphaseParamsSchema,
-    CandidatePairCountsSchema,
-    CandidatePairSchema,
-    NarrowphaseDispatchSchema,
-} from '../schemas/broadphase';
+import { CandidatePairSchema } from '../schemas/broadphase';
 import { Transform } from '../../scene/Transform';
 import { PosePublishParamsSchema, RigidPoseInstanceSchema, RigidPoseSchema } from '../schemas/pose';
 import { PlaneCollider } from '../../physics/colliders/PlaneCollider';
@@ -173,28 +161,6 @@ export const lcpResources = Object.freeze({
         { schema: SurfaceCollider.schema, array: true },
         { consumer: collisionPoolConsumer(SurfaceCollider.schema.name) },
     ),
-    /** Broadphase: parâmetros, proxies, donos, grandes, células, pares e argumentos do despacho indireto. */
-    bpParams: stageUniform('bp_params', { schema: BroadphaseParamsSchema }),
-    proxies: stageBuffer('proxies', 'read_write', { wgsl: 'vec4f', array: true }),
-    boxOwners: stageBuffer('box_owners', 'read', u32s, {
-        slot: 'collision',
-        descriptor: `owners:${BoxCollider.schema.name}`,
-    }),
-    sphereOwners: stageBuffer('sphere_owners', 'read', u32s, {
-        slot: 'collision',
-        descriptor: `owners:${SphereCollider.schema.name}`,
-    }),
-    cellStart: stageBuffer('cell_start', 'read', u32s),
-    cellCount: stageBuffer('cell_count', 'read', u32s),
-    cellItems: stageBuffer('cell_items', 'read', u32s),
-    large: stageBuffer('large', 'read', u32s, { slot: 'collision', descriptor: 'large' }),
-    pairCounts: stageBuffer('pair_counts', 'read_write', { schema: CandidatePairCountsSchema }),
-    boxPairs: stageBuffer('box_pairs', 'read_write', { schema: CandidatePairSchema, array: true }),
-    spherePairs: stageBuffer('sphere_pairs', 'read_write', {
-        schema: CandidatePairSchema,
-        array: true,
-    }),
-    npArgs: stageBuffer('np_args', 'read_write', { schema: NarrowphaseDispatchSchema }),
     /** Publicação da pose: registros `RigidPose` e lista dos vivos (slot `poses`), `Transform` e parâmetros. */
     poses: stageBuffer(
         'poses',
@@ -427,47 +393,6 @@ export const rbPublishPose = wgslModule({
         RigidPoseInstanceSchema,
         Transform.schema,
         PosePublishParamsSchema,
-    ],
-});
-
-/** Broadphase: proxies dos colliders, pares candidatos sobre a grade hash e argumentos do despacho indireto. */
-export const rbBroadphase = wgslModule({
-    name: 'rb_broadphase',
-    source: rbBroadphaseSource,
-    requires: [
-        positionBlock,
-
-        quat,
-        spatialHash,
-        NONE.module,
-        WORKGROUP_SIZE.module,
-        R.params,
-        R.bodiesRead,
-        R.bpParams,
-        R.proxies,
-        R.boxes,
-        R.boxOwners,
-        R.spheres,
-        R.sphereOwners,
-        hashGridResources.grid,
-        R.cellStart,
-        R.cellCount,
-        R.cellItems,
-        R.large,
-        R.pairCounts,
-        R.boxPairs,
-        R.spherePairs,
-        R.npArgs,
-    ],
-    structs: [
-        LCPSchema,
-        RBSimParamsSchema,
-        BoxCollider.schema,
-        SphereCollider.schema,
-        CandidatePairSchema,
-        BroadphaseParamsSchema,
-        CandidatePairCountsSchema,
-        NarrowphaseDispatchSchema,
     ],
 });
 

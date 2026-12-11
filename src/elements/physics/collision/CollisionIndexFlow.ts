@@ -91,9 +91,11 @@ export class CollisionIndexFlow extends Flow<CollisionIndexSlots, 'idle'> {
         const work = new CollisionIndexWork();
         const wctx: WorkContext = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
+            // O solver rígido grava o índice a cada passo dele (a pose predita); este estágio, depois, o do quadro.
             collision: slot.singleton(CollisionScene.schema, {
                 access: 'write',
                 descriptors: ['index'],
+                after: ['LCPFlow'],
             }),
             colliderPools: slot.pools([BoxCollider.schema.name, SphereCollider.schema.name], {
                 access: 'read',

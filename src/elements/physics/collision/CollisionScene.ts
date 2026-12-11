@@ -62,25 +62,6 @@ export const COLLISION_POOL_SCHEMAS: readonly StructSchema[] = [
     SurfaceCollider.cellSchema,
 ];
 
-/**
- * Dados da fase larga do solver rígido (spec 007, R9), derivados do tamanho dos colliders de caixa e de esfera: os
- * proxies são as caixas (`[0, boxCount)`) seguidas das esferas; os grandes (raio acima do limiar) ficam fora da grade e
- * são testados contra todos os corpos, e a célula da grade tem o dobro do maior raio dos pequenos. A lista dos grandes
- * é o descritor `large`.
- */
-export interface BroadphaseShape {
-    readonly boxCount: number;
-    readonly sphereCount: number;
-    /** Maior raio envolvente entre os proxies da grade (0 sem proxies). */
-    readonly maxSmallRadius: number;
-    /** Raio a partir do qual um proxy fica fora da grade. */
-    readonly largeRadius: number;
-    readonly largeCount: number;
-}
-
-/** Fator sobre o raio mediano a partir do qual um collider é grande (fora da grade). */
-const LARGE_FACTOR = 4;
-
 /** Menor capacidade (palavras) de um mapa. */
 const MIN_WORDS = 4;
 
@@ -88,7 +69,7 @@ type CollisionSceneData = Record<string, ArrayBufferView>;
 
 /**
  * A cena de colisão (spec 046, R1): os dados derivados dos colliders, uma vez por cena — o mapa collider → corpo dono
- * (por pool e o comum de caixas e esferas), a superfície física de cada collider, a lista dos grandes da fase larga e
+ * (por pool e o comum de caixas e esferas), a superfície física de cada collider, o índice das formas (gravado na GPU) e
  * as contagens (com a âncora do domínio das partículas e o início do campo de cada superfície). Singleton lido por
  * slot por todo estágio que colide (`slot.singleton(CollisionScene.schema)`, recursos de `colliderResources`); o
  * `CollisionSceneFlow` o refaz por evento. Sem dado de autoria: os colliders são os Resources da cena.
@@ -117,23 +98,13 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
     );
     private sharedWords = MIN_WORDS;
     private surfaceWords = MIN_WORDS;
-    private largeWords = MIN_WORDS;
     private indexWords = collisionIndexLayout(0).words;
     private layout = collisionIndexLayout(0);
     private owned = false;
     private readonly counts = new Map<string, number>();
-    /** Raio envolvente de cada collider de caixa e de esfera, por slot (para a fase larga). */
-    private readonly radii = new Map<string, Float32Array>();
     /** Donos por slot de cada pool, para o mapa comum. */
     private readonly ownerValues = new Map<string, Uint32Array>();
     private last: readonly GPUDescriptor[];
-    private shape: BroadphaseShape = {
-        boxCount: 0,
-        sphereCount: 0,
-        maxSmallRadius: 0,
-        largeRadius: Infinity,
-        largeCount: 0,
-    };
     private warnedSurfaces = false;
 
     constructor() {
@@ -163,7 +134,6 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
             ...[...this.ownerWords].map(([key, count]) => words(`owners:${key}`, count)),
             words('owners', this.sharedWords),
             words('surfaces', this.surfaceWords),
-            words('large', this.largeWords),
             // O índice das formas (spec 046, R3 e R4): gravado na GPU pelo `CollisionIndexFlow`.
             {
                 id: 'index',
@@ -211,11 +181,6 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         return this.owned;
     }
 
-    /** Dados da fase larga do solver rígido. */
-    get broadphase(): BroadphaseShape {
-        return this.shape;
-    }
-
     /**
      * As `SurfacePhysics` da cena na ordem da tabela delas (spec 034): a entrada k + 1 de `collider_surfaces` é a
      * k-ésima (até `SurfacePhysics.MAX`); a entrada 0 é a padrão (`SurfacePhysics.defaults`). Quem monta a tabela dos
@@ -253,8 +218,6 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
             this.surfaceWords,
             COLLIDER_POOLS.reduce((total, s) => total + n(s.name), 0),
         );
-        // Os grandes cabem sempre no total de proxies.
-        this.largeWords = Math.max(this.largeWords, boxes + spheres);
         // O índice: as formas que os estágios percorrem (as superfícies, até o teto delas).
         this.layout = collisionIndexLayout(
             n(PlaneCollider.schema.name)
@@ -273,7 +236,6 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         for (const schema of COLLIDER_POOLS) this.rebuildOwners(schema.name, world, resources);
         this.rebuildSharedOwners();
         this.rebuildSurfaces(world, resources);
-        this.rebuildBroadphase();
         this.writeCounts(world, resources);
         this.revision++;
     }
@@ -282,15 +244,12 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         const ids = world.queryBySchemaName(poolKey);
         const capacity = this.ownerWords.get(poolKey)!;
         const owners = new Uint32Array(capacity).fill(NO_OWNER);
-        const radii = new Float32Array(capacity);
         for (const id of ids) {
             const slot = resources.poolSlotOf(poolKey, id);
             if (slot === undefined) continue;
             const owner = resources.poolSlotOf(BODIES_POOL, id);
             if (owner !== undefined) owners[slot] = owner;
-            radii[slot] = boundingRadius(poolKey, world, id);
         }
-        this.radii.set(poolKey, radii);
         this.ownerValues.set(poolKey, owners);
         this.data[`owners:${poolKey}`] = owners;
         this.counts.set(poolKey, ids.length);
@@ -332,32 +291,6 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         this.data.surfaces = all;
     }
 
-    /**
-     * Proxies da fase larga: os colliders de caixa e de esfera em `[0, contagem)` de cada pool, o limiar de "grande"
-     * (`LARGE_FACTOR` × raio mediano), o maior raio dos pequenos e a lista dos grandes.
-     */
-    private rebuildBroadphase(): void {
-        const boxCount = this.count(BoxCollider.schema.name);
-        const sphereCount = this.count(SphereCollider.schema.name);
-        const boxR = this.radii.get(BoxCollider.schema.name) ?? new Float32Array(0);
-        const sphR = this.radii.get(SphereCollider.schema.name) ?? new Float32Array(0);
-        const all = new Float32Array(boxCount + sphereCount);
-        for (let j = 0; j < boxCount; j++) all[j] = boxR[j] ?? 0;
-        for (let j = 0; j < sphereCount; j++) all[boxCount + j] = sphR[j] ?? 0;
-        const sorted = Float32Array.from(all).sort();
-        const median = sorted.length === 0 ? 0 : sorted[sorted.length >> 1]!;
-        const largeRadius = median > 0 ? median * LARGE_FACTOR : Infinity;
-        const list = new Uint32Array(this.largeWords);
-        let largeCount = 0;
-        let maxSmall = 0;
-        all.forEach((r, i) => {
-            if (r > largeRadius) list[largeCount++] = i;
-            else maxSmall = Math.max(maxSmall, r);
-        });
-        this.data.large = list;
-        this.shape = { boxCount, sphereCount, maxSmallRadius: maxSmall, largeRadius, largeCount };
-    }
-
     /** Início do campo de cada colisor de superfície, pelo slot do registro (4 por vetor do uniforme). */
     private surfaceFirsts(world: World, resources: ResourceDirectory): number[] {
         const firsts = new Array<number>(MAX_SURFACE_COLLIDERS).fill(0);
@@ -397,27 +330,6 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
             anchor: [...ParticlePhysics.of(world).anchor, 0],
         });
     }
-}
-
-/**
- * Raio da esfera envolvente do collider (caixa: meia-diagonal mais o raio de arredondamento; esfera: o raio); 0 para
- * outras formas.
- */
-function boundingRadius(
-    poolKey: string,
-    world: World,
-    id: Parameters<World['resourcesOf']>[0],
-): number {
-    if (poolKey !== BoxCollider.schema.name && poolKey !== SphereCollider.schema.name) return 0;
-    for (const r of world.resourcesOf(id)) {
-        if (poolKey === SphereCollider.schema.name && r instanceof SphereCollider)
-            return Math.abs(r.data.radius);
-        if (poolKey === BoxCollider.schema.name && r instanceof BoxCollider) {
-            const h = r.data.halfExtents;
-            return Math.hypot(h[0] ?? 0, h[1] ?? 0, h[2] ?? 0) + (h[3] ?? 0);
-        }
-    }
-    return 0;
 }
 
 /** Os mesmos descritores com as mesmas capacidades. */

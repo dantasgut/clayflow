@@ -70,11 +70,10 @@ describe('LCPFlow — avanço governado pelo Time (slots)', () => {
             'LCPFlow.solveContacts',
             'LCPFlow.applyDelta',
             'LCPFlow.publishPose',
-            // Broadphase (spec 007): uma vez por passo, região do passo ou nenhuma (argumentos indiretos).
-            'LCPFlow.proxiesBox',
-            'LCPFlow.proxiesSphere',
+            // A fase larga das formas (spec 046): a tabela uma vez por passo e os pares por substep, com os parâmetros
+            // deles (não os da região do passo).
+            'LCPFlow.shapes',
             'LCPFlow.pairs',
-            'LCPFlow.pairsIndirect',
         ]);
         const seen = sim
             .filter((p) => !inner.has(p.label) && !p.label.includes('narrowphase'))
@@ -85,13 +84,9 @@ describe('LCPFlow — avanço governado pelo Time (slots)', () => {
         const substepPasses = sim.filter(
             (x) =>
                 (inner.has(x.label)
-                    && ![
-                        'LCPFlow.publishPose',
-                        'LCPFlow.proxiesBox',
-                        'LCPFlow.proxiesSphere',
-                        'LCPFlow.pairs',
-                        'LCPFlow.pairsIndirect',
-                    ].includes(x.label))
+                    && !['LCPFlow.publishPose', 'LCPFlow.shapes', 'LCPFlow.pairs'].includes(
+                        x.label,
+                    ))
                 || x.label.includes('narrowphase'),
         );
         for (const p of substepPasses) {
