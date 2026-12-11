@@ -38,8 +38,8 @@ fn fluid_adhesion(
     fluid_adhesion_contact(ColliderHit(p.y - bound_min.y, vec3f(0.0, 1.0, 0.0)), v, H, accel, tangential, dt);
     fluid_adhesion_contact(ColliderHit(p.x - bound_min.x, vec3f(1.0, 0.0, 0.0)), v, H, accel, tangential, dt);
     fluid_adhesion_contact(ColliderHit(p.z - bound_min.z, vec3f(0.0, 0.0, 1.0)), v, H, accel, tangential, dt);
-    let n = collider_set_count();
-    for (var k = 0u; k < n; k++) {
-        fluid_adhesion_contact(collider_set_contact(k, p).hit, v, H, accel, tangential, dt);
+    var near = collision_near_begin(p, H);
+    while (collision_near_next(&near)) {
+        fluid_adhesion_contact(collider_set_contact(near.shape, p).hit, v, H, accel, tangential, dt);
     }
 }

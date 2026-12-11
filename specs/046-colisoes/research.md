@@ -99,6 +99,30 @@ ligação dos nós) é uma utilidade de compute; se o que está em `gpu/wgsl/ray
 os dados da cena de raios, usa-se o mesmo programa com outros recursos por slot. Se não, a peça comum é extraída para
 `gpu/compute`. Não se escreve um segundo construtor.
 
+**Adendo (fase C, 2026-12-11) — como ficou**
+
+- **Dois estágios**. O `CollisionSceneFlow` mantém os dados derivados por evento e vem antes do solver rígido, que os
+  lê. A tabela de formas precisa da pose que o solver rígido deixa no quadro. Um estágio só não ocupa os dois lugares
+  da ordem do quadro; a tabela e a grade são de outro, `CollisionIndexFlow`, que escreve o descritor `index` do mesmo
+  `CollisionScene` (a ordem do quadro é por descritor).
+- **Um buffer só** (`collision_layout.wgsl`): cabeçalho, tabela de formas, células e itens. Quem colide troca as duas
+  ligações de storage de antes (donos e superfícies físicas) por uma. Neste adaptador o teto é de 10 por estágio, e
+  a colisão do SPH e a do PBF já usam as 10.
+- **Formas sem caixa finita**: o plano e o colisor de superfície (o campo dele continua fora da caixa, e o de alturas
+  vale em toda a coluna). Ficam fora da grade e são sempre visitados (os planos; as superfícies são até 16).
+- **Poucas formas**: até `COLLISION_DIRECT_MAX` (16) quem colide percorre todas, na ordem de antes — a procura pela
+  grade custa mais que o teste de poucas formas, e os resultados das cenas de hoje não mudam nem no último bit. O
+  limiar é medido na T035.
+- **A grade**: a forma entra na célula do canto mínimo da caixa, no menor nível cuja célula cobre a caixa; quem
+  consulta visita, por nível ocupado, as células de `p − alcance − célula` a `p + alcance`. Alcance muito maior que
+  as menores formas (mais de 6 células por eixo): a consulta percorre a tabela pela caixa de cada forma.
+- **O movimento do quadro**: quem roda em subpassos reconstitui a pose do corpo dono para trás pela velocidade. A
+  caixa da forma cobre esse caminho (o deslocamento do quadro; com rotação, a esfera em volta do centro do corpo).
+- **Quando é gravado**: formas todas paradas, só quando a cena de colisão muda; com corpo dono, a cada quadro em que a
+  física avança.
+- **O solver rígido** monta a sua tabela a cada passo com os mesmos programas (T033): a pose predita do passo não é a
+  do fim do quadro.
+
 ### R5 — Uma implementação de grade de pontos
 
 **Decisão**: `SpatialHashGrid` passa a ser a única grade (contagem, soma de prefixos, espalhamento), com dois estágios

@@ -6,6 +6,7 @@ import type { WriteCall } from '../../../../scene/__tests__/helpers/fakeResource
 import { ELEMENT_CONSUMERS } from '../../../consumers';
 import { CollisionScene } from '../../collision/CollisionScene';
 import { CollisionSceneFlow } from '../../collision/CollisionSceneFlow';
+import { CollisionIndexFlow } from '../../collision/CollisionIndexFlow';
 import { defaultMaterialByEvent } from '../../material/defaultMaterial';
 import { recordingFrame, type RecordedPass } from './recordingFrame';
 
@@ -91,6 +92,11 @@ export async function solverScene(): Promise<{
     // A cena de colisão (spec 046) e o estágio que a mantém, como na cena padrão: todo solver a lê por slot.
     scene.flows.register((ctx) => new CollisionSceneFlow(ctx), {
         type: 'CollisionSceneFlow',
+        phase: 'physics',
+    });
+    // O índice das formas (a tabela e a grade), montado na GPU depois do solver rígido.
+    scene.flows.register((ctx) => new CollisionIndexFlow(ctx), {
+        type: 'CollisionIndexFlow',
         phase: 'physics',
     });
     scene.world.insert(new CollisionScene());

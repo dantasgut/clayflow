@@ -270,11 +270,15 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
                 edge.includes('RigidReactionFlow')
                 || edge.includes('ParticleContactFlow')
                 // As consultas espaciais (`SpatialQueryFlow`, P9), idem: depois do solver rígido.
-                || edge.includes('SpatialQueryFlow'),
+                || edge.includes('SpatialQueryFlow')
+                // O índice das formas da cena de colisão (`CollisionIndexFlow`, spec 046), idem: depois do solver
+                // rígido (a pose dos corpos donos) e antes de quem colide.
+                || edge.includes('CollisionIndexFlow'),
         );
         expect(reaction).toContain('LCPFlow[LCPSchema] → RigidReactionFlow: pool:LCPSchema');
         expect(reaction).toContain('PBFFlow[PBFSchema] → RigidReactionFlow: pool:RigidReaction');
         expect(reaction).toContain('PBFFlow[PBFSchema] → ParticleContactFlow: pool:PBFSchema');
+        expect(reaction).toContain('LCPFlow[LCPSchema] → CollisionIndexFlow: pool:LCPSchema');
         expect(diagnosis.fixed.filter((edge) => !reaction.includes(edge))).toEqual([
             'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',

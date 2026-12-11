@@ -103,13 +103,18 @@ os colisores.
 
 **Independent Test**: smoke `broadphase` — as três estruturas dão os mesmos pares; o tempo por etapa publicado.
 
-- [ ] T025 [US4] O esquema `CollisionShape` (caixa com o movimento do passo, tipo, slot, dono, camada, máscara) em
-      `src/elements/physics/collision/schemas.ts`; o programa `collision_table.wgsl` em `gpu/wgsl/kernels/`, rodado
-      pelo `CollisionSceneFlow` a cada passo
-- [ ] T026 [US4] A grade hierárquica das formas (níveis por potência de dois, via `SpatialHashGrid`):
-      `collision_pairs_grid.wgsl`; os pares candidatos com teto e contador de estouro
-- [ ] T027 [US4] A consulta por ponto em `gpu/wgsl/math/collision_near.wgsl`: `collision_near_begin`,
-      `collision_near_next` (orçamento por consulta), conforme o contrato
+- [x] T025 [US4] O esquema `CollisionShape` (caixa com o movimento do passo, tipo, slot, dono, nível, camada, máscara,
+      superfície física) em `src/elements/physics/collision/schemas.ts`; o programa `collision_table.wgsl` em
+      `gpu/wgsl/kernels/`. Quem o roda é um estágio novo, `CollisionIndexFlow`, uma vez por quadro: o
+      `CollisionSceneFlow` vem antes do solver rígido (que lê os dados derivados dele) e a tabela precisa da pose que
+      o solver rígido deixa — um estágio só não fica nos dois lugares da ordem do quadro (R4, adendo)
+- [ ] T026 [US4] A grade hierárquica das formas (níveis por potência de dois, via `SpatialHashGrid`) — **feito**: a
+      função de célula das formas (`collision_grid_cells.wgsl`, opção `cells` da `SpatialHashGrid`), a grade gravada
+      pelo `CollisionIndexFlow` e passada ao índice (`collision_index_pack.wgsl`). **Falta**:
+      `collision_pairs_grid.wgsl` — os pares candidatos com teto e contador de estouro (entra com a T033)
+- [x] T027 [US4] A consulta por ponto em `gpu/wgsl/math/collision_near.wgsl`: `collision_near_begin_at`,
+      `collision_near_next` (orçamento por consulta), conforme o contrato; `collision_near_begin` (no referencial da
+      âncora) em `collider_set.wgsl`
 - [ ] T028 [P] [US4] Varredura e poda num eixo: ordenação por `RadixSort` no eixo de maior variância,
       `collision_pairs_sweep.wgsl`
 - [ ] T029 [US4] O construtor de árvore: conferir se `gpu/wgsl/raytrace/ray_lbvh.wgsl` roda com outros recursos por
@@ -119,12 +124,18 @@ os colisores.
       `collision_pairs_tree.wgsl`
 - [ ] T031 [US4] As estatísticas na GPU (contagem, razão de tamanhos, variância por eixo, pares por forma, estouros),
       lidas a cada N quadros; a escolha da estrutura no `CollisionSceneFlow` com histerese
-- [ ] T032 [US4] `collider_set.wgsl` e os solvers de partículas: o laço sobre `collider_set_count()` vira a consulta
-      por ponto (SPH, PBF, MPM, FEM, XPBD, emissor, secundárias)
+- [x] T032 [US4] `collider_set.wgsl` e os solvers de partículas: o laço sobre `collider_set_count()` virou a consulta
+      por ponto em `contact_response`, `contact_reaction`, `fluid_boundary`, `fluid_adhesion`, `collider_surface` e no
+      próprio `collider_set` (a distância, o corpo mais próximo, o trajeto) — SPH, PBF, MPM, FEM, XPBD, emissor e
+      secundárias. O dono e a superfície física de cada collider vêm da tabela de formas (uma ligação de storage no
+      lugar de duas). A película e as consultas espaciais pedem a distância sem alcance: percorrem a tabela inteira
+      até a fase H (a árvore)
 - [ ] T033 [US4] `LCPFlow.ts`: sai `rb_broadphase.wgsl` com a lista de "grandes"; o rígido lê os pares do
       `CollisionScene`
-- [ ] T034 [US4] Smoke novo `src/__smokes__/broadphase.ts` pelo caminho de autoria: cena compacta, cena alongada,
-      tamanhos mistos (1 mm a 100 m); compara os pares das três estruturas
+- [ ] T034 [US4] Smoke novo `src/__smokes__/broadphase.ts` pelo caminho de autoria — **feito**: tamanhos mistos (1 mm
+      a 100 m), a tabela lida de volta, as partículas nos dois modos (todas as formas e a grade), os três fluidos, a
+      caixa da forma que se move. **Falta**: cena compacta e cena alongada, e a comparação dos pares das três
+      estruturas (com as T026, T028 e T030)
 - [ ] T035 [GPU] [US4] Rodar `broadphase` e os smokes de física; medir os limiares da escolha e o custo da árvore por
       quadro contra a grade; gravar os limiares medidos em `research.md` (R4)
 - [ ] T036 Ponto de controle da fase C; registro e envio

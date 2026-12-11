@@ -12,6 +12,7 @@ import { defaultCapabilities } from '../../../../scene/__tests__/helpers/default
 import { ELEMENT_CONSUMERS } from '../../../../elements/consumers';
 import { CollisionScene } from '../../../../elements/physics/collision/CollisionScene';
 import { CollisionSceneFlow } from '../../../../elements/physics/collision/CollisionSceneFlow';
+import { CollisionIndexFlow } from '../../../../elements/physics/collision/CollisionIndexFlow';
 import { defaultMaterialByEvent } from '../../../../elements/physics/material/defaultMaterial';
 import { TransformFlow } from '../../../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../../../elements/scene/flows/CameraFlow';
@@ -505,6 +506,11 @@ export function waterMaterial(): MaterialFunction {
 export function withCollisionScene(scene: SceneContext): void {
     scene.flows.register((ctx) => new CollisionSceneFlow(ctx), {
         type: 'CollisionSceneFlow',
+        phase: 'physics',
+    });
+    // O índice das formas (a tabela e a grade), montado na GPU depois do solver rígido.
+    scene.flows.register((ctx) => new CollisionIndexFlow(ctx), {
+        type: 'CollisionIndexFlow',
         phase: 'physics',
     });
     scene.world.insert(new CollisionScene());

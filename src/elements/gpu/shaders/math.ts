@@ -39,6 +39,11 @@ import shadowVirtualSource from '../wgsl/math/shadow_virtual.wgsl?raw';
 import mpmMaterialSource from '../wgsl/math/mpm_material.wgsl?raw';
 import cameraSource from '../wgsl/math/camera.wgsl?raw';
 import positionBlockSource from '../wgsl/math/position_block.wgsl?raw';
+import spatialHashSource from '../compute/wgsl/spatial_hash.wgsl?raw';
+import collisionLayoutSource from '../wgsl/math/collision_layout.wgsl?raw';
+import collisionShapesSource from '../wgsl/math/collision_shapes.wgsl?raw';
+import collisionNearSource from '../wgsl/math/collision_near.wgsl?raw';
+import { HashGridParamsSchema } from '../compute/schemas';
 import wideIntSource from '../wgsl/math/wide_int.wgsl?raw';
 import worldPointSource from '../wgsl/math/world_point.wgsl?raw';
 import finiteSource from '../wgsl/math/finite.wgsl?raw';
@@ -144,6 +149,24 @@ export const camera = wgslModule({
  */
 export const positionBlock = wgslModule({ name: 'position_block', source: positionBlockSource });
 
+/** Grade hash espacial: célula de um ponto e o seu balde (`sh_cell`, `sh_hash`) e os parâmetros da grade. */
+export const spatialHash = wgslModule({
+    name: 'spatial_hash',
+    source: spatialHashSource,
+    requires: [hashAddress, positionBlock],
+    structs: [HashGridParamsSchema],
+});
+
+/**
+ * O formato do índice das formas da cena de colisão (spec 046, R3 e R4) e a grade por níveis delas: as constantes das
+ * palavras, o lado da célula de um nível, o nível de um tamanho, a célula de um ponto e o balde dela.
+ */
+export const collisionLayout = wgslModule({
+    name: 'collision_layout',
+    source: collisionLayoutSource,
+    requires: [spatialHash],
+});
+
 /**
  * Inteiros de 64 bits em dois `u32` (spec 044, R4 revisto): a posição absoluta em ponto fixo, o produto por um f32 e a
  * célula exata numa grade do mundo (`wi_position`, `wi_mul_f32`, `wi_cell`), só com operações inteiras.
@@ -219,6 +242,23 @@ export const surfaceColliderHit = wgslModule({
     requires: [colliderHit, colliderResources.surfaceField],
 });
 
+/** A leitura do índice das formas: o cabeçalho e os campos de cada forma (a caixa, o dono, a superfície física). */
+export const collisionShapes = wgslModule({
+    name: 'collision_shapes',
+    source: collisionShapesSource,
+    requires: [collisionLayout, colliderResources.index],
+});
+
+/**
+ * As formas perto de um ponto (spec 046, R4): quem colide percorre só as formas cuja caixa chega ao alcance do ponto
+ * (`collision_near_begin_at`, `collision_near_next`), com orçamento por consulta.
+ */
+export const collisionNear = wgslModule({
+    name: 'collision_near',
+    source: collisionNearSource,
+    requires: [collisionShapes, positionBlock, NONE.module],
+});
+
 /**
  * Conjunto de colliders: a geometria do contato, a mesma para todos os solvers — a pose pelo corpo dono, a distância e
  * a normal de cada collider (`collider_set_contact`), a menor distância, o trajeto e o corpo mais próximo. A mecânica
@@ -235,11 +275,11 @@ export const colliderSet = wgslModule({
         sdf,
         surfaceColliderHit,
         NONE.module,
+        collisionNear,
         colliderResources.counts,
         colliderResources.planes,
         colliderResources.boxes,
         colliderResources.spheres,
-        colliderResources.owners,
         colliderResources.bodies,
         colliderResources.surfaceField,
     ],
@@ -283,7 +323,7 @@ export const fluidAdhesion = wgslModule({
 export const colliderSurface = wgslModule({
     name: 'collider_surface',
     source: colliderSurfaceSource,
-    requires: [colliderSet, colliderResources.surfaces],
+    requires: [colliderSet],
 });
 
 /**

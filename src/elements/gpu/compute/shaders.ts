@@ -19,7 +19,6 @@ import graphColorSource from './wgsl/graph_color.wgsl?raw';
 import gcInitSource from './wgsl/gc_init.wgsl?raw';
 import gcRoundSource from './wgsl/gc_round.wgsl?raw';
 import gcGroupSource from './wgsl/gc_group.wgsl?raw';
-import spatialHashSource from './wgsl/spatial_hash.wgsl?raw';
 import countToArgsSource from './wgsl/count_to_args.wgsl?raw';
 import setCountSource from './wgsl/set_count.wgsl?raw';
 import scanCountSource from './wgsl/scan_count.wgsl?raw';
@@ -35,7 +34,9 @@ import gridCountSource from './wgsl/grid_count.wgsl?raw';
 import gridScatterSource from './wgsl/grid_scatter.wgsl?raw';
 import gridSortSource from './wgsl/grid_sort.wgsl?raw';
 import gridCellsHashSource from './wgsl/grid_cells_hash.wgsl?raw';
-import { hashAddress, noise, positionBlock } from '../shaders/math';
+import { noise, spatialHash } from '../shaders/math';
+
+export { spatialHash };
 import {
     AtomicAllocCounterSchema,
     ColorRangeSchema,
@@ -520,14 +521,6 @@ export const gcGroup = wgslModule({
         graphColorResources.status,
     ],
     structs: [GraphColorParamsSchema, GraphColorStatusSchema, ColorRangeSchema],
-});
-
-/** Grade hash espacial: célula de um ponto e o seu balde (`sh_cell`, `sh_hash`) e os parâmetros da grade. */
-export const spatialHash = wgslModule({
-    name: 'spatial_hash',
-    source: spatialHashSource,
-    requires: [hashAddress, positionBlock],
-    structs: [HashGridParamsSchema],
 });
 
 /**

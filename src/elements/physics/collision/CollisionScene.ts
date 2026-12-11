@@ -17,6 +17,11 @@ import { PlaneCollider } from '../colliders/PlaneCollider';
 import { SphereCollider } from '../colliders/SphereCollider';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { ParticlePhysics } from '../ParticlePhysics';
+import {
+    collisionIndexLayout,
+    type CollisionIndexLayout,
+    type CollisionIndexMode,
+} from './schemas';
 import { SurfacePhysics } from '../wetting/SurfacePhysics';
 
 /** Pools de collider da Camada 3, na ordem em que os estágios os percorrem. */
@@ -100,6 +105,12 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
     /** Sobe a cada reconstrução (`rebuild`): quem deriva algo dos colliders na CPU compara e refaz. */
     revision = 0;
 
+    /**
+     * Como o índice das formas é percorrido: `auto` (o padrão) escolhe pela cena — todas as formas com poucas, a grade
+     * com muitas. Fixar é diagnóstico (os smokes comparam os dois); vale a partir da próxima reconstrução.
+     */
+    indexMode: CollisionIndexMode = 'auto';
+
     /** Capacidade (palavras) do mapa de dono de cada pool. */
     private readonly ownerWords = new Map<string, number>(
         COLLIDER_POOLS.map((s) => [s.name, MIN_WORDS]),
@@ -107,6 +118,9 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
     private sharedWords = MIN_WORDS;
     private surfaceWords = MIN_WORDS;
     private largeWords = MIN_WORDS;
+    private indexWords = collisionIndexLayout(0).words;
+    private layout = collisionIndexLayout(0);
+    private owned = false;
     private readonly counts = new Map<string, number>();
     /** Raio envolvente de cada collider de caixa e de esfera, por slot (para a fase larga). */
     private readonly radii = new Map<string, Float32Array>();
@@ -150,6 +164,14 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
             words('owners', this.sharedWords),
             words('surfaces', this.surfaceWords),
             words('large', this.largeWords),
+            // O índice das formas (spec 046, R3 e R4): gravado na GPU pelo `CollisionIndexFlow`.
+            {
+                id: 'index',
+                role: 'storage-rw',
+                schema: GpuWordSchema,
+                upload: 'never',
+                count: this.indexWords,
+            },
         ];
     }
 
@@ -177,6 +199,16 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
     /** Colliders de superfície (spec 010). */
     get surfaceCount(): number {
         return this.count(SurfaceCollider.schema.name);
+    }
+
+    /** O formato do índice das formas (`collision_layout.wgsl`) para as formas da cena. */
+    get indexLayout(): CollisionIndexLayout {
+        return this.layout;
+    }
+
+    /** Algum collider tem corpo dono: as caixas das formas mudam com o movimento dos corpos. */
+    get hasOwners(): boolean {
+        return this.owned;
     }
 
     /** Dados da fase larga do solver rígido. */
@@ -223,6 +255,15 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         );
         // Os grandes cabem sempre no total de proxies.
         this.largeWords = Math.max(this.largeWords, boxes + spheres);
+        // O índice: as formas que os estágios percorrem (as superfícies, até o teto delas).
+        this.layout = collisionIndexLayout(
+            n(PlaneCollider.schema.name)
+                + boxes
+                + spheres
+                + Math.min(n(SurfaceCollider.schema.name), MAX_SURFACE_COLLIDERS),
+            this.indexMode,
+        );
+        this.indexWords = Math.max(this.indexWords, this.layout.words);
         const next = this.getDescriptors();
         if (!sameShape(this.last, next)) {
             const previous = this.last;
@@ -266,6 +307,7 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
             boxCount,
         );
         this.data.owners = all;
+        this.owned = all.subarray(0, boxCount + sphereCount).some((o) => o !== NO_OWNER);
     }
 
     /**

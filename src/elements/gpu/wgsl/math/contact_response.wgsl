@@ -19,11 +19,12 @@ fn contact_resolve(
     if (vn < 0.0) { *v -= (1.0 + restitution) * vn * hit.normal; }
 }
 
-// Empurra a partícula para fora de todos os colliders, na ordem do conjunto.
+// Empurra a partícula para fora dos colliders perto dela, na ordem do conjunto. O alcance da procura é o dobro do raio:
+// cobre o collider que a partícula só toca depois de sair de outro.
 fn contact_push_out(p: ptr<function, vec3f>, v: ptr<function, vec3f>, radius: f32, restitution: f32) {
-    let n = collider_set_count();
-    for (var k = 0u; k < n; k++) {
-        let c = collider_set_contact(k, *p);
+    var near = collision_near_begin(*p, 2.0 * radius);
+    while (collision_near_next(&near)) {
+        let c = collider_set_contact(near.shape, *p);
         contact_resolve(c.hit, p, v, radius + c.margin, restitution);
     }
 }

@@ -20,7 +20,7 @@ import {
 } from '../shaders/neighborSearch';
 import { PrefixSum } from './PrefixSum';
 import { HashGridParamsSchema, wordBuffer } from './schemas';
-import { hashGridKernels, hashGridResources as G } from './shaders';
+import { type gridKernels, hashGridKernels, hashGridResources as G } from './shaders';
 
 /**
  * A função da célula por tabela periódica num domínio (spec 034), no lugar do espalhamento: os itens são os registros
@@ -64,6 +64,21 @@ export interface SpatialHashGridOptions {
     readonly sort?: boolean;
     /** A lista de vizinhos (requer `table`; liga a ordenação). */
     readonly neighbors?: GridNeighbors;
+    /**
+     * Outra função da célula para o espalhamento (os programas de `gridKernels` com o módulo dela). Sem ela, itens
+     * `array<vec4f>` pelo centro.
+     */
+    readonly cells?: GridCells;
+}
+
+/**
+ * A função da célula de um espalhamento que não é o dos centros `vec4f` (`gridKernels(variante, módulo)`). `items` é o
+ * recurso privado em que ela lê os itens (o `prepare` liga a ele o buffer dos itens); sem ele, o módulo os lê de um
+ * recurso com fornecedor (um slot do estágio) e o buffer passado ao `prepare` só diz quando refazer os programas.
+ */
+export interface GridCells {
+    readonly kernels: ReturnType<typeof gridKernels>;
+    readonly items?: WgslResource;
 }
 
 /** Menor tabela de baldes do espalhamento. */
@@ -168,6 +183,7 @@ export class SpatialHashGrid implements WorkPart {
     private readonly tableDim: readonly [number, number, number];
     private readonly sorted: boolean;
     private readonly neighbors: GridNeighbors | undefined;
+    private readonly cells: GridCells | undefined;
     /** Itens do espalhamento, ou o pool de partículas da tabela. */
     private items: StorageBufferSpec | null = null;
     private live: StorageBufferSpec | null = null;
@@ -214,6 +230,7 @@ export class SpatialHashGrid implements WorkPart {
         };
         this.fixed = options.table;
         this.neighbors = options.neighbors;
+        this.cells = options.cells;
         this.sorted = options.sort === true || options.neighbors !== undefined;
         if (this.neighbors !== undefined) {
             if (this.fixed === undefined)
@@ -371,11 +388,10 @@ export class SpatialHashGrid implements WorkPart {
         if (changed || items !== this.items) {
             this.items = items;
             this.releaseKernels();
-            const cells: [WgslResource, BindingSource][] = [
-                [G.grid, this.params],
-                [G.items, items],
-            ];
-            this.kernels = this.makeKernels(hashGridKernels, cells);
+            const cells: [WgslResource, BindingSource][] = [[G.grid, this.params]];
+            if (this.cells === undefined) cells.push([G.items, items]);
+            else if (this.cells.items !== undefined) cells.push([this.cells.items, items]);
+            this.kernels = this.makeKernels(this.cells?.kernels ?? hashGridKernels, cells);
         }
         this.count = count;
         // Enviado pela C2 no próximo envio dos sujos (antes da gravação do quadro).

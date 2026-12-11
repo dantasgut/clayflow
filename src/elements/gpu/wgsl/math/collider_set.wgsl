@@ -5,7 +5,8 @@
 // conjunto (a menor distância, o trajeto, o corpo mais próximo). O que o corpo faz com o contato — restituição,
 // deslizamento, adesão, o impulso devolvido ao sólido — é a mecânica dos corpos, de cada solver: `contact_response`,
 // `contact_reaction`, `fluid_boundary`, `fluid_adhesion`. O `CollisionScene` (C3) fornece as fontes dos recursos
-// (`colliderResources`, spec 031). O colisor de malha é um colisor de superfície (P2: o campo de distância assado dos
+// (`colliderResources`, spec 031). Quem percorre os colliders o faz pelas formas perto do ponto (`collision_near`,
+// spec 046): o dono de cada um vem da tabela de formas. O colisor de malha é um colisor de superfície (P2: o campo de distância assado dos
 // triângulos).
 //
 // Requer: structs `CollisionScene`, `PlaneCollider`, `BoxCollider`, `SphereCollider`, `RigidBody`
@@ -17,6 +18,21 @@
 
 // Collider sem corpo dono: o centro é a posição de mundo, sem rotação.
 const COLLIDER_NO_OWNER: u32 = NONE;
+
+// As formas a até `reach` do ponto `p` do referencial da âncora (`collision_near_next` avança; `.shape` é o collider
+// na numeração comum). Com poucas formas na cena, todas, na ordem da numeração.
+fn collision_near_begin(p: vec3f, reach: f32) -> CollisionCursor {
+    return collision_near_begin_at(p, collider_counts.anchor.xyz, reach);
+}
+
+// O corpo dono da caixa `i` e o da esfera `i` (dos pools delas).
+fn collider_box_owner(i: u32) -> u32 {
+    return collision_shape_owner(collider_counts.plane_count + i);
+}
+
+fn collider_sphere_owner(i: u32) -> u32 {
+    return collision_shape_owner(collider_counts.plane_count + collider_counts.box_count + i);
+}
 
 struct ColliderPose {
     pos: vec3f,
@@ -88,7 +104,7 @@ fn collider_surface_hit(first: u32, p: vec3f) -> ColliderHit {
 }
 
 fn collider_hit_box(i: u32, p: vec3f) -> ColliderHit {
-    let pose  = collider_pose(collider_owners[i], collider_boxes[i].center.xyz, collider_boxes[i].block.xyz);
+    let pose  = collider_pose(collider_box_owner(i), collider_boxes[i].center.xyz, collider_boxes[i].block.xyz);
     let half  = collider_boxes[i].halfExtents.xyz;
     let local = quat_rotate_vec_inv(pose.rot, p - pose.pos);
     let d     = sdf_box(local, half);
@@ -102,8 +118,7 @@ fn collider_hit_box(i: u32, p: vec3f) -> ColliderHit {
 }
 
 fn collider_hit_sphere(i: u32, p: vec3f) -> ColliderHit {
-    let pose = collider_pose(collider_owners[collider_counts.sphere_owner_base + i], collider_spheres[i].center.xyz,
-        collider_spheres[i].block.xyz);
+    let pose = collider_pose(collider_sphere_owner(i), collider_spheres[i].center.xyz, collider_spheres[i].block.xyz);
     let r    = p - pose.pos;
     let len  = length(r);
     let n    = select(vec3f(0.0, 1.0, 0.0), r / len, len > 1e-8);
@@ -148,10 +163,7 @@ fn collider_set_count() -> u32 {
 
 // O corpo dono do collider `k` (sem a conta da distância).
 fn collider_set_owner(k: u32) -> u32 {
-    if (k < collider_counts.plane_count) { return COLLIDER_NO_OWNER; }
-    let i = k - collider_counts.plane_count;
-    if (i >= collider_counts.box_count + collider_counts.sphere_count) { return COLLIDER_NO_OWNER; }
-    return collider_owners[i];
+    return collision_shape_owner(k);
 }
 
 fn collider_set_contact(k: u32, p: vec3f) -> ColliderContact {
@@ -161,26 +173,32 @@ fn collider_set_contact(k: u32, p: vec3f) -> ColliderContact {
     }
     i -= collider_counts.plane_count;
     if (i < collider_counts.box_count) {
-        return ColliderContact(collider_hit_box(i, p), collider_owners[i], 0.0);
+        return ColliderContact(collider_hit_box(i, p), collider_box_owner(i), 0.0);
     }
     i -= collider_counts.box_count;
     if (i < collider_counts.sphere_count) {
-        return ColliderContact(collider_hit_sphere(i, p), collider_owners[collider_counts.sphere_owner_base + i], 0.0);
+        return ColliderContact(collider_hit_sphere(i, p), collider_sphere_owner(i), 0.0);
     }
     i -= collider_counts.sphere_count;
     let first = surface_collider_first(i);
     return ColliderContact(collider_surface_hit(first, p), COLLIDER_NO_OWNER, surface_collider_margin(first));
 }
 
-// Menor distância com sinal de `p` aos colliders (plano, caixa, esfera, superfície); 3e38 sem nenhum.
-fn collider_set_distance(p: vec3f) -> f32 {
+// Menor distância com sinal de `p` aos colliders (plano, caixa, esfera, superfície) cuja caixa chega a `reach` dele;
+// 3e38 sem nenhum.
+fn collider_set_distance_within(p: vec3f, reach: f32) -> f32 {
     var d = 3.0e38;
-    let n = collider_set_count();
-    for (var k = 0u; k < n; k++) {
-        let c = collider_set_contact(k, p);
+    var near = collision_near_begin(p, reach);
+    while (collision_near_next(&near)) {
+        let c = collider_set_contact(near.shape, p);
         d = min(d, c.hit.dist - c.margin);
     }
     return d;
+}
+
+// Menor distância com sinal de `p` a todos os colliders; 3e38 sem nenhum.
+fn collider_set_distance(p: vec3f) -> f32 {
+    return collider_set_distance_within(p, 3.0e38);
 }
 
 // O corpo que se move mais perto de `p`, do lado de fora e a menos de `reach` da superfície dele, com a normal dela
@@ -193,8 +211,9 @@ struct ColliderBodyHit {
 fn collider_set_nearest_body(p: vec3f, reach: f32) -> ColliderBodyHit {
     var best = reach;
     var out = ColliderBodyHit(COLLIDER_NO_OWNER, vec3f(0.0, 1.0, 0.0));
-    let n = collider_set_count();
-    for (var k = 0u; k < n; k++) {
+    var near = collision_near_begin(p, reach);
+    while (collision_near_next(&near)) {
+        let k = near.shape;
         let o = collider_set_owner(k);
         if (!collider_owner_moves(o)) { continue; }
         let hit = collider_set_contact(k, p).hit;
@@ -214,12 +233,15 @@ fn collider_set_nearest_body(p: vec3f, reach: f32) -> ColliderBodyHit {
 // perder o deslize.
 fn collider_set_sweep(start: vec3f, end: vec3f, radius: f32) -> vec3f {
     // Um passo menor que o raio não atravessa nada que o empurrão comum não resolva: a busca só para os rápidos.
-    if (dot(end - start, end - start) <= radius * radius || collider_set_distance(start) < 0.0) { return end; }
+    // Só o sinal da distância e, junto do toque, a diferença dela: bastam os colliders a até o raio de cada ponto.
+    if (dot(end - start, end - start) <= radius * radius || collider_set_distance_within(start, radius) < 0.0) {
+        return end;
+    }
     // O primeiro oitavo do trajeto com o centro dentro de um sólido.
     var hi = 2.0;
     for (var k = 1u; k <= 8u; k++) {
         let t = f32(k) / 8.0;
-        if (collider_set_distance(mix(start, end, t)) < 0.0) {
+        if (collider_set_distance_within(mix(start, end, t), radius) < 0.0) {
             hi = t;
             break;
         }
@@ -228,14 +250,17 @@ fn collider_set_sweep(start: vec3f, end: vec3f, radius: f32) -> vec3f {
     var lo = 0.0;
     for (var k = 0u; k < 12u; k++) {
         let mid = 0.5 * (lo + hi);
-        if (collider_set_distance(mix(start, end, mid)) >= 0.0) { lo = mid; } else { hi = mid; }
+        if (collider_set_distance_within(mix(start, end, mid), radius) >= 0.0) { lo = mid; } else { hi = mid; }
     }
     let touch = mix(start, end, lo);
     let e = 0.25 * radius;
     let n = normalize(vec3f(
-        collider_set_distance(touch + vec3f(e, 0.0, 0.0)) - collider_set_distance(touch - vec3f(e, 0.0, 0.0)),
-        collider_set_distance(touch + vec3f(0.0, e, 0.0)) - collider_set_distance(touch - vec3f(0.0, e, 0.0)),
-        collider_set_distance(touch + vec3f(0.0, 0.0, e)) - collider_set_distance(touch - vec3f(0.0, 0.0, e)),
+        collider_set_distance_within(touch + vec3f(e, 0.0, 0.0), radius)
+            - collider_set_distance_within(touch - vec3f(e, 0.0, 0.0), radius),
+        collider_set_distance_within(touch + vec3f(0.0, e, 0.0), radius)
+            - collider_set_distance_within(touch - vec3f(0.0, e, 0.0), radius),
+        collider_set_distance_within(touch + vec3f(0.0, 0.0, e), radius)
+            - collider_set_distance_within(touch - vec3f(0.0, 0.0, e), radius),
     ) + vec3f(0.0, 1e-20, 0.0));
     let rest = end - touch;
     return touch + rest - min(dot(rest, n), 0.0) * n;

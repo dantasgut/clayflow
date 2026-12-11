@@ -1,0 +1,136 @@
+import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
+import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { wgslModule } from '../../../scene/shaders/WgslModule';
+import { wgslResource } from '../../../scene/shaders/WgslResource';
+import { gridKernels, hashGridResources } from '../../gpu/compute/shaders';
+import { collisionLayout, collisionShapes, quat } from '../../gpu/shaders/math';
+import { stepClock } from '../../gpu/shaders/stepClock';
+import collisionGridCellsSource from '../../gpu/wgsl/kernels/collision_grid_cells.wgsl?raw';
+import collisionIndexPackSource from '../../gpu/wgsl/kernels/collision_index_pack.wgsl?raw';
+import collisionTableSource from '../../gpu/wgsl/kernels/collision_table.wgsl?raw';
+import { LCPSchema } from '../bodies/schemas/LCPSchema';
+import { BoxCollider } from '../colliders/BoxCollider';
+import { CollisionSceneSchema, colliderResources } from '../colliders/colliderResources';
+import { SphereCollider } from '../colliders/SphereCollider';
+import { CollisionBuildSchema } from '../collision/schemas';
+
+// A montagem do índice das formas da cena de colisão (spec 046, R3 e R4): a tabela de formas, a grade por níveis
+// (`SpatialHashGrid` com a função de célula das formas) e a passagem da grade ao índice. Programas escritos contra o
+// slot `collision` e os parâmetros no slot `work` (`ShapeIndex`): o estágio que monta o índice os declara e dispara.
+
+/** O id do descritor dos parâmetros da montagem no Resource de trabalho do estágio. */
+export const COLLISION_BUILD_PARAMS = 'collision_build';
+
+const atomicWords = { wgsl: 'atomic<u32>', array: true } as const;
+const words = { wgsl: 'u32', array: true } as const;
+
+const grid = (name: string): ReturnType<typeof wgslResource> =>
+    wgslResource({
+        name,
+        binding: { storage: 'read' },
+        type: words,
+        frequency: 'stage',
+        provider: 'private',
+    });
+
+/** Os recursos da montagem: os parâmetros, o índice (escrita atômica) e a grade pronta (fornecida pelo estágio). */
+export const collisionBuildResources = Object.freeze({
+    params: wgslResource({
+        name: 'collision_build',
+        binding: { uniform: true },
+        type: { schema: CollisionBuildSchema },
+        frequency: 'draw',
+        provider: { slot: 'work', descriptor: COLLISION_BUILD_PARAMS },
+    }),
+    index: wgslResource({
+        name: 'collision_index_out',
+        binding: { storage: 'read_write' },
+        type: atomicWords,
+        frequency: 'stage',
+        provider: { slot: 'collision', descriptor: 'index' },
+    }),
+    cellStart: grid('collision_cell_start'),
+    cellCount: grid('collision_cell_count'),
+    cellItems: grid('collision_cell_items'),
+});
+
+const R = collisionBuildResources;
+
+/** O cabeçalho e a tabela de formas: a caixa com o movimento do passo, o tipo, o dono, o nível, a superfície. */
+export const collisionTable = wgslModule({
+    name: 'collision_table',
+    source: collisionTableSource,
+    requires: [
+        collisionLayout,
+        quat,
+        stepClock,
+        NONE.module,
+        WORKGROUP_SIZE.module,
+        colliderResources.counts,
+        colliderResources.boxes,
+        colliderResources.spheres,
+        colliderResources.owners,
+        colliderResources.surfaces,
+        colliderResources.bodies,
+        R.params,
+        R.index,
+    ],
+    structs: [
+        CollisionSceneSchema,
+        BoxCollider.schema,
+        SphereCollider.schema,
+        LCPSchema,
+        CollisionBuildSchema,
+    ],
+});
+
+/** A grade (as células e os itens) passada ao índice. */
+export const collisionIndexPack = wgslModule({
+    name: 'collision_index_pack',
+    source: collisionIndexPackSource,
+    requires: [
+        collisionLayout,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.index,
+        R.cellStart,
+        R.cellCount,
+        R.cellItems,
+    ],
+    structs: [CollisionBuildSchema],
+});
+
+/** A função da célula da grade das formas: o canto mínimo da caixa, no nível do tamanho dela. */
+const collisionGridCells = wgslModule({
+    name: 'collision_grid_cells',
+    source: collisionGridCellsSource,
+    requires: [NONE.module, collisionShapes, hashGridResources.grid],
+});
+
+/**
+ * Os programas da grade das formas (`SpatialHashGrid` com `cells`): as formas são lidas do índice da cena de colisão,
+ * pelo slot `collision` do estágio.
+ */
+export const collisionGrid = Object.freeze({
+    kernels: gridKernels('collision', collisionGridCells),
+});
+
+const compute = (id: string, shader: PipelineDescriptor['shader'], entry: string) =>
+    ({ id, role: 'compute', shader, entryPoints: [entry] }) as const satisfies PipelineDescriptor;
+
+/** O cabeçalho do índice (um grupo de trabalho), antes da tabela. */
+export const COLLISION_INDEX_BEGIN = compute(
+    'collision_index_begin',
+    collisionTable,
+    'collision_index_begin_main',
+);
+
+/** A tabela de formas (uma invocação por forma). */
+export const COLLISION_TABLE = compute('collision_table', collisionTable, 'collision_table_main');
+
+/** A grade passada ao índice (uma invocação por célula). */
+export const COLLISION_INDEX_PACK = compute(
+    'collision_index_pack',
+    collisionIndexPack,
+    'collision_index_pack_main',
+);

@@ -25,6 +25,10 @@ fn sph_boundary_main(
     let p = particles[i].pos.xyz;
     let lo = fluid_adhesion_min(sph_params.bound_min, sph_params.open_bounds);
     var surface = 0u;
-    if (collider_set_distance(p) < min(p.y - lo.y, min(p.x - lo.x, p.z - lo.z))) { surface = collider_set_surface(p); }
+    // Só o sólido ao alcance da fronteira conta (o ancoramento é o do sólido que a partícula toca).
+    let near = 2.0 * sph_params.h;
+    if (collider_set_distance_within(p, near) < min(p.y - lo.y, min(p.x - lo.x, p.z - lo.z))) {
+        surface = collider_set_surface(p, near);
+    }
     particles[i].color.w = sph_params.wet_pinning[surface / 4u][surface % 4u];
 }

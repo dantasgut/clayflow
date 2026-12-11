@@ -104,6 +104,17 @@ export const colliderResources = Object.freeze({
      */
     surfaces: derived('collider_surfaces', 'surfaces', { wgsl: 'u32', array: true }),
     /**
+     * O índice das formas (spec 046, R3 e R4; `collision_layout.wgsl`): a tabela de formas — a caixa, o dono, a
+     * superfície física — e a grade delas, num buffer só, gravado na GPU pelo `CollisionIndexFlow` a cada quadro.
+     */
+    index: wgslResource({
+        name: 'collision_index',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'collision', descriptor: 'index' },
+    }),
+    /**
      * A reação nos corpos donos (P7): o impulso que cada corpo rígido recebe de quem ele empurra, somado em ponto fixo
      * (8 palavras por corpo, no slot dele — o pool `RigidReaction`).
      */

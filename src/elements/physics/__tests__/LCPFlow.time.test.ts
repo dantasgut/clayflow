@@ -133,6 +133,9 @@ describe('LCPFlow — avanço governado pelo Time (slots)', () => {
     it('steps = 0 não grava passes de simulação nem readback', async () => {
         const s = await setup();
         s.scene.time.pausePhysics();
+        // Só o índice das formas, que é gravado quando a cena de colisão muda (aqui, o primeiro quadro), não a cada
+        // quadro parado.
+        expect(s.step(1 / 60).map((p) => p.label)).toEqual(['CollisionIndexFlow.table']);
         expect(s.step(1 / 60)).toHaveLength(0);
         expect(s.copies()).toBe(0);
     });

@@ -69,3 +69,36 @@
   registrado (C19); os passes da grade somam 0,05 ms nesse caso.
 
 **Próximo**: fase C (tabela de formas e fase larga).
+
+## 2026-12-11 — fase C, primeira parte: a tabela de formas, a grade por níveis e a consulta por ponto
+
+**Feito**
+
+- A tabela de formas na GPU (`collision_table.wgsl`): por forma, a caixa com o movimento do quadro, o tipo, o dono, o
+  nível, a superfície física. Um estágio novo, `CollisionIndexFlow`, a grava depois do solver rígido.
+- A grade por níveis das formas (`SpatialHashGrid` com a função de célula das formas), passada ao mesmo buffer da
+  tabela.
+- A consulta "formas perto deste ponto" (`collision_near.wgsl`), com orçamento. Os solvers de partículas, o emissor e
+  as secundárias deixaram de percorrer todos os colisores.
+- Quem colide lê o dono e a superfície física da tabela: uma ligação de storage a menos por programa.
+
+**Mudança de rumo em relação ao plano**
+
+- O plano dizia que o `CollisionSceneFlow` rodava a tabela. Não dá: ele vem antes do solver rígido e a tabela precisa
+  da pose que o solver rígido deixa. Ficou em outro estágio, no mesmo `CollisionScene` (adendo da R4).
+- Com até 16 formas quem colide percorre todas, como antes. As cenas de hoje dão o mesmo resultado, bit a bit.
+
+**Conferido**
+
+- Testes de unidade: 2 467 passam. Smokes com as mesmas referências: `trajectories`, `coupling`, `contactSet`,
+  `fluidBehavior`, `meshCollider`, `particles`, `softEnergy`, `femElastic`, `softSurface`, `farOrigin`, `materials2`,
+  `wetting`, `spatialQueries`, `rigidContacts`, `rigidShapes`, `joints`.
+- Smoke novo `broadphase`: 37 formas de 1 mm a 100 m; as partículas dão as mesmas posições, bit a bit, percorrendo
+  todas as formas e pela grade; a grade repete entre rodadas; os três fluidos não vazam em nenhum dos modos; a caixa
+  da esfera que cai cobre o caminho do quadro.
+
+**A medir na T035**: o limiar de 16 formas; o custo do índice numa cena só de corpos rígidos (10 000 corpos), em que
+ninguém consulta por ponto.
+
+**Próximo**: os pares entre formas (grade, varredura e poda, árvore) e o solver rígido lendo esses pares (T026 a
+T033).

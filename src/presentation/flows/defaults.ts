@@ -27,6 +27,7 @@ import { ShadowMatrixFlow } from '../../elements/scene/flows/ShadowMatrixFlow';
 import { CollisionScene } from '../../elements/physics/collision/CollisionScene';
 import { defaultMaterialByEvent } from '../../elements/physics/material/defaultMaterial';
 import { CollisionSceneFlow } from '../../elements/physics/collision/CollisionSceneFlow';
+import { CollisionIndexFlow } from '../../elements/physics/collision/CollisionIndexFlow';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../../elements/physics/flows/defaultFlows';
 import { View, viewIndicesByEvent } from '../../elements/scene/View';
 import { FrameTargets } from '../app/FrameTargets';
@@ -747,6 +748,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // A cena de colisão (spec 046): os dados derivados dos colliders, uma vez, antes de quem colide.
     flows.register((ctx) => new CollisionSceneFlow(ctx), {
         type: 'CollisionSceneFlow',
+        phase: 'physics',
+    });
+    // O índice das formas (a tabela e a grade), montado na GPU depois do solver rígido.
+    flows.register((ctx) => new CollisionIndexFlow(ctx), {
+        type: 'CollisionIndexFlow',
         phase: 'physics',
     });
     // As consultas espaciais e o controlador de personagem (P9): contra os colliders, depois do solver rígido.

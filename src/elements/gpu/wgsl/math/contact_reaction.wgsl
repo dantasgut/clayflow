@@ -77,7 +77,8 @@ fn contact_resolve_coupled(
     }
 }
 
-// Empurra a partícula para fora de todos os colliders, na ordem do conjunto, com a reação nos corpos donos.
+// Empurra a partícula para fora dos colliders perto dela (a até o dobro do raio: o que ela só toca depois de sair de
+// outro), na ordem do conjunto, com a reação nos corpos donos.
 fn contact_push_out_coupled(
     p: ptr<function, vec3f>,
     v: ptr<function, vec3f>,
@@ -89,9 +90,9 @@ fn contact_push_out_coupled(
     mass: f32,
     share: f32,
 ) {
-    let n = collider_set_count();
-    for (var k = 0u; k < n; k++) {
-        let c = collider_set_contact(k, *p);
+    var near = collision_near_begin(*p, 2.0 * radius);
+    while (collision_near_next(&near)) {
+        let c = collider_set_contact(near.shape, *p);
         contact_resolve_coupled(c, p, v, radius + c.margin, restitution, v_react, passes, inv_dt, mass, share);
     }
 }
@@ -131,10 +132,10 @@ fn contact_constrain_coupled(
     }
 }
 
-// A restrição do nó contra todos os colliders, na ordem do conjunto.
+// A restrição do nó contra os colliders a até a faixa dele, na ordem do conjunto.
 fn contact_constrain_set_coupled(p: vec3f, v: ptr<function, vec3f>, band: f32, mass: f32, share: f32) {
-    let n = collider_set_count();
-    for (var k = 0u; k < n; k++) {
-        contact_constrain_coupled(collider_set_contact(k, p), p, v, band, mass, share);
+    var near = collision_near_begin(p, band);
+    while (collision_near_next(&near)) {
+        contact_constrain_coupled(collider_set_contact(near.shape, p), p, v, band, mass, share);
     }
 }

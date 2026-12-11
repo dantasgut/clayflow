@@ -19,7 +19,7 @@ fn field_film_solid(p: vec3f) -> f32 {
 /** A entrada da tabela das superfícies no ponto `p`: a do collider mais próximo, ou a padrão junto a uma parede. */
 fn field_film_surface_at(p: vec3f) -> u32 {
     if (field_film_walls(p) < collider_set_distance(p)) { return 0u; }
-    return collider_set_surface(p);
+    return collider_set_surface(p, 3.0e38);
 }
 
 /** Normal do sólido em `p`: o gradiente da distância (diferença central de um quarto de célula). */
