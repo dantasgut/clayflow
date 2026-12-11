@@ -302,6 +302,24 @@ const torus = new ParametricSurface({ preset: 'torus', params: [0.6, 0.25] });
 app.world.insert(torus.add(new SurfaceCollider({ mode: 'distance', resolution: 64 })).add(new StandardMaterial()).add(new Transform()));
 ```
 
+## Fluidos e corpos moles empurram os corpos rígidos (P7)
+
+O acoplamento com os corpos rígidos é nos dois sentidos. Fluidos (SPH, PBF, MPM) e corpos moles (XPBD, FEM) são
+empurrados para fora dos colliders de um `RigidBody` e devolvem ao corpo o impulso que perderam: o cubo leve boia, o
+pesado afunda, a esfera pousa no corpo elástico e o afunda, o pano segura o que cai nele. Não há nada a ligar: basta o
+corpo rígido e o fluido (ou o corpo mole) na mesma cena.
+
+- Cada solver soma, por corpo, o impulso do contato (a massa da partícula vezes a velocidade com que ela se aproximava
+  do corpo) e, nos fluidos, o da pressão da fronteira sólida. O `RigidReactionFlow` aplica a soma à velocidade linear e
+  angular do corpo no fim da física do quadro, e o solver rígido a integra no passo seguinte.
+- Quem roda em substeps vê o corpo na pose de cada substep (a do fim do quadro, de volta pela velocidade), não um salto
+  de um quadro inteiro.
+- O acoplamento é explícito: com mais massa de partículas tocando o corpo de um lado do que a massa dele (um corpo muito
+  leve num fluido de partículas pesadas), a reação entra reduzida nesse eixo para não oscilar.
+- As partículas ficam afastadas das faces do corpo (o raio delas; a meia célula da grade no MPM): um corpo de poucas
+  partículas de largura desloca mais fluido do que o volume dele e boia um pouco alto. Com mais resolução a diferença
+  diminui.
+
 ### Malha de triângulos (`MeshCollider`)
 
 Uma malha qualquer colide pelo mesmo caminho: o `MeshCollider` é um `SurfaceCollider` em modo distância cujo campo é

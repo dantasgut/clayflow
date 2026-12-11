@@ -164,7 +164,15 @@ export const sphIntegrate = wgslModule({
 export const sphCollision = wgslModule({
     name: 'sph_collision',
     source: sphCollisionSource,
-    requires: [poolLive, colliderSet, fluidBounds, ...own, neighborParticle, R.neighborCount],
+    requires: [
+        poolLive,
+        colliderSet,
+        fluidBounds,
+        ...own,
+        neighborParticle,
+        R.neighborCount,
+        R.boundaryRead,
+    ],
     structs: [SPHSimParamsSchema, SPHSchema],
 });
 

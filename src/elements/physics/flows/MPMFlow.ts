@@ -24,6 +24,7 @@ import {
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
+import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { Collider } from '../colliders/Collider';
 import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
 import { GravityField } from '../forcefields/GravityField';
@@ -64,6 +65,8 @@ export interface MPMSlots extends SlotMap {
     readonly physics: SingletonSlot<true>;
     /** Pools de colliders e de corpos rígidos (cada um presente ou não). */
     readonly colliderPools: PoolsSlot;
+    /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
+    readonly bodyPools: PoolsSlot;
     /** Entidades com collider (donos dos registros nos pools de collider). */
     readonly colliders: EntitiesSlot;
     /** O espaço de trabalho do solver: a grade do domínio, os parâmetros por iteração, os colliders (spec 039). */
@@ -93,7 +96,11 @@ type Ctx = TransitionContext<MPMSlots>;
 export class MPMFlow extends Flow<MPMSlots, 'running'> {
     readonly type = 'MPMFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
-    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
+        use.pool(RigidReactionSchema.name, { access: 'readWrite', scope: 'entities' }),
+    ];
     readonly slots: MPMSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;
@@ -133,7 +140,9 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
+            // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
+            bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
             colliders: slot.entities({ all: [Collider] }),
             work: slot.work(() => work),
         };

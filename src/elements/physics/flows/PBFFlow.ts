@@ -31,6 +31,7 @@ import {
     NeighborSearchPipeline,
 } from '../../gpu/NeighborSearchPipeline';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
+import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { Collider } from '../colliders/Collider';
 import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
 import { GravityField } from '../forcefields/GravityField';
@@ -89,6 +90,8 @@ export interface PBFSlots extends SlotMap {
     readonly physics: SingletonSlot<true>;
     /** Pools de colliders e de corpos rígidos (cada um presente ou não). */
     readonly colliderPools: PoolsSlot;
+    /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
+    readonly bodyPools: PoolsSlot;
     /** Entidades com collider (donos dos registros nos pools de collider). */
     readonly colliders: EntitiesSlot;
     /** Correções Δp/Δv por partícula (pool do corpo, mesmo slot), separadas das posições lidas pelos vizinhos. */
@@ -121,7 +124,11 @@ type Ctx = TransitionContext<PBFSlots>;
 export class PBFFlow extends Flow<PBFSlots, 'running'> {
     readonly type = 'PBFFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
-    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
+        use.pool(RigidReactionSchema.name, { access: 'readWrite', scope: 'entities' }),
+    ];
     readonly slots: PBFSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;
@@ -178,7 +185,9 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
+            // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
+            bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
             colliders: slot.entities({ all: [Collider] }),
             delta: slot.pool(PBFDeltaSchema.name),
             normals: slot.pool(PBFNormalSchema.name),
@@ -441,6 +450,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
                 substeps: this.substeps,
+                solver_iters: this.solverIters,
                 dt: time.stepDt / this.substeps,
                 rest_density: physics.restDensity,
                 h: physics.pbfSmoothingLength,

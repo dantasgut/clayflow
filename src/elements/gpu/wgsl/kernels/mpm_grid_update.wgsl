@@ -12,6 +12,7 @@ fn mpm_grid_update_main(
 ) {
     // Tempo da iteração: escolhe a cópia do passo nos colliders de superfície (spec 010).
     collider_time = time_substep(mpm_params.iteration, mpm_params.substep_count);
+    collider_back = time_step(time.steps) - collider_time;
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let idx = gid.x;
@@ -67,7 +68,11 @@ fn mpm_grid_update_main(
     let node_world = vec3f(f32(ix), f32(iy), f32(iz)) * mpm_params.cell_size + mpm_params.grid_origin;
     // Faixa de uma célula: a grade não segura paredes finas (dentro de uma parede de ~2 células a face mais próxima
     // já é a de fora e a normal inverte); bloquear a velocidade entrante a até dx da superfície mantém o fluido fora.
-    collider_set_constrain(node_world, &v_i, mpm_params.cell_size);
+    // Com a reação nos corpos rígidos (P7): o nó devolve ao corpo o impulso da velocidade que perdeu.
+    collider_set_constrain_coupled(
+        node_world, &v_i, mpm_params.cell_size, m_i,
+        1.0 / f32(max(mpm_params.substep_count * time.steps, 1u)),
+    );
 
     // Escreve velocidade normalizada para G2P
     grid[idx].vel = v_i;

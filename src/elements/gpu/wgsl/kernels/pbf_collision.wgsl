@@ -8,6 +8,7 @@ fn pbf_collision_main(
 ) {
     // Tempo da iteração: escolhe a cópia do passo nos colliders de superfície (spec 010).
     collider_time = time_substep(pbf_params.iteration, pbf_params.substeps);
+    collider_back = time_step(time.steps) - collider_time;
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;
@@ -50,7 +51,20 @@ fn pbf_collision_main(
     // Partícula como esfera de raio s/2 (ocupa o próprio espaçamento). Colisão contínua desde o início do passo
     // (`posOld`): o passo do PBF é longo, e a partícula rápida atravessaria um sólido fino (spec 034).
     pos = collider_set_sweep(particles[i].posOld.xyz, pos, pbf_params.collision_radius);
-    collider_set_push_out(&pos, &vel, pbf_params.collision_radius, restitution);
+    // A fração do quadro desta passada: a colisão roda a cada iteração do solver de cada substep de cada passo.
+    let share = 1.0 / f32(max(pbf_params.substeps * pbf_params.solver_iters * time.steps, 1u));
+    // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade das posições do substep; a colisão roda
+    // a cada iteração do solver, e cada passada leva a sua parte da aproximação, no máximo o que ela empurrou para fora.
+    let inv_dt = 1.0 / max(pbf_params.dt, 1e-9);
+    collider_set_push_out_coupled(
+        &pos, &vel, pbf_params.collision_radius, restitution, (pos - particles[i].posOld.xyz) * inv_dt,
+        f32(max(pbf_params.solver_iters, 1u)), inv_dt, pbf_params.particle_mass, share,
+    );
+
+    // A pressão da fronteira sólida (`pbf_position_correct`: −λ·∇ do volume dentro do sólido) deslocou a partícula
+    // nesta iteração: o corpo rígido mais próximo recebe o impulso oposto, m·Δx/dt (P7). O λ fica em `pos.w`.
+    let boundary_push = -particles[i].pos.w * pbf_boundary[i].xyz;
+    collider_react_pressure(pos, pbf_params.h, pbf_params.particle_mass * boundary_push / max(pbf_params.dt, 1e-9));
 
     particles[i].pos = vec4f(pos, particles[i].pos.w);
     particles[i].vel = vec4f(vel, 0.0);

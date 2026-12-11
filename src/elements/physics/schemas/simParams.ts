@@ -257,6 +257,8 @@ export const PBFSimParamsSchema = new StructSchema(
         wet_pinning: fieldArray(FieldType.vec4f, WET_PINNING_VECS),
         /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
         anchor: FieldType.vec4i,
+        /** Iterações do solver por substep: a colisão roda em cada uma (a fração do quadro de cada passada, P7). */
+        solver_iters: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

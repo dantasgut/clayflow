@@ -96,8 +96,11 @@ fn sph_forces_main(
     var visc_acc = vec3f(0.0);
     if (rho_i > 0.001) { visc_acc = f_visc / rho_i; }
     // Pressão da fronteira sólida (Akinci et al. 2012): a pressão da própria partícula empurra para fora do sólido.
+    // O coeficiente fica em `force.w`: a colisão devolve essa força ao corpo rígido dono do sólido (P7).
+    var boundary_coef = 0.0;
     if (rho_i > 0.001) {
-        f_press += sph_params.rest_density * (p_i / (rho_i * rho_i)) * sph_boundary[i].xyz;
+        boundary_coef = sph_params.rest_density * (p_i / (rho_i * rho_i));
+        f_press += boundary_coef * sph_boundary[i].xyz;
     }
     var accel = g + f_press + visc_acc;
     if (surface) {
@@ -120,7 +123,7 @@ fn sph_forces_main(
     let field = field_accel(WorldPoint(sph_params.anchor.xyz, xi), vi, time_substep(sph_params.iteration, sph_params.substeps), body);
     if (any(field != vec3f(0.0))) { accel += field; }
 
-    particles[i].force = vec4f(accel, 0.0);
+    particles[i].force = vec4f(accel, boundary_coef);
     // `color.w`: o ancoramento da gota solta que a fronteira gravou (T066d), preservado.
     particles[i].color = vec4f(xsph_c * xsph_acc, particles[i].color.w);
 }

@@ -4,6 +4,7 @@ import { Transform } from '../../scene/Transform';
 import { BoxCollider } from '../colliders/BoxCollider';
 import { SphereCollider } from '../colliders/SphereCollider';
 import { LCPSchema } from './schemas/LCPSchema';
+import { RigidReactionSchema } from './schemas/RigidReactionSchema';
 import { BODY_ENERGY_HISTORY, BodyEnergySchema } from '../energy/schemas';
 import { PhysicsBody } from './PhysicsBody';
 
@@ -276,6 +277,14 @@ export class RigidBody extends PhysicsBody {
                 upload: 'never',
                 allocation: 'onDemand',
                 history: { depth: BODY_ENERGY_HISTORY },
+            },
+            {
+                // A reação de quem toca o corpo (P7): os solvers de partículas somam, o `RigidReactionFlow` aplica.
+                id: 'reaction',
+                role: 'storage-rw',
+                schema: RigidReactionSchema,
+                storage: 'pool',
+                upload: 'never',
             },
         ];
     }

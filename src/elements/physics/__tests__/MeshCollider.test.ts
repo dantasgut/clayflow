@@ -65,6 +65,6 @@ describe('MeshCollider (P2)', () => {
             'SphereCollider',
             'SurfaceCollider',
         ]);
-        expect(Object.keys(ColliderSetCountsSchema.fields)).not.toContain('mesh_count');
+        expect([...ColliderSetCountsSchema.fields.keys()]).not.toContain('mesh_count');
     });
 });

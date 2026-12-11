@@ -23,6 +23,7 @@ fn sph_integrate_main(
     particles[i].pos = vec4f(pos, particles[i].pos.w);
 
     // Zera força acumulada para próximo substep
-    particles[i].force = vec4f(0.0);
+    // `force.w`: o coeficiente da pressão da fronteira sólida deste substep, que a colisão lê (P7).
+    particles[i].force = vec4f(0.0, 0.0, 0.0, particles[i].force.w);
     particles[i].color = vec4f(0.0, 0.0, 0.0, particles[i].color.w);
 }

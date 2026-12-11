@@ -262,7 +262,12 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         // luzes; o céu, o ruído das nuvens e as matrizes de sombra, que rodavam antes dele, passam a rodar depois.
         // O estágio dos dados da névoa (`FroxelFrameFlow`) não existia na ordem de antes: a dependência dele da câmera
         // conta aqui.
-        expect(diagnosis.fixed).toEqual([
+        // O estágio da reação nos corpos rígidos (`RigidReactionFlow`, P7) também não existia: as dependências dele (depois
+        // do solver rígido e dos solvers de partículas, antes de quem lê os corpos prontos) contam, e só elas.
+        const reaction = diagnosis.fixed.filter((edge) => edge.includes('RigidReactionFlow'));
+        expect(reaction).toContain('LCPFlow[LCPSchema] → RigidReactionFlow: pool:LCPSchema');
+        expect(reaction).toContain('PBFFlow[PBFSchema] → RigidReactionFlow: pool:RigidReaction');
+        expect(diagnosis.fixed.filter((edge) => !reaction.includes(edge))).toEqual([
             'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',

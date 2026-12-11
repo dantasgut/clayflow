@@ -8,17 +8,21 @@ fn sph_collision_main(
 ) {
     // Tempo da iteração: escolhe a cópia do passo nos colliders de superfície (spec 010).
     collider_time = time_substep(sph_params.iteration, sph_params.substeps);
+    collider_back = time_step(time.steps) - collider_time;
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     // Na ordem por célula: o posto `t` (a lista e a contagem de vizinhos) e a partícula `i` dele.
-    let t = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
-    let i = neighbor_particle(t, sph_params.particle_count);
-    if (i == NONE) { return; }
+    let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
+    if (i >= sph_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
 
     let restitution    = sph_params.restitution;
     let bound_min      = sph_params.bound_min;
 
     var pos = particles[i].pos.xyz;
     var vel = particles[i].vel.xyz;
+    // O coeficiente da pressão da fronteira sólida deste substep (`sph_forces`), lido e devolvido a zero: o registro
+    // da partícula sai do passo como sempre saiu.
+    let boundary_coef = particles[i].force.w;
+    particles[i].force.w = 0.0;
 
     // ── Adesão às fronteiras (spec 030): só com adesão > 0, antes do empurrão para fora. Com tensão superficial, só o
     // arrasto tangencial: a molhagem da borda resolvida vem do ângulo de contato e a força normal fica com a não
@@ -52,10 +56,35 @@ fn sph_collision_main(
 
     // ── Colliders (pools tipados; pose pelo corpo dono) ──────────────────────
     // Partícula como esfera de raio s/2 (ocupa o próprio espaçamento).
-    collider_set_push_out(&pos, &vel, sph_params.collision_radius, restitution);
+    // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade dela.
+    collider_set_push_out_coupled(
+        &pos, &vel, sph_params.collision_radius, restitution, vel, 1.0, 0.0, sph_params.particle_mass,
+        1.0 / f32(max(sph_params.substeps * time.steps, 1u)),
+    );
 
     // ── Gota solta (spec 034): a borda ancorada num sólido que a água molha (`fluid_wet_pinning`); com outra água por
     // perto (vizinhas), volta à dinâmica do volume. O contato é o sólido mais próximo do início do passo.
+    // A pressão da fronteira sólida (`sph_forces`: o coeficiente lido de `force.w`) empurrou a partícula para fora do
+    // sólido neste substep: o corpo rígido mais próximo recebe o impulso oposto (P7).
+    let boundary_accel = boundary_coef * sph_boundary[i].xyz;
+    collider_react_pressure(pos, sph_params.support, sph_params.particle_mass * sph_params.dt * boundary_accel);
+
+    particles[i].pos = vec4f(pos, particles[i].pos.w);
+    particles[i].vel = vec4f(vel, particles[i].vel.w);
+}
+
+// O ancoramento da gota solta (T066d), depois da colisão: passada à parte (a colisão com a reação nos corpos rígidos
+// já usa todas as ligações de storage do estágio).
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn sph_wet_pinning_main(
+    @builtin(global_invocation_id) gid3: vec3u,
+    @builtin(num_workgroups) nwg: vec3u,
+) {
+    let t = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
+    let i = neighbor_particle(t, sph_params.particle_count);
+    if (i == NONE) { return; }
+    if (fluid_retired(particles[i].pos.xyz)) { return; }
+    var vel = particles[i].vel.xyz;
     if (fluid_loose_drop(neighbor_count[t], sph_params.wet_neighbors, particles[i].contact, sph_params.support)) {
         // O ancoramento da superfície do sólido do contato, que a fronteira gravou em `color.w` (T066d).
         let reach = 1.5 * sph_params.collision_radius;
@@ -65,7 +94,5 @@ fn sph_collision_main(
             vel, sph_params.gravity, particles[i].contact, reach, particles[i].color.w,
         );
     }
-
-    particles[i].pos = vec4f(pos, particles[i].pos.w);
     particles[i].vel = vec4f(vel, particles[i].vel.w);
 }

@@ -20,6 +20,7 @@ import { BoxCollider } from './BoxCollider';
 import { PlaneCollider } from './PlaneCollider';
 import { SphereCollider } from './SphereCollider';
 import { SurfaceCollider } from './SurfaceCollider';
+import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { SurfacePhysics } from '../wetting/SurfacePhysics';
 
 /** Pools de collider da Camada 3, na ordem em que os estágios os percorrem. */
@@ -87,6 +88,7 @@ export interface ColliderSetOptions {
 const EMPTY_STRIDES = (bodiesPoolKey: string): readonly (readonly [string, number])[] => [
     ...COLLIDER_POOLS.map((s) => [s.name, s.stride] as const),
     [bodiesPoolKey, LCPSchema.stride],
+    [RigidReactionSchema.name, RigidReactionSchema.stride],
     [SurfaceCollider.cellSchema.name, 16],
 ];
 
@@ -275,6 +277,7 @@ export class ColliderSet implements WorkPart {
             [C.spheres, sphere.buffer],
             [C.owners, this.own('owners')],
             [C.bodies, this.bodiesBuffer()],
+            [C.reaction, this.reactionBuffer()],
             [C.surfaceField, this.fieldBuffer()],
             [C.surfaces, this.own('surfaces')],
         ]);
@@ -305,6 +308,12 @@ export class ColliderSet implements WorkPart {
         );
     }
 
+    /** A reação nos corpos donos (pool `RigidReaction`, ou buffer mínimo sem corpos rígidos na cena; P7). */
+    reactionBuffer(): PoolBufferSpec {
+        const key = RigidReactionSchema.name;
+        return this.resources.poolBufferSpec(key) ?? this.empty(key, RigidReactionSchema.stride);
+    }
+
     /** Campo das superfícies (pool `SurfaceColliderCell`, ou buffer mínimo). */
     fieldBuffer(): PoolBufferSpec {
         const key = SurfaceCollider.cellSchema.name;
@@ -323,6 +332,7 @@ export class ColliderSet implements WorkPart {
         for (const [key, current] of [
             [schema.name, this.poolBuffer(schema.name)],
             [this.bodiesPoolKey, this.bodiesBuffer()],
+            [RigidReactionSchema.name, this.reactionBuffer()],
         ] as const) {
             if (this.boundPools.get(key) !== current) {
                 this.boundPools.set(key, current);

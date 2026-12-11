@@ -31,6 +31,7 @@ import {
     NeighborSearchPipeline,
 } from '../../gpu/NeighborSearchPipeline';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
+import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { Collider } from '../colliders/Collider';
 import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
 import { GravityField } from '../forcefields/GravityField';
@@ -72,6 +73,8 @@ export interface SPHSlots extends SlotMap {
     readonly physics: SingletonSlot<true>;
     /** Pools de colliders e de corpos rígidos (cada um presente ou não). */
     readonly colliderPools: PoolsSlot;
+    /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
+    readonly bodyPools: PoolsSlot;
     /** Entidades com collider (donos dos registros nos pools de collider). */
     readonly colliders: EntitiesSlot;
     /** Normais de superfície por partícula (pool do corpo, mesmo slot; tensão superficial de Akinci, spec 030). */
@@ -104,7 +107,11 @@ type Ctx = TransitionContext<SPHSlots>;
 export class SPHFlow extends Flow<SPHSlots, 'running'> {
     readonly type = 'SPHFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
-    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
+        use.pool(RigidReactionSchema.name, { access: 'readWrite', scope: 'entities' }),
+    ];
     readonly slots: SPHSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;
@@ -161,7 +168,9 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
+            // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
+            bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
             colliders: slot.entities({ all: [Collider] }),
             normals: slot.pool(SPHNormalSchema.name),
             boundary: slot.pool(SPHBoundarySchema.name),
@@ -199,6 +208,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             compute('sph_forces', sphForces, 'sph_forces_main'),
             compute('sph_integrate', sphIntegrate, 'sph_integrate_main'),
             compute('sph_collision', sphCollision, 'sph_collision_main'),
+            compute('sph_wet_pinning', sphCollision, 'sph_wet_pinning_main'),
         ];
         const colliders = {
             to: 'running' as const,
@@ -262,6 +272,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         const forces = bound.compute('sph_forces');
         const integrate = bound.compute('sph_integrate');
         const collision = bound.compute('sph_collision');
+        const wetPinning = bound.compute('sph_wet_pinning');
         // A iteração inteira no passe da busca de vizinhos: cada passe aberto custa mais que um despacho destas
         // partículas, e dentro do passe cada despacho vê o que o anterior escreveu.
         const run = (
@@ -291,6 +302,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                 run(pass, forces, offset, 'SPHFlow.forces');
                 run(pass, integrate, offset, 'SPHFlow.integrate');
                 run(pass, collision, offset, 'SPHFlow.collision');
+                run(pass, wetPinning, offset, 'SPHFlow.wet_pinning');
             });
         }
     }

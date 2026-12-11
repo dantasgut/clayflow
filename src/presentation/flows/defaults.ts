@@ -52,6 +52,7 @@ import { LightStateFlow } from '../../elements/scene/LightStateFlow';
 import { FroxelFlow } from '../../elements/media/FroxelFlow';
 import { FroxelFrameFlow } from '../../elements/media/FroxelFrameFlow';
 import { EnergyFlow } from '../../elements/physics/energy/EnergyFlow';
+import { RigidReactionFlow } from '../../elements/physics/flows/RigidReactionFlow';
 import { SoftEnergyFlow } from '../../elements/physics/energy/SoftEnergyFlow';
 import { SkyFlow } from '../../elements/scene/sky/SkyFlow';
 import { SkyAerialFlow } from '../../elements/scene/sky/SkyAerialFlow';
@@ -726,6 +727,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // Partículas secundárias dos fluidos (spec 010: spray, espuma, bolhas).
     const diffuseRegistration = flows.register((ctx) => new DiffuseFlow(ctx), {
         type: 'diffuse',
+        phase: 'physics',
+    });
+    // A reação dos fluidos e dos corpos moles nos corpos rígidos (P7): depois dos solvers de partículas.
+    flows.register(() => new RigidReactionFlow(), {
+        type: 'rigidReaction',
         phase: 'physics',
     });
     // A energia dos corpos rígidos (spec 037): só com um `EnergyMeter` na cena.

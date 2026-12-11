@@ -63,4 +63,15 @@ export const colliderResources = Object.freeze({
      * k + 1 a k-ésima), na ordem planos, caixas, esferas, superfícies.
      */
     surfaces: read('collider_surfaces', { wgsl: 'u32', array: true }),
+    /**
+     * A reação nos corpos donos (P7): o impulso que cada corpo rígido recebe de quem ele empurra, somado em ponto fixo
+     * (8 palavras por corpo, no slot dele — o pool `RigidReaction`).
+     */
+    reaction: wgslResource({
+        name: 'collider_reaction',
+        binding: { storage: 'read_write' },
+        type: { wgsl: 'atomic<i32>', array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
 });

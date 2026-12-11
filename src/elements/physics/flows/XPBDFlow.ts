@@ -34,6 +34,7 @@ import {
 import { Collider } from '../colliders/Collider';
 import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
+import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 import { SoftBodyRangeSchema } from '../energy/schemas';
 
@@ -68,6 +69,8 @@ export interface XPBDSlots extends SlotMap {
     readonly gravity: SingletonSlot<true>;
     /** Pools dos colliders e dos corpos donos (spec 010: as partículas colidem com os colliders). */
     readonly colliderPools: PoolsSlot;
+    /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
+    readonly bodyPools: PoolsSlot;
     /** Entidades com collider. */
     readonly colliders: EntitiesSlot;
     /** O espaço de trabalho do solver: parâmetros por iteração e colliders (spec 039). */
@@ -86,7 +89,9 @@ function slotsOf(constraintPoolKey: string, work: XPBDWork): XPBDSlots {
         constraints: slot.pool(constraintPoolKey, { optional: true }),
         ranges: slot.pool(SoftBodyRangeSchema.name, { optional: true }),
         gravity: slot.singleton(GravityField.schema, { optional: true }),
-        colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
+        colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
+        // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
+        bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
         colliders: slot.entities({ all: [Collider] }),
         work: slot.work(() => work),
     };
@@ -111,7 +116,11 @@ const DISTANCE_SERIAL = 'xpbd_distance_solve_serial';
 export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
     readonly type = 'XPBDFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
-    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
+        use.pool(RigidReactionSchema.name, { access: 'readWrite', scope: 'entities' }),
+    ];
     readonly slots: XPBDSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;

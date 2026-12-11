@@ -184,6 +184,7 @@ describe('ColliderSet', () => {
             'collider_counts',
             'collider_owners',
             'collider_planes',
+            'collider_reaction',
             'collider_spheres',
             'collider_surface_field',
             'collider_surfaces',

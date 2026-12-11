@@ -122,7 +122,7 @@ export const pbfApply = wgslModule({
 export const pbfCollision = wgslModule({
     name: 'pbf_collision',
     source: pbfCollisionSource,
-    requires: [poolLive, colliderSet, ...own],
+    requires: [poolLive, colliderSet, ...own, R.boundaryRead],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 

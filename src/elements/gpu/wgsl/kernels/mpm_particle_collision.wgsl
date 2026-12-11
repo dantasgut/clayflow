@@ -13,6 +13,7 @@ fn mpm_particle_collision_main(
 ) {
     // Tempo da iteração: escolhe a cópia do passo nos colliders de superfície (spec 010).
     collider_time = time_substep(mpm_params.iteration, mpm_params.substep_count);
+    collider_back = time_step(time.steps) - collider_time;
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let p = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (p >= mpm_params.particle_count || !pool_live(live[p >> 5u], p)) { return; }
@@ -34,7 +35,11 @@ fn mpm_particle_collision_main(
     }
     var vel = particles[p].vel.xyz;
     // Contato inelástico: a componente normal entrante é removida (a grade já resolveu o rebote).
-    collider_set_push_out(&pos, &vel, 0.0, 0.0);
+    // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade dela.
+    collider_set_push_out_coupled(
+        &pos, &vel, 0.0, 0.0, vel, 1.0, 0.0, mpm_params.particle_mass,
+        1.0 / f32(max(mpm_params.substep_count * time.steps, 1u)),
+    );
     particles[p].pos = vec4f(pos, particles[p].pos.w);
     particles[p].vel = vec4f(vel, particles[p].vel.w);
 }

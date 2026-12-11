@@ -238,6 +238,7 @@ export const colliderSet = wgslModule({
         colliderResources.spheres,
         colliderResources.owners,
         colliderResources.bodies,
+        colliderResources.reaction,
         colliderResources.surfaceField,
     ],
     structs: [

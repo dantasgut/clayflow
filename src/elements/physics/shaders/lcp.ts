@@ -31,6 +31,7 @@ import rbBroadphaseSource from '../../gpu/wgsl/kernels/rb_broadphase.wgsl?raw';
 import rbJointsSource from '../../gpu/wgsl/kernels/rb_joints.wgsl?raw';
 import rbJointsMainSource from '../../gpu/wgsl/kernels/rb_joints_main.wgsl?raw';
 import rbSpringsMainSource from '../../gpu/wgsl/kernels/rb_springs_main.wgsl?raw';
+import rbReactionMainSource from '../../gpu/wgsl/kernels/rb_reaction_main.wgsl?raw';
 import { JointConstraint } from '../constraints/JointConstraint';
 import { SpringConstraint } from '../constraints/SpringConstraint';
 import {
@@ -441,4 +442,30 @@ export const rbBroadphase = wgslModule({
         CandidatePairCountsSchema,
         NarrowphaseDispatchSchema,
     ],
+});
+
+/**
+ * A reação de quem toca os corpos rígidos (P7; `RigidReactionFlow`): os corpos (slot `bodies`) e as somas dos impulsos
+ * por corpo (slot `sums`, o pool `RigidReaction`).
+ */
+export const rigidReaction = wgslModule({
+    name: 'rb_reaction_main',
+    source: rbReactionMainSource,
+    requires: [
+        quat,
+        WORKGROUP_SIZE.module,
+        stageBuffer(
+            'reaction_bodies',
+            'read_write',
+            { schema: LCPSchema, array: true },
+            { slot: 'bodies' },
+        ),
+        stageBuffer(
+            'reaction_sums',
+            'read_write',
+            { wgsl: 'atomic<i32>', array: true },
+            { slot: 'sums' },
+        ),
+    ],
+    structs: [LCPSchema],
 });
