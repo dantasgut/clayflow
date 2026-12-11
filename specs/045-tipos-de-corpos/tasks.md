@@ -44,11 +44,11 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       partida (o tempo de GPU por estágio de física nas cenas dos smokes `trajectories` e `fluidBehavior`)
 - [ ] T002 [GPU] Medir a partida e gravar a tabela em `baseline.md` (é a referência do SC-005 e das medidas T017, T046
       e do fechamento)
-- [ ] T003 [US2] `MechanicalMaterial` como Resource em pool em `src/elements/physics/material/MechanicalMaterial.ts`,
+- [x] T003 [US2] `MechanicalMaterial` como Resource em pool em `src/elements/physics/material/MechanicalMaterial.ts`,
       com o esquema em `src/elements/physics/material/schemas.ts` e o `index.ts` da pasta: as propriedades do
       data-model em unidades físicas, gravadas já nas unidades do solve (Lamé a partir de Young e Poisson); a regra de
       combinação; o material padrão documentado; exportar em `src/index.ts`
-- [ ] T004 [US2] A validação na criação do material: valor fora do domínio físico é erro (Poisson ≥ 0,5, densidade ≤
+- [x] T004 [US2] A validação na criação do material: valor fora do domínio físico é erro (Poisson ≥ 0,5, densidade ≤
       0, atrito ou restituição negativos); testes em `src/elements/physics/__tests__/MechanicalMaterial.test.ts`
 - [ ] T005 [US2] `BodyRecord` em `src/elements/physics/bodies/schemas/BodyRecordSchema.ts` (primeira partícula,
       contagem, slot do material, marcas, tempo de repouso), num pool paralelo no slot do corpo, para todo corpo de

@@ -28,6 +28,7 @@ export * from './physics/colliders/index';
 export * from './physics/constraints/index';
 export * from './physics/queries/index';
 export * from './physics/wetting/index';
+export * from './physics/material/index';
 export { ParticlePhysics, TAIT_GAMMA, type ParticlePhysicsData } from './physics/ParticlePhysics';
 export type {
     ParticlePhysicsOptions,
