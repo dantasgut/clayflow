@@ -33,7 +33,6 @@ export type {
 } from './FluidBody';
 export {
     LCPSchema,
-    XPBDRigidSchema,
     XPBDSoftSchema,
     FEMSchema,
     MPMSoftSchema,

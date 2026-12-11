@@ -2090,8 +2090,7 @@ A pool key é o `schema.name` do recurso; quando o Resource declara FlowDescript
 | `RenderInstance` / `ShadowInstance` / `RigidPoseInstance` / … | listas de instâncias dos grupos (`slot.entities({ groups })`): um `u32` por posição, segmento contíguo por grupo | forward (`instances[instance_index].renderable`), sombra (`.world`), publicação da pose, câmera, matriz de sombra | atual (007) |
 | `LCPSchema` | corpo rígido — LCP | `LCPFlow` | atual |
 | `XPBDSoftSchema` | partícula de corpo mole (XPBD) | `XPBDFlow` | atual |
-| `XPBDRigidSchema` | corpo rígido XPBD | — (solver posicional rígido: alvo da F5) | schema sem Flow |
-| `FEMSchema` | nó tetraédrico | `FEMFlow` | atual (só gravidade; elasticidade: F5) |
+| `FEMSchema` | nó tetraédrico | `FEMFlow` | atual (com `tetrahedra`, o solve elástico Neo-Hookeano) |
 | `MPMSoftSchema` / `MPMFluidSchema` | partícula MPM (sólido / fluido) | `MPMFlow` | atual |
 | `SPHSchema` | partícula SPH (WCSPH) | `SPHFlow` | atual |
 | `PBFSchema` | partícula PBF | `PBFFlow` | atual |
@@ -3395,9 +3394,6 @@ classDiagram
             <<Abstract — extends Entity, implements Resource>>
             <<schema 'ParticleEmitter' partículas : pos: vec3f, vel: vec3f, life: f32, size: f32, maxParticles: u32>>
         }
-        class ScriptedParticleEmitter {
-            <<CPU — até ~5k partículas>>
-        }
         class ComputeParticleEmitter {
             <<GPU — PipelineDescriptor aponta shader de emissão>>
         }
@@ -3540,12 +3536,10 @@ classDiagram
     GPUDescriptor ..> StructSchema : descreve layout do buffer alocado
 
     %% Partículas
-    ParticleEmitter <|-- ScriptedParticleEmitter
     ParticleEmitter <|-- ComputeParticleEmitter
     EmitterShape <|.. ConeEmitterShape : implementa
     EmitterShape <|.. PointEmitterShape : implementa
     EmitterShape <|.. SphereEmitterShape : implementa
-    ScriptedParticleEmitter --> EmitterShape : usa
     ComputeParticleEmitter --> EmitterShape : usa
 
     %% World
@@ -3643,7 +3637,6 @@ src/elements/
 │
 ├── particles/                        ← sistema de partículas visual
 │     ├── ParticleEmitter.ts            abstract extends Entity, implements Resource
-│     ├── ScriptedParticleEmitter.ts    CPU — até ~5k
 │     ├── ComputeParticleEmitter.ts     GPU compute
 │     └── shapes/
 │           ├── EmitterShape.ts          interface — algoritmo de spawn (não Resource)
@@ -4430,17 +4423,7 @@ for (let i = 0; i < 1000; i++) {
   );
 }
 
-// 2) Override per-instance — body específico vai pro pool 'RigidBody:XPBD':
-scene.add(
-  new SphereGeometry({ radius: 1 })
-    .add(new RigidBody({ mass: 5.97e24 }, { algorithm: 'XPBD' }))
-    .add(new Transform())
-);
-
-// Engine cria DOIS pools:
-//   pool 'RigidBody:LCP'  → 1000 bodies, processados por LCPFlow
-//   pool 'RigidBody:XPBD' → 1 body, processado por XPBDRigidFlow
-// Ambos rodam no mesmo frame em paralelo.
+// Os corpos rígidos têm um solver só, o `LCPFlow` (contatos, molas e juntas); o pool é o do schema do corpo.
 ```
 
 ---
