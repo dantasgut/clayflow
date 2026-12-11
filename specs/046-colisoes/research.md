@@ -231,6 +231,41 @@ perturbação.
 **Decomposição convexa automática** de malha côncava: fora. É trabalho pesado de CPU na criação; o campo assado na
 GPU já existe e cobre o caso. O autor que tiver a decomposição a declara como composição.
 
+**Adendo (fase D, 2026-12-11) — o desenho da fase estreita do solver de corpos com formas**
+
+Levantado do código de hoje (`rb_narrowphase.wgsl`): todo teste é "os cantos da caixa do corpo, ou o centro da esfera,
+contra o campo de distância do colisor"; o par (corpo, colisor) é testado de um lado só, com uma regra para não
+aplicar o impulso duas vezes entre dois corpos que se movem.
+
+O que entra no lugar, com as formas todas na tabela (cada uma com distância exata e função de suporte):
+
+- **O par** é (forma A, forma B), uma vez por par: A é de um corpo que se move; se B também, o par sai da de menor
+  índice. A margem do par é a soma das margens de movimento das duas. As três estruturas da fase larga dão o mesmo
+  conjunto.
+- **As classes** (a tabela de classes, pelo tipo e pelo arredondamento das duas formas):
+  1. _ponto_ — uma das duas é esfera: a distância da outra no centro da esfera, menos o raio. Um contato.
+  2. _segmento_ — uma é cápsula (e a outra não é esfera): entre duas cápsulas, os pontos mais próximos dos dois
+     segmentos; contra as demais, o mínimo da distância da outra ao longo do segmento (busca de seção áurea, número
+     fixo de passos) e as duas pontas. Até dois contatos.
+  3. _poliedros_ — caixa e casco sem arredondamento: eixos separadores (as normais das faces das duas e os produtos das
+     arestas), a feição vencedora; por face, a face incidente recortada pelos lados da de referência (até 4 pontos);
+     por aresta contra aresta, o par de pontos mais próximos.
+  4. _convexos_ — o resto (cilindro, cone, caixa e casco arredondados): GJK sobre a função de suporte para a distância
+     e a direção; com penetração, EPA com orçamento fixo e politopo de tamanho fixo; os pontos do contato por quatro
+     direções vizinhas da normal (suporte de cada forma) e a profundidade de cada um pela distância da outra forma.
+  5. _plano_ — toda forma de corpo que se move contra todo plano: quatro pontos de suporte em direções vizinhas de −n
+     (a esfera dá um, a cápsula dois, a face apoiada quatro).
+  6. _campo_ — contra o colisor de superfície: os pontos de amostra da forma no campo de distância (o teste de hoje,
+     para todas as formas).
+- **O contato existe** se as formas se penetram ou se vão se penetrar no subpasso (a distância mais a velocidade
+  relativa normal vezes a duração). É a regra de hoje, com a velocidade relativa dos dois corpos.
+- **O registro** `Contact`: ponto, profundidade (positiva com penetração), normal (de B para A), feição, as duas
+  formas, a chave do par e quantos contatos o par tem. A fase estreita grava também quantos contatos cada corpo tem
+  no subpasso. A linha do solve (os impulsos acumulados, as diagonais, a restituição, o peso) é do solver rígido, no
+  mesmo índice, preenchida pela montagem.
+- **A referência em 64 bits** (`physics/reference/pairs.ts`) tem os mesmos algoritmos; os testes de unidade a conferem
+  por outro caminho e o smoke `shapePairs` compara os contatos lidos da GPU com ela.
+
 ### R7 — O registro de contato é só geometria
 
 **Decisão**: `Contact` = ponto, normal, profundidade, os dois participantes, a feição. O que é do solve (impulsos
