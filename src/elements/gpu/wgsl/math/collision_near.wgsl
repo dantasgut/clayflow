@@ -126,6 +126,29 @@ fn collision_box_begin(lo: vec3f, hi: vec3f, block: vec3i) -> CollisionCursor {
     return collision_query_begin(lo, hi, block, false);
 }
 
+// As formas de caixa finita dos níveis de `mask` (um bit por nível) cuja caixa toca a caixa `[lo, hi]`: quem gera pares
+// procura só nos níveis do seu tamanho para cima (as formas menores acham as maiores). Com poucas formas na cena, ou
+// com a consulta muito maior que as células do menor nível pedido, todas as formas (quem chama confere o nível).
+fn collision_levels_begin(lo: vec3f, hi: vec3f, block: vec3i, mask: u32) -> CollisionCursor {
+    var c = collision_query_begin(lo, hi, block, false);
+    if (collision_head(COLLISION_HEAD_MODE) == COLLISION_MODE_DIRECT) { return c; }
+    c.levels = collision_head(COLLISION_HEAD_LEVELS) & mask;
+    c.next = 0u;
+    if (c.levels == 0u) {
+        c.stage = COLLISION_NEAR_DONE;
+        return c;
+    }
+    collision_near_range(&c, countTrailingZeros(c.levels));
+    if (max(c.span.x, max(c.span.y, c.span.z)) >= COLLISION_NEAR_SPAN) {
+        c.stage = COLLISION_NEAR_SCAN;
+        c.end = collision_head(COLLISION_HEAD_COUNT);
+        return c;
+    }
+    // Direto à grade: os planos e as superfícies não formam par.
+    c.stage = select(COLLISION_NEAR_DONE, COLLISION_NEAR_GRID, collision_near_level(&c));
+    return c;
+}
+
 // Avança à próxima forma perto do ponto; falso no fim (ou no fim do orçamento).
 fn collision_near_next(c: ptr<function, CollisionCursor>) -> bool {
     loop {

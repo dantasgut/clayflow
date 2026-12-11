@@ -251,10 +251,10 @@ export const COLLISION_SWEEP_KEYS = compute(
     'collision_sweep_keys_main',
 );
 
-/** A maior margem de movimento do subpasso (uma invocação por forma), antes dos pares pela varredura. */
+/** A maior margem de movimento do subpasso (uma invocação por forma), antes dos pares pelo índice ou pela varredura. */
 export const COLLISION_PAIRS_MARGIN = compute(
     'collision_pairs_margin',
-    collisionPairsSweep,
+    collisionPairs,
     'collision_pairs_margin_main',
 );
 

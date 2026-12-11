@@ -130,8 +130,12 @@ os colisores.
       eles; `collision_tree_boxes.wgsl`) e os pares por ela (`collision_pairs_tree.wgsl`: a descida com pilha fixa e
       orçamento de nós). Montada a cada passo quando é a estrutura em vigor; a reconstrução só por evento das formas
       paradas entra com as consultas pela árvore (fase H)
-- [ ] T031 [US4] As estatísticas na GPU (contagem, razão de tamanhos, variância por eixo, pares por forma, estouros),
-      lidas a cada N quadros; a escolha da estrutura no `CollisionSceneFlow` com histerese
+- [x] T031 [US4] A escolha da estrutura, no `CollisionScene`, com histerese (`COLLISION_DIRECT_MAX` 64, a volta em 48):
+      poucas formas, todas; muitas, a grade para os pontos e a árvore para os pares. **As estatísticas lidas da GPU
+      não foram construídas**: medido (T035), a escolha depende só da contagem, que a CPU conhece por evento — a
+      árvore ganha ou empata em todas as cenas, com qualquer razão de tamanhos e em cena alongada. O estouro segue
+      lido de volta pelo solver rígido a cada 60 quadros. Fixar a estrutura (`indexMode`, `pairMode`, `sweepAxis`) é
+      diagnóstico, para o smoke
 - [x] T032 [US4] `collider_set.wgsl` e os solvers de partículas: o laço sobre `collider_set_count()` virou a consulta
       por ponto em `contact_response`, `contact_reaction`, `fluid_boundary`, `fluid_adhesion`, `collider_surface` e no
       próprio `collider_set` (a distância, o corpo mais próximo, o trajeto) — SPH, PBF, MPM, FEM, XPBD, emissor e
@@ -146,8 +150,12 @@ os colisores.
       tabela lida de volta, as partículas nos dois modos do índice, os três fluidos, a caixa da forma que se move; e os
       pares do solver rígido pelas três estruturas (a grade, a varredura e poda, a árvore) em cena compacta, alongada e
       de tamanhos mistos — o mesmo conjunto em cada um dos 40 passos, sem estouro, com a estrutura pedida em uso
-- [ ] T035 [GPU] [US4] Rodar `broadphase` e os smokes de física; medir os limiares da escolha e o custo da árvore por
-      quadro contra a grade; gravar os limiares medidos em `research.md` (R4)
+- [x] T035 [GPU] [US4] `broadphase` e os smokes de física passam; os limiares e os custos medidos estão no adendo da
+      R4 em `research.md` (a consulta por ponto de 4 a 256 formas; os pares pelas três estruturas em seis cenas; contra
+      a fase larga antiga; o custo do índice em cena só de rígidos). Da medida saíram três mudanças: a grade procura só
+      dos níveis do tamanho da forma para cima; a hierarquia da árvore é refeita a cada 10 quadros e reajustada nos
+      outros passos; a forma de origem é lida uma vez por consulta
+- [x] T036 Ponto de controle da fase C; registro e envio
 - [ ] T036 Ponto de controle da fase C; registro e envio
 
 ---

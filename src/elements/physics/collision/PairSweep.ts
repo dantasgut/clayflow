@@ -7,11 +7,7 @@ import { RadixSort } from '../../gpu/compute/RadixSort';
 import { wordBuffer } from '../../gpu/compute/schemas';
 import { collisionPairResources } from '../shaders/collision';
 
-export {
-    COLLISION_PAIRS_MARGIN,
-    COLLISION_PAIRS_SWEEP,
-    COLLISION_SWEEP_KEYS,
-} from '../shaders/collision';
+export { COLLISION_PAIRS_SWEEP, COLLISION_SWEEP_KEYS } from '../shaders/collision';
 
 /** Bits da chave da varredura (`collision_sweep_key`): seis passadas da ordenação, num passe só. */
 const KEY_BITS = 24;
@@ -22,7 +18,8 @@ const MIN_SHAPES = 64;
 /**
  * A varredura e poda das formas num eixo (spec 046, R4) — parte do espaço de trabalho do solver que gera pares: a
  * chave de cada forma no eixo (o canto mínimo da caixa) e a forma, ordenadas pela chave (`RadixSort`). O estágio
- * declara os pipelines `COLLISION_SWEEP_KEYS`, `COLLISION_PAIRS_MARGIN` e `COLLISION_PAIRS_SWEEP`, prepara por evento
+ * declara os pipelines `COLLISION_SWEEP_KEYS` e `COLLISION_PAIRS_SWEEP` (e a margem do subpasso,
+ * `COLLISION_PAIRS_MARGIN`, comum às estruturas), prepara por evento
  * (`prepare`) e, a cada passo, grava as chaves e, no mesmo passe, a ordenação (`sort`).
  */
 export class PairSweep implements WorkPart {

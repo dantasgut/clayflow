@@ -4,7 +4,8 @@
 // ── Varredura e poda num eixo (R4) ───────────────────────────────────────────────────────────────────────────────
 // As formas de caixa finita ordenadas pelo canto mínimo no eixo `collision_pairs.axis` (uma vez por passo: a chave, a
 // ordenação). A cada subpasso, cada forma percorre as seguintes na ordem enquanto o mínimo delas não passa do máximo
-// dela mais a maior margem de movimento do subpasso (`pair_counts.margin`, de `collision_pairs_margin_main`): um par de
+// dela mais a maior margem de movimento do subpasso (`pair_counts.margin`, de `collision_pairs_margin_main`, em
+// `collision_pairs.wgsl`): um par de
 // caixas que se tocam com a margem de qualquer das duas é visto pela que vem antes, e ela emite os dois sentidos.
 
 // Formas à frente que uma forma percorre, no máximo (o que passa conta como estouro).
@@ -39,20 +40,6 @@ fn collision_sweep_keys_main(
         collision_sweep_coord(collision_shape_vec(k, COLLISION_WORD_MIN), collision_shape_block(k)));
 }
 
-// A maior margem de movimento do subpasso entre as formas dos corpos que se movem (os bits de um f32 positivo seguem a
-// ordem dos valores).
-@compute @workgroup_size(WORKGROUP_SIZE)
-fn collision_pairs_margin_main(
-    @builtin(global_invocation_id) gid3: vec3u,
-    @builtin(num_workgroups) nwg: vec3u,
-) {
-    let a = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
-    if (a >= collision_head(COLLISION_HEAD_COUNT)) { return; }
-    let body = collision_pair_body(a);
-    if (body == NONE) { return; }
-    atomicMax(&pair_counts.margin, bitcast<u32>(collision_pair_margin_of(a, body)));
-}
-
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn collision_pairs_sweep_main(
     @builtin(global_invocation_id) gid3: vec3u,
@@ -66,6 +53,7 @@ fn collision_pairs_sweep_main(
     let body_a = collision_pair_body(a);
     var margin_a = 0.0;
     if (body_a != NONE) { margin_a = collision_pair_margin_of(a, body_a); }
+    let side = collision_pair_side(a, body_a, margin_a);
     let reach = bitcast<f32>(atomicLoad(&pair_counts.margin));
     let bound = collision_sweep_key(collision_sweep_coord(
         collision_shape_vec(a, COLLISION_WORD_MAX) + vec3f(reach), collision_shape_block(a)));
@@ -78,13 +66,7 @@ fn collision_pairs_sweep_main(
         }
         budget -= 1u;
         let b = collision_sweep_values[j];
-        if (body_a != NONE && collision_pair_allowed(a, body_a, b) && collision_pair_touch(a, margin_a, b)) {
-            collision_pair_emit(body_a, b);
-        }
-        let body_b = collision_pair_body(b);
-        if (body_b != NONE && collision_pair_allowed(b, body_b, a)
-            && collision_pair_touch(b, collision_pair_margin_of(b, body_b), a)) {
-            collision_pair_emit(body_b, a);
-        }
+        if (body_a != NONE && collision_pair_hits(side, b)) { collision_pair_emit(body_a, b); }
+        collision_pair_back(b, a);
     }
 }

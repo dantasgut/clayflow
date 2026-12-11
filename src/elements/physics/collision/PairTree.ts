@@ -37,6 +37,10 @@ interface TreeKernels {
  * pipelines `COLLISION_TREE_BOXES` (as caixas das formas para o construtor) e `COLLISION_PAIRS_TREE` (a descida),
  * prepara por evento (`prepare`) e, a cada passo, zera a caixa do conjunto (`clear`), grava as caixas e, no mesmo
  * passe, a construção (`build`).
+ *
+ * A hierarquia (os códigos de Morton, a ordenação, os nós) é refeita quando o conjunto de formas muda e quando o estágio
+ * pede (`restale`, de tempos em tempos: as formas que andam muito afrouxam as caixas); nos outros passos só as caixas
+ * são reajustadas de baixo para cima — a árvore continua certa, e custa uma fração da construção.
  */
 export class PairTree implements WorkPart {
     private readonly disc: string;
@@ -46,6 +50,8 @@ export class PairTree implements WorkPart {
     private kernels: TreeKernels | null = null;
     private records = 0;
     private written = -1;
+    /** A hierarquia espera ser refeita (senão, só as caixas são reajustadas). */
+    private stale = true;
     /** O offset dinâmico dos parâmetros da construção (uma região). */
     private offset: number[] = [0];
     /** Os buffers que a gravação toca, guardados na preparação (nada é procurado por quadro). */
@@ -107,6 +113,7 @@ export class PairTree implements WorkPart {
         if (changed || records > this.records) {
             this.records = Math.max(records, this.records);
             this.radix.prepare(this.buffer('keys'), this.buffer('values'), this.records);
+            this.stale = true;
         }
         this.kernels ??= this.makeKernels();
         this.bounds = this.buffer('bounds');
@@ -114,6 +121,7 @@ export class PairTree implements WorkPart {
         this.values = this.buffer('values');
         if (shapes !== this.written) {
             this.written = shapes;
+            this.stale = true;
             this.params.write(0, {
                 count: shapes,
                 slot: 0,
@@ -146,14 +154,19 @@ export class PairTree implements WorkPart {
         return this.offset;
     }
 
+    /** Pede a hierarquia refeita na próxima construção (o conjunto mudou; ou de tempos em tempos, pelo estágio). */
+    restale(): void {
+        this.stale = true;
+    }
+
     /** Zera a caixa do conjunto, antes do passe da construção. */
     clear(frame: Frame): void {
         if (this.bounds !== null) frame.clear(this.bounds);
     }
 
     /**
-     * Grava, no passe aberto `pass` (o das caixas das `shapes` formas, gravadas antes pelo estágio), a construção: os
-     * códigos de Morton, a ordenação, a hierarquia e as caixas de baixo para cima.
+     * Grava, no passe aberto `pass` (o das caixas das `shapes` formas, gravadas antes pelo estágio), a construção: a
+     * hierarquia, se espera ser refeita (os códigos de Morton, a ordenação, os nós), e as caixas de baixo para cima.
      */
     build(frame: Frame, pass: ComputePass, shapes: number): void {
         const k = this.kernels;
@@ -161,16 +174,19 @@ export class PairTree implements WorkPart {
         const values = this.values;
         if (k === null || this.radix === null || keys === null || values === null) return;
         if (shapes === 0) return;
-        this.run(pass, k.morton, shapes);
-        this.radix.record(frame, {
-            keys,
-            values,
-            count: shapes,
-            bits: KEY_BITS,
-            pass,
-        });
-        this.run(pass, k.lbvh, shapes - 1);
-        this.run(pass, k.leaves, shapes);
+        if (this.stale) {
+            this.stale = false;
+            this.run(pass, k.morton, shapes);
+            this.radix.record(frame, {
+                keys,
+                values,
+                count: shapes,
+                bits: KEY_BITS,
+                pass,
+            });
+            this.run(pass, k.lbvh, shapes - 1);
+            this.run(pass, k.leaves, shapes);
+        }
         this.run(pass, k.clear, shapes - 1);
         this.run(pass, k.leavesAabbs, shapes);
         this.run(pass, k.climb, shapes);
@@ -183,6 +199,7 @@ export class PairTree implements WorkPart {
         this.radix = null;
         this.capacity = 0;
         this.written = -1;
+        this.stale = true;
         this.bounds = null;
         this.keys = null;
         this.values = null;

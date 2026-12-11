@@ -4,8 +4,8 @@
 // fase estreita). Um par é (o corpo dono da forma A, o slot da forma B no pool do tipo dela), numa lista por tipo de B,
 // com teto e contador de estouro. Os planos e as superfícies não entram: são testados contra todos os corpos.
 // O filtro: formas do mesmo corpo não formam par; a camada de uma tem de estar na máscara da outra.
-// Aqui, o que as estruturas da fase larga têm em comum: quem gera par, a margem, o filtro, o toque das caixas e a
-// gravação do par. Os mesmos pares saem das três estruturas (`collision_pairs.wgsl`, `collision_pairs_sweep.wgsl`,
+// Aqui, o que as estruturas da fase larga têm em comum: quem gera par, a margem (e a maior do subpasso,
+// `pair_counts.margin`), o filtro e o toque das caixas (`collision_pair_hits`) e a gravação do par. Os mesmos pares saem das três estruturas (`collision_pairs.wgsl`, `collision_pairs_sweep.wgsl`,
 // `collision_pairs_tree.wgsl`), escolhidas pela cena medida.
 //
 // Requer: `collision_shapes` (o índice das formas), `position_block`, `collider_bodies`, `collision_pairs` (os
@@ -29,24 +29,48 @@ fn collision_pair_margin(owner: u32, lo: vec3f, hi: vec3f) -> f32 {
     return collision_pairs.margin_scale * speed * time_substep_dt(collision_pairs.substeps) + collision_pairs.skin;
 }
 
-// As formas `a` (do corpo `body`) e `b` podem formar par?
-fn collision_pair_allowed(a: u32, body: u32, b: u32) -> bool {
-    if (b == a || collision_shape_word(b, COLLISION_WORD_LEVEL) == NONE) { return false; }
-    if (collision_shape_owner(b) == body) { return false; }
-    return (collision_shape_word(a, COLLISION_WORD_LAYER) & collision_shape_word(b, COLLISION_WORD_MASK)) != 0u
-        && (collision_shape_word(b, COLLISION_WORD_LAYER) & collision_shape_word(a, COLLISION_WORD_MASK)) != 0u;
+// O lado de um par que gera contato: a forma de um corpo que se move, com o que o teste contra cada candidata usa — a
+// caixa já alargada pela margem do subpasso, o bloco e o filtro —, lido uma vez por forma (não a cada candidata).
+struct CollisionPairSide {
+    shape: u32,
+    body: u32,
+    block: vec3i,
+    lo: vec3f,
+    hi: vec3f,
+    layer: u32,
+    mask: u32,
 }
 
-// A caixa da forma `a`, alargada de `margin`, toca a da forma `b`? No referencial do bloco de `a` (a mesma conta da
-// consulta das formas, `collision_near_reaches`).
-fn collision_pair_touch(a: u32, margin: f32, b: u32) -> bool {
-    let block = collision_shape_block(a);
-    let lo = collision_shape_vec(a, COLLISION_WORD_MIN) - vec3f(margin);
-    let hi = collision_shape_vec(a, COLLISION_WORD_MAX) + vec3f(margin);
+fn collision_pair_side(a: u32, body: u32, margin: f32) -> CollisionPairSide {
+    return CollisionPairSide(
+        a, body, collision_shape_block(a),
+        collision_shape_vec(a, COLLISION_WORD_MIN) - vec3f(margin),
+        collision_shape_vec(a, COLLISION_WORD_MAX) + vec3f(margin),
+        collision_shape_word(a, COLLISION_WORD_LAYER), collision_shape_word(a, COLLISION_WORD_MASK),
+    );
+}
+
+// A forma `b` forma par com o lado `s`? O filtro (outra forma, de caixa finita, de outro corpo, com a camada de cada
+// uma na máscara da outra) e o toque das caixas, no referencial do bloco do lado (a mesma conta da consulta das
+// formas, `collision_near_reaches`): a decisão é a mesma em qualquer estrutura.
+fn collision_pair_hits(s: CollisionPairSide, b: u32) -> bool {
+    if (b == s.shape || collision_shape_word(b, COLLISION_WORD_LEVEL) == NONE) { return false; }
+    if (collision_shape_owner(b) == s.body) { return false; }
+    if ((s.layer & collision_shape_word(b, COLLISION_WORD_MASK)) == 0u
+        || (collision_shape_word(b, COLLISION_WORD_LAYER) & s.mask) == 0u) { return false; }
     let other = collision_shape_block(b);
-    let b_lo = relative_point(other, collision_shape_vec(b, COLLISION_WORD_MIN), block, vec3f(0.0));
-    let b_hi = relative_point(other, collision_shape_vec(b, COLLISION_WORD_MAX), block, vec3f(0.0));
-    return all(hi >= b_lo) && all(lo <= b_hi);
+    let b_lo = relative_point(other, collision_shape_vec(b, COLLISION_WORD_MIN), s.block, vec3f(0.0));
+    let b_hi = relative_point(other, collision_shape_vec(b, COLLISION_WORD_MAX), s.block, vec3f(0.0));
+    return all(s.hi >= b_lo) && all(s.lo <= b_hi);
+}
+
+// O par no sentido contrário, descoberto por quem percorre: a forma `b`, se é de um corpo que se move, contra `a`.
+fn collision_pair_back(b: u32, a: u32) {
+    let body = collision_pair_body(b);
+    if (body == NONE) { return; }
+    if (collision_pair_hits(collision_pair_side(b, body, collision_pair_margin_of(b, body)), a)) {
+        collision_pair_emit(body, a);
+    }
 }
 
 // A margem do movimento da forma `a` do corpo `body` neste subpasso.

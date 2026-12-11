@@ -123,6 +123,64 @@ os dados da cena de raios, usa-se o mesmo programa com outros recursos por slot.
 - **O solver rígido** monta a sua tabela a cada passo com os mesmos programas (T033): a pose predita do passo não é a
   do fim do quadro.
 
+**Adendo (fase C, T035) — as medidas e a escolha**
+
+M4, sem janela; tempo por quadro (CPU da gravação mais GPU), mediana de 7 lotes de 20 quadros.
+
+_Consulta por ponto_ (PBF, 8 000 partículas num tanque de 5 caixas, o resto das formas em volta):
+
+| formas | todas (ms) | grade (ms) |
+| ------ | ---------- | ---------- |
+| 4      | 1,07       | 3,31       |
+| 16     | 1,60       | 4,40       |
+| 64     | 3,96       | 4,91       |
+| 256    | 13,07      | 6,20       |
+
+As curvas se cruzam perto de 80 formas. O limiar ficou em 64 (`COLLISION_DIRECT_MAX`), com a volta em 48.
+
+_Pares do solver rígido_, pelas três estruturas (ms):
+
+| cena                       | grade | varredura | árvore |
+| -------------------------- | ----- | --------- | ------ |
+| pilha, 40 corpos           | 0,61  | 0,72      | 0,61   |
+| pilha, 400                 | 0,90  | 2,38      | 0,70   |
+| pilha, 10 000              | 3,99  | 7,96      | 2,99   |
+| pilha, 40 000              | 19,9  | 52,7      | 8,1    |
+| fila de 8 000 (eixo certo) | 1,63  | 5,57      | 1,61   |
+| tamanhos mistos, 8 000     | 41,4  | 9,9       | 2,0    |
+
+A árvore ganha ou empata em todas. A escolha automática ficou: até 64 formas, o índice sem estrutura (todas contra
+todas); acima, a árvore. Depende só da contagem, que a CPU conhece por evento.
+
+- **As estatísticas lidas da GPU (T031) não foram construídas**: a escolha medida não depende de razão de tamanhos,
+  de variância por eixo nem de pares por forma. O estouro continua lido de volta a cada 60 quadros pelo solver rígido,
+  como já era.
+- **A varredura e poda** perde em todas as cenas medidas, também na fila ao longo do eixo dela. Tem um limite próprio:
+  uma forma que cobre o eixo inteiro (o chão) percorre todas as outras, e o orçamento por forma (1 024) corta os pares
+  além dele (contados como estouro). Fica disponível e conferida (os mesmos pares) onde o orçamento basta; a escolha
+  automática não a usa.
+- **A grade para os pares** é lenta com tamanhos mistos e corpos rápidos: cada forma procura dos níveis do seu
+  tamanho para cima com a caixa alargada pela maior margem de movimento do subpasso, e um corpo rápido alarga a
+  procura de todas. Fica disponível e conferida; a escolha automática só a usa sem estrutura (poucas formas).
+- **A hierarquia da árvore** é refeita quando o conjunto muda e a cada 10 quadros; nos outros passos só as caixas são
+  reajustadas.
+
+_Contra a fase larga antiga do solver rígido_ (o registro `56ceeedb`, a mesma medida, cena em repouso):
+
+| cena                   | antes (ms) | agora (ms) |
+| ---------------------- | ---------- | ---------- |
+| pilha, 1 000           | 0,67       | 0,67       |
+| pilha, 10 000          | 2,72       | 2,84       |
+| pilha, 40 000          | 11,52      | 10,79      |
+| fila de 8 000          | 1,45       | 1,56       |
+| tamanhos mistos, 8 000 | 5,12       | 1,91       |
+
+Nas cenas de um tamanho só a árvore custa de 0 a 8 % a mais que a grade de um nível de antes (a descida da árvore
+contra 27 células); com tamanhos mistos, menos da metade.
+
+_O índice numa cena só de corpos rígidos_ (ninguém consulta por ponto): a grade do `CollisionIndexFlow` custa 0,05 ms
+por quadro com 10 000 corpos e 0,08 ms com 40 000.
+
 ### R5 — Uma implementação de grade de pontos
 
 **Decisão**: `SpatialHashGrid` passa a ser a única grade (contagem, soma de prefixos, espalhamento), com dois estágios

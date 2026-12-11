@@ -465,9 +465,11 @@ async function readBuffer(
 async function pairsOf(
     build: PairScene,
     structure: CollisionPairStructure,
+    axis: number,
 ): Promise<{ steps: string[]; overflow: number; total: number }> {
     const { app, collision, close } = await open('auto');
     collision.pairMode = structure;
+    collision.sweepAxis = axis;
     build(app);
     await app.whenReady();
     const flow = app.flows.resolve('LCPSchema')?.flow;
@@ -509,7 +511,9 @@ async function pairsOf(
 async function casePairs(): Promise<void> {
     for (const [name, build] of Object.entries(PAIR_SCENES)) {
         const results: Awaited<ReturnType<typeof pairsOf>>[] = [];
-        for (const structure of STRUCTURES) results.push(await pairsOf(build, structure));
+        // A fila se estende em z: é o eixo da varredura nela.
+        const axis = name === 'elongated' ? 2 : 0;
+        for (const structure of STRUCTURES) results.push(await pairsOf(build, structure, axis));
         const base = results[0]!;
         log(
             `pairs/${name}: ${base.total} pares em ${PAIR_STEPS} passos; `

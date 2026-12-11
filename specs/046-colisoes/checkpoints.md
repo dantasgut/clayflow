@@ -148,3 +148,41 @@ pares das três estruturas no smoke (T034) e as medidas (T035).
 - `rayScene` passa com o construtor extraído.
 
 **Próximo**: as estatísticas lidas da GPU e a escolha da estrutura com histerese (T031); as medidas (T035).
+
+## 2026-12-11 — fase C fechada: as medidas e a escolha
+
+**Medido** (adendo da R4 em `research.md`)
+
+- A consulta por ponto pela grade só ganha de percorrer todas as formas acima de umas 80. O limiar passou de 16 para 64.
+- Para os pares, a árvore ganha ou empata em todas as cenas (pilha de 40 a 40 000 corpos, fila, tamanhos mistos). A
+  varredura e poda perde em todas. A grade perde muito com tamanhos mistos.
+- Contra a fase larga antiga do solver rígido: igual com 1 000 corpos, 4 % mais lenta com 10 000, 6 % mais rápida
+  com 40 000, 8 % mais lenta na fila e 2,7 vezes mais rápida com tamanhos mistos.
+
+**Mudança de rumo em relação ao plano**
+
+- A escolha automática ficou pela contagem de formas (até 64, todas; acima, a grade para os pontos e a árvore para os
+  pares). As estatísticas lidas da GPU a cada N quadros não foram construídas: nenhuma das medidas mostrou uma cena em
+  que elas mudassem a escolha.
+- A varredura e a grade continuam disponíveis para os pares e conferidas contra a árvore (os mesmos pares), mas a
+  escolha automática não as usa acima de 64 formas.
+
+**Feito na última parte**
+
+- A grade: cada forma procura só dos níveis do seu tamanho para cima (a forma grande não desce aos níveis das pequenas).
+- A árvore: a hierarquia refeita quando o conjunto muda e a cada 10 quadros; nos outros passos, só as caixas.
+- O teste de cada candidata lê a forma de origem uma vez por consulta.
+
+**Conferido**
+
+- Testes de unidade: 2 471 passam. Smokes: `broadphase` (os pares das três estruturas iguais nos 40 passos, nas três
+  cenas), `contactSet` (igual à referência com 1 000 e 10 000 corpos, agora pela árvore), `rigidContacts`,
+  `rigidShapes`, `joints`, `trajectories`, `coupling`, `fluidBehavior`, `meshCollider`, `particles`, `softEnergy`,
+  `femElastic`, `softSurface`, `farOrigin`, `materials2`, `wetting`, `spatialQueries`, `rayScene`.
+
+**Aberto para as fases seguintes**
+
+- A árvore das formas paradas refeita só por evento e as consultas por raio e por forma varrida por ela: fase H.
+- A película e as consultas espaciais ainda percorrem a tabela inteira (pedem a distância sem alcance): fase H.
+
+**Próximo**: fase D (formas novas e fase estreita, T037 em diante).

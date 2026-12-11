@@ -24,9 +24,17 @@ export const COLLISION_SHAPE = Object.freeze({ plane: 0, box: 1, sphere: 2, surf
 
 /**
  * Formas na cena até as quais quem colide as percorre todas: a procura pela grade (as células de cada nível ocupado)
- * custa mais que o teste de poucas formas.
+ * custa mais que o teste de poucas formas. Medido (spec 046, T035; M4, PBF com 8 000 partículas num tanque): percorrer
+ * todas custa 1,6 ms com 16 formas, 3,8 ms com 64 e 12,8 ms com 256; pela grade, 4,3 ms, 4,6 ms e 5,7 ms — as curvas se
+ * cruzam perto de 80 formas.
  */
-export const COLLISION_DIRECT_MAX = 16;
+export const COLLISION_DIRECT_MAX = 64;
+
+/**
+ * Formas abaixo das quais a cena que já usava as estruturas volta a percorrer todas (a histerese da escolha: a cena
+ * que oscila em torno de `COLLISION_DIRECT_MAX` não troca de modo a cada collider que entra ou sai).
+ */
+export const COLLISION_DIRECT_BACK = 48;
 
 /**
  * Uma forma na tabela (spec 046, R3): a caixa envolvente com o movimento do passo, local ao bloco; o tipo; o slot no
@@ -103,8 +111,14 @@ export function collisionIndexLayout(
 }
 
 /**
- * A estrutura de que saem os pares candidatos entre formas (spec 046, R4): o índice das formas (a grade por níveis),
- * a varredura e poda num eixo, ou a árvore de volumes.
+ * A estrutura de que saem os pares candidatos entre formas (spec 046, R4): o índice das formas (todas contra todas com
+ * poucas; a grade por níveis com muitas), a varredura e poda num eixo, ou a árvore de volumes.
+ *
+ * A escolha (`auto`) é a medida (T035; M4, tempo por quadro do solver rígido): com poucas formas, o índice sem
+ * estrutura; acima de `COLLISION_DIRECT_MAX`, a árvore — ela ganhou ou empatou em todas as cenas medidas (pilha de
+ * 10 000 corpos: 3,0 ms contra 4,0 da grade e 8,0 da varredura; 40 000: 8,1 contra 19,9 e 52,7; tamanhos mistos, 8 000:
+ * 2,0 contra 41 e 9,9; fila de 8 000: 1,6 contra 1,6 e 5,6). A grade e a varredura ficam conferidas contra ela (os
+ * mesmos pares, smoke `broadphase`) e podem ser fixadas.
  */
 export type CollisionPairStructure = 'grid' | 'sweep' | 'tree';
 

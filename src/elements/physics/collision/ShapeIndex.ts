@@ -38,6 +38,7 @@ export class ShapeIndex {
     private readonly params: PerStepUniforms;
     private readonly sweep: boolean;
     private layout: CollisionIndexLayout | null = null;
+    private withGrid = true;
 
     constructor(ctx: WorkContext, options: ShapeIndexOptions) {
         this.sweep = options.sweep;
@@ -57,10 +58,17 @@ export class ShapeIndex {
     /**
      * Prepara a montagem para o formato `layout` no buffer `index` (por evento, fora da gravação): os parâmetros e, na
      * grade, a tabela de células, para até `records` montagens por quadro. Devolve `true` se os buffers da grade
-     * mudaram (o estágio religa `gridSources`).
+     * mudaram (o estágio religa `gridSources`). `grid: false`: só a tabela de formas — quem não lê a grade (os pares
+     * por outra estrutura) não a monta.
      */
-    prepare(layout: CollisionIndexLayout, index: StorageBufferSpec, records = 1): boolean {
+    prepare(
+        layout: CollisionIndexLayout,
+        index: StorageBufferSpec,
+        records = 1,
+        grid = true,
+    ): boolean {
         this.layout = layout;
+        this.withGrid = grid;
         this.params.write(0, {
             mode: layout.mode,
             table_mask: Math.max(layout.table - 1, 0),
@@ -69,13 +77,13 @@ export class ShapeIndex {
             sweep: this.sweep ? 1 : 0,
         });
         this.params.flush(1);
-        if (layout.mode !== COLLISION_MODE.grid) return false;
+        if (layout.mode !== COLLISION_MODE.grid || !grid) return false;
         return this.grid.prepare(index, layout.shapes, 1, records);
     }
 
     /** O índice preparado é o da grade (a grade e a passagem dela são gravadas). */
     get gridded(): boolean {
-        return this.layout?.mode === COLLISION_MODE.grid;
+        return this.withGrid && this.layout?.mode === COLLISION_MODE.grid;
     }
 
     /** Células da tabela da grade (as invocações da passagem ao índice). */

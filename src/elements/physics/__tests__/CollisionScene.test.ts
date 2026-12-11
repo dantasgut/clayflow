@@ -8,7 +8,7 @@ import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { SurfacePhysics } from '../wetting/SurfacePhysics';
 import { RigidBody } from '../bodies/RigidBody';
 import { colliderResources } from '../colliders/colliderResources';
-import { COLLISION_MODE } from '../collision/schemas';
+import { COLLISION_DIRECT_BACK, COLLISION_DIRECT_MAX, COLLISION_MODE } from '../collision/schemas';
 import type { StorageBufferSpec } from '../../../scene/contracts/gpu';
 import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
 
@@ -173,6 +173,38 @@ describe('CollisionScene', () => {
         s.world.insert(new RigidBody({ shape: 'sphere', radius: 0.3, mass: 1 }));
         s.rebuild();
         expect(s.scene.hasOwners).toBe(true);
+    });
+
+    it('a escolha pela contagem, com histerese: poucas formas, todas; muitas, a grade e a árvore; a volta tem folga', () => {
+        const s = setup();
+        const spheres = Array.from(
+            { length: COLLISION_DIRECT_MAX + 1 },
+            () => new SphereCollider({ radius: 0.5 }),
+        );
+        for (const c of spheres.slice(0, COLLISION_DIRECT_MAX)) s.world.insert(c);
+        s.rebuild();
+        expect(s.scene.indexLayout.mode).toBe(COLLISION_MODE.direct);
+        expect(s.scene.pairStructure).toBe('grid');
+        s.world.insert(spheres[COLLISION_DIRECT_MAX]!);
+        s.rebuild();
+        expect(s.scene.indexLayout.mode).toBe(COLLISION_MODE.grid);
+        expect(s.scene.pairStructure).toBe('tree');
+        // De volta para baixo do limiar, mas dentro da folga: a cena não troca.
+        for (const c of spheres.slice(COLLISION_DIRECT_BACK)) s.world.remove(c);
+        s.rebuild();
+        expect(s.scene.indexLayout.shapes).toBe(COLLISION_DIRECT_BACK);
+        expect(s.scene.indexLayout.mode).toBe(COLLISION_MODE.grid);
+        expect(s.scene.pairStructure).toBe('tree');
+        s.world.remove(spheres[0]!);
+        s.rebuild();
+        expect(s.scene.indexLayout.mode).toBe(COLLISION_MODE.direct);
+        expect(s.scene.pairStructure).toBe('grid');
+        // Fixar é diagnóstico: vale em qualquer contagem, a partir da reconstrução.
+        s.scene.pairMode = 'sweep';
+        s.scene.indexMode = 'grid';
+        s.rebuild();
+        expect(s.scene.pairStructure).toBe('sweep');
+        expect(s.scene.indexLayout.mode).toBe(COLLISION_MODE.grid);
     });
 
     it('os buffers são da cena de colisão: a C2 os libera quando ela sai da cena', () => {

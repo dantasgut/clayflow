@@ -24,12 +24,13 @@ fn collision_pairs_tree_main(
     let body = collision_pair_body(a);
     if (body == NONE) { return; }
     let margin = collision_pair_margin_of(a, body);
+    let side = collision_pair_side(a, body, margin);
     let frame = collision_pair_frame();
     let block = collision_shape_block(a);
     var lo = relative_point(block, collision_shape_vec(a, COLLISION_WORD_MIN) - vec3f(margin), frame, vec3f(0.0));
     var hi = relative_point(block, collision_shape_vec(a, COLLISION_WORD_MAX) + vec3f(margin), frame, vec3f(0.0));
     // As caixas da árvore passaram pela mesma mudança de referencial em f32: a descida leva a folga do arredondamento,
-    // e o toque é conferido na conta exata (`collision_pair_touch`).
+    // e o toque é conferido na conta exata (`collision_pair_hits`).
     let slack = vec3f(4.0e-7 * max(max(abs(lo.x), abs(lo.y)), max(max(abs(lo.z), abs(hi.x)), max(abs(hi.y), abs(hi.z)))));
     lo -= slack;
     hi += slack;
@@ -48,10 +49,7 @@ fn collision_pairs_tree_main(
         // A caixa vazia (mínimo > máximo: as formas sem caixa finita) nunca é tocada.
         if (any(node.lo > hi) || any(node.hi < lo)) { continue; }
         if ((node.left & RAY_LEAF) != 0u) {
-            let b = node.right;
-            if (collision_pair_allowed(a, body, b) && collision_pair_touch(a, margin, b)) {
-                collision_pair_emit(body, b);
-            }
+            if (collision_pair_hits(side, node.right)) { collision_pair_emit(body, node.right); }
             continue;
         }
         if (top + 2u > COLLISION_TREE_STACK) {

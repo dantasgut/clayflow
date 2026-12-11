@@ -52,17 +52,13 @@ import {
     COLLISION_TABLE,
     ShapeIndex,
 } from '../collision/ShapeIndex';
-import {
-    COLLISION_PAIRS_MARGIN,
-    COLLISION_PAIRS_SWEEP,
-    COLLISION_SWEEP_KEYS,
-    PairSweep,
-} from '../collision/PairSweep';
+import { COLLISION_PAIRS_SWEEP, COLLISION_SWEEP_KEYS, PairSweep } from '../collision/PairSweep';
 import { COLLISION_PAIRS_TREE, COLLISION_TREE_BOXES, PairTree } from '../collision/PairTree';
 import type { CollisionPairStructure } from '../collision/schemas';
 import {
     COLLISION_PAIRS_ARGS,
     COLLISION_PAIRS_GRID,
+    COLLISION_PAIRS_MARGIN,
     collisionPairResources as P,
 } from '../shaders/collision';
 import { GravityField } from '../forcefields/GravityField';
@@ -102,6 +98,12 @@ const BROADPHASE_MARGIN_SCALE = 1;
 const BROADPHASE_SKIN = 1e-3;
 /** Passos de física entre duas leituras do contador de excedente de contatos (diagnóstico, sem bloquear). */
 const OVERFLOW_CHECK_FRAMES = 60;
+/**
+ * Quadros entre duas hierarquias novas da árvore das formas (spec 046, R4): entre elas só as caixas são reajustadas, a
+ * cada passo. É a espera do estágio (uma só): a amostragem do excedente acontece a cada `OVERFLOW_CHECK_FRAMES /
+ * TREE_REBUILD_FRAMES` esperas.
+ */
+const TREE_REBUILD_FRAMES = 10;
 
 interface ShapePool {
     readonly poolKey: string;
@@ -314,6 +316,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     /** A árvore de volumes das formas (spec 046, R4), quando a cena a escolhe. */
     private readonly tree: PairTree;
     private treePrepared = false;
+    /** Quadros de espera desde a última amostragem do excedente. */
+    private waits = 0;
     /** A estrutura de que os pares saem neste quadro (a da cena de colisão). */
     private structure: CollisionPairStructure = 'grid';
     /** A estrutura gravada por último (a escolhida só vale com os programas dela prontos; antes, o índice). */
@@ -412,6 +416,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             // A fase larga das formas (spec 046): a tabela a cada passo e os pares a cada substep.
             COLLISION_INDEX_BEGIN,
             COLLISION_TABLE,
+            COLLISION_PAIRS_MARGIN,
             COLLISION_PAIRS_GRID,
             COLLISION_PAIRS_ARGS,
             {
@@ -434,7 +439,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     to: 'running',
                     run: (_e, c) => {
                         // A amostragem do contador de excedente: a primeira espera.
-                        c.timer(OVERFLOW_CHECK_FRAMES);
+                        c.timer(TREE_REBUILD_FRAMES);
                         c.bind(
                             new Map<BindingKey, BindingSource>([
                                 ...this.privateSources(),
@@ -475,11 +480,20 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             // são lidos de volta (o valor do último quadro enviado); chegados os dois, a espera seguinte.
             running: {
                 timerElapsed: {
-                    to: 'reading',
-                    run: (_e, c) => {
+                    route: (_e, c) => {
+                        // A cada espera, a hierarquia da árvore das formas é refeita; a cada
+                        // `OVERFLOW_CHECK_FRAMES`, a amostragem do excedente.
+                        this.tree.restale();
+                        this.waits += TREE_REBUILD_FRAMES;
+                        if (this.waits < OVERFLOW_CHECK_FRAMES) {
+                            c.timer(TREE_REBUILD_FRAMES);
+                            return 'running';
+                        }
+                        this.waits = 0;
                         const work = this.lcpWork.work;
                         c.read(work, 'lcp_contact_counter');
                         c.read(work, 'lcp_pair_counts');
+                        return 'reading';
                     },
                 },
                 readDelivered: 'ignore',
@@ -499,7 +513,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                         }
                         if (e.record !== undefined)
                             this.reportPairOverflow(Number(e.record.overflow ?? 0));
-                        c.timer(OVERFLOW_CHECK_FRAMES);
+                        c.timer(TREE_REBUILD_FRAMES);
                         return 'running';
                     },
                 },
@@ -756,6 +770,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const table = bound.compute(COLLISION_TABLE.id);
         const pairs = bound.compute(COLLISION_PAIRS_GRID.id);
         const pairArgs = bound.compute(COLLISION_PAIRS_ARGS.id);
+        const pairMargin = bound.compute(COLLISION_PAIRS_MARGIN.id);
         const indexParams = this.indexParams;
         // A passagem da grade ao índice: só na grade, com o programa pronto.
         const packed = bound.pipelines.get(COLLISION_INDEX_PACK.id);
@@ -769,8 +784,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         };
         const swept = this.structure === 'sweep';
         const sweepKeys = swept ? ready(COLLISION_SWEEP_KEYS.id) : undefined;
-        const sweepMargin = sweepKeys === undefined ? undefined : ready(COLLISION_PAIRS_MARGIN.id);
-        const sweepPairs = sweepMargin === undefined ? undefined : ready(COLLISION_PAIRS_SWEEP.id);
+        const sweepPairs = sweepKeys === undefined ? undefined : ready(COLLISION_PAIRS_SWEEP.id);
         const treed = this.structure === 'tree';
         const treeBoxes =
             treed && ready(COLLISION_PAIRS_TREE.id) !== undefined
@@ -847,18 +861,17 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 if (boxCount + sphereCount > 0) {
                     frame.clear(this.pairCounts);
                     frame.compute('LCPFlow.pairs', (pass) => {
-                        if (sweepPairs !== undefined && sweepMargin !== undefined) {
-                            pass.bind.setPipeline(sweepMargin.spec);
-                            sweepMargin.bindTo(pass.bind);
-                            pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
-                            pass.bind.setPipeline(sweepPairs.spec);
-                            sweepPairs.bindTo(pass.bind);
-                        } else if (treePairs !== undefined) {
+                        if (treePairs !== undefined) {
                             pass.bind.setPipeline(treePairs.spec);
                             treePairs.bindTo(pass.bind);
                         } else {
-                            pass.bind.setPipeline(pairs.spec);
-                            pairs.bindTo(pass.bind);
+                            // A maior margem de movimento do subpasso, antes dos pares pelo índice ou pela varredura.
+                            pass.bind.setPipeline(pairMargin.spec);
+                            pairMargin.bindTo(pass.bind);
+                            pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
+                            const by = sweepPairs ?? pairs;
+                            pass.bind.setPipeline(by.spec);
+                            by.bindTo(pass.bind);
                         }
                         pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
                         pass.bind.setPipeline(pairArgs.spec);
@@ -1157,16 +1170,24 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const collision = ctx.bound.slots.collision;
         const scene = collision.resource as CollisionScene;
         const target = collision.bufferOf('index') as StorageBufferSpec | undefined;
+        const structure = scene.pairStructure;
         if (
             target !== undefined
             && (target !== this.indexTarget
                 || scene.revision !== this.indexRevision
-                || steps !== this.indexSteps)
+                || steps !== this.indexSteps
+                || structure !== this.structure)
         ) {
             this.indexTarget = target;
             this.indexRevision = scene.revision;
             this.indexSteps = steps;
-            const regrid = this.index.prepare(scene.indexLayout, target, steps);
+            // A grade só é montada aqui se os pares saem dela.
+            const regrid = this.index.prepare(
+                scene.indexLayout,
+                target,
+                steps,
+                structure === 'grid',
+            );
             this.indexParams = [this.index.offset()];
             if (this.index.gridded && (regrid || !this.packPrepared)) {
                 ctx.bind(this.index.gridSources());
@@ -1176,13 +1197,12 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         }
         if (this.ensurePairs(bodyCount)) ctx.bind(this.broadphaseSources());
         // A estrutura dos pares que a cena de colisão escolheu: as peças dela preparadas quando entra em vigor.
-        this.structure = scene.pairStructure;
+        this.structure = structure;
         if (this.structure === 'sweep') {
             if (this.sweep.prepare(scene.indexLayout.shapes, steps) || !this.sweepPrepared)
                 ctx.bind(this.sweep.sources());
             if (!this.sweepPrepared) {
                 ctx.prepare(COLLISION_SWEEP_KEYS);
-                ctx.prepare(COLLISION_PAIRS_MARGIN);
                 ctx.prepare(COLLISION_PAIRS_SWEEP);
                 this.sweepPrepared = true;
             }
