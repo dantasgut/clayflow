@@ -1,0 +1,294 @@
+# Tasks: A colisão única dos solvers
+
+**Input**: Design documents from `/specs/046-colisoes/`
+
+**Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/fase-de-contato.md, quickstart.md
+
+**Tests**: pedidos pela spec (SC-001 a SC-007): testes de unidade das formas, do casco, da tabela de classes de par e
+da composição dos módulos; smokes novos `shapePairs`, `stacking`, `fastBodies`, `broadphase`; os smokes de física
+existentes com as mesmas referências (ou regravados com a diferença explicada).
+
+**Organização**: nas 9 fases do plano (A a I). Cada fase fecha com um ponto de controle: registro no ramo, entrada
+datada em `checkpoints.md`, envio do ramo.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: pode rodar em paralelo (arquivos diferentes, sem dependência de tarefa aberta)
+- **[Story]**: a história da spec (US1…US6)
+- **[GPU]**: precisa de smoke de navegador; um por vez, sem cabeça, avisando antes
+
+## Phase 1: Setup (a referência)
+
+- [ ] T001 Criar `specs/046-colisoes/baseline.md`: o inventário de partida (as instâncias de `ColliderSet`, as três
+      grades e onde cada uma é montada, os laços sem orçamento com arquivo e linha) — é a conta que a SC-001 fecha
+- [ ] T002 [GPU] Rodar os smokes de física da partida (`contactSet`, `rigidContacts`, `rigidShapes`, `coupling`,
+      `joints`, `meshCollider`, `spatialQueries`, `fluidBehavior`, `trajectories`) e registrar em `baseline.md` o
+      resultado e o tempo de GPU por estágio de física
+- [ ] T003 Ponto de controle da fase 1 em `specs/046-colisoes/checkpoints.md`; registro e envio
+
+---
+
+## Phase 2: Fase A — o recurso único de colisão (US1, Priority: P1)
+
+**Goal**: os dados derivados dos colisores existem uma vez; os dez estágios leem por slot; o rígido usa o módulo comum
+de formas.
+
+**Independent Test**: os smokes de física com as mesmas referências; a busca por `ColliderSet` no código não acha
+nada; uma cópia dos derivados na memória da GPU.
+
+- [ ] T004 [US1] Criar o Resource singleton `CollisionScene` em `src/elements/physics/collision/CollisionScene.ts`
+      com os descritores `owners`, `surfaces`, `large`, `counts` (o que `ColliderSet.ts` monta hoje), no molde de
+      `LightViewAtlas` e `RayScene`
+- [ ] T005 [US1] Criar `CollisionSceneFlow` em `src/elements/physics/collision/CollisionSceneFlow.ts`: mantém os
+      derivados por evento (a lógica de `syncColliders` que hoje está copiada nos estágios); entra em
+      `src/elements/physics/flows/defaultFlows.ts` antes dos solvers, com a ordem declarada
+- [ ] T006 [US1] Em `src/elements/physics/colliders/colliderResources.ts`: os derivados passam de `'private'` a
+      `{ slot: 'collision', descriptor }`; os registros passam a um resolvedor nomeado que entrega o pool ou, na cena
+      sem aquele pool, o buffer mínimo guardado uma vez no `CollisionScene` (os buffers de reserva deixam de existir
+      por estágio)
+- [ ] T007 [P] [US1] `SPHFlow.ts` e `PBFFlow.ts`: declarar `slot.singleton(CollisionScene.schema)`; remover a
+      instância de `ColliderSet` e as ligações à mão
+- [ ] T008 [P] [US1] `FEMFlow.ts` e `XPBDFlow.ts`: o mesmo
+- [ ] T009 [P] [US1] `MPMFlow.ts` (as duas instâncias, fluido e sólido): o mesmo
+- [ ] T010 [P] [US1] `src/elements/particles/DiffuseFlow.ts` e `EmitterFlow.ts`: o mesmo
+- [ ] T011 [P] [US1] `src/elements/fields/FluidFieldFlow.ts` e `src/elements/physics/queries/SpatialQueryFlow.ts`:
+      o mesmo
+- [ ] T012 [US1] `LCPFlow.ts` e `src/elements/physics/shaders/lcp.ts`: o rígido lê `CollisionScene` e usa as funções
+      de pose e de forma de `gpu/wgsl/math/collider_set.wgsl`; saem as funções e os recursos próprios de
+      `rb_narrowphase.wgsl`
+- [ ] T013 [US1] Remover `src/elements/physics/colliders/ColliderSet.ts` e a exportação em `colliders/index.ts`;
+      ajustar `src/elements/gpu/shaders/math.ts`, `constants.ts` e `src/__smokes__/shaderLibrary.ts`
+- [ ] T014 [US1] Testes de unidade: `ColliderSet.test.ts` vira `CollisionScene.test.ts` (os derivados por evento, a
+      realocação, um Resource por cena); `LCPFlow.owners.test.ts` e os testes de contrato dos estágios ajustados
+- [ ] T015 [GPU] [US1] Os smokes de T002, um por vez, com as mesmas referências; diferença só se explicada
+- [ ] T016 Ponto de controle da fase A em `checkpoints.md` (com a contagem de cópias antes e depois); registro e envio
+
+---
+
+## Phase 3: Fase B — uma grade de pontos (US1, Priority: P1)
+
+**Goal**: `SpatialHashGrid` é a única implementação de grade; a ordenação na célula e a lista de vizinhos são opções
+dela.
+
+**Independent Test**: SPH, PBF, secundárias, campo e contato entre partículas com as mesmas trajetórias; o custo da
+busca de vizinhos não sobe.
+
+- [ ] T017 [US1] `src/elements/gpu/compute/SpatialHashGrid.ts` e `compute/wgsl/spatial_hash.wgsl`: a função da célula
+      como ponto de extensão (tabela periódica ou espalhamento); os estágios opcionais de ordenação dentro da célula e
+      de lista de vizinhos (o que hoje são `ns_sort_cells.wgsl` e `ns_find.wgsl`), os dois com teto e contador de
+      estouro
+- [ ] T018 [US1] `src/elements/gpu/NeighborSearchPipeline.ts` vira configuração de `SpatialHashGrid`; os programas
+      `ns_*.wgsl` que ficarem duplicados saem
+- [ ] T019 [US1] A grade de um pool publicada pelo solver dono como recurso lido por slot (`SPHFlow.ts`,
+      `PBFFlow.ts`)
+- [ ] T020 [US1] Medir o alcance das secundárias e do campo dos fluidos contra a célula do solver; onde couber,
+      `DiffuseFlow.ts` e `FluidFieldFlow.ts` leem a grade publicada em vez de montar outra. Critério: alcance ≤ célula
+      → reusa; senão mantém a própria, pela mesma implementação
+- [ ] T021 [US1] `src/elements/physics/coupling/ParticleContactFlow.ts` e `particle_contact.wgsl`: sai a lista
+      ligada; entra `SpatialHashGrid` com a ordem determinística
+- [ ] T022 [US1] Testes de unidade de `SpatialHashGrid` (as duas funções de célula, a ordenação, os tetos) em
+      `src/elements/gpu/compute/__tests__/`; `ParticleContact.test.ts` ajustado
+- [ ] T023 [GPU] [US1] Smokes `fluidBehavior`, `trajectories`, `coupling`, `fluidField`, `particles`; medir o custo da
+      ordenação por célula como opção e registrar
+- [ ] T024 Ponto de controle da fase B; registro e envio
+
+---
+
+## Phase 4: Fase C — tabela de formas e fase larga (US4, Priority: P2)
+
+**Goal**: as formas numa estrutura consultada por pares e por pontos; partículas e consultas param de percorrer todos
+os colisores.
+
+**Independent Test**: smoke `broadphase` — as três estruturas dão os mesmos pares; o tempo por etapa publicado.
+
+- [ ] T025 [US4] O esquema `CollisionShape` (caixa com o movimento do passo, tipo, slot, dono, camada, máscara) em
+      `src/elements/physics/collision/schemas.ts`; o programa `collision_table.wgsl` em `gpu/wgsl/kernels/`, rodado
+      pelo `CollisionSceneFlow` a cada passo
+- [ ] T026 [US4] A grade hierárquica das formas (níveis por potência de dois, via `SpatialHashGrid`):
+      `collision_pairs_grid.wgsl`; os pares candidatos com teto e contador de estouro
+- [ ] T027 [US4] A consulta por ponto em `gpu/wgsl/math/collision_near.wgsl`: `collision_near_begin`,
+      `collision_near_next` (orçamento por consulta), conforme o contrato
+- [ ] T028 [P] [US4] Varredura e poda num eixo: ordenação por `RadixSort` no eixo de maior variância,
+      `collision_pairs_sweep.wgsl`
+- [ ] T029 [US4] O construtor de árvore: conferir se `gpu/wgsl/raytrace/ray_lbvh.wgsl` roda com outros recursos por
+      slot; se sim, usar o mesmo programa; se não, extrair a parte comum para `src/elements/gpu/compute/` e a cena de
+      raios passa a usá-la. Nunca um segundo construtor
+- [ ] T030 [US4] A árvore das formas (paradas: reconstruída por evento) e os pares por ela:
+      `collision_pairs_tree.wgsl`
+- [ ] T031 [US4] As estatísticas na GPU (contagem, razão de tamanhos, variância por eixo, pares por forma, estouros),
+      lidas a cada N quadros; a escolha da estrutura no `CollisionSceneFlow` com histerese
+- [ ] T032 [US4] `collider_set.wgsl` e os solvers de partículas: o laço sobre `collider_set_count()` vira a consulta
+      por ponto (SPH, PBF, MPM, FEM, XPBD, emissor, secundárias)
+- [ ] T033 [US4] `LCPFlow.ts`: sai `rb_broadphase.wgsl` com a lista de "grandes"; o rígido lê os pares do
+      `CollisionScene`
+- [ ] T034 [US4] Smoke novo `src/__smokes__/broadphase.ts` pelo caminho de autoria: cena compacta, cena alongada,
+      tamanhos mistos (1 mm a 100 m); compara os pares das três estruturas
+- [ ] T035 [GPU] [US4] Rodar `broadphase` e os smokes de física; medir os limiares da escolha e o custo da árvore por
+      quadro contra a grade; gravar os limiares medidos em `research.md` (R4)
+- [ ] T036 Ponto de controle da fase C; registro e envio
+
+---
+
+## Phase 5: Fase D — formas novas e fase estreita (US2, Priority: P1)
+
+**Goal**: toda forma colide com a sua geometria exata; `Contact` só com geometria.
+
+**Independent Test**: smoke `shapePairs` — a matriz de pares de forma contra a referência na mesma representação.
+
+- [ ] T037 [P] [US2] `CapsuleCollider.ts`, `CylinderCollider.ts`, `ConeCollider.ts` em
+      `src/elements/physics/colliders/`, no molde de `BoxCollider.ts` (pool por tipo, dono, raio de arredondamento)
+- [ ] T038 [P] [US2] `ConvexCollider.ts`: o casco calculado na criação (vértices, planos das faces, arestas) e a
+      arena de cascos nos descritores do `CollisionScene`; teste de unidade do casco contra referência em 64 bits
+- [ ] T039 [P] [US2] `CompoundCollider.ts`: formas filhas com pose local; entram na tabela de formas como formas do
+      mesmo dono
+- [ ] T040 [US2] `gpu/wgsl/math/collision_shapes.wgsl`: distância e função de suporte por forma; `collider_set.wgsl`
+      passa a usá-lo
+- [ ] T041 [US2] `src/elements/physics/bodies/RigidBody.ts` e `schemas/LCPSchema.ts`: `body_shape` deixa de carregar
+      geometria; o corpo aponta para a sua faixa de formas
+- [ ] T042 [US2] O registro `Contact` (ponto, normal, profundidade, participantes, feição) separado da linha do solve
+      em `src/elements/physics/shaders/lcp.ts`; `rb_build_lcp.wgsl` e `rb_solve_lcp.wgsl` leem os dois pelo mesmo
+      índice
+- [ ] T043 [US2] A separação dos pares por classe (`Compaction` por classe, disparo indireto) e a tabela de classes de
+      par; teste de unidade da tabela
+- [ ] T044 [P] [US2] `collision_narrow_analytic.wgsl`: esfera, cápsula e plano entre si
+- [ ] T045 [P] [US2] `gpu/wgsl/math/sat.wgsl` e `collision_narrow_sat.wgsl`: normais das faces e arestas contra
+      arestas, a feição vencedora, a face recortada (até 4 pontos)
+- [ ] T046 [P] [US2] `gpu/wgsl/math/gjk.wgsl` e `collision_narrow_gjk.wgsl`: GJK e EPA com orçamento fixo e politopo
+      de tamanho fixo
+- [ ] T047 [P] [US2] `collision_narrow_sdf.wgsl`: os pontos de amostra do convexo no campo de distância (o teste de
+      hoje, generalizado)
+- [ ] T048 [US2] `collision_contact_at` (partícula contra qualquer forma, distância exata) em
+      `gpu/wgsl/math/collision_near.wgsl`
+- [ ] T049 [US2] Testes de unidade das formas e dos testes de par contra referência em 64 bits na mesma representação
+      (`src/elements/physics/__tests__/collisionShapes.test.ts`, `collisionPairs.test.ts`)
+- [ ] T050 [US2] Smoke novo `src/__smokes__/shapePairs.ts` pelo caminho de autoria: a matriz de pares em repouso e em
+      queda
+- [ ] T051 [GPU] [US2] Rodar `shapePairs`, `rigidShapes`, `rigidContacts`, `contactSet`; medir o SAT de cascos com
+      muitas faces contra o GJK com pontos por perturbação e registrar a escolha em `research.md` (R6)
+- [ ] T052 Ponto de controle da fase D; registro e envio
+
+---
+
+## Phase 6: Fase E — os estabilizadores (US5, Priority: P2)
+
+**Depende de**: 045 fases A e B (o material por corpo: atrito e restituição combinados dos dois lados).
+
+**Goal**: pilhas, repouso e atrito estáveis, sem energia criada.
+
+**Independent Test**: smoke `stacking` — pilha de 20, rampa, duas pilhas; a energia não cresce.
+
+- [ ] T053 [US5] A correção de penetração por impulso separado em `rb_solve_lcp.wgsl` e `rb_lcp_commit.wgsl`; saem
+      `lcp_bias` e a correção de posição a 0,1
+- [ ] T054 [GPU] [US5] Medir a alternativa do contato mole por subpasso contra o impulso separado (pilha em repouso:
+      energia e afundamento); fica o que passar na SC-004 com menor custo; registrar em `research.md` (R10)
+- [ ] T055 [US5] A ordem por cores: o `GraphColorer` sobre o grafo de contatos, juntas e molas; o solve cor a cor; o
+      que passa do teto de cores segue pela divisão de massa
+- [ ] T056 [US5] `rb_joints_main.wgsl` e `rb_springs_main.wgsl` deixam o fio único e entram no mesmo grafo colorido
+- [ ] T057 [GPU] [US5] Medir colorir por subpasso contra colorir por passo e reusar; fixar o teto de cores;
+      registrar em `research.md` (R11)
+- [ ] T058 [US5] As ilhas: `island_label.wgsl` (propagação do menor rótulo com salto de ponteiro, rodadas com
+      orçamento); sono e despertar da ilha inteira; o contato com corpo acordado acorda a ilha (corrige
+      `rb_solve_lcp.wgsl:194`); o estado pelo canal temporal
+- [ ] T059 [US5] O contato persistente pelo canal temporal: a chave (par, feição), os impulsos e as âncoras nos dois
+      referenciais (`contact_persist.wgsl`); a tabela de partida a quente de hoje migra; a sondagem com teto
+- [ ] T060 [US5] As âncoras de atrito (`contact_anchor.wgsl`); o atrito e a restituição lidos dos dois corpos pela
+      regra de combinação da 045
+- [ ] T061 [US5] O estado do contato da partícula (forma tocada, âncora, impulso) num pool no slot da partícula; os
+      solvers de partículas ganham atrito estático contra sólido
+- [ ] T062 [US5] O amortecimento aplicado uma vez (sai a aplicação dupla em `rb_predict.wgsl` e `rb_lcp_commit.wgsl`;
+      a 045 fase B fecha o mesmo ponto — fazer uma vez só)
+- [ ] T063 [US5] Smoke novo `src/__smokes__/stacking.ts`: pilha de 20 caixas, corpo em rampa no limite do atrito, duas
+      pilhas que se tocam, corpo dormindo atingido por outro; a série de energia
+- [ ] T064 [GPU] [US5] Rodar `stacking`, `joints`, `energy`, `rigidContacts`, `coupling`; regravar as referências só
+      com a diferença explicada pela troca do estabilizador
+- [ ] T065 Ponto de controle da fase E; registro e envio
+
+---
+
+## Phase 7: Fase F — contato contínuo (US3, Priority: P2)
+
+**Goal**: nada atravessa por ser rápido ou fino.
+
+**Independent Test**: smoke `fastBodies`.
+
+- [ ] T066 [US3] O corpo rápido (anda mais que a sua menor medida no passo): avanço conservador pela distância do GJK
+      até o tempo de impacto, com orçamento; o passo do corpo cortado ali
+- [ ] T067 [US3] `collision_sweep` no módulo comum, sobre as formas da fase larga com a caixa do movimento; substitui
+      `collider_set_sweep`
+- [ ] T068 [US3] SPH, MPM, FEM, XPBD, emissor e secundárias adotam `collision_sweep` (hoje só o PBF varre)
+- [ ] T069 [US3] Smoke novo `src/__smokes__/fastBodies.ts`: projétil contra parede fina, partículas rápidas contra
+      placa, corpo girando rápido
+- [ ] T070 [GPU] [US3] Rodar `fastBodies` e os smokes de fluido
+- [ ] T071 Ponto de controle da fase F; registro e envio
+
+---
+
+## Phase 8: Fase G — malhas, corpo mole e tecido (US2, Priority: P1)
+
+**Goal**: malha por triângulos sem tranco nas arestas internas; corpo mole e tecido que não se atravessam.
+
+**Independent Test**: caso `deslizar` do `meshCollider`; caso de tecido dobrado sobre si.
+
+- [ ] T072 [US2] `MeshCollider.ts`: a opção de teste por triângulos (parado) com árvore própria montada na GPU na
+      criação, pelo construtor de T029
+- [ ] T073 [US2] `collision_narrow_mesh.wgsl`: árvore → triângulos na caixa do convexo (com orçamento) → convexo
+      contra triângulo; a normal dos vizinhos nas arestas internas
+- [ ] T074 [US2] Partícula contra malha: o triângulo mais próximo pela árvore em `collision_contact_at`
+- [ ] T075 [US2] Vértice contra triângulo e aresta contra aresta para corpo mole e tecido, pela grade de pontos
+      (`XPBDFlow.ts`, `FEMFlow.ts`); o autocontato
+- [ ] T076 [US2] Corpo côncavo em movimento: o campo assado e os pontos de superfície do corpo; ou a composição
+      declarada
+- [ ] T077 [GPU] [US2] `meshCollider` com os casos novos (`deslizar`, `triangulos`); `softSurface` com o autocontato
+- [ ] T078 Ponto de controle da fase G; registro e envio
+
+---
+
+## Phase 9: Fase H — consultas, filtros e orçamentos (US6, Priority: P3)
+
+**Goal**: as consultas pelos mesmos colisores e pela mesma estrutura; nenhum laço sem teto.
+
+**Independent Test**: `spatialQueries` com as formas novas; a busca dos laços de `baseline.md` não acha nenhum sem
+teto.
+
+- [ ] T079 [US6] `SpatialQueryFlow.ts`, `RayQuery.ts` e `queries/shaders.ts`: o raio e a forma varrida atravessam a
+      árvore das formas com teste exato por forma; saem os passos de distância por todos os colisores
+- [ ] T080 [US6] `CharacterController.ts`: a consulta "formas perto do ponto"
+- [ ] T081 [US6] `layer` e `mask` em todos os colisores (`Collider.ts`) e na tabela de formas; o teste na fase larga;
+      a exceção por par das juntas
+- [ ] T082 [US6] Teto e contador de estouro nos laços que restarem da lista de `baseline.md`; o aviso lido como os
+      outros contadores
+- [ ] T083 [US6] `SpatialQueries.test.ts` com as formas novas e os filtros
+- [ ] T084 [GPU] [US6] `spatialQueries`
+- [ ] T085 Ponto de controle da fase H; registro e envio
+
+---
+
+## Phase 10: Fase I — fechamento
+
+- [ ] T086 [P] Reescrever `clay-engine-doc/docs/guides/colisoes.md` para o que existe; a fase de contato em
+      `physics_flows.md`
+- [ ] T087 O inventário de fechamento em `baseline.md` (SC-001): uma cópia dos derivados, uma grade, nenhum caminho
+      próprio de colisores, nenhum laço sem teto
+- [ ] T088 [GPU] A medida de fechamento: o custo da colisão nas cenas existentes contra a partida; 10 mil corpos
+      rígidos dentro do quadro de 60 Hz
+- [ ] T089 Atualizar `specs/PENDENCIAS.md` e `specs/ROADMAP.md`
+- [ ] T090 Os portões: `npm run lint`, `npm run format:check`, `npm run check:circular`, `npm run check:dead`,
+      `npx tsc --noEmit`, `npm run test:coverage`, `npm run doc:coverage`, `npm run build:lib`
+- [ ] T091 [GPU] A bateria dos smokes de física, um por vez
+- [ ] T092 Ponto de controle final; confirmar com o usuário antes do pedido de integração
+
+---
+
+## Dependências
+
+- Fase A antes de tudo, nesta spec e nas irmãs (045 e 047).
+- Fase B: só depende da A. A 047 fase A espera por ela.
+- Fase C antes da D (os pares) e da H (a árvore).
+- Fase D antes da E, da F e da G. A 045 fase C espera por ela.
+- Fase E espera a 045 fases A e B (o material por corpo).
+- T029 (o construtor de árvore) antes de T030, T072 e T079.
+
+## Estratégia
+
+Entrega inteira, fase a fase na ordem das dependências. Nenhuma fase fica parcial: cada uma fecha com os testes, os
+smokes do que mudou e o ponto de controle.

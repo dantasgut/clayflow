@@ -1,0 +1,475 @@
+# Tasks: As partículas num molde só
+
+**Input**: Design documents from `/specs/047-particulas/`
+
+**Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/particulas.md, quickstart.md
+
+**Tests**: pedidos pela spec (SC-001 a SC-009): testes de unidade do anel, das formas de emissão, das forças entre
+pares e das funções do hidrogênio contra a referência em 64 bits na mesma representação, e da composição dos pontos de
+extensão novos; smokes novos `particleEffects`, `particleVolume`, `smoke`, `embers`, `molecules` e `orbitals`; os
+smokes existentes (`particles`, `fluidBehavior`, `coupling`, `energy`) com as mesmas referências, ou regravadas com a
+diferença explicada.
+
+**Organização**: nas 10 fases do plano (A a J), na ordem do plano. Cada fase fecha com os testes de unidade do que
+mudou, o smoke do caso que mudou e um ponto de controle: registro no ramo, entrada datada em `checkpoints.md`, envio do
+ramo.
+
+**Regras que valem em toda tarefa**: nada calculado na CPU por quadro; sem helpers; sem `core.create` em Flow; estado
+entre quadros só pelo canal temporal (`src/scene/systems/TemporalChannel.ts`); todo laço na GPU com orçamento total;
+cada solver no seu Flow; reusar pools, slots, recursos de trabalho, `RadixSort`, `Compaction`, `PrefixSum` e
+`GraphColorer` (`src/elements/gpu/compute/`), nunca estrutura paralela. As nuvens ficam no módulo volumétrico (spec
+041), fora desta spec. As medidas são pelo tempo por estágio nos smokes; nenhuma tarefa pede bench.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: pode rodar em paralelo (arquivos diferentes, sem dependência de tarefa aberta)
+- **[Story]**: a história da spec (US1…US7)
+- **[GPU]**: precisa de smoke de navegador; um por vez, sem cabeça, avisando antes
+
+## Phase 1: Fase A — o molde (US1, P1)
+
+**Goal**: todo sistema de partículas é um corpo de partículas em pool com vida na GPU e anel com política declarada; o
+emissor e as secundárias do fluido passam para o molde com o mesmo resultado.
+
+**Independent Test**: os smokes `particles` e `fluidBehavior` com as mesmas referências.
+
+**Depende de**: fase A da 045 (registro por corpo, índice do corpo na partícula) e fase B da 046 (a grade única de
+pontos) integradas no `develop`.
+
+- [ ] T001 Criar o ramo `feature/047-particulas` a partir do `develop`; conferir que a fase A da 045 e a fase B da 046
+      estão lá; criar `specs/047-particulas/checkpoints.md` e `specs/047-particulas/baseline.md` (o método das medidas:
+      tempo por estágio nos smokes, como fração do quadro de 60 Hz)
+- [ ] T002 [GPU] Rodar `particles`, `fluidBehavior`, `coupling` e `energy` na partida, um por vez; registrar em
+      `baseline.md` o resultado e o tempo dos estágios `EmitterFlow`, `DiffuseFlow`, `SPHFlow` e `PBFFlow`
+- [ ] T003 [US1] O esquema `ParticleLife` (idade, duração, semente, marcas viva e retirada) em
+      `src/elements/particles/ParticleLife.ts`, como pool paralelo no slot da partícula, no molde de
+      `src/elements/physics/bodies/schemas/fluidWork.ts`
+- [ ] T004 [US1] O teste de vida compõe a marca da faixa (CPU) com a marca da GPU em
+      `src/elements/gpu/compute/wgsl/pool_live.wgsl` (registro em `src/elements/gpu/compute/shaders.ts`); os programas
+      que já chamam `pool_live` em `src/elements/gpu/wgsl/kernels/` recebem o pool de vida pelo slot
+- [ ] T005 [US1] `ParticleSystem` em `src/elements/particles/ParticleSystem.ts`: um Resource que declara capacidade,
+      política do anel (`whenFull: 'oldest' | 'wait'`), colisão e desenho, e reserva a faixa como
+      `src/elements/physics/bodies/ParticleBody.ts` faz. O estado do anel (cabeça, emitidas, não nascidas) fica no
+      registro do corpo — **depende do registro por corpo da 045 (fase A)**
+- [ ] T006 [US1] `ParticleSource` em `src/elements/particles/ParticleSource.ts` (alvo, taxa, forma, vida, função
+      `emit`); `src/elements/particles/ParticleEmitter.ts` e `ComputeParticleEmitter.ts` ficam como nomes aceitos de
+      `ParticleSource` com sistema implícito; `src/elements/particles/index.ts` e
+      `src/elements/extension/EmitFunction.ts` ajustados
+- [ ] T007 [US1] O anel com política declarada em `src/elements/gpu/wgsl/kernels/emit_clock.wgsl` e `emit_spawn.wgsl`:
+      `'oldest'` substitui a mais velha e conta; `'wait'` não nasce e conta o que não nasceu; nada é sobrescrito em
+      silêncio. A conta do anel em ponto fixo tem referência em `src/elements/particles/reference/ring.ts`
+- [ ] T008 [US1] `ComputeParticle` passa a esquema de corpo de partículas em pool (`src/elements/particles/EmitterSchemas.ts`);
+      `src/elements/particles/EmitterFlow.ts` deixa o buffer da entidade e lê os pools por slot (partículas, vida,
+      registro do corpo); `emit_frame.wgsl`, `emit_update.wgsl`, `emit_collide.wgsl` e `emit_fn_ready.wgsl` ajustados;
+      registro em `src/elements/particles/shaders.ts`
+- [ ] T009 [US1] `DiffuseParticle` passa a esquema em pool (`src/elements/particles/DiffuseSchemas.ts`,
+      `DiffuseParticles.ts`); `src/elements/particles/DiffuseFlow.ts` vira uma fonte ("nasce do fluido pelos
+      potenciais") sobre o molde, lê só o corpo de origem (não o pool inteiro) e aplica os campos de força
+      (`field_accel_ready.wgsl`); programas em `src/elements/gpu/wgsl/diffuse/` (`diffuse_spawn`, `diffuse_update`,
+      `diffuse_collide`, `diffuse_common`) e registro em `src/elements/physics/shaders/diffuse.ts`
+- [ ] T010 [US1] As secundárias leem a grade de vizinhos do solver do fluido em vez de montar a delas
+      (`src/elements/gpu/NeighborSearchGrid.ts` sai do `DiffuseFlow`) — **depende da grade única de pontos da 046
+      (fase B)**
+- [ ] T011 [US1] A convenção de retirada dos fluidos (`FLUID_RETIRED_Y`) vira a marca de `ParticleLife`:
+      `src/elements/gpu/wgsl/fields/field_revive.wgsl`, `field_drops.wgsl`, `field_film_absorb.wgsl` e os demais
+      leitores achados por busca de `FLUID_RETIRED_Y` nos programas do SPH, do PBF e do MPM
+- [ ] T012 [US1] A partícula morta não é desenhada: `src/elements/gpu/wgsl/point_sprite.wgsl`, `particle_sprite.wgsl`,
+      `src/elements/gpu/wgsl/diffuse/diffuse_sprite.wgsl` e `src/presentation/flows/particle_cull.wgsl` leem a marca
+- [ ] T013 [GPU] Medida (R2): o custo da marca a mais no teste de vida, pelo tempo dos estágios `SPHFlow` e `PBFFlow`
+      no `fluidBehavior` contra a `baseline.md`. Critério: até 2% do tempo do estágio, fica o pool paralelo; acima, a
+      marca vai para a palavra que o teste já lê. Registrar em `baseline.md`
+- [ ] T014 [GPU] Medida (R2): o disparo sobre a faixa inteira contra o disparo sobre a lista compactada de vivos
+      (`src/elements/gpu/compute/Compaction.ts`), com ocupação de 10%, 50% e 100%, num caso do `particles`. Critério:
+      a compactação entra se o tempo do estágio mais o da compactação for menor que o do disparo inteiro com 50% de
+      ocupação; senão o disparo fica sobre a faixa. Registrar em `baseline.md`
+- [ ] T015 [P] [US1] Testes de unidade: `src/elements/particles/__tests__/ParticleSystem.test.ts`,
+      `ParticleSource.test.ts` (inclui os nomes aceitos), `ParticleLife.test.ts`, `ring.test.ts` (as duas políticas e
+      os contadores contra a referência); `DiffuseParticles.test.ts`,
+      `src/elements/physics/__tests__/defaultFlows.test.ts` e `src/presentation/flows/__tests__/cpuPerFrame.test.ts`
+      ajustados
+- [ ] T016 [GPU] [US1] Smokes `particles` e `fluidBehavior` com as mesmas referências; `fluidField` pelo caso da
+      retirada (T011); regravar só com a diferença explicada e relatada
+- [ ] T017 Ponto de controle da fase A em `specs/047-particulas/checkpoints.md`; registro e envio
+
+---
+
+## Phase 2: Fase B — atributos, evolução, fontes novas e colisão com efeito (US1, US2, P1)
+
+**Goal**: atributos do autor por partícula; o ponto de extensão `particle_update`; fontes de caixa, malha, partícula,
+evento de colisão e rajada; a fonte que emite num fluido; colisão com quique, grude, morte e evento.
+
+**Independent Test**: o smoke `particleEffects` (parte 1) e o caso da torneira.
+
+**Depende de**: fase C da 046 (partículas sem percorrer todos os colisores) para o caso de 1 milhão; fase C da 045
+(restituição e atrito do material valendo em todo solver); fase E da 046 (contato persistente de partículas) para o
+grude.
+
+- [ ] T018 [US1] Atributos do autor: o esquema declarado em `ParticleSystem` vira um pool paralelo no slot da partícula
+      (`src/elements/particles/ParticleAttributes.ts`), com o leitor `ParticleView` gerado como os registros de
+      parâmetros dos pontos de extensão; prontos: cor, tamanho, rotação, temperatura, carga, espécie
+- [ ] T019 [US1] O ponto de extensão `particle_update` (`fn particle_update_fn(p: ParticleView, data: $P) ->
+  ParticleChange`): `src/elements/particles/UpdateFunction.ts` no molde de `src/elements/extension/EmitFunction.ts`;
+      `src/elements/gpu/wgsl/kernels/particle_update_point_types.wgsl` e `particle_update_fn_ready.wgsl`; chamado em
+      `emit_update.wgsl`
+- [ ] T020 [US1] A função `emit` e os campos de força leem e escrevem os atributos do autor
+      (`emit_point_types.wgsl`, `emit_spawn.wgsl`, `field_point_types.wgsl`); a cor devolvida pelo `emit` passa a ser
+      gravada no atributo de cor
+- [ ] T021 [US2] A morte por idade, por sair de uma região e por condição do autor, pelas marcas de `ParticleLife` e
+      pelo `ParticleChange` (`emit_update.wgsl`); a partícula que sai do domínio de um fluido é retirada ou passa a
+      outro sistema, declarado em `ParticleSystem`
+- [ ] T022 [P] [US2] `BoxEmitterShape` em `src/elements/particles/shapes/BoxEmitterShape.ts`, no molde de
+      `EmitterShape.ts`
+- [ ] T023 [P] [US2] `MeshEmitterShape` em `src/elements/particles/shapes/MeshEmitterShape.ts`: triângulo sorteado por
+      área; a tabela acumulada é calculada na GPU com `src/elements/gpu/compute/PrefixSum.ts` na criação e quando a
+      malha muda, nunca por quadro
+- [ ] T024 [P] [US2] `ParticleEmitterShape` (subemissor) em `src/elements/particles/shapes/ParticleEmitterShape.ts`: a
+      fonte lê o pool de origem pelo slot
+- [ ] T025 [US2] Os pedidos de nascimento por evento de colisão: um recurso de trabalho do estágio (posição, velocidade,
+      origem) com alocação por `src/elements/gpu/compute/wgsl/atomic_alloc.wgsl`, tamanho fixo e contador dos pedidos
+      perdidos; `EventEmitterShape` em `src/elements/particles/shapes/EventEmitterShape.ts` os consome no passo
+      seguinte
+- [ ] T026 [US2] A rajada (uma quantidade num instante) pelo mesmo relógio do anel (`emit_clock.wgsl`,
+      `ParticleSource.ts`)
+- [ ] T027 [US1] A fonte que emite em qualquer corpo de partículas (a torneira): `emit_spawn.wgsl` grava os atributos
+      do solver do pool do alvo (SPH, PBF, MPM; `src/elements/physics/bodies/schemas/`), e a partícula nascida entra
+      na vizinhança do fluido no mesmo passo — **depende do índice do corpo na partícula e do material por corpo da
+      045 (fase A)**
+- [ ] T028 [US2] A colisão com efeito em `emit_collide.wgsl`: a constante `EMIT_RESTITUTION` sai; a geometria vem do
+      recurso único de colisão — **depende da 046 (fases A e C)**; a restituição e o atrito vêm do material do corpo
+      — **depende da 045 (fases A e C)**; comportamento por sistema: quicar, morrer, gerar evento (T025)
+- [ ] T029 [US2] O grude: a partícula fica presa ao dono pelo contato persistente — **depende da persistência de
+      contato para partículas da 046 (fase E)**
+- [ ] T030 [US1] As secundárias do fluido com a evolução por tipo (espuma, borrifo, bolha) escrita como funções
+      `particle_update` prontas (`src/elements/gpu/wgsl/diffuse/diffuse_update.wgsl`, `src/elements/particles/DiffuseParticles.ts`)
+- [ ] T031 [P] Testes de unidade: `src/elements/particles/shapes/__tests__/shapes.test.ts` (cada forma contra a
+      referência em 64 bits na mesma representação); `src/elements/particles/__tests__/UpdateFunction.test.ts` (a
+      composição do ponto novo); `ParticleAttributes.test.ts` (o leitor gerado); `ParticleSource.test.ts` (rajada,
+      alvo fluido)
+- [ ] T032 [US2] Criar o smoke `src/__smokes__/particleEffects.ts` e as cenas em
+      `src/__smokes__/support/particleEffectScenes.ts`, pelo caminho de autoria. Casos da parte 1: atributos lidos por
+      força, cada forma de emissão, rajada, subemissor, quique com a restituição do material, morte na colisão, evento
+      que emite no impacto, grude, anel cheio nas duas políticas, sistema vazio e com uma partícula, longe da origem
+      atravessando a fronteira de bloco, e `torneira` (a fonte que emite num `FluidBody`)
+- [ ] T033 [GPU] [US2] Rodar `particleEffects` (parte 1) e `particles`; `fluidBehavior` só se o T027 mudar programa de
+      solver
+- [ ] T034 Ponto de controle da fase B em `specs/047-particulas/checkpoints.md`; registro e envio
+
+---
+
+## Phase 3: Fase C — o desenho (US2, P1)
+
+**Goal**: cor, tamanho e rotação por partícula; cartão; transparência ordenada; malha instanciada; rastro; tudo com a
+luz e a sombra da cena.
+
+**Independent Test**: o smoke `particleEffects` (parte 2); 1 milhão de partículas no orçamento do quadro (SC-003).
+
+- [ ] T035 [US2] Cor, tamanho e rotação por partícula lidos dos atributos em `src/presentation/flows/ParticleFlow.ts`,
+      `src/elements/gpu/wgsl/particle_sprite.wgsl` e `src/presentation/flows/particle_cull.wgsl` (o raio do recorte
+      pelo tamanho); `src/presentation/flows/ParticleCulling.ts` e `renderSchemas.ts` ajustados
+- [ ] T036 [US2] As partículas do emissor passam a ser desenhadas pelo `ParticleFlow` (recorte por partícula, desenho
+      indireto), não mais como nuvem de pontos inteira no `src/presentation/flows/ForwardFlow.ts`
+- [ ] T037 [P] [US2] O material de cartão voltado à câmera, com textura ou grafo de material:
+      `src/elements/material/ParticleBillboardMaterial.ts`, `ParticleBillboardMaterialSchema.ts`,
+      `src/elements/gpu/wgsl/particle_billboard.wgsl`; registro em `src/elements/material/shaders.ts` e `index.ts`
+- [ ] T038 [US2] A transparência: `src/elements/material/ParticleTransparentMaterial.ts`; mistura de trás para a frente
+      com a lista já recortada ordenada por `src/elements/gpu/compute/RadixSort.ts`, com orçamento de partículas
+      ordenadas por quadro; acima do orçamento, mistura ponderada independente de ordem
+- [ ] T039 [GPU] Medida (R7): a mistura ponderada contra a ordenada, na mesma cena e câmera do `particleEffects`.
+      Critério: a ponderada só serve de caminho acima do orçamento se a diferença de imagem ficar dentro do limiar
+      publicado no smoke; senão o orçamento da ordenação sobe até caber no quadro e o excesso é avisado. Registrar o
+      tempo da ordenação por 100 mil e por 1 milhão de partículas
+- [ ] T040 [P] [US2] A malha instanciada: `src/elements/material/ParticleMeshMaterial.ts`; a lista recortada do
+      `ParticleFlow` como lista de instâncias do desenho por lotes (`src/presentation/flows/DrawCulling.ts`,
+      `src/elements/render/Renderer.ts`)
+- [ ] T041 [US2] O rastro: `src/elements/material/ParticleTrailMaterial.ts`; o histórico de posições por partícula no
+      canal temporal (`src/scene/systems/TemporalChannel.ts`); a fita em `src/elements/gpu/wgsl/particle_trail.wgsl`,
+      sem quebras na travessia de bloco e no nascimento
+- [ ] T042 [US2] Luz e sombra da cena nos quatro materiais novos: a presença nos mapas de sombra
+      (`src/presentation/flows/ShadowFlow.ts`) e na estrutura de raios (`src/elements/raytrace/RaySceneFlow.ts`)
+- [ ] T043 [P] Testes de unidade: `src/presentation/flows/__tests__/ParticleFlow.test.ts` e `bindingCounts.test.ts`
+      ajustados; os esquemas dos quatro materiais em `src/elements/material/__tests__/`
+- [ ] T044 [US2] Os casos da parte 2 no `src/__smokes__/particleEffects.ts`: cor e tamanho pela idade, cartão,
+      transparência vista de dois ângulos opostos, malha instanciada, rastro com a partícula em movimento, sombra das
+      partículas no chão
+- [ ] T045 [GPU] [US2] Rodar `particleEffects` (parte 2) e `particles`
+- [ ] T046 [GPU] [US2] Medida (SC-003): o caso `milhao` do `particleEffects` — 1 milhão de partículas de efeito com
+      colisão e desenho. Critério: a soma dos estágios dentro do quadro de 60 Hz na máquina de referência, cada
+      estágio publicado como fração do quadro em `baseline.md` — **depende da fase C da 046**
+- [ ] T047 Ponto de controle da fase C em `specs/047-particulas/checkpoints.md`; registro e envio
+
+---
+
+## Phase 4: Fase D — a ponte entre partículas e volumes (US7, P2)
+
+**Goal**: partículas depositam densidade, temperatura e cor num `FogVolume`; o volume é lido como campo de força e como
+fonte; a névoa ganha emissão por célula.
+
+**Independent Test**: o smoke `particleVolume`: a massa do volume é a das partículas; a imagem sai pelo caminho da
+névoa.
+
+- [ ] T048 [US7] A grade do `FogVolume` escrita na GPU, com temperatura e cor além da densidade:
+      `src/elements/media/FogVolume.ts`, `src/elements/media/schemas.ts`, `src/elements/gpu/wgsl/media/media_volumes.wgsl`
+      e `media_lookup.wgsl`
+- [ ] T049 [US7] `ParticleDeposit` em `src/elements/particles/deposit/ParticleDeposit.ts` (de qual sistema, para qual
+      volume, quais grandezas) e `ParticleDepositFlow` em `src/elements/particles/deposit/ParticleDepositFlow.ts`: soma
+      atômica em ponto fixo (`src/elements/gpu/compute/wgsl/fixed_point.wgsl`), como
+      `src/elements/gpu/wgsl/fields/field_density.wgsl` faz; programas em
+      `src/elements/gpu/wgsl/media/particle_deposit.wgsl` e `particle_deposit_resolve.wgsl`; o estágio registrado em
+      `src/elements/physics/flows/defaultFlows.ts`
+- [ ] T050 [P] [US7] O volume lido como campo de força: `src/elements/physics/forcefields/VolumeField.ts` no molde de
+      `ForceField.ts`, com o caso em `src/elements/gpu/wgsl/kernels/field_builtin.wgsl`
+- [ ] T051 [P] [US7] O volume lido como fonte: `src/elements/particles/shapes/VolumeEmitterShape.ts` (nascimento
+      proporcional à densidade da célula)
+- [ ] T052 [US7] A emissão por célula na névoa (hoje é por volume): `src/elements/gpu/wgsl/media/media_froxel_inject.wgsl`,
+      `medium_light.wgsl` e `src/elements/media/FroxelFlow.ts`
+- [ ] T053 [P] Testes de unidade: `src/elements/media/__tests__/FogVolume.test.ts` ampliado (grade com temperatura e
+      cor); `src/elements/particles/deposit/__tests__/ParticleDeposit.test.ts` (a soma em ponto fixo contra a
+      referência na mesma representação, `src/__smokes__/support/fixedPointReference.ts` como molde)
+- [ ] T054 [US7] Criar o smoke `src/__smokes__/particleVolume.ts`: depósito com as partículas paradas e em movimento a
+      cada quadro; a massa do volume igual à das partículas dentro do limiar (SC-007); o volume iluminado e com sombra
+      pelo caminho da névoa; o campo e a fonte lendo o volume
+- [ ] T055 [GPU] [US7] Rodar `particleVolume` e `fog`; os casos de névoa do `clouds` (a imagem das nuvens não muda,
+      SC-009)
+- [ ] T056 Ponto de controle da fase D em `specs/047-particulas/checkpoints.md`; registro e envio
+
+---
+
+## Phase 5: Fase E — gás, fumaça e fogo (US3, P2)
+
+**Goal**: um solver de gás em grade, no seu Flow, com empuxo por temperatura, vórtices e obstáculos; as partículas são
+fontes e traçadores; a imagem é a grade no `FogVolume`.
+
+**Independent Test**: o smoke `smoke`: coluna de fumaça contra um obstáculo, uma chama, densidade total conservada,
+sombra.
+
+- [ ] T057 [US3] `GasVolume` em `src/elements/particles/gas/GasVolume.ts` (caixa, resolução, material) e os esquemas em
+      `src/elements/particles/gas/schemas.ts`: velocidade, densidade, temperatura e pressão em tijolos esparsos, com as
+      páginas do campo dos fluidos (`src/elements/fields/`, `src/elements/gpu/wgsl/pages/page_alloc.wgsl`), sem
+      estrutura paralela
+- [ ] T058 [US3] `GasFlow` em `src/elements/particles/gas/GasFlow.ts`, no molde dos solvers, com os programas em
+      `src/elements/gpu/wgsl/gas/`: `gas_advect.wgsl`, `gas_forces.wgsl` (empuxo pela temperatura e confinamento de
+      vórtices), `gas_divergence.wgsl`, `gas_pressure.wgsl` (iterações com orçamento declarado) e `gas_project.wgsl`;
+      registro em `src/elements/particles/shaders.ts` e em `src/elements/physics/flows/defaultFlows.ts`
+- [ ] T059 [US3] Os obstáculos do gás pela distância aos colisores (`gas_obstacles.wgsl`) — **depende do recurso único
+      de colisão da 046 (fase A)**
+- [ ] T060 [US3] As partículas como fontes do gás: o `ParticleDepositFlow` (T049) aceita um `GasVolume` como destino
+      (densidade e calor)
+- [ ] T061 [US3] As partículas como traçadores: um campo de força que lê a velocidade da grade do gás
+      (`src/elements/physics/forcefields/GasField.ts`, `field_builtin.wgsl`)
+- [ ] T062 [US3] A imagem: a grade do gás gravada no `FogVolume` (densidade, temperatura), com a emissão pela
+      temperatura (corpo negro) em `src/elements/gpu/wgsl/media/blackbody.wgsl`, lida pela emissão por célula (T052)
+- [ ] T063 [GPU] Medida (R14): o tempo por etapa do `GasFlow` e a memória por célula na resolução do smoke `smoke`,
+      contra o método de rede (LBM: 19 valores por célula, passo preso à velocidade do som). Critério: a grade fica se
+      o passo do gás couber em 25% do quadro de 60 Hz na máquina de referência com a divergência depois da projeção
+      abaixo do limiar; se não couber, o método de rede é escrito no mesmo Flow e fica o de menor fração do quadro com
+      a mesma altura da coluna dentro do limiar. Registrar em `baseline.md`
+- [ ] T064 [P] Testes de unidade: `src/elements/particles/gas/__tests__/GasVolume.test.ts`; a advecção e a projeção
+      contra a referência em `src/elements/particles/reference/gas.ts` (mesma representação);
+      `defaultFlows.test.ts` ajustado
+- [ ] T065 [US3] Criar o smoke `src/__smokes__/smoke.ts`: a coluna sobe pelo empuxo, forma vórtices e desvia do
+      colisor; a densidade total se conserva dentro do limiar; a fumaça recebe a luz da cena e projeta sombra no chão;
+      a chama perde emissão quando a temperatura cai e sobra fumaça; a fonte parada e movendo-se a cada quadro
+- [ ] T066 [GPU] [US3] Rodar `smoke` e `particleVolume`
+- [ ] T067 Ponto de controle da fase E em `specs/047-particulas/checkpoints.md`; registro e envio
+
+---
+
+## Phase 6: Fase F — partículas que emitem luz (US4, P2)
+
+**Goal**: a partícula emissora entra no transporte de luz da cena, sem uma luz declarada por partícula.
+
+**Independent Test**: o smoke `embers`: mil brasas num quarto escuro iluminam as paredes; a luz segue a energia
+emitida.
+
+- [ ] T068 [US4] A esfera da partícula entra na estrutura de raios com a marca de emissor:
+      `src/elements/raytrace/RaySceneFlow.ts`, `src/elements/raytrace/schemas.ts` (`emitterCount`),
+      `src/elements/gpu/wgsl/raytrace/ray_instances.wgsl`
+- [ ] T069 [US4] O amostrador de emissores aceita esferas além de triângulos, com o mesmo orçamento de pontos
+      (`GI_EMITTER_POINTS` em `src/elements/lighting/schemas.ts`): `src/elements/gpu/wgsl/lighting/emitters_build.wgsl`
+      e `emitters_light.wgsl`; o estágio é o `src/elements/lighting/ProbeFlow.ts`. A estrutura de raios continua da
+      iluminação
+- [ ] T070 [US4] A intensidade pelo atributo de emissão ou pela temperatura (corpo negro, `blackbody.wgsl` da T062), a
+      cor e a intensidade seguindo a temperatura que cai (`particle_update`)
+- [ ] T071 [P] [US4] A referência com emissores esféricos em `src/elements/lighting/reference/pathTracer.ts` e o teste
+      `src/elements/lighting/reference/__tests__/pathTracerSources.test.ts`; `src/elements/raytrace/__tests__/RayScene.test.ts`
+      ajustado
+- [ ] T072 [US4] Criar o smoke `src/__smokes__/embers.ts`: mil brasas num quarto escuro, paradas e em movimento a cada
+      quadro; a luz recebida por uma parede contra a energia emitida dentro do limiar (SC-008); a brasa que esfria
+- [ ] T073 [GPU] [US4] Rodar `embers`; `globalIllumination` só no caso dos emissores de superfície (o amostrador mudou)
+- [ ] T074 [GPU] Medida (R8): o tempo do amostrador e da estrutura de raios com mil e com cem mil partículas emissoras,
+      e o ruído da luz na parede com muitos emissores pequenos. Critério: o custo a mais com cem mil emissoras dentro
+      de 5% do quadro de 60 Hz e o ruído dentro do limiar do `giNoise`; se passar, os emissores pequenos são
+      amostrados em rodízio pela janela que o amostrador já tem, sem aumentar o orçamento de pontos. Registrar em
+      `baseline.md`
+- [ ] T075 Ponto de controle da fase F em `specs/047-particulas/checkpoints.md`; registro e envio
+
+---
+
+## Phase 7: Fase G — espécies, pares, Verlet, termostato e energia (US5, P2)
+
+**Goal**: forças entre pares por espécie, prontas e do autor; integração que conserva energia; limites periódicos;
+controle de temperatura; energia medida.
+
+**Independent Test**: o smoke `molecules` (gás de uma espécie): energia conservada e distribuição de distâncias contra
+a referência (SC-004).
+
+- [ ] T076 [P] [US5] `Species` em `src/elements/particles/pairs/Species.ts` (massa, carga, raio, atributos) e
+      `PairInteraction` em `src/elements/particles/pairs/PairInteraction.ts` (espécies A e B, a pronta ou a função,
+      corte); a tabela de parâmetros por par de espécies num pool (`src/elements/particles/pairs/schemas.ts`)
+- [ ] T077 [US5] O ponto de extensão `pair_force` (`fn pair_force_fn(a: PairSide, b: PairSide, r: vec3f, data: $P) ->
+  PairResult`): `src/elements/gpu/wgsl/kernels/pair_force_point_types.wgsl`, `pair_force_fn_ready.wgsl`; as
+      prontas (Lennard-Jones e força elétrica de curto alcance) em `pair_builtin.wgsl`
+- [ ] T078 [US5] `PairFlow` em `src/elements/particles/pairs/PairFlow.ts`, no molde dos solvers, separado do SPH:
+      vizinhos pela grade de pontos com o raio de corte — **depende da grade única da 046 (fase B)**; Verlet de
+      velocidade em `pair_kick.wgsl`, `pair_drift.wgsl` e `pair_forces.wgsl`; registro em
+      `src/elements/physics/flows/defaultFlows.ts`
+- [ ] T079 [US5] Os limites periódicos como opção do domínio (`pair_drift.wgsl`, a imagem mais próxima em
+      `pair_forces.wgsl`)
+- [ ] T080 [US5] `Thermostat` em `src/elements/particles/pairs/Thermostat.ts`: Langevin no passo de Verlet (esquema
+      BAOAB, `pair_thermostat.wgsl`); sem ele a energia se conserva
+- [ ] T081 [US5] A energia cinética, potencial e a temperatura do sistema pela série de energia
+      (`src/elements/physics/energy/EnergyMeter.ts`, `EnergyFlow.ts`, `src/elements/gpu/wgsl/kernels/body_energy.wgsl`)
+      — **depende da energia para todo corpo da 045 (fase D)**
+- [ ] T082 [US5] O passo estável calculado pelas massas, cargas e rigidezes das espécies, com aviso quando o passo
+      pedido passa dele (`PairFlow.ts`, na criação e quando as espécies mudam)
+- [ ] T083 [US4] A troca de calor entre vizinhos como interação entre pares pronta sobre o atributo de temperatura
+      (`pair_builtin.wgsl`)
+- [ ] T084 [P] Testes de unidade: `src/elements/particles/pairs/__tests__/pairForces.test.ts` (Lennard-Jones e força
+      elétrica contra `src/elements/particles/reference/pairForces.ts`, 64 bits, mesma representação);
+      `PairInteraction.test.ts` (a composição do ponto novo, a tabela por par); `Thermostat.test.ts`;
+      `defaultFlows.test.ts` ajustado
+- [ ] T085 [US5] Criar o smoke `src/__smokes__/molecules.ts` com o caso `gas`: uma espécie sem termostato, 100 mil
+      passos repartidos em quadros com orçamento de passos por quadro e orçamento total; o desvio de energia e a
+      distribuição de distâncias contra a referência publicada, dentro dos limiares (SC-004); um potencial escrito
+      pelo autor valendo entre duas espécies; o termostato levando à temperatura alvo
+- [ ] T086 [GPU] [US5] Rodar `molecules` (caso `gas`) e `energy`
+- [ ] T087 Ponto de controle da fase G em `specs/047-particulas/checkpoints.md`; registro e envio
+
+---
+
+## Phase 8: Fase H — ligações, exclusões e longo alcance (US5, P2)
+
+**Goal**: ligações de distância, ângulo e torção, como força e como restrição; exclusões; força elétrica de longo
+alcance com erro limitado e publicado.
+
+**Independent Test**: o smoke `molecules`: água (ângulo e dipolo, SC-005) e a cadeia de mil unidades.
+
+**Depende de**: a árvore de volumes da 046 (fase C de lá) construída sobre as partículas.
+
+- [ ] T088 [P] [US5] `Bond`, `Angle` e `Torsion` em `src/elements/particles/pairs/Bond.ts`, `Angle.ts` e `Torsion.ts`,
+      com pools por tipo (índices, repouso, rigidez, cor) no molde de
+      `src/elements/physics/constraints/DistanceConstraint.ts`
+- [ ] T089 [US5] As ligações como força (potencial harmônico e periódico) no `PairFlow`: `bond_force.wgsl`,
+      `angle_force.wgsl` e `torsion_force.wgsl` em `src/elements/gpu/wgsl/kernels/`
+- [ ] T090 [US5] As ligações como restrição rígida pelo XPBD (`src/elements/physics/flows/XPBDFlow.ts`,
+      `src/elements/gpu/wgsl/kernels/distance_solve.wgsl`), sem solver novo; a coloração por
+      `src/elements/gpu/compute/GraphColorer.ts`
+- [ ] T091 [US5] A lista de exclusões (pares ligados que não interagem pelo par) derivada das ligações na criação, no
+      descritor do corpo, e lida em `pair_forces.wgsl`
+- [ ] T092 [US5] A ligação com partícula morta é desligada (a marca de `ParticleLife` lida nos programas de ligação)
+- [ ] T093 [US5] O longo alcance da força elétrica somado por árvore: momentos por nó (`pair_tree_moments.wgsl`) e a
+      soma com o ângulo de abertura (`pair_tree_force.wgsl`), com orçamento de nós visitados por partícula —
+      **depende da árvore de volumes da 046 (fase C)**; o corte simples sem correção não é caminho (FR-013)
+- [ ] T094 [US5] O caso periódico: a árvore sobre as imagens vizinhas, com o erro publicado. A soma em malha (Ewald)
+      pede a transformada de Fourier na GPU, que o motor não tem (entra com a água 029); se ela já estiver no
+      `develop`, o caso periódico a usa
+- [ ] T095 [GPU] Medida (R12): o erro da soma por árvore contra a soma direta em 64 bits na mesma representação, e o
+      custo por partícula, com três ângulos de abertura. Critério: o ângulo padrão é o maior com erro relativo da
+      força abaixo do limiar publicado no smoke; o erro medido entra no guia. Registrar em `baseline.md`
+- [ ] T096 [P] Testes de unidade: `src/elements/particles/pairs/__tests__/bonds.test.ts` (as três forças contra a
+      referência em 64 bits, as exclusões derivadas, a ligação desligada); `treeSum.test.ts` (os momentos e o critério
+      de abertura contra `src/elements/particles/reference/treeSum.ts`)
+- [ ] T097 [US5] Os casos `agua` e `cadeia` no `src/__smokes__/molecules.ts`: moléculas de água montadas pelo caminho
+      de autoria (as espécies e os parâmetros na cena do smoke, não no motor) com o ângulo médio e o momento de dipolo
+      na faixa de referência publicada (SC-005); a cadeia de mil unidades estável; a força elétrica de longo alcance
+      com o erro publicado
+- [ ] T098 [GPU] [US5] Rodar `molecules` (`agua` e `cadeia`); `softEnergy` só se o T090 mudar programa do XPBD
+- [ ] T099 Ponto de controle da fase H em `specs/047-particulas/checkpoints.md`; registro e envio
+
+---
+
+## Phase 9: Fase I — campo de densidade e orbitais (US6, P3)
+
+**Goal**: um campo de densidade dado por função é amostrado por partículas, desenhado como volume e como superfície de
+nível; as funções do hidrogênio prontas.
+
+**Independent Test**: o smoke `orbitals`: 1s, 2p e 3d; a distribuição radial contra a analítica (SC-006).
+
+- [ ] T100 [US6] O ponto de extensão `density_field` (`fn density_field_fn(x: vec3f, time: f32, data: $P) -> vec2f`):
+      `src/elements/particles/sampling/DensityFieldFunction.ts`;
+      `src/elements/gpu/wgsl/kernels/density_field_point_types.wgsl` e `density_field_fn_ready.wgsl`
+- [ ] T101 [P] [US6] `HydrogenOrbital(n, l, m)` em `src/elements/particles/sampling/HydrogenOrbital.ts`, com as funções
+      do hidrogênio em `src/elements/gpu/wgsl/kernels/hydrogen_orbital.wgsl` e a referência em 64 bits em
+      `src/elements/particles/reference/hydrogen.ts`
+- [ ] T102 [US6] O caminhante de Metropolis que amostra |ψ|² (`src/elements/gpu/wgsl/kernels/density_walk.wgsl`), como
+      evolução das partículas de efeito no `EmitterFlow`, com passos por quadro em orçamento; a fase gravada no
+      atributo de cor; a opção `sample` do `ParticleSystem`
+- [ ] T103 [US6] O campo mudando no tempo: a combinação de dois estados como `DensityFieldFunction`, com os
+      caminhantes seguindo o campo
+- [ ] T104 [P] [US6] As outras duas saídas do mesmo campo: o volume pelo ponto `fog_density`
+      (`src/elements/extension/DensityFunction.ts`) e a superfície de nível pelo caminho da superfície contínua
+      (`src/elements/fields/`)
+- [ ] T105 [P] Testes de unidade: `src/elements/particles/sampling/__tests__/hydrogen.test.ts` (as funções contra a
+      referência, a normalização); `DensityFieldFunction.test.ts` (a composição do ponto novo)
+- [ ] T106 [US6] Criar o smoke `src/__smokes__/orbitals.ts`: 1s, 2p e 3d com 1 milhão de partículas; a distribuição
+      radial e angular das amostras contra a analítica dentro do limiar (SC-006); os dois lobos do 2p com fases
+      opostas; a combinação de dois estados oscilando na frequência esperada
+- [ ] T107 [GPU] Medida (R15): os passos de Metropolis por quadro para a distribuição radial ficar dentro do limiar, e
+      o tempo deles com 1 milhão de partículas. Critério: o padrão é o menor número de passos que cumpre o limiar em
+      até 2 segundos de simulação e cabe em 25% do quadro de 60 Hz; se nenhum couber, o tamanho do passo do
+      caminhante passa a se adaptar pela taxa de aceitação. Registrar em `baseline.md`
+- [ ] T108 [GPU] [US6] Rodar `orbitals`
+- [ ] T109 Ponto de controle da fase I em `specs/047-particulas/checkpoints.md`; registro e envio
+
+---
+
+## Phase 10: Fase J — guia, inventário e portões
+
+**Goal**: a documentação, o inventário do que existe uma vez só (SC-002) e os portões do servidor.
+
+- [ ] T110 O guia `clay-engine-doc/docs/guides/particulas.md`: o molde, as famílias e os exemplos (efeito, fumaça,
+      molécula, orbital), com os erros e os custos medidos; `clay-engine-doc/docs/guides/metodos_simulacao_particulas.md`
+      atualizado ao que existe; o JSDoc das peças novas (FR-020)
+- [ ] T111 O inventário (SC-002) em `specs/047-particulas/inventario.md`, conferido por busca no código: a grade de
+      vizinhos, o anel de vida e o desenho de partículas existem uma vez; nenhuma tabela de química, leitor de arquivo
+      de molécula ou cena pronta dentro de `src/elements/` (FR-019); nenhum `core.create` em Flow; nenhum estado entre
+      quadros fora do canal temporal; todo laço novo na GPU com orçamento
+- [ ] T112 [GPU] A bateria completa de smokes, um por vez: os seis novos, `particles`, `fluidBehavior`, `coupling`,
+      `energy`, `fog` e `clouds` (SC-001, SC-009), e os demais; regravar só com a diferença explicada e relatada;
+      conferir ao fim que não ficou processo de navegador órfão
+- [ ] T113 `specs/PENDENCIAS.md` atualizado (a linha da 047 na seção 5; o que fechou, na seção 6, com a evidência) e
+      `specs/ROADMAP.md` atualizado (a 047 no lugar da `025-gpu-particles` e da `026-fire-smoke` na F9; o estado na
+      seção 5.1)
+- [ ] T114 Os portões, na ordem do servidor: `npm run lint`, `npm run format:check`, `npm run check:circular`,
+      `npm run check:dead`, `npx tsc --noEmit`, `npm run test:coverage`, `npm run doc:coverage`, `npm run build:lib`
+- [ ] T115 O pedido de integração para o `develop`, com a lista das tarefas abertas de cada spec incluída conferida
+      contra o código; conferir `gh pr checks`
+- [ ] T116 Ponto de controle da fase J em `specs/047-particulas/checkpoints.md`; registro e envio
+
+---
+
+## Dependencies & Execution Order
+
+- Fase A → fase B → fase C. A fase A pede a fase A da 045 e a fase B da 046.
+- Fase B: pede as fases A e C da 046 (colisão única, partículas sem percorrer todos os colisores), a fase C da 045
+  (restituição e atrito do material) e, para o grude (T029), a fase E da 046.
+- Fase B → fase D → fase E. A fase E pede a distância aos colisores da 046 (T059).
+- Fase D → fase F (a emissão pela temperatura usa `blackbody.wgsl` da T062; a troca de calor é a T083, na fase G).
+- Fase B → fase G → fase H. A fase G pede a fase D da 045 (energia para todo corpo); a fase H pede a árvore da 046.
+- Fase C → fase I (o desenho por atributo de cor).
+- Fase J fecha tudo.
+
+## Parallel Opportunities
+
+- Fase B: T022, T023 e T024 (uma forma por arquivo).
+- Fase C: T037 e T040 (materiais diferentes).
+- Fase D: T050 e T051.
+- Fases G e H: T076 junto do T077; T088 junto do T093.
+- Fase I: T101 e T104.
+- Os testes de unidade de cada fase rodam junto do código da fase. Os smokes não rodam em paralelo (um por vez).
+
+## Implementation Strategy
+
+Entrega completa de todas as fases na ordem das dependências; nenhuma fase fica para depois. A cada fase, só os smokes
+do que ela toca; a bateria completa no fechamento. Toda medida tem o critério escrito na tarefa e o resultado em
+`baseline.md`; a decisão que sai dela é aplicada na mesma fase.
