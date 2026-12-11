@@ -120,11 +120,16 @@ os colisores.
       `RadixSort` uma vez por passo (`PairSweep`, 24 bits, no mesmo passe das chaves); a cada subpasso, a maior margem
       de movimento (um `atomicMax`) e os pares (`collision_pairs_sweep.wgsl`), com orçamento por forma e contador de
       estouro. O eixo de maior variância vem das estatísticas (T031)
-- [ ] T029 [US4] O construtor de árvore: conferir se `gpu/wgsl/raytrace/ray_lbvh.wgsl` roda com outros recursos por
-      slot; se sim, usar o mesmo programa; se não, extrair a parte comum para `src/elements/gpu/compute/` e a cena de
-      raios passa a usá-la. Nunca um segundo construtor
-- [ ] T030 [US4] A árvore das formas (paradas: reconstruída por evento) e os pares por ela:
-      `collision_pairs_tree.wgsl`
+- [x] T029 [US4] O construtor de árvore: `ray_lbvh.wgsl` e `ray_refit.wgsl` gravavam os nós só no pool da estrutura
+      de raios (um recurso com fornecedor não aceita outra fonte). A parte comum saiu para
+      `src/elements/gpu/shaders/lbvh.ts` (os recursos privados da construção, os códigos de Morton, a redução da
+      caixa do conjunto e `lbvhModules(nós)`: a hierarquia e as caixas de baixo para cima no destino de quem
+      constrói); a estrutura de raios passou a usá-la, e as caixas das folhas de triângulos e de esferas ficaram em
+      `ray_refit_prims.wgsl`. Um construtor só
+- [x] T030 [US4] A árvore das formas (`PairTree`: os temporários, os nós e os programas do construtor comum ligados a
+      eles; `collision_tree_boxes.wgsl`) e os pares por ela (`collision_pairs_tree.wgsl`: a descida com pilha fixa e
+      orçamento de nós). Montada a cada passo quando é a estrutura em vigor; a reconstrução só por evento das formas
+      paradas entra com as consultas pela árvore (fase H)
 - [ ] T031 [US4] As estatísticas na GPU (contagem, razão de tamanhos, variância por eixo, pares por forma, estouros),
       lidas a cada N quadros; a escolha da estrutura no `CollisionSceneFlow` com histerese
 - [x] T032 [US4] `collider_set.wgsl` e os solvers de partículas: o laço sobre `collider_set_count()` virou a consulta
@@ -137,10 +142,10 @@ os colisores.
       descritor `large` e a forma da fase larga do `CollisionScene`). O rígido grava a tabela de formas a cada passo
       (a pose predita) com os mesmos programas (`ShapeIndex`), no índice do `CollisionScene`, e lê dele os pares a cada
       subpasso. O conjunto de contatos é o da referência (`contactSet`, 1 000 e 10 000 corpos, 60 passos)
-- [ ] T034 [US4] Smoke novo `src/__smokes__/broadphase.ts` pelo caminho de autoria — **feito**: tamanhos mistos (1 mm
-      a 100 m), a tabela lida de volta, as partículas nos dois modos (todas as formas e a grade), os três fluidos, a
-      caixa da forma que se move. **Falta**: cena compacta e cena alongada, e a comparação dos pares das três
-      estruturas (com as T026, T028 e T030)
+- [x] T034 [US4] Smoke novo `src/__smokes__/broadphase.ts` pelo caminho de autoria: tamanhos mistos (1 mm a 100 m), a
+      tabela lida de volta, as partículas nos dois modos do índice, os três fluidos, a caixa da forma que se move; e os
+      pares do solver rígido pelas três estruturas (a grade, a varredura e poda, a árvore) em cena compacta, alongada e
+      de tamanhos mistos — o mesmo conjunto em cada um dos 40 passos, sem estouro, com a estrutura pedida em uso
 - [ ] T035 [GPU] [US4] Rodar `broadphase` e os smokes de física; medir os limiares da escolha e o custo da árvore por
       quadro contra a grade; gravar os limiares medidos em `research.md` (R4)
 - [ ] T036 Ponto de controle da fase C; registro e envio

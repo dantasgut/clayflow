@@ -6,14 +6,10 @@ import {
     type WgslResourceType,
 } from '../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
-import rayCommonSource from '../gpu/wgsl/raytrace/ray_common.wgsl?raw';
 import rayGatherSource from '../gpu/wgsl/raytrace/ray_gather.wgsl?raw';
 import rayBoundsSource from '../gpu/wgsl/raytrace/ray_bounds.wgsl?raw';
 import rayPrimBoxSource from '../gpu/wgsl/raytrace/ray_prim_box.wgsl?raw';
-import rayReduceSource from '../gpu/wgsl/raytrace/ray_reduce.wgsl?raw';
-import rayMortonSource from '../gpu/wgsl/raytrace/ray_morton.wgsl?raw';
-import rayLbvhSource from '../gpu/wgsl/raytrace/ray_lbvh.wgsl?raw';
-import rayRefitSource from '../gpu/wgsl/raytrace/ray_refit.wgsl?raw';
+import rayRefitPrimsSource from '../gpu/wgsl/raytrace/ray_refit_prims.wgsl?raw';
 import rayReorderSource from '../gpu/wgsl/raytrace/ray_reorder.wgsl?raw';
 import rayInstancesSource from '../gpu/wgsl/raytrace/ray_instances.wgsl?raw';
 import raySceneSource from '../gpu/wgsl/raytrace/ray_scene.wgsl?raw';
@@ -35,7 +31,6 @@ import {
     activeCameraResource,
 } from '../scene/resources';
 import {
-    RayBuildParamsSchema,
     RayBvhSchema,
     RayGeometrySchema,
     RayInstanceSourceSchema,
@@ -46,17 +41,13 @@ import { standardMaterialsResource } from '../material/renderResources';
 import { RenderableSchema } from '../scene/Renderable';
 import { StandardMaterialSchema } from '../material/StandardMaterialSchema';
 import { color, random, xformAffine, positionBlock } from '../gpu/shaders/math';
+import { lbvhModules, lbvhResources, rayCommon, rayMorton, rayReduce } from '../gpu/shaders/lbvh';
+
+export { rayCommon, rayMorton };
 
 // Módulos da estrutura de raios (spec 033, R1): as funções comuns, os kernels da construção (privados do
 // `RaySceneFlow`) e a consulta `ray_scene`, que qualquer estágio requer — os pools da `RayScene` e o uniform dela são
 // fornecidos pela C2.
-
-/** Constantes, Morton, ordem de floats e as interseções. */
-export const rayCommon = wgslModule({
-    name: 'ray_common',
-    source: rayCommonSource,
-    requires: [NONE.module],
-});
 
 const pool = (
     name: string,
@@ -135,29 +126,11 @@ const poolStage = (
  * contadores, origens das instâncias) e os pools da estrutura em escrita.
  */
 export const rayBuildResources = Object.freeze({
-    build: wgslResource({
-        name: 'build',
-        binding: { uniform: true },
-        type: { schema: RayBuildParamsSchema },
-        frequency: 'draw',
-        provider: 'private',
-    }),
+    ...lbvhResources,
     srcVertices: priv('src_vertices', 'read', { schema: MeshVertexSchema, array: true }),
     srcIndices: priv('src_indices', 'read', { wgsl: 'u32', array: true }),
     srcIndirect: priv('src_indirect', 'read', { wgsl: 'u32', array: true }),
     srcParticles: priv('src_particles', 'read', { wgsl: 'vec4f', array: true }),
-    aabbs: priv('ray_aabbs', 'read_write', { wgsl: 'vec4f', array: true }),
-    aabbsRead: priv('ray_aabbs', 'read', { wgsl: 'vec4f', array: true }),
-    bounds: priv('ray_bounds', 'read_write', { wgsl: 'atomic<u32>', array: true }),
-    boundsRead: priv('ray_bounds', 'read', { wgsl: 'u32', array: true }),
-    keys: priv('ray_keys', 'read_write', { wgsl: 'u32', array: true }),
-    keysRead: priv('ray_keys', 'read', { wgsl: 'u32', array: true }),
-    values: priv('ray_values', 'read_write', { wgsl: 'u32', array: true }),
-    valuesRead: priv('ray_values', 'read', { wgsl: 'u32', array: true }),
-    parents: priv('ray_parents', 'read_write', { wgsl: 'u32', array: true }),
-    parentsRead: priv('ray_parents', 'read', { wgsl: 'u32', array: true }),
-    counters: priv('ray_counters', 'read_write', { wgsl: 'atomic<u32>', array: true }),
-    boxes: priv('ray_boxes', 'read_write', { wgsl: 'atomic<u32>', array: true }),
     tris: priv('ray_tris', 'read_write', { wgsl: 'vec4u', array: true }),
     instanceSources: priv('ray_instance_sources', 'read', {
         schema: RayInstanceSourceSchema,
@@ -198,13 +171,6 @@ const rayPrimBox = wgslModule({
     requires: [rayCommon, rayGeometryRead, B.build],
 });
 
-/** Caixa do conjunto reduzida no grupo de trabalho. */
-const rayReduce = wgslModule({
-    name: 'ray_build_reduce',
-    source: rayReduceSource,
-    requires: [WORKGROUP_SIZE.module, rayCommon, B.build, B.bounds],
-});
-
 /** Caixas das primitivas e a caixa do conjunto. */
 export const rayBounds = wgslModule({
     name: 'ray_build_bounds',
@@ -212,51 +178,14 @@ export const rayBounds = wgslModule({
     requires: [WORKGROUP_SIZE.module, rayCommon, rayPrimBox, rayReduce, B.build, B.aabbs],
 });
 
-/** Códigos de Morton das primitivas. */
-export const rayMorton = wgslModule({
-    name: 'ray_build_morton',
-    source: rayMortonSource,
-    requires: [
-        WORKGROUP_SIZE.module,
-        rayCommon,
-        B.build,
-        B.aabbsRead,
-        B.boundsRead,
-        B.keys,
-        B.values,
-    ],
-});
+/** A hierarquia (nós internos e folhas) e as caixas de baixo para cima, nos nós do pool da estrutura. */
+export const { lbvh: rayLbvh, refit: rayRefit } = lbvhModules(B.bvhOut);
 
-/** Hierarquia LBVH (nós internos e folhas). */
-export const rayLbvh = wgslModule({
-    name: 'ray_build_lbvh',
-    source: rayLbvhSource,
-    requires: [
-        WORKGROUP_SIZE.module,
-        rayCommon,
-        B.build,
-        B.keysRead,
-        B.valuesRead,
-        B.bvhOut,
-        B.parents,
-    ],
-});
-
-/** Caixas de baixo para cima. */
-export const rayRefit = wgslModule({
-    name: 'ray_build_refit',
-    source: rayRefitSource,
-    requires: [
-        WORKGROUP_SIZE.module,
-        rayCommon,
-        rayPrimBox,
-        B.build,
-        B.aabbsRead,
-        B.bvhOut,
-        B.parentsRead,
-        B.counters,
-        B.boxes,
-    ],
+/** As caixas das folhas de triângulos e de esferas, da geometria copiada. */
+export const rayRefitPrims = wgslModule({
+    name: 'ray_build_refit_prims',
+    source: rayRefitPrimsSource,
+    requires: [rayRefit, rayPrimBox],
 });
 
 /** Triângulos na ordem das folhas. */

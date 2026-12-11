@@ -58,6 +58,7 @@ import {
     COLLISION_SWEEP_KEYS,
     PairSweep,
 } from '../collision/PairSweep';
+import { COLLISION_PAIRS_TREE, COLLISION_TREE_BOXES, PairTree } from '../collision/PairTree';
 import type { CollisionPairStructure } from '../collision/schemas';
 import {
     COLLISION_PAIRS_ARGS,
@@ -310,8 +311,13 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     /** A varredura e poda (spec 046, R4): as listas e a ordenação, quando a cena a escolhe. */
     private readonly sweep: PairSweep;
     private sweepPrepared = false;
+    /** A árvore de volumes das formas (spec 046, R4), quando a cena a escolhe. */
+    private readonly tree: PairTree;
+    private treePrepared = false;
     /** A estrutura de que os pares saem neste quadro (a da cena de colisão). */
     private structure: CollisionPairStructure = 'grid';
+    /** A estrutura gravada por último (a escolhida só vale com os programas dela prontos; antes, o índice). */
+    private recorded: CollisionPairStructure = 'grid';
     /** O offset dinâmico dos parâmetros da montagem (uma região). */
     private indexParams: number[] = [0];
     private pairCapacity = 0;
@@ -373,6 +379,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         // Só pares saem deste índice: a ordem dos itens na célula não importa.
         this.index = new ShapeIndex(this.lcpWork, { label: 'LCPFlow', sweep: false, sort: false });
         this.sweep = new PairSweep(this.lcpWork, 'LCPFlow');
+        this.tree = new PairTree(this.lcpWork, 'LCPFlow');
         this.params = new PerStepUniforms(this.lcpWork, {
             id: 'lcp_sim_params',
             schema: RBSimParamsSchema,
@@ -650,6 +657,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         readonly spherePairs: StorageBufferSpec;
         /** Pares que cabem em cada lista. */
         readonly pairCapacity: number;
+        /** A estrutura de que os pares saíram na última gravação (a escolhida, com os programas dela prontos). */
+        readonly pairStructure: CollisionPairStructure;
     } {
         return {
             contacts:
@@ -663,6 +672,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             boxPairs: this.boxPairs,
             spherePairs: this.spherePairs,
             pairCapacity: this.pairCapacity,
+            pairStructure: this.recorded,
         };
     }
 
@@ -761,6 +771,14 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const sweepKeys = swept ? ready(COLLISION_SWEEP_KEYS.id) : undefined;
         const sweepMargin = sweepKeys === undefined ? undefined : ready(COLLISION_PAIRS_MARGIN.id);
         const sweepPairs = sweepMargin === undefined ? undefined : ready(COLLISION_PAIRS_SWEEP.id);
+        const treed = this.structure === 'tree';
+        const treeBoxes =
+            treed && ready(COLLISION_PAIRS_TREE.id) !== undefined
+                ? ready(COLLISION_TREE_BOXES.id)
+                : undefined;
+        const treePairs = treeBoxes === undefined ? undefined : ready(COLLISION_PAIRS_TREE.id);
+        this.recorded =
+            sweepPairs !== undefined ? 'sweep' : treePairs !== undefined ? 'tree' : 'grid';
         const warmRegionBytes = this.warmCapacity * RBWarmEntrySchema.stride;
         // Slots dos corpos mudaram (pool realocado): o warm start recomeça do zero.
         if (this.clearWarm) {
@@ -798,6 +816,16 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                         this.sweep.sort(frame, shapes, pass);
                     });
                 }
+                if (treeBoxes !== undefined) {
+                    // A árvore: as caixas das formas e, no mesmo passe, a construção, 1× por passo.
+                    this.tree.clear(frame);
+                    frame.compute('LCPFlow.tree', (pass) => {
+                        pass.bind.setPipeline(treeBoxes.spec);
+                        treeBoxes.bindTo(pass.bind, { draw: this.tree.draw });
+                        pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
+                        this.tree.build(frame, pass, shapes);
+                    });
+                }
             }
             // Substeps: gravidade (g · dtSub), detecção de contato e solve — predict e commit ficam fora.
             for (let k = 0; k < this.substeps; k++) {
@@ -825,6 +853,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                             pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
                             pass.bind.setPipeline(sweepPairs.spec);
                             sweepPairs.bindTo(pass.bind);
+                        } else if (treePairs !== undefined) {
+                            pass.bind.setPipeline(treePairs.spec);
+                            treePairs.bindTo(pass.bind);
                         } else {
                             pass.bind.setPipeline(pairs.spec);
                             pairs.bindTo(pass.bind);
@@ -912,6 +943,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         this.stopListening();
         this.index.destroy();
         this.sweep.destroy();
+        this.tree.destroy();
     }
 
     /**
@@ -1153,6 +1185,15 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 ctx.prepare(COLLISION_PAIRS_MARGIN);
                 ctx.prepare(COLLISION_PAIRS_SWEEP);
                 this.sweepPrepared = true;
+            }
+        }
+        if (this.structure === 'tree') {
+            if (this.tree.prepare(scene.indexLayout.shapes, steps) || !this.treePrepared)
+                ctx.bind(this.tree.sources());
+            if (!this.treePrepared) {
+                ctx.prepare(COLLISION_TREE_BOXES);
+                ctx.prepare(COLLISION_PAIRS_TREE);
+                this.treePrepared = true;
             }
         }
         const values = {

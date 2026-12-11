@@ -10,11 +10,14 @@ import {
     positionBlock,
     quat,
 } from '../../gpu/shaders/math';
+import { lbvhModules, lbvhResources, rayCommon, rayReduce } from '../../gpu/shaders/lbvh';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import collisionGridCellsSource from '../../gpu/wgsl/kernels/collision_grid_cells.wgsl?raw';
 import collisionIndexPackSource from '../../gpu/wgsl/kernels/collision_index_pack.wgsl?raw';
 import collisionPairsSource from '../../gpu/wgsl/kernels/collision_pairs.wgsl?raw';
 import collisionPairsSweepSource from '../../gpu/wgsl/kernels/collision_pairs_sweep.wgsl?raw';
+import collisionPairsTreeSource from '../../gpu/wgsl/kernels/collision_pairs_tree.wgsl?raw';
+import collisionTreeBoxesSource from '../../gpu/wgsl/kernels/collision_tree_boxes.wgsl?raw';
 import collisionPairSource from '../../gpu/wgsl/math/collision_pair.wgsl?raw';
 import collisionTableSource from '../../gpu/wgsl/kernels/collision_table.wgsl?raw';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -22,6 +25,7 @@ import { BoxCollider } from '../colliders/BoxCollider';
 import { CollisionSceneSchema, colliderResources } from '../colliders/colliderResources';
 import { SphereCollider } from '../colliders/SphereCollider';
 import { CollisionBuildSchema } from '../collision/schemas';
+import { RayBvhSchema } from '../../raytrace/schemas';
 import {
     CandidatePairCountsSchema,
     CandidatePairSchema,
@@ -259,4 +263,65 @@ export const COLLISION_PAIRS_SWEEP = compute(
     'collision_pairs_sweep',
     collisionPairsSweep,
     'collision_pairs_sweep_main',
+);
+
+// ── A árvore de volumes das formas (spec 046, R4) ─────────────────────────────────────────────────────────────────
+// O construtor é o único do motor (`gpu/shaders/lbvh.ts`), com os nós num buffer do trabalho do solver.
+
+const treeNodes = { schema: RayBvhSchema, array: true } as const;
+
+/** Os nós da árvore das formas: em escrita para o construtor (`ray_bvh_out`) e em leitura para a descida. */
+export const collisionTreeResources = Object.freeze({
+    nodesOut: wgslResource({
+        name: 'ray_bvh_out',
+        binding: { storage: 'read_write' },
+        type: treeNodes,
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    nodes: wgslResource({
+        name: 'collision_tree_nodes',
+        binding: { storage: 'read' },
+        type: treeNodes,
+        frequency: 'stage',
+        provider: 'private',
+    }),
+});
+
+/** A hierarquia e as caixas de baixo para cima, nos nós da árvore das formas. */
+export const collisionTreeBuild = lbvhModules(collisionTreeResources.nodesOut, '_collision');
+
+/** As caixas das formas para o construtor e a caixa do conjunto. */
+const collisionTreeBoxes = wgslModule({
+    name: 'collision_tree_boxes',
+    source: collisionTreeBoxesSource,
+    requires: [
+        collisionPair,
+        rayCommon,
+        rayReduce,
+        WORKGROUP_SIZE.module,
+        lbvhResources.build,
+        lbvhResources.aabbs,
+    ],
+});
+
+/** Os pares pela descida da árvore. */
+export const collisionPairsTree = wgslModule({
+    name: 'collision_pair_tree',
+    source: collisionPairsTreeSource,
+    requires: [collisionPair, rayCommon, WORKGROUP_SIZE.module, collisionTreeResources.nodes],
+});
+
+/** As caixas das formas para o construtor da árvore e a caixa do conjunto (uma invocação por forma). */
+export const COLLISION_TREE_BOXES = compute(
+    'collision_tree_boxes',
+    collisionTreeBoxes,
+    'collision_tree_boxes_main',
+);
+
+/** Os pares pela descida da árvore (uma invocação por forma). */
+export const COLLISION_PAIRS_TREE = compute(
+    'collision_pairs_tree',
+    collisionPairsTree,
+    'collision_pairs_tree_main',
 );

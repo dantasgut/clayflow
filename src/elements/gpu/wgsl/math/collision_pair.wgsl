@@ -70,3 +70,10 @@ fn collision_pair_emit(body: u32, b: u32) {
         sphere_pairs[k] = CandidatePair(body, slot);
     }
 }
+
+// O referencial das estruturas que guardam coordenadas em f32 (a varredura, a árvore): o bloco da primeira forma de
+// caixa finita — perto das formas, a qualquer distância da origem.
+fn collision_pair_frame() -> vec3i {
+    let first = min(collision_head(COLLISION_HEAD_HEAD_END), collision_head(COLLISION_HEAD_COUNT) - 1u);
+    return collision_shape_block(first);
+}

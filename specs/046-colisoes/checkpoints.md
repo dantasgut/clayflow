@@ -125,3 +125,26 @@ T033).
 
 **Próximo**: a varredura e poda (T028), a árvore (T029, T030), as estatísticas e a escolha (T031), a comparação dos
 pares das três estruturas no smoke (T034) e as medidas (T035).
+
+## 2026-12-11 — fase C, terceira parte: a varredura e poda, a árvore e a comparação das três estruturas
+
+**Feito**
+
+- A varredura e poda num eixo (`PairSweep`, `collision_pairs_sweep.wgsl`): as formas ordenadas uma vez por passo; a
+  cada subpasso, a maior margem de movimento e os pares.
+- A árvore de volumes das formas (`PairTree`, `collision_pairs_tree.wgsl`), com o construtor que a estrutura de raios
+  já usava. Ele gravava os nós só no pool da estrutura de raios; a parte comum saiu para `gpu/shaders/lbvh.ts` e os
+  dois o usam. Não há segundo construtor.
+- O que as três estruturas têm em comum (quem gera par, a margem, o filtro, o toque das caixas, a gravação do par) é
+  um módulo só (`collision_pair.wgsl`).
+- A cena de colisão diz a estrutura em vigor (`pairStructure`); o solver rígido prepara as peças dela quando entra.
+  Fixar a estrutura (`pairMode`) é diagnóstico, para o smoke.
+
+**Conferido**
+
+- Testes de unidade: 2 470 passam; a dívida de CPU por quadro do solver rígido ficou a mesma (28).
+- `broadphase`: os pares da grade, da varredura e da árvore são o mesmo conjunto em cada um dos 40 passos, nas três
+  cenas (4 455, 2 280 e 11 166 pares no total), sem estouro, com a estrutura pedida em uso.
+- `rayScene` passa com o construtor extraído.
+
+**Próximo**: as estatísticas lidas da GPU e a escolha da estrutura com histerese (T031); as medidas (T035).

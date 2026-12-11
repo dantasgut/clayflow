@@ -1,13 +1,13 @@
-// Caixas da hierarquia de baixo para cima (spec 033, R1): um despacho grava a caixa de cada folha — calculada do
-// triângulo ou da esfera (`ray_prim_box`), ou lida de `ray_aabbs` (as instâncias da hierarquia de cima) — e o seguinte
+// Caixas da hierarquia de baixo para cima (spec 033, R1): um despacho grava a caixa de cada folha — lida de `ray_aabbs`
+// (as instâncias da hierarquia de cima; as formas da cena de colisão), ou calculada do triângulo ou da esfera
+// (`ray_refit_prims.wgsl`) — e o seguinte
 // (`ray_climb_main`) sobe pelos pais: em cada nó interno, a segunda invocação a chegar (contador atômico, zerado antes
 // por `ray_counters_clear_main`) junta as caixas dos dois filhos e continua — a primeira para. As caixas dos nós
 // internos passam por um temporário atômico (`ray_boxes`: só as operações atômicas garantem que uma invocação de outro
 // grupo veja a escrita); as das folhas já estão visíveis (despacho anterior). O nó recebe a caixa também por escrita
 // comum, que os passos seguintes leem. Serve à construção e ao reajuste da geometria que se
 // deforma (mesma topologia, caixas novas), sem reconstruir a hierarquia.
-// Requer: WORKGROUP_SIZE, ray_common, ray_prim_box, build, ray_aabbs_read, ray_bvh_out, ray_parents_read, ray_counters,
-// ray_boxes.
+// Requer: WORKGROUP_SIZE, ray_common, build, ray_aabbs_read, ray_bvh_out, ray_parents_read, ray_counters, ray_boxes.
 
 fn ray_refit_word(local: u32) -> u32 {
     return build.nodeFirst + (build.nodeBase + local) * RAY_NODE_WORDS;
@@ -88,22 +88,6 @@ fn ray_leaves_aabbs_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(nu
     if (j >= build.leaves) { return; }
     let prim = ray_leaf_prim(j);
     ray_set_leaf(j, ray_aabbs[prim * 2u].xyz, ray_aabbs[prim * 2u + 1u].xyz);
-}
-
-@compute @workgroup_size(WORKGROUP_SIZE)
-fn ray_leaves_triangles_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    let j = ray_refit_index(gid3, nwg);
-    if (j >= build.leaves) { return; }
-    let box = ray_leaf_triangles_box(ray_leaf_prim(j));
-    ray_set_leaf(j, box[0], box[1]);
-}
-
-@compute @workgroup_size(WORKGROUP_SIZE)
-fn ray_leaves_spheres_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    let j = ray_refit_index(gid3, nwg);
-    if (j >= build.leaves) { return; }
-    let box = ray_sphere_box(ray_leaf_prim(j));
-    ray_set_leaf(j, box[0], box[1]);
 }
 
 /**

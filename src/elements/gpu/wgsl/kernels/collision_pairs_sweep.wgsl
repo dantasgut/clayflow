@@ -10,10 +10,9 @@
 // Formas à frente que uma forma percorre, no máximo (o que passa conta como estouro).
 const COLLISION_SWEEP_BUDGET: u32 = 1024u;
 
-// A coordenada no eixo da varredura do ponto `(block, local)`, no referencial da primeira forma de caixa finita.
+// A coordenada no eixo da varredura do ponto `(block, local)`, no referencial das estruturas (`collision_pair_frame`).
 fn collision_sweep_coord(local: vec3f, block: vec3i) -> f32 {
-    let first = min(collision_head(COLLISION_HEAD_HEAD_END), collision_head(COLLISION_HEAD_COUNT) - 1u);
-    return relative_point(block, local, collision_shape_block(first), vec3f(0.0))[collision_pairs.axis];
+    return relative_point(block, local, collision_pair_frame(), vec3f(0.0))[collision_pairs.axis];
 }
 
 // A chave de 24 bits de uma coordenada: a mesma ordem do f32 (os bits do float com o sinal trocado), sem os 8 bits

@@ -71,6 +71,7 @@ import {
     rayLbvh,
     rayMorton,
     rayRefit,
+    rayRefitPrims,
     rayReorder,
 } from './shaders';
 
@@ -1328,11 +1329,16 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 ]),
                 leavesTriangles: kernel(
                     'leaves_triangles',
-                    rayRefit,
+                    rayRefitPrims,
                     'ray_leaves_triangles_main',
                     [],
                 ),
-                leavesSpheres: kernel('leaves_spheres', rayRefit, 'ray_leaves_spheres_main', []),
+                leavesSpheres: kernel(
+                    'leaves_spheres',
+                    rayRefitPrims,
+                    'ray_leaves_spheres_main',
+                    [],
+                ),
                 leavesAabbs: kernel('leaves_aabbs', rayRefit, 'ray_leaves_aabbs_main', [
                     [B.aabbsRead, scratch.aabbs],
                 ]),

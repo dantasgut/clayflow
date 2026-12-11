@@ -376,7 +376,7 @@ async function caseFluid(): Promise<void> {
 }
 
 /** As estruturas de que os pares saem, comparadas entre si. */
-const STRUCTURES: readonly CollisionPairStructure[] = ['grid', 'sweep'];
+const STRUCTURES: readonly CollisionPairStructure[] = ['grid', 'sweep', 'tree'];
 const PAIR_STEPS = 40;
 
 type PairScene = (app: Application) => void;
@@ -498,6 +498,10 @@ async function pairsOf(
         overflow += counts[2] ?? 0;
         out.push(lists.join('|'));
     }
+    check(
+        flow.contactBuffers().pairStructure === structure,
+        `pairs: pedida a estrutura ${structure}, em uso ${flow.contactBuffers().pairStructure}`,
+    );
     close();
     return { steps: out, overflow, total };
 }
