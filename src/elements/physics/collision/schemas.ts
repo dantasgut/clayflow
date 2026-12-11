@@ -9,7 +9,7 @@ import { hashTableSize } from '../../gpu/compute/SpatialHashGrid';
 export const COLLISION_INDEX_HEADER = 16;
 
 /** Palavras de uma forma na tabela (`COLLISION_SHAPE_WORDS`). */
-export const COLLISION_SHAPE_WORDS = 16;
+export const COLLISION_SHAPE_WORDS = 32;
 
 /** Como quem colide percorre as formas (`COLLISION_MODE_*`). */
 export const COLLISION_MODE = Object.freeze({
@@ -38,8 +38,9 @@ export const COLLISION_DIRECT_BACK = 48;
 
 /**
  * Uma forma na tabela (spec 046, R3): a caixa envolvente com o movimento do passo, local ao bloco; o tipo; o slot no
- * pool do tipo; o corpo dono; o nível na grade; a camada e a máscara do filtro; a superfície física. Gravada na GPU
- * (`collision_table.wgsl`); o esquema serve a quem lê a tabela de volta.
+ * pool do tipo; o corpo dono; o nível na grade; a camada e a máscara do filtro; a superfície física; e a geometria — o
+ * centro e a rotação no corpo dono e as medidas —, que quem colide lê daqui (os pools dos colliders só são ligados por
+ * quem grava a tabela). Gravada na GPU (`collision_table.wgsl`); o esquema serve a quem lê a tabela de volta.
  */
 export const CollisionShapeSchema = new StructSchema('CollisionShape', {
     min: FieldType.vec3f,
@@ -55,6 +56,15 @@ export const CollisionShapeSchema = new StructSchema('CollisionShape', {
     mask: FieldType.u32,
     /** A entrada na tabela das `SurfacePhysics` (0 a padrão). */
     surface: FieldType.u32,
+    /** O centro da forma: no corpo dono, ou no bloco (a forma parada). */
+    center: FieldType.vec3f,
+    _pad0: FieldType.u32,
+    /** A rotação da forma no corpo dono (quatérnio). */
+    rotation: FieldType.vec4f,
+    /** As medidas: caixa, meias medidas e raio de arredondamento; esfera, o raio; plano, a normal e o deslocamento. */
+    dims: FieldType.vec4f,
+    /** Dados do tipo. */
+    extra: FieldType.vec4u,
 });
 
 /** Os parâmetros da montagem do índice (uniform `collision_build`). */

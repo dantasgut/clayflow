@@ -6,11 +6,12 @@
 // deslizamento, adesão, o impulso devolvido ao sólido — é a mecânica dos corpos, de cada solver: `contact_response`,
 // `contact_reaction`, `fluid_boundary`, `fluid_adhesion`. O `CollisionScene` (C3) fornece as fontes dos recursos
 // (`colliderResources`, spec 031). Quem percorre os colliders o faz pelas formas perto do ponto (`collision_near`,
-// spec 046): o dono de cada um vem da tabela de formas. O colisor de malha é um colisor de superfície (P2: o campo de distância assado dos
+// spec 046), e a geometria de cada um — o tipo, o centro, as medidas, o dono — vem da tabela de formas: os pools dos
+// colliders não são ligados aqui. O colisor de malha é um colisor de superfície (P2: o campo de distância assado dos
 // triângulos).
 //
-// Requer: structs `CollisionScene`, `PlaneCollider`, `BoxCollider`, `SphereCollider`, `RigidBody`
-// e `SurfaceCollider` (gerados dos schemas); `quat.wgsl`; `sdf.wgsl`; `surface_collider_hit.wgsl`.
+// Requer: structs `CollisionScene` e `RigidBody` (gerados dos schemas); `collision_near.wgsl`; `quat.wgsl`;
+// `sdf.wgsl`; `surface_collider_hit.wgsl`.
 
 
 // O referencial das contas é o da âncora do domínio das partículas (spec 044, `collider_counts.anchor`): a pose dos
@@ -23,15 +24,6 @@ const COLLIDER_NO_OWNER: u32 = NONE;
 // na numeração comum). Com poucas formas na cena, todas, na ordem da numeração.
 fn collision_near_begin(p: vec3f, reach: f32) -> CollisionCursor {
     return collision_near_begin_at(p, collider_counts.anchor.xyz, reach);
-}
-
-// O corpo dono da caixa `i` e o da esfera `i` (dos pools delas).
-fn collider_box_owner(i: u32) -> u32 {
-    return collision_shape_owner(collider_counts.plane_count + i);
-}
-
-fn collider_sphere_owner(i: u32) -> u32 {
-    return collision_shape_owner(collider_counts.plane_count + collider_counts.box_count + i);
 }
 
 struct ColliderPose {
@@ -80,10 +72,11 @@ fn collider_pose(owner: u32, center_local: vec3f, block: vec3i) -> ColliderPose 
     return ColliderPose(body_pos + quat_rotate_vec(body_rot, center_local), body_rot);
 }
 
-// Plano em espaço de mundo (como na narrowphase): f(p) = dot(p, n) − offset.
-fn collider_hit_plane(i: u32, p: vec3f) -> ColliderHit {
-    let n = normalize(collider_planes[i].normal.xyz);
-    return ColliderHit(sdf_plane(p, n, collider_plane_offset(collider_planes[i].offset, n)), n);
+// Plano em espaço de mundo (como na narrowphase): f(p) = dot(p, n) − offset. `k`: a forma na tabela.
+fn collider_hit_plane(k: u32, p: vec3f) -> ColliderHit {
+    let plane = collision_shape_vec4(k, COLLISION_WORD_DIMS);
+    let n = normalize(plane.xyz);
+    return ColliderHit(sdf_plane(p, n, collider_plane_offset(plane.w, n)), n);
 }
 
 // O deslocamento do plano `dot(p, n) = offset` (no mundo) no referencial da âncora (spec 044): `offset − n · (âncora ·
@@ -103,9 +96,16 @@ fn collider_surface_hit(first: u32, p: vec3f) -> ColliderHit {
     return collider_hit_surface(first, block_absolute(collider_counts.anchor.xyz, p));
 }
 
-fn collider_hit_box(i: u32, p: vec3f) -> ColliderHit {
-    let pose  = collider_pose(collider_box_owner(i), collider_boxes[i].center.xyz, collider_boxes[i].block.xyz);
-    let half  = collider_boxes[i].halfExtents.xyz;
+// A pose da forma `k` da tabela no referencial da âncora.
+fn collider_shape_pose(k: u32) -> ColliderPose {
+    return collider_pose(collision_shape_owner(k), collision_shape_vec(k, COLLISION_WORD_CENTER),
+        collision_shape_block(k));
+}
+
+fn collider_hit_box(k: u32, p: vec3f) -> ColliderHit {
+    let pose  = collider_shape_pose(k);
+    let dims  = collision_shape_vec4(k, COLLISION_WORD_DIMS);
+    let half  = dims.xyz;
     let local = quat_rotate_vec_inv(pose.rot, p - pose.pos);
     let d     = sdf_box(local, half);
     // Fora da caixa por mais de um eixo (uma aresta, um canto, a caixa interna achatada de uma cápsula), a normal é a
@@ -114,15 +114,15 @@ fn collider_hit_box(i: u32, p: vec3f) -> ColliderHit {
     let out   = max(abs(local) - half, vec3f(0.0));
     var g     = sdf_gradient_rb(local, d, 1u, vec4f(half, 0.0));
     if (u32(out.x > 0.0) + u32(out.y > 0.0) + u32(out.z > 0.0) > 1u) { g = sign(local) * out; }
-    return ColliderHit(d - collider_boxes[i].halfExtents.w, normalize(quat_rotate_vec(pose.rot, g)));
+    return ColliderHit(d - dims.w, normalize(quat_rotate_vec(pose.rot, g)));
 }
 
-fn collider_hit_sphere(i: u32, p: vec3f) -> ColliderHit {
-    let pose = collider_pose(collider_sphere_owner(i), collider_spheres[i].center.xyz, collider_spheres[i].block.xyz);
+fn collider_hit_sphere(k: u32, p: vec3f) -> ColliderHit {
+    let pose = collider_shape_pose(k);
     let r    = p - pose.pos;
     let len  = length(r);
     let n    = select(vec3f(0.0, 1.0, 0.0), r / len, len > 1e-8);
-    return ColliderHit(sdf_sphere(r, collider_spheres[i].radius), n);
+    return ColliderHit(sdf_sphere(r, collision_shape_vec4(k, COLLISION_WORD_DIMS).x), n);
 }
 
 // O centro do corpo dono no referencial da âncora.
@@ -156,31 +156,23 @@ struct ColliderContact {
     margin: f32,
 }
 
-fn collider_set_count() -> u32 {
-    return collider_counts.plane_count + collider_counts.box_count + collider_counts.sphere_count
-        + collider_counts.surface_count;
-}
-
 // O corpo dono do collider `k` (sem a conta da distância).
 fn collider_set_owner(k: u32) -> u32 {
     return collision_shape_owner(k);
 }
 
 fn collider_set_contact(k: u32, p: vec3f) -> ColliderContact {
-    var i = k;
-    if (i < collider_counts.plane_count) {
-        return ColliderContact(collider_hit_plane(i, p), COLLIDER_NO_OWNER, 0.0);
+    let kind = collision_shape_word(k, COLLISION_WORD_TYPE);
+    if (kind == COLLISION_SHAPE_PLANE) {
+        return ColliderContact(collider_hit_plane(k, p), COLLIDER_NO_OWNER, 0.0);
     }
-    i -= collider_counts.plane_count;
-    if (i < collider_counts.box_count) {
-        return ColliderContact(collider_hit_box(i, p), collider_box_owner(i), 0.0);
+    if (kind == COLLISION_SHAPE_BOX) {
+        return ColliderContact(collider_hit_box(k, p), collision_shape_owner(k), 0.0);
     }
-    i -= collider_counts.box_count;
-    if (i < collider_counts.sphere_count) {
-        return ColliderContact(collider_hit_sphere(i, p), collider_sphere_owner(i), 0.0);
+    if (kind == COLLISION_SHAPE_SPHERE) {
+        return ColliderContact(collider_hit_sphere(k, p), collision_shape_owner(k), 0.0);
     }
-    i -= collider_counts.sphere_count;
-    let first = surface_collider_first(i);
+    let first = surface_collider_first(collision_shape_word(k, COLLISION_WORD_SLOT));
     return ColliderContact(collider_surface_hit(first, p), COLLIDER_NO_OWNER, surface_collider_margin(first));
 }
 

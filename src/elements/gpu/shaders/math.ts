@@ -41,7 +41,7 @@ import cameraSource from '../wgsl/math/camera.wgsl?raw';
 import positionBlockSource from '../wgsl/math/position_block.wgsl?raw';
 import spatialHashSource from '../compute/wgsl/spatial_hash.wgsl?raw';
 import collisionLayoutSource from '../wgsl/math/collision_layout.wgsl?raw';
-import collisionShapesSource from '../wgsl/math/collision_shapes.wgsl?raw';
+import collisionIndexReadSource from '../wgsl/math/collision_index_read.wgsl?raw';
 import collisionNearSource from '../wgsl/math/collision_near.wgsl?raw';
 import { HashGridParamsSchema } from '../compute/schemas';
 import wideIntSource from '../wgsl/math/wide_int.wgsl?raw';
@@ -49,9 +49,6 @@ import worldPointSource from '../wgsl/math/world_point.wgsl?raw';
 import finiteSource from '../wgsl/math/finite.wgsl?raw';
 import constantsSource from '../wgsl/math/constants.wgsl?raw';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
-import { BoxCollider } from '../../physics/colliders/BoxCollider';
-import { PlaneCollider } from '../../physics/colliders/PlaneCollider';
-import { SphereCollider } from '../../physics/colliders/SphereCollider';
 import { CollisionSceneSchema, colliderResources } from '../../physics/colliders/colliderResources';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { ShadowMap } from '../../scene/ShadowMap';
@@ -243,9 +240,9 @@ export const surfaceColliderHit = wgslModule({
 });
 
 /** A leitura do índice das formas: o cabeçalho e os campos de cada forma (a caixa, o dono, a superfície física). */
-export const collisionShapes = wgslModule({
-    name: 'collision_shapes',
-    source: collisionShapesSource,
+export const collisionIndexRead = wgslModule({
+    name: 'collision_index_read',
+    source: collisionIndexReadSource,
     requires: [collisionLayout, colliderResources.index],
 });
 
@@ -256,7 +253,7 @@ export const collisionShapes = wgslModule({
 export const collisionNear = wgslModule({
     name: 'collision_near',
     source: collisionNearSource,
-    requires: [collisionShapes, positionBlock, NONE.module],
+    requires: [collisionIndexRead, positionBlock, NONE.module],
 });
 
 /**
@@ -277,19 +274,10 @@ export const colliderSet = wgslModule({
         NONE.module,
         collisionNear,
         colliderResources.counts,
-        colliderResources.planes,
-        colliderResources.boxes,
-        colliderResources.spheres,
         colliderResources.bodies,
         colliderResources.surfaceField,
     ],
-    structs: [
-        CollisionSceneSchema,
-        PlaneCollider.schema,
-        BoxCollider.schema,
-        SphereCollider.schema,
-        LCPSchema,
-    ],
+    structs: [CollisionSceneSchema, LCPSchema],
 });
 
 /**

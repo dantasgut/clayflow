@@ -10,11 +10,15 @@
 // numeração comum dos colliders (planos, caixas, esferas, superfícies):
 //   0..2 canto mínimo da caixa envolvente, local ao bloco (f32) · 3 tipo (`COLLISION_SHAPE_*`) ·
 //   4..6 canto máximo (f32) · 7 slot no pool do tipo · 8..10 bloco (i32) · 11 corpo dono (`NONE`: parado) ·
-//   12 nível na grade (`NONE`: fora dela, visitada sempre) · 13 camada · 14 máscara · 15 superfície física
+//   12 nível na grade (`NONE`: fora dela, visitada sempre) · 13 camada · 14 máscara · 15 superfície física ·
+//   16..18 o centro da forma (no corpo dono; no bloco, se parada) · 20..23 a rotação da forma no corpo (quatérnio) ·
+//   24..27 as medidas (caixa: meias medidas e raio de arredondamento; esfera: raio; plano: normal e deslocamento) ·
+//   28..31 dados do tipo
+// A geometria vem toda daqui: quem colide não liga os pools dos colliders.
 // Célula `b` (duas palavras a partir do início das células): o início dela nos itens e a contagem. Item: uma forma.
 
 const COLLISION_INDEX_HEADER: u32 = 16u;
-const COLLISION_SHAPE_WORDS: u32 = 16u;
+const COLLISION_SHAPE_WORDS: u32 = 32u;
 
 const COLLISION_HEAD_COUNT: u32 = 0u;
 const COLLISION_HEAD_MODE: u32 = 1u;
@@ -36,6 +40,10 @@ const COLLISION_WORD_LEVEL: u32 = 12u;
 const COLLISION_WORD_LAYER: u32 = 13u;
 const COLLISION_WORD_MASK: u32 = 14u;
 const COLLISION_WORD_SURFACE: u32 = 15u;
+const COLLISION_WORD_CENTER: u32 = 16u;
+const COLLISION_WORD_ROTATION: u32 = 20u;
+const COLLISION_WORD_DIMS: u32 = 24u;
+const COLLISION_WORD_EXTRA: u32 = 28u;
 
 // Todas as formas visitadas (poucas na cena): a ordem é a da numeração comum.
 const COLLISION_MODE_DIRECT: u32 = 0u;

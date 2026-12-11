@@ -186,3 +186,24 @@ pares das três estruturas no smoke (T034) e as medidas (T035).
 - A película e as consultas espaciais ainda percorrem a tabela inteira (pedem a distância sem alcance): fase H.
 
 **Próximo**: fase D (formas novas e fase estreita, T037 em diante).
+
+## 2026-12-11 — fase D, primeira parte: a geometria das formas na tabela
+
+**Feito**
+
+- Cada linha da tabela de formas leva também a geometria: o centro e a rotação no corpo dono e as medidas (32 palavras
+  por forma). Quem colide (os solvers de partículas, o emissor, as secundárias, as consultas) lê a geometria da
+  tabela; os pools de plano, caixa e esfera só são ligados por quem grava a tabela.
+- É o que abre lugar para as formas novas: cada tipo novo não custa uma ligação de storage a mais em cada programa que
+  colide (a colisão do SPH e a do PBF já estavam no teto de 10 deste adaptador; agora usam 3 a menos).
+- O módulo de leitura do índice passou a se chamar `collision_index_read.wgsl`; o nome `collision_shapes.wgsl` fica
+  para a geometria das formas (T040).
+
+**Conferido**
+
+- Testes de unidade: 2 471 passam. Smokes com as mesmas referências, as bit a bit inclusive: `trajectories`,
+  `coupling`, `fluidBehavior`, `meshCollider`, `particles`, `softEnergy`, `femElastic`, `softSurface`, `farOrigin`,
+  `materials2`, `spatialQueries`, `broadphase`, `contactSet`.
+
+**Próximo**: a geometria das formas num módulo só (distância e função de suporte, T040) e os colisores de cápsula,
+cilindro e cone (T037).

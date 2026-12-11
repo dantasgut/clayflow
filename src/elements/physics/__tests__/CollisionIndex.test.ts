@@ -46,6 +46,10 @@ describe('o índice das formas da cena de colisão (spec 046, R3 e R4)', () => {
         expect(constant('COLLISION_WORD_LAYER')).toBe(word('layer'));
         expect(constant('COLLISION_WORD_MASK')).toBe(word('mask'));
         expect(constant('COLLISION_WORD_SURFACE')).toBe(word('surface'));
+        expect(constant('COLLISION_WORD_CENTER')).toBe(word('center'));
+        expect(constant('COLLISION_WORD_ROTATION')).toBe(word('rotation'));
+        expect(constant('COLLISION_WORD_DIMS')).toBe(word('dims'));
+        expect(constant('COLLISION_WORD_EXTRA')).toBe(word('extra'));
     });
 
     it('poucas formas: só o cabeçalho e a tabela; muitas: a tabela de células (a da grade) e os itens', () => {

@@ -8,7 +8,7 @@
 // `pair_counts.margin`), o filtro e o toque das caixas (`collision_pair_hits`) e a gravação do par. Os mesmos pares saem das três estruturas (`collision_pairs.wgsl`, `collision_pairs_sweep.wgsl`,
 // `collision_pairs_tree.wgsl`), escolhidas pela cena medida.
 //
-// Requer: `collision_shapes` (o índice das formas), `position_block`, `collider_bodies`, `collision_pairs` (os
+// Requer: `collision_index_read` (o índice das formas), `position_block`, `collider_bodies`, `collision_pairs` (os
 // parâmetros), `pair_counts`, `box_pairs`, `sphere_pairs`, `time`.
 
 // A forma `k` é de um corpo que se move? Devolve o corpo (`NONE`: não gera pares).

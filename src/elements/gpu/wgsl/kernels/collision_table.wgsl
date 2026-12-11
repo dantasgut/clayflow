@@ -7,11 +7,23 @@
 // roda em substeps reconstitui pela velocidade — `collider_pose`).
 // Os planos e as superfícies não têm caixa finita (o campo da superfície continua fora da caixa dele): nível `NONE`.
 //
-// Requer: `collision_layout`; `collider_counts`, `collider_boxes`, `collider_spheres`, `collider_owners`,
-// `collider_surfaces`, `collider_bodies`; `collision_build` (os parâmetros); `collision_index_out` (atômico); `time`.
+// A geometria de cada forma vai junto (o centro e a rotação no corpo dono, as medidas): quem colide a lê daqui.
+//
+// Requer: `collision_layout`; `collider_counts`, `collider_planes`, `collider_boxes`, `collider_spheres`,
+// `collider_owners`, `collider_surfaces`, `collider_bodies`; `collision_build` (os parâmetros); `collision_index_out` (atômico); `time`.
 
 fn collision_table_put(k: u32, word: u32, value: u32) {
     atomicStore(&collision_index_out[COLLISION_INDEX_HEADER + k * COLLISION_SHAPE_WORDS + word], value);
+}
+
+// A geometria da forma: o centro, a rotação no corpo dono (a identidade: a forma segue o corpo) e as medidas.
+fn collision_table_geometry(k: u32, center: vec3f, dims: vec4f) {
+    collision_table_put3(k, COLLISION_WORD_CENTER, bitcast<vec3u>(center));
+    collision_table_put3(k, COLLISION_WORD_ROTATION, vec3u(0u));
+    collision_table_put(k, COLLISION_WORD_ROTATION + 3u, bitcast<u32>(1.0));
+    let d = bitcast<vec4u>(dims);
+    collision_table_put3(k, COLLISION_WORD_DIMS, d.xyz);
+    collision_table_put(k, COLLISION_WORD_DIMS + 3u, d.w);
 }
 
 fn collision_table_put3(k: u32, word: u32, value: vec3u) {
@@ -93,6 +105,10 @@ fn collision_table_main(
         collision_table_put(k, COLLISION_WORD_SLOT, select(k, k - finite, surface));
         collision_table_put(k, COLLISION_WORD_OWNER, NONE);
         collision_table_put(k, COLLISION_WORD_LEVEL, NONE);
+        // O plano: a normal e o deslocamento (no mundo). A superfície: o campo dela, pelo slot.
+        var plane = vec4f(0.0);
+        if (!surface) { plane = vec4f(collider_planes[k].normal.xyz, collider_planes[k].offset); }
+        collision_table_geometry(k, vec3f(0.0), plane);
         return;
     }
     let i = k - planes;
@@ -101,11 +117,13 @@ fn collision_table_main(
     if (i < boxes) {
         let c = collider_boxes[i];
         box = collision_table_box(owner, c.center.xyz, c.block.xyz, c.halfExtents.xyz, c.halfExtents.w);
+        collision_table_geometry(k, c.center.xyz, c.halfExtents);
         collision_table_put(k, COLLISION_WORD_TYPE, COLLISION_SHAPE_BOX);
         collision_table_put(k, COLLISION_WORD_SLOT, i);
     } else {
         let c = collider_spheres[i - boxes];
         box = collision_table_box(owner, c.center.xyz, c.block.xyz, vec3f(0.0), abs(c.radius));
+        collision_table_geometry(k, c.center.xyz, vec4f(c.radius, 0.0, 0.0, 0.0));
         collision_table_put(k, COLLISION_WORD_TYPE, COLLISION_SHAPE_SPHERE);
         collision_table_put(k, COLLISION_WORD_SLOT, i - boxes);
     }

@@ -13,6 +13,13 @@ fn collision_shape_vec(k: u32, word: u32) -> vec3f {
     return bitcast<vec3f>(vec3u(collision_index[at], collision_index[at + 1u], collision_index[at + 2u]));
 }
 
+fn collision_shape_vec4(k: u32, word: u32) -> vec4f {
+    let at = COLLISION_INDEX_HEADER + k * COLLISION_SHAPE_WORDS + word;
+    return bitcast<vec4f>(vec4u(
+        collision_index[at], collision_index[at + 1u], collision_index[at + 2u], collision_index[at + 3u],
+    ));
+}
+
 fn collision_shape_block(k: u32) -> vec3i {
     let at = COLLISION_INDEX_HEADER + k * COLLISION_SHAPE_WORDS + COLLISION_WORD_BLOCK;
     return bitcast<vec3i>(vec3u(collision_index[at], collision_index[at + 1u], collision_index[at + 2u]));

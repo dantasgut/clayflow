@@ -6,7 +6,7 @@ import { gridKernels, hashGridResources } from '../../gpu/compute/shaders';
 import {
     collisionLayout,
     collisionNear,
-    collisionShapes,
+    collisionIndexRead,
     positionBlock,
     quat,
 } from '../../gpu/shaders/math';
@@ -23,6 +23,7 @@ import collisionTableSource from '../../gpu/wgsl/kernels/collision_table.wgsl?ra
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { BoxCollider } from '../colliders/BoxCollider';
 import { CollisionSceneSchema, colliderResources } from '../colliders/colliderResources';
+import { PlaneCollider } from '../colliders/PlaneCollider';
 import { SphereCollider } from '../colliders/SphereCollider';
 import { CollisionBuildSchema } from '../collision/schemas';
 import { RayBvhSchema } from '../../raytrace/schemas';
@@ -86,6 +87,7 @@ export const collisionTable = wgslModule({
         NONE.module,
         WORKGROUP_SIZE.module,
         colliderResources.counts,
+        colliderResources.planes,
         colliderResources.boxes,
         colliderResources.spheres,
         colliderResources.owners,
@@ -96,6 +98,7 @@ export const collisionTable = wgslModule({
     ],
     structs: [
         CollisionSceneSchema,
+        PlaneCollider.schema,
         BoxCollider.schema,
         SphereCollider.schema,
         LCPSchema,
@@ -123,7 +126,7 @@ export const collisionIndexPack = wgslModule({
 const collisionGridCells = wgslModule({
     name: 'collision_grid_cells',
     source: collisionGridCellsSource,
-    requires: [NONE.module, collisionShapes, hashGridResources.grid],
+    requires: [NONE.module, collisionIndexRead, hashGridResources.grid],
 });
 
 /**
@@ -202,7 +205,7 @@ const collisionPair = wgslModule({
     name: 'collision_pair',
     source: collisionPairSource,
     requires: [
-        collisionShapes,
+        collisionIndexRead,
         positionBlock,
         stepClock,
         NONE.module,
