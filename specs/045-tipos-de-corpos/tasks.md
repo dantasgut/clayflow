@@ -86,10 +86,12 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       parâmetros (com a densidade, a rigidez, a viscosidade e a restituição). **Fica para a T009**: a tensão
       superficial e o ângulo de contato por material (hoje os termos de superfície usam os valores da cena, com a
       massa e a densidade do material de cada partícula)
-- [ ] T011 [P] [US2] PBF lê o material por corpo e pondera a restrição pela massa:
-      `src/elements/physics/flows/PBFFlow.ts`, `src/elements/physics/shaders/pbf.ts`, `pbf_density_lambda.wgsl`,
-      `pbf_position_correct.wgsl`, `pbf_xsph.wgsl`, `pbf_vorticity.wgsl`, `pbf_velocity_update.wgsl`,
-      `pbf_collision.wgsl`, `pbf_boundary.wgsl`
+- [x] T011 [P] [US2] PBF lê o material por corpo e pondera a restrição pela massa: `PBFFlow.ts`, `shaders/pbf.ts`,
+      `pbf_density_lambda.wgsl`, `pbf_position_correct.wgsl`, `pbf_predict.wgsl`, `pbf_xsph.wgsl`,
+      `pbf_collision.wgsl`. A restrição é a do volume (a mesma em todo material; na interface, a densidade de número);
+      a correção de posição leva o peso do inverso da massa (`FluidMaterialRow.weight`), e o par conserva o momento.
+      A massa e a restituição chegam à colisão por `curl.xy` (livre até a vorticidade do substep). **Fica para a
+      T009**: a tensão superficial e o ângulo de contato por material
 - [ ] T012 [P] [US2] MPM lê o material por corpo: `src/elements/physics/flows/MPMFlow.ts`,
       `src/elements/physics/shaders/mpm.ts`, `mpm_p2g.wgsl`, `mpm_g2p.wgsl`, `mpm_grid_update.wgsl`,
       `mpm_particle_collision.wgsl`, `src/elements/gpu/wgsl/math/mpm_material.wgsl`; o `material_id` deixa de ser do
@@ -107,10 +109,9 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
 - [ ] T015 [US2] Os outros leitores da massa e do material únicos da cena, achados por busca
       (`src/elements/physics/coupling/ParticleContactFlow.ts`, `soft_energy_source_mpm.wgsl`,
       `src/elements/physics/shaders/diffuse.ts`, `src/elements/physics/wetting/`), passam a ler por corpo
-- [ ] T016 [US2] O smoke `src/__smokes__/materials2.ts` pelo caminho de autoria, com a linha no inventário de
-      `src/__smokes__/README.md` — **feito** para o SPH: caso `agua-oleo` (o leve embaixo do pesado trocam de lugar;
-      a altura média de cada um), o controle com densidades iguais e o caso `padrao`. **Falta**: os mesmos casos no
-      PBF (com a T011)
+- [x] T016 [US2] O smoke `src/__smokes__/materials2.ts` pelo caminho de autoria, com a linha no inventário de
+      `src/__smokes__/README.md`: caso `agua-oleo` (o leve embaixo do pesado trocam de lugar; a altura média de cada
+      um), o controle com densidades iguais e o caso `padrao`, no SPH e no PBF
 - [ ] T017 [GPU] **Medida** (plano, Performance Goals): o custo da leitura do material por partícula. Tempo de GPU
       por estágio nas cenas da T002 contra `baseline.md`. **Critério**: fica como está se nenhum estágio subir além do
       ruído da medida (a variação entre três repetições da partida). Se subir, as propriedades lidas no laço interno

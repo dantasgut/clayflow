@@ -530,11 +530,13 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
     /**
      * As grandezas de um material mecânico neste domínio, para um solver de fluido (spec 045, R2; a linha
      * `FluidMaterialRow`): a massa de uma partícula (ρ₀s³), a densidade de repouso, a rigidez de Tait (ρ₀c²/γ), a
-     * viscosidade e a restituição do material, com o slot dele (`slot`).
+     * viscosidade e a restituição do material, com o slot dele (`slot`) e o peso do inverso da massa contra o material
+     * padrão da cena (`reference`).
      */
     fluidRow(
         material: MechanicalMaterial,
         slot: number,
+        reference: MechanicalMaterial,
     ): {
         mass: number;
         inv_mass: number;
@@ -543,6 +545,7 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
         viscosity: number;
         restitution: number;
         material: number;
+        weight: number;
     } {
         const m = material.data;
         const mass = m.density * this.particleVolume;
@@ -554,6 +557,7 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
             viscosity: m.viscosity,
             restitution: m.restitution,
             material: slot,
+            weight: reference.data.density / m.density,
         };
     }
 

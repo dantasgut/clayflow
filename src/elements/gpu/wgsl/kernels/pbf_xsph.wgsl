@@ -15,6 +15,8 @@ fn pbf_xsph_main(
     if (i == NONE) { return; }
 
     let h        = pbf_params.h;
+    // O material do corpo da partícula (spec 045): a massa e a densidade de repouso da coesão são dele.
+    let mat_i    = fluid_material_index(particles[i].block);
     let eps_v    = pbf_params.vorticity_eps;  // vorticity_eps
     let c        = pbf_params.xsph_c;  // xsph_c
     let dt       = pbf_params.dt;
@@ -53,10 +55,10 @@ fn pbf_xsph_main(
                 csf += csf_divergence_pair(n_i, n_j, grad_W_poly6(dv, r_sq, h), sqrt(r_sq));
             }
             // Sem a densidade por partícula no PBF: a correção Kᵢⱼ com ρ₀ (1).
-            let rho0 = pbf_params.rest_density;
+            let rho0 = fluid_materials[mat_i].rest_density;
             let gamma = pbf_params.cohesion_gamma;
             a_coh += akinci_cohesion_accel(
-                dv, sqrt(r_sq), pbf_params.support, gamma, pbf_params.particle_mass, rho0, rho0, rho0,
+                dv, sqrt(r_sq), pbf_params.support, gamma, fluid_materials[mat_i].mass, rho0, rho0, rho0,
             );
             a_curv += akinci_curvature_accel(grad_i, grad_j, pbf_params.support, gamma, rho0, rho0, rho0);
         }

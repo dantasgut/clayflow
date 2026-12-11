@@ -53,13 +53,17 @@ export class MaterialTable implements WorkPart {
 
     /**
      * Refaz as linhas: para cada corpo de partículas do pool `bodies` (o do solver), `rowOf` dá a linha do material
-     * dele (com o slot do material, 0 no padrão), gravada no slot do registro do corpo. Devolve `true` quando a tabela cresceu e o buffer
+     * dele (com o slot do material, 0 no padrão, e o material padrão da cena), gravada no slot do registro do corpo. Devolve `true` quando a tabela cresceu e o buffer
      * foi trocado (quem a liga religa).
      */
     rebuild(
         world: World,
         bodies: BoundPool,
-        rowOf: (material: MechanicalMaterial, slot: number) => Record<string, number>,
+        rowOf: (
+            material: MechanicalMaterial,
+            slot: number,
+            reference: MechanicalMaterial,
+        ) => Record<string, number>,
     ): boolean {
         const records = BodyRecordSchema.name;
         const materials = MechanicalMaterial.schema.name;
@@ -92,7 +96,10 @@ export class MaterialTable implements WorkPart {
                 const owner = world.entityIdOfResource(material);
                 const materialSlot =
                     owner === undefined ? 0 : (resources.poolSlotOf(materials, owner) ?? 0);
-                bytes.set(schema.pack(rowOf(material, materialSlot)), slot * schema.stride);
+                bytes.set(
+                    schema.pack(rowOf(material, materialSlot, fallback)),
+                    slot * schema.stride,
+                );
             }
         }
         this.ctx.work.data[this.id] = bytes;

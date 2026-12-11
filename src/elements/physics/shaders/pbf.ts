@@ -2,6 +2,7 @@ import pbfRebaseSource from '../../gpu/wgsl/kernels/pbf_rebase.wgsl?raw';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
+import { fluidMaterial } from '../material/shaders';
 import { neighborParticle, sphResources } from './sph';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
@@ -83,7 +84,15 @@ const neighbors = [neighborParticle, R.neighborList, R.neighborCount] as const;
 export const pbfPredict = wgslModule({
     name: 'pbf_predict',
     source: pbfPredictSource,
-    requires: [positionBlock, poolLive, fluidAdhesion, fieldPointTypes, fieldAccelReady, ...own],
+    requires: [
+        positionBlock,
+        poolLive,
+        fluidAdhesion,
+        fieldPointTypes,
+        fieldAccelReady,
+        fluidMaterial,
+        ...own,
+    ],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -99,7 +108,7 @@ export const pbfBoundary = wgslModule({
 export const pbfDensityLambda = wgslModule({
     name: 'pbf_density_lambda',
     source: pbfDensityLambdaSource,
-    requires: [poolLive, sphKernels, ...own, ...neighbors, R.boundaryRead],
+    requires: [poolLive, sphKernels, fluidMaterial, ...own, ...neighbors, R.boundaryRead],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -107,7 +116,7 @@ export const pbfDensityLambda = wgslModule({
 export const pbfPositionCorrect = wgslModule({
     name: 'pbf_position_correct',
     source: pbfPositionCorrectSource,
-    requires: [poolLive, sphKernels, ...own, ...neighbors, R.delta, R.boundaryRead],
+    requires: [poolLive, sphKernels, fluidMaterial, ...own, ...neighbors, R.delta, R.boundaryRead],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -147,7 +156,16 @@ export const pbfVorticity = wgslModule({
 export const pbfXsph = wgslModule({
     name: 'pbf_xsph',
     source: pbfXsphSource,
-    requires: [poolLive, sphKernels, ...own, ...neighbors, R.delta, R.normalRead, R.boundaryRead],
+    requires: [
+        poolLive,
+        sphKernels,
+        fluidMaterial,
+        ...own,
+        ...neighbors,
+        R.delta,
+        R.normalRead,
+        R.boundaryRead,
+    ],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 

@@ -190,14 +190,17 @@ export const SPHSimParamsSchema = new StructSchema(
     { addressSpace: 'uniform' },
 );
 
-/** Position Based Fluids (Macklin & Müller 2013). */
+/**
+ * Position Based Fluids (Macklin & Müller 2013). O que é do material de cada corpo (a massa da partícula, a densidade
+ * de repouso, a restituição) vem da tabela por corpo do solver (`FluidMaterialRow`, spec 045); `mass_over_density` é
+ * o volume de repouso da partícula (s³), o mesmo em todo material.
+ */
 export const PBFSimParamsSchema = new StructSchema(
     'PBFSimParams',
     {
         gravity: FieldType.vec3f,
         /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
         substeps: FieldType.u32,
-        rest_density: FieldType.f32,
         h: FieldType.f32,
         relaxation: FieldType.f32,
         s_corr_k: FieldType.f32,
@@ -211,10 +214,8 @@ export const PBFSimParamsSchema = new StructSchema(
         dt: FieldType.f32,
         particle_count: FieldType.u32,
         max_neighbors: FieldType.u32,
-        restitution: FieldType.f32,
         collision_radius: FieldType.f32,
         bound_min: FieldType.vec3f,
-        particle_mass: FieldType.f32,
         mass_over_density: FieldType.f32,
         /** Passo da lista de vizinhos intercalada (`k * neighbor_stride + i`). */
         neighbor_stride: FieldType.u32,
@@ -231,8 +232,6 @@ export const PBFSimParamsSchema = new StructSchema(
          * relógio da cena (`time_substep`).
          */
         iteration: FieldType.u32,
-        /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
-        field_density: FieldType.f32,
         /**
          * Gota solta (spec 034): a partícula com menos vizinhas que isto (0 = desligado) encostada num sólido que a
          * água molha tem a borda ancorada nele, com a aceleração de `wet_pinning` da superfície dele.

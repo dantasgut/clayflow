@@ -33,6 +33,10 @@ import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene'
 import { GravityField } from '../forcefields/GravityField';
 import { ParticlePhysics, type SurfaceStep } from '../ParticlePhysics';
 import { PBFSimParamsSchema, WET_PINNING_VECS } from '../schemas/simParams';
+import { MaterialTable } from '../material/MaterialTable';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { FluidMaterialRowSchema } from '../material/schemas';
+import { fluidMaterialRows } from '../material/shaders';
 import { SurfacePhysics } from '../wetting/SurfacePhysics';
 import {
     pbfApply,
@@ -161,6 +165,8 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
     private readonly offs: readonly (() => void)[];
 
     private readonly world: World;
+    /** As grandezas de cada material mecânico no domínio do solver (spec 045). */
+    private readonly materials: MaterialTable;
 
     constructor(ctx: FlowContext, options: PBFFlowOptions = {}) {
         super();
@@ -172,6 +178,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                     r instanceof GravityField
                     || r instanceof ParticlePhysics
                     || r instanceof SurfacePhysics
+                    || r instanceof MechanicalMaterial
                 )
                     this.paramsDirty = true;
             }),
@@ -203,6 +210,10 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
             schema: PBFSimParamsSchema,
         });
         this.params.reserve(1);
+        this.materials = new MaterialTable(this.work, {
+            discriminator: 'pbf_materials',
+            schema: FluidMaterialRowSchema,
+        });
         const grid = gridOf(ParticlePhysics.defaults);
         this.neighborKey = gridKeyOf(grid, NEIGHBOR_SEARCH_BASE_PARTICLES);
         this.neighborSearch = this.createNeighborSearch(grid, NEIGHBOR_SEARCH_BASE_PARTICLES);
@@ -357,6 +368,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
 
     private neighborSources(): Map<WgslResource, BindingSource> {
         return new Map<WgslResource, BindingSource>([
+            [fluidMaterialRows, this.materials.buffer],
             [pbfResources.neighborList, this.neighborSearch.neighborList],
             [pbfResources.neighborCount, this.neighborSearch.neighborCount],
             [pbfResources.neighborOrder, this.neighborSearch.neighborOrder],
@@ -390,6 +402,14 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
         const physics =
             (bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;
+        // A tabela por corpo (spec 045): a massa da partícula, a densidade de repouso, a restituição e o peso do
+        // inverso da massa do material de cada corpo neste domínio.
+        if (
+            this.materials.rebuild(this.world, bound.slots.bodies, (m, slot, reference) =>
+                physics.fluidRow(m, slot, reference),
+            )
+        )
+            ctx.bind(new Map([[fluidMaterialRows, this.materials.buffer]]));
         const grid = gridOf(physics);
         // A busca do tamanho do pool (dobrando a partir da base), até o que o adaptador comporta: refeita quando muda.
         const capacity = SpatialHashGrid.neighborCapacityFor(
@@ -440,7 +460,6 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                 substeps: this.substeps,
                 solver_iters: this.solverIters,
                 dt: time.stepDt / this.substeps,
-                rest_density: physics.restDensity,
                 h: physics.pbfSmoothingLength,
                 relaxation: PBF_RELAXATION,
                 s_corr_k: PBF_S_CORR_K_AT_5CM * spacingRatio * spacingRatio,
@@ -450,7 +469,6 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                 particle_count: count,
                 max_neighbors: this.maxNeighbors,
                 neighbor_stride: this.neighborSearch.particleCapacity,
-                restitution: physics.restitution,
                 wet_neighbors: physics.contactAngle < 90 ? ParticlePhysics.WET_NEIGHBORS : 0,
                 wet_pinning: pinning,
                 collision_radius: physics.particleSpacing / 2,
@@ -459,7 +477,6 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                 bound_min: physics.domainMin,
                 bound_max: physics.domainMax,
                 open_bounds: physics.openBounds ? 1 : 0,
-                particle_mass: physics.particleMass,
                 mass_over_density: physics.particleMass / physics.restDensity,
                 cohesion_gamma: physics.cohesionGamma(surface.cohesion),
                 adhesion_accel: physics.adhesionAccel(surface.adhesion),
@@ -469,7 +486,6 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                 support: physics.pbfSmoothingLength,
                 // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).
                 iteration: i,
-                field_density: physics.restDensity,
             });
         }
         this.params.flush(iterations);

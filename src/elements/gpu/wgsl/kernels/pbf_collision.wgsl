@@ -14,7 +14,9 @@ fn pbf_collision_main(
     let i = gid.x;
     if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
 
-    let restitution    = pbf_params.restitution;
+    // A massa e a restituição do material do corpo da partícula (spec 045), que a predição deixou em `curl.xy`.
+    let mass           = particles[i].curl.x;
+    let restitution    = particles[i].curl.y;
     let bound_min      = pbf_params.bound_min;
 
     var pos = particles[i].pos.xyz;
@@ -58,13 +60,13 @@ fn pbf_collision_main(
     let inv_dt = 1.0 / max(pbf_params.dt, 1e-9);
     contact_push_out_coupled(
         &pos, &vel, pbf_params.collision_radius, restitution, (pos - particles[i].posOld.xyz) * inv_dt,
-        f32(max(pbf_params.solver_iters, 1u)), inv_dt, pbf_params.particle_mass, share,
+        f32(max(pbf_params.solver_iters, 1u)), inv_dt, mass, share,
     );
 
     // A pressão da fronteira sólida (`pbf_position_correct`: −λ·∇ do volume dentro do sólido) deslocou a partícula
     // nesta iteração: o corpo rígido mais próximo recebe o impulso oposto, m·Δx/dt (P7). O λ fica em `pos.w`.
     let boundary_push = -particles[i].pos.w * pbf_boundary[i].xyz;
-    contact_react_pressure(pos, pbf_params.h, pbf_params.particle_mass * boundary_push / max(pbf_params.dt, 1e-9));
+    contact_react_pressure(pos, pbf_params.h, mass * boundary_push / max(pbf_params.dt, 1e-9));
 
     particles[i].pos = vec4f(pos, particles[i].pos.w);
     particles[i].vel = vec4f(vel, 0.0);

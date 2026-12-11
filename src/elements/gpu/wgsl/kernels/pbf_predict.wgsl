@@ -28,7 +28,10 @@ fn pbf_predict_main(
     let v_in = p.vel.xyz;
     p.vel = vec4f(p.vel.xyz + dt * g, 0.0);
     // Campos (spec 009): termo à parte, só quando não são zero — sem campos, a mesma trajetória bit a bit.
-    let body = FieldBody(1.0 / pbf_params.particle_mass, pbf_params.field_density, pbf_params.mass_over_density, 0.0);
+    // O material do corpo da partícula (spec 045): a massa e a densidade dos campos (o empuxo) são dele.
+    let mat  = fluid_material_index(p.block);
+    let mass = fluid_materials[mat].mass;
+    let body = FieldBody(1.0 / mass, fluid_materials[mat].rest_density, pbf_params.mass_over_density, 0.0);
     // Os campos de força no mundo (spec 044): a posição absoluta pela âncora do domínio.
     let field = field_accel(WorldPoint(pbf_params.anchor.xyz, p.pos.xyz), v_in, time_substep(pbf_params.iteration, pbf_params.substeps), body);
     if (any(field != vec3f(0.0))) { p.vel = vec4f(p.vel.xyz + dt * field, 0.0); }
@@ -46,6 +49,9 @@ fn pbf_predict_main(
         p.vel = vec4f(v, 0.0);
     }
     p.pos = vec4f(p.pos.xyz + dt * p.vel.xyz, p.pos.w);
+    // A massa e a restituição do material, para a colisão ler (ela já usa todas as ligações que o adaptador mínimo
+    // permite): em `curl.xy`, livre até a vorticidade deste substep gravar a dela.
+    p.curl = vec4f(mass, fluid_materials[mat].restitution, 0.0, p.curl.w);
 
     particles[i] = p;
 }

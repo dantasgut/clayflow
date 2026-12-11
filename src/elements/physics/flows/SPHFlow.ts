@@ -373,8 +373,8 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         // A tabela por corpo (spec 045): a massa da partícula, a densidade de repouso, a rigidez, a viscosidade e a
         // restituição do material de cada corpo neste domínio.
         if (
-            this.materials.rebuild(this.world, bound.slots.bodies, (m, slot) =>
-                physics.fluidRow(m, slot),
+            this.materials.rebuild(this.world, bound.slots.bodies, (m, slot, reference) =>
+                physics.fluidRow(m, slot, reference),
             )
         )
             ctx.bind(new Map([[fluidMaterialRows, this.materials.buffer]]));

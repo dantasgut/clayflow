@@ -105,3 +105,27 @@ interno (a medida T017 decide se as propriedades lidas ali passam ao registro do
   bate), `trajectories`, `coupling`, `particles`, `wetting`, `fluidSurface`, `farOrigin` com as mesmas referências.
 
 **Próximo**: o PBF (T011) e o MPM (T012) pelo mesmo caminho; os outros leitores (T015); a medida T017.
+
+## 2026-12-11 — fase A, quinta parte: o PBF com o material de cada corpo
+
+**Feito**
+
+- O PBF lê a massa da partícula, a densidade de repouso e a restituição do material do corpo de cada partícula. A
+  restrição de volume é a mesma em todo material (o espaçamento é um por domínio); o material entra pelo peso do
+  inverso da massa na correção de posição — a partícula mais leve se move mais, e o par conserva o momento.
+- `materials2` no PBF: o leve sobe de 16 para 42,2 cm e o pesado desce para 20,2 cm em 10 s; com densidades iguais
+  nada muda; o corpo sem material cai igual ao que declara o material padrão.
+
+**Referência regravada, com a mesma explicação da parte anterior**
+
+- `fluidBehavior`, casos do PBF com tensão superficial (`drop/PBF-water` e os três de taxa de quadros, que continuam
+  iguais entre si): mudam nos últimos bits porque a densidade de repouso e a massa da coesão vêm da tabela. Os casos
+  sem tensão seguem idênticos à referência antiga.
+
+**Conferido**
+
+- Testes de unidade: 1 824 do motor passam. Smokes: `materials2`, `fluidBehavior` (regravado; a segunda rodada bate),
+  `trajectories`, `coupling`, `particles`, `farOrigin`, `wetting`. `fluidField`: só o tempo do caso `high` (47,3 ms
+  contra 45), a falha antiga (C19).
+
+**Próximo**: o MPM (T012), os outros leitores (T015), a medida T017.

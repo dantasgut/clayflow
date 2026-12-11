@@ -90,5 +90,9 @@ export const FluidMaterialRowSchema = new StructSchema('FluidMaterialRow', {
     restitution: FieldType.f32,
     /** O material do corpo (o slot dele; 0: o padrão): dois corpos do mesmo material têm o mesmo valor. */
     material: FieldType.u32,
-    _pad0: FieldType.u32,
+    /**
+     * O peso do inverso da massa nas restrições por posição (PBF): a massa da partícula do material padrão da cena
+     * sobre a deste material — 1 no material padrão; a partícula mais leve se move mais.
+     */
+    weight: FieldType.f32,
 });

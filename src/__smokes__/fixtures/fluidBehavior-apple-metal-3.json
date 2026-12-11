@@ -4,7 +4,7 @@
     "drop": {
       "SPH-water": "d703f702",
       "SPH-zero": "77685097",
-      "PBF-water": "aa0c6c05",
+      "PBF-water": "d6e0fbe2",
       "PBF-zero": "af559d0d"
     },
     "filament": {
@@ -42,9 +42,9 @@
       "SPH@60Hz": "588e3829",
       "SPH@30Hz": "588e3829",
       "SPH@144Hz": "588e3829",
-      "PBF@60Hz": "d8d08cef",
-      "PBF@30Hz": "d8d08cef",
-      "PBF@144Hz": "d8d08cef"
+      "PBF@60Hz": "63145973",
+      "PBF@30Hz": "63145973",
+      "PBF@144Hz": "63145973"
     }
   }
 }

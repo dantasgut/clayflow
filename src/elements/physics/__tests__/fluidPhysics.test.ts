@@ -228,13 +228,36 @@ describe('PBFFlow — parâmetros do ParticlePhysics', () => {
         const s = await pbf();
         s.step(1 / 60);
         const { f32 } = lastWrite(s.writes, 'pbf_params:');
-        expect(f32[at(PBFSimParamsSchema, 'rest_density')]).toBeCloseTo(900);
         expect(f32[at(PBFSimParamsSchema, 'h')]).toBeCloseTo(0.08, 6);
         expect(f32[at(PBFSimParamsSchema, 's_corr_k')]).toBeCloseTo(1e-4 * (0.04 / 0.05) ** 2, 9);
-        expect(f32[at(PBFSimParamsSchema, 'particle_mass')]).toBeCloseTo(material.particleMass, 6);
+        // O volume de repouso da partícula (s³), o mesmo em todo material.
         expect(f32[at(PBFSimParamsSchema, 'mass_over_density')]).toBeCloseTo(
             material.particleMass / 900,
             9,
+        );
+        // O que é do material (spec 045) está na linha do corpo na tabela do solver.
+        const row = lastWrite(s.writes, 'pbf_materials:rows').f32;
+        expect(row[at(FluidMaterialRowSchema, 'rest_density')]).toBeCloseTo(900);
+        expect(row[at(FluidMaterialRowSchema, 'mass')]).toBeCloseTo(material.particleMass, 6);
+        expect(row[at(FluidMaterialRowSchema, 'weight')]).toBe(1);
+    });
+
+    it('dois corpos de materiais diferentes: o peso do inverso da massa do mais leve é maior (spec 045)', async () => {
+        const s = await pbf();
+        const oil = new MechanicalMaterial({ density: 450 });
+        s.scene.world.insert(oil);
+        s.scene.world.insert(
+            new FluidBody({ algorithm: 'PBF', position: [0.5, 0, 0], material: oil }),
+        );
+        s.step(1 / 60);
+        const row = lastWrite(s.writes, 'pbf_materials:rows').f32;
+        const stride = FluidMaterialRowSchema.stride / 4;
+        expect(row[at(FluidMaterialRowSchema, 'weight')]).toBe(1);
+        // O material padrão da cena tem a densidade do ParticlePhysics (900): o de 450 pesa a metade.
+        expect(row[stride + at(FluidMaterialRowSchema, 'weight')]).toBe(2);
+        expect(row[stride + at(FluidMaterialRowSchema, 'mass')]).toBeCloseTo(
+            material.particleMass / 2,
+            6,
         );
     });
 
