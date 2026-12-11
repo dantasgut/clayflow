@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { collisionShapes } from '../../gpu/shaders/math';
+import { collisionHull, collisionShapes } from '../../gpu/shaders/math';
 import { CapsuleCollider } from '../colliders/CapsuleCollider';
 import { ConeCollider } from '../colliders/ConeCollider';
 import { CylinderCollider } from '../colliders/CylinderCollider';
 import {
+    ConvexCollider,
+    HULL_MAX_FACES,
+    HULL_MAX_LOOP,
+    HULL_MAX_VERTICES,
+} from '../colliders/ConvexCollider';
+import { HULL_FACE_WORDS, HULL_VERTEX_WORDS } from '../collision/hullArena';
+import {
+    hullDistance,
+    hullSupport,
     rotate,
     shapeDistance,
     shapeHalf,
@@ -55,7 +64,12 @@ const DIRS = directions(8000);
  * melhor das direções amostradas, refinada por sorteios cada vez mais próximos dela.
  */
 function distanceBySupport(kind: ShapeKind, dims: readonly number[], p: Vec3): number {
-    const value = (n: Vec3): number => dot(n, p) - dot(n, shapeSupport(kind, dims, n));
+    return distanceBy((n) => shapeSupport(kind, dims, n), p);
+}
+
+/** O mesmo, para qualquer função de suporte. */
+function distanceBy(support: (n: Vec3) => Vec3, p: Vec3): number {
+    const value = (n: Vec3): number => dot(n, p) - dot(n, support(n));
     let best = -Infinity;
     let at: Vec3 = [0, 1, 0];
     for (const n of DIRS) {
@@ -164,6 +178,69 @@ describe('a geometria das formas de colisão (spec 046, R2 e R6)', () => {
                     expect(half[a], `${kind} eixo ${a}`).toBeLessThan(reach + 1e-9);
             }
         }
+    });
+
+    it('o casco convexo: a distância direta é a da função de suporte, fora e dentro; a normal é a derivada', () => {
+        const r = random(5);
+        const cloud: number[] = [];
+        for (let i = 0; i < 120; i++) cloud.push(r() - 0.5, 1.4 * (r() - 0.5), 0.8 * (r() - 0.5));
+        const prism: number[] = [];
+        for (const y of [-0.5, 0.5])
+            for (let k = 0; k < 6; k++)
+                prism.push(0.6 * Math.cos((k * Math.PI) / 3), y, 0.6 * Math.sin((k * Math.PI) / 3));
+        for (const [points, round] of [
+            [cloud, 0],
+            [prism, 0],
+            [prism, 0.07],
+        ] as const) {
+            const { hull } = new ConvexCollider({ points });
+            for (let i = 0; i < 80; i++) {
+                const p: Vec3 = [(r() - 0.5) * 2.4, (r() - 0.5) * 2.4, (r() - 0.5) * 2.4];
+                const hit = hullDistance(hull, round, p);
+                const bySupport = distanceBy((n) => hullSupport(hull, round, n), p);
+                expect(hit.dist).toBeGreaterThan(bySupport - 1e-6);
+                expect(hit.dist).toBeLessThan(bySupport + 2e-4);
+                expect(Math.hypot(...hit.normal)).toBeCloseTo(1, 9);
+            }
+            // O suporte é um ponto da superfície.
+            for (const n of DIRS.filter((_, i) => i % 200 === 0))
+                expect(
+                    Math.abs(hullDistance(hull, round, hullSupport(hull, round, n)).dist),
+                ).toBeLessThan(1e-9);
+        }
+    });
+
+    it('o casco do colisor fica em volta do centro da caixa dele, e o centro vai junto', () => {
+        const points = [0, 0, 0, 2, 0, 0, 0, 4, 0, 0, 0, 6, 2, 4, 6];
+        const convex = new ConvexCollider({ points, center: [10, 0, 0], round: 0.1 });
+        expect(convex.data.dims).toEqual([1, 2, 3, 0.1]);
+        expect(convex.data.center).toEqual([11, 2, 3, 1]);
+        const lo = [0, 1, 2].map((a) => Math.min(...convex.hull.vertices.map((v) => v[a]!)));
+        const hi = [0, 1, 2].map((a) => Math.max(...convex.hull.vertices.map((v) => v[a]!)));
+        expect(lo).toEqual([-1, -2, -3]);
+        expect(hi).toEqual([1, 2, 3]);
+        // Um ponto de dentro continua dentro, um de fora, fora.
+        expect(hullDistance(convex.hull, 0, [0, 0, 0]).dist).toBeLessThan(0);
+        expect(hullDistance(convex.hull, 0, [1.5, 2.5, 3.5]).dist).toBeGreaterThan(0);
+        expect(() => new ConvexCollider({ points, round: -1 })).toThrow(RangeError);
+    });
+
+    it('os tetos do casco são os mesmos no colisor e no WGSL', () => {
+        const constant = (name: string): number =>
+            Number(new RegExp(`const ${name}: u32 = (\\d+)u;`).exec(collisionHull.source)![1]);
+        expect(constant('COLLISION_HULL_VERTICES')).toBe(HULL_MAX_VERTICES);
+        expect(constant('COLLISION_HULL_FACES')).toBe(HULL_MAX_FACES);
+        expect(constant('COLLISION_HULL_LOOP')).toBe(HULL_MAX_LOOP);
+        expect(constant('COLLISION_HULL_VERTEX_WORDS')).toBe(HULL_VERTEX_WORDS);
+        expect(constant('COLLISION_HULL_FACE_WORDS')).toBe(HULL_FACE_WORDS);
+        // Uma nuvem cujo casco passa do teto é recusada na criação.
+        const sphere: number[] = [];
+        for (let i = 0; i < 200; i++) {
+            const y = 1 - (2 * (i + 0.5)) / 200;
+            const s = Math.sqrt(1 - y * y);
+            sphere.push(s * Math.cos(2.4 * i), y, s * Math.sin(2.4 * i));
+        }
+        expect(() => new ConvexCollider({ points: sphere })).toThrow(/teto/);
     });
 
     it('o WGSL trata os mesmos tipos e as mesmas medidas', () => {

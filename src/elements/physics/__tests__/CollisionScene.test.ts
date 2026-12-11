@@ -2,13 +2,23 @@ import { describe, expect, it, vi } from 'vitest';
 import { COLLISION_POOL_SCHEMAS, CollisionScene, NO_OWNER } from '../collision/CollisionScene';
 import { CollisionPoolResolver } from '../collision/CollisionPoolResolver';
 import { BoxCollider } from '../colliders/BoxCollider';
+import { CapsuleCollider } from '../colliders/CapsuleCollider';
+import { CompoundCollider } from '../colliders/CompoundCollider';
+import { ConvexCollider } from '../colliders/ConvexCollider';
+import { HULL_ARENA_START } from '../collision/hullArena';
 import { PlaneCollider } from '../colliders/PlaneCollider';
 import { SphereCollider } from '../colliders/SphereCollider';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { SurfacePhysics } from '../wetting/SurfacePhysics';
 import { RigidBody } from '../bodies/RigidBody';
 import { colliderResources } from '../colliders/colliderResources';
-import { COLLISION_DIRECT_BACK, COLLISION_DIRECT_MAX, COLLISION_MODE } from '../collision/schemas';
+import {
+    COLLISION_DIRECT_BACK,
+    COLLISION_DIRECT_MAX,
+    COLLISION_MODE,
+    COLLISION_SHAPE,
+    CollisionExtraShapeSchema,
+} from '../collision/schemas';
 import type { StorageBufferSpec } from '../../../scene/contracts/gpu';
 import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
 
@@ -52,7 +62,14 @@ describe('CollisionScene', () => {
         const s = setup();
         const ids = s.scene.getDescriptors().map((d) => d.id);
         expect(ids).toEqual(
-            expect.arrayContaining(['counts', 'owners', 'surfaces', 'index', 'owners:BoxCollider']),
+            expect.arrayContaining([
+                'counts',
+                'meta',
+                'extra',
+                'hulls',
+                'index',
+                'owners:BoxCollider',
+            ]),
         );
         for (const schema of COLLISION_POOL_SCHEMAS) {
             const empty = s.resources.bufferOf(s.scene, `empty:${schema.name}`);
@@ -134,28 +151,56 @@ describe('CollisionScene', () => {
         expect(words[8]).toBe(0);
     });
 
-    it('mapa de donos comum: caixas a partir de 0, esferas a partir do total de caixas (sphere_owner_base)', () => {
-        const s = setup();
-        s.world.insert(new BoxCollider({ halfExtents: [1, 1, 1, 0] }));
-        s.world.insert(new SphereCollider({ radius: 1 }));
-        s.world.insert(new SphereCollider({ radius: 2 }));
-        s.rebuild();
-        expect(s.words('counts').slice(0, 8)).toEqual([0, 1, 2, 0, 0, 1, 0, 0]);
-        expect(s.words('owners').slice(0, 3)).toEqual([NO_OWNER, NO_OWNER, NO_OWNER]);
-    });
-
-    it('superfície física de cada collider (spec 034): a entrada da SurfacePhysics da entidade, 0 sem ela', () => {
+    it('o dono e a superfície física de cada forma dos pools, na ordem da tabela (duas palavras por forma)', () => {
         const s = setup();
         s.world.insert(new PlaneCollider());
         s.world.insert(new BoxCollider().add(new SurfacePhysics(SurfacePhysics.CONCRETE)));
         s.world.insert(
             new SphereCollider({ radius: 1 }).add(new SurfacePhysics(SurfacePhysics.GLASS)),
         );
-        s.world.insert(new SphereCollider({ radius: 2 }));
+        s.world.insert(new RigidBody({ shape: 'sphere', radius: 0.3, mass: 1 }));
         s.rebuild();
-        // Planos, caixas, esferas: o plano sem, a caixa a 1ª superfície da cena, as esferas a 2ª e sem.
-        expect(s.words('surfaces').slice(0, 4)).toEqual([0, 1, 2, 0]);
+        // As contagens: plano, caixa, esferas, cápsulas, superfícies, formas sem pool de tipo, cilindros, cones.
+        expect(s.words('counts').slice(0, 8)).toEqual([1, 1, 2, 0, 0, 0, 0, 0]);
+        // Plano, caixa, esferas: o plano sem dono nem superfície; a caixa com a 1ª superfície da cena; a esfera solta
+        // com a 2ª; a do corpo rígido com o corpo (slot 0) por dono.
+        expect(s.words('meta').slice(0, 8)).toEqual([NO_OWNER, 0, NO_OWNER, 1, NO_OWNER, 2, 0, 0]);
         expect(CollisionScene.surfacePhysics(s.world)).toHaveLength(2);
+        expect(s.scene.hasOwners).toBe(true);
+    });
+
+    it('as formas sem pool de tipo: o casco convexo e as filhas de uma composição, com a arena de cascos', () => {
+        const s = setup();
+        const cube: number[] = [];
+        for (const x of [-1, 1])
+            for (const y of [-1, 1]) for (const z of [-1, 1]) cube.push(x, y, z);
+        s.world.insert(new ConvexCollider({ points: cube, center: [5, 0, 0] }));
+        s.world.insert(
+            new RigidBody({ shape: 'sphere', radius: 0.3, mass: 1 }).add(
+                new CompoundCollider([
+                    new BoxCollider({ halfExtents: [0.5, 0.1, 0.1, 0], center: [0.5, 0, 0, 0] }),
+                    new CapsuleCollider({ halfHeight: 0.3, radius: 0.1, center: [0, 0.4, 0] }),
+                ]),
+            ),
+        );
+        s.rebuild();
+        // A esfera do corpo (pool) e três formas sem pool de tipo.
+        expect(s.scene.indexLayout.shapes).toBe(4);
+        expect(s.words('counts')[5]).toBe(3);
+        const stride = CollisionExtraShapeSchema.stride / 4;
+        const extra = s.words('extra');
+        const kinds = [0, 1, 2].map((i) => extra[i * stride + 16]);
+        expect(kinds).toEqual([
+            COLLISION_SHAPE.convex,
+            COLLISION_SHAPE.box,
+            COLLISION_SHAPE.capsule,
+        ]);
+        // O casco não tem dono e aponta a arena; as filhas da composição são do corpo (slot 0).
+        expect(extra[17]).toBe(NO_OWNER);
+        expect(extra[18]).toBe(HULL_ARENA_START);
+        expect([extra[stride + 17], extra[2 * stride + 17]]).toEqual([0, 0]);
+        // O cubo na arena: 8 vértices, 6 faces, 12 arestas.
+        expect(s.words('hulls').slice(HULL_ARENA_START, HULL_ARENA_START + 3)).toEqual([8, 6, 12]);
     });
 
     it('o índice das formas: o formato acompanha a contagem e o descritor cresce com ela; corpo dono marca a cena', () => {

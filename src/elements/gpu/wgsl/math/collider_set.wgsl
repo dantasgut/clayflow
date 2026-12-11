@@ -103,14 +103,23 @@ fn collider_shape_pose(k: u32) -> ColliderPose {
         collision_shape_block(k));
 }
 
-// A forma `k` (caixa, cápsula, cilindro, cone) no ponto `p`: o ponto vai ao referencial da forma — o do corpo e, nas
-// formas com rotação própria, a dela — e a direção volta ao da âncora (`collision_shapes.wgsl`).
+// A forma `k` (caixa, cápsula, cilindro, cone, casco) no ponto `p`: o ponto vai ao referencial da forma — o do corpo
+// e, nas formas com rotação própria, a dela — e a direção volta ao da âncora (`collision_shapes.wgsl`; o casco,
+// `collision_hull.wgsl`).
 fn collider_hit_shape(k: u32, kind: u32, p: vec3f) -> ColliderHit {
     let pose = collider_shape_pose(k);
     let dims = collision_shape_vec4(k, COLLISION_WORD_DIMS);
     var rot = pose.rot;
-    if (kind != COLLISION_SHAPE_BOX) { rot = quat_mul(rot, collision_shape_vec4(k, COLLISION_WORD_ROTATION)); }
-    let hit = shape_distance(kind, dims, quat_rotate_vec_inv(rot, p - pose.pos));
+    // A rotação própria (a identidade nas formas que seguem o corpo: a conta delas fica a mesma).
+    let own = collision_shape_vec4(k, COLLISION_WORD_ROTATION);
+    if (any(own.xyz != vec3f(0.0))) { rot = quat_mul(rot, own); }
+    let local = quat_rotate_vec_inv(rot, p - pose.pos);
+    var hit: ColliderHit;
+    if (kind == COLLISION_SHAPE_CONVEX) {
+        hit = collision_hull_distance(collision_shape_word(k, COLLISION_WORD_EXTRA), dims.w, local);
+    } else {
+        hit = shape_distance(kind, dims, local);
+    }
     return ColliderHit(hit.dist, normalize(quat_rotate_vec(rot, hit.normal)));
 }
 
@@ -146,8 +155,8 @@ fn collider_owner_moves(owner: u32) -> bool {
 }
 
 // ── O contato de um ponto com cada collider do conjunto ───────────────────────────────────────────────────────────
-// Os colliders numa só numeração, a da tabela de formas: planos, caixas, esferas, cápsulas, cilindros, cones,
-// superfícies.
+// Os colliders numa só numeração, a da tabela de formas: planos, caixas, esferas, cápsulas, cilindros, cones, as sem
+// pool de tipo (o casco convexo, as filhas das composições), superfícies.
 
 // O contato do ponto com um collider: a distância com sinal e a normal (`hit`), o corpo dono (`COLLIDER_NO_OWNER` no
 // estático) e a margem do collider (a folga do campo assado da superfície; 0 nas formas analíticas) — quem empurra

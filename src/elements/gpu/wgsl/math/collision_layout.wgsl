@@ -7,13 +7,14 @@
 //   7 fim das primeiras formas sem caixa finita (os planos) · 8 início das últimas sem caixa finita (as superfícies:
 //   o campo delas continua fora da caixa)
 // Forma `k` (`COLLISION_SHAPE_WORDS` palavras a partir de `COLLISION_INDEX_HEADER + k · COLLISION_SHAPE_WORDS`), na
-// numeração comum dos colliders (planos, caixas, esferas, cápsulas, cilindros, cones, superfícies):
+// numeração comum dos colliders (planos, caixas, esferas, cápsulas, cilindros, cones, as sem pool de tipo — o casco
+// convexo e as filhas das composições —, superfícies):
 //   0..2 canto mínimo da caixa envolvente, local ao bloco (f32) · 3 tipo (`COLLISION_SHAPE_*`) ·
 //   4..6 canto máximo (f32) · 7 slot no pool do tipo · 8..10 bloco (i32) · 11 corpo dono (`NONE`: parado) ·
 //   12 nível na grade (`NONE`: fora dela, visitada sempre) · 13 camada · 14 máscara · 15 superfície física ·
 //   16..18 o centro da forma (no corpo dono; no bloco, se parada) · 20..23 a rotação da forma no corpo (quatérnio) ·
 //   24..27 as medidas (`collision_shapes.wgsl`; o plano: a normal e o deslocamento) ·
-//   28..31 dados do tipo
+//   28..31 dados do tipo (28: o casco na arena de cascos, `collision_hull.wgsl`)
 // A geometria vem toda daqui: quem colide não liga os pools dos colliders.
 // Célula `b` (duas palavras a partir do início das células): o início dela nos itens e a contagem. Item: uma forma.
 
@@ -57,6 +58,7 @@ const COLLISION_SHAPE_SURFACE: u32 = 3u;
 const COLLISION_SHAPE_CAPSULE: u32 = 4u;
 const COLLISION_SHAPE_CYLINDER: u32 = 5u;
 const COLLISION_SHAPE_CONE: u32 = 6u;
+const COLLISION_SHAPE_CONVEX: u32 = 7u;
 
 // ── A grade por níveis ────────────────────────────────────────────────────────────────────────────────────────────
 // O lado da célula do nível `L` é 2^(L + COLLISION_LEVEL_BASE) m: de ~2 mm (nível 0) a ~4 000 km (nível 31). A forma

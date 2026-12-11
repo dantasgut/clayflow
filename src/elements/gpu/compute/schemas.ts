@@ -159,3 +159,13 @@ export function wordBuffer(
         count: Math.max(4, Math.ceil(byteSize / 4)),
     };
 }
+
+/** Menor tabela de baldes do espalhamento (`SpatialHashGrid`). */
+const MIN_TABLE = 1024;
+
+/** Tamanho da tabela do espalhamento (potência de 2, ≥ 2 × itens) para `count` itens. */
+export function hashTableSize(count: number): number {
+    let size = MIN_TABLE;
+    while (size < count * 2) size *= 2;
+    return size;
+}

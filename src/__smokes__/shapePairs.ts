@@ -1,9 +1,10 @@
 // Spec 046, fase D — Smoke das formas de colisão e dos pares de forma.
 //
 // Pelo caminho de autoria, contra a referência em 64 bits na mesma representação (`physics/reference/shapes.ts`):
-//   - rays: uma esfera, uma caixa, uma caixa arredondada, uma cápsula, um cilindro e um cone (os três últimos rodados)
-//     sobre um chão; dez raios (`RayQuery`) por forma, de direções espalhadas: a distância do acerto é a da referência
-//     e a normal, a da forma acertada.
+//   - rays: uma esfera, uma caixa, uma caixa arredondada, uma cápsula, um cilindro, um cone, um casco convexo (um
+//     prisma de seis lados, arredondado) e uma composição (uma caixa e uma cápsula em T), rodados, sobre um chão; dez
+//     raios (`RayQuery`) por forma, de direções espalhadas: a distância do acerto é a da referência e a normal, a da
+//     forma acertada.
 //   - rest: uma folha de partículas soltas (XPBD) cai sobre as mesmas formas: ao longo da queda, toda forma é tocada
 //     (uma partícula chega à distância do raio de contato da superfície dela) e nenhuma partícula entra numa forma
 //     além da tolerância; as que pousam nas formas planas ficam.
@@ -13,11 +14,14 @@ import { XPBDSoftSchema } from '../elements/physics/bodies/schemas';
 import {
     BoxCollider,
     CapsuleCollider,
+    CompoundCollider,
     ConeCollider,
+    ConvexCollider,
     CylinderCollider,
     SphereCollider,
 } from '../elements/physics/colliders';
 import {
+    hullDistance,
     rotate,
     rotateInverse,
     shapeDistance,
@@ -39,13 +43,17 @@ function check(ok: boolean, msg: string): void {
     if (!ok) failures.push(msg);
 }
 
-/** Uma forma parada da cena: o tipo, as medidas, o centro e a rotação. */
+/** Uma forma parada da cena: o tipo, as medidas, o centro e a rotação; o casco convexo, pelos pontos dele. */
 interface Placed {
     readonly name: string;
     readonly kind: ShapeKind;
     readonly dims: readonly number[];
     readonly center: Vec3;
     readonly rotation: Quat;
+    /** Os pontos do casco convexo (a forma é o casco deles, com o arredondamento de `dims[3]`). */
+    readonly points?: readonly number[];
+    /** A forma é filha de uma composição com este nome (inserida uma vez, com as irmãs). */
+    readonly compound?: string;
 }
 
 const about = (axis: Vec3, degrees: number): Quat => {
@@ -58,7 +66,7 @@ const IDENTITY: Quat = [0, 0, 0, 1];
 const GROUND: Placed = {
     name: 'chão',
     kind: 'box',
-    dims: [6, 0.5, 6, 0],
+    dims: [8, 0.5, 6, 0],
     center: [0, -0.5, 0],
     rotation: IDENTITY,
 };
@@ -106,37 +114,104 @@ const SHAPES: readonly Placed[] = [
         center: [3.75, 0.7, 0],
         rotation: about([0, 0, 1], -25),
     },
+    {
+        name: 'casco',
+        kind: 'box',
+        dims: [0, 0, 0, 0.03],
+        center: [5.25, 0.65, 0],
+        rotation: about([Math.SQRT1_2, 0, Math.SQRT1_2], 35),
+        points: Array.from({ length: 12 }, (_, i) => [
+            0.3 * Math.cos((i % 6) * (Math.PI / 3)),
+            i < 6 ? -0.25 : 0.25,
+            0.3 * Math.sin((i % 6) * (Math.PI / 3)),
+        ]).flat(),
+    },
+    // A composição: uma caixa deitada e uma cápsula em pé sobre ela (um T), paradas.
+    {
+        name: 'composição',
+        kind: 'box',
+        dims: [0.4, 0.1, 0.15, 0],
+        center: [-5.25, 0.5, 0],
+        rotation: about([0, 1, 0], 30),
+        compound: 'T',
+    },
+    {
+        name: 'composição',
+        kind: 'capsule',
+        dims: [0.2, 0.1, 0, 0],
+        center: [-5.25, 0.85, 0],
+        rotation: about([0, 0, 1], 10),
+        compound: 'T',
+    },
 ];
 
-function insert(app: Application, s: Placed): void {
+/** O colisor de casco de uma forma dada por pontos (o casco e o centro da caixa dele). */
+const convexOf = (s: Placed): ConvexCollider =>
+    new ConvexCollider({
+        points: s.points!,
+        center: [...s.center],
+        rotation: [...s.rotation],
+        round: s.dims[3] ?? 0,
+    });
+const HULLS = new Map(SHAPES.filter((s) => s.points !== undefined).map((s) => [s, convexOf(s)]));
+
+/** O colisor de uma forma analítica. */
+function colliderOf(
+    s: Placed,
+): BoxCollider | SphereCollider | CapsuleCollider | CylinderCollider | ConeCollider {
     const [a, b, c, round] = s.dims as [number, number, number, number];
     const center = [...s.center];
     const rotation = [...s.rotation];
-    if (s.kind === 'sphere')
-        app.world.insert(new SphereCollider({ radius: a, center: [...center, 1] }));
-    else if (s.kind === 'box')
-        app.world.insert(
-            new BoxCollider({ halfExtents: [a, b, c, round], center: [...center, 0] }),
-        );
-    else if (s.kind === 'capsule')
-        app.world.insert(new CapsuleCollider({ halfHeight: a, radius: b, center, rotation }));
-    else if (s.kind === 'cylinder')
-        app.world.insert(
-            new CylinderCollider({ halfHeight: a, radius: b, round, center, rotation }),
-        );
-    else app.world.insert(new ConeCollider({ halfHeight: a, radius: b, round, center, rotation }));
+    if (s.kind === 'sphere') return new SphereCollider({ radius: a, center: [...center, 1] });
+    if (s.kind === 'box')
+        return new BoxCollider({ halfExtents: [a, b, c, round], center: [...center, 0] });
+    if (s.kind === 'capsule')
+        return new CapsuleCollider({ halfHeight: a, radius: b, center, rotation });
+    if (s.kind === 'cylinder')
+        return new CylinderCollider({ halfHeight: a, radius: b, round, center, rotation });
+    return new ConeCollider({ halfHeight: a, radius: b, round, center, rotation });
+}
+
+function insert(app: Application, s: Placed): void {
+    if (s.points !== undefined) {
+        app.world.insert(convexOf(s));
+        return;
+    }
+    if (s.compound === undefined) {
+        app.world.insert(colliderOf(s));
+        return;
+    }
+    // A composição entra uma vez, com a primeira filha: as filhas com a pose delas (a caixa com rotação própria).
+    const parts = SHAPES.filter((x) => x.compound === s.compound);
+    if (parts[0] !== s) return;
+    app.world.insert(
+        new CompoundCollider(
+            parts.map((part) => {
+                const collider = colliderOf(part);
+                return collider instanceof BoxCollider
+                    ? { shape: collider, rotation: [...part.rotation] }
+                    : collider;
+            }),
+        ),
+    );
 }
 
 /** A distância com sinal de `p` à cena de referência e a normal da forma mais próxima. */
 function sceneDistance(p: Vec3): { dist: number; normal: Vec3; shape: string } {
     let best = { dist: Infinity, normal: [0, 1, 0] as Vec3, shape: '' };
     for (const s of [GROUND, ...SHAPES]) {
+        // O casco: no referencial dele (em volta do centro da caixa dos pontos).
+        const convex = HULLS.get(s);
+        const center = convex === undefined ? s.center : (convex.data.center as unknown as Vec3);
         const local = rotateInverse(s.rotation, [
-            p[0] - s.center[0],
-            p[1] - s.center[1],
-            p[2] - s.center[2],
+            p[0] - center[0],
+            p[1] - center[1],
+            p[2] - center[2],
         ]);
-        const hit = shapeDistance(s.kind, s.dims, local);
+        const hit =
+            convex === undefined
+                ? shapeDistance(s.kind, s.dims, local)
+                : hullDistance(convex.hull, s.dims[3] ?? 0, local);
         if (hit.dist < best.dist)
             best = { dist: hit.dist, normal: rotate(s.rotation, hit.normal), shape: s.name };
     }
@@ -194,6 +269,12 @@ async function caseRays(): Promise<void> {
     const r = rng(46);
     const rays: { shape: Placed; origin: Vec3; dir: Vec3; query: RayQuery }[] = [];
     for (const shape of SHAPES) {
+        // A composição: os dez raios miram a primeira filha (a segunda é acertada pelos que passam por ela).
+        if (
+            shape.compound !== undefined
+            && SHAPES.find((x) => x.compound === shape.compound) !== shape
+        )
+            continue;
         for (let i = 0; i < 10; i++) {
             // De cima e dos lados (não de baixo do chão), mirando perto do centro da forma.
             const y = 0.15 + 0.8 * r();
@@ -273,14 +354,17 @@ async function caseRays(): Promise<void> {
     close();
 }
 
+/** Partículas por fileira da folha (ao longo de x, sobre todas as formas). */
+const COLUMNS = 80;
+
 async function caseRest(): Promise<void> {
     const { app, close } = await open();
     const r = rng(9);
     const side = 13;
     const position: number[] = [];
-    for (let i = 0; i < side * 60; i++) {
-        const x = -4.4 + (8.8 * (i % 60)) / 59 + (r() - 0.5) * 0.02;
-        const z = -0.45 + (0.9 * Math.floor(i / 60)) / (side - 1) + (r() - 0.5) * 0.02;
+    for (let i = 0; i < side * COLUMNS; i++) {
+        const x = -5.9 + (11.8 * (i % COLUMNS)) / (COLUMNS - 1) + (r() - 0.5) * 0.02;
+        const z = -0.45 + (0.9 * Math.floor(i / COLUMNS)) / (side - 1) + (r() - 0.5) * 0.02;
         position.push(x, 1.6, z);
     }
     app.world.insert(new SoftBody({ algorithm: 'XPBD', position, mass: 0.01 }));
@@ -292,7 +376,7 @@ async function caseRest(): Promise<void> {
     let deepest = Infinity;
     const sample = async (): Promise<Float32Array> => {
         const all = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
-        for (let i = 0; i < side * 60; i++) {
+        for (let i = 0; i < side * COLUMNS; i++) {
             const p: Vec3 = [all[i * stride]!, all[i * stride + 1]!, all[i * stride + 2]!];
             const near = sceneDistance(p);
             deepest = Math.min(deepest, near.dist);
@@ -309,7 +393,7 @@ async function caseRest(): Promise<void> {
     await steps(app, 120);
     const all = await sample();
     let onShapes = 0;
-    for (let i = 0; i < side * 60; i++) {
+    for (let i = 0; i < side * COLUMNS; i++) {
         const p: Vec3 = [all[i * stride]!, all[i * stride + 1]!, all[i * stride + 2]!];
         const near = sceneDistance(p);
         if (near.shape !== GROUND.name && near.dist < radius + 0.02) onShapes++;

@@ -29,7 +29,7 @@ import { CylinderCollider } from '../colliders/CylinderCollider';
 import { CollisionSceneSchema, colliderResources } from '../colliders/colliderResources';
 import { PlaneCollider } from '../colliders/PlaneCollider';
 import { SphereCollider } from '../colliders/SphereCollider';
-import { CollisionBuildSchema } from '../collision/schemas';
+import { CollisionBuildSchema, CollisionExtraShapeSchema } from '../collision/schemas';
 import { RayBvhSchema } from '../../raytrace/schemas';
 import {
     CandidatePairCountsSchema,
@@ -98,8 +98,8 @@ const collisionTable = wgslModule({
         colliderResources.capsules,
         colliderResources.cylinders,
         colliderResources.cones,
-        colliderResources.owners,
-        colliderResources.surfaces,
+        colliderResources.meta,
+        colliderResources.extra,
         colliderResources.bodies,
         R.params,
         R.index,
@@ -112,6 +112,7 @@ const collisionTable = wgslModule({
         CapsuleCollider.schema,
         CylinderCollider.schema,
         ConeCollider.schema,
+        CollisionExtraShapeSchema,
         LCPSchema,
         CollisionBuildSchema,
     ],

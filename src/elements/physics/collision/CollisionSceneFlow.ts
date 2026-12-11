@@ -22,8 +22,9 @@ import { COLLIDER_POOLS, CollisionScene } from './CollisionScene';
 /** Os descritores do `CollisionScene` que o estágio escreve (os buffers mínimos ninguém escreve). */
 const WRITTEN = [
     'counts',
-    'owners',
-    'surfaces',
+    'meta',
+    'extra',
+    'hulls',
     ...COLLIDER_POOLS.map((s) => `owners:${s.name}`),
 ] as const;
 

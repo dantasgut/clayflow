@@ -6,6 +6,22 @@ export { type AxisColliderData, type AxisColliderOptions } from './AxisCollider'
 export { CapsuleCollider } from './CapsuleCollider';
 export { CylinderCollider } from './CylinderCollider';
 export { ConeCollider } from './ConeCollider';
+export {
+    ConvexCollider,
+    HULL_MAX_FACES,
+    HULL_MAX_LOOP,
+    HULL_MAX_VERTICES,
+    type ConvexColliderData,
+    type ConvexColliderOptions,
+} from './ConvexCollider';
+export { convexHull, type ConvexHull, type HullEdge, type HullFace } from './convexHull';
+export {
+    CompoundCollider,
+    type CompoundColliderData,
+    type CompoundPart,
+    type CompoundShape,
+    type CompoundShapeKind,
+} from './CompoundCollider';
 export { MeshCollider, type MeshColliderData, type MeshColliderOptions } from './MeshCollider';
 export {
     CollisionScene,

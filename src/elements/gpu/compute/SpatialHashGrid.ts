@@ -19,7 +19,9 @@ import {
     tableGridKernels,
 } from '../shaders/neighborSearch';
 import { PrefixSum } from './PrefixSum';
-import { HashGridParamsSchema, wordBuffer } from './schemas';
+import { HashGridParamsSchema, hashTableSize, wordBuffer } from './schemas';
+
+export { hashTableSize };
 import { type gridKernels, hashGridKernels, hashGridResources as G } from './shaders';
 
 /**
@@ -81,8 +83,6 @@ export interface GridCells {
     readonly items?: WgslResource;
 }
 
-/** Menor tabela de baldes do espalhamento. */
-const MIN_TABLE = 1024;
 
 /** Teto de vizinhos por partícula (tamanho da região de cada partícula na lista de vizinhos). */
 export const GRID_MAX_NEIGHBORS = 128;
@@ -102,13 +102,6 @@ export const GRID_TABLE_AXIS = 80;
  * (`SpatialHashGrid.neighborCapacityFor`).
  */
 export const NEIGHBOR_SEARCH_BASE_PARTICLES = 131072;
-
-/** Tamanho da tabela do espalhamento (potência de 2, ≥ 2 × itens) para `count` itens. */
-export function hashTableSize(count: number): number {
-    let size = MIN_TABLE;
-    while (size < count * 2) size *= 2;
-    return size;
-}
 
 /** A grade por tabela vista por quem consulta um ponto qualquer (`ns_table_cell`). */
 export interface GridTableView {

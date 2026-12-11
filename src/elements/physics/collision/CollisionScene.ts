@@ -13,16 +13,22 @@ import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { BoxCollider } from '../colliders/BoxCollider';
 import { CapsuleCollider } from '../colliders/CapsuleCollider';
+import { CompoundCollider, type CompoundShape } from '../colliders/CompoundCollider';
 import { ConeCollider } from '../colliders/ConeCollider';
+import { ConvexCollider } from '../colliders/ConvexCollider';
 import { CylinderCollider } from '../colliders/CylinderCollider';
 import { CollisionSceneSchema } from '../colliders/colliderResources';
 import { PlaneCollider } from '../colliders/PlaneCollider';
 import { SphereCollider } from '../colliders/SphereCollider';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { ParticlePhysics } from '../ParticlePhysics';
+import { splitPosition } from '../../../scene/descriptors/blockPosition';
+import { HULL_ARENA_START, hullWords, packHull } from './hullArena';
 import {
     COLLISION_DIRECT_BACK,
     COLLISION_DIRECT_MAX,
+    COLLISION_SHAPE,
+    CollisionExtraShapeSchema,
     collisionIndexLayout,
     type CollisionIndexLayout,
     type CollisionIndexMode,
@@ -84,6 +90,16 @@ export const COLLISION_POOL_SCHEMAS: readonly StructSchema[] = [
     SurfaceCollider.cellSchema,
 ];
 
+/** Palavras de uma forma sem pool de tipo (`CollisionExtraShape`). */
+const EXTRA_WORDS = CollisionExtraShapeSchema.stride / 4;
+
+/** Uma forma sem pool de tipo com o dono e a superfície física dela. */
+interface ExtraShape {
+    readonly shape: CompoundShape;
+    readonly owner: number;
+    readonly surface: number;
+}
+
 /** Menor capacidade (palavras) de um mapa. */
 const MIN_WORDS = 4;
 
@@ -127,8 +143,9 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
     private readonly ownerWords = new Map<string, number>(
         COLLIDER_POOLS.map((s) => [s.name, MIN_WORDS]),
     );
-    private sharedWords = MIN_WORDS;
-    private surfaceWords = MIN_WORDS;
+    private metaWords = MIN_WORDS;
+    private extraShapes = 1;
+    private hullArenaWords = HULL_ARENA_START;
     private indexWords = collisionIndexLayout(0).words;
     private layout = collisionIndexLayout(0);
     private owned = false;
@@ -167,8 +184,9 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
                 }),
             ),
             ...[...this.ownerWords].map(([key, count]) => words(`owners:${key}`, count)),
-            words('owners', this.sharedWords),
-            words('surfaces', this.surfaceWords),
+            words('meta', this.metaWords),
+            words('extra', this.extraShapes * EXTRA_WORDS),
+            words('hulls', this.hullArenaWords),
             // O índice das formas (spec 046, R3 e R4): gravado na GPU pelo `CollisionIndexFlow`.
             {
                 id: 'index',
@@ -252,15 +270,22 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
                 this.ownerWords.set(schema.name, capacity);
         }
         const owned = OWNED_POOLS.reduce((total, schema) => total + n(schema.name), 0);
-        this.sharedWords = Math.max(this.sharedWords, owned);
-        this.surfaceWords = Math.max(
-            this.surfaceWords,
-            COLLIDER_POOLS.reduce((total, s) => total + n(s.name), 0),
+        // As formas sem pool de tipo (o casco convexo, as filhas das composições) e os cascos delas.
+        const extras = this.collectExtras(world, resources);
+        const arena = extras.reduce(
+            (total, e) => total + (e.shape.hull === undefined ? 0 : hullWords(e.shape.hull)),
+            HULL_ARENA_START,
         );
-        // O índice: as formas que os estágios percorrem (as superfícies, até o teto delas).
+        this.extraShapes = Math.max(this.extraShapes, extras.length);
+        this.hullArenaWords = Math.max(this.hullArenaWords, arena);
+        this.metaWords = Math.max(
+            this.metaWords,
+            2 * COLLIDER_POOLS.reduce((total, schema) => total + n(schema.name), 0),
+        );
         const shapes =
             n(PlaneCollider.schema.name)
             + owned
+            + extras.length
             + Math.min(n(SurfaceCollider.schema.name), MAX_SURFACE_COLLIDERS);
         // Poucas formas: quem colide as percorre todas e os pares saem de todas contra todas. Muitas: a grade para os
         // pontos e a árvore para os pares (a escolha medida, T035). A volta tem folga (histerese).
@@ -281,9 +306,10 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
             this.redescribe(previous, { ...this.rawData });
         }
         for (const schema of COLLIDER_POOLS) this.rebuildOwners(schema.name, world, resources);
-        this.rebuildSharedOwners();
-        this.rebuildSurfaces(world, resources);
-        this.writeCounts(world, resources);
+        this.rebuildMeta(world, resources);
+        this.rebuildExtras(extras);
+        this.owned ||= extras.some((e) => e.owner !== NO_OWNER);
+        this.writeCounts(world, resources, extras.length);
         this.revision++;
     }
 
@@ -302,39 +328,106 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         this.counts.set(poolKey, ids.length);
     }
 
-    /** Mapa de donos comum: as formas de caixa finita na ordem da tabela (caixas, esferas, cápsulas, cilindros, cones). */
-    private rebuildSharedOwners(): void {
-        const all = new Uint32Array(this.sharedWords).fill(NO_OWNER);
-        let base = 0;
-        for (const { name } of OWNED_POOLS) {
-            const count = this.count(name);
-            all.set(this.ownerValues.get(name)?.subarray(0, count) ?? [], base);
-            base += count;
-        }
-        this.data.owners = all;
-        this.owned = all.subarray(0, base).some((o) => o !== NO_OWNER);
-    }
-
     /**
-     * A superfície física de cada collider (spec 034): a posição da entidade dele entre as que têm `SurfacePhysics` + 1
-     * (a ordem da consulta, a mesma de `surfacePhysics()`), 0 sem ela ou além de `SurfacePhysics.MAX`.
+     * O dono e a superfície física de cada forma dos pools de tipo, na ordem deles (duas palavras por forma). A
+     * superfície física (spec 034): a posição da entidade entre as que têm `SurfacePhysics` + 1 (a ordem da consulta,
+     * a mesma de `surfacePhysics()`), 0 sem ela ou além de `SurfacePhysics.MAX`.
      */
-    private rebuildSurfaces(world: World, resources: ResourceDirectory): void {
+    private rebuildMeta(world: World, resources: ResourceDirectory): void {
         const surfaces = world.queryBySchemaName(SurfacePhysics.schema.name);
-        const all = new Uint32Array(this.surfaceWords);
+        const all = new Uint32Array(this.metaWords);
         let base = 0;
+        let owned = false;
         for (const { name: key } of COLLIDER_POOLS) {
             const count = this.count(key);
+            const owners = this.ownerValues.get(key);
+            for (let slot = 0; slot < count; slot++) {
+                const owner = owners?.[slot] ?? NO_OWNER;
+                all[2 * (base + slot)] = owner;
+                owned ||= owner !== NO_OWNER;
+            }
             for (const id of world.queryBySchemaName(key)) {
                 const slot = resources.poolSlotOf(key, id);
                 const k = surfaces.indexOf(id);
                 if (slot === undefined || slot >= count || k < 0 || k >= SurfacePhysics.MAX)
                     continue;
-                all[base + slot] = k + 1;
+                all[2 * (base + slot) + 1] = k + 1;
             }
             base += count;
         }
-        this.data.surfaces = all;
+        this.data.meta = all;
+        this.owned = owned;
+    }
+
+    /** As formas sem pool de tipo da cena: o casco convexo de cada `ConvexCollider` e as filhas das composições. */
+    private collectExtras(world: World, resources: ResourceDirectory): ExtraShape[] {
+        const surfaces = world.queryBySchemaName(SurfacePhysics.schema.name);
+        const out: ExtraShape[] = [];
+        const of = (
+            id: Parameters<World['resourcesOf']>[0],
+            shapes: readonly CompoundShape[],
+        ): void => {
+            const owner = resources.poolSlotOf(BODIES_POOL, id) ?? NO_OWNER;
+            const k = surfaces.indexOf(id);
+            const surface = k >= 0 && k < SurfacePhysics.MAX ? k + 1 : 0;
+            for (const shape of shapes) out.push({ shape, owner, surface });
+        };
+        for (const id of world.queryBySchemaName(ConvexCollider.schema.name))
+            for (const r of world.resourcesOf(id))
+                if (r instanceof ConvexCollider)
+                    of(id, [
+                        {
+                            kind: 'convex',
+                            dims: r.data.dims,
+                            center: [
+                                r.data.center[0] ?? 0,
+                                r.data.center[1] ?? 0,
+                                r.data.center[2] ?? 0,
+                            ],
+                            rotation: r.data.rotation as unknown as [
+                                number,
+                                number,
+                                number,
+                                number,
+                            ],
+                            hull: r.hull,
+                        },
+                    ]);
+        for (const id of world.queryBySchemaName(CompoundCollider.schema.name))
+            for (const r of world.resourcesOf(id))
+                if (r instanceof CompoundCollider) of(id, r.shapes);
+        return out;
+    }
+
+    /** Grava a lista das formas sem pool de tipo (`extra`) e a arena de cascos (`hulls`). */
+    private rebuildExtras(extras: readonly ExtraShape[]): void {
+        const records = new ArrayBuffer(this.extraShapes * EXTRA_WORDS * 4);
+        const f32 = new Float32Array(records);
+        const u32 = new Uint32Array(records);
+        const i32 = new Int32Array(records);
+        const arena = new ArrayBuffer(this.hullArenaWords * 4);
+        const arenaU32 = new Uint32Array(arena);
+        const arenaF32 = new Float32Array(arena);
+        let hullAt = HULL_ARENA_START;
+        extras.forEach(({ shape, owner, surface }, i) => {
+            const w = i * EXTRA_WORDS;
+            f32.set(
+                [shape.dims[0] ?? 0, shape.dims[1] ?? 0, shape.dims[2] ?? 0, shape.dims[3] ?? 0],
+                w,
+            );
+            // O centro: no corpo dono; parada, a posição no mundo em bloco e parte local (spec 044).
+            if (owner === NO_OWNER) splitPosition([...shape.center, 0], f32, i32, w + 4, w + 12);
+            else f32.set([...shape.center, 0], w + 4);
+            f32.set(shape.rotation, w + 8);
+            let hull = 0;
+            if (shape.hull !== undefined) {
+                hull = hullAt;
+                hullAt = packHull(shape.hull, arenaU32, arenaF32, hullAt);
+            }
+            u32.set([COLLISION_SHAPE[shape.kind], owner, hull, surface], w + 16);
+        });
+        this.data.extra = u32;
+        this.data.hulls = arenaU32;
     }
 
     /** Início do campo de cada colisor de superfície, pelo slot do registro (4 por vetor do uniforme). */
@@ -357,7 +450,7 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         return firsts;
     }
 
-    private writeCounts(world: World, resources: ResourceDirectory): void {
+    private writeCounts(world: World, resources: ResourceDirectory, extras: number): void {
         const firsts = this.surfaceFirsts(world, resources);
         this.data.counts = CollisionScene.schema.pack({
             plane_count: this.count(PlaneCollider.schema.name),
@@ -365,7 +458,7 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
             sphere_count: this.count(SphereCollider.schema.name),
             capsule_count: this.count(CapsuleCollider.schema.name),
             surface_count: Math.min(this.surfaceCount, MAX_SURFACE_COLLIDERS),
-            sphere_owner_base: this.count(BoxCollider.schema.name),
+            extra_count: extras,
             cylinder_count: this.count(CylinderCollider.schema.name),
             cone_count: this.count(ConeCollider.schema.name),
             surface_first0: firsts.slice(0, 4),

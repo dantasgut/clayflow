@@ -1,6 +1,6 @@
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
-import { hashTableSize } from '../../gpu/compute/SpatialHashGrid';
+import { hashTableSize } from '../../gpu/compute/schemas';
 
 // O índice das formas da cena de colisão (spec 046, R3 e R4): o formato é o de `collision_layout.wgsl` — um buffer de
 // palavras com o cabeçalho, a tabela de formas e, na grade, as células e os itens.
@@ -28,6 +28,7 @@ export const COLLISION_SHAPE = Object.freeze({
     capsule: 4,
     cylinder: 5,
     cone: 6,
+    convex: 7,
 });
 
 /**
@@ -142,3 +143,25 @@ export type CollisionPairStructure = 'grid' | 'sweep' | 'tree';
 
 /** Como a estrutura dos pares é escolhida: pela cena medida (`auto`) ou fixada (diagnóstico). */
 export type CollisionPairMode = 'auto' | CollisionPairStructure;
+
+/**
+ * Uma forma sem pool de tipo (spec 046, R2): o casco convexo e as formas filhas de uma composição. O `CollisionScene`
+ * as lista por evento (descritor `extra`) e o programa da tabela de formas as põe na tabela depois das dos pools.
+ */
+export const CollisionExtraShapeSchema = new StructSchema('CollisionExtraShape', {
+    /** As medidas (`collision_shapes.wgsl`); no casco, a meia medida da caixa dele e o arredondamento. */
+    dims: FieldType.vec4f,
+    /** O centro: no corpo dono, ou no bloco `block` (a forma parada). */
+    center: FieldType.vec4f,
+    /** A rotação no corpo dono (quatérnio). */
+    rotation: FieldType.vec4f,
+    block: FieldType.vec4i,
+    /** O tipo (`COLLISION_SHAPE_*`). */
+    kind: FieldType.u32,
+    /** O corpo dono (`NONE`: parada). */
+    owner: FieldType.u32,
+    /** O casco na arena de cascos (0: a forma não é um casco). */
+    hull: FieldType.u32,
+    /** A entrada na tabela das `SurfacePhysics` (0 a padrão). */
+    surface: FieldType.u32,
+});

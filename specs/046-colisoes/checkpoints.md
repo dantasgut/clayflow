@@ -234,3 +234,27 @@ esfera); isso entra com as classes de par e a fase estreita nova (T041 a T047).
 
 **Próximo**: o casco convexo (T038) e a composição (T039); depois o registro de contato separado (T042) e as classes
 de par.
+
+## 2026-12-11 — fase D, terceira parte: o casco convexo e a composição
+
+**Feito**
+
+- O casco convexo de pontos (`ConvexCollider`): calculado na criação, em 64 bits, com as faces de vários lados e as
+  arestas; a GPU o lê de uma arena de cascos do `CollisionScene`. A distância de um ponto ao casco é exata (face,
+  aresta ou vértice mais próximo).
+- A composição (`CompoundCollider`): formas convexas filhas com pose local, todas do mesmo dono.
+- As duas entram na tabela de formas por uma lista de formas sem pool de tipo, montada por evento.
+- A caixa filha de uma composição pode ter rotação própria; a caixa que segue o corpo dono faz a mesma conta de antes.
+
+**Conferido**
+
+- Testes de unidade: 2 485 passam (o casco do cubo, do tetraedro, de pontos numa esfera, de uma nuvem e de um prisma;
+  a recusa de pontos num plano; a distância ao casco contra a que sai da função de suporte).
+- `shapePairs`: 80 raios contra oito formas (com o casco e a composição) acertam a menos de 0,32 mm da referência, com
+  a normal dela; a folha de partículas toca as oito e não entra em nenhuma.
+- As formas antigas não mudaram: `trajectories`, `coupling`, `fluidBehavior`, `meshCollider`, `particles`,
+  `softEnergy`, `femElastic`, `softSurface`, `farOrigin`, `materials2`, `wetting`, `spatialQueries`, `broadphase`,
+  `contactSet`, `rigidShapes`, `rigidContacts`, `joints` passam com as mesmas referências.
+
+**Próximo**: separar o registro de contato da linha do solve (T042); depois os pares por classe e a fase estreita nova
+do solver rígido (T041, T043 a T047).

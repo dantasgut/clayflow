@@ -4,6 +4,8 @@
 // cilindro e cone: meia altura, raio e arredondamento em `w`). Os testes de unidade a conferem por outro caminho (a
 // distância pela função de suporte) e os smokes comparam a GPU com ela.
 
+import type { ConvexHull } from '../colliders/convexHull';
+
 export type Vec3 = readonly [number, number, number];
 export type Quat = readonly [number, number, number, number];
 
@@ -166,4 +168,69 @@ export function shapeHalf(kind: ShapeKind, dims: readonly number[], rotation: Qu
     }
     const r = Math.abs(dims[0]!);
     return [r, r, r];
+}
+
+/**
+ * A distância com sinal de `p` (no referencial do casco) ao casco alargado de `round`, e a direção unitária para fora
+ * — a conta de `collision_hull.wgsl`: dentro, a da face mais próxima; fora, a do ponto mais perto do casco (o mais
+ * perto entre os das faces que o ponto vê).
+ */
+export function hullDistance(hull: ConvexHull, round: number, p: Vec3): ShapeHit {
+    const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const cross = (a: Vec3, b: Vec3): Vec3 => [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    let inside = -Infinity;
+    let insideN: Vec3 = [0, 1, 0];
+    let outside2 = Infinity;
+    let nearest = p;
+    for (const face of hull.faces) {
+        const d = dot(face.normal, p) - face.offset;
+        if (d > inside) {
+            inside = d;
+            insideN = face.normal;
+        }
+        if (d <= 0) continue;
+        const q = sub(p, scale(face.normal, d));
+        let best = q;
+        let best2 = Infinity;
+        face.loop.forEach((index, k) => {
+            const a = hull.vertices[face.loop[(k + face.loop.length - 1) % face.loop.length]!]!;
+            const b = hull.vertices[index]!;
+            const ab = sub(b, a);
+            if (dot(sub(q, a), cross(ab, face.normal)) <= 0) return;
+            const t = Math.min(Math.max(dot(sub(q, a), ab) / Math.max(dot(ab, ab), 1e-300), 0), 1);
+            const c = add(a, scale(ab, t));
+            const d2 = dot(sub(q, c), sub(q, c));
+            if (d2 < best2) {
+                best2 = d2;
+                best = c;
+            }
+        });
+        const d2 = dot(sub(p, best), sub(p, best));
+        if (d2 < outside2) {
+            outside2 = d2;
+            nearest = best;
+        }
+    }
+    if (inside <= 0) return { dist: inside - round, normal: insideN };
+    const dist = Math.sqrt(outside2);
+    return { dist: dist - round, normal: unit(sub(p, nearest), insideN) };
+}
+
+/** O ponto do casco alargado de `round` mais distante na direção `dir`. */
+export function hullSupport(hull: ConvexHull, round: number, dir: Vec3): Vec3 {
+    let best = hull.vertices[0]!;
+    let reach = best[0] * dir[0] + best[1] * dir[1] + best[2] * dir[2];
+    for (const v of hull.vertices) {
+        const r = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
+        if (r > reach) {
+            reach = r;
+            best = v;
+        }
+    }
+    return add(best, scale(unit(dir, [0, 1, 0]), round));
 }

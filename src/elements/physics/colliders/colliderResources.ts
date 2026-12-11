@@ -9,6 +9,7 @@ import { CylinderCollider } from './CylinderCollider';
 import { PlaneCollider } from './PlaneCollider';
 import { SphereCollider } from './SphereCollider';
 import { SurfaceCollider } from './SurfaceCollider';
+import { CollisionExtraShapeSchema } from '../collision/schemas';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 
 /** A chave do pool do campo das superfícies. */
@@ -26,8 +27,8 @@ export const CollisionSceneSchema = new StructSchema('CollisionScene', {
     /** Colliders de cápsula (spec 046, R2). */
     capsule_count: FieldType.u32,
     surface_count: FieldType.u32,
-    /** Início das esferas no mapa de donos comum (`collider_owners`: caixas, depois esferas). */
-    sphere_owner_base: FieldType.u32,
+    /** Formas sem pool de tipo (o casco convexo, as filhas das composições): o descritor `extra`. */
+    extra_count: FieldType.u32,
     /** Colliders de cilindro e de cone (spec 046, R2). */
     cylinder_count: FieldType.u32,
     cone_count: FieldType.u32,
@@ -112,17 +113,17 @@ export const colliderResources = Object.freeze({
         array: true,
     }),
     /**
-     * Donos das formas de caixa finita num só mapa, na ordem da tabela de formas (caixas, esferas, cápsulas, cilindros,
-     * cones): a forma `k` da tabela, sem os planos.
+     * O dono e a superfície física (spec 034) de cada forma dos pools de tipo, na ordem deles (planos, caixas, esferas,
+     * cápsulas, cilindros, cones, superfícies): duas palavras por forma — o corpo dono (`NONE`: parada) e a entrada na
+     * tabela das `SurfacePhysics` (0 a padrão, k + 1 a k-ésima). Lido por quem grava a tabela de formas.
      */
-    owners: derived('collider_owners', 'owners', { wgsl: 'u32', array: true }),
+    meta: derived('collider_meta', 'meta', { wgsl: 'u32', array: true }),
+    /** As formas sem pool de tipo (o casco convexo, as filhas das composições), para quem grava a tabela de formas. */
+    extra: derived('collider_extra', 'extra', { schema: CollisionExtraShapeSchema, array: true }),
+    /** A arena de cascos (`collision_hull.wgsl`): os vértices, as faces e as arestas de cada casco convexo. */
+    hulls: derived('collision_hulls', 'hulls', { wgsl: 'u32', array: true }),
     bodies: pooled('collider_bodies', LCPSchema.name, { schema: LCPSchema, array: true }),
     surfaceField: pooled('collider_surface_field', SURFACE_CELL_POOL, { wgsl: 'f32', array: true }),
-    /**
-     * A superfície física de cada collider (spec 034): a entrada na tabela das `SurfacePhysics` da cena (0 o padrão,
-     * k + 1 a k-ésima), na ordem planos, caixas, esferas, superfícies.
-     */
-    surfaces: derived('collider_surfaces', 'surfaces', { wgsl: 'u32', array: true }),
     /**
      * O índice das formas (spec 046, R3 e R4; `collision_layout.wgsl`): a tabela de formas — a caixa, o dono, a
      * superfície física — e a grade delas, num buffer só, gravado na GPU pelo `CollisionIndexFlow` a cada quadro.

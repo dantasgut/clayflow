@@ -170,10 +170,15 @@ os colisores.
       `src/elements/physics/colliders/` (a base comum em `AxisCollider.ts`: as medidas, o centro, a rotação da forma;
       um pool por tipo, dono, raio de arredondamento no cilindro e no cone). Entram na tabela de formas; os solvers de
       partículas e as consultas colidem com elas. O solver rígido passa a formar pares com elas na T043 em diante
-- [ ] T038 [P] [US2] `ConvexCollider.ts`: o casco calculado na criação (vértices, planos das faces, arestas) e a
-      arena de cascos nos descritores do `CollisionScene`; teste de unidade do casco contra referência em 64 bits
-- [ ] T039 [P] [US2] `CompoundCollider.ts`: formas filhas com pose local; entram na tabela de formas como formas do
-      mesmo dono
+- [x] T038 [P] [US2] `ConvexCollider.ts`: o casco calculado na criação (`convexHull.ts`: vértices, faces com o
+      contorno, arestas; triângulos coplanares viram uma face; tetos de 64 vértices e 128 faces) e a arena de cascos
+      nos descritores do `CollisionScene` (`hulls`, formato em `hullArena.ts`); a distância e o suporte na GPU em
+      `collision_hull.wgsl`; testes de unidade do casco e da distância contra a referência em 64 bits
+- [x] T039 [P] [US2] `CompoundCollider.ts`: formas filhas com pose local (cada uma dada como um colisor); entram na
+      tabela de formas como formas do mesmo dono. O casco e as filhas não têm pool de tipo: o `CollisionScene` as
+      lista por evento (descritor `extra`), e o programa da tabela as põe depois das dos pools. Os mapas de dono e de
+      superfície física viraram um só (`meta`, duas palavras por forma): o programa da tabela fica nas 10 ligações
+      de storage deste adaptador
 - [ ] T040 [US2] `gpu/wgsl/math/collision_shapes.wgsl`: distância e função de suporte por forma, sem recursos (a pose
       e as medidas por argumento) — **feito**: a caixa, a esfera, a cápsula, o cilindro e o cone (`shape_distance`,
       `shape_support`, `shape_half`), e `collider_set.wgsl` usa o módulo (a geometria vem da tabela de formas; o
