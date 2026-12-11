@@ -16,7 +16,7 @@ fn fem_collide_main(
     var v = vec3f(0.0);
     // Com a reação nos corpos rígidos (P7): o nó chega com a velocidade das posições (a massa inversa em `pos.w`).
     let dt = max(time_substep_dt(fem_params.substeps), 1e-9);
-    collider_set_push_out_coupled(
+    contact_push_out_coupled(
         &p, &v, fem_params.collision_radius, 0.0, (p - nodes[i].pos.xyz) / dt, 1.0, 0.0, 1.0 / nodes[i].pos.w,
         1.0 / f32(max(fem_params.substeps * time.steps, 1u)),
     );

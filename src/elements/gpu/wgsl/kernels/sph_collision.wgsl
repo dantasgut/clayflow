@@ -29,7 +29,7 @@ fn sph_collision_main(
     // resolvida, no passe das forças (T066e) ─────────────────────────────────────────────────────────────────────────
     if (sph_params.adhesion_tangential > 0.0) {
         let normal_accel = select(sph_params.adhesion_accel, 0.0, sph_params.surface_tension > 0.0);
-        collider_set_adhesion(
+        fluid_adhesion(
             pos, &vel, sph_params.support, normal_accel, sph_params.adhesion_tangential,
             sph_params.dt, fluid_adhesion_min(bound_min, sph_params.open_bounds),
         );
@@ -57,7 +57,7 @@ fn sph_collision_main(
     // ── Colliders (pools tipados; pose pelo corpo dono) ──────────────────────
     // Partícula como esfera de raio s/2 (ocupa o próprio espaçamento).
     // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade dela.
-    collider_set_push_out_coupled(
+    contact_push_out_coupled(
         &pos, &vel, sph_params.collision_radius, restitution, vel, 1.0, 0.0, sph_params.particle_mass,
         1.0 / f32(max(sph_params.substeps * time.steps, 1u)),
     );
@@ -67,7 +67,7 @@ fn sph_collision_main(
     // A pressão da fronteira sólida (`sph_forces`: o coeficiente lido de `force.w`) empurrou a partícula para fora do
     // sólido neste substep: o corpo rígido mais próximo recebe o impulso oposto (P7).
     let boundary_accel = boundary_coef * sph_boundary[i].xyz;
-    collider_react_pressure(pos, sph_params.support, sph_params.particle_mass * sph_params.dt * boundary_accel);
+    contact_react_pressure(pos, sph_params.support, sph_params.particle_mass * sph_params.dt * boundary_accel);
 
     particles[i].pos = vec4f(pos, particles[i].pos.w);
     particles[i].vel = vec4f(vel, particles[i].vel.w);

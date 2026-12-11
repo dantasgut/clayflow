@@ -6,7 +6,7 @@
 // (M / massa que toca; a massa somada conta os dois lados do eixo — metade dela é a de um lado).
 // Requer: struct RigidBody; quat; `reaction_bodies` (o pool do solver rígido), `reaction_sums` (o pool `RigidReaction`).
 
-// As palavras por unidade e por corpo das somas: as mesmas de `collider_set.wgsl` (`COLLIDER_REACTION_*`).
+// As palavras por unidade e por corpo das somas: as mesmas de `contact_reaction.wgsl` (`CONTACT_REACTION_*`).
 const RB_REACTION_SCALE: f32 = 65536.0;
 const RB_REACTION_STRIDE: u32 = 12u;
 

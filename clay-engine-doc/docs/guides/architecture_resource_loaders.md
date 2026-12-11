@@ -2237,7 +2237,7 @@ sem vetor local por partícula. Cada busca recriada (o `ParticlePhysics` mudou a
 
 **Fronteira genérica dos fluidos (spec 030).** O que um fluido de partículas enxerga de um sólido é uma distância com
 sinal e uma normal — `ColliderHit { dist, normal }` em `math/collider_set.wgsl`. A colisão (empurrão para fora) e a
-adesão usam só isso: `collider_set_adhesion` soma, sobre os planos do domínio e os colliders plano/caixa/esfera do
+adesão usam só isso: `fluid_adhesion` soma, sobre os planos do domínio e os colliders plano/caixa/esfera do
 `ColliderSet`, a integral de meio-espaço do núcleo de adesão de Akinci (Gauss-Legendre de 8 pontos em δ = d/H; a
 fronteira é tratada como localmente plana na escala do suporte H) e amortece a velocidade tangencial implicitamente.
 Fronteiras novas (colisores de fluido da 015/016, SDF de superfícies paramétricas) entram produzindo `ColliderHit`, sem

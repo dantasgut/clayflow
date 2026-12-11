@@ -4,7 +4,7 @@ import { timeResource } from '../../scene/resources';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { poolLive } from '../../gpu/compute/shaders';
-import { basis, colliderSet, constants, random } from '../../gpu/shaders/math';
+import { basis, contactResponse, constants, random } from '../../gpu/shaders/math';
 import { neighborResources, nsTableCell } from '../../gpu/shaders/neighborSearch';
 import diffuseCommonSource from '../../gpu/wgsl/diffuse/diffuse_common.wgsl?raw';
 import diffuseSpawnSource from '../../gpu/wgsl/diffuse/diffuse_spawn.wgsl?raw';
@@ -112,6 +112,6 @@ export const diffuseUpdate = wgslModule({
 export const diffuseCollide = wgslModule({
     name: 'diffuse_collide',
     source: diffuseCollideSource,
-    requires: [colliderSet, stepClock, WORKGROUP_SIZE.module, R.params, R.particles, R.vertices],
+    requires: [contactResponse, stepClock, WORKGROUP_SIZE.module, R.params, R.particles, R.vertices],
     structs: [DiffuseParamsSchema, DiffuseParticleSchema],
 });

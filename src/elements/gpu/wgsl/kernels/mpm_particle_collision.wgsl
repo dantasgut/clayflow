@@ -36,7 +36,7 @@ fn mpm_particle_collision_main(
     var vel = particles[p].vel.xyz;
     // Contato inelástico: a componente normal entrante é removida (a grade já resolveu o rebote).
     // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade dela.
-    collider_set_push_out_coupled(
+    contact_push_out_coupled(
         &pos, &vel, 0.0, 0.0, vel, 1.0, 0.0, mpm_params.particle_mass,
         1.0 / f32(max(mpm_params.substep_count * time.steps, 1u)),
     );

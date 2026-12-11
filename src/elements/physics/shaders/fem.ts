@@ -1,5 +1,5 @@
 import femRebaseSource from '../../gpu/wgsl/kernels/fem_rebase.wgsl?raw';
-import { positionBlock, colliderSet } from '../../gpu/shaders/math';
+import { positionBlock, contactReaction } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { poolLive } from '../../gpu/compute/shaders';
 import { fieldAccelReady, fieldPointTypes } from './fields';
@@ -116,7 +116,7 @@ export const femSolve = wgslModule({
 export const femCollide = wgslModule({
     name: 'fem_collide',
     source: femCollideSource,
-    requires: [poolLive, colliderSet, stepClock, WORKGROUP_SIZE.module, R.params, R.nodes, R.live],
+    requires: [poolLive, contactReaction, stepClock, WORKGROUP_SIZE.module, R.params, R.nodes, R.live],
 });
 
 /** Velocidade e avanço dos nós. */

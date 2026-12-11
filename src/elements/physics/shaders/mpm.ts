@@ -7,7 +7,7 @@ import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
     positionBlock,
-    colliderSet,
+    contactReaction,
     fluidBounds,
     mat,
     mpmMaterial,
@@ -24,7 +24,7 @@ import { MPMGridNodeSchema } from '../../physics/schemas/simState';
 
 // Kernels do MLS-MPM. Recursos (spec 031): os parâmetros de cada iteração têm frequência `draw` (região própria,
 // offset dinâmico); a grade e o pool de partículas (com o bitset de vivos), `stage`. Colliders e campos vêm dos
-// módulos `collider_set` e `field_accel_ready`, que já requerem os seus recursos.
+// módulos `contact_reaction` e `field_accel_ready`, que já requerem os seus recursos.
 
 /** Recursos do MPM. */
 export const mpmResources = Object.freeze({
@@ -101,7 +101,7 @@ export const mpmGridUpdate = wgslModule({
     requires: [
         positionBlock,
         WORKGROUP_SIZE.module,
-        colliderSet,
+        contactReaction,
         mpmMaterial,
         fieldPointTypes,
         fieldAccelReady,
@@ -140,7 +140,8 @@ export const mpmParticleCollision = wgslModule({
     requires: [
         WORKGROUP_SIZE.module,
         poolLive,
-        colliderSet,
+        contactReaction,
+        fluidBounds,
         mpmMaterial,
         stepClock,
         R.params,

@@ -10,6 +10,9 @@ import mpmWeightsSource from '../wgsl/math/mpm_weights.wgsl?raw';
 import xpbdSource from '../wgsl/math/xpbd.wgsl?raw';
 import lcpSource from '../wgsl/math/lcp.wgsl?raw';
 import colliderSetSource from '../wgsl/math/collider_set.wgsl?raw';
+import contactResponseSource from '../wgsl/math/contact_response.wgsl?raw';
+import contactReactionSource from '../wgsl/math/contact_reaction.wgsl?raw';
+import fluidAdhesionSource from '../wgsl/math/fluid_adhesion.wgsl?raw';
 import colliderSurfaceSource from '../wgsl/math/collider_surface.wgsl?raw';
 import fluidBoundarySource from '../wgsl/math/fluid_boundary.wgsl?raw';
 import surfaceColliderHitSource from '../wgsl/math/surface_collider_hit.wgsl?raw';
@@ -219,7 +222,12 @@ export const surfaceColliderHit = wgslModule({
     requires: [colliderHit, colliderResources.surfaceField],
 });
 
-/** Conjunto de colliders (grupo 2, com a malha): pose pelo corpo dono, SDF, push-out de partículas, restrição de nós. */
+/**
+ * Conjunto de colliders: a geometria do contato, a mesma para todos os solvers — a pose pelo corpo dono, a distância e
+ * a normal de cada collider (`collider_set_contact`), a menor distância, o trajeto e o corpo mais próximo. A mecânica
+ * (o que o corpo faz com o contato) é dos módulos `contactResponse`, `contactReaction`, `fluidBoundary` e
+ * `fluidAdhesion`.
+ */
 export const colliderSet = wgslModule({
     name: 'collider_set',
     source: colliderSetSource,
@@ -228,9 +236,7 @@ export const colliderSet = wgslModule({
         wideInt,
         quat,
         sdf,
-        sphKernels,
         surfaceColliderHit,
-        fluidBounds,
         NONE.module,
         colliderResources.counts,
         colliderResources.planes,
@@ -238,7 +244,6 @@ export const colliderSet = wgslModule({
         colliderResources.spheres,
         colliderResources.owners,
         colliderResources.bodies,
-        colliderResources.reaction,
         colliderResources.surfaceField,
     ],
     structs: [
@@ -248,6 +253,33 @@ export const colliderSet = wgslModule({
         SphereCollider.schema,
         LCPSchema,
     ],
+});
+
+/**
+ * A resposta de uma partícula sem massa na simulação ao contato (emissores, spray e espuma): sai do sólido e reflete
+ * a velocidade normal pela restituição. Sem reação no sólido.
+ */
+export const contactResponse = wgslModule({
+    name: 'contact_response',
+    source: contactResponseSource,
+    requires: [colliderSet],
+});
+
+/**
+ * A resposta ao contato dos corpos com massa (partículas e nós dos solvers), com o impulso oposto somado no corpo
+ * rígido dono do collider (P7; o pool `RigidReaction`).
+ */
+export const contactReaction = wgslModule({
+    name: 'contact_reaction',
+    source: contactReactionSource,
+    requires: [colliderSet, colliderResources.reaction],
+});
+
+/** Adesão dos fluidos às fronteiras (spec 030): os planos do domínio e os colliders. */
+export const fluidAdhesion = wgslModule({
+    name: 'fluid_adhesion',
+    source: fluidAdhesionSource,
+    requires: [colliderSet, sphKernels, fluidBounds],
 });
 
 /** A superfície física (`SurfacePhysics`, spec 034) do collider mais próximo de um ponto. */
@@ -265,7 +297,7 @@ export const colliderSurface = wgslModule({
 export const fluidBoundary = wgslModule({
     name: 'fluid_boundary',
     source: fluidBoundarySource,
-    requires: [colliderSet],
+    requires: [colliderSet, sphKernels],
 });
 
 /** Constante de pipeline do núcleo poly6 na fronteira sólida (PBF). */

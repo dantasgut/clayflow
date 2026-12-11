@@ -16,7 +16,7 @@ fn xpbd_collide_main(
     var v = vec3f(0.0);
     // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade das posições (a massa inversa em `pos.w`).
     let dt = max(time_substep_dt(params.substeps), 1e-9);
-    collider_set_push_out_coupled(
+    contact_push_out_coupled(
         &p, &v, params.particle_radius, 0.0, (p - particles[i].pos.xyz) / dt, 1.0, 0.0, 1.0 / particles[i].pos.w,
         1.0 / f32(max(params.substeps * time.steps, 1u)),
     );

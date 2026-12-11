@@ -8,7 +8,8 @@ import { wgslResource, type WgslResourceType } from '../../../scene/shaders/Wgsl
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
     positionBlock,
-    colliderSet,
+    contactReaction,
+    fluidAdhesion,
     colliderSurface,
     fluidBoundary,
     fluidBounds,
@@ -82,7 +83,7 @@ const neighbors = [neighborParticle, R.neighborList, R.neighborCount] as const;
 export const pbfPredict = wgslModule({
     name: 'pbf_predict',
     source: pbfPredictSource,
-    requires: [positionBlock, poolLive, colliderSet, fieldPointTypes, fieldAccelReady, ...own],
+    requires: [positionBlock, poolLive, fluidAdhesion, fieldPointTypes, fieldAccelReady, ...own],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -122,7 +123,7 @@ export const pbfApply = wgslModule({
 export const pbfCollision = wgslModule({
     name: 'pbf_collision',
     source: pbfCollisionSource,
-    requires: [poolLive, colliderSet, ...own, R.boundaryRead],
+    requires: [poolLive, contactReaction, fluidBounds, ...own, R.boundaryRead],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 

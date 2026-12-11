@@ -7,7 +7,7 @@ import { RigidBody } from '../bodies/RigidBody';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { RigidReactionFlow } from '../flows/RigidReactionFlow';
-import collisionSet from '../../gpu/wgsl/math/collider_set.wgsl?raw';
+import collisionSet from '../../gpu/wgsl/math/contact_reaction.wgsl?raw';
 import reactionKernel from '../../gpu/wgsl/kernels/rb_reaction_main.wgsl?raw';
 
 const constant = (source: string, name: string): string =>
@@ -20,10 +20,10 @@ describe('a reação nos corpos rígidos (P7)', () => {
     });
 
     it('quem soma e quem aplica usam a mesma escala e o mesmo tamanho de registro', () => {
-        expect(constant(collisionSet, 'COLLIDER_REACTION_SCALE')).toBe(
+        expect(constant(collisionSet, 'CONTACT_REACTION_SCALE')).toBe(
             constant(reactionKernel, 'RB_REACTION_SCALE'),
         );
-        const stride = constant(collisionSet, 'COLLIDER_REACTION_STRIDE');
+        const stride = constant(collisionSet, 'CONTACT_REACTION_STRIDE');
         expect(stride).toBe(constant(reactionKernel, 'RB_REACTION_STRIDE'));
         expect(Number(stride) * 4).toBe(RigidReactionSchema.stride);
     });

@@ -22,7 +22,7 @@ fn emit_collide_main(
     let before = relative_point(q.block.xyz, q.position.xyz, collider_counts.anchor.xyz, vec3f(0.0));
     var p = before;
     var v = q.velocity.xyz;
-    collider_set_push_out(&p, &v, 0.0, EMIT_RESTITUTION);
+    contact_push_out(&p, &v, 0.0, EMIT_RESTITUTION);
     // No bloco da âncora, o ponto que a colisão devolveu; noutro, o ponto da partícula mais o que ela andou.
     q.position = vec4f(select(q.position.xyz + (p - before), p, same), q.position.w);
     q.velocity = vec4f(v, q.velocity.w);

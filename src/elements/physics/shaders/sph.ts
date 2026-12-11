@@ -7,7 +7,8 @@ import { wgslResource, type WgslResourceType } from '../../../scene/shaders/Wgsl
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
     positionBlock,
-    colliderSet,
+    contactReaction,
+    fluidAdhesion,
     colliderSurface,
     fluidBoundary,
     fluidBounds,
@@ -166,7 +167,8 @@ export const sphCollision = wgslModule({
     source: sphCollisionSource,
     requires: [
         poolLive,
-        colliderSet,
+        contactReaction,
+        fluidAdhesion,
         fluidBounds,
         ...own,
         neighborParticle,

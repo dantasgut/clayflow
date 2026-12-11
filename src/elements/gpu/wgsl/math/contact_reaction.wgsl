@@ -1,0 +1,140 @@
+// A resposta ao contato com a reação nos corpos donos (P7) — a mecânica dos corpos; a geometria do contato é do
+// `collider_set`. O solver de partículas ou de nós chama a resposta que cabe a ele (o empurrão para fora com a
+// restituição do corpo, a restrição do nó de grade, a pressão da fronteira dos fluidos) e o sólido que tem corpo
+// recebe o impulso oposto.
+// Requer: collider_set, collider_reaction.
+
+// ── A reação nos corpos donos (P7) ────────────────────────────────────────────────────────────────────────────────
+// Quem é empurrado por um collider de corpo rígido devolve o impulso ao corpo: a soma por corpo, em ponto fixo, no pool
+// `RigidReaction` (`collider_reaction`, 12 palavras por corpo: 0..2 o impulso linear, 4..6 o angular em torno do centro
+// do corpo, 8..10 a massa das partículas que o tocaram no quadro, por eixo), que o `RigidReactionFlow` aplica à
+// velocidade e zera no fim da física do quadro. O impulso é o que a partícula perdeu para o sólido: a massa vezes a
+// velocidade de aproximação no empurrão para fora, e o da pressão da fronteira sólida dos fluidos. O acoplamento é
+// explícito (o corpo responde no quadro seguinte), estável enquanto a massa que o toca de um lado é menor que a dele:
+// acima disso o estágio reduz a soma, eixo a eixo.
+
+// Palavras por N·s (e por N·m·s, por kg) das somas: resolução de 1,5e-5, até ±16 000 por corpo e por quadro.
+const CONTACT_REACTION_SCALE: f32 = 65536.0;
+// Palavras por corpo.
+const CONTACT_REACTION_STRIDE: u32 = 12u;
+
+fn contact_reaction_word(x: f32) -> i32 {
+    return i32(round(clamp(x * CONTACT_REACTION_SCALE, -1.0e9, 1.0e9)));
+}
+
+// O corpo `owner` deu o impulso `j` (N·s) em quem está em `p`: recebe o oposto, no mesmo ponto. `touching` é a massa
+// de quem foi empurrado, por eixo (a massa vezes o quadrado da normal do contato), vezes a fração do quadro que esta
+// passada representa (1 / passadas do solver no quadro); zero numa força que não é contato.
+fn contact_react(owner: u32, p: vec3f, j: vec3f, touching: vec3f) {
+    if (!collider_owner_moves(owner)) { return; }
+    let t = cross(p - collider_owner_center(owner), -j);
+    let b = owner * CONTACT_REACTION_STRIDE;
+    atomicAdd(&collider_reaction[b], contact_reaction_word(-j.x));
+    atomicAdd(&collider_reaction[b + 1u], contact_reaction_word(-j.y));
+    atomicAdd(&collider_reaction[b + 2u], contact_reaction_word(-j.z));
+    atomicAdd(&collider_reaction[b + 4u], contact_reaction_word(t.x));
+    atomicAdd(&collider_reaction[b + 5u], contact_reaction_word(t.y));
+    atomicAdd(&collider_reaction[b + 6u], contact_reaction_word(t.z));
+    if (any(touching != vec3f(0.0))) {
+        atomicAdd(&collider_reaction[b + 8u], contact_reaction_word(touching.x));
+        atomicAdd(&collider_reaction[b + 9u], contact_reaction_word(touching.y));
+        atomicAdd(&collider_reaction[b + 10u], contact_reaction_word(touching.z));
+    }
+}
+
+// A partícula de raio `radius` contra um collider que pode ter dono: se penetra, sai pela normal; a velocidade
+// refletida é a relativa à do corpo no ponto, e o corpo recebe o impulso que a partícula perde — a massa vezes a
+// velocidade com que ela se aproximava do corpo. `v_react` é a velocidade com que a partícula chega (a do solver por
+// velocidade; a das posições do substep, no solver por posição). Num solver em que a colisão roda `passes` vezes por
+// substep (as iterações do PBF), cada passada leva 1/`passes` da aproximação, e não mais do que ela mesma empurrou para
+// fora (`inv_dt` > 0: Δx·inv_dt) — a partícula presa dentro do corpo, que anda com ele, não dá impulso por mais fundo
+// que esteja. `share`: a fração do quadro desta passada (1 / passadas do solver no quadro), para a massa que toca o
+// corpo. Contra o estático, as contas são as de `contact_resolve`.
+fn contact_resolve_coupled(
+    c: ColliderContact,
+    p: ptr<function, vec3f>,
+    v: ptr<function, vec3f>,
+    radius: f32,
+    restitution: f32,
+    v_react: vec3f,
+    passes: f32,
+    inv_dt: f32,
+    mass: f32,
+    share: f32,
+) {
+    let hit = c.hit;
+    if (hit.dist >= radius) { return; }
+    let push = radius - hit.dist;
+    *p += push * hit.normal;
+    let vb = collider_owner_velocity(c.owner, *p);
+    let vn = dot(*v - vb, hit.normal);
+    if (vn < 0.0) { *v -= (1.0 + restitution) * vn * hit.normal; }
+    if (!collider_owner_moves(c.owner)) { return; }
+    var approach = max(-dot(v_react - vb, hit.normal), 0.0) / passes;
+    if (inv_dt > 0.0) { approach = min(approach, push * inv_dt); }
+    if (approach > 0.0) {
+        contact_react(c.owner, *p, mass * approach * hit.normal, mass * share * hit.normal * hit.normal);
+    }
+}
+
+// Empurra a partícula para fora de todos os colliders, na ordem do conjunto, com a reação nos corpos donos.
+fn contact_push_out_coupled(
+    p: ptr<function, vec3f>,
+    v: ptr<function, vec3f>,
+    radius: f32,
+    restitution: f32,
+    v_react: vec3f,
+    passes: f32,
+    inv_dt: f32,
+    mass: f32,
+    share: f32,
+) {
+    let n = collider_set_count();
+    for (var k = 0u; k < n; k++) {
+        let c = collider_set_contact(k, *p);
+        contact_resolve_coupled(c, p, v, radius + c.margin, restitution, v_react, passes, inv_dt, mass, share);
+    }
+}
+
+// A pressão da fronteira sólida dos fluidos deu o impulso `j` (N·s) na partícula em `p`, que está a menos de `reach`
+// de um corpo: o corpo recebe o oposto da parte de `j` que empurra a partícula para fora dele. O termo da fronteira
+// soma todos os sólidos em volta (o chão, as paredes): a parte ao longo da normal do corpo é a dele. É uma força de
+// pressão, não um contato: não entra na massa que toca o corpo.
+fn contact_react_pressure(p: vec3f, reach: f32, j: vec3f) {
+    if (all(j == vec3f(0.0))) { return; }
+    let body = collider_set_nearest_body(p, reach);
+    if (body.owner == COLLIDER_NO_OWNER) { return; }
+    let out = dot(j, body.normal);
+    if (out > 0.0) { contact_react(body.owner, p, out * body.normal, vec3f(0.0)); }
+}
+
+// Nó de grade de massa `mass` a menos de `band` da superfície (ou dentro): perde a componente normal entrante da
+// velocidade, relativa à do corpo no ponto (deslizamento livre), e o corpo recebe o impulso oposto inteiro — na grade
+// a restrição é a força de pressão do material sobre o sólido, somada a cada substep. A faixa de uma célula mantém as
+// partículas fora do collider sem mover posições (o volume das partículas fica coerente com o J).
+fn contact_constrain_coupled(
+    c: ColliderContact,
+    p: vec3f,
+    v: ptr<function, vec3f>,
+    band: f32,
+    mass: f32,
+    share: f32,
+) {
+    let hit = c.hit;
+    // O corpo que se move tem metade da faixa: com a faixa inteira o material o sustenta a uma célula de distância (o
+    // corpo boia sem tocar a superfície); a parede fina, que é o que a faixa inteira protege, é do sólido fixo.
+    if (hit.dist >= select(band, 0.5 * band, collider_owner_moves(c.owner))) { return; }
+    let vn = dot(*v - collider_owner_velocity(c.owner, p), hit.normal);
+    if (vn < 0.0) {
+        *v -= vn * hit.normal;
+        contact_react(c.owner, p, -mass * vn * hit.normal, mass * share * hit.normal * hit.normal);
+    }
+}
+
+// A restrição do nó contra todos os colliders, na ordem do conjunto.
+fn contact_constrain_set_coupled(p: vec3f, v: ptr<function, vec3f>, band: f32, mass: f32, share: f32) {
+    let n = collider_set_count();
+    for (var k = 0u; k < n; k++) {
+        contact_constrain_coupled(collider_set_contact(k, p), p, v, band, mass, share);
+    }
+}

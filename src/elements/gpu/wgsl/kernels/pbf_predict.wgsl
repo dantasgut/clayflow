@@ -39,7 +39,7 @@ fn pbf_predict_main(
     if (pbf_params.adhesion_tangential > 0.0) {
         var v = p.vel.xyz;
         let normal_accel = select(pbf_params.adhesion_accel, 0.0, pbf_params.surface_tension > 0.0);
-        collider_set_adhesion(
+        fluid_adhesion(
             p.pos.xyz, &v, pbf_params.support, normal_accel, pbf_params.adhesion_tangential, dt,
             fluid_adhesion_min(pbf_params.bound_min, pbf_params.open_bounds),
         );

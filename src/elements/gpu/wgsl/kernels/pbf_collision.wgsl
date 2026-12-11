@@ -56,7 +56,7 @@ fn pbf_collision_main(
     // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade das posições do substep; a colisão roda
     // a cada iteração do solver, e cada passada leva a sua parte da aproximação, no máximo o que ela empurrou para fora.
     let inv_dt = 1.0 / max(pbf_params.dt, 1e-9);
-    collider_set_push_out_coupled(
+    contact_push_out_coupled(
         &pos, &vel, pbf_params.collision_radius, restitution, (pos - particles[i].posOld.xyz) * inv_dt,
         f32(max(pbf_params.solver_iters, 1u)), inv_dt, pbf_params.particle_mass, share,
     );
@@ -64,7 +64,7 @@ fn pbf_collision_main(
     // A pressão da fronteira sólida (`pbf_position_correct`: −λ·∇ do volume dentro do sólido) deslocou a partícula
     // nesta iteração: o corpo rígido mais próximo recebe o impulso oposto, m·Δx/dt (P7). O λ fica em `pos.w`.
     let boundary_push = -particles[i].pos.w * pbf_boundary[i].xyz;
-    collider_react_pressure(pos, pbf_params.h, pbf_params.particle_mass * boundary_push / max(pbf_params.dt, 1e-9));
+    contact_react_pressure(pos, pbf_params.h, pbf_params.particle_mass * boundary_push / max(pbf_params.dt, 1e-9));
 
     particles[i].pos = vec4f(pos, particles[i].pos.w);
     particles[i].vel = vec4f(vel, 0.0);

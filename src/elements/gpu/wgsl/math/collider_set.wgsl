@@ -1,7 +1,12 @@
-// Conjunto de colliders (spec 005, R17): pools tipados de plano, caixa, esfera e superfície (spec 010), com a pose dos
-// colliders dinâmicos vinda do corpo dono. Requerido pelos estágios que colidem partículas/nós contra o mundo (SPH, PBF,
-// MPM, XPBD, FEM, partículas); o `ColliderSet` (C3) fornece as fontes dos recursos (`colliderResources`, spec 031). O
-// colisor de malha é um colisor de superfície (P2: o campo de distância assado dos triângulos).
+// Conjunto de colliders (spec 005, R17): a GEOMETRIA DO CONTATO, a mesma para todos os solvers — pools tipados de
+// plano, caixa, esfera e superfície (spec 010), com a pose dos colliders dinâmicos vinda do corpo dono. Responde só à
+// pergunta geométrica: a que distância um ponto está de cada collider, com que normal, de quem é o collider e com que
+// velocidade a superfície dele anda ali (`collider_set_contact`, `collider_owner_velocity`), e as consultas sobre o
+// conjunto (a menor distância, o trajeto, o corpo mais próximo). O que o corpo faz com o contato — restituição,
+// deslizamento, adesão, o impulso devolvido ao sólido — é a mecânica dos corpos, de cada solver: `contact_response`,
+// `contact_reaction`, `fluid_boundary`, `fluid_adhesion`. O `ColliderSet` (C3) fornece as fontes dos recursos
+// (`colliderResources`, spec 031). O colisor de malha é um colisor de superfície (P2: o campo de distância assado dos
+// triângulos).
 //
 // Requer: structs `ColliderSetCounts`, `PlaneCollider`, `BoxCollider`, `SphereCollider`, `RigidBody`
 // e `SurfaceCollider` (gerados dos schemas); `quat.wgsl`; `sdf.wgsl`; `surface_collider_hit.wgsl`.
@@ -105,56 +110,6 @@ fn collider_hit_sphere(i: u32, p: vec3f) -> ColliderHit {
     return ColliderHit(sdf_sphere(r, collider_spheres[i].radius), n);
 }
 
-// Partícula de raio `radius`: se penetra, sai pela normal e a componente normal entrante da velocidade é refletida com
-// a restituição dada.
-fn collider_resolve_particle(
-    hit: ColliderHit,
-    p: ptr<function, vec3f>,
-    v: ptr<function, vec3f>,
-    radius: f32,
-    restitution: f32,
-) {
-    if (hit.dist >= radius) { return; }
-    *p += (radius - hit.dist) * hit.normal;
-    let vn = dot(*v, hit.normal);
-    if (vn < 0.0) { *v -= (1.0 + restitution) * vn * hit.normal; }
-}
-
-// Empurra a partícula para fora de todos os colliders (plano, caixa, esfera, superfície, nessa ordem; sem superfícies
-// o último laço não roda e as contas são as de antes — spec 010).
-fn collider_set_push_out(p: ptr<function, vec3f>, v: ptr<function, vec3f>, radius: f32, restitution: f32) {
-    for (var i = 0u; i < collider_counts.plane_count; i++) {
-        collider_resolve_particle(collider_hit_plane(i, *p), p, v, radius, restitution);
-    }
-    for (var i = 0u; i < collider_counts.box_count; i++) {
-        collider_resolve_particle(collider_hit_box(i, *p), p, v, radius, restitution);
-    }
-    for (var i = 0u; i < collider_counts.sphere_count; i++) {
-        collider_resolve_particle(collider_hit_sphere(i, *p), p, v, radius, restitution);
-    }
-    for (var i = 0u; i < collider_counts.surface_count; i++) {
-        collider_resolve_particle(collider_surface_hit(surface_collider_first(i), *p), p, v, radius + surface_collider_margin(surface_collider_first(i)), restitution);
-    }
-}
-
-// ── A reação nos corpos donos (P7) ────────────────────────────────────────────────────────────────────────────────
-// Quem é empurrado por um collider de corpo rígido devolve o impulso ao corpo: a soma por corpo, em ponto fixo, no pool
-// `RigidReaction` (`collider_reaction`, 12 palavras por corpo: 0..2 o impulso linear, 4..6 o angular em torno do centro
-// do corpo, 8..10 a massa das partículas que o tocaram no quadro, por eixo), que o `RigidReactionFlow` aplica à
-// velocidade e zera no fim da física do quadro. O impulso é o que a partícula perdeu para o sólido: a massa vezes a
-// velocidade de aproximação no empurrão para fora, e o da pressão da fronteira sólida dos fluidos. O acoplamento é
-// explícito (o corpo responde no quadro seguinte), estável enquanto a massa que o toca de um lado é menor que a dele:
-// acima disso o estágio reduz a soma, eixo a eixo.
-
-// Palavras por N·s (e por N·m·s, por kg) das somas: resolução de 1,5e-5, até ±16 000 por corpo e por quadro.
-const COLLIDER_REACTION_SCALE: f32 = 65536.0;
-// Palavras por corpo.
-const COLLIDER_REACTION_STRIDE: u32 = 12u;
-
-fn collider_reaction_word(x: f32) -> i32 {
-    return i32(round(clamp(x * COLLIDER_REACTION_SCALE, -1.0e9, 1.0e9)));
-}
-
 // O centro do corpo dono no referencial da âncora.
 fn collider_owner_center(owner: u32) -> vec3f {
     return relative_point(collider_bodies[owner].block.xyz, collider_bodies[owner].pos_pred.xyz,
@@ -174,85 +129,58 @@ fn collider_owner_moves(owner: u32) -> bool {
     return collider_bodies[owner].pos.w > 0.0;
 }
 
-// O corpo `owner` deu o impulso `j` (N·s) em quem está em `p`: recebe o oposto, no mesmo ponto. `touching` é a massa
-// de quem foi empurrado, por eixo (a massa vezes o quadrado da normal do contato), vezes a fração do quadro que esta
-// passada representa (1 / passadas do solver no quadro); zero numa força que não é contato.
-fn collider_react(owner: u32, p: vec3f, j: vec3f, touching: vec3f) {
-    if (!collider_owner_moves(owner)) { return; }
-    let t = cross(p - collider_owner_center(owner), -j);
-    let b = owner * COLLIDER_REACTION_STRIDE;
-    atomicAdd(&collider_reaction[b], collider_reaction_word(-j.x));
-    atomicAdd(&collider_reaction[b + 1u], collider_reaction_word(-j.y));
-    atomicAdd(&collider_reaction[b + 2u], collider_reaction_word(-j.z));
-    atomicAdd(&collider_reaction[b + 4u], collider_reaction_word(t.x));
-    atomicAdd(&collider_reaction[b + 5u], collider_reaction_word(t.y));
-    atomicAdd(&collider_reaction[b + 6u], collider_reaction_word(t.z));
-    if (any(touching != vec3f(0.0))) {
-        atomicAdd(&collider_reaction[b + 8u], collider_reaction_word(touching.x));
-        atomicAdd(&collider_reaction[b + 9u], collider_reaction_word(touching.y));
-        atomicAdd(&collider_reaction[b + 10u], collider_reaction_word(touching.z));
-    }
-}
+// ── O contato de um ponto com cada collider do conjunto ───────────────────────────────────────────────────────────
+// Os colliders numa só numeração: planos, caixas, esferas, superfícies, nessa ordem (a mesma de `collider_surfaces`).
 
-// Como `collider_resolve_particle`, contra um collider que pode ter dono: a velocidade refletida é a relativa à do
-// corpo no ponto, e o corpo recebe o impulso que a partícula perde — a massa vezes a velocidade com que ela se
-// aproximava do corpo. `v_react` é a velocidade com que a partícula chega (a do solver por velocidade; a das posições
-// do substep, no solver por posição). Num solver em que a colisão roda `passes` vezes por substep (as iterações do
-// PBF), cada passada leva 1/`passes` da aproximação, e não mais do que ela mesma empurrou para fora (`inv_dt` > 0:
-// Δx·inv_dt) — a partícula presa dentro do corpo, que anda com ele, não dá impulso por mais fundo que esteja.
-// `share`: a fração do quadro desta passada (1 / passadas do solver no quadro), para a massa que toca o corpo.
-fn collider_resolve_coupled(
+// O contato do ponto com um collider: a distância com sinal e a normal (`hit`), o corpo dono (`COLLIDER_NO_OWNER` no
+// estático) e a margem do collider (a folga do campo assado da superfície; 0 nas formas analíticas) — quem empurra
+// para fora soma a margem ao raio, quem mede a distância a desconta.
+struct ColliderContact {
     hit: ColliderHit,
     owner: u32,
-    p: ptr<function, vec3f>,
-    v: ptr<function, vec3f>,
-    radius: f32,
-    restitution: f32,
-    v_react: vec3f,
-    passes: f32,
-    inv_dt: f32,
-    mass: f32,
-    share: f32,
-) {
-    if (hit.dist >= radius) { return; }
-    let push = radius - hit.dist;
-    *p += push * hit.normal;
-    let vb = collider_owner_velocity(owner, *p);
-    let vn = dot(*v - vb, hit.normal);
-    if (vn < 0.0) { *v -= (1.0 + restitution) * vn * hit.normal; }
-    var approach = max(-dot(v_react - vb, hit.normal), 0.0) / passes;
-    if (inv_dt > 0.0) { approach = min(approach, push * inv_dt); }
-    if (approach > 0.0) {
-        collider_react(owner, *p, mass * approach * hit.normal, mass * share * hit.normal * hit.normal);
-    }
+    margin: f32,
 }
 
-// `collider_set_push_out` com a reação nos corpos donos (P7): a mesma ordem e, contra os estáticos, as mesmas contas.
-fn collider_set_push_out_coupled(
-    p: ptr<function, vec3f>,
-    v: ptr<function, vec3f>,
-    radius: f32,
-    restitution: f32,
-    v_react: vec3f,
-    passes: f32,
-    inv_dt: f32,
-    mass: f32,
-    share: f32,
-) {
-    for (var i = 0u; i < collider_counts.plane_count; i++) {
-        collider_resolve_particle(collider_hit_plane(i, *p), p, v, radius, restitution);
+fn collider_set_count() -> u32 {
+    return collider_counts.plane_count + collider_counts.box_count + collider_counts.sphere_count
+        + collider_counts.surface_count;
+}
+
+// O corpo dono do collider `k` (sem a conta da distância).
+fn collider_set_owner(k: u32) -> u32 {
+    if (k < collider_counts.plane_count) { return COLLIDER_NO_OWNER; }
+    let i = k - collider_counts.plane_count;
+    if (i >= collider_counts.box_count + collider_counts.sphere_count) { return COLLIDER_NO_OWNER; }
+    return collider_owners[i];
+}
+
+fn collider_set_contact(k: u32, p: vec3f) -> ColliderContact {
+    var i = k;
+    if (i < collider_counts.plane_count) {
+        return ColliderContact(collider_hit_plane(i, p), COLLIDER_NO_OWNER, 0.0);
     }
-    for (var i = 0u; i < collider_counts.box_count; i++) {
-        collider_resolve_coupled(collider_hit_box(i, *p), collider_owners[i], p, v, radius, restitution, v_react, passes,
-            inv_dt, mass, share);
+    i -= collider_counts.plane_count;
+    if (i < collider_counts.box_count) {
+        return ColliderContact(collider_hit_box(i, p), collider_owners[i], 0.0);
     }
-    for (var i = 0u; i < collider_counts.sphere_count; i++) {
-        collider_resolve_coupled(collider_hit_sphere(i, *p), collider_owners[collider_counts.sphere_owner_base + i],
-            p, v, radius, restitution, v_react, passes, inv_dt, mass, share);
+    i -= collider_counts.box_count;
+    if (i < collider_counts.sphere_count) {
+        return ColliderContact(collider_hit_sphere(i, p), collider_owners[collider_counts.sphere_owner_base + i], 0.0);
     }
-    for (var i = 0u; i < collider_counts.surface_count; i++) {
-        collider_resolve_particle(collider_surface_hit(surface_collider_first(i), *p), p, v, radius + surface_collider_margin(surface_collider_first(i)), restitution);
+    i -= collider_counts.sphere_count;
+    let first = surface_collider_first(i);
+    return ColliderContact(collider_surface_hit(first, p), COLLIDER_NO_OWNER, surface_collider_margin(first));
+}
+
+// Menor distância com sinal de `p` aos colliders (plano, caixa, esfera, superfície); 3e38 sem nenhum.
+fn collider_set_distance(p: vec3f) -> f32 {
+    var d = 3.0e38;
+    let n = collider_set_count();
+    for (var k = 0u; k < n; k++) {
+        let c = collider_set_contact(k, p);
+        d = min(d, c.hit.dist - c.margin);
     }
+    return d;
 }
 
 // O corpo que se move mais perto de `p`, do lado de fora e a menos de `reach` da superfície dele, com a normal dela
@@ -265,46 +193,16 @@ struct ColliderBodyHit {
 fn collider_set_nearest_body(p: vec3f, reach: f32) -> ColliderBodyHit {
     var best = reach;
     var out = ColliderBodyHit(COLLIDER_NO_OWNER, vec3f(0.0, 1.0, 0.0));
-    for (var i = 0u; i < collider_counts.box_count; i++) {
-        let o = collider_owners[i];
+    let n = collider_set_count();
+    for (var k = 0u; k < n; k++) {
+        let o = collider_set_owner(k);
         if (!collider_owner_moves(o)) { continue; }
-        let hit = collider_hit_box(i, p);
-        if (hit.dist < best) { best = hit.dist; out = ColliderBodyHit(o, hit.normal); }
-    }
-    for (var i = 0u; i < collider_counts.sphere_count; i++) {
-        let o = collider_owners[collider_counts.sphere_owner_base + i];
-        if (!collider_owner_moves(o)) { continue; }
-        let hit = collider_hit_sphere(i, p);
+        let hit = collider_set_contact(k, p).hit;
         if (hit.dist < best) { best = hit.dist; out = ColliderBodyHit(o, hit.normal); }
     }
     // Dentro do corpo (a partícula presa, que anda com ele), a pressão não é a do fluido sobre a superfície.
     if (best < 0.0) { out.owner = COLLIDER_NO_OWNER; }
     return out;
-}
-
-// A pressão da fronteira sólida dos fluidos deu o impulso `j` (N·s) na partícula em `p`, que está a menos de `reach`
-// de um corpo: o corpo recebe o oposto da parte de `j` que empurra a partícula para fora dele. O termo da fronteira
-// soma todos os sólidos em volta (o chão, as paredes): a parte ao longo da normal do corpo é a dele. É uma força de
-// pressão, não um contato: não entra na massa que toca o corpo.
-fn collider_react_pressure(p: vec3f, reach: f32, j: vec3f) {
-    if (all(j == vec3f(0.0))) { return; }
-    let body = collider_set_nearest_body(p, reach);
-    if (body.owner == COLLIDER_NO_OWNER) { return; }
-    let out = dot(j, body.normal);
-    if (out > 0.0) { collider_react(body.owner, p, out * body.normal, vec3f(0.0)); }
-}
-
-// Menor distância com sinal de `p` aos colliders (plano, caixa, esfera, superfície); 3e38 sem nenhum.
-fn collider_set_distance(p: vec3f) -> f32 {
-    var d = 3.0e38;
-    for (var i = 0u; i < collider_counts.plane_count; i++) { d = min(d, collider_hit_plane(i, p).dist); }
-    for (var i = 0u; i < collider_counts.box_count; i++) { d = min(d, collider_hit_box(i, p).dist); }
-    for (var i = 0u; i < collider_counts.sphere_count; i++) { d = min(d, collider_hit_sphere(i, p).dist); }
-    for (var i = 0u; i < collider_counts.surface_count; i++) {
-        let first = surface_collider_first(i);
-        d = min(d, collider_surface_hit(first, p).dist - surface_collider_margin(first));
-    }
-    return d;
 }
 
 // Colisão contínua de uma partícula que andou de `start` (centro fora dos colliders) até `end` no passo: se o centro
@@ -342,119 +240,3 @@ fn collider_set_sweep(start: vec3f, end: vec3f, radius: f32) -> vec3f {
     let rest = end - touch;
     return touch + rest - min(dot(rest, n), 0.0) * n;
 }
-
-// Nó de grade a menos de `band` da superfície (ou dentro): remove a componente normal entrante da velocidade
-// (deslizamento livre). A faixa de uma célula mantém as partículas fora do collider sem mover posições (o volume
-// das partículas fica coerente com o J).
-fn collider_constrain_node(hit: ColliderHit, v: ptr<function, vec3f>, band: f32) {
-    if (hit.dist >= band) { return; }
-    let vn = dot(*v, hit.normal);
-    if (vn < 0.0) { *v -= vn * hit.normal; }
-}
-
-fn collider_set_constrain(p: vec3f, v: ptr<function, vec3f>, band: f32) {
-    for (var i = 0u; i < collider_counts.plane_count; i++) {
-        collider_constrain_node(collider_hit_plane(i, p), v, band);
-    }
-    for (var i = 0u; i < collider_counts.box_count; i++) {
-        collider_constrain_node(collider_hit_box(i, p), v, band);
-    }
-    for (var i = 0u; i < collider_counts.sphere_count; i++) {
-        collider_constrain_node(collider_hit_sphere(i, p), v, band);
-    }
-    for (var i = 0u; i < collider_counts.surface_count; i++) {
-        collider_constrain_node(collider_surface_hit(surface_collider_first(i), p), v, band);
-    }
-}
-
-// `collider_set_constrain` com a reação nos corpos donos (P7): o nó de massa `mass` perde a velocidade normal relativa
-// à do corpo no ponto, e o corpo recebe o impulso oposto inteiro — na grade a restrição é a força de pressão do
-// material sobre o sólido, somada a cada substep.
-fn collider_constrain_coupled(
-    hit: ColliderHit,
-    owner: u32,
-    p: vec3f,
-    v: ptr<function, vec3f>,
-    band: f32,
-    mass: f32,
-    share: f32,
-) {
-    // O corpo que se move tem metade da faixa: com a faixa inteira o material o sustenta a uma célula de distância (o
-    // corpo boia sem tocar a superfície); a parede fina, que é o que a faixa inteira protege, é do sólido fixo.
-    if (hit.dist >= select(band, 0.5 * band, collider_owner_moves(owner))) { return; }
-    let vn = dot(*v - collider_owner_velocity(owner, p), hit.normal);
-    if (vn < 0.0) {
-        *v -= vn * hit.normal;
-        collider_react(owner, p, -mass * vn * hit.normal, mass * share * hit.normal * hit.normal);
-    }
-}
-
-fn collider_set_constrain_coupled(p: vec3f, v: ptr<function, vec3f>, band: f32, mass: f32, share: f32) {
-    for (var i = 0u; i < collider_counts.plane_count; i++) {
-        collider_constrain_node(collider_hit_plane(i, p), v, band);
-    }
-    for (var i = 0u; i < collider_counts.box_count; i++) {
-        collider_constrain_coupled(collider_hit_box(i, p), collider_owners[i], p, v, band, mass, share);
-    }
-    for (var i = 0u; i < collider_counts.sphere_count; i++) {
-        collider_constrain_coupled(collider_hit_sphere(i, p), collider_owners[collider_counts.sphere_owner_base + i],
-            p, v, band, mass, share);
-    }
-    for (var i = 0u; i < collider_counts.surface_count; i++) {
-        collider_constrain_node(collider_surface_hit(surface_collider_first(i), p), v, band);
-    }
-}
-
-// ── Adesão de fluidos às fronteiras (spec 030) ──────────────────────────────────────────────────────────────────────
-// A fronteira é genérica: distância com sinal e normal (`ColliderHit`) — os planos do domínio e os colliders do conjunto
-// hoje; os colisores de fluido da 015/016 entram pelo mesmo `ColliderHit`.
-
-// Adesão de uma fronteira a menos de H: a velocidade ganha `dt · accel · I(δ)` na direção da superfície (I = integral de
-// meio-espaço do núcleo de Akinci, δ = d/H; dentro do sólido, δ = 0) e a componente tangencial é amortecida
-// implicitamente por `1 / (1 + dt · tangential · I(δ))` (aderência ao escorrer, sem instabilidade).
-fn collider_adhesion_contact(
-    hit: ColliderHit,
-    v: ptr<function, vec3f>,
-    H: f32,
-    accel: f32,
-    tangential: f32,
-    dt: f32,
-) {
-    if (hit.dist >= H) { return; }
-    let weight = akinci_adhesion_half_space(max(hit.dist, 0.0) / H);
-    if (weight <= 0.0) { return; }
-    let n = hit.normal;
-    var vel = *v - dt * accel * weight * n;
-    let vn = dot(vel, n);
-    let vt = (vel - vn * n) / (1.0 + dt * tangential * weight);
-    *v = vn * n + vt;
-}
-
-// Adesão somada sobre os planos do domínio (piso e lados mínimos, como a colisão) e os colliders plano/caixa/esfera/
-// superfície.
-fn collider_set_adhesion(
-    p: vec3f,
-    v: ptr<function, vec3f>,
-    H: f32,
-    accel: f32,
-    tangential: f32,
-    dt: f32,
-    bound_min: vec3f,
-) {
-    collider_adhesion_contact(ColliderHit(p.y - bound_min.y, vec3f(0.0, 1.0, 0.0)), v, H, accel, tangential, dt);
-    collider_adhesion_contact(ColliderHit(p.x - bound_min.x, vec3f(1.0, 0.0, 0.0)), v, H, accel, tangential, dt);
-    collider_adhesion_contact(ColliderHit(p.z - bound_min.z, vec3f(0.0, 0.0, 1.0)), v, H, accel, tangential, dt);
-    for (var i = 0u; i < collider_counts.plane_count; i++) {
-        collider_adhesion_contact(collider_hit_plane(i, p), v, H, accel, tangential, dt);
-    }
-    for (var i = 0u; i < collider_counts.box_count; i++) {
-        collider_adhesion_contact(collider_hit_box(i, p), v, H, accel, tangential, dt);
-    }
-    for (var i = 0u; i < collider_counts.sphere_count; i++) {
-        collider_adhesion_contact(collider_hit_sphere(i, p), v, H, accel, tangential, dt);
-    }
-    for (var i = 0u; i < collider_counts.surface_count; i++) {
-        collider_adhesion_contact(collider_surface_hit(surface_collider_first(i), p), v, H, accel, tangential, dt);
-    }
-}
-

@@ -17,7 +17,7 @@ fn diffuse_collide_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
         var x = d.pos.xyz;
         var v = d.vel.xyz;
         let before = x;
-        collider_set_push_out(&x, &v, 0.0, 0.0);
+        contact_push_out(&x, &v, 0.0, 0.0);
         if (any(x != before) && d.pos.w == 0.0) {
             // Spray que bateu num sólido: absorvido.
             d.vel.w = 0.0;

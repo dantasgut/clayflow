@@ -6,26 +6,11 @@
 fn collider_set_surface(p: vec3f) -> u32 {
     var d = 3.0e38;
     var s = 0u;
-    var base = 0u;
-    for (var i = 0u; i < collider_counts.plane_count; i++) {
-        let e = collider_hit_plane(i, p).dist;
-        if (e < d) { d = e; s = collider_surfaces[base + i]; }
-    }
-    base += collider_counts.plane_count;
-    for (var i = 0u; i < collider_counts.box_count; i++) {
-        let e = collider_hit_box(i, p).dist;
-        if (e < d) { d = e; s = collider_surfaces[base + i]; }
-    }
-    base += collider_counts.box_count;
-    for (var i = 0u; i < collider_counts.sphere_count; i++) {
-        let e = collider_hit_sphere(i, p).dist;
-        if (e < d) { d = e; s = collider_surfaces[base + i]; }
-    }
-    base += collider_counts.sphere_count;
-    for (var i = 0u; i < collider_counts.surface_count; i++) {
-        let first = surface_collider_first(i);
-        let e = collider_surface_hit(first, p).dist - surface_collider_margin(first);
-        if (e < d) { d = e; s = collider_surfaces[base + i]; }
+    let n = collider_set_count();
+    for (var k = 0u; k < n; k++) {
+        let c = collider_set_contact(k, p);
+        let e = c.hit.dist - c.margin;
+        if (e < d) { d = e; s = collider_surfaces[k]; }
     }
     return s;
 }

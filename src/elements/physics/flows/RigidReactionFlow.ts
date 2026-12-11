@@ -32,7 +32,7 @@ const PIPELINE: PipelineDescriptor = {
 /**
  * RigidReactionFlow — o acoplamento de volta dos solvers de partículas com os corpos rígidos (P7). Fluidos (SPH, PBF,
  * MPM) e corpos moles (XPBD, FEM) empurram as suas partículas para fora dos colliders de corpo rígido e somam, por
- * corpo, o impulso oposto (`collider_react`, no pool `RigidReaction`). Este estágio roda na fase `physics` depois deles:
+ * corpo, o impulso oposto (`contact_react`, no pool `RigidReaction`). Este estágio roda na fase `physics` depois deles:
  * aplica a soma à velocidade linear e angular de cada corpo e a zera — o corpo boia, é arrastado pela correnteza, afunda
  * o corpo mole em que pousa. O solver rígido integra essa velocidade no passo seguinte.
  */

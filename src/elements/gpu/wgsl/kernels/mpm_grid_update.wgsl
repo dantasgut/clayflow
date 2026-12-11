@@ -69,7 +69,7 @@ fn mpm_grid_update_main(
     // Faixa de uma célula: a grade não segura paredes finas (dentro de uma parede de ~2 células a face mais próxima
     // já é a de fora e a normal inverte); bloquear a velocidade entrante a até dx da superfície mantém o fluido fora.
     // Com a reação nos corpos rígidos (P7): o nó devolve ao corpo o impulso da velocidade que perdeu.
-    collider_set_constrain_coupled(
+    contact_constrain_set_coupled(
         node_world, &v_i, mpm_params.cell_size, m_i,
         1.0 / f32(max(mpm_params.substep_count * time.steps, 1u)),
     );

@@ -4,7 +4,7 @@ import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { SoftBodyRangeSchema } from '../energy/schemas';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import { positionBlock, colliderSet, xpbd } from '../../gpu/shaders/math';
+import { positionBlock, contactReaction, xpbd } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import predictSource from '../../gpu/wgsl/kernels/predict.wgsl?raw';
 import velocityUpdateSource from '../../gpu/wgsl/kernels/velocity_update.wgsl?raw';
@@ -96,7 +96,7 @@ export const xpbdCollide = wgslModule({
     source: xpbdCollideSource,
     requires: [
         poolLive,
-        colliderSet,
+        contactReaction,
         stepClock,
         WORKGROUP_SIZE.module,
         R.params,

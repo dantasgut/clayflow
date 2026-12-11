@@ -1,7 +1,7 @@
 // P7 — Smoke do acoplamento entre solvers: a reação de fluidos e corpos moles nos corpos rígidos.
 //
 // Os solvers de partículas empurram as suas partículas para fora dos colliders de corpo rígido e devolvem ao corpo o
-// impulso oposto (`collider_react`); o `RigidReactionFlow` o aplica no fim da física do quadro.
+// impulso oposto (`contact_react`); o `RigidReactionFlow` o aplica no fim da física do quadro.
 //   - float-pbf, float-sph, float-mpm: um cubo de 20 cm com metade da densidade da água, pousado na superfície de um
 //     tanque com o fluido já assentado, boia parado — não assenta no fundo nem é lançado; a fração submersa fica entre
 //     25 e 65 % (50 % pela razão de densidades; as partículas ficam a um raio das faces e o cubo boia um pouco alto).
