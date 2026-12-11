@@ -19,6 +19,8 @@ import mpmGridUpdateSource from '../../gpu/wgsl/kernels/mpm_grid_update.wgsl?raw
 import mpmG2PSource from '../../gpu/wgsl/kernels/mpm_g2p.wgsl?raw';
 import mpmParticleCollisionSource from '../../gpu/wgsl/kernels/mpm_particle_collision.wgsl?raw';
 import { MPMFluidSchema } from '../../physics/bodies/schemas/MPMFluidSchema';
+import { mpmMaterialRows } from '../material/shaders';
+import { MPMMaterialRowSchema } from '../material/schemas';
 import { MPMSimParamsSchema } from '../../physics/schemas/simParams';
 import { MPMGridNodeSchema } from '../../physics/schemas/simState';
 
@@ -88,10 +90,11 @@ export const mpmP2G = wgslModule({
         stepClock,
         R.params,
         R.grid,
+        mpmMaterialRows,
         R.particles,
         R.live,
     ],
-    structs: [MPMSimParamsSchema, MPMGridNodeSchema, MPMFluidSchema],
+    structs: [MPMSimParamsSchema, MPMGridNodeSchema, MPMFluidSchema, MPMMaterialRowSchema],
 });
 
 /** Atualização da grade (gravidade, contorno do domínio, colliders na faixa de uma célula). */
@@ -145,10 +148,11 @@ export const mpmParticleCollision = wgslModule({
         mpmMaterial,
         stepClock,
         R.params,
+        mpmMaterialRows,
         R.particles,
         R.live,
     ],
-    structs: [MPMSimParamsSchema, MPMFluidSchema],
+    structs: [MPMSimParamsSchema, MPMFluidSchema, MPMMaterialRowSchema],
 });
 
 /** A mudança das partículas para a âncora do domínio (spec 044), antes do passo. */

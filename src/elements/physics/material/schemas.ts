@@ -96,3 +96,24 @@ export const FluidMaterialRowSchema = new StructSchema('FluidMaterialRow', {
      */
     weight: FieldType.f32,
 });
+
+/**
+ * As grandezas do material de um corpo no domínio do MPM (spec 045, R2), uma linha por corpo (indexada pelo slot do
+ * registro do corpo, `block.w`): a massa da partícula e as constantes da lei do material. 32 bytes.
+ */
+export const MPMMaterialRowSchema = new StructSchema('MPMMaterialRow', {
+    /** A massa de uma partícula: ρ₀s³ (kg). */
+    mass: FieldType.f32,
+    /** O módulo volumétrico do fluido, K = ρ₀c² (Pa). */
+    bulk_modulus: FieldType.f32,
+    /** A viscosidade dinâmica do fluido (Pa·s). */
+    viscosity: FieldType.f32,
+    /** O segundo parâmetro de Lamé do sólido, μ (Pa). */
+    mu: FieldType.f32,
+    /** O primeiro parâmetro de Lamé do sólido, λ (Pa). */
+    lambda: FieldType.f32,
+    /** O material do corpo (o slot dele; 0: o padrão). */
+    material: FieldType.u32,
+    _pad0: FieldType.u32,
+    _pad1: FieldType.u32,
+});

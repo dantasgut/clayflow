@@ -129,3 +129,24 @@ interno (a medida T017 decide se as propriedades lidas ali passam ao registro do
   contra 45), a falha antiga (C19).
 
 **Próximo**: o MPM (T012), os outros leitores (T015), a medida T017.
+
+## 2026-12-11 — fase A, sexta parte: o MPM com o material de cada corpo
+
+**Feito**
+
+- O MPM lê a massa da partícula e as constantes da lei do material (módulo volumétrico e viscosidade do fluido; μ e λ
+  do sólido) do material do corpo de cada partícula, pela tabela por corpo do solver. No MPM a partícula só lê o
+  próprio material: não há leitura do vizinho.
+
+**Fica para depois, registrado nas tarefas**
+
+- A lei do material continua a do pool (fluido ou sólido elástico) até a fase G trazer a plasticidade e o granular.
+- A densidade usada pelo empuxo na grade continua a da cena (o nó mistura materiais).
+
+**Conferido**
+
+- Testes de unidade: 1 825 do motor passam. Smokes com as mesmas referências (o MPM não mudou nenhum bit):
+  `trajectories`, `softEnergy`, `coupling`, `fluidBehavior`, `energy`.
+
+**Próximo**: os outros leitores da massa única (T015: o contato entre partículas, a energia dos corpos moles, as
+secundárias, a molhagem), a medida T017, e o que falta das T005, T009 e T013.

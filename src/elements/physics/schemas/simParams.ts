@@ -87,13 +87,8 @@ export const MPMSimParamsSchema = new StructSchema(
          * em precisão dupla: o mesmo valor de antes da spec 042, bit a bit).
          */
         dt_sub: FieldType.f32,
-        mu: FieldType.f32,
-        lambda_lame: FieldType.f32,
         fixed_scale: FieldType.f32,
-        particle_mass: FieldType.f32,
         particle_volume: FieldType.f32,
-        bulk_modulus: FieldType.f32,
-        viscosity: FieldType.f32,
         _msp_pad1: FieldType.f32,
         particle_count: FieldType.u32,
         grid_x: FieldType.u32,

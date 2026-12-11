@@ -1,3 +1,4 @@
+import { MPMSimParamsSchema } from '../schemas/simParams';
 import { describe, expect, it } from 'vitest';
 import { MPMFlow } from '../flows/MPMFlow';
 import { FluidBody } from '../bodies/FluidBody';
@@ -68,8 +69,8 @@ describe('MPMFlow — avanço governado pelo Time (slots)', () => {
         const iterations = Math.ceil(u32.length / 64);
         expect(iterations).toBe(4 * 2);
         for (let i = 0; i < iterations; i++) {
-            expect(u32[i * 64 + 22]).toBe(2);
-            expect(u32[i * 64 + 24]).toBe(i);
+            expect(u32[i * 64 + MPMSimParamsSchema.offsetOf('substep_count') / 4]).toBe(2);
+            expect(u32[i * 64 + MPMSimParamsSchema.offsetOf('iteration') / 4]).toBe(i);
         }
         writes.length = 0;
         step(1 / 60);

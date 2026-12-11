@@ -8,9 +8,9 @@ import { ParticlePhysics, TAIT_GAMMA } from '../ParticlePhysics';
 import type { WriteCall } from '../../../scene/__tests__/helpers/fakeResourceCore';
 import { countPasses } from './helpers/recordingFrame';
 import { solverScene } from './helpers/solverScene';
-import { PBFSimParamsSchema, SPHSimParamsSchema } from '../schemas/simParams';
-import { MechanicalMaterial } from '../material/MechanicalMaterial';
-import { FluidMaterialRowSchema } from '../material/schemas';
+import { MPMSimParamsSchema, PBFSimParamsSchema, SPHSimParamsSchema } from '../schemas/simParams';
+import { MechanicalMaterial, lameOf } from '../material/MechanicalMaterial';
+import { FluidMaterialRowSchema, MPMMaterialRowSchema } from '../material/schemas';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 
 /** Índice f32/u32 de um campo do schema. */
@@ -287,7 +287,11 @@ describe('PBFFlow — parâmetros do ParticlePhysics', () => {
 });
 
 describe('MPMFlow — parâmetros do ParticlePhysics', () => {
-    async function mpm(body: () => FluidBody | SoftBody, bodyType: string) {
+    async function mpm(
+        body: () => FluidBody | SoftBody,
+        bodyType: string,
+        declared?: MechanicalMaterial,
+    ) {
         const s = await solverScene();
         s.scene.flows.register((ctx) => new MPMFlow(ctx), {
             type: 'MPMFlow',
@@ -295,6 +299,8 @@ describe('MPMFlow — parâmetros do ParticlePhysics', () => {
             bodyType,
         });
         s.scene.world.insert(new ParticlePhysics(OPTIONS));
+        // O material do corpo entra na cena antes dele.
+        if (declared !== undefined) s.scene.world.insert(declared);
         s.scene.world.insert(body());
         return s;
     }
@@ -306,15 +312,19 @@ describe('MPMFlow — parâmetros do ParticlePhysics', () => {
         );
         const passes = s.step(1 / 60);
         const { f32, u32 } = lastWrite(s.writes, 'mpm_params:');
-        expect(f32[7]).toBeCloseTo(material.particleMass, 6);
-        expect(f32[8]).toBeCloseTo(material.particleVolume, 9);
-        expect(f32[9]).toBeCloseTo(material.bulkModulus, 0);
-        expect(u32[13]).toBe(Math.ceil(2 / 0.08 - 1e-9));
-        expect(f32[16]).toBe(-1);
-        expect(f32[19]).toBeCloseTo(0.08, 6);
-        expect(u32[21]).toBe(2);
+        const P = MPMSimParamsSchema;
+        expect(f32[at(P, 'particle_volume')]).toBeCloseTo(material.particleVolume, 9);
+        expect(u32[at(P, 'grid_x')]).toBe(Math.ceil(2 / 0.08 - 1e-9));
+        expect(f32[at(P, 'grid_origin')]).toBe(-1);
+        expect(f32[at(P, 'cell_size')]).toBeCloseTo(0.08, 6);
+        expect(u32[at(P, 'material_id')]).toBe(2);
+        // O que é do material (spec 045) está na linha do corpo na tabela do solver.
+        const row = lastWrite(s.writes, 'mpm_materials:rows').f32;
+        expect(row[at(MPMMaterialRowSchema, 'mass')]).toBeCloseTo(material.particleMass, 6);
+        expect(row[at(MPMMaterialRowSchema, 'bulk_modulus')]).toBeCloseTo(material.bulkModulus, 0);
+        expect(row[at(MPMMaterialRowSchema, 'viscosity')]).toBeCloseTo(material.viscosity, 6);
         const substeps = ParticlePhysics.substepsFor(1 / 60, material.mpmStableDt);
-        expect(u32[22]).toBe(substeps);
+        expect(u32[at(MPMSimParamsSchema, 'substep_count')]).toBe(substeps);
         expect(countPasses(passes, 'MPMFlow.p2g')).toBe(substeps);
     });
 
@@ -324,9 +334,28 @@ describe('MPMFlow — parâmetros do ParticlePhysics', () => {
             'MPMSoftSchema',
         );
         s.step(1 / 60);
-        const { f32, u32 } = lastWrite(s.writes, 'mpm_params:');
-        expect(u32[21]).toBe(0);
-        expect(f32[4]).toBeCloseTo(material.lame.mu, 0);
-        expect(f32[5]).toBeCloseTo(material.lame.lambda, 0);
+        const { u32 } = lastWrite(s.writes, 'mpm_params:');
+        expect(u32[at(MPMSimParamsSchema, 'material_id')]).toBe(0);
+        const row = lastWrite(s.writes, 'mpm_materials:rows').f32;
+        expect(row[at(MPMMaterialRowSchema, 'mu')]).toBeCloseTo(material.lame.mu, 0);
+        expect(row[at(MPMMaterialRowSchema, 'lambda')]).toBeCloseTo(material.lame.lambda, 0);
+    });
+
+    it('corpo com material: a linha dele leva a massa pela densidade e o Lamé do material (spec 045)', async () => {
+        const rubber = new MechanicalMaterial(MechanicalMaterial.RUBBER);
+        const s = await mpm(
+            () => new SoftBody({ algorithm: 'MPM', position: [0, 0, 0], material: rubber }),
+            'MPMSoftSchema',
+            rubber,
+        );
+        s.step(1 / 60);
+        const row = lastWrite(s.writes, 'mpm_materials:rows').f32;
+        const [mu, lambda] = lameOf(5e6, 0.48);
+        expect(row[at(MPMMaterialRowSchema, 'mass')]).toBeCloseTo(
+            1100 * material.particleVolume,
+            6,
+        );
+        expect(row[at(MPMMaterialRowSchema, 'mu')]! / mu).toBeCloseTo(1, 5);
+        expect(row[at(MPMMaterialRowSchema, 'lambda')]! / lambda).toBeCloseTo(1, 5);
     });
 });

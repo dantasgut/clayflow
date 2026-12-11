@@ -92,10 +92,12 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       a correção de posição leva o peso do inverso da massa (`FluidMaterialRow.weight`), e o par conserva o momento.
       A massa e a restituição chegam à colisão por `curl.xy` (livre até a vorticidade do substep). **Fica para a
       T009**: a tensão superficial e o ângulo de contato por material
-- [ ] T012 [P] [US2] MPM lê o material por corpo: `src/elements/physics/flows/MPMFlow.ts`,
-      `src/elements/physics/shaders/mpm.ts`, `mpm_p2g.wgsl`, `mpm_g2p.wgsl`, `mpm_grid_update.wgsl`,
-      `mpm_particle_collision.wgsl`, `src/elements/gpu/wgsl/math/mpm_material.wgsl`; o `material_id` deixa de ser do
-      pool (`src/elements/physics/schemas/simParams.ts`) e vem do material do corpo
+- [x] T012 [P] [US2] MPM lê o material por corpo: `MPMFlow.ts`, `shaders/mpm.ts`, `mpm_p2g.wgsl`,
+      `mpm_particle_collision.wgsl`. A tabela por corpo (`MPMMaterialRow`: a massa da partícula, o módulo volumétrico,
+      a viscosidade, os parâmetros de Lamé), indexada por `block.w`; saem dos parâmetros a massa, o módulo
+      volumétrico, a viscosidade, μ e λ. **Fica para a fase G (T081 em diante)**: a lei do material (`material_id`)
+      continua a do pool (fluido ou sólido elástico) até a plasticidade e o granular entrarem; a densidade dos campos
+      (o empuxo) na grade continua a da cena, porque o nó da grade mistura materiais
 - [ ] T013 [P] [US2] XPBD e FEM leem do material o que hoje é fixo no código — **feito**: o amortecimento do XPBD
       (`velocity_update.wgsl` lê `material_of(body_of(…)).linear_damping`; mesmas trajetórias com o material padrão).
       **Falta**: o do FEM (hoje por subpasso; passa a por segundo na T024, com a referência regravada), a restituição

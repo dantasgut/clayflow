@@ -5,7 +5,7 @@ import bodyMaterialSource from '../../gpu/wgsl/math/body_material.wgsl?raw';
 import bodyRecordSource from '../../gpu/wgsl/math/body_record.wgsl?raw';
 import fluidMaterialSource from '../../gpu/wgsl/math/fluid_material.wgsl?raw';
 import { BodyRecordSchema } from '../bodies/schemas/BodyRecordSchema';
-import { FluidMaterialRowSchema, MechanicalMaterialSchema } from './schemas';
+import { FluidMaterialRowSchema, MechanicalMaterialSchema, MPMMaterialRowSchema } from './schemas';
 
 /** Os recursos do material por corpo (spec 045): os registros dos corpos e os materiais, pelos pools da cena. */
 export const bodyMaterialResources = Object.freeze({
@@ -64,4 +64,16 @@ export const fluidMaterial = wgslModule({
     source: fluidMaterialSource,
     requires: [fluidMaterialRows],
     structs: [FluidMaterialRowSchema],
+});
+
+/**
+ * A tabela das grandezas do material de cada corpo no domínio do MPM (`MPMMaterialRow`, uma linha por registro de
+ * corpo, indexada por `block.w`), fornecida pelo estágio (`MaterialTable`).
+ */
+export const mpmMaterialRows = wgslResource({
+    name: 'mpm_materials',
+    binding: { storage: 'read' },
+    type: { schema: MPMMaterialRowSchema, array: true },
+    frequency: 'stage',
+    provider: 'private',
 });

@@ -28,6 +28,12 @@ import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene'
 import { GravityField } from '../forcefields/GravityField';
 import { ParticlePhysics } from '../ParticlePhysics';
 import { MPMSimParamsSchema } from '../schemas/simParams';
+import type { World } from '../../../scene/world/World';
+import { ParticleBody } from '../bodies/ParticleBody';
+import { MaterialTable } from '../material/MaterialTable';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { MPMMaterialRowSchema } from '../material/schemas';
+import { mpmMaterialRows } from '../material/shaders';
 import { MPMGridNodeSchema } from '../schemas/simState';
 import {
     mpmRebase,
@@ -122,13 +128,33 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
     private seenStepDt = -1;
     private seenSteps = -1;
     private readonly stopListening: () => void;
+    private readonly world: World;
+    /** As grandezas do material de cada corpo no domínio do solver (spec 045). */
+    private readonly materials: MaterialTable;
 
     constructor(ctx: FlowContext, options: MPMFlowOptions = {}) {
         super();
-        this.stopListening = ctx.events.on('resourceReady', (e) => {
-            const r = e.payload.resource;
-            if (r instanceof GravityField || r instanceof ParticlePhysics) this.paramsDirty = true;
-        });
+        const offs = [
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (
+                    r instanceof GravityField
+                    || r instanceof ParticlePhysics
+                    || r instanceof MechanicalMaterial
+                )
+                    this.paramsDirty = true;
+            }),
+            // Um corpo ou um material que entra ou sai: a tabela por corpo é refeita (spec 045).
+            ctx.events.on('resourcesChanged', (e) => {
+                const concerns = (r: unknown): boolean =>
+                    r instanceof ParticleBody || r instanceof MechanicalMaterial;
+                if (e.added.some(concerns) || e.removed.some(concerns)) this.paramsDirty = true;
+            }),
+        ];
+        this.stopListening = () => {
+            for (const off of offs) off();
+        };
+        this.world = ctx.world;
         const work = new MPMWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
@@ -164,6 +190,10 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
             schema: MPMSimParamsSchema,
         });
         this.params.reserve(1);
+        this.materials = new MaterialTable(this.work, {
+            discriminator: 'mpm_materials',
+            schema: MPMMaterialRowSchema,
+        });
         this.pipelines = [
             {
                 id: 'mpm_rebase',
@@ -210,7 +240,14 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         };
         this.transitions = {
             '*': {
-                slotsResolved: colliders,
+                // O trabalho já está na cena: a tabela por corpo (fonte privada) liga ao que a C2 alocou.
+                slotsResolved: {
+                    to: 'running',
+                    run: (_e, c) => {
+                        c.bind(new Map([[mpmMaterialRows, this.materials.buffer]]));
+                        this.paramsDirty = true;
+                    },
+                },
                 slotChanged: colliders,
                 poolReallocated: colliders,
                 slotLost: 'ignore',
@@ -320,20 +357,21 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
-        const { mu, lambda } = physics.lame;
+        // A tabela por corpo (spec 045): a massa da partícula e as constantes da lei do material de cada corpo.
+        if (
+            this.materials.rebuild(this.world, bound.slots.bodies, (m, slot) =>
+                physics.mpmRow(m, slot),
+            )
+        )
+            ctx.bind(new Map([[mpmMaterialRows, this.materials.buffer]]));
         const count = bound.slots.bodies.count;
         this.seenCount = count;
         for (let i = 0; i < iterations; i++) {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
                 dt_sub: time.stepDt / substeps,
-                mu,
-                lambda_lame: lambda,
                 fixed_scale: MPM_FIXED_SCALE,
-                particle_mass: physics.particleMass,
                 particle_volume: physics.particleVolume,
-                bulk_modulus: physics.bulkModulus,
-                viscosity: physics.viscosity,
                 particle_count: count,
                 grid_x: this.grid.gridDim[0],
                 grid_y: this.grid.gridDim[1],

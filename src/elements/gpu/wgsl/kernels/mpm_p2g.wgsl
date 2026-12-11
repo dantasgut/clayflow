@@ -13,8 +13,10 @@ fn mpm_p2g_main(
     let particle = particles[p];
     let pos      = particle.pos.xyz;
     let vel      = particle.vel.xyz;
-    // Massa e volume de repouso vêm do material (todas as partículas do corpo têm o mesmo).
-    let mass_p   = mpm_params.particle_mass;
+    // A massa e as constantes da lei do material são do material do corpo da partícula (spec 045); o volume de repouso
+    // (s³) é o mesmo em todo material.
+    let material = mpm_materials[u32(particle.block.w)];
+    let mass_p   = material.mass;
     let vol0_p   = mpm_params.particle_volume;
     let dt       = mpm_params.dt_sub;
     let inv_dx   = mpm_params.inv_dx;
@@ -32,9 +34,9 @@ fn mpm_p2g_main(
     if (mpm_params.material_id == MPM_MATERIAL_FLUID) {
         // Fluido fracamente compressível: p = K (1 − J), σ = −p I ⇒ τ = J σ = K J (J − 1) I.
         let J_f = mat3_det(F);
-        let s_f = mpm_params.bulk_modulus * J_f * (J_f - 1.0);
+        let s_f = material.bulk_modulus * J_f * (J_f - 1.0);
         // Viscosidade newtoniana (spec 030): σ_visc = μ (∇v + ∇vᵀ), com ∇v ≈ C (matriz afim do APIC) ⇒ τ += J μ (C + Cᵀ).
-        let mu_v = mpm_params.viscosity * J_f;
+        let mu_v = material.viscosity * J_f;
         let CT   = mat3_transpose(C);
         PFT = mat3_from_cols(
             vec3f(s_f, 0.0, 0.0) + mu_v * (C[0] + CT[0]),
@@ -44,8 +46,8 @@ fn mpm_p2g_main(
     } else {
         // Neo-Hookean com μ/λ do material.
         let J         = mat3_det(F);
-        let mu        = mpm_params.mu;
-        let lam       = mpm_params.lambda_lame;
+        let mu        = material.mu;
+        let lam       = material.lambda;
         let F_inv     = mat3_inverse(F);
         let F_inv_T   = mat3_transpose(F_inv);
         let log_J     = log(max(J, 1e-6));

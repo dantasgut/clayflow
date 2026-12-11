@@ -561,6 +561,33 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
         };
     }
 
+    /**
+     * As grandezas de um material mecânico neste domínio, para o MPM (spec 045, R2; a linha `MPMMaterialRow`): a massa
+     * de uma partícula (ρ₀s³), o módulo volumétrico do fluido (ρ₀c²), a viscosidade e os parâmetros de Lamé do sólido,
+     * com o slot do material (`slot`).
+     */
+    mpmRow(
+        material: MechanicalMaterial,
+        slot: number,
+    ): {
+        mass: number;
+        bulk_modulus: number;
+        viscosity: number;
+        mu: number;
+        lambda: number;
+        material: number;
+    } {
+        const m = material.data;
+        return {
+            mass: m.density * this.particleVolume,
+            bulk_modulus: m.density * this.speedOfSound ** 2,
+            viscosity: m.viscosity,
+            mu: m.lame_mu,
+            lambda: m.lame_lambda,
+            material: slot,
+        };
+    }
+
     /** Parâmetros de Lamé (μ, λ) dos sólidos MPM, de E e ν. */
     get lame(): LameParameters {
         const e = this.data.youngModulus;
