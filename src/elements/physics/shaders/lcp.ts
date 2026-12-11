@@ -52,7 +52,6 @@ import { PosePublishParamsSchema, RigidPoseInstanceSchema, RigidPoseSchema } fro
 import { PlaneCollider } from '../../physics/colliders/PlaneCollider';
 import { BoxCollider } from '../../physics/colliders/BoxCollider';
 import { SphereCollider } from '../../physics/colliders/SphereCollider';
-import { MeshCollider } from '../../physics/colliders/MeshCollider';
 import { SurfaceCollider } from '../../physics/colliders/SurfaceCollider';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
 import { RBSimParamsSchema, NarrowphaseParamsSchema } from '../../physics/schemas/simParams';
@@ -151,7 +150,6 @@ export const lcpResources = Object.freeze({
     planes: stageBuffer('planes', 'read', { schema: PlaneCollider.schema, array: true }),
     boxes: stageBuffer('boxes', 'read', { schema: BoxCollider.schema, array: true }),
     spheres: stageBuffer('spheres', 'read', { schema: SphereCollider.schema, array: true }),
-    meshes: stageBuffer('meshes', 'read', { schema: MeshCollider.schema, array: true }),
     surfaces: stageBuffer('surfaces', 'read', { schema: SurfaceCollider.schema, array: true }),
     /** Broadphase: parâmetros, proxies, donos, grandes, células, pares e argumentos do despacho indireto. */
     bpParams: stageUniform('bp_params', { schema: BroadphaseParamsSchema }),
@@ -290,7 +288,6 @@ export const rbNarrowphase = wgslModule({
         R.planes,
         R.boxes,
         R.spheres,
-        R.meshes,
         R.surfaces,
     ],
     structs: [
@@ -301,7 +298,6 @@ export const rbNarrowphase = wgslModule({
         PlaneCollider.schema,
         BoxCollider.schema,
         SphereCollider.schema,
-        MeshCollider.schema,
         SurfaceCollider.schema,
         NarrowphaseParamsSchema,
     ],

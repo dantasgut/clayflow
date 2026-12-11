@@ -302,6 +302,25 @@ const torus = new ParametricSurface({ preset: 'torus', params: [0.6, 0.25] });
 app.world.insert(torus.add(new SurfaceCollider({ mode: 'distance', resolution: 64 })).add(new StandardMaterial()).add(new Transform()));
 ```
 
+### Malha de triângulos (`MeshCollider`)
+
+Uma malha qualquer colide pelo mesmo caminho: o `MeshCollider` é um `SurfaceCollider` em modo distância cujo campo é
+construído na GPU a partir dos triângulos (9 números por triângulo, no espaço da entidade). Corpos rígidos, fluidos,
+corpos moles e emissores colidem com ele sem nada a mais.
+
+```ts
+app.world.insert(new MeshCollider({ triangles, resolution: 64 }).add(new Transform({ position: [3, 0, 0, 1] })));
+// Malha aberta (um terreno de triângulos, uma parede): o lado de fora é o da frente das faces.
+app.world.insert(new MeshCollider({ triangles: wall, closed: false }).add(new Transform()));
+```
+
+- `closed` (padrão `true`): a malha tem dentro e fora, e o lado de cada ponto sai da paridade das faces que um raio
+  cruza — exato também em malha côncava (uma bacia, um túnel). Com `false`, o lado é o da frente da face mais próxima.
+- A precisão é a do campo: detalhe menor que a célula (a caixa da malha dividida por `resolution`) some. O campo é
+  construído uma vez; quando a entidade se move, só a transformação dele é refeita.
+- Fora da caixa do campo a distância continua valendo (medida até o ponto da superfície mais próximo da caixa): um corpo
+  maior que a folga do campo toca a superfície na hora. Vale para todo `SurfaceCollider` em modo distância.
+
 Superfície que anima (`animated`, espaço na cena ou `TransformFunction`) tem uma cópia do campo por passo fixo do
 quadro: a mesma trajetória a 30, 60 e 144 Hz. Limites: `Transform` animado por função entra com um quadro de atraso;
 escala não uniforme aproxima a distância pela menor escala; até 16 superfícies colidíveis por estágio; corpos mais

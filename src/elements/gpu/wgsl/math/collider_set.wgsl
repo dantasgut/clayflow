@@ -1,9 +1,9 @@
-// Conjunto de colliders (spec 005, R17): pools tipados de plano, caixa, esfera, malha e superfície (spec 010), com a pose dos colliders
-// dinâmicos vinda do corpo dono. Requerido pelos estágios que colidem partículas/nós contra o mundo (SPH, PBF, MPM,
-// XPBD, FEM, partículas); o `ColliderSet` (C3) fornece as fontes dos recursos (`colliderResources`, spec 031). A malha está no grupo (spec 006, A6), mas nenhuma função
-// daqui a usa ainda — `MeshCollider` não gera contato (lacuna P2), então os layouts inferidos não a incluem.
+// Conjunto de colliders (spec 005, R17): pools tipados de plano, caixa, esfera e superfície (spec 010), com a pose dos
+// colliders dinâmicos vinda do corpo dono. Requerido pelos estágios que colidem partículas/nós contra o mundo (SPH, PBF,
+// MPM, XPBD, FEM, partículas); o `ColliderSet` (C3) fornece as fontes dos recursos (`colliderResources`, spec 031). O
+// colisor de malha é um colisor de superfície (P2: o campo de distância assado dos triângulos).
 //
-// Requer: structs `ColliderSetCounts`, `PlaneCollider`, `BoxCollider`, `SphereCollider`, `MeshCollider`, `RigidBody`
+// Requer: structs `ColliderSetCounts`, `PlaneCollider`, `BoxCollider`, `SphereCollider`, `RigidBody`
 // e `SurfaceCollider` (gerados dos schemas); `quat.wgsl`; `sdf.wgsl`; `surface_collider_hit.wgsl`.
 
 

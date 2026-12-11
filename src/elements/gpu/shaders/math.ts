@@ -43,7 +43,6 @@ import constantsSource from '../wgsl/math/constants.wgsl?raw';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
 import { BoxCollider } from '../../physics/colliders/BoxCollider';
 import { PlaneCollider } from '../../physics/colliders/PlaneCollider';
-import { MeshCollider } from '../../physics/colliders/MeshCollider';
 import { SphereCollider } from '../../physics/colliders/SphereCollider';
 import {
     ColliderSetCountsSchema,
@@ -239,8 +238,6 @@ export const colliderSet = wgslModule({
         colliderResources.spheres,
         colliderResources.owners,
         colliderResources.bodies,
-        colliderResources.meshes,
-        colliderResources.meshOwners,
         colliderResources.surfaceField,
     ],
     structs: [
@@ -248,7 +245,6 @@ export const colliderSet = wgslModule({
         PlaneCollider.schema,
         BoxCollider.schema,
         SphereCollider.schema,
-        MeshCollider.schema,
         LCPSchema,
     ],
 });

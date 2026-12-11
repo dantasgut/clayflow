@@ -8,7 +8,7 @@
 //   24..35 matriz normal mundo ← local (3 colunas de vec4) · 36 escala local → mundo das distâncias
 //   37 cópias construídas (u32) · 40..55 tempos das cópias · 56..58 nós por eixo (u32) · 59 floats por cópia (u32)
 //   60 modo (u32: 0 altura, 1 distância) · 61 folga (m) — de 37 a 61 só na cópia 0 · 64.. valores (nós da grade; altura: x + nx·z; distância: x + nx·(y + ny·z))
-// Altura: nó sem triângulo acima = SURFACE_NO_HEIGHT (fora do terreno: sem contato). Distância: fora da caixa, sem contato.
+// Altura: nó sem triângulo acima = SURFACE_NO_HEIGHT (fora do terreno: sem contato). Distância: fora da caixa, a distância continuada do ponto mais próximo da caixa.
 //
 // As consultas recebem o início do colisor no pool (`first`; quem consulta o obtém das suas contagens).
 // Requer: o recurso `collider_surface_field`; struct `ColliderHit`.
@@ -150,8 +150,10 @@ fn collider_hit_surface(first: u32, p: vec3f) -> ColliderHit {
         dl = (local.y - h) * nl.y;
     } else {
         let n = vec3f(f32(c.nx - 1u), f32(c.ny - 1u), f32(c.nz - 1u));
-        let g = (local - lo) / extent * n;
-        if (!(all(g >= vec3f(0.0)) && all(g <= n))) { return surface_hit_far(); }
+        let g_raw = (local - lo) / extent * n;
+        if (!(all(g_raw == g_raw))) { return surface_hit_far(); }
+        // Fora da caixa do campo, a consulta é no ponto mais próximo da caixa (abaixo: a distância continuada).
+        let g = clamp(g_raw, vec3f(0.0), n);
         let ix = min(u32(g.x), c.nx - 2u);
         let iy = min(u32(g.y), c.ny - 2u);
         let iz = min(u32(g.z), c.nz - 2u);
@@ -179,6 +181,16 @@ fn collider_hit_surface(first: u32, p: vec3f) -> ColliderHit {
         let grad = vec3f(gx, gy, gz);
         let len = length(grad);
         nl = select(vec3f(0.0, 1.0, 0.0), grad / len, len > 1e-12);
+        let off = (g_raw - g) * cell;
+        if (any(off != vec3f(0.0))) {
+            // Fora da caixa: a distância até o ponto da superfície mais próximo do ponto da caixa — um corpo maior que a
+            // folga do campo toca a superfície na hora, e não só quando o centro entra na caixa. Vale com o ponto da
+            // caixa do lado de fora; do lado de dentro (ao lado de uma superfície aberta), sem contato.
+            if (dl < 0.0) { return surface_hit_far(); }
+            let v = off + nl * dl;
+            dl = length(v);
+            nl = select(nl, v / dl, dl > 1e-12);
+        }
     }
     let nw = normal_m * nl;
     let lw = length(nw);

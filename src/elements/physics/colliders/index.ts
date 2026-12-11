@@ -2,7 +2,7 @@ export { Collider } from './Collider';
 export { BoxCollider, type BoxColliderData } from './BoxCollider';
 export { SphereCollider, type SphereColliderData } from './SphereCollider';
 export { PlaneCollider, type PlaneColliderData } from './PlaneCollider';
-export { MeshCollider, type MeshColliderData } from './MeshCollider';
+export { MeshCollider, type MeshColliderData, type MeshColliderOptions } from './MeshCollider';
 export {
     ColliderSet,
     COLLIDER_POOLS,

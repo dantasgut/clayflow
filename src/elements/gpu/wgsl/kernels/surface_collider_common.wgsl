@@ -42,8 +42,10 @@ fn scb_time(k: u32) -> f32 {
     return time.simulated;
 }
 
-// Vértices (amostras) do triângulo t da grade nu × nv: dois por célula, [a, b, c] e [b, d, c] como a malha.
+// Vértices (amostras) do triângulo t da grade nu × nv: dois por célula, [a, b, c] e [b, d, c] como a malha. No colisor
+// de malha (P2: `bake.nu` = 0), as amostras são os vértices dos triângulos, três seguidos por triângulo.
 fn scb_triangle(t: u32) -> vec3u {
+    if (bake.nu == 0u) { return vec3u(3u * t, 3u * t + 1u, 3u * t + 2u); }
     let q = t / 2u;
     let iu = q % (bake.nu - 1u);
     let iv = q / (bake.nu - 1u);

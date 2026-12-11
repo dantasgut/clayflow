@@ -17,7 +17,6 @@ import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import type { World } from '../../../scene/world/World';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { BoxCollider } from './BoxCollider';
-import { MeshCollider } from './MeshCollider';
 import { PlaneCollider } from './PlaneCollider';
 import { SphereCollider } from './SphereCollider';
 import { SurfaceCollider } from './SurfaceCollider';
@@ -28,7 +27,6 @@ export const COLLIDER_POOLS = [
     PlaneCollider.schema,
     BoxCollider.schema,
     SphereCollider.schema,
-    MeshCollider.schema,
     SurfaceCollider.schema,
 ] as const;
 
@@ -270,15 +268,12 @@ export class ColliderSet implements WorkPart {
         const plane = this.pool(PlaneCollider.schema.name);
         const box = this.pool(BoxCollider.schema.name);
         const sphere = this.pool(SphereCollider.schema.name);
-        const mesh = this.pool(MeshCollider.schema.name);
         return new Map<WgslResource, BindingSource>([
             [C.counts, this.own('counts')],
             [C.planes, plane.buffer],
             [C.boxes, box.buffer],
             [C.spheres, sphere.buffer],
-            [C.meshes, mesh.buffer],
             [C.owners, this.own('owners')],
-            [C.meshOwners, mesh.owners],
             [C.bodies, this.bodiesBuffer()],
             [C.surfaceField, this.fieldBuffer()],
             [C.surfaces, this.own('surfaces')],
@@ -539,7 +534,7 @@ export class ColliderSet implements WorkPart {
                 plane_count: this.counts.get(PlaneCollider.schema.name) ?? 0,
                 box_count: this.counts.get(BoxCollider.schema.name) ?? 0,
                 sphere_count: this.counts.get(SphereCollider.schema.name) ?? 0,
-                mesh_count: this.counts.get(MeshCollider.schema.name) ?? 0,
+                _pad_mesh: 0,
                 surface_count: Math.min(
                     this.counts.get(SurfaceCollider.schema.name) ?? 0,
                     MAX_SURFACE_COLLIDERS,

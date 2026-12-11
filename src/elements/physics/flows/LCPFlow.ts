@@ -114,11 +114,6 @@ const SHAPE_POOLS: readonly ShapePool[] = [
         pipeline: 'lcp_narrowphase_sphere',
         entryPoint: 'rb_narrowphase_sphere_main',
     },
-    {
-        poolKey: 'MeshCollider',
-        pipeline: 'lcp_narrowphase_mesh',
-        entryPoint: 'rb_narrowphase_mesh_main',
-    },
     // Por último: a faixa das superfícies vem depois das existentes na linha de contatos (ids de par inalterados).
     {
         poolKey: 'SurfaceCollider',
@@ -132,7 +127,6 @@ const SHAPE_RESOURCE: Readonly<Record<string, WgslResource>> = {
     PlaneCollider: R.planes,
     BoxCollider: R.boxes,
     SphereCollider: R.spheres,
-    MeshCollider: R.meshes,
     SurfaceCollider: R.surfaces,
 };
 

@@ -3,7 +3,6 @@ import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { BoxCollider } from './BoxCollider';
-import { MeshCollider } from './MeshCollider';
 import { PlaneCollider } from './PlaneCollider';
 import { SphereCollider } from './SphereCollider';
 
@@ -12,7 +11,8 @@ export const ColliderSetCountsSchema = new StructSchema('ColliderSetCounts', {
     plane_count: FieldType.u32,
     box_count: FieldType.u32,
     sphere_count: FieldType.u32,
-    mesh_count: FieldType.u32,
+    /** Livre (era a contagem do pool antigo do colisor de malha, que não gerava contato). */
+    _pad_mesh: FieldType.u32,
     surface_count: FieldType.u32,
     /** Início das esferas no mapa de donos comum (`collider_owners`: caixas, depois esferas). */
     sphere_owner_base: FieldType.u32,
@@ -57,8 +57,6 @@ export const colliderResources = Object.freeze({
     /** Donos das caixas e das esferas num só mapa (caixas a partir de 0, esferas a partir de `sphere_owner_base`). */
     owners: read('collider_owners', { wgsl: 'u32', array: true }),
     bodies: read('collider_bodies', { schema: LCPSchema, array: true }),
-    meshes: read('collider_meshes', { schema: MeshCollider.schema, array: true }),
-    meshOwners: read('collider_mesh_owners', { wgsl: 'u32', array: true }),
     surfaceField: read('collider_surface_field', { wgsl: 'f32', array: true }),
     /**
      * A superfície física de cada collider (spec 034): a entrada na tabela das `SurfacePhysics` da cena (0 o padrão,

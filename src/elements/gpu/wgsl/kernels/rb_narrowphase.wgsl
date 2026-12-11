@@ -547,17 +547,3 @@ fn rb_narrowphase_surface_main(
     collider_time = rb_field_time();
     narrowphase_body_vs_surface(ctx, idx % np_params.pool_count);
 }
-
-@compute @workgroup_size(WORKGROUP_SIZE)
-fn rb_narrowphase_mesh_main(
-    @builtin(global_invocation_id) gid3: vec3u,
-    @builtin(num_workgroups) nwg: vec3u,
-) {
-    // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
-    let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
-    let idx = gid.x;
-    if (idx >= rb_params.body_count * np_params.pool_count) { return; }
-    // MeshCollider triangle-by-triangle narrowphase é trabalho separado;
-    // por ora não gera contatos com mesh.
-    let _unused = meshes[idx % np_params.pool_count];
-}

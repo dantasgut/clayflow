@@ -3328,7 +3328,7 @@ classDiagram
             <<schema 'PlaneCollider' — normal: vec3f, offset: f32>>
         }
         class MeshCollider {
-            <<schema 'MeshCollider' — triangles: array vec3f>>
+            <<SurfaceCollider em modo distância — triangles: 3 vec4f por triângulo>>
         }
     }
 
@@ -3608,7 +3608,7 @@ src/elements/
 │     │     ├── BoxCollider.ts          schema 'BoxCollider' { halfExtents }
 │     │     ├── SphereCollider.ts       schema 'SphereCollider' { radius }
 │     │     ├── PlaneCollider.ts        schema 'PlaneCollider' { normal, offset }
-│     │     └── MeshCollider.ts         schema 'MeshCollider' { triangles }
+│     │     └── MeshCollider.ts         SurfaceCollider + descritor `triangles`
 │     │
 │     ├── constraints/                ← vínculos entre EntityIds (entre dois bodies distintos)
 │     │     ├── Constraint.ts           abstract extends Entity, implements Resource
@@ -4538,7 +4538,7 @@ class EulerianGrid extends Entity implements Resource {
 Casos onde isso aparece:
 - **`EulerianGrid`** — params (Struct) + velocity (Tensor 3D) + mass (Tensor 3D)
 - **`NeighborSearchGrid`** — params (Struct) + cellHash (Tensor 3D) + cellOffset (Tensor 1D)
-- **`MeshCollider`** — bounds (Struct) + triangles (Tensor de vec3f) + indices (Tensor de u32)
+- **`MeshCollider`** — um `SurfaceCollider` em modo distância (registro + campo em pool) + `triangles` (3 vértices vec4f por triângulo); o campo é construído na GPU pelo `SurfaceColliderFlow`
 - **`ParametricSurfaceGeometry`** — params (Struct) + vertices (gerado por compute, Tensor)
 
 ---

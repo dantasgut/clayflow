@@ -168,13 +168,13 @@ describe('ColliderSet', () => {
         const s = setup();
         s.set.refresh();
         const own = Object.values(byName(s.set.sources())).filter(
-            (b) => b !== s.set.pool('MeshCollider').buffer && b !== s.set.fieldBuffer(),
+            (b) => b !== s.set.fieldBuffer(),
         ) as StorageBufferSpec[];
         s.world.remove(s.work);
         for (const spec of own) expect(s.core.destroy).toHaveBeenCalledWith(spec);
     });
 
-    it('sources(): nomes do collider_set.wgsl, inclusive a malha (A6), com buffers mínimos para pools ausentes', () => {
+    it('sources(): nomes do collider_set.wgsl, com buffers mínimos para pools ausentes', () => {
         const s = setup();
         s.set.refresh();
         const src = byName(s.set.sources());
@@ -182,15 +182,12 @@ describe('ColliderSet', () => {
             'collider_bodies',
             'collider_boxes',
             'collider_counts',
-            'collider_mesh_owners',
-            'collider_meshes',
             'collider_owners',
             'collider_planes',
             'collider_spheres',
             'collider_surface_field',
             'collider_surfaces',
         ]);
-        expect(src.collider_meshes).toBe(s.set.pool('MeshCollider').buffer);
     });
 
     it('refresh() devolve se alguma fonte mudou: primeira vez sim; sem mudança não; pool novo sim', () => {

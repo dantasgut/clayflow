@@ -9,6 +9,9 @@ import { linalg, noise, xformAffine, positionBlock } from '../../gpu/shaders/mat
 import surfaceColliderBuildSource from '../../gpu/wgsl/kernels/surface_collider_build.wgsl?raw';
 import surfaceColliderCommonSource from '../../gpu/wgsl/kernels/surface_collider_common.wgsl?raw';
 import surfaceColliderPointsSource from '../../gpu/wgsl/kernels/surface_collider_points.wgsl?raw';
+import surfaceColliderMeshSignSource from '../../gpu/wgsl/kernels/surface_collider_mesh_sign.wgsl?raw';
+import surfaceColliderMeshPointsSource from '../../gpu/wgsl/kernels/surface_collider_mesh_points.wgsl?raw';
+import { MeshCollider } from '../colliders/MeshCollider';
 import { surfaceAt, surfaceResources } from '../../geometry/shaders';
 import { SurfaceParamsSchema } from '../../geometry/SurfaceSchemas';
 import { transformsResource } from '../../scene/resources';
@@ -116,6 +119,26 @@ export const surfaceColliderPoints = wgslModule({
     structs: [SurfaceBakeParamsSchema, SurfaceParamsSchema],
 });
 
+/** Os vértices dos triângulos de um colisor de malha (P2), ligados por colisor. */
+export const meshColliderVertices = bakeBuffer('mesh_vertices', 'read', {
+    schema: MeshCollider.vertexSchema,
+    array: true,
+});
+
+/** Passada 1 da construção de um colisor de malha (P2): os vértices dos triângulos como amostras, com a caixa. */
+export const surfaceColliderMeshPoints = wgslModule({
+    name: 'surface_collider_mesh_points',
+    source: surfaceColliderMeshPointsSource,
+    requires: [
+        surfaceColliderCommon,
+        WORKGROUP_SIZE.module,
+        meshColliderVertices,
+        B.points,
+        B.bounds,
+    ],
+    structs: [SurfaceBakeParamsSchema, MeshCollider.vertexSchema],
+});
+
 /** Demais passadas: rascunho, cabeçalho, altura ou distância (semeadura, jump flooding, sinal). */
 export const surfaceColliderBuild = wgslModule({
     name: 'surface_collider_build',
@@ -136,4 +159,14 @@ export const surfaceColliderBuild = wgslModule({
         transformsResource,
     ],
     structs: [SurfaceBakeParamsSchema, Transform.schema, Transform.worldSchema],
+});
+
+/**
+ * A construção de um colisor de malha (P2): as passadas comuns (`surfaceColliderBuild`) mais o sinal da distância pela
+ * paridade das faces cruzadas (`scb_mesh_clear`, `scb_mesh_parity`, `scb_mesh_finish`).
+ */
+export const surfaceColliderMeshBuild = wgslModule({
+    name: 'surface_collider_mesh_sign',
+    source: surfaceColliderMeshSignSource,
+    requires: [surfaceColliderBuild],
 });

@@ -44,9 +44,13 @@ import { wordBuffer } from '../../gpu/compute/schemas';
 import { Parent } from '../../scene/Parent';
 import { Transform } from '../../scene/Transform';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
+import { MeshCollider } from '../colliders/MeshCollider';
 import {
     SurfaceBakeParamsSchema,
     surfaceColliderBuild,
+    meshColliderVertices,
+    surfaceColliderMeshBuild,
+    surfaceColliderMeshPoints,
     surfaceColliderPoints,
     surfaceBakeResources as B,
 } from '../shaders/surfaceCollider';
@@ -60,6 +64,8 @@ export interface SurfaceColliderSlots extends SlotMap {
     readonly colliders: EntitiesSlot;
     /** Superfícies colidíveis com `SurfaceFunction`. */
     readonly functions: EntitiesSlot;
+    /** Colisores de malha (P2): o campo construído dos triângulos do próprio colisor. */
+    readonly meshes: EntitiesSlot;
     /** Pool do campo (cabeçalho e valores de todos os colliders de superfície). */
     readonly fields: PoolSlot<false>;
     /** Funções `space` da cena (com alguma, a superfície anima). */
@@ -90,17 +96,32 @@ const BUILD_ENTRIES = {
         'scb_jfa',
         'scb_distance_finish',
     ],
+    // O colisor de malha (P2): as passadas da distância, com o sinal pela paridade no lugar da normal.
+    mesh: [
+        'scb_clear',
+        'scb_header',
+        'scb_seed',
+        'scb_seed_id',
+        'scb_jfa',
+        'scb_mesh_clear',
+        'scb_mesh_parity',
+        'scb_mesh_finish',
+    ],
 } as const;
 
 /** Geometria de um colisor (muda ⇒ rascunho e pipelines refeitos). */
 interface Shape {
     readonly key: string;
     readonly mode: 'height' | 'distance';
+    /** As passadas da construção (`BUILD_ENTRIES`): as do modo, ou as da malha. */
+    readonly build: keyof typeof BUILD_ENTRIES;
     readonly nu: number;
     readonly nv: number;
     readonly samples: number;
     readonly tris: number;
     readonly cells: number;
+    /** Invocações da paridade da malha: uma por triângulo e por coluna (y, z) do campo. */
+    readonly parityItems: number;
     readonly copies: number;
     /** Passos do jump flooding (do maior para 1, e mais um de 1). */
     readonly jfa: readonly number[];
@@ -122,6 +143,8 @@ interface ColliderState {
     ids: StorageBufferSpec;
     /** Construir no próximo quadro (entrou, mudou, campo realocado). */
     stale: boolean;
+    /** A entidade mudou de lugar: a malha (P2) só refaz o cabeçalho (a transformação) — o campo local dela não muda. */
+    moved: boolean;
     /** Cópias a construir neste quadro (0: nada). */
     copies: number;
     /** A superfície muda no tempo (animada, com espaço na cena, ou movida por função ou hierarquia). */
@@ -146,6 +169,8 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
     override readonly uses: readonly FrameAccess[] = [
         // O campo é assado antes de os solvers moverem os corpos: lê as transformações do quadro anterior.,
         use.pool(Transform.schema.name, { previous: true }),
+        // Os triângulos de um colisor de malha (P2), enviados na inserção.
+        use.resource(MeshCollider, 'triangles'),
     ];
     readonly slots: SurfaceColliderSlots;
     /**
@@ -182,6 +207,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             functions: slot.entities({
                 all: [ParametricSurface, SurfaceCollider, SurfaceFunction],
             }),
+            meshes: slot.entities({ all: [MeshCollider] }),
             // Regrava o campo dos colisores que mudaram; os outros ficam como estavam.
             fields: slot.pool(SurfaceCollider.cellSchema.name, { access: 'readWrite' }),
             spaces: slot.entities({ all: [SpaceFunction] }),
@@ -275,7 +301,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                 const p = bound.pipelines.get(buildId(st.id, entry));
                 return p?.role === 'compute' && p.ready ? p : undefined;
             };
-            const entries = BUILD_ENTRIES[st.shape.mode].map(build);
+            const entries = BUILD_ENTRIES[st.shape.build].map(build);
             if (entries.some((p) => p === undefined)) continue;
             const s = st.shape;
             const run = (p: PreparedCompute, region: number, count: number): void => {
@@ -287,6 +313,12 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                 });
             };
             const [clear, header, ...rest] = entries as PreparedCompute[];
+            if (s.build === 'mesh' && !st.stale) {
+                // A malha que só se move: o campo local e a caixa são os mesmos; muda a transformação do cabeçalho.
+                run(header!, 0, 1);
+                st.moved = false;
+                continue;
+            }
             run(clear!, 0, Math.max(s.cells, 8));
             run(points, 0, s.samples);
             run(header!, 0, 1);
@@ -295,15 +327,21 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                 run(height!, 0, s.tris);
                 run(finish!, 0, s.cells);
             } else {
-                const [seed, seedId, jfa, finish] = rest;
+                const [seed, seedId, jfa, ...last] = rest;
                 run(seed!, 0, s.tris);
                 run(seedId!, 0, s.tris);
                 s.jfa.forEach((_, p) => {
                     run(jfa!, 1 + p, s.cells);
                 });
-                run(finish!, 1 + s.jfa.length, s.cells);
+                if (s.build === 'mesh') {
+                    // O sinal da malha: a paridade das faces que o raio de cada coluna cruza.
+                    run(last[0]!, 0, s.cells);
+                    run(last[1]!, 0, s.parityItems);
+                }
+                run(last.at(-1)!, 1 + s.jfa.length, s.cells);
             }
             st.stale = false;
+            st.moved = false;
         }
     }
 
@@ -316,12 +354,15 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
     private sync(ctx: Ctx): void {
         if (!this.dirty) return;
         this.dirty = false;
-        const { colliders, functions, fields } = ctx.bound.slots;
+        const { colliders, functions, fields, meshes } = ctx.bound.slots;
         const present = new Set<EntityId>();
-        for (const entry of colliders.entries) {
+        for (const entry of [...colliders.entries, ...meshes.entries]) {
             const id = entry.entityId;
+            if (present.has(id)) continue;
             present.add(id);
-            const shape = shapeOf(entry.get(SurfaceCollider));
+            // O colisor de malha (P2): as amostras são os vértices dos triângulos dele.
+            const mesh = entry.resources.find((r): r is MeshCollider => r instanceof MeshCollider);
+            const shape = shapeOf(mesh ?? entry.get(SurfaceCollider));
             let st = this.states.get(id);
             if (st !== undefined && st.shape.key !== shape.key) {
                 this.releaseBuild(ctx, st);
@@ -335,18 +376,34 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                 this.states.set(id, st);
             }
             st.stale = true;
-            const fn = functions.entry(id)?.get(SurfaceFunction);
-            const key = fn?.module.name ?? 'preset';
+            const fn = mesh === undefined ? functions.entry(id)?.get(SurfaceFunction) : undefined;
+            const key = mesh !== undefined ? 'mesh' : (fn?.module.name ?? 'preset');
             const next: PipelineVariant = { key, id: `scb_points:${id}:${key}` };
             const shared: [WgslResource, BindingSource][] = [
                 [B.bake, st.bake.source()],
                 [B.points, st.points],
                 [B.bounds, st.bounds],
             ];
-            for (const { id: pid } of this.pointPipelines.bindable(id, next)) {
-                ctx.bind(prefixed(pid, [...shared, [surfaceResources.params, st.surfaceParams]]));
+            const vertices =
+                mesh === undefined
+                    ? undefined
+                    : (this.pools.bufferOf(mesh, 'triangles') as StorageBufferSpec | undefined);
+            if (mesh !== undefined && vertices === undefined) {
+                // Os triângulos ainda por alocar: tenta de novo no próximo quadro.
+                this.dirty = true;
+                continue;
             }
-            for (const entryName of BUILD_ENTRIES[shape.mode]) {
+            for (const { id: pid } of this.pointPipelines.bindable(id, next)) {
+                ctx.bind(
+                    prefixed(pid, [
+                        ...shared,
+                        vertices === undefined
+                            ? ([surfaceResources.params, st.surfaceParams] as const)
+                            : ([meshColliderVertices, vertices] as const),
+                    ]),
+                );
+            }
+            for (const entryName of BUILD_ENTRIES[shape.build]) {
                 const pid = buildId(id, entryName);
                 ctx.bind(
                     prefixed(pid, [
@@ -359,9 +416,24 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                 ctx.prepare({
                     id: pid,
                     role: 'compute',
-                    shader: surfaceColliderBuild,
+                    shader:
+                        shape.build === 'mesh' ? surfaceColliderMeshBuild : surfaceColliderBuild,
                     entryPoints: [`${entryName}_main`],
                 });
+            }
+            if (mesh !== undefined) {
+                this.pointPipelines.select(
+                    id,
+                    next,
+                    ({ id: pointsId }) =>
+                        ctx.prepare({
+                            id: pointsId,
+                            role: 'compute',
+                            shader: surfaceColliderMeshPoints,
+                            entryPoints: ['scb_mesh_points_main'],
+                        }).ready,
+                );
+                continue;
             }
             this.pointPipelines.select(id, next, ({ id: pointsId }) => {
                 const impls = new Map([[surfacePoint, fn?.module ?? surfacePoint.ready]]);
@@ -402,14 +474,19 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
         const steps = (ctx.bound.slots.time?.resource as Time | undefined)?.steps ?? 0;
         for (const st of this.states.values()) {
             const stepping = st.animated && steps > 0;
-            if (stepping && steps > st.shape.copies && !this.warnedSteps.has(st.id)) {
+            if (
+                stepping
+                && st.shape.build !== 'mesh'
+                && steps > st.shape.copies
+                && !this.warnedSteps.has(st.id)
+            ) {
                 this.warnedSteps.add(st.id);
                 console.warn(
                     `SurfaceColliderFlow: ${steps} passos no quadro e ${st.shape.copies} cópias no colisor — os `
                         + 'passos excedentes usam a última cópia (aumente `steps` do SurfaceCollider).',
                 );
             }
-            st.copies = stepping ? Math.min(steps, st.shape.copies) : st.stale ? 1 : 0;
+            st.copies = stepping ? Math.min(steps, st.shape.copies) : st.stale || st.moved ? 1 : 0;
         }
     }
 
@@ -417,20 +494,46 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
     private writePlan(ctx: Ctx): void {
         if (!this.paramsDirty) return;
         this.paramsDirty = false;
-        const { colliders, fields, spaces, worlds, functions } = ctx.bound.slots;
+        const { colliders, fields, spaces, worlds, functions, meshes } = ctx.bound.slots;
         const spaced = spaces.entries.length > 0;
         for (const st of this.states.values()) {
-            const entry = colliders.entry(st.id);
+            const entry = colliders.entry(st.id) ?? meshes.entry(st.id);
             if (entry === undefined) continue;
-            const surface = entry.get(ParametricSurface);
-            const collider = entry.get(SurfaceCollider);
+            const mesh = entry.resources.find((r): r is MeshCollider => r instanceof MeshCollider);
+            const collider = mesh ?? entry.get(SurfaceCollider);
             const byFunction = entry.resources.some(
                 (r) => r instanceof TransformFunction || r instanceof Parent,
             );
-            st.animated = surface.data.animated || spaced || byFunction;
+            const surface = mesh === undefined ? entry.get(ParametricSurface) : undefined;
+            // A malha só muda com a transformação da entidade; a superfície, também com a função e o espaço da cena.
+            st.animated =
+                surface === undefined ? byFunction : surface.data.animated || spaced || byFunction;
+            if (surface !== undefined)
+                this.writeSurface(st, surface, functions.entry(st.id)?.get(SurfaceFunction));
+            const s = st.shape;
+            const base = this.bakeBase(st, collider, fields.slotOf(st.id) ?? 0, byFunction, worlds);
+            const regions = 2 + s.jfa.length;
+            if (st.bake.reserve(regions)) this.dirty = true;
+            st.bake.write(0, base);
+            s.jfa.forEach((step, p) => {
+                st.bake.write(1 + p, { ...base, pass_step: step, parity: p % 2 });
+            });
+            st.bake.write(1 + s.jfa.length, { ...base, parity: s.jfa.length % 2 });
+            st.bake.flush(regions);
+        }
+        // Buffer de parâmetros recriado: religa no próximo quadro (os bind groups do quadro já foram feitos).
+        if (this.dirty) this.sync(ctx);
+    }
+
+    /** Os parâmetros da superfície paramétrica de um colisor (o domínio, a forma pronta, o registro da função). */
+    private writeSurface(
+        st: ColliderState,
+        surface: ParametricSurface,
+        fn: SurfaceFunction | undefined,
+    ): void {
+        {
             const d = surface.data;
             const [u0, u1, v0, v1] = d.domain;
-            const fn = functions.entry(st.id)?.get(SurfaceFunction);
             const record =
                 fn === undefined ? undefined : this.pools.poolSlotOf(fn.record.name, st.id);
             this.pools.writeNow(
@@ -456,42 +559,42 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                     ],
                 }),
             );
-            const s = st.shape;
-            const base = {
-                nu: s.nu,
-                nv: s.nv,
-                samples: s.samples,
-                tris: s.tris,
-                copies: s.copies,
-                mode: collider.data.mode,
-                nx: collider.data.nx,
-                ny: collider.data.ny,
-                nz: collider.data.nz,
-                cells: s.cells,
-                band: collider.data.band,
-                field_first: fields.slotOf(st.id) ?? 0,
-                copy_stride: collider.data.copy_stride,
-                transform_slot:
-                    (byFunction
-                        ? worlds?.slotOf(st.id)
-                        : this.pools.poolSlotOf(Transform.schema.name, st.id)) ?? NONE,
-                use_world_pool: byFunction ? 1 : 0,
-                pass_step: 0,
-                parity: 0,
-                margin: collider.data.margin,
-                animated: st.animated ? 1 : 0,
-            };
-            const regions = 2 + s.jfa.length;
-            if (st.bake.reserve(regions)) this.dirty = true;
-            st.bake.write(0, base);
-            s.jfa.forEach((step, p) => {
-                st.bake.write(1 + p, { ...base, pass_step: step, parity: p % 2 });
-            });
-            st.bake.write(1 + s.jfa.length, { ...base, parity: s.jfa.length % 2 });
-            st.bake.flush(regions);
         }
-        // Buffer de parâmetros recriado: religa no próximo quadro (os bind groups do quadro já foram feitos).
-        if (this.dirty) this.sync(ctx);
+    }
+
+    /** Os parâmetros comuns das passadas da construção de um colisor (a forma, o campo, a transformação). */
+    private bakeBase(
+        st: ColliderState,
+        collider: SurfaceCollider,
+        fieldFirst: number,
+        byFunction: boolean,
+        worlds: Ctx['bound']['slots']['worlds'],
+    ): Record<string, number> {
+        const s = st.shape;
+        return {
+            nu: s.nu,
+            nv: s.nv,
+            samples: s.samples,
+            tris: s.tris,
+            copies: s.copies,
+            mode: collider.data.mode,
+            nx: collider.data.nx,
+            ny: collider.data.ny,
+            nz: collider.data.nz,
+            cells: s.cells,
+            band: collider.data.band,
+            field_first: fieldFirst,
+            copy_stride: collider.data.copy_stride,
+            transform_slot:
+                (byFunction
+                    ? worlds?.slotOf(st.id)
+                    : this.pools.poolSlotOf(Transform.schema.name, st.id)) ?? NONE,
+            use_world_pool: byFunction ? 1 : 0,
+            pass_step: 0,
+            parity: 0,
+            margin: collider.data.margin,
+            animated: st.animated ? 1 : 0,
+        };
     }
 
     /** Intenção de `Transform` enviada: reconstrói os colliders cujo slot está nas faixas escritas. */
@@ -502,8 +605,10 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
         for (const st of this.states.values()) {
             const slot = this.pools.poolSlotOf(poolKey, st.id);
             if (slot === undefined) continue;
-            if (ranges.some(([first, count]) => slot >= first && slot < first + count))
-                st.stale = true;
+            if (ranges.some(([first, count]) => slot >= first && slot < first + count)) {
+                if (st.shape.build === 'mesh') st.moved = true;
+                else st.stale = true;
+            }
         }
     }
 
@@ -548,6 +653,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             cells: own(name('cells')),
             ids: own(name('ids')),
             stale: true,
+            moved: false,
             copies: 0,
             animated: false,
         };
@@ -555,7 +661,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
 
     /** Libera as passadas da construção do colisor (a amostragem é de `pointPipelines`). */
     private releaseBuild(ctx: Ctx, st: ColliderState): void {
-        for (const entry of BUILD_ENTRIES[st.shape.mode]) ctx.release(buildId(st.id, entry));
+        for (const entry of BUILD_ENTRIES[st.shape.build]) ctx.release(buildId(st.id, entry));
     }
 
     /** Tira o rascunho e os parâmetros do colisor do trabalho (a C2 os libera). */
@@ -579,7 +685,10 @@ function prefixed(
 
 /** Forma do colisor: amostragem, contagens, cópias e passos do jump flooding. */
 function shapeOf(c: SurfaceCollider): Shape {
-    const [nu, nv] = c.sampling;
+    // O colisor de malha (P2): sem grade de amostragem (`nu` = 0) — as amostras são os vértices dos triângulos.
+    const mesh = c instanceof MeshCollider ? c.triangleCount : 0;
+    // Na malha, `nv` leva se ela é fechada (o sinal pela paridade).
+    const [nu, nv] = mesh > 0 ? [0, (c as MeshCollider).closed ? 1 : 0] : c.sampling;
     const mode = c.mode;
     const cells = c.cellCount;
     const jfa: number[] = [];
@@ -589,13 +698,15 @@ function shapeOf(c: SurfaceCollider): Shape {
         jfa.push(1);
     }
     return {
-        key: `${mode}:${c.data.nx}x${c.data.ny}x${c.data.nz}:${nu}x${nv}:${c.data.copies}`,
+        key: `${mode}:${c.data.nx}x${c.data.ny}x${c.data.nz}:${nu}x${nv}:${mesh}:${c.data.copies}`,
         mode,
+        build: mesh > 0 ? 'mesh' : mode,
         nu,
         nv,
-        samples: nu * nv,
-        tris: 2 * (nu - 1) * (nv - 1),
+        samples: mesh > 0 ? 3 * mesh : nu * nv,
+        tris: mesh > 0 ? mesh : 2 * (nu - 1) * (nv - 1),
         cells,
+        parityItems: (mesh > 0 ? mesh : 0) * c.data.ny * c.data.nz,
         copies: c.data.copies,
         jfa,
     };
