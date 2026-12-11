@@ -927,11 +927,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         return true;
     }
 
-    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
-    private stepLimit(time: Time): number {
-        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
-    }
-
     /**
      * Antes da gravação, por quadro: os passos a gravar e a lista de poses a publicar. O resto — as contagens, as
      * capacidades e os parâmetros — só quando um evento marca, ou com outra contagem de corpos, outro passo ou outro
@@ -945,7 +940,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         if (
             bodyCount !== this.seenBodies
             || time.stepDt !== this.seenStepDt
-            || this.stepLimit(time) !== this.seenSteps
+            || time.stepLimit !== this.seenSteps
         )
             this.paramsDirty = true;
         this.writeFrameParams(ctx);
@@ -966,7 +961,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const bound = ctx.bound;
         const time = bound.slots.time.resource as Time;
         const bodyCount = bound.slots.bodies.count;
-        const steps = this.stepLimit(time);
+        const steps = time.stepLimit;
         this.seenBodies = bodyCount;
         this.seenStepDt = time.stepDt;
         this.seenSteps = steps;

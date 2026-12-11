@@ -277,7 +277,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                         if (
                             c.bound.slots.bodies.count !== this.seenCount
                             || time.stepDt !== this.seenStepDt
-                            || this.stepLimit(time) !== this.seenSteps
+                            || time.stepLimit !== this.seenSteps
                         )
                             this.paramsDirty = true;
                         this.prepareFrame(c);
@@ -389,11 +389,6 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
         this.paramsDirty = true;
     }
 
-    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
-    private stepLimit(time: Time): number {
-        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
-    }
-
     /**
      * Antes da gravação: vizinhança pela grade da física (recriada e religada quando muda) e preparada para as
      * iterações do quadro, e uma região de `PBFSimParams` por iteração.
@@ -404,7 +399,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
         const bound = ctx.bound;
         const time = bound.slots.time.resource as Time;
         this.seenStepDt = time.stepDt;
-        this.seenSteps = this.stepLimit(time);
+        this.seenSteps = time.stepLimit;
         const physics =
             (bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;

@@ -151,24 +151,24 @@ passo num `WorkPart`; os parâmetros mortos fora.
       dissipada contra a lei única. A opção `damping` do estágio do FEM saiu (o amortecimento é do material)
 - [x] T025 A colisão num módulo só (`position_collide.wgsl`) no lugar de `xpbd_collide.wgsl` e `fem_collide.wgsl`,
       com a resposta por `contact_response.wgsl` e `contact_reaction.wgsl` e a geometria pela cena de colisão (046-A)
-- [ ] T026 A parte de CPU do passo num `WorkPart` comum — **feito**: os parâmetros por iteração das fases comuns
-      (`PositionStep`, sobre o `PerStepUniforms`: a gravidade, a âncora, o raio, a iteração), escritos por evento, no
-      XPBD e no FEM; a sincronização dos colisores saiu dos estágios com a cena de colisão (046-A). **Falta**: o
-      limite de passos por quadro (`stepLimit`) e a marca de parâmetros sujos, ainda copiados em `SPHFlow.ts`,
-      `PBFFlow.ts`, `MPMFlow.ts`, `XPBDFlow.ts`, `FEMFlow.ts` e `LCPFlow.ts`
+- [x] T026 A parte de CPU do passo em peças comuns: os parâmetros por iteração das fases comuns (`PositionStep`,
+      sobre o `PerStepUniforms`), escritos por evento, no XPBD e no FEM; o limite de passos por quadro no relógio da
+      cena (`Time.stepLimit`), no lugar das oito cópias de `stepLimit` nos estágios (os seis solvers, o emissor e as
+      secundárias); a sincronização dos colisores saiu dos estágios com a cena de colisão (046-A). A marca de
+      parâmetros sujos fica em cada estágio: é o estado dele (quais eventos o marcam e o que ele refaz)
 - [x] T027 [P] Limpeza (R9) em `src/elements/physics/schemas/simParams.ts` e nos Flows: saíram do FEM `mu`, `lambda`,
       `alpha_h`, `alpha_d`, `restitution`, `solve_iters`, as contagens sem leitor e as opções `mu`/`lambda` do
       estágio (as constantes elásticas são dos elementos, pelo material); saíram do XPBD `restitution`, `damping`,
       `shape_stiffness`, `collision_radius`, `collider_count`, `constraint_color` e as regiões duplicadas por cor (a
       cor nunca foi lida por programa). Os parâmetros próprios do XPBD e do FEM não mudam entre iterações: uma região
       só
-- [ ] T028 Atualizar `inventario.md` com o estado depois da fase; ajustar `XPBDFlow.time.test.ts`,
+- [x] T028 Atualizar `inventario.md` com o estado depois da fase; ajustar `XPBDFlow.time.test.ts`,
       `FEMFlow.time.test.ts`, `SPHFlow.time.test.ts`, `PBFFlow.time.test.ts`, `MPMFlow.time.test.ts`,
       `defaultFlows.test.ts` e os testes de contrato WGSL
-- [ ] T029 Testes de unidade do que mudou: `npm run test -- src/elements/physics src/elements/__tests__`
-- [ ] T030 [GPU] Smokes dos casos que mudaram: `trajectories`, `femElastic`, `softEnergy`, e o `farOrigin` nos casos
+- [x] T029 Testes de unidade do que mudou: `npm run test -- src/elements/physics src/elements/__tests__`
+- [x] T030 [GPU] Smokes dos casos que mudaram: `trajectories`, `femElastic`, `softEnergy`, e o `farOrigin` nos casos
       com física (`1e6`, `travessia`), que exercitam a mudança para a âncora
-- [ ] T031 Ponto de controle da fase B em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+- [x] T031 Ponto de controle da fase B em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
 ---
 

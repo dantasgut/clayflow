@@ -137,7 +137,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                     const elements = c.bound.slots.elements?.count ?? 0;
                     if (
                         c.bound.slots.bodies.count !== this.seenCount
-                        || this.stepLimit(c.bound) !== this.seenSteps
+                        || (c.bound.slots.time.resource as Time).stepLimit !== this.seenSteps
                         || elements !== this.seenElements
                     )
                         this.paramsDirty = true;
@@ -281,12 +281,6 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         this.stopListening();
     }
 
-    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
-    private stepLimit(bound: BoundFlow<FEMSlots>): number {
-        const time = bound.slots.time.resource as Time;
-        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
-    }
-
     /**
      * Uma região de `FEMSimParams` por iteração que um quadro pode ter (o teto de passos do relógio), escritas quando um
      * evento marca: a duração do substep e o tempo dos campos saem do relógio da cena nos kernels (`step_clock.wgsl`), e
@@ -296,7 +290,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         if (!this.paramsDirty) return;
         this.paramsDirty = false;
         const bound = ctx.bound;
-        this.seenSteps = this.stepLimit(bound);
+        this.seenSteps = (bound.slots.time.resource as Time).stepLimit;
         const iterations = this.seenSteps * this.substeps;
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined

@@ -449,11 +449,6 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         for (const e of [...SPAWN_ENTRIES, 'update', 'collide']) ctx.release(`diffuse_${e}:${id}`);
     }
 
-    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
-    private stepLimit(clock: Time): number {
-        return clock.fixedDt === undefined ? 1 : clock.maxStepsPerFrame;
-    }
-
     /** Os pipelines do despacho de cada entidade estão prontos? (no evento da compilação e quando eles são preparados) */
     private checkReady(ctx: Ctx): void {
         for (const st of this.states.values()) {
@@ -470,7 +465,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     private watch(ctx: Ctx): void {
         const { diffuse, time } = ctx.bound.slots;
         const clock = time.resource as Time;
-        if (this.stepLimit(clock) !== this.seenSteps) this.paramsDirty = true;
+        if (clock.stepLimit !== this.seenSteps) this.paramsDirty = true;
         for (const st of this.states.values()) {
             st.steps = clock.steps;
             const entry = diffuse.entry(st.id);
@@ -500,7 +495,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         this.paramsDirty = false;
         const { diffuse, time, gravity } = ctx.bound.slots;
         const clock = time.resource as Time;
-        const steps = this.stepLimit(clock);
+        const steps = clock.stepLimit;
         this.seenSteps = steps;
         const physics =
             (ctx.bound.slots.physics?.resource as ParticlePhysics | undefined)

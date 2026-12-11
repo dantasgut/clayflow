@@ -259,7 +259,7 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
                         if (
                             c.bound.slots.bodies.count !== this.seenCount
                             || time.stepDt !== this.seenStepDt
-                            || this.stepLimit(time) !== this.seenSteps
+                            || time.stepLimit !== this.seenSteps
                         )
                             this.paramsDirty = true;
                         this.prepareFrame(c);
@@ -319,11 +319,6 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         this.stopListening();
     }
 
-    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
-    private stepLimit(time: Time): number {
-        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
-    }
-
     /**
      * Quando um evento marca: a grade pela física (recriada e religada quando muda), os substeps pelo passo estável e
      * uma região de `MPMSimParams` por iteração que um quadro pode ter (o teto de passos do relógio). A duração do
@@ -336,7 +331,7 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         const bound = ctx.bound;
         const time = bound.slots.time.resource as Time;
         this.seenStepDt = time.stepDt;
-        this.seenSteps = this.stepLimit(time);
+        this.seenSteps = time.stepLimit;
         const physics =
             (bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;

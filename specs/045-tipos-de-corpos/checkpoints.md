@@ -260,3 +260,30 @@ são regravadas com essa explicação.
 
 **Inventário**: dos 11 programas repetidos na partida (5 mudanças de âncora, 2 predições, 2 colisões, 2 velocidades)
 ficaram 4 comuns.
+
+## 2026-12-11 — fase B fechada
+
+**Feito na última parte**
+
+- O limite de passos de física por quadro é do relógio da cena (`Time.stepLimit`); saíram as oito cópias da mesma
+  conta nos estágios.
+
+**A fase B inteira**
+
+- Uma mudança de âncora para os cinco solvers de partículas; predição, colisão e velocidade comuns do XPBD e do FEM;
+  o amortecimento numa unidade só, do material; os parâmetros por iteração das fases comuns numa peça; os parâmetros
+  sem leitor fora. Dos 11 programas repetidos na partida ficaram 4 comuns (`inventario.md`).
+
+**Conferido**
+
+- Testes de unidade: 2 460 passam. Smokes: `trajectories`, `particles`, `fluidBehavior` (com as referências em vigor),
+  e os da parte anterior.
+
+**Aberto na 045 depois das fases A e B**
+
+- Fase A: a tensão superficial, o ângulo de contato e a película por material (T009, T015).
+- Fases C a I: a resposta ao contato pelo material (C, depende da 046-D), sono/cinemático/energia para todo corpo
+  (D), as classes de autoria (E), flexão, haste e volume (F), plasticidade e granular (G), ruptura e articulado (H),
+  guias e portões (I).
+
+**Próximo**: a 046, fase C (a tabela de formas e a fase larga).

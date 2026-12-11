@@ -364,16 +364,11 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         this.spawnPipelines.retain(ctx, present);
     }
 
-    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
-    private stepLimit(clock: Time): number {
-        return clock.fixedDt === undefined ? 1 : clock.maxStepsPerFrame;
-    }
-
     /** O que o motor não avisa, por comparação: o dado de cada emissor, o passo e o teto de passos do relógio. */
     private watchSteps(ctx: Ctx): void {
         const { emitters, time } = ctx.bound.slots;
         const clock = time.resource as Time;
-        if (clock.stepDt !== this.seenStepDt || this.stepLimit(clock) !== this.seenSteps)
+        if (clock.stepDt !== this.seenStepDt || clock.stepLimit !== this.seenSteps)
             this.stepsDirty = true;
         for (const st of this.states.values()) {
             const d = emitters.entry(st.id)?.get(ComputeParticleEmitter).data;
@@ -441,7 +436,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         const { emitters, functions, gravity, time } = ctx.bound.slots;
         const clock = time.resource as Time;
         const stepDt = clock.stepDt;
-        const steps = this.stepLimit(clock);
+        const steps = clock.stepLimit;
         this.seenStepDt = stepDt;
         this.seenSteps = steps;
         const g = (gravity?.resource as GravityField | undefined)?.uniformAcceleration() ?? [

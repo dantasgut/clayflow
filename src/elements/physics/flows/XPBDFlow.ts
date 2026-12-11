@@ -204,7 +204,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
                         if (
                             s.bodies.count !== this.seenCount
                             || (s.constraints?.count ?? 0) !== this.seenConstraints
-                            || this.stepLimit(c.bound) !== this.seenSteps
+                            || (c.bound.slots.time.resource as Time).stepLimit !== this.seenSteps
                         )
                             this.paramsDirty = true;
                         this.writeParams(c);
@@ -307,12 +307,6 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         this.stopListening();
     }
 
-    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
-    private stepLimit(bound: BoundFlow<XPBDSlots>): number {
-        const time = bound.slots.time.resource as Time;
-        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
-    }
-
     /**
      * Uma região de `SimParams` por iteração que um quadro pode ter (o teto de passos do relógio), escritas quando um
      * evento marca: a duração do substep e o tempo dos campos saem do relógio da cena nos kernels (`step_clock.wgsl`), e
@@ -322,7 +316,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         if (!this.paramsDirty) return;
         this.paramsDirty = false;
         const bound = ctx.bound;
-        this.seenSteps = this.stepLimit(bound);
+        this.seenSteps = (bound.slots.time.resource as Time).stepLimit;
         const iterations = this.seenSteps * this.substeps;
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
