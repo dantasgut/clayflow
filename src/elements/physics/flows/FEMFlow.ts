@@ -1,3 +1,5 @@
+import { FEMSchema } from '../bodies/schemas/FEMSchema';
+import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { ParticlePhysics } from '../ParticlePhysics';
 import { SoftBody } from '../bodies/SoftBody';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
@@ -23,7 +25,7 @@ import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
 import { GravityField } from '../forcefields/GravityField';
 import { FEMSimParamsSchema } from '../schemas/simParams';
-import { femRebase, femCollide, femPredict, femSolve, femVelocityUpdate } from '../shaders/fem';
+import { femCollide, femPredict, femSolve, femVelocityUpdate } from '../shaders/fem';
 import { FEMBodySchema, FEMElementSchema } from '../bodies/schemas/FEMElementSchema';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -149,6 +151,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
     };
 
     private readonly world: FlowContext['world'];
+    /** A mudança dos nós para a âncora do domínio (a fase comum, spec 045). */
+    private readonly rebase: ParticleRebase;
     /** Colliders na cena no quadro: grava o passe de colisão (spec 010). */
     private collide = false;
 
@@ -202,14 +206,10 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             schema: FEMSimParamsSchema,
         });
         this.params.reserve(this.substeps);
+        this.rebase = new ParticleRebase(wctx, FEMSchema);
         this.world = ctx.world;
         this.pipelines = [
-            {
-                id: 'fem_rebase',
-                role: 'compute',
-                shader: femRebase,
-                entryPoints: ['fem_rebase_main'],
-            },
+            PARTICLE_REBASE,
             {
                 id: 'fem_predict',
                 role: 'compute',
@@ -249,10 +249,10 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                 ? prepared
                 : undefined;
         // Os nós de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        const rebase = bound.compute('fem_rebase');
+        const rebase = bound.compute(PARTICLE_REBASE.id);
         frame.compute('FEMFlow.rebase', (pass) => {
             pass.bind.setPipeline(rebase.spec);
-            rebase.bindTo(pass.bind, { draw: [this.params.offset(0)] });
+            rebase.bindTo(pass.bind);
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         });
         for (let i = 0; i < iterations; i++) {
@@ -326,6 +326,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
         const count = bound.slots.bodies.count;
         this.seenCount = count;
+        this.rebase.write(count, ParticlePhysics.of(this.world).anchor);
         for (let i = 0; i < iterations; i++) {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],

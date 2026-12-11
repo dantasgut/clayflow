@@ -190,3 +190,27 @@ passam ao material junto com a tensão superficial (T009).
 **O que falta da fase A**: `BodyRecord` no lugar de `SoftBodyRange`/`FEMBody` (T005); a tensão superficial, o ângulo
 de contato e a película por material (T009, T015); no XPBD e no FEM, a restituição, o μ e o λ dos elementos e a
 complacência das arestas pelo material (T013).
+
+## 2026-12-11 — fase A fechada no que cabia; fase B, primeira parte: uma mudança de âncora só
+
+**Fase A — o que ficou aberto, registrado nas caixas**
+
+- T009 e T015: a tensão superficial, o ângulo de contato e a película por material (hoje um líquido só por cena).
+- T013: o amortecimento do FEM por segundo (entra na T024) e a restituição do XPBD e do FEM (fase C).
+- T005 fechada com decisão: `SoftBodyRange` e `FEMBody` ficam (são grupos de despacho só dos corpos moles).
+
+**Fase B — feito**
+
+- Os cinco programas de mudança de âncora (um por solver de partículas) viraram um: `particle_rebase`. Ele lê o pool
+  do slot `bodies` em palavras e os parâmetros do slot `work`; a peça de trabalho `ParticleRebase` tira os parâmetros
+  do esquema do corpo (onde ficam o bloco e os campos de posição em duas partes). Cada solver declara o mesmo
+  pipeline e continua disparando no seu estágio. É a fase reusada por slot, sem mecanismo novo.
+- O inventário das fases por solver (`inventario.md`).
+
+**Conferido**
+
+- Testes de unidade: 2 462 passam. Smokes com as mesmas referências: `farOrigin` (os casos longe da origem exercitam
+  a mudança de âncora nos cinco solvers), `trajectories`, `fluidBehavior`, `softEnergy`, `femElastic`, `coupling`.
+
+**Próximo**: a predição, a colisão e a velocidade comuns do XPBD e do FEM (T023–T025), a parte de CPU do passo
+(T026) e a limpeza dos parâmetros mortos (T027).

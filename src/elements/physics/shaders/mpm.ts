@@ -1,4 +1,3 @@
-import mpmRebaseSource from '../../gpu/wgsl/kernels/mpm_rebase.wgsl?raw';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
@@ -153,12 +152,4 @@ export const mpmParticleCollision = wgslModule({
         R.live,
     ],
     structs: [MPMSimParamsSchema, MPMFluidSchema, MPMMaterialRowSchema],
-});
-
-/** A mudança das partículas para a âncora do domínio (spec 044), antes do passo. */
-export const mpmRebase = wgslModule({
-    name: 'mpm_rebase',
-    source: mpmRebaseSource,
-    requires: [positionBlock, WORKGROUP_SIZE.module, mpmResources.params, mpmResources.particles],
-    structs: [MPMSimParamsSchema, MPMFluidSchema],
 });

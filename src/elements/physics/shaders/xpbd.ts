@@ -1,4 +1,3 @@
-import xpbdRebaseSource from '../../gpu/wgsl/kernels/xpbd_rebase.wgsl?raw';
 import { poolLive } from '../../gpu/compute/shaders';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
@@ -141,12 +140,4 @@ export const xpbdDistanceSolve = wgslModule({
         R.ranges,
     ],
     structs: [SoftBodyRangeSchema],
-});
-
-/** A mudança das partículas para a âncora do domínio (spec 044), antes do passo. */
-export const xpbdRebase = wgslModule({
-    name: 'xpbd_rebase',
-    source: xpbdRebaseSource,
-    requires: [positionBlock, WORKGROUP_SIZE.module, xpbdResources.params, xpbdResources.particles],
-    structs: [SimParamsSchema, XPBDSoftSchema],
 });

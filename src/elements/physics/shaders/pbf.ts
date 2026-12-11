@@ -1,4 +1,3 @@
-import pbfRebaseSource from '../../gpu/wgsl/kernels/pbf_rebase.wgsl?raw';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
@@ -166,13 +165,5 @@ export const pbfXsph = wgslModule({
         R.normalRead,
         R.boundaryRead,
     ],
-    structs: [PBFSimParamsSchema, PBFSchema],
-});
-
-/** A mudança das partículas para a âncora do domínio (spec 044), antes do passo. */
-export const pbfRebase = wgslModule({
-    name: 'pbf_rebase',
-    source: pbfRebaseSource,
-    requires: [positionBlock, WORKGROUP_SIZE.module, pbfResources.params, pbfResources.particles],
     structs: [PBFSimParamsSchema, PBFSchema],
 });

@@ -1,3 +1,5 @@
+import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
+import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { ParticlePhysics } from '../ParticlePhysics';
 import { SoftBody } from '../bodies/SoftBody';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
@@ -24,13 +26,7 @@ import { Time } from '../../../scene/time/Time';
 import { DistanceConstraint, XPBD_SERIAL_COLOR } from '../constraints/DistanceConstraint';
 import { GravityField } from '../forcefields/GravityField';
 import { SimParamsSchema } from '../schemas/simParams';
-import {
-    xpbdRebase,
-    xpbdCollide,
-    xpbdDistanceSolve,
-    xpbdPredict,
-    xpbdVelocityUpdate,
-} from '../shaders/xpbd';
+import { xpbdCollide, xpbdDistanceSolve, xpbdPredict, xpbdVelocityUpdate } from '../shaders/xpbd';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
@@ -144,6 +140,8 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
     private seenSteps = -1;
     private readonly stopListening: () => void;
     private readonly world: FlowContext['world'];
+    /** A mudança das partículas para a âncora do domínio (a fase comum, spec 045). */
+    private readonly rebase: ParticleRebase;
 
     constructor(ctx: FlowContext, options: XPBDFlowOptions = {}) {
         super();
@@ -155,17 +153,13 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         this.slots = slotsOf(constraintPoolKey, work);
         this.params = new PerStepUniforms(wctx, { id: 'xpbd_sim_params', schema: SimParamsSchema });
         this.params.reserve(this.substeps * COLOR_SLOTS);
+        this.rebase = new ParticleRebase(wctx, XPBDSoftSchema);
         this.world = ctx.world;
         this.stopListening = ctx.events.on('resourceReady', (e) => {
             if (e.payload.resource instanceof GravityField) this.paramsDirty = true;
         });
         this.pipelines = [
-            {
-                id: 'xpbd_rebase',
-                role: 'compute',
-                shader: xpbdRebase,
-                entryPoints: ['xpbd_rebase_main'],
-            },
+            PARTICLE_REBASE,
             {
                 id: 'xpbd_predict',
                 role: 'compute',
@@ -250,10 +244,10 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         const solve =
             distance !== undefined && (bound.slots.constraints?.count ?? 0) > 0 && ranges > 0;
         // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        const rebase = bound.compute('xpbd_rebase');
+        const rebase = bound.compute(PARTICLE_REBASE.id);
         frame.compute('XPBDFlow.rebase', (pass) => {
             pass.bind.setPipeline(rebase.spec);
-            rebase.bindTo(pass.bind, { draw: [this.params.offset(0)] });
+            rebase.bindTo(pass.bind);
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         });
         for (let i = 0; i < iterations; i++) {
@@ -353,6 +347,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         const constraintCount = bound.slots.constraints?.count ?? 0;
         this.seenCount = count;
         this.seenConstraints = constraintCount;
+        this.rebase.write(count, ParticlePhysics.of(this.world).anchor);
         for (let r = 0; r < iterations * COLOR_SLOTS; r++) {
             this.params.write(r, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],

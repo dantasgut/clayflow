@@ -1,4 +1,3 @@
-import sphRebaseSource from '../../gpu/wgsl/kernels/sph_rebase.wgsl?raw';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
@@ -177,13 +176,5 @@ export const sphCollision = wgslModule({
         R.neighborCount,
         R.boundaryRead,
     ],
-    structs: [SPHSimParamsSchema, SPHSchema],
-});
-
-/** A mudança das partículas para a âncora do domínio (spec 044), antes do passo. */
-export const sphRebase = wgslModule({
-    name: 'sph_rebase',
-    source: sphRebaseSource,
-    requires: [positionBlock, WORKGROUP_SIZE.module, sphResources.params, sphResources.particles],
     structs: [SPHSimParamsSchema, SPHSchema],
 });

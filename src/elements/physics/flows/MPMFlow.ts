@@ -1,3 +1,5 @@
+import { MPMFluidSchema } from '../bodies/schemas/MPMFluidSchema';
+import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { Frame } from '../../../scene/contracts/gpu';
@@ -30,19 +32,13 @@ import { ParticlePhysics } from '../ParticlePhysics';
 import { MPMSimParamsSchema } from '../schemas/simParams';
 import type { World } from '../../../scene/world/World';
 import { ParticleBody } from '../bodies/ParticleBody';
+import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { MaterialTable } from '../material/MaterialTable';
 import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { MPMMaterialRowSchema } from '../material/schemas';
 import { mpmMaterialRows } from '../material/shaders';
 import { MPMGridNodeSchema } from '../schemas/simState';
-import {
-    mpmRebase,
-    mpmClearGrid,
-    mpmG2P,
-    mpmGridUpdate,
-    mpmP2G,
-    mpmParticleCollision,
-} from '../shaders/mpm';
+import { mpmClearGrid, mpmG2P, mpmGridUpdate, mpmP2G, mpmParticleCollision } from '../shaders/mpm';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 
 /** Escala do ponto fixo das somas atômicas da grade. */
@@ -131,6 +127,8 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
     private readonly world: World;
     /** As grandezas do material de cada corpo no domínio do solver (spec 045). */
     private readonly materials: MaterialTable;
+    /** A mudança das partículas para a âncora do domínio (a fase comum, spec 045). */
+    private readonly rebase: ParticleRebase;
 
     constructor(ctx: FlowContext, options: MPMFlowOptions = {}) {
         super();
@@ -190,17 +188,16 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
             schema: MPMSimParamsSchema,
         });
         this.params.reserve(1);
+        this.rebase = new ParticleRebase(
+            this.work,
+            this.bodyType === MPMSoftSchema.name ? MPMSoftSchema : MPMFluidSchema,
+        );
         this.materials = new MaterialTable(this.work, {
             discriminator: 'mpm_materials',
             schema: MPMMaterialRowSchema,
         });
         this.pipelines = [
-            {
-                id: 'mpm_rebase',
-                role: 'compute',
-                shader: mpmRebase,
-                entryPoints: ['mpm_rebase_main'],
-            },
+            PARTICLE_REBASE,
             {
                 id: 'mpm_clear_grid',
                 role: 'compute',
@@ -297,7 +294,12 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
             });
         };
         // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        run('MPMFlow.rebase', bound.compute('mpm_rebase'), count, [this.params.offset(0)]);
+        const rebase = bound.compute(PARTICLE_REBASE.id);
+        frame.compute('MPMFlow.rebase', (pass) => {
+            pass.bind.setPipeline(rebase.spec);
+            rebase.bindTo(pass.bind);
+            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        });
         for (let i = 0; i < this.iterations; i++) {
             const offset = [this.params.offset(i)];
             run('MPMFlow.clear_grid', clear, cells, offset);
@@ -366,6 +368,7 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
             ctx.bind(new Map([[mpmMaterialRows, this.materials.buffer]]));
         const count = bound.slots.bodies.count;
         this.seenCount = count;
+        this.rebase.write(count, physics.anchor);
         for (let i = 0; i < iterations; i++) {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],

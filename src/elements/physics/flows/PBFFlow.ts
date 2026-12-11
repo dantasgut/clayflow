@@ -33,6 +33,7 @@ import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene'
 import { GravityField } from '../forcefields/GravityField';
 import { ParticlePhysics, type SurfaceStep } from '../ParticlePhysics';
 import { PBFSimParamsSchema, WET_PINNING_VECS } from '../schemas/simParams';
+import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { MaterialTable } from '../material/MaterialTable';
 import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { FluidMaterialRowSchema } from '../material/schemas';
@@ -49,7 +50,6 @@ import {
     pbfVorticity,
     pbfXsph,
     pbfResources,
-    pbfRebase,
 } from '../shaders/pbf';
 import { FLUID_BOUNDARY_POLY6 } from '../../gpu/shaders/math';
 import { PBFSchema } from '../bodies/schemas/PBFSchema';
@@ -167,6 +167,8 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
     private readonly world: World;
     /** As grandezas de cada material mecânico no domínio do solver (spec 045). */
     private readonly materials: MaterialTable;
+    /** A mudança das partículas para a âncora do domínio (a fase comum, spec 045). */
+    private readonly rebase: ParticleRebase;
 
     constructor(ctx: FlowContext, options: PBFFlowOptions = {}) {
         super();
@@ -210,6 +212,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
             schema: PBFSimParamsSchema,
         });
         this.params.reserve(1);
+        this.rebase = new ParticleRebase(this.work, PBFSchema);
         this.materials = new MaterialTable(this.work, {
             discriminator: 'pbf_materials',
             schema: FluidMaterialRowSchema,
@@ -228,7 +231,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
             entryPoints: [entry],
         });
         this.pipelines = [
-            compute('pbf_rebase', pbfRebase, 'pbf_rebase_main'),
+            PARTICLE_REBASE,
             compute('pbf_predict', pbfPredict, 'pbf_predict_main'),
             {
                 ...compute('pbf_boundary', pbfBoundary, 'pbf_boundary_main'),
@@ -314,10 +317,13 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         };
         // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        const rebase = p('pbf_rebase');
-        frame.compute('PBFFlow.rebase', (pass) =>
-            run(pass, rebase, [this.params.offset(0)], 'PBFFlow.rebase'),
-        );
+        const rebase = p(PARTICLE_REBASE.id);
+        frame.compute('PBFFlow.rebase', (pass) => {
+            pass.marker('PBFFlow.rebase');
+            pass.bind.setPipeline(rebase.spec);
+            rebase.bindTo(pass.bind);
+            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        });
         for (let i = 0; i < this.iterations; i++) {
             const offset = [this.params.offset(i)];
             // A vizinhança acompanha cada iteração (as posições mudam entre elas).
@@ -445,6 +451,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
         const count = bound.slots.bodies.count;
         this.seenCount = count;
+        this.rebase.write(count, physics.anchor);
         const spacingRatio = physics.particleSpacing / 0.05;
         // O ancoramento da gota solta por superfície (T066d): a padrão e as da cena, na ordem do mapa dos colliders.
         const surfaces = [SurfacePhysics.defaults, ...CollisionScene.surfacePhysics(this.world)];

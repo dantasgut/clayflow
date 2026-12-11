@@ -48,14 +48,14 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       combinação; o material padrão documentado; exportar em `src/index.ts`
 - [x] T004 [US2] A validação na criação do material: valor fora do domínio físico é erro (Poisson ≥ 0,5, densidade ≤
       0, atrito ou restituição negativos); testes em `src/elements/physics/__tests__/MechanicalMaterial.test.ts`
-- [ ] T005 [US2] `BodyRecord` em `src/elements/physics/bodies/schemas/BodyRecordSchema.ts` (primeira partícula,
-      contagem, slot do material, marcas, tempo de repouso), num pool, para todo corpo de partículas — **feito** (o
-      registro, o descritor `record` em `ParticleBody`, o slot do material resolvido pela C2). **Falta**: ele tomar o
-      lugar do `SoftBodyRange` (`src/elements/physics/energy/schemas.ts`) e absorver o que o `FEMBody`
-      (`src/elements/physics/bodies/schemas/FEMElementSchema.ts`) repete; os leitores passam a ele
-      (`SoftEnergyFlow.ts`, `energy/shaders.ts`, `shaders/fem.ts`, `shaders/xpbd.ts`, `XPBDFlow.ts`, `SoftBody.ts`).
-      Não ficam dois registros por corpo com o mesmo conteúdo; ajustar
-      `src/elements/physics/energy/__tests__/softBodyRange.test.ts`
+- [x] T005 [US2] `BodyRecord` em `src/elements/physics/bodies/schemas/BodyRecordSchema.ts` (primeira partícula,
+      contagem, slot do material, marcas, tempo de repouso), num pool, para todo corpo de partículas: o registro, o
+      descritor `record` em `ParticleBody`, o slot do material resolvido pela C2. **Decidido (2026-12-11)**: o
+      `SoftBodyRange` e o `FEMBody` ficam. Os dois são o grupo de despacho do solver e da energia dos corpos moles
+      (um grupo de trabalho por registro) e só os corpos moles os têm; o `BodyRecord` é de todo corpo, fluidos
+      inclusive, e despachar por ele criaria grupos vazios. O `FEMBody` não repete nada do `BodyRecord`; o
+      `SoftBodyRange` repete a faixa das partículas (8 bytes), e tirá-la custaria uma ligação e uma leitura a mais
+      nos programas que já estão no limite de ligações
 - [x] T006 [US2] O índice do corpo em `block.w` de cada partícula, gravado na criação em
       `src/elements/physics/bodies/ParticleBody.ts`, nos sete esquemas (`SPHSchema.ts`, `PBFSchema.ts`,
       `MPMFluidSchema.ts`, `MPMSoftSchema.ts`, `XPBDSoftSchema.ts`, `FEMSchema.ts`; o `LCPSchema.ts` já é um registro
@@ -133,14 +133,13 @@ passo num `WorkPart`; os parâmetros mortos fora.
 
 **Independent Test**: as mesmas referências nos smokes; o inventário de programas com uma cópia de cada fase.
 
-- [ ] T021 Inventário de partida em `specs/045-tipos-de-corpos/inventario.md`: os programas de cada solver por fase
+- [x] T021 Inventário de partida em `specs/045-tipos-de-corpos/inventario.md`: os programas de cada solver por fase
       (âncora, predição, solve, colisão, velocidade, energia), com o arquivo de cada um; marca das fases repetidas
-- [ ] T022 `src/elements/gpu/wgsl/kernels/particle_rebase.wgsl`: um programa só, contra o slot `bodies`, com os
-      campos a mover dados por um ponto de extensão ligado por esquema (o molde de `soft_energy_source` em
-      `src/elements/physics/energy/shaders.ts`); saem `sph_rebase.wgsl`, `pbf_rebase.wgsl`, `mpm_rebase.wgsl`,
-      `xpbd_rebase.wgsl` e `fem_rebase.wgsl`; `shaders/sph.ts`, `pbf.ts`, `mpm.ts`, `xpbd.ts`, `fem.ts` e os cinco
-      Flows passam ao programa único; a do rígido continua embutida no passo dele (registrar no inventário). O
-      `block.w` (índice do corpo) é preservado
+- [x] T022 `src/elements/gpu/wgsl/kernels/particle_rebase.wgsl`: um programa só, que lê o pool do slot `bodies` em
+      palavras e os parâmetros do slot `work` (`ParticleRebase`, a peça de trabalho que os tira do esquema do corpo:
+      onde ficam o bloco e os campos de posição em duas partes); saíram `sph_rebase.wgsl`, `pbf_rebase.wgsl`,
+      `mpm_rebase.wgsl`, `xpbd_rebase.wgsl` e `fem_rebase.wgsl`; os cinco Flows declaram o mesmo pipeline. A do rígido
+      continua embutida no passo dele. O `block.w` (índice do corpo) é preservado
 - [ ] T023 `src/elements/gpu/wgsl/kernels/position_predict.wgsl` no lugar de `predict.wgsl` e `fem_predict.wgsl`;
       o FEM usa o mesmo tipo WGSL dos nós do XPBD (`FEMSchema.ts` e `XPBDSoftSchema.ts` têm o mesmo layout); cada
       solver continua disparando no seu Flow (`XPBDFlow.ts`, `FEMFlow.ts`)

@@ -35,6 +35,7 @@ import { ParticlePhysics, TAIT_GAMMA, type SurfaceStep } from '../ParticlePhysic
 import { SPHSchema } from '../bodies/schemas/SPHSchema';
 import { SPHBoundarySchema, SPHNormalSchema } from '../bodies/schemas/fluidWork';
 import { SPHSimParamsSchema, WET_PINNING_VECS } from '../schemas/simParams';
+import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { MaterialTable } from '../material/MaterialTable';
 import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { FluidMaterialRowSchema } from '../material/schemas';
@@ -49,7 +50,6 @@ import {
     sphNormals,
     sphPressure,
     sphResources,
-    sphRebase,
 } from '../shaders/sph';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 
@@ -150,6 +150,8 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
     private readonly world: World;
     /** As grandezas de cada material mecânico no domínio do solver (spec 045). */
     private readonly materials: MaterialTable;
+    /** A mudança das partículas para a âncora do domínio (a fase comum, spec 045). */
+    private readonly rebase: ParticleRebase;
 
     constructor(ctx: FlowContext, options: SPHFlowOptions = {}) {
         super();
@@ -191,6 +193,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             schema: SPHSimParamsSchema,
         });
         this.params.reserve(1);
+        this.rebase = new ParticleRebase(this.work, SPHSchema);
         this.materials = new MaterialTable(this.work, {
             discriminator: 'sph_materials',
             schema: FluidMaterialRowSchema,
@@ -209,7 +212,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             entryPoints: [entry],
         });
         this.pipelines = [
-            compute('sph_rebase', sphRebase, 'sph_rebase_main'),
+            PARTICLE_REBASE,
             compute('sph_boundary', sphBoundary, 'sph_boundary_main'),
             compute('sph_density', sphDensity, 'sph_density_main'),
             compute('sph_normals', sphNormals, 'sph_normals_main'),
@@ -287,10 +290,13 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         };
         // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        const rebase = bound.compute('sph_rebase');
-        frame.compute('SPHFlow.rebase', (pass) =>
-            run(pass, rebase, [this.params.offset(0)], 'SPHFlow.rebase'),
-        );
+        const rebase = bound.compute(PARTICLE_REBASE.id);
+        frame.compute('SPHFlow.rebase', (pass) => {
+            pass.marker('SPHFlow.rebase');
+            pass.bind.setPipeline(rebase.spec);
+            rebase.bindTo(pass.bind);
+            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        });
         for (let i = 0; i < this.iterations; i++) {
             const offset = [this.params.offset(i)];
             // A vizinhança acompanha cada iteração (as posições mudam entre elas).
@@ -412,6 +418,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
         const count = bound.slots.bodies.count;
         this.seenCount = count;
+        this.rebase.write(count, physics.anchor);
         // O ancoramento da gota solta por superfície (T066d): a padrão e as da cena, na ordem do mapa dos colliders.
         const surfaces = [SurfacePhysics.defaults, ...CollisionScene.surfacePhysics(this.world)];
         const pinning = Array.from({ length: WET_PINNING_VECS }, (_, v) =>
