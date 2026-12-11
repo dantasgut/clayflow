@@ -47,10 +47,7 @@ import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
 import { BoxCollider } from '../../physics/colliders/BoxCollider';
 import { PlaneCollider } from '../../physics/colliders/PlaneCollider';
 import { SphereCollider } from '../../physics/colliders/SphereCollider';
-import {
-    ColliderSetCountsSchema,
-    colliderResources,
-} from '../../physics/colliders/colliderResources';
+import { CollisionSceneSchema, colliderResources } from '../../physics/colliders/colliderResources';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { ShadowMap } from '../../scene/ShadowMap';
 import { RBSimParamsSchema } from '../../physics/schemas/simParams';
@@ -247,7 +244,7 @@ export const colliderSet = wgslModule({
         colliderResources.surfaceField,
     ],
     structs: [
-        ColliderSetCountsSchema,
+        CollisionSceneSchema,
         PlaneCollider.schema,
         BoxCollider.schema,
         SphereCollider.schema,

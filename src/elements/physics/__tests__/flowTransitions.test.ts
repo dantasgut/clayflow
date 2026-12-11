@@ -7,18 +7,23 @@ import { describe, expect, it } from 'vitest';
 import type { Flow } from '../../../scene/flows/Flow';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../flows/defaultFlows';
 import { expectTransitionTable } from '../../../scene/__tests__/helpers/flowEvents';
-import { renderScene } from '../../../presentation/flows/__tests__/helpers/renderHarness';
+import {
+    renderScene,
+    withCollisionScene,
+} from '../../../presentation/flows/__tests__/helpers/renderHarness';
 import { insertGravity, insertSolverBodies } from './helpers/solverBodies';
 
 const SOLVERS = ['LCPFlow', 'XPBDFlow', 'FEMFlow', 'MPMFlow', 'SPHFlow', 'PBFFlow'];
 
 async function solversScene() {
     const s = await renderScene();
+    withCollisionScene(s.scene);
     for (const r of DEFAULT_SOLVER_REGISTRATIONS) s.scene.flows.register(r.factory, r.options);
     insertGravity(s.scene.world);
     insertSolverBodies(s.scene.world);
     for (let i = 0; i < 3; i++) s.step();
-    const solvers = (): Flow[] => [...s.scene.flows.flowsInPhase('physics')];
+    const solvers = (): Flow[] =>
+        [...s.scene.flows.flowsInPhase('physics')].filter((f) => SOLVERS.includes(f.type));
     return { ...s, solvers };
 }
 

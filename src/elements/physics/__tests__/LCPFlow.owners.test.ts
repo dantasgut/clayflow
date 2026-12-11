@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RigidBody } from '../bodies/RigidBody';
+import { CollisionScene } from '../collision/CollisionScene';
 import { lcpScene } from './helpers/lcpScene';
 
 beforeEach(() => {
@@ -9,17 +10,21 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-describe('LCPFlow — mapas de dono pelo ColliderSet (transições)', () => {
-    it('collider novo além da capacidade: mapa recriado na transição, anterior destruído, narrowphase religada', async () => {
+/** A cena de colisão da cena de teste. */
+function collisionOf(s: Awaited<ReturnType<typeof lcpScene>>): CollisionScene {
+    const scene = s.scene.world.findResource(CollisionScene.schema, CollisionScene);
+    if (scene === undefined) throw new Error('sem CollisionScene na cena de teste');
+    return scene;
+}
+
+describe('LCPFlow — mapas de dono pela cena de colisão (spec 046)', () => {
+    it('collider novo além da capacidade: mapa recriado antes da gravação, anterior destruído, narrowphase religada', async () => {
         const s = await lcpScene();
         s.scene.world.insert(new RigidBody({ shape: 'sphere', radius: 0.5, mass: 1 }));
         s.step();
-        const created = (prefix: string) =>
-            vi
-                .mocked(s.core.create)
-                .mock.calls.map((c) => c[0] as { discriminator?: string })
-                .filter((spec) => spec.discriminator?.startsWith(prefix));
-        const first = created('lcp_colliders:owners:SphereCollider:')[0];
+        const collision = collisionOf(s);
+        const owners = () => s.scene.resourceSystem.bufferOf(collision, 'owners:SphereCollider');
+        const first = owners();
         expect(first).toBeDefined();
         const replaced: string[] = [];
         s.scene.events.on('bindGroupReplaced', (e) => replaced.push(e.pipeline));
@@ -30,22 +35,24 @@ describe('LCPFlow — mapas de dono pelo ColliderSet (transições)', () => {
             );
         }
         s.step();
-        expect(created('lcp_colliders:owners:SphereCollider:').length).toBeGreaterThan(1);
+        expect(owners()).not.toBe(first);
         expect(s.core.destroy).toHaveBeenCalledWith(first);
         expect(replaced).toContain('lcp_narrowphase_sphere');
+        expect(collision.count('SphereCollider')).toBe(5);
         expect(s.createdWhileRecording()).toBe(0);
     });
 
-    it('unregister libera os buffers do conjunto de colliders', async () => {
+    it('o solver rígido não guarda cópia dos mapas: sair da cena não destrói nada da cena de colisão', async () => {
         const s = await lcpScene();
         s.scene.world.insert(new RigidBody({ shape: 'sphere', radius: 0.5, mass: 1 }));
         s.step();
-        const owners = vi
-            .mocked(s.core.create)
-            .mock.calls.map((c) => c[0] as { discriminator?: string })
-            .filter((spec) => spec.discriminator?.startsWith('lcp_colliders:'));
-        expect(owners.length).toBeGreaterThan(0);
+        const collision = collisionOf(s);
+        const own = collision
+            .getDescriptors()
+            .map((d) => s.scene.resourceSystem.bufferOf(collision, d.id))
+            .filter((b) => b !== undefined);
+        expect(own.length).toBeGreaterThan(0);
         s.scene.flows.unregister(s.scene.flows.resolve('LCPSchema')!);
-        for (const spec of owners) expect(s.core.destroy).toHaveBeenCalledWith(spec);
+        for (const spec of own) expect(s.core.destroy).not.toHaveBeenCalledWith(spec);
     });
 });

@@ -4,11 +4,11 @@
 // velocidade a superfície dele anda ali (`collider_set_contact`, `collider_owner_velocity`), e as consultas sobre o
 // conjunto (a menor distância, o trajeto, o corpo mais próximo). O que o corpo faz com o contato — restituição,
 // deslizamento, adesão, o impulso devolvido ao sólido — é a mecânica dos corpos, de cada solver: `contact_response`,
-// `contact_reaction`, `fluid_boundary`, `fluid_adhesion`. O `ColliderSet` (C3) fornece as fontes dos recursos
+// `contact_reaction`, `fluid_boundary`, `fluid_adhesion`. O `CollisionScene` (C3) fornece as fontes dos recursos
 // (`colliderResources`, spec 031). O colisor de malha é um colisor de superfície (P2: o campo de distância assado dos
 // triângulos).
 //
-// Requer: structs `ColliderSetCounts`, `PlaneCollider`, `BoxCollider`, `SphereCollider`, `RigidBody`
+// Requer: structs `CollisionScene`, `PlaneCollider`, `BoxCollider`, `SphereCollider`, `RigidBody`
 // e `SurfaceCollider` (gerados dos schemas); `quat.wgsl`; `sdf.wgsl`; `surface_collider_hit.wgsl`.
 
 

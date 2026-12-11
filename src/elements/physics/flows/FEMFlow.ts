@@ -13,7 +13,6 @@ import type { FlowTransitions } from '../../../scene/flows/FlowTransitions';
 import {
     slot,
     type BodiesSlot,
-    type EntitiesSlot,
     type PoolSlot,
     type PoolsSlot,
     type SingletonSlot,
@@ -26,8 +25,7 @@ import { GravityField } from '../forcefields/GravityField';
 import { FEMSimParamsSchema } from '../schemas/simParams';
 import { femRebase, femCollide, femPredict, femSolve, femVelocityUpdate } from '../shaders/fem';
 import { FEMBodySchema, FEMElementSchema } from '../bodies/schemas/FEMElementSchema';
-import { Collider } from '../colliders/Collider';
-import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
+import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
@@ -65,7 +63,7 @@ export interface FEMSlots extends SlotMap {
     /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
     readonly bodyPools: PoolsSlot;
     /** Entidades com collider. */
-    readonly colliders: EntitiesSlot;
+    readonly collision: SingletonSlot<false>;
     /** O espaço de trabalho do solver: parâmetros por iteração e colliders (spec 039). */
     readonly work: WorkSlot<FEMWork>;
 }
@@ -114,7 +112,6 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                 to: 'running',
                 run: (_e, c) => {
                     this.prepareSolve(c);
-                    this.refreshColliders(c);
                     this.paramsDirty = true;
                 },
             },
@@ -122,32 +119,18 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                 to: 'running',
                 run: (_e, c) => {
                     this.prepareSolve(c);
-                    this.refreshColliders(c);
                     this.paramsDirty = true;
-                },
-            },
-            // Entidades com collider entram/saem em massa: só marca; a reconstrução é uma por quadro.
-            entitiesChanged: {
-                to: 'running',
-                run: () => {
-                    this.colliderSet.markDirty();
                 },
             },
             slotLost: 'ignore',
             pipelinesCompiled: 'ignore',
             bindGroupReplaced: 'ignore',
-            poolReallocated: {
-                to: 'running',
-                run: (e, c) => {
-                    if (e.type === 'poolReallocated') this.colliderSet.onPoolReallocated(e.poolKey);
-                    this.syncColliders(c);
-                },
-            },
+            poolReallocated: 'ignore',
             framePrepare: {
                 to: 'running',
                 run: (_e, c) => {
-                    this.syncColliders(c);
-                    this.collide = this.colliderSet.totalCount > 0;
+                    this.collide =
+                        (c.bound.slots.collision.resource as CollisionScene).totalCount > 0;
                     // Nada por quadro: os parâmetros só com um evento, ou com outra contagem ou outro teto de passos.
                     const elements = c.bound.slots.elements?.count ?? 0;
                     if (
@@ -165,7 +148,6 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         },
     };
 
-    private readonly colliderSet: ColliderSet;
     private readonly world: FlowContext['world'];
     /** Colliders na cena no quadro: grava o passe de colisão (spec 010). */
     private collide = false;
@@ -206,7 +188,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
             // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
             bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
-            colliders: slot.entities({ all: [Collider] }),
+            collision: slot.singleton(CollisionScene.schema),
             work: slot.work(() => work),
         };
         this.baseSubsteps = Math.max(1, options.substeps ?? 1);
@@ -220,7 +202,6 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             schema: FEMSimParamsSchema,
         });
         this.params.reserve(this.substeps);
-        this.colliderSet = new ColliderSet(wctx, ctx.world, { discriminator: 'fem_colliders' });
         this.world = ctx.world;
         this.pipelines = [
             {
@@ -310,17 +291,6 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         this.solvePrepared = has;
         if (has) ctx.prepare(SOLVE);
         else ctx.release(SOLVE.id);
-    }
-
-    /** Mapas de dono e contagens dos colliders; religa as fontes do grupo de colliders. */
-    private refreshColliders(ctx: Ctx): void {
-        this.colliderSet.markDirty();
-        this.syncColliders(ctx);
-    }
-
-    /** Reconstrói os mapas de dono se sujos e religa as fontes que mudaram. */
-    private syncColliders(ctx: Ctx): void {
-        if (this.colliderSet.refresh()) ctx.bind(this.colliderSet.sources());
     }
 
     private iterations(bound: BoundFlow<FEMSlots>): number {

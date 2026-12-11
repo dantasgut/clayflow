@@ -13,7 +13,6 @@ import type { FlowTransitions } from '../../../scene/flows/FlowTransitions';
 import {
     slot,
     type BodiesSlot,
-    type EntitiesSlot,
     type PoolSlot,
     type PoolsSlot,
     type SingletonSlot,
@@ -32,8 +31,7 @@ import {
     xpbdPredict,
     xpbdVelocityUpdate,
 } from '../shaders/xpbd';
-import { Collider } from '../colliders/Collider';
-import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
+import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
@@ -73,7 +71,7 @@ export interface XPBDSlots extends SlotMap {
     /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
     readonly bodyPools: PoolsSlot;
     /** Entidades com collider. */
-    readonly colliders: EntitiesSlot;
+    readonly collision: SingletonSlot<false>;
     /** O espaço de trabalho do solver: parâmetros por iteração e colliders (spec 039). */
     readonly work: WorkSlot<XPBDWork>;
 }
@@ -93,7 +91,7 @@ function slotsOf(constraintPoolKey: string, work: XPBDWork): XPBDSlots {
         colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
         // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
         bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
-        colliders: slot.entities({ all: [Collider] }),
+        collision: slot.singleton(CollisionScene.schema),
         work: slot.work(() => work),
     };
 }
@@ -132,7 +130,6 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
     private readonly params: PerStepUniforms;
     private readonly distance: PipelineDescriptor;
     private readonly distanceSerial: PipelineDescriptor;
-    private readonly colliderSet: ColliderSet;
     /** Colliders na cena no quadro: grava o passe de colisão (spec 010). */
     private collide = false;
     /** Há restrições avulsas na cena (a cor serial; spec 034 T061b). */
@@ -158,7 +155,6 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         this.slots = slotsOf(constraintPoolKey, work);
         this.params = new PerStepUniforms(wctx, { id: 'xpbd_sim_params', schema: SimParamsSchema });
         this.params.reserve(this.substeps * COLOR_SLOTS);
-        this.colliderSet = new ColliderSet(wctx, ctx.world, { discriminator: 'xpbd_colliders' });
         this.world = ctx.world;
         this.stopListening = ctx.events.on('resourceReady', (e) => {
             if (e.payload.resource instanceof GravityField) this.paramsDirty = true;
@@ -205,8 +201,6 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
             to: 'running' as const,
             run: (_e: unknown, c: Ctx) => {
                 this.prepareConstraints(c);
-                this.colliderSet.markDirty();
-                this.syncColliders(c);
                 this.paramsDirty = true;
             },
         };
@@ -217,27 +211,13 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
                 slotLost: 'ignore',
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
-                // Pool recriado: os colliders religam os buffers que mudaram; o pipeline de restrições segue o slot.
-                poolReallocated: {
-                    to: 'running',
-                    run: (e, c) => {
-                        if (e.type === 'poolReallocated')
-                            this.colliderSet.onPoolReallocated(e.poolKey);
-                        constraints.run(e, c);
-                    },
-                },
-                // Entidades com collider entram/saem em massa: só marca; a reconstrução é uma por quadro.
-                entitiesChanged: {
-                    to: 'running',
-                    run: () => {
-                        this.colliderSet.markDirty();
-                    },
-                },
+                // Pool recriado: o pipeline de restrições segue o slot.
+                poolReallocated: constraints,
                 framePrepare: {
                     to: 'running',
                     run: (_e, c) => {
-                        this.syncColliders(c);
-                        this.collide = this.colliderSet.totalCount > 0;
+                        this.collide =
+                            (c.bound.slots.collision.resource as CollisionScene).totalCount > 0;
                         // Nada por quadro: os parâmetros só com um evento, ou com outra contagem ou outro teto de passos.
                         const s = c.bound.slots;
                         if (
@@ -311,11 +291,6 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
                 pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
             });
         }
-    }
-
-    /** Reconstrói os mapas de dono dos colliders se sujos e religa as fontes que mudaram. */
-    private syncColliders(ctx: Ctx): void {
-        if (this.colliderSet.refresh()) ctx.bind(this.colliderSet.sources());
     }
 
     private iterations(bound: BoundFlow<XPBDSlots>): number {

@@ -1,4 +1,5 @@
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
+import type { World } from '../../../scene/world/World';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { ComputePass, Frame } from '../../../scene/contracts/gpu';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
@@ -16,7 +17,6 @@ import type { FlowTransitions } from '../../../scene/flows/FlowTransitions';
 import {
     slot,
     type BodiesSlot,
-    type EntitiesSlot,
     type PoolSlot,
     type PoolsSlot,
     type SingletonSlot,
@@ -32,8 +32,7 @@ import {
 } from '../../gpu/NeighborSearchPipeline';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
-import { Collider } from '../colliders/Collider';
-import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
+import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { GravityField } from '../forcefields/GravityField';
 import { ParticlePhysics, TAIT_GAMMA, type SurfaceStep } from '../ParticlePhysics';
 import { SPHSchema } from '../bodies/schemas/SPHSchema';
@@ -76,7 +75,7 @@ export interface SPHSlots extends SlotMap {
     /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
     readonly bodyPools: PoolsSlot;
     /** Entidades com collider (donos dos registros nos pools de collider). */
-    readonly colliders: EntitiesSlot;
+    readonly collision: SingletonSlot<false>;
     /** Normais de superfície por partícula (pool do corpo, mesmo slot; tensão superficial de Akinci, spec 030). */
     readonly normals: PoolSlot<false>;
     /** Fronteira sólida por partícula (pool do corpo, mesmo slot; Σ −B' n, Σ B; Akinci et al. 2012). */
@@ -99,8 +98,9 @@ type Ctx = TransitionContext<SPHSlots>;
  * sua região de `SPHSimParams` (`dt = stepDt / substeps`, `dt_frame = stepDt`) ligada por offset dinâmico. Massa,
  * suavização, rigidez, viscosidade, restituição e domínio vêm da física.
  *
- * O espaço de trabalho — parâmetros por iteração, busca de vizinhança (recriada quando a grade da física muda) e
- * `ColliderSet` — é do Resource de trabalho (`SPHWork`); as normais e a fronteira por partícula são pools do próprio
+ * O espaço de trabalho — parâmetros por iteração, busca de vizinhança (recriada quando a grade da física muda) —
+ * é do Resource de trabalho (`SPHWork`); os dados derivados dos colliders vêm da cena de colisão (`CollisionScene`,
+ * slot `collision`, spec 046); as normais e a fronteira por partícula são pools do próprio
  * corpo (spec 039). Tudo é preparado e religado em transições (`framePrepare`, entidades e pools de collider), nunca no
  * `dispatch`.
  */
@@ -121,7 +121,6 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
     private readonly minSubsteps: number;
     private readonly maxNeighbors: number;
     private readonly params: PerStepUniforms;
-    private readonly colliderSet: ColliderSet;
     /** Coesão > 0 no quadro corrente: grava o passe de normais (decidido em `framePrepare`). */
     private cohesionOn = false;
     /** Materiais já avisados de coesão/adesão grampeadas. */
@@ -141,12 +140,17 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
      */
     private paramsDirty = true;
     private seenCount = -1;
+    /** A revisão da cena de colisão já vista. */
+    private seenCollision = -1;
     private seenStepDt = -1;
     private seenSteps = -1;
     private readonly offs: readonly (() => void)[];
 
+    private readonly world: World;
+
     constructor(ctx: FlowContext, options: SPHFlowOptions = {}) {
         super();
+        this.world = ctx.world;
         this.offs = [
             ctx.events.on('resourceReady', (e) => {
                 const r = e.payload.resource;
@@ -171,7 +175,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
             // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
             bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
-            colliders: slot.entities({ all: [Collider] }),
+            collision: slot.singleton(CollisionScene.schema),
             normals: slot.pool(SPHNormalSchema.name),
             boundary: slot.pool(SPHBoundarySchema.name),
             work: slot.work(() => work),
@@ -183,9 +187,6 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             schema: SPHSimParamsSchema,
         });
         this.params.reserve(1);
-        this.colliderSet = new ColliderSet(this.work, ctx.world, {
-            discriminator: 'sph_colliders',
-        });
         const grid = gridOf(ParticlePhysics.defaults);
         this.neighborKey = gridKeyOf(grid, NEIGHBOR_SEARCH_BASE_PARTICLES);
         this.neighborSearch = this.createNeighborSearch(grid, NEIGHBOR_SEARCH_BASE_PARTICLES);
@@ -212,8 +213,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         ];
         const colliders = {
             to: 'running' as const,
-            run: (_e: unknown, c: Ctx) => {
-                this.refreshColliders(c);
+            run: () => {
                 this.paramsDirty = true;
             },
         };
@@ -224,18 +224,10 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                     to: 'running',
                     run: (_e, c) => {
                         c.bind(this.neighborSources());
-                        this.refreshColliders(c);
                         this.paramsDirty = true;
                     },
                 },
                 slotChanged: colliders,
-                // Entidades com collider entram/saem em massa: só marca; a reconstrução é uma por quadro (framePrepare).
-                entitiesChanged: {
-                    to: 'running',
-                    run: () => {
-                        this.colliderSet.markDirty();
-                    },
-                },
                 poolReallocated: colliders,
                 slotLost: 'ignore',
                 pipelinesCompiled: 'ignore',
@@ -341,17 +333,11 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         ]);
     }
 
-    /** Mapas de dono e contagens dos colliders; religa as fontes do grupo de colliders quando mudam. */
-    private refreshColliders(ctx: Ctx): void {
-        this.colliderSet.markDirty();
-        this.syncColliders(ctx);
-    }
-
-    /** Reconstrói os mapas de dono se sujos e religa as fontes que mudaram. */
+    /** A cena de colisão mudou (a revisão dela): a tabela do ancoramento segue a ordem das superfícies dos colliders. */
     private syncColliders(ctx: Ctx): void {
-        if (!this.colliderSet.refresh()) return;
-        ctx.bind(this.colliderSet.sources());
-        // Os colliders mudaram: a tabela do ancoramento segue a ordem das superfícies deles.
+        const scene = ctx.bound.slots.collision.resource as CollisionScene;
+        if (scene.revision === this.seenCollision) return;
+        this.seenCollision = scene.revision;
         this.paramsDirty = true;
     }
 
@@ -405,7 +391,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         const count = bound.slots.bodies.count;
         this.seenCount = count;
         // O ancoramento da gota solta por superfície (T066d): a padrão e as da cena, na ordem do mapa dos colliders.
-        const surfaces = [SurfacePhysics.defaults, ...this.colliderSet.surfacePhysics()];
+        const surfaces = [SurfacePhysics.defaults, ...CollisionScene.surfacePhysics(this.world)];
         const pinning = Array.from({ length: WET_PINNING_VECS }, (_, v) =>
             [0, 1, 2, 3].map((c) => {
                 const k = 4 * v + c;

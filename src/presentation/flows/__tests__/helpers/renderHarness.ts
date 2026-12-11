@@ -10,6 +10,8 @@ import type {
 import { createScene, type SceneContext } from '../../../../scene/SceneContext';
 import { defaultCapabilities } from '../../../../scene/__tests__/helpers/defaultCapabilities';
 import { ELEMENT_CONSUMERS } from '../../../../elements/consumers';
+import { CollisionScene } from '../../../../elements/physics/collision/CollisionScene';
+import { CollisionSceneFlow } from '../../../../elements/physics/collision/CollisionSceneFlow';
 import { TransformFlow } from '../../../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../../../elements/scene/flows/ShadowMatrixFlow';
@@ -456,6 +458,8 @@ export function registerStages(
         });
     if (options.water === true) {
         scene.world.insert(new FluidField());
+        // O campo lê a cena de colisão (a película escorre pelos colliders).
+        withCollisionScene(scene);
         scene.flows.register((ctx) => new FluidFieldFlow(ctx), {
             type: 'fluidField',
             phase: 'transform',
@@ -490,4 +494,16 @@ export function waterMaterial(): MaterialFunction {
             output: 'out.value',
         }),
     });
+}
+
+/**
+ * A cena de colisão (spec 046) e o estágio que a mantém, como na cena padrão: para o teste que registra à mão um
+ * estágio que colide (todo estágio desses a lê por slot).
+ */
+export function withCollisionScene(scene: SceneContext): void {
+    scene.flows.register((ctx) => new CollisionSceneFlow(ctx), {
+        type: 'CollisionSceneFlow',
+        phase: 'physics',
+    });
+    scene.world.insert(new CollisionScene());
 }

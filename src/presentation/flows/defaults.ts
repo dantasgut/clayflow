@@ -24,6 +24,8 @@ import { DebugFlow } from './DebugFlow';
 import { TransformFlow } from '../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../elements/scene/flows/ShadowMatrixFlow';
+import { CollisionScene } from '../../elements/physics/collision/CollisionScene';
+import { CollisionSceneFlow } from '../../elements/physics/collision/CollisionSceneFlow';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../../elements/physics/flows/defaultFlows';
 import { View, viewIndicesByEvent } from '../../elements/scene/View';
 import { FrameTargets } from '../app/FrameTargets';
@@ -145,6 +147,8 @@ interface RegisteredDefaults {
     readonly frameTargets: FrameTargets;
     readonly view: View;
     readonly fluidField: FluidField;
+    /** A cena de colisão (spec 046): os dados derivados dos colliders, lidos por todo estágio que colide. */
+    readonly collisionScene: CollisionScene;
     readonly froxels: Froxels;
     readonly lightState: LightState;
     readonly renderer: SceneRenderer;
@@ -190,6 +194,9 @@ export function registerPresentationDefaults(
     // Campo dos fluidos (spec 033, R11): a superfície contínua dos corpos de fluido (a aparência pelo grafo), na GPU.
     const fluidField = new FluidField();
     options.world.insert(fluidField);
+    // A cena de colisão (spec 046): os dados derivados dos colliders, uma vez, lidos por todo estágio que colide.
+    const collisionScene = new CollisionScene();
+    options.world.insert(collisionScene);
     // Froxels dos meios participantes (spec 033, R12): a névoa dos `FogVolume`, sem nada a fazer enquanto não há.
     const froxels = new Froxels();
     options.world.insert(froxels);
@@ -250,6 +257,7 @@ export function registerPresentationDefaults(
         frameTargets,
         view,
         fluidField,
+        collisionScene,
         froxels,
         lightState,
         renderer,
@@ -283,6 +291,7 @@ export function releasePresentationDefaults(flows: FlowRegistry): boolean {
     const subsurface = entry.renderer.subsurfaceResource;
     if (entry.world.entityIdOfResource(subsurface) !== undefined) entry.world.remove(subsurface);
     entry.world.remove(entry.fluidField);
+    entry.world.remove(entry.collisionScene);
     entry.world.remove(entry.froxels);
     entry.world.remove(entry.lightState);
     entry.world.remove(entry.frameTargets);
@@ -729,6 +738,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // Partículas secundárias dos fluidos (spec 010: spray, espuma, bolhas).
     const diffuseRegistration = flows.register((ctx) => new DiffuseFlow(ctx), {
         type: 'diffuse',
+        phase: 'physics',
+    });
+    // A cena de colisão (spec 046): os dados derivados dos colliders, uma vez, antes de quem colide.
+    flows.register((ctx) => new CollisionSceneFlow(ctx), {
+        type: 'CollisionSceneFlow',
         phase: 'physics',
     });
     // As consultas espaciais e o controlador de personagem (P9): contra os colliders, depois do solver rígido.

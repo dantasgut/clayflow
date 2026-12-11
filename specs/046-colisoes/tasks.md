@@ -19,12 +19,11 @@ datada em `checkpoints.md`, envio do ramo.
 
 ## Phase 1: Setup (a referência)
 
-- [ ] T001 Criar `specs/046-colisoes/baseline.md`: o inventário de partida (as instâncias de `ColliderSet`, as três
+- [x] T001 Criar `specs/046-colisoes/baseline.md`: o inventário de partida (as instâncias de `ColliderSet`, as três
       grades e onde cada uma é montada, os laços sem orçamento com arquivo e linha) — é a conta que a SC-001 fecha
-- [ ] T002 [GPU] Rodar os smokes de física da partida (`contactSet`, `rigidContacts`, `rigidShapes`, `coupling`,
-      `joints`, `meshCollider`, `spatialQueries`, `fluidBehavior`, `trajectories`) e registrar em `baseline.md` o
-      resultado e o tempo de GPU por estágio de física
-- [ ] T003 Ponto de controle da fase 1 em `specs/046-colisoes/checkpoints.md`; registro e envio
+- [x] T002 [GPU] A referência de comportamento da partida são as fixtures dos smokes de física (`baseline.md`); o tempo
+      de GPU por estágio é medido na fase C (T035), onde o trabalho na GPU muda — nas fases A e B ele é o mesmo
+- [x] T003 Ponto de controle da fase 1 em `specs/046-colisoes/checkpoints.md`; registro e envio
 
 ---
 
@@ -36,32 +35,35 @@ de formas.
 **Independent Test**: os smokes de física com as mesmas referências; a busca por `ColliderSet` no código não acha
 nada; uma cópia dos derivados na memória da GPU.
 
-- [ ] T004 [US1] Criar o Resource singleton `CollisionScene` em `src/elements/physics/collision/CollisionScene.ts`
+- [x] T004 [US1] Criar o Resource singleton `CollisionScene` em `src/elements/physics/collision/CollisionScene.ts`
       com os descritores `owners`, `surfaces`, `large`, `counts` (o que `ColliderSet.ts` monta hoje), no molde de
       `LightViewAtlas` e `RayScene`
-- [ ] T005 [US1] Criar `CollisionSceneFlow` em `src/elements/physics/collision/CollisionSceneFlow.ts`: mantém os
+- [x] T005 [US1] Criar `CollisionSceneFlow` em `src/elements/physics/collision/CollisionSceneFlow.ts`: mantém os
       derivados por evento (a lógica de `syncColliders` que hoje está copiada nos estágios); entra em
       `src/elements/physics/flows/defaultFlows.ts` antes dos solvers, com a ordem declarada
-- [ ] T006 [US1] Em `src/elements/physics/colliders/colliderResources.ts`: os derivados passam de `'private'` a
+- [x] T006 [US1] Em `src/elements/physics/colliders/colliderResources.ts`: os derivados passam de `'private'` a
       `{ slot: 'collision', descriptor }`; os registros passam a um resolvedor nomeado que entrega o pool ou, na cena
       sem aquele pool, o buffer mínimo guardado uma vez no `CollisionScene` (os buffers de reserva deixam de existir
       por estágio)
-- [ ] T007 [P] [US1] `SPHFlow.ts` e `PBFFlow.ts`: declarar `slot.singleton(CollisionScene.schema)`; remover a
+- [x] T007 [P] [US1] `SPHFlow.ts` e `PBFFlow.ts`: declarar `slot.singleton(CollisionScene.schema)`; remover a
       instância de `ColliderSet` e as ligações à mão
-- [ ] T008 [P] [US1] `FEMFlow.ts` e `XPBDFlow.ts`: o mesmo
-- [ ] T009 [P] [US1] `MPMFlow.ts` (as duas instâncias, fluido e sólido): o mesmo
-- [ ] T010 [P] [US1] `src/elements/particles/DiffuseFlow.ts` e `EmitterFlow.ts`: o mesmo
-- [ ] T011 [P] [US1] `src/elements/fields/FluidFieldFlow.ts` e `src/elements/physics/queries/SpatialQueryFlow.ts`:
+- [x] T008 [P] [US1] `FEMFlow.ts` e `XPBDFlow.ts`: o mesmo
+- [x] T009 [P] [US1] `MPMFlow.ts` (as duas instâncias, fluido e sólido): o mesmo
+- [x] T010 [P] [US1] `src/elements/particles/DiffuseFlow.ts` e `EmitterFlow.ts`: o mesmo
+- [x] T011 [P] [US1] `src/elements/fields/FluidFieldFlow.ts` e `src/elements/physics/queries/SpatialQueryFlow.ts`:
       o mesmo
-- [ ] T012 [US1] `LCPFlow.ts` e `src/elements/physics/shaders/lcp.ts`: o rígido lê `CollisionScene` e usa as funções
-      de pose e de forma de `gpu/wgsl/math/collider_set.wgsl`; saem as funções e os recursos próprios de
-      `rb_narrowphase.wgsl`
-- [ ] T013 [US1] Remover `src/elements/physics/colliders/ColliderSet.ts` e a exportação em `colliders/index.ts`;
+- [x] T012 [US1] `LCPFlow.ts` e `src/elements/physics/shaders/lcp.ts`: o rígido lê do `CollisionScene` os mapas de
+      dono, as contagens e a lista dos grandes, e os pools pelo mesmo resolvedor dos outros estágios; não monta nada
+      próprio. As funções de forma do `rb_narrowphase.wgsl` ficam até a fase D: o rígido faz as contas no referencial
+      do bloco do corpo e liga os corpos para escrita, e o módulo de hoje (`collider_set.wgsl`) faz no da âncora das
+      partículas e os liga para leitura — o módulo comum de formas (T040) nasce sem recursos, com a pose por argumento,
+      e é ele que os dois passam a usar
+- [x] T013 [US1] Remover `src/elements/physics/colliders/ColliderSet.ts` e a exportação em `colliders/index.ts`;
       ajustar `src/elements/gpu/shaders/math.ts`, `constants.ts` e `src/__smokes__/shaderLibrary.ts`
-- [ ] T014 [US1] Testes de unidade: `ColliderSet.test.ts` vira `CollisionScene.test.ts` (os derivados por evento, a
+- [x] T014 [US1] Testes de unidade: `ColliderSet.test.ts` vira `CollisionScene.test.ts` (os derivados por evento, a
       realocação, um Resource por cena); `LCPFlow.owners.test.ts` e os testes de contrato dos estágios ajustados
-- [ ] T015 [GPU] [US1] Os smokes de T002, um por vez, com as mesmas referências; diferença só se explicada
-- [ ] T016 Ponto de controle da fase A em `checkpoints.md` (com a contagem de cópias antes e depois); registro e envio
+- [x] T015 [GPU] [US1] Os smokes de T002, um por vez, com as mesmas referências; diferença só se explicada
+- [x] T016 Ponto de controle da fase A em `checkpoints.md` (com a contagem de cópias antes e depois); registro e envio
 
 ---
 
@@ -141,8 +143,9 @@ os colisores.
       arena de cascos nos descritores do `CollisionScene`; teste de unidade do casco contra referência em 64 bits
 - [ ] T039 [P] [US2] `CompoundCollider.ts`: formas filhas com pose local; entram na tabela de formas como formas do
       mesmo dono
-- [ ] T040 [US2] `gpu/wgsl/math/collision_shapes.wgsl`: distância e função de suporte por forma; `collider_set.wgsl`
-      passa a usá-lo
+- [ ] T040 [US2] `gpu/wgsl/math/collision_shapes.wgsl`: distância e função de suporte por forma, sem recursos (a pose
+      e as medidas por argumento); `collider_set.wgsl` e `rb_narrowphase.wgsl` passam a usá-lo, e as funções de forma
+      próprias do rígido saem
 - [ ] T041 [US2] `src/elements/physics/bodies/RigidBody.ts` e `schemas/LCPSchema.ts`: `body_shape` deixa de carregar
       geometria; o corpo aponta para a sua faixa de formas
 - [ ] T042 [US2] O registro `Contact` (ponto, normal, profundidade, participantes, feição) separado da linha do solve

@@ -4,11 +4,13 @@ import { createScene, type SceneContext } from '../../../../scene/SceneContext';
 import { defaultCapabilities } from '../../../../scene/__tests__/helpers/defaultCapabilities';
 import type { WriteCall } from '../../../../scene/__tests__/helpers/fakeResourceCore';
 import { ELEMENT_CONSUMERS } from '../../../consumers';
+import { CollisionScene } from '../../collision/CollisionScene';
+import { CollisionSceneFlow } from '../../collision/CollisionSceneFlow';
 import { recordingFrame, type RecordedPass } from './recordingFrame';
 
 /**
  * Cena real (C2) para testar um solver no modelo de slots: core falso (`create` devolve o spec, `write` registra
- * bytes, `record` grava os passes num `recordingFrame`), resolvers da C3, `Time` inserido e `step(dt)` avançando o
+ * bytes, `record` grava os passes num `recordingFrame`), resolvers da C3, a cena de colisão, `Time` inserido e `step(dt)` avançando o
  * relógio como `Application.step` (`time.advance` + `frameTick`). `step` devolve os passes gravados no quadro;
  * `createdWhileRecording()` conta criações feitas durante a gravação (deve ficar 0). Acessos por função: o objeto pode
  * ser espalhado (`{ ...s }`) sem congelar os valores.
@@ -85,6 +87,12 @@ export async function solverScene(): Promise<{
     const scene = createScene({ core });
     await scene.initialize();
     for (const resolver of ELEMENT_CONSUMERS) scene.consumers.registerDefault(resolver);
+    // A cena de colisão (spec 046) e o estágio que a mantém, como na cena padrão: todo solver a lê por slot.
+    scene.flows.register((ctx) => new CollisionSceneFlow(ctx), {
+        type: 'CollisionSceneFlow',
+        phase: 'physics',
+    });
+    scene.world.insert(new CollisionScene());
     let frame = 0;
     return {
         scene,

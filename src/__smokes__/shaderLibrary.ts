@@ -47,7 +47,7 @@ import * as Bodies from '../elements/physics/bodies/schemas/index';
 import { PlaneCollider } from '../elements/physics/colliders/PlaneCollider';
 import { BoxCollider } from '../elements/physics/colliders/BoxCollider';
 import { SphereCollider } from '../elements/physics/colliders/SphereCollider';
-import { ColliderSetCountsSchema } from '../elements/physics/colliders/colliderResources';
+import { CollisionSceneSchema } from '../elements/physics/colliders/colliderResources';
 import { DistanceConstraint } from '../elements/physics/constraints/DistanceConstraint';
 import * as Params from '../elements/physics/schemas/simParams';
 import * as State from '../elements/physics/schemas/simState';
@@ -1083,7 +1083,7 @@ const SCHEMAS: readonly StructSchema[] = [
     PlaneCollider.schema,
     BoxCollider.schema,
     SphereCollider.schema,
-    ColliderSetCountsSchema,
+    CollisionSceneSchema,
     DistanceConstraint.schema,
     ...Object.values(Params).filter((s): s is StructSchema => s instanceof StructSchema),
     ...Object.values(State),

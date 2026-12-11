@@ -60,9 +60,7 @@ import {
     fieldMediaOffset,
 } from './FluidField';
 import { GravityField } from '../physics/forcefields/GravityField';
-import { Collider } from '../physics/colliders/Collider';
-import { COLLIDER_POOL_KEYS, ColliderSet } from '../physics/colliders/ColliderSet';
-import { colliderResources } from '../physics/colliders/colliderResources';
+import { COLLIDER_POOL_KEYS, CollisionScene } from '../physics/collision/CollisionScene';
 import { LCPSchema } from '../physics/bodies/schemas/LCPSchema';
 import { SurfacePhysics } from '../physics/wetting/SurfacePhysics';
 import { Atmosphere } from '../physics/wetting/Atmosphere';
@@ -123,7 +121,7 @@ export interface FluidFieldSlots extends SlotMap {
     /** Pools de colliders e de corpos rígidos: a superfície dos sólidos, por onde a película escorre (spec 034). */
     readonly colliderPools: PoolsSlot;
     /** Entidades com collider. */
-    readonly colliders: EntitiesSlot;
+    readonly collision: SingletonSlot<false>;
     /** A física da superfície dos sólidos (spec 034): rugosidade, histerese, poros, temperatura. */
     readonly surfaces: EntitiesSlot;
     /** O nível da superfície e o volume entre quadros (T060f; constituição VII): canal temporal do campo. */
@@ -160,18 +158,6 @@ const WATER_FILM = { surfaceTension: 0.072, contactAngle: 30 };
 const FILM_MAX_CAPACITY = 0.04;
 /** A espessura de ruptura em f32 (m): sem gravidade ela não tem limite (`filmBreakThickness` +∞) — a película inteira. */
 const FILM_BREAK_MAX = 1;
-
-/** Recursos do conjunto de colliders que o passo da película lê (a distância e a superfície, sem a malha). */
-const FILM_COLLIDER_RESOURCES = new Set([
-    colliderResources.counts,
-    colliderResources.planes,
-    colliderResources.boxes,
-    colliderResources.spheres,
-    colliderResources.owners,
-    colliderResources.bodies,
-    colliderResources.surfaceField,
-    colliderResources.surfaces,
-]);
 
 type Ctx = TransitionContext<FluidFieldSlots>;
 
@@ -352,7 +338,6 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     private readonly grid: SpatialHashGrid;
     private readonly args: CountToArgs;
     /** Os sólidos, para a película (spec 034): a superfície por onde ela escorre e a física de cada um. */
-    private readonly colliderSet: ColliderSet;
     /** A onda dos acertos do material de cada corpo (spec 039): o meio que a absorção dos trechos lê. */
     private readonly wave: RayWave;
     private waveRevision = -1;
@@ -380,6 +365,8 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     private seenRevision = -1;
     /** A revisão das luzes das vistas de meio do atlas já vista (`LightViewAtlas.mediumRevision`). */
     private seenLights = -1;
+    /** A revisão da cena de colisão já vista. */
+    private seenCollision = -1;
     /** Os cancelamentos das escutas do barramento. */
     private readonly offs: readonly (() => void)[];
     /**
@@ -408,7 +395,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             time: slot.singleton(Time.schema, { optional: true }),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
-            colliders: slot.entities({ all: [Collider] }),
+            collision: slot.singleton(CollisionScene.schema),
             surfaces: slot.entities({ all: [SurfacePhysics] }),
             atmosphere: slot.singleton(Atmosphere.schema, { optional: true }),
             ...fieldChannelSlots,
@@ -449,9 +436,6 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             label: 'FluidFieldFlow.grid',
         });
         this.args = new CountToArgs(this.work, { discriminator: 'field_args' });
-        this.colliderSet = new ColliderSet(this.work, ctx.world, {
-            discriminator: 'field_colliders',
-        });
         this.transitions = {
             '*': {
                 slotsResolved: {
@@ -470,14 +454,12 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                     run: (e, c) => {
                         if (e.type !== 'entitiesChanged') return;
                         this.track(c, e.added, e.removed);
-                        this.colliderSet.markDirty();
                         this.fieldDirty = true;
                     },
                 },
                 slotChanged: {
                     to: 'idle',
                     run: () => {
-                        this.colliderSet.markDirty();
                         this.fieldDirty = true;
                     },
                 },
@@ -486,9 +468,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                 bindGroupReplaced: 'ignore',
                 poolReallocated: {
                     to: 'idle',
-                    run: (e) => {
-                        if (e.type === 'poolReallocated')
-                            this.colliderSet.onPoolReallocated(e.poolKey);
+                    run: () => {
                         this.fieldDirty = true;
                     },
                 },
@@ -805,15 +785,17 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         this.field = field;
         const revision =
             (ctx.bound.slots.rays?.resource as RayScene | undefined)?.materialRevision ?? 0;
-        if (revision !== this.seenRevision || this.colliderSet.pending) this.fieldDirty = true;
+        if (revision !== this.seenRevision) this.fieldDirty = true;
         this.seenRevision = revision;
         const lit =
             (ctx.bound.slots.lightViewAtlas?.resource as LightViewAtlas | undefined)?.mediumRevision
             ?? -1;
         if (lit !== this.seenLights) this.fieldDirty = true;
         this.seenLights = lit;
-        // Os buffers dos pools dos colliders trocados (realocação): as ligações da película são refeitas.
-        if (this.colliderSet.refresh()) this.fieldDirty = true;
+        // Os colliders mudaram (a revisão da cena de colisão): a tabela da película segue a ordem das superfícies deles.
+        const collision = (ctx.bound.slots.collision.resource as CollisionScene).revision;
+        if (collision !== this.seenCollision) this.fieldDirty = true;
+        this.seenCollision = collision;
         this.syncField(ctx, field);
         if (!this.active) return;
         this.filmAdvances = this.advanced(ctx);
@@ -943,7 +925,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     /**
      * A tabela das superfícies da película (`FIELD_FILM_SURFACES` entradas, três linhas cada): a padrão
      * (`SurfacePhysics.defaults`) e as `SurfacePhysics` da cena na ordem da consulta — a mesma do mapa dos colliders
-     * (`ColliderSet`) —, com o líquido (o `ParticlePhysics`) e o ar (`Atmosphere`); a segunda linha leva a evaporação, o
+     * (`CollisionScene`) —, com o líquido (o `ParticlePhysics`) e o ar (`Atmosphere`); a segunda linha leva a evaporação, o
      * cosseno do ângulo de contato, a base da gota na célula de lado `cell` (m) e a espessura em que a película se rompe
      * em gotas (m); a terceira, a desigualdade da força da borda (`SurfacePhysics.pinningSpread`) e a fração dela no
      * caminho já molhado (`trailRetention`).
@@ -958,7 +940,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             viscosity: physics?.viscosity ?? 0.001,
             density: physics?.restDensity ?? 1000,
         };
-        const surfaces = this.colliderSet.surfacePhysics();
+        const surfaces = CollisionScene.surfacePhysics(this.world);
         const rows: number[][] = [];
         for (let k = 0; k < FIELD_FILM_SURFACES.value; k++) {
             const t = filmSurfaceTerms(
@@ -1115,7 +1097,6 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             [R.drips, work.drips],
             [R.dripsRead, work.drips],
             [R.atlasClock, clock as BindingSource],
-            ...[...this.colliderSet.sources()].filter(([r]) => FILM_COLLIDER_RESOURCES.has(r)),
         ]);
         // O mesmo recurso, um temporário por etapa: o filtro, o φ inicial, a eikonal (ida e volta) e a borda.
         const last = FIELD.iterations % 2 === 0 ? work.density : work.phi0;

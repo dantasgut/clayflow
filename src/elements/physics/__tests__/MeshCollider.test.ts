@@ -5,8 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { MeshCollider } from '../colliders/MeshCollider';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
-import { ColliderSetCountsSchema } from '../colliders/colliderResources';
-import { COLLIDER_POOLS } from '../colliders/ColliderSet';
+import { CollisionSceneSchema } from '../colliders/colliderResources';
+import { COLLIDER_POOLS } from '../collision/CollisionScene';
 
 const TRIANGLE = [0, 0, 0, 1, 0, 0, 0, 1, 0];
 
@@ -65,6 +65,6 @@ describe('MeshCollider (P2)', () => {
             'SphereCollider',
             'SurfaceCollider',
         ]);
-        expect([...ColliderSetCountsSchema.fields.keys()]).not.toContain('mesh_count');
+        expect([...CollisionSceneSchema.fields.keys()]).not.toContain('mesh_count');
     });
 });

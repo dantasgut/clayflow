@@ -40,8 +40,7 @@ import { NeighborSearchPipeline } from '../gpu/NeighborSearchPipeline';
 import { neighborResources } from '../gpu/shaders/neighborSearch';
 import { PointCloudGeometry } from '../geometry/PointCloudGeometry';
 import { LCPSchema } from '../physics/bodies/schemas/LCPSchema';
-import { Collider } from '../physics/colliders/Collider';
-import { COLLIDER_POOL_KEYS, ColliderSet } from '../physics/colliders/ColliderSet';
+import { COLLIDER_POOL_KEYS, CollisionScene } from '../physics/collision/CollisionScene';
 import { GravityField } from '../physics/forcefields/GravityField';
 import { ParticlePhysics } from '../physics/ParticlePhysics';
 import {
@@ -69,7 +68,7 @@ export interface DiffuseSlots extends SlotMap {
     /** Pools dos colliders e dos corpos donos (o spray colide com os sólidos da cena). */
     readonly colliderPools: PoolsSlot;
     /** Entidades com collider. */
-    readonly colliders: EntitiesSlot;
+    readonly collision: SingletonSlot<false>;
     /** O espaço de trabalho do estágio: o de cada entidade de secundárias e os colliders (spec 039). */
     readonly work: WorkSlot<DiffuseWork>;
 }
@@ -141,7 +140,6 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     private readonly work: WorkContext;
     private readonly resources: ResourceDirectory;
     private readonly states = new Map<EntityId, DiffuseState>();
-    private readonly colliderSet: ColliderSet;
     private dirty = true;
     /**
      * Os parâmetros esperam ser escritos: só um evento os marca (as entidades e os slots, as secundárias, a física ou a
@@ -174,21 +172,15 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
             colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
-            colliders: slot.entities({ all: [Collider] }),
+            collision: slot.singleton(CollisionScene.schema),
             work: slot.work(() => work),
         };
         this.resources = ctx.resources;
-        this.colliderSet = new ColliderSet(this.work, ctx.world, {
-            discriminator: 'diffuse_colliders',
-        });
         const changed = {
             to: 'idle' as const,
-            run: (e: { type: string; poolKey?: string }): void => {
+            run: (): void => {
                 this.dirty = true;
                 this.paramsDirty = true;
-                this.colliderSet.markDirty();
-                if (e.type === 'poolReallocated' && e.poolKey !== undefined)
-                    this.colliderSet.onPoolReallocated(e.poolKey);
             },
         };
         this.transitions = {
@@ -209,7 +201,6 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        if (this.colliderSet.refresh()) c.bind(this.colliderSet.sources());
                         this.sync(c);
                         this.watch(c);
                         this.writeParams(c);

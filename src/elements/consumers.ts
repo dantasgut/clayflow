@@ -19,6 +19,8 @@ import { Camera } from './scene/Camera';
 import { LightState } from './scene/LightState';
 import { TemporalFilter } from './lighting/temporal/TemporalFilter';
 import { EnergyMeter } from './physics/energy/EnergyMeter';
+import { CollisionPoolResolver } from './physics/collision/CollisionPoolResolver';
+import { COLLISION_POOL_SCHEMAS } from './physics/collision/CollisionScene';
 import { VirtualTexturesResolver } from './material/virtual/VirtualTexturesResolver';
 
 /**
@@ -29,6 +31,8 @@ import { VirtualTexturesResolver } from './material/virtual/VirtualTexturesResol
  * ao serem criados; o `Time` é registrado pela cena.
  */
 export const ELEMENT_CONSUMERS: readonly ConsumerResolver[] = [
+    // Os pools lidos com a cena de colisão (spec 046): o pool, ou o buffer mínimo dela na cena sem aquele pool.
+    ...COLLISION_POOL_SCHEMAS.map((schema) => new CollisionPoolResolver(schema.name, schema)),
     new SingletonResolver(GravityField.schema, 'gravity'),
     new SingletonResolver(ParticlePhysics.schema, 'physics'),
     // O atlas único dos mapas de sombra virtuais (spec 013): as tabelas das vistas e as páginas físicas.

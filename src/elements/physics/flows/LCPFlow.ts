@@ -21,7 +21,6 @@ import type {
     PreparedCompute,
     TransitionContext,
 } from '../../../scene/flows/FlowBinding';
-import type { WgslResource } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { FlowContext } from '../../../scene/flows/FlowRegistry';
 import type { FlowEvent, FlowTransitions } from '../../../scene/flows/FlowTransitions';
@@ -49,9 +48,7 @@ import { hashGridResources } from '../../gpu/compute/shaders';
 import { Transform } from '../../scene/Transform';
 import { RigidBody } from '../bodies/RigidBody';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
-import { Collider } from '../colliders/Collider';
-import { colliderResources } from '../colliders/colliderResources';
-import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
+import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { GravityField } from '../forcefields/GravityField';
 import { NarrowphaseParamsSchema, RBSimParamsSchema } from '../schemas/simParams';
 import {
@@ -122,14 +119,6 @@ const SHAPE_POOLS: readonly ShapePool[] = [
     },
 ];
 
-/** Recurso do pool de cada forma na narrowphase. */
-const SHAPE_RESOURCE: Readonly<Record<string, WgslResource>> = {
-    PlaneCollider: R.planes,
-    BoxCollider: R.boxes,
-    SphereCollider: R.spheres,
-    SurfaceCollider: R.surfaces,
-};
-
 /** Fontes de ligação do Flow: por recurso (todos os pipelines) ou por recurso num pipeline. */
 type Sources = Map<BindingKey, BindingSource>;
 
@@ -166,15 +155,15 @@ export interface LCPSlots extends SlotMap {
     /** Pools de colliders e de corpos rígidos (cada um presente ou não). */
     readonly colliderPools: PoolsSlot;
     /** Entidades com collider (donos dos registros nos pools de collider). */
-    readonly colliders: EntitiesSlot;
+    readonly collision: SingletonSlot<false>;
     /**
      * Corpos com `Transform`: registro `RigidPose` (slot do corpo e do `Transform`), lista dos vivos e posse da GPU
      * sobre o `Transform` — a pose é publicada na GPU (spec 007).
      */
     readonly poses: EntitiesSlot;
     /**
-     * O espaço de trabalho do solver (spec 039): parâmetros, contatos, warm start, buffers por corpo, broadphase, grade
-     * hash e o `ColliderSet`.
+     * O espaço de trabalho do solver (spec 039): parâmetros, contatos, warm start, buffers por corpo, broadphase e grade
+     * hash.
      */
     readonly work: WorkSlot<LCPWork>;
 }
@@ -192,7 +181,7 @@ function slotsOf(bodiesPoolKey: string, work: LCPWork): LCPSlots {
         springs: slot.pool(SpringConstraint.schema.name, { optional: true }),
         joints: slot.pool(JointConstraint.schema.name, { optional: true }),
         colliderPools: slot.pools([...COLLIDER_POOL_KEYS, bodiesPoolKey]),
-        colliders: slot.entities({ all: [Collider] }),
+        collision: slot.singleton(CollisionScene.schema),
         poses: POSES_SLOT,
         work: slot.work(() => work),
     };
@@ -251,9 +240,9 @@ type LcpState = 'running' | 'reading';
  *                            corpo (research R19)
  *   5. `rb_contact_accumulate` + `rb_lcp_commit` — correção posicional por corpo; velocidades e pose
  *
- * Modelo de slots: o pool de corpos, o `Time`, o `GravityField` (opcional), os pools de collider e as entidades com
- * collider. O espaço de trabalho — parâmetros por iteração, lista de contatos e tabela de warm start (pela capacidade),
- * buffers por corpo, broadphase, parâmetros de narrowphase por forma e o `ColliderSet` — é do Resource de trabalho
+ * Modelo de slots: o pool de corpos, o `Time`, o `GravityField` (opcional), os pools de collider e a cena de
+ * colisão (`CollisionScene`, spec 046: os mapas de dono, as contagens e a lista dos grandes). O espaço de trabalho — parâmetros por iteração, lista de contatos e tabela de warm start (pela capacidade),
+ * buffers por corpo, broadphase, parâmetros de narrowphase por forma — é do Resource de trabalho
  * (`LCPWork`, spec 039): redimensionado e religado em transições (`framePrepare`, pools realocados, colliders), nunca no
  * `dispatch`. Os proxies da broadphase (caixas seguidas das esferas, de dois pools de collider) ficam no trabalho pela
  * capacidade: não são de um pool só, então não cabem como descritor de uma entidade.
@@ -283,6 +272,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private readonly lcpWork: WorkContext;
     private readonly world: World;
     private readonly bodiesPoolKey: string;
+    /** A revisão da cena de colisão já vista. */
+    private seenCollision = -1;
+    /** O mapa de donos ligado a cada narrowphase (religado quando a C2 o troca). */
+    private readonly boundOwners = new Map<string, unknown>();
     private readonly substeps: number;
     private readonly solveIters: number;
     private readonly maxContactsPerBody: number;
@@ -295,7 +288,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
 
     /** Região por passo (predict/commit) + uma por substep, ligadas por offset dinâmico. */
     private readonly params: PerStepUniforms;
-    private readonly colliderSet: ColliderSet;
     private contactsCapacity = 0;
     /** Capacidade da tabela de warm start por par (hash; potência de 2). */
     private warmCapacity = 0;
@@ -353,10 +345,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             schema: RBSimParamsSchema,
         });
         this.params.reserve(this.substeps + 1);
-        this.colliderSet = new ColliderSet(this.lcpWork, ctx.world, {
-            discriminator: 'lcp_colliders',
-            bodiesPoolKey: this.bodiesPoolKey,
-        });
         this.ensureContacts(1, 1);
         this.ensureBodyBuffers(1);
         this.ensureProxies(1);
@@ -395,7 +383,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         ];
         const colliders = {
             run: (_e: unknown, c: Ctx) => {
-                this.refreshColliders(c);
+                this.syncColliders(c);
                 this.paramsDirty = true;
             },
         };
@@ -417,7 +405,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                                 ...this.gridSources(),
                             ]),
                         );
-                        this.refreshColliders(c);
+                        this.syncColliders(c);
                         this.paramsDirty = true;
                     },
                 },
@@ -425,7 +413,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 // Entidades com collider entram/saem em massa: só marca; a reconstrução é uma por quadro (framePrepare).
                 entitiesChanged: {
                     run: () => {
-                        this.colliderSet.markDirty();
                         this.paramsDirty = true;
                     },
                 },
@@ -849,28 +836,30 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         this.grid.destroy();
     }
 
-    /** Mapas de dono e contagens dos colliders; religa os pools e os mapas de cada narrowphase quando mudam. */
-    private refreshColliders(ctx: Ctx): void {
-        this.colliderSet.markDirty();
-        this.syncColliders(ctx);
-    }
-
-    /** Reconstrói os mapas de dono se sujos e religa as fontes que mudaram. */
+    /**
+     * A cena de colisão mudou (a revisão dela, ou um mapa de donos realocado): as contagens e a forma da fase larga
+     * entram nos parâmetros, e o mapa de donos de cada narrowphase (um por pipeline) é religado.
+     */
     private syncColliders(ctx: Ctx): void {
-        // Os colliders vão ser refeitos: as contagens e a forma da broadphase entram nos parâmetros.
-        if (this.colliderSet.pending) this.paramsDirty = true;
-        if (!this.colliderSet.refresh()) return;
+        const bound = ctx.bound.slots.collision;
+        const scene = bound.resource as CollisionScene;
+        if (scene.revision !== this.seenCollision) {
+            this.seenCollision = scene.revision;
+            this.paramsDirty = true;
+        }
         const sources: Sources = new Map();
         for (const shape of SHAPE_POOLS) {
-            const pool = this.colliderSet.pool(shape.poolKey);
-            sources.set(SHAPE_RESOURCE[shape.poolKey]!, pool.buffer);
-            sources.set({ pipeline: shape.pipeline, resource: R.bodyOwners }, pool.owners);
+            const owners = bound.bufferOf(`owners:${shape.poolKey}`);
+            if (
+                owners === undefined
+                || owners.subkind === 'staging'
+                || this.boundOwners.get(shape.poolKey) === owners
+            )
+                continue;
+            this.boundOwners.set(shape.poolKey, owners);
+            sources.set({ pipeline: shape.pipeline, resource: R.bodyOwners }, owners);
         }
-        sources.set(R.boxOwners, this.colliderSet.pool('BoxCollider').owners);
-        sources.set(R.sphereOwners, this.colliderSet.pool('SphereCollider').owners);
-        sources.set(R.large, this.colliderSet.broadphase().large);
-        sources.set(colliderResources.surfaceField, this.colliderSet.fieldBuffer());
-        ctx.bind(sources);
+        if (sources.size > 0) ctx.bind(sources);
     }
 
     /**
@@ -885,7 +874,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         ) {
             this.contactsStale = true;
         }
-        this.refreshColliders(ctx);
+        this.syncColliders(ctx);
     }
 
     private contactSources(): Sources {
@@ -996,7 +985,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         let totalCol = 0;
         const bases = new Map<string, number>();
         for (const shape of SHAPE_POOLS) {
-            const count = this.colliderSet.pool(shape.poolKey).count;
+            const count = (ctx.bound.slots.collision.resource as CollisionScene).count(
+                shape.poolKey,
+            );
             poolCounts.set(shape.poolKey, count);
             bases.set(shape.poolKey, totalCol);
             totalCol += count;
@@ -1041,7 +1032,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 );
         }
         this.params.flush(regions);
-        const shape = this.colliderSet.broadphase();
+        const shape = (ctx.bound.slots.collision.resource as CollisionScene).broadphase;
         this.prepareBroadphase(ctx, bodyCount, steps);
         this.work = {
             bodyCount,
@@ -1057,7 +1048,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
      * (célula = 2 × o maior raio dos pequenos; `steps` gravações) e parâmetros — recriados e religados aqui.
      */
     private prepareBroadphase(ctx: Ctx, bodyCount: number, steps: number): void {
-        const shape = this.colliderSet.broadphase();
+        const shape = (ctx.bound.slots.collision.resource as CollisionScene).broadphase;
         const proxyCount = shape.boxCount + shape.sphereCount;
         if (this.ensureProxies(proxyCount)) ctx.bind(this.broadphaseSources());
         if (this.ensurePairs(bodyCount)) ctx.bind(this.broadphaseSources());

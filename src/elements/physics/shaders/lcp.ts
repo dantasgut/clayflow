@@ -54,6 +54,7 @@ import { PlaneCollider } from '../../physics/colliders/PlaneCollider';
 import { BoxCollider } from '../../physics/colliders/BoxCollider';
 import { SphereCollider } from '../../physics/colliders/SphereCollider';
 import { SurfaceCollider } from '../../physics/colliders/SurfaceCollider';
+import { collisionPoolConsumer } from '../../physics/colliders/colliderResources';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
 import { RBSimParamsSchema, NarrowphaseParamsSchema } from '../../physics/schemas/simParams';
 import {
@@ -147,20 +148,46 @@ export const lcpResources = Object.freeze({
     pairs: stageBuffer('pairs', 'read', { schema: CandidatePairSchema, array: true }),
     /** Contagens de pares candidatos lidas como `u32` (0 = caixas, 1 = esferas). */
     pairCountsRead: stageBuffer('pair_counts', 'read', u32s),
-    /** Pools de collider da narrowphase e da broadphase (do `ColliderSet`). */
-    planes: stageBuffer('planes', 'read', { schema: PlaneCollider.schema, array: true }),
-    boxes: stageBuffer('boxes', 'read', { schema: BoxCollider.schema, array: true }),
-    spheres: stageBuffer('spheres', 'read', { schema: SphereCollider.schema, array: true }),
-    surfaces: stageBuffer('surfaces', 'read', { schema: SurfaceCollider.schema, array: true }),
+    /** Pools de collider da narrowphase e da broadphase: o pool, ou o buffer mínimo da cena de colisão (spec 046). */
+    planes: stageBuffer(
+        'planes',
+        'read',
+        { schema: PlaneCollider.schema, array: true },
+        { consumer: collisionPoolConsumer(PlaneCollider.schema.name) },
+    ),
+    boxes: stageBuffer(
+        'boxes',
+        'read',
+        { schema: BoxCollider.schema, array: true },
+        { consumer: collisionPoolConsumer(BoxCollider.schema.name) },
+    ),
+    spheres: stageBuffer(
+        'spheres',
+        'read',
+        { schema: SphereCollider.schema, array: true },
+        { consumer: collisionPoolConsumer(SphereCollider.schema.name) },
+    ),
+    surfaces: stageBuffer(
+        'surfaces',
+        'read',
+        { schema: SurfaceCollider.schema, array: true },
+        { consumer: collisionPoolConsumer(SurfaceCollider.schema.name) },
+    ),
     /** Broadphase: parâmetros, proxies, donos, grandes, células, pares e argumentos do despacho indireto. */
     bpParams: stageUniform('bp_params', { schema: BroadphaseParamsSchema }),
     proxies: stageBuffer('proxies', 'read_write', { wgsl: 'vec4f', array: true }),
-    boxOwners: stageBuffer('box_owners', 'read', u32s),
-    sphereOwners: stageBuffer('sphere_owners', 'read', u32s),
+    boxOwners: stageBuffer('box_owners', 'read', u32s, {
+        slot: 'collision',
+        descriptor: `owners:${BoxCollider.schema.name}`,
+    }),
+    sphereOwners: stageBuffer('sphere_owners', 'read', u32s, {
+        slot: 'collision',
+        descriptor: `owners:${SphereCollider.schema.name}`,
+    }),
     cellStart: stageBuffer('cell_start', 'read', u32s),
     cellCount: stageBuffer('cell_count', 'read', u32s),
     cellItems: stageBuffer('cell_items', 'read', u32s),
-    large: stageBuffer('large', 'read', u32s),
+    large: stageBuffer('large', 'read', u32s, { slot: 'collision', descriptor: 'large' }),
     pairCounts: stageBuffer('pair_counts', 'read_write', { schema: CandidatePairCountsSchema }),
     boxPairs: stageBuffer('box_pairs', 'read_write', { schema: CandidatePairSchema, array: true }),
     spherePairs: stageBuffer('sphere_pairs', 'read_write', {

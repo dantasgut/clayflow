@@ -3,7 +3,10 @@
  * `DiffuseFlow` gerando e atualizando só com fluido na cena.
  */
 import { describe, expect, it } from 'vitest';
-import { renderScene } from '../../../presentation/flows/__tests__/helpers/renderHarness';
+import {
+    renderScene,
+    withCollisionScene,
+} from '../../../presentation/flows/__tests__/helpers/renderHarness';
 import { PointCloudGeometry } from '../../geometry/PointCloudGeometry';
 import { DiffuseMaterial } from '../../material/DiffuseMaterial';
 import { FluidBody } from '../../physics/bodies/FluidBody';
@@ -38,6 +41,7 @@ describe('DiffuseParticles (spec 010)', () => {
 
     it('DiffuseFlow: busca de vizinhos, geração e um passo por passo fixo com o fluido na cena', async () => {
         const s = await renderScene();
+        withCollisionScene(s.scene);
         s.scene.flows.register((ctx) => new DiffuseFlow(ctx), {
             type: 'diffuse',
             phase: 'physics',

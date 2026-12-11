@@ -1,0 +1,181 @@
+import { describe, expect, it, vi } from 'vitest';
+import { COLLISION_POOL_SCHEMAS, CollisionScene, NO_OWNER } from '../collision/CollisionScene';
+import { CollisionPoolResolver } from '../collision/CollisionPoolResolver';
+import { BoxCollider } from '../colliders/BoxCollider';
+import { PlaneCollider } from '../colliders/PlaneCollider';
+import { SphereCollider } from '../colliders/SphereCollider';
+import { SurfaceCollider } from '../colliders/SurfaceCollider';
+import { SurfacePhysics } from '../wetting/SurfacePhysics';
+import { RigidBody } from '../bodies/RigidBody';
+import { colliderResources } from '../colliders/colliderResources';
+import type { StorageBufferSpec } from '../../../scene/contracts/gpu';
+import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
+
+function setup() {
+    const h = workHarness();
+    const scene = new CollisionScene();
+    h.world.insert(scene);
+    const writes = (): number => vi.mocked(h.core.write).mock.calls.length;
+    const rebuild = (): void => {
+        scene.rebuild(h.world, h.resources);
+    };
+    /** Conteúdo do descritor `id` na GPU depois do envio do quadro, como u32. */
+    const words = (id: string): number[] => {
+        h.frame();
+        const bytes = h.bytesOf(h.resources.bufferOf(scene, id) as StorageBufferSpec);
+        return Array.from(new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4));
+    };
+    return { ...h, scene, writes, rebuild, words };
+}
+
+describe('CollisionScene', () => {
+    it('mapa de dono: collider de corpo → slot do corpo; collider sem corpo → NO_OWNER', () => {
+        const s = setup();
+        s.world.insert(new RigidBody({ shape: 'box', mass: 0, halfExtents: [5, 0.5, 5] }));
+        s.world.insert(
+            new RigidBody({ shape: 'sphere', radius: 0.3, mass: 1, position: [0, 2, 0] }),
+        );
+        s.world.insert(new SphereCollider({ radius: 1, center: [3, 0, 0, 1] }));
+        s.rebuild();
+
+        expect(s.scene.count('BoxCollider')).toBe(1);
+        expect(s.words('owners:BoxCollider')[0]).toBe(0); // corpo do chão no slot 0 do LCPSchema
+        expect(s.scene.count('SphereCollider')).toBe(2);
+        const owners = s.words('owners:SphereCollider');
+        expect(owners[0]).toBe(1); // esfera dinâmica (slot 1 do LCPSchema)
+        expect(owners[1]).toBe(NO_OWNER); // collider solto, estático
+        expect(s.scene.totalCount).toBe(3);
+    });
+
+    it('um descritor por dado derivado e um buffer mínimo por pool que pode faltar, desde a inserção', () => {
+        const s = setup();
+        const ids = s.scene.getDescriptors().map((d) => d.id);
+        expect(ids).toEqual(
+            expect.arrayContaining(['counts', 'owners', 'surfaces', 'large', 'owners:BoxCollider']),
+        );
+        for (const schema of COLLISION_POOL_SCHEMAS) {
+            const empty = s.resources.bufferOf(s.scene, `empty:${schema.name}`);
+            expect(empty?.byteSize).toBeGreaterThanOrEqual(schema.stride);
+        }
+        expect(s.scene.ready).toBe(false);
+        s.rebuild();
+        expect(s.scene.ready).toBe(true);
+    });
+
+    it('pool ausente: o resolvedor entrega o buffer mínimo da cena de colisão; presente, o pool', () => {
+        const s = setup();
+        const resolver = new CollisionPoolResolver('PlaneCollider', PlaneCollider.schema);
+        const ctx = { world: s.world, resources: s.resources };
+        const empty = resolver.resolve(ctx);
+        expect(empty).toMatchObject({
+            kind: 'buffer',
+            buffer: s.resources.bufferOf(s.scene, 'empty:PlaneCollider'),
+        });
+        s.world.insert(new PlaneCollider({}));
+        expect(resolver.resolve(ctx)).toMatchObject({
+            kind: 'buffer',
+            buffer: s.resources.poolBufferSpec('PlaneCollider'),
+        });
+        // Sem cena de colisão e sem o pool: o pipeline espera.
+        const bare = workHarness();
+        expect(resolver.resolve({ world: bare.world, resources: bare.resources })).toBeUndefined();
+    });
+
+    it('os recursos do shader vêm do slot `collision` (derivados) ou do resolvedor do pool: nenhum privado', () => {
+        for (const r of Object.values(colliderResources))
+            expect(r.resource.provider).not.toBe('private');
+        expect(colliderResources.counts.resource.provider).toEqual({
+            slot: 'collision',
+            descriptor: 'counts',
+        });
+        expect(colliderResources.boxes.resource.provider).toEqual({
+            consumer: 'CollisionScene.pool.BoxCollider',
+        });
+    });
+
+    it('contagens escritas pelo schema CollisionScene', () => {
+        const s = setup();
+        s.world.insert(new PlaneCollider({ normal: [0, 1, 0, 0], offset: 0 }));
+        s.world.insert(new SphereCollider({ radius: 1 }));
+        s.world.insert(new SphereCollider({ radius: 2 }));
+        s.rebuild();
+        expect(s.words('counts').slice(0, 8)).toEqual([1, 0, 2, 0, 0, 0, 0, 0]);
+    });
+
+    it('sem reconstrução nada é reenviado; a revisão sobe a cada reconstrução; o mapa cresce com os colliders', () => {
+        const s = setup();
+        s.world.insert(new SphereCollider({ radius: 1 }));
+        s.rebuild();
+        s.frame();
+        const revision = s.scene.revision;
+        const writesBefore = s.writes();
+        s.frame();
+        expect(s.writes()).toBe(writesBefore);
+
+        // Inserir mais colliders além da capacidade do mapa (4) recria o buffer de dono.
+        const before = s.resources.bufferOf(s.scene, 'owners:SphereCollider');
+        for (let i = 0; i < 4; i++) s.world.insert(new SphereCollider({ radius: 1 }));
+        s.rebuild();
+        expect(s.scene.count('SphereCollider')).toBe(5);
+        expect(s.scene.revision).toBeGreaterThan(revision);
+        expect(s.resources.bufferOf(s.scene, 'owners:SphereCollider')).not.toBe(before);
+        expect(s.words('owners:SphereCollider').length).toBeGreaterThanOrEqual(5);
+    });
+
+    it('superfícies (spec 010): contagem e início do campo', () => {
+        const s = setup();
+        s.world.insert(new SurfaceCollider({ mode: 'height', resolution: [4, 4] }));
+        s.rebuild();
+        expect(s.scene.surfaceCount).toBe(1);
+        const words = s.words('counts');
+        expect(words.slice(0, 8)).toEqual([0, 0, 0, 0, 1, 0, 0, 0]);
+        // Início do campo do colisor 0 (slot do pool de campo).
+        expect(words[8]).toBe(0);
+    });
+
+    it('mapa de donos comum: caixas a partir de 0, esferas a partir do total de caixas (sphere_owner_base)', () => {
+        const s = setup();
+        s.world.insert(new BoxCollider({ halfExtents: [1, 1, 1, 0] }));
+        s.world.insert(new SphereCollider({ radius: 1 }));
+        s.world.insert(new SphereCollider({ radius: 2 }));
+        s.rebuild();
+        expect(s.words('counts').slice(0, 8)).toEqual([0, 1, 2, 0, 0, 1, 0, 0]);
+        expect(s.words('owners').slice(0, 3)).toEqual([NO_OWNER, NO_OWNER, NO_OWNER]);
+    });
+
+    it('superfície física de cada collider (spec 034): a entrada da SurfacePhysics da entidade, 0 sem ela', () => {
+        const s = setup();
+        s.world.insert(new PlaneCollider());
+        s.world.insert(new BoxCollider().add(new SurfacePhysics(SurfacePhysics.CONCRETE)));
+        s.world.insert(
+            new SphereCollider({ radius: 1 }).add(new SurfacePhysics(SurfacePhysics.GLASS)),
+        );
+        s.world.insert(new SphereCollider({ radius: 2 }));
+        s.rebuild();
+        // Planos, caixas, esferas: o plano sem, a caixa a 1ª superfície da cena, as esferas a 2ª e sem.
+        expect(s.words('surfaces').slice(0, 4)).toEqual([0, 1, 2, 0]);
+        expect(CollisionScene.surfacePhysics(s.world)).toHaveLength(2);
+    });
+
+    it('fase larga do rígido: os grandes (acima de 4× o raio mediano) ficam na lista, fora da grade', () => {
+        const s = setup();
+        for (let i = 0; i < 4; i++) s.world.insert(new SphereCollider({ radius: 0.5 }));
+        s.world.insert(new BoxCollider({ halfExtents: [20, 1, 20, 0] }));
+        s.rebuild();
+        const shape = s.scene.broadphase;
+        expect(shape).toMatchObject({ boxCount: 1, sphereCount: 4, largeCount: 1 });
+        expect(shape.maxSmallRadius).toBeCloseTo(0.5);
+        expect(s.words('large')[0]).toBe(0); // a caixa é o proxy 0
+    });
+
+    it('os buffers são da cena de colisão: a C2 os libera quando ela sai da cena', () => {
+        const s = setup();
+        s.rebuild();
+        const own = s.scene
+            .getDescriptors()
+            .map((d) => s.resources.bufferOf(s.scene, d.id))
+            .filter((b) => b !== undefined);
+        s.world.remove(s.scene);
+        for (const spec of own) expect(s.core.destroy).toHaveBeenCalledWith(spec);
+    });
+});
