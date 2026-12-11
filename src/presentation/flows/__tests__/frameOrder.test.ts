@@ -264,9 +264,13 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         // conta aqui.
         // O estágio da reação nos corpos rígidos (`RigidReactionFlow`, P7) também não existia: as dependências dele (depois
         // do solver rígido e dos solvers de partículas, antes de quem lê os corpos prontos) contam, e só elas.
-        const reaction = diagnosis.fixed.filter((edge) => edge.includes('RigidReactionFlow'));
+        // O do contato entre partículas de solvers diferentes (`ParticleContactFlow`, P7), idem: depois de cada solver.
+        const reaction = diagnosis.fixed.filter(
+            (edge) => edge.includes('RigidReactionFlow') || edge.includes('ParticleContactFlow'),
+        );
         expect(reaction).toContain('LCPFlow[LCPSchema] → RigidReactionFlow: pool:LCPSchema');
         expect(reaction).toContain('PBFFlow[PBFSchema] → RigidReactionFlow: pool:RigidReaction');
+        expect(reaction).toContain('PBFFlow[PBFSchema] → ParticleContactFlow: pool:PBFSchema');
         expect(diagnosis.fixed.filter((edge) => !reaction.includes(edge))).toEqual([
             'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',

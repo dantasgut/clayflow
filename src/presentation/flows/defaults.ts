@@ -53,6 +53,7 @@ import { FroxelFlow } from '../../elements/media/FroxelFlow';
 import { FroxelFrameFlow } from '../../elements/media/FroxelFrameFlow';
 import { EnergyFlow } from '../../elements/physics/energy/EnergyFlow';
 import { RigidReactionFlow } from '../../elements/physics/flows/RigidReactionFlow';
+import { ParticleContactFlow } from '../../elements/physics/coupling/ParticleContactFlow';
 import { SoftEnergyFlow } from '../../elements/physics/energy/SoftEnergyFlow';
 import { SkyFlow } from '../../elements/scene/sky/SkyFlow';
 import { SkyAerialFlow } from '../../elements/scene/sky/SkyAerialFlow';
@@ -727,6 +728,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // Partículas secundárias dos fluidos (spec 010: spray, espuma, bolhas).
     const diffuseRegistration = flows.register((ctx) => new DiffuseFlow(ctx), {
         type: 'diffuse',
+        phase: 'physics',
+    });
+    // O contato entre partículas de solvers diferentes (P7): depois dos solvers de partículas.
+    flows.register((ctx) => new ParticleContactFlow(ctx), {
+        type: 'particleContact',
         phase: 'physics',
     });
     // A reação dos fluidos e dos corpos moles nos corpos rígidos (P7): depois dos solvers de partículas.

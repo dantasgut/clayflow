@@ -320,6 +320,22 @@ corpo rígido e o fluido (ou o corpo mole) na mesma cena.
   partículas de largura desloca mais fluido do que o volume dele e boia um pouco alto. Com mais resolução a diferença
   diminui.
 
+## Partículas de solvers diferentes se tocam (P7)
+
+Fluidos e corpos moles de solvers diferentes colidem entre si: o fluido enche o pano e o faz ceder, o corpo elástico
+boia ou afunda no tanque, dois fluidos de solvers diferentes não ficam um dentro do outro. Também não há nada a ligar:
+com partículas de dois ou mais solvers na cena, o `ParticleContactFlow` roda depois deles.
+
+- A cada quadro o estágio junta as partículas de todos os pools (SPH, PBF, MPM fluido e mole, XPBD, FEM) numa lista
+  comum, monta uma grade sobre ela e resolve os pares de pools diferentes que se sobrepõem: cada partícula sai da
+  sobreposição e perde a velocidade de aproximação na proporção do inverso da massa dela. São quatro rodadas por quadro.
+- O raio de contato: metade do espaçamento nas partículas de fluido; 5 cm (`SoftBody.CONTACT_RADIUS`) no corpo de
+  arestas (pano, corda); no corpo de tetraedros, metade da maior aresta dos elementos de cada nó, para que as esferas
+  dos nós fechem o volume e o fluido não entre no corpo.
+- É contato, não mistura: dois fluidos de mesma densidade em solvers diferentes se separam em camadas pela ordem em que
+  chegaram, sem empuxo de um no outro.
+- Partículas do mesmo solver não entram (o próprio solver cuida delas). Com um solver só na cena, o estágio não roda.
+
 ### Malha de triângulos (`MeshCollider`)
 
 Uma malha qualquer colide pelo mesmo caminho: o `MeshCollider` é um `SurfaceCollider` em modo distância cujo campo é

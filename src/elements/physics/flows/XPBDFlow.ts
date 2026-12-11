@@ -1,4 +1,5 @@
 import { ParticlePhysics } from '../ParticlePhysics';
+import { SoftBody } from '../bodies/SoftBody';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { Frame } from '../../../scene/contracts/gpu';
@@ -385,7 +386,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
                 anchor: [...ParticlePhysics.of(this.world).anchor, 0],
                 restitution: 0.2,
                 damping: 0.05,
-                particle_radius: 0.05,
+                particle_radius: SoftBody.CONTACT_RADIUS,
                 particle_count: count,
                 constraint_count: constraintCount,
                 // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).

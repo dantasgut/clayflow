@@ -1,0 +1,134 @@
+import { FieldType } from '../../../scene/descriptors/FieldType';
+import { StructSchema, fieldArray } from '../../../scene/descriptors/StructSchema';
+import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { wgslModule } from '../../../scene/shaders/WgslModule';
+import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
+import { poolLive, spatialHash } from '../../gpu/compute/shaders';
+import { timeResource } from '../../scene/resources';
+import particleContactSource from '../../gpu/wgsl/kernels/particle_contact.wgsl?raw';
+
+/** Pools que entram no contato entre solvers, no máximo (`CONTACT_KINDS` no kernel). */
+export const PARTICLE_CONTACT_KINDS = 8;
+
+/**
+ * Um pool de partículas no contato entre solvers (P7): como ler as partículas dele em palavras e onde elas ficam na
+ * lista comum.
+ */
+export const ParticleContactKindSchema = new StructSchema(
+    'ParticleContactKind',
+    {
+        /** Palavras (f32) por partícula no pool. */
+        stride: FieldType.u32,
+        /** A palavra da velocidade dentro da partícula. */
+        vel: FieldType.u32,
+        /** Partículas do pool. */
+        count: FieldType.u32,
+        /** O início do pool na lista comum. */
+        base: FieldType.u32,
+        /** O raio de contato das partículas do pool (m), quando a partícula não guarda o dela (`radius_at`). */
+        radius: FieldType.f32,
+        /** O inverso da massa das partículas (1/kg); negativo: cada partícula guarda o dela em `pos.w`. */
+        inv_mass: FieldType.f32,
+        /** A palavra, dentro da partícula, do raio de contato dela; `NONE`: o raio é o do pool. */
+        radius_at: FieldType.u32,
+        /** 1: o pool é de um solver de grade (MPM) — a correção de posição entra como velocidade (ver o kernel). */
+        by_velocity: FieldType.u32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/** A lista comum do contato entre solvers: o início de cada pool nela (os que não entram, no fim) e a grade. */
+export const ParticleContactRangesSchema = new StructSchema(
+    'ParticleContactRanges',
+    {
+        base: fieldArray(FieldType.vec4u, PARTICLE_CONTACT_KINDS / 4),
+        /** Partículas na lista. */
+        total: FieldType.u32,
+        /** Baldes da grade menos um (a tabela é potência de dois). */
+        table_mask: FieldType.u32,
+        /** O lado da célula da grade (m): o dobro do maior raio de contato. */
+        cell_size: FieldType.f32,
+        /** Rodadas do contato no quadro. */
+        rounds: FieldType.u32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/** Um `vec4f` da lista comum (o centro e o raio; a velocidade e o inverso da massa; as correções). */
+export const ParticleContactVec4Schema = new StructSchema('ParticleContactVec4', {
+    v: FieldType.vec4f,
+});
+
+const priv = (
+    name: string,
+    access: 'read' | 'read_write',
+    type: WgslResourceType,
+): ReturnType<typeof wgslResource> =>
+    wgslResource({
+        name,
+        binding: { storage: access },
+        type,
+        frequency: 'stage',
+        provider: 'private',
+    });
+
+const vec4s = { wgsl: 'vec4f', array: true } as const;
+const words = { wgsl: 'u32', array: true } as const;
+
+/** Recursos do contato entre solvers: ligados por kernel pelo `ParticleContactFlow` (o pool muda de um para o outro). */
+export const particleContactResources = Object.freeze({
+    /** O pool de partículas, em palavras. */
+    pool: priv('contact_pool', 'read_write', { wgsl: 'f32', array: true }),
+    /** Os slots vivos do pool. */
+    live: priv('contact_live', 'read', words),
+    /** Como ler o pool. */
+    kind: wgslResource({
+        name: 'contact_kind',
+        binding: { uniform: true },
+        type: { schema: ParticleContactKindSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** O início de cada pool na lista comum. */
+    ranges: wgslResource({
+        name: 'contact_ranges',
+        binding: { uniform: true },
+        type: { schema: ParticleContactRangesSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** A lista comum: o centro e o raio (negativo: fora do contato). */
+    proxies: priv('contact_proxies', 'read_write', vec4s),
+    /** A velocidade e o inverso da massa de cada partícula da lista. */
+    state: priv('contact_state', 'read_write', vec4s),
+    /** A correção de posição (com a marca de contato em `w`) e a de velocidade, dois `vec4f` por partícula. */
+    deltas: priv('contact_deltas', 'read_write', vec4s),
+    /** A grade sobre a lista comum: a última partícula posta em cada balde (mais um; 0 = vazio). */
+    heads: priv('contact_heads', 'read_write', { wgsl: 'atomic<u32>', array: true }),
+    /** A partícula anterior no balde de cada partícula (mais um; 0 = fim). */
+    next: priv('contact_next', 'read_write', words),
+});
+const R = particleContactResources;
+
+/** O contato entre partículas de solvers diferentes (P7): juntar, resolver, devolver. */
+export const particleContact = wgslModule({
+    name: 'particle_contact',
+    source: particleContactSource,
+    requires: [
+        spatialHash,
+        poolLive,
+        NONE.module,
+        timeResource,
+        WORKGROUP_SIZE.module,
+        R.pool,
+        R.live,
+        R.kind,
+        R.ranges,
+        R.proxies,
+        R.state,
+        R.deltas,
+        R.heads,
+        R.next,
+    ],
+    structs: [ParticleContactKindSchema, ParticleContactRangesSchema],
+});

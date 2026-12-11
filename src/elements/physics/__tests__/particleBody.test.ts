@@ -23,7 +23,41 @@ describe('SoftBody — contêiner de partículas', () => {
         expect(desc.count).toBe(2);
         expect(desc.upload).toBe('initial');
         expect(list(b.data.body.pos)).toEqual([1, 2, 3, 0.5, 4, 5, 6, 0]);
-        expect(list(b.data.body.pred)).toEqual([1, 2, 3, 0, 4, 5, 6, 0]);
+        // `pred.w`: o raio de contato contra as partículas de outros solvers (P7).
+        expect(list(b.data.body.pred)).toEqual([
+            1,
+            2,
+            3,
+            SoftBody.CONTACT_RADIUS,
+            4,
+            5,
+            6,
+            SoftBody.CONTACT_RADIUS,
+        ]);
+    });
+
+    it('FEM com tetraedros: o raio de contato de cada nó é metade da maior aresta dos elementos dele', () => {
+        // Um tetraedro de catetos 0,2: a maior aresta é a hipotenusa, 0,2·√2.
+        const b = new SoftBody({
+            algorithm: 'FEM',
+            position: [0, 0, 0, 0.2, 0, 0, 0, 0.2, 0, 0, 0, 0.2],
+            mass: 1,
+            tetrahedra: [0, 1, 2, 3],
+        });
+        const pred = list(b.data.body.pred);
+        for (let i = 0; i < 4; i++)
+            expect(pred[i * 4 + 3]).toBeCloseTo(
+                SoftBody.SOLID_CONTACT_FRACTION * 0.2 * Math.SQRT2,
+                12,
+            );
+        // Elementos pequenos: nunca menos que o raio padrão.
+        const small = new SoftBody({
+            algorithm: 'FEM',
+            position: [0, 0, 0, 0.02, 0, 0, 0, 0.02, 0, 0, 0, 0.02],
+            mass: 1,
+            tetrahedra: [0, 1, 2, 3],
+        });
+        expect(list(small.data.body.pred)[3]).toBe(SoftBody.CONTACT_RADIUS);
     });
 
     it('massa única para todas; ausente ⇒ fixas', () => {

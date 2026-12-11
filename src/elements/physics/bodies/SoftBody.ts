@@ -137,6 +137,18 @@ function isRaw(o: SoftBodyOptions): o is SoftBodyRawOptions {
  *  - **Cru** (avançado): `new SoftBody({ schema, count, data })`.
  */
 export class SoftBody extends ParticleBody<SoftBodyData> {
+    /**
+     * O raio de contato das partículas e dos nós de um corpo mole (m), contra os colliders; contra as partículas de
+     * outros solvers, o do corpo de arestas (um pano, uma corda). O corpo de tetraedros tem o raio de cada nó pelo
+     * tamanho dos elementos em volta dele (`SOLID_CONTACT_FRACTION`), para que as esferas dos nós fechem o volume.
+     */
+    static readonly CONTACT_RADIUS = 0.05;
+    /**
+     * A fração da maior aresta dos tetraedros de um nó que é o raio de contato dele contra as partículas de outros
+     * solvers (P7): com 0,4, as esferas dos nós de uma malha regular cobrem o interior e as faces dos elementos — o
+     * fluido não entra no corpo.
+     */
+    static readonly SOLID_CONTACT_FRACTION = 0.5;
     /** Número de arestas (restrições de distância internas). */
     readonly edgeCount: number;
     /** Superfície desenhada como malha, se declarada (parte do corpo). */
@@ -189,7 +201,12 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                           const m = massOf(i);
                           return m > 0 ? 1 / m : 0;
                       }),
-                      pred: vec4Of(options.position, count),
+                      // `pred.w`: o raio de contato de cada partícula contra as de outros solvers (P7).
+                      pred: vec4Of(
+                          options.position,
+                          count,
+                          contactRadii(options.position, count, options.tetrahedra),
+                      ),
                   };
         const edges = options.edges;
         if (edges !== undefined && options.algorithm !== 'XPBD') {
@@ -574,4 +591,38 @@ function edgeColors(i: Uint32Array, j: Uint32Array, count: number): Uint32Array 
         used[j[k]!]! |= 1 << c;
     }
     return color;
+}
+
+/**
+ * O raio de contato de cada partícula contra as de outros solvers (P7): no corpo de tetraedros, a fração
+ * `SoftBody.SOLID_CONTACT_FRACTION` da maior aresta dos elementos do nó (nunca menos que `SoftBody.CONTACT_RADIUS`); nos
+ * demais, `SoftBody.CONTACT_RADIUS`.
+ */
+function contactRadii(
+    position: ArrayLike<number>,
+    count: number,
+    tetrahedra: ArrayLike<number> | undefined,
+): (i: number) => number {
+    if (tetrahedra === undefined) return () => SoftBody.CONTACT_RADIUS;
+    const longest = new Float64Array(count);
+    for (let k = 0; k + 3 < tetrahedra.length; k += 4) {
+        for (let a = 0; a < 4; a++) {
+            for (let b = a + 1; b < 4; b++) {
+                const i = tetrahedra[k + a]!;
+                const j = tetrahedra[k + b]!;
+                if (!(i < count && j < count)) continue;
+                const edge = Math.hypot(
+                    position[i * 3]! - position[j * 3]!,
+                    position[i * 3 + 1]! - position[j * 3 + 1]!,
+                    position[i * 3 + 2]! - position[j * 3 + 2]!,
+                );
+                // A maior aresta do elemento vale para os quatro nós dele.
+                for (let c = 0; c < 4; c++) {
+                    const node = tetrahedra[k + c]!;
+                    if (node < count) longest[node] = Math.max(longest[node]!, edge);
+                }
+            }
+        }
+    }
+    return (i) => Math.max(SoftBody.CONTACT_RADIUS, SoftBody.SOLID_CONTACT_FRACTION * longest[i]!);
 }

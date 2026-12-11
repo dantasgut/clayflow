@@ -1,4 +1,5 @@
 import { ParticlePhysics } from '../ParticlePhysics';
+import { SoftBody } from '../bodies/SoftBody';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { Frame } from '../../../scene/contracts/gpu';
@@ -368,7 +369,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                 alpha_d: 1.0 / Math.max(this.mu, 1e-6),
                 restitution: 0.2,
                 // Raio dos nós na colisão com os colliders (spec 010).
-                collision_radius: 0.05,
+                collision_radius: SoftBody.CONTACT_RADIUS,
                 node_count: count,
                 solve_iters: 4,
                 // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).

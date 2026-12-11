@@ -327,9 +327,18 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         use.pool(SurfaceCollider.cellSchema.name),
         use.descriptor(FluidField.schema, 'counts', { access: 'readWrite' }),
         // Os pingos que voltam ao corpo: o campo escreve nas partículas depois do solver delas.,
-        use.pool(SPHSchema.name, { access: 'readWrite', after: ['SPHFlow'] }),
-        use.pool(PBFSchema.name, { access: 'readWrite', after: ['PBFFlow'] }),
-        use.pool(MPMFluidSchema.name, { access: 'readWrite', after: ['MPMFlow'] }),
+        use.pool(SPHSchema.name, {
+            access: 'readWrite',
+            after: ['SPHFlow', 'ParticleContactFlow'],
+        }),
+        use.pool(PBFSchema.name, {
+            access: 'readWrite',
+            after: ['PBFFlow', 'ParticleContactFlow'],
+        }),
+        use.pool(MPMFluidSchema.name, {
+            access: 'readWrite',
+            after: ['MPMFlow', 'ParticleContactFlow'],
+        }),
     ];
     readonly slots: FluidFieldSlots;
     protected readonly initialState = 'idle' as const;
