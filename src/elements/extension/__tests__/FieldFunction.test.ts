@@ -16,7 +16,7 @@ import { GravityField } from '../../physics/forcefields/GravityField';
 import { VortexField } from '../../physics/forcefields/VortexField';
 import { WindField } from '../../physics/forcefields/WindField';
 import { fieldPoint, FieldBuiltinRecordSchema } from '../../physics/shaders/fields';
-import { xpbdPredict } from '../../physics/shaders/xpbd';
+import { positionPredict } from '../../physics/shaders/positionStep';
 import { FieldFunction } from '../FieldFunction';
 
 const record = (data: object) => data as { kind: number; a: number[]; b: number[]; s: number[] };
@@ -116,12 +116,12 @@ describe('pontos de cena (spec 009)', () => {
     it('sem função, o shader fica como está; com função, a composição entra em todo kernel do ponto', () => {
         const { points } = setup();
         const rejected = vi.fn();
-        expect(points.bind(xpbdPredict, rejected).shader).toBe(xpbdPredict);
+        expect(points.bind(positionPredict, rejected).shader).toBe(positionPredict);
         const fn = ring();
         expect(points.resourcesChanged([fn], [])).toBe(true);
         expect(points.version).toBe(1);
-        const bound = points.bind(xpbdPredict, rejected);
-        expect(bound.shader).not.toBe(xpbdPredict);
+        const bound = points.bind(positionPredict, rejected);
+        expect(bound.shader).not.toBe(positionPredict);
         expect(bound.extensions).toEqual([fn]);
         const src = composeWgsl(bound.shader).spec.source;
         expect(src).toContain(`${fn.functionName}(x, v, time, body, ${fn.loaderName}(3u))`);
@@ -138,11 +138,11 @@ describe('pontos de cena (spec 009)', () => {
             code: 'fn field_fn(p: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f { let x = world_point_value(p); return vec3f(0.0, 1.0, 0.0); }',
         });
         points.resourcesChanged([a, b], []);
-        const src = composeWgsl(points.bind(xpbdPredict, vi.fn()).shader).spec.source;
+        const src = composeWgsl(points.bind(positionPredict, vi.fn()).shader).spec.source;
         expect(src).toContain(a.functionName);
         expect(src).toContain(b.functionName);
         points.resourcesChanged([], [b]);
-        const after = composeWgsl(points.bind(xpbdPredict, vi.fn()).shader).spec.source;
+        const after = composeWgsl(points.bind(positionPredict, vi.fn()).shader).spec.source;
         expect(after).not.toContain(b.functionName);
     });
 
@@ -156,16 +156,16 @@ describe('pontos de cena (spec 009)', () => {
         setSlot(5);
         expect(points.poolWritten(fn.record)).toBe(true);
         expect(points.poolWritten(FieldBuiltinRecordSchema)).toBe(false);
-        expect(composeWgsl(points.bind(xpbdPredict, vi.fn()).shader).spec.source).toContain(
+        expect(composeWgsl(points.bind(positionPredict, vi.fn()).shader).spec.source).toContain(
             `${fn.loaderName}(5u)`,
         );
     });
 
     it('global: o pool dos campos prontos ou um substituto zerado (sem bitset de vivos)', () => {
         const { points } = setup();
-        const records = points.globalSource(xpbdPredict, 'field_builtin_records');
+        const records = points.globalSource(positionPredict, 'field_builtin_records');
         expect(records?.kind).toBe('buffer');
-        expect(points.globalSource(xpbdPredict, 'particles')).toBeUndefined();
+        expect(points.globalSource(positionPredict, 'particles')).toBeUndefined();
         expect(Object.keys(fieldPoint.scene?.globals ?? {})).toEqual(['field_builtin_records']);
     });
 

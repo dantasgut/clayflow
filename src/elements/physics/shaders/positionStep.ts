@@ -1,0 +1,122 @@
+import { FieldType } from '../../../scene/descriptors/FieldType';
+import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
+import { StructSchema } from '../../../scene/descriptors/StructSchema';
+import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { wgslModule } from '../../../scene/shaders/WgslModule';
+import { wgslResource } from '../../../scene/shaders/WgslResource';
+import { poolLive } from '../../gpu/compute/shaders';
+import { contactReaction, positionBlock } from '../../gpu/shaders/math';
+import { stepClock } from '../../gpu/shaders/stepClock';
+import positionCollideSource from '../../gpu/wgsl/kernels/position_collide.wgsl?raw';
+import positionPredictSource from '../../gpu/wgsl/kernels/position_predict.wgsl?raw';
+import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
+import { fieldAccelReady, fieldPointTypes } from './fields';
+
+// As fases comuns dos corpos resolvidos por posição (XPBD e FEM; spec 045, R4): a predição e a colisão, as mesmas nos
+// dois, escritas contra o slot `bodies` (as partículas e os nós têm o mesmo layout) e os parâmetros do passo no slot
+// `work` (`PositionStep`). Cada solver declara os pipelines e dispara no seu estágio.
+
+/** O id do descritor dos parâmetros do passo no Resource de trabalho do estágio. */
+export const POSITION_STEP_PARAMS = 'position_step';
+
+/** Os parâmetros de uma iteração das fases comuns (uniform `position_step`, uma região por iteração). */
+export const PositionStepParamsSchema = new StructSchema(
+    'PositionStepParams',
+    {
+        gravity: FieldType.vec3f,
+        /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
+        substeps: FieldType.u32,
+        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
+        anchor: FieldType.vec4i,
+        /** Partículas (ou nós) do pool. */
+        count: FieldType.u32,
+        /** O raio de colisão contra os colliders (m). */
+        radius: FieldType.f32,
+        /**
+         * A iteração do quadro desta região: o tempo simulado que as funções dos campos recebem (spec 009) sai dela e do
+         * relógio da cena (`time_substep`).
+         */
+        iteration: FieldType.u32,
+        /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
+        field_density: FieldType.f32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/** Os recursos das fases comuns: os parâmetros da iteração, o pool do slot `bodies` e o bitset de vivos dele. */
+export const positionStepResources = Object.freeze({
+    params: wgslResource({
+        name: 'position_step',
+        binding: { uniform: true },
+        type: { schema: PositionStepParamsSchema },
+        frequency: 'draw',
+        // Uma região por iteração do uniforme por região do Resource de trabalho (offset dinâmico, spec 039).
+        provider: { slot: 'work', descriptor: POSITION_STEP_PARAMS },
+    }),
+    particles: wgslResource({
+        name: 'particles',
+        binding: { storage: 'read_write' },
+        type: { schema: XPBDSoftSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'bodies' },
+    }),
+    live: wgslResource({
+        name: 'live',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'bodies', part: 'live' },
+    }),
+});
+
+const R = positionStepResources;
+
+/** Predição (gravidade e campos + integração explícita; a partícula fixa copia `pos` para `pred`). */
+export const positionPredict = wgslModule({
+    name: 'position_predict',
+    source: positionPredictSource,
+    requires: [
+        positionBlock,
+        poolLive,
+        fieldPointTypes,
+        fieldAccelReady,
+        stepClock,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.particles,
+        R.live,
+    ],
+    structs: [PositionStepParamsSchema],
+});
+
+/** Colisão da posição prevista com os colliders (spec 010; só com colliders na cena). */
+export const positionCollide = wgslModule({
+    name: 'position_collide',
+    source: positionCollideSource,
+    requires: [
+        poolLive,
+        contactReaction,
+        stepClock,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.particles,
+        R.live,
+    ],
+    structs: [PositionStepParamsSchema],
+});
+
+/** O pipeline da predição, declarado igual pelo XPBD e pelo FEM. */
+export const POSITION_PREDICT: PipelineDescriptor = {
+    id: 'position_predict',
+    role: 'compute',
+    shader: positionPredict,
+    entryPoints: ['position_predict_main'],
+};
+
+/** O pipeline da colisão, declarado igual pelo XPBD e pelo FEM. */
+export const POSITION_COLLIDE: PipelineDescriptor = {
+    id: 'position_collide',
+    role: 'compute',
+    shader: positionCollide,
+    entryPoints: ['position_collide_main'],
+};

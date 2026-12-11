@@ -214,3 +214,23 @@ complacência das arestas pelo material (T013).
 
 **Próximo**: a predição, a colisão e a velocidade comuns do XPBD e do FEM (T023–T025), a parte de CPU do passo
 (T026) e a limpeza dos parâmetros mortos (T027).
+
+## 2026-12-11 — fase B, segunda parte: predição e colisão comuns do XPBD e do FEM; limpeza
+
+**Feito**
+
+- A predição e a colisão do XPBD e do FEM eram iguais fora os nomes: viraram `position_predict` e `position_collide`,
+  escritos contra o slot `bodies`. Os parâmetros por iteração das duas fases ficam numa peça de trabalho
+  (`PositionStep`).
+- Limpeza: saíram os parâmetros sem leitor do XPBD e do FEM e as opções `mu`/`lambda` do estágio do FEM (as
+  constantes elásticas são dos elementos). No XPBD, as regiões de parâmetros eram duplicadas por uma "cor" que nenhum
+  programa lia. Os parâmetros próprios dos dois são agora uma região só.
+
+**Conferido**
+
+- Testes de unidade: 2 460 passam; a dívida de CPU por quadro do XPBD caiu de 5 para 4. Smokes com as mesmas
+  referências: `trajectories`, `softEnergy`, `femElastic`, `coupling`, `softSurface`, `farOrigin`.
+
+**Próximo**: a velocidade comum (T024). Ela muda o FEM: hoje ele perde 5 % da velocidade por subpasso (com 10
+subpassos, cerca de 30 por segundo); a unidade única é por segundo, vinda do material. As referências do FEM mudam e
+são regravadas com essa explicação.

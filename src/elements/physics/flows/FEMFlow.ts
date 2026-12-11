@@ -1,3 +1,4 @@
+import { POSITION_COLLIDE, POSITION_PREDICT, PositionStep } from './PositionStep';
 import { FEMSchema } from '../bodies/schemas/FEMSchema';
 import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { ParticlePhysics } from '../ParticlePhysics';
@@ -25,7 +26,7 @@ import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
 import { GravityField } from '../forcefields/GravityField';
 import { FEMSimParamsSchema } from '../schemas/simParams';
-import { femCollide, femPredict, femSolve, femVelocityUpdate } from '../shaders/fem';
+import { femSolve, femVelocityUpdate } from '../shaders/fem';
 import { FEMBodySchema, FEMElementSchema } from '../bodies/schemas/FEMElementSchema';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -41,10 +42,6 @@ export interface FEMFlowOptions {
      * por substep — mais substeps, mais rígido e mais estável. Vale o maior entre este e `substeps`.
      */
     readonly elasticSubsteps?: number;
-    /** Primeiro parâmetro de Lamé μ (rigidez ao cisalhamento, Pa). Padrão 5e3. */
-    readonly mu?: number;
-    /** Segundo parâmetro de Lamé λ (resistência à variação de volume, Pa). Padrão 5e3. */
-    readonly lambda?: number;
     /** Amortecimento da velocidade por passo, em [0, 1]. Padrão 0,05. */
     readonly damping?: number;
 }
@@ -153,6 +150,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
     private readonly world: FlowContext['world'];
     /** A mudança dos nós para a âncora do domínio (a fase comum, spec 045). */
     private readonly rebase: ParticleRebase;
+    /** Os parâmetros das fases comuns (predição, colisão), uma região por iteração (spec 045). */
+    private readonly step: PositionStep;
     /** Colliders na cena no quadro: grava o passe de colisão (spec 010). */
     private collide = false;
 
@@ -163,8 +162,6 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
     /** Tetraedros na cena no quadro (o solve elástico é gravado). */
     private seenElements = -1;
     private solvePrepared = false;
-    private readonly mu: number;
-    private readonly lambda: number;
     private readonly damping: number;
     private readonly params: PerStepUniforms;
     /**
@@ -198,30 +195,19 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         this.baseSubsteps = Math.max(1, options.substeps ?? 1);
         this.elasticSubsteps = Math.max(this.baseSubsteps, options.elasticSubsteps ?? 10);
         this.substeps = this.baseSubsteps;
-        this.mu = options.mu ?? 5e3;
-        this.lambda = options.lambda ?? 5e3;
         this.damping = options.damping ?? 0.05;
         this.params = new PerStepUniforms(wctx, {
             id: 'fem_sim_params',
             schema: FEMSimParamsSchema,
         });
-        this.params.reserve(this.substeps);
+        this.params.reserve(1);
         this.rebase = new ParticleRebase(wctx, FEMSchema);
+        this.step = new PositionStep(wctx);
         this.world = ctx.world;
         this.pipelines = [
             PARTICLE_REBASE,
-            {
-                id: 'fem_predict',
-                role: 'compute',
-                shader: femPredict,
-                entryPoints: ['fem_predict_main'],
-            },
-            {
-                id: 'fem_collide',
-                role: 'compute',
-                shader: femCollide,
-                entryPoints: ['fem_collide_main'],
-            },
+            POSITION_PREDICT,
+            POSITION_COLLIDE,
             {
                 id: 'fem_velocity_update',
                 role: 'compute',
@@ -236,9 +222,9 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         const iterations = this.iterations(bound);
         const count = bound.slots.bodies.count;
         if (iterations === 0 || count === 0) return;
-        const predict = bound.compute('fem_predict');
+        const predict = bound.compute(POSITION_PREDICT.id);
         const velocity = bound.compute('fem_velocity_update');
-        const collide = bound.compute('fem_collide');
+        const collide = bound.compute(POSITION_COLLIDE.id);
         const prepared = bound.pipelines.get(SOLVE.id);
         const femBodies = bound.slots.femBodies?.count ?? 0;
         const solve =
@@ -256,10 +242,12 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         });
         for (let i = 0; i < iterations; i++) {
-            const offset = [this.params.offset(i)];
+            const offset = [this.params.offset(0)];
+            // As fases comuns (predição, colisão) leem os parâmetros do passo, uma região por iteração.
+            const step = [this.step.offset(i)];
             frame.compute('FEMFlow.predict', (pass) => {
                 pass.bind.setPipeline(predict.spec);
-                predict.bindTo(pass.bind, { draw: offset });
+                predict.bindTo(pass.bind, { draw: step });
                 pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
             });
             if (solve !== undefined)
@@ -272,7 +260,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             if (this.collide)
                 frame.compute('FEMFlow.collide', (pass) => {
                     pass.bind.setPipeline(collide.spec);
-                    collide.bindTo(pass.bind, { draw: offset });
+                    collide.bindTo(pass.bind, { draw: step });
                     pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
                 });
             frame.compute('FEMFlow.velocity_update', (pass) => {
@@ -319,35 +307,24 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         const bound = ctx.bound;
         this.seenSteps = this.stepLimit(bound);
         const iterations = this.seenSteps * this.substeps;
-        // Uma região por iteração (a C2 realoca e religa o fornecedor do trabalho quando cresce).
-        this.params.reserve(iterations);
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
         const count = bound.slots.bodies.count;
         this.seenCount = count;
-        this.rebase.write(count, ParticlePhysics.of(this.world).anchor);
-        for (let i = 0; i < iterations; i++) {
-            this.params.write(i, {
-                gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
-                substeps: this.substeps,
-                // A âncora do domínio das partículas (spec 044): as posições dos nós são locais a ela.
-                anchor: [...ParticlePhysics.of(this.world).anchor, 0],
-                mu: this.mu,
-                lambda: this.lambda,
-                damping: this.damping,
-                alpha_h: 1.0 / Math.max(this.lambda + 2 * this.mu, 1e-6),
-                alpha_d: 1.0 / Math.max(this.mu, 1e-6),
-                restitution: 0.2,
-                // Raio dos nós na colisão com os colliders (spec 010).
-                collision_radius: SoftBody.CONTACT_RADIUS,
-                node_count: count,
-                solve_iters: 4,
-                // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).
-                iteration: i,
-                field_density: 0,
-            });
-        }
-        this.params.flush(iterations);
+        const anchor = ParticlePhysics.of(this.world).anchor;
+        this.rebase.write(count, anchor);
+        this.step.write(iterations, {
+            gravity: accel,
+            substeps: this.substeps,
+            anchor,
+            count,
+            // Raio dos nós na colisão com os colliders (spec 010).
+            radius: SoftBody.CONTACT_RADIUS,
+            fieldDensity: 0,
+        });
+        // O que a velocidade lê não muda de uma iteração para a outra: uma região só.
+        this.params.write(0, { substeps: this.substeps, node_count: count, damping: this.damping });
+        this.params.flush(1);
     }
 }

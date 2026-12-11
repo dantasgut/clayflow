@@ -3,19 +3,17 @@ import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { SoftBodyRangeSchema } from '../energy/schemas';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import { positionBlock, contactReaction, xpbd } from '../../gpu/shaders/math';
+import { xpbd } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
-import predictSource from '../../gpu/wgsl/kernels/predict.wgsl?raw';
 import velocityUpdateSource from '../../gpu/wgsl/kernels/velocity_update.wgsl?raw';
 import distanceSolveSource from '../../gpu/wgsl/kernels/distance_solve.wgsl?raw';
-import xpbdCollideSource from '../../gpu/wgsl/kernels/xpbd_collide.wgsl?raw';
 import { DistanceConstraint } from '../../physics/constraints/DistanceConstraint';
 import { XPBDSoftSchema } from '../../physics/bodies/schemas/XPBDSoftSchema';
 import { SimParamsSchema } from '../../physics/schemas/simParams';
-import { fieldAccelReady, fieldPointTypes } from './fields';
 import { bodyMaterial } from '../material/shaders';
 
-// Kernels do XPBD de partículas.
+// Kernels do XPBD de partículas: as restrições de distância e a velocidade. A predição e a colisão são as fases comuns
+// dos corpos resolvidos por posição (`positionStep.ts`, spec 045).
 
 /**
  * Recursos do XPBD (spec 031): os parâmetros da iteração (uma região por iteração, offset dinâmico), o pool de
@@ -72,38 +70,6 @@ export const xpbdResources = Object.freeze({
 });
 
 const R = xpbdResources;
-
-/** Predição (gravidade + integração explícita; partícula fixa copia `pos` para `pred`). */
-export const xpbdPredict = wgslModule({
-    name: 'xpbd_predict',
-    source: predictSource,
-    requires: [
-        positionBlock,
-        poolLive,
-        fieldPointTypes,
-        fieldAccelReady,
-        stepClock,
-        WORKGROUP_SIZE.module,
-        R.params,
-        R.particles,
-        R.live,
-    ],
-});
-
-/** Colisão das partículas com os colliders (spec 010; só com colliders na cena). */
-export const xpbdCollide = wgslModule({
-    name: 'xpbd_collide',
-    source: xpbdCollideSource,
-    requires: [
-        poolLive,
-        contactReaction,
-        stepClock,
-        WORKGROUP_SIZE.module,
-        R.params,
-        R.particles,
-        R.live,
-    ],
-});
 
 /** Velocidade a partir de `pred − pos` e avanço de `pos`. */
 export const xpbdVelocityUpdate = wgslModule({

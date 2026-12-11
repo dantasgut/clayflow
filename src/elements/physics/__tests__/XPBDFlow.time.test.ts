@@ -6,7 +6,8 @@ import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
 import { countPasses, paramsOffset } from './helpers/recordingFrame';
 import { solverScene } from './helpers/solverScene';
 import { stepClock } from '../../gpu/shaders/stepClock';
-import { xpbdPredict } from '../shaders/xpbd';
+import { PositionStepParamsSchema, positionPredict } from '../shaders/positionStep';
+import { SimParamsSchema } from '../schemas/simParams';
 
 async function setup(substeps: number) {
     const s = await solverScene();
@@ -32,41 +33,62 @@ describe('XPBDFlow — avanço governado pelo Time (slots)', () => {
         const passes = step(3 / 60);
         expect(countPasses(passes, 'XPBDFlow.predict')).toBe(6);
         expect(countPasses(passes, 'XPBDFlow.velocity_update')).toBe(6);
+        // A predição é a fase comum: os parâmetros do passo, uma região de 256 bytes por iteração.
         expect(
             passes.filter((p) => p.label === 'XPBDFlow.predict').map((p) => paramsOffset(p)),
-        ).toEqual([0, 512, 1024, 1536, 2048, 2560]);
+        ).toEqual([0, 256, 512, 768, 1024, 1280]);
+        // A velocidade lê os parâmetros do XPBD, que não mudam de uma iteração para a outra: uma região só.
+        expect(
+            passes
+                .filter((p) => p.label === 'XPBDFlow.velocity_update')
+                .map((p) => paramsOffset(p)),
+        ).toEqual([0, 0, 0, 0, 0, 0]);
     });
 
     it('os parâmetros por evento: cada região leva os substeps e a iteração dela; o quadro seguinte não escreve nada', async () => {
         const { step, writes } = await setup(4);
         writes.length = 0;
         step(1 / 60);
+        // Os parâmetros do XPBD: uma região (os substeps, as contagens, as iterações das restrições).
         const w = paramWrites(writes);
         expect(w).toHaveLength(1);
-        const u32 = new Uint32Array(
-            w[0]!.bytes.buffer,
-            w[0]!.bytes.byteOffset,
-            w[0]!.bytes.byteLength / 4,
+        const own = new Uint32Array(w[0]!.bytes.buffer, w[0]!.bytes.byteOffset, 4);
+        expect(own[SimParamsSchema.offsetOf('substeps') / 4]).toBe(4);
+        // Os das fases comuns: as regiões de todas as iterações que um quadro pode ter (o teto de passos do relógio ×
+        // os substeps); a duração do substep e o tempo dos campos saem do relógio da cena no kernel.
+        const steps = writes.filter((x) =>
+            (x.spec as { discriminator: string }).discriminator.includes('position_step'),
         );
-        // As regiões de todas as iterações que um quadro pode ter (o teto de passos do relógio × os substeps): a
-        // duração do substep e o tempo dos campos saem do relógio da cena no kernel (`step_clock.wgsl`).
-        const iterations = Math.ceil(u32.length / 128);
+        expect(steps).toHaveLength(1);
+        const u32 = new Uint32Array(
+            steps[0]!.bytes.buffer,
+            steps[0]!.bytes.byteOffset,
+            steps[0]!.bytes.byteLength / 4,
+        );
+        const iterations = Math.ceil(u32.length / 64);
         expect(iterations).toBe(4 * 4);
         for (let i = 0; i < iterations; i++) {
-            // Duas regiões por iteração (a do substep e a das avulsas): `substeps` na palavra 3, `iteration` na 12.
-            expect(u32[i * 128 + 3]).toBe(4);
-            expect(u32[i * 128 + 12]).toBe(i);
-            expect(u32[i * 128 + 64 + 12]).toBe(i);
+            expect(u32[i * 64 + PositionStepParamsSchema.offsetOf('substeps') / 4]).toBe(4);
+            expect(u32[i * 64 + PositionStepParamsSchema.offsetOf('iteration') / 4]).toBe(i);
         }
         writes.length = 0;
         step(1 / 60);
         step(3 / 60);
         expect(paramWrites(writes)).toHaveLength(0);
+        expect(
+            writes.filter((x) =>
+                (x.spec as { discriminator: string }).discriminator.includes('position_step'),
+            ),
+        ).toHaveLength(0);
     });
 
     it('os kernels leem a duração do substep e o tempo dos campos do relógio da cena', () => {
-        expect(xpbdPredict.source).toContain('let dt = time_substep_dt(params.substeps);');
-        expect(xpbdPredict.source).toContain('time_substep(params.iteration, params.substeps)');
+        expect(positionPredict.source).toContain(
+            'let dt = time_substep_dt(position_step.substeps);',
+        );
+        expect(positionPredict.source).toContain(
+            'time_substep(position_step.iteration, position_step.substeps)',
+        );
         expect(stepClock.source).toContain(
             'return time.stepBase + f32(time.firstStep + k) * time.stepDt;',
         );

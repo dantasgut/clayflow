@@ -1,3 +1,4 @@
+import { POSITION_COLLIDE, POSITION_PREDICT, PositionStep } from './PositionStep';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
 import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { ParticlePhysics } from '../ParticlePhysics';
@@ -23,18 +24,16 @@ import {
 } from '../../../scene/flows/slots';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
-import { DistanceConstraint, XPBD_SERIAL_COLOR } from '../constraints/DistanceConstraint';
+import { DistanceConstraint } from '../constraints/DistanceConstraint';
 import { GravityField } from '../forcefields/GravityField';
 import { SimParamsSchema } from '../schemas/simParams';
-import { xpbdCollide, xpbdDistanceSolve, xpbdPredict, xpbdVelocityUpdate } from '../shaders/xpbd';
+import { xpbdDistanceSolve, xpbdVelocityUpdate } from '../shaders/xpbd';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 import { SoftBodyRangeSchema } from '../energy/schemas';
 
-/** Regiões de parâmetros por iteração: a do substep (predição, corpos, velocidade) e a das avulsas (spec 034, T061b). */
-const COLOR_SLOTS = 2;
 /** Iterações das restrições por substep (medido: com 1 o pano preso por dois cantos ganha energia; com 4, ≤ 1 %). */
 const SOLVER_ITERATIONS = 4;
 /** Invocações do grupo de um corpo nas restrições (`XPBD_BODY_THREADS`, `distance_solve.wgsl`). */
@@ -142,6 +141,8 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
     private readonly world: FlowContext['world'];
     /** A mudança das partículas para a âncora do domínio (a fase comum, spec 045). */
     private readonly rebase: ParticleRebase;
+    /** Os parâmetros das fases comuns (predição, colisão), uma região por iteração (spec 045). */
+    private readonly step: PositionStep;
 
     constructor(ctx: FlowContext, options: XPBDFlowOptions = {}) {
         super();
@@ -152,26 +153,17 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         this.solverIters = Math.max(1, options.solverIters ?? SOLVER_ITERATIONS);
         this.slots = slotsOf(constraintPoolKey, work);
         this.params = new PerStepUniforms(wctx, { id: 'xpbd_sim_params', schema: SimParamsSchema });
-        this.params.reserve(this.substeps * COLOR_SLOTS);
+        this.params.reserve(1);
         this.rebase = new ParticleRebase(wctx, XPBDSoftSchema);
+        this.step = new PositionStep(wctx);
         this.world = ctx.world;
         this.stopListening = ctx.events.on('resourceReady', (e) => {
             if (e.payload.resource instanceof GravityField) this.paramsDirty = true;
         });
         this.pipelines = [
             PARTICLE_REBASE,
-            {
-                id: 'xpbd_predict',
-                role: 'compute',
-                shader: xpbdPredict,
-                entryPoints: ['predict_main'],
-            },
-            {
-                id: 'xpbd_collide',
-                role: 'compute',
-                shader: xpbdCollide,
-                entryPoints: ['xpbd_collide_main'],
-            },
+            POSITION_PREDICT,
+            POSITION_COLLIDE,
             {
                 id: 'xpbd_velocity_update',
                 role: 'compute',
@@ -232,9 +224,9 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         const iterations = this.iterations(bound);
         const count = bound.slots.bodies.count;
         if (iterations === 0 || count === 0) return;
-        const predict = bound.compute('xpbd_predict');
+        const predict = bound.compute(POSITION_PREDICT.id);
         const velocity = bound.compute('xpbd_velocity_update');
-        const collide = bound.compute('xpbd_collide');
+        const collide = bound.compute(POSITION_COLLIDE.id);
         const prepared = bound.pipelines.get(DISTANCE);
         const distance = prepared?.role === 'compute' && prepared.ready ? prepared : undefined;
         const preparedSerial = bound.pipelines.get(DISTANCE_SERIAL);
@@ -251,10 +243,12 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         });
         for (let i = 0; i < iterations; i++) {
-            const offset = [this.params.offset(i * COLOR_SLOTS)];
+            const offset = [this.params.offset(0)];
+            // As fases comuns (predição, colisão) leem os parâmetros do passo, uma região por iteração.
+            const step = [this.step.offset(i)];
             frame.compute('XPBDFlow.predict', (pass) => {
                 pass.bind.setPipeline(predict.spec);
-                predict.bindTo(pass.bind, { draw: offset });
+                predict.bindTo(pass.bind, { draw: step });
                 pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
             });
             if (solve) {
@@ -267,16 +261,14 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
                 if (this.serial && serial !== undefined)
                     frame.compute('XPBDFlow.distance_solve_serial', (pass) => {
                         pass.bind.setPipeline(serial.spec);
-                        serial.bindTo(pass.bind, {
-                            draw: [this.params.offset(i * COLOR_SLOTS + 1)],
-                        });
+                        serial.bindTo(pass.bind, { draw: offset });
                         pass.dispatch.workgroups(1);
                     });
             }
             if (this.collide)
                 frame.compute('XPBDFlow.collide', (pass) => {
                     pass.bind.setPipeline(collide.spec);
-                    collide.bindTo(pass.bind, { draw: offset });
+                    collide.bindTo(pass.bind, { draw: step });
                     pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
                 });
             frame.compute('XPBDFlow.velocity_update', (pass) => {
@@ -337,9 +329,6 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         const bound = ctx.bound;
         this.seenSteps = this.stepLimit(bound);
         const iterations = this.seenSteps * this.substeps;
-        // Uma região por iteração e cor das restrições (a C2 realoca e religa o fornecedor do trabalho quando cresce): a
-        // região `i · COLOR_SLOTS` é a da predição e da velocidade; `i · COLOR_SLOTS + c`, a do despacho da cor `c`.
-        this.params.reserve(iterations * COLOR_SLOTS);
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
@@ -347,25 +336,23 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         const constraintCount = bound.slots.constraints?.count ?? 0;
         this.seenCount = count;
         this.seenConstraints = constraintCount;
-        this.rebase.write(count, ParticlePhysics.of(this.world).anchor);
-        for (let r = 0; r < iterations * COLOR_SLOTS; r++) {
-            this.params.write(r, {
-                gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
-                substeps: this.substeps,
-                // A âncora do domínio das partículas (spec 044): as posições são locais a ela.
-                anchor: [...ParticlePhysics.of(this.world).anchor, 0],
-                restitution: 0.2,
-                damping: 0.05,
-                particle_radius: SoftBody.CONTACT_RADIUS,
-                particle_count: count,
-                constraint_count: constraintCount,
-                // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).
-                iteration: Math.floor(r / COLOR_SLOTS),
-                field_density: 0,
-                constraint_color: r % COLOR_SLOTS === 1 ? XPBD_SERIAL_COLOR : 0,
-                constraint_iterations: this.solverIters,
-            });
-        }
-        this.params.flush(iterations * COLOR_SLOTS);
+        const anchor = ParticlePhysics.of(this.world).anchor;
+        this.rebase.write(count, anchor);
+        this.step.write(iterations, {
+            gravity: accel,
+            substeps: this.substeps,
+            anchor,
+            count,
+            radius: SoftBody.CONTACT_RADIUS,
+            fieldDensity: 0,
+        });
+        // O que as restrições e a velocidade leem não muda de uma iteração para a outra: uma região só.
+        this.params.write(0, {
+            substeps: this.substeps,
+            particle_count: count,
+            constraint_count: constraintCount,
+            constraint_iterations: this.solverIters,
+        });
+        this.params.flush(1);
     }
 }

@@ -25,3 +25,15 @@ Repetidas (quase iguais, fora os nomes): as cinco mudanças de âncora; `predict
 
 A do rígido continua embutida no passo dele: o corpo rígido normaliza a pose a cada passo (a posição e a predição),
 junto da integração.
+
+## Depois das T023, T025 e T027
+
+| Fase       | XPBD e FEM                                                                             |
+| ---------- | -------------------------------------------------------------------------------------- |
+| Predição   | **comum**: `position_predict` (slot `bodies`; parâmetros do passo no slot `work`)      |
+| Colisão    | **comum**: `position_collide`                                                          |
+| Solve      | próprio de cada um: `distance_solve` (XPBD), `fem_solve` (FEM)                         |
+| Velocidade | ainda duas (`velocity_update`, `fem_velocity_update`): diferem no amortecimento (T024) |
+
+Os parâmetros por iteração das fases comuns ficam numa peça (`PositionStep`). Os próprios de cada solver (as
+contagens, as iterações das restrições, o amortecimento do FEM) são uma região só.

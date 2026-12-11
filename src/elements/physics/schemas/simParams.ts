@@ -4,75 +4,37 @@ import { fieldArray, StructSchema } from '../../../scene/descriptors/StructSchem
 // Parâmetros por iteração dos estágios de física (uniform, uma região por iteração em `PerStepUniforms`). Cada schema
 // é a fonte única do struct WGSL correspondente e do empacotamento (spec 005, R5).
 
-/** XPBD de partículas. */
+/**
+ * XPBD (as restrições de distância e a velocidade): o que não muda de uma iteração para a outra — uma região só. A
+ * gravidade, a âncora, o raio de colisão e a iteração são das fases comuns (`PositionStepParams`); o amortecimento, do
+ * material do corpo (spec 045).
+ */
 export const SimParamsSchema = new StructSchema(
     'SimParams',
     {
-        gravity: FieldType.vec3f,
         /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
         substeps: FieldType.u32,
-        restitution: FieldType.f32,
-        damping: FieldType.f32,
-        particle_radius: FieldType.f32,
         particle_count: FieldType.u32,
         constraint_count: FieldType.u32,
-        collider_count: FieldType.u32,
-        shape_stiffness: FieldType.f32,
-        collision_radius: FieldType.f32,
-        /**
-         * A iteração do quadro desta região (o substep `iteration % substeps` do passo `iteration / substeps`): o tempo
-         * simulado que as funções dos campos recebem (spec 009) sai dela e do relógio da cena (`time_substep`).
-         */
-        iteration: FieldType.u32,
-        /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
-        field_density: FieldType.f32,
-        /**
-         * A cor das restrições de distância deste despacho (XPBD, spec 034 T061b): as da cor resolvidas em paralelo; a cor
-         * `XPBD_SERIAL_COLOR`, as avulsas, por uma invocação só. Os outros solvers não a usam (0).
-         */
-        constraint_color: FieldType.u32,
-        /** Iterações das restrições por substep (XPBD; spec 034, T061b). */
+        /** Iterações das restrições por substep (spec 034, T061b). */
         constraint_iterations: FieldType.u32,
-        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
-        anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
 );
 
-/** FEM. */
+/**
+ * FEM (a velocidade): uma região só. As constantes elásticas são dos elementos (`FEMElement`, do material do corpo); a
+ * gravidade, a âncora, o raio de colisão e a iteração, das fases comuns (`PositionStepParams`).
+ */
 export const FEMSimParamsSchema = new StructSchema(
     'FEMSimParams',
     {
-        gravity: FieldType.vec3f,
         /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`, spec 042). */
         substeps: FieldType.u32,
-        mu: FieldType.f32,
-        lambda: FieldType.f32,
-        damping: FieldType.f32,
-        collision_radius: FieldType.f32,
-        alpha_h: FieldType.f32,
-        alpha_d: FieldType.f32,
-        _fsp_pad0: FieldType.f32,
-        restitution: FieldType.f32,
-        collider_count: FieldType.u32,
         node_count: FieldType.u32,
-        elem_count: FieldType.u32,
-        solve_iters: FieldType.u32,
-        rb_count: FieldType.u32,
-        _fsp_pad1: FieldType.u32,
-        _fsp_pad2: FieldType.u32,
-        _fsp_pad3: FieldType.u32,
-        /**
-         * A iteração do quadro desta região: o tempo simulado que as funções dos campos recebem (spec 009) sai dela e do
-         * relógio da cena (`time_substep`).
-         */
-        iteration: FieldType.u32,
-        /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
-        field_density: FieldType.f32,
-        _field_pad0: FieldType.f32,
-        _field_pad1: FieldType.f32,
-        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
-        anchor: FieldType.vec4i,
+        /** Amortecimento da velocidade por substep. */
+        damping: FieldType.f32,
+        _pad0: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

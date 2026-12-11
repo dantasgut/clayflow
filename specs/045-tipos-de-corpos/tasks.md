@@ -140,27 +140,25 @@ passo num `WorkPart`; os parâmetros mortos fora.
       onde ficam o bloco e os campos de posição em duas partes); saíram `sph_rebase.wgsl`, `pbf_rebase.wgsl`,
       `mpm_rebase.wgsl`, `xpbd_rebase.wgsl` e `fem_rebase.wgsl`; os cinco Flows declaram o mesmo pipeline. A do rígido
       continua embutida no passo dele. O `block.w` (índice do corpo) é preservado
-- [ ] T023 `src/elements/gpu/wgsl/kernels/position_predict.wgsl` no lugar de `predict.wgsl` e `fem_predict.wgsl`;
-      o FEM usa o mesmo tipo WGSL dos nós do XPBD (`FEMSchema.ts` e `XPBDSoftSchema.ts` têm o mesmo layout); cada
-      solver continua disparando no seu Flow (`XPBDFlow.ts`, `FEMFlow.ts`)
+- [x] T023 `src/elements/gpu/wgsl/kernels/position_predict.wgsl` no lugar de `predict.wgsl` e `fem_predict.wgsl`:
+      escrito contra o slot `bodies` (as partículas do XPBD e os nós do FEM têm o mesmo layout) e os parâmetros do
+      passo no slot `work`; cada solver declara o mesmo pipeline (`POSITION_PREDICT`) e dispara no seu Flow
 - [ ] T024 A velocidade num módulo só no lugar de `velocity_update.wgsl` e `fem_velocity_update.wgsl`; o
       amortecimento numa unidade só (por segundo), vinda do material, exponencial. Hoje o XPBD usa por segundo e o FEM
       por subpasso: a referência do FEM que mudar é regravada com a diferença explicada
-- [ ] T025 A colisão num módulo só no lugar de `xpbd_collide.wgsl` e `fem_collide.wgsl` (iguais fora os nomes), com a
-      resposta por `src/elements/gpu/wgsl/math/contact_response.wgsl` e `contact_reaction.wgsl`. A geometria do
-      contato é da 046: se a fase A da 046 já tiver entrado, o módulo lê por `CollisionScene`; senão, por
-      `collider_set.wgsl`, e a 046 troca a leitura
-- [ ] T026 A parte de CPU do passo num `WorkPart` comum em `src/elements/physics/flows/` (limite de passos,
-      parâmetros por iteração sobre o `PerStepUniforms` de `src/elements/gpu/compute/PerStepUniforms.ts`, parâmetros
-      sujos, sincronização dos colisores): sai a cópia de `stepLimit` e `syncColliders` de `SPHFlow.ts`, `PBFFlow.ts`,
-      `MPMFlow.ts`, `XPBDFlow.ts`, `FEMFlow.ts` e `LCPFlow.ts`. É uma peça do recurso de trabalho do Flow, não um
-      helper; nada novo roda por quadro na CPU (`src/elements/__tests__/noCpuPerFrame.test.ts` e
-      `noCoreAllocation.test.ts` passam sem dívida nova)
-- [ ] T027 [P] Limpeza (R9) em `src/elements/physics/schemas/simParams.ts` e nos Flows que gravam: saem do FEM `mu`,
-      `lambda`, `alpha_h`, `alpha_d`, `restitution`, `solve_iters`; saem do XPBD `shape_stiffness`,
-      `collision_radius`, `collider_count`, `restitution` (os que a fase C passar a ler pelo material não voltam ao
-      uniforme); o comentário velho sobre a energia do FEM corrigido (localizar por busca em `FEMFlow.ts` e
-      `energy/`)
+- [x] T025 A colisão num módulo só (`position_collide.wgsl`) no lugar de `xpbd_collide.wgsl` e `fem_collide.wgsl`,
+      com a resposta por `contact_response.wgsl` e `contact_reaction.wgsl` e a geometria pela cena de colisão (046-A)
+- [ ] T026 A parte de CPU do passo num `WorkPart` comum — **feito**: os parâmetros por iteração das fases comuns
+      (`PositionStep`, sobre o `PerStepUniforms`: a gravidade, a âncora, o raio, a iteração), escritos por evento, no
+      XPBD e no FEM; a sincronização dos colisores saiu dos estágios com a cena de colisão (046-A). **Falta**: o
+      limite de passos por quadro (`stepLimit`) e a marca de parâmetros sujos, ainda copiados em `SPHFlow.ts`,
+      `PBFFlow.ts`, `MPMFlow.ts`, `XPBDFlow.ts`, `FEMFlow.ts` e `LCPFlow.ts`
+- [x] T027 [P] Limpeza (R9) em `src/elements/physics/schemas/simParams.ts` e nos Flows: saíram do FEM `mu`, `lambda`,
+      `alpha_h`, `alpha_d`, `restitution`, `solve_iters`, as contagens sem leitor e as opções `mu`/`lambda` do
+      estágio (as constantes elásticas são dos elementos, pelo material); saíram do XPBD `restitution`, `damping`,
+      `shape_stiffness`, `collision_radius`, `collider_count`, `constraint_color` e as regiões duplicadas por cor (a
+      cor nunca foi lida por programa). Os parâmetros próprios do XPBD e do FEM não mudam entre iterações: uma região
+      só
 - [ ] T028 Atualizar `inventario.md` com o estado depois da fase; ajustar `XPBDFlow.time.test.ts`,
       `FEMFlow.time.test.ts`, `SPHFlow.time.test.ts`, `PBFFlow.time.test.ts`, `MPMFlow.time.test.ts`,
       `defaultFlows.test.ts` e os testes de contrato WGSL

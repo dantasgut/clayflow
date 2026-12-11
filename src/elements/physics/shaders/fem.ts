@@ -1,19 +1,16 @@
-import { positionBlock, contactReaction } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { poolLive } from '../../gpu/compute/shaders';
-import { fieldAccelReady, fieldPointTypes } from './fields';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import femPredictSource from '../../gpu/wgsl/kernels/fem_predict.wgsl?raw';
-import femCollideSource from '../../gpu/wgsl/kernels/fem_collide.wgsl?raw';
 import femVelocityUpdateSource from '../../gpu/wgsl/kernels/fem_velocity_update.wgsl?raw';
 import femSolveSource from '../../gpu/wgsl/kernels/fem_solve.wgsl?raw';
 import { FEMBodySchema, FEMElementSchema } from '../../physics/bodies/schemas/FEMElementSchema';
 import { XPBDSoftSchema } from '../../physics/bodies/schemas/XPBDSoftSchema';
 import { FEMSimParamsSchema } from '../../physics/schemas/simParams';
 
-// Kernels do FEM: a predição, o solve elástico dos tetraedros (P1), a colisão e a velocidade.
+// Kernels do FEM: o solve elástico dos tetraedros (P1) e a velocidade. A predição e a colisão são as fases comuns dos
+// corpos resolvidos por posição (`positionStep.ts`, spec 045).
 
 /**
  * Recursos do FEM (spec 031): os parâmetros da iteração (uma região por iteração, offset dinâmico), o pool de nós do
@@ -77,23 +74,6 @@ export const femResources = Object.freeze({
 
 const R = femResources;
 
-/** Predição dos nós. */
-export const femPredict = wgslModule({
-    name: 'fem_predict',
-    source: femPredictSource,
-    requires: [
-        positionBlock,
-        poolLive,
-        fieldPointTypes,
-        fieldAccelReady,
-        stepClock,
-        WORKGROUP_SIZE.module,
-        R.params,
-        R.nodes,
-        R.live,
-    ],
-});
-
 /** O solve elástico dos tetraedros (P1): um grupo de trabalho por corpo, uma cor depois da outra. */
 export const femSolve = wgslModule({
     name: 'fem_solve',
@@ -108,21 +88,6 @@ export const femSolve = wgslModule({
         R.elementLive,
         R.femBodies,
         R.femBodyLive,
-    ],
-});
-
-/** Colisão dos nós com os colliders (spec 010; só com colliders na cena). */
-export const femCollide = wgslModule({
-    name: 'fem_collide',
-    source: femCollideSource,
-    requires: [
-        poolLive,
-        contactReaction,
-        stepClock,
-        WORKGROUP_SIZE.module,
-        R.params,
-        R.nodes,
-        R.live,
     ],
 });
 
