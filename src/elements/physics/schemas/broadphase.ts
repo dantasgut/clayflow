@@ -19,16 +19,22 @@ export const CollisionPairParamsSchema = new StructSchema(
         substeps: FieldType.u32,
         margin_scale: FieldType.f32,
         skin: FieldType.f32,
+        /** O eixo da varredura e poda (0 x, 1 y, 2 z). */
+        axis: FieldType.u32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
+        _pad2: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
 
-/** Contagens de pares candidatos por forma e o excedente (atômicos), zeradas a cada passo. */
+/** Contagens de pares candidatos por forma, o excedente e a maior margem (atômicos), zerados a cada subpasso. */
 export const CandidatePairCountsSchema = new StructSchema('CandidatePairCounts', {
     boxes: FieldType.atomicU32,
     spheres: FieldType.atomicU32,
     overflow: FieldType.atomicU32,
-    _pad0: FieldType.u32,
+    /** A maior margem de movimento do subpasso (os bits de um f32 positivo; a varredura e poda). */
+    margin: FieldType.atomicU32,
 });
 
 /** Argumentos do despacho indireto da narrowphase (grupos x/y/z das caixas e das esferas). */

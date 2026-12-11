@@ -116,8 +116,10 @@ os colisores.
 - [x] T027 [US4] A consulta por ponto em `gpu/wgsl/math/collision_near.wgsl`: `collision_near_begin_at`,
       `collision_near_next` (orçamento por consulta), conforme o contrato; `collision_near_begin` (no referencial da
       âncora) em `collider_set.wgsl`
-- [ ] T028 [P] [US4] Varredura e poda num eixo: ordenação por `RadixSort` no eixo de maior variância,
-      `collision_pairs_sweep.wgsl`
+- [x] T028 [P] [US4] Varredura e poda num eixo: a chave de cada forma (o canto mínimo no eixo) e a ordenação por
+      `RadixSort` uma vez por passo (`PairSweep`, 24 bits, no mesmo passe das chaves); a cada subpasso, a maior margem
+      de movimento (um `atomicMax`) e os pares (`collision_pairs_sweep.wgsl`), com orçamento por forma e contador de
+      estouro. O eixo de maior variância vem das estatísticas (T031)
 - [ ] T029 [US4] O construtor de árvore: conferir se `gpu/wgsl/raytrace/ray_lbvh.wgsl` roda com outros recursos por
       slot; se sim, usar o mesmo programa; se não, extrair a parte comum para `src/elements/gpu/compute/` e a cena de
       raios passa a usá-la. Nunca um segundo construtor

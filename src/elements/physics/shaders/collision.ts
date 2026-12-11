@@ -3,11 +3,19 @@ import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { gridKernels, hashGridResources } from '../../gpu/compute/shaders';
-import { collisionLayout, collisionNear, collisionShapes, quat } from '../../gpu/shaders/math';
+import {
+    collisionLayout,
+    collisionNear,
+    collisionShapes,
+    positionBlock,
+    quat,
+} from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import collisionGridCellsSource from '../../gpu/wgsl/kernels/collision_grid_cells.wgsl?raw';
 import collisionIndexPackSource from '../../gpu/wgsl/kernels/collision_index_pack.wgsl?raw';
 import collisionPairsSource from '../../gpu/wgsl/kernels/collision_pairs.wgsl?raw';
+import collisionPairsSweepSource from '../../gpu/wgsl/kernels/collision_pairs_sweep.wgsl?raw';
+import collisionPairSource from '../../gpu/wgsl/math/collision_pair.wgsl?raw';
 import collisionTableSource from '../../gpu/wgsl/kernels/collision_table.wgsl?raw';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { BoxCollider } from '../colliders/BoxCollider';
@@ -171,33 +179,51 @@ export const collisionPairResources = Object.freeze({
     boxPairs: pairBuffer('box_pairs', { schema: CandidatePairSchema, array: true }),
     spherePairs: pairBuffer('sphere_pairs', { schema: CandidatePairSchema, array: true }),
     args: pairBuffer('np_args', { schema: NarrowphaseDispatchSchema }),
+    /** A varredura e poda: a chave de cada forma no eixo e a forma, ordenadas (`PairSweep`). */
+    sweepKeys: pairBuffer('collision_sweep_keys', words),
+    sweepValues: pairBuffer('collision_sweep_values', words),
 });
 
 const P = collisionPairResources;
 
-/** Os pares candidatos pelo índice das formas e os argumentos do despacho indireto da fase estreita. */
-export const collisionPairs = wgslModule({
-    name: 'collision_pair_kernels',
-    source: collisionPairsSource,
+const pairStructs = [
+    LCPSchema,
+    CollisionPairParamsSchema,
+    CandidatePairSchema,
+    CandidatePairCountsSchema,
+];
+
+/** O que as estruturas têm em comum: quem gera par, a margem do subpasso, o filtro, o toque e a gravação do par. */
+const collisionPair = wgslModule({
+    name: 'collision_pair',
+    source: collisionPairSource,
     requires: [
-        collisionNear,
+        collisionShapes,
+        positionBlock,
         stepClock,
         NONE.module,
-        WORKGROUP_SIZE.module,
         colliderResources.bodies,
         P.params,
         P.counts,
         P.boxPairs,
         P.spherePairs,
-        P.args,
     ],
-    structs: [
-        LCPSchema,
-        CollisionPairParamsSchema,
-        CandidatePairSchema,
-        CandidatePairCountsSchema,
-        NarrowphaseDispatchSchema,
-    ],
+    structs: pairStructs,
+});
+
+/** Os pares candidatos pelo índice das formas e os argumentos do despacho indireto da fase estreita. */
+export const collisionPairs = wgslModule({
+    name: 'collision_pair_kernels',
+    source: collisionPairsSource,
+    requires: [collisionPair, collisionNear, WORKGROUP_SIZE.module, P.args],
+    structs: [NarrowphaseDispatchSchema],
+});
+
+/** A varredura e poda num eixo: as chaves, a maior margem do subpasso e os pares. */
+export const collisionPairsSweep = wgslModule({
+    name: 'collision_pair_sweep',
+    source: collisionPairsSweepSource,
+    requires: [collisionPair, WORKGROUP_SIZE.module, P.sweepKeys, P.sweepValues],
 });
 
 /** Os pares pelo índice das formas (uma invocação por forma). */
@@ -212,4 +238,25 @@ export const COLLISION_PAIRS_ARGS = compute(
     'collision_pairs_args',
     collisionPairs,
     'collision_pairs_args_main',
+);
+
+/** A chave de cada forma no eixo da varredura e poda (uma invocação por forma; uma vez por passo, antes de ordenar). */
+export const COLLISION_SWEEP_KEYS = compute(
+    'collision_sweep_keys',
+    collisionPairsSweep,
+    'collision_sweep_keys_main',
+);
+
+/** A maior margem de movimento do subpasso (uma invocação por forma), antes dos pares pela varredura. */
+export const COLLISION_PAIRS_MARGIN = compute(
+    'collision_pairs_margin',
+    collisionPairsSweep,
+    'collision_pairs_margin_main',
+);
+
+/** Os pares pela varredura e poda (uma invocação por forma, na ordem do eixo). */
+export const COLLISION_PAIRS_SWEEP = compute(
+    'collision_pairs_sweep',
+    collisionPairsSweep,
+    'collision_pairs_sweep_main',
 );

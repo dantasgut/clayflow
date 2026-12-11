@@ -21,6 +21,8 @@ import {
     collisionIndexLayout,
     type CollisionIndexLayout,
     type CollisionIndexMode,
+    type CollisionPairMode,
+    type CollisionPairStructure,
 } from './schemas';
 import { SurfacePhysics } from '../wetting/SurfacePhysics';
 
@@ -92,6 +94,12 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
      */
     indexMode: CollisionIndexMode = 'auto';
 
+    /**
+     * De que estrutura saem os pares candidatos entre formas: `auto` (o padrão) escolhe pela cena medida. Fixar é
+     * diagnóstico (os smokes comparam os pares das três); vale a partir da próxima reconstrução.
+     */
+    pairMode: CollisionPairMode = 'auto';
+
     /** Capacidade (palavras) do mapa de dono de cada pool. */
     private readonly ownerWords = new Map<string, number>(
         COLLIDER_POOLS.map((s) => [s.name, MIN_WORDS]),
@@ -101,6 +109,10 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
     private indexWords = collisionIndexLayout(0).words;
     private layout = collisionIndexLayout(0);
     private owned = false;
+    /** A estrutura dos pares escolhida pela cena medida e a em vigor (a escolhida, ou a fixada). */
+    private chosen: CollisionPairStructure = 'grid';
+    private structure: CollisionPairStructure = 'grid';
+    private axis = 0;
     private readonly counts = new Map<string, number>();
     /** Donos por slot de cada pool, para o mapa comum. */
     private readonly ownerValues = new Map<string, Uint32Array>();
@@ -176,6 +188,16 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         return this.layout;
     }
 
+    /** A estrutura de que o solver de corpos com formas tira os pares candidatos (em vigor desde a última reconstrução). */
+    get pairStructure(): CollisionPairStructure {
+        return this.structure;
+    }
+
+    /** O eixo da varredura e poda (0 x, 1 y, 2 z): o de maior variância das formas. */
+    get sweepAxis(): number {
+        return this.axis;
+    }
+
     /** Algum collider tem corpo dono: as caixas das formas mudam com o movimento dos corpos. */
     get hasOwners(): boolean {
         return this.owned;
@@ -227,6 +249,7 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
             this.indexMode,
         );
         this.indexWords = Math.max(this.indexWords, this.layout.words);
+        this.structure = this.pairMode === 'auto' ? this.chosen : this.pairMode;
         const next = this.getDescriptors();
         if (!sameShape(this.last, next)) {
             const previous = this.last;

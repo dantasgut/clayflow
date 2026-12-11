@@ -101,3 +101,12 @@ export function collisionIndexLayout(
         words: itemsBase + (grid ? Math.max(shapes, 1) : 0),
     };
 }
+
+/**
+ * A estrutura de que saem os pares candidatos entre formas (spec 046, R4): o índice das formas (a grade por níveis),
+ * a varredura e poda num eixo, ou a árvore de volumes.
+ */
+export type CollisionPairStructure = 'grid' | 'sweep' | 'tree';
+
+/** Como a estrutura dos pares é escolhida: pela cena medida (`auto`) ou fixada (diagnóstico). */
+export type CollisionPairMode = 'auto' | CollisionPairStructure;

@@ -53,6 +53,13 @@ import {
     ShapeIndex,
 } from '../collision/ShapeIndex';
 import {
+    COLLISION_PAIRS_MARGIN,
+    COLLISION_PAIRS_SWEEP,
+    COLLISION_SWEEP_KEYS,
+    PairSweep,
+} from '../collision/PairSweep';
+import type { CollisionPairStructure } from '../collision/schemas';
+import {
     COLLISION_PAIRS_ARGS,
     COLLISION_PAIRS_GRID,
     collisionPairResources as P,
@@ -300,6 +307,11 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private indexRevision = -1;
     private indexSteps = 0;
     private packPrepared = false;
+    /** A varredura e poda (spec 046, R4): as listas e a ordenação, quando a cena a escolhe. */
+    private readonly sweep: PairSweep;
+    private sweepPrepared = false;
+    /** A estrutura de que os pares saem neste quadro (a da cena de colisão). */
+    private structure: CollisionPairStructure = 'grid';
     /** O offset dinâmico dos parâmetros da montagem (uma região). */
     private indexParams: number[] = [0];
     private pairCapacity = 0;
@@ -360,6 +372,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         work.use({ descriptors: () => this.descriptors() });
         // Só pares saem deste índice: a ordem dos itens na célula não importa.
         this.index = new ShapeIndex(this.lcpWork, { label: 'LCPFlow', sweep: false, sort: false });
+        this.sweep = new PairSweep(this.lcpWork, 'LCPFlow');
         this.params = new PerStepUniforms(this.lcpWork, {
             id: 'lcp_sim_params',
             schema: RBSimParamsSchema,
@@ -632,6 +645,11 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         readonly recordBytes: number;
         /** Contagens de pares candidatos do último substep (`CandidatePairCounts`: caixas, esferas, excedente). */
         readonly pairCounts: StorageBufferSpec;
+        /** Os pares candidatos do último substep por tipo da segunda forma (`CandidatePair`: corpo, slot da forma). */
+        readonly boxPairs: StorageBufferSpec;
+        readonly spherePairs: StorageBufferSpec;
+        /** Pares que cabem em cada lista. */
+        readonly pairCapacity: number;
     } {
         return {
             contacts:
@@ -642,6 +660,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             capacity: this.contactsCapacity,
             recordBytes: RBContactSchema.stride,
             pairCounts: this.pairCounts,
+            boxPairs: this.boxPairs,
+            spherePairs: this.spherePairs,
+            pairCapacity: this.pairCapacity,
         };
     }
 
@@ -731,6 +752,15 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const pack =
             this.index.gridded && packed?.role === 'compute' && packed.ready ? packed : undefined;
         const cells = this.index.table;
+        // Os programas da estrutura dos pares em vigor (prontos; senão, os pares saem do índice das formas).
+        const ready = (id: string): PreparedCompute | undefined => {
+            const p = bound.pipelines.get(id);
+            return p?.role === 'compute' && p.ready ? p : undefined;
+        };
+        const swept = this.structure === 'sweep';
+        const sweepKeys = swept ? ready(COLLISION_SWEEP_KEYS.id) : undefined;
+        const sweepMargin = sweepKeys === undefined ? undefined : ready(COLLISION_PAIRS_MARGIN.id);
+        const sweepPairs = sweepMargin === undefined ? undefined : ready(COLLISION_PAIRS_SWEEP.id);
         const warmRegionBytes = this.warmCapacity * RBWarmEntrySchema.stride;
         // Slots dos corpos mudaram (pool realocado): o warm start recomeça do zero.
         if (this.clearWarm) {
@@ -759,6 +789,15 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                         pack.bindTo(pass.bind, { draw: indexParams });
                         pass.dispatch.invocations(cells, WORKGROUP_SIZE.value);
                     });
+                if (sweepKeys !== undefined) {
+                    // A varredura e poda: a chave de cada forma no eixo e a ordenação delas, 1× por passo.
+                    frame.compute('LCPFlow.sweepKeys', (pass) => {
+                        pass.bind.setPipeline(sweepKeys.spec);
+                        sweepKeys.bindTo(pass.bind);
+                        pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
+                        this.sweep.sort(frame, shapes, pass);
+                    });
+                }
             }
             // Substeps: gravidade (g · dtSub), detecção de contato e solve — predict e commit ficam fora.
             for (let k = 0; k < this.substeps; k++) {
@@ -780,8 +819,16 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 if (boxCount + sphereCount > 0) {
                     frame.clear(this.pairCounts);
                     frame.compute('LCPFlow.pairs', (pass) => {
-                        pass.bind.setPipeline(pairs.spec);
-                        pairs.bindTo(pass.bind);
+                        if (sweepPairs !== undefined && sweepMargin !== undefined) {
+                            pass.bind.setPipeline(sweepMargin.spec);
+                            sweepMargin.bindTo(pass.bind);
+                            pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
+                            pass.bind.setPipeline(sweepPairs.spec);
+                            sweepPairs.bindTo(pass.bind);
+                        } else {
+                            pass.bind.setPipeline(pairs.spec);
+                            pairs.bindTo(pass.bind);
+                        }
                         pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
                         pass.bind.setPipeline(pairArgs.spec);
                         pairArgs.bindTo(pass.bind);
@@ -864,6 +911,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     override dispose(): void {
         this.stopListening();
         this.index.destroy();
+        this.sweep.destroy();
     }
 
     /**
@@ -1095,11 +1143,24 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             }
         }
         if (this.ensurePairs(bodyCount)) ctx.bind(this.broadphaseSources());
+        // A estrutura dos pares que a cena de colisão escolheu: as peças dela preparadas quando entra em vigor.
+        this.structure = scene.pairStructure;
+        if (this.structure === 'sweep') {
+            if (this.sweep.prepare(scene.indexLayout.shapes, steps) || !this.sweepPrepared)
+                ctx.bind(this.sweep.sources());
+            if (!this.sweepPrepared) {
+                ctx.prepare(COLLISION_SWEEP_KEYS);
+                ctx.prepare(COLLISION_PAIRS_MARGIN);
+                ctx.prepare(COLLISION_PAIRS_SWEEP);
+                this.sweepPrepared = true;
+            }
+        }
         const values = {
             pair_capacity: this.pairCapacity,
             substeps: this.substeps,
             margin_scale: BROADPHASE_MARGIN_SCALE,
             skin: BROADPHASE_SKIN,
+            axis: scene.sweepAxis,
         };
         const key = JSON.stringify(values);
         if (key === this.writtenBroadphase) return;

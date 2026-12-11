@@ -10,10 +10,13 @@
 //   - fluid: um bloco de fluido num tanque de cinco caixas fixas (PBF, SPH e MPM), nos dois modos: nenhuma partícula
 //     sai do tanque e a altura média do fluido em repouso é a mesma (a fronteira, a adesão, o trajeto e a restrição da
 //     grade do MPM pelas formas perto de cada ponto).
+//   - pairs: os pares candidatos do solver rígido pelas estruturas da fase larga (a estrutura fixada na cena de
+//     colisão), em três cenas — compacta (uma pilha), alongada (uma fila de 60 m) e de tamanhos mistos (esferas de 2 cm
+//     a 2 m sobre um chão de 100 m): o conjunto de pares de cada passo é o mesmo em todas, e nenhuma estoura.
 //   - moving: uma esfera rígida que cai: a caixa dela na tabela acompanha o corpo quadro a quadro e cobre o caminho
 //     do quadro.
 // Para rodar: `npm run smoke -- broadphase`. Resultado: `BROADPHASE SMOKE PASSED` ou `FAIL: …`.
-import { Application, createScene, FluidBody, RigidBody, SoftBody } from 'clayflow/web';
+import { Application, createScene, FluidBody, LCPFlow, RigidBody, SoftBody } from 'clayflow/web';
 import type { StagingBufferSpec, StorageBufferSpec } from 'clayflow/web';
 import {
     MPMFluidSchema,
@@ -29,6 +32,7 @@ import {
     COLLISION_SHAPE,
     CollisionShapeSchema,
     type CollisionIndexMode,
+    type CollisionPairStructure,
 } from '../elements/physics/collision/schemas';
 import { readPool } from './support/extensionScenes';
 import { block, gravity, rng, SPACING, tank, TANK } from './support/particleScenes';
@@ -371,6 +375,155 @@ async function caseFluid(): Promise<void> {
     }
 }
 
+/** As estruturas de que os pares saem, comparadas entre si. */
+const STRUCTURES: readonly CollisionPairStructure[] = ['grid', 'sweep'];
+const PAIR_STEPS = 40;
+
+type PairScene = (app: Application) => void;
+
+const ground = (app: Application): void => {
+    app.world.insert(
+        new RigidBody({
+            shape: 'box',
+            mass: 0,
+            halfExtents: [100, 100, 100],
+            position: [0, -100, 0],
+        }),
+    );
+};
+
+/** Corpos que caem (esferas e caixas alternadas), de centros e tamanhos dados. */
+function drop(app: Application, at: readonly (readonly [number, number, number, number])[]): void {
+    at.forEach(([x, y, z, size], i) => {
+        app.world.insert(
+            i % 2 === 0
+                ? new RigidBody({ shape: 'sphere', mass: 1, radius: size, position: [x, y, z] })
+                : new RigidBody({
+                      shape: 'box',
+                      mass: 1,
+                      halfExtents: [size, size, size],
+                      position: [x, y, z],
+                  }),
+        );
+    });
+}
+
+const PAIR_SCENES: Record<string, PairScene> = {
+    // Uma pilha de 5 × 5 × 5, a 22 cm uns dos outros.
+    compact: (app) => {
+        ground(app);
+        const at: [number, number, number, number][] = [];
+        for (let i = 0; i < 125; i++)
+            at.push([
+                ((i % 5) - 2) * 0.22,
+                0.2 + Math.floor(i / 25) * 0.22,
+                ((Math.floor(i / 5) % 5) - 2) * 0.22,
+                0.1,
+            ]);
+        drop(app, at);
+    },
+    // Uma fila de 60 m ao longo de z, de dois corpos de altura.
+    elongated: (app) => {
+        ground(app);
+        const at: [number, number, number, number][] = [];
+        for (let i = 0; i < 240; i++) at.push([0, 0.15 + (i % 2) * 0.25, (i >> 1) * 0.5 - 30, 0.1]);
+        drop(app, at);
+    },
+    // Tamanhos de 2 cm a 2 m, espalhados.
+    mixed: (app) => {
+        ground(app);
+        const r = rng(3);
+        const at: [number, number, number, number][] = [];
+        for (let i = 0; i < 150; i++) {
+            const size = [0.02, 0.1, 0.5, 2][i % 4]!;
+            at.push([(r() - 0.5) * 12, size + 0.05 + r() * 3 * size, (r() - 0.5) * 12, size]);
+        }
+        drop(app, at);
+    },
+};
+
+async function readBuffer(
+    app: Application,
+    source: StorageBufferSpec,
+    byteSize: number,
+    tag: string,
+): Promise<Uint32Array> {
+    const staging = app.core.create<StagingBufferSpec>({
+        kind: 'buffer',
+        subkind: 'staging',
+        discriminator: `broadphase_${tag}_${byteSize}`,
+        byteSize,
+    });
+    app.core.record('broadphase-readback', (frame) => {
+        frame.copy(source, staging, byteSize);
+    });
+    app.core.submit();
+    return new Uint32Array(await app.core.readback(staging));
+}
+
+/** Os pares de cada passo da cena `build` com a estrutura `structure`: um texto canônico por passo, e o estouro. */
+async function pairsOf(
+    build: PairScene,
+    structure: CollisionPairStructure,
+): Promise<{ steps: string[]; overflow: number; total: number }> {
+    const { app, collision, close } = await open('auto');
+    collision.pairMode = structure;
+    build(app);
+    await app.whenReady();
+    const flow = app.flows.resolve('LCPSchema')?.flow;
+    if (!(flow instanceof LCPFlow)) throw new Error('LCPFlow não registrado para LCPSchema');
+    const out: string[] = [];
+    let overflow = 0;
+    let total = 0;
+    for (let step = 0; step < PAIR_STEPS; step++) {
+        app.step(1 / 60);
+        const b = flow.contactBuffers();
+        const counts = await readBuffer(app, b.pairCounts, b.pairCounts.byteSize, 'counts');
+        const lists: string[] = [];
+        for (const [k, list] of [b.boxPairs, b.spherePairs].entries()) {
+            const n = Math.min(counts[k] ?? 0, b.pairCapacity);
+            total += n;
+            if (n === 0) {
+                lists.push('');
+                continue;
+            }
+            const words = await readBuffer(app, list, n * 8, `pairs${k}`);
+            const keys = Array.from(
+                { length: n },
+                (_, i) => words[2 * i]! * 4294967296 + words[2 * i + 1]!,
+            );
+            keys.sort((x, y) => x - y);
+            lists.push(keys.join(','));
+        }
+        overflow += counts[2] ?? 0;
+        out.push(lists.join('|'));
+    }
+    close();
+    return { steps: out, overflow, total };
+}
+
+async function casePairs(): Promise<void> {
+    for (const [name, build] of Object.entries(PAIR_SCENES)) {
+        const results: Awaited<ReturnType<typeof pairsOf>>[] = [];
+        for (const structure of STRUCTURES) results.push(await pairsOf(build, structure));
+        const base = results[0]!;
+        log(
+            `pairs/${name}: ${base.total} pares em ${PAIR_STEPS} passos; `
+                + STRUCTURES.map((s, i) => `${s} ${results[i]!.total}`).join(', '),
+        );
+        check(base.total > 0, `pairs/${name}: nenhum par`);
+        STRUCTURES.forEach((structure, i) => {
+            const r = results[i]!;
+            check(r.overflow === 0, `pairs/${name}/${structure}: ${r.overflow} pares além do teto`);
+            const first = r.steps.findIndex((text, step) => text !== base.steps[step]);
+            check(
+                first < 0,
+                `pairs/${name}: os pares de ${structure} diferem dos de ${STRUCTURES[0]!} no passo ${first}`,
+            );
+        });
+    }
+}
+
 async function caseMoving(): Promise<void> {
     const { app, collision, close } = await open('auto');
     const ball = new RigidBody({ shape: 'sphere', radius: 0.1, mass: 1, position: [0.3, 5, -0.2] });
@@ -409,6 +562,7 @@ async function caseMoving(): Promise<void> {
 async function main(): Promise<void> {
     await caseMixed();
     await caseFluid();
+    await casePairs();
     await caseMoving();
     if (failures.length === 0) log('BROADPHASE SMOKE PASSED');
     else log(`FAIL: ${failures.join(' | ')}`);
