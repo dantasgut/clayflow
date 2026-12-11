@@ -1,4 +1,11 @@
-import { basis, contactResponse, finite, noise, positionBlock, sampling } from '../gpu/shaders/math';
+import {
+    basis,
+    contactResponse,
+    finite,
+    noise,
+    positionBlock,
+    sampling,
+} from '../gpu/shaders/math';
 import { worldsResource } from '../scene/resources';
 import emitFrameSource from '../gpu/wgsl/kernels/emit_frame.wgsl?raw';
 import { stepClock } from '../gpu/shaders/stepClock';

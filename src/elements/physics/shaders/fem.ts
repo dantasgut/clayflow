@@ -116,7 +116,15 @@ export const femSolve = wgslModule({
 export const femCollide = wgslModule({
     name: 'fem_collide',
     source: femCollideSource,
-    requires: [poolLive, contactReaction, stepClock, WORKGROUP_SIZE.module, R.params, R.nodes, R.live],
+    requires: [
+        poolLive,
+        contactReaction,
+        stepClock,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.nodes,
+        R.live,
+    ],
 });
 
 /** Velocidade e avanço dos nós. */

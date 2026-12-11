@@ -112,6 +112,13 @@ export const diffuseUpdate = wgslModule({
 export const diffuseCollide = wgslModule({
     name: 'diffuse_collide',
     source: diffuseCollideSource,
-    requires: [contactResponse, stepClock, WORKGROUP_SIZE.module, R.params, R.particles, R.vertices],
+    requires: [
+        contactResponse,
+        stepClock,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.particles,
+        R.vertices,
+    ],
     structs: [DiffuseParamsSchema, DiffuseParticleSchema],
 });
