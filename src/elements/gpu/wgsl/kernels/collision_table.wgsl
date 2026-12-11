@@ -1,6 +1,7 @@
 // A tabela de formas da cena de colisão (spec 046, R3): por forma, a caixa envolvente com o movimento do passo, o
 // tipo, o slot no pool do tipo, o corpo dono, o nível na grade e a superfície física — gravada na GPU, a entrada de
-// toda a fase larga. As formas seguem a numeração comum dos colliders (planos, caixas, esferas, superfícies).
+// toda a fase larga. As formas seguem a numeração comum dos colliders (planos, caixas, esferas, cápsulas, cilindros,
+// cones, superfícies).
 //
 // A caixa é local ao bloco da forma (o do collider parado; o do corpo dono). `collision_build.sweep` ≠ 0: a forma de um
 // corpo que se move cobre também o caminho dele no quadro (a pose do fim do quadro e a de antes dos passos, que quem
@@ -9,18 +10,20 @@
 //
 // A geometria de cada forma vai junto (o centro e a rotação no corpo dono, as medidas): quem colide a lê daqui.
 //
-// Requer: `collision_layout`; `collider_counts`, `collider_planes`, `collider_boxes`, `collider_spheres`,
-// `collider_owners`, `collider_surfaces`, `collider_bodies`; `collision_build` (os parâmetros); `collision_index_out` (atômico); `time`.
+// Requer: `collision_layout`, `collision_shapes`; `collider_counts`, `collider_planes`, `collider_boxes`,
+// `collider_spheres`, `collider_capsules`, `collider_cylinders`, `collider_cones`, `collider_owners`,
+// `collider_surfaces`, `collider_bodies`; `collision_build` (os parâmetros); `collision_index_out` (atômico); `time`.
 
 fn collision_table_put(k: u32, word: u32, value: u32) {
     atomicStore(&collision_index_out[COLLISION_INDEX_HEADER + k * COLLISION_SHAPE_WORDS + word], value);
 }
 
 // A geometria da forma: o centro, a rotação no corpo dono (a identidade: a forma segue o corpo) e as medidas.
-fn collision_table_geometry(k: u32, center: vec3f, dims: vec4f) {
+fn collision_table_geometry(k: u32, center: vec3f, rotation: vec4f, dims: vec4f) {
     collision_table_put3(k, COLLISION_WORD_CENTER, bitcast<vec3u>(center));
-    collision_table_put3(k, COLLISION_WORD_ROTATION, vec3u(0u));
-    collision_table_put(k, COLLISION_WORD_ROTATION + 3u, bitcast<u32>(1.0));
+    let q = bitcast<vec4u>(rotation);
+    collision_table_put3(k, COLLISION_WORD_ROTATION, q.xyz);
+    collision_table_put(k, COLLISION_WORD_ROTATION + 3u, q.w);
     let d = bitcast<vec4u>(dims);
     collision_table_put3(k, COLLISION_WORD_DIMS, d.xyz);
     collision_table_put(k, COLLISION_WORD_DIMS + 3u, d.w);
@@ -32,11 +35,17 @@ fn collision_table_put3(k: u32, word: u32, value: vec3u) {
     collision_table_put(k, word + 2u, value.z);
 }
 
+// As formas de caixa finita (caixas, esferas, cápsulas, cilindros, cones), na ordem da tabela depois dos planos.
+fn collision_table_finite() -> u32 {
+    return collider_counts.box_count + collider_counts.sphere_count + collider_counts.capsule_count
+        + collider_counts.cylinder_count + collider_counts.cone_count;
+}
+
 // O cabeçalho, antes da tabela: as contagens e o formato; os níveis ocupados e a maior forma do último nível zerados.
 @compute @workgroup_size(1)
 fn collision_index_begin_main() {
     let planes = collider_counts.plane_count;
-    let finite = planes + collider_counts.box_count + collider_counts.sphere_count;
+    let finite = planes + collision_table_finite();
     atomicStore(&collision_index_out[COLLISION_HEAD_COUNT], finite + collider_counts.surface_count);
     atomicStore(&collision_index_out[COLLISION_HEAD_MODE], collision_build.mode);
     atomicStore(&collision_index_out[COLLISION_HEAD_LEVELS], 0u);
@@ -87,14 +96,13 @@ fn collision_table_main(
 ) {
     let k = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     let planes = collider_counts.plane_count;
-    let boxes = collider_counts.box_count;
-    let spheres = collider_counts.sphere_count;
-    let finite = planes + boxes + spheres;
+    let finite = planes + collision_table_finite();
     if (k >= finite + collider_counts.surface_count) { return; }
 
     collision_table_put(k, COLLISION_WORD_LAYER, 1u);
     collision_table_put(k, COLLISION_WORD_MASK, 0xffffffffu);
     collision_table_put(k, COLLISION_WORD_SURFACE, collider_surfaces[k]);
+    let identity = vec4f(0.0, 0.0, 0.0, 1.0);
     if (k < planes || k >= finite) {
         // Sem caixa finita: fora da grade, visitada sempre.
         let surface = k >= finite;
@@ -108,24 +116,73 @@ fn collision_table_main(
         // O plano: a normal e o deslocamento (no mundo). A superfície: o campo dela, pelo slot.
         var plane = vec4f(0.0);
         if (!surface) { plane = vec4f(collider_planes[k].normal.xyz, collider_planes[k].offset); }
-        collision_table_geometry(k, vec3f(0.0), plane);
+        collision_table_geometry(k, vec3f(0.0), identity, plane);
         return;
     }
+    // A forma no pool do tipo dela: o tipo, o slot, o centro, a rotação e as medidas.
     let i = k - planes;
     let owner = collider_owners[i];
-    var box: CollisionShapeBox;
-    if (i < boxes) {
-        let c = collider_boxes[i];
-        box = collision_table_box(owner, c.center.xyz, c.block.xyz, c.halfExtents.xyz, c.halfExtents.w);
-        collision_table_geometry(k, c.center.xyz, c.halfExtents);
-        collision_table_put(k, COLLISION_WORD_TYPE, COLLISION_SHAPE_BOX);
-        collision_table_put(k, COLLISION_WORD_SLOT, i);
+    var slot = i;
+    var kind = COLLISION_SHAPE_BOX;
+    var center: vec3f;
+    var block: vec3i;
+    var rotation = identity;
+    var dims: vec4f;
+    if (slot < collider_counts.box_count) {
+        let c = collider_boxes[slot];
+        center = c.center.xyz;
+        block = c.block.xyz;
+        dims = c.halfExtents;
     } else {
-        let c = collider_spheres[i - boxes];
-        box = collision_table_box(owner, c.center.xyz, c.block.xyz, vec3f(0.0), abs(c.radius));
-        collision_table_geometry(k, c.center.xyz, vec4f(c.radius, 0.0, 0.0, 0.0));
-        collision_table_put(k, COLLISION_WORD_TYPE, COLLISION_SHAPE_SPHERE);
-        collision_table_put(k, COLLISION_WORD_SLOT, i - boxes);
+        slot -= collider_counts.box_count;
+        if (slot < collider_counts.sphere_count) {
+            let c = collider_spheres[slot];
+            kind = COLLISION_SHAPE_SPHERE;
+            center = c.center.xyz;
+            block = c.block.xyz;
+            dims = vec4f(c.radius, 0.0, 0.0, 0.0);
+        } else {
+            slot -= collider_counts.sphere_count;
+            if (slot < collider_counts.capsule_count) {
+                let c = collider_capsules[slot];
+                kind = COLLISION_SHAPE_CAPSULE;
+                center = c.center.xyz;
+                block = c.block.xyz;
+                rotation = c.rotation;
+                dims = c.dims;
+            } else {
+                slot -= collider_counts.capsule_count;
+                if (slot < collider_counts.cylinder_count) {
+                    let c = collider_cylinders[slot];
+                    kind = COLLISION_SHAPE_CYLINDER;
+                    center = c.center.xyz;
+                    block = c.block.xyz;
+                    rotation = c.rotation;
+                    dims = c.dims;
+                } else {
+                    slot -= collider_counts.cylinder_count;
+                    let c = collider_cones[slot];
+                    kind = COLLISION_SHAPE_CONE;
+                    center = c.center.xyz;
+                    block = c.block.xyz;
+                    rotation = c.rotation;
+                    dims = c.dims;
+                }
+            }
+        }
+    }
+    collision_table_geometry(k, center, rotation, dims);
+    collision_table_put(k, COLLISION_WORD_TYPE, kind);
+    collision_table_put(k, COLLISION_WORD_SLOT, slot);
+    // A caixa: a da caixa e a da esfera, pelas medidas delas nos eixos do corpo; a das outras, pela caixa da forma
+    // rodada no corpo (`shape_half`).
+    var box: CollisionShapeBox;
+    if (kind == COLLISION_SHAPE_BOX) {
+        box = collision_table_box(owner, center, block, dims.xyz, dims.w);
+    } else if (kind == COLLISION_SHAPE_SPHERE) {
+        box = collision_table_box(owner, center, block, vec3f(0.0), abs(dims.x));
+    } else {
+        box = collision_table_box(owner, center, block, shape_half(kind, dims, rotation), 0.0);
     }
     let lo = box.center - box.half;
     let hi = box.center + box.half;

@@ -20,7 +20,15 @@ export const COLLISION_MODE = Object.freeze({
 });
 
 /** O tipo de uma forma na tabela (`COLLISION_SHAPE_*`). */
-export const COLLISION_SHAPE = Object.freeze({ plane: 0, box: 1, sphere: 2, surface: 3 });
+export const COLLISION_SHAPE = Object.freeze({
+    plane: 0,
+    box: 1,
+    sphere: 2,
+    surface: 3,
+    capsule: 4,
+    cylinder: 5,
+    cone: 6,
+});
 
 /**
  * Formas na cena até as quais quem colide as percorre todas: a procura pela grade (as células de cada nível ocupado)
@@ -61,7 +69,7 @@ export const CollisionShapeSchema = new StructSchema('CollisionShape', {
     _pad0: FieldType.u32,
     /** A rotação da forma no corpo dono (quatérnio). */
     rotation: FieldType.vec4f,
-    /** As medidas: caixa, meias medidas e raio de arredondamento; esfera, o raio; plano, a normal e o deslocamento. */
+    /** As medidas da forma (`collision_shapes.wgsl`); no plano, a normal e o deslocamento. */
     dims: FieldType.vec4f,
     /** Dados do tipo. */
     extra: FieldType.vec4u,

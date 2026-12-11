@@ -5,6 +5,7 @@ import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { gridKernels, hashGridResources } from '../../gpu/compute/shaders';
 import {
     collisionLayout,
+    collisionShapes,
     collisionNear,
     collisionIndexRead,
     positionBlock,
@@ -22,6 +23,9 @@ import collisionPairSource from '../../gpu/wgsl/math/collision_pair.wgsl?raw';
 import collisionTableSource from '../../gpu/wgsl/kernels/collision_table.wgsl?raw';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { BoxCollider } from '../colliders/BoxCollider';
+import { CapsuleCollider } from '../colliders/CapsuleCollider';
+import { ConeCollider } from '../colliders/ConeCollider';
+import { CylinderCollider } from '../colliders/CylinderCollider';
 import { CollisionSceneSchema, colliderResources } from '../colliders/colliderResources';
 import { PlaneCollider } from '../colliders/PlaneCollider';
 import { SphereCollider } from '../colliders/SphereCollider';
@@ -77,11 +81,12 @@ export const collisionBuildResources = Object.freeze({
 const R = collisionBuildResources;
 
 /** O cabeçalho e a tabela de formas: a caixa com o movimento do passo, o tipo, o dono, o nível, a superfície. */
-export const collisionTable = wgslModule({
+const collisionTable = wgslModule({
     name: 'collision_table',
     source: collisionTableSource,
     requires: [
         collisionLayout,
+        collisionShapes,
         quat,
         stepClock,
         NONE.module,
@@ -90,6 +95,9 @@ export const collisionTable = wgslModule({
         colliderResources.planes,
         colliderResources.boxes,
         colliderResources.spheres,
+        colliderResources.capsules,
+        colliderResources.cylinders,
+        colliderResources.cones,
         colliderResources.owners,
         colliderResources.surfaces,
         colliderResources.bodies,
@@ -101,13 +109,16 @@ export const collisionTable = wgslModule({
         PlaneCollider.schema,
         BoxCollider.schema,
         SphereCollider.schema,
+        CapsuleCollider.schema,
+        CylinderCollider.schema,
+        ConeCollider.schema,
         LCPSchema,
         CollisionBuildSchema,
     ],
 });
 
 /** A grade (as células e os itens) passada ao índice. */
-export const collisionIndexPack = wgslModule({
+const collisionIndexPack = wgslModule({
     name: 'collision_index_pack',
     source: collisionIndexPackSource,
     requires: [
@@ -219,7 +230,7 @@ const collisionPair = wgslModule({
 });
 
 /** Os pares candidatos pelo índice das formas e os argumentos do despacho indireto da fase estreita. */
-export const collisionPairs = wgslModule({
+const collisionPairs = wgslModule({
     name: 'collision_pair_kernels',
     source: collisionPairsSource,
     requires: [collisionPair, collisionNear, WORKGROUP_SIZE.module, P.args],
@@ -227,7 +238,7 @@ export const collisionPairs = wgslModule({
 });
 
 /** A varredura e poda num eixo: as chaves, a maior margem do subpasso e os pares. */
-export const collisionPairsSweep = wgslModule({
+const collisionPairsSweep = wgslModule({
     name: 'collision_pair_sweep',
     source: collisionPairsSweepSource,
     requires: [collisionPair, WORKGROUP_SIZE.module, P.sweepKeys, P.sweepValues],
@@ -309,7 +320,7 @@ const collisionTreeBoxes = wgslModule({
 });
 
 /** Os pares pela descida da árvore. */
-export const collisionPairsTree = wgslModule({
+const collisionPairsTree = wgslModule({
     name: 'collision_pair_tree',
     source: collisionPairsTreeSource,
     requires: [collisionPair, rayCommon, WORKGROUP_SIZE.module, collisionTreeResources.nodes],

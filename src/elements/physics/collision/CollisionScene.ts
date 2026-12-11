@@ -12,6 +12,9 @@ import { MAX_SURFACE_COLLIDERS as MAX_SURFACE_COLLIDERS_CONSTANT } from '../../g
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { BoxCollider } from '../colliders/BoxCollider';
+import { CapsuleCollider } from '../colliders/CapsuleCollider';
+import { ConeCollider } from '../colliders/ConeCollider';
+import { CylinderCollider } from '../colliders/CylinderCollider';
 import { CollisionSceneSchema } from '../colliders/colliderResources';
 import { PlaneCollider } from '../colliders/PlaneCollider';
 import { SphereCollider } from '../colliders/SphereCollider';
@@ -33,7 +36,22 @@ export const COLLIDER_POOLS = [
     PlaneCollider.schema,
     BoxCollider.schema,
     SphereCollider.schema,
+    CapsuleCollider.schema,
+    CylinderCollider.schema,
+    ConeCollider.schema,
     SurfaceCollider.schema,
+] as const;
+
+/**
+ * Os pools das formas de caixa finita com corpo dono possível, na ordem da tabela de formas: o mapa de donos comum
+ * (`owners`) os segue.
+ */
+const OWNED_POOLS = [
+    BoxCollider.schema,
+    SphereCollider.schema,
+    CapsuleCollider.schema,
+    CylinderCollider.schema,
+    ConeCollider.schema,
 ] as const;
 
 /** Pools de dado dos colliders (campo das superfícies, spec 010). */
@@ -233,9 +251,8 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
             if (this.ownerWords.get(schema.name)! < capacity)
                 this.ownerWords.set(schema.name, capacity);
         }
-        const boxes = n(BoxCollider.schema.name);
-        const spheres = n(SphereCollider.schema.name);
-        this.sharedWords = Math.max(this.sharedWords, boxes + spheres);
+        const owned = OWNED_POOLS.reduce((total, schema) => total + n(schema.name), 0);
+        this.sharedWords = Math.max(this.sharedWords, owned);
         this.surfaceWords = Math.max(
             this.surfaceWords,
             COLLIDER_POOLS.reduce((total, s) => total + n(s.name), 0),
@@ -243,8 +260,7 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         // O índice: as formas que os estágios percorrem (as superfícies, até o teto delas).
         const shapes =
             n(PlaneCollider.schema.name)
-            + boxes
-            + spheres
+            + owned
             + Math.min(n(SurfaceCollider.schema.name), MAX_SURFACE_COLLIDERS);
         // Poucas formas: quem colide as percorre todas e os pares saem de todas contra todas. Muitas: a grade para os
         // pontos e a árvore para os pares (a escolha medida, T035). A volta tem folga (histerese).
@@ -286,18 +302,17 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         this.counts.set(poolKey, ids.length);
     }
 
-    /** Mapa de donos comum: as caixas a partir de 0, as esferas a partir do total de caixas. */
+    /** Mapa de donos comum: as formas de caixa finita na ordem da tabela (caixas, esferas, cápsulas, cilindros, cones). */
     private rebuildSharedOwners(): void {
-        const boxCount = this.count(BoxCollider.schema.name);
-        const sphereCount = this.count(SphereCollider.schema.name);
         const all = new Uint32Array(this.sharedWords).fill(NO_OWNER);
-        all.set(this.ownerValues.get(BoxCollider.schema.name)?.subarray(0, boxCount) ?? []);
-        all.set(
-            this.ownerValues.get(SphereCollider.schema.name)?.subarray(0, sphereCount) ?? [],
-            boxCount,
-        );
+        let base = 0;
+        for (const { name } of OWNED_POOLS) {
+            const count = this.count(name);
+            all.set(this.ownerValues.get(name)?.subarray(0, count) ?? [], base);
+            base += count;
+        }
         this.data.owners = all;
-        this.owned = all.subarray(0, boxCount + sphereCount).some((o) => o !== NO_OWNER);
+        this.owned = all.subarray(0, base).some((o) => o !== NO_OWNER);
     }
 
     /**
@@ -348,11 +363,11 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
             plane_count: this.count(PlaneCollider.schema.name),
             box_count: this.count(BoxCollider.schema.name),
             sphere_count: this.count(SphereCollider.schema.name),
-            _pad_mesh: 0,
+            capsule_count: this.count(CapsuleCollider.schema.name),
             surface_count: Math.min(this.surfaceCount, MAX_SURFACE_COLLIDERS),
             sphere_owner_base: this.count(BoxCollider.schema.name),
-            _pad0: 0,
-            _pad1: 0,
+            cylinder_count: this.count(CylinderCollider.schema.name),
+            cone_count: this.count(ConeCollider.schema.name),
             surface_first0: firsts.slice(0, 4),
             surface_first1: firsts.slice(4, 8),
             surface_first2: firsts.slice(8, 12),

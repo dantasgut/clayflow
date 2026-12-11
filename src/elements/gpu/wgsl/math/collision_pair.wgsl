@@ -80,7 +80,10 @@ fn collision_pair_margin_of(a: u32, body: u32) -> f32 {
 }
 
 fn collision_pair_emit(body: u32, b: u32) {
-    let is_box = collision_shape_word(b, COLLISION_WORD_TYPE) == COLLISION_SHAPE_BOX;
+    let kind = collision_shape_word(b, COLLISION_WORD_TYPE);
+    // As listas são as das formas que a fase estreita do solver testa (caixa, esfera).
+    if (kind != COLLISION_SHAPE_BOX && kind != COLLISION_SHAPE_SPHERE) { return; }
+    let is_box = kind == COLLISION_SHAPE_BOX;
     let slot = collision_shape_word(b, COLLISION_WORD_SLOT);
     var k: u32;
     if (is_box) { k = atomicAdd(&pair_counts.boxes, 1u); } else { k = atomicAdd(&pair_counts.spheres, 1u); }

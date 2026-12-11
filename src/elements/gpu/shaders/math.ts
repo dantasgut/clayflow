@@ -43,6 +43,7 @@ import spatialHashSource from '../compute/wgsl/spatial_hash.wgsl?raw';
 import collisionLayoutSource from '../wgsl/math/collision_layout.wgsl?raw';
 import collisionIndexReadSource from '../wgsl/math/collision_index_read.wgsl?raw';
 import collisionNearSource from '../wgsl/math/collision_near.wgsl?raw';
+import collisionShapesSource from '../wgsl/math/collision_shapes.wgsl?raw';
 import { HashGridParamsSchema } from '../compute/schemas';
 import wideIntSource from '../wgsl/math/wide_int.wgsl?raw';
 import worldPointSource from '../wgsl/math/world_point.wgsl?raw';
@@ -257,6 +258,16 @@ export const collisionNear = wgslModule({
 });
 
 /**
+ * A geometria das formas de colisão (spec 046, R2 e R6), sem recursos: a distância com sinal e a direção para fora, a
+ * função de suporte e a caixa envolvente de cada forma (caixa, esfera, cápsula, cilindro, cone).
+ */
+export const collisionShapes = wgslModule({
+    name: 'collision_shapes',
+    source: collisionShapesSource,
+    requires: [collisionLayout, colliderHit, sdf, quat],
+});
+
+/**
  * Conjunto de colliders: a geometria do contato, a mesma para todos os solvers — a pose pelo corpo dono, a distância e
  * a normal de cada collider (`collider_set_contact`), a menor distância, o trajeto e o corpo mais próximo. A mecânica
  * (o que o corpo faz com o contato) é dos módulos `contactResponse`, `contactReaction`, `fluidBoundary` e
@@ -273,6 +284,7 @@ export const colliderSet = wgslModule({
         surfaceColliderHit,
         NONE.module,
         collisionNear,
+        collisionShapes,
         colliderResources.counts,
         colliderResources.bodies,
         colliderResources.surfaceField,

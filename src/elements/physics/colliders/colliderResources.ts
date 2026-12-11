@@ -3,6 +3,9 @@ import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { BoxCollider } from './BoxCollider';
+import { CapsuleCollider } from './CapsuleCollider';
+import { ConeCollider } from './ConeCollider';
+import { CylinderCollider } from './CylinderCollider';
 import { PlaneCollider } from './PlaneCollider';
 import { SphereCollider } from './SphereCollider';
 import { SurfaceCollider } from './SurfaceCollider';
@@ -13,19 +16,21 @@ const SURFACE_CELL_POOL = SurfaceCollider.cellSchema.name;
 
 /**
  * O uniforme da cena de colisão (`CollisionScene` no WGSL, variável `collider_counts`): as contagens dos pools de
- * collider, o início do campo de cada superfície e a âncora do domínio das partículas.
+ * collider, o início do campo de cada superfície e a âncora do domínio das partículas. A tabela de formas segue a
+ * ordem planos, caixas, esferas, cápsulas, cilindros, cones, superfícies.
  */
 export const CollisionSceneSchema = new StructSchema('CollisionScene', {
     plane_count: FieldType.u32,
     box_count: FieldType.u32,
     sphere_count: FieldType.u32,
-    /** Livre (era a contagem do pool antigo do colisor de malha, que não gerava contato). */
-    _pad_mesh: FieldType.u32,
+    /** Colliders de cápsula (spec 046, R2). */
+    capsule_count: FieldType.u32,
     surface_count: FieldType.u32,
     /** Início das esferas no mapa de donos comum (`collider_owners`: caixas, depois esferas). */
     sphere_owner_base: FieldType.u32,
-    _pad0: FieldType.u32,
-    _pad1: FieldType.u32,
+    /** Colliders de cilindro e de cone (spec 046, R2). */
+    cylinder_count: FieldType.u32,
+    cone_count: FieldType.u32,
     /** Início do campo de cada colisor de superfície no pool (até `MAX_SURFACE_COLLIDERS`, 4 por vetor). */
     surface_first0: FieldType.vec4u,
     surface_first1: FieldType.vec4u,
@@ -94,7 +99,22 @@ export const colliderResources = Object.freeze({
         schema: SphereCollider.schema,
         array: true,
     }),
-    /** Donos das caixas e das esferas num só mapa (caixas a partir de 0, esferas a partir de `sphere_owner_base`). */
+    capsules: pooled('collider_capsules', CapsuleCollider.schema.name, {
+        schema: CapsuleCollider.schema,
+        array: true,
+    }),
+    cylinders: pooled('collider_cylinders', CylinderCollider.schema.name, {
+        schema: CylinderCollider.schema,
+        array: true,
+    }),
+    cones: pooled('collider_cones', ConeCollider.schema.name, {
+        schema: ConeCollider.schema,
+        array: true,
+    }),
+    /**
+     * Donos das formas de caixa finita num só mapa, na ordem da tabela de formas (caixas, esferas, cápsulas, cilindros,
+     * cones): a forma `k` da tabela, sem os planos.
+     */
     owners: derived('collider_owners', 'owners', { wgsl: 'u32', array: true }),
     bodies: pooled('collider_bodies', LCPSchema.name, { schema: LCPSchema, array: true }),
     surfaceField: pooled('collider_surface_field', SURFACE_CELL_POOL, { wgsl: 'f32', array: true }),

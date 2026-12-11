@@ -63,6 +63,9 @@ describe('MeshCollider (P2)', () => {
             'PlaneCollider',
             'BoxCollider',
             'SphereCollider',
+            'CapsuleCollider',
+            'CylinderCollider',
+            'ConeCollider',
             'SurfaceCollider',
         ]);
         expect([...CollisionSceneSchema.fields.keys()]).not.toContain('mesh_count');

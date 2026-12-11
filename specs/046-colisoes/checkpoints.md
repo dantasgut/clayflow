@@ -207,3 +207,30 @@ pares das três estruturas no smoke (T034) e as medidas (T035).
 
 **Próximo**: a geometria das formas num módulo só (distância e função de suporte, T040) e os colisores de cápsula,
 cilindro e cone (T037).
+
+## 2026-12-11 — fase D, segunda parte: a geometria das formas e os colisores de cápsula, cilindro e cone
+
+**Feito**
+
+- `collision_shapes.wgsl`: a distância com sinal e a direção para fora, a função de suporte e a caixa envolvente de
+  cada forma (caixa, esfera, cápsula, cilindro, cone), sem recursos.
+- Os colisores de cápsula, cilindro e cone, com rotação própria. Entram na tabela de formas; os solvers de partículas,
+  o emissor, as secundárias e as consultas colidem com eles.
+- `collision_contact_at`: o contato de um ponto com raio contra a forma da consulta (ponto, normal, profundidade).
+- A referência em 64 bits (`physics/reference/shapes.ts`), conferida por outro caminho nos testes de unidade (a
+  distância direta contra a que sai da função de suporte).
+
+**Conferido**
+
+- Testes de unidade: 2 477 passam.
+- Smoke novo `shapePairs`: 60 raios contra as seis formas acertam a menos de 0,3 mm da referência, com a normal dela;
+  uma folha de partículas toca cada forma na queda e nenhuma entra.
+- As formas antigas não mudaram: `trajectories`, `coupling`, `fluidBehavior`, `meshCollider`, `particles`,
+  `softEnergy`, `femElastic`, `softSurface`, `farOrigin`, `materials2`, `spatialQueries`, `broadphase`, `contactSet`,
+  `rigidShapes` passam com as mesmas referências.
+
+**Ainda não**: o solver rígido não forma pares com as formas novas (as listas de pares dele são de caixa e de
+esfera); isso entra com as classes de par e a fase estreita nova (T041 a T047).
+
+**Próximo**: o casco convexo (T038) e a composição (T039); depois o registro de contato separado (T042) e as classes
+de par.

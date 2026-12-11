@@ -96,25 +96,26 @@ fn collider_surface_hit(first: u32, p: vec3f) -> ColliderHit {
     return collider_hit_surface(first, block_absolute(collider_counts.anchor.xyz, p));
 }
 
-// A pose da forma `k` da tabela no referencial da âncora.
+// A pose da forma `k` da tabela no referencial da âncora: a do corpo dono (ou a do bloco, parada) com o centro da
+// forma; a rotação é a do corpo.
 fn collider_shape_pose(k: u32) -> ColliderPose {
     return collider_pose(collision_shape_owner(k), collision_shape_vec(k, COLLISION_WORD_CENTER),
         collision_shape_block(k));
 }
 
+// A forma `k` (caixa, cápsula, cilindro, cone) no ponto `p`: o ponto vai ao referencial da forma — o do corpo e, nas
+// formas com rotação própria, a dela — e a direção volta ao da âncora (`collision_shapes.wgsl`).
+fn collider_hit_shape(k: u32, kind: u32, p: vec3f) -> ColliderHit {
+    let pose = collider_shape_pose(k);
+    let dims = collision_shape_vec4(k, COLLISION_WORD_DIMS);
+    var rot = pose.rot;
+    if (kind != COLLISION_SHAPE_BOX) { rot = quat_mul(rot, collision_shape_vec4(k, COLLISION_WORD_ROTATION)); }
+    let hit = shape_distance(kind, dims, quat_rotate_vec_inv(rot, p - pose.pos));
+    return ColliderHit(hit.dist, normalize(quat_rotate_vec(rot, hit.normal)));
+}
+
 fn collider_hit_box(k: u32, p: vec3f) -> ColliderHit {
-    let pose  = collider_shape_pose(k);
-    let dims  = collision_shape_vec4(k, COLLISION_WORD_DIMS);
-    let half  = dims.xyz;
-    let local = quat_rotate_vec_inv(pose.rot, p - pose.pos);
-    let d     = sdf_box(local, half);
-    // Fora da caixa por mais de um eixo (uma aresta, um canto, a caixa interna achatada de uma cápsula), a normal é a
-    // direção do ponto mais perto da caixa; senão, a da face mais próxima. O raio de arredondamento (`halfExtents.w`,
-    // P8) só desloca a distância.
-    let out   = max(abs(local) - half, vec3f(0.0));
-    var g     = sdf_gradient_rb(local, d, 1u, vec4f(half, 0.0));
-    if (u32(out.x > 0.0) + u32(out.y > 0.0) + u32(out.z > 0.0) > 1u) { g = sign(local) * out; }
-    return ColliderHit(d - dims.w, normalize(quat_rotate_vec(pose.rot, g)));
+    return collider_hit_shape(k, COLLISION_SHAPE_BOX, p);
 }
 
 fn collider_hit_sphere(k: u32, p: vec3f) -> ColliderHit {
@@ -145,7 +146,8 @@ fn collider_owner_moves(owner: u32) -> bool {
 }
 
 // ── O contato de um ponto com cada collider do conjunto ───────────────────────────────────────────────────────────
-// Os colliders numa só numeração: planos, caixas, esferas, superfícies, nessa ordem (a mesma de `collider_surfaces`).
+// Os colliders numa só numeração, a da tabela de formas: planos, caixas, esferas, cápsulas, cilindros, cones,
+// superfícies.
 
 // O contato do ponto com um collider: a distância com sinal e a normal (`hit`), o corpo dono (`COLLIDER_NO_OWNER` no
 // estático) e a margem do collider (a folga do campo assado da superfície; 0 nas formas analíticas) — quem empurra
@@ -172,8 +174,29 @@ fn collider_set_contact(k: u32, p: vec3f) -> ColliderContact {
     if (kind == COLLISION_SHAPE_SPHERE) {
         return ColliderContact(collider_hit_sphere(k, p), collision_shape_owner(k), 0.0);
     }
+    if (kind != COLLISION_SHAPE_SURFACE) {
+        return ColliderContact(collider_hit_shape(k, kind, p), collision_shape_owner(k), 0.0);
+    }
     let first = surface_collider_first(collision_shape_word(k, COLLISION_WORD_SLOT));
     return ColliderContact(collider_surface_hit(first, p), COLLIDER_NO_OWNER, surface_collider_margin(first));
+}
+
+// O contato de um ponto de raio `radius` com a forma corrente da consulta `near` (contrato da fase de contato, spec
+// 046): o ponto na superfície da forma, a normal dela para o ponto e a profundidade (positiva com penetração). Só
+// geometria: a resposta é de quem chama.
+struct CollisionContact {
+    point: vec3f,
+    depth: f32,
+    normal: vec3f,
+    feature: u32,
+    a: u32,
+    b: u32,
+}
+
+fn collision_contact_at(near: CollisionCursor, p: vec3f, radius: f32) -> CollisionContact {
+    let c = collider_set_contact(near.shape, p);
+    let dist = c.hit.dist - c.margin;
+    return CollisionContact(p - dist * c.hit.normal, radius - dist, c.hit.normal, 0u, NONE, near.shape);
 }
 
 // Menor distância com sinal de `p` aos colliders (plano, caixa, esfera, superfície) cuja caixa chega a `reach` dele;

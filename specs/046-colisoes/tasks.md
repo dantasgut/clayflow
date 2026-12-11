@@ -166,15 +166,19 @@ os colisores.
 
 **Independent Test**: smoke `shapePairs` — a matriz de pares de forma contra a referência na mesma representação.
 
-- [ ] T037 [P] [US2] `CapsuleCollider.ts`, `CylinderCollider.ts`, `ConeCollider.ts` em
-      `src/elements/physics/colliders/`, no molde de `BoxCollider.ts` (pool por tipo, dono, raio de arredondamento)
+- [x] T037 [P] [US2] `CapsuleCollider.ts`, `CylinderCollider.ts`, `ConeCollider.ts` em
+      `src/elements/physics/colliders/` (a base comum em `AxisCollider.ts`: as medidas, o centro, a rotação da forma;
+      um pool por tipo, dono, raio de arredondamento no cilindro e no cone). Entram na tabela de formas; os solvers de
+      partículas e as consultas colidem com elas. O solver rígido passa a formar pares com elas na T043 em diante
 - [ ] T038 [P] [US2] `ConvexCollider.ts`: o casco calculado na criação (vértices, planos das faces, arestas) e a
       arena de cascos nos descritores do `CollisionScene`; teste de unidade do casco contra referência em 64 bits
 - [ ] T039 [P] [US2] `CompoundCollider.ts`: formas filhas com pose local; entram na tabela de formas como formas do
       mesmo dono
 - [ ] T040 [US2] `gpu/wgsl/math/collision_shapes.wgsl`: distância e função de suporte por forma, sem recursos (a pose
-      e as medidas por argumento); `collider_set.wgsl` e `rb_narrowphase.wgsl` passam a usá-lo, e as funções de forma
-      próprias do rígido saem
+      e as medidas por argumento) — **feito**: a caixa, a esfera, a cápsula, o cilindro e o cone (`shape_distance`,
+      `shape_support`, `shape_half`), e `collider_set.wgsl` usa o módulo (a geometria vem da tabela de formas; o
+      módulo de leitura do índice passou a `collision_index_read.wgsl`). **Falta**: `rb_narrowphase.wgsl` usá-lo e as
+      funções de forma próprias do rígido saírem (com as classes de par, T043 a T047)
 - [ ] T041 [US2] `src/elements/physics/bodies/RigidBody.ts` e `schemas/LCPSchema.ts`: `body_shape` deixa de carregar
       geometria; o corpo aponta para a sua faixa de formas
 - [ ] T042 [US2] O registro `Contact` (ponto, normal, profundidade, participantes, feição) separado da linha do solve
@@ -189,12 +193,15 @@ os colisores.
       de tamanho fixo
 - [ ] T047 [P] [US2] `collision_narrow_sdf.wgsl`: os pontos de amostra do convexo no campo de distância (o teste de
       hoje, generalizado)
-- [ ] T048 [US2] `collision_contact_at` (partícula contra qualquer forma, distância exata) em
-      `gpu/wgsl/math/collision_near.wgsl`
+- [x] T048 [US2] `collision_contact_at` (partícula contra qualquer forma, distância exata): em `collider_set.wgsl`, e
+      não em `collision_near.wgsl` — a consulta das formas não tem recursos de pose, e o contato precisa da pose do
+      corpo dono
 - [ ] T049 [US2] Testes de unidade das formas e dos testes de par contra referência em 64 bits na mesma representação
-      (`src/elements/physics/__tests__/collisionShapes.test.ts`, `collisionPairs.test.ts`)
-- [ ] T050 [US2] Smoke novo `src/__smokes__/shapePairs.ts` pelo caminho de autoria: a matriz de pares em repouso e em
-      queda
+      — **feito**: `physics/reference/shapes.ts` e `collisionShapes.test.ts` (a distância direta contra a distância
+      pela função de suporte, a normal contra a derivada, o suporte sobre a superfície, a caixa envolvente justa).
+      **Falta**: `collisionPairs.test.ts` (com os testes de par)
+- [ ] T050 [US2] Smoke novo `src/__smokes__/shapePairs.ts` pelo caminho de autoria — **feito**: as formas contra a
+      referência (raios e partículas). **Falta**: a matriz de pares em repouso e em queda
 - [ ] T051 [GPU] [US2] Rodar `shapePairs`, `rigidShapes`, `rigidContacts`, `contactSet`; medir o SAT de cascos com
       muitas faces contra o GJK com pontos por perturbação e registrar a escolha em `research.md` (R6)
 - [ ] T052 Ponto de controle da fase D; registro e envio

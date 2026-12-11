@@ -2,6 +2,10 @@ export { Collider } from './Collider';
 export { BoxCollider, type BoxColliderData } from './BoxCollider';
 export { SphereCollider, type SphereColliderData } from './SphereCollider';
 export { PlaneCollider, type PlaneColliderData } from './PlaneCollider';
+export { type AxisColliderData, type AxisColliderOptions } from './AxisCollider';
+export { CapsuleCollider } from './CapsuleCollider';
+export { CylinderCollider } from './CylinderCollider';
+export { ConeCollider } from './ConeCollider';
 export { MeshCollider, type MeshColliderData, type MeshColliderOptions } from './MeshCollider';
 export {
     CollisionScene,
