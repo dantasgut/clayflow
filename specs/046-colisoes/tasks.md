@@ -179,25 +179,33 @@ os colisores.
       lista por evento (descritor `extra`), e o programa da tabela as põe depois das dos pools. Os mapas de dono e de
       superfície física viraram um só (`meta`, duas palavras por forma): o programa da tabela fica nas 10 ligações
       de storage deste adaptador
-- [ ] T040 [US2] `gpu/wgsl/math/collision_shapes.wgsl`: distância e função de suporte por forma, sem recursos (a pose
-      e as medidas por argumento) — **feito**: a caixa, a esfera, a cápsula, o cilindro e o cone (`shape_distance`,
-      `shape_support`, `shape_half`), e `collider_set.wgsl` usa o módulo (a geometria vem da tabela de formas; o
-      módulo de leitura do índice passou a `collision_index_read.wgsl`). **Falta**: `rb_narrowphase.wgsl` usá-lo e as
-      funções de forma próprias do rígido saírem (com as classes de par, T043 a T047)
-- [ ] T041 [US2] `src/elements/physics/bodies/RigidBody.ts` e `schemas/LCPSchema.ts`: `body_shape` deixa de carregar
-      geometria; o corpo aponta para a sua faixa de formas
-- [ ] T042 [US2] O registro `Contact` (ponto, normal, profundidade, participantes, feição) separado da linha do solve
-      em `src/elements/physics/shaders/lcp.ts`; `rb_build_lcp.wgsl` e `rb_solve_lcp.wgsl` leem os dois pelo mesmo
-      índice
-- [ ] T043 [US2] A separação dos pares por classe (`Compaction` por classe, disparo indireto) e a tabela de classes de
-      par; teste de unidade da tabela
-- [ ] T044 [P] [US2] `collision_narrow_analytic.wgsl`: esfera, cápsula e plano entre si
-- [ ] T045 [P] [US2] `gpu/wgsl/math/sat.wgsl` e `collision_narrow_sat.wgsl`: normais das faces e arestas contra
-      arestas, a feição vencedora, a face recortada (até 4 pontos)
-- [ ] T046 [P] [US2] `gpu/wgsl/math/gjk.wgsl` e `collision_narrow_gjk.wgsl`: GJK e EPA com orçamento fixo e politopo
-      de tamanho fixo
-- [ ] T047 [P] [US2] `collision_narrow_sdf.wgsl`: os pontos de amostra do convexo no campo de distância (o teste de
-      hoje, generalizado)
+- [x] T040 [US2] `gpu/wgsl/math/collision_shapes.wgsl`: distância e função de suporte por forma, sem recursos (a pose
+      e as medidas por argumento): a caixa, a esfera, a cápsula, o cilindro e o cone (`shape_distance`,
+      `shape_support`, `shape_half`); `collider_set.wgsl` usa o módulo (a geometria vem da tabela de formas; o módulo
+      de leitura do índice passou a `collision_index_read.wgsl`). `rb_narrowphase.wgsl` saiu: o solver rígido lê as
+      formas no mundo por `collision_world.wgsl` (a pose, a distância, o suporte, a velocidade de um ponto)
+- [x] T041 [US2] `src/elements/physics/bodies/RigidBody.ts` e `schemas/LCPSchema.ts`: `body_shape` saiu do registro do
+      corpo. A forma é do colisor (cápsula, cilindro, cone, casco e composição entram por `shape`); o volume, o centro
+      de massa e a inércia saem da forma (`bodies/massProperties.ts`). O corpo guarda os eixos principais de inércia
+      (`inertia_axes`) e o centro de massa a partir da origem da forma (`com`); a inércia é aplicada nesses eixos em
+      todo o solver (`rigid_inertia.wgsl`), e a pose publicada é a da origem da forma
+- [x] T042 [US2] O registro `CollisionContact` (ponto, normal, profundidade, formas, corpos, feição, contagem do par,
+      chave) separado da linha do solve (`RBContact`); `rb_build_lcp.wgsl` monta a linha (a partida a quente é
+      procurada ali), `rb_solve_lcp.wgsl` e `rb_contact_accumulate.wgsl` leem os dois pelo mesmo índice
+- [x] T043 [US2] Os pares por classe: quatro listas (`collision_pair_list`, uma faixa por classe), a contagem de cada
+      uma e uma entrada do despacho indireto por classe; cada par sai uma vez (forma A de um corpo que se move). A
+      tabela de classes em `collision_pair.wgsl` (`collision_pair_class`) e na referência (`pairClass`), com teste de
+      unidade. A separação é feita na emissão (o contador atômico da classe), sem `Compaction`: não há lista única a
+      compactar. Corpos ligados por junta não formam par (`collision_pair_exempt`, adiantado da T081)
+- [x] T044 [P] [US2] `collision_narrow_analytic.wgsl`: a esfera e a cápsula contra qualquer forma, e o plano contra
+      toda forma
+- [x] T045 [P] [US2] `gpu/wgsl/math/sat.wgsl` e `collision_narrow_sat.wgsl`: normais das faces e arestas contra
+      arestas, a feição vencedora (a face preferida à aresta por uma fração da profundidade; arestas quase paralelas
+      não são eixo), a face recortada com identidade estável de cada ponto, até 4 pontos
+- [x] T046 [P] [US2] `gpu/wgsl/math/gjk.wgsl` e `collision_narrow_gjk.wgsl`: GJK e EPA com orçamento fixo e politopo
+      de tamanho fixo; os pontos pelo apoio na direção da normal e nas quatro vizinhas
+- [x] T047 [P] [US2] `collision_narrow_sdf.wgsl`: os pontos de amostra do convexo no campo de distância (o teste de
+      antes, para todas as formas)
 - [x] T048 [US2] `collision_contact_at` (partícula contra qualquer forma, distância exata): em `collider_set.wgsl`, e
       não em `collision_near.wgsl` — a consulta das formas não tem recursos de pose, e o contato precisa da pose do
       corpo dono
@@ -207,11 +215,13 @@ os colisores.
       casco) e `physics/reference/pairs.ts` com `collisionPairs.test.ts` (a tabela de classes; os segmentos; o GJK e o
       EPA contra a folga entre os planos de apoio; os eixos separadores; a face recortada; a aresta contra aresta; a
       cápsula deitada e em pé; o cilindro em pé e o cone deitado; o plano; todo par nos dois sentidos)
-- [ ] T050 [US2] Smoke novo `src/__smokes__/shapePairs.ts` pelo caminho de autoria — **feito**: as formas contra a
-      referência (raios e partículas). **Falta**: a matriz de pares em repouso e em queda
-- [ ] T051 [GPU] [US2] Rodar `shapePairs`, `rigidShapes`, `rigidContacts`, `contactSet`; medir o SAT de cascos com
-      muitas faces contra o GJK com pontos por perturbação e registrar a escolha em `research.md` (R6)
-- [ ] T052 Ponto de controle da fase D; registro e envio
+- [x] T050 [US2] Smoke novo `src/__smokes__/shapePairs.ts` pelo caminho de autoria: as formas contra a referência
+      (raios e partículas) e a matriz de pares do solver de corpos — sete formas como corpo contra sete paradas (49
+      pares): os contatos da GPU contra a referência em 64 bits na mesma pose, e a queda de cada uma sobre cada outra
+- [x] T051 [GPU] [US2] Rodados `shapePairs`, `rigidShapes`, `rigidContacts`, `contactSet` e os demais smokes do solver
+      rígido; medidos os eixos separadores contra o GJK em cascos de 12 e de 42 vértices, com a escolha registrada em
+      `research.md` (R6, adendo das medidas): casco de até 36 arestas por eixos separadores, acima disso por GJK
+- [x] T052 Ponto de controle da fase D; registro e envio
 
 ---
 
@@ -300,7 +310,8 @@ teto.
       árvore das formas com teste exato por forma; saem os passos de distância por todos os colisores
 - [ ] T080 [US6] `CharacterController.ts`: a consulta "formas perto do ponto"
 - [ ] T081 [US6] `layer` e `mask` em todos os colisores (`Collider.ts`) e na tabela de formas; o teste na fase larga;
-      a exceção por par das juntas
+      a exceção por par das juntas — **feito na fase D**: a exceção por par das juntas (`collision_pair_exempt`,
+      `rb_joint_pairs.wgsl`). **Falta**: `layer` e `mask` nos colisores
 - [ ] T082 [US6] Teto e contador de estouro nos laços que restarem da lista de `baseline.md`; o aviso lido como os
       outros contadores. Inclui o contador de estouro dos dois tetos postos na fase B (a ordenação por célula,
       `GRID_SORT_MAX`; os candidatos da busca de vizinhos, `GRID_NEIGHBOR_CANDIDATES`), que hoje cortam sem avisar

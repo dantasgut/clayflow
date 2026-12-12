@@ -288,3 +288,39 @@ do solver rígido (T041, T043 a T047).
 
 **Próximo**: os programas da GPU (`gjk.wgsl`, `sat.wgsl`, `collision_narrow_*.wgsl`), os pares por classe e o solver
 rígido sobre eles.
+
+## 2026-12-11 — fase D fechada: a fase estreita entre formas no solver rígido
+
+**Feito**
+
+- O solver de corpos rígidos testa forma contra forma, uma vez por par: os pares saem em quatro listas (esfera,
+  cápsula, poliedros, convexos) e um programa por classe é disparado pela lista dela; o plano e o colisor de superfície
+  contra toda forma de corpo que se move. `rb_narrowphase.wgsl` saiu.
+- O registro de contato é só geometria (`CollisionContact`); a linha do solve fica no mesmo índice.
+- A forma saiu do registro do corpo: cápsula, cilindro, cone, casco e composição entram por `shape`, com o volume, o
+  centro de massa e a inércia calculados da forma; a inércia é aplicada nos eixos principais do corpo em todo o solver.
+- Corpos ligados por junta não colidem entre si.
+- A matriz de pares no smoke `shapePairs` e a medida dos cascos (adendo do R6 em `research.md`, com tudo o que a fase
+  achou ao ligar o solver).
+
+**Desvios**
+
+- A separação por classe é feita na emissão do par, sem `Compaction` (não há lista única a compactar).
+- A exceção das juntas (parte da T081, fase H) foi adiantada: sem ela o smoke `joints` falha com a detecção nova.
+- O solver ganhou um teto na velocidade que desfaz a penetração (3 m/s). É provisório: a fase E troca o estabilizador.
+- A inércia nos eixos do corpo e o centro de massa fora da origem da forma não estavam nas tarefas; o casco e a
+  composição como corpo não funcionam sem eles.
+
+**Conferido**
+
+- Testes de unidade: 2 673 passam.
+- `shapePairs`: nos 49 pares, o contato mais fundo difere da referência em 64 bits por 0,23 µm no pior caso, os pontos
+  ficam a menos de 0,41 µm da superfície da forma parada e a normal coincide; na queda, nenhum corpo entra mais de
+  0,5 cm (a folga do solver) nem é lançado.
+- `rigidContacts`: 1 000 corpos em 4,0 ms por quadro, todos em repouso; 10 000 em 7,9 ms, 99,98 % em repouso, nenhum
+  atravessa o chão nem sai do recinto.
+- `trajectories` (a cena rígida) e `contactSet` regravados: o conjunto de contatos e o registro do corpo mudaram. As
+  outras cenas de `trajectories` seguem idênticas bit a bit.
+
+**Próximo**: fase E — o estabilizador (T053 em diante). A pose do passo que fica velha dentro do passo (adendo do R6)
+entra com ele.

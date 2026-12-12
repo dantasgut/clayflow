@@ -266,6 +266,62 @@ O que entra no lugar, com as formas todas na tabela (cada uma com distância exa
 - **A referência em 64 bits** (`physics/reference/pairs.ts`) tem os mesmos algoritmos; os testes de unidade a conferem
   por outro caminho e o smoke `shapePairs` compara os contatos lidos da GPU com ela.
 
+#### R6 — adendo das medidas e do que a fase D achou ao ligar o solver (2026-12-11)
+
+**Eixos separadores contra GJK em cascos** (T051; 500 cascos empilhados sobre uma caixa parada, M4, mediana de 30
+quadros sincronizados por leitura de volta):
+
+| Casco                          | Eixos separadores | GJK e EPA |
+| ------------------------------ | ----------------- | --------- |
+| cubo, 8 vértices, 12 arestas   | 3,4 ms            | 4,5 ms    |
+| icosaedro, 12 vértices, 30 ar. | 5,7 ms            | 6,8 ms    |
+| 42 vértices, 120 arestas       | 38,7 ms           | 8,9 ms    |
+
+O custo dos eixos separadores cresce com o produto das arestas dos dois poliedros (14 400 pares de arestas no último
+caso); o do GJK, com os vértices. **Escolha**: o casco de até 36 arestas (`COLLISION_SAT_EDGES`) sem arredondamento é
+da classe dos poliedros (eixos separadores: o contato de face sai inteiro, recortado); acima disso é da classe dos
+convexos (GJK e EPA, com os pontos pelo apoio). O limite fica entre os dois casos medidos, perto de onde os custos se
+cruzam. A caixa é sempre da classe dos poliedros.
+
+**O que mudou em relação ao desenho acima**
+
+- **Os pares por classe** saem direto em quatro listas (o contador atômico de cada classe na emissão); não há lista
+  única a compactar. Cada par sai uma vez: a forma A é de um corpo que se move (com os dois se movendo, a de menor
+  índice), e a margem do par é a soma das margens de movimento das duas no subpasso. A correção de posição vale para
+  os dois corpos do par (antes o par saía dos dois lados e cada lado corrigia o seu).
+- **Eixos separadores**: arestas quase paralelas (seno abaixo de 0,005) não são eixo — a direção do produto delas não
+  é confiável e a separação delas é a de uma face. Com penetração, a aresta só vence a face por 10 % da profundidade,
+  e a face de B a de A por 2 %: um eixo de aresta quase igual à normal de uma face dava um ponto só onde a face dá o
+  contorno inteiro, e a pilha de caixas girava. Cada ponto do contorno recortado tem identidade estável (o vértice da
+  face incidente, o cruzamento de um lado dela com um lado da de referência, ou um canto da de referência), para a
+  partida a quente.
+- **EPA**: (a) o tetraedro inicial sem volume — quatro pontos de apoio numa face plana da diferença, quando duas faces
+  planas se tocam — volta a ser o triângulo de maior área e ganha o quarto ponto pelo apoio do lado em que há volume;
+  sem isso as faces dele não tinham lado de fora confiável e a profundidade saía absurda (23 cm num cubo pousado). (b)
+  Ao fim, entre as faces que empatam na menor distância e estão na superfície da diferença, vale a que contém a
+  projeção da origem; a profundidade é o alcance da diferença na direção dela (a translação que de fato separa, mesmo
+  com o orçamento esgotado). (c) O ponto que o EPA devolve só vale se está mesmo no contato (em B e dentro de A); senão
+  o ponto mais fundo é o de apoio na direção da normal, com a profundidade do EPA.
+- **Os pontos entre convexos**: além das quatro direções vizinhas, o apoio na própria direção da normal; dois pontos a
+  menos de 1 % da maior medida das formas contam como o mesmo.
+- **Corpos ligados por junta não colidem** (adiantado do R16): a detecção nova enxerga a âncora dentro da caixa do
+  trilho do smoke `joints`, que a antiga não via. A tabela dos pares que não colidem é refeita das juntas vivas a cada
+  quadro com juntas (`rb_joint_pairs.wgsl`) e consultada na decisão do par.
+- **A inércia nos eixos do corpo**: o solve de contato aplicava a diagonal da inércia nos eixos do mundo (exato só
+  para a esfera e o cubo). Passou a aplicá-la nos eixos principais do corpo (`rigid_inertia.wgsl`), com a rotação
+  desses eixos guardada no corpo — o que o casco e a composição exigem.
+
+**O que fica para a fase E** (o estabilizador):
+
+- A velocidade que desfaz a penetração ganhou um teto (3 m/s, `push_limit`): sem ele, duas caixas sobrepostas 25 cm
+  eram lançadas a 12 m/s. É um limite no estabilizador de hoje; a fase E troca o estabilizador (T053).
+- **A pose do passo fica velha dentro do passo**: a tabela de formas e os contatos usam a pose predita no começo do
+  passo, e a posição só anda no fim, com a velocidade final. Um corpo que muda de sentido num subpasso (bate embaixo e
+  sobe, ou é empurrado de cima) termina o passo longe da pose em que os contatos foram procurados, e a penetração só
+  aparece no passo seguinte. Em pilhas alinhadas de caixas (cinco de altura, soltas juntas) a caixa de baixo entra no
+  chão alguns centímetros e volta. Já era assim antes da fase D (a fase estreita antiga usava a mesma pose); a matriz
+  de pares e as pilhas dos smokes passam. Entra na fase E com a correção de penetração e no smoke `stacking` (T063).
+
 ### R7 — O registro de contato é só geometria
 
 **Decisão**: `Contact` = ponto, normal, profundidade, os dois participantes, a feição. O que é do solve (impulsos

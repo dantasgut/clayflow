@@ -6,6 +6,7 @@ import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
 import { atomicAlloc, gridKernels, hashGridResources } from '../../gpu/compute/shaders';
 import {
     colliderSet,
+    collisionHull,
     hashAddress,
     collisionIndexRead,
     collisionLayout,
@@ -251,6 +252,7 @@ const collisionPair = wgslModule({
     source: collisionPairSource,
     requires: [
         collisionIndexRead,
+        collisionHull,
         positionBlock,
         stepClock,
         NONE.module,

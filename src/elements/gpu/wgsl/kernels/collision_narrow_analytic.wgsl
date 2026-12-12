@@ -206,7 +206,7 @@ fn collision_narrow_plane_main(
         }
     } else {
         let t = collision_tangents(n);
-        let size = 1e-3 * max(max(a.dims.x, a.dims.y), max(a.dims.z, 1e-6));
+        let size = COLLISION_MANIFOLD_DISTINCT * max(max(a.dims.x, a.dims.y), max(a.dims.z, 1e-6));
         for (var k = 0u; k < 4u; k++) {
             let p = collision_world_support(a, collision_tilt(t, k) - n);
             let gap = dot(n, p) - offset;

@@ -78,6 +78,9 @@ fn collision_tangents(n: vec3f) -> array<vec3f, 2> {
 
 // O ângulo (tangente) das direções vizinhas da normal de que saem os pontos de um contato.
 const COLLISION_MANIFOLD_TILT: f32 = 0.1;
+// A fração da maior medida das formas abaixo da qual dois pontos de um contato contam como o mesmo: acima do erro do
+// ponto que o EPA devolve numa forma curva, para o ponto mais fundo não repetir o da borda ao lado.
+const COLLISION_MANIFOLD_DISTINCT: f32 = 1.0e-2;
 
 // A direção vizinha `k` (0 a 3) em volta de zero: a soma dos dois eixos com os sinais dos dois bits de `k`.
 fn collision_tilt(t: array<vec3f, 2>, k: u32) -> vec3f {

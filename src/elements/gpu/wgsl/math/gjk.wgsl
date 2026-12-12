@@ -10,6 +10,10 @@ const EPA_VERTICES: u32 = 40u;
 const EPA_FACES: u32 = 64u;
 // A folga, relativa ao alcance, com que o EPA dá a face por encostada na superfície da diferença.
 const EPA_TOLERANCE: f32 = 1.0e-3;
+// A altura do tetraedro inicial, em relação ao lado da maior face dele, abaixo da qual ele conta como sem volume.
+const EPA_FLAT: f32 = 1.0e-3;
+// Faces empatadas na menor distância conferidas ao fim, no máximo.
+const EPA_TIES: u32 = 8u;
 
 // Um vértice da diferença de Minkowski A − B, com os pontos de A e de B que o formam.
 struct GjkVertex {
@@ -213,6 +217,34 @@ fn epa_penetration(a: CollisionWorldShape, b: CollisionWorldShape, start: GjkRes
         pa[i] = start.simplex[i].a;
         pb[i] = start.simplex[i].b;
     }
+    if (count == 4u) {
+        // O tetraedro sem volume (os quatro pontos numa face plana da diferença — duas faces que se tocam): as faces
+        // dele não têm lado de fora confiável. Fica o triângulo de maior área, e o quarto ponto vem do apoio do lado em
+        // que há volume, abaixo.
+        var omit = 3u;
+        var widest = -1.0;
+        var height = 0.0;
+        for (var o = 0u; o < 4u; o++) {
+            let i = (o + 1u) % 4u;
+            let j = (o + 2u) % 4u;
+            let k = (o + 3u) % 4u;
+            let n = cross(w[j] - w[i], w[k] - w[i]);
+            let area = length(n);
+            if (area > widest) {
+                widest = area;
+                omit = o;
+                height = abs(dot(n, w[o] - w[i])) / max(area, 1e-30);
+            }
+        }
+        if (height <= EPA_FLAT * sqrt(max(widest, 0.0))) {
+            for (var i = omit; i < 3u; i++) {
+                w[i] = w[i + 1u];
+                pa[i] = pa[i + 1u];
+                pb[i] = pb[i + 1u];
+            }
+            count = 3u;
+        }
+    }
     if (count == 1u) { return epa_touching(a, b); }
     if (count == 2u) {
         // Ao segmento junta-se o ponto de apoio, em volta dele, que faz o maior triângulo.
@@ -326,14 +358,40 @@ fn epa_penetration(a: CollisionWorldShape, b: CollisionWorldShape, start: GjkRes
         size = next_size;
         count += 1u;
     }
-    // A face mais próxima do politopo final e o ponto dela mais perto da origem, pelos pesos dos três vértices.
-    closest = 0u;
+    // A face mais próxima do politopo final. Com uma forma de face plana, várias faces do politopo ficam no mesmo plano
+    // (à mesma distância): entre as que empatam e estão na superfície da diferença (o ponto de apoio na direção delas
+    // não vai além), vale a que contém a projeção da origem — a de ponto mais próximo (preso ao triângulo) mais perto.
+    // Os pontos do par saem dos pesos dos três vértices dela. A profundidade é o alcance da diferença na direção da
+    // face: igual à distância dela na superfície, e a translação que de fato separa as formas quando o orçamento acabou
+    // antes (a distância da face, ainda por dentro, ficaria aquém).
+    var nearest = 0u;
     for (var f = 1u; f < size; f++) {
-        if (faces[f].distance < faces[closest].distance) { closest = f; }
+        if (faces[f].distance < faces[nearest].distance) { nearest = f; }
     }
-    let face = faces[closest];
-    let u = gjk_triangle(w[face.v.x], w[face.v.y], w[face.v.z]);
-    let point_a = pa[face.v.x] * u.x + pa[face.v.y] * u.y + pa[face.v.z] * u.z;
-    let point_b = pb[face.v.x] * u.x + pb[face.v.y] * u.y + pb[face.v.z] * u.z;
-    return EpaResult(face.distance, -face.normal, point_a, point_b);
+    let floor_distance = faces[nearest].distance;
+    closest = nearest;
+    var depth = dot(gjk_support(a, b, faces[nearest].normal).w, faces[nearest].normal);
+    var least = 3.0e38;
+    var tried = 0u;
+    for (var f = 0u; f < size; f++) {
+        if (faces[f].distance > floor_distance + EPA_TOLERANCE * abs(floor_distance) + 1e-7) { continue; }
+        if (tried >= EPA_TIES) { break; }
+        tried += 1u;
+        let out = faces[f].normal;
+        let reach = dot(gjk_support(a, b, out).w, out);
+        if (reach - faces[f].distance > EPA_TOLERANCE * reach + 1e-7) { continue; }
+        let v = faces[f].v;
+        let u = gjk_triangle(w[v.x], w[v.y], w[v.z]);
+        let at = w[v.x] * u.x + w[v.y] * u.y + w[v.z] * u.z;
+        let far = dot(at, at);
+        if (far >= least) { continue; }
+        least = far;
+        closest = f;
+        depth = reach;
+    }
+    let v = faces[closest].v;
+    let u = gjk_triangle(w[v.x], w[v.y], w[v.z]);
+    let point_a = pa[v.x] * u.x + pa[v.y] * u.y + pa[v.z] * u.z;
+    let point_b = pb[v.x] * u.x + pb[v.y] * u.y + pb[v.z] * u.z;
+    return EpaResult(max(depth, faces[closest].distance), -faces[closest].normal, point_a, point_b);
 }

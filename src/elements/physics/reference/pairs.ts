@@ -57,9 +57,19 @@ const unit = (a: Vec3, fallback: Vec3 = [0, 1, 0]): Vec3 => {
 };
 const neg = (a: Vec3): Vec3 => [-a[0], -a[1], -a[2]];
 
-/** A forma é um poliedro de cantos vivos (caixa ou casco sem arredondamento)? */
+/**
+ * Arestas de um casco, no máximo, para ele ser testado por eixos separadores: o custo desse teste cresce com o produto
+ * das arestas dos dois poliedros, e o do GJK com os vértices (medido: spec 046, R6).
+ */
+export const SAT_EDGES = 36;
+
+/**
+ * A forma é um poliedro de cantos vivos testado por eixos separadores (caixa, ou casco de poucas arestas, sem
+ * arredondamento)?
+ */
 export const isPolyhedron = (s: PlacedShape): boolean =>
-    (s.kind === 'box' || s.kind === 'convex') && (s.dims[3] ?? 0) === 0;
+    (s.dims[3] ?? 0) === 0
+    && (s.kind === 'box' || (s.kind === 'convex' && (s.hull?.edges.length ?? 0) <= SAT_EDGES));
 
 /** A classe do teste do par: pelo tipo e pelo arredondamento das duas formas. */
 export function pairClass(a: PlacedShape, b: PlacedShape): PairClass {
@@ -586,6 +596,10 @@ export const EPA_STEPS = 32;
 export const EPA_FACES = 64;
 /** A folga, relativa ao alcance, com que o EPA dá a face por encostada na superfície da diferença. */
 export const EPA_TOLERANCE = 1e-3;
+/** A altura do tetraedro inicial, em relação ao lado da maior face dele, abaixo da qual ele conta como sem volume. */
+export const EPA_FLAT = 1e-3;
+/** Faces empatadas na menor distância conferidas ao fim, no máximo. */
+export const EPA_TIES = 8;
 
 /** O ponto do simplex mais perto da origem: os pesos dos vértices que ficam (os demais saem). */
 function closestOnSimplex(simplex: Vertex[]): { weights: number[]; keep: number[] } {
@@ -722,6 +736,29 @@ export function epa(
                 sub(v.w, vertices[0]!.w),
             ),
         );
+    if (vertices.length === 4) {
+        // O tetraedro sem volume (os quatro pontos numa face plana da diferença — duas faces que se tocam): as faces
+        // dele não têm lado de fora confiável. Fica o triângulo de maior área, e o quarto ponto vem do apoio do lado em
+        // que há volume, abaixo.
+        let omit = 3;
+        let widest = -1;
+        let height = 0;
+        for (let o = 0; o < 4; o++) {
+            const [i, j, k] = [(o + 1) % 4, (o + 2) % 4, (o + 3) % 4];
+            const n = cross(
+                sub(vertices[j]!.w, vertices[i]!.w),
+                sub(vertices[k]!.w, vertices[i]!.w),
+            );
+            const area = length(n);
+            if (area > widest) {
+                widest = area;
+                omit = o;
+                height =
+                    Math.abs(dot(n, sub(vertices[o]!.w, vertices[i]!.w))) / Math.max(area, 1e-300);
+            }
+        }
+        if (height <= EPA_FLAT * Math.sqrt(Math.max(widest, 0))) vertices.splice(omit, 1);
+    }
     if (vertices.length === 2) {
         const d = unit(sub(vertices[1]!.w, vertices[0]!.w));
         const helper: Vec3 = Math.abs(d[0]) < 0.57 ? [1, 0, 0] : [0, 1, 0];
@@ -819,22 +856,60 @@ export function epa(
         if (!sound || next.length < 4) break;
         faces = next;
     }
-    // A face mais próxima do politopo final e o ponto dela mais perto da origem, pelos pesos dos três vértices.
-    closest = faces.reduce((best, f) => (f.distance < best.distance ? f : best), faces[0]!);
-    const used = closest.v.map((i) => vertices[i]!);
-    const r = closestOnSimplex(used);
-    let pointA: Vec3 = [0, 0, 0];
-    let pointB: Vec3 = [0, 0, 0];
-    r.keep.forEach((m, n) => {
-        pointA = add(pointA, scale(used[m]!.a, r.weights[n]!));
-        pointB = add(pointB, scale(used[m]!.b, r.weights[n]!));
-    });
-    // A normal do politopo (no espaço A − B, para fora) é a direção em que A sai de B ao contrário: de B para A, −n.
-    return { depth: closest.distance, normal: neg(closest.normal), pointA, pointB };
+    // A face mais próxima do politopo final. Com uma forma de face plana, várias faces do politopo ficam no mesmo plano
+    // (à mesma distância): entre as que empatam e estão na superfície da diferença (o ponto de apoio na direção delas
+    // não vai além), vale a que contém a projeção da origem — a de ponto mais próximo (preso ao triângulo) mais perto.
+    // Os pontos do par saem dos pesos dos três vértices dela. A profundidade é o alcance da diferença na direção da
+    // face: igual à distância dela na superfície, e a translação que de fato separa as formas quando o orçamento acabou
+    // antes (a distância da face, ainda por dentro, ficaria aquém).
+    const reachOf = (f: Face): number => dot(supportOf(a, b, f.normal).w, f.normal);
+    const witness = (f: Face): { at: Vec3; onA: Vec3; onB: Vec3 } => {
+        const used = f.v.map((i) => vertices[i]!);
+        const r = closestOnSimplex(used);
+        let at: Vec3 = [0, 0, 0];
+        let onA: Vec3 = [0, 0, 0];
+        let onB: Vec3 = [0, 0, 0];
+        r.keep.forEach((m, n) => {
+            at = add(at, scale(used[m]!.w, r.weights[n]!));
+            onA = add(onA, scale(used[m]!.a, r.weights[n]!));
+            onB = add(onB, scale(used[m]!.b, r.weights[n]!));
+        });
+        return { at, onA, onB };
+    };
+    const nearest = faces.reduce((best, f) => (f.distance < best.distance ? f : best), faces[0]!);
+    closest = nearest;
+    let depth = reachOf(nearest);
+    let least = Infinity;
+    let tried = 0;
+    for (const f of faces) {
+        if (f.distance > nearest.distance + EPA_TOLERANCE * Math.abs(nearest.distance) + 1e-9)
+            continue;
+        if (tried >= EPA_TIES) break;
+        tried++;
+        const reach = reachOf(f);
+        if (reach - f.distance > EPA_TOLERANCE * reach + 1e-9) continue;
+        const far = length(witness(f).at);
+        if (far >= least) continue;
+        least = far;
+        closest = f;
+        depth = reach;
+    }
+    const { onA: pointA, onB: pointB } = witness(closest);
+    return {
+        depth: Math.max(depth, closest.distance),
+        normal: neg(closest.normal),
+        pointA,
+        pointB,
+    };
 }
 
 /** O ângulo (tangente) das direções vizinhas da normal de que saem os pontos do contato. */
 export const MANIFOLD_TILT = 0.1;
+/**
+ * A fração da maior medida das formas abaixo da qual dois pontos de um contato contam como o mesmo: acima do erro do
+ * ponto que o EPA devolve numa forma curva (a tolerância dele), para o ponto mais fundo não repetir o da borda ao lado.
+ */
+export const MANIFOLD_DISTINCT = 1e-2;
 
 /**
  * Duas formas convexas quaisquer: a direção e a distância pelo GJK (pelo EPA, se se cobrem); os pontos do contato pelas
@@ -843,22 +918,46 @@ export const MANIFOLD_TILT = 0.1;
  */
 export function convexPair(a: PlacedShape, b: PlacedShape, margin: number): PairContact[] {
     const g = gjk(a, b);
+    const size = MANIFOLD_DISTINCT * Math.max(...a.dims.slice(0, 3), ...b.dims.slice(0, 3), 1e-6);
     let normal: Vec3;
-    let primary: PairContact;
+    const candidates: PairContact[] = [];
+    // O ponto do EPA faltou: o ponto de apoio mais fundo leva a profundidade dele.
+    let deep: number | undefined;
     if (g.overlap) {
         const e = epa(a, b, g.simplex);
-        normal = e.normal;
-        primary = { point: e.pointB, normal, depth: e.depth, feature: 0 };
+        // Sem direção (o politopo degenerou), a que afasta os centros.
+        normal = unit(sub(a.position, b.position));
+        if (Math.abs(dot(e.normal, e.normal) - 1) < 1e-3) normal = e.normal;
+        // O ponto do EPA vale se está mesmo no contato (em B e dentro de A): numa pose degenerada — vértice contra
+        // vértice, faces que empatam — os pesos dele podem cair longe; aí o ponto mais fundo é o de apoio, abaixo.
+        const onA = worldDistance(a, e.pointB).dist;
+        const onB = worldDistance(b, e.pointB).dist;
+        if (onA < size && Math.abs(onB) < size)
+            candidates.push({ point: e.pointB, normal, depth: e.depth, feature: 0 });
+        else deep = e.depth;
     } else {
         if (g.distance > margin) return [];
         normal = unit(sub(g.pointA, g.pointB));
-        primary = { point: g.pointB, normal, depth: -g.distance, feature: 0 };
+        candidates.push({ point: g.pointB, normal, depth: -g.distance, feature: 0 });
+    }
+    // O ponto de A mais para dentro de B na direção do contato, com a distância de B nele; e o de B, com a de A.
+    {
+        const pa = worldSupport(a, neg(normal));
+        let onB = worldDistance(b, pa).dist;
+        const pb = worldSupport(b, normal);
+        let onA = worldDistance(a, pb).dist;
+        const atB = sub(pa, scale(normal, onB));
+        if (deep !== undefined) {
+            if (onB <= onA) onB = -deep;
+            else onA = -deep;
+        }
+        candidates.push({ point: atB, normal, depth: -onB, feature: 9 });
+        candidates.push({ point: pb, normal, depth: -onA, feature: 10 });
     }
     // Dois eixos perpendiculares à normal.
     const helper: Vec3 = Math.abs(normal[0]) < 0.57 ? [1, 0, 0] : [0, 1, 0];
     const t1 = unit(cross(normal, helper));
     const t2 = cross(normal, t1);
-    const candidates: PairContact[] = [primary];
     for (let k = 0; k < 4; k++) {
         const tilt = add(
             scale(t1, (k & 1) !== 0 ? MANIFOLD_TILT : -MANIFOLD_TILT),
@@ -879,7 +978,6 @@ export function convexPair(a: PlacedShape, b: PlacedShape, margin: number): Pair
         candidates.push({ point: pb, normal, depth: -onA.dist, feature: 5 + k });
     }
     // Os que estão a menos de `margin` e não repetem um já tomado (a esfera dá o mesmo ponto nas quatro direções).
-    const size = 1e-3 * Math.max(...a.dims.slice(0, 3), ...b.dims.slice(0, 3), 1e-6);
     const kept: PairContact[] = [];
     for (const c of candidates) {
         if (-c.depth > margin) continue;
@@ -922,7 +1020,7 @@ export function planePair(a: PlacedShape, n: Vec3, offset: number, margin: numbe
     const helper: Vec3 = Math.abs(n[0]) < 0.57 ? [1, 0, 0] : [0, 1, 0];
     const t1 = unit(cross(n, helper));
     const t2 = cross(n, t1);
-    const size = 1e-3 * Math.max(...a.dims.slice(0, 3), 1e-6);
+    const size = MANIFOLD_DISTINCT * Math.max(...a.dims.slice(0, 3), 1e-6);
     const kept: PairContact[] = [];
     for (let k = 0; k < 4; k++) {
         const tilt = add(

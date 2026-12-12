@@ -6,13 +6,13 @@
 // os testa contra todas as formas dos corpos que se movem.
 //
 // Cada par vai para a lista da classe do teste dele (a tabela de classes), com teto e contador de estouro:
-//   ponto — uma das formas é esfera; segmento — uma é cápsula (e nenhuma é esfera); poliedros — caixa e casco sem
-//   arredondamento; convexos — o resto.
+//   ponto — uma das formas é esfera; segmento — uma é cápsula (e nenhuma é esfera); poliedros — caixa e casco de
+//   poucas arestas, sem arredondamento; convexos — o resto.
 //
 // Aqui, o que as estruturas da fase larga têm em comum (a decisão do par e a gravação); os mesmos pares saem das três
 // (`collision_pairs.wgsl`, `collision_pairs_sweep.wgsl`, `collision_pairs_tree.wgsl`), escolhidas pela cena medida.
 //
-// Requer: `collision_index_read` (o índice das formas), `position_block`, `collider_bodies`, `collision_pairs` (os
+// Requer: `collision_index_read` (o índice das formas), `collision_hull` (a arena de cascos), `position_block`, `collider_bodies`, `collision_pairs` (os
 // parâmetros), `pair_counts`, `collision_pair_list`, `collision_pair_exempt` (a tabela dos pares que não colidem),
 // `time`.
 
@@ -27,11 +27,19 @@ const COLLISION_CLASSES: u32 = 4u;
 const COLLISION_PAIR_OVERFLOW: u32 = 4u;
 const COLLISION_PAIR_MARGIN: u32 = 5u;
 
-// A forma `k` é um poliedro de cantos vivos (caixa ou casco sem arredondamento)?
+// Arestas de um casco, no máximo, para ele ser testado por eixos separadores: o custo desse teste cresce com o produto
+// das arestas dos dois poliedros, e o do GJK com os vértices. Medido (500 cascos empilhados, spec 046, R6): com 30
+// arestas os eixos separadores custam menos; com 120, quatro vezes mais.
+const COLLISION_SAT_EDGES: u32 = 36u;
+
+// A forma `k` é um poliedro de cantos vivos testado por eixos separadores (caixa, ou casco de poucas arestas, sem
+// arredondamento)?
 fn collision_shape_sharp(k: u32) -> bool {
+    if (collision_shape_vec4(k, COLLISION_WORD_DIMS).w != 0.0) { return false; }
     let kind = collision_shape_word(k, COLLISION_WORD_TYPE);
-    return (kind == COLLISION_SHAPE_BOX || kind == COLLISION_SHAPE_CONVEX)
-        && collision_shape_vec4(k, COLLISION_WORD_DIMS).w == 0.0;
+    if (kind == COLLISION_SHAPE_BOX) { return true; }
+    if (kind != COLLISION_SHAPE_CONVEX) { return false; }
+    return collision_hulls[collision_shape_word(k, COLLISION_WORD_EXTRA) + 2u] <= COLLISION_SAT_EDGES;
 }
 
 // A classe do teste do par: pelo tipo e pelo arredondamento das duas formas.
