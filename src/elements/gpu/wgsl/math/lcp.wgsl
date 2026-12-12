@@ -1,59 +1,58 @@
-// portado de legacy/elements/physics/gpu/wgsl/math/lcp.wgsl.ts
-// ── Núcleo LCP/PGS ────────────────────────────────────────────────────────────
+// O contato do solver de corpos rígidos (spec 004; spec 046, R10): a restrição de não penetração "mole" por subpasso,
+// o atrito no cone de Coulomb e a matemática comum de um ponto de contato. Requer `constants` e o struct
+// `RBSimParams`.
 
-/// Bias escalar b_k do constraint LCP.
-/// gap: profundidade de penetração (< 0 = penetração, pois depth_eff = -depth)
-/// v_rel_n: velocidade relativa escalar na normal (J·v)
-/// restitution: coeficiente de restituição do par
-/// params: RBSimParams (lê baumgarte_beta, penetration_slop, push_limit, restitution_threshold, gravity.w como dt)
-fn lcp_bias(gap: f32, v_rel_n: f32, restitution: f32, params: RBSimParams) -> f32 {
-    let dt        = params.gravity.w;
-    let beta      = params.baumgarte_beta;
-    let slop      = params.penetration_slop;
-    let gap_eff   = min(gap + slop, 0.0);
-    // O teto da velocidade que desfaz a penetração: formas muito sobrepostas se afastam, não são lançadas.
-    let baumgarte = max(beta * gap_eff / dt, -params.push_limit);
-    let rest_term = select(0.0, restitution * v_rel_n,
-                           v_rel_n < -params.restitution_threshold);
-    return baumgarte + rest_term;
+// ── A restrição mole (Catto, "Solver2D: Soft Step", 2024) ───────────────────────────────────────────────────────────
+// A penetração é desfeita por uma mola amortecida de frequência `contact_hertz` e amortecimento `contact_damping`,
+// integrada de forma implícita no subpasso `h`: a velocidade pedida é `bias_rate · s` (s: a separação, negativa com
+// penetração), e o impulso é escalado para que a mola não devolva mais energia do que recebeu. Três coeficientes:
+// `x` a taxa do viés (1/s), `y` a escala da massa, `z` a escala do impulso acumulado.
+fn lcp_softness(hertz: f32, damping: f32, h: f32) -> vec3f {
+    if (hertz <= 0.0) { return vec3f(0.0, 1.0, 0.0); }
+    let omega = TAU * hertz;
+    let a1 = 2.0 * damping + h * omega;
+    let a2 = h * omega * a1;
+    let a3 = 1.0 / (1.0 + a2);
+    return vec3f(omega / a1, a2 * a3, a3);
 }
 
-/// Um passo PGS para constraint de contato unilateral (normal).
-/// j_v: velocidade relativa projetada na normal (J·v, escalar)
-/// bias: bias calculado por lcp_bias
-/// a_kk: diagonal de Delassus para este contato
-/// lambda_acc: impulso normal acumulado do frame/iteração anterior
-/// Retorna vec2f(delta_lambda, novo_lambda_acumulado).
-fn lcp_pgs_step(j_v: f32, bias: f32, a_kk: f32, lambda_acc: f32) -> vec2f {
-    let delta = -(j_v + bias) / max(a_kk, 1e-10);
-    let new_l = max(lambda_acc + delta, 0.0);   // projeção Signorini: λ ≥ 0
-    return vec2f(new_l - lambda_acc, new_l);
+/// Um passo do contato normal. `separation`: a folga atual do ponto (negativa com penetração); `v_n`: a velocidade
+/// relativa na normal; `mass`: a massa efetiva (1 / a diagonal); `lambda`: o impulso acumulado; `biased`: com a
+/// correção de penetração (falso no relaxamento). Devolve (o incremento, o novo acumulado).
+/// Com folga, o viés `s / h` deixa as formas se aproximarem só até se tocarem (o contato previsto). Com penetração
+/// além de `penetration_slop`, a mola amortecida, com a velocidade de saída limitada a `push_limit`.
+fn lcp_normal_step(separation: f32, v_n: f32, mass: f32, lambda: f32, biased: bool, params: RBSimParams) -> vec2f {
+    let h = params.gravity.w;
+    var bias = 0.0;
+    var mass_scale = 1.0;
+    var impulse_scale = 0.0;
+    if (separation > 0.0) {
+        bias = separation / h;
+    } else if (biased) {
+        // A frequência do contato não passa de um quarto da taxa dos subpassos (a mola ficaria mais dura que o passo).
+        let soft = lcp_softness(min(params.contact_hertz, 0.25 / h), params.contact_damping, h);
+        bias = max(soft.x * min(separation + params.penetration_slop, 0.0), -params.push_limit);
+        mass_scale = soft.y;
+        impulse_scale = soft.z;
+    }
+    let delta = -mass * mass_scale * (v_n + bias) - impulse_scale * lambda;
+    let next = max(lambda + delta, 0.0);   // Signorini: o contato só empurra
+    return vec2f(next - lambda, next);
 }
 
-/// Um passo PGS para constraint de atrito (cone de Coulomb isotrópico).
-/// j_v_t:    velocidade relativa tangencial (vec2f, J_t · v)
-/// a_kk_t:   Delassus tangencial por eixo (vec2f — t1, t2 podem diferir com I_x≠I_y≠I_z)
-/// lambda_t_acc: acumulador tangencial (vec2f)
-/// lambda_n: impulso normal acumulado (para limite do cone)
-/// mu:       coeficiente de atrito combinado
-/// Retorna vec4f(delta_lambda_t.xy, novo_lambda_t_acc.xy)
-fn lcp_pgs_step_friction(j_v_t: vec2f, a_kk_t: vec2f, lambda_t_acc: vec2f,
-                          lambda_n: f32, mu: f32) -> vec4f {
-    let safe_a    = max(a_kk_t, vec2f(1e-10));
-    let delta     = -(j_v_t) / safe_a;
-    let new_raw   = lambda_t_acc + delta;
+/// Um passo do atrito (cone de Coulomb isotrópico). `v_t`: a velocidade relativa nas duas tangentes; `mass_t`: a massa
+/// efetiva em cada uma; `lambda_t`: o acumulado; `lambda_n`: o impulso normal acumulado; `mu`: o atrito do par.
+/// Devolve (o incremento xy, o novo acumulado xy).
+fn lcp_friction_step(v_t: vec2f, mass_t: vec2f, lambda_t: vec2f, lambda_n: f32, mu: f32) -> vec4f {
+    let raw = lambda_t - mass_t * v_t;
     // Projeção no disco de Coulomb: |λₜ| ≤ μ · λₙ
-    let max_t     = mu * max(lambda_n, 0.0);
-    let len       = length(new_raw);
-    let new_clamped = select(new_raw, new_raw * (max_t / max(len, 1e-10)), len > max_t);
-    return vec4f(new_clamped - lambda_t_acc, new_clamped);
+    let limit = mu * max(lambda_n, 0.0);
+    let len = length(raw);
+    let next = select(raw, raw * (limit / max(len, 1e-10)), len > limit);
+    return vec4f(next - lambda_t, next);
 }
 
 // ── Matemática de contato ────────────────────────────────────────────────────
-
-// ── contact_math.wgsl ────────────────────────────────────────────────────────
-// Matemática pura de contato — sem dependência de structs de buffer.
-// Reusável entre pipelines SI, XPBD e LCP.
 
 /// Retorna vetor tangente ortogonal a n, numericamente estável (Frisvad 1/√3).
 /// O threshold 1/√3 garante norma pré-normalização ≥ √(2/3) ≈ 0.816 em ambos os ramos.
@@ -64,32 +63,13 @@ fn tangent_orthogonal(n: vec3f) -> vec3f {
     return normalize(vec3f(0.0f, n.z, -n.y));
 }
 
-/// Calcula delta_lambda unificado para XPBD (alpha > 0) e LCP/PGS (alpha = 0).
-///
-/// Chamador passa:
-///   XPBD:  numerator = -C           (violação posicional, metros)
-///   LCP:   numerator = -(j_v + bias) (velocidade relativa + bias de Baumgarte, pré-somados)
-///
-/// Retorna delta_lambda sem projeção Signorini — responsabilidade do chamador.
-/// Guard max(denom, 1e-10) preserva comportamento do LCP (não usar 1e-12).
-fn delta_lambda_compliance(numerator: f32, eff_mass: f32, alpha: f32, h: f32) -> f32 {
-    let denom = eff_mass + alpha / (h * h);
-    return numerator / max(denom, 1e-10f);
-}
-
-// ── Impulso ──────────────────────────────────────────────────────────────────
-
-// ── Impulso de contato ────────────────────────────────────────────────────────
-
 // Velocidade no ponto de contato: v_cm + ω × r
-// Replica ContactImpulseKernel.vcpX/Y/Z.
 fn contact_point_velocity(v_cm: vec3f, omega: vec3f, r: vec3f) -> vec3f {
     return v_cm + cross(omega, r);
 }
 
 // Correção giroscópica: Δω = -I⁻¹ · (ω × (I·ω)) · dt
-// Replica GyroscopicStage / ContactImpulseKernel.gyroscopic().
-// I — tensor de inércia diagonal (não invertido) no espaço local do corpo.
+// I — tensor de inércia diagonal (não invertido) nos eixos principais do corpo.
 fn gyroscopic_correction(omega: vec3f, I: vec3f, dt: f32) -> vec3f {
     let Iw     = I * omega;
     let torque = cross(omega, Iw);
@@ -97,14 +77,7 @@ fn gyroscopic_correction(omega: vec3f, I: vec3f, dt: f32) -> vec3f {
     return omega - (torque / I_safe) * dt;
 }
 
-// Clamp de Coulomb: |λT| ≤ μ · |λN|
-// Replica ContactImpulseKernel.clampCoulombScalar().
-fn coulomb_clamp(jT: f32, jN: f32, mu: f32) -> f32 {
-    return min(jT, mu * abs(jN));
-}
-
 // Coeficiente de atrito combinado: √(μA·μB) se ambos > 0, max caso contrário.
-// Replica ContactImpulseKernel.combineMu().
 fn combine_mu(mu_a: f32, mu_b: f32) -> f32 {
     if (mu_a > 0.0 && mu_b > 0.0) { return sqrt(mu_a * mu_b); }
     return max(mu_a, mu_b);

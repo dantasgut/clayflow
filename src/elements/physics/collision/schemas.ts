@@ -170,7 +170,7 @@ export const CollisionExtraShapeSchema = new StructSchema('CollisionExtraShape',
  * O registro de contato da fase estreita (spec 046, R7): só geometria. O ponto (na superfície de B, no referencial do
  * bloco do corpo A), a profundidade (positiva com penetração), a normal (de B para A), a feição (estável enquanto o
  * contato existe), as duas formas (índices da tabela de formas; `NONE` em A no contato de um ponto), os dois corpos
- * (`NONE`: parado), quantos contatos o par tem e a chave do par. O que é do solve (os impulsos, as diagonais, a
+ * (`NONE`: parado), quantos contatos o par tem, a chave do par e o começo do bloco do par na lista. O que é do solve (os impulsos, as diagonais, a
  * restituição, o peso) fica numa linha do solver, no mesmo índice.
  */
 export const CollisionContactSchema = new StructSchema('CollisionContact', {
@@ -184,6 +184,7 @@ export const CollisionContactSchema = new StructSchema('CollisionContact', {
     body_b: FieldType.u32,
     count: FieldType.u32,
     key: FieldType.u32,
-    _pad0: FieldType.u32,
+    /** O primeiro contato do bloco do par (os contatos de um par ficam seguidos na lista). */
+    first: FieldType.u32,
     _pad1: FieldType.u32,
 });

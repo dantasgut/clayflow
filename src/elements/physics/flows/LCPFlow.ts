@@ -72,15 +72,18 @@ import {
 import { GravityField } from '../forcefields/GravityField';
 import { RBSimParamsSchema } from '../schemas/simParams';
 import {
-    RBBodyCorrectionSchema,
+    RB_COLORS,
+    RB_COLOR_SLOTS,
     RBBodyDeltaSchema,
+    RBColorArgsSchema,
     RBContactSchema,
     RBWarmEntrySchema,
 } from '../schemas/simState';
 import {
     lcpResources as R,
     rbBuildLcp,
-    rbContactAccumulate,
+    rbColor,
+    rbIsland,
     rbLcpCommit,
     rbPredict,
     rbJointPairs,
@@ -109,6 +112,26 @@ const BROADPHASE_SKIN = 1e-3;
  * substep (formas muito sobrepostas se afastam, não são lançadas).
  */
 const CONTACT_PUSH_LIMIT = 3;
+/**
+ * A mola que desfaz a penetração (a restrição mole, spec 046, R10): a frequência (Hz; o solver a limita a um quarto da
+ * taxa dos subpassos) e a razão de amortecimento.
+ */
+const CONTACT_HERTZ = 120;
+/** A penetração que o contato tolera sem empurrar (m). */
+const CONTACT_SLOP = 0;
+/** As entradas dos argumentos do despacho indireto: os pares da cor de sobra e todos os contatos do passo. */
+const SPARE_PAIRS = RBColorArgsSchema.offsetOf(`color${RB_COLORS}`);
+const ALL_CONTACTS = RBColorArgsSchema.offsetOf('all');
+/** Regiões de parâmetros de um subpasso: a dele e uma por cor do solve. */
+const SUBSTEP_REGIONS = 1 + RB_COLORS;
+/**
+ * Rodadas da coloração dos pares por passo (spec 046, R11): cada rodada dá cor a no máximo um par por corpo; o que
+ * sobra vai para a cor de sobra.
+ */
+const COLOR_ROUNDS = 16;
+/** Rodadas do rótulo das ilhas por passo (spec 046, R12): cada uma liga os pares e encurta as cadeias à metade. */
+const ISLAND_ROUNDS = 12;
+const CONTACT_DAMPING = 10;
 /** Passos de física entre duas leituras do contador de excedente de contatos (diagnóstico, sem bloquear). */
 const OVERFLOW_CHECK_FRAMES = 60;
 /**
@@ -143,8 +166,10 @@ type Sources = Map<BindingKey, BindingSource>;
 export interface LCPFlowOptions {
     /** Substeps de detecção + solve por passo de física (padrão 4). O passo vem do `Time` da cena. */
     readonly substeps?: number;
-    /** Iterações do solve (Jacobi com divisão de massa) por substep (padrão 8). */
+    /** Iterações do solve dos contatos por substep (pela ordem das cores), com a correção de penetração (padrão 1). */
     readonly solveIters?: number;
+    /** Iterações de relaxamento por substep (sem a correção de penetração, depois de a posição andar; padrão 1). */
+    readonly relaxIters?: number;
     /**
      * Contatos por corpo na capacidade da lista compactada (padrão 32; uma caixa apoiada gera um contato por canto).
      * Capacidade = `min(corpos × colliders × 8, corpos × maxContactsPerBody, limite de binding do device / 96)`;
@@ -264,25 +289,29 @@ interface FrameWork {
 type LcpState = 'running' | 'reading';
 
 /**
- * LCPFlow — solver de RigidBody via LCP (Linear Complementarity Problem) com 4 fases canônicas: DetectContacts →
- * AssembleA → SolvePGS×K → Apply. O quadro executa `time.steps` passos de `time.stepDt`; cada passo faz predict,
- * `substeps` iterações de detecção + solve e commit, cada iteração com a sua região de parâmetros
- * (`PerStepUniforms`, offset dinâmico). Etapas:
+ * LCPFlow — o solver de corpos rígidos. O quadro executa `time.steps` passos de `time.stepDt`; cada passo procura os
+ * contatos uma vez e os resolve em `substeps` subpassos, cada trecho com a sua região de parâmetros (`PerStepUniforms`,
+ * offset dinâmico). Etapas de um passo:
  *
- *   1. `rb_predict`        — integra gravidade + damping em `pos_pred`/`rot_pred`/`vel`
- *   2. fase estreita       — um programa por classe de par de formas, mais o plano e a superfície (spec 046, R6):
- *                            o registro de contato, só geometria
- *   3. `rb_build_lcp`      — preenche bias `b_vec` + diagonais Delassus por contato (massas divididas)
- *   4. `rb_solve_lcp`      — warm start + K iterações Jacobi com divisão de massa, paralelas por contato e por
- *                            corpo (research R19)
- *   5. `rb_contact_accumulate` + `rb_lcp_commit` — correção posicional por corpo; velocidades e pose
+ *   1. a pose do começo do passo; a tabela de formas e os pares candidatos (a fase larga, spec 046)
+ *   2. a fase estreita    — um programa por classe de par de formas, mais o plano e a superfície (spec 046, R6):
+ *                           o registro de contato, só geometria, em blocos por par
+ *   3. a ordem por cores  — os pares coloridos na GPU (dois pares da mesma cor nunca tocam o mesmo corpo) e a lista
+ *                           deles por cor (`rb_color.wgsl`, R11)
+ *   4. `rb_build_lcp`     — a linha do solve de cada contato: os pontos presos aos corpos, as massas efetivas, o atrito
+ *                           do par no centro do contato e a partida a quente do passo anterior
+ *   5. a cada subpasso    — a velocidade (gravidade, campos, amortecimento), as molas e as juntas, a partida a quente,
+ *                           os contatos cor a cor com a correção de penetração mole (R10), a posição, e os contatos de
+ *                           novo sem a correção (o relaxamento)
+ *   6. ao fim             — a restituição, a gravação da partida a quente, as ilhas (o sono da ilha inteira, R12) e o
+ *                           fechamento (`rb_lcp_commit`)
  *
- * Modelo de slots: o pool de corpos, o `Time`, o `GravityField` (opcional), os pools de collider e a cena de
- * colisão (`CollisionScene`, spec 046: os mapas de dono, as contagens e a lista dos grandes). O espaço de trabalho — parâmetros por iteração, lista de contatos e tabela de warm start (pela capacidade),
- * buffers por corpo, listas de pares por classe — é do Resource de trabalho
- * (`LCPWork`, spec 039): redimensionado e religado em transições (`framePrepare`, pools realocados, colliders), nunca no
- * `dispatch`. Os proxies da broadphase (caixas seguidas das esferas, de dois pools de collider) ficam no trabalho pela
- * capacidade: não são de um pool só, então não cabem como descritor de uma entidade.
+ * Modelo de slots: o pool de corpos, o `Time`, o `GravityField` (opcional), os pools de collider e a cena de colisão
+ * (`CollisionScene`, spec 046: o índice das formas, que o solver grava a cada passo). O espaço de trabalho — os
+ * parâmetros por região, a lista de contatos e as linhas do solve, a tabela de partida a quente, os buffers por corpo
+ * (as somas do solve, as marcas de cor, as ilhas), as listas de pares por classe e por cor — é do Resource de trabalho
+ * (`LCPWork`, spec 039): redimensionado e religado em transições (`framePrepare`, pools realocados, colliders), nunca
+ * no `dispatch`.
  *
  * Ao fim do quadro, `rb_publish_pose` copia na GPU a pose (posição e rotação normalizada) de cada corpo para o
  * `Transform` da entidade (registro `RigidPose` mantido pela C2; o `Transform` é de posse da GPU), e o estágio de
@@ -313,6 +342,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private seenCollision = -1;
     private readonly substeps: number;
     private readonly solveIters: number;
+    private readonly relaxIters: number;
     private readonly maxContactsPerBody: number;
     private readonly maxPairsPerBody: number;
     /** A montagem do índice das formas a cada passo: a tabela e, com muitas formas, a grade (spec 046). */
@@ -337,6 +367,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     /** O offset dinâmico dos parâmetros da montagem (uma região). */
     private indexParams: number[] = [0];
     private pairCapacity = 0;
+    /** O quanto a gravidade aproxima duas formas num passo (|g| · dt²), somado à folga da margem dos pares. */
+    private gravityReach = 0;
     /** Entradas da tabela dos pares que não colidem (potência de 2) e se ela tem pares gravados. */
     private exemptEntries = EXEMPT_ENTRIES_MIN;
     private exemptFilled = false;
@@ -384,8 +416,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         this.core = ctx.core;
         this.world = ctx.world;
         this.bodiesPoolKey = ctx.bodyType ?? LCPSchema.name;
-        this.substeps = Math.max(1, options.substeps ?? 4);
-        this.solveIters = Math.max(1, options.solveIters ?? 8);
+        this.substeps = Math.max(1, options.substeps ?? 8);
+        this.solveIters = Math.max(1, options.solveIters ?? 1);
+        this.relaxIters = Math.max(0, options.relaxIters ?? 1);
         this.maxContactsPerBody = Math.max(
             1,
             options.maxContactsPerBody ?? DEFAULT_MAX_CONTACTS_PER_BODY,
@@ -405,7 +438,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             id: 'lcp_sim_params',
             schema: RBSimParamsSchema,
         });
-        this.params.reserve(this.substeps + 1);
+        this.params.reserve(1 + this.substeps * SUBSTEP_REGIONS);
         this.ensureContacts(1, 1);
         this.ensureBodyBuffers(1);
         this.ensurePairs(1);
@@ -427,7 +460,25 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             compute('lcp_solve_contacts', rbSolveLcp, 'rb_solve_contacts_main'),
             compute('lcp_apply_delta', rbSolveLcp, 'rb_apply_body_delta_main'),
             compute('lcp_warm_store', rbSolveLcp, 'rb_warm_store_main'),
-            compute('lcp_accumulate', rbContactAccumulate, 'rb_contact_accumulate_main'),
+            compute('lcp_relax_contacts', rbSolveLcp, 'rb_relax_contacts_main'),
+            compute('lcp_solve_color', rbSolveLcp, 'rb_solve_color_main'),
+            compute('lcp_relax_color', rbSolveLcp, 'rb_relax_color_main'),
+            // A ordem por cores (spec 046, R11): a coloração dos pares e a lista deles por cor, a cada passo.
+            // As ilhas (spec 046, R12): o rótulo dos corpos ligados por contato e o sono da ilha inteira.
+            compute('lcp_island_begin', rbIsland, 'rb_island_begin_main'),
+            compute('lcp_island_link', rbIsland, 'rb_island_link_main'),
+            compute('lcp_island_jump', rbIsland, 'rb_island_jump_main'),
+            compute('lcp_island_copy', rbIsland, 'rb_island_copy_main'),
+            compute('lcp_island_mark', rbIsland, 'rb_island_mark_main'),
+            compute('lcp_contact_args', rbColor, 'rb_contact_args_main'),
+            compute('lcp_color_begin', rbColor, 'rb_color_begin_main'),
+            compute('lcp_color_claim', rbColor, 'rb_color_claim_main'),
+            compute('lcp_color_resolve', rbColor, 'rb_color_resolve_main'),
+            compute('lcp_color_count', rbColor, 'rb_color_count_main'),
+            compute('lcp_color_ranges', rbColor, 'rb_color_ranges_main'),
+            compute('lcp_color_scatter', rbColor, 'rb_color_scatter_main'),
+            compute('lcp_restitution', rbSolveLcp, 'rb_restitution_main'),
+            compute('lcp_position', rbPredict, 'rb_integrate_position_main'),
             compute('lcp_commit', rbLcpCommit, 'rb_lcp_commit_main'),
             // A fase larga das formas (spec 046): a tabela a cada passo e os pares a cada substep.
             COLLISION_INDEX_BEGIN,
@@ -586,21 +637,34 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 schema: CollisionPairArgsSchema,
                 upload: 'never',
             },
+            // A ordem por cores: o estado das cores e os argumentos do despacho de cada uma.
+            wordBuffer('lcp_color_state', 3 * RB_COLOR_SLOTS * 4),
+            {
+                id: 'lcp_color_args',
+                role: 'indirect',
+                schema: RBColorArgsSchema,
+                upload: 'never',
+            },
         ];
         if (this.contactsCapacity > 0)
             out.push(
                 typed('lcp_contacts', CollisionContactSchema, this.contactsCapacity),
                 typed('lcp_rows', RBContactSchema, this.contactsCapacity),
-                wordBuffer('lcp_bvec', Math.max(16, this.contactsCapacity * 4)),
+                wordBuffer('lcp_color_order', this.contactsCapacity * 4),
                 typed('lcp_warm', RBWarmEntrySchema, 2 * this.warmCapacity),
             );
         // A tabela dos pares de corpos que não colidem: duas palavras por entrada.
         out.push(wordBuffer('lcp_exempt', this.exemptEntries * 8));
         if (this.bodyCapacity > 0)
             out.push(
-                typed('lcp_body_contact', RBBodyCorrectionSchema, this.bodyCapacity),
                 typed('lcp_body_delta', RBBodyDeltaSchema, this.bodyCapacity),
                 wordBuffer('lcp_body_split', this.bodyCapacity * 4),
+                wordBuffer('lcp_body_colors', this.bodyCapacity * 4),
+                wordBuffer('lcp_body_claim', this.bodyCapacity * 4),
+                wordBuffer('lcp_body_overflow', this.bodyCapacity * 4),
+                wordBuffer('lcp_island_label', this.bodyCapacity * 4),
+                wordBuffer('lcp_island_awake', this.bodyCapacity * 4),
+                wordBuffer('lcp_island_before', this.bodyCapacity * 4),
             );
         if (this.pairCapacity > 0)
             out.push(
@@ -638,21 +702,39 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private get rows(): StorageBufferSpec {
         return this.own('lcp_rows');
     }
-    private get bVec(): StorageBufferSpec {
-        return this.own('lcp_bvec');
-    }
     /** Tabela de warm start por par (duas regiões, pela paridade do carimbo). */
     private get warm(): StorageBufferSpec {
         return this.own('lcp_warm');
-    }
-    private get bodyCorrection(): StorageBufferSpec {
-        return this.own('lcp_body_contact');
     }
     private get bodyDelta(): StorageBufferSpec {
         return this.own('lcp_body_delta');
     }
     private get bodySplit(): StorageBufferSpec {
         return this.own('lcp_body_split');
+    }
+    private get bodyColors(): StorageBufferSpec {
+        return this.own('lcp_body_colors');
+    }
+    private get bodyClaim(): StorageBufferSpec {
+        return this.own('lcp_body_claim');
+    }
+    private get bodyOverflow(): StorageBufferSpec {
+        return this.own('lcp_body_overflow');
+    }
+    private get islandLabel(): StorageBufferSpec {
+        return this.own('lcp_island_label');
+    }
+    private get islandAwake(): StorageBufferSpec {
+        return this.own('lcp_island_awake');
+    }
+    private get colorState(): StorageBufferSpec {
+        return this.own('lcp_color_state');
+    }
+    private get colorOrder(): StorageBufferSpec {
+        return this.own('lcp_color_order');
+    }
+    private get colorArgs(): IndirectBufferSpec {
+        return this.own('lcp_color_args');
     }
     private get exempt(): StorageBufferSpec {
         return this.own('lcp_exempt');
@@ -673,12 +755,19 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             [P.counts, this.pairCounts],
             [P.countsRead, this.pairCounts],
             [P.args, { kind: 'buffer', buffer: this.npArgs }],
+            [R.colorState, this.colorState],
+            [R.colorStateRead, this.colorState],
+            [R.colorArgs, { kind: 'buffer', buffer: this.colorArgs }],
         ]);
     }
 
     contactBuffers(): {
         /** Contatos do último substep (`CollisionContact`: só geometria), ou `null` antes da primeira alocação. */
         readonly contacts: StorageBufferSpec | null;
+        /** As linhas do solve dos mesmos contatos (`RBContact`), ou `null` antes da primeira alocação. */
+        readonly rows: StorageBufferSpec | null;
+        /** Bytes por linha do solve. */
+        readonly rowBytes: number;
         /** Contador de contatos reservados (`AtomicAllocCounter`). */
         readonly counter: StorageBufferSpec;
         /** Contatos que cabem no buffer. */
@@ -699,6 +788,11 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 (this.resources.bufferOf(this.lcpWork.work, 'lcp_contacts') as
                     | StorageBufferSpec
                     | undefined) ?? null,
+            rows:
+                (this.resources.bufferOf(this.lcpWork.work, 'lcp_rows') as
+                    | StorageBufferSpec
+                    | undefined) ?? null,
+            rowBytes: RBContactSchema.stride,
             counter: this.counter,
             capacity: this.contactsCapacity,
             recordBytes: CollisionContactSchema.stride,
@@ -734,10 +828,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     dispatch(frame: Frame, bound: BoundFlow<LCPSlots>): void {
         const work = this.work;
         if (work === null || this.steps === 0 || work.bodyCount === 0) return;
-        // O carimbo do primeiro substep do quadro, como o kernel o tira do relógio (`rb_contact_stamp`).
+        // O carimbo do primeiro passo do quadro, como o kernel o tira do relógio (`rb_step_stamp`).
         const firstStep = (bound.slots.time.resource as Time).data.stepCount;
         const { bodyCount, totalCol } = work;
-        const perStep = this.substeps + 1;
+        const perStep = 1 + this.substeps * SUBSTEP_REGIONS;
         const predict = bound.compute('lcp_predict');
         const gravity = bound.compute('lcp_gravity');
         const build = bound.compute('lcp_build');
@@ -745,7 +839,23 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const solveContacts = bound.compute('lcp_solve_contacts');
         const applyDelta = bound.compute('lcp_apply_delta');
         const warmStore = bound.compute('lcp_warm_store');
-        const accumulate = bound.compute('lcp_accumulate');
+        const relaxContacts = bound.compute('lcp_relax_contacts');
+        const restitution = bound.compute('lcp_restitution');
+        const position = bound.compute('lcp_position');
+        const solveColor = bound.compute('lcp_solve_color');
+        const relaxColor = bound.compute('lcp_relax_color');
+        const islandBegin = bound.compute('lcp_island_begin');
+        const islandLink = bound.compute('lcp_island_link');
+        const islandJump = bound.compute('lcp_island_jump');
+        const islandCopy = bound.compute('lcp_island_copy');
+        const islandMark = bound.compute('lcp_island_mark');
+        const contactArgs = bound.compute('lcp_contact_args');
+        const colorBegin = bound.compute('lcp_color_begin');
+        const colorClaim = bound.compute('lcp_color_claim');
+        const colorResolve = bound.compute('lcp_color_resolve');
+        const colorCount = bound.compute('lcp_color_count');
+        const colorRanges = bound.compute('lcp_color_ranges');
+        const colorScatter = bound.compute('lcp_color_scatter');
         const commit = bound.compute('lcp_commit');
         const run = (
             label: string,
@@ -776,14 +886,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         };
         const springs = linked(SPRINGS.id, bound.slots.springs?.count ?? 0);
         const joints = linked(JOINTS.id, bound.slots.joints?.count ?? 0);
-        const link = (label: string, p: PreparedCompute | undefined, offset: number[]): void => {
-            if (p === undefined) return;
-            frame.compute(label, (pass) => {
-                pass.bind.setPipeline(p.spec);
-                p.bindTo(pass.bind, { draw: offset });
-                pass.dispatch.workgroups(1);
-            });
-        };
         const { finite, planes, surfaces, shapes } = work;
         const tableBegin = bound.compute(COLLISION_INDEX_BEGIN.id);
         const table = bound.compute(COLLISION_TABLE.id);
@@ -872,27 +974,19 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     });
                 }
             }
-            // Substeps: gravidade (g · dtSub), detecção de contato e solve — predict e commit ficam fora.
-            for (let k = 0; k < this.substeps; k++) {
-                const subOffset = [this.params.offset(step * perStep + 1 + k)];
-                run('LCPFlow.gravity', gravity, subOffset, bodyCount);
-                // As molas e as juntas (P4), uma a uma numa invocação cada: a força das molas e a restrição das juntas
-                // entram na velocidade antes dos contatos do substep.
-                link('LCPFlow.springs', springs, subOffset);
-                link('LCPFlow.joints', joints, subOffset);
-                if (totalCol === 0) continue;
-                // Lista compactada, contatos por corpo e somas do solve recomeçam a cada substep; a região da
-                // tabela de warm start que este substep grava é zerada (no fluxo de comandos).
-                const stamp = (Math.imul(firstStep + step, this.substeps) + k + 1) >>> 0;
+            // Os contatos do passo: a lista, os contatos por corpo e a região da tabela de partida a quente que este
+            // passo grava recomeçam (no fluxo de comandos); os pares e a fase estreita rodam uma vez, na pose do começo.
+            const contacts = totalCol > 0;
+            if (contacts) {
+                const stamp = (firstStep + step) >>> 0;
                 frame.clear(this.counter);
                 frame.clear(this.bodySplit);
                 frame.clear(this.bodyDelta);
                 frame.clear(this.warm, (stamp & 1) * warmRegionBytes, warmRegionBytes);
-                // Pares candidatos com a velocidade deste substep (a mesma com que a fase estreita prevê o contato).
                 if (finite > 0) {
                     frame.clear(this.pairCounts);
                     frame.compute('LCPFlow.pairs', (pass) => {
-                        // A maior margem de movimento do subpasso, antes dos pares por qualquer estrutura.
+                        // A maior margem de movimento do passo, antes dos pares por qualquer estrutura.
                         pass.bind.setPipeline(pairMargin.spec);
                         pairMargin.bindTo(pass.bind);
                         pass.dispatch.invocations(shapes, WORKGROUP_SIZE.value);
@@ -905,8 +999,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                         pass.dispatch.workgroups(1);
                     });
                 }
-                // Fase 1 — DetectContacts: os planos e as superfícies contra toda forma; os pares, pela lista da classe
-                // (despacho indireto).
+                // Os planos e as superfícies contra toda forma; os pares, pela lista da classe (despacho indireto).
                 if (planes > 0) narrow('LCPFlow.narrow.plane', narrowPlane, shapes * planes);
                 if (finite > 0)
                     frame.compute('LCPFlow.narrow', (pass) => {
@@ -920,22 +1013,153 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     });
                 if (surfaces > 0)
                     narrow('LCPFlow.narrow.surface', narrowSdf, (shapes - surfaces) * surfaces);
-                // Fase 2 — AssembleA
-                run('LCPFlow.buildLcp', build, subOffset, this.contactsCapacity);
-                // Fase 3 — warm start + K iterações Jacobi (contatos em paralelo, depois corpos em paralelo)
-                run('LCPFlow.warmApply', warmApply, subOffset, this.contactsCapacity);
-                run('LCPFlow.applyDelta', applyDelta, subOffset, bodyCount);
-                for (let it = 0; it < this.solveIters; it++) {
-                    run('LCPFlow.solveContacts', solveContacts, subOffset, this.contactsCapacity);
-                    run('LCPFlow.applyDelta', applyDelta, subOffset, bodyCount);
+                // A ordem por cores: os pares coloridos por rodadas, contados e postos na lista da cor de cada um.
+                frame.clear(this.bodyColors);
+                frame.clear(this.bodyOverflow);
+                frame.clear(this.colorState);
+                frame.compute('LCPFlow.colorBegin', (pass) => {
+                    // Os argumentos do despacho que percorre os contatos do passo, e todo contato sem cor.
+                    pass.bind.setPipeline(contactArgs.spec);
+                    contactArgs.bindTo(pass.bind, { draw: stepOffset });
+                    pass.dispatch.workgroups(1);
+                    pass.bind.setPipeline(colorBegin.spec);
+                    colorBegin.bindTo(pass.bind, { draw: stepOffset });
+                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                });
+                for (let round = 0; round < COLOR_ROUNDS; round++) {
+                    frame.clear(this.bodyClaim);
+                    frame.compute('LCPFlow.colorRound', (pass) => {
+                        pass.bind.setPipeline(colorClaim.spec);
+                        colorClaim.bindTo(pass.bind, { draw: stepOffset });
+                        pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                        pass.bind.setPipeline(colorResolve.spec);
+                        colorResolve.bindTo(pass.bind, { draw: stepOffset });
+                        pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                    });
                 }
-                run('LCPFlow.warmStore', warmStore, subOffset, this.contactsCapacity);
+                frame.compute('LCPFlow.colorOrder', (pass) => {
+                    pass.bind.setPipeline(colorCount.spec);
+                    colorCount.bindTo(pass.bind, { draw: stepOffset });
+                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                    pass.bind.setPipeline(colorRanges.spec);
+                    colorRanges.bindTo(pass.bind, { draw: stepOffset });
+                    pass.dispatch.workgroups(1);
+                    pass.bind.setPipeline(colorScatter.spec);
+                    colorScatter.bindTo(pass.bind, { draw: stepOffset });
+                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                    // As linhas do solve: os pontos presos aos corpos, as massas e a partida a quente do passo
+                    // anterior.
+                    pass.marker('LCPFlow.buildLcp');
+                    pass.bind.setPipeline(build.spec);
+                    build.bindTo(pass.bind, { draw: stepOffset });
+                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                });
             }
-            // Correção posicional por corpo a partir dos contatos do último substep.
-            frame.clear(this.bodyCorrection);
-            if (totalCol > 0)
-                run('LCPFlow.accumulate', accumulate, stepOffset, this.contactsCapacity);
-            // Commit 1× por passo: pos += vel·stepDt + correção posicional.
+            // Os subpassos: a velocidade (gravidade, campos, amortecimento), as molas e as juntas, os contatos com a
+            // correção de penetração, a posição, e os contatos de novo sem a correção (o relaxamento).
+            for (let k = 0; k < this.substeps; k++) {
+                const subRegion = step * perStep + 1 + k * SUBSTEP_REGIONS;
+                const subOffset = [this.params.offset(subRegion)];
+                frame.compute('LCPFlow.substep', (pass) => {
+                    const each = (p: PreparedCompute, invocations: number): void => {
+                        pass.bind.setPipeline(p.spec);
+                        p.bindTo(pass.bind, { draw: subOffset });
+                        pass.dispatch.invocations(invocations, WORKGROUP_SIZE.value);
+                    };
+                    const every = (p: PreparedCompute): void => {
+                        pass.bind.setPipeline(p.spec);
+                        p.bindTo(pass.bind, { draw: subOffset });
+                        pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                    };
+                    // Uma iteração dos contatos: as cores em ordem (cada par escreve os corpos dele), depois os pares
+                    // da cor de sobra (Jacobi: os impulsos somam e são aplicados).
+                    const sweep = (colored: PreparedCompute, spare: PreparedCompute): void => {
+                        pass.bind.setPipeline(colored.spec);
+                        for (let c = 0; c < RB_COLORS; c++) {
+                            colored.bindTo(pass.bind, {
+                                draw: [this.params.offset(subRegion + 1 + c)],
+                            });
+                            pass.dispatch.workgroupsIndirect(
+                                this.colorArgs,
+                                RBColorArgsSchema.offsetOf(`color${c}`),
+                            );
+                        }
+                        pass.bind.setPipeline(spare.spec);
+                        spare.bindTo(pass.bind, { draw: subOffset });
+                        pass.dispatch.workgroupsIndirect(this.colorArgs, SPARE_PAIRS);
+                        each(applyDelta, bodyCount);
+                    };
+                    pass.marker('LCPFlow.gravity');
+                    each(gravity, bodyCount);
+                    // As molas e as juntas (P4), uma a uma numa invocação cada: a força das molas e a restrição das
+                    // juntas entram na velocidade antes dos contatos do substep.
+                    for (const [label, linked] of [
+                        ['LCPFlow.springs', springs],
+                        ['LCPFlow.joints', joints],
+                    ] as const) {
+                        if (linked === undefined) continue;
+                        pass.marker(label);
+                        pass.bind.setPipeline(linked.spec);
+                        linked.bindTo(pass.bind, { draw: subOffset });
+                        pass.dispatch.workgroups(1);
+                    }
+                    if (contacts) {
+                        pass.marker('LCPFlow.warmApply');
+                        every(warmApply);
+                        each(applyDelta, bodyCount);
+                        pass.marker('LCPFlow.solveContacts');
+                        for (let it = 0; it < this.solveIters; it++)
+                            sweep(solveColor, solveContacts);
+                    }
+                    pass.marker('LCPFlow.position');
+                    each(position, bodyCount);
+                    if (contacts) {
+                        pass.marker('LCPFlow.relaxContacts');
+                        for (let it = 0; it < this.relaxIters; it++)
+                            sweep(relaxColor, relaxContacts);
+                    }
+                });
+            }
+            if (contacts)
+                // A restituição e a gravação da partida a quente, ao fim do passo.
+                frame.compute('LCPFlow.restitution', (pass) => {
+                    pass.bind.setPipeline(restitution.spec);
+                    restitution.bindTo(pass.bind, { draw: stepOffset });
+                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                    pass.bind.setPipeline(applyDelta.spec);
+                    applyDelta.bindTo(pass.bind, { draw: stepOffset });
+                    pass.dispatch.invocations(bodyCount, WORKGROUP_SIZE.value);
+                    pass.marker('LCPFlow.warmStore');
+                    pass.bind.setPipeline(warmStore.spec);
+                    warmStore.bindTo(pass.bind, { draw: stepOffset });
+                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                });
+            // As ilhas: os rótulos pelos pares em contato (rodadas com orçamento) e a marca das ilhas acordadas.
+            frame.compute('LCPFlow.islands', (pass) => {
+                pass.bind.setPipeline(islandBegin.spec);
+                islandBegin.bindTo(pass.bind, { draw: stepOffset });
+                pass.dispatch.invocations(bodyCount, WORKGROUP_SIZE.value);
+                if (contacts)
+                    for (let round = 0; round < ISLAND_ROUNDS; round++) {
+                        // Cada metade da rodada lê a cópia dos rótulos feita antes dela.
+                        pass.bind.setPipeline(islandCopy.spec);
+                        islandCopy.bindTo(pass.bind, { draw: stepOffset });
+                        pass.dispatch.invocations(bodyCount, WORKGROUP_SIZE.value);
+                        pass.bind.setPipeline(islandLink.spec);
+                        islandLink.bindTo(pass.bind, { draw: stepOffset });
+                        pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                        pass.bind.setPipeline(islandCopy.spec);
+                        islandCopy.bindTo(pass.bind, { draw: stepOffset });
+                        pass.dispatch.invocations(bodyCount, WORKGROUP_SIZE.value);
+                        pass.bind.setPipeline(islandJump.spec);
+                        islandJump.bindTo(pass.bind, { draw: stepOffset });
+                        pass.dispatch.invocations(bodyCount, WORKGROUP_SIZE.value);
+                    }
+                pass.bind.setPipeline(islandMark.spec);
+                islandMark.bindTo(pass.bind, { draw: stepOffset });
+                pass.dispatch.invocations(bodyCount, WORKGROUP_SIZE.value);
+            });
+            // O fechamento do passo: o sono, a mudança de bloco e a pose que o resto do quadro lê.
             run('LCPFlow.commit', commit, stepOffset, bodyCount);
         }
         // Pose de cada corpo vivo no seu Transform, na GPU (a composição da matriz vem depois, na fase transform).
@@ -1017,17 +1241,25 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             [P.contactsRead, this.contacts],
             [R.contacts, this.rows],
             [R.contactsRead, this.rows],
-            [R.bVec, this.bVec],
-            [R.bVecRead, this.bVec],
+            [R.colorOrder, this.colorOrder],
+            [R.colorOrderRead, this.colorOrder],
             [R.warmTable, this.warm],
         ]);
     }
 
     private bodySources(): Sources {
         return new Map<BindingKey, BindingSource>([
-            [R.bodyCorrection, this.bodyCorrection],
             [R.bodyDelta, this.bodyDelta],
             [P.contactBodies, this.bodySplit],
+            [R.bodyColors, this.bodyColors],
+            [R.bodyClaim, this.bodyClaim],
+            [R.bodyOverflow, this.bodyOverflow],
+            [R.bodyOverflowRead, this.bodyOverflow],
+            [R.islandLabel, this.islandLabel],
+            [R.islandLabelRead, this.islandLabel],
+            [R.islandAwake, this.islandAwake],
+            [R.islandAwakeRead, this.islandAwake],
+            [R.islandBefore, this.own<StorageBufferSpec>('lcp_island_before')],
             [R.bodySplit, this.bodySplit],
         ]);
     }
@@ -1118,8 +1350,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const planes = scene.count(PlaneCollider.schema.name);
         const surfaces = scene.count(SurfaceCollider.schema.name);
         const totalCol = shapes;
-        // Regiões: por passo, uma para predict/commit (dt do passo) e uma por substep.
-        const perStep = this.substeps + 1;
+        // Regiões: por passo, uma do passo (dt do passo) e, por substep, a dele e uma por cor do solve.
+        const perStep = 1 + this.substeps * SUBSTEP_REGIONS;
         const regions = steps * perStep;
         if (this.params.reserve(regions)) ctx.bind(new Map([[R.params, this.params.source()]]));
         // Buffers antes dos parâmetros: a capacidade da lista e da tabela entram em cada região.
@@ -1131,20 +1363,24 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
         for (let step = 0; step < steps; step++) {
             const base = step * perStep;
-            this.writeParams(base, bodyCount, totalCol, stepDt, stepDt, accel, step, 0);
+            this.writeParams(base, bodyCount, stepDt, stepDt, accel, step, 0, 0);
+            // Em cada subpasso: a região dele e uma por cor do solve (a mesma, com a cor).
             for (let k = 0; k < this.substeps; k++)
-                this.writeParams(
-                    base + 1 + k,
-                    bodyCount,
-                    totalCol,
-                    stepDt / this.substeps,
-                    stepDt,
-                    accel,
-                    step,
-                    k + 1,
-                );
+                for (let c = 0; c < SUBSTEP_REGIONS; c++)
+                    this.writeParams(
+                        base + 1 + k * SUBSTEP_REGIONS + c,
+                        bodyCount,
+                        stepDt / this.substeps,
+                        stepDt,
+                        accel,
+                        step,
+                        k + 1,
+                        Math.max(0, c - 1),
+                    );
         }
         this.params.flush(regions);
+        this.gravityReach =
+            Math.hypot(accel[0] ?? 0, accel[1] ?? 0, accel[2] ?? 0) * stepDt * stepDt;
         this.prepareBroadphase(ctx, bodyCount, steps);
         this.work = {
             bodyCount,
@@ -1212,9 +1448,11 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         }
         const values = {
             pair_capacity: this.pairCapacity,
-            substeps: this.substeps,
+            // Os contatos são procurados uma vez por passo: a margem é a do passo inteiro, mais o quanto a gravidade
+            // aproxima as formas nele.
+            substeps: 1,
             margin_scale: BROADPHASE_MARGIN_SCALE,
-            skin: BROADPHASE_SKIN,
+            skin: BROADPHASE_SKIN + this.gravityReach,
             axis: scene.sweepAxis,
             max_contacts: this.contactsCapacity,
             predictive: 1,
@@ -1271,40 +1509,37 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
 
     /**
      * Preenche a região `region` de `RBSimParams`: `gravity.w` = dt da iteração (passo inteiro em predict/commit,
-     * `stepDt / substeps` nos substeps), `dt_frame` = `stepDt`, as capacidades, o passo e a posição dentro dele.
+     * `stepDt / substeps` nos substeps), `dt_frame` = `stepDt`, as capacidades, o passo, a posição dentro dele e a cor
+     * que a região resolve.
      */
     private writeParams(
         region: number,
         bodyCount: number,
-        totalCol: number,
         iterationDt: number,
         stepDt: number,
         accel: readonly number[],
         step: number,
         substep: number,
+        color: number,
     ): void {
         this.params.write(region, {
             gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0, iterationDt],
             body_count: bodyCount,
-            collider_count: totalCol,
             max_contacts: this.contactsCapacity,
-            solve_iters: this.solveIters,
-            dt_frame: stepDt,
-            restitution: 0.2,
-            penetration_slop: 0.005,
-            linear_damping: 0.1,
-            angular_damping: 0.1,
             substep,
-            predictive_threshold: 0.02,
+            step,
+            dt_frame: stepDt,
+            penetration_slop: CONTACT_SLOP,
+            contact_hertz: CONTACT_HERTZ,
+            contact_damping: CONTACT_DAMPING,
+            push_limit: CONTACT_PUSH_LIMIT,
             restitution_threshold: 0.5,
             sleep_lin_threshold: 0.05,
-            warm_capacity: this.warmCapacity,
-            baumgarte_beta: 0.2,
             warm_start_factor: 1.0,
-            step,
+            warm_capacity: this.warmCapacity,
             substeps: this.substeps,
             field_density: 0,
-            push_limit: CONTACT_PUSH_LIMIT,
+            color,
         });
     }
 

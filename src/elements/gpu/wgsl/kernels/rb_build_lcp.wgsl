@@ -1,20 +1,26 @@
-// A montagem do solver rígido (spec 004, R19; spec 046, R7): por contato da fase estreita (`collision_contacts`: só
-// geometria), a linha do solve no mesmo índice — os dois corpos, a folga efetiva, a restituição do par, o peso do
-// contato no par, os impulsos do subpasso anterior (partida a quente) — e as diagonais de Delassus com o viés.
+// A montagem do solver rígido (spec 004, R19; spec 046, R7 e R10): uma vez por passo, por contato da fase estreita
+// (`collision_contacts`: só geometria), a linha do solve no mesmo índice — os dois corpos; o ponto do contato preso a
+// cada um (no referencial do corpo: a separação de cada subpasso sai deles e da pose do momento); a massa efetiva na
+// normal; a velocidade de aproximação antes do solve (para a restituição); e o impulso normal do passo anterior
+// (partida a quente). E, na linha do primeiro contato do bloco de cada par, o atrito do par, resolvido num ponto só —
+// o centro dos pontos do contato — mais a torção em volta da normal (spec 046, R13): com o atrito em cada ponto, os
+// pontos de um contato de face ficam com forças tangenciais presas entre si, que alimentam um balanço que não
+// amortece.
 // Contador da lista compactada: [0] = contatos reservados na fase estreita.
-// Contatos por corpo neste substep: o solve Jacobi vê cada corpo com massa m/nᵢ (divisão de massa).
+// As massas: as dos corpos inteiros na ordem por cores; na cor de sobra, divididas pelos contatos de sobra de cada
+// corpo (o solve Jacobi vê cada corpo com massa m/nᵢ). A cor de cada contato já está na linha (`rb_color.wgsl`).
 
 // Restituição combinada do par (padrão Bullet/Box2D).
 fn rb_combine_restitution(a: f32, b: f32) -> f32 {
     return max(a, b);
 }
 
-// Impulsos do contato (par, feição) gravados pelo solver no substep anterior (a região da paridade anterior da
-// tabela — partida a quente); zero se ausentes.
+// Impulsos do contato (par, feição) gravados pelo solver no passo anterior (a região da outra paridade da tabela —
+// partida a quente); zero se ausentes.
 fn rb_warm_start_of(pair: u32, feature: u32) -> vec3f {
     let capacity = rb_params.warm_capacity;
     if (capacity == 0u) { return vec3f(0.0); }
-    let region = rb_warm_region(rb_contact_stamp() + 1u, capacity);
+    let region = rb_warm_region(rb_step_stamp() + 1u, capacity);
     let key  = rb_warm_key(pair, feature);
     let home = rb_warm_home(key, capacity);
     for (var p = 0u; p < RB_WARM_PROBES; p++) {
@@ -28,86 +34,113 @@ fn rb_warm_start_of(pair: u32, feature: u32) -> vec3f {
     return vec3f(0.0);
 }
 
+// O corpo de um lado do contato na montagem: a massa inversa e a inércia (divididas na cor de sobra), os eixos de
+// inércia e o centro no bloco do corpo A.
+struct RbBuildBody {
+    inv: f32,
+    I: vec3f,
+    frame: vec4f,
+    center: vec3f,
+    rot: vec4f,
+}
+
+fn rb_build_body(rb: u32, rb_i: u32, spare: bool) -> RbBuildBody {
+    // A massa dividida só na cor de sobra (Jacobi); na ordem por cores o par resolve sobre os corpos inteiros.
+    let split = select(1.0, f32(max(rb_body_overflow_read[rb], 1u)), spare);
+    return RbBuildBody(
+        bodies[rb].pos.w * split,
+        bodies[rb].I_inv.xyz * split,
+        rigid_inertia_frame(bodies[rb].rot, bodies[rb].inertia_axes.xyz),
+        // O contato está no bloco do corpo A (spec 044): o centro levado a ele pela diferença exata.
+        relative_point(bodies[rb].block.xyz, bodies[rb].pos.xyz, bodies[rb_i].block.xyz, vec3f(0.0)),
+        bodies[rb].rot,
+    );
+}
+
+// 1 / (a resposta do corpo a um impulso em `dir` no braço `r`): o termo dele na massa efetiva.
+fn rb_build_response(b: RbBuildBody, r: vec3f, dir: vec3f) -> f32 {
+    return b.inv + rigid_inertia_response(b.frame, b.I, cross(r, dir));
+}
+
 @compute @workgroup_size(WORKGROUP_SIZE, 1, 1)
 fn rb_build_lcp(
     @builtin(global_invocation_id) gid3: vec3u,
     @builtin(num_workgroups) nwg: vec3u,
 ) {
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
-    let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
-    let ci = gid.x;
-    // Só os contatos ativos da lista compactada deste substep.
+    let ci = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
+    // Só os contatos ativos da lista compactada deste passo.
     if (ci >= min(contact_counter[0], rb_params.max_contacts)) { return; }
 
-    // A linha do solve deste contato: os corpos, a restituição do par, o peso (o par corrige uma vez) e a partida a
-    // quente.
-    let contact  = collision_contacts[ci];
-    let rb_i     = contact.body_a;
-    let rb_j     = contact.body_b;
-    let warm     = rb_warm_start_of(contact.key, contact.feature);
+    let contact = collision_contacts[ci];
+    let rb_i = contact.body_a;
+    let rb_j = contact.body_b;
+    let n = contact.normal;
+    let has_b = rb_j != NONE && rb_j < rb_params.body_count;
+    let spare = contacts[ci].color == RB_COLOR_OVERFLOW;
+    let a = rb_build_body(rb_i, rb_i, spare);
+    var b = RbBuildBody(0.0, vec3f(0.0), vec4f(0.0, 0.0, 0.0, 1.0), vec3f(0.0), vec4f(0.0, 0.0, 0.0, 1.0));
+    if (has_b) { b = rb_build_body(rb_j, rb_i, spare); }
+
+    // O ponto do contato em cada forma: o de B é o do registro; o de A está a uma folga dele, na normal.
+    let on_b = contact.point;
+    let on_a = on_b - n * contact.depth;
+    let r_a = on_a - a.center;
+    var k_n = rb_build_response(a, r_a, n);
+    var approach = dot(contact_point_velocity(bodies[rb_i].vel.xyz, bodies[rb_i].omega.xyz, r_a), n);
     var restitution = bodies[rb_i].mat_props.x;
-    if (rb_j != NONE && rb_j < rb_params.body_count) {
+    // O ponto em B: preso ao corpo dele (parado ou não), ou fixo no mundo (a forma sem corpo).
+    var anchor_b = on_b;
+    if (has_b) {
+        let r_b = on_b - b.center;
+        k_n += rb_build_response(b, r_b, n);
+        approach -= dot(contact_point_velocity(bodies[rb_j].vel.xyz, bodies[rb_j].omega.xyz, r_b), n);
         restitution = rb_combine_restitution(restitution, bodies[rb_j].mat_props.x);
+        anchor_b = quat_rotate_vec_inv(b.rot, r_b);
     }
     contacts[ci].rb_idx      = rb_i;
     contacts[ci].rb_idx_b    = rb_j;
-    contacts[ci].lambda_n    = warm.x;
-    contacts[ci].lambda_tx   = warm.y;
-    contacts[ci].lambda_ty   = warm.z;
+    contacts[ci].lambda_n    = rb_warm_start_of(contact.key, contact.feature).x;
+    contacts[ci].mass_n      = 1.0 / max(k_n, 1e-10);
+    contacts[ci].approach    = approach;
+    contacts[ci].peak        = 0.0;
     contacts[ci].restitution = restitution;
-    contacts[ci].weight      = 1.0 / f32(max(contact.count, 1u));
-    contacts[ci].rolling     = vec3f(0.0);
+    contacts[ci].anchor_a    = quat_rotate_vec_inv(a.rot, r_a);
+    contacts[ci].anchor_b    = anchor_b;
+    if (contact.first != ci) { return; }
 
-    let split_a  = f32(max(body_split[rb_i], 1u));
-    let inv_mass = bodies[rb_i].pos.w * split_a;
-    let I_inv    = bodies[rb_i].I_inv.xyz * split_a;
-    let frame_a  = rigid_inertia_frame(bodies[rb_i].rot_pred, bodies[rb_i].inertia_axes.xyz);
-
-    // Vetor CM_i → ponto de contato (world frame)
-    let ra = contact.point - bodies[rb_i].pos_pred.xyz;
-
-    let n   = contact.normal;
-
-    // ── Diagonais de Delassus (massas divididas pelos contatos de cada corpo) ─────────────
-    // Contribuição do corpo A (sempre presente).
+    // ── O atrito do par, na linha do primeiro contato: o centro dos pontos e o raio do contato ──────────────────
+    var center = vec3f(0.0);
+    for (var k = 0u; k < contact.count; k++) { center += collision_contacts[ci + k].point; }
+    center /= f32(contact.count);
+    var radius = 0.0;
+    for (var k = 0u; k < contact.count; k++) { radius += length(collision_contacts[ci + k].point - center); }
+    radius /= f32(contact.count);
     let t1 = tangent_orthogonal(n);
     let t2 = cross(n, t1);
-    var diag_n  = inv_mass + rigid_inertia_response(frame_a, I_inv, cross(ra, n));
-    var diag_t1 = inv_mass + rigid_inertia_response(frame_a, I_inv, cross(ra, t1));
-    var diag_t2 = inv_mass + rigid_inertia_response(frame_a, I_inv, cross(ra, t2));
-
-    // ── Velocidade relativa na normal ──────────────────────────────────────
-    let v_cp_a  = contact_point_velocity(bodies[rb_i].vel.xyz, bodies[rb_i].omega.xyz, ra);
-    var v_rel_n = dot(v_cp_a, n);
-
-    // Contribuição do corpo B (apenas para contatos corpo-a-corpo).
-    // body_b == NONE → collider estático (massa infinita, contribuição zero).
-    if (rb_j != NONE && rb_j < rb_params.body_count) {
-        let split_b    = f32(max(body_split[rb_j], 1u));
-        let inv_mass_b = bodies[rb_j].pos.w * split_b;
-        let I_inv_b    = bodies[rb_j].I_inv.xyz * split_b;
-        let frame_b    = rigid_inertia_frame(bodies[rb_j].rot_pred, bodies[rb_j].inertia_axes.xyz);
-        // O contato está no bloco do corpo A (spec 044): o centro de B levado a ele pela diferença exata.
-        let rb         = contact.point
-            - relative_point(bodies[rb_j].block.xyz, bodies[rb_j].pos_pred.xyz, bodies[rb_i].block.xyz, vec3f(0.0));
-        diag_n  += inv_mass_b + rigid_inertia_response(frame_b, I_inv_b, cross(rb, n));
-        diag_t1 += inv_mass_b + rigid_inertia_response(frame_b, I_inv_b, cross(rb, t1));
-        diag_t2 += inv_mass_b + rigid_inertia_response(frame_b, I_inv_b, cross(rb, t2));
-        // Velocidade relativa: v_A - v_B ao longo da normal (bias e restituição corretos).
-        let v_cp_b = contact_point_velocity(bodies[rb_j].vel.xyz, bodies[rb_j].omega.xyz, rb);
-        v_rel_n   -= dot(v_cp_b, n);
+    let p_a = center - a.center;
+    var k_t1 = rb_build_response(a, p_a, t1);
+    var k_t2 = rb_build_response(a, p_a, t2);
+    // A torção: a resposta angular dos dois em volta da normal.
+    var k_twist = rigid_inertia_response(a.frame, a.I, n);
+    var friction = bodies[rb_i].mat_props.y;
+    var rolling = bodies[rb_i]._rb_pad.y;
+    var patch_b = center;
+    if (has_b) {
+        let p_b = center - b.center;
+        k_t1 += rb_build_response(b, p_b, t1);
+        k_t2 += rb_build_response(b, p_b, t2);
+        k_twist += rigid_inertia_response(b.frame, b.I, n);
+        friction = combine_mu(friction, bodies[rb_j].mat_props.y);
+        rolling = max(rolling, bodies[rb_j]._rb_pad.y);
+        patch_b = quat_rotate_vec_inv(b.rot, p_b);
     }
-
-    contacts[ci].diagonal_n  = diag_n;
-    contacts[ci].diagonal_t1 = diag_t1;
-    contacts[ci].diagonal_t2 = diag_t2;
-
-    // A folga efetiva: a real com penetração; sem ela (o contato previsto), a do fim do substep (a real mais a
-    // velocidade relativa na normal vezes a duração dele; `gravity.w` = dt do substep).
-    let real_gap = -contact.depth;
-    let gap = select(real_gap, real_gap + v_rel_n * rb_params.gravity.w, real_gap >= 0.0);
-    contacts[ci].gap = gap;
-
-    // ── Bias b[i] ─────────────────────────────────────────────────────────
-    b_vec[ci] = lcp_bias(gap, v_rel_n, restitution, rb_params);
+    contacts[ci].friction      = friction;
+    contacts[ci].rolling_reach = rolling;
+    contacts[ci].lambda_t      = rb_warm_start_of(contact.key, RB_PATCH_FEATURE);
+    contacts[ci].patch_radius  = radius;
+    contacts[ci].mass_t        = vec3f(1.0 / max(k_t1, 1e-10), 1.0 / max(k_t2, 1e-10), 1.0 / max(k_twist, 1e-10));
+    contacts[ci].patch_a       = quat_rotate_vec_inv(a.rot, p_a);
+    contacts[ci].patch_b       = patch_b;
+    contacts[ci].rolling       = vec3f(0.0);
 }

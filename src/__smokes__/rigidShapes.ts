@@ -7,10 +7,12 @@
 //     eixo ≥ a soma dos raios − 0,5 cm) e sai rolando (acaba no chão).
 //   - capsule-on-capsule: uma cápsula solta atravessada sobre outra fixa: os eixos nunca ficam a menos da soma dos
 //     raios − 0,5 cm.
-//   - box-on-capsule: uma caixa solta sobre a cápsula fixa: o centro nunca desce abaixo do topo da cápsula mais a meia
-//     altura dela − 1 cm enquanto está em cima.
+//   - box-on-capsule: uma caixa solta sobre a cápsula fixa bate nela, gira e escorrega: em nenhum quadro entra nela
+//     (a penetração entre as duas pela referência em 64 bits, na pose lida, fica abaixo de 1 cm) e chega a menos de
+//     3 cm dela.
 // Para rodar: `npm run smoke -- rigidShapes`. Resultado: `RIGIDSHAPES SMOKE PASSED` ou `FAIL: …`.
 import { Application, createScene, RigidBody } from 'clayflow/web';
+import { shapePair, type PlacedShape } from '../elements/physics/reference/pairs';
 import { ground } from './support/particleScenes';
 
 function log(msg: string): void {
@@ -235,19 +237,35 @@ async function main(): Promise<void> {
             }),
         );
     }, 120);
-    // Enquanto a caixa está sobre o eixo (|x| e |z| pequenos): o centro acima do topo da cápsula mais a meia altura.
-    const above = boxed.filter((s) => Math.abs(s.p[0]) < 0.1 && Math.abs(s.p[2]) < 0.05);
-    const lowest = Math.min(...above.map((s) => s.p[1]));
+    // A caixa bate na cápsula, gira e escorrega para o lado: em nenhum quadro ela entra na cápsula (a profundidade do
+    // contato mais fundo entre as duas, pela referência em 64 bits, na pose lida), e ela chega à cápsula (não passa ao
+    // largo: o contato previsto a para antes do toque, e a leitura é por quadro).
+    const base: PlacedShape = {
+        kind: 'capsule',
+        dims: [H, R, 0, 0],
+        position: [0, R, 0],
+        rotation: aboutZ(Math.PI / 2),
+    };
+    let deepest = -Infinity;
+    for (const s of boxed) {
+        const cube: PlacedShape = {
+            kind: 'box',
+            dims: [half, half, half, 0],
+            position: s.p,
+            rotation: s.q,
+        };
+        deepest = Math.max(deepest, ...shapePair(cube, base, 1).map((c) => c.depth));
+    }
     log(
-        `box-on-capsule: sobre a cápsula, o centro da caixa desceu até ${(lowest * 100).toFixed(2)} cm (o topo da cápsula mais a meia altura: ${((2 * R + half) * 100).toFixed(0)} cm), em ${above.length} quadros`,
+        `box-on-capsule: a caixa cai na cápsula deitada, gira e escorrega; a maior penetração entre as duas em ${boxed.length} quadros: ${(deepest * 100).toFixed(2)} cm`,
     );
     check(
-        above.length > 20,
-        `box-on-capsule: a caixa não ficou sobre a cápsula (${above.length} quadros)`,
+        deepest > -0.03,
+        `box-on-capsule: a caixa não tocou a cápsula (${(deepest * 100).toFixed(2)} cm)`,
     );
     check(
-        lowest > 2 * R + half - 0.01,
-        `box-on-capsule: a caixa entrou na cápsula (${(lowest * 100).toFixed(2)} cm)`,
+        deepest < 0.01,
+        `box-on-capsule: a caixa entrou ${(deepest * 100).toFixed(2)} cm na cápsula`,
     );
 
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);

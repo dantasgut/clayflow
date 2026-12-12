@@ -1,8 +1,8 @@
 // Os pares candidatos pela árvore de volumes das formas (spec 046, R4; `collision_pair.wgsl`). A árvore é a do
 // construtor único do motor (`gpu/shaders/lbvh.ts`: códigos de Morton, ordenação, hierarquia, caixas de baixo para
 // cima), sobre as caixas das formas no referencial das estruturas (`collision_pair_frame`), montada uma vez por passo.
-// A cada subpasso, cada forma de um corpo que se move desce a árvore com a caixa dela alargada pela margem dela mais a
-// maior do subpasso (`pair_counts.margin`), com orçamento de nós e pilha fixa (o que passa conta como estouro).
+// A cada procura, cada forma de um corpo que se move desce a árvore com a caixa dela alargada pela margem dela mais a
+// maior do intervalo (`pair_counts.margin`), com orçamento de nós e pilha fixa (o que passa conta como estouro).
 // Requer: `collision_pair`, `ray_common`, `collision_tree_nodes`.
 
 // Profundidade da pilha da descida (a hierarquia por prefixos de 24 bits mais o índice não passa de 56 níveis).
@@ -22,7 +22,7 @@ fn collision_pairs_tree_main(
     let a = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (a >= collision_head(COLLISION_HEAD_COUNT)) { return; }
     if (collision_pair_body(a) == NONE) { return; }
-    // A caixa da forma alargada pela margem dela mais a maior do subpasso: cobre a margem de qualquer par.
+    // A caixa da forma alargada pela margem dela mais a maior do intervalo: cobre a margem de qualquer par.
     let margin = collision_pair_margin_of(a) + bitcast<f32>(atomicLoad(&pair_counts[COLLISION_PAIR_MARGIN]));
     let frame = collision_pair_frame();
     let block = collision_shape_block(a);

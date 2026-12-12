@@ -6,9 +6,9 @@
 //   - exact: 48 esferas e caixas soltas no ar (sem contato), com velocidade, rotação e orientação aleatórias, sob a
 //     gravidade padrão: a cinética e a potencial da GPU contra a referência f64 (`physics/reference/energy.ts`) no
 //     estado lido da GPU no mesmo quadro;
-//   - damping: uma esfera livre sem gravidade, com velocidade e rotação: o solver multiplica as duas por (1 − k·dt) a
-//     cada passo (`rb_lcp_commit.wgsl`, k = 0,1), então a potência e a janela, que a GPU tira das fatias anteriores do
-//     canal, valem E·((1 − k·dt)⁻² − 1)/dt e E·((1 − k·dt)⁻¹⁴ − 1) — a solução analítica da lei discreta; antes de a série
+//   - damping: uma esfera livre sem gravidade, com velocidade e rotação: o solver multiplica as duas por e^(−k·dt) a
+//     cada passo (`rb_predict.wgsl`, k = 0,1 por segundo: o padrão do corpo), então a potência e a janela, que a GPU
+//     tira das fatias anteriores do canal, valem E·(e^(2·k·dt) − 1)/dt e E·(e^(14·k·dt) − 1) — a solução da lei; antes de a série
 //     ter as fatias, zero; quadros sem passo de física não giram o anel.
 //
 // Limiares (FR-021, do arredondamento f32): u = 2⁻²⁴. A energia de um corpo tem ≤ 40 arredondamentos de até u sobre as
@@ -36,9 +36,11 @@ import { mulberry32 } from './support/random';
 
 const U = 2 ** -24;
 const ENERGY_TOL = 48 * U;
-/** O amortecimento do solver LCP (`LCPFlow`: linear_damping = angular_damping = 0,1) e o passo de física. */
+/** O amortecimento padrão do corpo rígido (linear e angular, 0,1 por segundo) e o passo de física. */
 const DAMPING = 0.1;
 const DT = 1 / 60;
+/** Subpassos do solver de corpos por passo (o padrão do `LCPFlow`): o amortecimento é aplicado em cada um. */
+const SUBSTEPS = 8;
 /** f32 por corpo no pool do LCP (pelo schema: a spec 044 acrescentou o bloco). */
 const BODY_F32 = LCPSchema.stride / 4;
 const ENERGY_F32 = 4;
@@ -197,13 +199,15 @@ async function caseDamping(): Promise<void> {
     app.step(DT, 19);
     const { energy } = await readBoth(app);
     const e = energy[0]! + energy[1]!;
-    const f = 1 - DAMPING * DT;
+    const f = Math.exp(-DAMPING * DT);
     const r1 = dampedEnergyRatio(DAMPING, DT, 1) - 1;
     const r7 = dampedEnergyRatio(DAMPING, DT, 7) - 1;
     const m1 = (energy[2]! * DT) / e;
     const m7 = energy[3]! / e;
-    const tol1 = ((96 + 4) * U * (1 + r1)) / r1;
-    const tol7 = ((96 + 4 * 7) * U * (1 + r7)) / r7;
+    // O arredondamento: a conta da energia (96 u) mais, por passo, a multiplicação da velocidade em cada subpasso
+    // (2 u cada na energia, que vai com o quadrado).
+    const tol1 = ((96 + 2 * SUBSTEPS) * U * (1 + r1)) / r1;
+    const tol7 = ((96 + 2 * SUBSTEPS * 7) * U * (1 + r7)) / r7;
     const e1 = Math.abs(m1 - r1) / r1;
     const e7 = Math.abs(m7 - r7) / r7;
     log(

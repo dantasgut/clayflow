@@ -60,11 +60,12 @@ export function bodyEnergy(body: RigidBodyState, gravity: Vec3): BodyEnergyValue
 }
 
 /**
- * O amortecimento do solver LCP num passo (`rb_lcp_commit.wgsl`): a velocidade (e a angular) multiplicada por
- * max(1 − k·dt, 0). A energia cinética de um corpo livre (sem gravidade nem contato) cai pelo quadrado disso a cada passo.
+ * O amortecimento do solver LCP num passo (`rb_predict.wgsl`): a velocidade (e a angular) multiplicada por e^(−k·h) a
+ * cada subpasso de duração h — e^(−k·dt) no passo, com k por segundo (o amortecimento do corpo). A energia cinética de
+ * um corpo livre (sem gravidade nem contato) cai pelo quadrado disso a cada passo.
  */
 export function lcpDampingFactor(k: number, dt: number): number {
-    return Math.max(1 - k * dt, 0);
+    return Math.exp(-k * dt);
 }
 
 /** Razão E(n − passos)/E(n) da energia cinética de um corpo livre com o amortecimento do LCP (mesmo k nos dois termos). */

@@ -31,8 +31,8 @@ describe('RigidBody authoring — matProps ordem canônica (T008)', () => {
             }),
         ).toEqual([0.45, 0.3, 0.05, 0.1]);
     });
-    it('aplica defaults (0.2 / 0.5 / 0.05 / 0.05)', () => {
-        expect(packMatProps({})).toEqual([0.2, 0.5, 0.05, 0.05]);
+    it('aplica defaults (0.2 / 0.5 / 0.1 / 0.1: o amortecimento por segundo)', () => {
+        expect(packMatProps({})).toEqual([0.2, 0.5, 0.1, 0.1]);
     });
 });
 
@@ -78,7 +78,7 @@ describe('RigidBody authoring — equivalência domínio↔cru (T011 / FR-006)',
                 pos_pred: [-0.4, 4, 0, 0],
                 rot_pred: [0, 0, 0, 1],
                 I_inv: inertiaInv(1, { shape: 'sphere', radius: 0.4 }),
-                mat_props: [0.45, 0.3, 0.05, 0.05],
+                mat_props: [0.45, 0.3, 0.1, 0.1],
                 _rb_pad: [0, 0, 0, 0],
             },
         });
@@ -244,7 +244,7 @@ describe('RigidBody com material mecânico (spec 045, T014)', () => {
     it('sem material nada muda: massa ausente é cinemático, padrões de antes', () => {
         const body = new RigidBody({ shape: 'sphere', radius: 1 });
         expect(data(body).pos![3]).toBe(0);
-        expect(data(body).mat_props).toEqual([0.2, 0.5, 0.05, 0.05]);
+        expect(data(body).mat_props).toEqual([0.2, 0.5, 0.1, 0.1]);
         expect(body.material).toBeUndefined();
     });
 });

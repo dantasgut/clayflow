@@ -759,7 +759,15 @@ export function epa(
         }
         if (height <= EPA_FLAT * Math.sqrt(Math.max(widest, 0))) vertices.splice(omit, 1);
     }
+    // As formas só se tocam (o simplex não tem volume a procurar): a direção dos centros.
+    const touching = (): { depth: number; normal: Vec3; pointA: Vec3; pointB: Vec3 } => {
+        const normal = unit(sub(a.position, b.position));
+        const point = worldSupport(a, neg(normal));
+        return { depth: 0, normal, pointA: point, pointB: point };
+    };
     if (vertices.length === 2) {
+        const span = sub(vertices[1]!.w, vertices[0]!.w);
+        if (dot(span, span) <= 1e-24) return touching();
         const d = unit(sub(vertices[1]!.w, vertices[0]!.w));
         const helper: Vec3 = Math.abs(d[0]) < 0.57 ? [1, 0, 0] : [0, 1, 0];
         const u = unit(cross(d, helper));
@@ -782,6 +790,7 @@ export function epa(
     }
     if (vertices.length === 3) {
         const n = cross(sub(vertices[1]!.w, vertices[0]!.w), sub(vertices[2]!.w, vertices[0]!.w));
+        if (dot(n, n) <= 1e-24) return touching();
         const up = supportOf(a, b, n);
         const down = supportOf(a, b, neg(n));
         vertices.push(volume(up) >= volume(down) ? up : down);
@@ -813,12 +822,6 @@ export function epa(
             if (Math.abs(behind) <= 1e-12) continue;
             faces.push(behind < 0 ? f : face(i, k, j)!);
         }
-    const touching = (): { depth: number; normal: Vec3; pointA: Vec3; pointB: Vec3 } => {
-        // O politopo não tem volume (as formas só se tocam): a direção dos centros.
-        const n = unit(sub(a.position, b.position));
-        const pa = worldSupport(a, neg(n));
-        return { depth: 0, normal: n, pointA: pa, pointB: pa };
-    };
     if (faces.length < 4) return touching();
     let closest = faces[0]!;
     for (let step = 0; step < EPA_STEPS; step++) {
@@ -881,6 +884,7 @@ export function epa(
     let depth = reachOf(nearest);
     let least = Infinity;
     let tried = 0;
+    let settled = false;
     for (const f of faces) {
         if (f.distance > nearest.distance + EPA_TOLERANCE * Math.abs(nearest.distance) + 1e-9)
             continue;
@@ -893,6 +897,18 @@ export function epa(
         least = far;
         closest = f;
         depth = reach;
+        settled = true;
+    }
+    if (!settled) {
+        // O orçamento acabou com o politopo ainda por dentro (uma forma curva): nenhuma face próxima está na
+        // superfície. Vale a direção de menor alcance entre as faces — a menor translação que se sabe que separa.
+        for (const f of faces) {
+            const reach = reachOf(f);
+            if (reach < depth) {
+                depth = reach;
+                closest = f;
+            }
+        }
     }
     const { onA: pointA, onB: pointB } = witness(closest);
     return {
@@ -917,28 +933,45 @@ export const MANIFOLD_DISTINCT = 1e-2;
  * e o de B, com a de A —, mais o par de pontos mais próximos, reduzidos a quatro.
  */
 export function convexPair(a: PlacedShape, b: PlacedShape, margin: number): PairContact[] {
-    const g = gjk(a, b);
+    // O GJK e o EPA rodam sobre os núcleos das formas (sem o arredondamento) e o arredondamento das duas entra depois:
+    // com os núcleos afastados — a penetração menor que o arredondamento — a distância é exata e o EPA não roda (numa
+    // superfície arredondada ele não chega ao fim no orçamento).
+    const core = (s: PlacedShape): PlacedShape => ({
+        ...s,
+        dims: [s.dims[0] ?? 0, s.dims[1] ?? 0, s.dims[2] ?? 0, 0],
+    });
+    const [roundA, roundB] = [a.dims[3] ?? 0, b.dims[3] ?? 0];
+    const [coreA, coreB] = [core(a), core(b)];
+    const g = gjk(coreA, coreB);
     const size = MANIFOLD_DISTINCT * Math.max(...a.dims.slice(0, 3), ...b.dims.slice(0, 3), 1e-6);
     let normal: Vec3;
     const candidates: PairContact[] = [];
     // O ponto do EPA faltou: o ponto de apoio mais fundo leva a profundidade dele.
     let deep: number | undefined;
     if (g.overlap) {
-        const e = epa(a, b, g.simplex);
+        const e = epa(coreA, coreB, g.simplex);
         // Sem direção (o politopo degenerou), a que afasta os centros.
         normal = unit(sub(a.position, b.position));
         if (Math.abs(dot(e.normal, e.normal) - 1) < 1e-3) normal = e.normal;
+        const depth = e.depth + roundA + roundB;
         // O ponto do EPA vale se está mesmo no contato (em B e dentro de A): numa pose degenerada — vértice contra
         // vértice, faces que empatam — os pesos dele podem cair longe; aí o ponto mais fundo é o de apoio, abaixo.
-        const onA = worldDistance(a, e.pointB).dist;
-        const onB = worldDistance(b, e.pointB).dist;
+        const atB = add(e.pointB, scale(normal, roundB));
+        const onA = worldDistance(a, atB).dist;
+        const onB = worldDistance(b, atB).dist;
         if (onA < size && Math.abs(onB) < size)
-            candidates.push({ point: e.pointB, normal, depth: e.depth, feature: 0 });
-        else deep = e.depth;
+            candidates.push({ point: atB, normal, depth, feature: 0 });
+        else deep = depth;
     } else {
-        if (g.distance > margin) return [];
+        const gap = g.distance - roundA - roundB;
+        if (gap > margin) return [];
         normal = unit(sub(g.pointA, g.pointB));
-        candidates.push({ point: g.pointB, normal, depth: -g.distance, feature: 0 });
+        candidates.push({
+            point: add(g.pointB, scale(normal, roundB)),
+            normal,
+            depth: -gap,
+            feature: 0,
+        });
     }
     // O ponto de A mais para dentro de B na direção do contato, com a distância de B nele; e o de B, com a de A.
     {

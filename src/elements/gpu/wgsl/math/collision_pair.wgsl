@@ -1,7 +1,8 @@
 // Os pares candidatos entre formas (spec 046, R4 e R6), para o solver de corpos com formas. Um par é (forma A, forma
 // B), uma vez por par: A é de um corpo que se move; se B também, A é a de menor índice. As caixas das duas se tocam com
-// a margem do par — a soma das margens de movimento das duas no subpasso (`margin_scale · (|v| + |ω|·R) · dt_sub +
-// skin`, com a velocidade do subpasso, a mesma com que a fase estreita prevê o contato). Formas do mesmo corpo não
+// a margem do par — a soma das margens de movimento das duas no intervalo (`margin_scale · (|v| + |ω|·R) · dt +
+// skin`; o intervalo é o tempo entre duas procuras de pares — o passo dividido por `collision_pairs.substeps`: o
+// solver de corpos procura uma vez por passo, e a margem cobre o quanto as formas podem se aproximar nele). Formas do mesmo corpo não
 // formam par, nem as de corpos ligados por junta; a camada de uma tem de estar na máscara da outra. Os planos e as superfícies não entram: a fase estreita
 // os testa contra todas as formas dos corpos que se movem.
 //
@@ -22,8 +23,8 @@ const COLLISION_CLASS_POLYHEDRA: u32 = 2u;
 const COLLISION_CLASS_CONVEX: u32 = 3u;
 const COLLISION_CLASSES: u32 = 4u;
 
-// As contagens dos pares (`pair_counts`, palavras atômicas zeradas a cada subpasso): os pares de cada classe, os que
-// não couberam e a maior margem de movimento do subpasso (os bits de um f32 positivo).
+// As contagens dos pares (`pair_counts`, palavras atômicas zeradas a cada procura): os pares de cada classe, os que
+// não couberam e a maior margem de movimento do intervalo (os bits de um f32 positivo).
 const COLLISION_PAIR_OVERFLOW: u32 = 4u;
 const COLLISION_PAIR_MARGIN: u32 = 5u;
 
@@ -62,7 +63,7 @@ fn collision_pair_body(k: u32) -> u32 {
     return owner;
 }
 
-// A margem do movimento do corpo `owner` neste subpasso, para uma forma de caixa `[lo, hi]`.
+// A margem do movimento do corpo `owner` neste intervalo, para uma forma de caixa `[lo, hi]`.
 fn collision_pair_margin(owner: u32, lo: vec3f, hi: vec3f) -> f32 {
     let body = collider_bodies[owner];
     let radius = 0.5 * length(hi - lo);
@@ -70,7 +71,7 @@ fn collision_pair_margin(owner: u32, lo: vec3f, hi: vec3f) -> f32 {
     return collision_pairs.margin_scale * speed * time_substep_dt(collision_pairs.substeps) + collision_pairs.skin;
 }
 
-// A margem do movimento da forma `k` neste subpasso (0 na forma de corpo que não se move).
+// A margem do movimento da forma `k` neste intervalo (0 na forma de corpo que não se move).
 fn collision_pair_margin_of(k: u32) -> f32 {
     let body = collision_pair_body(k);
     if (body == NONE) { return 0.0; }

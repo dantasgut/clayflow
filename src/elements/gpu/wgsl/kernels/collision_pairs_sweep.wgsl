@@ -3,8 +3,8 @@
 
 // ── Varredura e poda num eixo (R4) ───────────────────────────────────────────────────────────────────────────────
 // As formas de caixa finita ordenadas pelo canto mínimo no eixo `collision_pairs.axis` (uma vez por passo: a chave, a
-// ordenação). A cada subpasso, cada forma percorre as seguintes na ordem enquanto o mínimo delas não passa do máximo
-// dela mais a margem dela e a maior margem de movimento do subpasso (`pair_counts.margin`, de
+// ordenação). A cada procura, cada forma percorre as seguintes na ordem enquanto o mínimo delas não passa do máximo
+// dela mais a margem dela e a maior margem de movimento do intervalo (`pair_counts.margin`, de
 // `collision_pairs_margin_main`, em `collision_pairs.wgsl`): um par de caixas que se tocam com a margem do par é visto
 // uma vez, pela que vem antes.
 

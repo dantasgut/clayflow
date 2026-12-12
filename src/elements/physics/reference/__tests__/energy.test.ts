@@ -57,10 +57,10 @@ describe('energia dos corpos rígidos (f64)', () => {
         });
     });
 
-    it('amortecimento do LCP: fator max(1 − k·dt, 0) por passo; a energia cai pelo quadrado', () => {
-        expect(lcpDampingFactor(0.1, 1 / 60)).toBeCloseTo(1 - 0.1 / 60, 15);
-        expect(lcpDampingFactor(100, 1)).toBe(0);
-        expect(dampedEnergyRatio(0.1, 1 / 60, 7)).toBeCloseTo((1 - 0.1 / 60) ** -14, 12);
+    it('amortecimento do LCP: fator e^(−k·dt) por passo; a energia cai pelo quadrado', () => {
+        expect(lcpDampingFactor(0.1, 1 / 60)).toBeCloseTo(Math.exp(-0.1 / 60), 15);
+        expect(lcpDampingFactor(0, 1)).toBe(1);
+        expect(dampedEnergyRatio(0.1, 1 / 60, 7)).toBeCloseTo(Math.exp((14 * 0.1) / 60), 12);
     });
 });
 

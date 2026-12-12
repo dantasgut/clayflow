@@ -8,6 +8,7 @@
 // testados pela narrowphase contra N·M (SC-006: ≤ 1% em 10 000 corpos).
 //
 // Para rodar: `npm run smoke -- contactSet [--record]`. Resultado: `CONTACTSET SMOKE PASSED` ou `FAIL`.
+import { CollisionContactSchema } from '../elements/physics/collision/schemas';
 import { Application, createScene, LCPFlow } from 'clayflow/web';
 import type { StagingBufferSpec, StorageBufferSpec } from 'clayflow/web';
 import { buildRigidPile } from './support/rigidPile';
@@ -62,7 +63,11 @@ function fnv1a(words: Uint32Array, seed: number): number {
 /** Registros ordenados pelos bytes (forma canônica do conjunto) e o hash deles. */
 function digest(contacts: ArrayBuffer, count: number, recordBytes: number): StepDigest {
     const words = recordBytes / 4;
-    const all = new Uint32Array(contacts, 0, count * words);
+    const all = new Uint32Array(contacts.slice(0, count * words * 4));
+    // O começo do bloco do par é uma posição na lista (a ordem de reserva muda de uma execução para outra): fora do
+    // conjunto.
+    const first = CollisionContactSchema.offsetOf('first') / 4;
+    for (let k = 0; k < count; k++) all[k * words + first] = 0;
     const order = Array.from({ length: count }, (_, i) => i);
     order.sort((a, b) => {
         for (let k = 0; k < words; k++) {

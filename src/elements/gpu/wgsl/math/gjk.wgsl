@@ -247,6 +247,8 @@ fn epa_penetration(a: CollisionWorldShape, b: CollisionWorldShape, start: GjkRes
     }
     if (count == 1u) { return epa_touching(a, b); }
     if (count == 2u) {
+        // Os dois pontos são o mesmo: as formas só se tocam.
+        if (dot(w[1] - w[0], w[1] - w[0]) <= 1e-24) { return epa_touching(a, b); }
         // Ao segmento junta-se o ponto de apoio, em volta dele, que faz o maior triângulo.
         let d = normalize(w[1] - w[0]);
         let helper = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(d.x) < 0.57);
@@ -271,6 +273,8 @@ fn epa_penetration(a: CollisionWorldShape, b: CollisionWorldShape, start: GjkRes
     if (count == 3u) {
         // Ao triângulo, o ponto de apoio do lado em que há volume.
         let n = cross(w[1] - w[0], w[2] - w[0]);
+        // Os três pontos numa reta: não há lado em que procurar volume.
+        if (dot(n, n) <= 1e-24) { return epa_touching(a, b); }
         let up = gjk_support(a, b, n);
         let down = gjk_support(a, b, -n);
         var pick = down;
@@ -373,6 +377,7 @@ fn epa_penetration(a: CollisionWorldShape, b: CollisionWorldShape, start: GjkRes
     var depth = dot(gjk_support(a, b, faces[nearest].normal).w, faces[nearest].normal);
     var least = 3.0e38;
     var tried = 0u;
+    var settled = false;
     for (var f = 0u; f < size; f++) {
         if (faces[f].distance > floor_distance + EPA_TOLERANCE * abs(floor_distance) + 1e-7) { continue; }
         if (tried >= EPA_TIES) { break; }
@@ -388,6 +393,19 @@ fn epa_penetration(a: CollisionWorldShape, b: CollisionWorldShape, start: GjkRes
         least = far;
         closest = f;
         depth = reach;
+        settled = true;
+    }
+    if (!settled) {
+        // O orçamento acabou com o politopo ainda por dentro (uma forma curva): nenhuma face próxima está na
+        // superfície. Vale a direção de menor alcance entre as faces — a menor translação que se sabe que separa.
+        for (var f = 0u; f < size; f++) {
+            let out = faces[f].normal;
+            let reach = dot(gjk_support(a, b, out).w, out);
+            if (reach < depth) {
+                depth = reach;
+                closest = f;
+            }
+        }
     }
     let v = faces[closest].v;
     let u = gjk_triangle(w[v.x], w[v.y], w[v.z]);

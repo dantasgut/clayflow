@@ -58,11 +58,7 @@ import { CollisionSceneSchema, colliderResources } from '../../physics/colliders
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { ShadowMap } from '../../scene/ShadowMap';
 import { RBSimParamsSchema } from '../../physics/schemas/simParams';
-import {
-    RBBodyCorrectionSchema,
-    RBBodyDeltaSchema,
-    RBWarmEntrySchema,
-} from '../../physics/schemas/simState';
+import { RBBodyDeltaSchema, RBWarmEntrySchema } from '../../physics/schemas/simState';
 
 /** Constantes matemáticas canônicas (spec 037): `PI`, `TAU`, `INV_PI`. */
 export const constants = wgslModule({ name: 'constants', source: constantsSource });
@@ -219,11 +215,11 @@ export const mpmWeights = wgslModule({
 /** XPBD: Δλ com compliance, correção de posição, massa generalizada de corpo rígido. */
 export const xpbd = wgslModule({ name: 'xpbd', source: xpbdSource });
 
-/** LCP: Delassus, viés, passos PGS (normal e atrito), matemática de contato e impulso (atrito de Coulomb). */
+/** O contato do solver rígido: a restrição mole por subpasso, o atrito no cone de Coulomb e a matemática do ponto. */
 export const lcp = wgslModule({
     name: 'lcp',
     source: lcpSource,
-    requires: [xpbd],
+    requires: [constants, xpbd],
     structs: [LCPSchema, RBSimParamsSchema],
 });
 
@@ -232,7 +228,7 @@ export const lcpState = wgslModule({
     name: 'lcp_state',
     source: lcpStateSource,
     requires: [hashAddress],
-    structs: [RBWarmEntrySchema, RBBodyDeltaSchema, RBBodyCorrectionSchema],
+    structs: [RBWarmEntrySchema, RBBodyDeltaSchema],
 });
 
 /** Tipos de material do MPM (`material_id`). */

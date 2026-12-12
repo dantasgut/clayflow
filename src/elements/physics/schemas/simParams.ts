@@ -225,42 +225,45 @@ export const PBFSimParamsSchema = new StructSchema(
     { addressSpace: 'uniform' },
 );
 
-/** LCP de corpos rígidos. */
+/**
+ * Parâmetros de uma região do solver de corpos rígidos (uma por passo, uma por subpasso e, em cada subpasso, uma por cor do solve; por offset dinâmico):
+ * `gravity.w` é a duração da região (o passo inteiro, ou o subpasso).
+ */
 export const RBSimParamsSchema = new StructSchema(
     'RBSimParams',
     {
         gravity: FieldType.vec4f,
         body_count: FieldType.u32,
-        collider_count: FieldType.u32,
         max_contacts: FieldType.u32,
-        solve_iters: FieldType.u32,
-        dt_frame: FieldType.f32,
-        restitution: FieldType.f32,
-        penetration_slop: FieldType.f32,
-        linear_damping: FieldType.f32,
-        angular_damping: FieldType.f32,
         /**
-         * A posição da região dentro do passo: 0 na predição e no fechamento, k + 1 no substep k. O carimbo do substep e
-         * o tempo dos campos saem dela e do relógio da cena (`rb_clock.wgsl`, spec 042).
+         * A posição da região dentro do passo: 0 na do passo, k + 1 no subpasso k. O tempo dos campos sai dela e do
+         * relógio da cena (`rb_clock.wgsl`, spec 042).
          */
         substep: FieldType.u32,
-        predictive_threshold: FieldType.f32,
-        restitution_threshold: FieldType.f32,
-        sleep_lin_threshold: FieldType.f32,
-        warm_capacity: FieldType.u32,
-        baumgarte_beta: FieldType.f32,
-        warm_start_factor: FieldType.f32,
         /** O passo do quadro desta região. */
         step: FieldType.u32,
-        /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
-        field_density: FieldType.f32,
+        /** A duração do passo inteiro (s). */
+        dt_frame: FieldType.f32,
+        /** A penetração tolerada (m): abaixo dela o contato não empurra. */
+        penetration_slop: FieldType.f32,
+        /**
+         * A frequência (Hz) e o amortecimento (razão) da mola que desfaz a penetração (a restrição mole de `lcp.wgsl`).
+         */
+        contact_hertz: FieldType.f32,
+        contact_damping: FieldType.f32,
+        /** O teto da velocidade com que o contato desfaz a penetração (m/s). */
+        push_limit: FieldType.f32,
+        /** A velocidade de aproximação (m/s) abaixo da qual o contato não devolve restituição. */
+        restitution_threshold: FieldType.f32,
+        sleep_lin_threshold: FieldType.f32,
+        warm_start_factor: FieldType.f32,
+        warm_capacity: FieldType.u32,
         /** Substeps por passo. */
         substeps: FieldType.u32,
-        /**
-         * O teto da velocidade com que o contato desfaz a penetração (m/s): duas formas muito sobrepostas se afastam a
-         * essa velocidade no máximo, em vez de serem lançadas (a profundidade vezes `baumgarte_beta / dt` não tem teto).
-         */
-        push_limit: FieldType.f32,
+        /** Densidade do corpo para os campos (empuxo); 0 = sem densidade (spec 009). */
+        field_density: FieldType.f32,
+        /** A cor que a região resolve (as regiões do solve por cores: uma por cor em cada subpasso). */
+        color: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

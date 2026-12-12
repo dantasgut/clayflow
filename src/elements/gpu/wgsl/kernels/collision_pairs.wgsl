@@ -1,9 +1,9 @@
 // Os pares candidatos pelo índice das formas (spec 046, R4; `collision_pair.wgsl`): com poucas formas, todas contra
-// todas; com muitas, pela grade por níveis. E a maior margem do subpasso e os argumentos do despacho indireto da fase
+// todas; com muitas, pela grade por níveis. E a maior margem do intervalo e os argumentos do despacho indireto da fase
 // estreita, comuns às estruturas.
 // Requer: `collision_pair`, `collision_near`, `np_args`.
 
-// A maior margem de movimento do subpasso entre as formas dos corpos que se movem (os bits de um f32 positivo seguem a
+// A maior margem de movimento do intervalo entre as formas dos corpos que se movem (os bits de um f32 positivo seguem a
 // ordem dos valores): quem procura alarga a caixa dela por a sua margem mais esta — cobre a margem de qualquer par.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn collision_pairs_margin_main(

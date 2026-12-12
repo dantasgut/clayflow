@@ -70,10 +70,11 @@ fn collision_narrow_sdf_main(
     b.body = NONE;
     let field = surface_collider_first(collision_shape_word(ib, COLLISION_WORD_SLOT));
     let slack = surface_collider_margin(field);
+    let margin = collision_pair_margin_of(ia);
     var points: array<vec4f, COLLISION_SDF_SAMPLES>;
     let count = collision_sdf_samples(a, &points);
     // A distância e a normal do campo em cada ponto (a superfície está no mundo absoluto, spec 044: o ponto do bloco do
-    // corpo levado a ele, em f32); os que dão contato neste subpasso.
+    // corpo levado a ele, em f32); os que dão contato neste intervalo.
     var gaps: array<f32, COLLISION_SDF_SAMPLES>;
     var normals: array<vec3f, COLLISION_SDF_SAMPLES>;
     var found = 0u;
@@ -82,20 +83,24 @@ fn collision_narrow_sdf_main(
         gaps[k] = 3.0e38;
         if (hit.dist >= 1e30) { continue; }
         let gap = hit.dist - slack - points[k].w;
-        if (!collision_contact_exists(a, b, points[k].xyz, hit.normal, gap)) { continue; }
+        // Só os pontos a menos da margem de movimento da forma no passo.
+        if (gap > margin || !collision_contact_exists(gap)) { continue; }
         gaps[k] = gap;
         normals[k] = hit.normal;
         found += 1u;
     }
     // Os quatro mais fundos, cada um com a normal do campo no ponto dele.
     let emit = min(found, COLLISION_PAIR_CONTACTS);
+    if (emit == 0u) { return; }
+    let first = collision_contacts_reserve(emit);
+    if (first == ATOMIC_ALLOC_FULL) { return; }
     for (var n = 0u; n < emit; n++) {
         var best = 0u;
         for (var k = 1u; k < count; k++) {
             if (gaps[k] < gaps[best]) { best = k; }
         }
         let point = points[best].xyz - normals[best] * (gaps[best] + points[best].w);
-        if (!collision_contact_write(ia, ib, a, b, point, normals[best], gaps[best], best, emit)) { return; }
+        collision_contact_write(first, n, ia, ib, a, b, point, normals[best], gaps[best], best, emit);
         gaps[best] = 3.0e38;
     }
 }

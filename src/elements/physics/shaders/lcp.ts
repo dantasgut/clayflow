@@ -19,9 +19,11 @@ import {
 import { stepClock } from '../../gpu/shaders/stepClock';
 import rbClockSource from '../../gpu/wgsl/kernels/rb_clock.wgsl?raw';
 import rbPredictSource from '../../gpu/wgsl/kernels/rb_predict.wgsl?raw';
+import rbColorSource from '../../gpu/wgsl/kernels/rb_color.wgsl?raw';
+import rbColorLayoutSource from '../../gpu/wgsl/math/rb_color_layout.wgsl?raw';
+import islandLabelSource from '../../gpu/wgsl/kernels/island_label.wgsl?raw';
 import rbBuildLcpSource from '../../gpu/wgsl/kernels/rb_build_lcp.wgsl?raw';
 import rbSolveLcpSource from '../../gpu/wgsl/kernels/rb_solve_lcp.wgsl?raw';
-import rbContactAccumulateSource from '../../gpu/wgsl/kernels/rb_contact_accumulate.wgsl?raw';
 import rbLcpCommitSource from '../../gpu/wgsl/kernels/rb_lcp_commit.wgsl?raw';
 import rbPublishPoseSource from '../../gpu/wgsl/kernels/rb_publish_pose.wgsl?raw';
 import rbJointsSource from '../../gpu/wgsl/kernels/rb_joints.wgsl?raw';
@@ -39,7 +41,6 @@ import { CollisionContactSchema } from '../collision/schemas';
 import { collisionPairExempt, collisionPairResources } from './collision';
 import { RBSimParamsSchema } from '../../physics/schemas/simParams';
 import {
-    RBBodyCorrectionSchema,
     RBBodyDeltaSchema,
     RBContactSchema,
     RBWarmEntrySchema,
@@ -75,6 +76,7 @@ function stageUniform(name: string, type: WgslResourceType): WgslResource {
 }
 
 const u32s = { wgsl: 'u32', array: true } as const;
+const atomicU32s = { wgsl: 'atomic<u32>', array: true } as const;
 const bodiesType = { schema: LCPSchema, array: true } as const;
 
 /**
@@ -104,17 +106,27 @@ export const lcpResources = Object.freeze({
     warmTable: stageBuffer('warm_table', 'read_write', { schema: RBWarmEntrySchema, array: true }),
     /** Contatos por corpo no substep, leitura (montagem, solve). */
     bodySplit: stageBuffer('body_split', 'read', u32s),
-    /** Viés por contato, escrita (montagem). */
-    bVec: stageBuffer('b_vec', 'read_write', { wgsl: 'f32', array: true }),
-    /** Viés por contato, leitura (solve). */
-    bVecRead: stageBuffer('b_vec', 'read', { wgsl: 'f32', array: true }),
+    /**
+     * A ordem por cores (spec 046, R11): as marcas de cor e a disputa de cada corpo, os contatos de sobra por corpo, o
+     * estado das cores (contagens, cursores, começos), a lista dos pares por cor e os argumentos do despacho indireto.
+     */
+    bodyColors: stageBuffer('rb_body_colors', 'read_write', atomicU32s),
+    bodyClaim: stageBuffer('rb_body_claim', 'read_write', atomicU32s),
+    bodyOverflow: stageBuffer('rb_body_overflow', 'read_write', atomicU32s),
+    bodyOverflowRead: stageBuffer('rb_body_overflow_read', 'read', u32s),
+    colorState: stageBuffer('rb_color_state', 'read_write', atomicU32s),
+    colorStateRead: stageBuffer('rb_color_state_read', 'read', u32s),
+    colorOrder: stageBuffer('rb_color_order', 'read_write', u32s),
+    colorOrderRead: stageBuffer('rb_color_order_read', 'read', u32s),
+    colorArgs: stageBuffer('rb_color_args', 'read_write', { wgsl: 'vec4u', array: true }),
+    /** As ilhas (spec 046, R12): o rótulo de cada corpo e a marca de ilha acordada, por rótulo. */
+    islandLabel: stageBuffer('rb_island_label', 'read_write', atomicU32s),
+    islandLabelRead: stageBuffer('rb_island_label_read', 'read', u32s),
+    islandAwake: stageBuffer('rb_island_awake', 'read_write', atomicU32s),
+    islandBefore: stageBuffer('rb_island_before', 'read_write', u32s),
+    islandAwakeRead: stageBuffer('rb_island_awake_read', 'read', u32s),
     /** Somas Δv/Δω por corpo do solve (ponto fixo). */
     bodyDelta: stageBuffer('body_delta', 'read_write', { schema: RBBodyDeltaSchema, array: true }),
-    /** Correção posicional e contatos por corpo (ponto fixo). */
-    bodyCorrection: stageBuffer('body_correction', 'read_write', {
-        schema: RBBodyCorrectionSchema,
-        array: true,
-    }),
     /** Publicação da pose: registros `RigidPose` e lista dos vivos (slot `poses`), `Transform` e parâmetros. */
     poses: stageBuffer(
         'poses',
@@ -209,7 +221,7 @@ export const rbJointPairs = wgslModule({
     ],
 });
 
-/** Predição e gravidade por substep. */
+/** O começo do passo e a integração de cada subpasso (a velocidade e a posição). */
 export const rbPredict = wgslModule({
     name: 'rb_predict',
     source: rbPredictSource,
@@ -229,7 +241,36 @@ export const rbPredict = wgslModule({
     structs: [LCPSchema, RBSimParamsSchema],
 });
 
-/** Montagem das linhas do LCP (Delassus, viés). */
+/** As cores do solve: o teto, a cor de sobra e o formato do estado das cores. */
+const rbColorLayout = wgslModule({ name: 'rb_color_layout', source: rbColorLayoutSource });
+
+/**
+ * A ordem por cores do solve dos contatos (spec 046, R11): a coloração dos pares por rodadas, a contagem, os
+ * intervalos e a lista dos pares por cor.
+ */
+export const rbColor = wgslModule({
+    name: 'rb_color',
+    source: rbColorSource,
+    requires: [
+        rbColorLayout,
+        NONE.module,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.bodiesRead,
+        R.contacts,
+        collisionPairResources.contactsRead,
+        R.counter,
+        R.bodyColors,
+        R.bodyClaim,
+        R.bodyOverflow,
+        R.colorState,
+        R.colorOrder,
+        R.colorArgs,
+    ],
+    structs: [LCPSchema, RBSimParamsSchema, RBContactSchema, CollisionContactSchema],
+});
+
+/** A montagem das linhas do solve, uma vez por passo (os pontos presos aos corpos, as massas, a partida a quente). */
 export const rbBuildLcp = wgslModule({
     name: 'rb_build_lcp',
     source: rbBuildLcpSource,
@@ -249,9 +290,9 @@ export const rbBuildLcp = wgslModule({
         R.contacts,
         collisionPairResources.contactsRead,
         R.warmTable,
-        R.bVec,
         R.counter,
-        R.bodySplit,
+        rbColorLayout,
+        R.bodyOverflowRead,
     ],
     structs: [
         LCPSchema,
@@ -262,7 +303,10 @@ export const rbBuildLcp = wgslModule({
     ],
 });
 
-/** Solve Jacobi paralelo (warm start, iteração por contato, aplicação por corpo, gravação do warm start). */
+/**
+ * O solve Jacobi paralelo: a partida a quente e as iterações de cada subpasso (com e sem a correção de penetração), a
+ * restituição e a gravação da partida a quente ao fim do passo.
+ */
 export const rbSolveLcp = wgslModule({
     name: 'rb_solve_lcp',
     source: rbSolveLcpSource,
@@ -283,51 +327,49 @@ export const rbSolveLcp = wgslModule({
         R.bodies,
         R.contacts,
         collisionPairResources.contactsRead,
-        R.bVecRead,
         R.counter,
         R.warmTable,
         R.bodyDelta,
-        R.bodySplit,
+        rbColorLayout,
+        R.bodyOverflowRead,
+        R.colorStateRead,
+        R.colorOrderRead,
     ],
     structs: [LCPSchema, RBSimParamsSchema, RBContactSchema, CollisionContactSchema],
 });
 
-/** Correção posicional acumulada por corpo. */
-export const rbContactAccumulate = wgslModule({
-    name: 'rb_contact_accumulate',
-    source: rbContactAccumulateSource,
+/** As ilhas: o rótulo de cada corpo pelos pares em contato, o tempo quieto e a marca de ilha acordada. */
+export const rbIsland = wgslModule({
+    name: 'island_label',
+    source: islandLabelSource,
     requires: [
-        lcpState,
-        fixedPoint,
         NONE.module,
         WORKGROUP_SIZE.module,
         R.params,
-        R.contactsRead,
+        R.bodies,
         collisionPairResources.contactsRead,
         R.counter,
-        R.bodyCorrection,
+        R.bodySplit,
+        R.islandLabel,
+        R.islandAwake,
+        R.islandBefore,
     ],
-    structs: [RBSimParamsSchema, RBContactSchema, CollisionContactSchema],
+    structs: [LCPSchema, RBSimParamsSchema, CollisionContactSchema],
 });
 
-/** Commit do passo. */
+/** O fechamento do passo: o sono, a mudança de bloco e a pose que o resto do quadro lê. */
 export const rbLcpCommit = wgslModule({
     name: 'rb_lcp_commit',
     source: rbLcpCommitSource,
     requires: [
         positionBlock,
-
-        quat,
-        lcp,
-        xpbd,
-        lcpState,
-        fixedPoint,
         WORKGROUP_SIZE.module,
         R.params,
         R.bodies,
-        R.bodyCorrection,
+        R.islandLabelRead,
+        R.islandAwakeRead,
     ],
-    structs: [LCPSchema, RBSimParamsSchema, RBContactSchema],
+    structs: [LCPSchema, RBSimParamsSchema],
 });
 
 /** Publicação da pose de cada corpo no seu `Transform` (spec 007, fim do readback). */

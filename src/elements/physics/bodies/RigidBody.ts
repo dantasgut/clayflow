@@ -48,9 +48,9 @@ export type RigidBodyDomainOptions = RigidBodyShape & {
      * `rollingFriction × λn`, freando esferas que rolam sobre superfícies.
      */
     readonly rollingFriction?: number;
-    /** Amortecimento linear por substep (default 0.05). */
+    /** Amortecimento linear por segundo (default 0.1): a velocidade cai por e^(−k·t). */
     readonly linearDamping?: number;
-    /** Amortecimento angular por substep (default 0.05). */
+    /** Amortecimento angular por segundo (default 0.1). */
     readonly angularDamping?: number;
     /** Posição inicial da origem da forma (mundo). Default [0,0,0]. */
     readonly position?: readonly [number, number, number];
@@ -98,8 +98,8 @@ export function packMatProps(o: {
     return [
         o.restitution ?? 0.2,
         o.friction ?? 0.5,
-        o.linearDamping ?? 0.05,
-        o.angularDamping ?? 0.05,
+        o.linearDamping ?? 0.1,
+        o.angularDamping ?? 0.1,
     ];
 }
 
@@ -177,8 +177,7 @@ export function shapeVolume(shape: RigidBodyShape): number {
 
 /**
  * As opções com o que vem do material (spec 045): a massa pela densidade quando não é dada, e o atrito, a restituição
- * e a resistência ao rolamento que as opções não dão. O amortecimento do material (por segundo) não entra aqui: o do
- * corpo rígido ainda é por subpasso.
+ * a resistência ao rolamento e o amortecimento (por segundo) que as opções não dão.
  */
 function withMaterial(o: RigidBodyDomainOptions): RigidBodyDomainOptions {
     const material = o.material;
@@ -190,6 +189,8 @@ function withMaterial(o: RigidBodyDomainOptions): RigidBodyDomainOptions {
         friction: o.friction ?? m.dynamicFriction,
         restitution: o.restitution ?? m.restitution,
         rollingFriction: o.rollingFriction ?? m.rollingResistance,
+        linearDamping: o.linearDamping ?? m.linearDamping,
+        angularDamping: o.angularDamping ?? m.angularDamping,
     };
 }
 

@@ -26,14 +26,17 @@ export const COLLISION_CLASSES = 4;
 
 /**
  * Parâmetros dos pares candidatos e da fase estreita (uniform `collision_pairs`): a capacidade de pares por classe, a
- * margem do movimento do subpasso (`margin_scale × (|v| + |ω|·R) · dt_sub + skin`), o eixo da varredura e poda, a
- * capacidade da lista de contatos e se o contato é previsto (as formas que vão se tocar no subpasso).
+ * margem do movimento do intervalo (`margin_scale × (|v| + |ω|·R) · dt + skin`), o eixo da varredura e poda, a
+ * capacidade da lista de contatos e se o contato é previsto (as formas que vão se tocar no intervalo).
  */
 export const CollisionPairParamsSchema = new StructSchema(
     'CollisionPairParams',
     {
         pair_capacity: FieldType.u32,
-        /** Substeps por passo: a duração de um sai do relógio da cena (`time_substep_dt`). */
+        /**
+         * Procuras de pares por passo: o intervalo entre duas (a duração do passo dividida por isto) sai do relógio da
+         * cena (`time_substep_dt`). O solver de corpos procura uma vez por passo.
+         */
         substeps: FieldType.u32,
         margin_scale: FieldType.f32,
         skin: FieldType.f32,
@@ -41,7 +44,7 @@ export const CollisionPairParamsSchema = new StructSchema(
         axis: FieldType.u32,
         /** Contatos que cabem na lista. */
         max_contacts: FieldType.u32,
-        /** ≠ 0: o contato entre formas que vão se tocar no subpasso é criado antes do toque. */
+        /** ≠ 0: o contato entre formas que vão se tocar no intervalo é criado antes do toque. */
         predictive: FieldType.u32,
         _pad0: FieldType.u32,
     },
@@ -49,8 +52,8 @@ export const CollisionPairParamsSchema = new StructSchema(
 );
 
 /**
- * As contagens dos pares (palavras atômicas, zeradas a cada subpasso): os pares de cada classe, os que não couberam e
- * a maior margem de movimento do subpasso (os bits de um f32 positivo).
+ * As contagens dos pares (palavras atômicas, zeradas a cada procura): os pares de cada classe, os que não couberam e
+ * a maior margem de movimento do intervalo (os bits de um f32 positivo).
  */
 export const CollisionPairCountsSchema = new StructSchema('CollisionPairCounts', {
     point: FieldType.u32,

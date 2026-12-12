@@ -1,8 +1,12 @@
 // Estado dos contatos do LCP (spec 004, R19): chaves e regiões da tabela de warm start e escala do ponto fixo das
-// somas por corpo. Os structs (`RBWarmEntry`, `RBBodyDelta`, `RBBodyCorrection`) são gerados dos schemas.
+// somas por corpo. Os structs (`RBWarmEntry`, `RBBodyDelta`) são gerados dos schemas.
 
 // Sondagem linear limitada: sem entrada em até RB_WARM_PROBES slots, o contato começa sem warm start.
 const RB_WARM_PROBES: u32 = 32u;
+
+// A feição do atrito do par na tabela (nenhum ponto de contato a usa: as feições dos pontos têm o bit 31 ou os bits
+// das faces abaixo do 30).
+const RB_PATCH_FEATURE: u32 = 0xFFFFFFF0u;
 
 // Chave do contato (par, feature) na tabela: os dois misturados em 32 bits (a chave do par já é uma mistura das duas
 // formas, e a feição ocupa os 32 bits); 0 é reservado para vazia.

@@ -3,6 +3,8 @@ import { rbClock } from '../shaders/lcp';
 import { RigidBody } from '../bodies/RigidBody';
 import type { StorageBufferSpec } from '../../../scene/contracts/gpu';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
+import { RBSimParamsSchema } from '../schemas/simParams';
+import { RB_COLORS, RBColorArgsSchema, RBContactSchema } from '../schemas/simState';
 import { lcpScene } from './helpers/lcpScene';
 
 async function setup(
@@ -42,24 +44,28 @@ afterEach(() => {
 });
 
 describe('LCPFlow — contatos compactados (R19)', () => {
-    it('capacidade = min(N·M·4, N × maxContactsPerBody, limite de binding / 64)', async () => {
+    it('capacidade = min(N·M·4, N × maxContactsPerBody, limite de binding / 144)', async () => {
         expect((await setup(0)).flow().contactCapacity(1000, 1001)).toBe(32_000);
         expect((await setup(0, { maxContactsPerBody: 4 })).flow().contactCapacity(1000, 1001)).toBe(
             4000,
         );
         expect((await setup(0)).flow().contactCapacity(3, 2)).toBe(24); // 3 × 2 pares × 4 contatos
-        expect((await setup(0, { maxBinding: 8000 })).flow().contactCapacity(1000, 1001)).toBe(125); // 8000 / 64
+        // 8000 / 144: a linha do solve é o maior dos dois registros por contato.
+        expect((await setup(0, { maxBinding: 8000 })).flow().contactCapacity(1000, 1001)).toBe(55);
     });
 
-    it('buffers de contatos, bias e warm start dimensionados pela capacidade, não por N·M (em framePrepare)', async () => {
+    it('buffers de contatos, linhas do solve e partida a quente dimensionados pela capacidade, não por N·M (em framePrepare)', async () => {
         const s = await setup(40);
         s.step(1 / 60);
-        // 41 corpos × 41 colliders; capacidade = 41 × 32 = 1312 < 41 × 41 × 4 (descritores do trabalho, spec 039)
+        // 41 corpos × 41 formas; capacidade = 41 × 32 = 1312 < 41 × 41 × 4 (descritores do trabalho, spec 039)
         const capacity = 41 * 32;
-        // O contato (só geometria) e a linha do solve, no mesmo índice: 64 B cada.
+        // O contato (só geometria, 64 B) e a linha do solve (144 B), no mesmo índice; e a lista dos pares por cor.
         expect(created(s.core, 'lcp_contacts:').at(-1)!.byteSize).toBe(capacity * 64);
-        expect(created(s.core, 'lcp_rows:').at(-1)!.byteSize).toBe(capacity * 64);
-        expect(created(s.core, 'lcp_bvec:').at(-1)!.byteSize).toBe(capacity * 4);
+        expect(created(s.core, 'lcp_rows:').at(-1)!.byteSize).toBe(
+            capacity * RBContactSchema.stride,
+        );
+        expect(RBContactSchema.stride).toBe(144);
+        expect(created(s.core, 'lcp_color_order:').at(-1)!.byteSize).toBe(capacity * 4);
         expect(created(s.core, 'lcp_warm:').at(-1)!.byteSize).toBe(2 * 4096 * 16); // 2 regiões de 2^k ≥ 2C
         // Um registro AtomicAllocCounter (a C2 alinha os buffers próprios a 16 B).
         expect(created(s.core, 'lcp_contact_counter:')[0]!.byteSize).toBe(
@@ -68,42 +74,41 @@ describe('LCPFlow — contatos compactados (R19)', () => {
         expect(s.createdWhileRecording()).toBe(0);
     });
 
-    it('por substep: contador, contatos por corpo, somas do solve e a região de warm start zerados antes da fase estreita; correção zerada antes do commit', async () => {
+    it('por passo: contador, contatos por corpo, somas do solve e a região da partida a quente zerados antes da fase estreita; os contatos procurados uma vez', async () => {
         const s = await setup(3);
         s.step(1 / 60);
-        const seq = s.sequence().filter(
-            (e) =>
-                // A broadphase (spec 007) zera as suas contagens uma vez por passo, antes dos substeps.
-                (e.startsWith('clear:')
-                    && !e.startsWith('clear:lcp_pair_counts')
-                    && !e.startsWith('clear:lcp_broadphase_grid'))
-                || e === 'pass:LCPFlow.narrow.convex'
-                || e === 'pass:LCPFlow.warmStore'
-                || e === 'pass:LCPFlow.accumulate'
-                || e === 'pass:LCPFlow.commit',
-        );
-        // Capacidade 64 ⇒ regiões de 128 entradas × 16 B; carimbos 1 e 2 alternam as regiões.
-        const substep = (warmOffset: number): unknown[] => [
+        const seq = s
+            .sequence()
+            .filter(
+                (e) =>
+                    /^clear:lcp_(contact_counter|body_split|body_delta|warm):/.test(e)
+                    || e === 'pass:LCPFlow.narrow.convex'
+                    || e === 'pass:LCPFlow.buildLcp'
+                    || e === 'pass:LCPFlow.gravity'
+                    || e === 'pass:LCPFlow.warmStore'
+                    || e === 'pass:LCPFlow.commit',
+            );
+        // O carimbo do primeiro passo é 0: a região 0 da tabela de partida a quente.
+        expect(seq).toEqual([
             expect.stringMatching(/^clear:lcp_contact_counter:[^@]*$/),
             expect.stringMatching(/^clear:lcp_body_split:/),
             expect.stringMatching(/^clear:lcp_body_delta:/),
-            expect.stringMatching(new RegExp(`^clear:lcp_warm:[^@]*@${warmOffset}$`)),
+            expect.stringMatching(/^clear:lcp_warm:[^@]*@0$/),
             'pass:LCPFlow.narrow.convex',
+            'pass:LCPFlow.buildLcp',
+            // Dois substeps (a velocidade de cada um), sem procurar contatos de novo.
+            'pass:LCPFlow.gravity',
+            'pass:LCPFlow.gravity',
             'pass:LCPFlow.warmStore',
-        ];
-        expect(seq).toEqual([
-            ...substep(2048),
-            ...substep(0),
-            expect.stringMatching(/^clear:lcp_body_contact:/),
-            'pass:LCPFlow.accumulate',
             'pass:LCPFlow.commit',
         ]);
     });
 
-    it('build percorre a capacidade (guarda pela contagem no shader)', async () => {
+    it('a montagem percorre os contatos que há (despacho indireto pela contagem), não a capacidade', async () => {
         const s = await setup(3);
         const build = s.step(1 / 60).find((p) => p.label === 'LCPFlow.buildLcp')!;
-        expect(build.dispatches[0]).toEqual([4 * 4 * 4, 64]); // 4 corpos × 4 formas × 4 contatos
+        // O despacho indireto, na entrada dos argumentos que percorre todos os contatos do passo.
+        expect(build.dispatches).toEqual([[-1, RBColorArgsSchema.offsetOf('all')]]);
     });
 
     it('cada região leva o passo e a posição dentro dele (o carimbo sai do relógio no kernel); capacidades nas regiões', async () => {
@@ -114,17 +119,21 @@ describe('LCPFlow — contatos compactados (R19)', () => {
             (x.spec as { discriminator: string }).discriminator.startsWith('lcp_sim_params:'),
         )!;
         const u32 = new Uint32Array(w.bytes.buffer, w.bytes.byteOffset, w.bytes.byteLength / 4);
-        // Por passo, 1 região de passo + 2 de substep, de 256 B (64 u32): a posição dentro do passo na palavra 13, o
-        // passo na 20 e os substeps na 22. O carimbo do substep é `(time.stepCount + step) · substeps + substep`.
-        const regions = [0, 1, 2, 3, 4, 5];
-        expect(regions.map((r) => u32[r * 64 + 13])).toEqual([0, 1, 2, 0, 1, 2]);
-        expect(regions.map((r) => u32[r * 64 + 20])).toEqual([0, 0, 0, 1, 1, 1]);
-        expect(regions.map((r) => u32[r * 64 + 22])).toEqual([2, 2, 2, 2, 2, 2]);
-        expect(rbClock.source).toContain(
-            'return (time.stepCount + rb_params.step) * rb_params.substeps + rb_params.substep;',
-        );
-        expect(u32[64 + 6]).toBe(64); // max_contacts
-        expect(u32[64 + 17]).toBe(128); // warm_capacity = 2^k ≥ 2 × 64
+        const word = (field: string): number => RBSimParamsSchema.offsetOf(field) / 4;
+        // Por passo, 1 região do passo e, por substep, a dele e uma por cor do solve, de 256 B (64 u32).
+        const perSubstep = 1 + RB_COLORS;
+        const perStep = 1 + 2 * perSubstep;
+        const regions = [0, 1, 1 + perSubstep, perStep, perStep + 1, perStep + 1 + perSubstep];
+        expect(regions.map((r) => u32[r * 64 + word('substep')])).toEqual([0, 1, 2, 0, 1, 2]);
+        expect(regions.map((r) => u32[r * 64 + word('step')])).toEqual([0, 0, 0, 1, 1, 1]);
+        expect(regions.map((r) => u32[r * 64 + word('substeps')])).toEqual([2, 2, 2, 2, 2, 2]);
+        // As regiões das cores do primeiro substep: a cor de cada uma.
+        expect(
+            Array.from({ length: RB_COLORS }, (_, c) => u32[(2 + c) * 64 + word('color')]),
+        ).toEqual(Array.from({ length: RB_COLORS }, (_, c) => c));
+        expect(rbClock.source).toContain('return time.stepCount + rb_params.step;');
+        expect(u32[64 + word('max_contacts')]).toBe(64);
+        expect(u32[64 + word('warm_capacity')]).toBe(128); // 2^k ≥ 2 × 64
     });
 
     it('excedente de contatos gera um único aviso', async () => {

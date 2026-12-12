@@ -8,7 +8,7 @@ struct CollisionNarrowPair {
     ib: u32,
     a: CollisionWorldShape,
     b: CollisionWorldShape,
-    // A margem do par: a soma das margens de movimento das duas formas no subpasso.
+    // A margem do par: a soma das margens de movimento das duas formas no intervalo.
     margin: f32,
 }
 

@@ -1,10 +1,11 @@
 // O registro de contato da fase estreita (spec 046, R7): só geometria — o ponto (na superfície de B, no referencial do
 // bloco do corpo A), a profundidade (positiva com penetração), a normal (de B para A), a feição, as duas formas e os
-// dois corpos, e quantos contatos o par tem. A fase estreita grava também quantos contatos cada corpo tem no subpasso.
-// A linha do solve (os impulsos, as diagonais, a restituição, o peso) é do solver, no mesmo índice.
+// dois corpos, quantos contatos o par tem e o começo do bloco do par (os contatos de um par ficam seguidos na lista).
+// A fase estreita grava também quantos contatos cada corpo tem. A linha do solve (os impulsos, as massas, o atrito do
+// par) é do solver, no mesmo índice.
 //
-// O contato existe se as formas se penetram, ou se vão se penetrar no subpasso (a folga mais a velocidade relativa na
-// normal vezes a duração dele), com a previsão ligada.
+// O contato existe se as formas se penetram, ou — com o contato previsto — se estão a menos da margem do par (o quanto
+// podem se aproximar no intervalo entre duas procuras): o solver deixa as formas se aproximarem só até se tocarem.
 // Requer: `collision_world`, `atomic_alloc`, `collision_pairs` (os parâmetros), `collision_contacts`,
 // `collision_contact_counter`, `collision_contact_bodies`, `time`.
 
@@ -99,12 +100,11 @@ fn collision_manifold_reduce(m: ptr<function, CollisionManifold>) {
     (*m).count = size;
 }
 
-// A folga `gap` entre as formas no ponto `p`, com a normal `n` (de B para A), dá contato neste subpasso?
-fn collision_contact_exists(a: CollisionWorldShape, b: CollisionWorldShape, p: vec3f, n: vec3f, gap: f32) -> bool {
-    if (gap < 0.0) { return true; }
-    if (collision_pairs.predictive == 0u) { return false; }
-    let closing = dot(collision_world_velocity(a, p) - collision_world_velocity(b, p), n);
-    return gap + closing * time_substep_dt(collision_pairs.substeps) < 0.0;
+// O candidato de folga `gap` vira contato? Com penetração, sempre. Com folga, só com o contato previsto ligado: os
+// candidatos chegam aqui já dentro da margem do par (o quanto as formas podem se aproximar no passo), e o solver deixa
+// as formas se aproximarem só até se tocarem — o contato existe antes do toque e não some quando o corpo pousa.
+fn collision_contact_exists(gap: f32) -> bool {
+    return gap < 0.0 || collision_pairs.predictive != 0u;
 }
 
 // A chave do par de formas (para a partida a quente do solver): as duas formas misturadas em 32 bits.
@@ -116,38 +116,55 @@ fn collision_pair_key(a: u32, b: u32) -> u32 {
     return h;
 }
 
-// Grava um contato do par (formas `ia` e `ib`) e conta-o nos corpos que se movem; falso com a lista cheia.
-fn collision_contact_write(
-    ia: u32, ib: u32, a: CollisionWorldShape, b: CollisionWorldShape,
-    point: vec3f, normal: vec3f, gap: f32, feature: u32, count: u32,
-) -> bool {
-    let at = atomic_alloc(&collision_contact_counter, collision_pairs.max_contacts);
-    if (at == ATOMIC_ALLOC_FULL) { return false; }
-    atomicAdd(&collision_contact_bodies[a.body], 1u);
-    if (b.body != NONE && collider_bodies[b.body].pos.w > 0.0) { atomicAdd(&collision_contact_bodies[b.body], 1u); }
-    collision_contacts[at] = CollisionContact(
-        point, -gap, normal, feature, ia, ib, a.body, b.body, count, collision_pair_key(ia, ib), 0u, 0u,
-    );
-    return true;
+// Reserva `count` posições seguidas da lista de contatos para os contatos de um par (um bloco: o solver resolve os
+// contatos de um par juntos); `ATOMIC_ALLOC_FULL` com a lista cheia (o pedido é contado como excedente e desfeito: a
+// contagem só inclui blocos inteiros).
+fn collision_contacts_reserve(count: u32) -> u32 {
+    let first = atomicAdd(&collision_contact_counter.count, count);
+    if (first + count > collision_pairs.max_contacts) {
+        atomicSub(&collision_contact_counter.count, count);
+        atomicAdd(&collision_contact_counter.overflow, count);
+        return ATOMIC_ALLOC_FULL;
+    }
+    return first;
 }
 
-// Grava os contatos do par (formas `ia` e `ib`): os candidatos que dão contato neste subpasso, reduzidos a quatro,
-// cada um com a contagem do par.
+// Grava o contato `k` do bloco que começa em `first` (do par das formas `ia` e `ib`, com `count` contatos) e conta-o
+// nos corpos que se movem.
+fn collision_contact_write(
+    first: u32, k: u32, ia: u32, ib: u32, a: CollisionWorldShape, b: CollisionWorldShape,
+    point: vec3f, normal: vec3f, gap: f32, feature: u32, count: u32,
+) {
+    atomicAdd(&collision_contact_bodies[a.body], 1u);
+    if (b.body != NONE && collider_bodies[b.body].pos.w > 0.0) { atomicAdd(&collision_contact_bodies[b.body], 1u); }
+    collision_contacts[first + k] = CollisionContact(
+        point, -gap, normal, feature, ia, ib, a.body, b.body, count, collision_pair_key(ia, ib), first, 0u,
+    );
+}
+
+// Grava os contatos do par (formas `ia` e `ib`): os candidatos que dão contato, reduzidos a quatro, num bloco da
+// lista, cada um com a contagem do par e o começo do bloco.
 fn collision_contacts_emit(
     ia: u32, ib: u32, a: CollisionWorldShape, b: CollisionWorldShape, m: ptr<function, CollisionManifold>,
 ) {
     var kept: CollisionManifold;
     kept.normal = (*m).normal;
     kept.count = 0u;
+    // A normal tem de ser unitária e os candidatos, finitos: um teste que degenerou não vira contato.
+    if (!(abs(dot(kept.normal, kept.normal) - 1.0) < 1e-3)) { return; }
     for (var k = 0u; k < (*m).count; k++) {
         let c = (*m).points[k];
-        if (collision_contact_exists(a, b, c.point, kept.normal, c.gap)) {
+        if (!(abs(c.gap) < 1e6) || !(dot(c.point, c.point) < 1e18)) { continue; }
+        if (collision_contact_exists(c.gap)) {
             collision_manifold_add(&kept, c.point, c.gap, c.feature);
         }
     }
     collision_manifold_reduce(&kept);
+    if (kept.count == 0u) { return; }
+    let first = collision_contacts_reserve(kept.count);
+    if (first == ATOMIC_ALLOC_FULL) { return; }
     for (var k = 0u; k < kept.count; k++) {
         let c = kept.points[k];
-        if (!collision_contact_write(ia, ib, a, b, c.point, kept.normal, c.gap, c.feature, kept.count)) { return; }
+        collision_contact_write(first, k, ia, ib, a, b, c.point, kept.normal, c.gap, c.feature, kept.count);
     }
 }
