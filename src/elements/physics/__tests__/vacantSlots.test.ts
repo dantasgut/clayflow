@@ -118,9 +118,20 @@ describe('remover um corpo com a cena rodando (spec 045, T050)', () => {
         const freed = slot(BodyRecordSchema.name, ids[1]!);
         // A GPU deixou o corpo b dormindo no canal do sono (o estado do quadro, no slot do registro).
         const sleepSpec = h.resources.poolBufferSpec(BodySleepSchema.name)!;
-        const stale = new Float32Array([0.5, 0, 0, 0]);
-        new Uint32Array(stale.buffer)[1] = 1;
-        h.core.write(sleepSpec, new Uint8Array(stale.buffer), freed * BodySleepSchema.stride);
+        // O que a GPU escreveu, direto na memória do buffer (a do ajudante): o tempo parado e `asleep = 1`.
+        const state = new Uint32Array(1);
+        new Float32Array(state.buffer)[0] = 0.5;
+        const memory = h.bytesOf(sleepSpec);
+        new DataView(memory.buffer, memory.byteOffset).setUint32(
+            freed * BodySleepSchema.stride,
+            state[0]!,
+            true,
+        );
+        new DataView(memory.buffer, memory.byteOffset).setUint32(
+            freed * BodySleepSchema.stride + 4,
+            1,
+            true,
+        );
 
         h.world.remove(b);
         h.frame();

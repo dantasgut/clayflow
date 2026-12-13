@@ -395,7 +395,9 @@ export class RigidBody extends PhysicsBody {
         rotation: readonly [number, number, number, number] = [0, 0, 0, 1],
     ): void {
         if (this.kinematic === undefined)
-            throw new Error("RigidBody.moveTo: só o corpo cinemático (motion: 'kinematic') se move à mão.");
+            throw new Error(
+                "RigidBody.moveTo: só o corpo cinemático (motion: 'kinematic') se move à mão.",
+            );
         const lifted = rotate(rotation, this.centerOfMass);
         this.kinematic.set(
             [position[0] + lifted[0], position[1] + lifted[1], position[2] + lifted[2]],

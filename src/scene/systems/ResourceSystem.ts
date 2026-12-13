@@ -3267,7 +3267,8 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
             this.core.write(entry.bufferSpec, zeros, offset);
             return;
         }
-        for (const slice of slices) if (slice.buffer !== undefined) this.core.write(slice.buffer, zeros, offset);
+        for (const slice of slices)
+            if (slice.buffer !== undefined) this.core.write(slice.buffer, zeros, offset);
     }
 
     /** Empacota o dado de `upload: 'initial'` da faixa (o do momento da inserção), por slot. */

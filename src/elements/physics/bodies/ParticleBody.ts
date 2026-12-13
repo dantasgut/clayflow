@@ -339,15 +339,14 @@ export abstract class ParticleBody<
             storage: 'pool',
             upload: 'initial',
             count: 1,
-            slotRefs:
-                {
-                    first: 'self:body',
-                    ...(this.material === undefined ? {} : { material: 'ref:material' }),
-                    sleep_control: 'ref:request',
-                    ...(this.kinematic === undefined
-                        ? {}
-                        : { kinematic: 'ref:target', kinematic_first: 'self:locals' }),
-                },
+            slotRefs: {
+                first: 'self:body',
+                ...(this.material === undefined ? {} : { material: 'ref:material' }),
+                sleep_control: 'ref:request',
+                ...(this.kinematic === undefined
+                    ? {}
+                    : { kinematic: 'ref:target', kinematic_first: 'self:locals' }),
+            },
         };
     }
 }
