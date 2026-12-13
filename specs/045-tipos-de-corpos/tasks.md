@@ -123,10 +123,10 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       custou +19 % no SPH e +3 % no PBF. Pelo critério (passou do ruído), o laço dos vizinhos deixou de ler o material
       do vizinho quando os corpos do solver têm um material só (`mixed_materials`, escrito por evento): SPH +2,6 %,
       PBF na variação da partida
-- [ ] T018 Testes de unidade do que mudou: `npm run test -- src/elements/physics src/elements/__tests__`
-- [ ] T019 [GPU] Smokes dos casos que mudaram: `materials2`, `trajectories`, `fluidBehavior`, `softEnergy`; referência
+- [x] T018 Testes de unidade do que mudou: `npm run test -- src/elements/physics src/elements/__tests__`
+- [x] T019 [GPU] Smokes dos casos que mudaram: `materials2`, `trajectories`, `fluidBehavior`, `softEnergy`; referência
       regravada só com a diferença explicada e relatada
-- [ ] T020 Ponto de controle da fase A em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+- [x] T020 Ponto de controle da fase A em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
 ---
 

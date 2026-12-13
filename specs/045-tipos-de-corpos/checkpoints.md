@@ -310,3 +310,12 @@ todos os critérios passam): os programas leem os mesmos valores da linha do cor
 arredonda diferente nesses trechos; nas cenas de respingo a diferença cresce (a represa: 3 para 5 partículas soltas).
 
 **Próximo**: T018–T020 (testes, smokes e o ponto de controle da fase A).
+
+## 2026-12-13 — Fase A fechada (T018–T020)
+
+Testes de unidade (2 781) passam; smokes `materials2`, `trajectories`, `fluidBehavior` (regravado, ver acima),
+`softEnergy` passam. Toda a fase A está feita: o material mecânico por corpo, o registro por corpo, os solvers lendo o
+material do corpo, a tensão superficial e a película pelo material.
+
+**Próximo**: a fase C (a resposta ao contato pelo material, T032 em diante; a 046 fase D, de que ela depende, está
+feita).
