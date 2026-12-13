@@ -156,7 +156,8 @@ os colisores.
       dos níveis do tamanho da forma para cima; a hierarquia da árvore é refeita a cada 10 quadros e reajustada nos
       outros passos; a forma de origem é lida uma vez por consulta
 - [x] T036 Ponto de controle da fase C; registro e envio
-- [ ] T036 Ponto de controle da fase C; registro e envio
+- [x] T036 Ponto de controle da fase C; registro e envio (o ponto de controle "fase C fechada: as medidas e a
+      escolha", 2026-12-11; a caixa tinha ficado sem marcar)
 
 ---
 
