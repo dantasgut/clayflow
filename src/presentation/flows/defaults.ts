@@ -60,6 +60,7 @@ import { RigidReactionFlow } from '../../elements/physics/flows/RigidReactionFlo
 import { ParticleContactFlow } from '../../elements/physics/coupling/ParticleContactFlow';
 import { SpatialQueryFlow } from '../../elements/physics/queries/SpatialQueryFlow';
 import { SoftEnergyFlow } from '../../elements/physics/energy/SoftEnergyFlow';
+import { BodySleepFlow } from '../../elements/physics/sleep/BodySleepFlow';
 import { SkyFlow } from '../../elements/scene/sky/SkyFlow';
 import { SkyAerialFlow } from '../../elements/scene/sky/SkyAerialFlow';
 import { CloudLayer } from '../../elements/media/clouds/CloudLayer';
@@ -778,6 +779,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // A dos corpos moles (spec 037): idem.
     flows.register((ctx) => new SoftEnergyFlow(ctx), {
         type: 'softEnergy',
+        phase: 'physics',
+    });
+    // O sono dos corpos de partículas (spec 045, T047): depois dos solvers, pelo canal `BodySleep`.
+    flows.register((ctx) => new BodySleepFlow(ctx), {
+        type: 'bodySleep',
         phase: 'physics',
     });
     // Solvers padrão por factory: a C2 instancia cada um no primeiro corpo do seu tipo.

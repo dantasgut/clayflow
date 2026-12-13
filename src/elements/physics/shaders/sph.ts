@@ -1,3 +1,4 @@
+import { bodySleeping } from '../sleep/shaders';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
@@ -166,7 +167,7 @@ export const sphForces = wgslModule({
 export const sphIntegrate = wgslModule({
     name: 'sph_integrate',
     source: sphIntegrateSource,
-    requires: [poolLive, fluidMaterial, ...own],
+    requires: [bodySleeping, poolLive, fluidMaterial, ...own],
     structs: [SPHSimParamsSchema, SPHSchema],
 });
 

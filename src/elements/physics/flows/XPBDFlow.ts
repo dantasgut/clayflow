@@ -1,3 +1,4 @@
+import { bodySleepSlots } from '../sleep/shaders';
 import {
     POSITION_COLLIDE,
     POSITION_PREDICT,
@@ -29,6 +30,7 @@ import {
     type SingletonSlot,
     type SlotMap,
     type WorkSlot,
+    type ChannelSlot,
 } from '../../../scene/flows/slots';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
@@ -59,6 +61,8 @@ export interface XPBDFlowOptions {
 
 /** Slots do XPBD. */
 export interface XPBDSlots extends SlotMap {
+    /** O estado do sono dos corpos (spec 045, T047): o canal `BodySleep`, lido com um quadro de atraso. */
+    readonly sleep: ChannelSlot<false>;
     /** Pool de corpos do `bodyType` do registro. */
     readonly bodies: BodiesSlot;
     /** Relógio da cena (passos fixos do quadro). */
@@ -88,6 +92,7 @@ class XPBDWork extends FlowWork {
 
 function slotsOf(constraintPoolKey: string, work: XPBDWork): XPBDSlots {
     return {
+        ...bodySleepSlots,
         bodies: slot.bodies(),
         time: slot.singleton(Time.schema),
         constraints: slot.pool(constraintPoolKey, { optional: true }),

@@ -15,6 +15,12 @@ fn pbf_predict_main(
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;
     if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
+    // O corpo que dorme (spec 045, T047): o começo do substep é onde ele está, parado.
+    if (body_sleeping(u32(particles[i].block.w))) {
+        particles[i].posOld = particles[i].pos;
+        particles[i].vel = vec4f(0.0, 0.0, 0.0, particles[i].vel.w);
+        return;
+    }
 
     let dt = pbf_params.dt;
     let g  = pbf_params.gravity;

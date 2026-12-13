@@ -1,3 +1,4 @@
+import { bodySleepSlots } from '../sleep/shaders';
 import { MPMFluidSchema } from '../bodies/schemas/MPMFluidSchema';
 import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
@@ -21,6 +22,7 @@ import {
     type SingletonSlot,
     type SlotMap,
     type WorkSlot,
+    type ChannelSlot,
 } from '../../../scene/flows/slots';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
@@ -55,6 +57,8 @@ export interface MPMFlowOptions {
 
 /** Slots do MPM. */
 export interface MPMSlots extends SlotMap {
+    /** O estado do sono dos corpos (spec 045, T047): o canal `BodySleep`, lido com um quadro de atraso. */
+    readonly sleep: ChannelSlot<false>;
     /** Pool de corpos do `bodyType` do registro. */
     readonly bodies: BodiesSlot;
     /** Relógio da cena (passos fixos do quadro). */
@@ -156,6 +160,7 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         const work = new MPMWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
+            ...bodySleepSlots,
             bodies: slot.bodies(),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),

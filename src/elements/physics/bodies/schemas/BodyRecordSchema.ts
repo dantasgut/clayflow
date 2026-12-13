@@ -3,7 +3,8 @@ import { StructSchema } from '../../../../scene/descriptors/StructSchema';
 
 /**
  * O registro de um corpo de partículas (spec 045, R2), um por corpo, em pool: a faixa das partículas dele no pool do
- * solver (`first`, `count`), o slot do material mecânico (`NONE`: o padrão da cena), as marcas e o tempo em repouso.
+ * solver (`first`, `count`), o slot do material mecânico (`NONE`: o padrão da cena), as marcas e a maior velocidade (o
+ * estado do sono é do canal `BodySleep`; o pedido do autor, do `BodySleepRequest`).
  * Cada partícula guarda o slot deste registro no quarto componente do bloco dela (`block.w`): os programas chegam ao
  * material por `material_of(body_of(i))`, sem ligação a mais por partícula. 32 bytes.
  */
@@ -16,15 +17,38 @@ export const BodyRecordSchema = new StructSchema('BodyRecord', {
     material: FieldType.u32,
     /** Marcas do corpo (`BODY_FLAG`). */
     flags: FieldType.u32,
-    /** Tempo seguido em repouso (s). */
-    rest_time: FieldType.f32,
     /**
      * A maior velocidade de uma partícula do corpo (m/s; spec 045, T038): os solvers por posição grampeiam acima dela
      * (a colisão funda que lançaria a partícula); 0 sem limite. As grampeadas aparecem na série de energia (`clamped`).
      */
     max_speed: FieldType.f32,
+    /** O slot do pedido do autor ao sono (`BodySleepControl`, parte do corpo; spec 045, T048). */
+    sleep_control: FieldType.u32,
     _pad1: FieldType.u32,
     _pad2: FieldType.u32,
+});
+
+/**
+ * O pedido do autor ao sono de um corpo de partículas (spec 045, T048), no slot do registro, enviado pela CPU quando
+ * muda: um contador que muda a cada `wake()`/`sleep()`, com o pedido no bit de baixo (1: dormir, 0: acordar); o estágio
+ * do sono o compara com o último que atendeu.
+ */
+export const BodySleepRequestSchema = new StructSchema('BodySleepRequest', {
+    request: FieldType.u32,
+    _pad0: FieldType.u32,
+    _pad1: FieldType.u32,
+    _pad2: FieldType.u32,
+});
+
+/**
+ * O estado do sono de um corpo de partículas (spec 045, T047), uma fatia do canal temporal `BodySleep` no slot do
+ * registro do corpo: o tempo seguido com todas as partículas paradas, se dorme, e o último pedido do autor atendido.
+ */
+export const BodySleepSchema = new StructSchema('BodySleep', {
+    rest_time: FieldType.f32,
+    asleep: FieldType.u32,
+    served: FieldType.u32,
+    _pad0: FieldType.u32,
 });
 
 /** As marcas de um corpo no registro dele (`BodyRecord.flags`). */
@@ -35,4 +59,9 @@ export const BODY_FLAG = Object.freeze({
     kinematic: 2,
     /** O corpo não se move. */
     fixed: 4,
+    /**
+     * O corpo pode dormir (spec 045, T047): o corpo mole. O fluido não, por enquanto — ele toca tudo em volta, e sem
+     * acordar pelo contato (T096) o corpo que boia nele afundaria no fluido parado.
+     */
+    sleeps: 8,
 } as const);

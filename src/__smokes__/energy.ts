@@ -17,6 +17,8 @@
 // por passo, ao quadrado: 4u por passo), divididas pela própria diferença: (96u + 4u·passos)·(1 + r)/r, r a razão
 // esperada menos 1.
 //
+//   - dormir (spec 045, T047, T048): o cubo mole pousado dorme depois do tempo de sono; `wake()` o acorda e ele volta a
+//     dormir; a gravidade que muda o acorda; `sleep()` o adormece já e ele fica onde está.
 // Para rodar: `npm run smoke -- energy`. Resultado: `ENERGY SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
@@ -24,7 +26,9 @@ import {
     EnergyMeter,
     GravityField,
     LCPSchema,
+    PlaneCollider,
     RigidBody,
+    SoftBody,
 } from 'clayflow/web';
 import type { StagingBufferSpec } from 'clayflow/web';
 import {
@@ -34,6 +38,8 @@ import {
 } from '../elements/physics/reference/energy';
 import { mulberry32 } from './support/random';
 import { BodyEnergySchema } from '../elements/physics/energy/schemas';
+import { XPBDSoftSchema } from '../elements/physics/bodies/schemas';
+import { readPool as readPoolBytes } from './support/extensionScenes';
 
 const U = 2 ** -24;
 const ENERGY_TOL = 48 * U;
@@ -235,9 +241,91 @@ async function caseDamping(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * dormir (spec 045, T047, T048): um cubo mole (XPBD, 8 nós com todas as arestas) solto sobre um plano. Pousado, dorme
+ * depois do tempo de sono (a fatia do canal `BodySleep`); `wake()` o acorda no quadro seguinte (e ele volta a dormir
+ * depois do tempo de sono); `sleep()` o adormece já, mesmo caindo — e ele fica parado no ar. O tempo de GPU do solver
+ * com o corpo acordado e dormindo vai para o registro (a porta é por partícula).
+ */
+async function caseSleep(): Promise<void> {
+    const app = await open();
+    const gravity = new GravityField({ acceleration: [0, -9.81, 0, 0] });
+    app.world.insert(gravity);
+    app.world.insert(new PlaneCollider());
+    const corners: number[] = [];
+    for (const x of [-0.1, 0.1])
+        for (const y of [0.06, 0.26]) for (const z of [-0.1, 0.1]) corners.push(x, y, z);
+    const a: number[] = [];
+    const b: number[] = [];
+    for (let i = 0; i < 8; i++)
+        for (let j = i + 1; j < 8; j++) {
+            a.push(i);
+            b.push(j);
+        }
+    const cube = new SoftBody({ algorithm: 'XPBD', position: corners, mass: 0.1, edges: { a, b } });
+    app.world.insert(cube);
+    await app.whenReady();
+    const state = async (): Promise<{ asleep: number; rest: number }> => {
+        const r = (await app.resources.read(cube, 'sleep')) as Record<string, number>;
+        return { asleep: r.asleep ?? -1, rest: r.rest_time ?? -1 };
+    };
+    app.step(DT, 120);
+    const rested = await state();
+    log(
+        `dormir: 2 s depois de soltar, ${rested.asleep ? 'dorme' : 'acordado'} (parado há ${rested.rest.toFixed(2)} s)`,
+    );
+    check(rested.asleep === 1, 'dormir: o cubo pousado não dormiu');
+    cube.wake();
+    app.step(DT, 2);
+    const woke = await state();
+    log(`dormir: wake() — ${woke.asleep ? 'dorme' : 'acordado'}`);
+    check(woke.asleep === 0, 'dormir: wake() não acordou');
+    app.step(DT, 60);
+    const again = await state();
+    check(again.asleep === 1, 'dormir: acordado e parado, não voltou a dormir');
+    // A força que muda acorda (T048).
+    gravity.data.acceleration = [0, -9.8, 0, 0];
+    app.step(DT, 2);
+    const forced = await state();
+    log(`dormir: a gravidade mudou — ${forced.asleep ? 'dorme' : 'acordado'}`);
+    check(forced.asleep === 0, 'dormir: a força nova não acordou');
+    // Um segundo cubo caindo, adormecido no ar: fica onde está.
+    const high = corners.map((v, k) => (k % 3 === 1 ? v + 2 : v));
+    const falling = new SoftBody({ algorithm: 'XPBD', position: high, mass: 0.1, edges: { a, b } });
+    app.world.insert(falling);
+    app.step(DT, 10);
+    const lowestOf = async (first: number): Promise<number> => {
+        const f = new Float32Array((await readPoolBytes(app, 'XPBDSoftSchema')).buffer);
+        let low = Infinity;
+        for (let k = first; k < first + 8; k++)
+            low = Math.min(low, f[k * (XPBDSoftSchema.stride / 4) + 1]!);
+        return low;
+    };
+    const first =
+        app.resources.poolSlotOf('XPBDSoftSchema', app.world.entityIdOfResource(falling)!) ?? 8;
+    falling.sleep();
+    app.step(DT, 2);
+    const before = await lowestOf(first);
+    app.step(DT, 30);
+    const after = await lowestOf(first);
+    const slept = (await app.resources.read(falling, 'sleep')) as Record<string, number>;
+    log(
+        `dormir: sleep() no cubo caindo — ${slept.asleep ? 'dorme' : 'acordado'}; o nó mais baixo de ${(before * 100).toFixed(2)} a ${(after * 100).toFixed(2)} cm em 0,5 s`,
+    );
+    check(
+        slept.asleep === 1 && before > 1 && Math.abs(after - before) < 1e-4,
+        'dormir: sleep() não parou o corpo',
+    );
+    app.dispose();
+}
+
 async function main(): Promise<void> {
     const only = new URLSearchParams(location.search).get('case');
-    const cases: Record<string, () => Promise<void>> = { exact: caseExact, damping: caseDamping };
+    const cases: Record<string, () => Promise<void>> = {
+        exact: caseExact,
+        damping: caseDamping,
+        dormir: caseSleep,
+    };
     for (const [name, run] of Object.entries(cases)) {
         if (only !== null && only !== name) continue;
         await run();

@@ -211,16 +211,18 @@ describe('o registro do corpo e o índice dele em cada partícula (spec 045, R2)
                 storage: 'pool',
                 upload: 'initial',
                 count: 1,
-                slotRefs: { first: 'self:body' },
+                slotRefs: { first: 'self:body', sleep_control: 'ref:request' },
             });
             expect(body.data.record).toEqual({
                 first: [0],
                 count: [2],
                 material: [NONE.value],
-                flags: [0],
-                rest_time: [0],
+                // O corpo mole pode dormir (spec 045, T047); o fluido não.
+                flags: [body instanceof SoftBody ? BODY_FLAG.sleeps : 0],
                 // O limite de velocidade dos corpos moles (spec 045, T038); 0 (sem limite) nos outros.
                 max_speed: [body instanceof SoftBody ? SoftBody.DEFAULT_MAX_SPEED : 0],
+                // O pedido do autor ao sono (spec 045, T048): o recurso à parte, parte do corpo.
+                sleep_control: [{ body: body.sleepControl, index: 0 }],
             });
         }
         expect(BodyRecordSchema.stride).toBe(32);
@@ -267,6 +269,7 @@ describe('o registro do corpo e o índice dele em cada partícula (spec 045, R2)
         expect(body.getDescriptors()[1]!.slotRefs).toEqual({
             first: 'self:body',
             material: 'ref:material',
+            sleep_control: 'ref:request',
         });
         expect(() => h.world.insert(body)).toThrow(/insira-o antes/);
         const h2 = workHarness();
@@ -402,7 +405,7 @@ describe('o tipo de movimento do corpo (spec 045, T043)', () => {
             mass: 1,
             motion: 'static',
         });
-        expect(soft.data.record!.flags[0]).toBe(BODY_FLAG.fixed);
+        expect(soft.data.record!.flags[0]).toBe(BODY_FLAG.fixed | BODY_FLAG.sleeps);
         expect((soft.data.body as { pos: number[] }).pos[3]).toBe(0);
         const fluid = new FluidBody({ algorithm: 'PBF', position: [0, 0, 0], motion: 'kinematic' });
         expect(fluid.data.record!.flags[0]).toBe(BODY_FLAG.kinematic);
@@ -414,5 +417,20 @@ describe('o tipo de movimento do corpo (spec 045, T043)', () => {
             (new RigidBody({ shape: 'sphere', radius: 0.1, mass: 2 }).data as { com: number[] })
                 .com[3],
         ).toBe(0);
+    });
+});
+
+describe('o pedido do autor ao sono (spec 045, T048)', () => {
+    it('wake() e sleep() mudam o contador do recurso à parte, com o pedido no bit de baixo', () => {
+        const body = new SoftBody({ algorithm: 'XPBD', position: [0, 0, 0], mass: 1 });
+        expect(body.sleepControl.data.request).toBe(0);
+        body.sleep();
+        expect(body.sleepControl.data.request).toBe(0b11);
+        body.wake();
+        expect(body.sleepControl.data.request).toBe(0b100);
+        body.wake();
+        expect(body.sleepControl.data.request).toBe(0b110);
+        // O recurso do pedido é da CPU, enviado quando muda; o corpo é da GPU depois da inserção.
+        expect(body.sleepControl.getDescriptors()[0]!.upload).toBeUndefined();
     });
 });

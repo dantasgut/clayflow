@@ -1,3 +1,4 @@
+import { bodySleeping } from '../sleep/shaders';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -80,6 +81,7 @@ export const positionPredict = wgslModule({
     name: 'position_predict',
     source: positionPredictSource,
     requires: [
+        bodySleeping,
         positionBlock,
         poolLive,
         fieldPointTypes,
@@ -98,6 +100,7 @@ export const positionCollide = wgslModule({
     name: 'position_collide',
     source: positionCollideSource,
     requires: [
+        bodySleeping,
         poolLive,
         contactReaction,
         bodyMaterial,
@@ -115,6 +118,7 @@ export const positionVelocity = wgslModule({
     name: 'position_velocity',
     source: positionVelocitySource,
     requires: [
+        bodySleeping,
         poolLive,
         stepClock,
         bodyMaterial,

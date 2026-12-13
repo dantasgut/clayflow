@@ -128,6 +128,25 @@ massa infinita com velocidade. O estado de sono passa pelo canal temporal.
 
 **A medir**: o custo de compactar faixas acordadas contra testar a marca por partícula.
 
+**Medido (T046, 2026-12-13)** — 64 panos de XPBD de 1 024 partículas (o tempo de GPU do estágio, mediana de 80
+quadros): todos acordados, caindo, 2,65 ms; metade pousada e dormindo, com a porta por partícula e por grupo, 2,09 ms;
+a mesma metade fora da cena (o teto do que tirar a faixa do disparo daria, sem o custo da compactação), 1,94 ms. Nas
+restrições, que rodam um grupo por corpo, a porta empata com o teto (o grupo do corpo que dorme sai na hora: 1,05 ms nos
+dois); nos programas por partícula sobra a leitura da marca (0,15 ms no total, 6 % do estágio). Com todos acordados a
+porta não pesa: 2,65 ms contra 2,63 a 2,69 na versão sem ela. **Escolha**: a porta (a marca do canal `BodySleep` lida
+por partícula e por grupo). A compactação ganharia no máximo os 0,15 ms com metade dormindo, menos o passe dela, que
+rodaria também com todos acordados. Duas lições da medida: a porta não pode regravar nada (a primeira versão regravava a
+predição e a velocidade a cada subpasso e ganhava só 0,36 ms), e o contato com os sólidos também precisa dela.
+
+**Como ficou (T047, T048)**: o estado no canal temporal `BodySleep` (o tempo parado, se dorme, o último pedido
+atendido), no slot do registro; o estágio `BodySleepFlow` depois dos solvers (limpa a marca de movimento, marca por pool
+quem passa de 5 cm/s, decide por registro; os solvers leem com um quadro de atraso, sem dependência de ordem). O pedido
+do autor (`wake()`/`sleep()`) é um recurso à parte (`BodySleepControl`), da CPU, referido pelo registro: o corpo é da
+GPU depois da inserção, e uma mudança no dado dele seria ignorada. Acorda pela força (um campo de força que entra, sai
+ou muda) e pela edição do material. Dorme só o corpo mole (`BODY_FLAG.sleeps`): o fluido toca tudo em volta, e sem
+acordar pelo contato (T096) o corpo que boia nele afundaria no fluido parado — os programas do fluido já têm a porta.
+O rígido segue com o sono por ilha da 046 (o mesmo limiar de 5 cm/s), com o temporizador no registro dele.
+
 ### R7 — Energia para todo corpo
 
 **Decisão**: os fluidos e o granular ganham a série (cinética, potencial; a de pressão no fluido), pela mesma

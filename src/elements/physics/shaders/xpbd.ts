@@ -1,3 +1,4 @@
+import { bodySleeping } from '../sleep/shaders';
 import { poolLive } from '../../gpu/compute/shaders';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
@@ -77,6 +78,7 @@ export const xpbdDistanceSolve = wgslModule({
     name: 'xpbd_distance_solve',
     source: distanceSolveSource,
     requires: [
+        bodySleeping,
         poolLive,
         xpbd,
         stepClock,

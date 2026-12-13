@@ -1,3 +1,4 @@
+import { BODY_FLAG } from './schemas/BodyRecordSchema';
 import type { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { type BodyMotion, motionFlags } from './PhysicsBody';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
@@ -192,7 +193,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.edgeCount = 0;
             this.algorithm = algorithmOf(options.schema);
             this.data = {
-                ...this.bodyData({ ...options.data }, SoftBody.DEFAULT_MAX_SPEED),
+                ...this.bodyData({ ...options.data }, SoftBody.DEFAULT_MAX_SPEED, BODY_FLAG.sleeps),
                 ...this.rangeData(),
             };
             return;
@@ -302,7 +303,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.faceEdges = edgeRange(triangles, options.position);
         }
         this.data = {
-            ...this.bodyData(body, softMaxSpeed(options.maxSpeed), flags),
+            ...this.bodyData(body, softMaxSpeed(options.maxSpeed), flags | BODY_FLAG.sleeps),
             ...(fields === undefined ? {} : { edges: fields }),
             ...(faces === undefined ? {} : { faces }),
             ...(elements === undefined
@@ -342,7 +343,11 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
      * fatias, no mesmo slot da faixa) — as duas últimas alocadas só quando um `EnergyMeter` as pede.
      */
     override getDescriptors(): readonly GPUDescriptor[] {
-        const out: GPUDescriptor[] = [this.bodyDescriptor(), this.recordDescriptor()];
+        const out: GPUDescriptor[] = [
+            this.bodyDescriptor(),
+            this.recordDescriptor(),
+            ...this.sleepDescriptors(),
+        ];
         if (this.edgeCount > 0)
             out.push({
                 id: 'edges',

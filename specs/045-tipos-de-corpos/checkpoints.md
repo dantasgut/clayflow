@@ -395,3 +395,21 @@ pools deles.
 
 **T045**: as duas séries (a do rígido e a dos corpos de partículas) com os mesmos campos; o rígido grava zero na
 elástica e nas grampeadas.
+
+## 2026-12-13 — Fase D: o sono (T046–T048)
+
+O sono do corpo mole pelo canal temporal `BodySleep` e o estágio `BodySleepFlow` (ver `research.md`, R6, "Como
+ficou"). `wake()`/`sleep()` pelo recurso do pedido (`BodySleepControl`); acorda pela força e pela edição do material.
+Caso `dormir` no `energy`: o cubo mole pousado dorme depois de 0,5 s parado; `wake()` o acorda; a gravidade que muda o
+acorda; `sleep()` num cubo caindo o para no ar (189,40 cm antes e depois de 0,5 s).
+
+**Medida (T046)**: com metade dos 64 panos dormindo, o XPBD vai de 2,65 para 2,09 ms (o teto sem a metade: 1,94);
+com todos acordados, a porta não pesa. Fica a porta por partícula e por grupo, não a compactação.
+
+**Achados**: (1) o corpo de partículas é da GPU depois da inserção — uma mudança no dado dele é ignorada —, então o
+pedido do autor virou um recurso à parte da CPU, referido pelo registro; (2) o fluido em repouso dormindo deixava
+afundar o corpo que boiava nele, e a coesão ligada em execução não o acordava: o fluido só dorme com o acordar pelo
+contato (T096); (3) a gravidade tem objetos próprios (chega como recurso pronto), o material está em pool (chega como
+envio do pool): o estágio escuta os dois.
+
+**Falta da fase D**: T047 (o fluido e o rígido na mesma marca), T049–T056.

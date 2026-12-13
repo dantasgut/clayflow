@@ -1,3 +1,4 @@
+import { bodySleepSlots } from '../sleep/shaders';
 import {
     POSITION_COLLIDE,
     POSITION_PREDICT,
@@ -29,6 +30,7 @@ import {
     type SingletonSlot,
     type SlotMap,
     type WorkSlot,
+    type ChannelSlot,
 } from '../../../scene/flows/slots';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
@@ -54,6 +56,8 @@ export interface FEMFlowOptions {
 
 /** Slots do FEM. */
 export interface FEMSlots extends SlotMap {
+    /** O estado do sono dos corpos (spec 045, T047): o canal `BodySleep`, lido com um quadro de atraso. */
+    readonly sleep: ChannelSlot<false>;
     /** Pool de corpos do `bodyType` do registro. */
     readonly bodies: BodiesSlot;
     /** Relógio da cena (passos fixos do quadro). */
@@ -196,6 +200,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         const work = new FEMWork();
         const wctx: WorkContext = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
+            ...bodySleepSlots,
             bodies: slot.bodies(),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),

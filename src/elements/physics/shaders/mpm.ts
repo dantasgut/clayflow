@@ -1,3 +1,4 @@
+import { bodySleeping } from '../sleep/shaders';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
@@ -119,6 +120,7 @@ export const mpmG2P = wgslModule({
     name: 'mpm_g2p',
     source: mpmG2PSource,
     requires: [
+        bodySleeping,
         NONE.module,
         WORKGROUP_SIZE.module,
         poolLive,

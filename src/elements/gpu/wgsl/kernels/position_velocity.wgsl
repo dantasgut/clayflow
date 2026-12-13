@@ -14,6 +14,9 @@ fn position_velocity_main(
 
     let inv_mass = particles[i].pos.w;
     if (inv_mass == 0.0) { return; }  // partícula fixada — ignora
+    // O corpo que dorme (spec 045, T047): nada a fazer — as restrições e o contato não o movem, a predição é a posição e
+    // a velocidade, zero (a predição a zerou).
+    if (body_sleeping(u32(particles[i].block.w))) { return; }
 
     // v = (pred - pos) / dt  (derivada de posição via deslocamento real)
     let dt         = time_substep_dt(position_step.substeps);

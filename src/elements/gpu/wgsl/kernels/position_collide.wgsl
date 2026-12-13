@@ -13,6 +13,8 @@ fn position_collide_main(
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= position_step.count || !pool_live(live[i >> 5u], i)) { return; }
     if (particles[i].pos.w == 0.0) { return; }  // partícula fixada
+    // O corpo que dorme (spec 045, T047) não avança: nada a colidir.
+    if (body_sleeping(u32(particles[i].block.w))) { return; }
     // Colisão contínua desde o começo do substep (a varredura comum, spec 046): a partícula rápida não atravessa um
     // sólido fino.
     var p = collision_sweep(particles[i].pos.xyz, particles[i].pred.xyz, position_step.radius);

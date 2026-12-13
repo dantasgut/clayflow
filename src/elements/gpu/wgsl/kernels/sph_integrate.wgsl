@@ -17,7 +17,12 @@ fn sph_integrate_main(
     let xsph = particles[i].color.xyz;
 
     vel += dt * acc + xsph;
-    let pos = particles[i].pos.xyz + dt * vel;
+    var pos = particles[i].pos.xyz + dt * vel;
+    // O corpo que dorme (spec 045, T047): fica onde está, parado.
+    if (body_sleeping(u32(particles[i].block.w))) {
+        vel = vec3f(0.0);
+        pos = particles[i].pos.xyz;
+    }
 
     particles[i].vel = vec4f(vel, particles[i].vel.w);
     particles[i].pos = vec4f(pos, particles[i].pos.w);

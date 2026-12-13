@@ -256,18 +256,25 @@ um corpo dormindo sem custo de simulação.
       (cinética, potencial, elástica ou de pressão, potência, janela, grampeadas; o rígido grava zero nos que não
       tem); `resources.read(corpo, 'energy')` devolve os mesmos campos de qualquer corpo; o smoke `energy` lê pelos
       campos
-- [ ] T046 [GPU] [US5] **Medida** (R6): tirar a faixa do corpo dormindo do disparo por compactação
+- [x] T046 [GPU] [US5] **Medida** (R6): tirar a faixa do corpo dormindo do disparo por compactação
       (`src/elements/gpu/compute/Compaction.ts`) contra testar a marca por partícula. Cena: metade dos corpos
       dormindo, em XPBD e em PBF. **Critério**: fica a de menor tempo de GPU por estágio, desde que a cena com todos
       acordados não suba além do ruído contra `baseline.md`; se a compactação só ganhar acima de uma fração de corpos
-      dormindo, fica o teste da marca. O resultado e a escolha vão para `research.md` (R6)
+      dormindo, fica o teste da marca. O resultado e a escolha vão para `research.md` (R6) — medido: 2,65 ms todos
+      acordados, 2,09 com metade dormindo pela porta, 1,94 o teto sem a metade; com todos acordados a porta não pesa.
+      Fica a porta (a compactação ganharia no máximo 0,15 ms, menos o passe dela, que rodaria sempre)
 - [ ] T047 [US5] O sono por corpo em `src/elements/gpu/wgsl/kernels/body_sleep.wgsl`: energia cinética por massa
       abaixo do limiar durante o tempo de sono, lida da fase de energia; o estado de sono pelo canal temporal; o corpo
       dormindo não roda as fases do solver (pelo caminho escolhido na T046); adotado por `SPHFlow.ts`, `PBFFlow.ts`,
       `MPMFlow.ts`, `XPBDFlow.ts` e `FEMFlow.ts`; o sono do rígido (`rb_predict.wgsl`, `rb_lcp_commit.wgsl`) passa a
-      usar o mesmo limiar e a mesma marca
-- [ ] T048 [US5] Acordar por força (campo novo ou mudado) e por edição do autor, por evento do Resource; `sleep()` e
-      `wake()` no corpo. Acordar por contato depende da 046 fase E (ilhas) e fecha na T096
+      usar o mesmo limiar e a mesma marca — feito para o corpo mole: o canal `BodySleep`, o estágio `BodySleepFlow` e a
+      porta no XPBD, no FEM e no MPM sólido (predição, restrições, contato, velocidade; G2P). **Falta**: o fluido dormir
+      (a porta já está no SPH, no PBF e no MPM fluido; entra com o acordar pelo contato, T096) e o rígido na mesma marca
+      (o sono por ilha da 046 segue, com o mesmo limiar; o temporizador dele no registro ainda fora do canal)
+- [x] T048 [US5] Acordar por força (campo novo ou mudado) e por edição do autor, por evento do Resource; `sleep()` e
+      `wake()` no corpo. Acordar por contato depende da 046 fase E (ilhas) e fecha na T096 — o pedido do autor é um
+      recurso à parte da CPU (`BodySleepControl`), referido pelo registro; o estágio do sono acorda pela força (campo de
+      força que entra, sai ou muda) e pela edição do material
 - [ ] T049 [US5] O corpo cinemático: a pose ou a velocidade vem do `Transform` da entidade ou de uma função do autor
       (ponto de extensão), composta na GPU; o solver o trata como massa infinita com velocidade (rígido em
       `rb_predict.wgsl`; partículas na predição comum). O estático não entra em nenhuma fase

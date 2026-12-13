@@ -14,6 +14,12 @@ fn position_predict_main(
     if (i >= position_step.count || !pool_live(live[i >> 5u], i)) { return; }
 
     let inv_mass = particles[i].pos.w;
+    // O corpo que dorme (spec 045, T047) não avança e não regrava nada: a predição já é a posição desde o fim do último
+    // subpasso acordado, e a velocidade só é zerada uma vez.
+    if (inv_mass != 0.0 && body_sleeping(u32(particles[i].block.w))) {
+        if (any(particles[i].vel.xyz != vec3f(0.0))) { particles[i].vel = vec4f(0.0); }
+        return;
+    }
     if (inv_mass == 0.0) {
         // Partícula fixa: a predição é a própria posição (as restrições leem `pred`).
         particles[i].pred = vec4f(particles[i].pos.xyz, particles[i].pred.w);

@@ -1,3 +1,4 @@
+import { bodySleepSlots } from '../sleep/shaders';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import type { World } from '../../../scene/world/World';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
@@ -22,6 +23,7 @@ import {
     type SingletonSlot,
     type SlotMap,
     type WorkSlot,
+    type ChannelSlot,
 } from '../../../scene/flows/slots';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
@@ -63,6 +65,8 @@ export interface SPHFlowOptions {
 
 /** Slots do SPH. */
 export interface SPHSlots extends SlotMap {
+    /** O estado do sono dos corpos (spec 045, T047): o canal `BodySleep`, lido com um quadro de atraso. */
+    readonly sleep: ChannelSlot<false>;
     /** Pool de corpos do `bodyType` do registro. */
     readonly bodies: BodiesSlot;
     /** Relógio da cena (passos fixos do quadro). */
@@ -174,6 +178,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         const work = new SPHWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
+            ...bodySleepSlots,
             bodies: slot.bodies(),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),

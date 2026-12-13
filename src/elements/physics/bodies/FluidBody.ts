@@ -133,6 +133,7 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
         return [
             this.bodyDescriptor(),
             this.recordDescriptor(),
+            ...this.sleepDescriptors(),
             ...fluidWorkDescriptors(this.particleSchema, this.count),
             // A série de energia (spec 045, T044), como a dos corpos moles.
             ...(energyAlgorithmOf(this.particleSchema) === undefined

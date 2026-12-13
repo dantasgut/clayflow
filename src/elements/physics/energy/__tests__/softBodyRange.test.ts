@@ -130,6 +130,8 @@ describe('SoftBody — faixa e série da energia (spec 037)', () => {
         expect(raw.getDescriptors().map((d) => d.id)).toEqual([
             'body',
             'record',
+            // O estado do sono do corpo (spec 045, T047).
+            'sleep',
             'range',
             'chunks',
             'partials',
@@ -138,7 +140,7 @@ describe('SoftBody — faixa e série da energia (spec 037)', () => {
         const other = new StructSchema('OtherSoft', { pos: FieldType.vec4f });
         const foreign = new SoftBody({ schema: other, count: 2 });
         expect(foreign.algorithm).toBeUndefined();
-        expect(foreign.getDescriptors().map((d) => d.id)).toEqual(['body', 'record']);
+        expect(foreign.getDescriptors().map((d) => d.id)).toEqual(['body', 'record', 'sleep']);
     });
 });
 

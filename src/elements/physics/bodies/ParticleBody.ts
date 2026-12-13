@@ -12,7 +12,8 @@ import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import type { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { PhysicsBody } from './PhysicsBody';
-import { BodyRecordSchema } from './schemas/BodyRecordSchema';
+import { BodyRecordSchema, BodySleepSchema } from './schemas/BodyRecordSchema';
+import { BodySleepControl } from './BodySleepControl';
 
 /** Dado por campo das partículas de um corpo: um array por campo do schema, com os componentes de cada partícula. */
 export type ParticleFields = Record<string, ArrayLike<number>>;
@@ -28,9 +29,10 @@ export interface BodyRecordData {
     /** O material do corpo (a C2 grava o slot dele), ou `NONE`. */
     material: (number | { readonly body: MechanicalMaterial; readonly index: number })[];
     flags: number[];
-    rest_time: number[];
     /** A maior velocidade de uma partícula (m/s; 0 sem limite). */
     max_speed: number[];
+    /** O pedido do autor ao sono (a C2 grava o slot dele). */
+    sleep_control: { readonly body: BodySleepControl; readonly index: number }[];
 }
 
 /** Dado de um `ParticleBody`: as partículas por campo (descritor `body`, uma faixa de `count` slots). */
@@ -76,6 +78,8 @@ export abstract class ParticleBody<
     readonly particleSchema: StructSchema;
     /** O material mecânico do corpo (spec 045), ou `undefined`: o padrão da cena. */
     readonly material: MechanicalMaterial | undefined;
+    /** O pedido do autor ao sono (spec 045, T048): um recurso à parte, da CPU, parte do corpo. */
+    readonly sleepControl = new BodySleepControl();
 
     constructor(kind: string, schema: StructSchema, count: number, material?: MechanicalMaterial) {
         super();
@@ -92,6 +96,7 @@ export abstract class ParticleBody<
         this.count = count;
         this.particleSchema = schema;
         this.material = material;
+        this.add(this.sleepControl);
     }
 
     /** A partícula guarda o registro do corpo (o schema tem `block: vec4i`)? */
@@ -114,8 +119,8 @@ export abstract class ParticleBody<
                 count: [this.count],
                 material: [material === undefined ? NONE.value : { body: material, index: 0 }],
                 flags: [flags],
-                rest_time: [0],
                 max_speed: [maxSpeed],
+                sleep_control: [{ body: this.sleepControl, index: 0 }],
             },
         };
     }
@@ -202,9 +207,42 @@ export abstract class ParticleBody<
         ];
     }
 
+    /** Acorda o corpo já (spec 045, T048): o estágio do sono atende no quadro seguinte. */
+    wake(): void {
+        this.requestSleep(false);
+    }
+
+    /** Adormece o corpo já (spec 045, T048): o solver deixa de avançá-lo a partir do quadro seguinte. */
+    sleep(): void {
+        this.requestSleep(true);
+    }
+
+    /** Um pedido novo ao sono, no recurso do pedido (da CPU: o corpo é da GPU depois da inserção). */
+    private requestSleep(asleep: boolean): void {
+        this.sleepControl.request(asleep);
+    }
+
     /** As partículas numa faixa do pool do schema e o registro do corpo (a simulação é dona depois da inserção). */
     getDescriptors(): readonly GPUDescriptor[] {
-        return [this.bodyDescriptor(), this.recordDescriptor()];
+        return [this.bodyDescriptor(), this.recordDescriptor(), ...this.sleepDescriptors()];
+    }
+
+    /**
+     * O sono do corpo (spec 045, T047/T048): o estado — uma fatia do canal temporal `BodySleep` por quadro, escrita pelo
+     * estágio do sono (`BodySleepFlow`) e lida pelos solvers; alocada com o corpo (16 bytes; zerada: acordado) — e o
+     * pedido do autor, um recurso à parte (`BodySleepControl`), parte do corpo e referido pelo registro.
+     */
+    protected sleepDescriptors(): GPUDescriptor[] {
+        return [
+            {
+                id: 'sleep',
+                role: 'storage-rw',
+                schema: BodySleepSchema,
+                storage: 'pool',
+                upload: 'never',
+                history: { depth: 2 },
+            },
+        ];
     }
 
     /** Descritor das partículas: pool do schema, `count` slots, enviado só na inserção. */
@@ -231,8 +269,12 @@ export abstract class ParticleBody<
             count: 1,
             slotRefs:
                 this.material === undefined
-                    ? { first: 'self:body' }
-                    : { first: 'self:body', material: 'ref:material' },
+                    ? { first: 'self:body', sleep_control: 'ref:request' }
+                    : {
+                          first: 'self:body',
+                          material: 'ref:material',
+                          sleep_control: 'ref:request',
+                      },
         };
     }
 }

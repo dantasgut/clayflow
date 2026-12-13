@@ -1,3 +1,4 @@
+import { bodySleeping } from '../sleep/shaders';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
@@ -84,6 +85,7 @@ export const pbfPredict = wgslModule({
     name: 'pbf_predict',
     source: pbfPredictSource,
     requires: [
+        bodySleeping,
         positionBlock,
         poolLive,
         fluidAdhesion,
@@ -147,7 +149,15 @@ export const pbfCollision = wgslModule({
 export const pbfVelocityUpdate = wgslModule({
     name: 'pbf_velocity_update',
     source: pbfVelocityUpdateSource,
-    requires: [poolLive, fluidBounds, fluidMaterial, ...own, neighborParticle, R.neighborCount],
+    requires: [
+        bodySleeping,
+        poolLive,
+        fluidBounds,
+        fluidMaterial,
+        ...own,
+        neighborParticle,
+        R.neighborCount,
+    ],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
