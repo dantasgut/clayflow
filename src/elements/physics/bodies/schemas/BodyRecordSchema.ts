@@ -66,4 +66,9 @@ export const BODY_FLAG = Object.freeze({
      * acordar pelo contato (T096) o corpo que boia nele afundaria no fluido parado.
      */
     sleeps: 8,
+    /**
+     * O corpo rígido (spec 045, T047): o sono dele é decidido pela ilha do solver a cada passo (a trajetória não depende
+     * da taxa de quadros), com o mesmo limiar e o mesmo tempo; o estágio do sono copia o estado para o canal.
+     */
+    rigid: 16,
 } as const);

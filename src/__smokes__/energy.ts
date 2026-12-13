@@ -19,8 +19,11 @@
 //
 //   - dormir (spec 045, T047, T048): o cubo mole pousado dorme depois do tempo de sono; `wake()` o acorda e ele volta a
 //     dormir; a gravidade que muda o acorda; `sleep()` o adormece já e ele fica onde está.
+//   - dormir-rigido (spec 045, T047): o mesmo com uma caixa rígida — o estado dela no mesmo canal de sono.
 //   - pendulo (spec 045, T051): o pêndulo de 10 s sem dissipação além do limiar e com o período exato.
 //   - cinematico (spec 045, T049): a plataforma movida por `moveTo` chega ao alvo e leva a caixa pousada nela.
+//   - pilha (spec 045, T052; SC-003): 10 caixas empilhadas por 60 s — a energia da série não sobe além de 0,1 % e a de
+//     baixo não entra no chão além da folga.
 // Para rodar: `npm run smoke -- energy`. Resultado: `ENERGY SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
@@ -337,6 +340,80 @@ async function caseSleep(): Promise<void> {
  * acelerando a 2 m/s² (abaixo do que o atrito segura), com uma caixa de 20 cm pousada nela: a plataforma chega ao alvo (a pose lida da GPU) e a caixa vai junto
  * pelo atrito, sem cair.
  */
+/**
+ * O sono do corpo rígido na mesma marca (spec 045, T047): a caixa pousada dorme depois do tempo de sono e o estado dela
+ * aparece no canal `BodySleep` como o dos corpos de partículas; `wake()` a acorda e ela volta a dormir; a gravidade que
+ * muda a acorda; `sleep()` adormece a caixa que cai e ela fica onde está.
+ */
+async function caseSleepRigid(): Promise<void> {
+    const app = await open();
+    const gravity = new GravityField({ acceleration: [0, -9.81, 0, 0] });
+    app.world.insert(gravity);
+    app.world.insert(
+        new RigidBody({
+            shape: 'box',
+            motion: 'static',
+            halfExtents: [5, 0.5, 5],
+            position: [0, -0.5, 0],
+        }),
+    );
+    const box = new RigidBody({
+        shape: 'box',
+        halfExtents: [0.2, 0.2, 0.2],
+        mass: 1,
+        position: [0, 0.25, 0],
+    });
+    app.world.insert(box);
+    await app.whenReady();
+    const state = async (body: RigidBody): Promise<{ asleep: number; rest: number }> => {
+        const r = (await app.resources.read(body, 'sleep')) as Record<string, number>;
+        return { asleep: r.asleep ?? -1, rest: r.rest_time ?? -1 };
+    };
+    app.step(DT, 120);
+    const rested = await state(box);
+    log(
+        `dormir-rigido: 2 s depois de soltar, ${rested.asleep ? 'dorme' : 'acordada'} (parada há ${rested.rest.toFixed(2)} s)`,
+    );
+    check(rested.asleep === 1, 'dormir-rigido: a caixa pousada não dormiu');
+    box.wake();
+    app.step(DT, 2);
+    const woke = await state(box);
+    log(`dormir-rigido: wake() — ${woke.asleep ? 'dorme' : 'acordada'}`);
+    check(woke.asleep === 0, 'dormir-rigido: wake() não acordou');
+    app.step(DT, 60);
+    check((await state(box)).asleep === 1, 'dormir-rigido: acordada e parada, não voltou a dormir');
+    gravity.data.acceleration = [0, -9.8, 0, 0];
+    app.step(DT, 2);
+    const forced = await state(box);
+    log(`dormir-rigido: a gravidade mudou — ${forced.asleep ? 'dorme' : 'acordada'}`);
+    check(forced.asleep === 0, 'dormir-rigido: a força nova não acordou');
+    // Uma segunda caixa caindo, adormecida no ar: fica onde está.
+    const falling = new RigidBody({
+        shape: 'box',
+        halfExtents: [0.2, 0.2, 0.2],
+        mass: 1,
+        position: [2, 3, 0],
+    });
+    app.world.insert(falling);
+    app.step(DT, 10);
+    const heightOf = async (): Promise<number> =>
+        ((await app.resources.read(falling, 'body')) as { pos: number[] }).pos[1]!;
+    falling.sleep();
+    app.step(DT, 2);
+    const before = await heightOf();
+    app.step(DT, 30);
+    const after = await heightOf();
+    const slept = await state(falling);
+    log(
+        `dormir-rigido: sleep() na caixa caindo — ${slept.asleep ? 'dorme' : 'acordada'}; a altura de ${(before * 100).toFixed(2)} a ${(after * 100).toFixed(2)} cm em 0,5 s`,
+    );
+    check(
+        slept.asleep === 1 && before > 1 && Math.abs(after - before) < 1e-4,
+        'dormir-rigido: sleep() não parou a caixa',
+    );
+    app.dispose();
+}
+
 async function caseKinematic(): Promise<void> {
     const app = await open();
     app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
@@ -518,14 +595,92 @@ async function casePendulum(): Promise<void> {
     app.dispose();
 }
 
+/** Meia aresta das caixas da pilha (m) e a folga da penetração da de baixo no chão (m), a do smoke `stacking`. */
+const STACK_HALF = 0.25;
+const STACK_SLOP = 0.005;
+/** O ganho de energia aceito na pilha parada: 0,1 % da energia inicial (a do `stacking`). */
+const STACK_GAIN_TOL = 1e-3;
+
+/**
+ * A pilha (spec 045, T052; SC-003, FR-011): 10 caixas de 50 cm e 1 kg empilhadas num chão estático, 60 s. A energia de
+ * cada corpo vem da série do motor (`BodyEnergy`, a cinética e a potencial), somada sobre os corpos que se movem, lida a
+ * cada segundo: não passa da inicial além de 0,1 % — a correção da penetração não entra na velocidade (FR-011). A caixa
+ * de baixo não entra no chão além da folga.
+ */
+async function casePile(): Promise<void> {
+    const app = await open();
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    app.world.insert(new EnergyMeter());
+    app.world.insert(
+        new RigidBody({
+            shape: 'box',
+            motion: 'static',
+            halfExtents: [10, 0.5, 10],
+            position: [0, -0.5, 0],
+        }),
+    );
+    const height = 10;
+    for (let k = 0; k < height; k++)
+        app.world.insert(
+            new RigidBody({
+                shape: 'box',
+                halfExtents: [STACK_HALF, STACK_HALF, STACK_HALF],
+                mass: 1,
+                position: [0, STACK_HALF + 2 * STACK_HALF * k, 0],
+            }),
+        );
+    await app.whenReady({ timeoutMs: 120_000 });
+    const kinetic = BodyEnergySchema.offsetOf('kinetic') / 4;
+    const potential = BodyEnergySchema.offsetOf('potential') / 4;
+    const measure = async (): Promise<{ energy: number; bottom: number; top: number }> => {
+        const { bodies, energy } = await readBoth(app);
+        const count = app.resources.poolCount('LCPSchema');
+        let total = 0;
+        let bottom = Infinity;
+        let top = -Infinity;
+        for (let slot = 0; slot < count; slot++) {
+            if ((bodies[slot * BODY_F32 + 3] ?? 0) === 0) continue;
+            total += energy[slot * ENERGY_F32 + kinetic]! + energy[slot * ENERGY_F32 + potential]!;
+            const y = bodies[slot * BODY_F32 + 1]!;
+            bottom = Math.min(bottom, y);
+            top = Math.max(top, y);
+        }
+        return { energy: total, bottom, top };
+    };
+    app.step(DT);
+    const first = await measure();
+    let peak = first.energy;
+    let last = first;
+    for (let second = 0; second < 60; second++) {
+        app.step(DT, 60);
+        last = await measure();
+        peak = Math.max(peak, last.energy);
+    }
+    const gain = (peak - first.energy) / Math.abs(first.energy);
+    const sunk = STACK_HALF - last.bottom;
+    const expected = 2 * STACK_HALF * height - STACK_HALF;
+    log(
+        `pilha: ${height} caixas em 60 s — a energia da série subiu no máximo ${(gain * 100).toFixed(4)} % da inicial (${first.energy.toFixed(3)} J; limite ${STACK_GAIN_TOL * 100} %); a de baixo entrou ${(sunk * 1000).toFixed(2)} mm no chão (folga ${STACK_SLOP * 1000} mm); o topo a ${last.top.toFixed(4)} m (de pé: ${expected.toFixed(2)})`,
+    );
+    check(gain < STACK_GAIN_TOL, `pilha: a energia subiu ${(gain * 100).toFixed(4)} %`);
+    check(
+        sunk < STACK_SLOP,
+        `pilha: a caixa de baixo entrou ${(sunk * 1000).toFixed(2)} mm no chão`,
+    );
+    check(Math.abs(last.top - expected) < 0.02, `pilha: o topo a ${last.top.toFixed(4)} m`);
+    app.dispose();
+}
+
 async function main(): Promise<void> {
     const only = new URLSearchParams(location.search).get('case');
     const cases: Record<string, () => Promise<void>> = {
         exact: caseExact,
         damping: caseDamping,
         dormir: caseSleep,
+        'dormir-rigido': caseSleepRigid,
         cinematico: caseKinematic,
         pendulo: casePendulum,
+        pilha: casePile,
     };
     for (const [name, run] of Object.entries(cases)) {
         if (only !== null && only !== name) continue;

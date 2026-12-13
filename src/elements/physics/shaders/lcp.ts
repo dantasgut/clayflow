@@ -66,6 +66,8 @@ import {
     RBContactSchema,
     RBWarmEntrySchema,
 } from '../../physics/schemas/simState';
+import { bodySleepResources } from '../sleep/shaders';
+import { BodySleepRequestSchema } from '../bodies/schemas/BodyRecordSchema';
 
 // Kernels do LCP de corpos rígidos (spec 004: contatos compactados, solve Jacobi paralelo, manifold de caixas).
 
@@ -453,7 +455,7 @@ export const rbSolveLcp = wgslModule({
     structs: [LCPSchema, RBSimParamsSchema, RBContactSchema, CollisionContactSchema],
 });
 
-/** As ilhas: o rótulo de cada corpo pelos pares em contato, o tempo quieto e a marca de ilha acordada. */
+/** As ilhas: o rótulo de cada corpo pelos pares em contato, o tempo parado, o pedido do autor e a marca de ilha acordada. */
 export const rbIsland = wgslModule({
     name: 'island_label',
     source: islandLabelSource,
@@ -468,8 +470,9 @@ export const rbIsland = wgslModule({
         R.islandLabel,
         R.islandAwake,
         R.islandBefore,
+        bodySleepResources.requests,
     ],
-    structs: [LCPSchema, RBSimParamsSchema, CollisionContactSchema],
+    structs: [LCPSchema, RBSimParamsSchema, CollisionContactSchema, BodySleepRequestSchema],
 });
 
 /** O fechamento do passo: o sono, a mudança de bloco e a pose que o resto do quadro lê. */

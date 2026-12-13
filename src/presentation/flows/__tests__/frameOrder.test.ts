@@ -287,6 +287,8 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'FluidFieldFlow → SoftEnergyFlow: pool:MPMFluidSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:PBFSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',
+            // O sono dos corpos rígidos pelo mesmo canal (spec 045, T047): a marca lê o pool que o solver rígido escreve.
+            'LCPFlow[LCPSchema] → BodySleepFlow: pool:LCPSchema',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',
             'LightStateFlow → SkyFlow: pool:LightFrame',

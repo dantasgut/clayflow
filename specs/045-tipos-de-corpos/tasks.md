@@ -268,9 +268,11 @@ um corpo dormindo sem custo de simulação.
       dormindo não roda as fases do solver (pelo caminho escolhido na T046); adotado por `SPHFlow.ts`, `PBFFlow.ts`,
       `MPMFlow.ts`, `XPBDFlow.ts` e `FEMFlow.ts`; o sono do rígido (`rb_predict.wgsl`, `rb_lcp_commit.wgsl`) passa a
       usar o mesmo limiar e a mesma marca — feito para o corpo mole: o canal `BodySleep`, o estágio `BodySleepFlow` e a
-      porta no XPBD, no FEM e no MPM sólido (predição, restrições, contato, velocidade; G2P). **Falta**: o fluido dormir
-      (a porta já está no SPH, no PBF e no MPM fluido; entra com o acordar pelo contato, T096) e o rígido na mesma marca
-      (o sono por ilha da 046 segue, com o mesmo limiar; o temporizador dele no registro ainda fora do canal)
+      porta no XPBD, no FEM e no MPM sólido (predição, restrições, contato, velocidade; G2P). O rígido na mesma marca
+      (2026-12-13): o corpo rígido tem registro, o pedido do autor (`wake()`/`sleep()`) e a fatia do canal; a ilha do
+      solver decide a cada passo — a trajetória não depende da taxa de quadros — com o limiar e o tempo dos corpos de
+      partículas e atende o pedido; o estágio do sono copia o estado para o canal (caso `dormir-rigido` no `energy`).
+      **Falta**: o fluido dormir (a porta já está no SPH, no PBF e no MPM fluido; entra com o acordar pelo contato, T096)
 - [x] T048 [US5] Acordar por força (campo novo ou mudado) e por edição do autor, por evento do Resource; `sleep()` e
       `wake()` no corpo. Acordar por contato depende da 046 fase E (ilhas) e fecha na T096 — o pedido do autor é um
       recurso à parte da CPU (`BodySleepControl`), referido pelo registro; o estágio do sono acorda pela força (campo de
@@ -311,9 +313,11 @@ um corpo dormindo sem custo de simulação.
       meio a 67,7 contra 70,5 cm); o pico do impacto caiu de 4,00× para 1,38×. Custo (`contact-cost`, o quadro inteiro
       sem marcas por passe): 0,343 ms contra 0,204 ms com o contato depois dos solvers — +0,14 ms, 0,84 % do quadro de
       60 Hz
-- [ ] T052 [US3] O caso da pilha (SC-003, FR-011): 10 rígidos em repouso por 60 s sem ganhar energia e sem afundar
+- [x] T052 [US3] O caso da pilha (SC-003, FR-011): 10 rígidos em repouso por 60 s sem ganhar energia e sem afundar
       além da folga, no `src/__smokes__/energy.ts`. **Depende da 046 fase E** (a correção de penetração fora da
-      velocidade); antes dela o caso fica escrito e medido, com o resultado registrado
+      velocidade); antes dela o caso fica escrito e medido, com o resultado registrado. Caso `pilha`, pela série de
+      energia do motor: em 60 s a energia sobe no máximo 0,0154 % da inicial (limite 0,1 %), a caixa de baixo entra
+      0,17 mm no chão (folga 5 mm), o topo a 2 mm da altura de pé
 - [ ] T053 [US5] O caso `dormir` no `src/__smokes__/energy.ts`: um corpo de cada tipo em repouso dorme depois do
       tempo de sono, o tempo de GPU do estágio cai, e ele acorda por força e por edição
 - [ ] T054 Testes de unidade do que mudou: `npm run test -- src/elements/physics`

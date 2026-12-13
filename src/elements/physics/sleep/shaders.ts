@@ -8,6 +8,7 @@ import { slot } from '../../../scene/flows/slots';
 import bodySleepSource from '../../gpu/wgsl/kernels/body_sleep.wgsl?raw';
 import bodySleepingSource from '../../gpu/wgsl/math/body_sleeping.wgsl?raw';
 import bodySleepMarkSource from '../../gpu/wgsl/kernels/body_sleep_mark.wgsl?raw';
+import bodySleepMarkRigidSource from '../../gpu/wgsl/kernels/body_sleep_mark_rigid.wgsl?raw';
 import { poolLive } from '../../gpu/compute/shaders';
 import { timeResource } from '../../scene/resources';
 import {
@@ -99,18 +100,21 @@ export const bodySleep = wgslModule({
     structs: [BodySleepParamsSchema, BodyRecordSchema, BodySleepRequestSchema, BodySleepSchema],
 });
 
-/** A marca de movimento sobre as partículas do pool do slot `slotName` (o struct `schema`, com `vel` e `block`). */
-export function sleepMark(schema: StructSchema, slotName: string): WgslModule {
+/**
+ * A marca de movimento sobre o pool do slot `slotName`: as partículas (o struct `schema`, com `vel` e `block`); ou, com
+ * `rigid`, a cópia do sono dos corpos rígidos (`LCPSchema`: decidido pela ilha do solver) para a fatia atual do canal.
+ */
+export function sleepMark(schema: StructSchema, slotName: string, rigid = false): WgslModule {
     return wgslModule({
         name: `body_sleep_mark_${slotName}`,
-        source: bodySleepMarkSource,
+        source: rigid ? bodySleepMarkRigidSource : bodySleepMarkSource,
         requires: [
             WORKGROUP_SIZE.module,
             R.params,
-            R.moving,
+            rigid ? R.current : R.moving,
             poolLive,
             wgslResource({
-                name: 'sleep_particles',
+                name: rigid ? 'sleep_bodies' : 'sleep_particles',
                 binding: { storage: 'read' },
                 type: { schema, array: true },
                 frequency: 'stage',
@@ -124,7 +128,9 @@ export function sleepMark(schema: StructSchema, slotName: string): WgslModule {
                 provider: { slot: slotName, part: 'live' },
             }),
         ],
-        structs: [BodySleepParamsSchema, schema],
+        structs: rigid
+            ? [BodySleepParamsSchema, schema, BodySleepSchema]
+            : [BodySleepParamsSchema, schema],
     });
 }
 
