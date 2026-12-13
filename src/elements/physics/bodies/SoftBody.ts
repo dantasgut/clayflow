@@ -1,4 +1,5 @@
 import type { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { type BodyMotion, motionFlags } from './PhysicsBody';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { DistanceConstraint, XPBD_SERIAL_COLOR } from '../constraints/DistanceConstraint';
@@ -75,6 +76,11 @@ export interface SoftBodyEdges {
 export interface SoftBodyDomainOptions {
     /** O material mecânico do corpo (spec 045). Sem ele, o material padrão da cena. */
     readonly material?: MechanicalMaterial;
+    /**
+     * Como o corpo se move (spec 045, T043): `dynamic` (padrão), `kinematic` (o movimento vem de fora) ou `static`
+     * (não se move). Os dois últimos não respondem a força nem a contato.
+     */
+    readonly motion?: BodyMotion;
     /**
      * A maior velocidade de uma partícula (m/s; spec 045, T038), acima da qual o solver por posição a grampeia; as
      * grampeadas aparecem na série de energia do corpo (`clamped`). `Infinity`: sem limite. Padrão
@@ -208,11 +214,20 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         this.algorithm = options.algorithm;
         // Sem massa dada, num corpo de tetraedros com material (spec 045): a de cada nó pela densidade do material — um
         // quarto da massa de cada tetraedro em volta dele.
+        // O corpo cinemático ou estático (spec 045, T043) não responde: as partículas ficam fixas no solver.
+        const flags = motionFlags(options.motion);
         const mass =
-            options.mass
-            ?? (options.material !== undefined && options.tetrahedra !== undefined
-                ? lumpedMass(options.position, count, options.tetrahedra, options.material.density)
-                : 0);
+            flags !== 0
+                ? 0
+                : (options.mass
+                  ?? (options.material !== undefined && options.tetrahedra !== undefined
+                      ? lumpedMass(
+                            options.position,
+                            count,
+                            options.tetrahedra,
+                            options.material.density,
+                        )
+                      : 0));
         if (typeof mass !== 'number') requireLength('SoftBody', 'mass', mass, count, 1);
         const massOf = (i: number): number => (typeof mass === 'number' ? mass : (mass[i] ?? 0));
         for (let i = 0; i < count; i++) {
@@ -295,7 +310,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.faceEdges = edgeRange(triangles, options.position);
         }
         this.data = {
-            ...this.bodyData(body, softMaxSpeed(options.maxSpeed)),
+            ...this.bodyData(body, softMaxSpeed(options.maxSpeed), flags),
             ...(fields === undefined ? {} : { edges: fields }),
             ...(faces === undefined ? {} : { faces }),
             ...(elements === undefined

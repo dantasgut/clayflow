@@ -1,4 +1,4 @@
-export { PhysicsBody } from './PhysicsBody';
+export { PhysicsBody, motionFlags, type BodyMotion } from './PhysicsBody';
 export { RigidBody } from './RigidBody';
 export type { RigidBodyOptions, RigidBodyDomainOptions, RigidBodyRawOptions } from './RigidBody';
 export type { RigidBodyPart, RigidBodyPartShape, RigidBodyShape } from './massProperties';

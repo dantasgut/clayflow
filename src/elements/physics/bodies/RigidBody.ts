@@ -1,4 +1,5 @@
 import { combineRules, type MechanicalMaterial } from '../material/MechanicalMaterial';
+import { type BodyMotion, motionFlags } from './PhysicsBody';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { Transform } from '../../scene/Transform';
@@ -36,6 +37,12 @@ export type RigidBodyDomainOptions = RigidBodyShape & {
      * da forma; sem material, cinemático.
      */
     readonly mass?: number;
+    /**
+     * Como o corpo se move (spec 045, T043): `dynamic` (padrão), `kinematic` (o movimento vem de fora) ou `static`
+     * (não se move). Os dois últimos não respondem a força nem a contato (a massa vira zero).
+     */
+    readonly motion?: BodyMotion;
+
     /**
      * O material mecânico do corpo (spec 045): dá a massa (pela densidade, se `mass` não é dada), o atrito, a
      * restituição e a resistência ao rolamento. Os valores dados à mão nestas opções valem sobre os do material.
@@ -216,7 +223,7 @@ function withMaterial(o: RigidBodyDomainOptions): RigidBodyDomainOptions {
 }
 
 /** Constrói o `data` do LCPSchema a partir das opções de domínio. */
-function buildLcpData(o: RigidBodyDomainOptions): Record<string, unknown> {
+function buildLcpData(o: RigidBodyDomainOptions, flags = 0): Record<string, unknown> {
     const origin = o.position ?? [0, 0, 0];
     const rot = o.rotation ?? [0, 0, 0, 1];
     // A posição do corpo é a do centro de massa: a origem da forma mais o centro de massa girado.
@@ -242,7 +249,8 @@ function buildLcpData(o: RigidBodyDomainOptions): Record<string, unknown> {
             o.staticFriction ?? o.friction ?? 0.5,
             combineRules(o.material),
         ],
-        com: [com[0], com[1], com[2], 0],
+        // w = as marcas de movimento (`BODY_FLAG`; spec 045, T043).
+        com: [com[0], com[1], com[2], flags],
     };
 }
 
@@ -351,7 +359,12 @@ export class RigidBody extends PhysicsBody {
         validateDomain(options);
         this.schema = LCPSchema;
         this.material = options.material;
-        this.data = this.schema.applyDefaults(buildLcpData(withMaterial(options)));
+        // O corpo cinemático ou estático (spec 045, T043): massa zero no solver, com a marca dele no registro.
+        const moving = withMaterial(options);
+        const flags = motionFlags(options.motion);
+        this.data = this.schema.applyDefaults(
+            buildLcpData(flags === 0 ? moving : { ...moving, mass: 0 }, flags),
+        );
         // Fonte única de transform: a mesma `position` alimenta pos e Transform.
         const [px, py, pz] = options.position ?? [0, 0, 0];
         const rot = options.rotation ?? [0, 0, 0, 1];

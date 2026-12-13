@@ -1,3 +1,4 @@
+import { type BodyMotion, motionFlags } from './PhysicsBody';
 import type { MechanicalMaterial } from '../material/MechanicalMaterial';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { SPHSchema } from './schemas/SPHSchema';
@@ -48,6 +49,12 @@ export interface FluidBodyDomainOptions {
     readonly position: ParticlePositions;
     /** Velocidades iniciais: `x, y, z` por partícula. Default zero. */
     readonly velocity?: ArrayLike<number>;
+    /**
+     * Como o corpo se move (spec 045, T043): `dynamic` (padrão), `kinematic` (o movimento vem de fora) ou `static`
+     * (não se move). Os dois últimos não respondem a força nem a contato.
+     */
+    readonly motion?: BodyMotion;
+
     /** O material mecânico do fluido (spec 045). Sem ele, o material padrão da cena. */
     readonly material?: MechanicalMaterial;
 }
@@ -97,7 +104,7 @@ export class FluidBody extends ParticleBody {
             for (const [field, value] of Object.entries(MPM_REST_DEFORMATION))
                 body[field] = repeated(value, count);
         }
-        this.data = this.bodyData(body);
+        this.data = this.bodyData(body, 0, motionFlags(options.motion));
     }
 
     /** As partículas e o trabalho por partícula do solver no mesmo slot (spec 039: o pool do próprio corpo). */

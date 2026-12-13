@@ -238,9 +238,11 @@ restituição combinados).
 **Independent Test**: `energy` e `softEnergy` ampliados (pêndulo, pilha em repouso, corpo elástico solto, fluido);
 um corpo dormindo sem custo de simulação.
 
-- [ ] T043 [US5] A opção `motion` (dinâmico, cinemático, estático) em `src/elements/physics/bodies/PhysicsBody.ts`,
+- [x] T043 [US5] A opção `motion` (dinâmico, cinemático, estático) em `src/elements/physics/bodies/PhysicsBody.ts`,
       valendo em toda classe; as marcas no `BodyRecord` (partículas) e no registro do rígido (`LCPSchema.ts`); massa
-      zero continua aceita como fixo
+      zero continua aceita como fixo — `motion` em `SoftBody`, `FluidBody` e `RigidBody` (`BodyMotion`,
+      `motionFlags`): as marcas no `BodyRecord.flags` e no `com.w` do rígido; o cinemático e o estático entram com massa
+      zero (o efeito de cada um no solver é a T049)
 - [ ] T044 [US3] A energia dos fluidos pela `SoftEnergyFlow` (`src/elements/physics/energy/SoftEnergyFlow.ts`), com
       uma fonte por solver no ponto de extensão que existe: `soft_energy_source_sph.wgsl`,
       `soft_energy_source_pbf.wgsl` e a fonte do fluido MPM em `src/elements/gpu/wgsl/kernels/`, ligadas em

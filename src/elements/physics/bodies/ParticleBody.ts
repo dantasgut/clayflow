@@ -96,7 +96,7 @@ export abstract class ParticleBody<
      * referência a ele (`block.w`, que a C2 troca pelo slot do registro), com a maior velocidade das partículas
      * (`maxSpeed`, m/s; 0 sem limite).
      */
-    protected bodyData(body: ParticleFields, maxSpeed = 0): ParticleBodyData {
+    protected bodyData(body: ParticleFields, maxSpeed = 0, flags = 0): ParticleBodyData {
         const material = this.material;
         return {
             // Um índice local só (0: o registro do corpo), para todas as partículas da faixa.
@@ -105,7 +105,7 @@ export abstract class ParticleBody<
                 first: [0],
                 count: [this.count],
                 material: [material === undefined ? NONE.value : { body: material, index: 0 }],
-                flags: [0],
+                flags: [flags],
                 rest_time: [0],
                 max_speed: [maxSpeed],
             },

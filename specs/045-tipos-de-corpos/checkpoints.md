@@ -374,3 +374,12 @@ passo e perdia o grampo (o amortecimento dos subpassos seguintes deixa a partíc
 `shaderLibrary` passam.
 
 **Próximo**: a fase D (sono, cinemático, estático e energia para todo corpo, T043 em diante).
+
+## 2026-12-13 — Fase D: o tipo de movimento (T043)
+
+`motion` (`dynamic`, `kinematic`, `static`) no corpo mole, no fluido e no rígido; as marcas no registro do corpo de
+partículas e no do rígido (o quarto componente do centro de massa); o cinemático e o estático entram com massa zero.
+
+**Regravado**: `trajectories` — a cena do FEM é queda livre sem chão, e no fim os nós passam de 30 m/s: o grampo já
+agia; desde a T038 a marca dele fica no quarto componente da velocidade, que a comparação lê (as posições e as
+velocidades são as mesmas).

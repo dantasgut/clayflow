@@ -12,7 +12,9 @@ import { DistanceConstraint } from '../constraints/DistanceConstraint';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { NONE } from '../../../scene/shaders/engineConstants';
-import { BodyRecordSchema } from '../bodies/schemas/BodyRecordSchema';
+import { BODY_FLAG, BodyRecordSchema } from '../bodies/schemas/BodyRecordSchema';
+import { RigidBody } from '../bodies/RigidBody';
+import { motionFlags, type BodyMotion } from '../bodies/PhysicsBody';
 import { MechanicalMaterial, lameOf } from '../material/MechanicalMaterial';
 import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
 
@@ -384,5 +386,33 @@ describe('SoftBody — o limite de velocidade declarado (spec 045, T038)', () =>
         expect(record({ maxSpeed: 12 })).toBe(12);
         expect(record({ maxSpeed: Infinity })).toBe(0);
         expect(() => record({ maxSpeed: 0 })).toThrow(RangeError);
+    });
+});
+
+describe('o tipo de movimento do corpo (spec 045, T043)', () => {
+    it('as marcas no registro; o cinemático e o estático com massa zero; o desconhecido é erro', () => {
+        expect(motionFlags(undefined)).toBe(0);
+        expect(motionFlags('dynamic')).toBe(0);
+        expect(motionFlags('kinematic')).toBe(BODY_FLAG.kinematic);
+        expect(motionFlags('static')).toBe(BODY_FLAG.fixed);
+        expect(() => motionFlags('flying' as BodyMotion)).toThrow(RangeError);
+        const soft = new SoftBody({
+            algorithm: 'XPBD',
+            position: [0, 0, 0, 1, 0, 0],
+            mass: 1,
+            motion: 'static',
+        });
+        expect(soft.data.record!.flags[0]).toBe(BODY_FLAG.fixed);
+        expect((soft.data.body as { pos: number[] }).pos[3]).toBe(0);
+        const fluid = new FluidBody({ algorithm: 'PBF', position: [0, 0, 0], motion: 'kinematic' });
+        expect(fluid.data.record!.flags[0]).toBe(BODY_FLAG.kinematic);
+        const rigid = new RigidBody({ shape: 'sphere', radius: 0.1, mass: 2, motion: 'kinematic' });
+        const d = rigid.data as { pos: number[]; com: number[] };
+        expect(d.pos[3]).toBe(0);
+        expect(d.com[3]).toBe(BODY_FLAG.kinematic);
+        expect(
+            (new RigidBody({ shape: 'sphere', radius: 0.1, mass: 2 }).data as { com: number[] })
+                .com[3],
+        ).toBe(0);
     });
 });
