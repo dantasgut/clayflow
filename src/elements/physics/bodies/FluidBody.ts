@@ -19,6 +19,7 @@ import {
     type ParticleFields,
     type ParticlePositions,
 } from './ParticleBody';
+import { checkSupport } from '../material/support';
 
 /** Algoritmo de fluido, em vocabulário de domínio. */
 export type FluidAlgorithm = 'SPH' | 'PBF' | 'MPM';
@@ -44,8 +45,10 @@ export const FLUID_DROP_FIELD: ReadonlyMap<StructSchema, string> = new Map([
  * do algoritmo (densidade no SPH, lambda no PBF) e não é massa — massa e volume vêm do `ParticlePhysics` da cena.
  */
 export interface FluidBodyDomainOptions {
-    /** Seleciona o schema e o estágio que simula (SPH, PBF ou MPM). */
-    readonly algorithm: FluidAlgorithm;
+    /** O solver que simula o fluido (spec 045, T057): PBF (o padrão), SPH ou MPM. */
+    readonly solver?: FluidAlgorithm;
+    /** Sinônimo de `solver` (o nome de antes). Os dois juntos têm de ser iguais. */
+    readonly algorithm?: FluidAlgorithm;
     /** Posições iniciais (mundo): `x, y, z` por partícula; o tamanho define N. */
     readonly position: ParticlePositions;
     /** Velocidades iniciais: `x, y, z` por partícula. Default zero. */
@@ -84,20 +87,39 @@ function isRaw(o: FluidBodyOptions): o is FluidBodyRawOptions {
     return 'schema' in o;
 }
 
+/** O solver padrão do líquido (spec 045, R1; a medida da T066 o confirma ou troca). */
+export const DEFAULT_FLUID_SOLVER: FluidAlgorithm = 'PBF';
+
+/**
+ * O solver do fluido (spec 045, T057): o declarado (`solver`, ou o sinônimo `algorithm`), ou `DEFAULT_FLUID_SOLVER`.
+ * @throws Error se `solver` e `algorithm` vêm diferentes.
+ */
+function fluidSolverOf(o: FluidBodyDomainOptions): FluidAlgorithm {
+    if (o.solver !== undefined && o.algorithm !== undefined && o.solver !== o.algorithm)
+        throw new Error(
+            `FluidBody: solver '${o.solver}' e algorithm '${o.algorithm}' diferentes — algorithm é o nome antigo de solver; use só um.`,
+        );
+    return o.solver ?? o.algorithm ?? DEFAULT_FLUID_SOLVER;
+}
+
 /**
  * FluidBody — um fluido (água, fumaça, gel) de N partículas num único Resource (spec 008), na faixa de N slots do pool
  * do algoritmo (`SPHSchema`, `PBFSchema`, `MPMFluidSchema`), que roteia para o `SPHFlow`, `PBFFlow` ou `MPMFlow`.
  *
- *  - **Domínio**: `new FluidBody({ algorithm: 'SPH', position, velocity })`, com `position` = `x, y, z` por partícula.
+ *  - **Domínio**: `new FluidBody({ position, velocity })` (PBF) ou `new FluidBody({ solver: 'SPH', position })`, com
+ *    `position` = `x, y, z` por partícula.
  *  - **Cru** (avançado): `new FluidBody({ schema, count, data })`, com `data` por campo do schema.
  */
 export class FluidBody extends ParticleBody<FluidBodyData> {
-    constructor(options: FluidBodyOptions) {
-        if (isRaw(options)) {
-            super('FluidBody', options.schema, options.count, options.material);
-            this.data = { ...this.bodyData({ ...options.data }), ...this.energyData() };
+    constructor(input: FluidBodyOptions) {
+        if (isRaw(input)) {
+            super('FluidBody', input.schema, input.count, input.material);
+            this.data = { ...this.bodyData({ ...input.data }), ...this.energyData() };
             return;
         }
+        const options = { ...input, algorithm: fluidSolverOf(input) };
+        // O material contra o solver escolhido (spec 045, T058).
+        checkSupport('FluidBody', `líquido (${options.algorithm})`, options.material);
         const schema = FLUID_SCHEMAS[options.algorithm] as StructSchema | undefined;
         if (schema === undefined) {
             throw new Error(`FluidBody: algoritmo desconhecido '${options.algorithm}'`);

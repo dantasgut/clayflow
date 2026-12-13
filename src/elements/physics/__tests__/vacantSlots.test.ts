@@ -89,8 +89,17 @@ describe('remover um corpo com a cena rodando (spec 045, T050)', () => {
     it('com materiais diferentes: o registro e a faixa são liberados; os outros não mudam; o slot reaproveitado começa limpo', () => {
         const h = workHarness();
         h.world.insert(new MechanicalMaterial());
-        const rubber = new MechanicalMaterial(MechanicalMaterial.RUBBER);
-        const steel = new MechanicalMaterial(MechanicalMaterial.STEEL);
+        // Sem Poisson nem escoamento: o XPBD não os lê (spec 045, T058).
+        const rubber = new MechanicalMaterial({
+            density: 1100,
+            youngModulus: 5e6,
+            restitution: 0.8,
+        });
+        const steel = new MechanicalMaterial({
+            density: 7850,
+            youngModulus: 2e11,
+            restitution: 0.6,
+        });
         h.world.insert(rubber);
         h.world.insert(steel);
         const soft = (n: number, x0: number, material: MechanicalMaterial): SoftBody =>

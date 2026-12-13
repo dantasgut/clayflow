@@ -468,13 +468,13 @@ async function caseSleepTypes(): Promise<void> {
     app.world.insert(gravity);
     app.world.insert(new PlaneCollider());
     // Sem quique: com ele, o cubo elástico rígido e leve pousado vibra sem parar (C23 em `PENDENCIAS.md`).
-    const material = new MechanicalMaterial({
-        density: 400,
-        youngModulus: 2e5,
-        poissonRatio: 0.3,
-        restitution: 0,
-    });
+    // O Poisson fica no padrão (0,3): o XPBD não o lê, e declará-lo num material que o cubo do XPBD também usa é erro
+    // (spec 045, T058).
+    const material = new MechanicalMaterial({ density: 400, youngModulus: 2e5, restitution: 0 });
     app.world.insert(material);
+    // O do MPM sem o quique declarado: o MPM não o lê (spec 045, T058).
+    const grid = new MechanicalMaterial({ density: 400, youngModulus: 2e5 });
+    app.world.insert(grid);
     // O cubo mole: 6³ nós ligados aos vizinhos (arestas e diagonais das faces).
     const n = 6;
     const h = 0.04;
@@ -513,7 +513,7 @@ async function caseSleepTypes(): Promise<void> {
         for (let y = 0; y < 16; y++)
             for (let x = 0; x < 16; x++)
                 mpmPositions.push(0.4 + x * 0.02, 0.05 + y * 0.02, z * 0.02);
-    const mpm = new SoftBody({ algorithm: 'MPM', position: mpmPositions, material });
+    const mpm = new SoftBody({ algorithm: 'MPM', position: mpmPositions, material: grid });
     const rigid = new RigidBody({
         shape: 'box',
         halfExtents: [0.15, 0.15, 0.15],
@@ -558,6 +558,7 @@ async function caseSleepTypes(): Promise<void> {
         check(v === 0, `dormir-tipos: a força nova não acordou o corpo do ${flow}`);
     await advance(60);
     material.set({ linearDamping: 0.2 });
+    grid.set({ youngModulus: 2.1e5 });
     await advance(2);
     const edited = await asleep();
     log(

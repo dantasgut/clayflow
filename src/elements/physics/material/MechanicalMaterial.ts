@@ -50,6 +50,26 @@ export interface MechanicalMaterialOptions {
     readonly restitutionCombine?: MaterialCombine;
 }
 
+/** Uma propriedade declarável do material (as de `MechanicalMaterialOptions`; `friction` conta como o atrito dinâmico). */
+export type DeclaredProperty = Exclude<
+    keyof MechanicalMaterialOptions,
+    'friction' | 'frictionCombine' | 'restitutionCombine'
+>;
+
+/** As propriedades que as opções declaram. */
+function declaredOf(o: MechanicalMaterialOptions): Set<DeclaredProperty> {
+    const out = new Set<DeclaredProperty>();
+    for (const [key, value] of Object.entries(o)) {
+        if (value === undefined || key === 'frictionCombine' || key === 'restitutionCombine')
+            continue;
+        // `friction` é o coeficiente único (o dinâmico; o estático o segue por padrão): o solver de um coeficiente só o
+        // lê. O atrito estático conta quando declarado à parte.
+        if (key === 'friction') out.add('dynamicFriction');
+        else out.add(key as DeclaredProperty);
+    }
+    return out;
+}
+
 /** Dado de um `MechanicalMaterial` (o layout de `MechanicalMaterial.schema`). */
 export interface MechanicalMaterialData {
     density: number;
@@ -227,6 +247,17 @@ export class MechanicalMaterial extends Entity<MechanicalMaterialData> implement
     /** Este é o material padrão da cena (o dos corpos que não declaram um; `defaultMaterialByEvent`). */
     readonly sceneDefault: boolean;
 
+    /**
+     * As propriedades que o autor declarou (spec 045, T058): as demais vêm do padrão e não contam na conferência do
+     * solver (`material/support.ts`). `friction` declara o coeficiente único (o dinâmico; o estático o segue); as regras
+     * de combinação não são propriedades conferidas.
+     */
+    get declared(): ReadonlySet<DeclaredProperty> {
+        return this.declaredSet;
+    }
+
+    private declaredSet: Set<DeclaredProperty>;
+
     constructor(
         options: MechanicalMaterialOptions = {},
         role: { readonly sceneDefault?: boolean } = {},
@@ -234,6 +265,7 @@ export class MechanicalMaterial extends Entity<MechanicalMaterialData> implement
         super();
         this.sceneDefault = role.sceneDefault === true;
         this.data = MechanicalMaterial.dataOf(options);
+        this.declaredSet = declaredOf(options);
     }
 
     /** O dado de GPU das opções, conferidas contra o domínio físico. */
@@ -303,6 +335,7 @@ export class MechanicalMaterial extends Entity<MechanicalMaterialData> implement
     /** Troca as propriedades dadas (as demais ficam), com a mesma conferência da criação. */
     set(options: MechanicalMaterialOptions): void {
         this.data = MechanicalMaterial.dataOf({ ...this.options(), ...options });
+        for (const p of declaredOf(options)) this.declaredSet.add(p);
     }
 
     /** As propriedades em unidades de autoria (ângulos em graus). */

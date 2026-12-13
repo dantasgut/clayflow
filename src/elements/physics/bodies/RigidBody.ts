@@ -30,6 +30,7 @@ import { LCPSchema } from './schemas/LCPSchema';
 import { RigidReactionSchema } from './schemas/RigidReactionSchema';
 import { BODY_ENERGY_HISTORY, BodyEnergySchema } from '../energy/schemas';
 import { PhysicsBody } from './PhysicsBody';
+import { checkSupport } from '../material/support';
 
 /**
  * Opções de domínio do RigidBody dinâmico — vocabulário de física (massa,
@@ -385,6 +386,8 @@ export class RigidBody extends PhysicsBody {
             return;
         }
         validateDomain(options);
+        // O material contra o solver (spec 045, T058).
+        checkSupport('RigidBody', 'rígido (LCP)', options.material);
         this.schema = LCPSchema;
         this.material = options.material;
         // O corpo cinemático ou estático (spec 045, T043): massa zero no solver, com a marca dele no registro.

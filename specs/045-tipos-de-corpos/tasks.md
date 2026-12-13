@@ -340,16 +340,23 @@ inércia pela densidade.
 **Independent Test**: o smoke `bodyTypes`: um corpo de cada tipo criado só com o vocabulário do tipo simula e é
 desenhado; o mesmo corpo com o solver trocado dá o mesmo comportamento dentro do limiar do tipo.
 
-- [ ] T057 [US1] A opção `solver` em `src/elements/physics/bodies/SoftBody.ts` e `FluidBody.ts`, com `algorithm` como
+- [x] T057 [US1] A opção `solver` em `src/elements/physics/bodies/SoftBody.ts` e `FluidBody.ts`, com `algorithm` como
       sinônimo aceito; o solver padrão por tipo (tabela de R1); o roteamento por nome de esquema não muda
-      (`src/elements/physics/flows/defaultFlows.ts`, `defaultFlows.test.ts`)
-- [ ] T058 [US1] A tabela de suporte (propriedade por solver) num lugar só em
+      (`src/elements/physics/flows/defaultFlows.ts`, `defaultFlows.test.ts`). Feito: o padrão do volume pelo que o corpo
+      declara (tetraedros, FEM; arestas, XPBD; só pontos, MPM); o do líquido, PBF (`DEFAULT_FLUID_SOLVER`, até a T066);
+      `solver` e `algorithm` diferentes é erro
+- [x] T058 [US1] A tabela de suporte (propriedade por solver) num lugar só em
       `src/elements/physics/material/support.ts`; propriedade declarada que o solver escolhido não suporta é erro na
       criação, com o nome da propriedade e os solvers que a suportam; teste em
-      `src/elements/physics/__tests__/materialSupport.test.ts`
-- [ ] T059 [P] [US1] `src/elements/physics/bodies/Cloth.ts`: malha, densidade por área, material, rigidez de flexão;
+      `src/elements/physics/__tests__/materialSupport.test.ts`. Feito com a regra "erro só se aplicável" (decisão do
+      usuário, 2026-12-13): o que não se aplica ao tipo é ignorado; a tabela em `contracts/corpos.md`. O PBF passou a ler
+      a viscosidade do material (caso `viscosidade` no `materials2`: 50 Pa·s espalha 26 % menos no SPH, 28 % no PBF)
+- [x] T059 [P] [US1] `src/elements/physics/bodies/Cloth.ts`: malha, densidade por área, material, rigidez de flexão;
       traduz para o `XPBDSoftSchema` (massa por vértice pela área, arestas com a complacência do material). A
       restrição de flexão é ligada na fase F (T071)
+      Feito: a massa de cada vértice por um terço da área dos triângulos em volta (a densidade por área, a do material
+      vezes a espessura ou declarada); as arestas dos triângulos sem repetir, com a complacência de membrana
+      1 / (E · espessura); vértices presos; a malha desenhada e o autocontato pelos triângulos
 - [ ] T060 [P] [US1] `src/elements/physics/bodies/Rod.ts`: linha de pontos, raio, material, torção; traduz para o
       `XPBDSoftSchema` (massa pelo raio e pela densidade). A flexão e a torção são ligadas na fase F (T072)
 - [ ] T061 [P] [US1] `src/elements/physics/bodies/GranularBody.ts`: partículas ou volume a preencher, material;
