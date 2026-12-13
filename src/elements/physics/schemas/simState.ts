@@ -23,7 +23,7 @@ export const RBContactSchema = new StructSchema('RBContact', {
     /** O maior impulso normal acumulado no passo. */
     peak: FieldType.f32,
     restitution: FieldType.f32,
-    /** A cor do par na ordem do solve (`rb_color.wgsl`); a de sobra segue por Jacobi. */
+    /** A cor do par na ordem do solve (`GraphColorRounds`); a de sobra segue por Jacobi. */
     color: FieldType.u32,
     anchor_a: FieldType.vec3f,
     friction: FieldType.f32,
@@ -48,21 +48,6 @@ export const RBContactSchema = new StructSchema('RBContact', {
 
 /** Cores do solve dos contatos, no máximo (`RB_COLORS` de `rb_color_layout.wgsl`); a seguinte é a cor de sobra. */
 export const RB_COLORS = 12;
-/** Entradas de cada parte do estado das cores (`RB_COLOR_SLOTS`): as contagens, os cursores e os começos. */
-export const RB_COLOR_SLOTS = 32;
-
-/**
- * Os argumentos do despacho indireto do solver de corpos: uma entrada (x, y, z de grupos) por cor, a da cor de sobra e
- * a que percorre todos os contatos do passo (`all`).
- */
-export const RBColorArgsSchema = new StructSchema(
-    'RBColorArgs',
-    Object.fromEntries([
-        ...Array.from({ length: RB_COLORS + 1 }, (_, c) => [`color${c}`, FieldType.vec4u]),
-        ['all', FieldType.vec4u],
-    ] as [string, FieldType][]),
-);
-
 /**
  * Entrada da tabela de partida a quente: a identidade do contato (as duas formas e a feição) e os impulsos. A mistura
  * da identidade em 32 bits só endereça: duas identidades com a mesma mistura ocupam entradas diferentes, e a busca

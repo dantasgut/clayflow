@@ -11,12 +11,14 @@ export { Compaction } from './Compaction';
 export type { CompactionOptions, CompactionRecordArgs } from './Compaction';
 export { Reduce, reduceLevelCounts } from './Reduce';
 export type { ReduceOptions, ReduceRecordArgs } from './Reduce';
-export { GraphColorer, verifyEdgeColoring } from './GraphColorer';
+export { GraphColorer, GraphColorRounds, verifyEdgeColoring } from './GraphColorer';
 export type {
     ColorRangeCpu,
     EdgeColoringVerdict,
     GraphColoring,
     GraphColorerOptions,
+    GraphColorRoundsInput,
+    GraphColorRoundsOptions,
 } from './GraphColorer';
 export { reduceOp, compactionModules } from './shaders';
 export type { ReduceOpName, ReduceType, CompactionModules } from './shaders';

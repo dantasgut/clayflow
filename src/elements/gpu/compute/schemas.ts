@@ -95,6 +95,21 @@ export const GraphColorStatusSchema = new StructSchema('GraphColorStatus', {
     max_degree: FieldType.u32,
 });
 
+/** Parâmetros do modo só na GPU da coloração (`GraphColorRounds`): o teto de cores e a palavra da contagem das arestas. */
+export const GraphColorRoundsParamsSchema = new StructSchema(
+    'GraphColorRoundsParams',
+    {
+        max_colors: FieldType.u32,
+        count_word: FieldType.u32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/** Entradas de cada parte do estado da coloração só na GPU (`GC_SLOTS` de `gc_rounds_layout.wgsl`). */
+export const GC_SLOTS = 32;
+
 /** Intervalo das arestas de uma cor em `edgesByColor`. */
 export const ColorRangeSchema = new StructSchema('ColorRange', {
     offset: FieldType.u32,

@@ -362,3 +362,17 @@ pool de estado do contato das partículas; sem atrito de Coulomb nos fluidos.
   não as toca: sem colliders com dono que se move nem contato tangencial nelas).
 
 **Próximo**: a T055b (unificar a coloração), depois a fase F (contato contínuo).
+
+## 2026-12-12 — T055b: uma coloração só
+
+O solver de corpos deixou de ter a coloração própria: o módulo do `GraphColorer` ganhou o modo por quadro, só na GPU
+(`GraphColorRounds`), e o solver o usa duas vezes — os pares em contato a cada passo e as juntas quando o pool delas
+muda. O solver escreve as arestas (os dois corpos e as duas chaves da disputa) e lê a lista por cor e os argumentos
+do despacho de cada cor. As rodadas ficam num passe só: no fim de cada uma, as arestas soltam as disputas dos seus
+vértices, no lugar de zerar os buffers por corpo (32 limpezas por passo a menos).
+
+**Conferido**: testes de unidade (2 767) passam, com os do modo novo; CPU por quadro do solver em 18 (igual).
+`trajectories` idêntico bit a bit (a mesma coloração), `contactSet`, `stacking`, `joints` e `rigidContacts` passam
+(1 000 corpos: 8,0 ms por quadro; 10 000: 8,3 ms, 190 MiB — as arestas têm 16 B por contato no lugar da lista de 4 B).
+
+**Próximo**: a fase F (contato contínuo).

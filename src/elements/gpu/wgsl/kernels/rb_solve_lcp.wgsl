@@ -1,7 +1,7 @@
 // Spec 004 (R19); spec 046 (R10, R11) — o solve dos contatos do solver rígido, com a restrição de não penetração mole
 // por subpasso (`lcp.wgsl`).
 //
-// A ordem por cores (`rb_color.wgsl`): os pares em contato são coloridos de modo que dois da mesma cor nunca tocam o
+// A ordem por cores (`GraphColorRounds`, sobre as arestas de `rb_contact_edges.wgsl`): os pares em contato são coloridos de modo que dois da mesma cor nunca tocam o
 // mesmo corpo; o solve roda cor a cor, e cada par resolve os contatos dele em sequência, lendo e escrevendo os corpos
 // dele direto (Gauss-Seidel por cores).
 //
@@ -287,8 +287,8 @@ fn rb_warm_apply_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
 // O par `k` da cor de sobra: cada contato dele faz uma iteração de Jacobi sobre cópias dos corpos de massa dividida, e
 // o impulso soma nos corpos reais (outros pares da cor de sobra tocam os mesmos corpos). O atrito do par, depois.
 fn rb_solve_spare(k: u32, biased: bool) {
-    if (k >= rb_color_state_read[RB_COLOR_OVERFLOW]) { return; }
-    let first = rb_color_order_read[rb_color_state_read[2u * RB_COLOR_SLOTS + RB_COLOR_OVERFLOW] + k];
+    if (k >= gcr_state_read[RB_COLOR_OVERFLOW]) { return; }
+    let first = gcr_order_read[gcr_state_read[2u * GC_SLOTS + RB_COLOR_OVERFLOW] + k];
     let count = collision_contacts[first].count;
     let lead = rb_contact_pose(first);
     if (bodies[lead.i].pos.w == 0.0) { return; }
@@ -310,8 +310,8 @@ fn rb_solve_spare(k: u32, biased: bool) {
 // os corpos dele direto (nenhum outro par da cor os toca).
 fn rb_solve_color(k: u32, biased: bool) {
     let color = rb_params.color;
-    if (k >= rb_color_state_read[color]) { return; }
-    let first = rb_color_order_read[rb_color_state_read[2u * RB_COLOR_SLOTS + color] + k];
+    if (k >= gcr_state_read[color]) { return; }
+    let first = gcr_order_read[gcr_state_read[2u * GC_SLOTS + color] + k];
     let count = collision_contacts[first].count;
     let lead = rb_contact_pose(first);
     if (bodies[lead.i].pos.w == 0.0) { return; }

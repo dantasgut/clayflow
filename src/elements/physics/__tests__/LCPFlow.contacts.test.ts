@@ -3,12 +3,7 @@ import { RigidBody } from '../bodies/RigidBody';
 import type { StorageBufferSpec } from '../../../scene/contracts/gpu';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
 import { RBSimParamsSchema } from '../schemas/simParams';
-import {
-    RB_COLORS,
-    RBColorArgsSchema,
-    RBContactSchema,
-    RBWarmEntrySchema,
-} from '../schemas/simState';
+import { RB_COLORS, RBContactSchema, RBWarmEntrySchema } from '../schemas/simState';
 import { lcpScene } from './helpers/lcpScene';
 
 async function setup(
@@ -63,13 +58,15 @@ describe('LCPFlow — contatos compactados (R19)', () => {
         s.step(1 / 60);
         // 41 corpos × 41 formas; capacidade = 41 × 32 = 1312 < 41 × 41 × 4 (descritores do trabalho, spec 039)
         const capacity = 41 * 32;
-        // O contato (só geometria, 64 B) e a linha do solve (144 B), no mesmo índice; e a lista dos pares por cor.
+        // O contato (só geometria, 64 B) e a linha do solve (144 B), no mesmo índice; e a aresta de cada contato para a
+        // coloração (`vec4u`) e a lista dos pares por cor dela.
         expect(created(s.core, 'lcp_contacts:').at(-1)!.byteSize).toBe(capacity * 64);
         expect(created(s.core, 'lcp_rows:').at(-1)!.byteSize).toBe(
             capacity * RBContactSchema.stride,
         );
         expect(RBContactSchema.stride).toBe(144);
-        expect(created(s.core, 'lcp_color_order:').at(-1)!.byteSize).toBe(capacity * 4);
+        expect(created(s.core, 'lcp_contact_edges:').at(-1)!.byteSize).toBe(capacity * 16);
+        expect(created(s.core, 'lcp_pair_colors:order:').at(-1)!.byteSize).toBe(capacity * 4);
         // Cada fatia da série: 2^k ≥ 2C entradas de 32 B (a identidade e os impulsos).
         expect(created(s.core, 'lcp_warm:').at(-1)!.byteSize).toBe(4096 * RBWarmEntrySchema.stride);
         expect(RBWarmEntrySchema.stride).toBe(32);
@@ -113,8 +110,12 @@ describe('LCPFlow — contatos compactados (R19)', () => {
     it('a montagem percorre os contatos que há (despacho indireto pela contagem), não a capacidade', async () => {
         const s = await setup(3);
         const build = s.step(1 / 60).find((p) => p.label === 'LCPFlow.buildLcp')!;
-        // O despacho indireto, na entrada dos argumentos que percorre todos os contatos do passo.
-        expect(build.dispatches).toEqual([[-1, RBColorArgsSchema.offsetOf('all')]]);
+        // Os contatos de sobra por corpo (a entrada da cor de sobra nos argumentos da coloração) e a montagem (o despacho
+        // indireto dos argumentos que percorrem os contatos do passo).
+        expect(build.dispatches).toEqual([
+            [-1, RB_COLORS * 16],
+            [-1, 0],
+        ]);
     });
 
     it('cada região leva o passo e a posição dentro dele (o carimbo sai do relógio no kernel); capacidades nas regiões', async () => {

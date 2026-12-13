@@ -1,6 +1,6 @@
-// As juntas (P4): ver `rb_joints.wgsl`. Resolvidas cor a cor (`rb_joint_color.wgsl`), `RB_JOINT_ITERATIONS` passadas por
+// As juntas (P4): ver `rb_joints.wgsl`. Resolvidas cor a cor (`GraphColorRounds`, sobre as arestas de `rb_joint_edges.wgsl`), `RB_JOINT_ITERATIONS` passadas por
 // substep (o `LCPFlow` grava as passadas). Requer: rb_joints (as funções), rb_joints_pool, rb_color_layout,
-// rb_joint_state_read, rb_joint_order_read.
+// gc_rounds_layout, gcr_state_read e gcr_order_read (o resultado da coloração das juntas).
 
 /** O impulso ao longo do eixo livre que leva a velocidade `speed` (relativa, no eixo) ao alvo dos limites e do motor. */
 fn rb_joint_axis_impulse(j: JointConstraint, value: f32, speed: f32, mass: f32, inv_dt: f32, dt_sub: f32) -> f32 {
@@ -106,8 +106,8 @@ fn rb_joints_color_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     let dt = rb_params.dt_frame;
     if (dt < 1.0e-12) { return; }
     let color = rb_params.color;
-    if (k >= rb_joint_state_read[color]) { return; }
-    rb_joint_solve(rb_joint_order_read[rb_joint_state_read[2u * RB_COLOR_SLOTS + color] + k], 1.0 / dt, rb_params.gravity.w);
+    if (k >= gcr_state_read[color]) { return; }
+    rb_joint_solve(gcr_order_read[gcr_state_read[2u * GC_SLOTS + color] + k], 1.0 / dt, rb_params.gravity.w);
 }
 
 // As juntas da cor de sobra, uma a uma numa invocação (Gauss-Seidel).
@@ -115,10 +115,10 @@ fn rb_joints_color_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
 fn rb_joints_spare_main() {
     let dt = rb_params.dt_frame;
     if (dt < 1.0e-12) { return; }
-    let count = min(rb_joint_state_read[RB_COLOR_OVERFLOW], RB_JOINT_BUDGET);
-    let start = rb_joint_state_read[2u * RB_COLOR_SLOTS + RB_COLOR_OVERFLOW];
+    let count = min(gcr_state_read[RB_COLOR_OVERFLOW], RB_JOINT_BUDGET);
+    let start = gcr_state_read[2u * GC_SLOTS + RB_COLOR_OVERFLOW];
     for (var k = 0u; k < RB_JOINT_BUDGET; k++) {
         if (k >= count) { break; }
-        rb_joint_solve(rb_joint_order_read[start + k], 1.0 / dt, rb_params.gravity.w);
+        rb_joint_solve(gcr_order_read[start + k], 1.0 / dt, rb_params.gravity.w);
     }
 }

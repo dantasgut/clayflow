@@ -1,7 +1,6 @@
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type {
-    ComputePass,
     EngineCore,
     Frame,
     IndirectBufferSpec,
@@ -75,23 +74,21 @@ import { GravityField } from '../forcefields/GravityField';
 import { RBSimParamsSchema } from '../schemas/simParams';
 import {
     RB_COLORS,
-    RB_COLOR_SLOTS,
     RBBodyDeltaSchema,
-    RBColorArgsSchema,
     RBContactSchema,
     RBWarmEntrySchema,
 } from '../schemas/simState';
 import {
     lcpResources as R,
     rbBuildLcp,
-    rbColor,
+    rbContactEdges,
     rbIsland,
     rbLcpCommit,
     rbPredict,
     rbJointPairs,
     rbIslandJoints,
     rbIslandSprings,
-    rbJointColor,
+    rbJointEdges,
     rbJoints,
     rbPublishPose,
     rbSolveLcp,
@@ -101,6 +98,8 @@ import { JointConstraint } from '../constraints/JointConstraint';
 import { SpringConstraint } from '../constraints/SpringConstraint';
 import { PosePublishParamsSchema, RigidPoseInstanceSchema, rigidPoseRecord } from '../schemas/pose';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
+import { GraphColorRounds } from '../../gpu/compute/GraphColorer';
+import { graphColorRoundsResources as G } from '../../gpu/compute/shaders';
 
 /** Contatos por par no máximo: o conjunto reduzido da fase estreita. */
 const RB_MAX_CONTACTS_PER_PAIR = 4;
@@ -124,9 +123,6 @@ const CONTACT_PUSH_LIMIT = 3;
 const CONTACT_HERTZ = 120;
 /** A penetração que o contato tolera sem empurrar (m). */
 const CONTACT_SLOP = 0;
-/** As entradas dos argumentos do despacho indireto: os pares da cor de sobra e todos os contatos do passo. */
-const SPARE_PAIRS = RBColorArgsSchema.offsetOf(`color${RB_COLORS}`);
-const ALL_CONTACTS = RBColorArgsSchema.offsetOf('all');
 /** Regiões de parâmetros de um subpasso: a dele e uma por cor do solve. */
 const SUBSTEP_REGIONS = 1 + RB_COLORS;
 /**
@@ -279,21 +275,21 @@ const JOINTS_SPARE: PipelineDescriptor = {
     shader: rbJoints,
     entryPoints: ['rb_joints_spare_main'],
 };
-/** A coloração das juntas (spec 046, R11) e a ligação das juntas e das molas nas ilhas (R12). */
-const jointColor = (id: string, entry: string): PipelineDescriptor => ({
-    id,
+/** As arestas das juntas para a coloração (spec 046, R11) e a ligação das juntas e das molas nas ilhas (R12). */
+const JOINT_EDGES: PipelineDescriptor = {
+    id: 'lcp_joint_edges',
     role: 'compute',
-    shader: rbJointColor,
-    entryPoints: [entry],
-});
-const JOINT_COLOR = [
-    jointColor('lcp_joint_color_begin', 'rb_joint_color_begin_main'),
-    jointColor('lcp_joint_color_claim', 'rb_joint_color_claim_main'),
-    jointColor('lcp_joint_color_resolve', 'rb_joint_color_resolve_main'),
-    jointColor('lcp_joint_color_count', 'rb_joint_color_count_main'),
-    jointColor('lcp_joint_color_ranges', 'rb_joint_color_ranges_main'),
-    jointColor('lcp_joint_color_scatter', 'rb_joint_color_scatter_main'),
-] as const;
+    shader: rbJointEdges,
+    entryPoints: ['rb_joint_edges_main'],
+};
+const JOINT_EDGE_COUNT: PipelineDescriptor = {
+    id: 'lcp_joint_edge_count',
+    role: 'compute',
+    shader: rbJointEdges,
+    entryPoints: ['rb_joint_edge_count_main'],
+};
+/** Os pipelines que leem o resultado da coloração das juntas (ligado a eles; o dos pares é o do resto do Flow). */
+const JOINT_READERS = [JOINTS.id, JOINTS_SPARE.id] as const;
 const ISLAND_JOINTS: PipelineDescriptor = {
     id: 'lcp_island_joints',
     role: 'compute',
@@ -410,6 +406,14 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     /** A árvore de volumes das formas (spec 046, R4), quando a cena a escolhe. */
     private readonly tree: PairTree;
     private treePrepared = false;
+    /**
+     * A ordem por cores (spec 046, R11) pela coloração do motor: a dos pares em contato, a cada passo, e a das juntas,
+     * quando o pool delas muda. O resultado da dos pares liga a todo o Flow; o das juntas, aos programas delas.
+     */
+    private readonly pairColors: GraphColorRounds;
+    private readonly jointColors: GraphColorRounds;
+    private pairColorsBound = false;
+    private jointColorsBound = false;
     /** Quadros de espera desde a última amostragem do excedente. */
     private waits = 0;
     /** A estrutura de que os pares saem neste quadro (a da cena de colisão). */
@@ -491,6 +495,16 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         this.index = new ShapeIndex(this.lcpWork, { label: 'LCPFlow', sweep: false, sort: false });
         this.sweep = new PairSweep(this.lcpWork, 'LCPFlow');
         this.tree = new PairTree(this.lcpWork, 'LCPFlow');
+        this.pairColors = new GraphColorRounds(this.lcpWork, {
+            discriminator: 'lcp_pair_colors',
+            maxColors: RB_COLORS,
+            label: 'LCPFlow.pairColors',
+        });
+        this.jointColors = new GraphColorRounds(this.lcpWork, {
+            discriminator: 'lcp_joint_colors',
+            maxColors: RB_COLORS,
+            label: 'LCPFlow.jointColors',
+        });
         this.params = new PerStepUniforms(this.lcpWork, {
             id: 'lcp_sim_params',
             schema: RBSimParamsSchema,
@@ -527,14 +541,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             compute('lcp_island_jump', rbIsland, 'rb_island_jump_main'),
             compute('lcp_island_copy', rbIsland, 'rb_island_copy_main'),
             compute('lcp_island_mark', rbIsland, 'rb_island_mark_main'),
-            compute('lcp_contact_args', rbColor, 'rb_contact_args_main'),
-            compute('lcp_color_begin', rbColor, 'rb_color_begin_main'),
-            compute('lcp_color_claim', rbColor, 'rb_color_claim_main'),
-            compute('lcp_color_tiebreak', rbColor, 'rb_color_tiebreak_main'),
-            compute('lcp_color_resolve', rbColor, 'rb_color_resolve_main'),
-            compute('lcp_color_count', rbColor, 'rb_color_count_main'),
-            compute('lcp_color_ranges', rbColor, 'rb_color_ranges_main'),
-            compute('lcp_color_scatter', rbColor, 'rb_color_scatter_main'),
+            compute('lcp_contact_args', rbContactEdges, 'rb_contact_args_main'),
+            compute('lcp_contact_edges', rbContactEdges, 'rb_contact_edges_main'),
+            compute('lcp_spare_split', rbContactEdges, 'rb_spare_split_main'),
             compute('lcp_restitution', rbSolveLcp, 'rb_restitution_main'),
             compute('lcp_position', rbPredict, 'rb_integrate_position_main'),
             compute('lcp_commit', rbLcpCommit, 'rb_lcp_commit_main'),
@@ -581,6 +590,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                                 ...this.jointSources(),
                             ]),
                         );
+                        this.pairColorsBound = false;
+                        this.jointColorsBound = false;
+                        this.prepareColors(c);
                         this.syncColliders(c);
                         this.paramsDirty = true;
                     },
@@ -699,30 +711,16 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 schema: CollisionPairArgsSchema,
                 upload: 'never',
             },
-            // A ordem por cores das juntas: a cor de cada uma, o estado, a lista por cor e os argumentos.
-            wordBuffer('lcp_joint_color', this.jointCapacity * 4),
-            wordBuffer('lcp_joint_state', 3 * RB_COLOR_SLOTS * 4),
-            wordBuffer('lcp_joint_order', this.jointCapacity * 4),
-            {
-                id: 'lcp_joint_args',
-                role: 'indirect',
-                schema: RBColorArgsSchema,
-                upload: 'never',
-            },
-            // A ordem por cores: o estado das cores e os argumentos do despacho de cada uma.
-            wordBuffer('lcp_color_state', 3 * RB_COLOR_SLOTS * 4),
-            {
-                id: 'lcp_color_args',
-                role: 'indirect',
-                schema: RBColorArgsSchema,
-                upload: 'never',
-            },
+            // As arestas das juntas para a coloração e a contagem delas; os argumentos dos contatos do passo.
+            wordBuffer('lcp_joint_edges', this.jointCapacity * 16),
+            wordBuffer('lcp_joint_edge_count', 4),
+            wordBuffer('lcp_contact_args', 16, 'indirect'),
         ];
         if (this.contactsCapacity > 0)
             out.push(
                 typed('lcp_contacts', CollisionContactSchema, this.contactsCapacity),
                 typed('lcp_rows', RBContactSchema, this.contactsCapacity),
-                wordBuffer('lcp_color_order', this.contactsCapacity * 4),
+                wordBuffer('lcp_contact_edges', this.contactsCapacity * 16),
                 {
                     ...typed(WARM_SERIES, RBWarmEntrySchema, this.warmCapacity),
                     history: { depth: 2 },
@@ -734,9 +732,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             out.push(
                 typed('lcp_body_delta', RBBodyDeltaSchema, this.bodyCapacity),
                 wordBuffer('lcp_body_split', this.bodyCapacity * 4),
-                wordBuffer('lcp_body_colors', this.bodyCapacity * 4),
-                wordBuffer('lcp_body_claim', this.bodyCapacity * 4),
-                wordBuffer('lcp_body_tiebreak', this.bodyCapacity * 4),
                 wordBuffer('lcp_body_overflow', this.bodyCapacity * 4),
                 wordBuffer('lcp_island_label', this.bodyCapacity * 4),
                 wordBuffer('lcp_island_awake', this.bodyCapacity * 4),
@@ -784,15 +779,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private get bodySplit(): StorageBufferSpec {
         return this.own('lcp_body_split');
     }
-    private get bodyColors(): StorageBufferSpec {
-        return this.own('lcp_body_colors');
-    }
-    private get bodyClaim(): StorageBufferSpec {
-        return this.own('lcp_body_claim');
-    }
-    private get bodyTiebreak(): StorageBufferSpec {
-        return this.own('lcp_body_tiebreak');
-    }
     private get bodyOverflow(): StorageBufferSpec {
         return this.own('lcp_body_overflow');
     }
@@ -802,14 +788,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private get islandAwake(): StorageBufferSpec {
         return this.own('lcp_island_awake');
     }
-    private get colorState(): StorageBufferSpec {
-        return this.own('lcp_color_state');
-    }
-    private get colorOrder(): StorageBufferSpec {
-        return this.own('lcp_color_order');
-    }
-    private get colorArgs(): IndirectBufferSpec {
-        return this.own('lcp_color_args');
+    /** Os argumentos do despacho que percorre os contatos do passo. */
+    private get contactArgs(): IndirectBufferSpec {
+        return this.own('lcp_contact_args');
     }
     private get exempt(): StorageBufferSpec {
         return this.own('lcp_exempt');
@@ -830,9 +811,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             [P.counts, this.pairCounts],
             [P.countsRead, this.pairCounts],
             [P.args, { kind: 'buffer', buffer: this.npArgs }],
-            [R.colorState, this.colorState],
-            [R.colorStateRead, this.colorState],
-            [R.colorArgs, { kind: 'buffer', buffer: this.colorArgs }],
+            [R.contactArgs, { kind: 'buffer', buffer: this.contactArgs }],
         ]);
     }
 
@@ -858,8 +837,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         /** A estrutura de que os pares saíram na última gravação (a escolhida, com os programas dela prontos). */
         readonly pairStructure: CollisionPairStructure;
         /**
-         * O estado das cores do último passo (`RB_COLOR_SLOTS` palavras por parte): os pares de cada cor em `[c]` e os da
-         * cor de sobra em `[RB_COLORS]`.
+         * O estado das cores do último passo (`GC_SLOTS` palavras por parte): os pares de cada cor em `[c]` e os da cor
+         * de sobra em `[RB_COLORS]`.
          */
         readonly colorState: StorageBufferSpec;
     } {
@@ -880,7 +859,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             pairs: this.pairs,
             pairCapacity: this.pairCapacity,
             pairStructure: this.recorded,
-            colorState: this.colorState,
+            colorState: this.pairColors.resultSources().get(G.stateRead) as StorageBufferSpec,
         };
     }
 
@@ -929,13 +908,11 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const islandCopy = bound.compute('lcp_island_copy');
         const islandMark = bound.compute('lcp_island_mark');
         const contactArgs = bound.compute('lcp_contact_args');
-        const colorBegin = bound.compute('lcp_color_begin');
-        const colorClaim = bound.compute('lcp_color_claim');
-        const colorTiebreak = bound.compute('lcp_color_tiebreak');
-        const colorResolve = bound.compute('lcp_color_resolve');
-        const colorCount = bound.compute('lcp_color_count');
-        const colorRanges = bound.compute('lcp_color_ranges');
-        const colorScatter = bound.compute('lcp_color_scatter');
+        const contactEdges = bound.compute('lcp_contact_edges');
+        const spareSplit = bound.compute('lcp_spare_split');
+        const pairArgsBuffer = this.pairColors.args;
+        const allContacts = 0;
+        const spareOffset = this.pairColors.argsOffset(RB_COLORS);
         const commit = bound.compute('lcp_commit');
         const run = (
             label: string,
@@ -967,8 +944,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const jointCount = bound.slots.joints?.count ?? 0;
         const springCount = bound.slots.springs?.count ?? 0;
         const springs = linked(SPRINGS.id, springCount);
-        const joints = linked(JOINTS.id, jointCount);
-        const jointsSpare = linked(JOINTS_SPARE.id, jointCount);
+        // As juntas cor a cor só com a coloração delas pronta.
+        const jointsColored = this.jointColors.ready();
+        const joints = jointsColored ? linked(JOINTS.id, jointCount) : undefined;
+        const jointsSpare = jointsColored ? linked(JOINTS_SPARE.id, jointCount) : undefined;
         const islandJoints = linked(ISLAND_JOINTS.id, jointCount);
         const islandSprings = linked(ISLAND_SPRINGS.id, springCount);
         const { finite, planes, surfaces, shapes } = work;
@@ -1022,7 +1001,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             });
         // A coloração das juntas: só quando o pool delas mudou (por evento).
         if (this.jointColorsDirty) {
-            if (joints !== undefined) this.recordJointColors(frame, bound, jointCount);
+            if (joints !== undefined) this.recordJointColors(frame, bound);
         }
         for (let step = 0; step < this.steps; step++) {
             const stepOffset = [this.params.offset(step * perStep)];
@@ -1067,7 +1046,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 }
             }
             // Os contatos do passo: a lista e os contatos por corpo recomeçam (no fluxo de comandos); os pares e a fase estreita rodam uma vez, na pose do começo.
-            const contacts = totalCol > 0;
+            const contacts = totalCol > 0 && this.pairColors.ready();
             if (contacts) {
                 frame.clear(this.counter);
                 frame.clear(this.bodySplit);
@@ -1102,50 +1081,28 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     });
                 if (surfaces > 0)
                     narrow('LCPFlow.narrow.surface', narrowSdf, (shapes - surfaces) * surfaces);
-                // A ordem por cores: os pares coloridos por rodadas, contados e postos na lista da cor de cada um.
-                frame.clear(this.bodyColors);
-                frame.clear(this.bodyOverflow);
-                frame.clear(this.colorState);
-                frame.compute('LCPFlow.colorBegin', (pass) => {
-                    // Os argumentos do despacho que percorre os contatos do passo, e todo contato sem cor.
+                // A ordem por cores: as arestas dos pares (os argumentos dos contatos do passo antes) e a coloração do
+                // motor sobre elas, a lista da cor de cada par.
+                frame.compute('LCPFlow.contactEdges', (pass) => {
                     pass.bind.setPipeline(contactArgs.spec);
                     contactArgs.bindTo(pass.bind, { draw: stepOffset });
                     pass.dispatch.workgroups(1);
-                    pass.bind.setPipeline(colorBegin.spec);
-                    colorBegin.bindTo(pass.bind, { draw: stepOffset });
-                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                    pass.bind.setPipeline(contactEdges.spec);
+                    contactEdges.bindTo(pass.bind, { draw: stepOffset });
+                    pass.dispatch.workgroupsIndirect(this.contactArgs, allContacts);
                 });
-                for (let round = 0; round < COLOR_ROUNDS; round++) {
-                    frame.clear(this.bodyClaim);
-                    frame.clear(this.bodyTiebreak);
-                    frame.compute('LCPFlow.colorRound', (pass) => {
-                        pass.bind.setPipeline(colorClaim.spec);
-                        colorClaim.bindTo(pass.bind, { draw: stepOffset });
-                        pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
-                        pass.bind.setPipeline(colorTiebreak.spec);
-                        colorTiebreak.bindTo(pass.bind, { draw: stepOffset });
-                        pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
-                        pass.bind.setPipeline(colorResolve.spec);
-                        colorResolve.bindTo(pass.bind, { draw: stepOffset });
-                        pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
-                    });
-                }
-                frame.compute('LCPFlow.colorOrder', (pass) => {
-                    pass.bind.setPipeline(colorCount.spec);
-                    colorCount.bindTo(pass.bind, { draw: stepOffset });
-                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
-                    pass.bind.setPipeline(colorRanges.spec);
-                    colorRanges.bindTo(pass.bind, { draw: stepOffset });
-                    pass.dispatch.workgroups(1);
-                    pass.bind.setPipeline(colorScatter.spec);
-                    colorScatter.bindTo(pass.bind, { draw: stepOffset });
-                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                this.pairColors.record(frame, COLOR_ROUNDS);
+                frame.clear(this.bodyOverflow);
+                frame.compute('LCPFlow.buildLcp', (pass) => {
+                    // Os contatos de sobra de cada corpo (a divisão de massa).
+                    pass.bind.setPipeline(spareSplit.spec);
+                    spareSplit.bindTo(pass.bind, { draw: stepOffset });
+                    pass.dispatch.workgroupsIndirect(pairArgsBuffer, spareOffset);
                     // As linhas do solve: os pontos presos aos corpos, as massas e a partida a quente do passo
                     // anterior.
-                    pass.marker('LCPFlow.buildLcp');
                     pass.bind.setPipeline(build.spec);
                     build.bindTo(pass.bind, { draw: stepOffset });
-                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                    pass.dispatch.workgroupsIndirect(this.contactArgs, allContacts);
                 });
                 // A montagem já copiou os impulsos guardados para as linhas: a fatia atual recomeça e recebe os deste
                 // passo no fim dele.
@@ -1165,7 +1122,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     const every = (p: PreparedCompute): void => {
                         pass.bind.setPipeline(p.spec);
                         p.bindTo(pass.bind, { draw: subOffset });
-                        pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                        pass.dispatch.workgroupsIndirect(this.contactArgs, allContacts);
                     };
                     // Uma iteração dos contatos: as cores em ordem (cada par escreve os corpos dele), depois os pares
                     // da cor de sobra (Jacobi: os impulsos somam e são aplicados).
@@ -1176,13 +1133,13 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                                 draw: [this.params.offset(subRegion + 1 + c)],
                             });
                             pass.dispatch.workgroupsIndirect(
-                                this.colorArgs,
-                                RBColorArgsSchema.offsetOf(`color${c}`),
+                                pairArgsBuffer,
+                                this.pairColors.argsOffset(c),
                             );
                         }
                         pass.bind.setPipeline(spare.spec);
                         spare.bindTo(pass.bind, { draw: subOffset });
-                        pass.dispatch.workgroupsIndirect(this.colorArgs, SPARE_PAIRS);
+                        pass.dispatch.workgroupsIndirect(pairArgsBuffer, spareOffset);
                         each(applyDelta, bodyCount);
                     };
                     pass.marker('LCPFlow.gravity');
@@ -1203,8 +1160,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                                     draw: [this.params.offset(subRegion + 1 + c)],
                                 });
                                 pass.dispatch.workgroupsIndirect(
-                                    this.jointArgs,
-                                    RBColorArgsSchema.offsetOf(`color${c}`),
+                                    this.jointColors.args,
+                                    this.jointColors.argsOffset(c),
                                 );
                             }
                             pass.bind.setPipeline(jointsSpare.spec);
@@ -1234,14 +1191,14 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 frame.compute('LCPFlow.restitution', (pass) => {
                     pass.bind.setPipeline(restitution.spec);
                     restitution.bindTo(pass.bind, { draw: stepOffset });
-                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                    pass.dispatch.workgroupsIndirect(this.contactArgs, allContacts);
                     pass.bind.setPipeline(applyDelta.spec);
                     applyDelta.bindTo(pass.bind, { draw: stepOffset });
                     pass.dispatch.invocations(bodyCount, WORKGROUP_SIZE.value);
                     pass.marker('LCPFlow.warmStore');
                     pass.bind.setPipeline(warmStore.spec);
                     warmStore.bindTo(pass.bind, { draw: stepOffset });
-                    pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                    pass.dispatch.workgroupsIndirect(this.contactArgs, allContacts);
                 });
             // As ilhas: os rótulos pelos pares em contato (rodadas com orçamento) e a marca das ilhas acordadas.
             frame.compute('LCPFlow.islands', (pass) => {
@@ -1257,7 +1214,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                         if (contacts) {
                             pass.bind.setPipeline(islandLink.spec);
                             islandLink.bindTo(pass.bind, { draw: stepOffset });
-                            pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                            pass.dispatch.workgroupsIndirect(this.contactArgs, allContacts);
                         }
                         // As juntas e as molas também ligam os corpos (leem a mesma cópia dos rótulos).
                         for (const [p, n] of [
@@ -1291,42 +1248,66 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     }
 
     /**
-     * A coloração das juntas (spec 046, R11), gravada quando o pool delas mudou (por evento): as marcas de cor dos
-     * corpos recomeçam, as rodadas da disputa, a contagem, os intervalos e a lista por cor.
+     * A coloração das juntas (spec 046, R11), gravada quando o pool delas mudou (por evento): as arestas das juntas e a
+     * coloração do motor sobre elas.
      */
-    private recordJointColors(frame: Frame, bound: BoundFlow<LCPSlots>, jointCount: number): void {
-        const prepared = (id: string): PreparedCompute | undefined => {
-            const p = bound.pipelines.get(id);
-            return p?.role === 'compute' && p.ready ? p : undefined;
-        };
-        const [begin, claim, resolve, count, ranges, scatter] = JOINT_COLOR.map((p) =>
-            prepared(p.id),
-        );
-        if (!begin || !claim || !resolve || !count || !ranges || !scatter) return;
-        this.jointColorsDirty = false;
+    private recordJointColors(frame: Frame, bound: BoundFlow<LCPSlots>): void {
+        const edges = bound.pipelines.get(JOINT_EDGES.id);
+        const count = bound.pipelines.get(JOINT_EDGE_COUNT.id);
+        if (edges?.role !== 'compute' || !edges.ready || count?.role !== 'compute' || !count.ready)
+            return;
+        if (!this.jointColors.ready()) return;
         const region = [this.params.offset(0)];
-        const over = (p: PreparedCompute, pass: ComputePass, n: number): void => {
-            pass.bind.setPipeline(p.spec);
-            p.bindTo(pass.bind, { draw: region });
-            pass.dispatch.invocations(n, WORKGROUP_SIZE.value);
-        };
-        frame.clear(this.bodyColors);
-        frame.clear(this.own<StorageBufferSpec>('lcp_joint_state'));
-        frame.compute('LCPFlow.jointColorBegin', (pass) => over(begin, pass, this.jointCapacity));
-        for (let round = 0; round < COLOR_ROUNDS; round++) {
-            frame.clear(this.bodyClaim);
-            frame.compute('LCPFlow.jointColorRound', (pass) => {
-                over(claim, pass, jointCount);
-                over(resolve, pass, jointCount);
-            });
-        }
-        frame.compute('LCPFlow.jointColorOrder', (pass) => {
-            over(count, pass, jointCount);
-            pass.bind.setPipeline(ranges.spec);
-            ranges.bindTo(pass.bind, { draw: region });
+        frame.compute('LCPFlow.jointEdges', (pass) => {
+            pass.bind.setPipeline(count.spec);
+            count.bindTo(pass.bind, { draw: region });
             pass.dispatch.workgroups(1);
-            over(scatter, pass, jointCount);
+            pass.bind.setPipeline(edges.spec);
+            edges.bindTo(pass.bind, { draw: region });
+            pass.dispatch.invocations(this.jointCapacity, WORKGROUP_SIZE.value);
         });
+        if (this.jointColors.record(frame, COLOR_ROUNDS)) this.jointColorsDirty = false;
+    }
+
+    /**
+     * As colorações acompanham as capacidades (por evento): a dos pares sobre as arestas dos contatos, a das juntas
+     * sobre as delas; o resultado religado quando os buffers dele mudam.
+     */
+    private prepareColors(ctx: Ctx): void {
+        if (this.contactsCapacity > 0 && this.bodyCapacity > 0) {
+            const changed = this.pairColors.prepare({
+                edges: this.own<StorageBufferSpec>('lcp_contact_edges'),
+                count: this.counter,
+                countWord: 0,
+                edgeCapacity: this.contactsCapacity,
+                vertexCapacity: this.bodyCapacity,
+            });
+            if (changed || !this.pairColorsBound) {
+                this.pairColorsBound = true;
+                ctx.bind(this.pairColors.resultSources());
+            }
+        }
+        if (!this.jointsPrepared || this.bodyCapacity === 0) return;
+        const changed = this.jointColors.prepare({
+            edges: this.own<StorageBufferSpec>('lcp_joint_edges'),
+            count: this.own<StorageBufferSpec>('lcp_joint_edge_count'),
+            countWord: 0,
+            edgeCapacity: this.jointCapacity,
+            vertexCapacity: this.bodyCapacity,
+        });
+        if (changed || !this.jointColorsBound) {
+            this.jointColorsBound = true;
+            const result = this.jointColors.resultSources();
+            ctx.bind(
+                new Map<BindingKey, BindingSource>(
+                    JOINT_READERS.flatMap((pipeline) =>
+                        [...result].map(
+                            ([resource, source]) => [{ pipeline, resource }, source] as const,
+                        ),
+                    ),
+                ),
+            );
+        }
     }
 
     /** Prepara ou solta os pipelines das molas e das juntas pela presença dos pools delas. */
@@ -1346,12 +1327,22 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         }
         if (joints !== this.jointsPrepared) {
             this.jointsPrepared = joints;
-            const linked = [JOINTS, JOINTS_SPARE, JOINT_PAIRS, ISLAND_JOINTS, ...JOINT_COLOR];
+            const linked = [
+                JOINTS,
+                JOINTS_SPARE,
+                JOINT_PAIRS,
+                ISLAND_JOINTS,
+                JOINT_EDGES,
+                JOINT_EDGE_COUNT,
+            ];
             for (const p of linked) {
                 if (joints) ctx.prepare(p);
                 else ctx.release(p.id);
             }
+            // Soltos, os programas das juntas perdem as fontes ligadas só a eles.
+            this.jointColorsBound = false;
             this.jointColorsDirty = true;
+            if (joints) this.prepareColors(ctx);
         }
     }
 
@@ -1375,6 +1366,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             ctx.bind(this.jointSources());
         }
         this.jointColorsDirty = true;
+        this.prepareColors(ctx);
         let entries = EXEMPT_ENTRIES_MIN;
         const wanted = EXEMPT_ENTRIES_PER_JOINT * capacity;
         while (entries < wanted) entries *= 2;
@@ -1390,6 +1382,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         this.index.destroy();
         this.sweep.destroy();
         this.tree.destroy();
+        this.pairColors.destroy();
+        this.jointColors.destroy();
     }
 
     /**
@@ -1421,8 +1415,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             [P.contactsRead, this.contacts],
             [R.contacts, this.rows],
             [R.contactsRead, this.rows],
-            [R.colorOrder, this.colorOrder],
-            [R.colorOrderRead, this.colorOrder],
+            [R.contactEdges, this.own<StorageBufferSpec>('lcp_contact_edges')],
         ]);
     }
 
@@ -1430,9 +1423,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         return new Map<BindingKey, BindingSource>([
             [R.bodyDelta, this.bodyDelta],
             [P.contactBodies, this.bodySplit],
-            [R.bodyColors, this.bodyColors],
-            [R.bodyClaim, this.bodyClaim],
-            [R.bodyTiebreak, this.bodyTiebreak],
             [R.bodyOverflow, this.bodyOverflow],
             [R.bodyOverflowRead, this.bodyOverflow],
             [R.islandLabel, this.islandLabel],
@@ -1537,6 +1527,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         // Buffers antes dos parâmetros: a capacidade da lista e da tabela entram em cada região.
         if (this.ensureContacts(bodyCount, totalCol)) ctx.bind(this.contactSources());
         if (this.ensureBodyBuffers(bodyCount)) ctx.bind(this.bodySources());
+        this.prepareColors(ctx);
         const stepDt = time.stepDt;
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
@@ -1660,17 +1651,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
 
     private jointSources(): Sources {
         return new Map<BindingKey, BindingSource>([
-            [R.jointColor, this.own<StorageBufferSpec>('lcp_joint_color')],
-            [R.jointState, this.own<StorageBufferSpec>('lcp_joint_state')],
-            [R.jointStateRead, this.own<StorageBufferSpec>('lcp_joint_state')],
-            [R.jointOrder, this.own<StorageBufferSpec>('lcp_joint_order')],
-            [R.jointOrderRead, this.own<StorageBufferSpec>('lcp_joint_order')],
-            [R.jointArgs, { kind: 'buffer', buffer: this.jointArgs }],
+            [R.jointEdges, this.own<StorageBufferSpec>('lcp_joint_edges')],
+            [R.jointEdgeCount, this.own<StorageBufferSpec>('lcp_joint_edge_count')],
         ]);
-    }
-
-    private get jointArgs(): IndirectBufferSpec {
-        return this.own('lcp_joint_args');
     }
 
     private exemptSources(): Sources {

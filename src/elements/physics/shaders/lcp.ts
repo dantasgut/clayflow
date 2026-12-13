@@ -21,10 +21,10 @@ import { stepClock } from '../../gpu/shaders/stepClock';
 import rbClockSource from '../../gpu/wgsl/kernels/rb_clock.wgsl?raw';
 import rbPredictSource from '../../gpu/wgsl/kernels/rb_predict.wgsl?raw';
 import rbWarmSource from '../../gpu/wgsl/math/rb_warm.wgsl?raw';
-import rbJointColorSource from '../../gpu/wgsl/kernels/rb_joint_color.wgsl?raw';
+import rbJointEdgesSource from '../../gpu/wgsl/kernels/rb_joint_edges.wgsl?raw';
 import rbIslandJointsSource from '../../gpu/wgsl/kernels/rb_island_joints.wgsl?raw';
 import rbIslandSpringsSource from '../../gpu/wgsl/kernels/rb_island_springs.wgsl?raw';
-import rbColorSource from '../../gpu/wgsl/kernels/rb_color.wgsl?raw';
+import rbContactEdgesSource from '../../gpu/wgsl/kernels/rb_contact_edges.wgsl?raw';
 import rbColorLayoutSource from '../../gpu/wgsl/math/rb_color_layout.wgsl?raw';
 import islandLabelSource from '../../gpu/wgsl/kernels/island_label.wgsl?raw';
 import rbBuildLcpSource from '../../gpu/wgsl/kernels/rb_build_lcp.wgsl?raw';
@@ -38,7 +38,12 @@ import rbSpringsMainSource from '../../gpu/wgsl/kernels/rb_springs_main.wgsl?raw
 import rbReactionMainSource from '../../gpu/wgsl/kernels/rb_reaction_main.wgsl?raw';
 import { JointConstraint } from '../constraints/JointConstraint';
 import { SpringConstraint } from '../constraints/SpringConstraint';
-import { fixedPoint, poolLive } from '../../gpu/compute/shaders';
+import {
+    fixedPoint,
+    graphColorRoundsLayout,
+    graphColorRoundsResources as G,
+    poolLive,
+} from '../../gpu/compute/shaders';
 import { Transform } from '../../scene/Transform';
 import { PosePublishParamsSchema, RigidPoseInstanceSchema, RigidPoseSchema } from '../schemas/pose';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
@@ -129,26 +134,16 @@ export const lcpResources = Object.freeze({
     /** Contatos por corpo no substep, leitura (montagem, solve). */
     bodySplit: stageBuffer('body_split', 'read', u32s),
     /**
-     * A ordem por cores (spec 046, R11): as marcas de cor e a disputa de cada corpo, os contatos de sobra por corpo, o
-     * estado das cores (contagens, cursores, começos), a lista dos pares por cor e os argumentos do despacho indireto.
+     * A ordem por cores (spec 046, R11; a coloração é a do motor, `GraphColorRounds`): as arestas dos pares e das juntas
+     * que ela lê, a contagem das das juntas, os argumentos do despacho que percorre os contatos do passo e os contatos
+     * de sobra por corpo (a divisão de massa).
      */
-    /** A ordem por cores das juntas: a cor de cada junta, o estado das cores, a lista por cor e os argumentos. */
-    jointColor: stageBuffer('rb_joint_color', 'read_write', u32s),
-    jointState: stageBuffer('rb_joint_state', 'read_write', atomicU32s),
-    jointStateRead: stageBuffer('rb_joint_state_read', 'read', u32s),
-    jointOrder: stageBuffer('rb_joint_order', 'read_write', u32s),
-    jointOrderRead: stageBuffer('rb_joint_order_read', 'read', u32s),
-    jointArgs: stageBuffer('rb_joint_args', 'read_write', { wgsl: 'vec4u', array: true }),
-    bodyColors: stageBuffer('rb_body_colors', 'read_write', atomicU32s),
-    bodyClaim: stageBuffer('rb_body_claim', 'read_write', atomicU32s),
-    bodyTiebreak: stageBuffer('rb_body_tiebreak', 'read_write', atomicU32s),
+    contactEdges: stageBuffer('rb_contact_edges', 'read_write', { wgsl: 'vec4u', array: true }),
+    jointEdges: stageBuffer('rb_joint_edges', 'read_write', { wgsl: 'vec4u', array: true }),
+    jointEdgeCount: stageBuffer('rb_joint_edge_count', 'read_write', u32s),
+    contactArgs: stageBuffer('rb_contact_args', 'read_write', { wgsl: 'vec4u', array: true }),
     bodyOverflow: stageBuffer('rb_body_overflow', 'read_write', atomicU32s),
     bodyOverflowRead: stageBuffer('rb_body_overflow_read', 'read', u32s),
-    colorState: stageBuffer('rb_color_state', 'read_write', atomicU32s),
-    colorStateRead: stageBuffer('rb_color_state_read', 'read', u32s),
-    colorOrder: stageBuffer('rb_color_order', 'read_write', u32s),
-    colorOrderRead: stageBuffer('rb_color_order_read', 'read', u32s),
-    colorArgs: stageBuffer('rb_color_args', 'read_write', { wgsl: 'vec4u', array: true }),
     /** As ilhas (spec 046, R12): o rótulo de cada corpo e a marca de ilha acordada, por rótulo. */
     islandLabel: stageBuffer('rb_island_label', 'read_write', atomicU32s),
     islandLabelRead: stageBuffer('rb_island_label_read', 'read', u32s),
@@ -244,30 +239,27 @@ export const rbJoints = wgslModule({
         rbJointCommon,
         rbColorLayout,
         WORKGROUP_SIZE.module,
+        graphColorRoundsLayout,
         jointsPool,
-        R.jointStateRead,
-        R.jointOrderRead,
+        G.stateRead,
+        G.orderRead,
     ],
 });
 
-/** A ordem por cores das juntas (spec 046, R11): a coloração por rodadas e a lista das juntas por cor. */
-export const rbJointColor = wgslModule({
-    name: 'rb_joint_coloring',
-    source: rbJointColorSource,
+/** As arestas das juntas para a coloração (spec 046, R11): uma por junta do pool, e a contagem delas. */
+export const rbJointEdges = wgslModule({
+    name: 'rb_joint_edges_kernels',
+    source: rbJointEdgesSource,
     requires: [
-        rbColorLayout,
         poolLive,
+        NONE.module,
         WORKGROUP_SIZE.module,
         R.params,
         R.bodiesRead,
         jointsPool,
         jointLive,
-        R.bodyColors,
-        R.bodyClaim,
-        R.jointColor,
-        R.jointState,
-        R.jointOrder,
-        R.jointArgs,
+        R.jointEdges,
+        R.jointEdgeCount,
     ],
     structs: [LCPSchema, RBSimParamsSchema],
 });
@@ -342,31 +334,29 @@ const rbWarm = wgslModule({
 });
 
 /**
- * A ordem por cores do solve dos contatos (spec 046, R11): a coloração dos pares por rodadas, a contagem, os
- * intervalos e a lista dos pares por cor.
+ * As arestas dos pares em contato para a coloração (spec 046, R11): os argumentos do despacho dos contatos do passo,
+ * uma aresta por contato e, depois da coloração, os contatos de sobra por corpo.
  */
-export const rbColor = wgslModule({
-    name: 'rb_color',
-    source: rbColorSource,
+export const rbContactEdges = wgslModule({
+    name: 'rb_contact_edges_kernels',
+    source: rbContactEdgesSource,
     requires: [
+        graphColorRoundsLayout,
         rbColorLayout,
         hashAddress,
         NONE.module,
         WORKGROUP_SIZE.module,
         R.params,
         R.bodiesRead,
-        R.contacts,
         collisionPairResources.contactsRead,
         R.counter,
-        R.bodyColors,
-        R.bodyClaim,
-        R.bodyTiebreak,
+        R.contactEdges,
+        R.contactArgs,
+        G.stateRead,
+        G.orderRead,
         R.bodyOverflow,
-        R.colorState,
-        R.colorOrder,
-        R.colorArgs,
     ],
-    structs: [LCPSchema, RBSimParamsSchema, RBContactSchema, CollisionContactSchema],
+    structs: [LCPSchema, RBSimParamsSchema, CollisionContactSchema],
 });
 
 /** A montagem das linhas do solve, uma vez por passo (os pontos presos aos corpos, as massas, a partida a quente). */
@@ -391,6 +381,7 @@ export const rbBuildLcp = wgslModule({
         rbWarm,
         R.counter,
         rbColorLayout,
+        G.colorRead,
         R.bodyOverflowRead,
     ],
     structs: [
@@ -430,9 +421,10 @@ export const rbSolveLcp = wgslModule({
         rbWarm,
         R.bodyDelta,
         rbColorLayout,
+        graphColorRoundsLayout,
         R.bodyOverflowRead,
-        R.colorStateRead,
-        R.colorOrderRead,
+        G.stateRead,
+        G.orderRead,
     ],
     structs: [LCPSchema, RBSimParamsSchema, RBContactSchema, CollisionContactSchema],
 });

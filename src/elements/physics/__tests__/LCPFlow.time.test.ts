@@ -28,7 +28,7 @@ describe('LCPFlow — avanço governado pelo Time (slots)', () => {
         const count = (label: string): number => passes.filter((p) => p.label === label).length;
         expect(count('LCPFlow.predict')).toBe(2);
         // Uma vez por passo: a coloração dos pares, a montagem, a restituição, a partida a quente e as ilhas.
-        expect(count('LCPFlow.colorRound')).toBe(2 * 16);
+        expect(count('LCPFlow.pairColors')).toBe(2);
         expect(count('LCPFlow.buildLcp')).toBe(2);
         expect(count('LCPFlow.restitution')).toBe(2);
         expect(count('LCPFlow.warmStore')).toBe(2);

@@ -244,9 +244,13 @@ os colisores.
       de massa. **Desvio**: não é o `GraphColorer` — ele lê o estado de volta na CPU a cada lote de rodadas e os
       intervalos das cores para gravar os despachos, o que não cabe a cada passo; ficam duas peças de coloração (a
       unificação é a T055b)
-- [ ] T055b [US5] Unificar a coloração: o `GraphColorer` ganha o modo só na GPU (rodadas fixas, argumentos indiretos
-      por cor) e o solver de corpos passa a usá-lo para os pares e para as juntas; `rb_color.wgsl` e
-      `rb_joint_color.wgsl` saem. Relatado ao usuário (2026-12-12) antes de fazer
+- [x] T055b [US5] Unificar a coloração: o módulo do `GraphColorer` ganha o modo só na GPU (`GraphColorRounds`:
+      arestas `vec4u` com as duas chaves de quem chama, a contagem lida de um buffer, rodadas fixas num passe só — cada
+      rodada solta as disputas no fim, sem zerar buffers —, estado, lista por cor e argumentos indiretos por cor) e o
+      solver de corpos o usa para os pares (a cada passo) e para as juntas (quando o pool muda); o solver só escreve
+      as arestas (`rb_contact_edges.wgsl`, `rb_joint_edges.wgsl`) e os contatos de sobra por corpo.
+      `rb_color.wgsl` e `rb_joint_color.wgsl` saíram. Mesmo resultado: `trajectories` idêntico bit a bit,
+      `contactSet`, `stacking`, `joints`, `rigidContacts` passam (10 000 corpos: 8,3 ms por quadro, 190 MiB)
 - [x] T056 [US5] As molas: uma invocação por mola, os impulsos somados em ponto fixo (`rb_springs_main.wgsl`). As
       juntas: coloridas na GPU quando o pool delas muda (`rb_joint_color.wgsl`) e resolvidas cor a cor
       (`rb_joints_color_main`); as sem cor, em sequência (`rb_joints_spare_main`). Juntas e molas ligam os corpos nas

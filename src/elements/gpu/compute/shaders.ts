@@ -19,6 +19,8 @@ import graphColorSource from './wgsl/graph_color.wgsl?raw';
 import gcInitSource from './wgsl/gc_init.wgsl?raw';
 import gcRoundSource from './wgsl/gc_round.wgsl?raw';
 import gcGroupSource from './wgsl/gc_group.wgsl?raw';
+import gcRoundsSource from './wgsl/gc_rounds.wgsl?raw';
+import gcRoundsLayoutSource from './wgsl/gc_rounds_layout.wgsl?raw';
 import countToArgsSource from './wgsl/count_to_args.wgsl?raw';
 import setCountSource from './wgsl/set_count.wgsl?raw';
 import scanCountSource from './wgsl/scan_count.wgsl?raw';
@@ -43,6 +45,7 @@ import {
     CompactParamsSchema,
     CountToArgsParamsSchema,
     GraphColorParamsSchema,
+    GraphColorRoundsParamsSchema,
     GraphColorStatusSchema,
     HashGridParamsSchema,
     RadixParamsSchema,
@@ -230,6 +233,60 @@ export const graphColorResources = Object.freeze({
     counts: stageBuffer('gc_counts', 'read_write', atomicU32s),
     offsets: stageBuffer('gc_offsets', 'read', u32s),
     ranges: stageBuffer('gc_ranges', 'read_write', { schema: ColorRangeSchema, array: true }),
+});
+
+/** O formato do modo só na GPU da coloração: as faixas do estado e as entradas dos argumentos. */
+export const graphColorRoundsLayout = wgslModule({
+    name: 'gc_rounds_layout',
+    source: gcRoundsLayoutSource,
+});
+
+/**
+ * Recursos do modo só na GPU da coloração (`GraphColorRounds`): todos privados, ligados por programa pela parte de
+ * trabalho; os de leitura (`colorRead`, `stateRead`, `orderRead`) são os que quem usa o resultado requer.
+ */
+export const graphColorRoundsResources = Object.freeze({
+    params: wgslResource({
+        name: 'gcr_params',
+        binding: { uniform: true },
+        type: { schema: GraphColorRoundsParamsSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    edges: stageBuffer('gcr_edges', 'read', { wgsl: 'vec4u', array: true }),
+    count: stageBuffer('gcr_count', 'read', u32s),
+    marks: stageBuffer('gcr_marks', 'read_write', atomicU32s),
+    claim: stageBuffer('gcr_claim', 'read_write', atomicU32s),
+    tiebreak: stageBuffer('gcr_tiebreak', 'read_write', atomicU32s),
+    color: stageBuffer('gcr_color', 'read_write', u32s),
+    colorRead: stageBuffer('gcr_color_read', 'read', u32s),
+    state: stageBuffer('gcr_state', 'read_write', atomicU32s),
+    stateRead: stageBuffer('gcr_state_read', 'read', u32s),
+    order: stageBuffer('gcr_order', 'read_write', u32s),
+    orderRead: stageBuffer('gcr_order_read', 'read', u32s),
+    args: stageBuffer('gcr_args', 'read_write', { wgsl: 'vec4u', array: true }),
+});
+
+/** Os programas do modo só na GPU da coloração. */
+export const gcRounds = wgslModule({
+    name: 'gc_rounds',
+    source: gcRoundsSource,
+    requires: [
+        graphColorRoundsLayout,
+        NONE.module,
+        WORKGROUP_SIZE.module,
+        graphColorRoundsResources.params,
+        graphColorRoundsResources.edges,
+        graphColorRoundsResources.count,
+        graphColorRoundsResources.marks,
+        graphColorRoundsResources.claim,
+        graphColorRoundsResources.tiebreak,
+        graphColorRoundsResources.color,
+        graphColorRoundsResources.state,
+        graphColorRoundsResources.order,
+        graphColorRoundsResources.args,
+    ],
+    structs: [GraphColorRoundsParamsSchema],
 });
 
 /** Recursos da grade hash espacial (todos do estágio; o uniform da grade muda por preparação). */

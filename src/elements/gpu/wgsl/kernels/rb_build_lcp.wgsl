@@ -8,7 +8,7 @@
 // amortece.
 // Contador da lista compactada: [0] = contatos reservados na fase estreita.
 // As massas: as dos corpos inteiros na ordem por cores; na cor de sobra, divididas pelos contatos de sobra de cada
-// corpo (o solve Jacobi vê cada corpo com massa m/nᵢ). A cor de cada contato já está na linha (`rb_color.wgsl`).
+// corpo (o solve Jacobi vê cada corpo com massa m/nᵢ). A cor de cada par vem da coloração (`GraphColorRounds`).
 
 // Restituição combinada do par (padrão Bullet/Box2D).
 fn rb_combine_restitution(a: f32, b: f32) -> f32 {
@@ -67,7 +67,10 @@ fn rb_build_lcp(
     let rb_j = contact.body_b;
     let n = contact.normal;
     let has_b = rb_j != NONE && rb_j < rb_params.body_count;
-    let spare = contacts[ci].color == RB_COLOR_OVERFLOW;
+    // A cor do par (a da aresta do primeiro contato do bloco, `GraphColorRounds`).
+    let color = gcr_color_read[contact.first];
+    contacts[ci].color = color;
+    let spare = color == RB_COLOR_OVERFLOW;
     let a = rb_build_body(rb_i, rb_i, spare);
     var b = RbBuildBody(0.0, vec3f(0.0), vec4f(0.0, 0.0, 0.0, 1.0), vec3f(0.0), vec4f(0.0, 0.0, 0.0, 1.0));
     if (has_b) { b = rb_build_body(rb_j, rb_i, spare); }
