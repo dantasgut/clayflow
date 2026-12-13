@@ -135,5 +135,6 @@ export const MPMMaterialRowSchema = new StructSchema('MPMMaterialRow', {
     material: FieldType.u32,
     /** As regras de combinação do material no contato (`combineRules`). */
     combine: FieldType.u32,
-    _pad1: FieldType.u32,
+    /** O atrito dinâmico do material contra os sólidos (spec 045, T037). */
+    friction: FieldType.f32,
 });

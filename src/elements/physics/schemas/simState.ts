@@ -82,5 +82,9 @@ export const MPMGridNodeSchema = new StructSchema('MPMGridNode', {
     mom_y_i32: FieldType.atomicI32,
     mom_z_i32: FieldType.atomicI32,
     vel: FieldType.vec3f,
-    _pad: FieldType.f32,
+    /**
+     * A soma da massa vezes o atrito dinâmico do material das partículas que caem no nó (ponto fixo, como a massa;
+     * spec 045, T037): o atrito do nó contra os sólidos é ela sobre a massa.
+     */
+    friction_i32: FieldType.atomicI32,
 });

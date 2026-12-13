@@ -604,10 +604,12 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
         lambda: number;
         material: number;
         combine: number;
+        friction: number;
     } {
         const m = material.data;
         return {
             combine: combineRules(material),
+            friction: m.dynamic_friction,
             mass: m.density * this.particleVolume,
             bulk_modulus: m.density * this.speedOfSound ** 2,
             viscosity: m.viscosity,

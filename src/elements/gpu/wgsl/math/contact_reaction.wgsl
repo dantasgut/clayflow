@@ -203,22 +203,44 @@ fn contact_constrain_coupled(
     band: f32,
     mass: f32,
     share: f32,
+    friction: f32,
 ) {
     let hit = c.hit;
     // O corpo que se move tem metade da faixa: com a faixa inteira o material o sustenta a uma célula de distância (o
     // corpo boia sem tocar a superfície); a parede fina, que é o que a faixa inteira protege, é do sólido fixo.
     if (hit.dist >= select(band, 0.5 * band, collider_owner_moves(c.owner))) { return; }
-    let vn = dot(*v - collider_owner_velocity(c.owner, p), hit.normal);
+    let vb = collider_owner_velocity(c.owner, p);
+    let vn = dot(*v - vb, hit.normal);
     if (vn < 0.0) {
         *v -= vn * hit.normal;
         contact_react(c.owner, p, -mass * vn * hit.normal, mass * share * hit.normal * hit.normal);
+        // O atrito (spec 045, T037): a velocidade tangencial relativa ao sólido perde até μ · a normal que o nó perdeu
+        // (o cone de Coulomb), com μ combinado com o do corpo dono; o corpo recebe o oposto.
+        let mu = contact_friction_pair(c.owner, vec2f(friction), 0u).y;
+        if (mu > 0.0) {
+            let rel = *v - vb;
+            let vt = rel - hit.normal * dot(rel, hit.normal);
+            let len = length(vt);
+            if (len > 1e-12) {
+                let dv = vt * min(mu * -vn / len, 1.0);
+                *v -= dv;
+                contact_react(c.owner, p, -mass * dv, vec3f(0.0));
+            }
+        }
     }
 }
 
-// A restrição do nó contra os colliders a até a faixa dele, na ordem do conjunto.
-fn contact_constrain_set_coupled(p: vec3f, v: ptr<function, vec3f>, band: f32, mass: f32, share: f32) {
+// A restrição do nó contra os colliders a até a faixa dele, na ordem do conjunto, com o atrito `friction` do nó.
+fn contact_constrain_set_coupled(
+    p: vec3f,
+    v: ptr<function, vec3f>,
+    band: f32,
+    mass: f32,
+    share: f32,
+    friction: f32,
+) {
     var near = collision_near_begin(p, band);
     while (collision_near_next(&near)) {
-        contact_constrain_coupled(collider_set_contact(near.shape, p), p, v, band, mass, share);
+        contact_constrain_coupled(collider_set_contact(near.shape, p), p, v, band, mass, share, friction);
     }
 }

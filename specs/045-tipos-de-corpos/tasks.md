@@ -94,8 +94,10 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       T009**: a tensão superficial e o ângulo de contato por material
 - [x] T012 [P] [US2] MPM lê o material por corpo: `MPMFlow.ts`, `shaders/mpm.ts`, `mpm_p2g.wgsl`,
       `mpm_particle_collision.wgsl` — **feito**: a partícula combina a restituição com a do corpo no contato comum
-      (a linha do MPM leva as regras). **Falta**: o atrito e a restituição nos nós da grade (`mpm_grid_update.wgsl`), que
-      hoje só tiram a velocidade normal entrante. A tabela por corpo (`MPMMaterialRow`: a massa da partícula, o módulo volumétrico,
+      (a linha do MPM leva as regras). Nos nós da grade (2026-12-13): cada nó soma a massa vezes o atrito das partículas
+      do sólido que caem nele, e o nó em contato perde a velocidade tangencial pelo cone de Coulomb (combinado com o
+      corpo dono). A restituição no nó fica zero (o quique do MPM vem da elasticidade do material); o fluido do MPM sem
+      atrito de Coulomb. A tabela por corpo (`MPMMaterialRow`: a massa da partícula, o módulo volumétrico,
       a viscosidade, os parâmetros de Lamé), indexada por `block.w`; saem dos parâmetros a massa, o módulo
       volumétrico, a viscosidade, μ e λ. **Fica para a fase G (T081 em diante)**: a lei do material (`material_id`)
       continua a do pool (fluido ou sólido elástico) até a plasticidade e o granular entrarem; a densidade dos campos
@@ -208,7 +210,7 @@ restituição combinados).
       `restitution` e `collision_radius` copiados do `ParticlePhysics` em `SPHFlow.ts` e `PBFFlow.ts` — a restituição do
       material (a linha do corpo) combinada com a do corpo dono do sólido no contato comum; o raio de colisão é do
       domínio (metade do espaçamento), não do material
-- [ ] T037 [P] [US2] MPM (depende da 046 fase D): restituição e atrito do material em `mpm_grid_update.wgsl` e
+- [x] T037 [P] [US2] MPM (depende da 046 fase D): restituição e atrito do material em `mpm_grid_update.wgsl` e
       `mpm_particle_collision.wgsl`
 - [ ] T038 [US3] O grampo de velocidade do XPBD (`MAX_SPEED` 30 m/s no módulo de velocidade) vira limite declarado
       no corpo, com contador de partículas grampeadas somado na GPU e publicado com a série de energia (canal

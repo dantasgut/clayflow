@@ -101,6 +101,10 @@ fn mpm_p2g_main(
 
         // Acumula atomicamente em ponto fixo
         atomicAdd(&grid[node_idx].mass_i32,  i32(dm * fs));
+        // O atrito contra os sólidos é do sólido (o fluido não tem atrito de Coulomb: a viscosidade segura junto à parede).
+        if (mpm_params.material_id != MPM_MATERIAL_FLUID) {
+            atomicAdd(&grid[node_idx].friction_i32, i32(dm * material.friction * fs));
+        }
         atomicAdd(&grid[node_idx].mom_x_i32, i32(dmom.x * fs));
         atomicAdd(&grid[node_idx].mom_y_i32, i32(dmom.y * fs));
         atomicAdd(&grid[node_idx].mom_z_i32, i32(dmom.z * fs));

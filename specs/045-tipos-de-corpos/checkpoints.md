@@ -348,3 +348,14 @@ esquemas, e o caso do contato rígido chamava funções que saíram); voltou a p
 
 **Falta da fase C**: T037 (o atrito e a restituição nos nós da grade do MPM), T038 (o limite de velocidade do XPBD
 declarado, com contador), T040–T042.
+
+## 2026-12-13 — Fase C: o atrito nos nós do MPM (T037)
+
+Cada nó da grade soma, junto com a massa, a massa vezes o atrito dinâmico do material das partículas do sólido que
+caem nele (o campo de preenchimento do nó virou essa soma); o nó em contato com um sólido perde a velocidade tangencial
+pelo cone de Coulomb, com o atrito combinado com o do corpo dono, e o corpo recebe o oposto. O fluido do MPM fica sem
+atrito de Coulomb (a viscosidade segura junto à parede), como o SPH e o PBF. A restituição no nó fica zero: o quique do
+MPM vem da elasticidade do material.
+
+**Regravado**: `trajectories` (só a cena do MPM sólido: desvio de 6,3 cm, igual a 30, 60 e 144 Hz) e a imagem
+`particles` do MPM sólido — o cubo de neve pousa reto; antes as colunas inclinavam, a base escorregando no chão.
