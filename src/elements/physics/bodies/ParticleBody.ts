@@ -13,7 +13,7 @@ import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import type { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { PhysicsBody } from './PhysicsBody';
-import { BodyRecordSchema, BodySleepSchema } from './schemas/BodyRecordSchema';
+import { BODY_FLAG, BodyRecordSchema, BodySleepSchema } from './schemas/BodyRecordSchema';
 import { BodySleepControl } from './BodySleepControl';
 
 /** Dado por campo das partículas de um corpo: um array por campo do schema, com os componentes de cada partícula. */
@@ -111,6 +111,12 @@ export abstract class ParticleBody<
         this.particleSchema = schema;
         this.material = material;
         this.add(this.sleepControl);
+    }
+
+    /** O corpo é estático (`motion: 'static'`; spec 045, T049)? A marca de fixo no registro. */
+    get isStatic(): boolean {
+        const flags = (this.data as ParticleBodyData).record?.flags[0] ?? 0;
+        return (flags & BODY_FLAG.fixed) !== 0;
     }
 
     /** A partícula guarda o registro do corpo (o schema tem `block: vec4i`)? */
@@ -339,15 +345,14 @@ export abstract class ParticleBody<
             storage: 'pool',
             upload: 'initial',
             count: 1,
-            slotRefs:
-                {
-                    first: 'self:body',
-                    ...(this.material === undefined ? {} : { material: 'ref:material' }),
-                    sleep_control: 'ref:request',
-                    ...(this.kinematic === undefined
-                        ? {}
-                        : { kinematic: 'ref:target', kinematic_first: 'self:locals' }),
-                },
+            slotRefs: {
+                first: 'self:body',
+                ...(this.material === undefined ? {} : { material: 'ref:material' }),
+                sleep_control: 'ref:request',
+                ...(this.kinematic === undefined
+                    ? {}
+                    : { kinematic: 'ref:target', kinematic_first: 'self:locals' }),
+            },
         };
     }
 }

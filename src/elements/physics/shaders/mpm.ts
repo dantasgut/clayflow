@@ -127,6 +127,7 @@ export const mpmG2P = wgslModule({
         mat,
         mpmWeights,
         mpmMaterial,
+        mpmMaterialRows,
         fluidBounds,
         stepClock,
         R.params,

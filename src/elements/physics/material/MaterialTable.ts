@@ -137,10 +137,11 @@ export class MaterialTable implements WorkPart {
                     const materialSlot =
                         owner === undefined ? 0 : (resources.poolSlotOf(materials, owner) ?? 0);
                     seen.add(materialSlot);
-                    bytes.set(
-                        schema.pack(rowOf(material, materialSlot, fallback)),
-                        slot * schema.stride,
-                    );
+                    const row = rowOf(material, materialSlot, fallback);
+                    // O corpo estático (spec 045, T049) na linha dele: os programas o deixam parado desde o primeiro
+                    // quadro, sem ligação a mais.
+                    if (schema.fields.has('fixed')) row.fixed = r.isStatic ? 1 : 0;
+                    bytes.set(schema.pack(row), slot * schema.stride);
                 }
             }
         }

@@ -43,16 +43,24 @@ export class KinematicControl extends Entity<KinematicControlData> implements Re
 
     constructor(position: readonly number[], rotation: readonly number[]) {
         super();
-        this.data = { position: [position[0]!, position[1]!, position[2]!, 0], rotation: [...rotation] };
+        this.data = {
+            position: [position[0]!, position[1]!, position[2]!, 0],
+            rotation: [...rotation],
+        };
     }
 
     /** A pose do centro de massa em que o corpo chega no fim do quadro. */
     set(position: readonly number[], rotation: readonly number[]): void {
-        this.data = { position: [position[0]!, position[1]!, position[2]!, 0], rotation: [...rotation] };
+        this.data = {
+            position: [position[0]!, position[1]!, position[2]!, 0],
+            rotation: [...rotation],
+        };
     }
 
     getDescriptors(): readonly GPUDescriptor[] {
-        return [{ id: 'target', role: 'storage-ro', schema: KinematicTargetSchema, storage: 'pool' }];
+        return [
+            { id: 'target', role: 'storage-ro', schema: KinematicTargetSchema, storage: 'pool' },
+        ];
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {
