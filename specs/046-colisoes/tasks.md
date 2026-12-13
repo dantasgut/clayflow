@@ -335,8 +335,13 @@ os colisores.
       da superfície (`collider_hit_surface`), que partículas, a fase estreita e o tempo de impacto já usam: perto da
       malha, a distância exata ao triângulo mais próximo (na face, a do plano; o sinal pela pseudonormal da aresta);
       longe, o campo
-- [ ] T075 [US2] Vértice contra triângulo e aresta contra aresta para corpo mole e tecido, pela grade de pontos
-      (`XPBDFlow.ts`, `FEMFlow.ts`); o autocontato
+- [x] T075 [US2] Vértice contra triângulo e aresta contra aresta para corpo mole e tecido, pela grade de pontos
+      (`XPBDFlow.ts`, `FEMFlow.ts`); o autocontato — os triângulos da superfície (os da `surface` dada ou a casca dos
+      tetraedros) viram um pool por solver (`XPBDFace`/`FEMFace`, resolvido pela C2 como as arestas); a cada iteração,
+      depois das restrições, a peça `SoftSelfContact` põe os centros deles na grade de pontos do motor e resolve vértice
+      contra triângulo (só no interior dele, com o lado claro no começo do subpasso) e aresta contra aresta, com atrito,
+      somando por átomos em ponto fixo e aplicando a média (Jacobi); a espessura é um quarto da menor aresta de repouso.
+      Vale também entre corpos do mesmo solver (o contato entre partículas era só entre solvers diferentes)
 - [ ] T076 [US2] Corpo côncavo em movimento: o campo assado e os pontos de superfície do corpo; ou a composição
       declarada
 - [ ] T077 [GPU] [US2] `meshCollider` com os casos novos (`deslizar`, `triangulos`); `softSurface` com o autocontato

@@ -4,6 +4,9 @@ import {
     POSITION_VELOCITY,
     PositionStep,
 } from './PositionStep';
+import { SoftSelfContact } from './SoftSelfContact';
+import { softFaceEdges } from '../bodies/softFaceEdges';
+import { FEMFaceSchema } from '../bodies/schemas/SoftFaceSchema';
 import { FEMSchema } from '../bodies/schemas/FEMSchema';
 import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { ParticlePhysics } from '../ParticlePhysics';
@@ -66,6 +69,8 @@ export interface FEMSlots extends SlotMap {
     readonly bodyPools: PoolsSlot;
     /** Entidades com collider. */
     readonly collision: SingletonSlot<false>;
+    /** Os triângulos dos corpos (o autocontato, spec 046 T075; opcional). */
+    readonly faces: PoolSlot<true>;
     /** O espaço de trabalho do solver: parâmetros por iteração e colliders (spec 039). */
     readonly work: WorkSlot<FEMWork>;
 }
@@ -139,6 +144,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                         c.bound.slots.bodies.count !== this.seenCount
                         || (c.bound.slots.time.resource as Time).stepLimit !== this.seenSteps
                         || elements !== this.seenElements
+                        || (c.bound.slots.faces?.count ?? 0) !== this.seenFaces
                     )
                         this.paramsDirty = true;
                     // Com tetraedros, os substeps do solve elástico (passos pequenos).
@@ -155,6 +161,9 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
     private readonly rebase: ParticleRebase;
     /** Os parâmetros das fases comuns (predição, colisão), uma região por iteração (spec 045). */
     private readonly step: PositionStep;
+    /** O autocontato dos sólidos (spec 046, T075). */
+    private readonly selfContact: SoftSelfContact;
+    private seenFaces = -1;
     /** Colliders na cena no quadro: grava o passe de colisão (spec 010). */
     private collide = false;
 
@@ -192,6 +201,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
             bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
             collision: slot.singleton(CollisionScene.schema),
+            faces: slot.pool(FEMFaceSchema.name, { optional: true }),
             work: slot.work(() => work),
         };
         this.baseSubsteps = Math.max(1, options.substeps ?? 1);
@@ -204,6 +214,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         this.params.reserve(1);
         this.rebase = new ParticleRebase(wctx, FEMSchema);
         this.step = new PositionStep(wctx);
+        this.selfContact = new SoftSelfContact(wctx, 'FEMFlow');
         this.world = ctx.world;
         this.pipelines = [PARTICLE_REBASE, POSITION_PREDICT, POSITION_COLLIDE, POSITION_VELOCITY];
     }
@@ -248,6 +259,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                     solve.bindTo(pass.bind, { draw: offset });
                     pass.dispatch.invocations(femBodies * BODY_THREADS, BODY_THREADS);
                 });
+            // O autocontato (vértice contra triângulo, aresta contra aresta), depois do solve elástico.
+            this.selfContact.record(frame, bound.pipelines, step, count);
             if (this.collide)
                 frame.compute('FEMFlow.collide', (pass) => {
                     pass.bind.setPipeline(collide.spec);
@@ -311,5 +324,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         // O que o solve elástico lê não muda de uma iteração para a outra: uma região só.
         this.params.write(0, { substeps: this.substeps });
         this.params.flush(1);
+        const faces = bound.slots.faces?.count ?? 0;
+        this.seenFaces = faces;
+        this.selfContact.prepare(ctx, faces, count, softFaceEdges(this.world, 'FEM'), iterations);
     }
 }

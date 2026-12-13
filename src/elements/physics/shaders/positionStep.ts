@@ -4,13 +4,15 @@ import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
-import { poolLive } from '../../gpu/compute/shaders';
+import { poolLive, spatialHash } from '../../gpu/compute/shaders';
 import { contactReaction, positionBlock } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import positionCollideSource from '../../gpu/wgsl/kernels/position_collide.wgsl?raw';
 import positionPredictSource from '../../gpu/wgsl/kernels/position_predict.wgsl?raw';
 import positionVelocitySource from '../../gpu/wgsl/kernels/position_velocity.wgsl?raw';
+import softSelfContactSource from '../../gpu/wgsl/kernels/soft_self_contact.wgsl?raw';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
+import { XPBDFaceSchema } from '../bodies/schemas/SoftFaceSchema';
 import { bodyMaterial } from '../material/shaders';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 
@@ -147,3 +149,94 @@ export const POSITION_VELOCITY: PipelineDescriptor = {
     shader: positionVelocity,
     entryPoints: ['position_velocity_main'],
 };
+
+/**
+ * Os parâmetros do autocontato dos corpos moles (spec 046, T075; `soft_self_contact.wgsl`), escritos por evento: os
+ * triângulos do pool, a espessura (um quarto da menor aresta de repouso dos triângulos, até o dobro do raio de contato),
+ * o lado da célula da grade (os triângulos vizinhos de um ponto ficam nas 27 células em volta) e a máscara da tabela.
+ */
+export const SoftSelfParamsSchema = new StructSchema(
+    'SoftSelfParams',
+    {
+        faces: FieldType.u32,
+        table_mask: FieldType.u32,
+        cell: FieldType.f32,
+        thickness: FieldType.f32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+const softPrivate = (
+    name: string,
+    access: 'read' | 'read_write',
+    type: Parameters<typeof wgslResource>[0]['type'],
+) =>
+    wgslResource({
+        name,
+        binding: { storage: access },
+        type: type!,
+        frequency: 'stage',
+        provider: 'private',
+    });
+
+/**
+ * Os recursos do autocontato: os triângulos (o pool do slot `faces` do estágio, no layout de `XPBDFace` — o `FEMFace`
+ * é igual), os parâmetros, os centros dos triângulos para a grade, a grade e as somas das correções.
+ */
+export const softSelfResources = Object.freeze({
+    faces: wgslResource({
+        name: 'soft_faces',
+        binding: { storage: 'read' },
+        type: { schema: XPBDFaceSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'faces' },
+    }),
+    params: wgslResource({
+        name: 'soft_self',
+        binding: { uniform: true },
+        type: { schema: SoftSelfParamsSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    items: softPrivate('soft_face_items', 'read_write', { wgsl: 'vec4f', array: true }),
+    cellStart: softPrivate('soft_cell_start', 'read', { wgsl: 'u32', array: true }),
+    cellCount: softPrivate('soft_cell_count', 'read', { wgsl: 'u32', array: true }),
+    cellItems: softPrivate('soft_cell_items', 'read', { wgsl: 'u32', array: true }),
+    delta: softPrivate('soft_self_delta', 'read_write', { wgsl: 'atomic<i32>', array: true }),
+});
+
+/** Os programas do autocontato. */
+export const softSelfContact = wgslModule({
+    name: 'soft_self_contact',
+    source: softSelfContactSource,
+    requires: [
+        poolLive,
+        spatialHash,
+        bodyMaterial,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.particles,
+        R.live,
+        softSelfResources.faces,
+        softSelfResources.params,
+        softSelfResources.items,
+        softSelfResources.cellStart,
+        softSelfResources.cellCount,
+        softSelfResources.cellItems,
+        softSelfResources.delta,
+    ],
+    structs: [PositionStepParamsSchema, SoftSelfParamsSchema, XPBDFaceSchema],
+});
+
+const softSelf = (entry: string): PipelineDescriptor => ({
+    id: `soft_self_${entry}`,
+    role: 'compute',
+    shader: softSelfContact,
+    entryPoints: [`soft_self_${entry}_main`],
+});
+
+/** Os pipelines do autocontato (os centros, vértice contra triângulo, aresta contra aresta, a aplicação). */
+export const SOFT_SELF_ITEMS = softSelf('items');
+export const SOFT_SELF_VERTEX = softSelf('vertex');
+export const SOFT_SELF_EDGE = softSelf('edge');
+export const SOFT_SELF_APPLY = softSelf('apply');

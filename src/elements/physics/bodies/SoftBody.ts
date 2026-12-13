@@ -6,6 +6,7 @@ import { SurfaceGeometry } from '../../geometry/SurfaceGeometry';
 import { XPBDSoftSchema } from './schemas/XPBDSoftSchema';
 import { FEMSchema } from './schemas/FEMSchema';
 import { FEM_MAX_COLORS, FEMBodySchema, FEMElementSchema } from './schemas/FEMElementSchema';
+import { FEMFaceSchema, XPBDFaceSchema } from './schemas/SoftFaceSchema';
 import { MPM_REST_DEFORMATION, MPMSoftSchema } from './schemas/MPMSoftSchema';
 import {
     BODY_ENERGY_HISTORY,
@@ -121,6 +122,8 @@ export interface SoftBodyData extends ParticleBodyData {
     edges?: ParticleFields;
     /** Os tetraedros no layout de `FEMElement` (nós locais, resolvidos pela C2 na faixa do corpo). */
     elements?: ParticleFields;
+    /** Os triângulos do autocontato no layout de `XPBDFace`/`FEMFace` (partículas locais, resolvidas pela C2). */
+    faces?: ParticleFields;
     /** A faixa dos tetraedros (`FEMBody`; o início local, resolvido pela C2). */
     femBody?: ParticleFields;
     /** A faixa do corpo para a série de energia (`SoftBodyRange`; inícios locais, resolvidos pela C2). */
@@ -165,6 +168,13 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
     readonly edgeColors: number = 0;
     /** Número de tetraedros (só FEM; 0 sem força elástica). */
     readonly elementCount: number = 0;
+    /**
+     * Os triângulos da superfície no autocontato (spec 046, T075): os da `surface` dada, ou a casca dos tetraedros; 0
+     * sem nenhum (o corpo de arestas sem superfície não tem autocontato).
+     */
+    readonly faceCount: number = 0;
+    /** A menor e a maior aresta de repouso dos triângulos (m): a espessura e a célula do autocontato. */
+    readonly faceEdges: readonly [number, number] = [0, 0];
 
     constructor(options: SoftBodyOptions) {
         if (isRaw(options)) {
@@ -255,9 +265,24 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                       elasticOf(options.elastic, options.material),
                   );
         if (elements !== undefined) this.elementCount = (elements.i0 as Uint32Array).length;
+        // Os triângulos do autocontato: os da superfície dada, ou a casca dos tetraedros.
+        const triangles =
+            options.surface?.triangles
+            ?? (options.tetrahedra === undefined
+                ? undefined
+                : tetraShell(options.tetrahedra, options.position));
+        const faces =
+            triangles === undefined || (options.algorithm !== 'XPBD' && options.algorithm !== 'FEM')
+                ? undefined
+                : faceFields(triangles, count);
+        if (faces !== undefined && triangles !== undefined) {
+            this.faceCount = (faces.a as Uint32Array).length;
+            this.faceEdges = edgeRange(triangles, options.position);
+        }
         this.data = {
             ...this.bodyData(body),
             ...(fields === undefined ? {} : { edges: fields }),
+            ...(faces === undefined ? {} : { faces }),
             ...(elements === undefined
                 ? {}
                 : {
@@ -320,6 +345,16 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                 upload: 'initial',
                 count: this.edgeCount,
                 slotRefs: { i: 'self:body', j: 'self:body' },
+            });
+        if (this.faceCount > 0)
+            out.push({
+                id: 'faces',
+                role: 'storage-ro',
+                schema: this.algorithm === 'FEM' ? FEMFaceSchema : XPBDFaceSchema,
+                storage: 'pool',
+                upload: 'initial',
+                count: this.faceCount,
+                slotRefs: { a: 'self:body', b: 'self:body', c: 'self:body' },
             });
         if (this.elementCount > 0)
             out.push(
@@ -568,6 +603,97 @@ function elementColors(nodes: readonly Uint32Array[], count: number): Uint32Arra
 }
 
 /** Arestas por campo no layout de `DistanceConstraint`, validadas contra as `count` partículas. */
+/** Os triângulos do autocontato no layout das faces (`a`, `b`, `c` locais; a C2 os resolve na faixa do corpo). */
+function faceFields(triangles: ArrayLike<number>, count: number): ParticleFields {
+    if (triangles.length % 3 !== 0)
+        throw new RangeError(
+            `SoftBody: os triângulos têm ${triangles.length} índices (3 por triângulo).`,
+        );
+    const n = triangles.length / 3;
+    const a = new Uint32Array(n);
+    const b = new Uint32Array(n);
+    const c = new Uint32Array(n);
+    for (let t = 0; t < n; t++) {
+        const [i, j, k] = [triangles[3 * t]!, triangles[3 * t + 1]!, triangles[3 * t + 2]!];
+        for (const v of [i, j, k])
+            if (!Number.isInteger(v) || v < 0 || v >= count)
+                throw new RangeError(
+                    `SoftBody: triângulo ${t} com a partícula ${v} fora de [0, ${count}).`,
+                );
+        a[t] = i;
+        b[t] = j;
+        c[t] = k;
+    }
+    return { a, b, c, _pad0: new Uint32Array(n) };
+}
+
+/**
+ * A casca de uma malha de tetraedros: as faces que só um tetraedro tem, viradas para fora (o quarto nó dele atrás da
+ * face). Na criação do corpo, sobre os índices e as posições dados pelo autor (como as arestas e as cores).
+ */
+function tetraShell(tetrahedra: ArrayLike<number>, position: ArrayLike<number>): number[] {
+    const faces = new Map<string, { tri: [number, number, number]; out: number; count: number }>();
+    for (let t = 0; t + 3 < tetrahedra.length; t += 4) {
+        const v = [tetrahedra[t]!, tetrahedra[t + 1]!, tetrahedra[t + 2]!, tetrahedra[t + 3]!];
+        // As quatro faces, cada uma com o nó que fica fora dela.
+        for (const [i, j, k, o] of [
+            [0, 1, 2, 3],
+            [0, 1, 3, 2],
+            [0, 2, 3, 1],
+            [1, 2, 3, 0],
+        ] as const) {
+            const tri: [number, number, number] = [v[i]!, v[j]!, v[k]!];
+            const key = [...tri].sort((x, y) => x - y).join(',');
+            const seen = faces.get(key);
+            if (seen === undefined) faces.set(key, { tri, out: v[o]!, count: 1 });
+            else seen.count++;
+        }
+    }
+    const p = (i: number): [number, number, number] => [
+        position[3 * i]!,
+        position[3 * i + 1]!,
+        position[3 * i + 2]!,
+    ];
+    const out: number[] = [];
+    for (const { tri, out: back, count } of faces.values()) {
+        if (count !== 1) continue;
+        const [a, b, c] = [p(tri[0]), p(tri[1]), p(tri[2])];
+        const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        const n = [
+            u[1]! * w[2]! - u[2]! * w[1]!,
+            u[2]! * w[0]! - u[0]! * w[2]!,
+            u[0]! * w[1]! - u[1]! * w[0]!,
+        ];
+        const d = p(back);
+        // O nó de dentro do tetraedro fica atrás da face: senão, a face vira.
+        const behind = n[0]! * (d[0] - a[0]) + n[1]! * (d[1] - a[1]) + n[2]! * (d[2] - a[2]) < 0;
+        out.push(...(behind ? tri : [tri[0], tri[2], tri[1]]));
+    }
+    return out;
+}
+
+/** A menor e a maior aresta de repouso dos triângulos. */
+function edgeRange(triangles: ArrayLike<number>, position: ArrayLike<number>): [number, number] {
+    let lo = Infinity;
+    let hi = 0;
+    const p = (i: number): [number, number, number] => [
+        position[3 * i]!,
+        position[3 * i + 1]!,
+        position[3 * i + 2]!,
+    ];
+    for (let t = 0; t + 2 < triangles.length; t += 3) {
+        const v = [p(triangles[t]!), p(triangles[t + 1]!), p(triangles[t + 2]!)];
+        for (let k = 0; k < 3; k++) {
+            const [x, y] = [v[k]!, v[(k + 1) % 3]!];
+            const len = Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+            lo = Math.min(lo, len);
+            hi = Math.max(hi, len);
+        }
+    }
+    return [Number.isFinite(lo) ? lo : 0, hi];
+}
+
 function edgeFields(
     edges: SoftBodyEdges,
     position: ParticlePositions,

@@ -432,3 +432,24 @@ estático ela é estável ali. **Regravados**: `parametricSurfaces` (os estados 
 varredura das partículas; os critérios físicos passam), `trajectories` (só os bytes: o `step_shift.w`; desvio zero).
 
 **Próximo**: T075 (vértice contra triângulo e aresta contra aresta no corpo mole e no tecido, o autocontato).
+
+## 2026-12-13 — Fase G, parte 2: o autocontato do corpo mole e do tecido (T075)
+
+Os triângulos da superfície de cada corpo mole (os da `surface` dada, ou a casca dos tetraedros) viram um pool por
+solver, e a cada iteração, depois das restrições, vértice contra triângulo e aresta contra aresta pela grade de pontos
+do motor, com atrito, em Jacobi com a média por partícula. Vale dentro de um corpo (o tecido dobrado) e entre corpos do
+mesmo solver (dois tecidos, dois cubos de FEM — o contato entre partículas de hoje é só entre solvers diferentes).
+
+**Achados no caminho**: (1) contar o par para a ponta da aresta que recebe peso zero diluía a média das outras: só
+quem recebe correção conta. (2) sem atrito, um corpo apoiado em outro escorregava com qualquer inclinação das normais.
+(3) num pano quase plano, o vértice e um triângulo vizinho dele na superfície ficam quase no mesmo plano e o lado do
+começo do subpasso saía ao acaso — o tecido sozinho no chão saía voando: o par só é contato com o vértice claramente de
+um lado no começo do subpasso. (4) com a espessura de metade da menor aresta, arestas da própria superfície de um
+sólido deformado entravam nela e o empurravam (o cubo quicava e escorregava): um quarto. (5) no caso, o tecido de baixo
+começava dentro do raio de contato com o chão, e o empurrão o lançava a 10 m/s.
+
+**Smoke** `softSurface`, casos novos: `dobra` (as camadas a 0,96 cm; sem o autocontato, na mesma altura), `pilha` (o
+tecido de cima a 1,21 cm do de baixo), `cubos` (o cubo de cima apoiado no de baixo, a 1,06 cm). A bateria dos solvers de
+posição passa sem regravar nada.
+
+**Próximo**: T076 (o corpo côncavo em movimento).

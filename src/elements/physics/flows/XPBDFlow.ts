@@ -4,6 +4,9 @@ import {
     POSITION_VELOCITY,
     PositionStep,
 } from './PositionStep';
+import { SoftSelfContact } from './SoftSelfContact';
+import { softFaceEdges } from '../bodies/softFaceEdges';
+import { XPBDFaceSchema } from '../bodies/schemas/SoftFaceSchema';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
 import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { ParticlePhysics } from '../ParticlePhysics';
@@ -72,6 +75,8 @@ export interface XPBDSlots extends SlotMap {
     readonly bodyPools: PoolsSlot;
     /** Entidades com collider. */
     readonly collision: SingletonSlot<false>;
+    /** Os triângulos dos corpos (o autocontato, spec 046 T075; opcional). */
+    readonly faces: PoolSlot<true>;
     /** O espaço de trabalho do solver: parâmetros por iteração e colliders (spec 039). */
     readonly work: WorkSlot<XPBDWork>;
 }
@@ -92,6 +97,7 @@ function slotsOf(constraintPoolKey: string, work: XPBDWork): XPBDSlots {
         // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
         bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
         collision: slot.singleton(CollisionScene.schema),
+        faces: slot.pool(XPBDFaceSchema.name, { optional: true }),
         work: slot.work(() => work),
     };
 }
@@ -148,6 +154,9 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
     private readonly rebase: ParticleRebase;
     /** Os parâmetros das fases comuns (predição, colisão), uma região por iteração (spec 045). */
     private readonly step: PositionStep;
+    /** O autocontato dos tecidos (spec 046, T075). */
+    private readonly selfContact: SoftSelfContact;
+    private seenFaces = -1;
 
     constructor(ctx: FlowContext, options: XPBDFlowOptions = {}) {
         super();
@@ -161,6 +170,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         this.params.reserve(1);
         this.rebase = new ParticleRebase(wctx, XPBDSoftSchema);
         this.step = new PositionStep(wctx);
+        this.selfContact = new SoftSelfContact(wctx, 'XPBDFlow');
         this.world = ctx.world;
         this.stopListening = ctx.events.on('resourceReady', (e) => {
             if (e.payload.resource instanceof GravityField) this.paramsDirty = true;
@@ -204,6 +214,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
                         if (
                             s.bodies.count !== this.seenCount
                             || (s.constraints?.count ?? 0) !== this.seenConstraints
+                            || (s.faces?.count ?? 0) !== this.seenFaces
                             || (c.bound.slots.time.resource as Time).stepLimit !== this.seenSteps
                         )
                             this.paramsDirty = true;
@@ -260,6 +271,8 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
                         pass.dispatch.workgroups(1);
                     });
             }
+            // O autocontato (vértice contra triângulo, aresta contra aresta), depois das restrições.
+            this.selfContact.record(frame, bound.pipelines, step, count);
             if (this.collide)
                 frame.compute('XPBDFlow.collide', (pass) => {
                     pass.bind.setPipeline(collide.spec);
@@ -342,5 +355,8 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
             constraint_iterations: this.solverIters,
         });
         this.params.flush(1);
+        const faces = bound.slots.faces?.count ?? 0;
+        this.seenFaces = faces;
+        this.selfContact.prepare(ctx, faces, count, softFaceEdges(this.world, 'XPBD'), iterations);
     }
 }
