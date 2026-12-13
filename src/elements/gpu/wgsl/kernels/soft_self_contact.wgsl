@@ -51,6 +51,11 @@ fn soft_self_friction(rel: vec3f, normal: vec3f, depth: f32, mu: vec2f) -> vec3f
 }
 
 // Os centros dos triângulos para a grade (o vivo, pela partícula `a`).
+// A sobrerrelaxação da média das correções (Jacobi): com um nó em vários pares, a média sozinha converge devagar, e um
+// corpo pesado por cima afunda no de baixo (o cubo de 32 kg sobre o outro ficava 0,3 cm dentro dele); 1,5 mantém a
+// espessura (o mesmo fator usual da média de Jacobi nos solvers de posição).
+const SOFT_SELF_RELAXATION: f32 = 1.5;
+
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn soft_self_items_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let f = soft_self_index(gid3, nwg);
@@ -302,6 +307,6 @@ fn soft_self_apply_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
         atomicExchange(&soft_self_delta[4u * i + 2u], 0),
     );
     if (n == 0) { return; }
-    let d = vec3f(q) / SOFT_SELF_FIXED / f32(n);
+    let d = SOFT_SELF_RELAXATION * vec3f(q) / SOFT_SELF_FIXED / f32(n);
     particles[i].pred = vec4f(particles[i].pred.xyz + d, particles[i].pred.w);
 }

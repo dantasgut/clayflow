@@ -319,3 +319,32 @@ material do corpo, a tensão superficial e a película pelo material.
 
 **Próximo**: a fase C (a resposta ao contato pelo material, T032 em diante; a 046 fase D, de que ela depende, está
 feita).
+
+## 2026-12-13 — Fase C: a combinação dos materiais e o quique (T032–T036, T039)
+
+**Feito**: `material_combine` (a regra de maior código entre os dois lados) no solver rígido e no contato comum das
+partículas, com as regras do material no registro do corpo rígido e nas linhas dos fluidos e do MPM. O amortecimento
+único e a restituição global do rígido já estavam fora (046). XPBD e FEM ganharam a restituição no próprio contato: a
+partícula que chega acima de 0,5 m/s sai com e·v — a posição do fim do subpasso é a que dá essa velocidade às posições
+(a primeira versão, que só somava e·v·dt à posição na superfície, quicava 9 a 14 % abaixo na partícula e 78 % abaixo no
+cubo mole).
+
+**Quique** (`materials2`, solto de 1 m sobre um plano; referência com o amortecimento do material, `bounce.ts`):
+
+| Material | Esfera rígida | Cubo mole (XPBD) | Partícula | Referência |
+| -------- | ------------- | ---------------- | --------- | ---------- |
+| borracha (e = 0,8) | 61,1 cm | 62,8 cm | 62,9 cm | 62,3 cm |
+| aço (e = 0,5) | 23,9 cm | 24,5 cm | 24,8 cm | 24,4 cm |
+
+**Achado no caminho**: o caso `cubos` do `softSurface` (um cubo FEM de 32 kg caindo sobre outro) passava com 0,75 cm de
+folga contra o mínimo de 0,625, e caiu para −0,33 cm só porque o programa compilado mudou (com a restituição zero, o
+mesmo caminho de antes) — o autocontato sob carga estava no limite: a média de Jacobi das correções converge devagar
+com um nó em vários pares. A média passou a ser sobrerrelaxada (1,5): o cubo de cima fica 2,32 cm acima (a espessura é
+2,5), e a dobra e a pilha do tecido seguem certas.
+
+**Também**: o smoke `shaderLibrary` não carregava desde a 046 (a lista dos esquemas pegava valores que não são
+esquemas, e o caso do contato rígido chamava funções que saíram); voltou a passar, com o caso da combinação.
+**Regravado**: `trajectories` (a cena rígida, em bits, desvio 0: o atrito do par pela função nova).
+
+**Falta da fase C**: T037 (o atrito e a restituição nos nós da grade do MPM), T038 (o limite de velocidade do XPBD
+declarado, com contador), T040–T042.

@@ -134,8 +134,8 @@ fn contact_friction_pair(owner: u32, own: vec2f, rules: u32) -> vec2f {
 // sólido (desde `start`), é desfeito por inteiro quando cabe em μ estático · a penetração (prende); senão, reduzido de
 // μ dinâmico · a penetração (escorrega). O sólido que se move recebe a reação tangencial. `friction`: o estático e o
 // dinâmico do material da partícula; `restitution` e `rules`, a restituição e as regras dele. A restituição (spec 045,
-// T035): a partícula que chega mais rápido que o limiar sai do sólido também a fração `e` da velocidade normal com que
-// chegou, no subpasso — a velocidade que a fase comum tira das posições leva o quique.
+// T035): a partícula que chega mais rápido que o limiar sai com a fração `e` da velocidade normal com que chegou — a
+// posição do fim do subpasso é a que dá essa velocidade às posições, e a fase comum a tira delas.
 fn contact_push_out_frictional(
     p: ptr<function, vec3f>,
     radius: f32,
@@ -160,8 +160,13 @@ fn contact_push_out_frictional(
         contact_resolve_coupled(c, p, &v, reach, 0.0, rules, v_react, 1.0, inv_dt, mass, share);
         let e = contact_restitution_pair(c.owner, restitution, rules);
         if (e > 0.0 && approach > CONTACT_RESTITUTION_THRESHOLD) {
-            *p += n * (e * approach / inv_dt);
-            if (collider_owner_moves(c.owner)) { contact_react(c.owner, *p, mass * e * approach * n, vec3f(0.0)); }
+            // A velocidade normal de saída, relativa ao sólido, é e · a de chegada: a posição vai à normal em que o
+            // deslocamento do subpasso (desde `start`, menos o do sólido) dá essa velocidade — nunca para dentro.
+            let vb = collider_owner_velocity(c.owner, *p);
+            let moved = dot(*p - start - vb / inv_dt, n);
+            let lift = max(e * approach / inv_dt - moved, 0.0);
+            *p += n * lift;
+            if (collider_owner_moves(c.owner)) { contact_react(c.owner, *p, mass * lift * inv_dt * n, vec3f(0.0)); }
         }
         let mu = contact_friction_pair(c.owner, friction, rules);
         if (!(mu.y > 0.0 || mu.x > 0.0)) { continue; }
