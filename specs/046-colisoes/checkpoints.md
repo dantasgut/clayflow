@@ -453,3 +453,25 @@ tecido de cima a 1,21 cm do de baixo), `cubos` (o cubo de cima apoiado no de bai
 posição passa sem regravar nada.
 
 **Próximo**: T076 (o corpo côncavo em movimento).
+
+## 2026-12-13 — Fase G fechada: o corpo de malha côncava em movimento (T076–T078)
+
+O corpo rígido ganhou a forma `mesh`: a massa pelo volume fechado (a soma dos tetraedros da origem às faces, a mesma
+conta do casco, agora comum a ele e à malha), e o colisor de malha com o contato pelos triângulos, dono do corpo. A
+tabela das formas grava o dono da superfície. A fase estreita contra a superfície aceita a que se move — a pose do corpo
+no passo leva o ponto ao espaço da malha (o cabeçalho tem a do quadro anterior) —, e quando só a malha se move ela vira
+o lado A do contato. Dois programas novos: o corpo de malha contra os planos (os vértices abaixo do plano, pela árvore,
+podando as caixas acima) e contra as outras superfícies e corpos de malha (as feições de um contra a distância do outro,
+nos dois sentidos). As partículas consultam o corpo de malha pela pose dele, e a reação vai para ele.
+
+**Achado**: o "corpo do par" exigia o nível na grade, que as superfícies não têm — o dono da bacia sumia e nenhum
+contato saía; o dono que se move ficou à parte (`collision_moving_owner`).
+
+**Smoke** `meshCollider`, caso `corpo`: a bacia (côncava, 1 m) como corpo rígido pousa no chão de caixa (−0,18 cm) e
+num plano (−0,01 cm); a esfera dentro dela pousa no fundo da cavidade (27,98 e 28,00 cm acima do fundo de fora: 20 + 8);
+um cubo de malha também (25,93 e 25,96 cm: 20 + 6); o fluido derramado nela fica na cavidade (0 de 216 fora).
+**Regravado**: `parametricSurfaces` (só o estado do torusBodies, em bits: a consulta da superfície foi para uma função
+à parte e o compilador arredonda diferente; os critérios físicos passam). Testes de unidade: a massa de um cubo fechado
+é a da caixa; a de um L, a soma das duas caixas.
+
+**Próximo**: a fase H (consultas, filtros e orçamentos).

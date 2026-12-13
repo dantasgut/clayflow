@@ -12,6 +12,9 @@ fn rb_toi_surface_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     let ia = index / surfaces;
     let ib = first_surface + index % surfaces;
     if (collision_pair_body(ia) == NONE) { return; }
+    // A superfície que se move (o corpo de malha) fica com o contato preditivo do passo: o caminho dela no passo não
+    // entra no avanço conservador.
+    if (collision_shape_owner(ib) != NONE) { return; }
     // A cópia da superfície animada do passo (ver `collision_narrow_sdf.wgsl`).
     collider_time = collider_bodies[collision_shape_owner(ia)].step_shift.w;
     let block = collider_bodies[collision_shape_owner(ia)].block.xyz;

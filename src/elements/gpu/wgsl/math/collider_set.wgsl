@@ -180,7 +180,17 @@ fn collider_set_contact(k: u32, p: vec3f) -> ColliderContact {
         return ColliderContact(collider_hit_shape(k, kind, p), collision_shape_owner(k), 0.0);
     }
     let first = surface_collider_first(collision_shape_word(k, COLLISION_WORD_SLOT));
-    return ColliderContact(collider_surface_hit(first, p), COLLIDER_NO_OWNER, surface_collider_margin(first));
+    let owner = collision_shape_owner(k);
+    if (owner == NONE) {
+        return ColliderContact(collider_surface_hit(first, p), COLLIDER_NO_OWNER, surface_collider_margin(first));
+    }
+    // O corpo de malha (spec 046, T076): o ponto no espaço da malha pela pose do corpo no tempo de quem consulta (a
+    // origem da forma: o centro de massa dela fica em `com`), e o contato reage no corpo.
+    let pose = collider_pose(owner, -collider_bodies[owner].com.xyz, vec3i(0));
+    let hit = collider_hit_surface_local(first, quat_rotate_vec_inv(pose.rot, p - pose.pos));
+    var world = hit;
+    if (hit.dist < SURFACE_FAR) { world = ColliderHit(hit.dist, quat_rotate_vec(pose.rot, hit.normal)); }
+    return ColliderContact(world, owner, surface_collider_margin(first));
 }
 
 // O contato de um ponto de raio `radius` com a forma corrente da consulta `near` (contrato da fase de contato, spec

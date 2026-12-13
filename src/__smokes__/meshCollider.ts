@@ -12,6 +12,9 @@
 //   - triangulos: com um campo grosso (8³), pelo contato dos triângulos uma esfera de 4 cm pousa na borda de 10 cm e a
 //     caixa no fundo, a menos de 2 mm.
 //   - deslizar: uma caixa sem atrito a 2 m/s atravessa um chão de 800 triângulos sem tranco nas arestas internas.
+//   - corpo: a bacia como corpo rígido de malha (côncava; spec 046, T076) pousa no chão (de caixa, e noutro caso num
+//     plano) com o fundo a 0 ± 3 mm, uma esfera solta dentro dela pousa no fundo da cavidade (20 cm acima do fundo de
+//     fora, mais o raio, ± 3 mm) e um cubo de malha também (o corpo de malha contra outro).
 //   - quina: o lado da malha no contato — uma placa pousa nas pontas de quatro pirâmides (os cantos dela ficam fora
 //     delas) e uma viga atravessada sobre duas cristas (só a aresta de cima de cada uma a toca), as duas a 32 cm ± 3 mm.
 // Para rodar: `npm run smoke -- meshCollider`. Resultado: `MESHCOLLIDER SMOKE PASSED` ou `FAIL: …`.
@@ -20,6 +23,7 @@ import {
     createScene,
     FluidBody,
     MeshCollider,
+    PlaneCollider,
     RigidBody,
     SoftBody,
     Transform,
@@ -120,7 +124,7 @@ function basinTriangles(): number[] {
 }
 
 async function open(
-    mesh: () => MeshCollider = () =>
+    mesh: (() => MeshCollider) | null = () =>
         new MeshCollider({ triangles: basinTriangles() }).add(new Transform()),
 ): Promise<{ app: Application; close: () => void }> {
     const canvas = document.createElement('canvas');
@@ -135,7 +139,7 @@ async function open(
     });
     app.events.on('engineError', (e) => failures.push(`engineError: ${e.message}`));
     gravity(app);
-    app.world.insert(mesh());
+    if (mesh !== null) app.world.insert(mesh());
     return {
         app,
         close: () => {
@@ -327,6 +331,7 @@ async function main(): Promise<void> {
     await caseTriangles();
     await caseSlide();
     await caseFeatures();
+    await caseBody();
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('MESHCOLLIDER SMOKE PASSED');
 }
@@ -577,3 +582,143 @@ async function caseSlide(): Promise<void> {
 main().catch((err: unknown) => {
     log(`FAIL: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
 });
+
+/** Um cubo fechado de meia aresta `h` (12 triângulos), no referencial dele. */
+function cubeTriangles(h: number): number[] {
+    const c = (x: number, y: number, z: number): number[] => [x * h, y * h, z * h];
+    return [
+        ...quad(c(-1, -1, -1), c(1, -1, -1), c(1, -1, 1), c(-1, -1, 1), [0, -1, 0]),
+        ...quad(c(-1, 1, -1), c(1, 1, -1), c(1, 1, 1), c(-1, 1, 1), [0, 1, 0]),
+        ...quad(c(-1, -1, -1), c(-1, 1, -1), c(-1, 1, 1), c(-1, -1, 1), [-1, 0, 0]),
+        ...quad(c(1, -1, -1), c(1, 1, -1), c(1, 1, 1), c(1, -1, 1), [1, 0, 0]),
+        ...quad(c(-1, -1, -1), c(1, -1, -1), c(1, 1, -1), c(-1, 1, -1), [0, 0, -1]),
+        ...quad(c(-1, -1, 1), c(1, -1, 1), c(1, 1, 1), c(-1, 1, 1), [0, 0, 1]),
+    ];
+}
+
+/**
+ * corpo: a bacia como corpo rígido de malha (côncava): pousa no chão, a esfera e o cubo de malha soltos dentro dela
+ * pousam no fundo da cavidade — não na caixa que a envolve. Com o chão de caixa e com um plano.
+ */
+async function caseBody(): Promise<void> {
+    for (const floor of ['box', 'plane'] as const) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 64;
+        canvas.height = 64;
+        document.body.appendChild(canvas);
+        const app = await Application.create({
+            canvas,
+            scene: createScene(),
+            autoResize: false,
+            captureErrors: true,
+        });
+        app.events.on('engineError', (e) => failures.push(`engineError: ${e.message}`));
+        gravity(app);
+        if (floor === 'box')
+            app.world.insert(
+                new RigidBody({
+                    shape: 'box',
+                    mass: 0,
+                    halfExtents: [3, 0.5, 3],
+                    position: [0, -0.5, 0],
+                }),
+            );
+        else app.world.insert(new PlaneCollider({ normal: [0, 1, 0], offset: 0 }));
+        const bowl = new RigidBody({
+            shape: 'mesh',
+            triangles: basinTriangles(),
+            mass: 4,
+            position: [0, 0.35, 0],
+        });
+        const ball = new RigidBody({
+            shape: 'sphere',
+            radius: 0.08,
+            mass: 0.5,
+            position: [0.15, 0.9, 0],
+        });
+        const crate = new RigidBody({
+            shape: 'mesh',
+            triangles: cubeTriangles(0.06),
+            mass: 0.5,
+            position: [-0.15, 0.9, 0.05],
+        });
+        app.world.insert(bowl);
+        app.world.insert(ball);
+        app.world.insert(crate);
+        await app.whenReady({ timeoutMs: 120_000 });
+        await steps(app, 240);
+        const read = async (b: RigidBody): Promise<{ pos: number[]; com: number[] }> =>
+            (await app.resources.read(b, 'body')) as { pos: number[]; com: number[] };
+        const [bw, bl, cr] = [await read(bowl), await read(ball), await read(crate)];
+        // A base da bacia: o centro de massa menos o deslocamento dele na forma (a bacia de pé).
+        const base = bw.pos[1]! - bw.com[1]!;
+        const ballOver = bl.pos[1]! - base;
+        const crateOver = cr.pos[1]! - cr.com[1]! - base;
+        log(
+            `corpo (${floor === 'box' ? 'chão de caixa' : 'plano'}): a bacia com o fundo a ${(base * 100).toFixed(2)} cm; a esfera a ${(ballOver * 100).toFixed(2)} cm acima dele (20 + 8); o cubo de malha a ${(crateOver * 100).toFixed(2)} cm (20 + 6)`,
+        );
+        check(
+            Math.abs(base) < 0.003,
+            `corpo: o fundo da bacia a ${(base * 100).toFixed(2)} cm (0 ± 0,3)`,
+        );
+        check(
+            Math.abs(ballOver - (TOP + 0.08)) < 0.003,
+            `corpo: a esfera a ${(ballOver * 100).toFixed(2)} cm (28 ± 0,3)`,
+        );
+        check(
+            Math.abs(crateOver - (TOP + 0.06)) < 0.003,
+            `corpo: o cubo a ${(crateOver * 100).toFixed(2)} cm (26 ± 0,3)`,
+        );
+        app.dispose();
+        canvas.remove();
+    }
+    // O fluido na bacia que é corpo: as partículas colidem com a malha pela pose do corpo e ficam na cavidade.
+    {
+        const { app, close } = await open(null);
+        app.world.insert(
+            new RigidBody({
+                shape: 'box',
+                mass: 0,
+                halfExtents: [3, 0.5, 3],
+                position: [0, -0.5, 0],
+            }),
+        );
+        const bowl = new RigidBody({
+            shape: 'mesh',
+            triangles: basinTriangles(),
+            mass: 20,
+            position: [0, 0.02, 0],
+        });
+        app.world.insert(bowl);
+        const position = block(
+            FLUID,
+            SPACING,
+            [-2.5 * SPACING, TOP + 0.15, -2.5 * SPACING],
+            5,
+        ).flat();
+        app.world.insert(new FluidBody({ algorithm: 'PBF', position }));
+        await app.whenReady({ timeoutMs: 120_000 });
+        await steps(app, 180);
+        const r = (await app.resources.read(bowl, 'body')) as { pos: number[]; com: number[] };
+        const base = r.pos[1]! - r.com[1]!;
+        const f = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
+        const stride = PBFSchema.stride / 4;
+        let out = 0;
+        for (let i = 0; i < FLUID; i++) {
+            const [x, y, z] = [
+                f[i * stride]! - r.pos[0]!,
+                f[i * stride + 1]! - base,
+                f[i * stride + 2]! - r.pos[2]!,
+            ];
+            if (y < TOP || Math.abs(x) > INNER || Math.abs(z) > INNER) out++;
+        }
+        log(
+            `corpo: o fluido na bacia que é corpo — ${out} de ${FLUID} partículas fora da cavidade; a bacia com o fundo a ${(base * 100).toFixed(2)} cm`,
+        );
+        check(
+            out === 0,
+            `corpo: ${out} partículas de fluido fora da cavidade da bacia que é corpo`,
+        );
+        close();
+    }
+}

@@ -56,6 +56,12 @@ fn collision_pair_class(a: u32, b: u32) -> u32 {
 // A forma `k` é de um corpo que se move? Devolve o corpo (`NONE`: a forma não gera par por si).
 fn collision_pair_body(k: u32) -> u32 {
     if (collision_shape_word(k, COLLISION_WORD_LEVEL) == NONE) { return NONE; }
+    return collision_moving_owner(k);
+}
+
+// O corpo dono da forma `k`, se ele se move (`NONE`: sem dono, ou dono fixo) — também nas formas fora da grade (o corpo
+// de malha, uma superfície com dono: spec 046, T076).
+fn collision_moving_owner(k: u32) -> u32 {
     let owner = collision_shape_owner(k);
     if (owner == NONE) { return NONE; }
     // Corpo fixo não gera contato.

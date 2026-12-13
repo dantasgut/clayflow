@@ -86,6 +86,18 @@ export type RigidBodyShape =
           readonly shape: 'compound';
           /** As formas filhas (ao menos uma). */
           readonly parts: readonly RigidBodyPart[];
+      }
+    | {
+          /**
+           * Malha de triângulos fechada, côncava ou não (spec 046, T076): o corpo carrega o campo de distância assado
+           * dela e os triângulos com a árvore deles (`MeshCollider` com o contato pelos triângulos). A massa pelo volume
+           * fechado.
+           */
+          readonly shape: 'mesh';
+          /** Os triângulos, 9 números por triângulo, no referencial do corpo, com a face de fora anti-horária. */
+          readonly triangles: ArrayLike<number>;
+          /** Resolução do campo de distância (padrão 64³). */
+          readonly resolution?: number;
       };
 
 /** O volume, o centro de massa e o tensor de inércia por unidade de massa (em volta do centro de massa). */
@@ -148,6 +160,32 @@ function offsetTensor(d: Vec3): Mat3 {
 /** As propriedades de massa do casco convexo dos pontos: a soma dos tetraedros da origem a cada triângulo das faces. */
 function hullMass(points: readonly number[]): MassProperties {
     const hull = convexHull(points);
+    const triangles: Vec3[] = [];
+    for (const face of hull.faces) {
+        const a = hull.vertices[face.loop[0]!]!;
+        for (let k = 1; k + 1 < face.loop.length; k++)
+            triangles.push(a, hull.vertices[face.loop[k]!]!, hull.vertices[face.loop[k + 1]!]!);
+    }
+    return polyhedronMass(triangles, 'o casco convexo');
+}
+
+/** As propriedades de massa de uma malha fechada (9 números por triângulo, a face de fora anti-horária). */
+export function trianglesMass(triangles: ArrayLike<number>): MassProperties {
+    if (triangles.length < 36 || triangles.length % 9 !== 0)
+        throw new RangeError(
+            `RigidBody: a malha tem ${triangles.length} números (9 por triângulo, ao menos 4).`,
+        );
+    const vertices: Vec3[] = [];
+    for (let k = 0; k < triangles.length; k += 3)
+        vertices.push([triangles[k]!, triangles[k + 1]!, triangles[k + 2]!]);
+    return polyhedronMass(vertices, 'a malha');
+}
+
+/**
+ * As propriedades de massa de um poliedro fechado (os vértices de três em três, a face de fora anti-horária): a soma dos
+ * tetraedros da origem a cada triângulo — a fórmula vale para o côncavo também (os de fora somam com sinal).
+ */
+function polyhedronMass(vertices: readonly Vec3[], what: string): MassProperties {
     let volume = 0;
     const first = [0, 0, 0];
     // ∫ x·xᵀ dV em volta da origem.
@@ -156,28 +194,26 @@ function hullMass(points: readonly number[]): MassProperties {
         [0, 0, 0],
         [0, 0, 0],
     ];
-    for (const face of hull.faces) {
-        const a = hull.vertices[face.loop[0]!]!;
-        for (let k = 1; k + 1 < face.loop.length; k++) {
-            const b = hull.vertices[face.loop[k]!]!;
-            const c = hull.vertices[face.loop[k + 1]!]!;
-            const v =
-                (a[0] * (b[1] * c[2] - b[2] * c[1])
-                    + a[1] * (b[2] * c[0] - b[0] * c[2])
-                    + a[2] * (b[0] * c[1] - b[1] * c[0]))
-                / 6;
-            volume += v;
-            const sum = [a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]];
-            for (let i = 0; i < 3; i++) {
-                first[i]! += (v * sum[i]!) / 4;
-                for (let j = 0; j < 3; j++)
-                    second[i]![j]! +=
-                        (v / 20)
-                        * (a[i]! * a[j]! + b[i]! * b[j]! + c[i]! * c[j]! + sum[i]! * sum[j]!);
-            }
+    for (let t = 0; t + 2 < vertices.length; t += 3) {
+        const [a, b, c] = [vertices[t]!, vertices[t + 1]!, vertices[t + 2]!];
+        const v =
+            (a[0] * (b[1] * c[2] - b[2] * c[1])
+                + a[1] * (b[2] * c[0] - b[0] * c[2])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]))
+            / 6;
+        volume += v;
+        const sum = [a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]];
+        for (let i = 0; i < 3; i++) {
+            first[i]! += (v * sum[i]!) / 4;
+            for (let j = 0; j < 3; j++)
+                second[i]![j]! +=
+                    (v / 20) * (a[i]! * a[j]! + b[i]! * b[j]! + c[i]! * c[j]! + sum[i]! * sum[j]!);
         }
     }
-    if (!(volume > 0)) throw new RangeError('RigidBody: o casco convexo não tem volume.');
+    if (!(volume > 0))
+        throw new RangeError(
+            `RigidBody: ${what} não tem volume (fechada, com as faces para fora?).`,
+        );
     const com: Vec3 = [first[0]! / volume, first[1]! / volume, first[2]! / volume];
     const trace = second[0]![0]! + second[1]![1]! + second[2]![2]!;
     const shift = offsetTensor(com);
@@ -263,7 +299,9 @@ export function partMass(shape: RigidBodyPartShape): MassProperties {
 }
 
 /** As formas convexas de uma forma de corpo, com a pose de cada uma no referencial do corpo. */
-export function partsOf(shape: RigidBodyShape): readonly RigidBodyPart[] {
+export function partsOf(
+    shape: Exclude<RigidBodyShape, { shape: 'mesh' }>,
+): readonly RigidBodyPart[] {
     return shape.shape === 'compound' ? shape.parts : [shape];
 }
 
@@ -273,6 +311,7 @@ export function partsOf(shape: RigidBodyShape): readonly RigidBodyPart[] {
  * paralelos).
  */
 export function shapeMass(shape: RigidBodyShape): MassProperties {
+    if (shape.shape === 'mesh') return trianglesMass(shape.triangles);
     const parts = partsOf(shape).map((part) => {
         const own = partMass(part);
         const rotation = rotationOf(part.orientation ?? [0, 0, 0, 1]);

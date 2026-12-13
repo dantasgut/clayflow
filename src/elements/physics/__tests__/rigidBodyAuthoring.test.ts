@@ -2,7 +2,14 @@ import { describe, it, expect } from 'vitest';
 import { RigidBody, invMassOf, packMatProps, inertiaInv, shapeVolume } from '../bodies/RigidBody';
 import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
-import { partMass, principalAxes, rotate } from '../bodies/massProperties';
+import {
+    partMass,
+    principalAxes,
+    rotate,
+    shapeMass,
+    trianglesMass,
+} from '../bodies/massProperties';
+import { MeshCollider } from '../colliders/MeshCollider';
 import { CompoundCollider } from '../colliders/CompoundCollider';
 import { ConeCollider } from '../colliders/ConeCollider';
 import { ConvexCollider } from '../colliders/ConvexCollider';
@@ -394,5 +401,75 @@ describe('formas do RigidBody pelos colisores (spec 046, T041)', () => {
         );
         expect(() => new RigidBody({ shape: 'convex', points: [0, 0, 0] })).toThrow(/casco/);
         expect(() => new RigidBody({ shape: 'compound', parts: [] })).toThrow(/composição/);
+    });
+});
+
+/** Um cubo fechado `[x0, x1] × [y0, y1] × [z0, z1]` (12 triângulos com a face de fora anti-horária). */
+function boxTriangles(lo: [number, number, number], hi: [number, number, number]): number[] {
+    const v = (i: number, j: number, k: number): number[] => [
+        [lo[0], hi[0]][i]!,
+        [lo[1], hi[1]][j]!,
+        [lo[2], hi[2]][k]!,
+    ];
+    const quad = (a: number[], b: number[], c: number[], d: number[]): number[] => [
+        ...a,
+        ...b,
+        ...c,
+        ...a,
+        ...c,
+        ...d,
+    ];
+    return [
+        ...quad(v(0, 0, 0), v(0, 0, 1), v(0, 1, 1), v(0, 1, 0)),
+        ...quad(v(1, 0, 0), v(1, 1, 0), v(1, 1, 1), v(1, 0, 1)),
+        ...quad(v(0, 0, 0), v(1, 0, 0), v(1, 0, 1), v(0, 0, 1)),
+        ...quad(v(0, 1, 0), v(0, 1, 1), v(1, 1, 1), v(1, 1, 0)),
+        ...quad(v(0, 0, 0), v(0, 1, 0), v(1, 1, 0), v(1, 0, 0)),
+        ...quad(v(0, 0, 1), v(1, 0, 1), v(1, 1, 1), v(0, 1, 1)),
+    ];
+}
+
+describe('RigidBody — a forma de malha (spec 046, T076)', () => {
+    it('a massa de um cubo fechado é a da caixa', () => {
+        const m = trianglesMass(boxTriangles([-0.5, -1, -0.25], [0.5, 1, 0.25]));
+        const box = partMass({ shape: 'box', halfExtents: [0.5, 1, 0.25] });
+        expect(m.volume).toBeCloseTo(box.volume, 10);
+        expect(m.com[0]).toBeCloseTo(0, 10);
+        for (let i = 0; i < 3; i++)
+            for (let j = 0; j < 3; j++)
+                expect(m.inertia[i]![j]!).toBeCloseTo(box.inertia[i]![j]!, 10);
+    });
+
+    it('a malha côncava (um L) soma as duas caixas que a formam, com o centro de massa entre elas', () => {
+        // O L: [0, 2] × [0, 1] × [0, 1] mais [0, 1] × [1, 2] × [0, 1].
+        const a = trianglesMass(boxTriangles([0, 0, 0], [2, 1, 1]));
+        const b = trianglesMass(boxTriangles([0, 1, 0], [1, 2, 1]));
+        // As duas caixas juntas (as faces que se tocam se cancelam na soma dos tetraedros).
+        const both = trianglesMass([
+            ...boxTriangles([0, 0, 0], [2, 1, 1]),
+            ...boxTriangles([0, 1, 0], [1, 2, 1]),
+        ]);
+        expect(both.volume).toBeCloseTo(a.volume + b.volume, 10);
+        expect(both.com[0]).toBeCloseTo(
+            (a.volume * a.com[0] + b.volume * b.com[0]) / (a.volume + b.volume),
+            10,
+        );
+        expect(both.com[1]).toBeCloseTo(
+            (a.volume * a.com[1] + b.volume * b.com[1]) / (a.volume + b.volume),
+            10,
+        );
+    });
+
+    it('o corpo de malha tem o colisor de malha pelos triângulos e a massa pelo volume', () => {
+        const triangles = boxTriangles([-0.1, 0, -0.1], [0.1, 0.4, 0.1]);
+        const body = new RigidBody({ shape: 'mesh', triangles, mass: 2 });
+        const mesh = body.attached.find((r) => r instanceof MeshCollider) as
+            | MeshCollider
+            | undefined;
+        expect(mesh?.contact).toBe('triangles');
+        expect(shapeMass({ shape: 'mesh', triangles }).com[1]).toBeCloseTo(0.2, 10);
+        expect(
+            () => new RigidBody({ shape: 'mesh', triangles: triangles.slice(0, 9), mass: 1 }),
+        ).toThrow(/malha/);
     });
 });

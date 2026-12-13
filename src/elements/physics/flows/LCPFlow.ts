@@ -63,6 +63,8 @@ import {
     COLLISION_NARROW_PLANE,
     COLLISION_NARROW_POINT,
     COLLISION_NARROW_SAT,
+    COLLISION_NARROW_MESH_MESH,
+    COLLISION_NARROW_MESH_PLANE,
     COLLISION_NARROW_SDF,
     COLLISION_NARROW_SEGMENT,
     COLLISION_PAIRS_ARGS,
@@ -356,6 +358,11 @@ interface FrameWork {
     readonly finite: number;
     /** Formas do índice (todas: os planos e as superfícies também têm linha na tabela). */
     readonly shapes: number;
+    /** As invocações das fases estreitas contra as superfícies: forma × superfície, superfície × plano e os pares de
+     * superfícies (o corpo de malha, spec 046 T076). */
+    readonly surfacePairs: number;
+    readonly meshPlanes: number;
+    readonly meshPairs: number;
 }
 
 /**
@@ -585,6 +592,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             ...NARROW_CLASSES.map((c) => c.pipeline),
             COLLISION_NARROW_PLANE,
             COLLISION_NARROW_SDF,
+            COLLISION_NARROW_MESH_PLANE,
+            COLLISION_NARROW_MESH_MESH,
             ...TOI_CLASSES.map((c) => c.pipeline),
             TOI_PLANE,
             TOI_SURFACE,
@@ -974,6 +983,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const toiPlane = bound.compute(TOI_PLANE.id);
         const toiSurface = bound.compute(TOI_SURFACE.id);
         const narrowSdf = bound.compute(COLLISION_NARROW_SDF.id);
+        const narrowMeshPlane = bound.compute(COLLISION_NARROW_MESH_PLANE.id);
+        const narrowMeshMesh = bound.compute(COLLISION_NARROW_MESH_MESH.id);
         // As molas e as juntas: o pipeline de cada uma, se o pool tem alguma e o kernel está pronto.
         const linked = (id: string, count: number): PreparedCompute | undefined => {
             const p = bound.pipelines.get(id);
@@ -988,7 +999,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const jointsSpare = jointsColored ? linked(JOINTS_SPARE.id, jointCount) : undefined;
         const islandJoints = linked(ISLAND_JOINTS.id, jointCount);
         const islandSprings = linked(ISLAND_SPRINGS.id, springCount);
-        const { finite, planes, surfaces, shapes } = work;
+        const { finite, planes, surfaces, shapes, surfacePairs, meshPlanes, meshPairs } = work;
         const tableBegin = bound.compute(COLLISION_INDEX_BEGIN.id);
         const table = bound.compute(COLLISION_TABLE.id);
         const pairs = bound.compute(COLLISION_PAIRS_GRID.id);
@@ -1119,8 +1130,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                             pass.dispatch.workgroupsIndirect(this.npArgs, c.offset);
                         }
                     });
-                if (surfaces > 0)
-                    narrow('LCPFlow.narrow.surface', narrowSdf, (shapes - surfaces) * surfaces);
+                if (surfaces > 0) narrow('LCPFlow.narrow.surface', narrowSdf, surfacePairs);
+                // O corpo de malha (spec 046, T076) contra os planos e contra as outras superfícies.
+                if (meshPlanes > 0) narrow('LCPFlow.narrow.meshPlane', narrowMeshPlane, meshPlanes);
+                if (surfaces > 1) narrow('LCPFlow.narrow.meshMesh', narrowMeshMesh, meshPairs);
                 // A ordem por cores: as arestas dos pares (os argumentos dos contatos do passo antes) e a coloração do
                 // motor sobre elas, a lista da cor de cada par.
                 frame.compute('LCPFlow.contactEdges', (pass) => {
@@ -1578,6 +1591,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 surfaces: 0,
                 finite: 0,
                 shapes: 0,
+                surfacePairs: 0,
+                meshPlanes: 0,
+                meshPairs: 0,
             };
             return;
         }
@@ -1627,6 +1643,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             surfaces,
             finite: shapes - planes - surfaces,
             shapes,
+            surfacePairs: (shapes - surfaces) * surfaces,
+            meshPlanes: surfaces * planes,
+            meshPairs: surfaces * surfaces,
         };
     }
 

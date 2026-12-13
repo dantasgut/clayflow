@@ -10,11 +10,13 @@ import { ConeCollider } from '../colliders/ConeCollider';
 import { ConvexCollider } from '../colliders/ConvexCollider';
 import { CylinderCollider } from '../colliders/CylinderCollider';
 import { SphereCollider } from '../colliders/SphereCollider';
+import { MeshCollider } from '../colliders/MeshCollider';
 import {
     partsOf,
     principalAxes,
     rotate,
     shapeMass,
+    trianglesMass,
     type RigidBodyPartShape,
     type RigidBodyShape,
 } from './massProperties';
@@ -164,6 +166,10 @@ function validateDomain(o: RigidBodyDomainOptions): void {
     if (o.mass !== undefined && o.mass < 0) {
         throw new Error('RigidBody: massa deve ser ≥ 0');
     }
+    if (o.shape === 'mesh') {
+        trianglesMass(o.triangles);
+        return;
+    }
     if (o.shape === 'compound' && o.parts.length === 0) {
         throw new Error('RigidBody: a composição precisa de ao menos uma forma');
     }
@@ -284,7 +290,15 @@ function partCollider(
  */
 function colliderFor(
     o: RigidBodyShape,
-): Exclude<CompoundPart, { shape: unknown }> | CompoundCollider {
+): Exclude<CompoundPart, { shape: unknown }> | CompoundCollider | MeshCollider {
+    // A malha (spec 046, T076): o colisor de malha com o contato pelos triângulos, no referencial da forma (o da
+    // entidade, cuja pose é a do corpo menos o centro de massa).
+    if (o.shape === 'mesh')
+        return new MeshCollider({
+            triangles: o.triangles,
+            contact: 'triangles',
+            ...(o.resolution === undefined ? {} : { resolution: o.resolution }),
+        });
     const com = shapeMass(o).com;
     const parts = partsOf(o).map((part) => {
         const center = part.center ?? [0, 0, 0];

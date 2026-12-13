@@ -342,10 +342,18 @@ os colisores.
       contra triângulo (só no interior dele, com o lado claro no começo do subpasso) e aresta contra aresta, com atrito,
       somando por átomos em ponto fixo e aplicando a média (Jacobi); a espessura é um quarto da menor aresta de repouso.
       Vale também entre corpos do mesmo solver (o contato entre partículas era só entre solvers diferentes)
-- [ ] T076 [US2] Corpo côncavo em movimento: o campo assado e os pontos de superfície do corpo; ou a composição
-      declarada
-- [ ] T077 [GPU] [US2] `meshCollider` com os casos novos (`deslizar`, `triangulos`); `softSurface` com o autocontato
-- [ ] T078 Ponto de controle da fase G; registro e envio
+- [x] T076 [US2] Corpo côncavo em movimento: o campo assado e os pontos de superfície do corpo; ou a composição
+      declarada — a composição já colidia em movimento (`shapePairs`); a forma `mesh` do corpo rígido (massa pelo volume
+      fechado, a soma dos tetraedros — a conta do casco, agora comum) leva o colisor de malha com o contato pelos
+      triângulos, e a superfície ganha dono na tabela. A fase estreita contra a superfície aceita a que se move (a pose
+      do corpo no passo; com a forma parada, o corpo de malha vira o lado A do contato); dois programas novos: o corpo
+      de malha contra os planos (os vértices abaixo do plano, pela árvore) e contra as outras superfícies e corpos de
+      malha (as feições de um contra a distância do outro, nos dois sentidos). As partículas consultam o corpo de malha
+      pela pose dele, com a reação nele. O tempo de impacto não vale contra a superfície que se move (fica o contato
+      preditivo)
+- [x] T077 [GPU] [US2] `meshCollider` com os casos novos (`deslizar`, `triangulos`, `quina`, `corpo`); `softSurface`
+      com o autocontato (`dobra`, `pilha`, `cubos`)
+- [x] T078 Ponto de controle da fase G; registro e envio
 
 ---
 

@@ -485,3 +485,17 @@ export const COLLISION_NARROW_SDF = compute(
     collisionNarrowSdf,
     'collision_narrow_sdf_main',
 );
+
+/** O corpo de malha contra cada plano (uma invocação por superfície e plano; spec 046, T076). */
+export const COLLISION_NARROW_MESH_PLANE = compute(
+    'collision_narrow_mesh_plane',
+    collisionNarrowSdf,
+    'collision_narrow_mesh_plane_main',
+);
+
+/** O corpo de malha contra as outras superfícies e corpos de malha (uma invocação por par de superfícies). */
+export const COLLISION_NARROW_MESH_MESH = compute(
+    'collision_narrow_mesh_mesh',
+    collisionNarrowSdf,
+    'collision_narrow_mesh_mesh_main',
+);

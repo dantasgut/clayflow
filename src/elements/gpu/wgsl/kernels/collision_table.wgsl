@@ -121,7 +121,8 @@ fn collision_table_main(
         collision_table_put3(k, COLLISION_WORD_BLOCK, vec3u(0u));
         collision_table_put(k, COLLISION_WORD_TYPE, select(COLLISION_SHAPE_PLANE, COLLISION_SHAPE_SURFACE, surface));
         collision_table_put(k, COLLISION_WORD_SLOT, select(k, k - finite, surface));
-        collision_table_put(k, COLLISION_WORD_OWNER, NONE);
+        // A superfície pode ter dono (o corpo de malha, spec 046 T076: o campo e os triângulos andam com ele); o plano, não.
+        collision_table_put(k, COLLISION_WORD_OWNER, select(NONE, collider_meta[2u * m], surface));
         collision_table_put(k, COLLISION_WORD_LEVEL, NONE);
         // O plano: a normal e o deslocamento (no mundo). A superfície: o campo dela, pelo slot.
         var plane = vec4f(0.0);

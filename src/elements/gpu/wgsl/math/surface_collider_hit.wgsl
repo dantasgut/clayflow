@@ -324,9 +324,27 @@ fn collider_hit_surface(first: u32, p: vec3f) -> ColliderHit {
     );
     let normal_m = mat3x3f(surface_field3(base, 24u), surface_field3(base, 28u), surface_field3(base, 32u));
     let scale = surface_field(base, 36u);
+    let h = surface_hit_local(c, base, (inv * vec4f(p, 1.0)).xyz);
+    if (h.dist >= SURFACE_FAR) { return h; }
+    let nw = normal_m * h.normal;
+    let lw = length(nw);
+    return ColliderHit(h.dist * scale, select(vec3f(0.0, 1.0, 0.0), nw / lw, lw > 1e-12));
+}
+
+// O colisor de superfície `first` no ponto `local` do espaço dele (o da entidade), com a distância e a normal nele: a
+// consulta do corpo de malha (spec 046, T076), que leva o ponto ao espaço da malha pela pose do corpo no passo — a
+// transformação do cabeçalho é a do quadro anterior. Uma cópia só (a malha não anima por dentro).
+fn collider_hit_surface_local(first: u32, local: vec3f) -> ColliderHit {
+    let c = surface_collider_info(first);
+    if (bitcast<u32>(surface_field(c.first, 37u)) == 0u || c.nx < 2u || c.nz < 2u) { return surface_hit_far(); }
+    return surface_hit_local(c, c.first, local);
+}
+
+// A distância e a normal no espaço do colisor (a cópia em `base`): o campo de alturas, ou o de distâncias com a
+// distância exata dos triângulos perto da malha que os tem.
+fn surface_hit_local(c: SurfaceColliderInfo, base: u32, local: vec3f) -> ColliderHit {
     let lo = surface_field3(base, 0u);
     let hi = surface_field3(base, 4u);
-    let local = (inv * vec4f(p, 1.0)).xyz;
     let extent = max(hi - lo, vec3f(1e-12));
     var dl: f32;
     var nl: vec3f;
@@ -392,13 +410,7 @@ fn collider_hit_surface(first: u32, p: vec3f) -> ColliderHit {
         let near = SURFACE_MESH_REACH * max(max(cell.x, cell.y), cell.z);
         if (mesh.count > 0u && abs(dl) + length(off) < near) {
             let exact = surface_mesh_hit(mesh, local, near + max(max(cell.x, cell.y), cell.z), dl);
-            if (exact.dist < SURFACE_FAR) {
-                dl = exact.dist;
-                nl = exact.normal;
-                let nw = normal_m * nl;
-                let lw = length(nw);
-                return ColliderHit(dl * scale, select(vec3f(0.0, 1.0, 0.0), nw / lw, lw > 1e-12));
-            }
+            if (exact.dist < SURFACE_FAR) { return exact; }
         }
         if (any(off != vec3f(0.0))) {
             // Fora da caixa: a distância até o ponto da superfície mais próximo do ponto da caixa — um corpo maior que a
@@ -410,7 +422,5 @@ fn collider_hit_surface(first: u32, p: vec3f) -> ColliderHit {
             nl = select(nl, v / dl, dl > 1e-12);
         }
     }
-    let nw = normal_m * nl;
-    let lw = length(nw);
-    return ColliderHit(dl * scale, select(vec3f(0.0, 1.0, 0.0), nw / lw, lw > 1e-12));
+    return ColliderHit(dl, nl);
 }
