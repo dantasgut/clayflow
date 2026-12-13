@@ -1,5 +1,5 @@
 import { FieldType } from '../../../scene/descriptors/FieldType';
-import { fieldArray, StructSchema } from '../../../scene/descriptors/StructSchema';
+import { StructSchema } from '../../../scene/descriptors/StructSchema';
 
 // Parâmetros por iteração dos estágios de física (uniform, uma região por iteração em `PerStepUniforms`). Cada schema
 // é a fonte única do struct WGSL correspondente e do empacotamento (spec 005, R5).
@@ -87,7 +87,7 @@ export const WET_PINNING_VECS = 9;
 
 /**
  * SPH fracamente compressível (Tait). O que é do material de cada corpo (a massa da partícula, a densidade de repouso,
- * a rigidez, a viscosidade, a restituição) não está aqui: vem da tabela por material do solver (`FluidMaterialRow`,
+ * a rigidez, a viscosidade, a restituição, a superfície do líquido) não está aqui: vem da tabela por material do solver (`FluidMaterialRow`,
  * spec 045).
  */
 export const SPHSimParamsSchema = new StructSchema(
@@ -110,12 +110,6 @@ export const SPHSimParamsSchema = new StructSchema(
         bound_min: FieldType.vec3f,
         /** Passo da lista de vizinhos intercalada (`k * neighbor_stride + i`). */
         neighbor_stride: FieldType.u32,
-        /** γ da coesão de Akinci, a tensão da borda não resolvida (0 = desligada; spec 030, T066e). */
-        cohesion_gamma: FieldType.f32,
-        /** Escala da adesão às fronteiras, m/s² (0 = desligada; spec 030; com tensão, só a borda não resolvida). */
-        adhesion_accel: FieldType.f32,
-        /** Arrasto tangencial da adesão no contato, 1/s (spec 030). */
-        adhesion_tangential: FieldType.f32,
         /** Suporte H da vizinhança (2h no SPH, h no PBF): alcance da coesão e da adesão (spec 030). */
         support: FieldType.f32,
         /**
@@ -123,30 +117,16 @@ export const SPHSimParamsSchema = new StructSchema(
          * relógio da cena (`time_substep`).
          */
         iteration: FieldType.u32,
-        /**
-         * Gota solta (spec 034): a partícula com menos vizinhas que isto (0 = desligado) encostada num sólido que a
-         * água molha tem a borda ancorada nele, com a aceleração de `wet_pinning` da superfície dele.
-         */
-        wet_neighbors: FieldType.u32,
-        /** Tensão superficial contínua σ/ρ₀, m³/s² (0 = desligada; spec 034, T066e). */
-        surface_tension: FieldType.f32,
-        /** cos θ do ângulo de contato de Young com os sólidos (a normal da borda junto deles; spec 034, T066e). */
-        wet_cos: FieldType.f32,
         /** Canto máximo do domínio (spec 010: com `open_bounds`, o que sai da caixa é retirado). */
         bound_max: FieldType.vec3f,
         /** Domínio aberto (spec 010): sem paredes nem adesão nos planos do domínio; quem sai da caixa é retirado. */
         open_bounds: FieldType.u32,
         /**
-         * Ancoramento da borda da gota solta por superfície (spec 034, T066d; `ParticlePhysics.dropPinning`, m/s²): a
-         * entrada k da tabela das `SurfacePhysics` (0 a padrão; `collider_surfaces`) em `[k / 4][k % 4]`.
-         */
-        wet_pinning: fieldArray(FieldType.vec4f, WET_PINNING_VECS),
-        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
-        /**
          * 1: os corpos do solver têm mais de um material (spec 045) — o laço dos vizinhos lê o material de cada vizinho;
          * 0: um material só, e a linha da própria partícula vale para todos.
          */
         mixed_materials: FieldType.u32,
+        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
         anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
@@ -181,12 +161,6 @@ export const PBFSimParamsSchema = new StructSchema(
         mass_over_density: FieldType.f32,
         /** Passo da lista de vizinhos intercalada (`k * neighbor_stride + i`). */
         neighbor_stride: FieldType.u32,
-        /** γ da coesão de Akinci, a tensão da borda não resolvida (0 = desligada; spec 030, T066e). */
-        cohesion_gamma: FieldType.f32,
-        /** Escala da adesão às fronteiras, m/s² (0 = desligada; spec 030; com tensão, só a borda não resolvida). */
-        adhesion_accel: FieldType.f32,
-        /** Arrasto tangencial da adesão no contato, 1/s (spec 030). */
-        adhesion_tangential: FieldType.f32,
         /** Suporte H da vizinhança (2h no SPH, h no PBF): alcance da coesão e da adesão (spec 030). */
         support: FieldType.f32,
         /**
@@ -194,30 +168,16 @@ export const PBFSimParamsSchema = new StructSchema(
          * relógio da cena (`time_substep`).
          */
         iteration: FieldType.u32,
-        /**
-         * Gota solta (spec 034): a partícula com menos vizinhas que isto (0 = desligado) encostada num sólido que a
-         * água molha tem a borda ancorada nele, com a aceleração de `wet_pinning` da superfície dele.
-         */
-        wet_neighbors: FieldType.u32,
-        /** Tensão superficial contínua σ/ρ₀, m³/s² (0 = desligada; spec 034, T066e). */
-        surface_tension: FieldType.f32,
-        /** cos θ do ângulo de contato de Young com os sólidos (a normal da borda junto deles; spec 034, T066e). */
-        wet_cos: FieldType.f32,
         /** Canto máximo do domínio (spec 010: com `open_bounds`, o que sai da caixa é retirado). */
         bound_max: FieldType.vec3f,
         /** Domínio aberto (spec 010): sem paredes nem adesão nos planos do domínio; quem sai da caixa é retirado. */
         open_bounds: FieldType.u32,
         /**
-         * Ancoramento da borda da gota solta por superfície (spec 034, T066d; `ParticlePhysics.dropPinning`, m/s²): a
-         * entrada k da tabela das `SurfacePhysics` (0 a padrão; `collider_surfaces`) em `[k / 4][k % 4]`.
-         */
-        wet_pinning: fieldArray(FieldType.vec4f, WET_PINNING_VECS),
-        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
-        /**
          * 1: os corpos do solver têm mais de um material (spec 045) — o laço dos vizinhos lê o material de cada vizinho;
          * 0: um material só, e a linha da própria partícula vale para todos.
          */
         mixed_materials: FieldType.u32,
+        /** A âncora do domínio das partículas (spec 044): o bloco de que as posições são locais. */
         anchor: FieldType.vec4i,
         /** Iterações do solver por substep: a colisão roda em cada uma (a fração do quadro de cada passada, P7). */
         solver_iters: FieldType.u32,

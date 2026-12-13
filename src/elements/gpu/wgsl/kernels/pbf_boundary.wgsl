@@ -31,5 +31,5 @@ fn pbf_boundary_main(
     if (collider_set_distance_within(p, near) < min(p.y - lo.y, min(p.x - lo.x, p.z - lo.z))) {
         surface = collider_set_surface(p, near);
     }
-    particles[i].curl.w = pbf_params.wet_pinning[surface / 4u][surface % 4u];
+    particles[i].curl.w = fluid_materials[fluid_material_index(particles[i].block)].wet_pinning[surface / 4u][surface % 4u];
 }

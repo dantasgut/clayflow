@@ -39,11 +39,11 @@ fn pbf_predict_main(
     // Adesão às fronteiras (spec 030): uma vez por iteração, junto da gravidade (a colisão roda N vezes no solver). Com
     // tensão superficial, só o arrasto tangencial: a molhagem da borda resolvida vem do ângulo de contato e a força
     // normal fica com a não resolvida, no passe do XSPH (T066e).
-    if (pbf_params.adhesion_tangential > 0.0) {
+    if (fluid_materials[mat].adhesion_tangential > 0.0) {
         var v = p.vel.xyz;
-        let normal_accel = select(pbf_params.adhesion_accel, 0.0, pbf_params.surface_tension > 0.0);
+        let normal_accel = select(fluid_materials[mat].adhesion_accel, 0.0, fluid_materials[mat].surface_tension > 0.0);
         fluid_adhesion(
-            p.pos.xyz, &v, pbf_params.support, normal_accel, pbf_params.adhesion_tangential, dt,
+            p.pos.xyz, &v, pbf_params.support, normal_accel, fluid_materials[mat].adhesion_tangential, dt,
             fluid_adhesion_min(pbf_params.bound_min, pbf_params.open_bounds),
         );
         p.vel = vec4f(v, 0.0);

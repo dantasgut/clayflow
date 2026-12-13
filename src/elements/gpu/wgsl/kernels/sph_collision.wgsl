@@ -13,6 +13,8 @@ fn sph_collision_main(
     // Na ordem por célula: o posto `t` (a lista e a contagem de vizinhos) e a partícula `i` dele.
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= sph_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
+    // A superfície do líquido do corpo da partícula (spec 045, T009).
+    let mat = fluid_material_index(particles[i].block);
 
     // A massa e a restituição do material do corpo da partícula (spec 045), que a integração deixou em `force.xy`.
     let mass           = particles[i].force.x;
@@ -31,10 +33,10 @@ fn sph_collision_main(
     // ── Adesão às fronteiras (spec 030): só com adesão > 0, antes do empurrão para fora. Com tensão superficial, só o
     // arrasto tangencial: a molhagem da borda resolvida vem do ângulo de contato e a força normal fica com a não
     // resolvida, no passe das forças (T066e) ─────────────────────────────────────────────────────────────────────────
-    if (sph_params.adhesion_tangential > 0.0) {
-        let normal_accel = select(sph_params.adhesion_accel, 0.0, sph_params.surface_tension > 0.0);
+    if (fluid_materials[mat].adhesion_tangential > 0.0) {
+        let normal_accel = select(fluid_materials[mat].adhesion_accel, 0.0, fluid_materials[mat].surface_tension > 0.0);
         fluid_adhesion(
-            pos, &vel, sph_params.support, normal_accel, sph_params.adhesion_tangential,
+            pos, &vel, sph_params.support, normal_accel, fluid_materials[mat].adhesion_tangential,
             sph_params.dt, fluid_adhesion_min(bound_min, sph_params.open_bounds),
         );
     }
@@ -90,8 +92,9 @@ fn sph_wet_pinning_main(
     let i = neighbor_particle(t, sph_params.particle_count);
     if (i == NONE) { return; }
     if (fluid_retired(particles[i].pos.xyz)) { return; }
+    let mat = fluid_material_index(particles[i].block);
     var vel = particles[i].vel.xyz;
-    if (fluid_loose_drop(neighbor_count[t], sph_params.wet_neighbors, particles[i].contact, sph_params.support)) {
+    if (fluid_loose_drop(neighbor_count[t], fluid_materials[mat].wet_neighbors, particles[i].contact, sph_params.support)) {
         // O ancoramento da superfície do sólido do contato, que a fronteira gravou em `color.w` (T066d).
         let reach = 1.5 * sph_params.collision_radius;
         vel = fluid_wet_pinning(vel, particles[i].contact, reach, particles[i].color.w, sph_params.dt);

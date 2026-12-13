@@ -69,12 +69,14 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       material aponta para o padrão da cena (`defaultMaterialByEvent`: um material inserido na montagem da cena, no
       slot 0 do pool, que os programas leem quando o registro do corpo não declara material). O espaçamento continua
       um por domínio: o corpo não o declara
-- [ ] T009 [US2] `src/elements/physics/ParticlePhysics.ts` só com o domínio numérico (espaçamento, caixa, limites,
+- [x] T009 [US2] `src/elements/physics/ParticlePhysics.ts` só com o domínio numérico (espaçamento, caixa, limites,
       âncora, velocidade do som) — **feito**: os campos de material de hoje continuam aceitos e valem para o material
-      padrão da cena (densidade, viscosidade, restituição, Young, Poisson; `defaultMaterial.ts`). **Falta**: os solvers
-      deixarem de ler esses campos do `ParticlePhysics` (T010–T012, T015) e a tensão superficial e o ângulo de contato
-      passarem ao material; ajustar `ParticlePhysics.test.ts`, `ParticlePhysics.surface.test.ts` e
-      `fluidPhysics.test.ts`
+      padrão da cena (densidade, viscosidade, restituição, Young, Poisson; `defaultMaterial.ts`). A tensão superficial
+      e o ângulo de contato passaram ao material (2026-12-13): a superfície do líquido de cada corpo
+      (`ParticlePhysics.liquidOf`: a do material com tensão própria; a do domínio no material padrão) vai à linha do
+      corpo na tabela do solver (`FluidMaterialRow`: coesão, tensão, adesão, cosseno de Young, vizinhas da gota solta,
+      ancoramento por superfície), e o SPH e o PBF a leem lá no lugar dos parâmetros; o passo serve ao líquido mais
+      forte (`surfaceStepOf`). `fluidPhysics.test.ts` ajustado, com o caso de dois líquidos
 - [x] T010 [P] [US2] SPH lê o material por corpo: `SPHFlow.ts`, `shaders/sph.ts`, `sph_density.wgsl`,
       `sph_pressure.wgsl`, `sph_forces.wgsl`, `sph_normals.wgsl`, `sph_integrate.wgsl`, `sph_collision.wgsl`. Uma
       tabela por corpo no trabalho do solver (`MaterialTable`, linhas `FluidMaterialRow`: a massa da partícula, a
@@ -106,12 +108,14 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       e a resistência ao rolamento preenchidos do material na criação (`src/elements/physics/bodies/RigidBody.ts`),
       sem mudar o layout; o que é dado à mão continua valendo; `rigidBodyAuthoring.test.ts`. O amortecimento do
       material (por segundo) entra na fase C (T038), quando o do rígido deixa de ser por subpasso
-- [ ] T015 [US2] Os outros leitores da massa e do material únicos da cena passam a ler por corpo — **feito**: o
+- [x] T015 [US2] Os outros leitores da massa e do material únicos da cena passam a ler por corpo — **feito**: o
       contato entre partículas de solvers diferentes (`ParticleContactFlow.ts`, `particle_contact.wgsl`: o inverso da
       massa pelo material do corpo de cada partícula) e a energia dos corpos moles do MPM (`SoftEnergyFlow.ts`,
       `soft_energy_source_mpm.wgsl`: a massa e μ, λ por corpo). **Falta**: a película e a molhagem
       (`FluidFieldFlow.ts`, `wetting/`), que usam a viscosidade, a densidade e a tensão superficial de um líquido só
-      da cena — entra com a tensão superficial por material (T009)
+      da cena — entra com a tensão superficial por material (T009). **Feito** (2026-12-13): a película e o contato
+      leem o líquido do material dos corpos do campo (o primeiro com tensão própria; sem nenhum, o do domínio). A
+      película segue uma por cena: com líquidos diferentes, leva o do primeiro (pendência C20)
 - [x] T016 [US2] O smoke `src/__smokes__/materials2.ts` pelo caminho de autoria, com a linha no inventário de
       `src/__smokes__/README.md`: caso `agua-oleo` (o leve embaixo do pesado trocam de lugar; a altura média de cada
       um), o controle com densidades iguais e o caso `padrao`, no SPH e no PBF

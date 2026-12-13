@@ -34,7 +34,7 @@ fn sph_forces_main(
     var f_visc   = vec3f(0.0);
     var xsph_acc = vec3f(0.0);
     // Tensão superficial contínua (spec 034, T066e): só com σ > 0 — com zero, nada é lido nem somado.
-    let sigma   = sph_params.surface_tension;
+    let sigma   = fluid_materials[mat_i].surface_tension;
     let surface = sigma > 0.0;
     var csf     = vec2f(0.0);
     var a_coh   = vec3f(0.0);
@@ -109,10 +109,10 @@ fn sph_forces_main(
                 csf += csf_divergence_pair(n_i, csf_normal(sph_normal[j].xyz, sph_boundary[j].xyz, h), gw, r);
             }
             a_coh += akinci_cohesion_accel(
-                r_vec, r, sph_params.support, sph_params.cohesion_gamma, mass, rho0, rho_i, rho_j,
+                r_vec, r, sph_params.support, fluid_materials[mat_i].cohesion_gamma, mass, rho0, rho_i, rho_j,
             );
             a_curv += akinci_curvature_accel(
-                grad_i, grad_j, sph_params.support, sph_params.cohesion_gamma, rho0, rho_i, rho_j,
+                grad_i, grad_j, sph_params.support, fluid_materials[mat_i].cohesion_gamma, rho0, rho_i, rho_j,
             );
         }
     }
@@ -137,11 +137,11 @@ fn sph_forces_main(
         if (contact.w < 2.0 * h) {
             csf += csf_wall_pair(
                 n_i, contact, cubic_half_space(contact.w, h), csf_wall_support(contact.w, h, false),
-                sph_params.wet_cos, volume,
+                fluid_materials[mat_i].wet_cos, volume,
             );
         }
         accel += fluid_surface_accel(
-            n_i, csf, a_coh, a_curv, contact, volume, sigma, h, sph_params.support, h, sph_params.adhesion_accel,
+            n_i, csf, a_coh, a_curv, contact, volume, sigma, h, sph_params.support, h, fluid_materials[mat_i].adhesion_accel,
         );
     }
     // Campos (spec 009): termo à parte, só quando não são zero — sem campos, a mesma trajetória bit a bit.

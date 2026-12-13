@@ -107,7 +107,15 @@ const neighbors = [neighborParticle, R.neighborList, R.neighborCount] as const;
 export const sphBoundary = wgslModule({
     name: 'sph_boundary_pass',
     source: sphBoundarySource,
-    requires: [poolLive, fluidBoundary, fluidBounds, colliderSurface, ...own, R.boundary],
+    requires: [
+        poolLive,
+        fluidBoundary,
+        fluidBounds,
+        colliderSurface,
+        fluidMaterial,
+        ...own,
+        R.boundary,
+    ],
     structs: [SPHSimParamsSchema, SPHSchema],
 });
 
@@ -171,6 +179,7 @@ export const sphCollision = wgslModule({
         contactReaction,
         fluidAdhesion,
         fluidBounds,
+        fluidMaterial,
         ...own,
         neighborParticle,
         R.neighborCount,

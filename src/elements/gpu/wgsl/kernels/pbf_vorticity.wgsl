@@ -39,7 +39,7 @@ fn pbf_vorticity_main(
     // Tensão superficial (spec 030; contínua, spec 034 T066e): o gradiente da cor do fluido no poly6 (o núcleo da
     // fronteira, que o XSPH soma a ele para as normais da tensão contínua e de Akinci), lido pelos vizinhos no passe do
     // XSPH. Só com σ > 0.
-    if (pbf_params.surface_tension > 0.0) {
+    if (fluid_materials[fluid_material_index(particles[i].block)].surface_tension > 0.0) {
         var n = vec3f(0.0);
         for (var k: u32 = 0u; k < nb_count && k < max_nb; k++) {
             let j  = neighbor_list[k * pbf_params.neighbor_stride + t];

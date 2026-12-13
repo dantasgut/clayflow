@@ -164,6 +164,39 @@ export interface SurfaceStep {
     readonly clamped: boolean;
 }
 
+/**
+ * A superfície de um líquido neste domínio (spec 045, T009): a coesão e a adesão adimensionais que os programas usam, a
+ * tensão física e o ângulo de contato de onde elas vêm (0 e 90 no modo adimensional), e o arrasto viscoso da parede (só
+ * com a tensão física). Vem do material do corpo (`ParticlePhysics.liquidOf`).
+ */
+export interface LiquidSurface {
+    readonly cohesion: number;
+    readonly adhesion: number;
+    readonly surfaceTension: number;
+    readonly contactAngle: number;
+    readonly wallDrag: number | undefined;
+}
+
+/** Os substeps do quadro com os líquidos da cena e o teto comum da coesão e da adesão (`surfaceStepOf`). */
+export interface LiquidStep {
+    readonly substeps: number;
+    /** O maior valor de coesão e de adesão que cabe nos substeps (infinito sem grampo). */
+    readonly limit: number;
+    /** `true` quando algum líquido foi grampeado. */
+    readonly clamped: boolean;
+}
+
+/** As grandezas de superfície de um líquido na linha de material de um corpo (`ParticlePhysics.liquidRow`). */
+export interface LiquidRow {
+    cohesion_gamma: number;
+    surface_tension: number;
+    adhesion_accel: number;
+    adhesion_tangential: number;
+    wet_cos: number;
+    wet_neighbors: number;
+    wet_pinning: number[][];
+}
+
 /** Passo da calibração do PBF (s) e o raio de kernel em que ele vale (m): ver `ParticlePhysics.pbfStableDt`. */
 const PBF_CALIBRATION_DT = 1 / 60;
 const PBF_CALIBRATION_H = 0.1;
@@ -531,22 +564,14 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
      * As grandezas de um material mecânico neste domínio, para um solver de fluido (spec 045, R2; a linha
      * `FluidMaterialRow`): a massa de uma partícula (ρ₀s³), a densidade de repouso, a rigidez de Tait (ρ₀c²/γ), a
      * viscosidade e a restituição do material, com o slot dele (`slot`) e o peso do inverso da massa contra o material
-     * padrão da cena (`reference`).
+     * padrão da cena (`reference`); com `surface`, as grandezas de superfície do líquido dele (`liquidRow`).
      */
     fluidRow(
         material: MechanicalMaterial,
         slot: number,
         reference: MechanicalMaterial,
-    ): {
-        mass: number;
-        inv_mass: number;
-        rest_density: number;
-        stiffness: number;
-        viscosity: number;
-        restitution: number;
-        material: number;
-        weight: number;
-    } {
+        surface?: LiquidRow,
+    ): Record<string, number | number[][]> {
         const m = material.data;
         const mass = m.density * this.particleVolume;
         return {
@@ -558,6 +583,7 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
             restitution: m.restitution,
             material: slot,
             weight: reference.data.density / m.density,
+            ...surface,
         };
     }
 
@@ -677,6 +703,126 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
         if (this.wallDrag !== undefined) return adhesion > 0 ? this.wallDrag : 0;
         return adhesion * Math.sqrt(G0 / this.particleSpacing);
     }
+    /**
+     * A superfície do líquido de um material neste domínio (spec 045, T009). O material padrão da cena leva a do
+     * domínio (as propriedades de material do `ParticlePhysics` valem para ele). Os outros, com a tensão superficial
+     * deles: a coesão física por massa na escala do espaçamento (em múltiplos de g), a adesão por Young–Dupré e o
+     * arrasto viscoso da parede — as contas do modo físico do `ParticlePhysics`; sem tensão, nenhuma.
+     */
+    liquidOf(material: MechanicalMaterial): LiquidSurface {
+        // O material padrão da cena é o líquido do domínio (as propriedades de material do `ParticlePhysics` valem para
+        // ele): a coesão e a adesão de sempre, nos dois modos.
+        if (material.sceneDefault)
+            return {
+                cohesion: this.cohesion,
+                adhesion: this.adhesion,
+                surfaceTension: this.surfaceTension,
+                contactAngle: this.contactAngle,
+                wallDrag: this.wallDrag,
+            };
+        const m = material.data;
+        if (!(m.surface_tension > 0))
+            return {
+                cohesion: 0,
+                adhesion: 0,
+                surfaceTension: 0,
+                contactAngle: 90,
+                wallDrag: undefined,
+            };
+        const s = this.particleSpacing;
+        const cohesion = m.surface_tension / (m.density * s * s * G0);
+        return {
+            cohesion,
+            adhesion: cohesion * (1 + Math.cos(m.contact_angle)),
+            surfaceTension: m.surface_tension,
+            contactAngle: (m.contact_angle * 180) / Math.PI,
+            wallDrag: m.viscosity / (m.density * s * s),
+        };
+    }
+
+    /**
+     * Os substeps do quadro com os líquidos dados (o mais forte manda) e o teto comum da coesão e da adesão — a conta de
+     * `surfaceStep` com o mais forte dos líquidos da cena.
+     */
+    surfaceStepOf(
+        stepDt: number,
+        solverStableDt: number,
+        minimum: number,
+        liquids: readonly LiquidSurface[],
+    ): LiquidStep {
+        const base = ParticlePhysics.substepsFor(stepDt, solverStableDt, minimum);
+        const strongest = liquids.reduce((m, l) => Math.max(m, l.cohesion, l.adhesion), 0);
+        if (strongest <= 0 || base === 0)
+            return { substeps: base, limit: Infinity, clamped: false };
+        const s = this.particleSpacing;
+        const surfaceDt = SURFACE_CFL * Math.sqrt(s / (strongest * G0));
+        const needed = ParticlePhysics.substepsFor(
+            stepDt,
+            Math.min(solverStableDt, surfaceDt),
+            minimum,
+        );
+        const cap = base * SURFACE_MAX_SUBSTEP_FACTOR;
+        if (needed <= cap) return { substeps: needed, limit: Infinity, clamped: false };
+        const dt = stepDt / cap;
+        return { substeps: cap, limit: s / (G0 * (dt / SURFACE_CFL) ** 2), clamped: true };
+    }
+
+    /**
+     * As grandezas de superfície do líquido `liquid` (de densidade `density`) na linha de material do `solver`, com o
+     * teto do passo (`limit`) e o ancoramento da gota em cada superfície física da cena (`surfaces`, a padrão primeiro;
+     * `vecs` vetores de quatro).
+     */
+    liquidRow(
+        liquid: LiquidSurface,
+        density: number,
+        limit: number,
+        solver: 'SPH' | 'PBF',
+        surfaces: readonly SurfacePhysics[],
+        vecs: number,
+    ): LiquidRow {
+        const cohesion = Math.min(liquid.cohesion, limit);
+        const adhesion = Math.min(liquid.adhesion, limit);
+        const tangential =
+            liquid.wallDrag !== undefined
+                ? adhesion > 0
+                    ? liquid.wallDrag
+                    : 0
+                : adhesion * Math.sqrt(G0 / this.particleSpacing);
+        const pin = (surface: SurfacePhysics): number => {
+            if (!(liquid.surfaceTension > 0) || !(liquid.contactAngle < 90)) return 0;
+            const mass = density * this.particleVolume;
+            return dropPinning(
+                {
+                    surfaceTension: liquid.surfaceTension,
+                    contactAngle: surface.contactAngle ?? liquid.contactAngle,
+                    hysteresis: surface.hysteresis,
+                    roughness: surface.roughness,
+                },
+                mass / density,
+                mass,
+            );
+        };
+        return {
+            cohesion_gamma: (cohesion * G0) / (32 * density * COHESION_HALF_SPACE),
+            surface_tension:
+                (cohesion * G0 * this.particleSpacing * this.particleSpacing)
+                / (solver === 'SPH' ? CSF_SAMPLING_SPH : CSF_SAMPLING_PBF),
+            adhesion_accel: (adhesion * G0) / ADHESION_HALF_SPACE,
+            adhesion_tangential: tangential,
+            wet_cos:
+                liquid.cohesion <= 0
+                    ? 0
+                    : Math.max(-1, Math.min(1, liquid.adhesion / liquid.cohesion - 1)),
+            wet_neighbors: liquid.contactAngle < 90 ? ParticlePhysics.WET_NEIGHBORS : 0,
+            wet_pinning: Array.from({ length: vecs }, (_, v) =>
+                [0, 1, 2, 3].map((c) => {
+                    const k = 4 * v + c;
+                    return k < surfaces.length ? pin(surfaces[k]!) : 0;
+                }),
+            ),
+        };
+    }
+
     /**
      * Substeps do quadro com coesão e adesão: o passo da oscilação que elas impõem numa partícula (aceleração `valor · g`
      * ao longo de um espaçamento, 0,4 √(s / (valor · g))) entra junto com o passo estável do solver. Até 4× os substeps

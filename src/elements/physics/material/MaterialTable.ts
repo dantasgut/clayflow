@@ -61,6 +61,32 @@ export class MaterialTable implements WorkPart {
     }
 
     /**
+     * Os materiais dos corpos de partículas dos pools `bodies` (o padrão da cena para quem não declara um), sem
+     * repetir — o que o estágio precisa saber antes de montar as linhas (o passo que serve a todos, spec 045).
+     */
+    materialsOf(world: World, bodies: BoundPool | readonly BoundPool[]): MechanicalMaterial[] {
+        const fallback = MechanicalMaterial.of(world);
+        const out = new Set<MechanicalMaterial>();
+        for (const pool of Array.isArray(bodies)
+            ? (bodies as readonly BoundPool[])
+            : [bodies as BoundPool]) {
+            let next = 0;
+            while (next < pool.count) {
+                const id = pool.entityAt(next);
+                const range = id === undefined ? undefined : pool.rangeOf(id);
+                if (id === undefined || range === undefined) {
+                    next++;
+                    continue;
+                }
+                next = range.first + range.count;
+                for (const r of world.resourcesOf(id))
+                    if (r instanceof ParticleBody) out.add(r.material ?? fallback);
+            }
+        }
+        return [...out];
+    }
+
+    /**
      * Refaz as linhas: para cada corpo de partículas dos pools `bodies` (o do solver; ou vários, no estágio que
      * junta partículas de solvers diferentes — os registros dos corpos são um pool só), `rowOf` dá a linha do material
      * dele (com o slot do material, 0 no padrão, e o material padrão da cena), gravada no slot do registro do corpo. Devolve `true` quando a tabela cresceu e o buffer
@@ -73,7 +99,7 @@ export class MaterialTable implements WorkPart {
             material: MechanicalMaterial,
             slot: number,
             reference: MechanicalMaterial,
-        ) => Record<string, number>,
+        ) => Record<string, unknown>,
     ): boolean {
         const records = BodyRecordSchema.name;
         const materials = MechanicalMaterial.schema.name;

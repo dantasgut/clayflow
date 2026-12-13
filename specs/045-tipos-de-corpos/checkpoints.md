@@ -287,3 +287,26 @@ ficaram 4 comuns.
   guias e portões (I).
 
 **Próximo**: a 046, fase C (a tabela de formas e a fase larga).
+
+## 2026-12-13 — Fase A: a tensão superficial e a película por material (T009, T015)
+
+A tensão superficial e o ângulo de contato saíram do domínio e passaram ao material de cada corpo. A superfície do
+líquido (`ParticlePhysics.liquidOf`) é a do material quando ele tem tensão própria (a coesão física na escala do
+espaçamento, a adesão por Young–Dupré, o arrasto viscoso da parede); o material padrão da cena leva a do domínio, nos
+dois modos (físico e adimensional), então as cenas de hoje não mudam de valor. Ela vai para a linha do corpo na tabela
+do solver (`FluidMaterialRow`, 32 → 208 B: a coesão, a tensão contínua, a adesão e o arrasto dela, o cosseno de Young,
+as vizinhas da gota solta e o ancoramento em cada superfície física), e os programas do SPH e do PBF a leem na linha
+da partícula; os campos saíram dos parâmetros. O passo serve ao líquido mais forte, e a coesão e a adesão de cada um
+são grampeadas pelo teto comum. A película e o contato do campo dos fluidos leem o líquido do material dos corpos (o
+primeiro com tensão própria) — a película continua uma por cena (C20 nas pendências).
+
+**Conferido**: os valores da linha iguais aos das contas antigas, número a número (coesão, tensão, adesão, arrasto,
+cosseno, ancoramento, substeps; teste descartável). Testes de unidade (2 781), com o caso de dois líquidos de tensões
+diferentes. Smokes: `wetting`, `materials2`, `coupling`, `particles`, `fluidField` (o caso de tempo: a água 40,2 ms,
+a construção 7,7 ms).
+
+**Regravado**: `fluidBehavior` — o estado dos casos com coesão ou adesão mudou em bits (os sem elas ficaram iguais, e
+todos os critérios passam): os programas leem os mesmos valores da linha do corpo em vez do uniforme, e o compilador
+arredonda diferente nesses trechos; nas cenas de respingo a diferença cresce (a represa: 3 para 5 partículas soltas).
+
+**Próximo**: T018–T020 (testes, smokes e o ponto de controle da fase A).

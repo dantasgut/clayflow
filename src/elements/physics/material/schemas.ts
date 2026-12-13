@@ -1,5 +1,6 @@
 import { FieldType } from '../../../scene/descriptors/FieldType';
-import { StructSchema } from '../../../scene/descriptors/StructSchema';
+import { StructSchema, fieldArray } from '../../../scene/descriptors/StructSchema';
+import { WET_PINNING_VECS } from '../schemas/simParams';
 
 /**
  * O registro de GPU de um `MechanicalMaterial` (spec 045, R2): as propriedades já nas unidades do solve (SI; ângulos em
@@ -95,6 +96,23 @@ export const FluidMaterialRowSchema = new StructSchema('FluidMaterialRow', {
      * sobre a deste material — 1 no material padrão; a partícula mais leve se move mais.
      */
     weight: FieldType.f32,
+    /**
+     * A superfície do líquido do corpo (spec 045, T009; `ParticlePhysics.liquidRow`): o γ da coesão de Akinci, σ/ρ₀ do
+     * kernel da tensão contínua, a escala da adesão (m/s²) e o arrasto tangencial dela (1/s) — grampeados pelo teto do
+     * passo.
+     */
+    cohesion_gamma: FieldType.f32,
+    surface_tension: FieldType.f32,
+    adhesion_accel: FieldType.f32,
+    adhesion_tangential: FieldType.f32,
+    /** cos θ do ângulo de contato de Young com os sólidos. */
+    wet_cos: FieldType.f32,
+    /** As vizinhas abaixo das quais a partícula é gota solta (0: o líquido não molha). */
+    wet_neighbors: FieldType.u32,
+    _pad0: FieldType.u32,
+    _pad1: FieldType.u32,
+    /** O ancoramento da gota solta em cada superfície física da cena (m/s²), quatro por vetor; a padrão na entrada 0. */
+    wet_pinning: fieldArray(FieldType.vec4f, WET_PINNING_VECS),
 });
 
 /**

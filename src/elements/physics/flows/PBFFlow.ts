@@ -31,7 +31,7 @@ import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { GravityField } from '../forcefields/GravityField';
-import { ParticlePhysics, type SurfaceStep } from '../ParticlePhysics';
+import { ParticlePhysics } from '../ParticlePhysics';
 import { PBFSimParamsSchema, WET_PINNING_VECS } from '../schemas/simParams';
 import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
 import { MaterialTable } from '../material/MaterialTable';
@@ -407,11 +407,39 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
         const physics =
             (bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;
-        // A tabela por corpo (spec 045): a massa da partícula, a densidade de repouso, a restituição e o peso do
-        // inverso da massa do material de cada corpo neste domínio.
+        // Os líquidos dos corpos (spec 045, T009): substeps pelo passo estável da física (spec 017: abaixo de 5 cm o
+        // passo fixo explodia o fluido); coesão e adesão podem pedir mais (spec 030) — o passo serve ao mais forte, e a
+        // de cada líquido é grampeada pelo teto comum. Com as duas em zero, é o passo estável do PBF.
+        const liquids = this.materials
+            .materialsOf(this.world, bound.slots.bodies)
+            .map((m) => physics.liquidOf(m));
+        const surface = physics.surfaceStepOf(
+            time.stepDt,
+            physics.pbfStableDt,
+            this.minSubsteps,
+            liquids,
+        );
+        if (surface.clamped) this.warnClamp(physics, surface.limit);
+        this.substeps = surface.substeps;
+        // O ancoramento da gota solta por superfície (T066d): a padrão e as da cena, na ordem do mapa dos colliders.
+        const surfaces = [SurfacePhysics.defaults, ...CollisionScene.surfacePhysics(this.world)];
+        // A tabela por corpo (spec 045): a massa da partícula, a densidade de repouso, a restituição, o peso do inverso
+        // da massa e a superfície do líquido de cada corpo neste domínio.
         if (
             this.materials.rebuild(this.world, bound.slots.bodies, (m, slot, reference) =>
-                physics.fluidRow(m, slot, reference),
+                physics.fluidRow(
+                    m,
+                    slot,
+                    reference,
+                    physics.liquidRow(
+                        physics.liquidOf(m),
+                        m.data.density,
+                        surface.limit,
+                        'PBF',
+                        surfaces,
+                        WET_PINNING_VECS,
+                    ),
+                ),
             )
         )
             ctx.bind(new Map([[fluidMaterialRows, this.materials.buffer]]));
@@ -431,11 +459,6 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
             this.neighborKey = key;
             ctx.bind(this.neighborSources());
         }
-        // Substeps pelo passo estável da física (spec 017: abaixo de 5 cm o passo fixo explodia o fluido).
-        // Coesão/adesão podem pedir mais substeps (spec 030); com as duas em zero, é o passo estável do PBF.
-        const surface = physics.surfaceStep(time.stepDt, physics.pbfStableDt, this.minSubsteps);
-        if (surface.clamped) this.warnClamp(physics, surface);
-        this.substeps = surface.substeps;
         // As regiões de todas as iterações que um quadro pode ter (o teto de passos do relógio).
         const iterations = this.seenSteps * this.substeps;
         this.neighborSearch.prepareParticles(
@@ -452,14 +475,6 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
         this.seenCount = count;
         this.rebase.write(count, physics.anchor);
         const spacingRatio = physics.particleSpacing / 0.05;
-        // O ancoramento da gota solta por superfície (T066d): a padrão e as da cena, na ordem do mapa dos colliders.
-        const surfaces = [SurfacePhysics.defaults, ...CollisionScene.surfacePhysics(this.world)];
-        const pinning = Array.from({ length: WET_PINNING_VECS }, (_, v) =>
-            [0, 1, 2, 3].map((c) => {
-                const k = 4 * v + c;
-                return k < surfaces.length ? physics.dropPinning(surfaces[k]!) : 0;
-            }),
-        );
         for (let i = 0; i < iterations; i++) {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
@@ -475,8 +490,6 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                 particle_count: count,
                 max_neighbors: this.maxNeighbors,
                 neighbor_stride: this.neighborSearch.particleCapacity,
-                wet_neighbors: physics.contactAngle < 90 ? ParticlePhysics.WET_NEIGHBORS : 0,
-                wet_pinning: pinning,
                 collision_radius: physics.particleSpacing / 2,
                 // Mais de um material entre os corpos (spec 045): o laço dos vizinhos lê o de cada vizinho.
                 mixed_materials: this.materials.mixed ? 1 : 0,
@@ -486,11 +499,6 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                 bound_max: physics.domainMax,
                 open_bounds: physics.openBounds ? 1 : 0,
                 mass_over_density: physics.particleMass / physics.restDensity,
-                cohesion_gamma: physics.cohesionGamma(surface.cohesion),
-                adhesion_accel: physics.adhesionAccel(surface.adhesion),
-                adhesion_tangential: physics.adhesionTangential(surface.adhesion),
-                surface_tension: physics.surfaceTensionKernel('PBF', surface.cohesion),
-                wet_cos: physics.contactCosine,
                 support: physics.pbfSmoothingLength,
                 // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).
                 iteration: i,
@@ -499,13 +507,13 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
         this.params.flush(iterations);
     }
 
-    /** Aviso único por `ParticlePhysics`: coesão/adesão acima do teto de substeps foram grampeadas. */
-    private warnClamp(physics: ParticlePhysics, surface: SurfaceStep): void {
+    /** Aviso único por `ParticlePhysics`: a coesão ou a adesão de um líquido acima do teto de substeps foi grampeada. */
+    private warnClamp(physics: ParticlePhysics, limit: number): void {
         if (this.warnedClamp.has(physics)) return;
         this.warnedClamp.add(physics);
         console.warn(
-            `PBFFlow: coesão ${physics.cohesion} / adesão ${physics.adhesion} exigem mais que o teto de substeps; `
-                + `usando ${surface.cohesion.toPrecision(3)} / ${surface.adhesion.toPrecision(3)}`,
+            'PBFFlow: a coesão ou a adesão de um líquido exige mais que o teto de substeps; usando no máximo '
+                + limit.toPrecision(3),
         );
     }
 }

@@ -4,6 +4,7 @@ import { PBFFlow } from '../flows/PBFFlow';
 import { MPMFlow } from '../flows/MPMFlow';
 import { FluidBody } from '../bodies/FluidBody';
 import { SoftBody } from '../bodies/SoftBody';
+import { SurfacePhysics } from '../wetting/SurfacePhysics';
 import { ParticlePhysics, TAIT_GAMMA } from '../ParticlePhysics';
 import type { WriteCall } from '../../../scene/__tests__/helpers/fakeResourceCore';
 import { countPasses } from './helpers/recordingFrame';
@@ -150,9 +151,11 @@ describe('SPHFlow — parâmetros do ParticlePhysics', () => {
         const passes = s.step(1 / 60);
         const { f32 } = lastWrite(s.writes, 'sph_params:');
         expect(f32[at(SPHSimParamsSchema, 'xsph_c')]).toBeCloseTo(0.1);
-        expect(f32[at(SPHSimParamsSchema, 'cohesion_gamma')]).toBeCloseTo(m.cohesionGamma(), 6);
-        expect(f32[at(SPHSimParamsSchema, 'adhesion_accel')]).toBeCloseTo(m.adhesionAccel(), 4);
-        expect(f32[at(SPHSimParamsSchema, 'adhesion_tangential')]).toBeCloseTo(
+        // A superfície do líquido na linha do corpo (spec 045, T009): o material padrão leva a do domínio.
+        const row = lastWrite(s.writes, 'sph_materials:rows').f32;
+        expect(row[at(FluidMaterialRowSchema, 'cohesion_gamma')]).toBeCloseTo(m.cohesionGamma(), 6);
+        expect(row[at(FluidMaterialRowSchema, 'adhesion_accel')]).toBeCloseTo(m.adhesionAccel(), 4);
+        expect(row[at(FluidMaterialRowSchema, 'adhesion_tangential')]).toBeCloseTo(
             m.adhesionTangential(),
             4,
         );
@@ -164,7 +167,9 @@ describe('SPHFlow — parâmetros do ParticlePhysics', () => {
         const after = s.step(1 / 60);
         expect(countPasses(after, 'SPHFlow.normals')).toBe(0);
         expect(
-            lastWrite(s.writes, 'sph_params:').f32[at(SPHSimParamsSchema, 'cohesion_gamma')],
+            lastWrite(s.writes, 'sph_materials:rows').f32[
+                at(FluidMaterialRowSchema, 'cohesion_gamma')
+            ],
         ).toBe(0);
     });
 
@@ -173,8 +178,9 @@ describe('SPHFlow — parâmetros do ParticlePhysics', () => {
         const passes = s.step(1 / 60);
         const { f32 } = lastWrite(s.writes, 'sph_params:');
         expect(f32[at(SPHSimParamsSchema, 'xsph_c')]).toBeCloseTo(0.05);
-        expect(f32[at(SPHSimParamsSchema, 'cohesion_gamma')]).toBe(0);
-        expect(f32[at(SPHSimParamsSchema, 'adhesion_accel')]).toBe(0);
+        const row = lastWrite(s.writes, 'sph_materials:rows').f32;
+        expect(row[at(FluidMaterialRowSchema, 'cohesion_gamma')]).toBe(0);
+        expect(row[at(FluidMaterialRowSchema, 'adhesion_accel')]).toBe(0);
         expect(countPasses(passes, 'SPHFlow.normals')).toBe(0);
     });
 
@@ -191,8 +197,8 @@ describe('SPHFlow — parâmetros do ParticlePhysics', () => {
         s.scene.world.insert(new FluidBody({ algorithm: 'SPH', position: [0, 0, 0] }));
         s.step(1 / 60);
         s.step(1 / 60);
-        const gamma = lastWrite(s.writes, 'sph_params:').f32[
-            at(SPHSimParamsSchema, 'cohesion_gamma')
+        const gamma = lastWrite(s.writes, 'sph_materials:rows').f32[
+            at(FluidMaterialRowSchema, 'cohesion_gamma')
         ]!;
         expect(gamma).toBeLessThan(m.cohesionGamma());
         expect(gamma).toBeGreaterThan(0);
@@ -274,9 +280,65 @@ describe('PBFFlow — parâmetros do ParticlePhysics', () => {
         s.step(1 / 60);
         const { f32 } = lastWrite(s.writes, 'pbf_params:');
         expect(f32[at(PBFSimParamsSchema, 'xsph_c')]).toBeCloseTo(0.02);
-        expect(f32[at(PBFSimParamsSchema, 'cohesion_gamma')]).toBeCloseTo(m.cohesionGamma(), 6);
-        expect(f32[at(PBFSimParamsSchema, 'adhesion_accel')]).toBeCloseTo(m.adhesionAccel(), 4);
+        const row = lastWrite(s.writes, 'pbf_materials:rows').f32;
+        expect(row[at(FluidMaterialRowSchema, 'cohesion_gamma')]).toBeCloseTo(m.cohesionGamma(), 6);
+        expect(row[at(FluidMaterialRowSchema, 'adhesion_accel')]).toBeCloseTo(m.adhesionAccel(), 4);
         expect(f32[at(PBFSimParamsSchema, 'support')]).toBeCloseTo(m.pbfSmoothingLength, 6);
+    });
+
+    it('dois líquidos com tensões diferentes: a superfície de cada um na linha dele (spec 045, T009)', async () => {
+        const s = await pbf();
+        // O óleo com tensão e ângulo próprios; o "sabão" sem tensão nenhuma.
+        const oil = new MechanicalMaterial({
+            density: 800,
+            surfaceTension: 0.03,
+            contactAngle: 40,
+        });
+        const soap = new MechanicalMaterial({ density: 1000 });
+        s.scene.world.insert(oil);
+        s.scene.world.insert(soap);
+        s.scene.world.insert(
+            new FluidBody({ algorithm: 'PBF', position: [0.5, 0, 0], material: oil }),
+        );
+        s.scene.world.insert(
+            new FluidBody({ algorithm: 'PBF', position: [-0.5, 0, 0], material: soap }),
+        );
+        s.step(1 / 60);
+        const row = lastWrite(s.writes, 'pbf_materials:rows').f32;
+        const u32 = lastWrite(s.writes, 'pbf_materials:rows').u32;
+        const stride = FluidMaterialRowSchema.stride / 4;
+        const physics = new ParticlePhysics(OPTIONS);
+        const liquid = physics.liquidOf(oil);
+        // A coesão física do óleo: σ / (ρ₀ s² g), e a adesão por Young–Dupré.
+        expect(liquid.cohesion).toBeCloseTo(0.03 / (800 * 0.04 * 0.04 * 9.81), 9);
+        expect(liquid.adhesion).toBeCloseTo(
+            liquid.cohesion * (1 + Math.cos((40 * Math.PI) / 180)),
+            9,
+        );
+        const want = physics.liquidRow(liquid, 800, Infinity, 'PBF', [SurfacePhysics.defaults], 9);
+        expect(row[stride + at(FluidMaterialRowSchema, 'cohesion_gamma')]).toBeCloseTo(
+            want.cohesion_gamma,
+            6,
+        );
+        expect(row[stride + at(FluidMaterialRowSchema, 'surface_tension')]).toBeCloseTo(
+            want.surface_tension,
+            9,
+        );
+        expect(row[stride + at(FluidMaterialRowSchema, 'wet_cos')]).toBeCloseTo(
+            Math.cos((40 * Math.PI) / 180),
+            5,
+        );
+        expect(u32[stride + at(FluidMaterialRowSchema, 'wet_neighbors')]).toBe(
+            ParticlePhysics.WET_NEIGHBORS,
+        );
+        // A gota de óleo fica ancorada na superfície padrão (ele molha: 40° < 90°).
+        expect(row[stride + at(FluidMaterialRowSchema, 'wet_pinning')]).toBeGreaterThan(0);
+        // O sem tensão: nada; o material padrão (o da cena, sem tensão no OPTIONS) também nada.
+        for (const k of [0, 2]) {
+            expect(row[k * stride + at(FluidMaterialRowSchema, 'cohesion_gamma')]).toBe(0);
+            expect(row[k * stride + at(FluidMaterialRowSchema, 'surface_tension')]).toBe(0);
+            expect(u32[k * stride + at(FluidMaterialRowSchema, 'wet_neighbors')]).toBe(0);
+        }
     });
 
     it('vizinhança com raio = h', async () => {

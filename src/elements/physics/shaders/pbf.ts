@@ -99,7 +99,15 @@ export const pbfPredict = wgslModule({
 export const pbfBoundary = wgslModule({
     name: 'pbf_boundary_pass',
     source: pbfBoundarySource,
-    requires: [poolLive, fluidBoundary, fluidBounds, colliderSurface, ...own, R.boundary],
+    requires: [
+        poolLive,
+        fluidBoundary,
+        fluidBounds,
+        colliderSurface,
+        fluidMaterial,
+        ...own,
+        R.boundary,
+    ],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -139,7 +147,7 @@ export const pbfCollision = wgslModule({
 export const pbfVelocityUpdate = wgslModule({
     name: 'pbf_velocity_update',
     source: pbfVelocityUpdateSource,
-    requires: [poolLive, fluidBounds, ...own, neighborParticle, R.neighborCount],
+    requires: [poolLive, fluidBounds, fluidMaterial, ...own, neighborParticle, R.neighborCount],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -147,7 +155,7 @@ export const pbfVelocityUpdate = wgslModule({
 export const pbfVorticity = wgslModule({
     name: 'pbf_vorticity',
     source: pbfVorticitySource,
-    requires: [poolLive, sphKernels, ...own, ...neighbors, R.normal],
+    requires: [poolLive, sphKernels, fluidMaterial, ...own, ...neighbors, R.normal],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
