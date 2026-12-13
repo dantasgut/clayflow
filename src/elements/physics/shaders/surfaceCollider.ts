@@ -11,6 +11,10 @@ import surfaceColliderCommonSource from '../../gpu/wgsl/kernels/surface_collider
 import surfaceColliderPointsSource from '../../gpu/wgsl/kernels/surface_collider_points.wgsl?raw';
 import surfaceColliderMeshSignSource from '../../gpu/wgsl/kernels/surface_collider_mesh_sign.wgsl?raw';
 import surfaceColliderMeshPointsSource from '../../gpu/wgsl/kernels/surface_collider_mesh_points.wgsl?raw';
+import surfaceMeshBuildSource from '../../gpu/wgsl/kernels/surface_mesh_build.wgsl?raw';
+import surfaceMeshBoxesSource from '../../gpu/wgsl/kernels/surface_mesh_boxes.wgsl?raw';
+import { lbvhResources, rayCommon, rayReduce } from '../../gpu/shaders/lbvh';
+import { collisionTreeResources } from './collision';
 import { MeshCollider } from '../colliders/MeshCollider';
 import { surfaceAt, surfaceResources } from '../../geometry/shaders';
 import { SurfaceParamsSchema } from '../../geometry/SurfaceSchemas';
@@ -47,7 +51,8 @@ export const SurfaceBakeParamsSchema = new StructSchema(
         margin: FieldType.f32,
         /** A superfície muda no tempo (animada, com espaço na cena, ou movida por função ou hierarquia). */
         animated: FieldType.u32,
-        _pad2: FieldType.u32,
+        /** O colisor de malha com o contato pelos triângulos (spec 046, T072): a faixa deles no fim do campo. */
+        contact: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
@@ -169,4 +174,37 @@ export const surfaceColliderMeshBuild = wgslModule({
     name: 'surface_collider_mesh_sign',
     source: surfaceColliderMeshSignSource,
     requires: [surfaceColliderBuild],
+});
+
+/**
+ * A faixa dos triângulos de um colisor de malha com o contato pelos triângulos (spec 046, T072): os vértices, os nós da
+ * árvore (montada pela peça `PairTree`), as normais vizinhas de cada aresta e o cabeçalho, no fim do campo.
+ */
+export const surfaceMeshBuild = wgslModule({
+    name: 'surface_mesh_build',
+    source: surfaceMeshBuildSource,
+    requires: [
+        surfaceColliderCommon,
+        WORKGROUP_SIZE.module,
+        B.field,
+        meshColliderVertices,
+        rayCommon,
+        collisionTreeResources.nodes,
+    ],
+    structs: [SurfaceBakeParamsSchema, MeshCollider.vertexSchema],
+});
+
+/** As caixas dos triângulos para o construtor da árvore e a caixa do conjunto. */
+export const surfaceMeshBoxes = wgslModule({
+    name: 'surface_mesh_boxes',
+    source: surfaceMeshBoxesSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        meshColliderVertices,
+        rayCommon,
+        rayReduce,
+        lbvhResources.build,
+        lbvhResources.aabbs,
+    ],
+    structs: [MeshCollider.vertexSchema],
 });

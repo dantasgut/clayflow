@@ -404,3 +404,31 @@ do PBF, pela varredura nova; SPH, MPM, XPBD e FEM idênticas bit a bit), `contac
 9,0 ms e 186 MiB.
 
 **Próximo**: a fase G (malhas, corpo mole e tecido).
+
+## 2026-12-12 — Fase G, parte 1: a malha por triângulos (T072–T074)
+
+O colisor de malha ganhou o contato pelos triângulos (`contact: 'triangles'`). Os triângulos, a árvore de volumes
+deles (montada na GPU na criação pela peça da fase C) e as normais vizinhas de cada aresta vão no fim do campo do
+próprio colisor, no pool que a colisão já lê — nenhuma ligação nova nos solvers. A consulta da superfície passa a dar,
+perto da malha, a distância exata ao triângulo mais próximo; a fase estreita dos rígidos soma o outro lado (as quinas
+da malha contra a forma).
+
+**Achados**: (1) para um ponto colado no plano, o ponto mais próximo sai do cálculo com erro de arredondamento na
+horizontal, e a direção dele virava a normal (de lado): na face, a normal e a distância passam a ser as do plano.
+(2) num chão plano, os vértices e as arestas internos viravam contatos empatados com os da caixa, e a escolha dos 4 mais
+fundos mudava de quadro a quadro: só as quinas da malha entram. (3) a fase estreita dos rígidos contra a superfície
+animada não sabia o passo (desde a fase D): a 30 Hz o segundo passo do quadro usava a cópia do primeiro, e o
+`parametricSurfaces` falhava (30 Hz ≠ 60 Hz). A predição grava o tempo do fim do passo no `step_shift.w` do corpo, e a
+fase estreita e o tempo de impacto escolhem a cópia por ele.
+
+**Smoke** `meshCollider`, casos novos: `triangulos` (campo 8³: pelos triângulos a esfera de 4 cm pousa exata na borda
+de 10 cm — pelo campo ela cai para dentro —, a caixa no fundo a 26,00 cm, o fluido não sai), `deslizar` (caixa sem
+atrito a 2 m/s por 40 arestas internas: velocidade vertical e giro zero, velocidade intacta), `quina` (placa nas pontas
+de quatro pirâmides e viga sobre duas cristas, as duas a 32,00 cm).
+
+**Critério**: `parametricSurfaces` torusBodies — a caixa de 6 cm que fica apoiada no alto do tubo (inclinado 15°, raio
+muito maior que a meia altura dela) conta como desviada: o caso prova que o corpo colide com o tubo, e com o atrito
+estático ela é estável ali. **Regravados**: `parametricSurfaces` (os estados mudaram com o solver das fases D a F e a
+varredura das partículas; os critérios físicos passam), `trajectories` (só os bytes: o `step_shift.w`; desvio zero).
+
+**Próximo**: T075 (vértice contra triângulo e aresta contra aresta no corpo mole e no tecido, o autocontato).

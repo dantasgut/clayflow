@@ -934,7 +934,10 @@ const CASES: Record<string, Case> = {
         return c.result();
     },
 
-    /** Corpos caindo sobre um toro colidível: nenhum centro dentro; os soltos no tubo escorregam (desviados), os do furo passam. */
+    /**
+     * Corpos caindo sobre um toro colidível: nenhum centro dentro; os soltos no tubo escorregam (desviados) ou ficam
+     * apoiados nele, os do furo passam.
+     */
     async torusBodies() {
         const c = collector();
         const app = await createApp();
@@ -994,18 +997,22 @@ const CASES: Record<string, Case> = {
                 if (p[1] < TORUS_POSE.t[1] - TORUS.r * TORUS_POSE.s - 0.2) throughHole++;
                 return;
             }
-            // Solto sobre o tubo: escorrega para dentro (furo) ou para fora — desviado pelo tubo.
+            // Solto sobre o tubo: escorrega para dentro (furo) ou para fora — desviado pelo tubo —, ou fica apoiado nele
+            // (a caixa de 6 cm no alto do tubo de 25 cm, inclinado 15°, é estável com o atrito estático): nos dois, o
+            // corpo colidiu com o tubo, e não com a caixa que envolve o toro.
             overTube++;
-            if (Math.abs(end - start) > 0.1) deflected++;
+            const contact = i % 2 === 0 ? radius : half;
+            const resting = d >= contact - CONTACT_SLOP && d < contact + 0.01;
+            if (Math.abs(end - start) > 0.1 || resting) deflected++;
         });
         c.measure('corpos dentro do toro', inside);
-        c.measure('soltos sobre o tubo e desviados', deflected);
+        c.measure('soltos sobre o tubo e desviados ou apoiados nele', deflected);
         c.measure('soltos sobre o tubo', overTube);
         c.measure('soltos no furo que passaram por ele', throughHole);
         c.check(inside === 0, `${inside} corpos dentro do toro`);
         c.check(
             deflected === overTube,
-            `${overTube - deflected} corpos soltos sobre o tubo não foram desviados`,
+            `${overTube - deflected} corpos soltos sobre o tubo não foram desviados nem ficaram apoiados nele`,
         );
         c.check(throughHole === 8, `só ${throughHole} de 8 corpos passaram pelo furo`);
         c.hash('bodies', bytesOf(pos));

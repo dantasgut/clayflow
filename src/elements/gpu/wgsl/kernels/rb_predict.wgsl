@@ -17,7 +17,9 @@ fn rb_predict_main(
     if (bodies[i].pos.w == 0.0) { return; }  // cinemático — ignora
     bodies[i].pos_pred = vec4f(bodies[i].pos.xyz, bodies[i].pos_pred.w);
     bodies[i].rot_pred = bodies[i].rot;
-    bodies[i].step_shift = vec4f(0.0);
+    // O deslocamento do passo recomeça; em `w`, o tempo do fim do passo (a fase estreita escolhe por ele a cópia da
+    // superfície animada do passo — a mesma em qualquer taxa de quadros).
+    bodies[i].step_shift = vec4f(0.0, 0.0, 0.0, time_step(rb_params.step) + time.stepDt);
 }
 
 // A velocidade de um subpasso (`gravity.w` = a duração dele) nos corpos dinâmicos acordados: a gravidade; os campos
@@ -64,7 +66,7 @@ fn rb_integrate_position_main(
     let h = rb_params.gravity.w;
     // O deslocamento soma em `step_shift` (números pequenos, sem perda); a posição é a do começo do passo mais ele.
     let shift = bodies[i].step_shift.xyz + bodies[i].vel.xyz * h;
-    bodies[i].step_shift = vec4f(shift, 0.0);
+    bodies[i].step_shift = vec4f(shift, bodies[i].step_shift.w);
     bodies[i].pos = vec4f(bodies[i].pos_pred.xyz + shift, bodies[i].pos.w);
     bodies[i].rot = quat_normalize(quat_integrate(bodies[i].rot, bodies[i].omega.xyz, h));
 }

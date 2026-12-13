@@ -33,7 +33,8 @@ export const LCPSchema = new StructSchema(
         /**
          * O quanto o corpo andou desde o começo do passo (a soma dos subpassos): a posição do momento é a do começo
          * (`pos_pred`) mais isto, arredondada uma vez — somar cada subpasso direto na posição perderia os deslocamentos
-         * menores que o passo do f32 dela, longe do centro do bloco.
+         * menores que o passo do f32 dela, longe do centro do bloco. Em `w`, o tempo do fim do passo (a cópia da
+         * superfície animada que a fase estreita lê).
          */
         step_shift: FieldType.vec4f,
         block: FieldType.vec4i,

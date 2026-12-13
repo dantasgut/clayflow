@@ -22,7 +22,17 @@ export interface MeshColliderOptions {
      * qualquer distância. Padrão `true`. Com `false` (um terreno, uma parede), o lado é o da frente da face mais próxima.
      */
     readonly closed?: boolean;
+    /**
+     * O contato com a malha parada (spec 046, T072): `'triangles'` — a distância exata aos triângulos perto da malha,
+     * pela árvore de volumes dela montada na GPU na criação (sem tranco nas arestas internas, sem o arredondamento da
+     * célula); longe dela, o campo. `'field'` (padrão) — só o campo assado.
+     */
+    readonly contact?: 'field' | 'triangles';
 }
+
+/** Palavras da faixa dos triângulos por triângulo: os vértices (12), os nós da árvore (16, 2n − 1 nós de 8) e as
+ * normais vizinhas das três arestas (12). */
+export const MESH_TRIANGLE_WORDS = 40;
 
 /** Dado de um `MeshCollider`: o registro do colisor de superfície e os vértices dos triângulos. */
 export interface MeshColliderData extends SurfaceColliderData {
@@ -51,6 +61,8 @@ export class MeshCollider extends SurfaceCollider {
     readonly triangleCount: number;
     /** A malha é fechada (o sinal da distância pela paridade das faces cruzadas). */
     readonly closed: boolean;
+    /** O contato pelos triângulos (a faixa deles no fim do campo) ou só pelo campo. */
+    readonly contact: 'field' | 'triangles';
 
     constructor(options: MeshColliderOptions) {
         const n = options.triangles.length;
@@ -71,6 +83,9 @@ export class MeshCollider extends SurfaceCollider {
         });
         this.triangleCount = n / 9;
         this.closed = options.closed ?? true;
+        this.contact = options.contact ?? 'field';
+        if (this.contact !== 'field' && this.contact !== 'triangles')
+            throw new RangeError(`MeshCollider: contato '${String(this.contact)}' desconhecido.`);
         const vertices = new Float32Array(this.triangleCount * 12);
         for (let v = 0; v < this.triangleCount * 3; v++) {
             for (let c = 0; c < 3; c++) {
@@ -85,10 +100,20 @@ export class MeshCollider extends SurfaceCollider {
         (this.data as MeshColliderData).triangles = vertices;
     }
 
-    /** O registro e o campo do colisor de superfície, mais os vértices dos triângulos (enviados na inserção). */
+    /**
+     * O registro e o campo do colisor de superfície — com o contato pelos triângulos, a faixa deles no fim do campo,
+     * depois das cópias (`meshRegion`) —, mais os vértices dos triângulos (enviados na inserção).
+     */
     override getDescriptors(): readonly GPUDescriptor[] {
+        const base = super
+            .getDescriptors()
+            .map((d) =>
+                d.id === 'field' && this.contact === 'triangles'
+                    ? { ...d, count: this.meshRegion + this.triangleCount * MESH_TRIANGLE_WORDS }
+                    : d,
+            );
         return [
-            ...super.getDescriptors(),
+            ...base,
             {
                 id: 'triangles',
                 role: 'storage-ro',
@@ -97,5 +122,10 @@ export class MeshCollider extends SurfaceCollider {
                 upload: 'initial',
             },
         ];
+    }
+
+    /** O início da faixa dos triângulos no campo (palavras a partir do começo dele): depois de todas as cópias. */
+    get meshRegion(): number {
+        return this.data.copies * this.data.copy_stride;
     }
 }

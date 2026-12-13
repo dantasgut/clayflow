@@ -320,11 +320,21 @@ os colisores.
 
 **Independent Test**: caso `deslizar` do `meshCollider`; caso de tecido dobrado sobre si.
 
-- [ ] T072 [US2] `MeshCollider.ts`: a opção de teste por triângulos (parado) com árvore própria montada na GPU na
-      criação, pelo construtor de T029
-- [ ] T073 [US2] `collision_narrow_mesh.wgsl`: árvore → triângulos na caixa do convexo (com orçamento) → convexo
-      contra triângulo; a normal dos vizinhos nas arestas internas
-- [ ] T074 [US2] Partícula contra malha: o triângulo mais próximo pela árvore em `collision_contact_at`
+- [x] T072 [US2] `MeshCollider.ts`: a opção de teste por triângulos (parado) com árvore própria montada na GPU na
+      criação, pelo construtor de T029 — `contact: 'triangles'`; a faixa dos triângulos fica no fim do campo do colisor
+      (o pool `field`, que a colisão já lê: nenhuma ligação nova): os vértices, os nós da árvore (a peça `PairTree`, no
+      `SurfaceColliderFlow`, uma malha por vez) e a normal vizinha de cada aresta (achada pela árvore); o cabeçalho
+      (palavras 62 e 63) marca a faixa pronta
+- [x] T073 [US2] `collision_narrow_mesh.wgsl`: árvore → triângulos na caixa do convexo (com orçamento) → convexo
+      contra triângulo; a normal dos vizinhos nas arestas internas — no ramo da malha da fase estreita contra a
+      superfície (`collision_narrow_sdf.wgsl`, sem programa novo): os pontos da forma contra a distância exata da malha
+      e, do outro lado, os vértices e o ponto de cada aresta dos triângulos na caixa da forma (até 16, pela árvore)
+      contra a distância da forma — só as quinas (arestas convexas e bordas; a plana e a côncava ficam com a face), com
+      a normal no cone das normais da feição
+- [x] T074 [US2] Partícula contra malha: o triângulo mais próximo pela árvore em `collision_contact_at` — na consulta
+      da superfície (`collider_hit_surface`), que partículas, a fase estreita e o tempo de impacto já usam: perto da
+      malha, a distância exata ao triângulo mais próximo (na face, a do plano; o sinal pela pseudonormal da aresta);
+      longe, o campo
 - [ ] T075 [US2] Vértice contra triângulo e aresta contra aresta para corpo mole e tecido, pela grade de pontos
       (`XPBDFlow.ts`, `FEMFlow.ts`); o autocontato
 - [ ] T076 [US2] Corpo côncavo em movimento: o campo assado e os pontos de superfície do corpo; ou a composição

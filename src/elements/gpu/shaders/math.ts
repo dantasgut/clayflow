@@ -56,6 +56,7 @@ import constantsSource from '../wgsl/math/constants.wgsl?raw';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
 import { CollisionSceneSchema, colliderResources } from '../../physics/colliders/colliderResources';
 import { NONE } from '../../../scene/shaders/engineConstants';
+import { rayCommon } from './lbvh';
 import { ShadowMap } from '../../scene/ShadowMap';
 import { RBSimParamsSchema } from '../../physics/schemas/simParams';
 import { RBBodyDeltaSchema, RBWarmEntrySchema } from '../../physics/schemas/simState';
@@ -247,7 +248,7 @@ export const colliderHit = wgslModule({ name: 'collider_hit', source: colliderHi
 export const surfaceColliderHit = wgslModule({
     name: 'surface_collider_hit',
     source: surfaceColliderHitSource,
-    requires: [colliderHit, colliderResources.surfaceField],
+    requires: [colliderHit, rayCommon, xformAffine, NONE.module, colliderResources.surfaceField],
 });
 
 /** A leitura do índice das formas: o cabeçalho e os campos de cada forma (a caixa, o dono, a superfície física). */

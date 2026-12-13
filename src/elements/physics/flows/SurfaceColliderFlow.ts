@@ -53,7 +53,11 @@ import {
     surfaceColliderMeshPoints,
     surfaceColliderPoints,
     surfaceBakeResources as B,
+    surfaceMeshBoxes,
+    surfaceMeshBuild,
 } from '../shaders/surfaceCollider';
+import { PairTree } from '../collision/PairTree';
+import { collisionTreeResources } from '../shaders/collision';
 
 const WORKGROUP = ENGINE_WORKGROUP_SIZE.value;
 const NONE = ENGINE_NONE.value;
@@ -149,7 +153,20 @@ interface ColliderState {
     copies: number;
     /** A superfície muda no tempo (animada, com espaço na cena, ou movida por função ou hierarquia). */
     animated: boolean;
+    /** A faixa dos triângulos espera ser montada (o colisor de malha com o contato pelos triângulos, spec 046). */
+    triangles: boolean;
+    /** O contato do colisor: o campo, ou os triângulos (o colisor de malha que pede). */
+    contact: 'field' | 'triangles';
 }
+
+/** Os programas da faixa dos triângulos (uma malha por vez): os vértices, as caixas, os nós, os vizinhos e o cabeçalho. */
+const MESH_ENTRIES = [
+    'scb_mesh_copy',
+    'scb_mesh_boxes',
+    'scb_mesh_nodes',
+    'scb_mesh_neighbors',
+    'scb_mesh_header',
+];
 
 /**
  * SurfaceColliderFlow — constrói na GPU o campo dos `SurfaceCollider` (spec 010, R2): para cada superfície colidível,
@@ -195,6 +212,16 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
      */
     private paramsDirty = true;
     private dirty = true;
+    /**
+     * A árvore de volumes dos triângulos (spec 046, T072): a peça do construtor da fase C, montada para uma malha por
+     * vez — a que `meshCurrent` aponta, escolhida quando um evento marca (`meshDirty`).
+     */
+    private readonly meshTree: PairTree;
+    private meshCurrent: ColliderState | null = null;
+    private meshDirty = false;
+    /** A malha escolhida espera a gravação da faixa dela. */
+    private meshRecordDirty = false;
+    private meshPrepared = false;
 
     constructor(ctx: FlowContext) {
         super();
@@ -202,6 +229,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
         this.pools = ctx.resources;
         const work = new SurfaceColliderWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
+        this.meshTree = new PairTree(this.work, 'SurfaceColliderFlow:mesh');
         this.slots = {
             colliders: slot.entities({ all: [ParametricSurface, SurfaceCollider] }),
             functions: slot.entities({
@@ -284,6 +312,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                     run: (_e, c) => {
                         this.sync(c);
                         this.plan(c);
+                        if (this.meshDirty) this.selectMesh(c);
                     },
                 },
             },
@@ -342,7 +371,108 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             }
             st.stale = false;
             st.moved = false;
+            // O campo da malha refeito: a faixa dos triângulos (no mesmo pool) é montada de novo.
+            if (s.build === 'mesh' && st.contact === 'triangles') {
+                st.triangles = true;
+                this.meshDirty = true;
+            }
         }
+        // A faixa dos triângulos da malha escolhida por evento (`selectMesh`).
+        if (this.meshRecordDirty) this.recordMesh(frame, bound);
+    }
+
+    /**
+     * Grava a faixa dos triângulos da malha escolhida: os vértices; as caixas e, no mesmo passe, a árvore; os nós e as
+     * normais vizinhas; por último o cabeçalho. Sem os programas prontos, nada (fica para o próximo quadro).
+     */
+    private recordMesh(frame: Frame, bound: BoundFlow<SurfaceColliderSlots>): void {
+        const st = this.meshCurrent;
+        if (st === null) {
+            this.meshRecordDirty = false;
+            return;
+        }
+        const ready = MESH_ENTRIES.map((e) => {
+            const p = bound.pipelines.get(e);
+            return p?.role === 'compute' && p.ready ? p : undefined;
+        });
+        if (ready.some((p) => p === undefined)) return;
+        const [copy, boxes, nodes, neighbors, header] = ready as PreparedCompute[];
+        const count = st.shape.tris;
+        const draw = [st.bake.offset(0)];
+        frame.compute('SurfaceColliderFlow.mesh', (pass) => {
+            pass.bind.setPipeline(copy!.spec);
+            copy!.bindTo(pass.bind, { draw });
+            pass.dispatch.invocations(count, WORKGROUP);
+        });
+        this.meshTree.clear(frame);
+        frame.compute('SurfaceColliderFlow.meshTree', (pass) => {
+            pass.bind.setPipeline(boxes!.spec);
+            boxes!.bindTo(pass.bind, { draw: this.meshTree.draw });
+            pass.dispatch.invocations(count, WORKGROUP);
+            this.meshTree.build(frame, pass, count);
+        });
+        frame.compute('SurfaceColliderFlow.meshFinish', (pass) => {
+            pass.bind.setPipeline(nodes!.spec);
+            nodes!.bindTo(pass.bind, { draw });
+            pass.dispatch.invocations(2 * count - 1, WORKGROUP);
+            pass.bind.setPipeline(neighbors!.spec);
+            neighbors!.bindTo(pass.bind, { draw });
+            pass.dispatch.invocations(count, WORKGROUP);
+            pass.bind.setPipeline(header!.spec);
+            header!.bindTo(pass.bind, { draw });
+            pass.dispatch.workgroups(1);
+        });
+        st.triangles = false;
+        this.meshCurrent = null;
+        this.meshRecordDirty = false;
+        this.meshDirty = [...this.states.values()].some((s) => s.triangles);
+    }
+
+    /**
+     * Escolhe a próxima malha cuja faixa dos triângulos espera ser montada (por evento): a árvore no tamanho dela e os
+     * programas ligados ao campo, aos vértices e aos parâmetros dela.
+     */
+    private selectMesh(ctx: Ctx): void {
+        this.meshDirty = false;
+        const st = [...this.states.values()].find((s) => s.triangles);
+        if (st === undefined) return;
+        const entry = ctx.bound.slots.meshes.entry(st.id);
+        const mesh = entry?.resources.find((r): r is MeshCollider => r instanceof MeshCollider);
+        const vertices =
+            mesh === undefined
+                ? undefined
+                : (this.pools.bufferOf(mesh, 'triangles') as StorageBufferSpec | undefined);
+        const fields = ctx.bound.slots.fields;
+        if (vertices === undefined || fields.buffer === undefined) {
+            this.meshDirty = true;
+            return;
+        }
+        this.meshTree.prepare(st.shape.tris, 1);
+        const tree = this.meshTree.sources();
+        for (const e of MESH_ENTRIES) {
+            const own: [WgslResource, BindingSource][] =
+                e === 'scb_mesh_boxes'
+                    ? [[meshColliderVertices, vertices], ...tree]
+                    : [
+                          [B.bake, st.bake.source()],
+                          [B.field, fields.buffer],
+                          [meshColliderVertices, vertices],
+                          [collisionTreeResources.nodes, tree.get(collisionTreeResources.nodes)!],
+                      ];
+            ctx.bind(prefixed(e, own));
+        }
+        if (!this.meshPrepared) {
+            this.meshPrepared = true;
+            for (const e of MESH_ENTRIES)
+                ctx.prepare({
+                    id: e,
+                    role: 'compute',
+                    shader: e === 'scb_mesh_boxes' ? surfaceMeshBoxes : surfaceMeshBuild,
+                    entryPoints: [`${e}_main`],
+                });
+        }
+        this.meshCurrent = st;
+        this.meshRecordDirty = true;
     }
 
     /** Esquece os estados (rascunhos, parâmetros e substitutos são do trabalho e saem da cena com ele). */
@@ -376,6 +506,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
                 this.states.set(id, st);
             }
             st.stale = true;
+            st.contact = mesh?.contact ?? 'field';
             const fn = mesh === undefined ? functions.entry(id)?.get(SurfaceFunction) : undefined;
             const key = mesh !== undefined ? 'mesh' : (fn?.module.name ?? 'preset');
             const next: PipelineVariant = { key, id: `scb_points:${id}:${key}` };
@@ -594,6 +725,7 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             parity: 0,
             margin: collider.data.margin,
             animated: st.animated ? 1 : 0,
+            contact: st.contact === 'triangles' ? 1 : 0,
         };
     }
 
@@ -656,6 +788,8 @@ export class SurfaceColliderFlow extends Flow<SurfaceColliderSlots, 'idle'> {
             moved: false,
             copies: 0,
             animated: false,
+            triangles: false,
+            contact: 'field',
         };
     }
 
