@@ -114,6 +114,11 @@ export interface WaterSceneOptions {
     readonly dam?: readonly [number, number, number];
     /** Camada parada no fundo em vez da barragem: altura em partículas (água plana). */
     readonly layer?: number;
+    /**
+     * A semente do desalinhamento da camada (padrão 23): sementes diferentes dão trajetórias diferentes da mesma água — a
+     * distribuição do que depende do estado exato das partículas (C24).
+     */
+    readonly seed?: number;
     /** Algoritmo do fluido (padrão PBF: incompressível, com o confinamento de vorticidade; spec 034). */
     readonly algorithm?: 'SPH' | 'PBF' | 'MPM';
     /** Aparência do corpo: água pelo grafo (opções) ou sprites. */
@@ -246,7 +251,7 @@ export function waterScene(app: Application, options: WaterSceneOptions): FluidB
     if (options.material === 'none') return undefined;
     const position =
         options.layer !== undefined
-            ? layer(options.layer, options.box === true, spacing)
+            ? layer(options.layer, options.box === true, spacing, options.seed ?? 23)
             : dam(options.dam, spacing);
     const body = new FluidBody({ algorithm: options.algorithm ?? 'PBF', position });
     body.add(
@@ -425,11 +430,11 @@ const BOX_CENTER: readonly [number, number, number] = [0.15, 0.12, 0];
 const BOX_HALF = 0.12;
 
 /** Camada no fundo cobrindo o tanque (água parada depois de assentar), fora da caixa quando há caixa. */
-function layer(height: number, box: boolean, s: number): number[] {
+function layer(height: number, box: boolean, s: number, seed: number): number[] {
     const [hx, hz] = WATER_TANK;
     const nx = Math.floor((2 * hx) / s);
     const nz = Math.floor((2 * hz) / s);
-    const r = rng(23);
+    const r = rng(seed);
     const out: number[] = [];
     for (let y = 0; y < height; y++)
         for (let z = 0; z < nz; z++)
