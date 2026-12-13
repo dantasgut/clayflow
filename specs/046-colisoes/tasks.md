@@ -404,7 +404,8 @@ teto.
 - [x] T090 Os portões: `npm run lint`, `npm run format:check`, `npm run check:circular`, `npm run check:dead`,
       `npx tsc --noEmit`, `npm run test:coverage`, `npm run doc:coverage`, `npm run build:lib`
 - [x] T091 [GPU] A bateria dos smokes de física, um por vez
-- [ ] T092 Ponto de controle final; confirmar com o usuário antes do pedido de integração
+- [x] T092 Ponto de controle final; confirmar com o usuário antes do pedido de integração — confirmado
+      ("Abrir agora", 2026-12-13); pedido #66
 
 ---
 

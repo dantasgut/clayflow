@@ -544,3 +544,7 @@ em 1,37 ms, a construção do campo em 7,7 ms (8,1 na partida; teto 8,5), e o ca
 cobertura da documentação, a biblioteca — todos passam.
 
 **Próximo (T092)**: confirmar com o usuário o pedido de integração.
+
+## 2026-12-13 — Pedido de integração
+
+Confirmado pelo usuário ("Abrir agora"); pedido #66 para o `develop`, com as tarefas abertas da 045 e da 047.
