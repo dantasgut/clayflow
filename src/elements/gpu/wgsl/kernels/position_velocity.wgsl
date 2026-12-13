@@ -2,8 +2,6 @@
 // deslocamento do substep sobre a duração dele, com o amortecimento do material do corpo (por segundo), e a posição
 // prevista vira a posição. Escrita contra o slot `bodies` e os parâmetros do passo (`position_step`).
 
-const MAX_SPEED: f32 = 30.0;   // m/s — clamp contra explosão de velocidade
-
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn position_velocity_main(
     @builtin(global_invocation_id) gid3: vec3u,
@@ -25,13 +23,18 @@ fn position_velocity_main(
     let damp       = max(0.0, 1.0 - damping * dt);
     var vel        = (particles[i].pred.xyz - particles[i].pos.xyz) * inv_dt * damp;
 
-    // Clamp de velocidade (replica SoftBodyVelocityUpdateStage — evita explosão por colisão profunda)
+    // A maior velocidade declarada no corpo (spec 045, T038; 0 sem limite): a colisão funda não lança a partícula. As
+    // grampeadas aparecem na série de energia do corpo.
+    // `vel.w` marca a partícula grampeada no passo (zerada no primeiro subpasso dele); a energia as conta.
+    let limit = body_records[body_of(particles[i].block)].max_speed;
     let speed2 = dot(vel, vel);
-    if (speed2 > MAX_SPEED * MAX_SPEED) {
-        vel = vel * (MAX_SPEED / sqrt(speed2));
+    var clamped = select(particles[i].vel.w, 0.0, position_step.iteration % position_step.substeps == 0u);
+    if (limit > 0.0 && speed2 > limit * limit) {
+        vel = vel * (limit / sqrt(speed2));
+        clamped = 1.0;
     }
 
     // Commit: posição prevista torna-se posição atual (replica SoftBodyPositionCommitStage)
-    particles[i].vel = vec4f(vel, particles[i].vel.w);
+    particles[i].vel = vec4f(vel, clamped);
     particles[i].pos = vec4f(particles[i].pred.xyz, particles[i].pos.w);  // preserva invMass em w
 }

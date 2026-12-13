@@ -16,6 +16,8 @@
 //     que a GPU tira das fatias anteriores do canal, valem E·(f^(−2·substeps) − 1)/dt e E·(f^(−14·substeps) − 1) — a
 //     solução analítica da lei discreta; antes de a série ter as fatias, zero; quadros sem passo de física não giram o
 //     anel. No XPBD sem restrições na cena roda a fonte sem arestas;
+//   - clamp (spec 045, T038): partículas de XPBD lançadas a 50 m/s: com o limite padrão do corpo (30 m/s) a fatia do
+//     passo conta as oito grampeadas e a velocidade fica no limite; sem limite, seguem a 50 m/s e a contagem é zero;
 //   - pinned (spec 034, T061b): o pano do `softSurface` preso pelos dois cantos de cima, 5 s sob a gravidade: a energia
 //     mecânica não sobe (a alta acima da inicial ≤ 1 % da queda, a subida entre amostras de 10 quadros ≤ 1 % da inicial);
 //   - cost: com profiling por passe, a mediana de 80 quadros do tempo de GPU das duas passadas com 65 536 partículas
@@ -613,6 +615,51 @@ async function caseMixed(): Promise<void> {
  * Amortecimento: corpo de partículas soltas (4 × 4 × 4, 1 cm) perto da origem, sem gravidade, em translação uniforme.
  * `factor` é o fator por substep; `extraU` o erro relativo do fator e da conta da velocidade além de (pred − pos).
  */
+/**
+ * clamp (spec 045, T038): oito partículas soltas de XPBD lançadas a 50 m/s sem gravidade. Com o limite padrão
+ * (`SoftBody.DEFAULT_MAX_SPEED`, 30 m/s), saem grampeadas — a velocidade lida no limite (menos o amortecimento dos
+ * subpassos seguintes) e as oito na fatia do passo (`clamped`); sem limite (`maxSpeed: Infinity`), seguem a 50 m/s e a
+ * série conta zero.
+ */
+async function caseClamp(): Promise<void> {
+    for (const limited of [true, false]) {
+        const app = await open();
+        app.world.insert(new EnergyMeter());
+        app.world.insert(new GravityField({ acceleration: [0, 0, 0, 0] }));
+        const p0 = block(8, 0.05, [0, 0, 0], 2);
+        const body = new SoftBody({
+            algorithm: 'XPBD',
+            position: p0.flat(),
+            mass: 0.1,
+            ...(limited ? {} : { maxSpeed: Infinity }),
+        });
+        (body.data.body as { vel: number[] }).vel = p0.flatMap(() => [50, 0, 0, 0]);
+        app.world.insert(body);
+        await app.whenReady();
+        // A série é por passo: o grampo acontece no primeiro (a partícula chega a 50 m/s), lido na fatia dele.
+        app.step(DT);
+        const read = (await app.resources.read(body, 'energy')) as Record<string, number>;
+        const nodes = new Float32Array(
+            (await readAll(app, [app.resources.poolBufferSpec('XPBDSoftSchema')!]))[0]!,
+        );
+        const off = XPBDSoftSchema.offsetOf('vel') / 4;
+        const speed = Math.hypot(nodes[off]!, nodes[off + 1]!, nodes[off + 2]!);
+        const want = limited ? SoftBody.DEFAULT_MAX_SPEED : 50;
+        log(
+            `clamp ${limited ? 'com o limite' : 'sem limite'}: ${speed.toFixed(3)} m/s, ${read.clamped} partículas no limite na série`,
+        );
+        check(
+            Math.abs(speed - want) < 0.01 * want,
+            `clamp: a velocidade ${speed} (esperada ${want})`,
+        );
+        check(
+            read.clamped === (limited ? 8 : 0),
+            `clamp: ${read.clamped} na série (esperadas ${limited ? 8 : 0})`,
+        );
+        app.dispose();
+    }
+}
+
 async function caseDamping(
     name: string,
     algorithm: 'XPBD' | 'FEM',
@@ -846,6 +893,7 @@ async function main(): Promise<void> {
         fem: caseFem,
         mpm: caseMpm,
         mixed: caseMixed,
+        clamp: caseClamp,
         'xpbd-damping': () =>
             caseDamping(
                 'xpbd-damping',

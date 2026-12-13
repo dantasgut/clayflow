@@ -21,6 +21,8 @@ export interface BodyRecordData {
     material: (number | { readonly body: MechanicalMaterial; readonly index: number })[];
     flags: number[];
     rest_time: number[];
+    /** A maior velocidade de uma partícula (m/s; 0 sem limite). */
+    max_speed: number[];
 }
 
 /** Dado de um `ParticleBody`: as partículas por campo (descritor `body`, uma faixa de `count` slots). */
@@ -91,9 +93,10 @@ export abstract class ParticleBody<
 
     /**
      * O dado do corpo a partir das partículas por campo: acrescenta o registro do corpo e, em cada partícula, a
-     * referência a ele (`block.w`, que a C2 troca pelo slot do registro).
+     * referência a ele (`block.w`, que a C2 troca pelo slot do registro), com a maior velocidade das partículas
+     * (`maxSpeed`, m/s; 0 sem limite).
      */
-    protected bodyData(body: ParticleFields): ParticleBodyData {
+    protected bodyData(body: ParticleFields, maxSpeed = 0): ParticleBodyData {
         const material = this.material;
         return {
             // Um índice local só (0: o registro do corpo), para todas as partículas da faixa.
@@ -104,6 +107,7 @@ export abstract class ParticleBody<
                 material: [material === undefined ? NONE.value : { body: material, index: 0 }],
                 flags: [0],
                 rest_time: [0],
+                max_speed: [maxSpeed],
             },
         };
     }

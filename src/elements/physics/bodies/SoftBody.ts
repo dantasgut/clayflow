@@ -76,6 +76,12 @@ export interface SoftBodyDomainOptions {
     /** O material mecânico do corpo (spec 045). Sem ele, o material padrão da cena. */
     readonly material?: MechanicalMaterial;
     /**
+     * A maior velocidade de uma partícula (m/s; spec 045, T038), acima da qual o solver por posição a grampeia; as
+     * grampeadas aparecem na série de energia do corpo (`clamped`). `Infinity`: sem limite. Padrão
+     * `SoftBody.DEFAULT_MAX_SPEED` (30 m/s).
+     */
+    readonly maxSpeed?: number;
+    /**
      * Seleciona o schema e o estágio que simula: XPBD, FEM ou MPM (sólido elástico; massa, volume e rigidez vêm do
      * `ParticlePhysics` da cena).
      */
@@ -152,6 +158,12 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
      * tamanho dos elementos em volta dele (`SOLID_CONTACT_FRACTION`), para que as esferas dos nós fechem o volume.
      */
     static readonly CONTACT_RADIUS = 0.05;
+
+    /**
+     * A maior velocidade padrão de uma partícula de corpo mole (m/s; spec 045, T038): acima dela o solver por posição a
+     * grampeia — a colisão funda que a lançaria. Declarável por corpo (`maxSpeed`).
+     */
+    static readonly DEFAULT_MAX_SPEED = 30;
     /**
      * A fração da maior aresta dos tetraedros de um nó que é o raio de contato dele contra as partículas de outros
      * solvers (P7): com 0,4, as esferas dos nós de uma malha regular cobrem o interior e as faces dos elementos — o
@@ -181,7 +193,10 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             super('SoftBody', options.schema, options.count, options.material);
             this.edgeCount = 0;
             this.algorithm = algorithmOf(options.schema);
-            this.data = { ...this.bodyData({ ...options.data }), ...this.rangeData() };
+            this.data = {
+                ...this.bodyData({ ...options.data }, SoftBody.DEFAULT_MAX_SPEED),
+                ...this.rangeData(),
+            };
             return;
         }
         const schema = SOFT_SCHEMAS[options.algorithm] as StructSchema | undefined;
@@ -280,7 +295,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.faceEdges = edgeRange(triangles, options.position);
         }
         this.data = {
-            ...this.bodyData(body),
+            ...this.bodyData(body, softMaxSpeed(options.maxSpeed)),
             ...(fields === undefined ? {} : { edges: fields }),
             ...(faces === undefined ? {} : { faces }),
             ...(elements === undefined
@@ -820,4 +835,11 @@ function contactRadii(
         }
     }
     return (i) => Math.max(SoftBody.CONTACT_RADIUS, SoftBody.SOLID_CONTACT_FRACTION * longest[i]!);
+}
+
+/** A maior velocidade declarada no registro (0: sem limite). */
+function softMaxSpeed(maxSpeed: number | undefined): number {
+    const v = maxSpeed ?? SoftBody.DEFAULT_MAX_SPEED;
+    if (!(v > 0)) throw new RangeError(`SoftBody: maxSpeed ${v} ≤ 0.`);
+    return Number.isFinite(v) ? v : 0;
 }

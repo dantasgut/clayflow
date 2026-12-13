@@ -18,7 +18,11 @@ export const BodyRecordSchema = new StructSchema('BodyRecord', {
     flags: FieldType.u32,
     /** Tempo seguido em repouso (s). */
     rest_time: FieldType.f32,
-    _pad0: FieldType.u32,
+    /**
+     * A maior velocidade de uma partícula do corpo (m/s; spec 045, T038): os solvers por posição grampeiam acima dela
+     * (a colisão funda que lançaria a partícula); 0 sem limite. As grampeadas aparecem na série de energia (`clamped`).
+     */
+    max_speed: FieldType.f32,
     _pad1: FieldType.u32,
     _pad2: FieldType.u32,
 });

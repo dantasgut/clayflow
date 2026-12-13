@@ -3,7 +3,8 @@ import { StructSchema } from '../../../../scene/descriptors/StructSchema';
 
 /**
  * Schema do SoftBody integrado pelo XPBDFlow soft (3 vec4f = 48B).
- * Fonte única do struct WGSL `Particle` (gerado deste schema pela montagem dos shaders) (pos.w=invMass; pred/vel reservados).
+ * Fonte única do struct WGSL `Particle` (gerado deste schema pela montagem dos shaders): pos.w = o inverso da massa;
+ * vel.w = a marca da partícula grampeada no limite de velocidade do corpo no passo (spec 045, T038).
  */
 export const XPBDSoftSchema = new StructSchema(
     'XPBDSoftSchema',

@@ -217,6 +217,8 @@ describe('o registro do corpo e o índice dele em cada partícula (spec 045, R2)
                 material: [NONE.value],
                 flags: [0],
                 rest_time: [0],
+                // O limite de velocidade dos corpos moles (spec 045, T038); 0 (sem limite) nos outros.
+                max_speed: [body instanceof SoftBody ? SoftBody.DEFAULT_MAX_SPEED : 0],
             });
         }
         expect(BodyRecordSchema.stride).toBe(32);
@@ -370,5 +372,17 @@ describe('o corpo mole com material mecânico (spec 045, T013)', () => {
                     ?.compliance,
             ),
         ).toEqual([0, 0]);
+    });
+});
+
+describe('SoftBody — o limite de velocidade declarado (spec 045, T038)', () => {
+    it('padrão 30 m/s no registro; Infinity sem limite (0); ≤ 0 é erro', () => {
+        const record = (o: { maxSpeed?: number }) =>
+            new SoftBody({ algorithm: 'XPBD', position: [0, 0, 0], mass: 1, ...o }).data.record!
+                .max_speed[0];
+        expect(record({})).toBe(SoftBody.DEFAULT_MAX_SPEED);
+        expect(record({ maxSpeed: 12 })).toBe(12);
+        expect(record({ maxSpeed: Infinity })).toBe(0);
+        expect(() => record({ maxSpeed: 0 })).toThrow(RangeError);
     });
 });

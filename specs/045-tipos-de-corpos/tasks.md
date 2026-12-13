@@ -212,20 +212,22 @@ restituição combinados).
       domínio (metade do espaçamento), não do material
 - [x] T037 [P] [US2] MPM (depende da 046 fase D): restituição e atrito do material em `mpm_grid_update.wgsl` e
       `mpm_particle_collision.wgsl`
-- [ ] T038 [US3] O grampo de velocidade do XPBD (`MAX_SPEED` 30 m/s no módulo de velocidade) vira limite declarado
+- [x] T038 [US3] O grampo de velocidade do XPBD (`MAX_SPEED` 30 m/s no módulo de velocidade) vira limite declarado
       no corpo, com contador de partículas grampeadas somado na GPU e publicado com a série de energia (canal
-      temporal); sem leitura por quadro na CPU
+      temporal); sem leitura por quadro na CPU — o limite no registro do corpo (`max_speed`, opção `maxSpeed`, padrão
+      30 m/s; `Infinity` sem limite); a partícula grampeada fica marcada no passo (`vel.w`) e a passada da energia a
+      conta na fatia do corpo (`clamped`); caso `clamp` no `softEnergy`
 - [x] T039 [US2] A referência analítica do quique em `src/elements/physics/reference/bounce.ts` com o teste em
       `src/elements/physics/reference/__tests__/bounce.test.ts`; o caso `quique` no `src/__smokes__/materials2.ts`
       (rígido, mole e partícula; borracha e aço com alturas diferentes); o limiar por tipo publicado no smoke —
       a referência com o amortecimento linear do material (forma fechada do arrasto); no smoke, a esfera ±5 %, a
       partícula ±5 %, o cubo mole ±10 %: medidos 61,1/62,8/62,9 cm (borracha, ref. 62,3) e 23,9/24,5/24,8 (aço, ref.
       24,4)
-- [ ] T040 Testes de unidade do que mudou: `npm run test -- src/elements/physics`
-- [ ] T041 [GPU] Smokes dos casos que mudaram: `materials2` (`quique`), `rigidContacts`, `contactSet`,
+- [x] T040 Testes de unidade do que mudou: `npm run test -- src/elements/physics`
+- [x] T041 [GPU] Smokes dos casos que mudaram: `materials2` (`quique`), `rigidContacts`, `contactSet`,
       `trajectories`; referência regravada só com a diferença explicada (o amortecimento único muda a trajetória do
       rígido)
-- [ ] T042 Ponto de controle da fase C em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+- [x] T042 Ponto de controle da fase C em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
 ---
 

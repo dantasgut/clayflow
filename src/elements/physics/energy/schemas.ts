@@ -77,7 +77,8 @@ export const SoftBodyPartialSchema = new StructSchema('SoftBodyPartial', {
     kinetic: FieldType.f32,
     potential: FieldType.f32,
     elastic: FieldType.f32,
-    _pad0: FieldType.f32,
+    /** As partículas do bloco no limite de velocidade do corpo (spec 045, T038). */
+    clamped: FieldType.f32,
 });
 
 /**
@@ -92,7 +93,11 @@ export const SoftBodyEnergySchema = new StructSchema('SoftBodyEnergy', {
     elastic: FieldType.f32,
     power: FieldType.f32,
     window: FieldType.f32,
-    _pad0: FieldType.f32,
+    /**
+     * As partículas do corpo no limite de velocidade dele no passo (spec 045, T038; `SoftBody.maxSpeed`): as que o
+     * solver grampeou — o aviso de colisão funda ou de corpo rápido demais para o passo.
+     */
+    clamped: FieldType.f32,
     _pad1: FieldType.f32,
     _pad2: FieldType.f32,
 });

@@ -4,7 +4,7 @@
 // corpo) e o volume de repouso (`soft_energy_params.material.y`).
 // Requer: WORKGROUP_SIZE, SOFT_ENERGY_CHUNK, linalg, soft_energy_params, soft_mpm_particles, mpm_materials.
 
-fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> vec3f {
+fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> vec4f {
     // O volume de repouso (s³) é o mesmo em todo material; a massa e μ, λ são do material do corpo (spec 045).
     let volume = soft_energy_params.material.y;
     var kinetic = 0.0;
@@ -24,5 +24,5 @@ fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> vec3f {
         let log_j = log(max(mat3_det(f), 1e-6));
         elastic += volume * (0.5 * mu * (trace - 3.0) - mu * log_j + 0.5 * lambda * log_j * log_j);
     }
-    return vec3f(kinetic, potential, elastic);
+    return vec4f(kinetic, potential, elastic, 0.0);
 }

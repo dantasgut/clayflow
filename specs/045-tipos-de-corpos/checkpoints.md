@@ -359,3 +359,18 @@ MPM vem da elasticidade do material.
 
 **Regravado**: `trajectories` (só a cena do MPM sólido: desvio de 6,3 cm, igual a 30, 60 e 144 Hz) e a imagem
 `particles` do MPM sólido — o cubo de neve pousa reto; antes as colunas inclinavam, a base escorregando no chão.
+
+## 2026-12-13 — Fase C fechada (T038, T040–T042)
+
+**T038**: o teto de velocidade dos solvers por posição (30 m/s fixo no programa) virou o limite do corpo, no registro
+dele (`max_speed`; opção `maxSpeed` do corpo mole, padrão 30 m/s, `Infinity` sem limite). A partícula grampeada fica
+marcada no passo (o quarto componente da velocidade, zerado no primeiro subpasso) e a passada da energia a conta na
+fatia do corpo (`clamped`) — nada lido na CPU por quadro. A primeira versão contava quem estava no limite no fim do
+passo e perdia o grampo (o amortecimento dos subpassos seguintes deixa a partícula logo abaixo dele). Caso `clamp` no
+`softEnergy`: com o limite, 29,98 m/s e as 8 partículas na fatia do passo; sem limite, 49,96 m/s e zero.
+
+**Conferido**: testes de unidade (2 786); smokes `materials2` (`quique`), `rigidContacts`, `contactSet`,
+`trajectories`, `stacking`, `joints`, `coupling`, `fluidBehavior`, `softEnergy`, `softSurface`, `fastBodies`,
+`shaderLibrary` passam.
+
+**Próximo**: a fase D (sono, cinemático, estático e energia para todo corpo, T043 em diante).
