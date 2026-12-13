@@ -3,7 +3,8 @@
 // ordem fixa tem resultado determinístico. Uma invocação por célula, inserção no próprio segmento.
 //
 // Orçamento: a inserção cobre os `GRID_SORT_MAX` primeiros itens da célula; o que passa disso fica na ordem de chegada,
-// depois dos ordenados (a célula com milhares de itens é domínio degenerado, e a inserção é quadrática num thread).
+// depois dos ordenados (a célula com milhares de itens é domínio degenerado, e a inserção é quadrática num thread). A
+// maior célula acima do teto vai para o contador de estouro (`grid_overflow.sort_peak`), que o estágio lê e avisa.
 
 const GRID_SORT_MAX: u32 = 1024u;
 
@@ -15,7 +16,9 @@ fn grid_sort_main(
     let cell = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (cell >= grid_sort_cells()) { return; }
     let start = cell_start[cell];
-    let count = min(cell_count_buf[cell], GRID_SORT_MAX);
+    let full = cell_count_buf[cell];
+    if (full > GRID_SORT_MAX) { atomicMax(&grid_overflow.sort_peak, full); }
+    let count = min(full, GRID_SORT_MAX);
     for (var a = 1u; a < count; a++) {
         let value = cell_items[start + a];
         var b = a;

@@ -120,8 +120,12 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
                 run: (_e, c) => {
                     this.prepareSolve(c);
                     this.paramsDirty = true;
+                    this.selfContact.grid.watchOverflow(c);
                 },
             },
+            // O contador de estouro da grade do autocontato (spec 046, R15).
+            timerElapsed: { run: (_e, c) => this.selfContact.grid.readOverflow(c) },
+            readDelivered: { run: (e, c) => void this.selfContact.grid.overflowDelivered(e, c) },
             slotChanged: {
                 to: 'running',
                 run: (_e, c) => {

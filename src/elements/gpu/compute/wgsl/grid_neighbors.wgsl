@@ -2,7 +2,8 @@
 // de uma célula). Posições na ordem de `sorted_particles` (escritas por `grid_gather`): leitura contígua dos candidatos.
 //
 // Orçamento: cada partícula examina até `GRID_NEIGHBOR_CANDIDATES` candidatos no total; a vizinhança mais cheia que
-// isso (fluido muito comprimido) fica com os primeiros na ordem fixa das células.
+// isso (fluido muito comprimido) fica com os primeiros na ordem fixa das células, e o corte vai para o contador de
+// estouro (`grid_overflow.neighbor_cut`), que o estágio lê e avisa.
 
 const GRID_NEIGHBOR_CANDIDATES: u32 = 4096u;
 
@@ -74,7 +75,10 @@ fn grid_neighbors_main(
                 let start = cell_start[a];
                 let end = cell_start[a + n - 1u] + cell_count_buf[a + n - 1u];
                 for (var k: u32 = start; k < end; k++) {
-                    if (scanned >= GRID_NEIGHBOR_CANDIDATES) { break; }
+                    if (scanned >= GRID_NEIGHBOR_CANDIDATES) {
+                        atomicMax(&grid_overflow.neighbor_cut, 1u);
+                        break;
+                    }
                     scanned++;
                     let j = sorted_particles[k];
                     if (j == i) { continue; }

@@ -17,6 +17,15 @@ export const ScanLevelSchema = new StructSchema(
     { addressSpace: 'uniform' },
 );
 
+/**
+ * O estouro dos tetos da grade de pontos (spec 046, R15): a maior célula acima de `GRID_SORT_MAX` que a ordenação
+ * encontrou (0: nenhuma) e se alguma partícula parou a busca de vizinhos em `GRID_NEIGHBOR_CANDIDATES` (1).
+ */
+export const GridOverflowSchema = new StructSchema('GridOverflow', {
+    sort_peak: FieldType.atomicU32,
+    neighbor_cut: FieldType.atomicU32,
+});
+
 /** Contador de alocação atômica (`atomic_alloc`): posições concedidas e pedidos recusados por falta de espaço. */
 export const AtomicAllocCounterSchema = new StructSchema('AtomicAllocCounter', {
     count: FieldType.atomicU32,

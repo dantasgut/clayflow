@@ -7,6 +7,7 @@ import gridNeighborsSource from '../compute/wgsl/grid_neighbors.wgsl?raw';
 import gridTableCellSource from '../compute/wgsl/grid_table_cell.wgsl?raw';
 import { NsSimParamsSchema } from '../../gpu/schemas';
 import { gridKernels, hashGridResources, poolLive } from '../compute/shaders';
+import { GridOverflowSchema } from '../compute/schemas';
 
 // A grade de pontos por tabela periódica e as etapas da lista de vizinhos (spec 046, R5): a contagem, o espalhamento e
 // a ordenação são os kernels genéricos da grade (`gridKernels`) com a função de célula da tabela; aqui ficam essa
@@ -49,6 +50,8 @@ export const neighborResources = Object.freeze({
     neighborCount: stage('neighbor_count', 'read_write', u32s),
     order: stage('ns_order', 'read_write', u32s),
     orderRead: stage('ns_order', 'read', u32s),
+    /** O estouro dos tetos (o mesmo recurso da ordenação). */
+    overflow: hashGridResources.overflow,
 });
 const R = neighborResources;
 
@@ -105,6 +108,7 @@ export const gridNeighbors = wgslModule({
         R.live,
         R.sortedPositionsRead,
         R.orderRead,
+        R.overflow,
     ],
-    structs: [NsSimParamsSchema],
+    structs: [NsSimParamsSchema, GridOverflowSchema],
 });

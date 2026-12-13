@@ -10,7 +10,11 @@ import { RayQuery } from '../queries/RayQuery';
 describe('RayQuery (P9)', () => {
     it('guarda a origem com o alcance e a direção unitária com o raio da esfera lançada', () => {
         const q = new RayQuery({ origin: [1, 2, 3], direction: [0, -4, 0] });
-        expect(q.data).toEqual({ origin: [1, 2, 3, 100], direction: [0, -1, 0, 0] });
+        expect(q.data).toEqual({
+            origin: [1, 2, 3, 100],
+            direction: [0, -1, 0, 0],
+            mask: 0xffffffff,
+        });
         const cast = new RayQuery({
             origin: [0, 0, 0],
             direction: [3, 0, 4],
@@ -30,11 +34,27 @@ describe('RayQuery (P9)', () => {
         });
         q.origin = [4, 5, 6];
         q.direction = [0, 0, -2];
-        expect(q.data).toEqual({ origin: [4, 5, 6, 7], direction: [0, 0, -1, 0.1] });
+        expect(q.data).toEqual({
+            origin: [4, 5, 6, 7],
+            direction: [0, 0, -1, 0.1],
+            mask: 0xffffffff,
+        });
         expect([q.origin, q.direction]).toEqual([
             [4, 5, 6],
             [0, 0, -1],
         ]);
+    });
+
+    it('a máscara diz as camadas dos colisores que a consulta vê (spec 046, R16)', () => {
+        const q = new RayQuery({ origin: [0, 0, 0], direction: [1, 0, 0], mask: 0b101 });
+        expect(q.mask).toBe(0b101);
+        q.mask = 2;
+        expect(q.data.mask).toBe(2);
+        expect(() => new RayQuery({ origin: [0, 0, 0], direction: [1, 0, 0], mask: -1 })).toThrow(
+            RangeError,
+        );
+        expect(() => (q.mask = 2 ** 32)).toThrow(RangeError);
+        expect([...RayQuery.schema.fields.keys()]).toContain('mask');
     });
 
     it('valida a direção, o alcance e o raio', () => {

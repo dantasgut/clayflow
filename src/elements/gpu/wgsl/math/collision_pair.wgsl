@@ -150,10 +150,7 @@ fn collision_pair_try(x: u32, y: u32) {
     if (owner != NONE && owner == other) { return; }
     // Nem as de corpos ligados por junta.
     if (owner != NONE && other != NONE && collision_pair_exempt_has(owner, other)) { return; }
-    if ((collision_shape_word(lo, COLLISION_WORD_LAYER) & collision_shape_word(hi, COLLISION_WORD_MASK)) == 0u
-        || (collision_shape_word(hi, COLLISION_WORD_LAYER) & collision_shape_word(lo, COLLISION_WORD_MASK)) == 0u) {
-        return;
-    }
+    if (!collision_pair_admits(lo, hi)) { return; }
     if (!collision_pair_touch(lo, collision_pair_margin_of(lo) + collision_pair_margin_of(hi), hi)) { return; }
     // A é de um corpo que se move; com os dois se movendo, a de menor índice.
     if (body_lo != NONE) {
@@ -161,6 +158,13 @@ fn collision_pair_try(x: u32, y: u32) {
     } else {
         collision_pair_emit(hi, lo);
     }
+}
+
+// As formas `x` e `y` colidem pelo filtro (spec 046, R16): a camada de cada uma cruza a máscara da outra. A fase larga
+// e as fases estreitas que não passam por ela (o plano, a superfície, a malha) usam o mesmo.
+fn collision_pair_admits(x: u32, y: u32) -> bool {
+    return (collision_shape_word(x, COLLISION_WORD_LAYER) & collision_shape_word(y, COLLISION_WORD_MASK)) != 0u
+        && (collision_shape_word(y, COLLISION_WORD_LAYER) & collision_shape_word(x, COLLISION_WORD_MASK)) != 0u;
 }
 
 // Os corpos `x` e `y` estão na tabela dos pares que não colidem (os ligados por junta)?

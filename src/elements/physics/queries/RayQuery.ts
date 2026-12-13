@@ -18,6 +18,11 @@ export interface RayQueryOptions {
     readonly maxDistance?: number;
     /** O raio da esfera lançada (m): 0 (padrão) é um raio; maior que zero, a consulta de forma (uma esfera varrida). */
     readonly radius?: number;
+    /**
+     * As camadas dos colisores que a consulta vê (bits; spec 046, R16): um colisor conta quando a camada dele cruza a
+     * máscara. Padrão: todas.
+     */
+    readonly mask?: number;
 }
 
 /** Dado de uma `RayQuery` (layout de `RayQuery.schema`). */
@@ -26,6 +31,8 @@ export interface RayQueryData {
     origin: number[];
     /** A direção unitária (`xyz`) e o raio da esfera lançada (`w`). */
     direction: number[];
+    /** As camadas dos colisores que a consulta vê (bits). */
+    mask: number;
 }
 
 /** O que a consulta acertou, como `app.resources.read(query, 'hit')` devolve. */
@@ -59,6 +66,7 @@ export class RayQuery extends Entity<RayQueryData> implements Resource {
             direction: FieldType.vec4f,
             // A origem em duas partes (spec 044): o bloco, dividido no empacotamento.
             block: FieldType.vec4i,
+            mask: FieldType.u32,
         },
         { blocks: { origin: 'block' } },
     );
@@ -77,9 +85,13 @@ export class RayQuery extends Entity<RayQueryData> implements Resource {
         const radius = options.radius ?? 0;
         if (!(reach > 0)) throw new RangeError(`RayQuery: maxDistance ${reach} ≤ 0.`);
         if (!(radius >= 0)) throw new RangeError(`RayQuery: radius ${radius} < 0.`);
+        const mask = options.mask ?? 0xffffffff;
+        if (!Number.isInteger(mask) || mask < 0 || mask > 0xffffffff)
+            throw new RangeError(`RayQuery: mask ${mask} fora de [0, 2³² − 1].`);
         this.data = {
             origin: [...options.origin, reach],
             direction: [...unit(options.direction), radius],
+            mask,
         };
     }
 
@@ -91,6 +103,17 @@ export class RayQuery extends Entity<RayQueryData> implements Resource {
 
     set origin(value: Vec3) {
         this.data.origin = [...value, this.data.origin[3]!];
+    }
+
+    /** As camadas dos colisores que a consulta vê (bits). */
+    get mask(): number {
+        return this.data.mask;
+    }
+
+    set mask(value: number) {
+        if (!Number.isInteger(value) || value < 0 || value > 0xffffffff)
+            throw new RangeError(`RayQuery: mask ${value} fora de [0, 2³² − 1].`);
+        this.data.mask = value;
     }
 
     /** A direção, unitária. */

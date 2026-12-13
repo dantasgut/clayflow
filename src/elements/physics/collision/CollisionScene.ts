@@ -12,6 +12,7 @@ import { MAX_SURFACE_COLLIDERS as MAX_SURFACE_COLLIDERS_CONSTANT } from '../../g
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { BoxCollider } from '../colliders/BoxCollider';
+import { Collider } from '../colliders/Collider';
 import { CapsuleCollider } from '../colliders/CapsuleCollider';
 import { CompoundCollider, type CompoundShape } from '../colliders/CompoundCollider';
 import { ConeCollider } from '../colliders/ConeCollider';
@@ -92,12 +93,17 @@ export const COLLISION_POOL_SCHEMAS: readonly StructSchema[] = [
 
 /** Palavras de uma forma sem pool de tipo (`CollisionExtraShape`). */
 const EXTRA_WORDS = CollisionExtraShapeSchema.stride / 4;
+/** Palavras por forma no mapa dos pools de tipo: o dono, a superfície física, a camada e a máscara. */
+const META_WORDS = 4;
 
 /** Uma forma sem pool de tipo com o dono e a superfície física dela. */
 interface ExtraShape {
     readonly shape: CompoundShape;
     readonly owner: number;
     readonly surface: number;
+    /** A camada e a máscara do colisor de que a forma vem. */
+    readonly layer: number;
+    readonly mask: number;
 }
 
 /** Menor capacidade (palavras) de um mapa. */
@@ -280,7 +286,7 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         this.hullArenaWords = Math.max(this.hullArenaWords, arena);
         this.metaWords = Math.max(
             this.metaWords,
-            2 * COLLIDER_POOLS.reduce((total, schema) => total + n(schema.name), 0),
+            META_WORDS * COLLIDER_POOLS.reduce((total, schema) => total + n(schema.name), 0),
         );
         const shapes =
             n(PlaneCollider.schema.name)
@@ -329,9 +335,10 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
     }
 
     /**
-     * O dono e a superfície física de cada forma dos pools de tipo, na ordem deles (duas palavras por forma). A
-     * superfície física (spec 034): a posição da entidade entre as que têm `SurfacePhysics` + 1 (a ordem da consulta,
-     * a mesma de `surfacePhysics()`), 0 sem ela ou além de `SurfacePhysics.MAX`.
+     * O dono, a superfície física, a camada e a máscara de cada forma dos pools de tipo, na ordem deles (`META_WORDS`
+     * palavras por forma). A superfície física (spec 034): a posição da entidade entre as que têm `SurfacePhysics` + 1 (a
+     * ordem da consulta, a mesma de `surfacePhysics()`), 0 sem ela ou além de `SurfacePhysics.MAX`. A camada e a
+     * máscara (spec 046, R16): as do colisor.
      */
     private rebuildMeta(world: World, resources: ResourceDirectory): void {
         const surfaces = world.queryBySchemaName(SurfacePhysics.schema.name);
@@ -343,15 +350,30 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
             const owners = this.ownerValues.get(key);
             for (let slot = 0; slot < count; slot++) {
                 const owner = owners?.[slot] ?? NO_OWNER;
-                all[2 * (base + slot)] = owner;
+                all[META_WORDS * (base + slot)] = owner;
+                all[META_WORDS * (base + slot) + 2] = 1;
+                all[META_WORDS * (base + slot) + 3] = 0xffffffff;
                 owned ||= owner !== NO_OWNER;
             }
             for (const id of world.queryBySchemaName(key)) {
                 const slot = resources.poolSlotOf(key, id);
+                if (slot === undefined || slot >= count) continue;
+                const at = META_WORDS * (base + slot);
                 const k = surfaces.indexOf(id);
-                if (slot === undefined || slot >= count || k < 0 || k >= SurfacePhysics.MAX)
-                    continue;
-                all[2 * (base + slot) + 1] = k + 1;
+                if (k >= 0 && k < SurfacePhysics.MAX) all[at + 1] = k + 1;
+                // O colisor do pool: o da classe cujo esquema é o do pool.
+                const collider = world
+                    .resourcesOf(id)
+                    .find(
+                        (r): r is Collider<object> =>
+                            r instanceof Collider
+                            && (r.constructor as { schema?: { name: string } }).schema?.name
+                                === key,
+                    );
+                if (collider !== undefined) {
+                    all[at + 2] = collider.layer;
+                    all[at + 3] = collider.mask;
+                }
             }
             base += count;
         }
@@ -366,36 +388,42 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         const of = (
             id: Parameters<World['resourcesOf']>[0],
             shapes: readonly CompoundShape[],
+            from: { readonly layer: number; readonly mask: number },
         ): void => {
             const owner = resources.poolSlotOf(BODIES_POOL, id) ?? NO_OWNER;
             const k = surfaces.indexOf(id);
             const surface = k >= 0 && k < SurfacePhysics.MAX ? k + 1 : 0;
-            for (const shape of shapes) out.push({ shape, owner, surface });
+            for (const shape of shapes)
+                out.push({ shape, owner, surface, layer: from.layer, mask: from.mask });
         };
         for (const id of world.queryBySchemaName(ConvexCollider.schema.name))
             for (const r of world.resourcesOf(id))
                 if (r instanceof ConvexCollider)
-                    of(id, [
-                        {
-                            kind: 'convex',
-                            dims: r.data.dims,
-                            center: [
-                                r.data.center[0] ?? 0,
-                                r.data.center[1] ?? 0,
-                                r.data.center[2] ?? 0,
-                            ],
-                            rotation: r.data.rotation as unknown as [
-                                number,
-                                number,
-                                number,
-                                number,
-                            ],
-                            hull: r.hull,
-                        },
-                    ]);
+                    of(
+                        id,
+                        [
+                            {
+                                kind: 'convex',
+                                dims: r.data.dims,
+                                center: [
+                                    r.data.center[0] ?? 0,
+                                    r.data.center[1] ?? 0,
+                                    r.data.center[2] ?? 0,
+                                ],
+                                rotation: r.data.rotation as unknown as [
+                                    number,
+                                    number,
+                                    number,
+                                    number,
+                                ],
+                                hull: r.hull,
+                            },
+                        ],
+                        r,
+                    );
         for (const id of world.queryBySchemaName(CompoundCollider.schema.name))
             for (const r of world.resourcesOf(id))
-                if (r instanceof CompoundCollider) of(id, r.shapes);
+                if (r instanceof CompoundCollider) of(id, r.shapes, r);
         return out;
     }
 
@@ -409,7 +437,7 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
         const arenaU32 = new Uint32Array(arena);
         const arenaF32 = new Float32Array(arena);
         let hullAt = HULL_ARENA_START;
-        extras.forEach(({ shape, owner, surface }, i) => {
+        extras.forEach(({ shape, owner, surface, layer, mask }, i) => {
             const w = i * EXTRA_WORDS;
             f32.set(
                 [shape.dims[0] ?? 0, shape.dims[1] ?? 0, shape.dims[2] ?? 0, shape.dims[3] ?? 0],
@@ -424,7 +452,7 @@ export class CollisionScene extends Entity<CollisionSceneData> implements Resour
                 hull = hullAt;
                 hullAt = packHull(shape.hull, arenaU32, arenaF32, hullAt);
             }
-            u32.set([COLLISION_SHAPE[shape.kind], owner, hull, surface], w + 16);
+            u32.set([COLLISION_SHAPE[shape.kind], owner, hull, surface, layer, mask, 0, 0], w + 16);
         });
         this.data.extra = u32;
         this.data.hulls = arenaU32;

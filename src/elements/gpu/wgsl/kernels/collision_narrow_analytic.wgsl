@@ -181,7 +181,7 @@ fn collision_narrow_plane_main(
     if (planes == 0u || index >= collision_head(COLLISION_HEAD_COUNT) * planes) { return; }
     let ia = index / planes;
     let ib = index % planes;
-    if (collision_pair_body(ia) == NONE) { return; }
+    if (collision_pair_body(ia) == NONE || !collision_pair_admits(ia, ib)) { return; }
     let frame = collider_bodies[collision_shape_owner(ia)].block.xyz;
     let a = collision_world_shape(ia, frame);
     // O plano é uma forma parada sem corpo: a normal e o deslocamento, no referencial do bloco do corpo A.

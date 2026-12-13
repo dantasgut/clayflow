@@ -63,6 +63,12 @@ export type RigidBodyDomainOptions = RigidBodyShape & {
     readonly position?: readonly [number, number, number];
     /** Orientação inicial (quaternion xyzw). Default [0,0,0,1]. */
     readonly rotation?: readonly [number, number, number, number];
+    /**
+     * A camada e a máscara do colisor do corpo (spec 046, R16): dois colisores colidem quando a camada de cada um cruza
+     * a máscara do outro. Padrão: a camada 1 e todas na máscara.
+     */
+    readonly layer?: number;
+    readonly mask?: number;
 };
 
 /**
@@ -344,7 +350,7 @@ export class RigidBody extends PhysicsBody {
         const [px, py, pz] = options.position ?? [0, 0, 0];
         const rot = options.rotation ?? [0, 0, 0, 1];
         this.add(new Transform({ position: [px, py, pz, 1], rotation: [...rot] }));
-        this.add(colliderFor(options));
+        this.add(colliderFor(options).filter(options.layer ?? 1, options.mask ?? 0xffffffff));
     }
 
     /**

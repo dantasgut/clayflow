@@ -81,7 +81,7 @@ fn collision_narrow_sdf_main(
     let body_a = collision_pair_body(ia);
     let body_b = collision_moving_owner(ib);
     if (body_a == NONE && body_b == NONE) { return; }
-    if (collision_shape_word(ia, COLLISION_WORD_TYPE) == COLLISION_SHAPE_PLANE) { return; }
+    if (collision_shape_word(ia, COLLISION_WORD_TYPE) == COLLISION_SHAPE_PLANE || !collision_pair_admits(ia, ib)) { return; }
     let owner_b = collision_shape_owner(ib);
     if (owner_b != NONE && collision_shape_owner(ia) == owner_b) { return; }
     // O referencial e o tempo do passo: os do corpo que se move (a forma, se ela se move).
@@ -302,7 +302,7 @@ fn collision_narrow_mesh_plane_main(@builtin(global_invocation_id) gid3: vec3u, 
     let ia = first_surface + index / planes;
     let ib = index % planes;
     let body = collision_moving_owner(ia);
-    if (body == NONE) { return; }
+    if (body == NONE || !collision_pair_admits(ia, ib)) { return; }
     let field = surface_collider_first(collision_shape_word(ia, COLLISION_WORD_SLOT));
     let mesh = surface_mesh(field);
     if (mesh.count == 0u) { return; }
@@ -440,7 +440,7 @@ fn collision_narrow_mesh_mesh_main(@builtin(global_invocation_id) gid3: vec3u, @
     let body_a = collision_moving_owner(ia);
     let body_b = collision_moving_owner(ib);
     if (body_a == NONE || (body_b != NONE && ib < ia)) { return; }
-    if (collision_shape_owner(ia) == collision_shape_owner(ib)) { return; }
+    if (collision_shape_owner(ia) == collision_shape_owner(ib) || !collision_pair_admits(ia, ib)) { return; }
     collider_time = collider_bodies[body_a].step_shift.w;
     let frame = collider_bodies[body_a].block.xyz;
     let field_a = surface_collider_first(collision_shape_word(ia, COLLISION_WORD_SLOT));

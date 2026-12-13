@@ -151,10 +151,12 @@ describe('CollisionScene', () => {
         expect(words[8]).toBe(0);
     });
 
-    it('o dono e a superfície física de cada forma dos pools, na ordem da tabela (duas palavras por forma)', () => {
+    it('o dono, a superfície física, a camada e a máscara de cada forma dos pools, na ordem da tabela (quatro palavras por forma)', () => {
         const s = setup();
         s.world.insert(new PlaneCollider());
-        s.world.insert(new BoxCollider().add(new SurfacePhysics(SurfacePhysics.CONCRETE)));
+        s.world.insert(
+            new BoxCollider().filter(0b10, 0b01).add(new SurfacePhysics(SurfacePhysics.CONCRETE)),
+        );
         s.world.insert(
             new SphereCollider({ radius: 1 }).add(new SurfacePhysics(SurfacePhysics.GLASS)),
         );
@@ -164,7 +166,26 @@ describe('CollisionScene', () => {
         expect(s.words('counts').slice(0, 8)).toEqual([1, 1, 2, 0, 0, 0, 0, 0]);
         // Plano, caixa, esferas: o plano sem dono nem superfície; a caixa com a 1ª superfície da cena; a esfera solta
         // com a 2ª; a do corpo rígido com o corpo (slot 0) por dono.
-        expect(s.words('meta').slice(0, 8)).toEqual([NO_OWNER, 0, NO_OWNER, 1, NO_OWNER, 2, 0, 0]);
+        // A caixa na camada 2, colidindo só com a 1; os demais com o padrão (a camada 1, todas na máscara).
+        const ALL = 0xffffffff;
+        expect(s.words('meta').slice(0, 16)).toEqual([
+            NO_OWNER,
+            0,
+            1,
+            ALL,
+            NO_OWNER,
+            1,
+            0b10,
+            0b01,
+            NO_OWNER,
+            2,
+            1,
+            ALL,
+            0,
+            0,
+            1,
+            ALL,
+        ]);
         expect(CollisionScene.surfacePhysics(s.world)).toHaveLength(2);
         expect(s.scene.hasOwners).toBe(true);
     });
@@ -174,7 +195,7 @@ describe('CollisionScene', () => {
         const cube: number[] = [];
         for (const x of [-1, 1])
             for (const y of [-1, 1]) for (const z of [-1, 1]) cube.push(x, y, z);
-        s.world.insert(new ConvexCollider({ points: cube, center: [5, 0, 0] }));
+        s.world.insert(new ConvexCollider({ points: cube, center: [5, 0, 0] }).filter(2, 5));
         s.world.insert(
             new RigidBody({ shape: 'sphere', radius: 0.3, mass: 1 }).add(
                 new CompoundCollider([
@@ -199,6 +220,9 @@ describe('CollisionScene', () => {
         expect(extra[17]).toBe(NO_OWNER);
         expect(extra[18]).toBe(HULL_ARENA_START);
         expect([extra[stride + 17], extra[2 * stride + 17]]).toEqual([0, 0]);
+        // A camada e a máscara: as do casco dado; as filhas da composição com o padrão dela.
+        expect([extra[20], extra[21]]).toEqual([2, 5]);
+        expect([extra[stride + 20], extra[stride + 21]]).toEqual([1, 0xffffffff]);
         // O cubo na arena: 8 vértices, 6 faces, 12 arestas.
         expect(s.words('hulls').slice(HULL_ARENA_START, HULL_ARENA_START + 3)).toEqual([8, 6, 12]);
     });
@@ -261,5 +285,23 @@ describe('CollisionScene', () => {
             .filter((b) => b !== undefined);
         s.world.remove(s.scene);
         for (const spec of own) expect(s.core.destroy).toHaveBeenCalledWith(spec);
+    });
+});
+
+describe('Collider — a camada e a máscara (spec 046, R16)', () => {
+    it('padrão: a camada 1 e todas na máscara; `filter` valida inteiros de 32 bits', () => {
+        const c = new BoxCollider();
+        expect([c.layer, c.mask]).toEqual([1, 0xffffffff]);
+        expect(c.filter(4, 6)).toBe(c);
+        expect([c.layer, c.mask]).toEqual([4, 6]);
+        expect(() => new BoxCollider().filter(-1)).toThrow(RangeError);
+        expect(() => new BoxCollider().filter(1, 2 ** 32)).toThrow(RangeError);
+        expect(() => new BoxCollider().filter(0.5)).toThrow(RangeError);
+    });
+
+    it('o corpo rígido passa a camada e a máscara ao colisor dele', () => {
+        const body = new RigidBody({ shape: 'sphere', radius: 0.3, mass: 1, layer: 8, mask: 3 });
+        const collider = body.attached.find((r) => r instanceof SphereCollider)!;
+        expect([collider.layer, collider.mask]).toEqual([8, 3]);
     });
 });

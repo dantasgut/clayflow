@@ -47,7 +47,8 @@ type Pipelines = ReadonlyMap<string, { readonly role: string; readonly ready?: b
  * correções (`soft_self_contact.wgsl`). Os pipelines são preparados só com triângulos na cena.
  */
 export class SoftSelfContact implements WorkPart {
-    private readonly grid: SpatialHashGrid;
+    /** A grade sobre os centros dos triângulos (o estágio lê o contador de estouro dela). */
+    readonly grid: SpatialHashGrid;
     private faceCapacity = 0;
     private particleCapacity = 0;
     private faces = 0;

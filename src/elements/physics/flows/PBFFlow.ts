@@ -260,8 +260,12 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
                     run: (_e, c) => {
                         c.bind(this.neighborSources());
                         this.paramsDirty = true;
+                        this.neighborSearch.watchOverflow(c);
                     },
                 },
+                // O contador de estouro da vizinhança (spec 046, R15).
+                timerElapsed: { run: (_e, c) => this.neighborSearch.readOverflow(c) },
+                readDelivered: { run: (e, c) => void this.neighborSearch.overflowDelivered(e, c) },
                 slotChanged: colliders,
                 poolReallocated: colliders,
                 slotLost: 'ignore',

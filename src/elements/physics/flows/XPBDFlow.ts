@@ -197,7 +197,18 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         };
         this.transitions = {
             '*': {
-                slotsResolved: constraints,
+                slotsResolved: {
+                    to: 'running',
+                    run: (e, c) => {
+                        constraints.run(e, c);
+                        this.selfContact.grid.watchOverflow(c);
+                    },
+                },
+                // O contador de estouro da grade do autocontato (spec 046, R15).
+                timerElapsed: { run: (_e, c) => this.selfContact.grid.readOverflow(c) },
+                readDelivered: {
+                    run: (e, c) => void this.selfContact.grid.overflowDelivered(e, c),
+                },
                 slotChanged: constraints,
                 slotLost: 'ignore',
                 pipelinesCompiled: 'ignore',

@@ -147,7 +147,7 @@ fn rb_toi_plane_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     if (planes == 0u || index >= collision_head(COLLISION_HEAD_COUNT) * planes) { return; }
     let ia = index / planes;
     let ib = index % planes;
-    if (collision_pair_body(ia) == NONE) { return; }
+    if (collision_pair_body(ia) == NONE || !collision_pair_admits(ia, ib)) { return; }
     let frame = collider_bodies[collision_shape_owner(ia)].block.xyz;
     let m = rb_toi_motion(ia, frame);
     if (!rb_toi_fast(ia, m)) { return; }

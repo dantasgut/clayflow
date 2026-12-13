@@ -19,7 +19,9 @@ import {
     tableGridKernels,
 } from '../shaders/neighborSearch';
 import { PrefixSum } from './PrefixSum';
-import { HashGridParamsSchema, hashTableSize, wordBuffer } from './schemas';
+import type { FlowEvent } from '../../../scene/flows/FlowTransitions';
+import type { TransitionContext } from '../../../scene/flows/FlowBinding';
+import { GridOverflowSchema, HashGridParamsSchema, hashTableSize, wordBuffer } from './schemas';
 
 export { hashTableSize };
 import { type gridKernels, hashGridKernels, hashGridResources as G } from './shaders';
@@ -83,8 +85,20 @@ export interface GridCells {
     readonly items?: WgslResource;
 }
 
+/**
+ * Quadros entre as leituras do contador de estouro da grade (spec 046, R15): o aviso é diagnóstico, e a leitura de volta
+ * custa uma cópia pequena por espera.
+ */
+export const GRID_OVERFLOW_CHECK_FRAMES = 300;
+
 /** Teto de vizinhos por partícula (tamanho da região de cada partícula na lista de vizinhos). */
 export const GRID_MAX_NEIGHBORS = 128;
+
+/** Os itens por célula que a ordenação cobre (`GRID_SORT_MAX` em `grid_sort.wgsl`). */
+export const GRID_SORT_MAX = 1024;
+
+/** Os candidatos que cada partícula examina na busca de vizinhos (`GRID_NEIGHBOR_CANDIDATES` em `grid_neighbors.wgsl`). */
+export const GRID_NEIGHBOR_CANDIDATES = 4096;
 
 /**
  * Células por eixo da tabela periódica (spec 034): até 80 — 512 mil células, a grade do domínio padrão de 4 m com o
@@ -163,6 +177,8 @@ export class SpatialHashGrid implements WorkPart {
     }
 
     private readonly disc: string;
+    /** O id do contador de estouro (`GridOverflow`). */
+    private readonly overflowId: string;
     /** A mensagem de gravação sem preparo (montada uma vez). */
     private readonly notPrepared: string;
     /** Os rótulos dos passes e das etapas (montados uma vez). */
@@ -210,6 +226,7 @@ export class SpatialHashGrid implements WorkPart {
         options: SpatialHashGridOptions,
     ) {
         this.disc = options.discriminator;
+        this.overflowId = `${this.disc}:overflow`;
         this.notPrepared = `SpatialHashGrid(${this.disc}): prepareParticles(partículas) antes de gravar.`;
         const label = options.label ?? 'SpatialHashGrid';
         this.names = {
@@ -274,6 +291,13 @@ export class SpatialHashGrid implements WorkPart {
             wordBuffer(`${this.disc}:cursors`, this.table * 4),
             wordBuffer(`${this.disc}:items`, this.capacity * 4),
         ];
+        if (this.sorted)
+            out.push({
+                id: this.overflowId,
+                role: 'storage-rw',
+                schema: GridOverflowSchema,
+                upload: 'never',
+            });
         if (this.neighbors !== undefined) {
             const perParticle = this.capacity * 4;
             out.push(
@@ -284,6 +308,57 @@ export class SpatialHashGrid implements WorkPart {
             );
         }
         return out;
+    }
+
+    /**
+     * A leitura do contador de estouro pela tabela de transições do estágio dono (spec 046, R15), como os outros
+     * contadores do motor: o estágio começa a espera quando os slots resolvem (`watchOverflow`); vencida a espera, pede
+     * a leitura (`readOverflow`); chegada, entrega aqui (`overflowDelivered`), que avisa (uma vez) e pede a espera
+     * seguinte. Só a grade ordenada tem contador.
+     */
+    watchOverflow(c: Pick<TransitionContext, 'timer'>): void {
+        if (this.sorted) c.timer(GRID_OVERFLOW_CHECK_FRAMES);
+    }
+
+    /**
+     * Pede a leitura do contador de estouro (vencida a espera; ver `watchOverflow`); sem a grade dimensionada, a espera
+     * seguinte.
+     */
+    readOverflow(c: Pick<TransitionContext, 'read' | 'timer'>): void {
+        if (!this.sorted) return;
+        if (this.table > 0) c.read(this.ctx.work, this.overflowId);
+        else c.timer(GRID_OVERFLOW_CHECK_FRAMES);
+    }
+
+    /**
+     * A leitura que chegou é a do contador desta grade? Então avisa (uma vez, se passou de um teto), pede a espera
+     * seguinte e devolve `true`.
+     */
+    overflowDelivered(e: FlowEvent, c: Pick<TransitionContext, 'timer'>): boolean {
+        if (e.type !== 'readDelivered' || e.descId !== this.overflowId) return false;
+        if (e.record !== undefined) this.reportOverflow(e.record);
+        c.timer(GRID_OVERFLOW_CHECK_FRAMES);
+        return true;
+    }
+
+    private overflowWarned = false;
+
+    /** Avisa (uma vez) quando a ordenação ou a busca de vizinhos passou do teto (`GridOverflow`). */
+    reportOverflow(record: Record<string, unknown>): void {
+        const peak = Number(record.sort_peak ?? 0);
+        const cut = Number(record.neighbor_cut ?? 0);
+        if ((peak === 0 && cut === 0) || this.overflowWarned) return;
+        this.overflowWarned = true;
+        const parts: string[] = [];
+        if (peak > 0)
+            parts.push(
+                `uma célula com ${peak} itens passou do teto da ordenação (${GRID_SORT_MAX}; o resto fica na ordem de chegada)`,
+            );
+        if (cut > 0)
+            parts.push(
+                `a busca de vizinhos parou no teto de ${GRID_NEIGHBOR_CANDIDATES} candidatos (o fluido muito comprimido fica com os primeiros)`,
+            );
+        console.warn(`[SpatialHashGrid ${this.disc}] ${parts.join('; ')}.`);
     }
 
     /** Parâmetros da grade (uniform `HashGridParams`, ou `NsSimParams` na tabela), para quem consulta. */
@@ -538,6 +613,7 @@ export class SpatialHashGrid implements WorkPart {
                   [G.starts, this.cellStart],
                   [G.countsRead, this.cellCount],
                   [G.cellItems, items],
+                  [G.overflow, this.storage('overflow')],
               ])
             : null;
         const bound = {
@@ -572,6 +648,7 @@ export class SpatialHashGrid implements WorkPart {
             [N.neighborList, this.neighborList],
             [N.neighborCount, this.neighborCount],
             [N.orderRead, this.neighborOrder],
+            [N.overflow, this.storage('overflow')],
         ]);
         return {
             count,

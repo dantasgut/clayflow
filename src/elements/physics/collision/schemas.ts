@@ -164,6 +164,11 @@ export const CollisionExtraShapeSchema = new StructSchema('CollisionExtraShape',
     hull: FieldType.u32,
     /** A entrada na tabela das `SurfacePhysics` (0 a padrão). */
     surface: FieldType.u32,
+    /** A camada e a máscara do colisor de que a forma vem (spec 046, R16). */
+    layer: FieldType.u32,
+    mask: FieldType.u32,
+    _pad0: FieldType.u32,
+    _pad1: FieldType.u32,
 });
 
 /**

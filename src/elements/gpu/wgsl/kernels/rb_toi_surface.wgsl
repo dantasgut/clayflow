@@ -11,7 +11,7 @@ fn rb_toi_surface_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     if (surfaces == 0u || index >= first_surface * surfaces) { return; }
     let ia = index / surfaces;
     let ib = first_surface + index % surfaces;
-    if (collision_pair_body(ia) == NONE) { return; }
+    if (collision_pair_body(ia) == NONE || !collision_pair_admits(ia, ib)) { return; }
     // A superfície que se move (o corpo de malha) fica com o contato preditivo do passo: o caminho dela no passo não
     // entra no avanço conservador.
     if (collision_shape_owner(ib) != NONE) { return; }

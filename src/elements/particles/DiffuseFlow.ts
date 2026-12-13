@@ -36,7 +36,7 @@ import type { EntityId } from '../../scene/world/EntityId';
 import { PerStepUniforms } from '../gpu/compute/PerStepUniforms';
 import { PrefixSum } from '../gpu/compute/PrefixSum';
 import { wordBuffer } from '../gpu/compute/schemas';
-import { SpatialHashGrid } from '../gpu/compute/SpatialHashGrid';
+import { GRID_OVERFLOW_CHECK_FRAMES, SpatialHashGrid } from '../gpu/compute/SpatialHashGrid';
 import { neighborResources } from '../gpu/shaders/neighborSearch';
 import { PointCloudGeometry } from '../geometry/PointCloudGeometry';
 import { LCPSchema } from '../physics/bodies/schemas/LCPSchema';
@@ -185,7 +185,26 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         };
         this.transitions = {
             '*': {
-                slotsResolved: changed,
+                slotsResolved: {
+                    to: 'idle',
+                    run: (_e, c) => {
+                        changed.run();
+                        c.timer(GRID_OVERFLOW_CHECK_FRAMES);
+                    },
+                },
+                // O contador de estouro da vizinhança de cada fluido (spec 046, R15); sem fluido, a espera seguinte.
+                timerElapsed: {
+                    run: (_e, c) => {
+                        if (this.states.size === 0) c.timer(GRID_OVERFLOW_CHECK_FRAMES);
+                        for (const st of this.states.values()) st.search.readOverflow(c);
+                    },
+                },
+                readDelivered: {
+                    run: (e, c) => {
+                        for (const st of this.states.values())
+                            if (st.search.overflowDelivered(e, c)) return;
+                    },
+                },
                 slotLost: changed,
                 slotChanged: changed,
                 entitiesChanged: changed,

@@ -49,6 +49,9 @@ fn collision_table_finite() -> u32 {
 }
 
 // O cabeçalho, antes da tabela: as contagens e o formato; os níveis ocupados e a maior forma do último nível zerados.
+// Palavras por forma no mapa dos pools de tipo (`CollisionScene`): o dono, a superfície física, a camada e a máscara.
+const COLLISION_META_WORDS: u32 = 4u;
+
 @compute @workgroup_size(1)
 fn collision_index_begin_main() {
     let planes = collider_counts.plane_count;
@@ -106,8 +109,6 @@ fn collision_table_main(
     let finite = planes + collision_table_finite();
     if (k >= finite + collider_counts.surface_count) { return; }
 
-    collision_table_put(k, COLLISION_WORD_LAYER, 1u);
-    collision_table_put(k, COLLISION_WORD_MASK, ~0u);
     let identity = vec4f(0.0, 0.0, 0.0, 1.0);
     let typed = planes + collision_table_typed();
     if (k < planes || k >= finite) {
@@ -115,14 +116,16 @@ fn collision_table_main(
         // pools de tipo (as superfícies vêm depois das sem pool de tipo na tabela, e logo depois dos cones no mapa).
         let surface = k >= finite;
         let m = select(k, k - collider_counts.extra_count, surface);
-        collision_table_put(k, COLLISION_WORD_SURFACE, collider_meta[2u * m + 1u]);
+        collision_table_put(k, COLLISION_WORD_SURFACE, collider_meta[COLLISION_META_WORDS * m + 1u]);
+        collision_table_put(k, COLLISION_WORD_LAYER, collider_meta[COLLISION_META_WORDS * m + 2u]);
+        collision_table_put(k, COLLISION_WORD_MASK, collider_meta[COLLISION_META_WORDS * m + 3u]);
         collision_table_put3(k, COLLISION_WORD_MIN, bitcast<vec3u>(vec3f(-3.0e38)));
         collision_table_put3(k, COLLISION_WORD_MAX, bitcast<vec3u>(vec3f(3.0e38)));
         collision_table_put3(k, COLLISION_WORD_BLOCK, vec3u(0u));
         collision_table_put(k, COLLISION_WORD_TYPE, select(COLLISION_SHAPE_PLANE, COLLISION_SHAPE_SURFACE, surface));
         collision_table_put(k, COLLISION_WORD_SLOT, select(k, k - finite, surface));
         // A superfície pode ter dono (o corpo de malha, spec 046 T076: o campo e os triângulos andam com ele); o plano, não.
-        collision_table_put(k, COLLISION_WORD_OWNER, select(NONE, collider_meta[2u * m], surface));
+        collision_table_put(k, COLLISION_WORD_OWNER, select(NONE, collider_meta[COLLISION_META_WORDS * m], surface));
         collision_table_put(k, COLLISION_WORD_LEVEL, NONE);
         // O plano: a normal e o deslocamento (no mundo). A superfície: o campo dela, pelo slot.
         var plane = vec4f(0.0);
@@ -152,9 +155,13 @@ fn collision_table_main(
         dims = e.dims;
         hull = e.hull;
         collision_table_put(k, COLLISION_WORD_SURFACE, e.surface);
+        collision_table_put(k, COLLISION_WORD_LAYER, e.layer);
+        collision_table_put(k, COLLISION_WORD_MASK, e.mask);
     } else {
-        owner = collider_meta[2u * k];
-        collision_table_put(k, COLLISION_WORD_SURFACE, collider_meta[2u * k + 1u]);
+        owner = collider_meta[COLLISION_META_WORDS * k];
+        collision_table_put(k, COLLISION_WORD_SURFACE, collider_meta[COLLISION_META_WORDS * k + 1u]);
+        collision_table_put(k, COLLISION_WORD_LAYER, collider_meta[COLLISION_META_WORDS * k + 2u]);
+        collision_table_put(k, COLLISION_WORD_MASK, collider_meta[COLLISION_META_WORDS * k + 3u]);
         if (slot < collider_counts.box_count) {
             let c = collider_boxes[slot];
             center = c.center.xyz;

@@ -116,7 +116,16 @@ export class CollisionIndexFlow extends Flow<CollisionIndexSlots, 'idle'> {
         const marked = { to: 'idle' as const, run: mark };
         this.transitions = {
             '*': {
-                slotsResolved: marked,
+                slotsResolved: {
+                    to: 'idle',
+                    run: (_e, c) => {
+                        mark();
+                        this.index.grid.watchOverflow(c);
+                    },
+                },
+                // O contador de estouro da grade das formas (spec 046, R15).
+                timerElapsed: { run: (_e, c) => this.index.grid.readOverflow(c) },
+                readDelivered: { run: (e, c) => void this.index.grid.overflowDelivered(e, c) },
                 slotChanged: marked,
                 poolReallocated: marked,
                 slotLost: 'ignore',

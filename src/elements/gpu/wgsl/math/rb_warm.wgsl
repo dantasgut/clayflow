@@ -39,6 +39,9 @@ fn rb_warm_find_previous(capacity: u32, a: u32, b: u32, feature: u32) -> vec3f {
 }
 
 // Guarda os impulsos da identidade (`a`, `b`, `feature`) na fatia atual: na primeira entrada vazia a partir do
+// Repetições da troca atômica numa entrada vazia (a falha espúria da versão fraca).
+const RB_WARM_RETRIES: u32 = 8u;
+
 // endereço dela (cada identidade é gravada uma vez por passo; nenhuma entrada é sobrescrita).
 fn rb_warm_store(capacity: u32, a: u32, b: u32, feature: u32, held: vec3f) {
     let key = rb_warm_key(a, b, feature);
@@ -46,8 +49,9 @@ fn rb_warm_store(capacity: u32, a: u32, b: u32, feature: u32, held: vec3f) {
     for (var p = 0u; p < RB_WARM_PROBES; p++) {
         let s = (home + p) & (capacity - 1u);
         var r = atomicCompareExchangeWeak(&warm_table[s].key, 0u, key);
-        // Falha espúria da versão fraca: repete enquanto a entrada continua vazia.
-        while (!r.exchanged && r.old_value == 0u) {
+        // Falha espúria da versão fraca: repete enquanto a entrada continua vazia, até `RB_WARM_RETRIES` vezes (spec
+        // 046, R15: nenhum laço sem teto; sem a entrada, a identidade só começa o passo seguinte sem a partida a quente).
+        for (var tries = 0u; tries < RB_WARM_RETRIES && !r.exchanged && r.old_value == 0u; tries++) {
             r = atomicCompareExchangeWeak(&warm_table[s].key, 0u, key);
         }
         if (r.exchanged) {

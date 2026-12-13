@@ -47,6 +47,7 @@ import {
     GraphColorParamsSchema,
     GraphColorRoundsParamsSchema,
     GraphColorStatusSchema,
+    GridOverflowSchema,
     HashGridParamsSchema,
     RadixParamsSchema,
     ReduceLevelSchema,
@@ -306,6 +307,8 @@ export const hashGridResources = Object.freeze({
     starts: stageBuffer('cell_start', 'read', u32s),
     /** As contagens por célula lidas como `u32`, para a ordenação. */
     countsRead: stageBuffer('cell_count_buf', 'read', u32s),
+    /** O estouro dos tetos da ordenação e da busca de vizinhos (`GridOverflow`). */
+    overflow: stageBuffer('grid_overflow', 'read_write', { schema: GridOverflowSchema }),
 });
 
 /** Alocação atômica numa lista compactada, com contagem do excedente (`AtomicAllocCounter`). */
@@ -609,7 +612,15 @@ export function gridKernels(
         sort: wgslModule({
             name: `grid_sort_${variant}`,
             source: gridSortSource,
-            requires: [WORKGROUP_SIZE.module, cells, G.starts, G.countsRead, G.cellItems],
+            requires: [
+                WORKGROUP_SIZE.module,
+                cells,
+                G.starts,
+                G.countsRead,
+                G.cellItems,
+                G.overflow,
+            ],
+            structs: [GridOverflowSchema],
         }),
     };
 }

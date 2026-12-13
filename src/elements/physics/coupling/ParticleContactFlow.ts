@@ -178,7 +178,16 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
         ];
         this.transitions = {
             '*': {
-                slotsResolved: mark,
+                slotsResolved: {
+                    to: 'idle',
+                    run: (_e, c) => {
+                        this.dirty = true;
+                        this.grid.watchOverflow(c);
+                    },
+                },
+                // O contador de estouro da grade (spec 046, R15).
+                timerElapsed: { run: (_e, c) => this.grid.readOverflow(c) },
+                readDelivered: { run: (e, c) => void this.grid.overflowDelivered(e, c) },
                 slotChanged: mark,
                 slotLost: mark,
                 poolReallocated: mark,

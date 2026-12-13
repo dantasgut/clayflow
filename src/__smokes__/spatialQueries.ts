@@ -7,6 +7,11 @@
 //   - character: a cápsula solta no ar pousa no chão (o centro a raio + meia altura), anda na velocidade pedida, para na
 //     parede, sobe a rampa de 30° sem escorregar, não sobe a de 65° (acima do limite de 50°), pula e volta ao chão; o
 //     `Transform` da entidade recebe a posição.
+//   - shapes: raios de cima acertam cada forma do corpo rígido parado — a cápsula, o cilindro, o cone (fora do eixo), o
+//     casco convexo (um octaedro, numa face) e a composição — onde a geometria manda (spec 046, R14).
+//   - filters: o raio cuja máscara não vê a camada de uma caixa passa por ela e acerta o chão; o que vê, acerta a caixa;
+//     a bola cuja máscara só vê o chão atravessa a plataforma de outra camada e pousa no chão, e a de controle pousa na
+//     plataforma (spec 046, R16).
 // Para rodar: `npm run smoke -- spatialQueries`. Resultado: `SPATIALQUERIES SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
@@ -170,6 +175,136 @@ async function rays(): Promise<void> {
     close();
 }
 
+async function shapes(): Promise<void> {
+    const { app, close } = await open();
+    ground(app);
+    const at = (x: number): [number, number, number] => [x, 1, 0];
+    app.world.insert(
+        new RigidBody({ shape: 'capsule', radius: 0.3, halfHeight: 0.4, mass: 0, position: at(0) }),
+    );
+    app.world.insert(
+        new RigidBody({
+            shape: 'cylinder',
+            radius: 0.4,
+            halfHeight: 0.5,
+            mass: 0,
+            position: at(2),
+        }),
+    );
+    app.world.insert(
+        new RigidBody({ shape: 'cone', radius: 0.5, halfHeight: 0.5, mass: 0, position: at(4) }),
+    );
+    const h = 0.5;
+    const octahedron = [h, 0, 0, -h, 0, 0, 0, h, 0, 0, -h, 0, 0, 0, h, 0, 0, -h];
+    app.world.insert(
+        new RigidBody({ shape: 'convex', points: octahedron, mass: 0, position: at(6) }),
+    );
+    app.world.insert(
+        new RigidBody({
+            shape: 'compound',
+            parts: [
+                { shape: 'box', halfExtents: [0.3, 0.1, 0.3], center: [0, 0.4, 0] },
+                { shape: 'sphere', radius: 0.2, center: [0, -0.2, 0] },
+            ],
+            mass: 0,
+            position: at(8),
+        }),
+    );
+    // Os raios e o que a geometria manda: o topo da cápsula a 1 + 0,4 + 0,3; o do cilindro a 1,5; o cone a 0,25 do eixo
+    // a 1,5 − 0,25 / 0,5 (a base de raio 0,5 a 0,5 e o vértice a 1,5); o octaedro a 0,2 do eixo na face |x| + |y| = 0,5;
+    // o tampo da caixa da composição a 1 + 0,4 + 0,1.
+    const cases: [string, number, number][] = [
+        ['a cápsula', 0, 5 - 1.7],
+        ['o cilindro', 2, 5 - 1.5],
+        ['o cone', 4.25, 5 - 1.0],
+        ['o casco convexo', 6.2, 5 - 1.3],
+        ['a composição', 8, 5 - 1.5],
+    ];
+    const queries = cases.map(
+        ([, x]) => new RayQuery({ origin: [x, 5, 0], direction: [0, -1, 0], maxDistance: 20 }),
+    );
+    for (const q of queries) app.world.insert(q);
+    await app.whenReady({ timeoutMs: 180_000 });
+    await steps(app, 60);
+    for (let i = 0; i < cases.length; i++) {
+        const [label, , want] = cases[i]!;
+        const got = (await hitOf(app, queries[i]!)).point[3]!;
+        log(`shapes: ${label} a ${got.toFixed(4)} m (${want.toFixed(4)})`);
+        check(
+            Math.abs(got - want) <= 3e-3,
+            `shapes: ${label} a ${got.toFixed(4)} m (${want.toFixed(4)} ± 0,003)`,
+        );
+    }
+    close();
+}
+
+async function filters(): Promise<void> {
+    const { app, close } = await open();
+    ground(app);
+    // A caixa na camada 2 com o topo a 1,3; a plataforma na camada 2 com o topo a 1,1.
+    app.world.insert(
+        new RigidBody({
+            shape: 'box',
+            halfExtents: [0.3, 0.3, 0.3],
+            mass: 0,
+            position: [0, 1, 0],
+            layer: 2,
+        }),
+    );
+    app.world.insert(
+        new RigidBody({
+            shape: 'box',
+            halfExtents: [0.5, 0.1, 1.5],
+            mass: 0,
+            position: [3, 1, 0],
+            layer: 2,
+        }),
+    );
+    const through = new RigidBody({
+        shape: 'sphere',
+        radius: 0.2,
+        mass: 1,
+        position: [3, 2, -0.8],
+        mask: 1,
+    });
+    const control = new RigidBody({ shape: 'sphere', radius: 0.2, mass: 1, position: [3, 2, 0.8] });
+    app.world.insert(through);
+    app.world.insert(control);
+    const blind = new RayQuery({
+        origin: [0, 5, 0],
+        direction: [0, -1, 0],
+        maxDistance: 20,
+        mask: 1,
+    });
+    const sees = new RayQuery({
+        origin: [0, 5, 0],
+        direction: [0, -1, 0],
+        maxDistance: 20,
+        mask: 2,
+    });
+    app.world.insert(blind);
+    app.world.insert(sees);
+    await app.whenReady({ timeoutMs: 180_000 });
+    await steps(app, 150);
+    const a = (await hitOf(app, blind)).point[3]!;
+    const b = (await hitOf(app, sees)).point[3]!;
+    log(
+        `filters: o raio que não vê a camada 2 acerta o chão a ${a.toFixed(4)} m (5); o que vê, a caixa a ${b.toFixed(4)} m (3,7)`,
+    );
+    check(Math.abs(a - 5) <= 2e-3, `filters: o raio de máscara 1 a ${a.toFixed(4)} m (5)`);
+    check(Math.abs(b - 3.7) <= 2e-3, `filters: o raio de máscara 2 a ${b.toFixed(4)} m (3,7)`);
+    const y = async (body: RigidBody): Promise<number> =>
+        ((await app.resources.read(body, 'body')) as { pos: number[] }).pos[1]!;
+    const yt = await y(through);
+    const yc = await y(control);
+    log(
+        `filters: a bola que só vê o chão pousou a ${yt.toFixed(3)} m (0,2); a de controle, na plataforma a ${yc.toFixed(3)} m (1,3)`,
+    );
+    check(Math.abs(yt - 0.2) <= 0.01, `filters: a bola de máscara 1 a ${yt.toFixed(3)} m (0,2)`);
+    check(Math.abs(yc - 1.3) <= 0.01, `filters: a bola de controle a ${yc.toFixed(3)} m (1,3)`);
+    close();
+}
+
 async function character(): Promise<void> {
     const { app, close } = await open();
     ground(app);
@@ -293,6 +428,8 @@ async function character(): Promise<void> {
 
 async function main(): Promise<void> {
     await rays();
+    await shapes();
+    await filters();
     await character();
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('SPATIALQUERIES SMOKE PASSED');

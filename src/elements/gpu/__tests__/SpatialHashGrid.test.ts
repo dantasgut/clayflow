@@ -4,7 +4,15 @@
  * referência que o WGSL usa — e por tabela periódica com a lista de vizinhos (a busca de vizinhança dos fluidos).
  */
 import { describe, expect, it, vi } from 'vitest';
-import { SpatialHashGrid, hashTableSize } from '../compute/SpatialHashGrid';
+import {
+    GRID_NEIGHBOR_CANDIDATES,
+    GRID_OVERFLOW_CHECK_FRAMES,
+    GRID_SORT_MAX,
+    SpatialHashGrid,
+    hashTableSize,
+} from '../compute/SpatialHashGrid';
+import gridSortSource from '../compute/wgsl/grid_sort.wgsl?raw';
+import gridNeighborsSource from '../compute/wgsl/grid_neighbors.wgsl?raw';
 import { HashGridParamsSchema } from '../compute/schemas';
 import { specName, workHarness } from './helpers/workHarness';
 import { recordingFrame } from '../../physics/__tests__/helpers/recordingFrame';
@@ -254,5 +262,54 @@ describe('SpatialHashGrid por tabela periódica, com a lista de vizinhos (spec 0
         expect(destroyed.filter((d) => d.startsWith('ns:test:scan:scan_level:'))).toHaveLength(2);
         expect(destroyed).toContain(cellStart);
         expect(destroyed).toContain(nlist);
+    });
+});
+
+describe('SpatialHashGrid — o contador de estouro dos tetos (spec 046, R15)', () => {
+    it('os tetos do TypeScript são os do WGSL', () => {
+        expect(gridSortSource).toContain(`const GRID_SORT_MAX: u32 = ${GRID_SORT_MAX}u;`);
+        expect(gridNeighborsSource).toContain(
+            `const GRID_NEIGHBOR_CANDIDATES: u32 = ${GRID_NEIGHBOR_CANDIDATES}u;`,
+        );
+    });
+
+    it('a grade ordenada lê o contador pela espera e avisa uma vez; a sem ordenação não espera nem lê', () => {
+        const h = workHarness();
+        const sorted = new SpatialHashGrid(h.ctx, { discriminator: 's', sort: true });
+        const plain = new SpatialHashGrid(h.ctx, { discriminator: 'p' });
+        const c = { timer: vi.fn(), read: vi.fn() };
+        plain.watchOverflow(c);
+        plain.readOverflow(c);
+        expect(c.timer).not.toHaveBeenCalled();
+        sorted.watchOverflow(c);
+        expect(c.timer).toHaveBeenLastCalledWith(GRID_OVERFLOW_CHECK_FRAMES);
+        // Sem a grade dimensionada: a espera seguinte, sem leitura.
+        sorted.readOverflow(c);
+        expect(c.read).not.toHaveBeenCalled();
+        expect(c.timer).toHaveBeenCalledTimes(2);
+        sorted.prepare(items, 100, 0.5);
+        sorted.readOverflow(c);
+        expect(c.read).toHaveBeenCalledWith(h.ctx.work, 's:overflow');
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const delivered = (record: Record<string, unknown>) =>
+            ({
+                type: 'readDelivered',
+                resource: h.ctx.work,
+                descId: 's:overflow',
+                record,
+                tag: undefined,
+            }) as const;
+        expect(sorted.overflowDelivered(delivered({ sort_peak: 0, neighbor_cut: 0 }), c)).toBe(
+            true,
+        );
+        expect(warn).not.toHaveBeenCalled();
+        expect(
+            sorted.overflowDelivered({ ...delivered({ sort_peak: 2000 }), descId: 'x' }, c),
+        ).toBe(false);
+        sorted.overflowDelivered(delivered({ sort_peak: 2000, neighbor_cut: 1 }), c);
+        sorted.overflowDelivered(delivered({ sort_peak: 3000, neighbor_cut: 1 }), c);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0]![0])).toMatch(/2000 itens.*1024.*4096 candidatos/);
+        warn.mockRestore();
     });
 });
