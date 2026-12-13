@@ -9,15 +9,7 @@ import { FEMSchema } from './schemas/FEMSchema';
 import { FEM_MAX_COLORS, FEMBodySchema, FEMElementSchema } from './schemas/FEMElementSchema';
 import { FEMFaceSchema, XPBDFaceSchema } from './schemas/SoftFaceSchema';
 import { MPM_REST_DEFORMATION, MPMSoftSchema } from './schemas/MPMSoftSchema';
-import {
-    BODY_ENERGY_HISTORY,
-    SOFT_ENERGY_ALGORITHM,
-    SoftBodyChunkSchema,
-    SoftBodyEnergySchema,
-    SoftBodyPartialSchema,
-    SoftBodyRangeSchema,
-    softEnergyChunks,
-} from '../energy/schemas';
+import { SOFT_ENERGY_ALGORITHM, softEnergyChunks } from '../energy/schemas';
 import {
     ParticleBody,
     particleCount,
@@ -332,30 +324,15 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         return softEnergyChunks(this.count, Math.max(this.edgeCount, this.elementCount));
     }
 
-    /**
-     * O registro da faixa (`SoftBodyRange`) e os blocos (`SoftBodyChunk`), com os inícios locais — a C2 soma o primeiro
-     * slot de cada faixa.
-     */
+    /** A faixa e os blocos da série de energia (`energyRange`), num corpo de um dos três algoritmos. */
     private rangeData(): Pick<SoftBodyData, 'range' | 'chunks'> {
         if (this.algorithm === undefined) return {};
-        const chunks = this.energyChunks;
-        return {
-            range: {
-                first: [0],
-                count: [this.count],
-                // As arestas do XPBD ou, no FEM, os tetraedros (a energia elástica soma uns ou outros, pelo algoritmo).
-                first_edge: [0],
-                edge_count: [Math.max(this.edgeCount, this.elementCount)],
-                algorithm: [SOFT_ENERGY_ALGORITHM[this.algorithm]],
-                first_chunk: [0],
-                chunk_count: [chunks],
-                edge_colors: [this.edgeColors],
-            },
-            chunks: {
-                range: new Uint32Array(chunks),
-                chunk: Uint32Array.from({ length: chunks }, (_, k) => k),
-            },
-        };
+        // As arestas do XPBD ou, no FEM, os tetraedros (a energia elástica soma uns ou outros, pelo algoritmo).
+        return this.energyRange(
+            SOFT_ENERGY_ALGORITHM[this.algorithm],
+            Math.max(this.edgeCount, this.elementCount),
+            this.edgeColors,
+        );
     }
 
     /**
@@ -413,53 +390,15 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                 },
             );
         if (this.algorithm === undefined) return out;
-        const chunks = this.energyChunks;
         out.push(
-            {
-                id: 'range',
-                role: 'storage-ro',
-                schema: SoftBodyRangeSchema,
-                storage: 'pool',
-                upload: 'initial',
-                count: 1,
-                slotRefs:
-                    this.edgeCount > 0 || this.elementCount > 0
-                        ? {
-                              first: 'self:body',
-                              first_edge: this.edgeCount > 0 ? 'self:edges' : 'self:elements',
-                              first_chunk: 'self:chunks',
-                          }
-                        : { first: 'self:body', first_chunk: 'self:chunks' },
-            },
-            {
-                id: 'chunks',
-                role: 'storage-ro',
-                schema: SoftBodyChunkSchema,
-                storage: 'pool',
-                upload: 'initial',
-                count: chunks,
-                slotRefs: { range: 'self:range' },
-            },
-            {
-                id: 'partials',
-                role: 'storage-rw',
-                schema: SoftBodyPartialSchema,
-                storage: 'pool',
-                upload: 'never',
-                allocation: 'onDemand',
-                count: chunks,
-            },
-            {
-                id: 'energy',
-                role: 'storage-rw',
-                schema: SoftBodyEnergySchema,
-                storage: 'pool',
-                upload: 'never',
-                allocation: 'onDemand',
-                // Um registro (sem `count`: a C2 o conta como 1, no grupo e no slot da faixa); lido como o do
-                // `RigidBody`, campo a campo.
-                history: { depth: BODY_ENERGY_HISTORY },
-            },
+            ...this.energyDescriptors(
+                Math.max(this.edgeCount, this.elementCount),
+                this.edgeCount > 0
+                    ? 'self:edges'
+                    : this.elementCount > 0
+                      ? 'self:elements'
+                      : undefined,
+            ),
         );
         return out;
     }

@@ -1,4 +1,14 @@
-import { wgslModule } from '../../../scene/shaders/WgslModule';
+import softEnergySourceFluid from '../../gpu/wgsl/kernels/soft_energy_source_fluid.wgsl?raw';
+import softEnergyPressureSph from '../../gpu/wgsl/kernels/soft_energy_pressure_sph.wgsl?raw';
+import softEnergyPressurePbf from '../../gpu/wgsl/kernels/soft_energy_pressure_pbf.wgsl?raw';
+import softEnergySourceMpmFluid from '../../gpu/wgsl/kernels/soft_energy_source_mpm_fluid.wgsl?raw';
+import { SPHSchema } from '../bodies/schemas/SPHSchema';
+import { PBFSchema } from '../bodies/schemas/PBFSchema';
+import { MPMFluidSchema } from '../bodies/schemas/MPMFluidSchema';
+import { FluidMaterialRowSchema } from '../material/schemas';
+import { fluidMaterialRows } from '../material/shaders';
+import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
+import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { timeResource } from '../../scene/resources';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
@@ -181,9 +191,40 @@ export const softEnergyResources = Object.freeze({
         provider: { pool: FEMElementSchema.name },
     }),
     mpm: particles('soft_mpm_particles', MPMSoftSchema),
+    /** As partículas dos fluidos (spec 045, T044). */
+    sph: particles('soft_fluid_particles', SPHSchema),
+    pbf: particles('soft_fluid_particles', PBFSchema),
+    mpmFluid: particles('soft_mpm_fluid_particles', MPMFluidSchema),
 });
 
 const SR = softEnergyResources;
+
+/** A fonte de um fluido de partículas com a energia de pressão do modelo do solver dele (spec 045, T044). */
+function fluidSource(
+    name: string,
+    resource: typeof SR.sph,
+    pressure: string,
+    schema: StructSchema,
+): WgslModule {
+    return wgslModule({
+        name: `soft_energy_source_${name}`,
+        source: softEnergySourceFluid,
+        requires: [
+            WORKGROUP_SIZE.module,
+            SOFT_ENERGY_CHUNK.module,
+            SR.params,
+            resource,
+            fluidMaterialRows,
+            wgslModule({
+                name: `soft_energy_pressure_${name}`,
+                source: pressure,
+                requires: [SR.params],
+                structs: [FluidMaterialRowSchema, schema],
+            }),
+        ],
+        structs: [SoftBodyRangeSchema, FluidMaterialRowSchema, schema],
+    });
+}
 
 /** Fonte pronta: sem partículas, sem energia. */
 export const softEnergySourceReady = wgslModule({
@@ -293,6 +334,22 @@ export const softEnergySources = Object.freeze({
             linalg,
             SR.params,
             SR.mpm,
+            mpmMaterialRows,
+        ],
+        structs: [SoftBodyRangeSchema, MPMMaterialRowSchema],
+    }),
+    /** Os fluidos (spec 045, T044): a energia de pressão do modelo de cada solver. */
+    sph: fluidSource('sph', SR.sph, softEnergyPressureSph, SPHSchema),
+    pbf: fluidSource('pbf', SR.pbf, softEnergyPressurePbf, PBFSchema),
+    mpmFluid: wgslModule({
+        name: 'soft_energy_source_mpm_fluid',
+        source: softEnergySourceMpmFluid,
+        requires: [
+            WORKGROUP_SIZE.module,
+            SOFT_ENERGY_CHUNK.module,
+            linalg,
+            SR.params,
+            SR.mpmFluid,
             mpmMaterialRows,
         ],
         structs: [SoftBodyRangeSchema, MPMMaterialRowSchema],

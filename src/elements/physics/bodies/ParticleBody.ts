@@ -1,3 +1,11 @@
+import {
+    BODY_ENERGY_HISTORY,
+    SoftBodyChunkSchema,
+    SoftBodyEnergySchema,
+    SoftBodyPartialSchema,
+    SoftBodyRangeSchema,
+    softEnergyChunks,
+} from '../energy/schemas';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -110,6 +118,88 @@ export abstract class ParticleBody<
                 max_speed: [maxSpeed],
             },
         };
+    }
+
+    /**
+     * A faixa (`SoftBodyRange`) e os blocos (`SoftBodyChunk`) da série de energia do corpo (spec 037; todo corpo de
+     * partículas, spec 045 T044), com os inícios locais — a C2 soma o primeiro slot de cada faixa. `algorithm`: o código
+     * da fonte (`SOFT_ENERGY_ALGORITHM`); `edges`: os elementos que a fonte soma além das partículas (as arestas do
+     * XPBD, os tetraedros do FEM); `edgeColors`: as cores das arestas.
+     */
+    protected energyRange(
+        algorithm: number,
+        edges = 0,
+        edgeColors = 0,
+    ): { range: ParticleFields; chunks: ParticleFields } {
+        const chunks = softEnergyChunks(this.count, edges);
+        return {
+            range: {
+                first: [0],
+                count: [this.count],
+                first_edge: [0],
+                edge_count: [edges],
+                algorithm: [algorithm],
+                first_chunk: [0],
+                chunk_count: [chunks],
+                edge_colors: [edgeColors],
+            },
+            chunks: {
+                range: new Uint32Array(chunks),
+                chunk: Uint32Array.from({ length: chunks }, (_, k) => k),
+            },
+        };
+    }
+
+    /**
+     * Os descritores da série de energia (`energyRange`): a faixa e os blocos, enviados na inserção; a soma de cada
+     * bloco (`SoftBodyPartial`) e a série (o canal `SoftBodyEnergy`, de 8 fatias, no slot da faixa), alocadas só quando
+     * um `EnergyMeter` as pede. `edgeRef`: o descritor dos elementos (`self:edges`, `self:elements`), se há.
+     */
+    protected energyDescriptors(edges: number, edgeRef?: `self:${string}`): GPUDescriptor[] {
+        const chunks = softEnergyChunks(this.count, edges);
+        return [
+            {
+                id: 'range',
+                role: 'storage-ro',
+                schema: SoftBodyRangeSchema,
+                storage: 'pool',
+                upload: 'initial',
+                count: 1,
+                slotRefs:
+                    edgeRef !== undefined
+                        ? { first: 'self:body', first_edge: edgeRef, first_chunk: 'self:chunks' }
+                        : { first: 'self:body', first_chunk: 'self:chunks' },
+            },
+            {
+                id: 'chunks',
+                role: 'storage-ro',
+                schema: SoftBodyChunkSchema,
+                storage: 'pool',
+                upload: 'initial',
+                count: chunks,
+                slotRefs: { range: 'self:range' },
+            },
+            {
+                id: 'partials',
+                role: 'storage-rw',
+                schema: SoftBodyPartialSchema,
+                storage: 'pool',
+                upload: 'never',
+                allocation: 'onDemand',
+                count: chunks,
+            },
+            {
+                id: 'energy',
+                role: 'storage-rw',
+                schema: SoftBodyEnergySchema,
+                storage: 'pool',
+                upload: 'never',
+                allocation: 'onDemand',
+                // Um registro (sem `count`: a C2 o conta como 1, no grupo e no slot da faixa); lido como o do
+                // `RigidBody`, campo a campo.
+                history: { depth: BODY_ENERGY_HISTORY },
+            },
+        ];
     }
 
     /** As partículas numa faixa do pool do schema e o registro do corpo (a simulação é dona depois da inserção). */

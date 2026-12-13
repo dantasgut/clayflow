@@ -281,6 +281,10 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         expect(reaction).toContain('LCPFlow[LCPSchema] → CollisionIndexFlow: pool:LCPSchema');
         expect(diagnosis.fixed.filter((edge) => !reaction.includes(edge))).toEqual([
             'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
+            // A energia dos fluidos (spec 045, T044) lê os pools que o campo dos fluidos escreve: vem depois dele.
+            'FluidFieldFlow → SoftEnergyFlow: pool:MPMFluidSchema',
+            'FluidFieldFlow → SoftEnergyFlow: pool:PBFSchema',
+            'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',
             'LightStateFlow → SkyFlow: pool:LightFrame',

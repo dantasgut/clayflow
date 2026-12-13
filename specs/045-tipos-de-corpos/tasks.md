@@ -243,10 +243,13 @@ um corpo dormindo sem custo de simulação.
       zero continua aceita como fixo — `motion` em `SoftBody`, `FluidBody` e `RigidBody` (`BodyMotion`,
       `motionFlags`): as marcas no `BodyRecord.flags` e no `com.w` do rígido; o cinemático e o estático entram com massa
       zero (o efeito de cada um no solver é a T049)
-- [ ] T044 [US3] A energia dos fluidos pela `SoftEnergyFlow` (`src/elements/physics/energy/SoftEnergyFlow.ts`), com
+- [x] T044 [US3] A energia dos fluidos pela `SoftEnergyFlow` (`src/elements/physics/energy/SoftEnergyFlow.ts`), com
       uma fonte por solver no ponto de extensão que existe: `soft_energy_source_sph.wgsl`,
       `soft_energy_source_pbf.wgsl` e a fonte do fluido MPM em `src/elements/gpu/wgsl/kernels/`, ligadas em
-      `src/elements/physics/energy/shaders.ts` (cinética, potencial, de pressão)
+      `src/elements/physics/energy/shaders.ts` (cinética, potencial, de pressão) — o fluido ganhou a faixa e os blocos
+      da série (a peça foi para a base dos corpos de partículas, a mesma do corpo mole); as fontes do SPH (Tait), do PBF
+      (pressão zero: a incompressibilidade é restrição) e do fluido do MPM (V₀·K/2·(J − 1)²), com a tabela por corpo dos
+      fluidos no estágio; caso `fluids` no `softEnergy`
 - [ ] T045 [US3] O formato da série igual para todos (cinética, potencial, elástica ou de pressão, dissipada) em
       `src/elements/physics/energy/schemas.ts`; `EnergyFlow.ts` (rígido) e `SoftEnergyFlow.ts` publicam no mesmo
       formato pelo canal temporal; `EnergyMeter.ts` lê qualquer corpo do mesmo jeito

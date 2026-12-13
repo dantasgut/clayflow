@@ -35,7 +35,15 @@ export const EnergyMeterSchema = new StructSchema(
 );
 
 /** Algoritmo de um corpo mole no registro da faixa (`SoftBodyRange.algorithm`); 0 = sem série de energia. */
-export const SOFT_ENERGY_ALGORITHM = Object.freeze({ XPBD: 1, FEM: 2, MPM: 3 } as const);
+export const SOFT_ENERGY_ALGORITHM = Object.freeze({
+    XPBD: 1,
+    FEM: 2,
+    MPM: 3,
+    /** Os fluidos (spec 045, T044). */
+    SPH: 4,
+    PBF: 5,
+    MPM_FLUID: 6,
+} as const);
 
 /**
  * Elementos (partículas ou arestas) de um bloco da energia dos corpos moles: um grupo de 64 invocações soma um bloco,

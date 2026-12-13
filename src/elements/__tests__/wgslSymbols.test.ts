@@ -67,7 +67,9 @@ const ALLOWED: Readonly<Record<string, string>> = {
     temporal_filter_source_guide_span:
         'fonte do filtro de sinal traçado (spec 034): a pronta (sem sinal) ou a de quem produz o sinal (a refração) — bindPoints troca uma pela outra',
     soft_energy_source_terms:
-        'fonte da energia dos corpos moles (spec 037): a pronta (sem partículas) ou a de cada algoritmo (XPBD com as arestas, nós, MPM) — bindPoints troca uma pela outra',
+        'fonte da energia dos corpos moles (spec 037): a pronta (sem partículas) ou a de cada algoritmo (XPBD com as arestas, nós, MPM, os fluidos) — bindPoints troca uma pela outra',
+    soft_energy_fluid_pressure:
+        'a energia de pressão de um fluido de partículas (spec 045, T044): a do modelo de cada solver (Tait no SPH, zero no PBF), o módulo escolhido pela fonte do solver',
     area_shadow_depth:
         'a profundidade da cena para a sombra das luzes de área (spec 013): o alvo com amostras ou sem — o módulo é escolhido pelas amostras do alvo',
     area_shadow_depth_size:

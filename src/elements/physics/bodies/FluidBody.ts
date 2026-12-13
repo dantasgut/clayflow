@@ -6,6 +6,7 @@ import { PBFSchema } from './schemas/PBFSchema';
 import { MPMFluidSchema } from './schemas/MPMFluidSchema';
 import { MPM_REST_DEFORMATION } from './schemas/MPMSoftSchema';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
+import { SOFT_ENERGY_ALGORITHM } from '../energy/schemas';
 import { fluidWorkDescriptors } from './schemas/fluidWork';
 import {
     ParticleBody,
@@ -65,8 +66,19 @@ export type FluidBodyRawOptions = ParticleBodyRawOptions;
 /** União aceita pelo construtor do FluidBody: vocabulário de domínio ou struct cru. */
 export type FluidBodyOptions = FluidBodyDomainOptions | FluidBodyRawOptions;
 
-/** Dado de um `FluidBody`: as partículas por campo. */
-export type FluidBodyData = ParticleBodyData;
+/** Dado de um `FluidBody`: as partículas por campo, a faixa e os blocos da série de energia. */
+export interface FluidBodyData extends ParticleBodyData {
+    range?: ParticleFields;
+    chunks?: ParticleFields;
+}
+
+/** O código da fonte de energia de cada esquema de fluido (`SOFT_ENERGY_ALGORITHM`; spec 045, T044). */
+function energyAlgorithmOf(schema: StructSchema): number | undefined {
+    if (schema === SPHSchema) return SOFT_ENERGY_ALGORITHM.SPH;
+    if (schema === PBFSchema) return SOFT_ENERGY_ALGORITHM.PBF;
+    if (schema === MPMFluidSchema) return SOFT_ENERGY_ALGORITHM.MPM_FLUID;
+    return undefined;
+}
 
 function isRaw(o: FluidBodyOptions): o is FluidBodyRawOptions {
     return 'schema' in o;
@@ -79,11 +91,11 @@ function isRaw(o: FluidBodyOptions): o is FluidBodyRawOptions {
  *  - **Domínio**: `new FluidBody({ algorithm: 'SPH', position, velocity })`, com `position` = `x, y, z` por partícula.
  *  - **Cru** (avançado): `new FluidBody({ schema, count, data })`, com `data` por campo do schema.
  */
-export class FluidBody extends ParticleBody {
+export class FluidBody extends ParticleBody<FluidBodyData> {
     constructor(options: FluidBodyOptions) {
         if (isRaw(options)) {
             super('FluidBody', options.schema, options.count, options.material);
-            this.data = this.bodyData({ ...options.data });
+            this.data = { ...this.bodyData({ ...options.data }), ...this.energyData() };
             return;
         }
         const schema = FLUID_SCHEMAS[options.algorithm] as StructSchema | undefined;
@@ -104,7 +116,16 @@ export class FluidBody extends ParticleBody {
             for (const [field, value] of Object.entries(MPM_REST_DEFORMATION))
                 body[field] = repeated(value, count);
         }
-        this.data = this.bodyData(body, 0, motionFlags(options.motion));
+        this.data = {
+            ...this.bodyData(body, 0, motionFlags(options.motion)),
+            ...this.energyData(),
+        };
+    }
+
+    /** A faixa e os blocos da série de energia do fluido (`energyRange`), pelo esquema. */
+    private energyData(): Pick<FluidBodyData, 'range' | 'chunks'> {
+        const algorithm = energyAlgorithmOf(this.particleSchema);
+        return algorithm === undefined ? {} : this.energyRange(algorithm);
     }
 
     /** As partículas e o trabalho por partícula do solver no mesmo slot (spec 039: o pool do próprio corpo). */
@@ -113,6 +134,10 @@ export class FluidBody extends ParticleBody {
             this.bodyDescriptor(),
             this.recordDescriptor(),
             ...fluidWorkDescriptors(this.particleSchema, this.count),
+            // A série de energia (spec 045, T044), como a dos corpos moles.
+            ...(energyAlgorithmOf(this.particleSchema) === undefined
+                ? []
+                : this.energyDescriptors(0)),
         ];
     }
 }
