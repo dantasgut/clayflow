@@ -475,3 +475,28 @@ um cubo de malha também (25,93 e 25,96 cm: 20 + 6); o fluido derramado nela fic
 é a da caixa; a de um L, a soma das duas caixas.
 
 **Próximo**: a fase H (consultas, filtros e orçamentos).
+
+## 2026-12-13 — Fase H fechada: consultas, filtros e orçamentos (T079–T085)
+
+**Consultas**: o raio (e a esfera lançada) não marcha mais pela distância a todos os colisores: é percorrido em oito
+trechos, e as formas de cada trecho vêm da grade das formas, a mesma dos pares. De cada forma, o primeiro toque pela
+distância exata dela, a partir da entrada na caixa dela (o plano pela conta direta); o raio para no primeiro trecho com
+toque, e a normal é a da forma tocada. O personagem usa as formas perto do ponto (a mais perto, com a normal dela). A
+consulta tem máscara de camadas. A árvore das formas citada em R14 é a opção privada do solver rígido; a grade é a
+estrutura comum que todos leem, e foi ela a usada.
+
+**Filtros**: todo colisor tem camada e máscara (`filter`), e o corpo rígido as passa ao colisor dele; vão para a tabela
+das formas (o mapa dos pools com quatro palavras por forma, e o registro das formas sem pool). O mesmo teste vale na fase
+larga e nas fases estreitas que não passam por ela.
+
+**Orçamentos**: a ordenação por célula e a busca de vizinhos contam quando passam do teto, e cada estágio com grade
+ordenada lê o contador pela espera da tabela de transições e avisa uma vez. A troca atômica da partida a quente tem
+teto.
+
+**Smoke** `spatialQueries`: os raios nas formas novas — cápsula 3,3000 (3,3), cilindro 3,5000 (3,5), cone 3,9993 (4,0),
+casco 3,6996 (3,7), composição 3,5000 (3,5); o raio que não vê a camada da caixa acerta o chão a 5,0000, o que vê acerta
+a caixa a 3,7000; a bola que só vê o chão atravessa a plataforma e pousa a 0,200 m, a de controle pousa nela a 1,300 m.
+Os casos antigos iguais. Regressão sem regravar: shapePairs, rigidShapes, stacking, fastBodies, trajectories,
+contactSet, particles, fluidBehavior, softSurface, coupling, meshCollider, wetting, parametricSurfaces.
+
+**Próximo**: a fase I (fechamento).

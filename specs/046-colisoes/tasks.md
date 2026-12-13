@@ -364,18 +364,30 @@ os colisores.
 **Independent Test**: `spatialQueries` com as formas novas; a busca dos laços de `baseline.md` não acha nenhum sem
 teto.
 
-- [ ] T079 [US6] `SpatialQueryFlow.ts`, `RayQuery.ts` e `queries/shaders.ts`: o raio e a forma varrida atravessam a
-      árvore das formas com teste exato por forma; saem os passos de distância por todos os colisores
-- [ ] T080 [US6] `CharacterController.ts`: a consulta "formas perto do ponto"
-- [ ] T081 [US6] `layer` e `mask` em todos os colisores (`Collider.ts`) e na tabela de formas; o teste na fase larga;
+- [x] T079 [US6] `SpatialQueryFlow.ts`, `RayQuery.ts` e `queries/shaders.ts`: o raio e a forma varrida atravessam a
+      árvore das formas com teste exato por forma; saem os passos de distância por todos os colisores — o raio é
+      percorrido em trechos, e as formas de cada trecho vêm da grade das formas (a estrutura comum: a árvore é a opção
+      privada do solver rígido); de cada forma, o primeiro toque pela distância exata dela (o plano pela conta direta),
+      cortado pela caixa da forma, e a normal da própria forma. A consulta ganhou a máscara das camadas
+- [x] T080 [US6] `CharacterController.ts`: a consulta "formas perto do ponto" — `query_near`: a forma mais perto
+      entre as que chegam ao raio da cápsula, com a normal dela (saíram as diferenças centrais por todos os colisores)
+- [x] T081 [US6] `layer` e `mask` em todos os colisores (`Collider.ts`) e na tabela de formas; o teste na fase larga;
       a exceção por par das juntas — **feito na fase D**: a exceção por par das juntas (`collision_pair_exempt`,
-      `rb_joint_pairs.wgsl`). **Falta**: `layer` e `mask` nos colisores
-- [ ] T082 [US6] Teto e contador de estouro nos laços que restarem da lista de `baseline.md`; o aviso lido como os
+      `rb_joint_pairs.wgsl`). **Feito na fase H**: `layer` e `mask` em todo colisor (`Collider.filter`) e nas opções do
+      corpo rígido, no mapa por forma (quatro palavras) e nas formas sem pool; o mesmo teste (`collision_pair_admits`)
+      na fase larga e nas estreitas que não passam por ela (o plano, a superfície, a malha, o tempo de impacto)
+- [x] T082 [US6] Teto e contador de estouro nos laços que restarem da lista de `baseline.md`; o aviso lido como os
       outros contadores. Inclui o contador de estouro dos dois tetos postos na fase B (a ordenação por célula,
-      `GRID_SORT_MAX`; os candidatos da busca de vizinhos, `GRID_NEIGHBOR_CANDIDATES`), que hoje cortam sem avisar
-- [ ] T083 [US6] `SpatialQueries.test.ts` com as formas novas e os filtros
-- [ ] T084 [GPU] [US6] `spatialQueries`
-- [ ] T085 Ponto de controle da fase H; registro e envio
+      `GRID_SORT_MAX`; os candidatos da busca de vizinhos, `GRID_NEIGHBOR_CANDIDATES`), que hoje cortam sem avisar —
+      a grade ordenada tem o contador (`GridOverflow`: a maior célula acima do teto da ordenação; o corte da busca), lido
+      pela espera e pela leitura de volta da tabela de transições de cada estágio dono (PBF, SPH, partículas
+      secundárias, contato de partículas, índice das formas, XPBD e FEM pelo autocontato), com o aviso uma vez. A
+      repetição da troca atômica da partida a quente ganhou teto (`RB_WARM_RETRIES`). Dos outros da lista: a fase larga
+      própria e os laços por todos os colisores saíram nas fases B e C; o raio, no T079
+- [x] T083 [US6] `SpatialQueries.test.ts` com as formas novas e os filtros (a máscara da consulta; a camada e a
+      máscara do colisor e do corpo em `CollisionScene.test.ts`; o contador da grade em `SpatialHashGrid.test.ts`)
+- [x] T084 [GPU] [US6] `spatialQueries` (casos `shapes` e `filters`)
+- [x] T085 Ponto de controle da fase H; registro e envio
 
 ---
 
