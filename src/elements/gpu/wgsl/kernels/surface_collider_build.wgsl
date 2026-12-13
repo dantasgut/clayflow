@@ -161,6 +161,12 @@ fn scb_header_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_work
         bake_field[base + 59u] = bitcast<f32>(bake.copy_stride);
         bake_field[base + 60u] = bitcast<f32>(bake.mode);
         bake_field[base + 61u] = bake.margin;
+        // Sem o contato pelos triângulos, a faixa deles não existe (a malha com ele grava o cabeçalho dela depois de
+        // montá-la, `surface_mesh_build.wgsl`).
+        if (bake.contact == 0u) {
+            bake_field[base + 62u] = 0.0;
+            bake_field[base + 63u] = 0.0;
+        }
     }
 }
 

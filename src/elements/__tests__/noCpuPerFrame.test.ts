@@ -212,17 +212,29 @@ function eventMarked(node: ts.Node): ts.Node | undefined {
 /**
  * A gravação de um passe: a função passada a `frame.compute(…)` ou `frame.render(…)`. Gravar comandos (ligar, despachar,
  * percorrer os grupos a desenhar) é gerenciamento, trabalho da CPU pelo limite da regra (2026-11-26) — não é
- * processamento de conteúdo de cena e não conta.
+ * processamento de conteúdo de cena e não conta. Vale o mesmo para a função que uma peça de compute executa dentro do
+ * passe que ela mesma abre (`grade.record(frame, …, (pass) => …)`, spec 046): uma função de um parâmetro `pass` passada
+ * a uma chamada cujo primeiro argumento é `frame`.
  */
 function isPassRecording(node: ts.Node): boolean {
     if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return false;
     const call = node.parent;
-    return (
-        ts.isCallExpression(call)
-        && ts.isPropertyAccessExpression(call.expression)
-        && ts.isIdentifier(call.expression.expression)
+    if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
+    if (
+        ts.isIdentifier(call.expression.expression)
         && call.expression.expression.text === 'frame'
         && (call.expression.name.text === 'compute' || call.expression.name.text === 'render')
+    )
+        return true;
+    const first = call.arguments[0];
+    const param = node.parameters.length === 1 ? node.parameters[0]!.name : undefined;
+    return (
+        first !== undefined
+        && ts.isIdentifier(first)
+        && first.text === 'frame'
+        && param !== undefined
+        && ts.isIdentifier(param)
+        && param.text === 'pass'
     );
 }
 

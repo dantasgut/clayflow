@@ -21,10 +21,11 @@ Detalhes em [Arquitetura do Motor](https://github.com/dantasgut/clayflow/blob/de
 
 ```bash
 npm install
-npm run dev      # Vite dev server em :5173 (ou :5174)
+npm run smoke -- render --headless   # um smoke do motor no Chrome com WebGPU
 ```
 
-Edite `src/main.ts` para experimentar — o demo standalone hoje cobre os smokes da Fase E. Para incorporar a engine em outra app:
+O motor não tem página de demonstração: as cenas interativas ficam no app `clayflow-web`, e as verificações na GPU são
+os smokes de `src/__smokes__/`. Para incorporar a engine em outra app:
 
 ```bash
 npm install clayflow
@@ -213,9 +214,7 @@ A lista dos materiais, os parâmetros e as fontes dos valores estão no guia
 ## Comandos
 
 ```bash
-npm run dev          # Vite dev server (engine standalone, src/main.ts)
 npm run build:lib    # Build da lib para dist/ (ESM + .d.ts)
-npm run preview      # Preview do build
 npm run test         # Vitest unit tests
 npm run test:watch   # Vitest watch mode
 npm run test:coverage  # Cobertura ≥ 60% lines/funcs/statements

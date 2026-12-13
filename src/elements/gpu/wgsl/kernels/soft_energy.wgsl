@@ -6,7 +6,7 @@
 // Requer: WORKGROUP_SIZE, soft_energy_params, soft_ranges, soft_partials_read, soft_energy, soft_energy_previous,
 // soft_energy_oldest.
 
-var<workgroup> soft_energy_total: array<vec3f, WORKGROUP_SIZE>;
+var<workgroup> soft_energy_total: array<vec4f, WORKGROUP_SIZE>;
 var<workgroup> soft_energy_live: u32;
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -23,10 +23,10 @@ fn soft_energy_main(
     }
     if (workgroupUniformLoad(&soft_energy_live) == 0u) { return; }
     let r = soft_ranges[i];
-    var sum = vec3f(0.0);
+    var sum = vec4f(0.0);
     for (var k = lane; k < r.chunk_count; k += WORKGROUP_SIZE) {
         let p = soft_partials_read[r.first_chunk + k];
-        sum += vec3f(p.kinetic, p.potential, p.elastic);
+        sum += vec4f(p.kinetic, p.potential, p.elastic, p.clamped);
     }
     soft_energy_total[lane] = sum;
     workgroupBarrier();
@@ -47,5 +47,5 @@ fn soft_energy_main(
         let o = soft_energy_oldest[i];
         window = o.kinetic + o.potential + o.elastic - e;
     }
-    soft_energy[i] = SoftBodyEnergy(t.x, t.y, t.z, power, window, 0.0, 0.0, 0.0);
+    soft_energy[i] = SoftBodyEnergy(t.x, t.y, t.z, power, window, t.w, 0.0, 0.0);
 }

@@ -36,12 +36,11 @@ import type { EntityId } from '../../scene/world/EntityId';
 import { PerStepUniforms } from '../gpu/compute/PerStepUniforms';
 import { PrefixSum } from '../gpu/compute/PrefixSum';
 import { wordBuffer } from '../gpu/compute/schemas';
-import { NeighborSearchPipeline } from '../gpu/NeighborSearchPipeline';
+import { GRID_OVERFLOW_CHECK_FRAMES, SpatialHashGrid } from '../gpu/compute/SpatialHashGrid';
 import { neighborResources } from '../gpu/shaders/neighborSearch';
 import { PointCloudGeometry } from '../geometry/PointCloudGeometry';
 import { LCPSchema } from '../physics/bodies/schemas/LCPSchema';
-import { Collider } from '../physics/colliders/Collider';
-import { COLLIDER_POOL_KEYS, ColliderSet } from '../physics/colliders/ColliderSet';
+import { COLLIDER_POOL_KEYS, CollisionScene } from '../physics/collision/CollisionScene';
 import { GravityField } from '../physics/forcefields/GravityField';
 import { ParticlePhysics } from '../physics/ParticlePhysics';
 import {
@@ -69,7 +68,7 @@ export interface DiffuseSlots extends SlotMap {
     /** Pools dos colliders e dos corpos donos (o spray colide com os sólidos da cena). */
     readonly colliderPools: PoolsSlot;
     /** Entidades com collider. */
-    readonly colliders: EntitiesSlot;
+    readonly collision: SingletonSlot<false>;
     /** O espaço de trabalho do estágio: o de cada entidade de secundárias e os colliders (spec 039). */
     readonly work: WorkSlot<DiffuseWork>;
 }
@@ -93,7 +92,7 @@ const SPAWN_ENTRIES = ['normals', 'potential', 'spawn', 'head'] as const;
 interface DiffuseState {
     readonly id: EntityId;
     readonly params: PerStepUniforms;
-    readonly search: NeighborSearchPipeline;
+    readonly search: SpatialHashGrid;
     readonly scan: PrefixSum;
     /** Os buffers próprios da entidade no trabalho (normais, contagens, posições, estado). */
     readonly part: WorkPart;
@@ -141,7 +140,6 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     private readonly work: WorkContext;
     private readonly resources: ResourceDirectory;
     private readonly states = new Map<EntityId, DiffuseState>();
-    private readonly colliderSet: ColliderSet;
     private dirty = true;
     /**
      * Os parâmetros esperam ser escritos: só um evento os marca (as entidades e os slots, as secundárias, a física ou a
@@ -174,26 +172,39 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
             colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
-            colliders: slot.entities({ all: [Collider] }),
+            collision: slot.singleton(CollisionScene.schema),
             work: slot.work(() => work),
         };
         this.resources = ctx.resources;
-        this.colliderSet = new ColliderSet(this.work, ctx.world, {
-            discriminator: 'diffuse_colliders',
-        });
         const changed = {
             to: 'idle' as const,
-            run: (e: { type: string; poolKey?: string }): void => {
+            run: (): void => {
                 this.dirty = true;
                 this.paramsDirty = true;
-                this.colliderSet.markDirty();
-                if (e.type === 'poolReallocated' && e.poolKey !== undefined)
-                    this.colliderSet.onPoolReallocated(e.poolKey);
             },
         };
         this.transitions = {
             '*': {
-                slotsResolved: changed,
+                slotsResolved: {
+                    to: 'idle',
+                    run: (_e, c) => {
+                        changed.run();
+                        c.timer(GRID_OVERFLOW_CHECK_FRAMES);
+                    },
+                },
+                // O contador de estouro da vizinhança de cada fluido (spec 046, R15); sem fluido, a espera seguinte.
+                timerElapsed: {
+                    run: (_e, c) => {
+                        if (this.states.size === 0) c.timer(GRID_OVERFLOW_CHECK_FRAMES);
+                        for (const st of this.states.values()) st.search.readOverflow(c);
+                    },
+                },
+                readDelivered: {
+                    run: (e, c) => {
+                        for (const st of this.states.values())
+                            if (st.search.overflowDelivered(e, c)) return;
+                    },
+                },
                 slotLost: changed,
                 slotChanged: changed,
                 entitiesChanged: changed,
@@ -209,7 +220,6 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        if (this.colliderSet.refresh()) c.bind(this.colliderSet.sources());
                         this.sync(c);
                         this.watch(c);
                         this.writeParams(c);
@@ -259,7 +269,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                     else pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
                 });
             };
-            st.search.rebuild(frame, st.fluidCount);
+            st.search.record(frame, st.fluidCount);
             run('DiffuseFlow.normals', normals!, 0, st.fluidCount);
             run('DiffuseFlow.potential', potential!, 0, st.fluidCount);
             st.scan.record(frame, { src: st.counts, dst: st.offsets, count: st.fluidCount });
@@ -321,7 +331,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             const schema = diffuse.source.particleSchema;
             // A busca e os buffers por partícula do tamanho do pool do fluido (dobrando a partir da base), até o que o
             // adaptador comporta: o estado é refeito quando muda.
-            const capacity = NeighborSearchPipeline.capacityFor(
+            const capacity = SpatialHashGrid.neighborCapacityFor(
                 'DiffuseFlow',
                 this.resources.poolCount(schema.name),
                 MAX_NEIGHBORS,
@@ -348,16 +358,16 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 st = this.createState(id, schema.stride / 4, grid, gridKey, capacity);
                 this.states.set(id, st);
             }
-            st.search.prepare(pool, live, 1);
+            st.search.prepareParticles(pool, live, 1);
             st.scan.prepare(st.offsets, 1);
             st.pool = pool;
-            const g = st.search.grid!;
+            const g = st.search.tableView;
             const shared: [WgslResource, BindingSource][] = [
                 [R.params, st.params.source()],
                 [R.fluid, pool],
                 [R.fluidLive, live],
-                [R.neighborList, st.search.neighborList!],
-                [R.neighborCount, st.search.neighborCount!],
+                [R.neighborList, st.search.neighborList],
+                [R.neighborCount, st.search.neighborCount],
                 [R.normals, st.normals],
                 [R.counts, st.counts],
                 [R.offsets, st.offsets],
@@ -416,16 +426,18 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         this.work.work.use(part);
         const storage = (name: string): StorageBufferSpec =>
             this.resources.bufferOf(this.work.work, own(name)) as StorageBufferSpec;
-        const search = new NeighborSearchPipeline(this.work, {
-            discriminator: `diffuse:${id}:${gridKey}`,
-            maxParticles: capacity,
-            maxNeighbors: MAX_NEIGHBORS,
-            particleStrideF32: strideF32,
-            cellSize: grid.cellSize,
-            gridDim: grid.gridDim,
-            origin: grid.origin,
+        const search = new SpatialHashGrid(this.work, {
+            discriminator: `ns:diffuse:${id}:${gridKey}`,
+            label: 'NS',
+            table: {
+                maxParticles: capacity,
+                particleStrideF32: strideF32,
+                cellSize: grid.cellSize,
+                gridDim: grid.gridDim,
+                origin: grid.origin,
+            },
+            neighbors: { max: MAX_NEIGHBORS },
         });
-        search.allocate();
         const params = new PerStepUniforms(this.work, {
             id: `diffuse_params:${id}:${gridKey}`,
             schema: DiffuseParamsSchema,
@@ -456,11 +468,6 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         for (const e of [...SPAWN_ENTRIES, 'update', 'collide']) ctx.release(`diffuse_${e}:${id}`);
     }
 
-    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
-    private stepLimit(clock: Time): number {
-        return clock.fixedDt === undefined ? 1 : clock.maxStepsPerFrame;
-    }
-
     /** Os pipelines do despacho de cada entidade estão prontos? (no evento da compilação e quando eles são preparados) */
     private checkReady(ctx: Ctx): void {
         for (const st of this.states.values()) {
@@ -477,19 +484,19 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     private watch(ctx: Ctx): void {
         const { diffuse, time } = ctx.bound.slots;
         const clock = time.resource as Time;
-        if (this.stepLimit(clock) !== this.seenSteps) this.paramsDirty = true;
+        if (clock.stepLimit !== this.seenSteps) this.paramsDirty = true;
         for (const st of this.states.values()) {
             st.steps = clock.steps;
             const entry = diffuse.entry(st.id);
             if (entry === undefined) continue;
             const count = Math.min(
                 this.resources.poolCount(entry.get(DiffuseParticles).source.particleSchema.name),
-                st.search.capacity,
+                st.search.particleCapacity,
             );
             // O pool cresceu além da busca: o estado é refeito do tamanho novo.
             if (
                 this.resources.poolCount(entry.get(DiffuseParticles).source.particleSchema.name)
-                > st.search.capacity
+                > st.search.particleCapacity
             )
                 this.dirty = true;
             if (count !== st.fluidCount) this.paramsDirty = true;
@@ -507,7 +514,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         this.paramsDirty = false;
         const { diffuse, time, gravity } = ctx.bound.slots;
         const clock = time.resource as Time;
-        const steps = this.stepLimit(clock);
+        const steps = clock.stepLimit;
         this.seenSteps = steps;
         const physics =
             (ctx.bound.slots.physics?.resource as ParticlePhysics | undefined)
@@ -521,7 +528,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             const d = entry.get(DiffuseParticles);
             const schema = d.source.particleSchema;
             if (st.params.reserve(1 + steps)) this.dirty = true;
-            const grid = st.search.grid!;
+            const grid = st.search.tableView;
             const data = d.data;
             const s = physics.particleSpacing;
             const base = {
@@ -530,7 +537,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 pos_offset: schema.offsetOf('pos') / 4,
                 vel_offset: schema.offsetOf('vel') / 4,
                 max_neighbors: MAX_NEIGHBORS,
-                list_stride: st.search.capacity,
+                list_stride: st.search.particleCapacity,
                 capacity: data.maxParticles,
                 grid_x: grid.tableDim[0],
                 grid_y: grid.tableDim[1],

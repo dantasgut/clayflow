@@ -14,9 +14,13 @@ fn sph_forces_main(
     if (i == NONE) { return; }
 
     let h      = sph_params.h;
-    let mu     = sph_params.viscosity;
+    // O material do corpo da partícula (spec 045): a massa, a densidade de repouso e a viscosidade são dele.
+    let mat_i  = fluid_material_index(particles[i].block);
+    let mu     = fluid_materials[mat_i].viscosity;
     let xsph_c = sph_params.xsph_c;
-    let mass   = sph_params.particle_mass;
+    let mass   = fluid_materials[mat_i].mass;
+    let rho0   = fluid_materials[mat_i].rest_density;
+    let several = sph_params.mixed_materials != 0u;
     let max_nb = sph_params.max_neighbors;
     let nb_n   = neighbor_count[t];
     let g      = sph_params.gravity;
@@ -30,7 +34,7 @@ fn sph_forces_main(
     var f_visc   = vec3f(0.0);
     var xsph_acc = vec3f(0.0);
     // Tensão superficial contínua (spec 034, T066e): só com σ > 0 — com zero, nada é lido nem somado.
-    let sigma   = sph_params.surface_tension;
+    let sigma   = fluid_materials[mat_i].surface_tension;
     let surface = sigma > 0.0;
     var csf     = vec2f(0.0);
     var a_coh   = vec3f(0.0);
@@ -55,24 +59,48 @@ fn sph_forces_main(
 
         let gw = grad_W_cubic(r_vec, r, h);
 
+        // Com um material só na cena, o vizinho é do mesmo material: nada a ler.
+        var mat_j  = mat_i;
+        var mass_j = mass;
+        var other  = false;
+        if (several) {
+            mat_j  = fluid_material_index(particles[j].block);
+            mass_j = fluid_materials[mat_j].mass;
+            other  = fluid_material_differs(mat_j, mat_i);
+        }
+
         // Pressão simétrica
         var term_p = 0.0f;
         if (rho_i > 0.001 && rho_j > 0.001) {
             term_p = p_i / (rho_i * rho_i) + p_j / (rho_j * rho_j);
         }
-        f_press -= mass * term_p * gw;
+        if (!other) {
+            f_press -= mass_j * term_p * gw;
+        } else if (rho_i > 0.001 && rho_j > 0.001) {
+            // Entre materiais, pela densidade de número δ = ρ/m (Solenthaler e Pajarola 2008): a força do par é
+            // −(p_i/δ_i² + p_j/δ_j²) ∇W, a mesma nos dois (o momento se conserva), e a aceleração a divide pela massa
+            // de cada um. Com massas iguais é a conta de cima.
+            let delta_i = rho_i / mass;
+            let delta_j = rho_j / mass_j;
+            f_press -= (p_i / (delta_i * delta_i) + p_j / (delta_j * delta_j)) / mass * gw;
+        }
 
-        // Viscosidade dinâmica (Müller 2003): ∇²W_visc sempre positivo
+        // Viscosidade dinâmica (Müller 2003): ∇²W_visc sempre positivo. Entre materiais, a média harmônica das duas.
         let vij = vj - vi;
         let lap = laplacian_W_visc(r, h);
+        var mu_ij = mu;
+        if (other) {
+            let mu_j = fluid_materials[mat_j].viscosity;
+            mu_ij = 2.0 * mu * mu_j / max(mu + mu_j, 1e-12);
+        }
         if (rho_j > 0.001) {
-            f_visc += mu * (mass / rho_j) * vij * lap;
+            f_visc += mu_ij * (mass_j / rho_j) * vij * lap;
         }
 
         // XSPH
         let w = W_cubic(r, h);
         if (rho_j > 0.001) {
-            xsph_acc += (mass / rho_j) * vij * w;
+            xsph_acc += (mass_j / rho_j) * vij * w;
         }
 
         if (surface) {
@@ -80,12 +108,11 @@ fn sph_forces_main(
             if (n_i.w > 0.0) {
                 csf += csf_divergence_pair(n_i, csf_normal(sph_normal[j].xyz, sph_boundary[j].xyz, h), gw, r);
             }
-            let rho0 = sph_params.rest_density;
             a_coh += akinci_cohesion_accel(
-                r_vec, r, sph_params.support, sph_params.cohesion_gamma, mass, rho0, rho_i, rho_j,
+                r_vec, r, sph_params.support, fluid_materials[mat_i].cohesion_gamma, mass, rho0, rho_i, rho_j,
             );
             a_curv += akinci_curvature_accel(
-                grad_i, grad_j, sph_params.support, sph_params.cohesion_gamma, rho0, rho_i, rho_j,
+                grad_i, grad_j, sph_params.support, fluid_materials[mat_i].cohesion_gamma, rho0, rho_i, rho_j,
             );
         }
     }
@@ -96,31 +123,34 @@ fn sph_forces_main(
     var visc_acc = vec3f(0.0);
     if (rho_i > 0.001) { visc_acc = f_visc / rho_i; }
     // Pressão da fronteira sólida (Akinci et al. 2012): a pressão da própria partícula empurra para fora do sólido.
+    // O coeficiente fica em `force.w`: a colisão devolve essa força ao corpo rígido dono do sólido (P7).
+    var boundary_coef = 0.0;
     if (rho_i > 0.001) {
-        f_press += sph_params.rest_density * (p_i / (rho_i * rho_i)) * sph_boundary[i].xyz;
+        boundary_coef = rho0 * (p_i / (rho_i * rho_i));
+        f_press += boundary_coef * sph_boundary[i].xyz;
     }
     var accel = g + f_press + visc_acc;
     if (surface) {
         // A parede como vizinha com a normal de Young (Breinlinger et al. 2013), e os regimes da tensão.
-        let volume  = mass / sph_params.rest_density;
+        let volume  = mass / rho0;
         let contact = particles[i].contact;
         if (contact.w < 2.0 * h) {
             csf += csf_wall_pair(
                 n_i, contact, cubic_half_space(contact.w, h), csf_wall_support(contact.w, h, false),
-                sph_params.wet_cos, volume,
+                fluid_materials[mat_i].wet_cos, volume,
             );
         }
         accel += fluid_surface_accel(
-            n_i, csf, a_coh, a_curv, contact, volume, sigma, h, sph_params.support, h, sph_params.adhesion_accel,
+            n_i, csf, a_coh, a_curv, contact, volume, sigma, h, sph_params.support, h, fluid_materials[mat_i].adhesion_accel,
         );
     }
     // Campos (spec 009): termo à parte, só quando não são zero — sem campos, a mesma trajetória bit a bit.
-    let body = FieldBody(sph_params.inv_particle_mass, sph_params.field_density, mass / sph_params.rest_density, 0.0);
+    let body = FieldBody(fluid_materials[mat_i].inv_mass, rho0, mass / rho0, 0.0);
     // Os campos de força no mundo (spec 044): a posição absoluta pela âncora do domínio.
     let field = field_accel(WorldPoint(sph_params.anchor.xyz, xi), vi, time_substep(sph_params.iteration, sph_params.substeps), body);
     if (any(field != vec3f(0.0))) { accel += field; }
 
-    particles[i].force = vec4f(accel, 0.0);
+    particles[i].force = vec4f(accel, boundary_coef);
     // `color.w`: o ancoramento da gota solta que a fronteira gravou (T066d), preservado.
     particles[i].color = vec4f(xsph_c * xsph_acc, particles[i].color.w);
 }

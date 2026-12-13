@@ -1,50 +1,131 @@
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
-import { Collider } from './Collider';
+import { SurfaceCollider, type SurfaceColliderData } from './SurfaceCollider';
 
-/** Dado de um `MeshCollider` (layout de `MeshCollider.schema` mais os triângulos, 9 floats cada). */
-export interface MeshColliderData {
-    /** Número de triângulos. */
-    triangleCount: number;
-    /** Primeiro triângulo. */
-    firstTriangle: number;
-    /** Preenchimento do layout. */
-    _pad0: number;
-    /** Preenchimento do layout. */
-    _pad1: number;
-    /** Triângulos (índices de vértice). */
-    triangles: readonly number[];
+/** Opções do `MeshCollider`. */
+export interface MeshColliderOptions {
+    /**
+     * Os triângulos da malha, no espaço da entidade: 9 números por triângulo (`x, y, z` de cada vértice), com a face de
+     * fora no sentido anti-horário. A malha fechada tem dentro e fora; a aberta (um terreno, uma parede) barra pelo lado
+     * da frente das faces.
+     */
+    readonly triangles: ArrayLike<number>;
+    /** Resolução do campo de distância `[n, n, n]` (padrão 64³). Um número vale para os três eixos. */
+    readonly resolution?: number | readonly number[];
+    /** Folga de contato (m), somada ao raio de quem colide. Padrão 0. */
+    readonly margin?: number;
+    /** Células de folga em volta da caixa da malha. Padrão 2. */
+    readonly band?: number;
+    /**
+     * A malha é fechada (tem dentro e fora): o lado de cada ponto sai da paridade das faces que um raio cruza, exata a
+     * qualquer distância. Padrão `true`. Com `false` (um terreno, uma parede), o lado é o da frente da face mais próxima.
+     */
+    readonly closed?: boolean;
+    /**
+     * O contato com a malha parada (spec 046, T072): `'triangles'` — a distância exata aos triângulos perto da malha,
+     * pela árvore de volumes dela montada na GPU na criação (sem tranco nas arestas internas, sem o arredondamento da
+     * célula); longe dela, o campo. `'field'` (padrão) — só o campo assado.
+     */
+    readonly contact?: 'field' | 'triangles';
+}
+
+/** Palavras da faixa dos triângulos por triângulo: os vértices (12), os nós da árvore (16, 2n − 1 nós de 8) e as
+ * normais vizinhas das três arestas (12). */
+export const MESH_TRIANGLE_WORDS = 40;
+
+/** Dado de um `MeshCollider`: o registro do colisor de superfície e os vértices dos triângulos. */
+export interface MeshColliderData extends SurfaceColliderData {
+    /** Os vértices dos triângulos (descritor `triangles`): `x, y, z, 1` por vértice, três por triângulo. */
+    triangles: Float32Array;
 }
 
 /**
- * Collider triangle-mesh estático — referencia faixa do triangle pool
- * (firstTriangle + triangleCount). Para shapes deformáveis, use SoftBody.
+ * Colisor de malha de triângulos (P2): um colisor de superfície (`SurfaceCollider`, modo distância) cujo campo de
+ * distância com sinal é construído na GPU a partir dos triângulos — a semeadura exata e o jump flooding das superfícies
+ * paramétricas, e o sinal pela paridade das faces que um raio cruza (malha fechada) ou pela normal da face (aberta). Por ser um colisor de superfície, corpos rígidos,
+ * fluidos, corpos moles e emissores colidem com ele pela fronteira comum, sem caminho próprio em cada solver. A
+ * transformação é a da entidade (`Transform`); o campo é construído uma vez, e quando a entidade se move só a
+ * transformação dele é refeita. Unilateral: a malha não é empurrada.
+ * A precisão é a do campo: detalhes menores que a célula (a caixa da malha dividida pela resolução) somem.
  */
-export class MeshCollider extends Collider<MeshColliderData> {
-    /** StructSchema do MeshCollider (triangleCount + firstTriangle). */
-    static readonly schema = new StructSchema('MeshCollider', {
-        triangleCount: FieldType.u32,
-        firstTriangle: FieldType.u32,
-        _pad0: FieldType.u32,
-        _pad1: FieldType.u32,
+export class MeshCollider extends SurfaceCollider {
+    /** Um vértice de triângulo no buffer `triangles`. */
+    static readonly vertexSchema = new StructSchema('MeshColliderVertex', {
+        position: FieldType.vec4f,
     });
 
-    constructor(values: Partial<Pick<MeshColliderData, 'triangles'>> = {}) {
-        super();
-        const triangles = values.triangles ?? [];
-        this.data = {
-            triangleCount: triangles.length / 9,
-            firstTriangle: 0,
-            _pad0: 0,
-            _pad1: 0,
-            triangles,
-        };
+    /** Os vértices dos triângulos como vão para a GPU: `x, y, z, 1` por vértice. */
+    readonly vertices: Float32Array;
+    /** Número de triângulos. */
+    readonly triangleCount: number;
+    /** A malha é fechada (o sinal da distância pela paridade das faces cruzadas). */
+    readonly closed: boolean;
+    /** O contato pelos triângulos (a faixa deles no fim do campo) ou só pelo campo. */
+    readonly contact: 'field' | 'triangles';
+
+    constructor(options: MeshColliderOptions) {
+        const n = options.triangles.length;
+        if (n < 9 || n % 9 !== 0) {
+            throw new RangeError(
+                `MeshCollider: triangles tem ${n} números (9 por triângulo, ao menos um).`,
+            );
+        }
+        super({
+            mode: 'distance',
+            // A amostragem é da superfície paramétrica; a malha tem os triângulos dela.
+            sampling: [2, 2],
+            ...(options.resolution === undefined ? {} : { resolution: options.resolution }),
+            ...(options.margin === undefined ? {} : { margin: options.margin }),
+            ...(options.band === undefined ? {} : { band: options.band }),
+            // Uma cópia só: a malha não anima por dentro; quando a entidade se move, muda só a transformação.
+            steps: 1,
+        });
+        this.triangleCount = n / 9;
+        this.closed = options.closed ?? true;
+        this.contact = options.contact ?? 'field';
+        if (this.contact !== 'field' && this.contact !== 'triangles')
+            throw new RangeError(`MeshCollider: contato '${String(this.contact)}' desconhecido.`);
+        const vertices = new Float32Array(this.triangleCount * 12);
+        for (let v = 0; v < this.triangleCount * 3; v++) {
+            for (let c = 0; c < 3; c++) {
+                const value = options.triangles[v * 3 + c]!;
+                if (!Number.isFinite(value))
+                    throw new RangeError(`MeshCollider: triangles[${v * 3 + c}] não é finito.`);
+                vertices[v * 4 + c] = value;
+            }
+            vertices[v * 4 + 3] = 1;
+        }
+        this.vertices = vertices;
+        (this.data as MeshColliderData).triangles = vertices;
     }
 
-    getDescriptors(): readonly GPUDescriptor[] {
+    /**
+     * O registro e o campo do colisor de superfície — com o contato pelos triângulos, a faixa deles no fim do campo,
+     * depois das cópias (`meshRegion`) —, mais os vértices dos triângulos (enviados na inserção).
+     */
+    override getDescriptors(): readonly GPUDescriptor[] {
+        const base = super
+            .getDescriptors()
+            .map((d) =>
+                d.id === 'field' && this.contact === 'triangles'
+                    ? { ...d, count: this.meshRegion + this.triangleCount * MESH_TRIANGLE_WORDS }
+                    : d,
+            );
         return [
-            { id: 'collider', role: 'storage-ro', schema: MeshCollider.schema, storage: 'pool' },
+            ...base,
+            {
+                id: 'triangles',
+                role: 'storage-ro',
+                schema: MeshCollider.vertexSchema,
+                count: this.triangleCount * 3,
+                upload: 'initial',
+            },
         ];
+    }
+
+    /** O início da faixa dos triângulos no campo (palavras a partir do começo dele): depois de todas as cópias. */
+    get meshRegion(): number {
+        return this.data.copies * this.data.copy_stride;
     }
 }

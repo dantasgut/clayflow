@@ -1,4 +1,9 @@
-import type { Frame, StorageBufferSpec, UniformBufferSpec } from '../../../scene/contracts/gpu';
+import type {
+    Frame,
+    IndirectBufferSpec,
+    StorageBufferSpec,
+    UniformBufferSpec,
+} from '../../../scene/contracts/gpu';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { WorkContext, WorkPart } from '../../../scene/flows/FlowWork';
 import type { BindingSource } from '../../../scene/flows/FlowBinding';
@@ -8,11 +13,20 @@ import { RadixSort } from './RadixSort';
 import { Reduce } from './Reduce';
 import {
     ColorRangeSchema,
+    GC_SLOTS,
     GraphColorParamsSchema,
+    GraphColorRoundsParamsSchema,
     GraphColorStatusSchema,
     wordBuffer,
 } from './schemas';
-import { gcGroup, gcInit, gcRound, graphColorResources as R } from './shaders';
+import {
+    gcGroup,
+    gcInit,
+    gcRound,
+    gcRounds,
+    graphColorResources as R,
+    graphColorRoundsResources as G,
+} from './shaders';
 import type { WgslModule } from '../../../scene/shaders/WgslModule';
 
 /** Subpassos gravados entre duas leituras do estado. */
@@ -559,5 +573,283 @@ export class GraphColorer implements WorkPart {
     private releaseKernels(): void {
         for (const k of this.kernels) this.ctx.work.pipelines.release(k);
         this.kernels = [];
+    }
+}
+
+/** Opções de `GraphColorRounds`. */
+export interface GraphColorRoundsOptions {
+    /** Prefixo único dos recursos da instância. */
+    readonly discriminator: string;
+    /** Teto de cores (no máximo `GC_SLOTS − 1`); a cor de sobra é o próprio teto. */
+    readonly maxColors: number;
+    /** O nome do passe da coloração (a gravação). */
+    readonly label: string;
+}
+
+/** O que a coloração só na GPU lê de quem a usa. */
+export interface GraphColorRoundsInput {
+    /** As arestas (`vec4u`: os dois vértices — `NONE`: não é vértice —, a chave e o desempate). */
+    readonly edges: StorageBufferSpec;
+    /** O buffer de onde sai a contagem das arestas, e a palavra dela. */
+    readonly count: StorageBufferSpec;
+    readonly countWord: number;
+    /** Arestas que cabem nas listas, e vértices que cabem nas marcas. */
+    readonly edgeCapacity: number;
+    readonly vertexCapacity: number;
+}
+
+/**
+ * O modo por quadro da coloração de arestas (spec 046, R11): tudo na GPU, sem leitura de volta — por rodadas com
+ * orçamento, cada aresta disputa os vértices dela pelas chaves que quem chama dá (o resultado não depende da ordem
+ * das invocações) e a que ganha toma a menor cor livre neles; a que não acha cor fica na de sobra. Depois a contagem,
+ * os intervalos, a lista das arestas por cor e os argumentos do despacho indireto de cada cor (`argsOffset`) — quem
+ * resolve as restrições cor a cor lê o estado e a lista (`resultSources`). O `GraphColorer` é o modo com leitura de
+ * volta (cores mínimas, emparelhamentos maximais), para quando a topologia muda fora de um quadro.
+ */
+export class GraphColorRounds implements WorkPart {
+    private readonly disc: string;
+    private readonly maxColors: number;
+    private readonly label: string;
+    private input: GraphColorRoundsInput | undefined;
+    private edgeCapacity = 0;
+    private vertexCapacity = 0;
+    private kernels: Record<string, string> | null = null;
+    /** Os ids dos programas, e se todos já compilaram (conferido até ficarem prontos). */
+    private kernelIds: readonly string[] = [];
+    private compiled = false;
+    /** As disputas recomeçam do zero (buffers novos); depois, cada rodada solta as suas. */
+    private claimsDirty = true;
+    private written = '';
+    /** O deslocamento de cada entrada nos argumentos (16 B por entrada; a última, a das arestas). */
+    private readonly offsets: readonly number[] = Array.from(
+        { length: GC_SLOTS + 1 },
+        (_, c) => c * 16,
+    );
+
+    constructor(
+        private readonly ctx: WorkContext,
+        options: GraphColorRoundsOptions,
+    ) {
+        if (
+            !Number.isInteger(options.maxColors)
+            || options.maxColors < 1
+            || options.maxColors >= GC_SLOTS
+        )
+            throw new RangeError(
+                `GraphColorRounds(${options.discriminator}): maxColors deve ser inteiro em [1, ${GC_SLOTS - 1}].`,
+            );
+        this.disc = options.discriminator;
+        this.maxColors = options.maxColors;
+        this.label = options.label;
+        ctx.work.use(this);
+    }
+
+    /** Os parâmetros, as listas por aresta, as marcas por vértice, o estado e os argumentos. */
+    descriptors(): readonly GPUDescriptor[] {
+        if (this.edgeCapacity === 0) return [];
+        const id = (name: string): string => `${this.disc}:${name}`;
+        return [
+            {
+                id: id('params'),
+                role: 'uniform',
+                schema: GraphColorRoundsParamsSchema,
+                upload: 'never',
+            },
+            wordBuffer(id('color'), this.edgeCapacity * 4),
+            wordBuffer(id('order'), this.edgeCapacity * 4),
+            wordBuffer(id('marks'), this.vertexCapacity * 4),
+            wordBuffer(id('claim'), this.vertexCapacity * 4),
+            wordBuffer(id('tiebreak'), this.vertexCapacity * 4),
+            wordBuffer(id('state'), 3 * GC_SLOTS * 4),
+            wordBuffer(id('args'), (GC_SLOTS + 1) * 16, 'indirect'),
+        ];
+    }
+
+    /**
+     * Prepara a coloração para as arestas e a contagem dadas (por evento, fora da gravação): as listas crescem com as
+     * capacidades e os programas são refeitos quando uma fonte muda. Devolve `true` se o resultado foi recriado (quem o
+     * usa religa `resultSources`).
+     */
+    prepare(input: GraphColorRoundsInput): boolean {
+        let changed = false;
+        if (input.edgeCapacity > this.edgeCapacity || input.vertexCapacity > this.vertexCapacity) {
+            this.edgeCapacity = Math.max(this.edgeCapacity, input.edgeCapacity, 1);
+            this.vertexCapacity = Math.max(this.vertexCapacity, input.vertexCapacity, 1);
+            this.ctx.work.refresh();
+            this.claimsDirty = true;
+            changed = true;
+        }
+        const previous = this.input;
+        this.input = input;
+        if (
+            changed
+            || this.kernels === null
+            || previous?.edges !== input.edges
+            || previous.count !== input.count
+        ) {
+            this.releaseKernels();
+            this.kernels = this.makeKernels(input);
+        }
+        const key = `${input.countWord}`;
+        if (changed || key !== this.written) {
+            this.written = key;
+            this.ctx.resources.writeNow(
+                this.ctx.work,
+                `${this.disc}:params`,
+                GraphColorRoundsParamsSchema.pack({
+                    max_colors: this.maxColors,
+                    count_word: input.countWord,
+                }),
+            );
+        }
+        return changed;
+    }
+
+    /**
+     * Grava a coloração num passe: os argumentos das arestas; `rounds` rodadas da disputa (cada uma solta as disputas no
+     * fim); a contagem, os intervalos e a lista por cor. As marcas e o estado recomeçam antes. Sem os programas
+     * prontos, nada.
+     */
+    record(frame: Frame, rounds: number): boolean {
+        const k = this.kernels;
+        if (k === null || !this.ready()) return false;
+        const all = this.offsets[GC_SLOTS]!;
+        const args = this.args;
+        if (this.claimsDirty) {
+            this.claimsDirty = false;
+            frame.clear(this.buffer('claim'));
+            frame.clear(this.buffer('tiebreak'));
+        }
+        frame.clear(this.buffer('marks'));
+        frame.clear(this.buffer('state'));
+        frame.compute(this.label, (pass) => {
+            const over = (kernel: string): void => {
+                this.ctx.work.pipelines.use(pass.bind, kernel);
+                pass.dispatch.workgroupsIndirect(args, all);
+            };
+            this.ctx.work.pipelines.use(pass.bind, k.args!);
+            pass.dispatch.workgroups(1);
+            over(k.begin!);
+            for (let round = 0; round < rounds; round++) {
+                over(k.claim!);
+                over(k.tiebreak!);
+                over(k.resolve!);
+                over(k.release!);
+            }
+            over(k.count!);
+            this.ctx.work.pipelines.use(pass.bind, k.ranges!);
+            pass.dispatch.workgroups(1);
+            over(k.scatter!);
+        });
+        return true;
+    }
+
+    /** Os programas estão prontos (compilados)? */
+    ready(): boolean {
+        if (this.compiled) return true;
+        const k = this.kernels;
+        if (k === null) return false;
+        const ready = (id: string | undefined): boolean =>
+            id !== undefined && this.ctx.work.pipelines.compute(id) !== undefined;
+        this.compiled =
+            ready(k.args)
+            && ready(k.begin)
+            && ready(k.claim)
+            && ready(k.tiebreak)
+            && ready(k.resolve)
+            && ready(k.release)
+            && ready(k.count)
+            && ready(k.ranges)
+            && ready(k.scatter);
+        return this.compiled;
+    }
+
+    /** Os argumentos do despacho indireto: uma entrada por cor (a de sobra é o teto) e a das arestas. */
+    get args(): IndirectBufferSpec {
+        return this.ctx.resources.bufferOf(
+            this.ctx.work,
+            `${this.disc}:args`,
+        ) as IndirectBufferSpec;
+    }
+
+    /** O deslocamento (bytes) da entrada da cor `c` nos argumentos (`GC_SLOTS`: a das arestas). */
+    argsOffset(c: number): number {
+        return this.offsets[c]!;
+    }
+
+    /** As fontes do resultado para quem o usa: a cor de cada aresta, o estado e a lista por cor (leitura). */
+    resultSources(): Map<WgslResource, BindingSource> {
+        return new Map<WgslResource, BindingSource>([
+            [G.colorRead, this.buffer('color')],
+            [G.stateRead, this.buffer('state')],
+            [G.orderRead, this.buffer('order')],
+        ]);
+    }
+
+    /** Solta os programas e os buffers (a C2 os libera). */
+    destroy(): void {
+        this.releaseKernels();
+        this.edgeCapacity = 0;
+        this.vertexCapacity = 0;
+        this.ctx.work.refresh();
+    }
+
+    private buffer(name: string): StorageBufferSpec {
+        const buffer = this.ctx.resources.bufferOf(this.ctx.work, `${this.disc}:${name}`);
+        if (buffer === undefined)
+            throw new Error(`GraphColorRounds(${this.disc}): buffer '${name}' não alocado.`);
+        return buffer as StorageBufferSpec;
+    }
+
+    private makeKernels(input: GraphColorRoundsInput): Record<string, string> {
+        const bindings = new Map<WgslResource, BindingSource>([
+            [
+                G.params,
+                this.ctx.resources.bufferOf(
+                    this.ctx.work,
+                    `${this.disc}:params`,
+                ) as UniformBufferSpec,
+            ],
+            [G.edges, input.edges],
+            [G.count, input.count],
+            [G.marks, this.buffer('marks')],
+            [G.claim, this.buffer('claim')],
+            [G.tiebreak, this.buffer('tiebreak')],
+            [G.color, this.buffer('color')],
+            [G.state, this.buffer('state')],
+            [G.order, this.buffer('order')],
+            [G.args, { kind: 'buffer', buffer: this.args }],
+        ]);
+        const kernel = (name: string): string =>
+            this.ctx.work.pipelines.kernel({
+                discriminator: `${this.disc}:${name}`,
+                shader: gcRounds,
+                entryPoint: `gcr_${name}_main`,
+                bindings,
+            });
+        const kernels = Object.fromEntries(
+            [
+                'args',
+                'begin',
+                'claim',
+                'tiebreak',
+                'resolve',
+                'release',
+                'count',
+                'ranges',
+                'scatter',
+            ].map((n) => [n, kernel(n)]),
+        );
+        this.kernelIds = Object.values(kernels);
+        this.compiled = false;
+        return kernels;
+    }
+
+    private releaseKernels(): void {
+        if (this.kernels === null) return;
+        for (const id of this.kernelIds) this.ctx.work.pipelines.release(id);
+        this.kernels = null;
+        this.kernelIds = [];
+        this.compiled = false;
     }
 }

@@ -1,10 +1,20 @@
-import { wgslModule } from '../../../scene/shaders/WgslModule';
+import softEnergySourceFluid from '../../gpu/wgsl/kernels/soft_energy_source_fluid.wgsl?raw';
+import softEnergyPressureSph from '../../gpu/wgsl/kernels/soft_energy_pressure_sph.wgsl?raw';
+import softEnergyPressurePbf from '../../gpu/wgsl/kernels/soft_energy_pressure_pbf.wgsl?raw';
+import softEnergySourceMpmFluid from '../../gpu/wgsl/kernels/soft_energy_source_mpm_fluid.wgsl?raw';
+import { SPHSchema } from '../bodies/schemas/SPHSchema';
+import { PBFSchema } from '../bodies/schemas/PBFSchema';
+import { MPMFluidSchema } from '../bodies/schemas/MPMFluidSchema';
+import { FluidMaterialRowSchema } from '../material/schemas';
+import { fluidMaterialRows } from '../material/shaders';
+import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
+import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { timeResource } from '../../scene/resources';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { slot } from '../../../scene/flows/slots';
 import type { BindablePoint } from '../../../scene/shaders/bindPoints';
-import { linalg, positionBlock, quat } from '../../gpu/shaders/math';
+import { linalg, positionBlock, quat, rigidInertia } from '../../gpu/shaders/math';
 import bodyEnergySource from '../../gpu/wgsl/kernels/body_energy.wgsl?raw';
 import softEnergySource from '../../gpu/wgsl/kernels/soft_energy.wgsl?raw';
 import softEnergyPartialSource from '../../gpu/wgsl/kernels/soft_energy_partial.wgsl?raw';
@@ -12,6 +22,8 @@ import softEnergyReadySource from '../../gpu/wgsl/kernels/soft_energy_source_rea
 import softEnergyNodesSource from '../../gpu/wgsl/kernels/soft_energy_nodes.wgsl?raw';
 import softEnergySourceNodes from '../../gpu/wgsl/kernels/soft_energy_source_nodes.wgsl?raw';
 import softEnergySourceEdges from '../../gpu/wgsl/kernels/soft_energy_source_edges.wgsl?raw';
+import softEnergySourceElements from '../../gpu/wgsl/kernels/soft_energy_source_elements.wgsl?raw';
+import { FEMElementSchema } from '../bodies/schemas/FEMElementSchema';
 import softEnergySourceMpm from '../../gpu/wgsl/kernels/soft_energy_source_mpm.wgsl?raw';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
@@ -29,6 +41,8 @@ import {
     SoftBodyRangeSchema,
     SoftEnergyParamsSchema,
 } from './schemas';
+import { mpmMaterialRows } from '../material/shaders';
+import { MPMMaterialRowSchema } from '../material/schemas';
 
 // Módulos da energia dos corpos rígidos (spec 037): os corpos do LCP (lidos), a série `BodyEnergy` (canal temporal da C2:
 // a fatia do passo, a anterior e a mais antiga da janela) e os parâmetros do medidor.
@@ -77,6 +91,7 @@ export const bodyEnergy = wgslModule({
         timeResource,
         WORKGROUP_SIZE.module,
         quat,
+        rigidInertia,
         bodyEnergyResources.meter,
         bodyEnergyResources.bodies,
         bodyEnergyResources.current,
@@ -167,10 +182,49 @@ export const softEnergyResources = Object.freeze({
         frequency: 'stage',
         provider: { pool: DistanceConstraint.schema.name },
     }),
+    /** Os tetraedros dos corpos FEM (P1). */
+    elements: wgslResource({
+        name: 'soft_elements',
+        binding: { storage: 'read' },
+        type: { schema: FEMElementSchema, array: true },
+        frequency: 'stage',
+        provider: { pool: FEMElementSchema.name },
+    }),
     mpm: particles('soft_mpm_particles', MPMSoftSchema),
+    /** As partículas dos fluidos (spec 045, T044). */
+    sph: particles('soft_fluid_particles', SPHSchema),
+    pbf: particles('soft_fluid_particles', PBFSchema),
+    mpmFluid: particles('soft_mpm_fluid_particles', MPMFluidSchema),
 });
 
 const SR = softEnergyResources;
+
+/** A fonte de um fluido de partículas com a energia de pressão do modelo do solver dele (spec 045, T044). */
+function fluidSource(
+    name: string,
+    resource: typeof SR.sph,
+    pressure: string,
+    schema: StructSchema,
+): WgslModule {
+    return wgslModule({
+        name: `soft_energy_source_${name}`,
+        source: softEnergySourceFluid,
+        requires: [
+            WORKGROUP_SIZE.module,
+            SOFT_ENERGY_CHUNK.module,
+            SR.params,
+            resource,
+            fluidMaterialRows,
+            wgslModule({
+                name: `soft_energy_pressure_${name}`,
+                source: pressure,
+                requires: [SR.params],
+                structs: [FluidMaterialRowSchema, schema],
+            }),
+        ],
+        structs: [SoftBodyRangeSchema, FluidMaterialRowSchema, schema],
+    });
+}
 
 /** Fonte pronta: sem partículas, sem energia. */
 export const softEnergySourceReady = wgslModule({
@@ -250,7 +304,20 @@ export const softEnergySources = Object.freeze({
         requires: [xpbdNodes],
         structs: [SoftBodyRangeSchema],
     }),
-    /** FEM (sem modelo elástico no motor). */
+    /** FEM com tetraedros (o pool `FEMElement` na cena): o Neo-Hookeano que o solve minimiza. */
+    femElements: wgslModule({
+        name: 'soft_energy_source_elements',
+        source: softEnergySourceElements,
+        requires: [
+            WORKGROUP_SIZE.module,
+            SOFT_ENERGY_CHUNK.module,
+            femNodes,
+            SR.femNodes,
+            SR.elements,
+        ],
+        structs: [SoftBodyRangeSchema],
+    }),
+    /** FEM sem tetraedros na cena (os nós só caem e colidem: sem energia elástica). */
     femNodes: wgslModule({
         name: 'soft_energy_source_nodes_fem',
         source: softEnergySourceNodes,
@@ -261,7 +328,30 @@ export const softEnergySources = Object.freeze({
     mpm: wgslModule({
         name: 'soft_energy_source_mpm',
         source: softEnergySourceMpm,
-        requires: [WORKGROUP_SIZE.module, SOFT_ENERGY_CHUNK.module, linalg, SR.params, SR.mpm],
-        structs: [SoftBodyRangeSchema],
+        requires: [
+            WORKGROUP_SIZE.module,
+            SOFT_ENERGY_CHUNK.module,
+            linalg,
+            SR.params,
+            SR.mpm,
+            mpmMaterialRows,
+        ],
+        structs: [SoftBodyRangeSchema, MPMMaterialRowSchema],
+    }),
+    /** Os fluidos (spec 045, T044): a energia de pressão do modelo de cada solver. */
+    sph: fluidSource('sph', SR.sph, softEnergyPressureSph, SPHSchema),
+    pbf: fluidSource('pbf', SR.pbf, softEnergyPressurePbf, PBFSchema),
+    mpmFluid: wgslModule({
+        name: 'soft_energy_source_mpm_fluid',
+        source: softEnergySourceMpmFluid,
+        requires: [
+            WORKGROUP_SIZE.module,
+            SOFT_ENERGY_CHUNK.module,
+            linalg,
+            SR.params,
+            SR.mpmFluid,
+            mpmMaterialRows,
+        ],
+        structs: [SoftBodyRangeSchema, MPMMaterialRowSchema],
     }),
 });

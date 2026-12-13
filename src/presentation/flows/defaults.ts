@@ -24,6 +24,10 @@ import { DebugFlow } from './DebugFlow';
 import { TransformFlow } from '../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../elements/scene/flows/ShadowMatrixFlow';
+import { CollisionScene } from '../../elements/physics/collision/CollisionScene';
+import { defaultMaterialByEvent } from '../../elements/physics/material/defaultMaterial';
+import { CollisionSceneFlow } from '../../elements/physics/collision/CollisionSceneFlow';
+import { CollisionIndexFlow } from '../../elements/physics/collision/CollisionIndexFlow';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../../elements/physics/flows/defaultFlows';
 import { View, viewIndicesByEvent } from '../../elements/scene/View';
 import { FrameTargets } from '../app/FrameTargets';
@@ -50,8 +54,13 @@ import { Froxels } from '../../elements/media/Froxels';
 import { LightState } from '../../elements/scene/LightState';
 import { LightStateFlow } from '../../elements/scene/LightStateFlow';
 import { FroxelFlow } from '../../elements/media/FroxelFlow';
+import { FroxelFrameFlow } from '../../elements/media/FroxelFrameFlow';
 import { EnergyFlow } from '../../elements/physics/energy/EnergyFlow';
+import { RigidReactionFlow } from '../../elements/physics/flows/RigidReactionFlow';
+import { ParticleContactFlow } from '../../elements/physics/coupling/ParticleContactFlow';
+import { SpatialQueryFlow } from '../../elements/physics/queries/SpatialQueryFlow';
 import { SoftEnergyFlow } from '../../elements/physics/energy/SoftEnergyFlow';
+import { BodySleepFlow } from '../../elements/physics/sleep/BodySleepFlow';
 import { SkyFlow } from '../../elements/scene/sky/SkyFlow';
 import { SkyAerialFlow } from '../../elements/scene/sky/SkyAerialFlow';
 import { CloudLayer } from '../../elements/media/clouds/CloudLayer';
@@ -141,6 +150,8 @@ interface RegisteredDefaults {
     readonly frameTargets: FrameTargets;
     readonly view: View;
     readonly fluidField: FluidField;
+    /** A cena de colisão (spec 046): os dados derivados dos colliders, lidos por todo estágio que colide. */
+    readonly collisionScene: CollisionScene;
     readonly froxels: Froxels;
     readonly lightState: LightState;
     readonly renderer: SceneRenderer;
@@ -186,6 +197,11 @@ export function registerPresentationDefaults(
     // Campo dos fluidos (spec 033, R11): a superfície contínua dos corpos de fluido (a aparência pelo grafo), na GPU.
     const fluidField = new FluidField();
     options.world.insert(fluidField);
+    // A cena de colisão (spec 046): os dados derivados dos colliders, uma vez, lidos por todo estágio que colide.
+    const collisionScene = new CollisionScene();
+    options.world.insert(collisionScene);
+    // O material mecânico padrão da cena (spec 045): o dos corpos que não declaram um, no slot 0 do pool.
+    const stopDefaultMaterial = defaultMaterialByEvent(options.world, options.events);
     // Froxels dos meios participantes (spec 033, R12): a névoa dos `FogVolume`, sem nada a fazer enquanto não há.
     const froxels = new Froxels();
     options.world.insert(froxels);
@@ -229,6 +245,7 @@ export function registerPresentationDefaults(
         // A luz com sombra pedida além de um desses tetos (spec 042, T084): no desenho, a sombra de um raio por pixel.
         rayShadowsByEvent(options.world, events),
         warnShadowUnavailable(events),
+        stopDefaultMaterial,
     ];
     const unsubscribe = (): void => {
         for (const off of offs) off();
@@ -246,6 +263,7 @@ export function registerPresentationDefaults(
         frameTargets,
         view,
         fluidField,
+        collisionScene,
         froxels,
         lightState,
         renderer,
@@ -279,6 +297,7 @@ export function releasePresentationDefaults(flows: FlowRegistry): boolean {
     const subsurface = entry.renderer.subsurfaceResource;
     if (entry.world.entityIdOfResource(subsurface) !== undefined) entry.world.remove(subsurface);
     entry.world.remove(entry.fluidField);
+    entry.world.remove(entry.collisionScene);
     entry.world.remove(entry.froxels);
     entry.world.remove(entry.lightState);
     entry.world.remove(entry.frameTargets);
@@ -597,6 +616,13 @@ function createPresentationDefaults(flows: FlowRegistry): {
         type: 'caustics',
         phase: 'shadow',
     });
+    // Os dados da névoa do quadro (os parâmetros e os registros dos volumes), antes de quem os lê: as sondas, as
+    // cáusticas, a luz das nuvens e a grade.
+    const froxelFrameRegistration = flows.register((ctx) => new FroxelFrameFlow(ctx), {
+        type: 'froxelFrame',
+        phase: 'shadow',
+        perView: true,
+    });
     // Névoa (spec 033, R12).
     const froxelRegistration = flows.register((ctx) => new FroxelFlow(ctx), {
         type: 'froxels',
@@ -720,6 +746,31 @@ function createPresentationDefaults(flows: FlowRegistry): {
         type: 'diffuse',
         phase: 'physics',
     });
+    // A cena de colisão (spec 046): os dados derivados dos colliders, uma vez, antes de quem colide.
+    flows.register((ctx) => new CollisionSceneFlow(ctx), {
+        type: 'CollisionSceneFlow',
+        phase: 'physics',
+    });
+    // O índice das formas (a tabela e a grade), montado na GPU depois do solver rígido.
+    flows.register((ctx) => new CollisionIndexFlow(ctx), {
+        type: 'CollisionIndexFlow',
+        phase: 'physics',
+    });
+    // As consultas espaciais e o controlador de personagem (P9): contra os colliders, depois do solver rígido.
+    flows.register((ctx) => new SpatialQueryFlow(ctx), {
+        type: 'spatialQuery',
+        phase: 'physics',
+    });
+    // O contato entre partículas de solvers diferentes (P7): depois dos solvers de partículas.
+    flows.register((ctx) => new ParticleContactFlow(ctx), {
+        type: 'particleContact',
+        phase: 'physics',
+    });
+    // A reação dos fluidos e dos corpos moles nos corpos rígidos (P7): depois dos solvers de partículas.
+    flows.register(() => new RigidReactionFlow(), {
+        type: 'rigidReaction',
+        phase: 'physics',
+    });
     // A energia dos corpos rígidos (spec 037): só com um `EnergyMeter` na cena.
     flows.register((ctx) => new EnergyFlow(ctx), {
         type: 'energy',
@@ -728,6 +779,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // A dos corpos moles (spec 037): idem.
     flows.register((ctx) => new SoftEnergyFlow(ctx), {
         type: 'softEnergy',
+        phase: 'physics',
+    });
+    // O sono dos corpos de partículas (spec 045, T047): depois dos solvers, pelo canal `BodySleep`.
+    flows.register((ctx) => new BodySleepFlow(ctx), {
+        type: 'bodySleep',
         phase: 'physics',
     });
     // Solvers padrão por factory: a C2 instancia cada um no primeiro corpo do seu tipo.
@@ -764,6 +820,7 @@ function createPresentationDefaults(flows: FlowRegistry): {
             lightStateRegistration,
             probeRegistration,
             causticsRegistration,
+            froxelFrameRegistration,
             froxelRegistration,
             forwardRegistration,
             particleRegistration,

@@ -50,7 +50,7 @@ fn sdf_gradient(local_p: vec3f, d: f32, shape_type: u32, half: vec4f) -> vec3f {
 // Para Box (shape_type==1): evita o gradiente diagonal das diferenças finitas perto de
 //   arestas/cantos, que causaria velocidade lateral espúria via corr_perp.
 // Para Esfera/Plano: delega para sdf_gradient (geometrias suaves, sem problema de borda).
-// Uso exclusivo: rb_narrowphase.
+// Uso: a distância da caixa na tabela das formas (`shape_hit_box`, `collision_shapes.wgsl`).
 // Depende de: sdf_gradient.
 fn sdf_gradient_rb(local_p: vec3f, d: f32, shape_type: u32, half: vec4f) -> vec3f {
     if (shape_type == 1u) {

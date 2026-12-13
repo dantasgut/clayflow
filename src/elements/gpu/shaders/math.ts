@@ -9,7 +9,11 @@ import sphKernelsSource from '../wgsl/math/sph_kernels.wgsl?raw';
 import mpmWeightsSource from '../wgsl/math/mpm_weights.wgsl?raw';
 import xpbdSource from '../wgsl/math/xpbd.wgsl?raw';
 import lcpSource from '../wgsl/math/lcp.wgsl?raw';
+import materialCombineSource from '../wgsl/math/material_combine.wgsl?raw';
 import colliderSetSource from '../wgsl/math/collider_set.wgsl?raw';
+import contactResponseSource from '../wgsl/math/contact_response.wgsl?raw';
+import contactReactionSource from '../wgsl/math/contact_reaction.wgsl?raw';
+import fluidAdhesionSource from '../wgsl/math/fluid_adhesion.wgsl?raw';
 import colliderSurfaceSource from '../wgsl/math/collider_surface.wgsl?raw';
 import fluidBoundarySource from '../wgsl/math/fluid_boundary.wgsl?raw';
 import surfaceColliderHitSource from '../wgsl/math/surface_collider_hit.wgsl?raw';
@@ -36,27 +40,27 @@ import shadowVirtualSource from '../wgsl/math/shadow_virtual.wgsl?raw';
 import mpmMaterialSource from '../wgsl/math/mpm_material.wgsl?raw';
 import cameraSource from '../wgsl/math/camera.wgsl?raw';
 import positionBlockSource from '../wgsl/math/position_block.wgsl?raw';
+import spatialHashSource from '../compute/wgsl/spatial_hash.wgsl?raw';
+import collisionLayoutSource from '../wgsl/math/collision_layout.wgsl?raw';
+import collisionIndexReadSource from '../wgsl/math/collision_index_read.wgsl?raw';
+import collisionNearSource from '../wgsl/math/collision_near.wgsl?raw';
+import collisionShapesSource from '../wgsl/math/collision_shapes.wgsl?raw';
+import rigidInertiaSource from '../wgsl/math/rigid_inertia.wgsl?raw';
+import collisionHullSource from '../wgsl/math/collision_hull.wgsl?raw';
+import collisionWorldSource from '../wgsl/math/collision_world.wgsl?raw';
+import { HashGridParamsSchema } from '../compute/schemas';
+import { CollisionContactSchema } from '../../physics/collision/schemas';
 import wideIntSource from '../wgsl/math/wide_int.wgsl?raw';
 import worldPointSource from '../wgsl/math/world_point.wgsl?raw';
 import finiteSource from '../wgsl/math/finite.wgsl?raw';
 import constantsSource from '../wgsl/math/constants.wgsl?raw';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
-import { BoxCollider } from '../../physics/colliders/BoxCollider';
-import { PlaneCollider } from '../../physics/colliders/PlaneCollider';
-import { MeshCollider } from '../../physics/colliders/MeshCollider';
-import { SphereCollider } from '../../physics/colliders/SphereCollider';
-import {
-    ColliderSetCountsSchema,
-    colliderResources,
-} from '../../physics/colliders/colliderResources';
+import { CollisionSceneSchema, colliderResources } from '../../physics/colliders/colliderResources';
 import { NONE } from '../../../scene/shaders/engineConstants';
+import { rayCommon } from './lbvh';
 import { ShadowMap } from '../../scene/ShadowMap';
 import { RBSimParamsSchema } from '../../physics/schemas/simParams';
-import {
-    RBBodyCorrectionSchema,
-    RBBodyDeltaSchema,
-    RBWarmEntrySchema,
-} from '../../physics/schemas/simState';
+import { RBBodyDeltaSchema, RBWarmEntrySchema } from '../../physics/schemas/simState';
 
 /** Constantes matemáticas canônicas (spec 037): `PI`, `TAU`, `INV_PI`. */
 export const constants = wgslModule({ name: 'constants', source: constantsSource });
@@ -85,6 +89,16 @@ export const finite = wgslModule({ name: 'finite', source: finiteSource });
 
 /** Quaternions: produto, rotação de vetor (e inversa), normalização, integração, Δ de velocidade angular. */
 export const quat = wgslModule({ name: 'quat', source: quatSource });
+
+/**
+ * A inércia de um corpo rígido no mundo: os eixos principais (a rotação do corpo composta com a deles) e o inverso do
+ * tensor aplicado a um vetor.
+ */
+export const rigidInertia = wgslModule({
+    name: 'rigid_inertia',
+    source: rigidInertiaSource,
+    requires: [quat],
+});
 
 /** Álgebra 3×3: determinante, inversa, transposta, produto, norma de Frobenius. */
 export const linalg = wgslModule({ name: 'linalg', source: linalgSource });
@@ -145,6 +159,24 @@ export const camera = wgslModule({
  */
 export const positionBlock = wgslModule({ name: 'position_block', source: positionBlockSource });
 
+/** Grade hash espacial: célula de um ponto e o seu balde (`sh_cell`, `sh_hash`) e os parâmetros da grade. */
+export const spatialHash = wgslModule({
+    name: 'spatial_hash',
+    source: spatialHashSource,
+    requires: [hashAddress, positionBlock],
+    structs: [HashGridParamsSchema],
+});
+
+/**
+ * O formato do índice das formas da cena de colisão (spec 046, R3 e R4) e a grade por níveis delas: as constantes das
+ * palavras, o lado da célula de um nível, o nível de um tamanho, a célula de um ponto e o balde dela.
+ */
+export const collisionLayout = wgslModule({
+    name: 'collision_layout',
+    source: collisionLayoutSource,
+    requires: [spatialHash],
+});
+
 /**
  * Inteiros de 64 bits em dois `u32` (spec 044, R4 revisto): a posição absoluta em ponto fixo, o produto por um f32 e a
  * célula exata numa grade do mundo (`wi_position`, `wi_mul_f32`, `wi_cell`), só com operações inteiras.
@@ -185,11 +217,17 @@ export const mpmWeights = wgslModule({
 /** XPBD: Δλ com compliance, correção de posição, massa generalizada de corpo rígido. */
 export const xpbd = wgslModule({ name: 'xpbd', source: xpbdSource });
 
-/** LCP: Delassus, viés, passos PGS (normal e atrito), matemática de contato e impulso (atrito de Coulomb). */
+/** A combinação de uma propriedade dos dois materiais de um contato (`material_combine`, spec 045). */
+export const materialCombine = wgslModule({
+    name: 'material_combine',
+    source: materialCombineSource,
+});
+
+/** O contato do solver rígido: a restrição mole por subpasso, o atrito no cone de Coulomb e a matemática do ponto. */
 export const lcp = wgslModule({
     name: 'lcp',
     source: lcpSource,
-    requires: [xpbd],
+    requires: [constants, xpbd],
     structs: [LCPSchema, RBSimParamsSchema],
 });
 
@@ -198,7 +236,7 @@ export const lcpState = wgslModule({
     name: 'lcp_state',
     source: lcpStateSource,
     requires: [hashAddress],
-    structs: [RBWarmEntrySchema, RBBodyDeltaSchema, RBBodyCorrectionSchema],
+    structs: [RBWarmEntrySchema, RBBodyDeltaSchema],
 });
 
 /** Tipos de material do MPM (`material_id`). */
@@ -217,10 +255,72 @@ export const colliderHit = wgslModule({ name: 'collider_hit', source: colliderHi
 export const surfaceColliderHit = wgslModule({
     name: 'surface_collider_hit',
     source: surfaceColliderHitSource,
-    requires: [colliderHit, colliderResources.surfaceField],
+    requires: [colliderHit, rayCommon, xformAffine, NONE.module, colliderResources.surfaceField],
 });
 
-/** Conjunto de colliders (grupo 2, com a malha): pose pelo corpo dono, SDF, push-out de partículas, restrição de nós. */
+/** A leitura do índice das formas: o cabeçalho e os campos de cada forma (a caixa, o dono, a superfície física). */
+export const collisionIndexRead = wgslModule({
+    name: 'collision_index_read',
+    source: collisionIndexReadSource,
+    requires: [collisionLayout, colliderResources.index],
+});
+
+/**
+ * As formas perto de um ponto (spec 046, R4): quem colide percorre só as formas cuja caixa chega ao alcance do ponto
+ * (`collision_near_begin_at`, `collision_near_next`), com orçamento por consulta.
+ */
+export const collisionNear = wgslModule({
+    name: 'collision_near',
+    source: collisionNearSource,
+    requires: [collisionIndexRead, positionBlock, NONE.module],
+});
+
+/**
+ * A geometria das formas de colisão (spec 046, R2 e R6), sem recursos: a distância com sinal e a direção para fora, a
+ * função de suporte e a caixa envolvente de cada forma (caixa, esfera, cápsula, cilindro, cone).
+ */
+export const collisionShapes = wgslModule({
+    name: 'collision_shapes',
+    source: collisionShapesSource,
+    requires: [collisionLayout, colliderHit, sdf, quat],
+});
+
+/**
+ * O casco convexo (spec 046, R2): a distância com sinal, a direção para fora e a função de suporte, sobre a arena de
+ * cascos da cena de colisão.
+ */
+export const collisionHull = wgslModule({
+    name: 'collision_hull',
+    source: collisionHullSource,
+    requires: [colliderHit, colliderResources.hulls],
+});
+
+/**
+ * Uma forma da tabela no mundo (spec 046, R6): a pose no referencial de um bloco, a distância com sinal, a função de
+ * suporte e a velocidade de um ponto dela; e o deslocamento de um plano num bloco.
+ */
+export const collisionWorld = wgslModule({
+    name: 'collision_world',
+    source: collisionWorldSource,
+    requires: [
+        collisionIndexRead,
+        collisionShapes,
+        collisionHull,
+        positionBlock,
+        wideInt,
+        quat,
+        NONE.module,
+        colliderResources.bodies,
+    ],
+    structs: [LCPSchema],
+});
+
+/**
+ * Conjunto de colliders: a geometria do contato, a mesma para todos os solvers — a pose pelo corpo dono, a distância e
+ * a normal de cada collider (`collider_set_contact`), a menor distância, o trajeto e o corpo mais próximo. A mecânica
+ * (o que o corpo faz com o contato) é dos módulos `contactResponse`, `contactReaction`, `fluidBoundary` e
+ * `fluidAdhesion`.
+ */
 export const colliderSet = wgslModule({
     name: 'collider_set',
     source: colliderSetSource,
@@ -229,35 +329,51 @@ export const colliderSet = wgslModule({
         wideInt,
         quat,
         sdf,
-        sphKernels,
         surfaceColliderHit,
-        fluidBounds,
         NONE.module,
+        collisionNear,
+        collisionShapes,
+        collisionHull,
+        collisionWorld,
         colliderResources.counts,
-        colliderResources.planes,
-        colliderResources.boxes,
-        colliderResources.spheres,
-        colliderResources.owners,
         colliderResources.bodies,
-        colliderResources.meshes,
-        colliderResources.meshOwners,
         colliderResources.surfaceField,
     ],
-    structs: [
-        ColliderSetCountsSchema,
-        PlaneCollider.schema,
-        BoxCollider.schema,
-        SphereCollider.schema,
-        MeshCollider.schema,
-        LCPSchema,
-    ],
+    structs: [CollisionSceneSchema, LCPSchema, CollisionContactSchema],
+});
+
+/**
+ * A resposta de uma partícula sem massa na simulação ao contato (emissores, spray e espuma): sai do sólido e reflete
+ * a velocidade normal pela restituição. Sem reação no sólido.
+ */
+export const contactResponse = wgslModule({
+    name: 'contact_response',
+    source: contactResponseSource,
+    requires: [colliderSet],
+});
+
+/**
+ * A resposta ao contato dos corpos com massa (partículas e nós dos solvers), com o impulso oposto somado no corpo
+ * rígido dono do collider (P7; o pool `RigidReaction`).
+ */
+export const contactReaction = wgslModule({
+    name: 'contact_reaction',
+    source: contactReactionSource,
+    requires: [colliderSet, colliderResources.reaction, materialCombine],
+});
+
+/** Adesão dos fluidos às fronteiras (spec 030): os planos do domínio e os colliders. */
+export const fluidAdhesion = wgslModule({
+    name: 'fluid_adhesion',
+    source: fluidAdhesionSource,
+    requires: [colliderSet, sphKernels, fluidBounds],
 });
 
 /** A superfície física (`SurfacePhysics`, spec 034) do collider mais próximo de um ponto. */
 export const colliderSurface = wgslModule({
     name: 'collider_surface',
     source: colliderSurfaceSource,
-    requires: [colliderSet, colliderResources.surfaces],
+    requires: [colliderSet],
 });
 
 /**
@@ -268,7 +384,7 @@ export const colliderSurface = wgslModule({
 export const fluidBoundary = wgslModule({
     name: 'fluid_boundary',
     source: fluidBoundarySource,
-    requires: [colliderSet],
+    requires: [colliderSet, sphKernels],
 });
 
 /** Constante de pipeline do núcleo poly6 na fronteira sólida (PBF). */

@@ -1,14 +1,16 @@
-import pbfRebaseSource from '../../gpu/wgsl/kernels/pbf_rebase.wgsl?raw';
+import { bodySleeping } from '../sleep/shaders';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
+import { fluidMaterial } from '../material/shaders';
 import { neighborParticle, sphResources } from './sph';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
     positionBlock,
-    colliderSet,
+    contactReaction,
+    fluidAdhesion,
     colliderSurface,
     fluidBoundary,
     fluidBounds,
@@ -82,7 +84,16 @@ const neighbors = [neighborParticle, R.neighborList, R.neighborCount] as const;
 export const pbfPredict = wgslModule({
     name: 'pbf_predict',
     source: pbfPredictSource,
-    requires: [positionBlock, poolLive, colliderSet, fieldPointTypes, fieldAccelReady, ...own],
+    requires: [
+        bodySleeping,
+        positionBlock,
+        poolLive,
+        fluidAdhesion,
+        fieldPointTypes,
+        fieldAccelReady,
+        fluidMaterial,
+        ...own,
+    ],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -90,7 +101,15 @@ export const pbfPredict = wgslModule({
 export const pbfBoundary = wgslModule({
     name: 'pbf_boundary_pass',
     source: pbfBoundarySource,
-    requires: [poolLive, fluidBoundary, fluidBounds, colliderSurface, ...own, R.boundary],
+    requires: [
+        poolLive,
+        fluidBoundary,
+        fluidBounds,
+        colliderSurface,
+        fluidMaterial,
+        ...own,
+        R.boundary,
+    ],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -98,7 +117,7 @@ export const pbfBoundary = wgslModule({
 export const pbfDensityLambda = wgslModule({
     name: 'pbf_density_lambda',
     source: pbfDensityLambdaSource,
-    requires: [poolLive, sphKernels, ...own, ...neighbors, R.boundaryRead],
+    requires: [poolLive, sphKernels, fluidMaterial, ...own, ...neighbors, R.boundaryRead],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -106,7 +125,7 @@ export const pbfDensityLambda = wgslModule({
 export const pbfPositionCorrect = wgslModule({
     name: 'pbf_position_correct',
     source: pbfPositionCorrectSource,
-    requires: [poolLive, sphKernels, ...own, ...neighbors, R.delta, R.boundaryRead],
+    requires: [poolLive, sphKernels, fluidMaterial, ...own, ...neighbors, R.delta, R.boundaryRead],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -122,7 +141,7 @@ export const pbfApply = wgslModule({
 export const pbfCollision = wgslModule({
     name: 'pbf_collision',
     source: pbfCollisionSource,
-    requires: [poolLive, colliderSet, ...own],
+    requires: [poolLive, contactReaction, fluidBounds, fluidMaterial, ...own, R.boundaryRead],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -130,7 +149,15 @@ export const pbfCollision = wgslModule({
 export const pbfVelocityUpdate = wgslModule({
     name: 'pbf_velocity_update',
     source: pbfVelocityUpdateSource,
-    requires: [poolLive, fluidBounds, ...own, neighborParticle, R.neighborCount],
+    requires: [
+        bodySleeping,
+        poolLive,
+        fluidBounds,
+        fluidMaterial,
+        ...own,
+        neighborParticle,
+        R.neighborCount,
+    ],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -138,7 +165,7 @@ export const pbfVelocityUpdate = wgslModule({
 export const pbfVorticity = wgslModule({
     name: 'pbf_vorticity',
     source: pbfVorticitySource,
-    requires: [poolLive, sphKernels, ...own, ...neighbors, R.normal],
+    requires: [poolLive, sphKernels, fluidMaterial, ...own, ...neighbors, R.normal],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 
@@ -146,14 +173,15 @@ export const pbfVorticity = wgslModule({
 export const pbfXsph = wgslModule({
     name: 'pbf_xsph',
     source: pbfXsphSource,
-    requires: [poolLive, sphKernels, ...own, ...neighbors, R.delta, R.normalRead, R.boundaryRead],
-    structs: [PBFSimParamsSchema, PBFSchema],
-});
-
-/** A mudança das partículas para a âncora do domínio (spec 044), antes do passo. */
-export const pbfRebase = wgslModule({
-    name: 'pbf_rebase',
-    source: pbfRebaseSource,
-    requires: [positionBlock, WORKGROUP_SIZE.module, pbfResources.params, pbfResources.particles],
+    requires: [
+        poolLive,
+        sphKernels,
+        fluidMaterial,
+        ...own,
+        ...neighbors,
+        R.delta,
+        R.normalRead,
+        R.boundaryRead,
+    ],
     structs: [PBFSimParamsSchema, PBFSchema],
 });

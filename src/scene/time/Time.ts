@@ -220,6 +220,14 @@ export class Time extends Entity<TimeData> implements Resource {
         this.clock.maxStepsPerFrame = value;
     }
 
+    /**
+     * O teto de passos de física que um quadro pode ter: `maxStepsPerFrame` com passo fixo; um, com passo variável. Os
+     * estágios que escrevem parâmetros por passo reservam as regiões por ele.
+     */
+    get stepLimit(): number {
+        return this.fixedDt === undefined ? 1 : this.clock.maxStepsPerFrame;
+    }
+
     /** Teto da duração real de um quadro (s, > 0). Default 0,25. */
     get maxFrameDt(): number {
         return this.clock.maxFrameDt;

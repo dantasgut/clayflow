@@ -15,5 +15,5 @@ fn mpm_clear_grid_main(
     atomicStore(&grid[idx].mom_y_i32, 0);
     atomicStore(&grid[idx].mom_z_i32, 0);
     grid[idx].vel = vec3f(0.0, 0.0, 0.0);
-    grid[idx]._pad = 0.0;
+    atomicStore(&grid[idx].friction_i32, 0);
 }

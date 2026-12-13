@@ -1,56 +1,82 @@
+import { KinematicControl } from './KinematicControl';
+import { combineRules, type MechanicalMaterial } from '../material/MechanicalMaterial';
+import { type BodyMotion, motionFlags } from './PhysicsBody';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { Transform } from '../../scene/Transform';
 import { BoxCollider } from '../colliders/BoxCollider';
+import { CapsuleCollider } from '../colliders/CapsuleCollider';
+import { Collider } from '../colliders/Collider';
+import { CompoundCollider, type CompoundPart } from '../colliders/CompoundCollider';
+import { ConeCollider } from '../colliders/ConeCollider';
+import { ConvexCollider } from '../colliders/ConvexCollider';
+import { CylinderCollider } from '../colliders/CylinderCollider';
 import { SphereCollider } from '../colliders/SphereCollider';
+import { MeshCollider } from '../colliders/MeshCollider';
+import {
+    partsOf,
+    principalAxes,
+    rotate,
+    shapeMass,
+    trianglesMass,
+    type RigidBodyPartShape,
+    type RigidBodyShape,
+} from './massProperties';
 import { LCPSchema } from './schemas/LCPSchema';
+import { RigidReactionSchema } from './schemas/RigidReactionSchema';
 import { BODY_ENERGY_HISTORY, BodyEnergySchema } from '../energy/schemas';
 import { PhysicsBody } from './PhysicsBody';
 
 /**
- * Forma associada a um RigidBody dinâmico, em vocabulário de domínio.
- * `sphere` → raio; `box` → half-extents. Determina `body_shape` (struct GPU)
- * e o colisor anexado automaticamente.
- */
-export type RigidBodyShape =
-    | {
-          /** Esfera. */
-          readonly shape: 'sphere';
-          /** Raio em metros. */
-          readonly radius: number;
-      }
-    | {
-          /** Caixa. */
-          readonly shape: 'box';
-          /** Meias-extensões em metros (x, y, z). */
-          readonly halfExtents: readonly [number, number, number];
-      };
-
-/**
  * Opções de domínio do RigidBody dinâmico — vocabulário de física (massa,
  * atrito, restituição, damping, forma). O layout do struct GPU (`pos.w` =
- * inv_mass, `mat_props`, `body_shape`, `I_inv`) é derivado internamente.
+ * inv_mass, `mat_props`, `I_inv`, `inertia_axes`, `com`) é derivado internamente.
  */
 export type RigidBodyDomainOptions = RigidBodyShape & {
-    /** Massa em kg (> 0). 0 ou ausente ⇒ corpo cinemático (inv_mass = 0). */
+    /**
+     * Massa em kg (> 0). 0 ⇒ corpo cinemático (inv_mass = 0). Ausente: com `material`, a densidade dele vezes o volume
+     * da forma; sem material, cinemático.
+     */
     readonly mass?: number;
-    /** Coeficiente de atrito (default 0.5). */
+    /**
+     * Como o corpo se move (spec 045, T043): `dynamic` (padrão), `kinematic` (o movimento vem de fora) ou `static`
+     * (não se move). Os dois últimos não respondem a força nem a contato (a massa vira zero).
+     */
+    readonly motion?: BodyMotion;
+
+    /**
+     * O material mecânico do corpo (spec 045): dá a massa (pela densidade, se `mass` não é dada), o atrito, a
+     * restituição e a resistência ao rolamento. Os valores dados à mão nestas opções valem sobre os do material.
+     */
+    readonly material?: MechanicalMaterial;
+    /** Coeficiente de atrito dinâmico (default: o do material, ou 0.5). */
     readonly friction?: number;
-    /** Restituição / "quique" (default 0.2). */
+    /**
+     * Coeficiente de atrito estático (default: o do material, ou o dinâmico): enquanto o atrito necessário cabe nele, o
+     * contato prende. Não fica abaixo do dinâmico.
+     */
+    readonly staticFriction?: number;
+    /** Restituição / "quique" (default: a do material, ou 0.2). */
     readonly restitution?: number;
     /**
-     * Resistência ao rolamento em metros (default 0): limita o impulso angular de contato a `rollingFriction × λn`,
-     * freando esferas que rolam sobre superfícies.
+     * Resistência ao rolamento em metros (default: a do material, ou 0): limita o impulso angular de contato a
+     * `rollingFriction × λn`, freando esferas que rolam sobre superfícies.
      */
     readonly rollingFriction?: number;
-    /** Amortecimento linear por substep (default 0.05). */
+    /** Amortecimento linear por segundo (default 0.1): a velocidade cai por e^(−k·t). */
     readonly linearDamping?: number;
-    /** Amortecimento angular por substep (default 0.05). */
+    /** Amortecimento angular por segundo (default 0.1). */
     readonly angularDamping?: number;
-    /** Posição inicial (mundo). Default [0,0,0]. */
+    /** Posição inicial da origem da forma (mundo). Default [0,0,0]. */
     readonly position?: readonly [number, number, number];
     /** Orientação inicial (quaternion xyzw). Default [0,0,0,1]. */
     readonly rotation?: readonly [number, number, number, number];
+    /**
+     * A camada e a máscara do colisor do corpo (spec 046, R16): dois colisores colidem quando a camada de cada um cruza
+     * a máscara do outro. Padrão: a camada 1 e todas na máscara.
+     */
+    readonly layer?: number;
+    readonly mask?: number;
 };
 
 /**
@@ -75,11 +101,8 @@ function isRaw(options: RigidBodyOptions): options is RigidBodyRawOptions {
 // Struct WGSL `RigidBody` gerado de `LCPSchema` (fonte única do layout).
 //   pos.w     = inv_mass (0 = cinemático)
 //   mat_props = (x=restitution, y=friction, z=lin_damping, w=ang_damping)
-//   body_shape= (x=shape_type [0=Sphere,1=Box], yzw=half_extents)
-//   I_inv.xyz = diagonal do tensor de inércia inverso
-
-const SHAPE_SPHERE = 0;
-const SHAPE_BOX = 1;
+//   I_inv.xyz = diagonal do tensor de inércia inverso, nos eixos principais (`inertia_axes`)
+//   com       = o centro de massa a partir da origem da forma (`pos` é a posição do centro de massa)
 
 /** mass → inv_mass (0 para massa nula/ausente ⇒ cinemático). */
 export function invMassOf(mass: number | undefined): number {
@@ -96,83 +119,219 @@ export function packMatProps(o: {
     return [
         o.restitution ?? 0.2,
         o.friction ?? 0.5,
-        o.linearDamping ?? 0.05,
-        o.angularDamping ?? 0.05,
+        o.linearDamping ?? 0.1,
+        o.angularDamping ?? 0.1,
     ];
 }
 
-/** Forma → body_shape vec4 (shape_type + half_extents). */
-export function packBodyShape(shape: RigidBodyShape): [number, number, number, number] {
-    if (shape.shape === 'sphere') {
-        return [SHAPE_SPHERE, shape.radius, shape.radius, shape.radius];
-    }
-    const [hx, hy, hz] = shape.halfExtents;
-    return [SHAPE_BOX, hx, hy, hz];
+/**
+ * A inércia do corpo pela massa e pela forma (setup-time): a diagonal do inverso do tensor nos eixos principais, e a
+ * rotação desses eixos no referencial do corpo (quatérnio xyzw). Corpo cinemático (mass ≤ 0) ⇒ diagonal nula.
+ */
+export function inertiaOf(
+    mass: number | undefined,
+    shape: RigidBodyShape,
+): { inverse: [number, number, number, number]; axes: readonly [number, number, number, number] } {
+    if (mass === undefined || mass <= 0) return { inverse: [0, 0, 0, 0], axes: [0, 0, 0, 1] };
+    const { moments, axes } = principalAxes(shapeMass(shape).inertia);
+    const inv = (i: number): number => (i > 0 ? 1 / (mass * i) : 0);
+    return { inverse: [inv(moments[0]), inv(moments[1]), inv(moments[2]), 0], axes };
 }
 
-/**
- * Diagonal do tensor de inércia inverso (setup-time), derivada de massa+forma.
- * Esfera sólida: I = 2/5·m·r². Caixa sólida (half-extents h): Ix = 1/3·m·(hy²+hz²).
- * Corpo cinemático (mass ≤ 0) ⇒ [0,0,0,0].
- */
+/** Diagonal do tensor de inércia inverso (setup-time), nos eixos principais da forma (`inertiaOf`). */
 export function inertiaInv(
     mass: number | undefined,
     shape: RigidBodyShape,
 ): [number, number, number, number] {
-    if (mass === undefined || mass <= 0) return [0, 0, 0, 0];
-    if (shape.shape === 'sphere') {
-        const i = (2 / 5) * mass * shape.radius * shape.radius;
-        const inv = i > 0 ? 1 / i : 0;
-        return [inv, inv, inv, 0];
-    }
-    const [hx, hy, hz] = shape.halfExtents;
-    const ix = (1 / 3) * mass * (hy * hy + hz * hz);
-    const iy = (1 / 3) * mass * (hx * hx + hz * hz);
-    const iz = (1 / 3) * mass * (hx * hx + hy * hy);
-    return [ix > 0 ? 1 / ix : 0, iy > 0 ? 1 / iy : 0, iz > 0 ? 1 / iz : 0, 0];
+    return inertiaOf(mass, shape).inverse;
 }
 
-function validateDomain(o: RigidBodyDomainOptions): void {
-    if (o.mass !== undefined && o.mass < 0) {
-        throw new Error('RigidBody: massa deve ser ≥ 0');
-    }
+function validatePart(o: RigidBodyPartShape): void {
     if (o.shape === 'sphere' && !(o.radius > 0)) {
         throw new Error('RigidBody: radius deve ser > 0');
     }
     if (o.shape === 'box' && !o.halfExtents.every((h) => h > 0)) {
         throw new Error('RigidBody: halfExtents devem ser > 0');
     }
+    if (o.shape === 'box' && o.radius !== undefined && !(o.radius >= 0)) {
+        throw new Error('RigidBody: radius da caixa deve ser ≥ 0');
+    }
+    if (o.shape === 'capsule' && !(o.radius > 0 && o.halfHeight > 0)) {
+        throw new Error('RigidBody: radius e halfHeight da cápsula devem ser > 0');
+    }
+    if ((o.shape === 'cylinder' || o.shape === 'cone') && !(o.radius > 0 && o.halfHeight > 0)) {
+        throw new Error('RigidBody: radius e halfHeight do cilindro e do cone devem ser > 0');
+    }
+    if (
+        (o.shape === 'cylinder' || o.shape === 'cone' || o.shape === 'convex')
+        && o.round !== undefined
+        && !(o.round >= 0)
+    ) {
+        throw new Error('RigidBody: round deve ser ≥ 0');
+    }
+    if (o.shape === 'convex' && (o.points.length < 12 || o.points.length % 3 !== 0)) {
+        throw new Error(
+            'RigidBody: o casco convexo precisa de ao menos 4 pontos (x, y, z seguidos)',
+        );
+    }
+}
+
+function validateDomain(o: RigidBodyDomainOptions): void {
+    if (o.mass !== undefined && o.mass < 0) {
+        throw new Error('RigidBody: massa deve ser ≥ 0');
+    }
+    if (o.shape === 'mesh') {
+        trianglesMass(o.triangles);
+        return;
+    }
+    if (o.shape === 'compound' && o.parts.length === 0) {
+        throw new Error('RigidBody: a composição precisa de ao menos uma forma');
+    }
+    for (const part of partsOf(o)) validatePart(part);
     if (o.rollingFriction !== undefined && !(o.rollingFriction >= 0)) {
         throw new Error('RigidBody: rollingFriction deve ser ≥ 0');
     }
 }
 
-/** Constrói o `data` do LCPSchema a partir das opções de domínio. */
-function buildLcpData(o: RigidBodyDomainOptions): Record<string, unknown> {
-    const [px, py, pz] = o.position ?? [0, 0, 0];
-    const rot = o.rotation ?? [0, 0, 0, 1];
+/**
+ * O volume da forma do corpo (m³): a soma das formas dela (a caixa e o cilindro arredondados pelas medidas de fora).
+ */
+export function shapeVolume(shape: RigidBodyShape): number {
+    return shapeMass(shape).volume;
+}
+
+/**
+ * As opções com o que vem do material (spec 045): a massa pela densidade quando não é dada, e o atrito, a restituição
+ * a resistência ao rolamento e o amortecimento (por segundo) que as opções não dão.
+ */
+function withMaterial(o: RigidBodyDomainOptions): RigidBodyDomainOptions {
+    const material = o.material;
+    if (material === undefined) return o;
+    const m = material.options();
     return {
-        pos: [px, py, pz, invMassOf(o.mass)],
-        rot: [...rot],
-        // Pose predita = pose inicial: corpos estáticos (inv_mass 0) nunca passam por rb_predict, e a narrowphase lê
-        // a pose do dono do collider em pos_pred/rot_pred.
-        pos_pred: [px, py, pz, 0],
-        rot_pred: [...rot],
-        I_inv: inertiaInv(o.mass, o),
-        mat_props: packMatProps(o),
-        body_shape: packBodyShape(o),
-        // x = temporizador de sono (runtime), y = resistência ao rolamento.
-        _rb_pad: [0, o.rollingFriction ?? 0, 0, 0],
+        ...o,
+        mass: o.mass ?? m.density * shapeVolume(o),
+        friction: o.friction ?? m.dynamicFriction,
+        // O estático do material só quando o dinâmico também vem dele (dado à mão, o dinâmico vale para os dois).
+        ...(o.staticFriction !== undefined || o.friction === undefined
+            ? { staticFriction: o.staticFriction ?? m.staticFriction }
+            : {}),
+        restitution: o.restitution ?? m.restitution,
+        rollingFriction: o.rollingFriction ?? m.rollingResistance,
+        linearDamping: o.linearDamping ?? m.linearDamping,
+        angularDamping: o.angularDamping ?? m.angularDamping,
     };
 }
 
-/** Colisor coerente com a forma do body (anexado automaticamente — FR-008). */
-function colliderFor(o: RigidBodyShape): BoxCollider | SphereCollider {
-    if (o.shape === 'sphere') {
-        return new SphereCollider({ radius: o.radius, center: [0, 0, 0, 1] });
+/** Constrói o `data` do LCPSchema a partir das opções de domínio. */
+function buildLcpData(o: RigidBodyDomainOptions, flags = 0): Record<string, unknown> {
+    const origin = o.position ?? [0, 0, 0];
+    const rot = o.rotation ?? [0, 0, 0, 1];
+    // A posição do corpo é a do centro de massa: a origem da forma mais o centro de massa girado.
+    const com = shapeMass(o).com;
+    const lifted = rotate(rot, com);
+    const [px, py, pz] = [origin[0] + lifted[0], origin[1] + lifted[1], origin[2] + lifted[2]];
+    const inertia = inertiaOf(o.mass, o);
+    return {
+        pos: [px, py, pz, invMassOf(o.mass)],
+        rot: [...rot],
+        // Pose predita = pose inicial: corpos estáticos (inv_mass 0) nunca passam por rb_predict, e a tabela de formas
+        // lê a pose do dono do collider em pos_pred/rot_pred.
+        pos_pred: [px, py, pz, 0],
+        rot_pred: [...rot],
+        I_inv: inertia.inverse,
+        mat_props: packMatProps(o),
+        inertia_axes: [inertia.axes[0], inertia.axes[1], inertia.axes[2], 0],
+        // x = temporizador de sono (runtime), y = resistência ao rolamento, z = atrito estático, w = as regras de
+        // combinação do material (`combineRules`; spec 045, R4).
+        _rb_pad: [
+            0,
+            o.rollingFriction ?? 0,
+            o.staticFriction ?? o.friction ?? 0.5,
+            combineRules(o.material),
+        ],
+        // w = as marcas de movimento (`BODY_FLAG`; spec 045, T043).
+        com: [com[0], com[1], com[2], flags],
+    };
+}
+
+/** O colisor de uma forma convexa, com o centro e a orientação dados no referencial do corpo. */
+function partCollider(
+    part: RigidBodyPartShape,
+    center: readonly [number, number, number],
+    rotation: readonly [number, number, number, number],
+): CompoundPart {
+    const at = [center[0], center[1], center[2], 1];
+    switch (part.shape) {
+        case 'sphere':
+            return new SphereCollider({ radius: part.radius, center: at });
+        case 'box': {
+            const box = new BoxCollider({
+                halfExtents: [...part.halfExtents, part.radius ?? 0],
+                center: at,
+            });
+            return rotation[3] === 1 ? box : { shape: box, rotation };
+        }
+        case 'capsule':
+            return new CapsuleCollider({
+                halfHeight: part.halfHeight,
+                radius: part.radius,
+                center: at,
+                rotation,
+            });
+        case 'cylinder':
+            return new CylinderCollider({
+                halfHeight: part.halfHeight,
+                radius: part.radius,
+                round: part.round ?? 0,
+                center: at,
+                rotation,
+            });
+        case 'cone':
+            return new ConeCollider({
+                halfHeight: part.halfHeight,
+                radius: part.radius,
+                round: part.round ?? 0,
+                center: at,
+                rotation,
+            });
+        case 'convex':
+            return new ConvexCollider({
+                points: part.points,
+                round: part.round ?? 0,
+                center: at,
+                rotation,
+            });
     }
-    const [hx, hy, hz] = o.halfExtents;
-    return new BoxCollider({ halfExtents: [hx, hy, hz, 0], center: [0, 0, 0, 1] });
+}
+
+/**
+ * Colisor coerente com a forma do body (anexado automaticamente — FR-008): o da forma, ou a composição das formas
+ * filhas, com os centros a partir do centro de massa do corpo (a origem do corpo no solver).
+ */
+function colliderFor(
+    o: RigidBodyShape,
+): Exclude<CompoundPart, { shape: unknown }> | CompoundCollider | MeshCollider {
+    // A malha (spec 046, T076): o colisor de malha com o contato pelos triângulos, no referencial da forma (o da
+    // entidade, cuja pose é a do corpo menos o centro de massa).
+    if (o.shape === 'mesh')
+        return new MeshCollider({
+            triangles: o.triangles,
+            contact: 'triangles',
+            ...(o.resolution === undefined ? {} : { resolution: o.resolution }),
+        });
+    const com = shapeMass(o).com;
+    const parts = partsOf(o).map((part) => {
+        const center = part.center ?? [0, 0, 0];
+        return partCollider(
+            part,
+            [center[0] - com[0], center[1] - com[1], center[2] - com[2]],
+            part.orientation ?? [0, 0, 0, 1],
+        );
+    });
+    const only = parts[0];
+    if (o.shape !== 'compound' && only !== undefined && only instanceof Collider) return only;
+    return new CompoundCollider(parts);
 }
 
 /**
@@ -182,12 +341,18 @@ function colliderFor(o: RigidBodyShape): BoxCollider | SphereCollider {
  *
  * Dois modos de construção:
  *  - **Domínio** (recomendado): `new RigidBody({ shape:'sphere', radius, mass, friction, … })`.
- *    Deriva `pos.w`/`mat_props`/`body_shape`/`I_inv` (setup-time), anexa o colisor
+ *    Deriva `pos.w`/`mat_props`/`I_inv`/`inertia_axes`/`com` (setup-time), anexa o colisor
  *    coerente e um `Transform` inicial. Vocabulário de física, sem layout de buffer.
  *  - **Cru** (avançado): `new RigidBody({ schema, data })` — controle total do struct.
  */
 export class RigidBody extends PhysicsBody {
     private readonly schema: StructSchema;
+    /** O material mecânico do corpo (spec 045), ou `undefined`. */
+    readonly material: MechanicalMaterial | undefined = undefined;
+    /** O alvo do corpo cinemático (spec 045, T049): o recurso à parte, da CPU, que `moveTo` muda; `undefined` nos outros. */
+    readonly kinematic: KinematicControl | undefined = undefined;
+    /** O centro de massa a partir da origem da forma (o `moveTo` recebe a origem, o alvo é o centro de massa). */
+    private readonly centerOfMass: readonly [number, number, number] = [0, 0, 0];
 
     constructor(options: RigidBodyOptions) {
         super();
@@ -198,12 +363,44 @@ export class RigidBody extends PhysicsBody {
         }
         validateDomain(options);
         this.schema = LCPSchema;
-        this.data = this.schema.applyDefaults(buildLcpData(options));
+        this.material = options.material;
+        // O corpo cinemático ou estático (spec 045, T043): massa zero no solver, com a marca dele no registro.
+        const moving = withMaterial(options);
+        const flags = motionFlags(options.motion);
+        const data = buildLcpData(flags === 0 ? moving : { ...moving, mass: 0 }, flags);
         // Fonte única de transform: a mesma `position` alimenta pos e Transform.
         const [px, py, pz] = options.position ?? [0, 0, 0];
         const rot = options.rotation ?? [0, 0, 0, 1];
+        const com = shapeMass(options).com;
+        this.centerOfMass = [com[0], com[1], com[2]];
+        if (options.motion === 'kinematic') {
+            // O alvo começa na pose inicial (o centro de massa); o registro guarda o slot dele (spec 045, T049).
+            this.kinematic = new KinematicControl((data.pos as number[]).slice(0, 3), rot);
+            this.add(this.kinematic);
+            data.control = { body: this.kinematic, index: 0 };
+        }
+        this.data = this.schema.applyDefaults(data);
         this.add(new Transform({ position: [px, py, pz, 1], rotation: [...rot] }));
-        this.add(colliderFor(options));
+        this.add(colliderFor(options).filter(options.layer ?? 1, options.mask ?? 0xffffffff));
+    }
+
+    /**
+     * Move o corpo cinemático à mão (spec 045, T049): a pose da origem da forma (a mesma de `position`/`rotation` nas
+     * opções) em que ele chega no fim do quadro; o solver tira dela a velocidade do passo, e o corpo empurra os outros
+     * sem ser empurrado.
+     * @throws Error se o corpo não é cinemático (`motion: 'kinematic'`).
+     */
+    moveTo(
+        position: readonly [number, number, number],
+        rotation: readonly [number, number, number, number] = [0, 0, 0, 1],
+    ): void {
+        if (this.kinematic === undefined)
+            throw new Error("RigidBody.moveTo: só o corpo cinemático (motion: 'kinematic') se move à mão.");
+        const lifted = rotate(rotation, this.centerOfMass);
+        this.kinematic.set(
+            [position[0] + lifted[0], position[1] + lifted[1], position[2] + lifted[2]],
+            rotation,
+        );
     }
 
     /**
@@ -219,6 +416,7 @@ export class RigidBody extends PhysicsBody {
                 storage: 'pool',
                 // A simulação é dona do estado após a inserção: a CPU envia só o spawn.
                 upload: 'initial',
+                ...(this.kinematic !== undefined ? { slotRefs: { control: 'ref:target' } } : {}),
             },
             {
                 id: 'energy',
@@ -228,6 +426,14 @@ export class RigidBody extends PhysicsBody {
                 upload: 'never',
                 allocation: 'onDemand',
                 history: { depth: BODY_ENERGY_HISTORY },
+            },
+            {
+                // A reação de quem toca o corpo (P7): os solvers de partículas somam, o `RigidReactionFlow` aplica.
+                id: 'reaction',
+                role: 'storage-rw',
+                schema: RigidReactionSchema,
+                storage: 'pool',
+                upload: 'never',
             },
         ];
     }

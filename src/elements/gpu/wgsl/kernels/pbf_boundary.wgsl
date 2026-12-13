@@ -12,6 +12,7 @@ fn pbf_boundary_main(
     @builtin(num_workgroups) nwg: vec3u,
 ) {
     collider_time = time_substep(pbf_params.iteration, pbf_params.substeps);
+    collider_back = time_step(time.steps) - collider_time;
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;
     if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
@@ -25,6 +26,10 @@ fn pbf_boundary_main(
     let p = particles[i].pos.xyz;
     let lo = fluid_adhesion_min(pbf_params.bound_min, pbf_params.open_bounds);
     var surface = 0u;
-    if (collider_set_distance(p) < min(p.y - lo.y, min(p.x - lo.x, p.z - lo.z))) { surface = collider_set_surface(p); }
-    particles[i].curl.w = pbf_params.wet_pinning[surface / 4u][surface % 4u];
+    // Só o sólido ao alcance da fronteira conta (o ancoramento é o do sólido que a partícula toca).
+    let near = 2.0 * pbf_params.h;
+    if (collider_set_distance_within(p, near) < min(p.y - lo.y, min(p.x - lo.x, p.z - lo.z))) {
+        surface = collider_set_surface(p, near);
+    }
+    particles[i].curl.w = fluid_materials[fluid_material_index(particles[i].block)].wet_pinning[surface / 4u][surface % 4u];
 }

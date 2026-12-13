@@ -13,6 +13,7 @@ fn mpm_particle_collision_main(
 ) {
     // Tempo da iteração: escolhe a cópia do passo nos colliders de superfície (spec 010).
     collider_time = time_substep(mpm_params.iteration, mpm_params.substep_count);
+    collider_back = time_step(time.steps) - collider_time;
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let p = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (p >= mpm_params.particle_count || !pool_live(live[p >> 5u], p)) { return; }
@@ -33,8 +34,16 @@ fn mpm_particle_collision_main(
         }
     }
     var vel = particles[p].vel.xyz;
+    // Colisão contínua desde o começo do substep (o G2P andou `vel · dt`; a varredura comum, spec 046): o empurrão
+    // daqui é de um ponto (raio 0), então qualquer passo pode atravessar um sólido fino — a medida é zero.
+    pos = collision_sweep(pos - vel * mpm_params.dt_sub, pos, 0.0);
     // Contato inelástico: a componente normal entrante é removida (a grade já resolveu o rebote).
-    collider_set_push_out(&pos, &vel, 0.0, 0.0);
+    // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade dela.
+    contact_push_out_coupled(
+        &pos, &vel, 0.0, 0.0, mpm_materials[u32(particles[p].block.w)].combine, vel, 1.0, 0.0,
+        mpm_materials[u32(particles[p].block.w)].mass,
+        1.0 / f32(max(mpm_params.substep_count * time.steps, 1u)),
+    );
     particles[p].pos = vec4f(pos, particles[p].pos.w);
     particles[p].vel = vec4f(vel, particles[p].vel.w);
 }

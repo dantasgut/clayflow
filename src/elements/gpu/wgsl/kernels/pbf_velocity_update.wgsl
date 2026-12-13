@@ -10,6 +10,12 @@ fn pbf_velocity_update_main(
     let t = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     let i = neighbor_particle(t, pbf_params.particle_count);
     if (i == NONE) { return; }
+    // O corpo que dorme (spec 045, T047): volta ao começo do substep (as correções da densidade não o movem), parado.
+    if (body_sleeping(u32(particles[i].block.w))) {
+        particles[i].pos = vec4f(particles[i].posOld.xyz, particles[i].pos.w);
+        particles[i].vel = vec4f(0.0, 0.0, 0.0, particles[i].vel.w);
+        return;
+    }
 
     let dt      = pbf_params.dt;
     let inv_dt  = select(0.0, 1.0 / dt, dt > 0.00001);
@@ -22,7 +28,7 @@ fn pbf_velocity_update_main(
     // superfície dele que a fronteira gravou em `curl.w`); com outra água por perto (vizinhas), volta à dinâmica do
     // volume.
     // A que o ancoramento não parou fica marcada em `curl.w` (`fluid_drop_state`): o campo dos fluidos a passa à película.
-    if (fluid_loose_drop(neighbor_count[t], pbf_params.wet_neighbors, particles[i].contact, pbf_params.support)) {
+    if (fluid_loose_drop(neighbor_count[t], fluid_materials[fluid_material_index(particles[i].block)].wet_neighbors, particles[i].contact, pbf_params.support)) {
         let reach = 1.5 * pbf_params.collision_radius;
         vel = fluid_wet_pinning(vel, particles[i].contact, reach, particles[i].curl.w, dt);
         particles[i].curl.w = fluid_drop_state(

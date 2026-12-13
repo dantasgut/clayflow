@@ -12,6 +12,7 @@ import { FieldType } from '../../../../scene/descriptors/FieldType';
 import {
     SOFT_ENERGY_ALGORITHM,
     SoftBodyChunkSchema,
+    BodyEnergySchema,
     SoftBodyEnergySchema,
     SoftBodyPartialSchema,
     SoftBodyRangeSchema,
@@ -128,6 +129,9 @@ describe('SoftBody — faixa e série da energia (spec 037)', () => {
         expect(raw.algorithm).toBe('XPBD');
         expect(raw.getDescriptors().map((d) => d.id)).toEqual([
             'body',
+            'record',
+            // O estado do sono do corpo (spec 045, T047).
+            'sleep',
             'range',
             'chunks',
             'partials',
@@ -136,6 +140,17 @@ describe('SoftBody — faixa e série da energia (spec 037)', () => {
         const other = new StructSchema('OtherSoft', { pos: FieldType.vec4f });
         const foreign = new SoftBody({ schema: other, count: 2 });
         expect(foreign.algorithm).toBeUndefined();
-        expect(foreign.getDescriptors().map((d) => d.id)).toEqual(['body']);
+        expect(foreign.getDescriptors().map((d) => d.id)).toEqual(['body', 'record', 'sleep']);
+    });
+});
+
+describe('a série de energia no mesmo formato em todo corpo (spec 045, T045)', () => {
+    it('o rígido e os corpos de partículas têm os mesmos campos, no mesmo lugar', () => {
+        expect([...BodyEnergySchema.fields.keys()]).toEqual([
+            ...SoftBodyEnergySchema.fields.keys(),
+        ]);
+        expect(BodyEnergySchema.stride).toBe(SoftBodyEnergySchema.stride);
+        for (const k of ['kinetic', 'potential', 'elastic', 'power', 'window', 'clamped'])
+            expect(BodyEnergySchema.offsetOf(k)).toBe(SoftBodyEnergySchema.offsetOf(k));
     });
 });

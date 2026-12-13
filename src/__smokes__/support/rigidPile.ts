@@ -8,6 +8,8 @@ export const RADIUS = 0.25;
 export const BOX_HALF = 0.2;
 export const GROUND_HALF = 20;
 export const WALL_HEIGHT = 4;
+/** Corpos do recinto (o chão e as quatro paredes), inseridos antes da pilha. */
+export const ENCLOSURE_BODIES = 5;
 
 /** Insere gravidade, recinto e `count` corpos (esferas e caixas alternadas) em `app`. */
 export function buildRigidPile(app: Application, count: number): void {

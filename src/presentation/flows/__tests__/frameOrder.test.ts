@@ -260,10 +260,38 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         expect(diagnosis.rejected).toEqual([]);
         // Spec 044: as luzes do quadro (`LightFrame`, a posição no referencial da câmera) são escritas pelo estado das
         // luzes; o céu, o ruído das nuvens e as matrizes de sombra, que rodavam antes dele, passam a rodar depois.
-        expect(diagnosis.fixed).toEqual([
+        // O estágio dos dados da névoa (`FroxelFrameFlow`) não existia na ordem de antes: a dependência dele da câmera
+        // conta aqui.
+        // O estágio da reação nos corpos rígidos (`RigidReactionFlow`, P7) também não existia: as dependências dele (depois
+        // do solver rígido e dos solvers de partículas, antes de quem lê os corpos prontos) contam, e só elas.
+        // O do contato entre partículas de solvers diferentes (`ParticleContactFlow`, P7), idem: depois de cada solver.
+        const reaction = diagnosis.fixed.filter(
+            (edge) =>
+                edge.includes('RigidReactionFlow')
+                || edge.includes('ParticleContactFlow')
+                // As consultas espaciais (`SpatialQueryFlow`, P9), idem: depois do solver rígido.
+                || edge.includes('SpatialQueryFlow')
+                // O índice das formas da cena de colisão (`CollisionIndexFlow`, spec 046), idem: depois do solver
+                // rígido (a pose dos corpos donos) e antes de quem colide.
+                || edge.includes('CollisionIndexFlow'),
+        );
+        expect(reaction).toContain('LCPFlow[LCPSchema] → RigidReactionFlow: pool:LCPSchema');
+        expect(reaction).toContain('PBFFlow[PBFSchema] → RigidReactionFlow: pool:RigidReaction');
+        expect(reaction).toContain('PBFFlow[PBFSchema] → ParticleContactFlow: pool:PBFSchema');
+        expect(reaction).toContain('LCPFlow[LCPSchema] → CollisionIndexFlow: pool:LCPSchema');
+        expect(diagnosis.fixed.filter((edge) => !reaction.includes(edge))).toEqual([
+            'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
+            // O sono dos corpos moles (spec 045, T047) e a energia dos fluidos (T044) leem os pools que os solvers e o
+            // campo dos fluidos escrevem: vêm depois deles.
+            'FEMFlow[FEMSchema] → BodySleepFlow: pool:FEMSchema',
+            'FluidFieldFlow → SoftEnergyFlow: pool:MPMFluidSchema',
+            'FluidFieldFlow → SoftEnergyFlow: pool:PBFSchema',
+            'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',
             'LightStateFlow → SkyFlow: pool:LightFrame',
+            'MPMFlow[MPMSoftSchema] → BodySleepFlow: pool:MPMSoftSchema',
+            'XPBDFlow[XPBDSoftSchema] → BodySleepFlow: pool:XPBDSoftSchema',
         ]);
     }, 180_000);
 

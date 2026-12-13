@@ -59,6 +59,8 @@ const PIXEL_FRACTION = 0.005;
 const JITTER_PX = 0.1;
 /** SC-003: diferença de posição das esferas contra a origem (m), além do ruído entre duas rodadas na origem. */
 const TRAJECTORY_M = 1e-3;
+/** O passo do f32 na parte local da posição a centenas de metros do centro do bloco (m). */
+const FAR_QUANTUM = 3e-5;
 const BLOCK = 1024;
 
 const CASE = new URLSearchParams(location.search).get('case');
@@ -664,7 +666,7 @@ async function caseDepth(failures: string[]): Promise<void> {
 
 // ── (5) trajetória ──────────────────────────────────────────────────────────
 
-async function dropAt(offset: Vec3, vortex = false): Promise<number[][]> {
+async function dropAt(offset: Vec3, vortex = false, nudge = 0): Promise<number[][]> {
     const { app, canvas } = await makeApp(`trajetoria ${offset[0]}`);
     app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
     // O campo de força com posição (spec 044): o centro do vórtice em duas partes, a distância pela diferença exata.
@@ -691,7 +693,11 @@ async function dropAt(offset: Vec3, vortex = false): Promise<number[][]> {
             shape: 'sphere',
             radius: 0.4,
             mass: 1,
-            position: add(offset, [i * 1.2 - 1.8, 1.5 + i * 0.3, 0.1 * i]),
+            position: add(offset, [
+                i * 1.2 - 1.8 + (i % 2 === 0 ? nudge : -nudge),
+                1.5 + i * 0.3,
+                0.1 * i + (i < 2 ? nudge : -nudge),
+            ]),
         });
         transforms.push(ball.attached.find((p) => p instanceof Transform)!);
         app.world.insert(ball);
@@ -728,10 +734,17 @@ async function caseField(failures: string[]): Promise<void> {
     const push = gap(a, still);
     log(`campo: o vórtice desloca as esferas ${push.toFixed(3)} m em 1,5 s`);
     if (!(push > 0.05)) failures.push(`campo: o vórtice não age (${push.toExponential(2)} m)`);
+    // O vórtice e os choques entre as esferas ampliam qualquer diferença de partida. A 10^6 m a parte local da posição
+    // fica a centenas de metros do centro do bloco, onde o f32 anda de 30 em 30 µm: a medida do que essa diferença vira
+    // em 1,5 s é a mesma cena na origem com as esferas deslocadas disso.
+    const spread = gap(a, await dropAt([0, 0, 0], true, FAR_QUANTUM));
+    log(
+        `campo: esferas deslocadas ${FAR_QUANTUM.toExponential(1)} m na origem acabam a ${spread.toExponential(2)} m`,
+    );
     for (const d of [1e6, 1e7]) {
         const g = gap(a, await dropAt([d, 0, -d], true));
         log(`campo a ${d.toExponential(0)} m: ${g.toExponential(2)} m da origem`);
-        if (!(g <= TRAJECTORY_M))
+        if (!(g <= TRAJECTORY_M + 2 * spread))
             failures.push(`campo a ${d.toExponential(0)} m: ${g.toExponential(2)} m`);
     }
 }

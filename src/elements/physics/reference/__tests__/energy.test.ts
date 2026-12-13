@@ -4,13 +4,12 @@ import {
     dampedEnergyRatio,
     det3,
     edgeElasticEnergy,
-    femDampingFactor,
     lcpDampingFactor,
     neoHookeanEnergy,
     particleEnergy,
     rotateInverse,
     substepEnergyRatio,
-    xpbdDampingFactor,
+    positionDampingFactor,
 } from '../energy';
 
 type Vec = [number, number, number];
@@ -58,10 +57,10 @@ describe('energia dos corpos rígidos (f64)', () => {
         });
     });
 
-    it('amortecimento do LCP: fator max(1 − k·dt, 0) por passo; a energia cai pelo quadrado', () => {
-        expect(lcpDampingFactor(0.1, 1 / 60)).toBeCloseTo(1 - 0.1 / 60, 15);
-        expect(lcpDampingFactor(100, 1)).toBe(0);
-        expect(dampedEnergyRatio(0.1, 1 / 60, 7)).toBeCloseTo((1 - 0.1 / 60) ** -14, 12);
+    it('amortecimento do LCP: fator e^(−k·dt) por passo; a energia cai pelo quadrado', () => {
+        expect(lcpDampingFactor(0.1, 1 / 60)).toBeCloseTo(Math.exp(-0.1 / 60), 15);
+        expect(lcpDampingFactor(0, 1)).toBe(1);
+        expect(dampedEnergyRatio(0.1, 1 / 60, 7)).toBeCloseTo(Math.exp((14 * 0.1) / 60), 12);
     });
 });
 
@@ -119,10 +118,10 @@ describe('referência f64 da energia dos corpos moles (spec 037)', () => {
         expect(numeric).toBeCloseTo(analytic, 3);
     });
 
-    it('amortecimento: XPBD max(1 − c·dt, 0) e FEM max(1 − c, 0) por substep; a energia cai pelo quadrado', () => {
-        expect(xpbdDampingFactor(0.05, 1 / 480)).toBeCloseTo(1 - 0.05 / 480, 15);
-        expect(femDampingFactor(0.05)).toBeCloseTo(0.95, 15);
-        expect(femDampingFactor(2)).toBe(0);
+    it('amortecimento: max(1 − c·dt, 0) por substep, no XPBD e no FEM; a energia cai pelo quadrado', () => {
+        expect(positionDampingFactor(0.05, 1 / 480)).toBeCloseTo(1 - 0.05 / 480, 15);
+        expect(positionDampingFactor(0.05, 1 / 60)).toBeCloseTo(1 - 0.05 / 60, 15);
+        expect(positionDampingFactor(120, 1 / 60)).toBe(0);
         expect(substepEnergyRatio(0.95, 2, 3)).toBeCloseTo(0.95 ** -12, 12);
     });
 });

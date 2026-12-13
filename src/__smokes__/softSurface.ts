@@ -7,6 +7,15 @@
 // livre: 10 e 25) e a imagem muda entre eles; 0 leituras de volta; o último quadro igual à fixture `softSurface-<cena>-<perfil>.png`. No tecido, a sombra
 // dele escurece o chão (pixels cinza mais escuros que na mesma cena sem o tecido).
 //
+// O autocontato (spec 046, T075), pelas medidas:
+//   - dobra: um tecido XPBD dobrado ao meio (as duas camadas a 4 cm) cai no chão: a camada de cima fica em cima da de
+//     baixo (sem o autocontato, as duas ficam na mesma altura).
+//   - pilha: dois tecidos do mesmo solver, um solto 9 cm acima do outro (deitado no chão, fora do raio de contato dele):
+//     o de cima fica em cima.
+//   - cubos: dois cubos FEM de 30 cm, um solto sobre o outro: o de cima pousa nele (o contato entre partículas é só
+//     entre solvers diferentes; entre corpos do mesmo solver, o autocontato).
+//   Nos três, a separação passa de um quarto da espessura do contato (um quarto da menor aresta de repouso).
+//
 // Para rodar: `npm run smoke -- softSurface [--record]`. Resultado: `SOFT SURFACE SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
@@ -21,6 +30,9 @@ import {
     Transform,
 } from 'clayflow/web';
 import { gpuProfile, readFixture, recording, writeFixture } from './support/fixtures';
+import { readPool } from './support/extensionScenes';
+import { FEMSchema, XPBDSoftSchema } from '../elements/physics/bodies/schemas';
+import { RigidBody } from 'clayflow/web';
 import { block } from './support/particleScenes';
 
 const WIDTH = 256;
@@ -351,6 +363,7 @@ async function main(): Promise<void> {
                 `tecido com a entidade girada: ${far} pixels diferentes do tecido sem ela`,
             );
     }
+    await caseSelfContact(failures);
     failures.push(...new Set(engineErrors));
     if (failures.length > 0) log(`FAIL: ${failures.join(' | ')}`);
     else log('SOFT SURFACE SMOKE PASSED');
@@ -359,3 +372,212 @@ async function main(): Promise<void> {
 main().catch((err: unknown) => {
     log(`FAIL: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
 });
+
+/** Um tecido de `nx` × `nz` partículas, a posição de cada uma por `place(i, k)`: as arestas (estrutura e cisalhamento) e
+ * os triângulos. */
+function sheet(
+    nx: number,
+    nz: number,
+    place: (i: number, k: number) => [number, number, number],
+): { position: number[]; a: number[]; b: number[]; triangles: number[] } {
+    const position: number[] = [];
+    for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) position.push(...place(i, k));
+    const id = (i: number, k: number): number => i + nx * k;
+    const a: number[] = [];
+    const b: number[] = [];
+    const triangles: number[] = [];
+    for (let k = 0; k < nz; k++)
+        for (let i = 0; i < nx; i++) {
+            if (i + 1 < nx) {
+                a.push(id(i, k));
+                b.push(id(i + 1, k));
+            }
+            if (k + 1 < nz) {
+                a.push(id(i, k));
+                b.push(id(i, k + 1));
+            }
+            if (i + 1 < nx && k + 1 < nz) {
+                a.push(id(i, k), id(i + 1, k));
+                b.push(id(i + 1, k + 1), id(i, k + 1));
+                triangles.push(
+                    id(i, k),
+                    id(i, k + 1),
+                    id(i + 1, k + 1),
+                    id(i, k),
+                    id(i + 1, k + 1),
+                    id(i + 1, k),
+                );
+            }
+        }
+    return { position, a, b, triangles };
+}
+
+async function physicsApp(): Promise<{ app: Application; close: () => void }> {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+    });
+    app.events.on('engineError', (e) => engineErrors.push(`engineError: ${e.message}`));
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    app.world.insert(
+        new RigidBody({ shape: 'box', mass: 0, halfExtents: [3, 0.5, 3], position: [0, -0.5, 0] }),
+    );
+    return {
+        app,
+        close: () => {
+            app.dispose();
+            canvas.remove();
+        },
+    };
+}
+
+function xpbdCloth(s: ReturnType<typeof sheet>): SoftBody {
+    return new SoftBody({
+        algorithm: 'XPBD',
+        position: s.position,
+        mass: 0.02,
+        edges: { a: s.a, b: s.b, compliance: 1e-7 },
+        surface: { triangles: s.triangles },
+    });
+}
+
+/** Um cubo FEM de 4 × 4 × 4 nós (lado 30 cm) com a base em `y`. */
+function femCube(y: number): SoftBody {
+    const side = 4;
+    const h = 0.1;
+    const position: number[] = [];
+    for (let z = 0; z < side; z++)
+        for (let yy = 0; yy < side; yy++)
+            for (let x = 0; x < side; x++) position.push((x - 1.5) * h, y + yy * h, (z - 1.5) * h);
+    const id = (x: number, yy: number, z: number): number => x + side * (yy + side * z);
+    const tetrahedra: number[] = [];
+    for (let z = 0; z < side - 1; z++)
+        for (let yy = 0; yy < side - 1; yy++)
+            for (let x = 0; x < side - 1; x++)
+                for (const order of [
+                    [0, 1, 2],
+                    [0, 2, 1],
+                    [1, 0, 2],
+                    [1, 2, 0],
+                    [2, 0, 1],
+                    [2, 1, 0],
+                ]) {
+                    const p = [x, yy, z];
+                    tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                    for (const axis of order) {
+                        p[axis]!++;
+                        tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                    }
+                }
+    return new SoftBody({
+        algorithm: 'FEM',
+        position,
+        mass: 0.5,
+        tetrahedra,
+        elastic: { youngModulus: 100_000, poissonRatio: 0.3 },
+    });
+}
+
+function steps(app: Application, frames: number): void {
+    app.step(1 / 60, frames);
+}
+
+async function caseSelfContact(failures: string[]): Promise<void> {
+    const h = 0.05;
+    const n = 12;
+    const stride = XPBDSoftSchema.stride / 4;
+    // A dobra: as linhas 0..n−1 embaixo (a 5 cm), as n..2n−1 por cima, de volta, a 4 cm delas.
+    {
+        const { app, close } = await physicsApp();
+        const gap = 0.04;
+        const fold = sheet(n, 2 * n, (i, k) =>
+            k < n
+                ? [(i - n / 2) * h, 0.05, (k - n / 2) * h]
+                : [(i - n / 2) * h, 0.05 + gap, (2 * n - 1 - k - n / 2) * h],
+        );
+        app.world.insert(xpbdCloth(fold));
+        await app.whenReady({ timeoutMs: 120_000 });
+        steps(app, 120);
+        const f = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
+        let least = Infinity;
+        for (let k = 0; k < n - 1; k++)
+            for (let i = 0; i < n; i++) {
+                const bottom = f[(i + n * k) * stride + 1]!;
+                const top = f[(i + n * (2 * n - 1 - k)) * stride + 1]!;
+                least = Math.min(least, top - bottom);
+            }
+        const thick = 0.25 * gap;
+        log(
+            `dobra: a camada de cima do tecido dobrado ao menos ${(least * 100).toFixed(2)} cm acima da de baixo (espessura ${(thick * 100).toFixed(2)} cm)`,
+        );
+        if (!(least > 0.25 * thick))
+            failures.push(
+                `dobra: a camada de cima atravessou a de baixo (${(least * 100).toFixed(2)} cm)`,
+            );
+        close();
+    }
+    // A pilha: dois tecidos do mesmo solver.
+    {
+        const { app, close } = await physicsApp();
+        // O de baixo acima do raio de contato com o chão (5 cm): começar dentro dele lança o tecido para cima.
+        const lower = sheet(n, n, (i, k) => [(i - n / 2) * h, 0.06, (k - n / 2) * h]);
+        const upper = sheet(n - 4, n - 4, (i, k) => [
+            (i - n / 2 + 2) * h,
+            0.15,
+            (k - n / 2 + 2) * h,
+        ]);
+        const lowerId = app.world.insert(xpbdCloth(lower));
+        const upperId = app.world.insert(xpbdCloth(upper));
+        await app.whenReady({ timeoutMs: 120_000 });
+        steps(app, 120);
+        const f = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
+        // Cada corpo pela faixa dele no pool.
+        const lowerFirst = app.resources.poolSlotOf(XPBDSoftSchema.name, lowerId) ?? 0;
+        const upperFirst = app.resources.poolSlotOf(XPBDSoftSchema.name, upperId) ?? 0;
+        let lowerTop = -Infinity;
+        let upperBottom = Infinity;
+        for (let p = 0; p < n * n; p++)
+            lowerTop = Math.max(lowerTop, f[(lowerFirst + p) * stride + 1]!);
+        for (let p = 0; p < (n - 4) * (n - 4); p++)
+            upperBottom = Math.min(upperBottom, f[(upperFirst + p) * stride + 1]!);
+        log(
+            `pilha: o tecido de cima com a partícula mais baixa a ${(upperBottom * 100).toFixed(2)} cm; o de baixo com a mais alta a ${(lowerTop * 100).toFixed(2)} cm`,
+        );
+        if (!(upperBottom - lowerTop > 0.25 * 0.25 * h))
+            failures.push(
+                `pilha: o tecido de cima atravessou o de baixo (${((upperBottom - lowerTop) * 100).toFixed(2)} cm)`,
+            );
+        close();
+    }
+    // Os cubos: dois corpos FEM.
+    {
+        const { app, close } = await physicsApp();
+        const lowerId = app.world.insert(femCube(0.06));
+        const upperId = app.world.insert(femCube(0.6));
+        await app.whenReady({ timeoutMs: 120_000 });
+        steps(app, 150);
+        const f = new Float32Array((await readPool(app, FEMSchema.name)).buffer);
+        const fs = FEMSchema.stride / 4;
+        const lowerFirst = app.resources.poolSlotOf(FEMSchema.name, lowerId) ?? 0;
+        const upperFirst = app.resources.poolSlotOf(FEMSchema.name, upperId) ?? 0;
+        let lowerTop = -Infinity;
+        let upperBottom = Infinity;
+        for (let p = 0; p < 64; p++) lowerTop = Math.max(lowerTop, f[(lowerFirst + p) * fs + 1]!);
+        for (let p = 0; p < 64; p++)
+            upperBottom = Math.min(upperBottom, f[(upperFirst + p) * fs + 1]!);
+        log(
+            `cubos: o cubo de cima com o nó mais baixo a ${(upperBottom * 100).toFixed(2)} cm; o de baixo com o mais alto a ${(lowerTop * 100).toFixed(2)} cm`,
+        );
+        if (!(upperBottom - lowerTop > 0.25 * 0.25 * 0.1))
+            failures.push(
+                `cubos: o cubo de cima entrou no de baixo (${((upperBottom - lowerTop) * 100).toFixed(2)} cm)`,
+            );
+        close();
+    }
+}

@@ -16,20 +16,20 @@
       "zero": "88724397"
     },
     "meniscus": {
-      "water": "e26afdfa",
+      "water": "6be95e9d",
       "zero": "69e75ddc"
     },
     "slope": {
-      "water": "7ecbcc44",
-      "zero": "708ff9e4"
+      "water": "2288c2a8",
+      "zero": "392d6a13"
     },
     "puddle": {
       "adesão 0": "c1b10254",
-      "adesão 0.5": "94185e6a",
-      "adesão 1": "526fecfb"
+      "adesão 0.5": "86c4ce5e",
+      "adesão 1": "455e49f2"
     },
     "material": {
-      "mpm-baixa": "3c374382",
+      "mpm-baixa": "eca3edd9",
       "mpm-alta": "c0b2140e",
       "xsph-0": "732e6a8e",
       "xsph-0.3": "8517256a"
@@ -39,12 +39,12 @@
       "ligada-em-N": "8f5e3563"
     },
     "rates": {
-      "SPH@60Hz": "3b910c7a",
-      "SPH@30Hz": "3b910c7a",
-      "SPH@144Hz": "3b910c7a",
-      "PBF@60Hz": "d8d08cef",
-      "PBF@30Hz": "d8d08cef",
-      "PBF@144Hz": "d8d08cef"
+      "SPH@60Hz": "aa777d08",
+      "SPH@30Hz": "aa777d08",
+      "SPH@144Hz": "aa777d08",
+      "PBF@60Hz": "bfd3c585",
+      "PBF@30Hz": "bfd3c585",
+      "PBF@144Hz": "bfd3c585"
     }
   }
 }

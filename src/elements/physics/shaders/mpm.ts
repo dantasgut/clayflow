@@ -1,4 +1,4 @@
-import mpmRebaseSource from '../../gpu/wgsl/kernels/mpm_rebase.wgsl?raw';
+import { bodySleeping } from '../sleep/shaders';
 import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
@@ -7,7 +7,7 @@ import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
     positionBlock,
-    colliderSet,
+    contactReaction,
     fluidBounds,
     mat,
     mpmMaterial,
@@ -19,12 +19,14 @@ import mpmGridUpdateSource from '../../gpu/wgsl/kernels/mpm_grid_update.wgsl?raw
 import mpmG2PSource from '../../gpu/wgsl/kernels/mpm_g2p.wgsl?raw';
 import mpmParticleCollisionSource from '../../gpu/wgsl/kernels/mpm_particle_collision.wgsl?raw';
 import { MPMFluidSchema } from '../../physics/bodies/schemas/MPMFluidSchema';
+import { mpmMaterialRows } from '../material/shaders';
+import { MPMMaterialRowSchema } from '../material/schemas';
 import { MPMSimParamsSchema } from '../../physics/schemas/simParams';
 import { MPMGridNodeSchema } from '../../physics/schemas/simState';
 
 // Kernels do MLS-MPM. Recursos (spec 031): os parâmetros de cada iteração têm frequência `draw` (região própria,
 // offset dinâmico); a grade e o pool de partículas (com o bitset de vivos), `stage`. Colliders e campos vêm dos
-// módulos `collider_set` e `field_accel_ready`, que já requerem os seus recursos.
+// módulos `contact_reaction` e `field_accel_ready`, que já requerem os seus recursos.
 
 /** Recursos do MPM. */
 export const mpmResources = Object.freeze({
@@ -88,10 +90,11 @@ export const mpmP2G = wgslModule({
         stepClock,
         R.params,
         R.grid,
+        mpmMaterialRows,
         R.particles,
         R.live,
     ],
-    structs: [MPMSimParamsSchema, MPMGridNodeSchema, MPMFluidSchema],
+    structs: [MPMSimParamsSchema, MPMGridNodeSchema, MPMFluidSchema, MPMMaterialRowSchema],
 });
 
 /** Atualização da grade (gravidade, contorno do domínio, colliders na faixa de uma célula). */
@@ -101,7 +104,7 @@ export const mpmGridUpdate = wgslModule({
     requires: [
         positionBlock,
         WORKGROUP_SIZE.module,
-        colliderSet,
+        contactReaction,
         mpmMaterial,
         fieldPointTypes,
         fieldAccelReady,
@@ -117,6 +120,7 @@ export const mpmG2P = wgslModule({
     name: 'mpm_g2p',
     source: mpmG2PSource,
     requires: [
+        bodySleeping,
         NONE.module,
         WORKGROUP_SIZE.module,
         poolLive,
@@ -140,20 +144,14 @@ export const mpmParticleCollision = wgslModule({
     requires: [
         WORKGROUP_SIZE.module,
         poolLive,
-        colliderSet,
+        contactReaction,
+        fluidBounds,
         mpmMaterial,
         stepClock,
         R.params,
+        mpmMaterialRows,
         R.particles,
         R.live,
     ],
-    structs: [MPMSimParamsSchema, MPMFluidSchema],
-});
-
-/** A mudança das partículas para a âncora do domínio (spec 044), antes do passo. */
-export const mpmRebase = wgslModule({
-    name: 'mpm_rebase',
-    source: mpmRebaseSource,
-    requires: [positionBlock, WORKGROUP_SIZE.module, mpmResources.params, mpmResources.particles],
-    structs: [MPMSimParamsSchema, MPMFluidSchema],
+    structs: [MPMSimParamsSchema, MPMFluidSchema, MPMMaterialRowSchema],
 });

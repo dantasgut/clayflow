@@ -10,7 +10,8 @@
 //     segue reconhecível na camada rasa;
 //   - cáusticas (SC-003), com a câmera de cima e a água sem refração nem tinta (o fundo mostra só a luz transmitida):
 //     água agitada (ondas refletidas da barragem e ondulações do material) tem regiões ≥ 30% mais claras e ≥ 20% mais
-//     escuras que a mesma água parada, e desligadas o padrão diminui (a exatidão das cáusticas é do smoke `caustics`;
+//     escuras que a mesma água parada, e ligadas concentram luz no fundo — as regiões mais claras ≥ 15 % acima da
+//     mesma água, no mesmo quadro, sem elas (a exatidão das cáusticas é do smoke `caustics`;
 //     a variação da água parada e o fundo fora da água idêntico ao sem fluido saíram — critérios da 017 de antes da
 //     física atual: a água rebate luz no tanque inteiro. O usuário, 2026-11-12: "Mas que checagem é essa?");
 //   - caixa submersa recebe a luz transmitida; sprites e água na mesma cena; câmera dentro da água sem preto nem cor
@@ -343,8 +344,19 @@ async function main(): Promise<void> {
         );
         if (bright < 1.3) failures.push(`cáusticas: regiões claras só ${bright.toFixed(2)}×`);
         if (dark > 0.8) failures.push(`cáusticas: regiões escuras só ${dark.toFixed(2)}×`);
-        if (plainSpread >= (quantile(wave, 0.99) - quantile(wave, 0.01)) / median)
-            failures.push('cáusticas: desligadas não reduzem o padrão');
+        // O que as cáusticas põem no fundo: a mesma água, no mesmo quadro, com elas e sem elas, pixel a pixel (a
+        // variação do fundo inteiro é dominada por onde há água e onde não há, com ou sem cáusticas — as duas medidas
+        // ficavam a 3 pontos uma da outra e o critério passava ou falhava com qualquer mudança mínima na água).
+        const added = ratios(agitated.frames[0]!, off.frames[0]!, centralFloor);
+        const focus = quantile(added, 0.99);
+        const shade = quantile(added, 0.01);
+        log(
+            `cáusticas: com / sem, pixel a pixel — as mais claras ${focus.toFixed(2)}×, as mais escuras ${shade.toFixed(2)}×`,
+        );
+        if (focus < 1.15)
+            failures.push(
+                `cáusticas: ligadas não concentram luz no fundo (${focus.toFixed(2)}× sem elas)`,
+            );
         await fixture('caustics', agitated.frames[0]!, agitated.profile);
     }
 

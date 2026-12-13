@@ -112,6 +112,17 @@ describe('Time.advance — passo fixo com acumulador', () => {
         expect(time.frame).toBe(2);
     });
 
+    it('stepLimit: o teto de passos que um quadro pode ter — maxStepsPerFrame com passo fixo; um, com passo variável', () => {
+        const time = new Time();
+        expect(time.stepLimit).toBe(time.maxStepsPerFrame);
+        time.maxStepsPerFrame = 8;
+        expect(time.stepLimit).toBe(8);
+        time.fixedDt = undefined;
+        expect(time.stepLimit).toBe(1);
+        time.fixedDt = 1 / 120;
+        expect(time.stepLimit).toBe(8);
+    });
+
     it('valores inválidos lançam RangeError', () => {
         const time = new Time();
         expect(() => (time.scale = -1)).toThrow(RangeError);

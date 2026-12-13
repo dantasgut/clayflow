@@ -12,10 +12,14 @@
 //     idem;
 //   - mixed: os três algoritmos na mesma cena (cada despacho toma só os registros do seu), idem;
 //   - xpbd-damping / fem-damping: um corpo de partículas soltas (sem arestas, sem gravidade) em translação uniforme: o
-//     solver multiplica a velocidade a cada substep (XPBD: 1 − c·dt; FEM: 1 − c; c = 0,05), então a potência e a janela,
+//     solver multiplica a velocidade a cada substep por 1 − c·dt (c = 0,05/s, o do material padrão), então a potência e a janela,
 //     que a GPU tira das fatias anteriores do canal, valem E·(f^(−2·substeps) − 1)/dt e E·(f^(−14·substeps) − 1) — a
 //     solução analítica da lei discreta; antes de a série ter as fatias, zero; quadros sem passo de física não giram o
 //     anel. No XPBD sem restrições na cena roda a fonte sem arestas;
+//   - fluids (spec 045, T044): SPH, PBF e o fluido do MPM caindo num tanque: a cinética, a potencial e a energia de
+//     pressão do modelo de cada um contra a f64 do estado lido no mesmo quadro;
+//   - clamp (spec 045, T038): partículas de XPBD lançadas a 50 m/s: com o limite padrão do corpo (30 m/s) a fatia do
+//     passo conta as oito grampeadas e a velocidade fica no limite; sem limite, seguem a 50 m/s e a contagem é zero;
 //   - pinned (spec 034, T061b): o pano do `softSurface` preso pelos dois cantos de cima, 5 s sob a gravidade: a energia
 //     mecânica não sobe (a alta acima da inicial ≤ 1 % da queda, a subida entre amostras de 10 quadros ≤ 1 % da inicial);
 //   - cost: com profiling por passe, a mediana de 80 quadros do tempo de GPU das duas passadas com 65 536 partículas
@@ -45,6 +49,7 @@ import {
     Application,
     createScene,
     EnergyMeter,
+    FluidBody,
     GravityField,
     ParticlePhysics,
     SoftBody,
@@ -53,13 +58,18 @@ import type { AnyBufferSpec, GpuFrameTimedPayload, StagingBufferSpec } from 'cla
 import {
     det3,
     edgeElasticEnergy,
-    femDampingFactor,
     neoHookeanEnergy,
     particleEnergy,
     substepEnergyRatio,
-    xpbdDampingFactor,
+    positionDampingFactor,
 } from '../elements/physics/reference/energy';
-import { MPMSoftSchema, XPBDSoftSchema } from '../elements/physics/bodies/schemas';
+import {
+    MPMFluidSchema,
+    MPMSoftSchema,
+    PBFSchema,
+    SPHSchema,
+    XPBDSoftSchema,
+} from '../elements/physics/bodies/schemas';
 import { block, ground, SPACING } from './support/particleScenes';
 
 type Vec3 = [number, number, number];
@@ -70,7 +80,7 @@ const LANES = 64;
 const LEVELS = 6;
 /** Elementos de um bloco da passada 1. */
 const CHUNK = 1024;
-/** O amortecimento dos solvers (`XPBDFlow`: damping 0,05 por segundo; `FEMFlow`: 0,05 por substep) e os substeps. */
+/** O amortecimento linear do material padrão (0,05 por segundo; o XPBD e o FEM o leem, spec 045) e os substeps. */
 const DAMPING = 0.05;
 const XPBD_SUBSTEPS = 8;
 const FEM_SUBSTEPS = 1;
@@ -614,6 +624,136 @@ async function caseMixed(): Promise<void> {
  * Amortecimento: corpo de partículas soltas (4 × 4 × 4, 1 cm) perto da origem, sem gravidade, em translação uniforme.
  * `factor` é o fator por substep; `extraU` o erro relativo do fator e da conta da velocidade além de (pred − pos).
  */
+/**
+ * clamp (spec 045, T038): oito partículas soltas de XPBD lançadas a 50 m/s sem gravidade. Com o limite padrão
+ * (`SoftBody.DEFAULT_MAX_SPEED`, 30 m/s), saem grampeadas — a velocidade lida no limite (menos o amortecimento dos
+ * subpassos seguintes) e as oito na fatia do passo (`clamped`); sem limite (`maxSpeed: Infinity`), seguem a 50 m/s e a
+ * série conta zero.
+ */
+async function caseClamp(): Promise<void> {
+    for (const limited of [true, false]) {
+        const app = await open();
+        app.world.insert(new EnergyMeter());
+        app.world.insert(new GravityField({ acceleration: [0, 0, 0, 0] }));
+        const p0 = block(8, 0.05, [0, 0, 0], 2);
+        const body = new SoftBody({
+            algorithm: 'XPBD',
+            position: p0.flat(),
+            mass: 0.1,
+            ...(limited ? {} : { maxSpeed: Infinity }),
+        });
+        (body.data.body as { vel: number[] }).vel = p0.flatMap(() => [50, 0, 0, 0]);
+        app.world.insert(body);
+        await app.whenReady();
+        // A série é por passo: o grampo acontece no primeiro (a partícula chega a 50 m/s), lido na fatia dele.
+        app.step(DT);
+        const read = (await app.resources.read(body, 'energy')) as Record<string, number>;
+        const nodes = new Float32Array(
+            (await readAll(app, [app.resources.poolBufferSpec('XPBDSoftSchema')!]))[0]!,
+        );
+        const off = XPBDSoftSchema.offsetOf('vel') / 4;
+        const speed = Math.hypot(nodes[off]!, nodes[off + 1]!, nodes[off + 2]!);
+        const want = limited ? SoftBody.DEFAULT_MAX_SPEED : 50;
+        log(
+            `clamp ${limited ? 'com o limite' : 'sem limite'}: ${speed.toFixed(3)} m/s, ${read.clamped} partículas no limite na série`,
+        );
+        check(
+            Math.abs(speed - want) < 0.01 * want,
+            `clamp: a velocidade ${speed} (esperada ${want})`,
+        );
+        check(
+            read.clamped === (limited ? 8 : 0),
+            `clamp: ${read.clamped} na série (esperadas ${limited ? 8 : 0})`,
+        );
+        app.dispose();
+    }
+}
+
+/**
+ * fluids (spec 045, T044): um bloco de 27 partículas de SPH, de PBF e de fluido do MPM caindo num tanque, 20 passos: a
+ * fatia da série de cada corpo contra a conta f64 do estado lido da GPU no mesmo quadro — a cinética ½·m·|v|², a
+ * potencial −m·g·y e a de pressão (Tait no SPH pela densidade da partícula; V₀·K/2·(J − 1)² no MPM; zero no PBF), com
+ * m = ρ₀·s³ do material padrão. Limiar: 1e-4 da soma dos módulos de cada termo (as somas em f32).
+ */
+async function caseFluids(): Promise<void> {
+    for (const [algorithm, schema] of [
+        ['SPH', SPHSchema],
+        ['PBF', PBFSchema],
+        ['MPM', MPMFluidSchema],
+    ] as const) {
+        const app = await open();
+        app.world.insert(new EnergyMeter());
+        app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+        const physics = new ParticlePhysics({ particleSpacing: SPACING });
+        app.world.insert(physics);
+        ground(app);
+        const body = new FluidBody({
+            algorithm,
+            position: block(27, SPACING, [0, 0.3, 0], 4).flat(),
+        });
+        app.world.insert(body);
+        await app.whenReady();
+        app.step(DT, 20);
+        const read = (await app.resources.read(body, 'energy')) as Record<string, number>;
+        const f = new Float32Array(
+            (await readAll(app, [app.resources.poolBufferSpec(schema.name)!]))[0]!,
+        );
+        const stride = schema.stride / 4;
+        const at = (field: string): number => schema.offsetOf(field) / 4;
+        const rho0 = physics.restDensity;
+        const volume = physics.particleVolume;
+        const m = rho0 * volume;
+        let kinetic = 0;
+        let potential = 0;
+        let pressure = 0;
+        let scale = [0, 0, 0];
+        for (let i = 0; i < 27; i++) {
+            const o = i * stride;
+            const v = [f[o + at('vel')]!, f[o + at('vel') + 1]!, f[o + at('vel') + 2]!];
+            const y = f[o + at('pos') + 1]!;
+            const k = 0.5 * m * (v[0]! ** 2 + v[1]! ** 2 + v[2]! ** 2);
+            const p = m * 9.81 * y;
+            let e = 0;
+            if (algorithm === 'SPH') {
+                const gamma = 7;
+                const b = (rho0 * physics.speedOfSound ** 2) / gamma;
+                const x = Math.max(f[o + at('pos') + 3]! / rho0, 1e-3);
+                e = ((m * b) / rho0) * ((x ** (gamma - 1) - 1) / (gamma - 1) + 1 / x - 1);
+            } else if (algorithm === 'MPM') {
+                const c = [at('F_col0'), at('F_col1'), at('F_col2')].map((q) => [
+                    f[o + q]!,
+                    f[o + q + 1]!,
+                    f[o + q + 2]!,
+                ]);
+                const det =
+                    c[0]![0]! * (c[1]![1]! * c[2]![2]! - c[2]![1]! * c[1]![2]!)
+                    - c[1]![0]! * (c[0]![1]! * c[2]![2]! - c[2]![1]! * c[0]![2]!)
+                    + c[2]![0]! * (c[0]![1]! * c[1]![2]! - c[1]![1]! * c[0]![2]!);
+                const bulk = rho0 * physics.speedOfSound ** 2;
+                e = volume * 0.5 * bulk * (det - 1) ** 2;
+            }
+            kinetic += k;
+            potential += p;
+            pressure += e;
+            scale = [scale[0]! + Math.abs(k), scale[1]! + Math.abs(p), scale[2]! + Math.abs(e)];
+        }
+        const off = [
+            Math.abs(read.kinetic! - kinetic),
+            Math.abs(read.potential! - potential),
+            Math.abs(read.elastic! - pressure),
+        ];
+        log(
+            `fluids ${algorithm}: cinética ${read.kinetic!.toPrecision(6)} (f64 ${kinetic.toPrecision(6)}), potencial ${read.potential!.toPrecision(6)} (${potential.toPrecision(6)}), pressão ${read.elastic!.toPrecision(4)} (${pressure.toPrecision(4)})`,
+        );
+        for (const [k, name] of ['cinética', 'potencial', 'pressão'].entries())
+            check(
+                off[k]! <= 1e-4 * Math.max(scale[k]!, 1e-9),
+                `fluids ${algorithm}: a ${name} ${[read.kinetic, read.potential, read.elastic][k]} contra ${[kinetic, potential, pressure][k]}`,
+            );
+        app.dispose();
+    }
+}
+
 async function caseDamping(
     name: string,
     algorithm: 'XPBD' | 'FEM',
@@ -847,16 +987,24 @@ async function main(): Promise<void> {
         fem: caseFem,
         mpm: caseMpm,
         mixed: caseMixed,
+        clamp: caseClamp,
+        fluids: caseFluids,
         'xpbd-damping': () =>
             caseDamping(
                 'xpbd-damping',
                 'XPBD',
                 XPBD_SUBSTEPS,
-                xpbdDampingFactor(DAMPING, DT / XPBD_SUBSTEPS),
+                positionDampingFactor(DAMPING, DT / XPBD_SUBSTEPS),
                 9,
             ),
         'fem-damping': () =>
-            caseDamping('fem-damping', 'FEM', FEM_SUBSTEPS, femDampingFactor(DAMPING), 7),
+            caseDamping(
+                'fem-damping',
+                'FEM',
+                FEM_SUBSTEPS,
+                positionDampingFactor(DAMPING, DT / FEM_SUBSTEPS),
+                7,
+            ),
         cost: caseCost,
         pinned: casePinned,
     };

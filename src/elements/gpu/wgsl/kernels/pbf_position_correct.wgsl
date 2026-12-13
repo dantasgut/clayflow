@@ -48,5 +48,8 @@ fn pbf_position_correct_main(
     delta *= pbf_params.mass_over_density;   // m / ρ₀ (Macklin & Müller 2013 com massa)
     // Fronteira sólida (spec 034): λ_i pelo gradiente do volume do núcleo nos sólidos — empurra para fora deles.
     delta -= li * pbf_boundary[i].xyz;
+    // O peso do inverso da massa do material do corpo da partícula (spec 045): a mais leve se move mais, e o par
+    // conserva o momento. Com um material só o peso é 1.
+    delta *= fluid_materials[fluid_material_index(particles[i].block)].weight;
     pbf_delta[i] = vec4f(delta, 0.0);
 }

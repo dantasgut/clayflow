@@ -17,6 +17,15 @@ export const ScanLevelSchema = new StructSchema(
     { addressSpace: 'uniform' },
 );
 
+/**
+ * O estouro dos tetos da grade de pontos (spec 046, R15): a maior célula acima de `GRID_SORT_MAX` que a ordenação
+ * encontrou (0: nenhuma) e se alguma partícula parou a busca de vizinhos em `GRID_NEIGHBOR_CANDIDATES` (1).
+ */
+export const GridOverflowSchema = new StructSchema('GridOverflow', {
+    sort_peak: FieldType.atomicU32,
+    neighbor_cut: FieldType.atomicU32,
+});
+
 /** Contador de alocação atômica (`atomic_alloc`): posições concedidas e pedidos recusados por falta de espaço. */
 export const AtomicAllocCounterSchema = new StructSchema('AtomicAllocCounter', {
     count: FieldType.atomicU32,
@@ -95,6 +104,21 @@ export const GraphColorStatusSchema = new StructSchema('GraphColorStatus', {
     max_degree: FieldType.u32,
 });
 
+/** Parâmetros do modo só na GPU da coloração (`GraphColorRounds`): o teto de cores e a palavra da contagem das arestas. */
+export const GraphColorRoundsParamsSchema = new StructSchema(
+    'GraphColorRoundsParams',
+    {
+        max_colors: FieldType.u32,
+        count_word: FieldType.u32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/** Entradas de cada parte do estado da coloração só na GPU (`GC_SLOTS` de `gc_rounds_layout.wgsl`). */
+export const GC_SLOTS = 32;
+
 /** Intervalo das arestas de uma cor em `edgesByColor`. */
 export const ColorRangeSchema = new StructSchema('ColorRange', {
     offset: FieldType.u32,
@@ -158,4 +182,14 @@ export function wordBuffer(
         upload: 'never',
         count: Math.max(4, Math.ceil(byteSize / 4)),
     };
+}
+
+/** Menor tabela de baldes do espalhamento (`SpatialHashGrid`). */
+const MIN_TABLE = 1024;
+
+/** Tamanho da tabela do espalhamento (potência de 2, ≥ 2 × itens) para `count` itens. */
+export function hashTableSize(count: number): number {
+    let size = MIN_TABLE;
+    while (size < count * 2) size *= 2;
+    return size;
 }

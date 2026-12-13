@@ -9,6 +9,11 @@ fn mpm_g2p_main(
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let p = gid.x;
     if (p >= mpm_params.particle_count || !pool_live(live[p >> 5u], p)) { return; }
+    // O corpo que dorme (spec 045, T047): fica onde está, parado (a massa dele segue na grade, como obstáculo).
+    if (body_sleeping(u32(particles[p].block.w))) {
+        particles[p].vel = vec4f(0.0, 0.0, 0.0, particles[p].vel.w);
+        return;
+    }
 
     let pos    = particles[p].pos.xyz;
     let inv_dx = mpm_params.inv_dx;

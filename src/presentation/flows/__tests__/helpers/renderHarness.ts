@@ -10,6 +10,10 @@ import type {
 import { createScene, type SceneContext } from '../../../../scene/SceneContext';
 import { defaultCapabilities } from '../../../../scene/__tests__/helpers/defaultCapabilities';
 import { ELEMENT_CONSUMERS } from '../../../../elements/consumers';
+import { CollisionScene } from '../../../../elements/physics/collision/CollisionScene';
+import { CollisionSceneFlow } from '../../../../elements/physics/collision/CollisionSceneFlow';
+import { CollisionIndexFlow } from '../../../../elements/physics/collision/CollisionIndexFlow';
+import { defaultMaterialByEvent } from '../../../../elements/physics/material/defaultMaterial';
 import { TransformFlow } from '../../../../elements/scene/flows/TransformFlow';
 import { CameraFlow } from '../../../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../../../elements/scene/flows/ShadowMatrixFlow';
@@ -456,6 +460,8 @@ export function registerStages(
         });
     if (options.water === true) {
         scene.world.insert(new FluidField());
+        // O campo lê a cena de colisão (a película escorre pelos colliders).
+        withCollisionScene(scene);
         scene.flows.register((ctx) => new FluidFieldFlow(ctx), {
             type: 'fluidField',
             phase: 'transform',
@@ -490,4 +496,24 @@ export function waterMaterial(): MaterialFunction {
             output: 'out.value',
         }),
     });
+}
+
+/**
+ * A cena de colisão (spec 046) com o estágio que a mantém e o material mecânico padrão (spec 045), como na cena
+ * padrão: para o teste que registra à mão um estágio de física (todo estágio que colide lê a primeira por slot, e os
+ * solvers leem o material de cada corpo).
+ */
+export function withCollisionScene(scene: SceneContext): void {
+    scene.flows.register((ctx) => new CollisionSceneFlow(ctx), {
+        type: 'CollisionSceneFlow',
+        phase: 'physics',
+    });
+    // O índice das formas (a tabela e a grade), montado na GPU depois do solver rígido.
+    scene.flows.register((ctx) => new CollisionIndexFlow(ctx), {
+        type: 'CollisionIndexFlow',
+        phase: 'physics',
+    });
+    scene.world.insert(new CollisionScene());
+    // O material mecânico padrão da cena (spec 045): os solvers leem o material de cada corpo.
+    defaultMaterialByEvent(scene.world, scene.events);
 }

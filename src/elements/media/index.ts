@@ -8,6 +8,7 @@ export {
 } from './FogVolume';
 export { Froxels, FogMediaWordSchema, type FroxelsData } from './Froxels';
 export { FroxelFlow, type FroxelSlots } from './FroxelFlow';
+export { FroxelFrameFlow, type FroxelFrameSlots } from './FroxelFrameFlow';
 export {
     FROXEL_AMBIENT_GRID,
     FROXEL_GRID,

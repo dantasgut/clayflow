@@ -24,7 +24,8 @@ describe('política de envio dos corpos simulados', () => {
         // A série da energia (spec 037) e as somas dos blocos dela são produzidas pela GPU: fora desta política
         // (conferidas abaixo).
         // O trabalho por partícula dos solvers de fluido (spec 039: normais, fronteira, correções) também é da GPU.
-        const gpuWork = new Set(['partials', 'normal', 'boundary', 'delta']);
+        // A soma da reação nos corpos rígidos (P7) também: os solvers de partículas a escrevem.
+        const gpuWork = new Set(['partials', 'normal', 'boundary', 'delta', 'reaction']);
         const all = pooled(make().getDescriptors());
         const descs = all.filter((d) => d.history === undefined && !gpuWork.has(d.id));
         expect(descs.length).toBeGreaterThan(0);

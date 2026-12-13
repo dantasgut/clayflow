@@ -1,3 +1,4 @@
+import { KinematicTargetSchema } from '../bodies/KinematicControl';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import {
     wgslResource,
@@ -9,43 +10,58 @@ import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import {
     positionBlock,
-    wideInt,
     lcp,
     lcpState,
+    linalg,
     quat,
-    sdf,
-    surfaceColliderHit,
+    rigidInertia,
     xpbd,
+    hashAddress,
+    colliderSet,
+    materialCombine,
 } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import rbClockSource from '../../gpu/wgsl/kernels/rb_clock.wgsl?raw';
 import rbPredictSource from '../../gpu/wgsl/kernels/rb_predict.wgsl?raw';
-import rbNarrowphaseSource from '../../gpu/wgsl/kernels/rb_narrowphase.wgsl?raw';
+import rbWarmSource from '../../gpu/wgsl/math/rb_warm.wgsl?raw';
+import rbJointEdgesSource from '../../gpu/wgsl/kernels/rb_joint_edges.wgsl?raw';
+import rbIslandJointsSource from '../../gpu/wgsl/kernels/rb_island_joints.wgsl?raw';
+import rbIslandSpringsSource from '../../gpu/wgsl/kernels/rb_island_springs.wgsl?raw';
+import rbContactEdgesSource from '../../gpu/wgsl/kernels/rb_contact_edges.wgsl?raw';
+import rbColorLayoutSource from '../../gpu/wgsl/math/rb_color_layout.wgsl?raw';
+import islandLabelSource from '../../gpu/wgsl/kernels/island_label.wgsl?raw';
 import rbBuildLcpSource from '../../gpu/wgsl/kernels/rb_build_lcp.wgsl?raw';
 import rbSolveLcpSource from '../../gpu/wgsl/kernels/rb_solve_lcp.wgsl?raw';
-import rbContactAccumulateSource from '../../gpu/wgsl/kernels/rb_contact_accumulate.wgsl?raw';
 import rbLcpCommitSource from '../../gpu/wgsl/kernels/rb_lcp_commit.wgsl?raw';
+import rbToiSource from '../../gpu/wgsl/kernels/rb_toi.wgsl?raw';
+import rbToiSurfaceSource from '../../gpu/wgsl/kernels/rb_toi_surface.wgsl?raw';
 import rbPublishPoseSource from '../../gpu/wgsl/kernels/rb_publish_pose.wgsl?raw';
-import rbBroadphaseSource from '../../gpu/wgsl/kernels/rb_broadphase.wgsl?raw';
-import { atomicAlloc, fixedPoint, hashGridResources, spatialHash } from '../../gpu/compute/shaders';
-import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
+import rbJointsSource from '../../gpu/wgsl/kernels/rb_joints.wgsl?raw';
+import rbJointPairsSource from '../../gpu/wgsl/kernels/rb_joint_pairs.wgsl?raw';
+import rbJointsMainSource from '../../gpu/wgsl/kernels/rb_joints_main.wgsl?raw';
+import rbSpringsMainSource from '../../gpu/wgsl/kernels/rb_springs_main.wgsl?raw';
+import rbReactionMainSource from '../../gpu/wgsl/kernels/rb_reaction_main.wgsl?raw';
+import { JointConstraint } from '../constraints/JointConstraint';
+import { SpringConstraint } from '../constraints/SpringConstraint';
 import {
-    BroadphaseParamsSchema,
-    CandidatePairCountsSchema,
-    CandidatePairSchema,
-    NarrowphaseDispatchSchema,
-} from '../schemas/broadphase';
+    fixedPoint,
+    graphColorRoundsLayout,
+    graphColorRoundsResources as G,
+    poolLive,
+} from '../../gpu/compute/shaders';
 import { Transform } from '../../scene/Transform';
 import { PosePublishParamsSchema, RigidPoseInstanceSchema, RigidPoseSchema } from '../schemas/pose';
-import { PlaneCollider } from '../../physics/colliders/PlaneCollider';
-import { BoxCollider } from '../../physics/colliders/BoxCollider';
-import { SphereCollider } from '../../physics/colliders/SphereCollider';
-import { MeshCollider } from '../../physics/colliders/MeshCollider';
-import { SurfaceCollider } from '../../physics/colliders/SurfaceCollider';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
-import { RBSimParamsSchema, NarrowphaseParamsSchema } from '../../physics/schemas/simParams';
+import { CollisionContactSchema } from '../collision/schemas';
 import {
-    RBBodyCorrectionSchema,
+    collisionNarrow,
+    collisionPairExempt,
+    collisionPairResources,
+    collisionSamples,
+    gjk,
+} from './collision';
+import { RBSimParamsSchema } from '../../physics/schemas/simParams';
+import {
     RBBodyDeltaSchema,
     RBContactSchema,
     RBWarmEntrySchema,
@@ -81,6 +97,7 @@ function stageUniform(name: string, type: WgslResourceType): WgslResource {
 }
 
 const u32s = { wgsl: 'u32', array: true } as const;
+const atomicU32s = { wgsl: 'atomic<u32>', array: true } as const;
 const bodiesType = { schema: LCPSchema, array: true } as const;
 
 /**
@@ -104,59 +121,51 @@ export const lcpResources = Object.freeze({
     contacts: stageBuffer('contacts', 'read_write', { schema: RBContactSchema, array: true }),
     /** Lista compactada de contatos, leitura (correção posicional). */
     contactsRead: stageBuffer('contacts', 'read', { schema: RBContactSchema, array: true }),
-    /** Contador `{ count, overflow }` da lista, alocação atômica (narrowphase). */
-    counterAlloc: stageBuffer('contact_counter', 'read_write', {
-        schema: AtomicAllocCounterSchema,
-    }),
     /** Contador da lista lido como `u32` (`[0]` = contatos reservados). */
     counter: stageBuffer('contact_counter', 'read', u32s),
     /** Tabela de warm start (duas regiões por paridade do carimbo). */
-    warmTable: stageBuffer('warm_table', 'read_write', { schema: RBWarmEntrySchema, array: true }),
-    /** Contatos por corpo no substep, contagem atômica (narrowphase). */
-    bodySplitCount: stageBuffer('body_split', 'read_write', { wgsl: 'atomic<u32>', array: true }),
+    /**
+     * A tabela de partida a quente: a série do canal temporal (slot `warm`), a fatia atual (escrita) e a anterior (lida,
+     * em palavras).
+     */
+    warmTable: wgslResource({
+        name: 'warm_table',
+        binding: { storage: 'read_write' },
+        type: { schema: RBWarmEntrySchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'warm', lag: 0 },
+    }),
+    warmPrevious: wgslResource({
+        name: 'warm_previous',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'warm', lag: 1 },
+    }),
     /** Contatos por corpo no substep, leitura (montagem, solve). */
     bodySplit: stageBuffer('body_split', 'read', u32s),
-    /** Viés por contato, escrita (montagem). */
-    bVec: stageBuffer('b_vec', 'read_write', { wgsl: 'f32', array: true }),
-    /** Viés por contato, leitura (solve). */
-    bVecRead: stageBuffer('b_vec', 'read', { wgsl: 'f32', array: true }),
+    /**
+     * A ordem por cores (spec 046, R11; a coloração é a do motor, `GraphColorRounds`): as arestas dos pares e das juntas
+     * que ela lê, a contagem das das juntas, os argumentos do despacho que percorre os contatos do passo e os contatos
+     * de sobra por corpo (a divisão de massa).
+     */
+    contactEdges: stageBuffer('rb_contact_edges', 'read_write', { wgsl: 'vec4u', array: true }),
+    jointEdges: stageBuffer('rb_joint_edges', 'read_write', { wgsl: 'vec4u', array: true }),
+    jointEdgeCount: stageBuffer('rb_joint_edge_count', 'read_write', u32s),
+    contactArgs: stageBuffer('rb_contact_args', 'read_write', { wgsl: 'vec4u', array: true }),
+    bodyOverflow: stageBuffer('rb_body_overflow', 'read_write', atomicU32s),
+    bodyOverflowRead: stageBuffer('rb_body_overflow_read', 'read', u32s),
+    /** O tempo de impacto de cada corpo rápido no passo (spec 046, R9): o maior 1 − t, em bits de `f32` (0: nenhum). */
+    toi: stageBuffer('rb_toi', 'read_write', atomicU32s),
+    toiRead: stageBuffer('rb_toi_read', 'read', u32s),
+    /** As ilhas (spec 046, R12): o rótulo de cada corpo e a marca de ilha acordada, por rótulo. */
+    islandLabel: stageBuffer('rb_island_label', 'read_write', atomicU32s),
+    islandLabelRead: stageBuffer('rb_island_label_read', 'read', u32s),
+    islandAwake: stageBuffer('rb_island_awake', 'read_write', atomicU32s),
+    islandBefore: stageBuffer('rb_island_before', 'read_write', u32s),
+    islandAwakeRead: stageBuffer('rb_island_awake_read', 'read', u32s),
     /** Somas Δv/Δω por corpo do solve (ponto fixo). */
     bodyDelta: stageBuffer('body_delta', 'read_write', { schema: RBBodyDeltaSchema, array: true }),
-    /** Correção posicional e contatos por corpo (ponto fixo). */
-    bodyCorrection: stageBuffer('body_correction', 'read_write', {
-        schema: RBBodyCorrectionSchema,
-        array: true,
-    }),
-    /** Parâmetros da narrowphase da variante (um buffer por pipeline). */
-    npParams: stageUniform('np_params', { schema: NarrowphaseParamsSchema }),
-    /** Mapa collider → corpo dono da variante (um buffer por pipeline). */
-    bodyOwners: stageBuffer('body_owners', 'read', u32s),
-    /** Pares candidatos da variante (caixas ou esferas; um buffer por pipeline). */
-    pairs: stageBuffer('pairs', 'read', { schema: CandidatePairSchema, array: true }),
-    /** Contagens de pares candidatos lidas como `u32` (0 = caixas, 1 = esferas). */
-    pairCountsRead: stageBuffer('pair_counts', 'read', u32s),
-    /** Pools de collider da narrowphase e da broadphase (do `ColliderSet`). */
-    planes: stageBuffer('planes', 'read', { schema: PlaneCollider.schema, array: true }),
-    boxes: stageBuffer('boxes', 'read', { schema: BoxCollider.schema, array: true }),
-    spheres: stageBuffer('spheres', 'read', { schema: SphereCollider.schema, array: true }),
-    meshes: stageBuffer('meshes', 'read', { schema: MeshCollider.schema, array: true }),
-    surfaces: stageBuffer('surfaces', 'read', { schema: SurfaceCollider.schema, array: true }),
-    /** Broadphase: parâmetros, proxies, donos, grandes, células, pares e argumentos do despacho indireto. */
-    bpParams: stageUniform('bp_params', { schema: BroadphaseParamsSchema }),
-    proxies: stageBuffer('proxies', 'read_write', { wgsl: 'vec4f', array: true }),
-    boxOwners: stageBuffer('box_owners', 'read', u32s),
-    sphereOwners: stageBuffer('sphere_owners', 'read', u32s),
-    cellStart: stageBuffer('cell_start', 'read', u32s),
-    cellCount: stageBuffer('cell_count', 'read', u32s),
-    cellItems: stageBuffer('cell_items', 'read', u32s),
-    large: stageBuffer('large', 'read', u32s),
-    pairCounts: stageBuffer('pair_counts', 'read_write', { schema: CandidatePairCountsSchema }),
-    boxPairs: stageBuffer('box_pairs', 'read_write', { schema: CandidatePairSchema, array: true }),
-    spherePairs: stageBuffer('sphere_pairs', 'read_write', {
-        schema: CandidatePairSchema,
-        array: true,
-    }),
-    npArgs: stageBuffer('np_args', 'read_write', { schema: NarrowphaseDispatchSchema }),
     /** Publicação da pose: registros `RigidPose` e lista dos vivos (slot `poses`), `Transform` e parâmetros. */
     poses: stageBuffer(
         'poses',
@@ -191,7 +200,135 @@ export const rbClock = wgslModule({
     requires: [stepClock, R.params],
 });
 
-/** Predição e gravidade por substep. */
+/** As funções comuns das molas e das juntas (P4). */
+const rbJointCommon = wgslModule({
+    name: 'rb_joints',
+    source: rbJointsSource,
+    requires: [positionBlock, quat, rigidInertia, linalg, poolLive, R.params, R.bodies],
+    structs: [LCPSchema, RBSimParamsSchema],
+});
+
+/** As cores do solve: o teto, a cor de sobra e o formato do estado das cores. */
+const rbColorLayout = wgslModule({ name: 'rb_color_layout', source: rbColorLayoutSource });
+
+const springsPool = stageBuffer(
+    'rb_springs',
+    'read',
+    { schema: SpringConstraint.schema, array: true },
+    { slot: 'springs' },
+);
+const springLive = stageBuffer('rb_spring_live', 'read', u32s, { slot: 'springs', part: 'live' });
+const jointsPool = stageBuffer(
+    'rb_joints_pool',
+    'read',
+    { schema: JointConstraint.schema, array: true },
+    { slot: 'joints' },
+);
+const jointLive = stageBuffer('rb_joint_live', 'read', u32s, { slot: 'joints', part: 'live' });
+
+/**
+ * As molas entre corpos rígidos (P4): o pool `SpringConstraint` (slot `springs`), uma invocação por mola; os impulsos
+ * somam nos corpos em ponto fixo.
+ */
+export const rbSprings = wgslModule({
+    name: 'rb_springs_main',
+    source: rbSpringsMainSource,
+    requires: [
+        rbJointCommon,
+        lcpState,
+        fixedPoint,
+        WORKGROUP_SIZE.module,
+        springsPool,
+        springLive,
+        R.bodyDelta,
+    ],
+    structs: [RBBodyDeltaSchema],
+});
+
+/** As juntas entre corpos rígidos (P4): o pool `JointConstraint` (slot `joints`), cor a cor e as de sobra. */
+export const rbJoints = wgslModule({
+    name: 'rb_joints_main',
+    source: rbJointsMainSource,
+    requires: [
+        rbJointCommon,
+        rbColorLayout,
+        WORKGROUP_SIZE.module,
+        graphColorRoundsLayout,
+        jointsPool,
+        G.stateRead,
+        G.orderRead,
+    ],
+});
+
+/** As arestas das juntas para a coloração (spec 046, R11): uma por junta do pool, e a contagem delas. */
+export const rbJointEdges = wgslModule({
+    name: 'rb_joint_edges_kernels',
+    source: rbJointEdgesSource,
+    requires: [
+        poolLive,
+        NONE.module,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.bodiesRead,
+        jointsPool,
+        jointLive,
+        R.jointEdges,
+        R.jointEdgeCount,
+    ],
+    structs: [LCPSchema, RBSimParamsSchema],
+});
+
+/** As juntas e as molas ligam os corpos nas ilhas (spec 046, R12): uma meia rodada do rótulo para cada pool. */
+export const rbIslandJoints = wgslModule({
+    name: 'rb_island_joints',
+    source: rbIslandJointsSource,
+    requires: [
+        poolLive,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.bodiesRead,
+        jointsPool,
+        jointLive,
+        R.islandLabel,
+        R.islandBefore,
+    ],
+    structs: [LCPSchema, RBSimParamsSchema],
+});
+export const rbIslandSprings = wgslModule({
+    name: 'rb_island_springs',
+    source: rbIslandSpringsSource,
+    requires: [
+        poolLive,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.bodiesRead,
+        springsPool,
+        springLive,
+        R.islandLabel,
+        R.islandBefore,
+    ],
+    structs: [LCPSchema, RBSimParamsSchema],
+});
+
+/**
+ * Os pares de corpos ligados por junta (spec 046, R6): a tabela dos pares que não colidem, refeita das juntas vivas.
+ */
+export const rbJointPairs = wgslModule({
+    name: 'rb_joint_pairs',
+    source: rbJointPairsSource,
+    requires: [collisionPairExempt, poolLive, jointsPool, jointLive, collisionPairResources.exempt],
+});
+
+/** O começo do passo e a integração de cada subpasso (a velocidade e a posição). */
+/** Os alvos dos corpos cinemáticos (spec 045, T049; pool `KinematicTarget`, da CPU). */
+const rbKinematicTargets = wgslResource({
+    name: 'rb_kinematic_targets',
+    binding: { storage: 'read' },
+    type: { schema: KinematicTargetSchema, array: true },
+    frequency: 'stage',
+    provider: { pool: KinematicTargetSchema.name },
+});
+
 export const rbPredict = wgslModule({
     name: 'rb_predict',
     source: rbPredictSource,
@@ -199,6 +336,7 @@ export const rbPredict = wgslModule({
         positionBlock,
 
         quat,
+        rigidInertia,
         lcp,
         fieldPointTypes,
         fieldAccelReady,
@@ -206,56 +344,46 @@ export const rbPredict = wgslModule({
         R.params,
         rbClock,
         R.bodies,
+        rbKinematicTargets,
     ],
-    structs: [LCPSchema, RBSimParamsSchema],
+    structs: [LCPSchema, RBSimParamsSchema, KinematicTargetSchema],
 });
 
-/** Narrowphase contra os 5 pools de collider (uma entrada por pool). */
-export const rbNarrowphase = wgslModule({
-    name: 'rb_narrowphase',
-    source: rbNarrowphaseSource,
+/** A busca e a gravação na tabela de partida a quente (a identidade inteira do contato confere). */
+const rbWarm = wgslModule({
+    name: 'rb_warm',
+    source: rbWarmSource,
+    requires: [lcpState, R.warmTable, R.warmPrevious],
+    structs: [RBWarmEntrySchema],
+});
+
+/**
+ * As arestas dos pares em contato para a coloração (spec 046, R11): os argumentos do despacho dos contatos do passo,
+ * uma aresta por contato e, depois da coloração, os contatos de sobra por corpo.
+ */
+export const rbContactEdges = wgslModule({
+    name: 'rb_contact_edges_kernels',
+    source: rbContactEdgesSource,
     requires: [
-        positionBlock,
-        wideInt,
-        lcpState,
-        atomicAlloc,
-        quat,
-        lcp,
-        sdf,
-        surfaceColliderHit,
+        graphColorRoundsLayout,
+        rbColorLayout,
+        hashAddress,
+        NONE.module,
         WORKGROUP_SIZE.module,
         R.params,
-        rbClock,
-        R.bodies,
-        R.npParams,
-        R.bodyOwners,
-        R.contacts,
-        R.counterAlloc,
-        R.warmTable,
-        R.bodySplitCount,
-        R.pairs,
-        R.pairCountsRead,
-        R.planes,
-        R.boxes,
-        R.spheres,
-        R.meshes,
-        R.surfaces,
+        R.bodiesRead,
+        collisionPairResources.contactsRead,
+        R.counter,
+        R.contactEdges,
+        R.contactArgs,
+        G.stateRead,
+        G.orderRead,
+        R.bodyOverflow,
     ],
-    structs: [
-        LCPSchema,
-        RBSimParamsSchema,
-        RBContactSchema,
-        CandidatePairSchema,
-        PlaneCollider.schema,
-        BoxCollider.schema,
-        SphereCollider.schema,
-        MeshCollider.schema,
-        SurfaceCollider.schema,
-        NarrowphaseParamsSchema,
-    ],
+    structs: [LCPSchema, RBSimParamsSchema, CollisionContactSchema],
 });
 
-/** Montagem das linhas do LCP (Delassus, viés). */
+/** A montagem das linhas do solve, uma vez por passo (os pontos presos aos corpos, as massas, a partida a quente). */
 export const rbBuildLcp = wgslModule({
     name: 'rb_build_lcp',
     source: rbBuildLcpSource,
@@ -263,21 +391,36 @@ export const rbBuildLcp = wgslModule({
         positionBlock,
 
         quat,
+        rigidInertia,
         lcp,
+        lcpState,
+        materialCombine,
         xpbd,
         NONE.module,
         WORKGROUP_SIZE.module,
         R.params,
+        rbClock,
         R.bodiesRead,
         R.contacts,
-        R.bVec,
+        collisionPairResources.contactsRead,
+        rbWarm,
         R.counter,
-        R.bodySplit,
+        rbColorLayout,
+        G.colorRead,
     ],
-    structs: [LCPSchema, RBSimParamsSchema, RBContactSchema],
+    structs: [
+        LCPSchema,
+        RBSimParamsSchema,
+        RBContactSchema,
+        RBWarmEntrySchema,
+        CollisionContactSchema,
+    ],
 });
 
-/** Solve Jacobi paralelo (warm start, iteração por contato, aplicação por corpo, gravação do warm start). */
+/**
+ * O solve Jacobi paralelo: a partida a quente e as iterações de cada subpasso (com e sem a correção de penetração), a
+ * restituição e a gravação da partida a quente ao fim do passo.
+ */
 export const rbSolveLcp = wgslModule({
     name: 'rb_solve_lcp',
     source: rbSolveLcpSource,
@@ -285,6 +428,8 @@ export const rbSolveLcp = wgslModule({
         positionBlock,
 
         quat,
+        rigidInertia,
+        linalg,
         lcp,
         xpbd,
         lcpState,
@@ -295,56 +440,85 @@ export const rbSolveLcp = wgslModule({
         rbClock,
         R.bodies,
         R.contacts,
-        R.bVecRead,
+        collisionPairResources.contactsRead,
         R.counter,
-        R.warmTable,
+        rbWarm,
         R.bodyDelta,
-        R.bodySplit,
+        rbColorLayout,
+        graphColorRoundsLayout,
+        R.bodyOverflowRead,
+        G.stateRead,
+        G.orderRead,
     ],
-    structs: [LCPSchema, RBSimParamsSchema, RBContactSchema],
+    structs: [LCPSchema, RBSimParamsSchema, RBContactSchema, CollisionContactSchema],
 });
 
-/** Correção posicional acumulada por corpo. */
-export const rbContactAccumulate = wgslModule({
-    name: 'rb_contact_accumulate',
-    source: rbContactAccumulateSource,
+/** As ilhas: o rótulo de cada corpo pelos pares em contato, o tempo quieto e a marca de ilha acordada. */
+export const rbIsland = wgslModule({
+    name: 'island_label',
+    source: islandLabelSource,
     requires: [
-        lcpState,
-        fixedPoint,
+        NONE.module,
         WORKGROUP_SIZE.module,
         R.params,
-        R.contactsRead,
+        R.bodies,
+        collisionPairResources.contactsRead,
         R.counter,
-        R.bodyCorrection,
+        R.bodySplit,
+        R.islandLabel,
+        R.islandAwake,
+        R.islandBefore,
     ],
-    structs: [RBSimParamsSchema, RBContactSchema],
+    structs: [LCPSchema, RBSimParamsSchema, CollisionContactSchema],
 });
 
-/** Commit do passo. */
+/** O fechamento do passo: o sono, a mudança de bloco e a pose que o resto do quadro lê. */
 export const rbLcpCommit = wgslModule({
     name: 'rb_lcp_commit',
     source: rbLcpCommitSource,
     requires: [
         positionBlock,
-
-        quat,
-        lcp,
-        xpbd,
-        lcpState,
-        fixedPoint,
         WORKGROUP_SIZE.module,
+        quat,
         R.params,
         R.bodies,
-        R.bodyCorrection,
+        R.islandLabelRead,
+        R.islandAwakeRead,
+        R.toiRead,
     ],
-    structs: [LCPSchema, RBSimParamsSchema, RBContactSchema],
+    structs: [LCPSchema, RBSimParamsSchema],
+});
+
+/**
+ * O tempo de impacto do corpo rápido (spec 046, R9): o avanço conservador nos pares das listas da fase estreita e
+ * contra os planos, no fim do passo.
+ */
+export const rbToi = wgslModule({
+    name: 'rb_toi_kernels',
+    source: rbToiSource,
+    requires: [collisionNarrow, gjk, quat, WORKGROUP_SIZE.module, R.toi],
+});
+
+/** O tempo de impacto do corpo rápido contra o colisor de superfície (os pontos de amostra no campo). */
+export const rbToiSurface = wgslModule({
+    name: 'rb_toi_surface',
+    source: rbToiSurfaceSource,
+    requires: [rbToi, collisionSamples, colliderSet],
 });
 
 /** Publicação da pose de cada corpo no seu `Transform` (spec 007, fim do readback). */
 export const rbPublishPose = wgslModule({
     name: 'rb_publish_pose',
     source: rbPublishPoseSource,
-    requires: [WORKGROUP_SIZE.module, R.bodiesRead, R.poses, R.poseList, R.transforms, R.publish],
+    requires: [
+        quat,
+        WORKGROUP_SIZE.module,
+        R.bodiesRead,
+        R.poses,
+        R.poseList,
+        R.transforms,
+        R.publish,
+    ],
     structs: [
         LCPSchema,
         RigidPoseSchema,
@@ -354,43 +528,29 @@ export const rbPublishPose = wgslModule({
     ],
 });
 
-/** Broadphase: proxies dos colliders, pares candidatos sobre a grade hash e argumentos do despacho indireto. */
-export const rbBroadphase = wgslModule({
-    name: 'rb_broadphase',
-    source: rbBroadphaseSource,
+/**
+ * A reação de quem toca os corpos rígidos (P7; `RigidReactionFlow`): os corpos (slot `bodies`) e as somas dos impulsos
+ * por corpo (slot `sums`, o pool `RigidReaction`).
+ */
+export const rigidReaction = wgslModule({
+    name: 'rb_reaction_main',
+    source: rbReactionMainSource,
     requires: [
-        positionBlock,
-
         quat,
-        spatialHash,
-        NONE.module,
+        rigidInertia,
         WORKGROUP_SIZE.module,
-        R.params,
-        R.bodiesRead,
-        R.bpParams,
-        R.proxies,
-        R.boxes,
-        R.boxOwners,
-        R.spheres,
-        R.sphereOwners,
-        hashGridResources.grid,
-        R.cellStart,
-        R.cellCount,
-        R.cellItems,
-        R.large,
-        R.pairCounts,
-        R.boxPairs,
-        R.spherePairs,
-        R.npArgs,
+        stageBuffer(
+            'reaction_bodies',
+            'read_write',
+            { schema: LCPSchema, array: true },
+            { slot: 'bodies' },
+        ),
+        stageBuffer(
+            'reaction_sums',
+            'read_write',
+            { wgsl: 'atomic<i32>', array: true },
+            { slot: 'sums' },
+        ),
     ],
-    structs: [
-        LCPSchema,
-        RBSimParamsSchema,
-        BoxCollider.schema,
-        SphereCollider.schema,
-        CandidatePairSchema,
-        BroadphaseParamsSchema,
-        CandidatePairCountsSchema,
-        NarrowphaseDispatchSchema,
-    ],
+    structs: [LCPSchema],
 });

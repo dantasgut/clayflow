@@ -243,6 +243,19 @@ export class StructSchema extends Schema {
         readonly blockOffset: number;
     }[];
 
+    /**
+     * As posições em duas partes do registro (spec 044), na ordem das opções: o campo da posição local e o do bloco,
+     * com os offsets em bytes — para quem as trata em palavras (a mudança de âncora das partículas).
+     */
+    get blockFields(): readonly {
+        readonly position: string;
+        readonly block: string;
+        readonly positionOffset: number;
+        readonly blockOffset: number;
+    }[] {
+        return this.blockPairs;
+    }
+
     constructor(
         name: string,
         fields: Record<string, FieldSpec>,

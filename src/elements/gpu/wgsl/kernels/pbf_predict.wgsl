@@ -10,10 +10,17 @@ fn pbf_predict_main(
 ) {
     // Tempo da iteração: escolhe a cópia do passo nos colliders de superfície (spec 010).
     collider_time = time_substep(pbf_params.iteration, pbf_params.substeps);
+    collider_back = time_step(time.steps) - collider_time;
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;
     if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
+    // O corpo que dorme (spec 045, T047): o começo do substep é onde ele está, parado.
+    if (body_sleeping(u32(particles[i].block.w))) {
+        particles[i].posOld = particles[i].pos;
+        particles[i].vel = vec4f(0.0, 0.0, 0.0, particles[i].vel.w);
+        return;
+    }
 
     let dt = pbf_params.dt;
     let g  = pbf_params.gravity;
@@ -27,7 +34,10 @@ fn pbf_predict_main(
     let v_in = p.vel.xyz;
     p.vel = vec4f(p.vel.xyz + dt * g, 0.0);
     // Campos (spec 009): termo à parte, só quando não são zero — sem campos, a mesma trajetória bit a bit.
-    let body = FieldBody(1.0 / pbf_params.particle_mass, pbf_params.field_density, pbf_params.mass_over_density, 0.0);
+    // O material do corpo da partícula (spec 045): a massa e a densidade dos campos (o empuxo) são dele.
+    let mat  = fluid_material_index(p.block);
+    let mass = fluid_materials[mat].mass;
+    let body = FieldBody(1.0 / mass, fluid_materials[mat].rest_density, pbf_params.mass_over_density, 0.0);
     // Os campos de força no mundo (spec 044): a posição absoluta pela âncora do domínio.
     let field = field_accel(WorldPoint(pbf_params.anchor.xyz, p.pos.xyz), v_in, time_substep(pbf_params.iteration, pbf_params.substeps), body);
     if (any(field != vec3f(0.0))) { p.vel = vec4f(p.vel.xyz + dt * field, 0.0); }
@@ -35,16 +45,19 @@ fn pbf_predict_main(
     // Adesão às fronteiras (spec 030): uma vez por iteração, junto da gravidade (a colisão roda N vezes no solver). Com
     // tensão superficial, só o arrasto tangencial: a molhagem da borda resolvida vem do ângulo de contato e a força
     // normal fica com a não resolvida, no passe do XSPH (T066e).
-    if (pbf_params.adhesion_tangential > 0.0) {
+    if (fluid_materials[mat].adhesion_tangential > 0.0) {
         var v = p.vel.xyz;
-        let normal_accel = select(pbf_params.adhesion_accel, 0.0, pbf_params.surface_tension > 0.0);
-        collider_set_adhesion(
-            p.pos.xyz, &v, pbf_params.support, normal_accel, pbf_params.adhesion_tangential, dt,
+        let normal_accel = select(fluid_materials[mat].adhesion_accel, 0.0, fluid_materials[mat].surface_tension > 0.0);
+        fluid_adhesion(
+            p.pos.xyz, &v, pbf_params.support, normal_accel, fluid_materials[mat].adhesion_tangential, dt,
             fluid_adhesion_min(pbf_params.bound_min, pbf_params.open_bounds),
         );
         p.vel = vec4f(v, 0.0);
     }
     p.pos = vec4f(p.pos.xyz + dt * p.vel.xyz, p.pos.w);
+    // A massa e a restituição do material, para a colisão ler (ela já usa todas as ligações que o adaptador mínimo
+    // permite): em `curl.xy`, livre até a vorticidade deste substep gravar a dela.
+    p.curl = vec4f(mass, fluid_materials[mat].restitution, 0.0, p.curl.w);
 
     particles[i] = p;
 }

@@ -34,8 +34,7 @@ import { EmitFunction } from '../extension/EmitFunction';
 import { PointCloudGeometry } from '../geometry/PointCloudGeometry';
 import { GravityField } from '../physics/forcefields/GravityField';
 import { LCPSchema } from '../physics/bodies/schemas/LCPSchema';
-import { Collider } from '../physics/colliders/Collider';
-import { COLLIDER_POOL_KEYS, ColliderSet } from '../physics/colliders/ColliderSet';
+import { COLLIDER_POOL_KEYS, CollisionScene } from '../physics/collision/CollisionScene';
 import { ComputeParticleEmitter } from './ComputeParticleEmitter';
 import { EmitterParamsSchema } from './EmitterSchemas';
 import { emitCollide, emitPoint, emitResources as R, emitSpawn, emitUpdate } from './shaders';
@@ -55,7 +54,7 @@ export interface EmitterSlots extends SlotMap {
     /** Pools dos colliders e dos corpos donos (spec 010: as partículas colidem com os colliders). */
     readonly colliderPools: PoolsSlot;
     /** Entidades com collider. */
-    readonly colliders: EntitiesSlot;
+    readonly collision: SingletonSlot<false>;
     /** O espaço de trabalho do estágio: os parâmetros por passo de cada emissor e os colliders (spec 039). */
     readonly work: WorkSlot<EmitterWork>;
 }
@@ -144,7 +143,6 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     private seenStepDt = -1;
     private seenSteps = -1;
     private readonly stopListening: () => void;
-    private readonly colliderSet: ColliderSet;
     /** Colliders na cena no quadro: grava a colisão depois de cada passo (spec 010). */
     private collide = false;
 
@@ -161,24 +159,18 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             time: slot.singleton(Time.schema),
             colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
-            colliders: slot.entities({ all: [Collider] }),
+            collision: slot.singleton(CollisionScene.schema),
             work: slot.work(() => work),
         };
         this.resources = ctx.resources;
         this.stopListening = ctx.events.on('resourceReady', (e) => {
             if (e.payload.resource instanceof GravityField) this.stepsDirty = true;
         });
-        this.colliderSet = new ColliderSet(this.work, ctx.world, {
-            discriminator: 'emit_colliders',
-        });
         const changed = {
             to: 'idle' as const,
-            run: (e: { type: string; poolKey?: string }): void => {
+            run: (): void => {
                 this.dirty = true;
                 this.stepsDirty = true;
-                this.colliderSet.markDirty();
-                if (e.type === 'poolReallocated' && e.poolKey !== undefined)
-                    this.colliderSet.onPoolReallocated(e.poolKey);
             },
         };
         this.transitions = {
@@ -207,8 +199,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        if (this.colliderSet.refresh()) c.bind(this.colliderSet.sources());
-                        this.collide = this.colliderSet.totalCount > 0;
+                        this.collide =
+                            (c.bound.slots.collision.resource as CollisionScene).totalCount > 0;
                         this.sync(c);
                         this.watchSteps(c);
                         this.writeSteps(c);
@@ -372,16 +364,11 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         this.spawnPipelines.retain(ctx, present);
     }
 
-    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
-    private stepLimit(clock: Time): number {
-        return clock.fixedDt === undefined ? 1 : clock.maxStepsPerFrame;
-    }
-
     /** O que o motor não avisa, por comparação: o dado de cada emissor, o passo e o teto de passos do relógio. */
     private watchSteps(ctx: Ctx): void {
         const { emitters, time } = ctx.bound.slots;
         const clock = time.resource as Time;
-        if (clock.stepDt !== this.seenStepDt || this.stepLimit(clock) !== this.seenSteps)
+        if (clock.stepDt !== this.seenStepDt || clock.stepLimit !== this.seenSteps)
             this.stepsDirty = true;
         for (const st of this.states.values()) {
             const d = emitters.entry(st.id)?.get(ComputeParticleEmitter).data;
@@ -449,7 +436,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         const { emitters, functions, gravity, time } = ctx.bound.slots;
         const clock = time.resource as Time;
         const stepDt = clock.stepDt;
-        const steps = this.stepLimit(clock);
+        const steps = clock.stepLimit;
         this.seenStepDt = stepDt;
         this.seenSteps = steps;
         const g = (gravity?.resource as GravityField | undefined)?.uniformAcceleration() ?? [

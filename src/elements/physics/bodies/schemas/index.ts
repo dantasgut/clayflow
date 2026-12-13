@@ -1,8 +1,11 @@
 export { LCPSchema } from './LCPSchema';
-export { XPBDRigidSchema } from './XPBDRigidSchema';
+export { RigidReactionSchema } from './RigidReactionSchema';
 export { XPBDSoftSchema } from './XPBDSoftSchema';
 export { FEMSchema } from './FEMSchema';
+export { FEM_MAX_COLORS, FEMBodySchema, FEMElementSchema } from './FEMElementSchema';
+export { FEMFaceSchema, XPBDFaceSchema } from './SoftFaceSchema';
 export { MPMSoftSchema } from './MPMSoftSchema';
 export { MPMFluidSchema } from './MPMFluidSchema';
 export { SPHSchema } from './SPHSchema';
 export { PBFSchema } from './PBFSchema';
+export { BODY_FLAG, BodyRecordSchema } from './BodyRecordSchema';

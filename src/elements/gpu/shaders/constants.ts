@@ -3,7 +3,7 @@ import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 /** Elementos por grupo da soma de prefixos e da varredura local (`scan_local.wgsl`). */
 export const SCAN_GROUP = sharedConstant('SCAN_GROUP', 256, 'u32');
 
-/** Máximo de colisores de superfície no conjunto de colisores (`ColliderSet`, `collider_set.wgsl`). */
+/** Máximo de colisores de superfície no conjunto de colisores (`CollisionScene`, `collider_set.wgsl`). */
 export const MAX_SURFACE_COLLIDERS = sharedConstant('MAX_SURFACE_COLLIDERS', 16, 'u32');
 
 /** Campo de força pronto: gravidade de fonte pontual (`kind` do registro de campo). */

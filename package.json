@@ -32,9 +32,7 @@
     "dist"
   ],
   "scripts": {
-    "dev": "vite",
     "build:lib": "vite build",
-    "preview": "vite preview",
     "doc": "typedoc --plugin typedoc-plugin-markdown --skipErrorChecking --excludeInternal --out clay-engine-doc/docs/api --entryPoints src/presentation/index.ts src/elements/index.ts src/platform/web/index.ts src/platform/deno/index.ts",
     "doc:coverage": "typedoc --skipErrorChecking --excludeInternal --validation.notDocumented --out .typedoc-cov-trash --entryPoints src/index.ts",
     "test": "vitest run",
@@ -54,7 +52,6 @@
     "bench:baseline": "tsx bench/runner/cli.ts baseline",
     "smoke": "tsx bench/runner/smoke.ts",
     "caustics:reference": "tsx scripts/causticsReference.ts",
-    "video": "tsx bench/runner/video.ts",
     "typecheck:bench": "tsc -p bench/tsconfig.json --noEmit"
   },
   "devDependencies": {

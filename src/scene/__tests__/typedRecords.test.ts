@@ -14,7 +14,7 @@ import type { EngineCore } from '../contracts/gpu';
 import type { PoolDirectory } from '../contracts/PoolDirectory';
 import { ScenePoints } from '../systems/flowBinding/ScenePoints';
 import type { World } from '../world/World';
-import { xpbdPredict } from '../../elements/physics/shaders/xpbd';
+import { positionPredict } from '../../elements/physics/shaders/positionStep';
 import { defineNode } from '../graph/NodeDefinition';
 import type { ExtensionFunction } from '../contracts/ExtensionFunction';
 import { CameraFunction } from '../../elements/extension/CameraFunction';
@@ -348,13 +348,13 @@ describe('um pool por forma nos shaders, conferido contra o limite de storage (s
         composeWgsl(shader).bindings.filter((b) => 'storage' in b.resource.resource.binding).length;
 
     it('ponto de cena: as formas leem pela arena — uma ligação a mais, qualquer que seja o número de formas', () => {
-        const base = storageOf(xpbdPredict);
+        const base = storageOf(positionPredict);
         const same = points();
         same.resourcesChanged([field({ k: 'f32' }), field({ k: 'f32' })], []);
-        expect(storageOf(same.bind(xpbdPredict, vi.fn()).shader)).toBe(base + 1);
+        expect(storageOf(same.bind(positionPredict, vi.fn()).shader)).toBe(base + 1);
         const two = points();
         two.resourcesChanged([field({ k: 'f32' }), field({ c: 'vec3f' })], []);
-        expect(storageOf(two.bind(xpbdPredict, vi.fn()).shader)).toBe(base + 1);
+        expect(storageOf(two.bind(positionPredict, vi.fn()).shader)).toBe(base + 1);
     });
 
     it('acima do limite de storage do device: a função é rejeitada (extensionRejected) e o TRS continua', async () => {

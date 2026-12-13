@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
     GraphColorer,
+    GraphColorRounds,
     colorSortBits,
     defaultMaxColors,
     nextColoringAction,
@@ -229,5 +230,57 @@ describe('GraphColorer — orquestração', () => {
         const first = colorer.color(edges, 1, 2);
         await expect(colorer.color(edges, 1, 2)).rejects.toThrow(/andamento/);
         await first;
+    });
+});
+
+describe('GraphColorRounds — o modo por quadro, só na GPU', () => {
+    const count: StorageBufferSpec = {
+        kind: 'buffer',
+        subkind: 'storage',
+        discriminator: 'count',
+        byteSize: 16,
+    };
+    const input = { edges, count, countWord: 0, edgeCapacity: 100, vertexCapacity: 40 };
+
+    it('teto de cores entre 1 e GC_SLOTS − 1', () => {
+        const { ctx } = scriptedCore([]);
+        for (const maxColors of [0, 32, 1.5])
+            expect(
+                () => new GraphColorRounds(ctx, { discriminator: 'r', maxColors, label: 'r' }),
+            ).toThrow(RangeError);
+    });
+
+    it('buffers pela capacidade das arestas e dos vértices; crescem, não encolhem; destroy os solta', () => {
+        const { ctx, resources, work, core } = scriptedCore([]);
+        const rounds = new GraphColorRounds(ctx, { discriminator: 'r', maxColors: 12, label: 'r' });
+        expect(resources.bufferOf(work, 'r:color')).toBeUndefined();
+        expect(rounds.prepare(input)).toBe(true);
+        expect(resources.bufferOf(work, 'r:color')?.byteSize).toBe(400);
+        expect(resources.bufferOf(work, 'r:order')?.byteSize).toBe(400);
+        expect(resources.bufferOf(work, 'r:marks')?.byteSize).toBe(160);
+        // O estado: contagens, cursores e começos (32 palavras cada); os argumentos: uma entrada por cor e a das arestas.
+        expect(resources.bufferOf(work, 'r:state')?.byteSize).toBe(3 * 32 * 4);
+        expect(resources.bufferOf(work, 'r:args')?.byteSize).toBe(33 * 16);
+        expect(rounds.argsOffset(12)).toBe(12 * 16);
+        // Mesma capacidade: nada recriado; menor: nada encolhe.
+        expect(rounds.prepare(input)).toBe(false);
+        expect(rounds.prepare({ ...input, edgeCapacity: 10 })).toBe(false);
+        expect(rounds.prepare({ ...input, vertexCapacity: 80 })).toBe(true);
+        expect(resources.bufferOf(work, 'r:marks')?.byteSize).toBe(320);
+        const color = resources.bufferOf(work, 'r:color');
+        rounds.destroy();
+        expect(core.destroy).toHaveBeenCalledWith(color);
+    });
+
+    it('uma gravação: o estado e as marcas zerados e um passe com as rodadas, sem leitura de volta', () => {
+        const { ctx, core } = scriptedCore([]);
+        const rounds = new GraphColorRounds(ctx, { discriminator: 'r', maxColors: 12, label: 'r' });
+        rounds.prepare(input);
+        const rec = recordingFrame();
+        expect(rounds.record(rec.frame, 4)).toBe(true);
+        expect(rec.passes.map((p) => p.label)).toEqual(['r']);
+        // Os argumentos, o começo, 4 rodadas de 4 programas, a contagem, os intervalos e a lista.
+        expect(rec.passes[0]!.dispatches).toHaveLength(2 + 4 * 4 + 3);
+        expect(core.readback).not.toHaveBeenCalled();
     });
 });

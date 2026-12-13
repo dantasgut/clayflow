@@ -5,7 +5,7 @@
 // de float. A invocação 0 grava a soma do bloco no slot dele (`soft_partials`).
 // Requer: WORKGROUP_SIZE, soft_energy_params, soft_ranges, soft_chunks, soft_partials, soft_energy_source.
 
-var<workgroup> soft_energy_partial: array<vec3f, WORKGROUP_SIZE>;
+var<workgroup> soft_energy_partial: array<vec4f, WORKGROUP_SIZE>;
 var<workgroup> soft_energy_owned: u32;
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -33,6 +33,6 @@ fn soft_energy_partial_main(
     }
     if (lane == 0u) {
         let t = soft_energy_partial[0];
-        soft_partials[c] = SoftBodyPartial(t.x, t.y, t.z, 0.0);
+        soft_partials[c] = SoftBodyPartial(t.x, t.y, t.z, t.w);
     }
 }

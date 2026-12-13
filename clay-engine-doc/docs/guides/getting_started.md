@@ -190,7 +190,7 @@ ausentes aparecem em `app.capabilities.missingFeatures`. O motor pede os limites
 ## Comandos do projeto
 
 ```bash
-npm run dev          # Vite dev server
+npm run smoke -- <nome> --headless   # um smoke do motor na GPU
 npm run build:lib    # Build da lib (ESM + .d.ts)
 npm run test         # Vitest unit tests
 npm run doc          # TypeDoc → clay-engine-doc/docs/api/

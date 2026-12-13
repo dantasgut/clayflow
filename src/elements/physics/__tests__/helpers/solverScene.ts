@@ -4,11 +4,15 @@ import { createScene, type SceneContext } from '../../../../scene/SceneContext';
 import { defaultCapabilities } from '../../../../scene/__tests__/helpers/defaultCapabilities';
 import type { WriteCall } from '../../../../scene/__tests__/helpers/fakeResourceCore';
 import { ELEMENT_CONSUMERS } from '../../../consumers';
+import { CollisionScene } from '../../collision/CollisionScene';
+import { CollisionSceneFlow } from '../../collision/CollisionSceneFlow';
+import { CollisionIndexFlow } from '../../collision/CollisionIndexFlow';
+import { defaultMaterialByEvent } from '../../material/defaultMaterial';
 import { recordingFrame, type RecordedPass } from './recordingFrame';
 
 /**
  * Cena real (C2) para testar um solver no modelo de slots: core falso (`create` devolve o spec, `write` registra
- * bytes, `record` grava os passes num `recordingFrame`), resolvers da C3, `Time` inserido e `step(dt)` avançando o
+ * bytes, `record` grava os passes num `recordingFrame`), resolvers da C3, a cena de colisão, `Time` inserido e `step(dt)` avançando o
  * relógio como `Application.step` (`time.advance` + `frameTick`). `step` devolve os passes gravados no quadro;
  * `createdWhileRecording()` conta criações feitas durante a gravação (deve ficar 0). Acessos por função: o objeto pode
  * ser espalhado (`{ ...s }`) sem congelar os valores.
@@ -85,6 +89,19 @@ export async function solverScene(): Promise<{
     const scene = createScene({ core });
     await scene.initialize();
     for (const resolver of ELEMENT_CONSUMERS) scene.consumers.registerDefault(resolver);
+    // A cena de colisão (spec 046) e o estágio que a mantém, como na cena padrão: todo solver a lê por slot.
+    scene.flows.register((ctx) => new CollisionSceneFlow(ctx), {
+        type: 'CollisionSceneFlow',
+        phase: 'physics',
+    });
+    // O índice das formas (a tabela e a grade), montado na GPU depois do solver rígido.
+    scene.flows.register((ctx) => new CollisionIndexFlow(ctx), {
+        type: 'CollisionIndexFlow',
+        phase: 'physics',
+    });
+    scene.world.insert(new CollisionScene());
+    // O material mecânico padrão da cena (spec 045), como na cena padrão: no slot 0 do pool.
+    defaultMaterialByEvent(scene.world, scene.events);
     let frame = 0;
     return {
         scene,

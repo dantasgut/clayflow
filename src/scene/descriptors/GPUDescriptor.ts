@@ -87,6 +87,8 @@ export interface GPUDescriptor {
      * de um Resource é alocado por ela.
      *   - `'self:<descId>'`: índice local na faixa do descritor `<descId>` deste Resource (número, ou array por campo
      *     com `count`); vira `first + índice`.
+     *     Num dado por campo (`count`), a chave pode ser o componente de um campo vetorial (`'block.w'`) e o valor um
+     *     número só (o mesmo índice local para todos os registros da faixa).
      *   - `'ref:<descId>'`: `{ body, index }` — índice na faixa do descritor `<descId>` do Resource `body`, que precisa
      *     estar na cena antes deste.
      */

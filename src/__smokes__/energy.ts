@@ -6,9 +6,9 @@
 //   - exact: 48 esferas e caixas soltas no ar (sem contato), com velocidade, rotação e orientação aleatórias, sob a
 //     gravidade padrão: a cinética e a potencial da GPU contra a referência f64 (`physics/reference/energy.ts`) no
 //     estado lido da GPU no mesmo quadro;
-//   - damping: uma esfera livre sem gravidade, com velocidade e rotação: o solver multiplica as duas por (1 − k·dt) a
-//     cada passo (`rb_lcp_commit.wgsl`, k = 0,1), então a potência e a janela, que a GPU tira das fatias anteriores do
-//     canal, valem E·((1 − k·dt)⁻² − 1)/dt e E·((1 − k·dt)⁻¹⁴ − 1) — a solução analítica da lei discreta; antes de a série
+//   - damping: uma esfera livre sem gravidade, com velocidade e rotação: o solver multiplica as duas por e^(−k·dt) a
+//     cada passo (`rb_predict.wgsl`, k = 0,1 por segundo: o padrão do corpo), então a potência e a janela, que a GPU
+//     tira das fatias anteriores do canal, valem E·(e^(2·k·dt) − 1)/dt e E·(e^(14·k·dt) − 1) — a solução da lei; antes de a série
 //     ter as fatias, zero; quadros sem passo de física não giram o anel.
 //
 // Limiares (FR-021, do arredondamento f32): u = 2⁻²⁴. A energia de um corpo tem ≤ 40 arredondamentos de até u sobre as
@@ -17,6 +17,9 @@
 // por passo, ao quadrado: 4u por passo), divididas pela própria diferença: (96u + 4u·passos)·(1 + r)/r, r a razão
 // esperada menos 1.
 //
+//   - dormir (spec 045, T047, T048): o cubo mole pousado dorme depois do tempo de sono; `wake()` o acorda e ele volta a
+//     dormir; a gravidade que muda o acorda; `sleep()` o adormece já e ele fica onde está.
+//   - cinematico (spec 045, T049): a plataforma movida por `moveTo` chega ao alvo e leva a caixa pousada nela.
 // Para rodar: `npm run smoke -- energy`. Resultado: `ENERGY SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
@@ -24,7 +27,10 @@ import {
     EnergyMeter,
     GravityField,
     LCPSchema,
+    PlaneCollider,
     RigidBody,
+    SoftBody,
+    FluidBody,
 } from 'clayflow/web';
 import type { StagingBufferSpec } from 'clayflow/web';
 import {
@@ -33,15 +39,23 @@ import {
     type RigidBodyState,
 } from '../elements/physics/reference/energy';
 import { mulberry32 } from './support/random';
+import { BodyEnergySchema } from '../elements/physics/energy/schemas';
+import { PBFSchema, XPBDSoftSchema } from '../elements/physics/bodies/schemas';
+import { readPool as readPoolBytes } from './support/extensionScenes';
 
 const U = 2 ** -24;
 const ENERGY_TOL = 48 * U;
-/** O amortecimento do solver LCP (`LCPFlow`: linear_damping = angular_damping = 0,1) e o passo de física. */
+/** O amortecimento padrão do corpo rígido (linear e angular, 0,1 por segundo) e o passo de física. */
 const DAMPING = 0.1;
 const DT = 1 / 60;
+/** Subpassos do solver de corpos por passo (o padrão do `LCPFlow`): o amortecimento é aplicado em cada um. */
+const SUBSTEPS = 8;
 /** f32 por corpo no pool do LCP (pelo schema: a spec 044 acrescentou o bloco). */
 const BODY_F32 = LCPSchema.stride / 4;
-const ENERGY_F32 = 4;
+/** A fatia da série de um corpo, em f32, e os campos dela (os comuns a todo corpo; spec 045, T045). */
+const ENERGY_F32 = BodyEnergySchema.stride / 4;
+const E_POWER = BodyEnergySchema.offsetOf('power') / 4;
+const E_WINDOW = BodyEnergySchema.offsetOf('window') / 4;
 
 const failures: string[] = [];
 
@@ -188,22 +202,24 @@ async function caseDamping(): Promise<void> {
     await app.whenReady();
     app.step(DT);
     const first = (await readBoth(app)).energy;
-    log(`damping: passo 1 — potência ${first[2]}, janela ${first[3]}`);
+    log(`damping: passo 1 — potência ${first[E_POWER]}, janela ${first[E_WINDOW]}`);
     check(
-        first[2] === 0 && first[3] === 0,
+        first[E_POWER] === 0 && first[E_WINDOW] === 0,
         'damping: potência ou janela antes de a série ter as fatias',
     );
 
     app.step(DT, 19);
     const { energy } = await readBoth(app);
     const e = energy[0]! + energy[1]!;
-    const f = 1 - DAMPING * DT;
+    const f = Math.exp(-DAMPING * DT);
     const r1 = dampedEnergyRatio(DAMPING, DT, 1) - 1;
     const r7 = dampedEnergyRatio(DAMPING, DT, 7) - 1;
-    const m1 = (energy[2]! * DT) / e;
-    const m7 = energy[3]! / e;
-    const tol1 = ((96 + 4) * U * (1 + r1)) / r1;
-    const tol7 = ((96 + 4 * 7) * U * (1 + r7)) / r7;
+    const m1 = (energy[E_POWER]! * DT) / e;
+    const m7 = energy[E_WINDOW]! / e;
+    // O arredondamento: a conta da energia (96 u) mais, por passo, a multiplicação da velocidade em cada subpasso
+    // (2 u cada na energia, que vai com o quadrado).
+    const tol1 = ((96 + 2 * SUBSTEPS) * U * (1 + r1)) / r1;
+    const tol7 = ((96 + 2 * SUBSTEPS * 7) * U * (1 + r7)) / r7;
     const e1 = Math.abs(m1 - r1) / r1;
     const e7 = Math.abs(m7 - r7) / r7;
     log(
@@ -221,15 +237,217 @@ async function caseDamping(): Promise<void> {
     log(`damping: 3 quadros sem passo — série ${frames} → ${channel()} passos gravados`);
     check(channel() === frames, 'damping: o anel girou sem passo de física');
     check(
-        still[0] === energy[0] && still[2] === energy[2],
+        still[0] === energy[0] && still[E_POWER] === energy[E_POWER],
         'damping: a fatia mais recente mudou sem passo de física',
     );
     app.dispose();
 }
 
+/**
+ * dormir (spec 045, T047, T048): um cubo mole (XPBD, 8 nós com todas as arestas) solto sobre um plano. Pousado, dorme
+ * depois do tempo de sono (a fatia do canal `BodySleep`); `wake()` o acorda no quadro seguinte (e ele volta a dormir
+ * depois do tempo de sono); `sleep()` o adormece já, mesmo caindo — e ele fica parado no ar. O tempo de GPU do solver
+ * com o corpo acordado e dormindo vai para o registro (a porta é por partícula).
+ */
+async function caseSleep(): Promise<void> {
+    const app = await open();
+    const gravity = new GravityField({ acceleration: [0, -9.81, 0, 0] });
+    app.world.insert(gravity);
+    app.world.insert(new PlaneCollider());
+    const corners: number[] = [];
+    for (const x of [-0.1, 0.1])
+        for (const y of [0.06, 0.26]) for (const z of [-0.1, 0.1]) corners.push(x, y, z);
+    const a: number[] = [];
+    const b: number[] = [];
+    for (let i = 0; i < 8; i++)
+        for (let j = i + 1; j < 8; j++) {
+            a.push(i);
+            b.push(j);
+        }
+    const cube = new SoftBody({ algorithm: 'XPBD', position: corners, mass: 0.1, edges: { a, b } });
+    app.world.insert(cube);
+    await app.whenReady();
+    const state = async (): Promise<{ asleep: number; rest: number }> => {
+        const r = (await app.resources.read(cube, 'sleep')) as Record<string, number>;
+        return { asleep: r.asleep ?? -1, rest: r.rest_time ?? -1 };
+    };
+    app.step(DT, 120);
+    const rested = await state();
+    log(
+        `dormir: 2 s depois de soltar, ${rested.asleep ? 'dorme' : 'acordado'} (parado há ${rested.rest.toFixed(2)} s)`,
+    );
+    check(rested.asleep === 1, 'dormir: o cubo pousado não dormiu');
+    cube.wake();
+    app.step(DT, 2);
+    const woke = await state();
+    log(`dormir: wake() — ${woke.asleep ? 'dorme' : 'acordado'}`);
+    check(woke.asleep === 0, 'dormir: wake() não acordou');
+    app.step(DT, 60);
+    const again = await state();
+    check(again.asleep === 1, 'dormir: acordado e parado, não voltou a dormir');
+    // A força que muda acorda (T048).
+    gravity.data.acceleration = [0, -9.8, 0, 0];
+    app.step(DT, 2);
+    const forced = await state();
+    log(`dormir: a gravidade mudou — ${forced.asleep ? 'dorme' : 'acordado'}`);
+    check(forced.asleep === 0, 'dormir: a força nova não acordou');
+    // Um segundo cubo caindo, adormecido no ar: fica onde está.
+    const high = corners.map((v, k) => (k % 3 === 1 ? v + 2 : v));
+    const falling = new SoftBody({ algorithm: 'XPBD', position: high, mass: 0.1, edges: { a, b } });
+    app.world.insert(falling);
+    app.step(DT, 10);
+    const lowestOf = async (first: number): Promise<number> => {
+        const f = new Float32Array((await readPoolBytes(app, 'XPBDSoftSchema')).buffer);
+        let low = Infinity;
+        for (let k = first; k < first + 8; k++)
+            low = Math.min(low, f[k * (XPBDSoftSchema.stride / 4) + 1]!);
+        return low;
+    };
+    const first =
+        app.resources.poolSlotOf('XPBDSoftSchema', app.world.entityIdOfResource(falling)!) ?? 8;
+    falling.sleep();
+    app.step(DT, 2);
+    const before = await lowestOf(first);
+    app.step(DT, 30);
+    const after = await lowestOf(first);
+    const slept = (await app.resources.read(falling, 'sleep')) as Record<string, number>;
+    log(
+        `dormir: sleep() no cubo caindo — ${slept.asleep ? 'dorme' : 'acordado'}; o nó mais baixo de ${(before * 100).toFixed(2)} a ${(after * 100).toFixed(2)} cm em 0,5 s`,
+    );
+    check(
+        slept.asleep === 1 && before > 1 && Math.abs(after - before) < 1e-4,
+        'dormir: sleep() não parou o corpo',
+    );
+    app.dispose();
+}
+
+/**
+ * cinematico (spec 045, T049): uma plataforma cinemática (caixa de 2 × 0,2 × 2 m) movida por `moveTo` 1 m em x em 1 s,
+ * acelerando a 2 m/s² (abaixo do que o atrito segura), com uma caixa de 20 cm pousada nela: a plataforma chega ao alvo (a pose lida da GPU) e a caixa vai junto
+ * pelo atrito, sem cair.
+ */
+async function caseKinematic(): Promise<void> {
+    const app = await open();
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    const platform = new RigidBody({
+        shape: 'box',
+        halfExtents: [1, 0.1, 1],
+        mass: 1,
+        motion: 'kinematic',
+        position: [0, 0, 0],
+    });
+    const crate = new RigidBody({
+        shape: 'box',
+        halfExtents: [0.1, 0.1, 0.1],
+        mass: 1,
+        position: [0, 0.2, 0],
+    });
+    app.world.insert(platform);
+    app.world.insert(crate);
+    await app.whenReady();
+    app.step(DT, 5);
+    const read = async (b: RigidBody): Promise<number[]> =>
+        ((await app.resources.read(b, 'body')) as { pos: number[] }).pos;
+    const crate0 = await read(crate);
+    for (let k = 1; k <= 60; k++) {
+        platform.moveTo([(k / 60) ** 2, 0, 0]);
+        app.step(DT);
+    }
+    const p = await read(platform);
+    const c = await read(crate);
+    log(
+        `cinematico: a plataforma em x = ${p[0]!.toFixed(4)} (alvo 1), y = ${p[1]!.toFixed(4)}; a caixa andou ${(c[0]! - crate0[0]!).toFixed(3)} m, a ${c[1]!.toFixed(3)} m de altura (${crate0[1]!.toFixed(3)} antes)`,
+    );
+    check(
+        Math.abs(p[0]! - 1) < 1e-3 && Math.abs(p[1]!) < 1e-4,
+        'cinematico: a plataforma não chegou ao alvo',
+    );
+    check(
+        Math.abs(c[0]! - crate0[0]! - 1) < 0.05,
+        'cinematico: a caixa não foi levada pela plataforma',
+    );
+    check(Math.abs(c[1]! - crate0[1]!) < 0.01, 'cinematico: a caixa caiu ou afundou');
+    app.dispose();
+    await caseKinematicParticles();
+}
+
+/**
+ * cinematico, as partículas (spec 045, T049): um cubo mole XPBD cinemático levado por `moveTo` 1 m em x e girado 90° em
+ * y em 30 quadros chega à pose exata (cada partícula na posição dela no corpo, girada e levada); um fluido PBF estático,
+ * sob a gravidade, não sai do lugar.
+ */
+async function caseKinematicParticles(): Promise<void> {
+    const app = await open();
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    const corners: number[] = [];
+    for (const x of [-0.1, 0.1])
+        for (const y of [0.9, 1.1]) for (const z of [-0.1, 0.1]) corners.push(x, y, z);
+    const a: number[] = [];
+    const b: number[] = [];
+    for (let i = 0; i < 8; i++)
+        for (let j = i + 1; j < 8; j++) {
+            a.push(i);
+            b.push(j);
+        }
+    const cube = new SoftBody({
+        algorithm: 'XPBD',
+        position: corners,
+        edges: { a, b },
+        motion: 'kinematic',
+    });
+    const still: number[] = [];
+    for (const x of [3, 3.05])
+        for (const y of [2, 2.05]) for (const z of [0, 0.05]) still.push(x, y, z);
+    app.world.insert(cube);
+    app.world.insert(new FluidBody({ algorithm: 'PBF', position: still, motion: 'static' }));
+    await app.whenReady();
+    for (let k = 1; k <= 30; k++) {
+        const t = k / 30;
+        const h = (t * Math.PI) / 4;
+        cube.moveTo([t, 1, 0], [0, Math.sin(h), 0, Math.cos(h)]);
+        app.step(DT);
+    }
+    app.step(DT, 30);
+    const positions = async (pool: string, n: number): Promise<number[][]> => {
+        const stride = app.resources.poolInfo(pool)!.stride / 4;
+        const all = new Float32Array((await readPoolBytes(app, pool)).buffer);
+        return Array.from({ length: n }, (_, i) =>
+            Array.from(all.subarray(i * stride, i * stride + 3)),
+        );
+    };
+    const got = await positions(XPBDSoftSchema.name, 8);
+    let worst = 0;
+    for (let i = 0; i < 8; i++) {
+        // A posição no corpo (em volta do centro (0, 1, 0)) girada 90° em y — (x, y, z) → (z, y, −x) — e levada a x = 1.
+        const lx = corners[3 * i]!;
+        const ly = corners[3 * i + 1]! - 1;
+        const lz = corners[3 * i + 2]!;
+        const want = [1 + lz, 1 + ly, -lx];
+        worst = Math.max(worst, Math.hypot(...want.map((w, j) => w - got[i]![j]!)));
+    }
+    const fluid = await positions(PBFSchema.name, 8);
+    let moved = 0;
+    for (let i = 0; i < 8; i++)
+        moved = Math.max(
+            moved,
+            Math.hypot(...[0, 1, 2].map((j) => fluid[i]![j]! - Math.fround(still[3 * i + j]!))),
+        );
+    log(
+        `cinematico: o cubo mole a ${(worst * 1000).toFixed(3)} mm da pose pedida; o fluido estático andou ${(moved * 1000).toFixed(3)} mm`,
+    );
+    check(worst < 1e-4, 'cinematico: o cubo mole não chegou à pose pedida');
+    check(moved === 0, 'cinematico: o fluido estático saiu do lugar');
+    app.dispose();
+}
+
 async function main(): Promise<void> {
     const only = new URLSearchParams(location.search).get('case');
-    const cases: Record<string, () => Promise<void>> = { exact: caseExact, damping: caseDamping };
+    const cases: Record<string, () => Promise<void>> = {
+        exact: caseExact,
+        damping: caseDamping,
+        dormir: caseSleep,
+        cinematico: caseKinematic,
+    };
     for (const [name, run] of Object.entries(cases)) {
         if (only !== null && only !== name) continue;
         await run();

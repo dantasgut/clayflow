@@ -10,8 +10,10 @@ fn sph_pressure_main(
     let i = gid.x;
     if (i >= sph_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
 
-    let rho0 = sph_params.rest_density;
-    let k0   = sph_params.stiffness;
+    // A densidade de repouso e a rigidez são do material do corpo da partícula (spec 045).
+    let mat  = fluid_material_index(particles[i].block);
+    let rho0 = fluid_materials[mat].rest_density;
+    let k0   = fluid_materials[mat].stiffness;
     let gam  = sph_params.gamma;
     let rho  = particles[i].pos.w;
 

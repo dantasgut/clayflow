@@ -1,4 +1,6 @@
+import { bodySleepSlots } from '../sleep/shaders';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
+import type { World } from '../../../scene/world/World';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { ComputePass, Frame } from '../../../scene/contracts/gpu';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
@@ -16,28 +18,30 @@ import type { FlowTransitions } from '../../../scene/flows/FlowTransitions';
 import {
     slot,
     type BodiesSlot,
-    type EntitiesSlot,
     type PoolSlot,
     type PoolsSlot,
     type SingletonSlot,
     type SlotMap,
     type WorkSlot,
+    type ChannelSlot,
 } from '../../../scene/flows/slots';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
 import { Time } from '../../../scene/time/Time';
-import {
-    NEIGHBOR_SEARCH_BASE_PARTICLES,
-    NeighborSearchPipeline,
-} from '../../gpu/NeighborSearchPipeline';
+import { NEIGHBOR_SEARCH_BASE_PARTICLES, SpatialHashGrid } from '../../gpu/compute/SpatialHashGrid';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
-import { Collider } from '../colliders/Collider';
-import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
+import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
+import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { GravityField } from '../forcefields/GravityField';
-import { ParticlePhysics, TAIT_GAMMA, type SurfaceStep } from '../ParticlePhysics';
+import { ParticlePhysics, TAIT_GAMMA } from '../ParticlePhysics';
 import { SPHSchema } from '../bodies/schemas/SPHSchema';
 import { SPHBoundarySchema, SPHNormalSchema } from '../bodies/schemas/fluidWork';
 import { SPHSimParamsSchema, WET_PINNING_VECS } from '../schemas/simParams';
+import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
+import { MaterialTable } from '../material/MaterialTable';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { FluidMaterialRowSchema } from '../material/schemas';
+import { fluidMaterialRows } from '../material/shaders';
 import { SurfacePhysics } from '../wetting/SurfacePhysics';
 import {
     sphBoundary,
@@ -48,7 +52,6 @@ import {
     sphNormals,
     sphPressure,
     sphResources,
-    sphRebase,
 } from '../shaders/sph';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 
@@ -62,6 +65,8 @@ export interface SPHFlowOptions {
 
 /** Slots do SPH. */
 export interface SPHSlots extends SlotMap {
+    /** O estado do sono dos corpos (spec 045, T047): o canal `BodySleep`, lido com um quadro de atraso. */
+    readonly sleep: ChannelSlot<false>;
     /** Pool de corpos do `bodyType` do registro. */
     readonly bodies: BodiesSlot;
     /** Relógio da cena (passos fixos do quadro). */
@@ -72,8 +77,10 @@ export interface SPHSlots extends SlotMap {
     readonly physics: SingletonSlot<true>;
     /** Pools de colliders e de corpos rígidos (cada um presente ou não). */
     readonly colliderPools: PoolsSlot;
+    /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
+    readonly bodyPools: PoolsSlot;
     /** Entidades com collider (donos dos registros nos pools de collider). */
-    readonly colliders: EntitiesSlot;
+    readonly collision: SingletonSlot<false>;
     /** Normais de superfície por partícula (pool do corpo, mesmo slot; tensão superficial de Akinci, spec 030). */
     readonly normals: PoolSlot<false>;
     /** Fronteira sólida por partícula (pool do corpo, mesmo slot; Σ −B' n, Σ B; Akinci et al. 2012). */
@@ -96,15 +103,20 @@ type Ctx = TransitionContext<SPHSlots>;
  * sua região de `SPHSimParams` (`dt = stepDt / substeps`, `dt_frame = stepDt`) ligada por offset dinâmico. Massa,
  * suavização, rigidez, viscosidade, restituição e domínio vêm da física.
  *
- * O espaço de trabalho — parâmetros por iteração, busca de vizinhança (recriada quando a grade da física muda) e
- * `ColliderSet` — é do Resource de trabalho (`SPHWork`); as normais e a fronteira por partícula são pools do próprio
+ * O espaço de trabalho — parâmetros por iteração, busca de vizinhança (recriada quando a grade da física muda) —
+ * é do Resource de trabalho (`SPHWork`); os dados derivados dos colliders vêm da cena de colisão (`CollisionScene`,
+ * slot `collision`, spec 046); as normais e a fronteira por partícula são pools do próprio
  * corpo (spec 039). Tudo é preparado e religado em transições (`framePrepare`, entidades e pools de collider), nunca no
  * `dispatch`.
  */
 export class SPHFlow extends Flow<SPHSlots, 'running'> {
     readonly type = 'SPHFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
-    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
+        use.pool(RigidReactionSchema.name, { access: 'readWrite', scope: 'entities' }),
+    ];
     readonly slots: SPHSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;
@@ -114,12 +126,11 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
     private readonly minSubsteps: number;
     private readonly maxNeighbors: number;
     private readonly params: PerStepUniforms;
-    private readonly colliderSet: ColliderSet;
     /** Coesão > 0 no quadro corrente: grava o passe de normais (decidido em `framePrepare`). */
     private cohesionOn = false;
     /** Materiais já avisados de coesão/adesão grampeadas. */
     private readonly warnedClamp = new WeakSet<ParticlePhysics>();
-    private neighborSearch: NeighborSearchPipeline;
+    private neighborSearch: SpatialHashGrid;
     /** Grade com que a vizinhança foi criada. */
     private neighborKey: string;
     /** Geração da busca de vizinhança (discriminador próprio a cada recriação). */
@@ -134,12 +145,21 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
      */
     private paramsDirty = true;
     private seenCount = -1;
+    /** A revisão da cena de colisão já vista. */
+    private seenCollision = -1;
     private seenStepDt = -1;
     private seenSteps = -1;
     private readonly offs: readonly (() => void)[];
 
+    private readonly world: World;
+    /** As grandezas de cada material mecânico no domínio do solver (spec 045). */
+    private readonly materials: MaterialTable;
+    /** A mudança das partículas para a âncora do domínio (a fase comum, spec 045). */
+    private readonly rebase: ParticleRebase;
+
     constructor(ctx: FlowContext, options: SPHFlowOptions = {}) {
         super();
+        this.world = ctx.world;
         this.offs = [
             ctx.events.on('resourceReady', (e) => {
                 const r = e.payload.resource;
@@ -147,6 +167,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                     r instanceof GravityField
                     || r instanceof ParticlePhysics
                     || r instanceof SurfacePhysics
+                    || r instanceof MechanicalMaterial
                 )
                     this.paramsDirty = true;
             }),
@@ -157,12 +178,15 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         const work = new SPHWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
+            ...bodySleepSlots,
             bodies: slot.bodies(),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
-            colliders: slot.entities({ all: [Collider] }),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
+            // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
+            bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
+            collision: slot.singleton(CollisionScene.schema),
             normals: slot.pool(SPHNormalSchema.name),
             boundary: slot.pool(SPHBoundarySchema.name),
             work: slot.work(() => work),
@@ -174,8 +198,10 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             schema: SPHSimParamsSchema,
         });
         this.params.reserve(1);
-        this.colliderSet = new ColliderSet(this.work, ctx.world, {
-            discriminator: 'sph_colliders',
+        this.rebase = new ParticleRebase(this.work, SPHSchema);
+        this.materials = new MaterialTable(this.work, {
+            discriminator: 'sph_materials',
+            schema: FluidMaterialRowSchema,
         });
         const grid = gridOf(ParticlePhysics.defaults);
         this.neighborKey = gridKeyOf(grid, NEIGHBOR_SEARCH_BASE_PARTICLES);
@@ -191,7 +217,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             entryPoints: [entry],
         });
         this.pipelines = [
-            compute('sph_rebase', sphRebase, 'sph_rebase_main'),
+            PARTICLE_REBASE,
             compute('sph_boundary', sphBoundary, 'sph_boundary_main'),
             compute('sph_density', sphDensity, 'sph_density_main'),
             compute('sph_normals', sphNormals, 'sph_normals_main'),
@@ -199,11 +225,11 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             compute('sph_forces', sphForces, 'sph_forces_main'),
             compute('sph_integrate', sphIntegrate, 'sph_integrate_main'),
             compute('sph_collision', sphCollision, 'sph_collision_main'),
+            compute('sph_wet_pinning', sphCollision, 'sph_wet_pinning_main'),
         ];
         const colliders = {
             to: 'running' as const,
-            run: (_e: unknown, c: Ctx) => {
-                this.refreshColliders(c);
+            run: () => {
                 this.paramsDirty = true;
             },
         };
@@ -214,18 +240,14 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                     to: 'running',
                     run: (_e, c) => {
                         c.bind(this.neighborSources());
-                        this.refreshColliders(c);
                         this.paramsDirty = true;
+                        this.neighborSearch.watchOverflow(c);
                     },
                 },
+                // O contador de estouro da vizinhança (spec 046, R15).
+                timerElapsed: { run: (_e, c) => this.neighborSearch.readOverflow(c) },
+                readDelivered: { run: (e, c) => void this.neighborSearch.overflowDelivered(e, c) },
                 slotChanged: colliders,
-                // Entidades com collider entram/saem em massa: só marca; a reconstrução é uma por quadro (framePrepare).
-                entitiesChanged: {
-                    to: 'running',
-                    run: () => {
-                        this.colliderSet.markDirty();
-                    },
-                },
                 poolReallocated: colliders,
                 slotLost: 'ignore',
                 pipelinesCompiled: 'ignore',
@@ -240,7 +262,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                         if (
                             c.bound.slots.bodies.count !== this.seenCount
                             || time.stepDt !== this.seenStepDt
-                            || this.stepLimit(time) !== this.seenSteps
+                            || time.stepLimit !== this.seenSteps
                         )
                             this.paramsDirty = true;
                         this.prepareFrame(c);
@@ -262,6 +284,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         const forces = bound.compute('sph_forces');
         const integrate = bound.compute('sph_integrate');
         const collision = bound.compute('sph_collision');
+        const wetPinning = bound.compute('sph_wet_pinning');
         // A iteração inteira no passe da busca de vizinhos: cada passe aberto custa mais que um despacho destas
         // partículas, e dentro do passe cada despacho vê o que o anterior escreveu.
         const run = (
@@ -276,14 +299,17 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         };
         // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        const rebase = bound.compute('sph_rebase');
-        frame.compute('SPHFlow.rebase', (pass) =>
-            run(pass, rebase, [this.params.offset(0)], 'SPHFlow.rebase'),
-        );
+        const rebase = bound.compute(PARTICLE_REBASE.id);
+        frame.compute('SPHFlow.rebase', (pass) => {
+            pass.marker('SPHFlow.rebase');
+            pass.bind.setPipeline(rebase.spec);
+            rebase.bindTo(pass.bind);
+            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        });
         for (let i = 0; i < this.iterations; i++) {
             const offset = [this.params.offset(i)];
             // A vizinhança acompanha cada iteração (as posições mudam entre elas).
-            this.neighborSearch.rebuild(frame, count, (pass) => {
+            this.neighborSearch.record(frame, count, (pass) => {
                 run(pass, boundary, offset, 'SPHFlow.boundary');
                 run(pass, density, offset, 'SPHFlow.density');
                 if (this.cohesionOn) run(pass, normals, offset, 'SPHFlow.normals');
@@ -291,6 +317,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
                 run(pass, forces, offset, 'SPHFlow.forces');
                 run(pass, integrate, offset, 'SPHFlow.integrate');
                 run(pass, collision, offset, 'SPHFlow.collision');
+                run(pass, wetPinning, offset, 'SPHFlow.wet_pinning');
             });
         }
     }
@@ -304,48 +331,39 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
     private createNeighborSearch(
         grid: ReturnType<ParticlePhysics['gridFor']>,
         capacity: number,
-    ): NeighborSearchPipeline {
-        const ns = new NeighborSearchPipeline(this.work, {
+    ): SpatialHashGrid {
+        const ns = new SpatialHashGrid(this.work, {
             // Uma geração por grade: a busca recriada (a física mudou) não pode repetir as specs da anterior — a C1
             // devolveria os bind groups antigos, ligados aos buffers destruídos.
-            discriminator: `sph:gen${this.neighborGeneration++}`,
-            maxParticles: capacity,
-            maxNeighbors: this.maxNeighbors,
-            particleStrideF32: SPHSchema.stride / 4,
-            cellSize: grid.cellSize,
-            gridDim: grid.gridDim,
-            origin: grid.origin,
-            byRank: true,
+            discriminator: `ns:sph:gen${this.neighborGeneration++}`,
+            label: 'NS',
+            table: {
+                maxParticles: capacity,
+                particleStrideF32: SPHSchema.stride / 4,
+                cellSize: grid.cellSize,
+                gridDim: grid.gridDim,
+                origin: grid.origin,
+            },
+            neighbors: { max: this.maxNeighbors, byRank: true },
         });
-        ns.allocate();
         return ns;
     }
 
     private neighborSources(): Map<WgslResource, BindingSource> {
         return new Map<WgslResource, BindingSource>([
-            [sphResources.neighborList, this.neighborSearch.neighborList!],
-            [sphResources.neighborCount, this.neighborSearch.neighborCount!],
-            [sphResources.neighborOrder, this.neighborSearch.neighborOrder!],
+            [fluidMaterialRows, this.materials.buffer],
+            [sphResources.neighborList, this.neighborSearch.neighborList],
+            [sphResources.neighborCount, this.neighborSearch.neighborCount],
+            [sphResources.neighborOrder, this.neighborSearch.neighborOrder],
         ]);
     }
 
-    /** Mapas de dono e contagens dos colliders; religa as fontes do grupo de colliders quando mudam. */
-    private refreshColliders(ctx: Ctx): void {
-        this.colliderSet.markDirty();
-        this.syncColliders(ctx);
-    }
-
-    /** Reconstrói os mapas de dono se sujos e religa as fontes que mudaram. */
+    /** A cena de colisão mudou (a revisão dela): a tabela do ancoramento segue a ordem das superfícies dos colliders. */
     private syncColliders(ctx: Ctx): void {
-        if (!this.colliderSet.refresh()) return;
-        ctx.bind(this.colliderSet.sources());
-        // Os colliders mudaram: a tabela do ancoramento segue a ordem das superfícies deles.
+        const scene = ctx.bound.slots.collision.resource as CollisionScene;
+        if (scene.revision === this.seenCollision) return;
+        this.seenCollision = scene.revision;
         this.paramsDirty = true;
-    }
-
-    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
-    private stepLimit(time: Time): number {
-        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
     }
 
     /**
@@ -358,13 +376,49 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         const bound = ctx.bound;
         const time = bound.slots.time.resource as Time;
         this.seenStepDt = time.stepDt;
-        this.seenSteps = this.stepLimit(time);
+        this.seenSteps = time.stepLimit;
         const physics =
             (bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;
+        // Os líquidos dos corpos (spec 045, T009): o passo serve ao mais forte; a coesão e a adesão de cada um, grampeadas
+        // pelo teto comum.
+        const liquids = this.materials
+            .materialsOf(this.world, bound.slots.bodies)
+            .map((m) => physics.liquidOf(m));
+        const surface = physics.surfaceStepOf(
+            time.stepDt,
+            physics.sphStableDt,
+            this.minSubsteps,
+            liquids,
+        );
+        if (surface.clamped) this.warnClamp(physics, surface.limit);
+        this.substeps = surface.substeps;
+        this.cohesionOn = liquids.some((l) => Math.min(l.cohesion, surface.limit) > 0);
+        // O ancoramento da gota solta por superfície (T066d): a padrão e as da cena, na ordem do mapa dos colliders.
+        const surfaces = [SurfacePhysics.defaults, ...CollisionScene.surfacePhysics(this.world)];
+        // A tabela por corpo (spec 045): a massa da partícula, a densidade de repouso, a rigidez, a viscosidade, a
+        // restituição e a superfície do líquido de cada corpo neste domínio.
+        if (
+            this.materials.rebuild(this.world, bound.slots.bodies, (m, slot, reference) =>
+                physics.fluidRow(
+                    m,
+                    slot,
+                    reference,
+                    physics.liquidRow(
+                        physics.liquidOf(m),
+                        m.data.density,
+                        surface.limit,
+                        'SPH',
+                        surfaces,
+                        WET_PINNING_VECS,
+                    ),
+                ),
+            )
+        )
+            ctx.bind(new Map([[fluidMaterialRows, this.materials.buffer]]));
         const grid = gridOf(physics);
         // A busca do tamanho do pool (dobrando a partir da base), até o que o adaptador comporta: refeita quando muda.
-        const capacity = NeighborSearchPipeline.capacityFor(
+        const capacity = SpatialHashGrid.neighborCapacityFor(
             'SPHFlow',
             bound.slots.bodies.count,
             this.maxNeighbors,
@@ -378,13 +432,13 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
             this.neighborKey = key;
             ctx.bind(this.neighborSources());
         }
-        const surface = physics.surfaceStep(time.stepDt, physics.sphStableDt, this.minSubsteps);
-        if (surface.clamped) this.warnClamp(physics, surface);
-        this.substeps = surface.substeps;
-        this.cohesionOn = surface.cohesion > 0;
         // As regiões de todas as iterações que um quadro pode ter (o teto de passos do relógio).
         const iterations = this.seenSteps * this.substeps;
-        this.neighborSearch.prepare(bound.slots.bodies.buffer, bound.slots.bodies.live, iterations);
+        this.neighborSearch.prepareParticles(
+            bound.slots.bodies.buffer,
+            bound.slots.bodies.live,
+            iterations,
+        );
         // Uma região por iteração (a C2 realoca e religa o fornecedor do trabalho quando cresce).
         this.params.reserve(iterations);
         const accel = (
@@ -392,60 +446,41 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
         const count = bound.slots.bodies.count;
         this.seenCount = count;
-        // O ancoramento da gota solta por superfície (T066d): a padrão e as da cena, na ordem do mapa dos colliders.
-        const surfaces = [SurfacePhysics.defaults, ...this.colliderSet.surfacePhysics()];
-        const pinning = Array.from({ length: WET_PINNING_VECS }, (_, v) =>
-            [0, 1, 2, 3].map((c) => {
-                const k = 4 * v + c;
-                return k < surfaces.length ? physics.dropPinning(surfaces[k]!) : 0;
-            }),
-        );
+        this.rebase.write(count, physics.anchor);
         for (let i = 0; i < iterations; i++) {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
                 substeps: this.substeps,
                 dt: time.stepDt / this.substeps,
-                rest_density: physics.restDensity,
                 h: physics.sphSmoothingLength,
-                stiffness: physics.taitStiffness,
                 gamma: TAIT_GAMMA,
-                viscosity: physics.viscosity,
                 xsph_c: physics.xsph,
                 collision_radius: physics.particleSpacing / 2,
                 particle_count: count,
                 max_neighbors: this.maxNeighbors,
-                neighbor_stride: this.neighborSearch.capacity,
-                restitution: physics.restitution,
-                wet_neighbors: physics.contactAngle < 90 ? ParticlePhysics.WET_NEIGHBORS : 0,
-                wet_pinning: pinning,
+                neighbor_stride: this.neighborSearch.particleCapacity,
+                // Mais de um material entre os corpos (spec 045): o laço dos vizinhos lê o de cada vizinho.
+                mixed_materials: this.materials.mixed ? 1 : 0,
                 // A âncora do domínio (spec 044): as posições, o domínio e a grade são locais a ela.
                 anchor: [...physics.anchor, 0],
                 bound_min: physics.domainMin,
                 bound_max: physics.domainMax,
                 open_bounds: physics.openBounds ? 1 : 0,
-                particle_mass: physics.particleMass,
-                inv_particle_mass: 1 / physics.particleMass,
-                cohesion_gamma: physics.cohesionGamma(surface.cohesion),
-                adhesion_accel: physics.adhesionAccel(surface.adhesion),
-                adhesion_tangential: physics.adhesionTangential(surface.adhesion),
-                surface_tension: physics.surfaceTensionKernel('SPH', surface.cohesion),
-                wet_cos: physics.contactCosine,
                 support: 2 * physics.sphSmoothingLength,
                 // A iteração da região: o kernel tira dela o fim do substep (o mesmo tempo em qualquer taxa, spec 009).
                 iteration: i,
-                field_density: physics.restDensity,
             });
         }
         this.params.flush(iterations);
     }
 
-    /** Aviso único por `ParticlePhysics`: coesão/adesão acima do teto de substeps foram grampeadas. */
-    private warnClamp(physics: ParticlePhysics, surface: SurfaceStep): void {
+    /** Aviso único por `ParticlePhysics`: a coesão ou a adesão de um líquido acima do teto de substeps foi grampeada. */
+    private warnClamp(physics: ParticlePhysics, limit: number): void {
         if (this.warnedClamp.has(physics)) return;
         this.warnedClamp.add(physics);
         console.warn(
-            `SPHFlow: coesão ${physics.cohesion} / adesão ${physics.adhesion} exigem mais que o teto de substeps; `
-                + `usando ${surface.cohesion.toPrecision(3)} / ${surface.adhesion.toPrecision(3)}`,
+            'SPHFlow: a coesão ou a adesão de um líquido exige mais que o teto de substeps; usando no máximo '
+                + limit.toPrecision(3),
         );
     }
 }

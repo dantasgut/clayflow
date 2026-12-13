@@ -19,7 +19,8 @@ import graphColorSource from './wgsl/graph_color.wgsl?raw';
 import gcInitSource from './wgsl/gc_init.wgsl?raw';
 import gcRoundSource from './wgsl/gc_round.wgsl?raw';
 import gcGroupSource from './wgsl/gc_group.wgsl?raw';
-import spatialHashSource from './wgsl/spatial_hash.wgsl?raw';
+import gcRoundsSource from './wgsl/gc_rounds.wgsl?raw';
+import gcRoundsLayoutSource from './wgsl/gc_rounds_layout.wgsl?raw';
 import countToArgsSource from './wgsl/count_to_args.wgsl?raw';
 import setCountSource from './wgsl/set_count.wgsl?raw';
 import scanCountSource from './wgsl/scan_count.wgsl?raw';
@@ -31,16 +32,22 @@ import compactCountGpuSource from './wgsl/compact_count_gpu.wgsl?raw';
 import reduceCountSource from './wgsl/reduce_count.wgsl?raw';
 import reduceCountGpuSource from './wgsl/reduce_count_gpu.wgsl?raw';
 import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
-import shCountSource from './wgsl/sh_count.wgsl?raw';
-import shScatterSource from './wgsl/sh_scatter.wgsl?raw';
-import { hashAddress, noise, positionBlock } from '../shaders/math';
+import gridCountSource from './wgsl/grid_count.wgsl?raw';
+import gridScatterSource from './wgsl/grid_scatter.wgsl?raw';
+import gridSortSource from './wgsl/grid_sort.wgsl?raw';
+import gridCellsHashSource from './wgsl/grid_cells_hash.wgsl?raw';
+import { noise, spatialHash } from '../shaders/math';
+
+export { spatialHash };
 import {
     AtomicAllocCounterSchema,
     ColorRangeSchema,
     CompactParamsSchema,
     CountToArgsParamsSchema,
     GraphColorParamsSchema,
+    GraphColorRoundsParamsSchema,
     GraphColorStatusSchema,
+    GridOverflowSchema,
     HashGridParamsSchema,
     RadixParamsSchema,
     ReduceLevelSchema,
@@ -229,6 +236,60 @@ export const graphColorResources = Object.freeze({
     ranges: stageBuffer('gc_ranges', 'read_write', { schema: ColorRangeSchema, array: true }),
 });
 
+/** O formato do modo só na GPU da coloração: as faixas do estado e as entradas dos argumentos. */
+export const graphColorRoundsLayout = wgslModule({
+    name: 'gc_rounds_layout',
+    source: gcRoundsLayoutSource,
+});
+
+/**
+ * Recursos do modo só na GPU da coloração (`GraphColorRounds`): todos privados, ligados por programa pela parte de
+ * trabalho; os de leitura (`colorRead`, `stateRead`, `orderRead`) são os que quem usa o resultado requer.
+ */
+export const graphColorRoundsResources = Object.freeze({
+    params: wgslResource({
+        name: 'gcr_params',
+        binding: { uniform: true },
+        type: { schema: GraphColorRoundsParamsSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    edges: stageBuffer('gcr_edges', 'read', { wgsl: 'vec4u', array: true }),
+    count: stageBuffer('gcr_count', 'read', u32s),
+    marks: stageBuffer('gcr_marks', 'read_write', atomicU32s),
+    claim: stageBuffer('gcr_claim', 'read_write', atomicU32s),
+    tiebreak: stageBuffer('gcr_tiebreak', 'read_write', atomicU32s),
+    color: stageBuffer('gcr_color', 'read_write', u32s),
+    colorRead: stageBuffer('gcr_color_read', 'read', u32s),
+    state: stageBuffer('gcr_state', 'read_write', atomicU32s),
+    stateRead: stageBuffer('gcr_state_read', 'read', u32s),
+    order: stageBuffer('gcr_order', 'read_write', u32s),
+    orderRead: stageBuffer('gcr_order_read', 'read', u32s),
+    args: stageBuffer('gcr_args', 'read_write', { wgsl: 'vec4u', array: true }),
+});
+
+/** Os programas do modo só na GPU da coloração. */
+export const gcRounds = wgslModule({
+    name: 'gc_rounds',
+    source: gcRoundsSource,
+    requires: [
+        graphColorRoundsLayout,
+        NONE.module,
+        WORKGROUP_SIZE.module,
+        graphColorRoundsResources.params,
+        graphColorRoundsResources.edges,
+        graphColorRoundsResources.count,
+        graphColorRoundsResources.marks,
+        graphColorRoundsResources.claim,
+        graphColorRoundsResources.tiebreak,
+        graphColorRoundsResources.color,
+        graphColorRoundsResources.state,
+        graphColorRoundsResources.order,
+        graphColorRoundsResources.args,
+    ],
+    structs: [GraphColorRoundsParamsSchema],
+});
+
 /** Recursos da grade hash espacial (todos do estágio; o uniform da grade muda por preparação). */
 export const hashGridResources = Object.freeze({
     grid: wgslResource({
@@ -242,6 +303,12 @@ export const hashGridResources = Object.freeze({
     counts: stageBuffer('counts', 'read_write', atomicU32s),
     cursors: stageBuffer('cursors', 'read_write', atomicU32s),
     cellItems: stageBuffer('cell_items', 'read_write', u32s),
+    /** O início de cada célula (a soma de prefixos das contagens), para a ordenação. */
+    starts: stageBuffer('cell_start', 'read', u32s),
+    /** As contagens por célula lidas como `u32`, para a ordenação. */
+    countsRead: stageBuffer('cell_count_buf', 'read', u32s),
+    /** O estouro dos tetos da ordenação e da busca de vizinhos (`GridOverflow`). */
+    overflow: stageBuffer('grid_overflow', 'read_write', { schema: GridOverflowSchema }),
 });
 
 /** Alocação atômica numa lista compactada, com contagem do excedente (`AtomicAllocCounter`). */
@@ -516,40 +583,57 @@ export const gcGroup = wgslModule({
     structs: [GraphColorParamsSchema, GraphColorStatusSchema, ColorRangeSchema],
 });
 
-/** Grade hash espacial: célula de um ponto e o seu balde (`sh_cell`, `sh_hash`) e os parâmetros da grade. */
-export const spatialHash = wgslModule({
-    name: 'spatial_hash',
-    source: spatialHashSource,
-    requires: [hashAddress, positionBlock],
-    structs: [HashGridParamsSchema],
+/**
+ * Os três kernels da grade de pontos (spec 046, R5) para uma função de célula: a contagem por célula, o espalhamento
+ * dos índices e a ordenação por índice dentro da célula (opcional, para quem precisa de ordem determinística). `cells`
+ * é o módulo que dá `grid_item_count`, `grid_bucket` e `grid_sort_cells` — o espalhamento (`gridCellsHash`) ou a
+ * tabela periódica (`gridCellsTable`, de `shaders/neighborSearch`).
+ */
+export function gridKernels(
+    variant: string,
+    cells: WgslModule,
+): {
+    readonly count: WgslModule;
+    readonly scatter: WgslModule;
+    readonly sort: WgslModule;
+} {
+    const G = hashGridResources;
+    return {
+        count: wgslModule({
+            name: `grid_count_${variant}`,
+            source: gridCountSource,
+            requires: [NONE.module, WORKGROUP_SIZE.module, cells, G.counts],
+        }),
+        scatter: wgslModule({
+            name: `grid_scatter_${variant}`,
+            source: gridScatterSource,
+            requires: [NONE.module, WORKGROUP_SIZE.module, cells, G.cursors, G.cellItems],
+        }),
+        sort: wgslModule({
+            name: `grid_sort_${variant}`,
+            source: gridSortSource,
+            requires: [
+                WORKGROUP_SIZE.module,
+                cells,
+                G.starts,
+                G.countsRead,
+                G.cellItems,
+                G.overflow,
+            ],
+            structs: [GridOverflowSchema],
+        }),
+    };
+}
+
+/** A função da célula por espalhamento: itens `array<vec4f>` (ou dois por item, com blocos), sem volume fixo. */
+const gridCellsHash = wgslModule({
+    name: 'grid_cells_hash',
+    source: gridCellsHashSource,
+    requires: [NONE.module, spatialHash, hashGridResources.grid, hashGridResources.items],
 });
 
-/** Grade hash: contagem dos itens por balde. */
-export const shCount = wgslModule({
-    name: 'sh_count',
-    source: shCountSource,
-    requires: [
-        spatialHash,
-        WORKGROUP_SIZE.module,
-        hashGridResources.grid,
-        hashGridResources.items,
-        hashGridResources.counts,
-    ],
-});
-
-/** Grade hash: espalhamento dos índices nos baldes. */
-export const shScatter = wgslModule({
-    name: 'sh_scatter',
-    source: shScatterSource,
-    requires: [
-        spatialHash,
-        WORKGROUP_SIZE.module,
-        hashGridResources.grid,
-        hashGridResources.items,
-        hashGridResources.cursors,
-        hashGridResources.cellItems,
-    ],
-});
+/** Os kernels da grade por espalhamento. */
+export const hashGridKernels = gridKernels('hash', gridCellsHash);
 
 /** Recursos da conversão contagem → argumentos. */
 export const countToArgsResources = Object.freeze({

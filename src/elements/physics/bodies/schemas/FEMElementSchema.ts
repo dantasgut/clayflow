@@ -1,0 +1,40 @@
+import { FieldType } from '../../../../scene/descriptors/FieldType';
+import { StructSchema } from '../../../../scene/descriptors/StructSchema';
+
+/**
+ * Cores dos tetraedros de um corpo FEM, no máximo: os da mesma cor não compartilham nó e são resolvidos em paralelo; o
+ * grupo de trabalho do corpo percorre uma cor depois da outra (`fem_solve.wgsl`). Uma malha de cubos cortados em
+ * tetraedros pede de 20 a 40.
+ */
+export const FEM_MAX_COLORS = 63;
+
+/**
+ * Um tetraedro de um corpo FEM (pool `FEMElement`, enviado na inserção): os quatro nós (slots resolvidos pela C2 na
+ * faixa do corpo), as três linhas da inversa da matriz de repouso `D_m⁻¹` (`q0`, `q1`, `q2`: o gradiente de deformação
+ * é `F = Σ (pⱼ₊₁ − p₀) ⊗ qⱼ`), o volume de repouso (`q0.w`, m³), os parâmetros de Lamé do material (`q1.w` = μ,
+ * `q2.w` = λ, Pa) e a cor.
+ */
+export const FEMElementSchema = new StructSchema('FEMElement', {
+    i0: FieldType.u32,
+    i1: FieldType.u32,
+    i2: FieldType.u32,
+    i3: FieldType.u32,
+    q0: FieldType.vec4f,
+    q1: FieldType.vec4f,
+    q2: FieldType.vec4f,
+    color: FieldType.u32,
+    _pad0: FieldType.u32,
+    _pad1: FieldType.u32,
+    _pad2: FieldType.u32,
+});
+
+/**
+ * A faixa dos tetraedros de um corpo FEM (pool `FEMBody`, um registro por corpo com tetraedros): o primeiro elemento
+ * (resolvido pela C2), quantos e as cores deles — o solver resolve cada corpo num grupo de trabalho.
+ */
+export const FEMBodySchema = new StructSchema('FEMBody', {
+    first_element: FieldType.u32,
+    element_count: FieldType.u32,
+    colors: FieldType.u32,
+    _pad0: FieldType.u32,
+});

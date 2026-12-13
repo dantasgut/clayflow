@@ -64,7 +64,10 @@ fn distance_solve_body_main(
     let body = (gid3.x + gid3.y * nwg.x * 256u) / XPBD_BODY_THREADS;
     if (lid == 0u) {
         let r = xpbd_ranges[min(body, arrayLength(&xpbd_ranges) - 1u)];
-        let solving = body < arrayLength(&xpbd_ranges) && r.algorithm == XPBD_RANGE_ALGORITHM && r.edge_count > 0u;
+        // O corpo que dorme (spec 045, T046/T047) não é resolvido: o grupo inteiro sai — o mesmo que tirar a faixa dele do
+        // disparo, sem compactar.
+        let solving = body < arrayLength(&xpbd_ranges) && r.algorithm == XPBD_RANGE_ALGORITHM && r.edge_count > 0u
+            && !body_sleeping(u32(particles[r.first].block.w));
         xpbd_body_first = r.first_edge;
         xpbd_body_edges = select(0u, r.edge_count, solving);
         xpbd_body_colors = select(0u, min(r.edge_colors, XPBD_SERIAL_COLOR), solving);

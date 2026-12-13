@@ -93,7 +93,7 @@ Os nomes de campo de cada schema (`pos`, `vel`, `F_col0…`) estão na definiç�
 |--------------|----------------------|-----------------|----------------------------------|
 | `RigidBody`  | `LCPSchema`          | `LCPFlow`       | LCP solver + position projection |
 | `SoftBody`   | `XPBDSoftSchema`     | `XPBDFlow`      | Position-Based Dynamics (XPBD)   |
-| `SoftBody`   | `FEMSchema`          | `FEMFlow`       | FEM tetraedral co-rotacional     |
+| `SoftBody`   | `FEMSchema`          | `FEMFlow`       | FEM tetraedral Neo-Hookeano      |
 | `SoftBody`   | `MPMSoftSchema`      | `MPMFlow`       | Material Point Method (soft)     |
 | `FluidBody`  | `SPHSchema`          | `SPHFlow`       | WCSPH                            |
 | `FluidBody`  | `PBFSchema`          | `PBFFlow`       | Position-Based Fluids            |
@@ -171,10 +171,10 @@ app.start();
 
 ## Corpos rígidos: broadphase e pose na GPU
 
-- **Broadphase**: o `LCPFlow` testa só pares candidatos — uma grade hash espacial em GPU (proxies uma vez por passo,
-  pares por substep com a velocidade do substep) alimenta a narrowphase de caixa/esfera por despacho indireto; planos
-  seguem exaustivos. `new LCPFlow(ctx, { maxPairsPerBody })` (padrão 64) limita a lista de pares por corpo e forma;
-  excedente é contado e avisado, nunca perdido em silêncio. O conjunto de contatos é o mesmo da varredura exaustiva.
+- **A fase de contato** é a da cena de colisão (spec 046; ver [Colisões](./colisoes.md)): os pares candidatos saem da
+  tabela das formas (pela grade das formas, pela varredura ou pela árvore — a cena escolhe), uma vez por passo, e cada
+  classe de par tem o seu programa de fase estreita por despacho indireto. `new LCPFlow(ctx, { maxPairsPerBody })`
+  (padrão 64) limita a lista de pares por corpo e classe; o excedente é contado e avisado, nunca perdido em silêncio.
 - **Pose na GPU**: o LCP publica posição e rotação de cada corpo direto no pool `Transform` (o conjunto declara
   `owns`) — nenhuma leitura de volta por quadro. Mutar o `Transform` de um corpo dinâmico é ignorado com aviso; para
   ver a pose na CPU, leia sob demanda:
@@ -221,7 +221,7 @@ grava a cada passo de física a energia de cada `SoftBody` no canal `SoftBodyEne
 | ----------- | ---------------------------------------------------------------------------------------------------------- |
 | `kinetic`   | Σ ½·m·\|v\|² das partículas (partícula fixa, de massa 0, fica fora)                                         |
 | `potential` | Σ −m·g·x no campo uniforme do `GravityField` (os demais campos de força não entram)                          |
-| `elastic`   | XPBD: Σ ½·C²/α das arestas do corpo com α > 0; MPM: Σ V₀·ψ(F), Neo-Hookean do `ParticlePhysics`; FEM: 0     |
+| `elastic`   | XPBD: Σ ½·C²/α das arestas do corpo com α > 0; MPM: Σ V₀·ψ(F), Neo-Hookean do `ParticlePhysics`; FEM: a dos tetraedros |
 | `power`     | (E do passo anterior − E)/dt, E = cinética + potencial + elástica (W)                                      |
 | `window`    | E de 7 passos atrás − E (J)                                                                                |
 
@@ -230,8 +230,8 @@ grava a cada passo de física a energia de cada `SoftBody` no canal `SoftBodyEne
   entram na energia de nenhum corpo.
 - **MPM**: ψ = μ/2·(tr FᵀF − 3) − μ·ln J + λ/2·(ln J)², o mesmo modelo do P2G, com a massa, o volume de repouso e μ, λ
   do `ParticlePhysics` da cena.
-- **FEM**: o motor ainda não tem o modelo elástico do FEM (o `FEMFlow` só integra a gravidade); a elástica vale 0 até
-  ele existir.
+- **FEM**: Σ V·(μ/2·(tr FᵀF − 3) + λ/2·((det F − 1 − μ/λ)² − (μ/λ)²)) dos tetraedros do corpo, o Neo-Hookeano estável
+  que o solve minimiza (zero no repouso); sem `tetrahedra`, 0.
 
 Cada corpo declara a sua faixa (`SoftBodyRange`: as partículas, as arestas, o algoritmo e os blocos, com os inícios
 resolvidos pela C2) e blocos de 1024 elementos. A conta tem duas passadas: um grupo por bloco soma o bloco, pela fonte
@@ -302,10 +302,99 @@ const torus = new ParametricSurface({ preset: 'torus', params: [0.6, 0.25] });
 app.world.insert(torus.add(new SurfaceCollider({ mode: 'distance', resolution: 64 })).add(new StandardMaterial()).add(new Transform()));
 ```
 
+## Fluidos e corpos moles empurram os corpos rígidos (P7)
+
+O acoplamento com os corpos rígidos é nos dois sentidos. Fluidos (SPH, PBF, MPM) e corpos moles (XPBD, FEM) são
+empurrados para fora dos colliders de um `RigidBody` e devolvem ao corpo o impulso que perderam: o cubo leve boia, o
+pesado afunda, a esfera pousa no corpo elástico e o afunda, o pano segura o que cai nele. Não há nada a ligar: basta o
+corpo rígido e o fluido (ou o corpo mole) na mesma cena.
+
+- Cada solver soma, por corpo, o impulso do contato (a massa da partícula vezes a velocidade com que ela se aproximava
+  do corpo) e, nos fluidos, o da pressão da fronteira sólida. O `RigidReactionFlow` aplica a soma à velocidade linear e
+  angular do corpo no fim da física do quadro, e o solver rígido a integra no passo seguinte.
+- Quem roda em substeps vê o corpo na pose de cada substep (a do fim do quadro, de volta pela velocidade), não um salto
+  de um quadro inteiro.
+- O acoplamento é explícito: com mais massa de partículas tocando o corpo de um lado do que a massa dele (um corpo muito
+  leve num fluido de partículas pesadas), a reação entra reduzida nesse eixo para não oscilar.
+- As partículas ficam afastadas das faces do corpo (o raio delas; a meia célula da grade no MPM): um corpo de poucas
+  partículas de largura desloca mais fluido do que o volume dele e boia um pouco alto. Com mais resolução a diferença
+  diminui.
+
+## Consultas espaciais e o controlador de personagem (P9)
+
+As consultas contra os colliders da cena — todas as formas da tabela, paradas ou de corpos rígidos — são Resources que
+o `SpatialQueryFlow` resolve na GPU a cada quadro de física.
+
+```ts
+// Um raio: o primeiro collider no caminho.
+const ray = new RayQuery({ origin: [0, 5, 0], direction: [0, -1, 0], maxDistance: 20 });
+// Uma esfera lançada (a consulta de forma): onde o centro dela para.
+const cast = new RayQuery({ origin: [0, 5, 0], direction: [0, -1, 0], radius: 0.25 });
+app.world.insert(ray);
+app.world.insert(cast);
+// A leitura é assíncrona: o acerto do último quadro simulado.
+const hit = await app.resources.read(ray, 'hit');
+if (hit.point[3] >= 0) console.log('a', hit.point[3], 'm, normal', hit.normal.slice(0, 3));
+ray.origin = [2, 5, 0]; // a consulta acompanha
+```
+
+`hit.point` é o ponto (`xyz`, no bloco da origem) e a distância (`w`, negativa sem acerto); `hit.normal`, a normal da
+superfície. As formas do caminho vêm da grade das formas, trecho a trecho, e o toque é o exato de cada forma (numa
+superfície, a precisão do campo dela; numa malha com `contact: 'triangles'`, a do triângulo). `mask` diz as camadas dos
+colisores que a consulta vê (padrão: todas).
+
+O `CharacterController` é uma cápsula em pé que a aplicação dirige pela velocidade:
+
+```ts
+const hero = new CharacterController({ position: [0, 2, 0], radius: 0.3, halfHeight: 0.6, slopeLimit: 50 });
+app.world.insert(hero.add(new StandardMaterial())); // a posição vai para o Transform da entidade (hero.transform)
+hero.move = [1.5, 0, 0]; // m/s, a cada mudança de comando
+hero.jump = 4; // enquanto > 0 e no chão
+const state = await app.resources.read(hero, 'state'); // pos, vel e, em vel[3], se está no chão
+```
+
+Ele cai com a gravidade da cena (`gravityScale`), para no chão, sobe as rampas até `slopeLimit` sem escorregar, e na
+parede ou na rampa íngreme demais desliza. Não é um corpo rígido: nada o empurra e ele não empurra os corpos.
+
+## Partículas de solvers diferentes se tocam (P7)
+
+Fluidos e corpos moles de solvers diferentes colidem entre si: o fluido enche o pano e o faz ceder, o corpo elástico
+boia ou afunda no tanque, dois fluidos de solvers diferentes não ficam um dentro do outro. Também não há nada a ligar:
+com partículas de dois ou mais solvers na cena, o `ParticleContactFlow` roda depois deles.
+
+- A cada quadro o estágio junta as partículas de todos os pools (SPH, PBF, MPM fluido e mole, XPBD, FEM) numa lista
+  comum, monta uma grade sobre ela e resolve os pares de pools diferentes que se sobrepõem: cada partícula sai da
+  sobreposição e perde a velocidade de aproximação na proporção do inverso da massa dela. São quatro rodadas por quadro.
+- O raio de contato: metade do espaçamento nas partículas de fluido; 5 cm (`SoftBody.CONTACT_RADIUS`) no corpo de
+  arestas (pano, corda); no corpo de tetraedros, metade da maior aresta dos elementos de cada nó, para que as esferas
+  dos nós fechem o volume e o fluido não entre no corpo.
+- É contato, não mistura: dois fluidos de mesma densidade em solvers diferentes se separam em camadas pela ordem em que
+  chegaram, sem empuxo de um no outro.
+- Partículas do mesmo solver não entram (o próprio solver cuida delas). Com um solver só na cena, o estágio não roda.
+
+### Malha de triângulos (`MeshCollider`)
+
+Uma malha qualquer colide pelo mesmo caminho: o `MeshCollider` é um `SurfaceCollider` em modo distância cujo campo é
+construído na GPU a partir dos triângulos (9 números por triângulo, no espaço da entidade). Corpos rígidos, fluidos,
+corpos moles e emissores colidem com ele sem nada a mais.
+
+```ts
+app.world.insert(new MeshCollider({ triangles, resolution: 64 }).add(new Transform({ position: [3, 0, 0, 1] })));
+// Malha aberta (um terreno de triângulos, uma parede): o lado de fora é o da frente das faces.
+app.world.insert(new MeshCollider({ triangles: wall, closed: false }).add(new Transform()));
+```
+
+- `closed` (padrão `true`): a malha tem dentro e fora, e o lado de cada ponto sai da paridade das faces que um raio
+  cruza — exato também em malha côncava (uma bacia, um túnel). Com `false`, o lado é o da frente da face mais próxima.
+- A precisão é a do campo: detalhe menor que a célula (a caixa da malha dividida por `resolution`) some. O campo é
+  construído uma vez; quando a entidade se move, só a transformação dele é refeita.
+- Fora da caixa do campo a distância continua valendo (medida até o ponto da superfície mais próximo da caixa): um corpo
+  maior que a folga do campo toca a superfície na hora. Vale para todo `SurfaceCollider` em modo distância.
+
 Superfície que anima (`animated`, espaço na cena ou `TransformFunction`) tem uma cópia do campo por passo fixo do
 quadro: a mesma trajetória a 30, 60 e 144 Hz. Limites: `Transform` animado por função entra com um quadro de atraso;
 escala não uniforme aproxima a distância pela menor escala; até 16 superfícies colidíveis por estágio; corpos mais
-rápidos que a espessura da grade podem atravessar, como com paredes finas. A folga (`margin`) é 0 por padrão — uma
+rápidos que a espessura da grade não atravessam (o tempo de impacto dos corpos e a varredura das partículas). A folga (`margin`) é 0 por padrão — uma
 folga maior que a dos contatos entre corpos desestabiliza pilhas.
 
 Fluidos sobre terreno ou superfícies abertas usam o domínio aberto do material, sem paredes:
@@ -397,5 +486,99 @@ que um despacho de dezenas de milhares de partículas; dentro do passe, cada des
 
 > **Veja também:** os pipelines internos de cada flow em
 > [Pipeline XPBD](./pipeline_xpbd.md), [Pipeline LCP](./pipeline_lcp.md),
+### Formas do corpo rígido
+
+| `shape`     | Medidas                                   | O que é                                                    |
+| ----------- | ----------------------------------------- | ---------------------------------------------------------- |
+| `'sphere'`  | `radius`                                  | esfera                                                     |
+| `'box'`     | `halfExtents`, `radius` (opcional)        | caixa; com `radius`, de cantos redondos                    |
+| `'capsule'` | `radius`, `halfHeight`                    | cilindro de eixo y fechado por duas meias esferas          |
+| `'cylinder'`| `radius`, `halfHeight`, `round`           | cilindro de eixo y                                         |
+| `'cone'`    | `radius`, `halfHeight`, `round`           | cone de eixo y, a base embaixo                             |
+| `'convex'`  | `points`, `round`                         | casco convexo de uma nuvem de pontos                       |
+| `'compound'`| `parts` (formas acima com pose)           | união de convexas: a forma côncava declarada               |
+| `'mesh'`    | `triangles` (fechados), `resolution`      | malha de triângulos qualquer, côncava ou não               |
+
+Cada forma anexa o colisor dela (`SphereCollider`, `BoxCollider`, `CapsuleCollider`, `CylinderCollider`,
+`ConeCollider`, `ConvexCollider`, `CompoundCollider`, `MeshCollider`), e todos os solvers colidem com todas (fluidos,
+corpos moles, emissores, consultas). `layer` e `mask` vão para o colisor (ver [Colisões](./colisoes.md)).
+
+```ts
+world.insert(new RigidBody({ shape: 'capsule', radius: 0.1, halfHeight: 0.2, mass: 1, position: [0, 1, 0] }));
+world.insert(new RigidBody({ shape: 'box', halfExtents: [0.1, 0.1, 0.1], radius: 0.05, mass: 1 }));
+```
+
+Um corpo de forma livre é a composição ou a malha. Fora de uma caixa, perto de uma aresta ou de um canto, a normal do
+contato aponta do ponto mais próximo da caixa (não da face).
+
+### Molas e juntas entre corpos rígidos
+
+`SpringConstraint` e `JointConstraint` ligam dois `RigidBody` (os dois na cena antes da restrição; um corpo de massa 0
+prende ao mundo). O `LCPFlow` as resolve em cada substep, depois da gravidade e antes dos contatos.
+
+```ts
+const teto = new RigidBody({ shape: 'sphere', radius: 0.01, mass: 0, position: [0, 2, 0] });
+const peso = new RigidBody({ shape: 'sphere', radius: 0.05, mass: 1, position: [0.1, 1.5, 0] });
+world.insert(teto);
+world.insert(peso);
+// Um pêndulo: os dois corpos com o ponto [0, 2, 0] em comum.
+world.insert(new JointConstraint({ a: teto, b: peso, kind: 'ball', anchor: [0, 2, 0] }));
+// Uma mola de 200 N/m entre os centros, com o comprimento de repouso da distância inicial.
+world.insert(new SpringConstraint({ a: teto, b: peso, stiffness: 200, damping: 2 }));
+```
+
+| `kind`     | O que mantém                                                  |
+| ---------- | ------------------------------------------------------------- |
+| `'ball'`   | um ponto em comum (giram livres em volta dele)                |
+| `'hinge'`  | o ponto e um eixo (`axis`): giram só em volta dele            |
+| `'fixed'`  | o ponto e a rotação relativa (soldados)                       |
+| `'slider'` | o segundo corpo só anda ao longo do eixo (`axis`), sem girar  |
+
+O ponto (`anchor`) e o eixo são dados no mundo, na pose inicial dos corpos. A dobradiça e a deslizante aceitam
+`limits: [mínimo, máximo]` (rad em volta do eixo, ou m ao longo dele, contados da pose inicial) e
+`motor: { speed, maxForce }` (a velocidade alvo e o torque ou a força máxima com que o motor a busca):
+
+```ts
+// Uma porta que abre até 90° e um motor que a fecha devagar.
+world.insert(
+    new JointConstraint({
+        a: batente,
+        b: porta,
+        kind: 'hinge',
+        anchor: [0, 1, 0],
+        axis: [0, 1, 0],
+        limits: [0, Math.PI / 2],
+        motor: { speed: -0.5, maxForce: 2 },
+    }),
+);
+```
+
+A mola aplica F = −k·(|d| − repouso) − c·v nos pontos de fixação (`anchorA`, `anchorB`, no espaço de cada corpo; o
+padrão é o centro). As restrições são resolvidas uma a uma (até 16 384 por tipo); a mola é explícita — estável com
+k·dt² bem abaixo da massa, com dt o do substep.
+
+### Corpo elástico por elementos finitos
+
+Um `SoftBody` do FEM com `tetrahedra` (4 índices locais de partícula por tetraedro) volta à forma de repouso — a das
+posições iniciais. O material é isotrópico, pelo módulo de Young e pelo coeficiente de Poisson:
+
+```ts
+world.insert(
+    new SoftBody({
+        algorithm: 'FEM',
+        position, // x, y, z por nó
+        mass: 0.5, // kg por nó
+        tetrahedra, // 4 nós por tetraedro
+        elastic: { youngModulus: 50_000, poissonRatio: 0.3 },
+    }),
+);
+```
+
+O solve é o Neo-Hookeano estável por restrições (Macklin e Müller 2021) em passos pequenos: uma passada por substep,
+os tetraedros de cada corpo resolvidos por cor num grupo de trabalho da GPU. Com tetraedros na cena o `FEMFlow` usa
+`elasticSubsteps` (padrão 10) substeps por passo; mais substeps deixam o corpo mais perto da rigidez pedida. Sem
+`tetrahedra`, os nós só caem e colidem. Até 63 cores por corpo (um nó com tetraedros demais em volta é erro na criação); o
+material é por corpo.
+
 > [Pipeline FEM](./pipeline_fem.md) e [Pipeline MPM](./pipeline_mpm.md);
 > a comparação de abordagens de soft body em [SoftBody](./SoftBody.md).

@@ -1,3 +1,6 @@
+import { bodySleepSlots } from '../sleep/shaders';
+import { MPMFluidSchema } from '../bodies/schemas/MPMFluidSchema';
+import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type { Frame } from '../../../scene/contracts/gpu';
@@ -15,29 +18,29 @@ import type { FlowTransitions } from '../../../scene/flows/FlowTransitions';
 import {
     slot,
     type BodiesSlot,
-    type EntitiesSlot,
     type PoolsSlot,
     type SingletonSlot,
     type SlotMap,
     type WorkSlot,
+    type ChannelSlot,
 } from '../../../scene/flows/slots';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
-import { Collider } from '../colliders/Collider';
-import { COLLIDER_POOL_KEYS, ColliderSet } from '../colliders/ColliderSet';
+import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
+import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { GravityField } from '../forcefields/GravityField';
 import { ParticlePhysics } from '../ParticlePhysics';
 import { MPMSimParamsSchema } from '../schemas/simParams';
+import type { World } from '../../../scene/world/World';
+import { ParticleBody } from '../bodies/ParticleBody';
+import { PARTICLE_REBASE, ParticleRebase } from './ParticleRebase';
+import { MaterialTable } from '../material/MaterialTable';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { MPMMaterialRowSchema } from '../material/schemas';
+import { mpmMaterialRows } from '../material/shaders';
 import { MPMGridNodeSchema } from '../schemas/simState';
-import {
-    mpmRebase,
-    mpmClearGrid,
-    mpmG2P,
-    mpmGridUpdate,
-    mpmP2G,
-    mpmParticleCollision,
-} from '../shaders/mpm';
+import { mpmClearGrid, mpmG2P, mpmGridUpdate, mpmP2G, mpmParticleCollision } from '../shaders/mpm';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 
 /** Escala do ponto fixo das somas atômicas da grade. */
@@ -54,6 +57,8 @@ export interface MPMFlowOptions {
 
 /** Slots do MPM. */
 export interface MPMSlots extends SlotMap {
+    /** O estado do sono dos corpos (spec 045, T047): o canal `BodySleep`, lido com um quadro de atraso. */
+    readonly sleep: ChannelSlot<false>;
     /** Pool de corpos do `bodyType` do registro. */
     readonly bodies: BodiesSlot;
     /** Relógio da cena (passos fixos do quadro). */
@@ -64,8 +69,10 @@ export interface MPMSlots extends SlotMap {
     readonly physics: SingletonSlot<true>;
     /** Pools de colliders e de corpos rígidos (cada um presente ou não). */
     readonly colliderPools: PoolsSlot;
+    /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
+    readonly bodyPools: PoolsSlot;
     /** Entidades com collider (donos dos registros nos pools de collider). */
-    readonly colliders: EntitiesSlot;
+    readonly collision: SingletonSlot<false>;
     /** O espaço de trabalho do solver: a grade do domínio, os parâmetros por iteração, os colliders (spec 039). */
     readonly work: WorkSlot<MPMWork>;
 }
@@ -85,15 +92,18 @@ type Ctx = TransitionContext<MPMSlots>;
  * ligada por offset dinâmico. Massa, volume, grade (célula 2s sobre o domínio), módulo volumétrico e Lamé vêm do
  * `ParticlePhysics`.
  *
- * Slots: pool de partículas, `Time`, `GravityField` e `ParticlePhysics` (opcionais), pools de collider e as
- * entidades com collider. O espaço de trabalho — grade, parâmetros por iteração e o `ColliderSet` — é do Resource de
- * trabalho (`MPMWork`, spec 039), redimensionado em transições (`framePrepare` para grade e parâmetros;
- * entidades/pools para os colliders), nunca no `dispatch`.
+ * Slots: pool de partículas, `Time`, `GravityField` e `ParticlePhysics` (opcionais), pools de collider e a cena de
+ * colisão (`CollisionScene`, spec 046). O espaço de trabalho — grade e parâmetros por iteração — é do Resource de
+ * trabalho (`MPMWork`, spec 039), redimensionado em transições (`framePrepare`), nunca no `dispatch`.
  */
 export class MPMFlow extends Flow<MPMSlots, 'running'> {
     readonly type = 'MPMFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
-    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
+        use.pool(RigidReactionSchema.name, { access: 'readWrite', scope: 'entities' }),
+    ];
     readonly slots: MPMSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;
@@ -103,7 +113,6 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
     private readonly bodyType: string;
     private readonly minSubsteps: number;
     private readonly params: PerStepUniforms;
-    private readonly colliderSet: ColliderSet;
     private grid: ReturnType<ParticlePhysics['gridFor']>;
     private gridKey = '';
     /** Iterações do quadro corrente (decididas em `framePrepare`) e os substeps por passo dos parâmetros escritos. */
@@ -119,22 +128,47 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
     private seenStepDt = -1;
     private seenSteps = -1;
     private readonly stopListening: () => void;
+    private readonly world: World;
+    /** As grandezas do material de cada corpo no domínio do solver (spec 045). */
+    private readonly materials: MaterialTable;
+    /** A mudança das partículas para a âncora do domínio (a fase comum, spec 045). */
+    private readonly rebase: ParticleRebase;
 
     constructor(ctx: FlowContext, options: MPMFlowOptions = {}) {
         super();
-        this.stopListening = ctx.events.on('resourceReady', (e) => {
-            const r = e.payload.resource;
-            if (r instanceof GravityField || r instanceof ParticlePhysics) this.paramsDirty = true;
-        });
+        const offs = [
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (
+                    r instanceof GravityField
+                    || r instanceof ParticlePhysics
+                    || r instanceof MechanicalMaterial
+                )
+                    this.paramsDirty = true;
+            }),
+            // Um corpo ou um material que entra ou sai: a tabela por corpo é refeita (spec 045).
+            ctx.events.on('resourcesChanged', (e) => {
+                const concerns = (r: unknown): boolean =>
+                    r instanceof ParticleBody || r instanceof MechanicalMaterial;
+                if (e.added.some(concerns) || e.removed.some(concerns)) this.paramsDirty = true;
+            }),
+        ];
+        this.stopListening = () => {
+            for (const off of offs) off();
+        };
+        this.world = ctx.world;
         const work = new MPMWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
+            ...bodySleepSlots,
             bodies: slot.bodies(),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
-            colliderPools: slot.pools([...COLLIDER_POOL_KEYS, LCPSchema.name], { access: 'read' }),
-            colliders: slot.entities({ all: [Collider] }),
+            colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
+            // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
+            bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
+            collision: slot.singleton(CollisionScene.schema),
             work: slot.work(() => work),
         };
         this.bodyType = ctx.bodyType ?? 'MPMFluidSchema';
@@ -159,16 +193,16 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
             schema: MPMSimParamsSchema,
         });
         this.params.reserve(1);
-        this.colliderSet = new ColliderSet(this.work, ctx.world, {
-            discriminator: 'mpm_colliders',
+        this.rebase = new ParticleRebase(
+            this.work,
+            this.bodyType === MPMSoftSchema.name ? MPMSoftSchema : MPMFluidSchema,
+        );
+        this.materials = new MaterialTable(this.work, {
+            discriminator: 'mpm_materials',
+            schema: MPMMaterialRowSchema,
         });
         this.pipelines = [
-            {
-                id: 'mpm_rebase',
-                role: 'compute',
-                shader: mpmRebase,
-                entryPoints: ['mpm_rebase_main'],
-            },
+            PARTICLE_REBASE,
             {
                 id: 'mpm_clear_grid',
                 role: 'compute',
@@ -202,22 +236,21 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         ];
         const colliders = {
             to: 'running' as const,
-            run: (_e: unknown, c: Ctx) => {
-                this.refreshColliders(c);
+            run: () => {
                 this.paramsDirty = true;
             },
         };
         this.transitions = {
             '*': {
-                slotsResolved: colliders,
-                slotChanged: colliders,
-                // Entidades com collider entram/saem em massa: só marca; a reconstrução é uma por quadro (framePrepare).
-                entitiesChanged: {
+                // O trabalho já está na cena: a tabela por corpo (fonte privada) liga ao que a C2 alocou.
+                slotsResolved: {
                     to: 'running',
-                    run: () => {
-                        this.colliderSet.markDirty();
+                    run: (_e, c) => {
+                        c.bind(new Map([[mpmMaterialRows, this.materials.buffer]]));
+                        this.paramsDirty = true;
                     },
                 },
+                slotChanged: colliders,
                 poolReallocated: colliders,
                 slotLost: 'ignore',
                 pipelinesCompiled: 'ignore',
@@ -225,14 +258,13 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
                 framePrepare: {
                     to: 'running',
                     run: (_e, c) => {
-                        this.syncColliders(c);
                         // Nada por quadro: a grade e os parâmetros só com um evento, ou com outra contagem, outro passo
                         // ou outro teto de passos; por quadro, só as iterações a gravar.
                         const time = c.bound.slots.time.resource as Time;
                         if (
                             c.bound.slots.bodies.count !== this.seenCount
                             || time.stepDt !== this.seenStepDt
-                            || this.stepLimit(time) !== this.seenSteps
+                            || time.stepLimit !== this.seenSteps
                         )
                             this.paramsDirty = true;
                         this.prepareFrame(c);
@@ -267,7 +299,12 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
             });
         };
         // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        run('MPMFlow.rebase', bound.compute('mpm_rebase'), count, [this.params.offset(0)]);
+        const rebase = bound.compute(PARTICLE_REBASE.id);
+        frame.compute('MPMFlow.rebase', (pass) => {
+            pass.bind.setPipeline(rebase.spec);
+            rebase.bindTo(pass.bind);
+            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        });
         for (let i = 0; i < this.iterations; i++) {
             const offset = [this.params.offset(i)];
             run('MPMFlow.clear_grid', clear, cells, offset);
@@ -282,25 +319,9 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         return this.grid.gridDim[0] * this.grid.gridDim[1] * this.grid.gridDim[2];
     }
 
-    /** Mapas de dono e contagens dos colliders; religa as fontes do grupo de colliders quando mudam. */
-    private refreshColliders(ctx: Ctx): void {
-        this.colliderSet.markDirty();
-        this.syncColliders(ctx);
-    }
-
-    /** Reconstrói os mapas de dono se sujos e religa as fontes que mudaram. */
-    private syncColliders(ctx: Ctx): void {
-        if (this.colliderSet.refresh()) ctx.bind(this.colliderSet.sources());
-    }
-
     /** Solta a escuta do barramento. */
     override dispose(): void {
         this.stopListening();
-    }
-
-    /** O teto de passos de física por quadro do relógio (um, com passo variável). */
-    private stepLimit(time: Time): number {
-        return time.fixedDt === undefined ? 1 : time.maxStepsPerFrame;
     }
 
     /**
@@ -315,7 +336,7 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         const bound = ctx.bound;
         const time = bound.slots.time.resource as Time;
         this.seenStepDt = time.stepDt;
-        this.seenSteps = this.stepLimit(time);
+        this.seenSteps = time.stepLimit;
         const physics =
             (bound.slots.physics?.resource as ParticlePhysics | undefined)
             ?? ParticlePhysics.defaults;
@@ -338,20 +359,22 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
-        const { mu, lambda } = physics.lame;
+        // A tabela por corpo (spec 045): a massa da partícula e as constantes da lei do material de cada corpo.
+        if (
+            this.materials.rebuild(this.world, bound.slots.bodies, (m, slot) =>
+                physics.mpmRow(m, slot),
+            )
+        )
+            ctx.bind(new Map([[mpmMaterialRows, this.materials.buffer]]));
         const count = bound.slots.bodies.count;
         this.seenCount = count;
+        this.rebase.write(count, physics.anchor);
         for (let i = 0; i < iterations; i++) {
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
                 dt_sub: time.stepDt / substeps,
-                mu,
-                lambda_lame: lambda,
                 fixed_scale: MPM_FIXED_SCALE,
-                particle_mass: physics.particleMass,
                 particle_volume: physics.particleVolume,
-                bulk_modulus: physics.bulkModulus,
-                viscosity: physics.viscosity,
                 particle_count: count,
                 grid_x: this.grid.gridDim[0],
                 grid_y: this.grid.gridDim[1],

@@ -6,23 +6,19 @@ adicionar componentes novos (Flow, Resource, PostProcessEffect).
 ## Rodando smokes manualmente
 
 Smokes que precisam de GPUDevice real (compute roundtrip, render pipelines,
-60s long-running) ficam em `engine/src/__smokes__/`. Não rodam em CI — o
-runner é o Vite dev server + Chrome.
-
-Workflow:
+60s long-running) ficam em `src/__smokes__/`. Não rodam em CI — o executor
+(`bench/runner/smoke.ts`) abre o Chrome com WebGPU e serve o smoke pedido:
 
 ```bash
-cd engine
-cp src/__smokes__/integration.ts src/main.ts   # escolha o smoke
-npm run dev                                     # reinicia o Vite
-# abra http://localhost:5173 e veja o console + DOM #log
-git restore src/main.ts                         # após o teste
+npm run smoke -- integration --headless --timeout 120    # um smoke
+npm run smoke -- refraction --headless --query case=sphere   # um caso de um smoke
 ```
 
-**Convenção:** sempre **reinicie** o Vite antes de cada smoke — mudanças em
-`src/__smokes__/` mais swap em `main.ts` podem confundir HMR.
+O resultado sai no terminal (`<NOME> SMOKE PASSED` ou `FAIL: …`). Não edite `src/` enquanto um smoke roda: o
+servidor recarrega a página. O motor não tem página de demonstração (a antiga `index.html` + `src/main.ts` saiu na
+spec 038; o que ela verificava é o smoke `profilerAsync`).
 
-Inventário dos smokes em `engine/src/__smokes__/README.md`.
+Inventário dos smokes em `src/__smokes__/README.md`.
 
 ## Gate local de performance (benchmark)
 

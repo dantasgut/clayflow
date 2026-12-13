@@ -2090,8 +2090,7 @@ A pool key é o `schema.name` do recurso; quando o Resource declara FlowDescript
 | `RenderInstance` / `ShadowInstance` / `RigidPoseInstance` / … | listas de instâncias dos grupos (`slot.entities({ groups })`): um `u32` por posição, segmento contíguo por grupo | forward (`instances[instance_index].renderable`), sombra (`.world`), publicação da pose, câmera, matriz de sombra | atual (007) |
 | `LCPSchema` | corpo rígido — LCP | `LCPFlow` | atual |
 | `XPBDSoftSchema` | partícula de corpo mole (XPBD) | `XPBDFlow` | atual |
-| `XPBDRigidSchema` | corpo rígido XPBD | — (solver posicional rígido: alvo da F5) | schema sem Flow |
-| `FEMSchema` | nó tetraédrico | `FEMFlow` | atual (só gravidade; elasticidade: F5) |
+| `FEMSchema` | nó tetraédrico | `FEMFlow` | atual (com `tetrahedra`, o solve elástico Neo-Hookeano) |
 | `MPMSoftSchema` / `MPMFluidSchema` | partícula MPM (sólido / fluido) | `MPMFlow` | atual |
 | `SPHSchema` | partícula SPH (WCSPH) | `SPHFlow` | atual |
 | `PBFSchema` | partícula PBF | `PBFFlow` | atual |
@@ -2238,7 +2237,7 @@ sem vetor local por partícula. Cada busca recriada (o `ParticlePhysics` mudou a
 
 **Fronteira genérica dos fluidos (spec 030).** O que um fluido de partículas enxerga de um sólido é uma distância com
 sinal e uma normal — `ColliderHit { dist, normal }` em `math/collider_set.wgsl`. A colisão (empurrão para fora) e a
-adesão usam só isso: `collider_set_adhesion` soma, sobre os planos do domínio e os colliders plano/caixa/esfera do
+adesão usam só isso: `fluid_adhesion` soma, sobre os planos do domínio e os colliders plano/caixa/esfera do
 `ColliderSet`, a integral de meio-espaço do núcleo de adesão de Akinci (Gauss-Legendre de 8 pontos em δ = d/H; a
 fronteira é tratada como localmente plana na escala do suporte H) e amortece a velocidade tangencial implicitamente.
 Fronteiras novas (colisores de fluido da 015/016, SDF de superfícies paramétricas) entram produzindo `ColliderHit`, sem
@@ -3329,7 +3328,7 @@ classDiagram
             <<schema 'PlaneCollider' — normal: vec3f, offset: f32>>
         }
         class MeshCollider {
-            <<schema 'MeshCollider' — triangles: array vec3f>>
+            <<SurfaceCollider em modo distância — triangles: 3 vec4f por triângulo>>
         }
     }
 
@@ -3394,9 +3393,6 @@ classDiagram
         class ParticleEmitter {
             <<Abstract — extends Entity, implements Resource>>
             <<schema 'ParticleEmitter' partículas : pos: vec3f, vel: vec3f, life: f32, size: f32, maxParticles: u32>>
-        }
-        class ScriptedParticleEmitter {
-            <<CPU — até ~5k partículas>>
         }
         class ComputeParticleEmitter {
             <<GPU — PipelineDescriptor aponta shader de emissão>>
@@ -3540,12 +3536,10 @@ classDiagram
     GPUDescriptor ..> StructSchema : descreve layout do buffer alocado
 
     %% Partículas
-    ParticleEmitter <|-- ScriptedParticleEmitter
     ParticleEmitter <|-- ComputeParticleEmitter
     EmitterShape <|.. ConeEmitterShape : implementa
     EmitterShape <|.. PointEmitterShape : implementa
     EmitterShape <|.. SphereEmitterShape : implementa
-    ScriptedParticleEmitter --> EmitterShape : usa
     ComputeParticleEmitter --> EmitterShape : usa
 
     %% World
@@ -3614,7 +3608,7 @@ src/elements/
 │     │     ├── BoxCollider.ts          schema 'BoxCollider' { halfExtents }
 │     │     ├── SphereCollider.ts       schema 'SphereCollider' { radius }
 │     │     ├── PlaneCollider.ts        schema 'PlaneCollider' { normal, offset }
-│     │     └── MeshCollider.ts         schema 'MeshCollider' { triangles }
+│     │     └── MeshCollider.ts         SurfaceCollider + descritor `triangles`
 │     │
 │     ├── constraints/                ← vínculos entre EntityIds (entre dois bodies distintos)
 │     │     ├── Constraint.ts           abstract extends Entity, implements Resource
@@ -3643,7 +3637,6 @@ src/elements/
 │
 ├── particles/                        ← sistema de partículas visual
 │     ├── ParticleEmitter.ts            abstract extends Entity, implements Resource
-│     ├── ScriptedParticleEmitter.ts    CPU — até ~5k
 │     ├── ComputeParticleEmitter.ts     GPU compute
 │     └── shapes/
 │           ├── EmitterShape.ts          interface — algoritmo de spawn (não Resource)
@@ -4430,17 +4423,7 @@ for (let i = 0; i < 1000; i++) {
   );
 }
 
-// 2) Override per-instance — body específico vai pro pool 'RigidBody:XPBD':
-scene.add(
-  new SphereGeometry({ radius: 1 })
-    .add(new RigidBody({ mass: 5.97e24 }, { algorithm: 'XPBD' }))
-    .add(new Transform())
-);
-
-// Engine cria DOIS pools:
-//   pool 'RigidBody:LCP'  → 1000 bodies, processados por LCPFlow
-//   pool 'RigidBody:XPBD' → 1 body, processado por XPBDRigidFlow
-// Ambos rodam no mesmo frame em paralelo.
+// Os corpos rígidos têm um solver só, o `LCPFlow` (contatos, molas e juntas); o pool é o do schema do corpo.
 ```
 
 ---
@@ -4555,7 +4538,7 @@ class EulerianGrid extends Entity implements Resource {
 Casos onde isso aparece:
 - **`EulerianGrid`** — params (Struct) + velocity (Tensor 3D) + mass (Tensor 3D)
 - **`NeighborSearchGrid`** — params (Struct) + cellHash (Tensor 3D) + cellOffset (Tensor 1D)
-- **`MeshCollider`** — bounds (Struct) + triangles (Tensor de vec3f) + indices (Tensor de u32)
+- **`MeshCollider`** — um `SurfaceCollider` em modo distância (registro + campo em pool) + `triangles` (3 vértices vec4f por triângulo); o campo é construído na GPU pelo `SurfaceColliderFlow`
 - **`ParametricSurfaceGeometry`** — params (Struct) + vertices (gerado por compute, Tensor)
 
 ---
@@ -5304,7 +5287,7 @@ estágios abaixo leem pelos slots. Um estágio sem o recurso que lê (sem `Refra
 | 11 | `shadow` | 0 | `ShadowFlow` | compute `ShadowFlow.pages`; render `ShadowFlow` (uma página suja por vez no atlas da sombra virtual) |
 | 12 | `shadow` | −5 | `ProbeFlow` (GI) | `ProbeFlow.trace`, `.guide`, `.screenTrace`, `.through`, `.shade`, `.direct`, `.blend`, `.atlas`, `.screen` |
 | 13 | `shadow` | −10 | `CausticsFlow` | compute `CausticsFlow` — fótons pela estrutura de raios e pela água |
-| 14 | `shadow` | −30 | `FroxelFlow` | compute `FroxelFlow` — névoa |
+| 14 | `shadow` | −30 | `FroxelFrameFlow`, `FroxelFlow` | compute `FroxelFrameFlow.frame` (os dados da névoa do quadro, antes das sondas) e `FroxelFlow` (a grade) — névoa |
 | 15 | `forward` | 0 | `ForwardFlow` | render `ForwardFlow`: **pré-passagem** de profundidade dos opacos (só vértice, quando ligada), cor dos opacos e fundo; render `ForwardFlow.motion` (com AA temporal); render `ForwardFlow.refractionRequest` (transmissivos, com `Refraction`); render `ForwardFlow.surfaceMotion` |
 | 16 | `forward` | −50 | `ParticleFlow` | render `ParticleFlow`, `ParticleFlow.motion` — sprites |
 | 17 | `forward` | −55 | `ShadowRequestFlow` | compute `ShadowRequestFlow` — páginas da sombra pedidas pela profundidade deste quadro (lidas no seguinte) |

@@ -1,4 +1,4 @@
-// A partícula de um posto da ordem por célula (`NeighborSearchPipeline` com `byRank`): os kernels que leem vizinhos rodam
+// A partícula de um posto da ordem por célula (`SpatialHashGrid` com `neighbors.byRank`): os kernels que leem vizinhos rodam
 // nessa ordem — threads vizinhos tratam partículas vizinhas e leem os mesmos vizinhos (o cache da GPU os reaproveita) —
 // e leem a lista e a contagem pelo posto.
 // Requer: NONE, pool_live, neighbor_order, live.

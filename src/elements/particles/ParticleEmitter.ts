@@ -6,9 +6,8 @@ import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescrip
 import type { EmitterShape } from './shapes/EmitterShape';
 
 /**
- * Opções comuns a todos os particle emitters. Subclasses concretas
- * (ComputeParticleEmitter, ScriptedParticleEmitter) podem adicionar opções
- * específicas via cast em `data`.
+ * Opções comuns a todos os particle emitters. A subclasse concreta
+ * (ComputeParticleEmitter) pode adicionar opções específicas via cast em `data`.
  */
 export interface ParticleEmitterOptions {
     /** Capacidade máxima do pool de partículas. Default: 1024. */
@@ -38,9 +37,9 @@ export interface ParticleEmitterData {
 }
 
 /**
- * ParticleEmitter é a base de emissores de partículas. Subclasses concretas:
- *   - `ComputeParticleEmitter`: emissão e simulação inteiramente em compute shaders.
- *   - `ScriptedParticleEmitter`: emissão CPU-driven (callback custom por partícula).
+ * ParticleEmitter é a base de emissores de partículas. A subclasse concreta é o `ComputeParticleEmitter`: emissão e
+ * simulação inteiramente em compute shaders; a lógica própria de emissão entra pelo ponto de extensão `emit` (uma
+ * função WGSL, na GPU).
  */
 export abstract class ParticleEmitter extends Entity<ParticleEmitterData> implements Resource {
     state: ResourceState = ResourceState.Uninitialized;

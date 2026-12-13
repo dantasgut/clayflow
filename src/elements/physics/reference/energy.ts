@@ -60,11 +60,12 @@ export function bodyEnergy(body: RigidBodyState, gravity: Vec3): BodyEnergyValue
 }
 
 /**
- * O amortecimento do solver LCP num passo (`rb_lcp_commit.wgsl`): a velocidade (e a angular) multiplicada por
- * max(1 − k·dt, 0). A energia cinética de um corpo livre (sem gravidade nem contato) cai pelo quadrado disso a cada passo.
+ * O amortecimento do solver LCP num passo (`rb_predict.wgsl`): a velocidade (e a angular) multiplicada por e^(−k·h) a
+ * cada subpasso de duração h — e^(−k·dt) no passo, com k por segundo (o amortecimento do corpo). A energia cinética de
+ * um corpo livre (sem gravidade nem contato) cai pelo quadrado disso a cada passo.
  */
 export function lcpDampingFactor(k: number, dt: number): number {
-    return Math.max(1 - k * dt, 0);
+    return Math.exp(-k * dt);
 }
 
 /** Razão E(n − passos)/E(n) da energia cinética de um corpo livre com o amortecimento do LCP (mesmo k nos dois termos). */
@@ -117,14 +118,12 @@ export function neoHookeanEnergy(
     return volume * (0.5 * mu * (trace - 3) - mu * logJ + 0.5 * lambda * logJ * logJ);
 }
 
-/** O amortecimento do XPBD num substep (`velocity_update.wgsl`): a velocidade multiplicada por max(1 − c·dt, 0). */
-export function xpbdDampingFactor(c: number, dtSub: number): number {
+/**
+ * O amortecimento dos corpos resolvidos por posição (XPBD e FEM) num substep (`position_velocity.wgsl`): a velocidade
+ * multiplicada por max(1 − c·dt, 0), com `c` o amortecimento linear do material do corpo, por segundo (spec 045).
+ */
+export function positionDampingFactor(c: number, dtSub: number): number {
     return Math.max(1 - c * dtSub, 0);
-}
-
-/** O amortecimento do FEM num substep (`fem_velocity_update.wgsl`): a velocidade multiplicada por max(1 − c, 0). */
-export function femDampingFactor(c: number): number {
-    return Math.max(1 - c, 0);
 }
 
 /**
