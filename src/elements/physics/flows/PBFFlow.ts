@@ -57,6 +57,8 @@ import { FLUID_BOUNDARY_POLY6 } from '../../gpu/shaders/math';
 import { PBFSchema } from '../bodies/schemas/PBFSchema';
 import { PBFBoundarySchema, PBFDeltaSchema, PBFNormalSchema } from '../bodies/schemas/fluidWork';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
+import type { SubstepSolver } from '../../../scene/flows/Substeps';
+import { PARTICLE_SUBSTEPS } from './particleSubsteps';
 
 /** Expoente n do `s_corr`. */
 const PBF_S_CORR_N = 4;
@@ -126,7 +128,7 @@ type Ctx = TransitionContext<PBFSlots>;
  * slot `collision`, spec 046); as correções, as normais e a fronteira por partícula são pools
  * do próprio corpo (spec 039). Tudo é preparado e religado em transições, nunca no `dispatch`.
  */
-export class PBFFlow extends Flow<PBFSlots, 'running'> {
+export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver {
     readonly type = 'PBFFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
@@ -297,11 +299,42 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
         };
     }
 
-    /** Grava as iterações do quadro (decididas em `framePrepare`). */
+    /** O grupo dos solvers de partículas que avançam juntos, subpasso a subpasso (spec 045, T051b). */
+    readonly substepGroup = PARTICLE_SUBSTEPS;
+
+    /** Grava as iterações do quadro (decididas em `framePrepare`), em sequência; fora do grupo. */
     dispatch(frame: Frame, bound: BoundFlow<PBFSlots>): void {
-        const count = bound.slots.bodies.count;
-        if (this.iterations === 0 || count === 0) return;
-        const p = (id: string): PreparedCompute => bound.compute(id);
+        const iterations = this.substepCount(bound);
+        if (iterations === 0) return;
+        this.recordBegin(frame, bound);
+        for (let i = 0; i < iterations; i++) this.recordSubstep(frame, bound, i);
+    }
+
+    /** Os subpassos do quadro (0 sem partículas ou sem passo). */
+    substepCount(bound: BoundFlow): number {
+        return (bound as BoundFlow<PBFSlots>).slots.bodies.count === 0 ? 0 : this.iterations;
+    }
+
+    /** Antes dos subpassos: as partículas de outro bloco passam à âncora do domínio (spec 044). */
+    recordBegin(frame: Frame, bound: BoundFlow): void {
+        const b = bound as BoundFlow<PBFSlots>;
+        const rebase = b.compute(PARTICLE_REBASE.id);
+        frame.compute('PBFFlow.rebase', (pass) => {
+            pass.marker('PBFFlow.rebase');
+            pass.bind.setPipeline(rebase.spec);
+            rebase.bindTo(pass.bind);
+            pass.dispatch.invocations(b.slots.bodies.count, WORKGROUP_SIZE.value);
+        });
+    }
+
+    /**
+     * O subpasso `i`, inteiro no passe da busca de vizinhos (a vizinhança acompanha cada subpasso; dentro do passe, cada
+     * despacho vê o que o anterior escreveu — cada passe aberto custa mais que um despacho destas partículas).
+     */
+    recordSubstep(frame: Frame, bound: BoundFlow, i: number): void {
+        const b = bound as BoundFlow<PBFSlots>;
+        const count = b.slots.bodies.count;
+        const p = (id: string): PreparedCompute => b.compute(id);
         const predict = p('pbf_predict');
         const boundary = p('pbf_boundary');
         const densityLambda = p('pbf_density_lambda');
@@ -312,46 +345,28 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> {
         const vorticity = p('pbf_vorticity');
         const xsph = p('pbf_xsph');
         const applyVelocity = p('pbf_apply_velocity');
-        // Cada passe aberto custa mais que um despacho destas partículas: a iteração inteira vai no passe da busca de
-        // vizinhos (dentro do passe, cada despacho vê o que o anterior escreveu).
-        const run = (
-            pass: ComputePass,
-            k: PreparedCompute,
-            offset: number[],
-            label: string,
-        ): void => {
+        const offset = [this.params.offset(i)];
+        const run = (pass: ComputePass, k: PreparedCompute, label: string): void => {
             pass.marker(label);
             pass.bind.setPipeline(k.spec);
             k.bindTo(pass.bind, { draw: offset });
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         };
-        // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        const rebase = p(PARTICLE_REBASE.id);
-        frame.compute('PBFFlow.rebase', (pass) => {
-            pass.marker('PBFFlow.rebase');
-            pass.bind.setPipeline(rebase.spec);
-            rebase.bindTo(pass.bind);
-            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        this.neighborSearch.record(frame, count, (pass) => {
+            run(pass, predict, 'PBFFlow.predict');
+            // Colisão dentro do laço do solver: cada projeção de densidade é seguida da projeção nos colliders.
+            for (let it = 0; it < this.solverIters; it++) {
+                run(pass, boundary, 'PBFFlow.boundary');
+                run(pass, densityLambda, 'PBFFlow.density_lambda');
+                run(pass, positionCorrect, 'PBFFlow.position_correct');
+                run(pass, applyPosition, 'PBFFlow.apply_position');
+                run(pass, collision, 'PBFFlow.collision');
+            }
+            run(pass, velocityUpdate, 'PBFFlow.velocity_update');
+            run(pass, vorticity, 'PBFFlow.vorticity');
+            run(pass, xsph, 'PBFFlow.xsph');
+            run(pass, applyVelocity, 'PBFFlow.apply_velocity');
         });
-        for (let i = 0; i < this.iterations; i++) {
-            const offset = [this.params.offset(i)];
-            // A vizinhança acompanha cada iteração (as posições mudam entre elas).
-            this.neighborSearch.record(frame, count, (pass) => {
-                run(pass, predict, offset, 'PBFFlow.predict');
-                // Colisão dentro do laço do solver: cada projeção de densidade é seguida da projeção nos colliders.
-                for (let it = 0; it < this.solverIters; it++) {
-                    run(pass, boundary, offset, 'PBFFlow.boundary');
-                    run(pass, densityLambda, offset, 'PBFFlow.density_lambda');
-                    run(pass, positionCorrect, offset, 'PBFFlow.position_correct');
-                    run(pass, applyPosition, offset, 'PBFFlow.apply_position');
-                    run(pass, collision, offset, 'PBFFlow.collision');
-                }
-                run(pass, velocityUpdate, offset, 'PBFFlow.velocity_update');
-                run(pass, vorticity, offset, 'PBFFlow.vorticity');
-                run(pass, xsph, offset, 'PBFFlow.xsph');
-                run(pass, applyVelocity, offset, 'PBFFlow.apply_velocity');
-            });
-        }
     }
 
     /** Libera os kernels da busca de vizinhança (os buffers são do `PBFWork` e saem da cena com ele). */

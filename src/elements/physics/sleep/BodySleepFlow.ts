@@ -32,12 +32,18 @@ import { FEMSchema } from '../bodies/schemas/FEMSchema';
 import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
 import { BodySleepParamsSchema, bodySleep, bodySleepSlots, sleepMark } from './shaders';
+import { LCPSchema } from '../bodies/schemas/LCPSchema';
+import { RigidBody } from '../bodies/RigidBody';
 
-/** Os pools de partículas que o sono olha, pelo slot de cada um: os dos corpos moles (o fluido não dorme, T047). */
+/**
+ * Os pools que o sono olha, pelo slot de cada um: os dos corpos moles (o fluido não dorme, T047) e o dos corpos rígidos
+ * (o mesmo limiar e a mesma marca; a ilha do solver junta o sono dos corpos que se tocam).
+ */
 const POOLS = Object.freeze({
     xpbd: XPBDSoftSchema,
     fem: FEMSchema,
     mpm: MPMSoftSchema,
+    rigid: LCPSchema,
 } as const);
 type PoolName = keyof typeof POOLS;
 const POOL_NAMES = Object.keys(POOLS) as PoolName[];
@@ -50,6 +56,7 @@ interface BodySleepSlots extends SlotMap {
     readonly xpbd: PoolSlot<true>;
     readonly fem: PoolSlot<true>;
     readonly mpm: PoolSlot<true>;
+    readonly rigid: PoolSlot<true>;
     /** O estado do sono (o canal do pool `BodySleep`). */
     readonly sleep: ChannelSlot<false>;
     readonly work: WorkSlot;
@@ -80,8 +87,8 @@ const MARK: Readonly<Record<PoolName, PipelineDescriptor>> = Object.freeze(
             name,
             compute(
                 `body_sleep_mark_${name}`,
-                sleepMark(POOLS[name], name),
-                'body_sleep_mark_main',
+                sleepMark(POOLS[name], name, name === 'rigid'),
+                name === 'rigid' ? 'body_sleep_mark_rigid_main' : 'body_sleep_mark_main',
             ),
         ]),
     ) as Record<PoolName, PipelineDescriptor>,
@@ -93,7 +100,7 @@ const RECORDS_REGION = 0;
 const FORCE_FIELDS = [GravityField, WindField, VortexField, DragField, BuoyancyField] as const;
 
 /**
- * BodySleepFlow — o sono dos corpos de partículas (spec 045, T047; R6). Na fase `physics`, depois dos solvers: limpa a
+ * BodySleepFlow — o sono dos corpos de partículas e dos rígidos (spec 045, T047; R6). Na fase `physics`, depois dos solvers: limpa a
  * marca de movimento de cada registro de corpo, marca os corpos com alguma partícula acima da velocidade de sono (uma
  * passada por pool presente) e decide por registro, na fatia atual do canal `BodySleep` a partir da anterior: o tempo
  * parado cresce, passado o tempo de sono o corpo dorme; o pedido novo do autor (`BodyRecord.sleep_request`) acorda ou
@@ -108,6 +115,7 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
         xpbd: slot.pool(XPBDSoftSchema.name, { optional: true }),
         fem: slot.pool(FEMSchema.name, { optional: true }),
         mpm: slot.pool(MPMSoftSchema.name, { optional: true }),
+        rigid: slot.pool(LCPSchema.name, { optional: true }),
         ...bodySleepSlots,
         work: slot.work(() => this.work),
     };
@@ -121,8 +129,8 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
     /** Registros que a marca de movimento comporta (potência de dois). */
     private capacity = 0;
     private steps = 0;
-    /** Os corpos de partículas da cena, pelos eventos de entrada e saída (o acordar por força e por edição). */
-    private readonly bodies = new Set<ParticleBody>();
+    /** Os corpos da cena que dormem, pelos eventos de entrada e saída (o acordar por força e por edição). */
+    private readonly bodies = new Set<ParticleBody | RigidBody>();
     /** As marcas de pool na ordem da gravação, com a região de cada uma (montadas no evento). */
     private markList: { name: PoolName; id: string; region: number }[] = [];
     /** As contagens dos últimos parâmetros escritos. */
@@ -131,6 +139,7 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
         xpbd: undefined,
         fem: undefined,
         mpm: undefined,
+        rigid: undefined,
     };
     private paramsDirty = true;
     /** O offset da região das passadas por registro. */
@@ -144,7 +153,7 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
         const resources = ctx.resources;
         const fields = new Set(FORCE_FIELDS.map((f) => f.schema.name));
         const bodies = this.bodies;
-        const wake = (touched: (b: ParticleBody) => boolean): void => {
+        const wake = (touched: (b: ParticleBody | RigidBody) => boolean): void => {
             for (const b of bodies) if (touched(b)) b.wake();
         };
         const inRanges = (
@@ -172,9 +181,11 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
                 if (e.payload.resource instanceof ForceField) wake(() => true);
             }),
             ctx.events.on('resourcesChanged', (e) => {
-                // Os corpos de partículas da cena (quem o acordar alcança).
-                for (const r of e.added) if (r instanceof ParticleBody) bodies.add(r);
-                for (const r of e.removed) if (r instanceof ParticleBody) bodies.delete(r);
+                // Os corpos da cena (quem o acordar alcança).
+                for (const r of e.added)
+                    if (r instanceof ParticleBody || r instanceof RigidBody) bodies.add(r);
+                for (const r of e.removed)
+                    if (r instanceof ParticleBody || r instanceof RigidBody) bodies.delete(r);
                 if ([...e.added, ...e.removed].some((r) => r instanceof ForceField))
                     wake(() => true);
             }),
@@ -295,6 +306,7 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
             || s.xpbd?.count !== counts.xpbd
             || s.fem?.count !== counts.fem
             || s.mpm?.count !== counts.mpm
+            || s.rigid?.count !== counts.rigid
         )
             this.paramsDirty = true;
         if (this.paramsDirty) this.writeParams(c);
@@ -310,6 +322,7 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
             xpbd: s.xpbd?.count,
             fem: s.fem?.count,
             mpm: s.mpm?.count,
+            rigid: s.rigid?.count,
         };
         this.ensureCapacity(records);
         const region = (particles: number) => ({ records, particles, _pad0: 0, _pad1: 0 });

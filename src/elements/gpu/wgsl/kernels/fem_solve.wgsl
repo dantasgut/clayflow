@@ -6,7 +6,7 @@
 // Os tetraedros de um corpo vêm ordenados por cor (os da mesma cor não compartilham nó) e cada corpo é resolvido por um
 // grupo de trabalho (um grupo por registro `FEMBody`): as invocações dividem os elementos da cor corrente e uma barreira
 // separa as cores (Gauss-Seidel por cor) — um despacho por substep, uma passada por substep (λ parte de zero).
-// Requer: fem_params, nodes, live, fem_elements, fem_bodies, pool_live, step_clock.
+// Requer: fem_params, nodes, live, fem_elements, fem_bodies, pool_live, step_clock, body_sleeping.
 
 /** Invocações do grupo de um corpo (o máximo portátil por grupo): mais invocações dividem cada cor. */
 const FEM_BODY_THREADS: u32 = 256u;
@@ -109,8 +109,11 @@ fn fem_solve_main(
     let body = (gid3.x + gid3.y * nwg.x * 256u) / FEM_BODY_THREADS;
     if (lid == 0u) {
         let b = fem_bodies[min(body, arrayLength(&fem_bodies) - 1u)];
+        // O corpo que dorme (spec 045, T047) não é resolvido: o registro dele pelo primeiro nó do primeiro elemento.
+        let head = fem_elements[min(b.first_element, arrayLength(&fem_elements) - 1u)].i0;
         let solving = body < arrayLength(&fem_bodies) && pool_live(fem_body_live[body >> 5u], body)
-            && b.element_count > 0u && dt2 > 0.0;
+            && b.element_count > 0u && dt2 > 0.0
+            && !body_sleeping(u32(nodes[min(head, arrayLength(&nodes) - 1u)].block.w));
         fem_body_first = b.first_element;
         fem_body_elements = select(0u, b.element_count, solving);
         fem_body_colors = select(0u, min(b.colors, FEM_COLOR_LIMIT), solving);

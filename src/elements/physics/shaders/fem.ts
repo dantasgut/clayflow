@@ -6,6 +6,7 @@ import femSolveSource from '../../gpu/wgsl/kernels/fem_solve.wgsl?raw';
 import { FEMBodySchema, FEMElementSchema } from '../../physics/bodies/schemas/FEMElementSchema';
 import { XPBDSoftSchema } from '../../physics/bodies/schemas/XPBDSoftSchema';
 import { FEMSimParamsSchema } from '../../physics/schemas/simParams';
+import { bodySleeping } from '../sleep/shaders';
 
 // Kernels do FEM: o solve elástico dos tetraedros (P1) e a velocidade. A predição e a colisão são as fases comuns dos
 // corpos resolvidos por posição (`positionStep.ts`, spec 045).
@@ -86,5 +87,6 @@ export const femSolve = wgslModule({
         R.elementLive,
         R.femBodies,
         R.femBodyLive,
+        bodySleeping,
     ],
 });

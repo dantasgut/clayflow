@@ -133,3 +133,71 @@ export function positionDampingFactor(c: number, dtSub: number): number {
 export function substepEnergyRatio(factor: number, substeps: number, steps: number): number {
     return factor ** (-2 * substeps * steps);
 }
+
+/** A integral elíptica completa de primeira espécie K(k), pela média aritmético-geométrica (precisão de máquina). */
+export function ellipticK(k: number): number {
+    let a = 1;
+    let b = Math.sqrt(1 - k * k);
+    // A média converge quadraticamente: 8 iterações bastam para k < 0,9999.
+    for (let i = 0; i < 32 && Math.abs(a - b) > 1e-15 * a; i++)
+        [a, b] = [(a + b) / 2, Math.sqrt(a * b)];
+    return Math.PI / (2 * a);
+}
+
+/**
+ * O período exato do pêndulo físico (spec 045, T051): um corpo de massa `m` com momento de inércia `inertia` em volta
+ * do pivô, centro de massa a `length` dele, solto parado do ângulo `theta0` (rad) na gravidade `g`:
+ * T = 4·√(I/(m·g·L))·K(sin(θ₀/2)). Sem dissipação, a energia E = m·g·L·(1 − cos θ₀) fica constante.
+ */
+export function pendulumPeriod(
+    inertia: number,
+    m: number,
+    length: number,
+    g: number,
+    theta0: number,
+): number {
+    return 4 * Math.sqrt(inertia / (m * g * length)) * ellipticK(Math.sin(theta0 / 2));
+}
+
+/**
+ * A energia mecânica no tempo `t` do oscilador amortecido m·x″ + c·x′ + k·x = 0 (spec 045, T051), solto parado de
+ * `x0`: ½·m·x′² + ½·k·x², em forma fechada nos três regimes (sub, crítico e superamortecido). A taxa declarada é `c`
+ * (N·s/m); sem ela (c = 0), E = ½·k·x0² sempre.
+ */
+export function oscillatorEnergy(m: number, k: number, c: number, x0: number, t: number): number {
+    const w0 = Math.sqrt(k / m);
+    const zeta = c / (2 * Math.sqrt(k * m));
+    const decay = zeta * w0;
+    let x: number;
+    let v: number;
+    if (zeta < 1) {
+        const wd = w0 * Math.sqrt(1 - zeta * zeta);
+        const b = (decay * x0) / wd;
+        const e = Math.exp(-decay * t);
+        x = e * (x0 * Math.cos(wd * t) + b * Math.sin(wd * t));
+        v = e * (-x0 * wd * Math.sin(wd * t) + b * wd * Math.cos(wd * t)) - decay * x;
+    } else if (zeta === 1) {
+        const e = Math.exp(-w0 * t);
+        x = x0 * (1 + w0 * t) * e;
+        v = -x0 * w0 * w0 * t * e;
+    } else {
+        const s = w0 * Math.sqrt(zeta * zeta - 1);
+        const r1 = -decay + s;
+        const r2 = -decay - s;
+        const a1 = (-r2 * x0) / (r1 - r2);
+        const a2 = (r1 * x0) / (r1 - r2);
+        x = a1 * Math.exp(r1 * t) + a2 * Math.exp(r2 * t);
+        v = a1 * r1 * Math.exp(r1 * t) + a2 * r2 * Math.exp(r2 * t);
+    }
+    return 0.5 * m * v * v + 0.5 * k * x * x;
+}
+
+/**
+ * A razão da energia de um oscilador sem amortecimento depois de `steps` passos de Euler implícito de duração `h`
+ * (spec 045, T051): (1 + ω²·h²)^−passos, exata em cada passo (no plano (ω·x, v) o passo é uma rotação de atan(ω·h)
+ * encolhida por 1/√(1 + ω²·h²)). É a dissipação do próprio método nos solvers por posição (o XPBD com o multiplicador
+ * acumulado resolve o passo implícito): o limiar do solver para o corpo elástico sem amortecimento declarado.
+ */
+export function implicitEulerEnergyRatio(omega: number, h: number, steps: number): number {
+    return (1 + omega * omega * h * h) ** -steps;
+}

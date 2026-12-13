@@ -33,6 +33,13 @@ fn soft_self_w(i: u32) -> f32 {
     return particles[i].pos.w;
 }
 
+// A partícula não anda no subpasso: a predição é a posição, exatamente — a do corpo que dorme (a predição comum a deixa
+// assim; spec 045, T047) ou a fixa. A acordada sempre anda (a gravidade da predição). O par de duas paradas não tem o
+// que corrigir: pulado antes da conta (spec 045, T053; sem a ligação do canal do sono, que passaria do teto do estágio).
+fn soft_self_still(i: u32) -> bool {
+    return all(particles[i].pred.xyz == particles[i].pos.xyz);
+}
+
 // O atrito do par (estático, dinâmico) dos materiais das partículas `i` e `j`: a média geométrica (como no sólido).
 fn soft_self_mu(i: u32, j: u32) -> vec2f {
     let a = material_of(body_of(particles[i].block));
@@ -131,6 +138,7 @@ fn soft_self_vertex_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(nu
     let p = particles[i].pred.xyz;
     let p0 = particles[i].pos.xyz;
     let wi = soft_self_w(i);
+    let still = all(p == p0);
     let home = sh_cell(p, soft_self.cell);
     for (var z = -1; z <= 1; z++) {
         for (var y = -1; y <= 1; y++) {
@@ -145,6 +153,7 @@ fn soft_self_vertex_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(nu
                     if (item.w < 0.0 || any(sh_cell(item.xyz, soft_self.cell) != cell)) { continue; }
                     let t = soft_self_face(f);
                     if (t.x == i || t.y == i || t.z == i) { continue; }
+                    if (still && soft_self_still(t.x) && soft_self_still(t.y) && soft_self_still(t.z)) { continue; }
                     let a = particles[t.x].pred.xyz;
                     let b = particles[t.y].pred.xyz;
                     let c = particles[t.z].pred.xyz;
@@ -228,6 +237,7 @@ fn soft_self_edge_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     if (item.w < 0.0) { return; }
     let thickness = soft_self.thickness;
     let tf = soft_self_face(f);
+    let still = soft_self_still(tf.x) && soft_self_still(tf.y) && soft_self_still(tf.z);
     let home = sh_cell(item.xyz, soft_self.cell);
     for (var z = -1; z <= 1; z++) {
         for (var y = -1; y <= 1; y++) {
@@ -242,6 +252,7 @@ fn soft_self_edge_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
                     let other = soft_face_items[g];
                     if (other.w < 0.0 || any(sh_cell(other.xyz, soft_self.cell) != cell)) { continue; }
                     let tg = soft_self_face(g);
+                    if (still && soft_self_still(tg.x) && soft_self_still(tg.y) && soft_self_still(tg.z)) { continue; }
                     for (var ea = 0u; ea < 3u; ea++) {
                         let i0 = tf[ea];
                         let i1 = tf[(ea + 1u) % 3u];

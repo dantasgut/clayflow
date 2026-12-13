@@ -27,6 +27,8 @@ export interface DistanceConstraintData {
      * `XPBD_SERIAL_COLOR`, uma a uma.
      */
     color: number;
+    /** O multiplicador acumulado no substep (escrito pela GPU; 0 na criação). */
+    lambda: number;
 }
 
 /**
@@ -55,13 +57,18 @@ export interface DistanceConstraintValues {
  * em `SoftBody({ edges })`.
  */
 export class DistanceConstraint extends Constraint<DistanceConstraintData> {
-    /** StructSchema do DistanceConstraint (20 bytes: i/j/rest_length/compliance/color). */
+    /** StructSchema do DistanceConstraint (24 bytes: i/j/rest_length/compliance/color/lambda). */
     static readonly schema = new StructSchema('DistanceConstraint', {
         i: FieldType.u32,
         j: FieldType.u32,
         rest_length: FieldType.f32,
         compliance: FieldType.f32,
         color: FieldType.u32,
+        /**
+         * O multiplicador acumulado nas iterações do substep (XPBD; spec 045, T051): zerado no começo de cada substep
+         * pelo solver. Com ele, a complacência declarada vale com qualquer número de iterações.
+         */
+        lambda: FieldType.f32,
     });
 
     constructor(values: DistanceConstraintValues) {
@@ -79,6 +86,7 @@ export class DistanceConstraint extends Constraint<DistanceConstraintData> {
             compliance: values.compliance ?? 0,
             // A avulsa pode ligar partículas de qualquer cor: uma a uma.
             color: XPBD_SERIAL_COLOR,
+            lambda: 0,
         };
     }
 

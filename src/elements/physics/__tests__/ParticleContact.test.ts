@@ -15,6 +15,7 @@ import {
     PARTICLE_CONTACT_KINDS,
     ParticleContactKindSchema,
     ParticleContactRangesSchema,
+    ParticleContactRoundSchema,
 } from '../coupling/shaders';
 import { ParticleContactFlow } from '../coupling/ParticleContactFlow';
 import kernel from '../../gpu/wgsl/kernels/particle_contact.wgsl?raw';
@@ -77,7 +78,14 @@ describe('o contato entre partículas de solvers diferentes (P7)', () => {
             'total',
             'table_mask',
             'cell_size',
-            'rounds',
+            '_pad',
+        ]);
+        // A rodada (spec 045, T051b): quantas no quadro e se os solvers avançam entre elas, uma região por número.
+        expect([...ParticleContactRoundSchema.fields.keys()]).toEqual([
+            'slots',
+            'interleaved',
+            '_pad0',
+            '_pad1',
         ]);
         expect(/const CONTACT_KINDS: u32 = (\d+)u;/.exec(kernel)![1]).toBe(
             String(PARTICLE_CONTACT_KINDS),

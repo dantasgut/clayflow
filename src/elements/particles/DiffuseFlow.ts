@@ -128,10 +128,12 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     override readonly uses: readonly FrameAccess[] = [
         use.pool(SurfaceCollider.cellSchema.name),
         use.resource(DiffuseParticles, 'particles', { access: 'readWrite', scope: 'entities' }),
-        // As partículas do fluido de origem como o solver as deixa, antes de o campo devolver os pingos.,
-        use.pool(SPHSchema.name, { after: ['SPHFlow'] }),
-        use.pool(PBFSchema.name, { after: ['PBFFlow'] }),
-        use.pool(MPMFluidSchema.name, { after: ['MPMFlow'] }),
+        // As partículas do fluido de origem como o solver e o contato entre solvers as deixam, antes de o campo devolver
+        // os pingos. Depois do contato: o grupo de subpassos dos solvers (spec 045, T051b) grava inteiro, sem estágio do
+        // meio que leia um pool antes de um membro escrevê-lo.
+        use.pool(SPHSchema.name, { after: ['SPHFlow', 'ParticleContactFlow'] }),
+        use.pool(PBFSchema.name, { after: ['PBFFlow', 'ParticleContactFlow'] }),
+        use.pool(MPMFluidSchema.name, { after: ['MPMFlow', 'ParticleContactFlow'] }),
     ];
     readonly slots: DiffuseSlots;
     protected readonly initialState = 'idle' as const;

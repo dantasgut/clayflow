@@ -58,8 +58,23 @@ export const ParticleContactRangesSchema = new StructSchema(
         table_mask: FieldType.u32,
         /** O lado da célula da grade (m): o dobro do maior raio de contato. */
         cell_size: FieldType.f32,
-        /** Rodadas do contato no quadro. */
-        rounds: FieldType.u32,
+        _pad: FieldType.u32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/**
+ * A rodada do contato (spec 045, T051b), uma região por número de rodadas do quadro (offset dinâmico): `slots` rodadas
+ * no quadro; `interleaved` 1 quando os solvers avançam entre elas (o grupo de subpassos) — cada rodada vê o movimento de
+ * um subpasso —, 0 quando as rodadas rodam depois dos solvers, sobre as mesmas posições.
+ */
+export const ParticleContactRoundSchema = new StructSchema(
+    'ParticleContactRound',
+    {
+        slots: FieldType.u32,
+        interleaved: FieldType.u32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
@@ -107,6 +122,14 @@ export const particleContactResources = Object.freeze({
         frequency: 'stage',
         provider: 'private',
     }),
+    /** A rodada: quantas no quadro e se os solvers avançam entre elas (uma região por número de rodadas). */
+    round: wgslResource({
+        name: 'contact_round',
+        binding: { uniform: true },
+        type: { schema: ParticleContactRoundSchema },
+        frequency: 'draw',
+        provider: 'private',
+    }),
     /** A lista comum: o centro e o raio (negativo: fora do contato). */
     proxies: priv('contact_proxies', 'read_write', vec4s),
     /** A velocidade e o inverso da massa de cada partícula da lista. */
@@ -136,6 +159,7 @@ export const particleContact = wgslModule({
         R.live,
         R.kind,
         R.ranges,
+        R.round,
         R.proxies,
         R.state,
         R.deltas,
@@ -144,5 +168,10 @@ export const particleContact = wgslModule({
         R.cellItems,
         fluidMaterialRows,
     ],
-    structs: [ParticleContactKindSchema, ParticleContactRangesSchema, FluidMaterialRowSchema],
+    structs: [
+        ParticleContactKindSchema,
+        ParticleContactRangesSchema,
+        ParticleContactRoundSchema,
+        FluidMaterialRowSchema,
+    ],
 });

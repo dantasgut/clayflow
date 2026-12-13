@@ -51,6 +51,7 @@ import {
     EnergyMeter,
     FluidBody,
     GravityField,
+    MechanicalMaterial,
     ParticlePhysics,
     SoftBody,
 } from 'clayflow/web';
@@ -58,6 +59,7 @@ import type { AnyBufferSpec, GpuFrameTimedPayload, StagingBufferSpec } from 'cla
 import {
     det3,
     edgeElasticEnergy,
+    implicitEulerEnergyRatio,
     neoHookeanEnergy,
     particleEnergy,
     substepEnergyRatio,
@@ -70,7 +72,8 @@ import {
     SPHSchema,
     XPBDSoftSchema,
 } from '../elements/physics/bodies/schemas';
-import { block, ground, SPACING } from './support/particleScenes';
+import { block, ground, SPACING, tank, TANK } from './support/particleScenes';
+import { DistanceConstraint } from '../elements/physics/constraints/DistanceConstraint';
 
 type Vec3 = [number, number, number];
 
@@ -90,7 +93,8 @@ const HISTORY = 8;
 const NODE_F32 = XPBDSoftSchema.stride / 4;
 const MPM_F32 = MPMSoftSchema.stride / 4;
 const RANGE_U32 = 8;
-const EDGE_U32 = 5;
+/** As palavras de uma aresta no pool (com o multiplicador acumulado do XPBD, spec 045 T051). */
+const EDGE_U32 = DistanceConstraint.schema.stride / 4;
 const ENERGY_F32 = 8;
 const ALGORITHM = { XPBD: 1, FEM: 2, MPM: 3 } as const;
 
@@ -754,6 +758,150 @@ async function caseFluids(): Promise<void> {
     }
 }
 
+/** A energia da mola contra a referência do passo implícito: 0,5 % (medido 0,036 %; as somas em f32). */
+const ELASTIC_REFERENCE_TOL = 0.005;
+/** O ganho de energia do cubo elástico sobre o primeiro quadro: 1e-4 (o ruído das somas em f32; medido 0). */
+const ELASTIC_GAIN_TOL = 1e-4;
+/** O ganho de energia do fluido parado em 5 s, em fração da energia dele: 10 ppm (medido 0). */
+const REST_GAIN_TOL = 1e-5;
+
+/**
+ * elastico (spec 045, T051), sem gravidade e com material sem amortecimento:
+ *  - uma mola entre duas partículas de 10 g, esticada 2 cm e solta (ω = 10 rad/s): a energia (cinética + elástica)
+ *    depois de 2 s contra a referência analítica do método — o XPBD resolve o passo implícito, que perde
+ *    (1 + ω²·h²)^−passos (`implicitEulerEnergyRatio`; h = 1/480 s, 8 substeps por passo);
+ *  - um cubo de 4 × 4 × 4 partículas (as arestas da grade e as diagonais de cada célula), com as arestas 15 % mais
+ *    curtas em repouso: a energia nunca passa da do primeiro quadro (o método só dissipa).
+ */
+async function caseElastic(): Promise<void> {
+    const app = await open();
+    app.world.insert(new EnergyMeter());
+    // Sem gravidade (o padrão dos solvers, sem campo na cena, é −9,81 m/s²).
+    app.world.insert(new GravityField({ acceleration: [0, 0, 0, 0] }));
+    const still = new MechanicalMaterial({ linearDamping: 0, angularDamping: 0 });
+    app.world.insert(still);
+    // A mola: ω² = k·(1/m + 1/m), k = 1/α.
+    const m = 0.01;
+    const omega = 10;
+    const alpha = 1 / ((omega * omega) / (2 / m));
+    const spring = new SoftBody({
+        algorithm: 'XPBD',
+        position: [0, 1, 0, 0.12, 1, 0],
+        mass: m,
+        material: still,
+        edges: { a: [0], b: [1], restLength: [0.1], compliance: alpha },
+    });
+    // O cubo.
+    const n = 4;
+    const g = 0.05;
+    const position: number[] = [];
+    for (let z = 0; z < n; z++)
+        for (let y = 0; y < n; y++)
+            for (let x = 0; x < n; x++) position.push(2 + x * g, 1 + y * g, z * g);
+    const a: number[] = [];
+    const b: number[] = [];
+    const rest: number[] = [];
+    const idx = (x: number, y: number, z: number): number => x + n * (y + n * z);
+    for (let z = 0; z < n; z++)
+        for (let y = 0; y < n; y++)
+            for (let x = 0; x < n; x++)
+                for (const [dx, dy, dz] of [
+                    [1, 0, 0],
+                    [0, 1, 0],
+                    [0, 0, 1],
+                    [1, 1, 0],
+                    [1, 0, 1],
+                    [0, 1, 1],
+                    [1, 1, 1],
+                ] as const) {
+                    if (x + dx >= n || y + dy >= n || z + dz >= n) continue;
+                    a.push(idx(x, y, z));
+                    b.push(idx(x + dx, y + dy, z + dz));
+                    rest.push(0.85 * g * Math.hypot(dx, dy, dz));
+                }
+    const cube = new SoftBody({
+        algorithm: 'XPBD',
+        position,
+        mass: 0.01,
+        material: still,
+        edges: { a, b, restLength: rest, compliance: 1e-3 },
+    });
+    app.world.insert(spring);
+    app.world.insert(cube);
+    await app.whenReady();
+    const total = async (body: SoftBody): Promise<number> => {
+        const e = (await app.resources.read(body, 'energy')) as Record<string, number>;
+        return e.kinetic! + e.elastic!;
+    };
+    app.step(DT);
+    const spring0 = await total(spring);
+    const cube0 = await total(cube);
+    let cubeHigh = cube0;
+    for (let k = 0; k < 12; k++) {
+        app.step(DT, 10);
+        cubeHigh = Math.max(cubeHigh, await total(cube));
+    }
+    const ratio = (await total(spring)) / spring0;
+    const cubeEnd = await total(cube);
+    // 120 passos de 8 substeps depois do primeiro quadro medido.
+    const h = DT / 8;
+    const expected = implicitEulerEnergyRatio(omega, h, 120 * 8);
+    log(
+        `elastico: a mola em 2 s guardou ${(ratio * 100).toFixed(3)} % da energia (o passo implícito: ${(expected * 100).toFixed(3)} %, ${((ratio / expected - 1) * 100).toFixed(3)} %); o cubo: no máximo ${(((cubeHigh - cube0) / cube0) * 100).toFixed(4)} % acima do primeiro quadro, ${((cubeEnd / cube0) * 100).toFixed(2)} % no fim`,
+    );
+    check(
+        Math.abs(ratio / expected - 1) <= ELASTIC_REFERENCE_TOL,
+        'elastico: a mola fora da referência',
+    );
+    check(cubeHigh - cube0 <= ELASTIC_GAIN_TOL * cube0, 'elastico: o cubo ganhou energia');
+    app.dispose();
+}
+
+/**
+ * repouso (spec 045, T051): um bloco de PBF assentado no tanque (2 s), medido por 5 s: o fluido parado não ganha energia
+ * — a soma (cinética + potencial + de pressão) não passa da do começo da janela além do limiar, e a cinética fica perto
+ * de zero.
+ */
+async function caseRest(): Promise<void> {
+    const app = await open();
+    app.world.insert(new EnergyMeter());
+    app.world.insert(new ParticlePhysics({ particleSpacing: SPACING }));
+    tank(app);
+    const side = Math.floor((2 * TANK) / SPACING) - 2;
+    const position: number[] = [];
+    for (let y = 0; y < 6; y++)
+        for (let z = 0; z < side; z++)
+            for (let x = 0; x < side; x++)
+                position.push(
+                    -TANK + (x + 1.5) * SPACING,
+                    (y + 0.5) * SPACING,
+                    -TANK + (z + 1.5) * SPACING,
+                );
+    const body = new FluidBody({ algorithm: 'PBF', position });
+    app.world.insert(body);
+    await app.whenReady();
+    app.step(DT, 120);
+    const read = async (): Promise<{ total: number; kinetic: number }> => {
+        const e = (await app.resources.read(body, 'energy')) as Record<string, number>;
+        return { total: e.kinetic! + e.potential! + e.elastic!, kinetic: e.kinetic! };
+    };
+    const start = await read();
+    let high = start.total;
+    let kinetic = start.kinetic;
+    for (let k = 0; k < 30; k++) {
+        app.step(DT, 10);
+        const e = await read();
+        high = Math.max(high, e.total);
+        kinetic = Math.max(kinetic, e.kinetic);
+    }
+    const scale = Math.abs(start.total);
+    log(
+        `repouso: ${position.length / 3} partículas, 5 s — a energia ${start.total.toPrecision(6)} J no começo, a maior ${high.toPrecision(6)} J (${(((high - start.total) / scale) * 1e6).toFixed(2)} ppm); a cinética no máximo ${kinetic.toExponential(3)} J`,
+    );
+    check((high - start.total) / scale <= REST_GAIN_TOL, 'repouso: o fluido parado ganhou energia');
+    app.dispose();
+}
+
 async function caseDamping(
     name: string,
     algorithm: 'XPBD' | 'FEM',
@@ -989,6 +1137,8 @@ async function main(): Promise<void> {
         mixed: caseMixed,
         clamp: caseClamp,
         fluids: caseFluids,
+        elastico: caseElastic,
+        repouso: caseRest,
         'xpbd-damping': () =>
             caseDamping(
                 'xpbd-damping',

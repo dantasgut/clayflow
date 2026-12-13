@@ -413,3 +413,34 @@ contato (T096); (3) a gravidade tem objetos próprios (chega como recurso pronto
 envio do pool): o estágio escuta os dois.
 
 **Falta da fase D**: T047 (o fluido e o rígido na mesma marca), T049–T056.
+
+## 2026-12-13 — Fase D fechada (T049–T056)
+
+**T049, T050** (integradas no develop pelo #66; o conserto dos testes pelo #67): o corpo cinemático movido à mão e o
+estático fora de todas as fases; a remoção sem salto nos outros.
+
+**T051**: o XPBD acumula o multiplicador nas iterações do substep (Macklin et al. 2016) — antes, 4 iterações davam à
+mola ~1000× a rigidez declarada. Referências do pêndulo (período a 0,008 % do exato em 10 s) e do oscilador (a mola a
+0,036 % do passo implícito). O contato entre solvers ganhou lado, e a correção de posição deixou de virar velocidade (o
+pano pulava sob o fluido). O `coupling` fluid-cloth passou a medir energia, queda livre e cedência (no develop ele
+passava porque todo o fluido caía fora da janela conferida); o pano não declara permeabilidade (C21).
+
+**T051b**: os solvers de partículas avançam juntos, subpasso a subpasso, com o contato entre eles no começo de cada
+rodada (`src/scene/flows/Substeps.ts`; intercalados só onde nenhum estágio do meio escreve o que um membro posterior
+lê). O pano segura 97 % do fluido e, assentado, estica 1,117× contra 1,097× do mesmo pano com a mesma carga nos nós; o
+pico do impacto caiu de 4,00× para 1,38×. Custo: +0,14 ms por quadro na cena (0,84 % do quadro de 60 Hz).
+
+**T047 (o rígido), T052, T053**: o corpo rígido tem registro, `wake()`/`sleep()` e a fatia do canal `BodySleep`; a ilha
+do solver decide a cada passo (a trajetória não depende da taxa de quadros), com o limiar e o tempo dos corpos de
+partículas, e o estágio do sono copia o estado para o canal. A pilha de 10 caixas por 60 s: a energia da série sobe no
+máximo 0,0154 %, a de baixo entra 0,17 mm no chão. Um corpo de cada tipo dorme e acorda pela força e pela edição do
+material; com muitos corpos, o XPBD custa 55 a 80 % menos dormindo; FEM, MPM e rígido caem 4 a 11 %, dentro do ruído da
+frequência da GPU deste Mac.
+
+**Achados e consertos**: o solve elástico do FEM não tinha a porta do sono; o autocontato pula o par de dois lados
+parados; as partículas secundárias passaram a ler o fluido depois do contato; a medida por passe passa de 128 passes
+com o grupo de subpassos. Registrados: a edição do material não chega ao rígido (C22); o corpo por posição rígido, leve
+e com quique pousado vibra (C23).
+
+**Fica aberto da fase D**: a T047 só no fluido — ele dorme com o acordar pelo contato (T096, fase H).
+

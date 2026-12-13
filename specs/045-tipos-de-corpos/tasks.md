@@ -268,9 +268,11 @@ um corpo dormindo sem custo de simulação.
       dormindo não roda as fases do solver (pelo caminho escolhido na T046); adotado por `SPHFlow.ts`, `PBFFlow.ts`,
       `MPMFlow.ts`, `XPBDFlow.ts` e `FEMFlow.ts`; o sono do rígido (`rb_predict.wgsl`, `rb_lcp_commit.wgsl`) passa a
       usar o mesmo limiar e a mesma marca — feito para o corpo mole: o canal `BodySleep`, o estágio `BodySleepFlow` e a
-      porta no XPBD, no FEM e no MPM sólido (predição, restrições, contato, velocidade; G2P). **Falta**: o fluido dormir
-      (a porta já está no SPH, no PBF e no MPM fluido; entra com o acordar pelo contato, T096) e o rígido na mesma marca
-      (o sono por ilha da 046 segue, com o mesmo limiar; o temporizador dele no registro ainda fora do canal)
+      porta no XPBD, no FEM e no MPM sólido (predição, restrições, contato, velocidade; G2P). O rígido na mesma marca
+      (2026-12-13): o corpo rígido tem registro, o pedido do autor (`wake()`/`sleep()`) e a fatia do canal; a ilha do
+      solver decide a cada passo — a trajetória não depende da taxa de quadros — com o limiar e o tempo dos corpos de
+      partículas e atende o pedido; o estágio do sono copia o estado para o canal (caso `dormir-rigido` no `energy`).
+      **Falta**: o fluido dormir (a porta já está no SPH, no PBF e no MPM fluido; entra com o acordar pelo contato, T096)
 - [x] T048 [US5] Acordar por força (campo novo ou mudado) e por edição do autor, por evento do Resource; `sleep()` e
       `wake()` no corpo. Acordar por contato depende da 046 fase E (ilhas) e fecha na T096 — o pedido do autor é um
       recurso à parte da CPU (`BodySleepControl`), referido pelo registro; o estágio do sono acorda pela força (campo de
@@ -290,18 +292,43 @@ um corpo dormindo sem custo de simulação.
       liberado. Achado: o slot reaproveitado de um pool produzido pela GPU guardava o estado do anterior (o corpo novo
       nascia dormindo se o removido dormia; a janela da série de energia vinha suja) — a C2 zera agora, na inserção, o
       slot reaproveitado em todas as fatias do pool sem envio da CPU
-- [ ] T051 [US3] Referências em `src/elements/physics/reference/energy.ts` (pêndulo, oscilador amortecido na taxa
+- [x] T051 [US3] Referências em `src/elements/physics/reference/energy.ts` (pêndulo, oscilador amortecido na taxa
       declarada) com testes; os casos no `src/__smokes__/energy.ts` e no `src/__smokes__/softEnergy.ts`: pêndulo 10 s
       sem dissipação dentro do limiar; corpo elástico solto; amortecimento na taxa declarada; fluido em repouso sem
-      ganhar energia
-- [ ] T052 [US3] O caso da pilha (SC-003, FR-011): 10 rígidos em repouso por 60 s sem ganhar energia e sem afundar
+      ganhar energia. Achados: o XPBD não acumulava o multiplicador nas iterações (a mola ~1000× mais rígida que a
+      declarada) — acumula agora (Macklin et al. 2016); com o pano mole como declarado, o `coupling` fluid-cloth
+      mostrou o contato entre solvers sem lado e a correção de posição virando velocidade (o pano pulava sob o
+      fluido) — o contato tem lado agora, e a correção muda só a posição; o caso passou a medir energia e queda (o pano
+      não declara permeabilidade: C21 em `PENDENCIAS.md`); o esticamento sob o fluido é a T051b
+- [x] T051b [US3] O contato entre solvers de partículas a cada subpasso: os solvers de partículas avançam juntos,
+      subpasso a subpasso, e o `ParticleContactFlow` roda entre eles (o modelo do FleX e do Vellum). Achado da T051:
+      com o contato uma vez por quadro, depois dos solvers, a tensão do pano não age enquanto o fluido o empurra — cada
+      partícula de fluido pesa 12× um nó do pano e o empurra para o lado; o pano terminava o quadro esticado até 4× e o
+      fluido o atravessava (o `coupling` fluid-cloth). Feito: o grupo de subpassos (`src/scene/flows/Substeps.ts`) — os
+      solvers gravam o começo e cada subpasso (`SubstepSolver`), o contato uma rodada (`SubstepCoupler`); o executor
+      grava o grupo intercalado na posição do primeiro membro, com o contato no começo de cada rodada (o quadro fecha
+      com as restrições dos solvers), e o `FlowRegistry` só o intercala onde nenhum estágio do meio escreve o que um
+      membro posterior lê (as partículas secundárias passaram a ler o fluido depois do contato). Medido no `coupling`:
+      o pano segura 97 % do fluido; assentado, estica 1,117× contra 1,097× do mesmo pano com a mesma carga nos nós (o
+      meio a 67,7 contra 70,5 cm); o pico do impacto caiu de 4,00× para 1,38×. Custo (`contact-cost`, o quadro inteiro
+      sem marcas por passe): 0,343 ms contra 0,204 ms com o contato depois dos solvers — +0,14 ms, 0,84 % do quadro de
+      60 Hz
+- [x] T052 [US3] O caso da pilha (SC-003, FR-011): 10 rígidos em repouso por 60 s sem ganhar energia e sem afundar
       além da folga, no `src/__smokes__/energy.ts`. **Depende da 046 fase E** (a correção de penetração fora da
-      velocidade); antes dela o caso fica escrito e medido, com o resultado registrado
-- [ ] T053 [US5] O caso `dormir` no `src/__smokes__/energy.ts`: um corpo de cada tipo em repouso dorme depois do
-      tempo de sono, o tempo de GPU do estágio cai, e ele acorda por força e por edição
-- [ ] T054 Testes de unidade do que mudou: `npm run test -- src/elements/physics`
-- [ ] T055 [GPU] Smokes dos casos que mudaram: `energy`, `softEnergy`
-- [ ] T056 Ponto de controle da fase D em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+      velocidade); antes dela o caso fica escrito e medido, com o resultado registrado. Caso `pilha`, pela série de
+      energia do motor: em 60 s a energia sobe no máximo 0,0154 % da inicial (limite 0,1 %), a caixa de baixo entra
+      0,17 mm no chão (folga 5 mm), o topo a 2 mm da altura de pé
+- [x] T053 [US5] O caso `dormir` no `src/__smokes__/energy.ts`: um corpo de cada tipo em repouso dorme depois do
+      tempo de sono, o tempo de GPU do estágio cai, e ele acorda por força e por edição. Casos `dormir-tipos` (XPBD,
+      FEM, MPM e rígido dormem; a gravidade que muda acorda todos; a edição do material acorda os de partículas — não
+      chega ao rígido, C22) e `dormir-custo` (muitos corpos de cada tipo; o XPBD cai 55 a 80 % dormindo, limiar 30 %;
+      FEM, MPM e rígido caem 4 a 11 %, dentro do ruído da frequência da GPU deste Mac, publicados). Achados e consertos:
+      o solve elástico do FEM não tinha a porta do sono (tem agora: 0,28 → 0,04 ms); o autocontato pula o par em que os
+      dois lados estão parados; a medida por passe passa de 128 passes com o grupo de subpassos (o caso pede 2 048
+      marcas). O cubo rígido, leve e com quique vibra pousado (C23)
+- [x] T054 Testes de unidade do que mudou: `npm run test -- src/elements/physics`
+- [x] T055 [GPU] Smokes dos casos que mudaram: `energy`, `softEnergy`
+- [x] T056 Ponto de controle da fase D em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
 ---
 

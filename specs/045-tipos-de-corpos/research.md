@@ -145,7 +145,10 @@ do autor (`wake()`/`sleep()`) é um recurso à parte (`BodySleepControl`), da CP
 GPU depois da inserção, e uma mudança no dado dele seria ignorada. Acorda pela força (um campo de força que entra, sai
 ou muda) e pela edição do material. Dorme só o corpo mole (`BODY_FLAG.sleeps`): o fluido toca tudo em volta, e sem
 acordar pelo contato (T096) o corpo que boia nele afundaria no fluido parado — os programas do fluido já têm a porta.
-O rígido segue com o sono por ilha da 046 (o mesmo limiar de 5 cm/s), com o temporizador no registro dele.
+O rígido (2026-12-13): registro de corpo, `wake()`/`sleep()` e a fatia do canal; a ilha da 046 decide a cada passo
+(o tempo parado no pool do corpo, com o limiar e o tempo dos corpos de partículas, e o pedido do autor), porque a
+decisão do estágio do sono, uma vez por quadro, faria a trajetória depender da taxa de quadros; o estágio copia o
+estado para o canal (`BODY_FLAG.rigid`).
 
 ### R7 — Energia para todo corpo
 
