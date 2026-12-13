@@ -318,11 +318,17 @@ um corpo dormindo sem custo de simulação.
       velocidade); antes dela o caso fica escrito e medido, com o resultado registrado. Caso `pilha`, pela série de
       energia do motor: em 60 s a energia sobe no máximo 0,0154 % da inicial (limite 0,1 %), a caixa de baixo entra
       0,17 mm no chão (folga 5 mm), o topo a 2 mm da altura de pé
-- [ ] T053 [US5] O caso `dormir` no `src/__smokes__/energy.ts`: um corpo de cada tipo em repouso dorme depois do
-      tempo de sono, o tempo de GPU do estágio cai, e ele acorda por força e por edição
-- [ ] T054 Testes de unidade do que mudou: `npm run test -- src/elements/physics`
-- [ ] T055 [GPU] Smokes dos casos que mudaram: `energy`, `softEnergy`
-- [ ] T056 Ponto de controle da fase D em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+- [x] T053 [US5] O caso `dormir` no `src/__smokes__/energy.ts`: um corpo de cada tipo em repouso dorme depois do
+      tempo de sono, o tempo de GPU do estágio cai, e ele acorda por força e por edição. Casos `dormir-tipos` (XPBD,
+      FEM, MPM e rígido dormem; a gravidade que muda acorda todos; a edição do material acorda os de partículas — não
+      chega ao rígido, C22) e `dormir-custo` (muitos corpos de cada tipo; o XPBD cai 55 a 80 % dormindo, limiar 30 %;
+      FEM, MPM e rígido caem 4 a 11 %, dentro do ruído da frequência da GPU deste Mac, publicados). Achados e consertos:
+      o solve elástico do FEM não tinha a porta do sono (tem agora: 0,28 → 0,04 ms); o autocontato pula o par em que os
+      dois lados estão parados; a medida por passe passa de 128 passes com o grupo de subpassos (o caso pede 2 048
+      marcas). O cubo rígido, leve e com quique vibra pousado (C23)
+- [x] T054 Testes de unidade do que mudou: `npm run test -- src/elements/physics`
+- [x] T055 [GPU] Smokes dos casos que mudaram: `energy`, `softEnergy`
+- [x] T056 Ponto de controle da fase D em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
 ---
 
