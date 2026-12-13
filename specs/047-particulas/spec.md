@@ -19,15 +19,15 @@ Terceira de três specs irmãs: [**045**](../045-tipos-de-corpos/spec.md) os cor
 
 ## Contexto e Problema
 
-Levantamento por leitura do código em 2026-12-11. O motor tem quatro famílias de partículas, cada uma com o seu
-registro, o seu estágio e as suas regras:
+Levantamento por leitura do código em 2026-12-11. O motor tem três famílias de sistemas de partículas, cada uma com o
+seu registro, o seu estágio e as suas regras — e os corpos moles, que guardam pontos nos mesmos pools mas não são
+sistemas de partículas (ver "Os corpos moles", abaixo):
 
-| Família                       | Registro                         | Nasce e morre        | Interage entre si | Colide          |
-| ----------------------------- | -------------------------------- | -------------------- | ----------------- | --------------- |
-| Fluidos (SPH, PBF, MPM)       | um por solver                    | só na criação        | sim (vizinhos)    | sim, com reação |
-| Corpos moles (XPBD, FEM, MPM) | um por solver                    | só na criação        | por ligações      | sim, com reação |
-| Emissor                       | próprio (posição, vida, bloco)   | anel por taxa e vida | não               | sim, sem reação |
-| Secundárias do fluido         | próprio (espuma, borrifo, bolha) | anel, pelo fluido    | não               | sim, sem reação |
+| Família                 | Registro                         | Nasce e morre        | Interage entre si | Colide          |
+| ----------------------- | -------------------------------- | -------------------- | ----------------- | --------------- |
+| Fluidos (SPH, PBF, MPM) | um por solver                    | só na criação        | sim (vizinhos)    | sim, com reação |
+| Emissor                 | próprio (posição, vida, bloco)   | anel por taxa e vida | não               | sim, sem reação |
+| Secundárias do fluido   | próprio (espuma, borrifo, bolha) | anel, pelo fluido    | não               | sim, sem reação |
 
 O que isso impede:
 
@@ -43,6 +43,17 @@ As peças de arquitetura que já existem e que esta spec reusa: os pools com fai
 anel de vida do emissor, a grade de vizinhos, os campos de força e o ponto de extensão `field`, o ponto de extensão
 `emit`, o canal temporal, os recursos de trabalho, os slots, o recorte de partículas pela vista, a posição em bloco e
 parte local (044), o volume de névoa com densidade em grade, a superfície contínua do fluido (017).
+
+### Os corpos moles
+
+Decisão do usuário (2026-12-13, ao perguntar se corpo mole é sistema de partículas): **os corpos moles ficam fora do
+molde**. Um pano, uma gelatina, uma viga são um corpo contínuo — forma de repouso, massa, elasticidade, identidade por
+toda a cena —, e os pontos que o solver guarda são a discretização dele: os nós da malha de tetraedros (FEM), os
+vértices ligados por restrições (XPBD), os pontos materiais (MPM sólido). Nenhum nasce, morre ou existe por conta
+própria. Sistema de partículas é o conjunto de elementos com vida própria — nascem de uma fonte, carregam atributos,
+interagem por regra, morrem: fluidos, efeitos, secundárias, gases, moléculas. Os corpos moles continuam como corpos
+da 045 (tipos de corpos); o que esta spec consolida e eles reusam é só a infraestrutura de pontos — os pools com
+faixas por corpo e o conjunto de vivos, a grade de vizinhos, a colisão com os sólidos.
 
 ### As nuvens
 
@@ -61,17 +72,19 @@ motor.
 ### User Story 1 - Um molde só de sistema de partículas (Priority: P1)
 
 Todo conjunto de partículas é descrito do mesmo modo: os atributos de cada partícula, como nascem, que forças sofrem,
-como interagem entre si, como colidem, quando morrem, como são desenhadas. Os fluidos, os corpos moles, o emissor e as
-secundárias de hoje passam a ser casos desse molde, com o mesmo comportamento de antes.
+como interagem entre si, como colidem, quando morrem, como são desenhadas. Os fluidos, o emissor e as secundárias de
+hoje passam a ser casos desse molde, com o mesmo comportamento de antes. Os corpos moles não (são corpos da 045); eles
+reusam a infraestrutura de pontos que o molde consolida.
 
 **Why this priority**: é a padronização pedida; tudo o mais se apoia nela.
 
-**Independent Test**: os smokes de fluidos, corpos moles, emissores e secundárias passam com as mesmas referências
-depois da troca; a grade de vizinhos, o anel de vida e o desenho existem uma vez.
+**Independent Test**: os smokes de fluidos, emissores e secundárias passam com as mesmas referências depois da troca, e
+os dos corpos moles também (a infraestrutura de pontos comum); a grade de vizinhos, o anel de vida e o desenho existem
+uma vez.
 
 **Acceptance Scenarios**:
 
-1. **Given** as quatro famílias de hoje, **When** são descritas pelo molde, **Then** a simulação e a imagem são as
+1. **Given** as três famílias de hoje, **When** são descritas pelo molde, **Then** a simulação e a imagem são as
    mesmas.
 2. **Given** um emissor, **When** ele emite num corpo de fluido, **Then** as partículas nascem como fluido e interagem
    com o resto dele (uma torneira).
@@ -217,14 +230,16 @@ caminho da névoa.
 ### Functional Requirements
 
 - **FR-001**: O motor MUST ter um molde único de sistema de partículas: atributos, nascimento, forças, interação,
-  colisão, morte, desenho. As quatro famílias de hoje MUST passar a ser casos dele, com o mesmo resultado.
+  colisão, morte, desenho. As três famílias de hoje (fluidos, emissor, secundárias) MUST passar a ser casos dele, com
+  o mesmo resultado. Os corpos moles MUST ficar fora do molde (são corpos da 045) e reusar a infraestrutura de pontos
+  que ele consolida (pools e faixas, conjunto de vivos, grade de vizinhos, colisão).
 - **FR-002**: O molde MUST ser montado com as peças que existem (pools e faixas, conjunto de vivos, anel, grade de
   vizinhos, campos, pontos de extensão, slots, recursos de trabalho, canal temporal). Nenhuma estrutura paralela
   equivalente. Cada solver continua no seu estágio; as fases idênticas são uma só, por slot.
 - **FR-003**: O autor MUST poder declarar atributos por partícula além dos do solver, lidos por forças, interações e
   desenho.
 - **FR-004**: O nascimento MUST aceitar: na criação, por taxa, em rajada, de ponto, forma, superfície de malha, volume,
-  outra partícula e evento de colisão; e MUST poder criar partículas de qualquer conjunto, inclusive fluido e corpo.
+  outra partícula e evento de colisão; e MUST poder criar partículas de qualquer sistema, inclusive de fluido.
 - **FR-005**: A morte MUST aceitar: por idade, por sair de uma região, por colisão, por condição do autor.
 - **FR-006**: Os atributos MUST poder variar com a idade e com outros atributos (curvas e funções do autor na GPU).
 - **FR-007**: O desenho MUST oferecer ponto, cartão, malha instanciada, rastro, superfície contínua (017) e volume; com
@@ -270,8 +285,8 @@ caminho da névoa.
 
 ### Measurable Outcomes
 
-- **SC-001**: Os smokes de fluidos, corpos moles, emissores e secundárias passam com as mesmas referências, ou
-  regravadas com a diferença explicada.
+- **SC-001**: Os smokes de fluidos, emissores e secundárias passam com as mesmas referências, ou regravadas com a
+  diferença explicada; os dos corpos moles também (a infraestrutura de pontos comum).
 - **SC-002**: A grade de vizinhos, o anel de vida e o desenho de partículas existem uma vez (conferido por inventário).
 - **SC-003**: 1 milhão de partículas de efeito, com colisão e desenho, dentro do quadro de 60 Hz na máquina de
   referência.

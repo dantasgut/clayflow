@@ -7,8 +7,9 @@
 ## Summary
 
 Todo sistema de partículas passa a ser um corpo de partículas em pool com partes declaradas: atributos, vida, fontes,
-forças, interação, colisão, evolução, morte, desenho. Os fluidos e os corpos moles já são assim; o emissor e as
-secundárias entram no molde. Sobre ele:
+forças, interação, colisão, evolução, morte, desenho. Os fluidos já são assim; o emissor e as secundárias entram no
+molde. Os corpos moles ficam fora (são corpos da 045, decisão do usuário de 2026-12-13) e reusam a infraestrutura de
+pontos que o molde consolida. Sobre ele:
 
 1. Vida e nascimento na GPU dentro de qualquer pool; anel com política declarada.
 2. Atributos do autor por partícula; evolução pela idade.

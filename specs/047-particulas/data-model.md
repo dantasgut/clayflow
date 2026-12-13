@@ -2,21 +2,22 @@
 
 ## Autoria
 
-| Entidade                                    | Novo?                       | Campos principais                                                                                                     |
-| ------------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `ParticleSystem`                            | novo                        | capacidade, atributos do autor, `material` (045), política do anel, colisão (quicar, grudar, morrer, evento), desenho |
-| `ParticleSource`                            | substitui `ParticleEmitter` | alvo (qualquer corpo de partículas), taxa ou rajada, forma, vida, função `emit`                                       |
-| formas de emissão                           | amplia                      | ponto, esfera, cone, caixa, malha, volume, partícula, evento                                                          |
-| `UpdateFunction`                            | novo                        | função `particle_update` (atributos pela idade)                                                                       |
-| `Species`                                   | novo                        | massa, carga, raio, atributos                                                                                         |
-| `PairInteraction`                           | novo                        | espécies A e B, a pronta ou a função `pair_force`, corte                                                              |
-| `Bond`, `Angle`, `Torsion`                  | novo                        | partículas, valor de repouso, rigidez; como força ou como restrição                                                   |
-| `Thermostat`                                | novo                        | temperatura alvo, atrito                                                                                              |
-| `GasVolume`                                 | novo                        | caixa, resolução, `material`                                                                                          |
-| `ParticleDeposit`                           | novo                        | de qual sistema, para qual `FogVolume`, quais grandezas                                                               |
-| `DensityFieldFunction`                      | novo                        | função `density_field`; `HydrogenOrbital(n, l, m)` pronta                                                             |
-| materiais de desenho                        | amplia                      | cartão, transparência, malha instanciada, rastro                                                                      |
-| `FluidBody`, `SoftBody`, `DiffuseParticles` | existem                     | passam a casos do molde, mesma API                                                                                    |
+| Entidade                        | Novo?                       | Campos principais                                                                                                     |
+| ------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `ParticleSystem`                | novo                        | capacidade, atributos do autor, `material` (045), política do anel, colisão (quicar, grudar, morrer, evento), desenho |
+| `ParticleSource`                | substitui `ParticleEmitter` | alvo (qualquer corpo de partículas), taxa ou rajada, forma, vida, função `emit`                                       |
+| formas de emissão               | amplia                      | ponto, esfera, cone, caixa, malha, volume, partícula, evento                                                          |
+| `UpdateFunction`                | novo                        | função `particle_update` (atributos pela idade)                                                                       |
+| `Species`                       | novo                        | massa, carga, raio, atributos                                                                                         |
+| `PairInteraction`               | novo                        | espécies A e B, a pronta ou a função `pair_force`, corte                                                              |
+| `Bond`, `Angle`, `Torsion`      | novo                        | partículas, valor de repouso, rigidez; como força ou como restrição                                                   |
+| `Thermostat`                    | novo                        | temperatura alvo, atrito                                                                                              |
+| `GasVolume`                     | novo                        | caixa, resolução, `material`                                                                                          |
+| `ParticleDeposit`               | novo                        | de qual sistema, para qual `FogVolume`, quais grandezas                                                               |
+| `DensityFieldFunction`          | novo                        | função `density_field`; `HydrogenOrbital(n, l, m)` pronta                                                             |
+| materiais de desenho            | amplia                      | cartão, transparência, malha instanciada, rastro                                                                      |
+| `FluidBody`, `DiffuseParticles` | existem                     | passam a casos do molde, mesma API                                                                                    |
+| `SoftBody`                      | existe                      | fica fora do molde (corpo da 045); reusa os pools, a grade e a colisão                                                |
 
 ## GPU
 
