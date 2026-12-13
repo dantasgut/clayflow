@@ -216,9 +216,18 @@ fn collider_set_distance_within(p: vec3f, reach: f32) -> f32 {
     return d;
 }
 
-// Menor distância com sinal de `p` a todos os colliders; 3e38 sem nenhum.
-fn collider_set_distance(p: vec3f) -> f32 {
-    return collider_set_distance_within(p, 3.0e38);
+// A forma mais perto de `p` entre as que chegam a `reach` dele: a distância com sinal (descontada a folga da forma) e a
+// normal da própria forma — a consulta "formas perto do ponto" (spec 046, R14) de quem precisa das duas; 3e38 sem
+// nenhuma. Uma consulta só, no lugar da distância e do gradiente dela por diferenças (seis consultas a mais).
+fn collider_set_nearest(p: vec3f, reach: f32) -> ColliderHit {
+    var best = ColliderHit(3.0e38, vec3f(0.0, 1.0, 0.0));
+    var near = collision_near_begin(p, reach);
+    while (collision_near_next(&near)) {
+        let c = collider_set_contact(near.shape, p);
+        let d = c.hit.dist - c.margin;
+        if (d < best.dist) { best = ColliderHit(d, c.hit.normal); }
+    }
+    return best;
 }
 
 // O corpo que se move mais perto de `p`, do lado de fora e a menos de `reach` da superfície dele, com a normal dela

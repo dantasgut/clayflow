@@ -1,241 +1,165 @@
 ---
-title: Colisões — Solvers, Resolvers e Estabilidade
-description: Conceitos e fórmulas de contato, algoritmos de resolução (SI / Split Impulse / SOR), arquitetura solver vs resolver, limites do pipeline PBD e técnicas de estabilização e persistência.
+title: Colisões — formas, cena de colisão, contato e consultas
+description: Como o motor colide (spec 046) — uma colisão para todos os solvers, a tabela e a grade das formas, a fase estreita por classe de par, o passo do solver de corpos, o contato contínuo, o autocontato dos corpos moles, as consultas, os filtros e os tetos.
 ---
 
-# Colisões — Solvers, Resolvers e Estabilidade
+# Colisões
 
-Este guia reúne, num único lugar, a anatomia de colisões de corpos rígidos no motor: os **conceitos
-matemáticos** de um contato, os **algoritmos** de resolução, a **arquitetura** (a distinção entre *solver*
-e *resolver*), os **limites** do pipeline PBD atual e as **técnicas de estabilização e persistência** que
-mantêm pilhas estáveis e sem jitter.
+Uma colisão só, usada por todos os solvers: corpos rígidos, fluidos (SPH, PBF, MPM), corpos moles e tecido (XPBD,
+FEM), emissores, partículas secundárias e consultas. Cada solver continua num estágio dele e lê as mesmas formas, a
+mesma estrutura de busca e as mesmas funções de distância; nenhum guarda cópia própria dos colisores.
 
-## 1. Conceitos-chave de um contato
+## 1. Formas e colisores
 
-| Conceito | O que resolve | Fórmula / Termo Chave |
-| :--- | :--- | :--- |
-| **Massa Efetiva ($K$)** | Calcula a "resistência" total do par ao impacto, unindo massa e inércia rotacional. | $K = \frac{1}{m_A} + \frac{1}{m_B} + \frac{(r_A \times n)^2}{I_A} + \frac{(r_B \times n)^2}{I_B}$. O impulso escalar é $J = \frac{\Delta v}{K}$. |
-| **Impulso Normal** | Garante a não-penetração e o efeito de rebote (restituição). | $J_n = \text{max}(J_{acumulado} + \text{impulso}, 0)$. O *clamp* em 0 impede que o contato "grude" ou puxe o objeto. |
-| **Limite de Coulomb** | Define o atrito máximo que uma superfície pode exercer antes de escorregar. | $|J_t| \le \mu \cdot J_n$. O impulso de atrito (tangencial) é limitado pela força normal $J_n$ e o coeficiente $\mu$. |
-| **Bias Term** | A "mola" que empurra objetos para fora quando há sobreposição. | $Bias = \frac{\beta}{\Delta t} \cdot \text{penetração}$. É o termo usado no método de Baumgarte para corrigir o erro de posição. |
-| **Gyroscopic Forces** | (3D) Mantém a estabilidade de objetos que giram muito rápido em torno de seus eixos. | $\tau_{gyro} = \omega \times (I \cdot \omega)$. Corrige o torque fictício gerado pela integração numérica da rotação. |
+Toda forma é um colisor. Um colisor solto é parado; o colisor de um corpo rígido tem o corpo por dono e anda com ele.
+O corpo rígido anexa o colisor da forma dele sozinho:
 
-## 2. Algoritmos de resolução
+| Forma do corpo (`shape`) | Colisor                         | Medidas                                         |
+| ------------------------ | ------------------------------- | ----------------------------------------------- |
+| `'sphere'`               | `SphereCollider`                | `radius`                                        |
+| `'box'`                  | `BoxCollider`                   | `halfExtents`, `radius` (cantos redondos)       |
+| `'capsule'`              | `CapsuleCollider`               | `radius`, `halfHeight`                          |
+| `'cylinder'`             | `CylinderCollider`              | `radius`, `halfHeight`, `round`                 |
+| `'cone'`                 | `ConeCollider`                  | `radius`, `halfHeight`, `round`                 |
+| `'convex'`               | `ConvexCollider` (casco)        | `points`, `round`                               |
+| `'compound'`             | `CompoundCollider`              | `parts`: formas acima com centro e orientação   |
+| `'mesh'`                 | `MeshCollider` (pelos triângulos) | `triangles` fechados, `resolution`            |
 
-```mermaid
-flowchart TD
-    subgraph "Sequential Impulses (SI) — Implementado"
-        SI1["Itera K vezes por substep\n(default: 10 iterações PGS)"]
-        SI2["Acumula λ: λ_new = clamp(λ_old + Δλ, 0, ∞)"]
-        SI3["Warm Starting: reutiliza λ do frame anterior"]
-        SI1 --> SI2 --> SI3
-    end
-    subgraph "Split Impulse — Alternativa"
-        SP1["Separa velocidade e posição"]
-        SP2["Corrige penetração sem alterar velocidade\n(evita energia artificial)"]
-        SP1 --> SP2
-    end
-    subgraph "SOR (Successive Over-Relaxation) — Variante"
-        SOR1["λ *= ω (fator de relaxação, ex: 1.2-1.5)"]
-        SOR2["Converge mais rápido em cenas estáticas\nInstável em cenas dinâmicas"]
-        SOR1 --> SOR2
-    end
-    SI3 -->|"base do engine atual"| Impl(["CollisionResolutionStage"])
+Além deles, o `PlaneCollider` (o chão infinito) e o `SurfaceCollider` (campo de alturas ou de distância de uma
+superfície paramétrica, animada ou não). O `MeshCollider` é um `SurfaceCollider` cujo campo é construído na GPU a partir
+dos triângulos; com `contact: 'triangles'` ele guarda também os triângulos com uma árvore e as normais dos vizinhos, e
+perto da malha a distância é a do triângulo mais próximo, não a do campo.
+
+A forma côncava que se move é a composição de convexas que o autor declara, ou o corpo de malha (`shape: 'mesh'`): a
+massa vem do volume fechado, e o corpo carrega o campo e os triângulos.
+
+```ts
+world.insert(new RigidBody({ shape: 'cylinder', radius: 0.2, halfHeight: 0.4, mass: 2, position: [0, 1, 0] }));
+world.insert(new RigidBody({ shape: 'mesh', triangles: bowl, mass: 3, position: [2, 1, 0] }));
+world.insert(new MeshCollider({ triangles: rocks }).add(new Transform({ position: [0, 0, 5, 1] })));
 ```
 
-| Algoritmo | O que resolve | Lógica / Fórmula |
-| :--- | :--- | :--- |
-| **Sequential Impulses (SI)** | Resolve múltiplas colisões simultâneas de forma iterativa sem matrizes gigantes. | Itera sobre a lista de contatos $N$ vezes. Aplica impulsos locais que convergem para uma solução global estável. |
-| **Split Impulse** | Impede que a correção de posição (depenetração) adicione "energia falsa" (velocidade). | Separa o impulso de velocidade ($P_v$) do de posição ($P_p$). A posição é corrigida, mas a velocidade real não herda o "pulo". |
-| **Solver Over-Relaxation** | Acelera a convergência do solver, reduzindo o número de iterações necessárias. | Multiplica o impulso por um fator $\omega$ (1.0 a 2.0). $J_{final} = J_{old} + \omega(J_{new} - J_{old})$. |
+### Camadas e máscaras
 
-## 3. Solvers vs Resolvers — a diferença real
+Todo colisor tem uma camada e uma máscara (bits de 32). Dois colisores colidem quando a camada de cada um cruza a
+máscara do outro. Padrão: a camada 1 e todas na máscara.
 
-São responsabilidades radicalmente distintas:
-
-```mermaid
-classDiagram
-    class PhysicsSolver {
-        <<interface>>
-        +solve(body PhysicsBody, dt number) void
-        +Escopo: um corpo isolado
-        +ChamadoPor: ForceStage
-    }
-    class CPURigidBodySolver {
-        +solve(body, dt) void
-    }
-    class GPUSpringMassSolver {
-        +solve(body, dt) void
-    }
-    class CollisionResolver {
-        <<interface>>
-        +resolve(context PhysicsStageContext, dt number) void
-        +Escopo: todos os contatos
-        +ChamadoPor: CollisionResolutionStage
-    }
-    class ImpulseResolver {
-        +resolve(context, dt) void
-    }
-    class SequentialImpulseResolver {
-        -iterations int
-        -warmStarting bool
-        +resolve(context, dt) void
-    }
-    PhysicsSolver <|.. CPURigidBodySolver
-    PhysicsSolver <|.. GPUSpringMassSolver
-    CollisionResolver <|.. ImpulseResolver
-    CollisionResolver <|.. SequentialImpulseResolver
-    note for PhysicsSolver "Opera em isolamento\nNão conhece a cena"
-    note for CollisionResolver "Lê PhysicsStageContext inteiro\nAplica impulsos multi-corpo"
+```ts
+new BoxCollider({ halfExtents: [1, 0.1, 1, 0] }).filter(0b10, 0b01); // camada 2, colide só com a 1
+new RigidBody({ shape: 'sphere', radius: 0.2, mass: 1, layer: 4, mask: 1 }); // o corpo passa ao colisor dele
 ```
 
-**Por que existem `ImpulseResolver` e `SequentialImpulseResolver`?**
+Dois corpos ligados por junta não colidem entre si (a exceção por par).
 
-- **ImpulseResolver**: 1 passagem por contato, independente. O(n). Adequado para colisões isoladas. Não converge para pilhas (body A empurra body B que empurra body C — cada contato é resolvido sem "ver" os outros).
-- **SequentialImpulseResolver**: PGS (Projected Gauss-Seidel), K iterações por substep + warm starting. Propaga impulsos através da cadeia de contatos. Custo O(k·n) mas convergência muito melhor para stacks.
-
-O `SequentialImpulseResolver` chama `ImpulseResolver.resolveContact` como método estático — esse é o acoplamento conhecido. A intenção era reutilizar a matemática de um único contato, mas o resultado é que `ImpulseResolver` tem dupla natureza: resolver standalone **e** utilidade de baixo nível.
-
-## 4. Limites algorítmicos do pipeline PBD
-
-Para os casos específicos relatados, os limites abaixo são atingidos — e são esperados, não bugs.
-
-**Limite 1: Manifolds sem persistência (contact caching).** Cada substep regenera todos os contatos do zero. Quando o bastão está na borda, N muda a cada substep (4→3→2 vértices). Não há ID estável por contato entre substeps. Consequência: `λAcc` é resetado para zero a cada substep — cada substep começa "frio", sem memória do que foi corrigido antes. O resultado visual é movimento não-contínuo, especialmente durante transições de N. **Solução:** *contact persistence* — manter um manifold estável entre substeps (Bullet, PhysX e Havok implementam). Custo: associar contatos por pares de shapes e manter histórico por alguns frames.
-
-**Limite 2: PBD com scale=0 não produz tombamento natural.** O `PBDSolveStage` com `angularCorrectionScale=0` aplica apenas translação. A física correta do contato na borda exige que a força normal gere torque sobre o CM. Isso foi parcialmente endereçado com impulso angular no `VelocityUpdateStage`, mas é workaround:
-
-- Pipeline SI: ContactForce → Impulso (linear + angular) em um único passo.
-- Pipeline PBD atual: posição corrigida (só translação) → velocidade derivada → impulso de ajuste.
-
-O PBD de Müller et al. (XPBD 2020) aplica correção angular **durante** o solve de posição, não depois na velocidade — a força de contato (e o torque) emergem naturalmente do multiplicador de Lagrange.
-
-**Limite 3: Equilíbrio de aresta/quina (cubo de quina).** Com `angularCorrectionScale=0` e 2 contatos simétricos (aresta), os torques se cancelam e o cubo encontra um mínimo energético artificialmente estável. Não é bug — é comportamento emergente correto dado o modelo (sem correção angular de posição). Solução: contato persistente + `angularCorrectionScale` baixo (~0.05), ou detectar contato de aresta e aplicar perturbação.
-
-**Limite 4: Warm starting inexistente no PBD.** O `SequentialImpulseResolver` reutiliza λ do frame anterior como ponto de partida, reduzindo iterações. O PBD não tem isso — cada substep começa do zero, precisando de mais iterações para pilhas.
-
-## 5. Acoplamento atual vs arquitetura ideal
-
-### O que está acoplado hoje
+## 2. A cena de colisão
 
 ```mermaid
 flowchart LR
-    Predict["PBDPredictStage\n(integra velocidade → posição prevista)"]
-    Solve["PBDSolveStage\n(projeção de posição via constraints)"]
-    VelRecovery["PBDVelocityRecoveryStage\n(deriva velocidade da correção)"]
-    State[("PBDState\ncontactLambda, prevPos")]
-
-    Predict -->|"posição prevista"| Solve
-    Solve -->|"contactLambda via PBDState"| VelRecovery
-    Solve --> State
-    State --> VelRecovery
+    S["CollisionSceneFlow\n(por evento: pools, cascos, malhas)"] --> R["LCPFlow\n(o passo dos corpos)"]
+    R --> I["CollisionIndexFlow\n(tabela das formas + grade)"]
+    I --> P["solvers de partículas,\nconsultas, emissores"]
+    I -.->|"o quadro seguinte"| R
 ```
 
-`PBDSolveStage` exporta `contactLambda` para que `PBDVelocityUpdateStage` calcule o limite de Coulomb. Isso cria acoplamento temporal (ordem de execução implícita) e torna os dois estágios inseparáveis. O `PBDVelocityUpdateStage` faz três coisas em sequência: recuperação de velocidade + restituição + atrito. E o `SequentialImpulseResolver` delega para método estático de `ImpulseResolver` — acoplamento estrutural que impede substituição independente.
+- **`CollisionScene`** é o recurso único da cena com tudo o que deriva dos colisores: as contagens, o mapa de cada forma
+  (o dono, a superfície física, a camada e a máscara), o registro das formas sem pool próprio (cascos e filhas das
+  composições), a arena dos cascos e o buffer da tabela. Cada solver o declara num slot (`collision`) e lê dali.
+- **A tabela das formas** é montada na GPU a cada quadro (`CollisionIndexFlow`), depois que o solver de corpos deixou a
+  pose: por forma, a caixa no referencial da âncora (com o movimento do quadro), o tipo, o slot, o dono, a camada, a
+  máscara, o nível na grade.
+- **A grade hierárquica**: cada forma entra num nível pelo tamanho (potências de dois) e na célula do canto mínimo da
+  caixa. Dela saem os pares candidatos entre formas e a consulta "formas perto deste ponto", com orçamento por consulta.
+  O plano e a superfície ficam fora da grade e são sempre visitados. Com até 16 formas, quem colide percorre todas.
+- **Os pares**: pela grade, pela varredura num eixo ou pela árvore das formas. A escolha é da cena, pelo que ela mede
+  (contagem, tamanhos, espalhamento), sem nada para o autor configurar; as três dão os mesmos pares.
 
-### Como seria modular
+## 3. A fase estreita por classe de par
 
-Camada de contato com identidade estável:
+Os pares saem separados por classe, e cada classe tem um programa disparado pelos pares dela:
 
-```
-ContactCache (persiste entre substeps)
-    → ContactId (par de shapes + feature)
-    → λAcc histórico por ContactId
-```
+| Par                                                    | Teste                                                                  |
+| ------------------------------------------------------ | ---------------------------------------------------------------------- |
+| esfera, cápsula, segmento                              | analítico                                                              |
+| poliedros (caixa, casco)                               | eixos separadores, com a face recortada: até 4 pontos com a feição     |
+| formas com curva (cilindro, cone, arredondadas)        | GJK sobre a função de suporte, EPA na penetração; orçamento fixo       |
+| forma contra plano                                     | ponto de apoio contra a normal                                         |
+| forma contra superfície ou malha                       | pontos de amostra no campo; perto da malha, os triângulos pela árvore  |
+| corpo de malha contra plano, superfície ou outra malha | os vértices pela árvore contra a distância do outro, nos dois sentidos |
 
-Separação de responsabilidades no PBD:
+As arestas internas da malha só contam quando são vivas (a normal dentro do cone dos vizinhos): uma face plana não
+tranca o que desliza sobre ela.
 
-```
-PBDPredictStage          — integração de posição (inalterado)
-PBDConstraintStage       — projeção de posição por constraint (atual PBDSolveStage)
-PBDVelocityRecoveryStage — vel = (pos_new - pos_old)/dt
-PBDRestitutionStage      — impulso normal (bounce + clamp)
-PBDFrictionStage         — impulso tangencial (Coulomb)
-```
+O registro do contato é só geometria — o ponto, a normal, a profundidade, os dois participantes e a feição. O solver de
+corpos grava a lista e guarda o que é do solve numa linha à parte; as partículas não gravam lista: recebem o contato da
+mesma função (`collision_contact_at`) no próprio programa.
 
-Separação nos resolvers SI:
+## 4. O passo do solver de corpos
 
-```
-ContactImpulseKernel      — matemática pura de um contato (sem estado)
-ImpulseResolver           — usa kernel, 1 passagem
-SequentialImpulseResolver — usa kernel, K passagens + warm starting
-```
+Os contatos são procurados uma vez por passo, na pose do começo. O passo tem 8 subpassos; em cada um:
 
-## 6. Técnicas de estabilização e persistência
+1. a velocidade (gravidade, campos, o termo giroscópico implícito, o amortecimento);
+2. as molas e as juntas;
+3. os contatos, com a correção de penetração;
+4. a posição;
+5. os contatos de novo, sem a correção (o relaxamento).
 
-| Técnica | O que resolve | Funcionamento |
-| :--- | :--- | :--- |
-| **Warm Starting** | Mantém pilhas de objetos (stacks) perfeitamente imóveis e estáveis. | Salva o impulso $J$ do frame anterior e o aplica no início do novo frame como uma "estimativa inicial" próxima do real. |
-| **Contact Persistence** | Viabiliza o Warm Starting identificando o contato através dos frames. | Atribui IDs únicos para pares de feições (ex: Vértice ID 5 vs Face ID 2). Se o ID persiste, o impulso é reaproveitado. |
-| **Penetration Slop** | Elimina tremores (jitter) de micro-oscilações em objetos em repouso. | Define uma margem (ex: 0.005m). Se $\text{penetração} < \text{slop}$, o Bias é zerado para evitar micro-correções infinitas. |
-| **Impulse Clamping** | Impede que o atrito ou a correção de posição gerem energia infinita. | O limite de aplicação (clamp) deve ser feito sobre o **impulso total acumulado** no frame, não na iteração isolada. |
-| **Friction Anchors** | Evita o "drift" (deslizamento lento) de objetos em superfícies levemente inclinadas. | Armazena o ponto de contato inicial e tenta "travar" o objeto ali enquanto a força lateral for menor que o atrito. |
-| **Predictive Contacts** | Evita o "tunneling" (objetos rápidos atravessando paredes finas). | Cria um contato "virtual" antes da colisão ocorrer, prevendo a posição no próximo frame: $\text{dist} + v \cdot \Delta t$. |
-| **Global Damping** | Drena energia residual acumulada por erros de precisão numérica (float). | Aplica uma redução mínima constante: $v = v \cdot (1 - \text{fator})$. Crucial para permitir que o corpo entre em *Sleep*. |
+- **Contato mole**: a penetração é corrigida como uma mola amortecida (120 Hz limitada a um quarto da taxa dos
+  subpassos, amortecimento 10, saída até 3 m/s), que não acumula energia. A separação de cada contato em cada subpasso
+  vem dos pontos presos aos dois corpos e do quanto eles andaram desde o começo do passo.
+- **Atrito do par**: resolvido no centro do contato (as duas tangentes, com a soma das cargas normais do par) mais a
+  torção em volta da normal; estático e dinâmico, do material dos dois lados.
+- **Ordem por cores**: os pares em contato e as juntas são coloridos na GPU a cada passo (rodadas com teto), e o solve
+  roda cor a cor — Gauss-Seidel em paralelo.
+- **Ilhas**: rótulo de componente conexo pelos contatos, juntas e molas; a ilha dorme e acorda inteira.
+- **Partida a quente**: os impulsos do passo anterior, pela identidade inteira do contato (os dois participantes e a
+  feição), numa série do canal temporal.
+- **Massa efetiva no solve**: com os braços e a inércia do momento — um corpo que gira muito num passo não diverge.
 
-```mermaid
-mindmap
-  root((Estabilidade\nde Colisão))
-    Warm Starting
-      Reutiliza λ do frame anterior
-      Reduz iterações necessárias
-      ContactCache por par de shapes
-    Contact Persistence
-      ContactId estável entre substeps
-      Evita reset de λAcc
-      Grid 5cm para agrupamento
-    Penetration Slop
-      Ignora penetrações pequenas
-      Elimina jitter visual
-      Threshold ~0.005m
-    Impulse Clamping
-      λN >= 0 sempre
-      λT <= μ·λN (cone de Coulomb)
-      Evita energia infinita
-    Baumgarte Correction
-      Correção posicional pós-iterações
-      Factor 0.4 slop 0.005
-      Não altera velocidade diretamente
-    Global Damping
-      linear e angular por frame
-      Permite corpo entrar em sleep
-      CPURigidBodySolver aplica
-```
+## 5. Contato contínuo
 
-## 7. Diagnóstico final
+- **Corpos**: o contato preditivo do começo do passo alcança até a menor medida das formas do par. O corpo que anda mais
+  que a sua menor medida num passo vai pelo tempo de impacto: avanço conservador (GJK entre formas, ponto de apoio
+  contra planos, pontos de amostra contra superfícies) e o passo dele é cortado no toque; o contato do passo seguinte
+  o resolve.
+- **Partículas**: todos os solvers usam a mesma varredura (`collision_sweep`): as formas da caixa do movimento, juntas
+  uma vez, e o trajeto por avanço conservador — nenhuma parede fina é pulada.
 
-```mermaid
-flowchart TD
-    subgraph "Bugs de Implementação (Corrigidos)"
-        B1["Penetração na borda\nCausa: N² division + slop não escalado\n✅ Corrigido"]
-    end
-    subgraph "Limites Algorítmicos (Comportamento Esperado)"
-        L1["Movimento não-contínuo\nCausa: sem contact persistence\nλAcc reseta a cada substep"]
-        L2["Bastão tombamento artificial\nCausa: PBD position-only vs\nimulso angular correto"]
-    end
-    subgraph "Emergência do Modelo (Design)"
-        E1["Cubo de quina\nCausa: equilíbrio simétrico\ncom scale=0 em todos os eixos"]
-    end
+## 6. Corpos moles e tecido: o autocontato
+
+O XPBD e o FEM com triângulos de superfície colidem consigo mesmos: vértice contra triângulo e aresta contra aresta,
+pela grade de pontos sobre os centros dos triângulos, com atrito. A espessura é um quarto da menor aresta de repouso, no
+máximo o dobro do raio de contato; as correções de cada partícula são somadas em ponto fixo e tiradas pela média.
+
+## 7. Consultas
+
+`RayQuery` (o raio e a esfera lançada) e `CharacterController` são resolvidos na GPU pelo `SpatialQueryFlow`.
+
+- O raio é percorrido em trechos; as formas de cada trecho vêm da grade das formas, e de cada uma sai o primeiro toque
+  pela distância exata dela, a partir da entrada na caixa dela (o plano pela conta direta). A normal é a da forma
+  tocada. A máscara (`mask`) diz as camadas que a consulta vê.
+- O personagem usa as formas perto do ponto: a mais perto de cada esfera da cápsula, com a normal dela.
+
+```ts
+const ray = new RayQuery({ origin: [0, 5, 0], direction: [0, -1, 0], maxDistance: 20, mask: 0b01 });
+app.world.insert(ray);
+const hit = await app.resources.read(ray, 'hit'); // point (w: distância, negativa sem acerto) e normal
 ```
 
-Os bugs de implementação foram corrigidos. O que resta são limitações do pipeline PBD sem contact persistence e sem warm starting entre substeps. Esses limites são reais mas comuns — Godot Physics 3D tem os mesmos artefatos no modo GodotPhysics; eles só desaparecem com Jolt (que tem persistent contacts).
+## 8. Tetos e avisos
 
-Pipeline PBD completo:
+Nenhum laço na GPU roda sem teto. Onde o teto corta algo, um contador conta, o estágio o lê de tempos em tempos e
+avisa uma vez no console:
 
-```mermaid
-flowchart LR
-    PBDPred["PBDPredictStage"] --> PBDSolve["PBDSolveStage"]
-    PBDSolve --> PBDVel["PBDVelocityRecoveryStage"]
-    PBDVel --> PBDRes["PBDRestitutionStage"]
-    PBDRes --> PBDFric["PBDFrictionStage"]
-    PBDFric --> PBDCommit["(posição commitada)"]
-
-    style PBDPred fill:#4ecdc4
-    style PBDCommit fill:#ffe66d
-```
+| Onde                                    | Teto                                  | Aviso                                   |
+| --------------------------------------- | ------------------------------------- | --------------------------------------- |
+| pares por corpo e por classe            | `LCPFlowOptions.maxPairsPerBody`      | `[LCPFlow] … pares candidatos …`        |
+| contatos do passo                       | `LCPFlowOptions.maxContactsPerBody`   | `[LCPFlow] … contatos …`                |
+| ordenação por célula da grade de pontos | 1 024 itens por célula                | `[SpatialHashGrid …] uma célula com …`  |
+| busca de vizinhos                       | 4 096 candidatos por partícula        | `[SpatialHashGrid …] a busca …`         |
+| formas perto de um ponto                | orçamento por consulta                | —                                       |
+| avanços do tempo de impacto e do raio   | 24 por par; 64 por forma              | —                                       |
 
 ---
 
-> **Veja também:** a resolução de colisão de corpos rígidos na GPU é detalhada em
-> [Pipeline LCP](./pipeline_lcp.md) e [Pipeline RigidBody GPU](./pipeline_rigidbody_gpu.md);
-> os fundamentos matemáticos comuns estão em
-> [Conceitos de Computação Gráfica, Matemática e Física](./conceitos_cg_matematica_fisica.md).
+> **Veja também:** [Physics Flows](./physics_flows.md) (os solvers, as formas do corpo, as superfícies, o contato entre
+> partículas de solvers diferentes) e [Pipeline LCP](./pipeline_lcp.md).

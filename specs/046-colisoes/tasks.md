@@ -393,16 +393,16 @@ teto.
 
 ## Phase 10: Fase I — fechamento
 
-- [ ] T086 [P] Reescrever `clay-engine-doc/docs/guides/colisoes.md` para o que existe; a fase de contato em
+- [x] T086 [P] Reescrever `clay-engine-doc/docs/guides/colisoes.md` para o que existe; a fase de contato em
       `physics_flows.md`
-- [ ] T087 O inventário de fechamento em `baseline.md` (SC-001): uma cópia dos derivados, uma grade, nenhum caminho
+- [x] T087 O inventário de fechamento em `baseline.md` (SC-001): uma cópia dos derivados, uma grade, nenhum caminho
       próprio de colisores, nenhum laço sem teto
-- [ ] T088 [GPU] A medida de fechamento: o custo da colisão nas cenas existentes contra a partida; 10 mil corpos
+- [x] T088 [GPU] A medida de fechamento: o custo da colisão nas cenas existentes contra a partida; 10 mil corpos
       rígidos dentro do quadro de 60 Hz
-- [ ] T089 Atualizar `specs/PENDENCIAS.md` e `specs/ROADMAP.md`
-- [ ] T090 Os portões: `npm run lint`, `npm run format:check`, `npm run check:circular`, `npm run check:dead`,
+- [x] T089 Atualizar `specs/PENDENCIAS.md` e `specs/ROADMAP.md`
+- [x] T090 Os portões: `npm run lint`, `npm run format:check`, `npm run check:circular`, `npm run check:dead`,
       `npx tsc --noEmit`, `npm run test:coverage`, `npm run doc:coverage`, `npm run build:lib`
-- [ ] T091 [GPU] A bateria dos smokes de física, um por vez
+- [x] T091 [GPU] A bateria dos smokes de física, um por vez
 - [ ] T092 Ponto de controle final; confirmar com o usuário antes do pedido de integração
 
 ---

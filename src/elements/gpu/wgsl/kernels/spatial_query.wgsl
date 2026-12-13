@@ -15,19 +15,6 @@ const CHARACTER_SPHERES: u32 = 5u;
 const CHARACTER_ROUNDS: u32 = 4u;
 const CHARACTER_MAX_SUBSTEPS: u32 = 16u;
 
-// A distância (descontada a folga da forma) e a normal da forma mais perto de `p`, entre as que chegam a `reach` dele —
-// a consulta "formas perto do ponto" (spec 046, R14); 3e38 sem nenhuma. A normal é a da própria forma.
-fn query_near(p: vec3f, reach: f32) -> ColliderHit {
-    var best = ColliderHit(3.0e38, vec3f(0.0, 1.0, 0.0));
-    var near = collision_near_begin(p, reach);
-    while (collision_near_next(&near)) {
-        let c = collider_set_contact(near.shape, p);
-        let d = c.hit.dist - c.margin;
-        if (d < best.dist) { best = ColliderHit(d, c.hit.normal); }
-    }
-    return best;
-}
-
 // O intervalo do raio `start + dir · t` dentro da caixa da forma `k` alargada por `pad` (entrada > saída: não toca; a
 // forma sem caixa finita, como o plano, dá o raio inteiro).
 fn query_slab(k: u32, start: vec3f, dir: vec3f, pad: f32) -> vec2f {
@@ -147,7 +134,7 @@ fn spatial_character_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
             for (var k = 0u; k < CHARACTER_SPHERES; k++) {
                 let along = (f32(k) / f32(CHARACTER_SPHERES - 1u) * 2.0 - 1.0) * half;
                 let c = p + vec3f(0.0, along, 0.0);
-                let h = query_near(c, radius);
+                let h = collider_set_nearest(c, radius);
                 let d = h.dist;
                 if (d >= radius) { continue; }
                 let n = h.normal;

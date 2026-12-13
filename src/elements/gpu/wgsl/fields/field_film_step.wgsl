@@ -311,7 +311,10 @@ fn field_film_spread(
  */
 fn field_film_low(c: vec3i, g: vec3f) -> f32 {
     let center = (vec3f(c) + 0.5) * field_film_size();
-    return dot(center - field_film_solid(center) * field_film_solid_normal(center), g);
+    let h = field_film_hit(center);
+    // Sem sólido ao alcance: o próprio centro.
+    if (h.dist > 1e30) { return dot(center, g); }
+    return dot(center - h.dist * h.normal, g);
 }
 
 /**
@@ -330,9 +333,10 @@ fn field_film_gather_drop(c: vec3i, key: u32, w: u32, n: vec3f, drop_units: u32)
         let here = field_film_low(c, g);
         for (var step = 1; step <= 2; step++) {
             let q = (vec3f(c) + 0.5) * size + gt / gl * (size * f32(step));
-            let d = field_film_solid(q);
+            let h = field_film_hit(q);
+            let d = h.dist;
             if (abs(d) > 2.0 * size) { break; }
-            let normal = field_film_solid_normal(q);
+            let normal = h.normal;
             let next = field_film_cell(q - d * normal, normal);
             if (all(next == c) || field_film_low(next, g) <= here) { continue; }
             let slot = field_film_find(next, field_film_axes(normal), true);

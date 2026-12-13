@@ -171,10 +171,10 @@ app.start();
 
 ## Corpos rígidos: broadphase e pose na GPU
 
-- **Broadphase**: o `LCPFlow` testa só pares candidatos — uma grade hash espacial em GPU (proxies uma vez por passo,
-  pares por substep com a velocidade do substep) alimenta a narrowphase de caixa/esfera por despacho indireto; planos
-  seguem exaustivos. `new LCPFlow(ctx, { maxPairsPerBody })` (padrão 64) limita a lista de pares por corpo e forma;
-  excedente é contado e avisado, nunca perdido em silêncio. O conjunto de contatos é o mesmo da varredura exaustiva.
+- **A fase de contato** é a da cena de colisão (spec 046; ver [Colisões](./colisoes.md)): os pares candidatos saem da
+  tabela das formas (pela grade das formas, pela varredura ou pela árvore — a cena escolhe), uma vez por passo, e cada
+  classe de par tem o seu programa de fase estreita por despacho indireto. `new LCPFlow(ctx, { maxPairsPerBody })`
+  (padrão 64) limita a lista de pares por corpo e classe; o excedente é contado e avisado, nunca perdido em silêncio.
 - **Pose na GPU**: o LCP publica posição e rotação de cada corpo direto no pool `Transform` (o conjunto declara
   `owns`) — nenhuma leitura de volta por quadro. Mutar o `Transform` de um corpo dinâmico é ignorado com aviso; para
   ver a pose na CPU, leia sob demanda:
@@ -322,8 +322,8 @@ corpo rígido e o fluido (ou o corpo mole) na mesma cena.
 
 ## Consultas espaciais e o controlador de personagem (P9)
 
-As consultas contra os colliders da cena — planos, caixas, esferas, superfícies e malhas, parados ou de corpos
-rígidos — são Resources que o `SpatialQueryFlow` resolve na GPU a cada quadro de física.
+As consultas contra os colliders da cena — todas as formas da tabela, paradas ou de corpos rígidos — são Resources que
+o `SpatialQueryFlow` resolve na GPU a cada quadro de física.
 
 ```ts
 // Um raio: o primeiro collider no caminho.
@@ -339,8 +339,9 @@ ray.origin = [2, 5, 0]; // a consulta acompanha
 ```
 
 `hit.point` é o ponto (`xyz`, no bloco da origem) e a distância (`w`, negativa sem acerto); `hit.normal`, a normal da
-superfície. O raio é marchado pela distância livre até os colliders: o acerto numa malha ou numa superfície tem a
-precisão do campo de distância dela.
+superfície. As formas do caminho vêm da grade das formas, trecho a trecho, e o toque é o exato de cada forma (numa
+superfície, a precisão do campo dela; numa malha com `contact: 'triangles'`, a do triângulo). `mask` diz as camadas dos
+colisores que a consulta vê (padrão: todas).
 
 O `CharacterController` é uma cápsula em pé que a aplicação dirige pela velocidade:
 
@@ -393,7 +394,7 @@ app.world.insert(new MeshCollider({ triangles: wall, closed: false }).add(new Tr
 Superfície que anima (`animated`, espaço na cena ou `TransformFunction`) tem uma cópia do campo por passo fixo do
 quadro: a mesma trajetória a 30, 60 e 144 Hz. Limites: `Transform` animado por função entra com um quadro de atraso;
 escala não uniforme aproxima a distância pela menor escala; até 16 superfícies colidíveis por estágio; corpos mais
-rápidos que a espessura da grade podem atravessar, como com paredes finas. A folga (`margin`) é 0 por padrão — uma
+rápidos que a espessura da grade não atravessam (o tempo de impacto dos corpos e a varredura das partículas). A folga (`margin`) é 0 por padrão — uma
 folga maior que a dos contatos entre corpos desestabiliza pilhas.
 
 Fluidos sobre terreno ou superfícies abertas usam o domínio aberto do material, sem paredes:
@@ -492,18 +493,23 @@ que um despacho de dezenas de milhares de partículas; dentro do passe, cada des
 | `'sphere'`  | `radius`                                  | esfera                                                     |
 | `'box'`     | `halfExtents`, `radius` (opcional)        | caixa; com `radius`, de cantos redondos                    |
 | `'capsule'` | `radius`, `halfHeight`                    | cilindro de eixo y fechado por duas meias esferas          |
+| `'cylinder'`| `radius`, `halfHeight`, `round`           | cilindro de eixo y                                         |
+| `'cone'`    | `radius`, `halfHeight`, `round`           | cone de eixo y, a base embaixo                             |
+| `'convex'`  | `points`, `round`                         | casco convexo de uma nuvem de pontos                       |
+| `'compound'`| `parts` (formas acima com pose)           | união de convexas: a forma côncava declarada               |
+| `'mesh'`    | `triangles` (fechados), `resolution`      | malha de triângulos qualquer, côncava ou não               |
 
-A cápsula e a caixa arredondada são a mesma forma por dentro: uma caixa interna mais um raio (a cápsula é a caixa
-interna `(0, halfHeight, 0)`). O colisor anexado é o `BoxCollider` com `radius`, e todos os solvers que colidem com
-caixas colidem com elas (fluidos, corpos macios, emissores).
+Cada forma anexa o colisor dela (`SphereCollider`, `BoxCollider`, `CapsuleCollider`, `CylinderCollider`,
+`ConeCollider`, `ConvexCollider`, `CompoundCollider`, `MeshCollider`), e todos os solvers colidem com todas (fluidos,
+corpos moles, emissores, consultas). `layer` e `mask` vão para o colisor (ver [Colisões](./colisoes.md)).
 
 ```ts
 world.insert(new RigidBody({ shape: 'capsule', radius: 0.1, halfHeight: 0.2, mass: 1, position: [0, 1, 0] }));
 world.insert(new RigidBody({ shape: 'box', halfExtents: [0.1, 0.1, 0.1], radius: 0.05, mass: 1 }));
 ```
 
-Um corpo de forma livre se monta com várias dessas formas soldadas por juntas `fixed`. Fora de uma caixa, perto de uma
-aresta ou de um canto, a normal do contato aponta do ponto mais próximo da caixa (não da face).
+Um corpo de forma livre é a composição ou a malha. Fora de uma caixa, perto de uma aresta ou de um canto, a normal do
+contato aponta do ponto mais próximo da caixa (não da face).
 
 ### Molas e juntas entre corpos rígidos
 

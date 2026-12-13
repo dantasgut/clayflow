@@ -500,3 +500,47 @@ Os casos antigos iguais. Regressão sem regravar: shapePairs, rigidShapes, stack
 contactSet, particles, fluidBehavior, softSurface, coupling, meshCollider, wetting, parametricSurfaces.
 
 **Próximo**: a fase I (fechamento).
+
+## 2026-12-13 — Fase I: o fechamento (T086–T092)
+
+**Feito**
+
+- O guia `colisoes.md` reescrito para o que existe (formas e colisores, camadas, a cena de colisão, a fase estreita por
+  classe, o passo do solver de corpos, o contato contínuo, o autocontato, as consultas, os tetos); `physics_flows.md`
+  com a fase de contato, as formas novas do corpo, as consultas pela grade.
+- O inventário de fechamento em `baseline.md`: uma cópia dos derivados, uma implementação de grade, nenhum caminho
+  próprio de colisores, nenhum dos laços da partida sem teto.
+- Os dois itens deixados abertos no fechamento da fase C: a película pedia a distância a todos os colisores — passou a
+  pedir só as formas a até duas células mais o raio do pingo (é o que ela compara), e a distância sem alcance saiu do
+  módulo comum; a árvore das formas paradas refeita só por evento não foi feita — ela servia às consultas, que ficaram
+  na grade, e o custo da árvore dos pares hoje é 0,04 a 0,12 ms.
+- `PENDENCIAS.md`: C1 e C2 fechadas; C17 atualizada. `ROADMAP.md`: a linha da 046.
+
+**Medida de fechamento (T088)** — a pilha do `rigidContacts`, tempo de GPU por passe (mediana de 80 a 108 quadros),
+a mesma medida na árvore de partida (`eeb2725c`, numa árvore de trabalho à parte, desfeita depois):
+
+| Cena                     | Colisão na partida | Colisão agora | Física rígida inteira, partida → agora |
+| ------------------------ | ------------------ | ------------- | -------------------------------------- |
+| 1 000 corpos caindo      | 0,97 ms            | 0,51 ms       | 2,60 → 3,78 ms                         |
+| 1 000 corpos em repouso  | 0,96 ms            | 0,77 ms       | 2,55 → 5,01 ms                         |
+| 10 000 corpos caindo     | 1,55 ms            | 0,65 ms       | 3,38 → 4,05 ms                         |
+| 10 000 corpos em repouso | 1,40 ms            | 0,59 ms       | 3,27 → 3,84 ms                         |
+
+A colisão (a tabela, a grade, a árvore, os pares, a fase estreita, o tempo de impacto) caiu em todas (SC-005). O que
+subiu na física rígida é o solve com 8 subpassos, cor a cor — a escolha da fase E, medida lá, pela pilha que fica de pé
+60 s sem ganhar energia. Os 10 000 corpos cabem no quadro de 60 Hz: 8,4 ms por quadro de GPU e CPU no `rigidContacts`.
+
+**A bateria (T091)**, um smoke por vez: passam `trajectories`, `contactSet`, `particles`, `fastBodies`, `stacking`,
+`joints`, `energy`, `rigidContacts`, `shapePairs`, `rigidShapes`, `farOrigin`, `fluidBehavior`, `wetting`, `coupling`,
+`meshCollider`, `softSurface`, `femElastic`, `softEnergy`, `materials2`, `spatialQueries`, `broadphase`, `limits`,
+`parametricSurfaces`. O `fluidField` falhou no caso de tempo, e a medida na árvore de partida mostrou que era da 046:
+o passo da película ia de 1,45 ms (partida) a 3,0 ms — cada ponto dela pedia a distância e a normal por diferenças
+(sete consultas), e a consulta passou a ler a tabela das formas. A película e o personagem passaram a usar a forma mais
+perto com a normal dela (`collider_set_nearest`, uma consulta só, no módulo comum). Medido de novo: o passo da película
+em 1,37 ms, a construção do campo em 7,7 ms (8,1 na partida; teto 8,5), e o caso de tempo passa nos três perfis;
+`wetting` e `spatialQueries` passam.
+
+**Portões (T090)**: lint, formatação, dependências circulares, código morto, tipos, cobertura dos testes (2 780),
+cobertura da documentação, a biblioteca — todos passam.
+
+**Próximo (T092)**: confirmar com o usuário o pedido de integração.
