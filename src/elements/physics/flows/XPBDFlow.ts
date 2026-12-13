@@ -1,3 +1,4 @@
+import { KinematicLocalSchema, KinematicTargetSchema } from '../bodies/KinematicControl';
 import { bodySleepSlots } from '../sleep/shaders';
 import {
     POSITION_COLLIDE,
@@ -167,6 +168,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         super();
         const work = new XPBDWork();
         const wctx: WorkContext = { core: ctx.core, resources: ctx.resources, work };
+        const resources = ctx.resources;
         const constraintPoolKey = options.constraintPoolKey ?? DistanceConstraint.schema.name;
         this.substeps = Math.max(1, options.substeps ?? 8);
         this.solverIters = Math.max(1, options.solverIters ?? SOLVER_ITERATIONS);
@@ -205,6 +207,10 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
                 slotsResolved: {
                     to: 'running',
                     run: (e, c) => {
+                        // Os alvos e as posições no corpo dos cinemáticos (spec 045, T049): os pools existem mesmo sem
+                        // nenhum.
+                        resources.ensurePool(KinematicTargetSchema);
+                        resources.ensurePool(KinematicLocalSchema);
                         constraints.run(e, c);
                         this.selfContact.grid.watchOverflow(c);
                     },

@@ -13,7 +13,13 @@ fn position_velocity_main(
     if (i >= position_step.count || !pool_live(live[i >> 5u], i)) { return; }
 
     let inv_mass = particles[i].pos.w;
-    if (inv_mass == 0.0) { return; }  // partícula fixada — ignora
+    if (inv_mass == 0.0) {
+        // A partícula do corpo cinemático (spec 045, T049) anda até a predição; a fixa fica.
+        if ((body_records[u32(particles[i].block.w)].flags & 2u) != 0u) {
+            particles[i].pos = vec4f(particles[i].pred.xyz, 0.0);
+        }
+        return;
+    }
     // O corpo que dorme (spec 045, T047): nada a fazer — as restrições e o contato não o movem, a predição é a posição e
     // a velocidade, zero (a predição a zerou).
     if (body_sleeping(u32(particles[i].block.w))) { return; }

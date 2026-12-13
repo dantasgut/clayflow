@@ -41,6 +41,11 @@ export const LCPSchema = new StructSchema(
          */
         step_shift: FieldType.vec4f,
         block: FieldType.vec4i,
+        /** O slot do alvo do corpo cinemático (`KinematicControl`; spec 045, T049); sem uso nos outros. */
+        control: FieldType.u32,
+        _ctl0: FieldType.u32,
+        _ctl1: FieldType.u32,
+        _ctl2: FieldType.u32,
     },
     { wgslName: 'RigidBody', blocks: { pos: 'block', pos_pred: 'block' } },
 );

@@ -3,6 +3,7 @@
  * partícula iguais aos de antes (uma entidade por partícula), validação dos arrays e arestas internas do XPBD.
  */
 import { describe, it, expect } from 'vitest';
+import { KinematicControl, KinematicLocalSchema } from '../bodies/KinematicControl';
 import { SoftBody } from '../bodies/SoftBody';
 import { FluidBody } from '../bodies/FluidBody';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
@@ -223,6 +224,9 @@ describe('o registro do corpo e o índice dele em cada partícula (spec 045, R2)
                 max_speed: [body instanceof SoftBody ? SoftBody.DEFAULT_MAX_SPEED : 0],
                 // O pedido do autor ao sono (spec 045, T048): o recurso à parte, parte do corpo.
                 sleep_control: [{ body: body.sleepControl, index: 0 }],
+                // O alvo e as posições no corpo do cinemático (spec 045, T049): sem uso nos outros.
+                kinematic: [0],
+                kinematic_first: [0],
             });
         }
         expect(BodyRecordSchema.stride).toBe(32);
@@ -407,8 +411,12 @@ describe('o tipo de movimento do corpo (spec 045, T043)', () => {
         });
         expect(soft.data.record!.flags[0]).toBe(BODY_FLAG.fixed | BODY_FLAG.sleeps);
         expect((soft.data.body as { pos: number[] }).pos[3]).toBe(0);
-        const fluid = new FluidBody({ algorithm: 'PBF', position: [0, 0, 0], motion: 'kinematic' });
-        expect(fluid.data.record!.flags[0]).toBe(BODY_FLAG.kinematic);
+        const fluid = new FluidBody({ algorithm: 'PBF', position: [0, 0, 0], motion: 'static' });
+        expect(fluid.data.record!.flags[0]).toBe(BODY_FLAG.fixed);
+        // O fluido não é cinemático (o que se move à mão dentro dele é outro corpo; spec 045, T049).
+        expect(
+            () => new FluidBody({ algorithm: 'PBF', position: [0, 0, 0], motion: 'kinematic' }),
+        ).toThrow(/não é cinemático/);
         const rigid = new RigidBody({ shape: 'sphere', radius: 0.1, mass: 2, motion: 'kinematic' });
         const d = rigid.data as { pos: number[]; com: number[] };
         expect(d.pos[3]).toBe(0);
@@ -432,5 +440,55 @@ describe('o pedido do autor ao sono (spec 045, T048)', () => {
         expect(body.sleepControl.data.request).toBe(0b110);
         // O recurso do pedido é da CPU, enviado quando muda; o corpo é da GPU depois da inserção.
         expect(body.sleepControl.getDescriptors()[0]!.upload).toBeUndefined();
+    });
+});
+
+describe('o corpo cinemático (spec 045, T049)', () => {
+    it('o corpo mole guarda as posições no corpo em volta do centro; o registro aponta o alvo e elas', () => {
+        const body = new SoftBody({
+            algorithm: 'XPBD',
+            position: [0, 0, 0, 2, 0, 0, 1, 3, 0],
+            motion: 'kinematic',
+        });
+        const locals = body.getDescriptors().find((d) => d.id === 'locals');
+        expect(locals).toMatchObject({ schema: KinematicLocalSchema, upload: 'initial', count: 3 });
+        expect(Array.from(body.data.locals!.local)).toEqual([
+            -1, -1, 0, 0, 1, -1, 0, 0, 0, 2, 0, 0,
+        ]);
+        const record = body.getDescriptors().find((d) => d.id === 'record');
+        expect(record?.slotRefs).toMatchObject({
+            kinematic: 'ref:target',
+            kinematic_first: 'self:locals',
+        });
+        expect(body.data.record!.kinematic[0]).toMatchObject({ index: 0 });
+        // `moveTo` muda o alvo (o centro e a rotação em volta dele), um recurso à parte da CPU.
+        body.moveTo([5, 1, 0], [0, 0, 1, 0]);
+        const target = body.attached.find((c) => c instanceof KinematicControl) as
+            | KinematicControl
+            | undefined;
+        expect(target?.data).toEqual({ position: [5, 1, 0, 0], rotation: [0, 0, 1, 0] });
+        // Sem `motion: 'kinematic'`, nada disso; e `moveTo` é erro.
+        const free = new SoftBody({ algorithm: 'XPBD', position: [0, 0, 0], mass: 1 });
+        expect(free.getDescriptors().some((d) => d.id === 'locals')).toBe(false);
+        expect(() => free.moveTo([0, 0, 0])).toThrow(/cinemático/);
+        expect(
+            () => new SoftBody({ algorithm: 'MPM', position: [0, 0, 0], motion: 'kinematic' }),
+        ).toThrow(/XPBD e do FEM/);
+    });
+
+    it('o rígido: o alvo começa no centro de massa; moveTo recebe a origem da forma', () => {
+        const rigid = new RigidBody({
+            shape: 'sphere',
+            radius: 0.1,
+            mass: 1,
+            motion: 'kinematic',
+            position: [1, 2, 3],
+        });
+        expect(rigid.kinematic?.data.position).toEqual([1, 2, 3, 0]);
+        rigid.moveTo([4, 5, 6]);
+        expect(rigid.kinematic?.data.position).toEqual([4, 5, 6, 0]);
+        expect(() =>
+            new RigidBody({ shape: 'sphere', radius: 0.1, mass: 1 }).moveTo([0, 0, 0]),
+        ).toThrow(/cinemático/);
     });
 });

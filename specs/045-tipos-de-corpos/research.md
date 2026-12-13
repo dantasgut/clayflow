@@ -179,3 +179,27 @@ corrigido.
 ## O que do legado não volta
 
 O corpo rígido por posição (PBD). Os corpos deformáveis por posição são o XPBD.
+
+## R6b — O corpo cinemático e o estático (T049, 2026-12-13)
+
+**Decisão**: o autor dá a pose em que o corpo chega no fim do quadro (`moveTo(posição, rotação)`), num recurso à parte
+da CPU (`KinematicControl`, a pose em duas partes: bloco e local), enviado quando muda e referido pelo registro do
+corpo — o mesmo molde do pedido do sono (o corpo é da GPU depois da inserção). O solver tira dela a velocidade do
+passo: no rígido, a predição do passo calcula a velocidade linear e angular que leva a pose ao alvo no tempo que falta
+do quadro, e o corpo anda com ela nos subpassos, com massa zero no solve; nos contatos ele é sempre o lado B (só o
+dinâmico gera par), com a velocidade dele no par. No corpo mole (XPBD e FEM), cada partícula guarda a posição dela no
+corpo, em volta do centro da criação (`KinematicLocal`, um slot por partícula só nos cinemáticos, o primeiro no
+registro), e a predição comum leva a partícula até a pose do alvo em passos iguais.
+
+**Por quê o alvo, não a velocidade**: a pose não acumula erro (o corpo chega exatamente aonde o autor mandou, medido:
+0,000 mm no cubo mole girado e levado; 1 m exato na plataforma rígida), e a velocidade do passo sai dela — o contato a
+vê igual. O `Transform` da entidade não serve de fonte: no rígido ele é publicado pelo solver (a GPU é dona dele).
+
+**O estático**: massa zero no rígido e no corpo mole (não entram nas fases que movem); no fluido e no MPM, a porta do
+sono que os solvers já têm, pela marca de fixo no registro, lida junto com o canal do sono (exata desde o primeiro
+quadro: o canal tem um quadro de atraso, a marca não). O fluido estático são partículas de contorno: o resto do fluido
+as sente.
+
+**Fora, por desenho**: o fluido e o MPM cinemáticos (erro na criação). Um fluido movido à mão não tem sentido físico, e
+o MPM teria de impor a velocidade na grade (condição de contorno por nó); o que se move à mão dentro deles é um rígido
+ou um corpo mole cinemático, que eles já sentem.

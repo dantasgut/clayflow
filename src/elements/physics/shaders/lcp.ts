@@ -1,3 +1,4 @@
+import { KinematicTargetSchema } from '../bodies/KinematicControl';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import {
     wgslResource,
@@ -319,6 +320,15 @@ export const rbJointPairs = wgslModule({
 });
 
 /** O começo do passo e a integração de cada subpasso (a velocidade e a posição). */
+/** Os alvos dos corpos cinemáticos (spec 045, T049; pool `KinematicTarget`, da CPU). */
+const rbKinematicTargets = wgslResource({
+    name: 'rb_kinematic_targets',
+    binding: { storage: 'read' },
+    type: { schema: KinematicTargetSchema, array: true },
+    frequency: 'stage',
+    provider: { pool: KinematicTargetSchema.name },
+});
+
 export const rbPredict = wgslModule({
     name: 'rb_predict',
     source: rbPredictSource,
@@ -334,8 +344,9 @@ export const rbPredict = wgslModule({
         R.params,
         rbClock,
         R.bodies,
+        rbKinematicTargets,
     ],
-    structs: [LCPSchema, RBSimParamsSchema],
+    structs: [LCPSchema, RBSimParamsSchema, KinematicTargetSchema],
 });
 
 /** A busca e a gravação na tabela de partida a quente (a identidade inteira do contato confere). */

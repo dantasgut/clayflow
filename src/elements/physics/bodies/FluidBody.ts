@@ -51,8 +51,8 @@ export interface FluidBodyDomainOptions {
     /** Velocidades iniciais: `x, y, z` por partícula. Default zero. */
     readonly velocity?: ArrayLike<number>;
     /**
-     * Como o corpo se move (spec 045, T043): `dynamic` (padrão), `kinematic` (o movimento vem de fora) ou `static`
-     * (não se move). Os dois últimos não respondem a força nem a contato.
+     * Como o corpo se move (spec 045, T043): `dynamic` (padrão) ou `static` (as partículas de contorno: não se movem,
+     * e o resto do fluido as sente). `kinematic` é erro: o que se move à mão dentro do fluido é outro corpo.
      */
     readonly motion?: BodyMotion;
 
@@ -102,6 +102,12 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
         if (schema === undefined) {
             throw new Error(`FluidBody: algoritmo desconhecido '${options.algorithm}'`);
         }
+        // O fluido é dinâmico ou estático (as partículas de contorno); o que se move à mão dentro dele é um corpo
+        // cinemático de outro tipo (spec 045, T049).
+        if (options.motion === 'kinematic')
+            throw new Error(
+                "FluidBody: o fluido não é cinemático (motion: 'dynamic' ou 'static'); mova à mão um RigidBody ou um SoftBody.",
+            );
         const count = particleCount('FluidBody', options.position);
         super('FluidBody', schema, count, options.material);
         if (options.velocity !== undefined)

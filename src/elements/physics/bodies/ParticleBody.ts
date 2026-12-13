@@ -1,3 +1,4 @@
+import { KinematicControl, KinematicLocalSchema } from './KinematicControl';
 import {
     BODY_ENERGY_HISTORY,
     SoftBodyChunkSchema,
@@ -33,6 +34,10 @@ export interface BodyRecordData {
     max_speed: number[];
     /** O pedido do autor ao sono (a C2 grava o slot dele). */
     sleep_control: { readonly body: BodySleepControl; readonly index: number }[];
+    /** O alvo do corpo cinemático (a C2 grava o slot dele), ou 0 nos outros. */
+    kinematic: (number | { readonly body: KinematicControl; readonly index: number })[];
+    /** A primeira posição no corpo cinemático (local 0; a C2 grava o slot absoluto). */
+    kinematic_first: number[];
 }
 
 /** Dado de um `ParticleBody`: as partículas por campo (descritor `body`, uma faixa de `count` slots). */
@@ -41,6 +46,8 @@ export interface ParticleBodyData {
     body: ParticleFields;
     /** O registro do corpo (descritor `record`). */
     record?: BodyRecordData;
+    /** As posições das partículas no corpo cinemático (descritor `locals`; spec 045, T049). */
+    locals?: { local: Float32Array };
 }
 
 /** Opções cruas de um corpo de partículas: schema do struct de GPU, contagem e dado por campo. */
@@ -80,6 +87,13 @@ export abstract class ParticleBody<
     readonly material: MechanicalMaterial | undefined;
     /** O pedido do autor ao sono (spec 045, T048): um recurso à parte, da CPU, parte do corpo. */
     readonly sleepControl = new BodySleepControl();
+    /**
+     * O alvo do corpo cinemático (spec 045, T049): o recurso à parte, da CPU, que `moveTo` muda; `undefined` nos outros.
+     * As partículas seguem a pose dele, cada uma na posição que tinha no corpo na criação (`KinematicLocal`).
+     */
+    protected kinematic: KinematicControl | undefined = undefined;
+    /** O centro das partículas na criação (a origem do referencial do corpo cinemático). */
+    private kinematicCenter: readonly [number, number, number] = [0, 0, 0];
 
     constructor(kind: string, schema: StructSchema, count: number, material?: MechanicalMaterial) {
         super();
@@ -121,8 +135,66 @@ export abstract class ParticleBody<
                 flags: [flags],
                 max_speed: [maxSpeed],
                 sleep_control: [{ body: this.sleepControl, index: 0 }],
+                kinematic: [this.kinematic === undefined ? 0 : { body: this.kinematic, index: 0 }],
+                kinematic_first: [0],
             },
         };
+    }
+
+    /**
+     * Faz do corpo um cinemático (spec 045, T049): o alvo começa no centro das partículas, sem rotação, e cada partícula
+     * guarda a posição dela em relação a esse centro. Devolve as posições no corpo (o dado do descritor `locals`).
+     */
+    protected makeKinematic(positions: ArrayLike<number>): Float32Array {
+        const n = this.count;
+        let cx = 0;
+        let cy = 0;
+        let cz = 0;
+        for (let i = 0; i < n; i++) {
+            cx += positions[3 * i]!;
+            cy += positions[3 * i + 1]!;
+            cz += positions[3 * i + 2]!;
+        }
+        this.kinematicCenter = [cx / n, cy / n, cz / n];
+        const local = new Float32Array(4 * n);
+        for (let i = 0; i < n; i++) {
+            local[4 * i] = positions[3 * i]! - this.kinematicCenter[0];
+            local[4 * i + 1] = positions[3 * i + 1]! - this.kinematicCenter[1];
+            local[4 * i + 2] = positions[3 * i + 2]! - this.kinematicCenter[2];
+        }
+        this.kinematic = new KinematicControl(this.kinematicCenter, [0, 0, 0, 1]);
+        this.add(this.kinematic);
+        return local;
+    }
+
+    /**
+     * Move o corpo cinemático à mão (spec 045, T049): a pose em que ele chega no fim do quadro — `position`, onde fica o
+     * centro das partículas da criação; `rotation`, a rotação em volta dele. As partículas seguem em bloco, sem ser
+     * empurradas (massa infinita), e empurram as outras.
+     * @throws Error se o corpo não é cinemático (`motion: 'kinematic'`).
+     */
+    moveTo(
+        position: readonly [number, number, number],
+        rotation: readonly [number, number, number, number] = [0, 0, 0, 1],
+    ): void {
+        if (this.kinematic === undefined)
+            throw new Error("moveTo: só o corpo cinemático (motion: 'kinematic') se move à mão.");
+        this.kinematic.set(position, rotation);
+    }
+
+    /** As posições das partículas no corpo cinemático (`KinematicLocal`, enviadas na inserção); nenhuma nos outros. */
+    protected kinematicDescriptors(): readonly GPUDescriptor[] {
+        if (this.kinematic === undefined) return [];
+        return [
+            {
+                id: 'locals',
+                role: 'storage-ro',
+                schema: KinematicLocalSchema,
+                storage: 'pool',
+                upload: 'initial',
+                count: this.count,
+            },
+        ];
     }
 
     /**
@@ -268,13 +340,14 @@ export abstract class ParticleBody<
             upload: 'initial',
             count: 1,
             slotRefs:
-                this.material === undefined
-                    ? { first: 'self:body', sleep_control: 'ref:request' }
-                    : {
-                          first: 'self:body',
-                          material: 'ref:material',
-                          sleep_control: 'ref:request',
-                      },
+                {
+                    first: 'self:body',
+                    ...(this.material === undefined ? {} : { material: 'ref:material' }),
+                    sleep_control: 'ref:request',
+                    ...(this.kinematic === undefined
+                        ? {}
+                        : { kinematic: 'ref:target', kinematic_first: 'self:locals' }),
+                },
         };
     }
 }

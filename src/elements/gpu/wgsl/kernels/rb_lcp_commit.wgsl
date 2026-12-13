@@ -9,7 +9,9 @@ fn rb_lcp_commit_main(
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= rb_params.body_count) { return; }
-    if (bodies[i].pos.w == 0.0) { return; }  // cinemático — ignora
+    // O cinemático (spec 045, T049; a marca no centro de massa) fecha o passo como os outros, sem corte nem sono.
+    let kinematic = (u32(bodies[i].com.w) & 2u) != 0u;
+    if (bodies[i].pos.w == 0.0 && !kinematic) { return; }  // fixo — ignora
 
     let dt = rb_params.dt_frame;
     if (dt < 1e-12) { return; }
@@ -19,7 +21,7 @@ fn rb_lcp_commit_main(
     // O corpo rápido que tocou algo no caminho (`rb_toi.wgsl`): o passo dele é cortado no tempo do toque — a pose sai do
     // mesmo caminho (o centro em linha reta, a rotação pelo giro do passo), e a velocidade fica para o passo seguinte,
     // em que o contato está ao alcance do solve.
-    let cut = rb_toi_read[i];
+    let cut = select(rb_toi_read[i], 0u, kinematic);
     if (cut != 0u) {
         let t = 1.0 - bitcast<f32>(cut);
         bodies[i].pos = vec4f(bodies[i].pos_pred.xyz + bodies[i].step_shift.xyz * t, bodies[i].pos.w);
@@ -27,7 +29,7 @@ fn rb_lcp_commit_main(
     }
 
     // O sono é da ilha inteira (`island_label.wgsl`): o corpo dorme se nenhum corpo da ilha dele a manteve acordada.
-    let is_sleeping = rb_island_awake_read[rb_island_label_read[i]] == 0u;
+    let is_sleeping = !kinematic && rb_island_awake_read[rb_island_label_read[i]] == 0u;
     if (is_sleeping) {
         vel = vec3f(0.0);
         omega = vec3f(0.0);

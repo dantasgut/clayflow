@@ -1,3 +1,4 @@
+import { bodyMaterialResources } from '../material/shaders';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
@@ -55,13 +56,8 @@ export const bodySleepResources = Object.freeze({
         frequency: 'draw',
         provider: { slot: 'work', descriptor: 'body_sleep_params' },
     }),
-    records: wgslResource({
-        name: 'body_records',
-        binding: { storage: 'read' },
-        type: { schema: BodyRecordSchema, array: true },
-        frequency: 'stage',
-        provider: { pool: BodyRecordSchema.name },
-    }),
+    /** Os registros dos corpos (o mesmo recurso do material por corpo). */
+    records: bodyMaterialResources.records,
     requests: wgslResource({
         name: 'body_sleep_requests',
         binding: { storage: 'read' },
@@ -136,6 +132,6 @@ export function sleepMark(schema: StructSchema, slotName: string): WgslModule {
 export const bodySleeping = wgslModule({
     name: 'body_sleeping_read',
     source: bodySleepingSource,
-    requires: [R.latest],
-    structs: [BodySleepSchema],
+    requires: [R.latest, R.records],
+    structs: [BodySleepSchema, BodyRecordSchema],
 });

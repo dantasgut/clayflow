@@ -13,6 +13,8 @@
 const BODY_SLEEP_TIME: f32 = 0.5;
 // A marca do corpo que pode dormir (`BODY_FLAG.sleeps`).
 const BODY_SLEEPS: u32 = 8u;
+// A marca do corpo estático (`BODY_FLAG.fixed`).
+const BODY_FIXED: u32 = 4u;
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn body_sleep_clear_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
@@ -30,8 +32,12 @@ fn body_sleep_decide_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
     // O pedido do autor, no recurso dele (o registro guarda o slot).
     let request = body_sleep_requests[body_records[i].sleep_control].request;
     var state = before;
-    // O corpo que não pode dormir (o fluido; `BODY_FLAG.sleeps`) fica acordado.
-    if ((body_records[i].flags & BODY_SLEEPS) == 0u) {
+    // O corpo estático (`BODY_FLAG.fixed`; spec 045, T049) não entra em nenhuma fase: dorme sempre, e nenhum pedido o
+    // acorda — as portas do sono nos solvers o deixam parado, inclusive no fluido (as partículas de contorno).
+    if ((body_records[i].flags & BODY_FIXED) != 0u) {
+        state = BodySleep(BODY_SLEEP_TIME, 1u, request, 0u);
+    } else if ((body_records[i].flags & BODY_SLEEPS) == 0u) {
+        // O corpo que não pode dormir (o fluido; `BODY_FLAG.sleeps`) fica acordado.
         state = BodySleep(0.0, 0u, request, 0u);
     } else if (request != before.served) {
         // O pedido do autor: dormir (bit 1) ou acordar já, com o tempo parado do pedido.

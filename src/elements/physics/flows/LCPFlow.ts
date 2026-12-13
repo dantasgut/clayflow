@@ -1,3 +1,4 @@
+import { KinematicTargetSchema } from '../bodies/KinematicControl';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type {
@@ -618,6 +619,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 slotsResolved: {
                     to: 'running',
                     run: (_e, c) => {
+                        // Os alvos dos corpos cinemáticos (spec 045, T049): o pool existe mesmo sem nenhum.
+                        this.resources.ensurePool(KinematicTargetSchema);
                         // A amostragem do contador de excedente: a primeira espera.
                         c.timer(TREE_REBUILD_FRAMES);
                         c.bind(

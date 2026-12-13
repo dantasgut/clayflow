@@ -1,3 +1,4 @@
+import { KinematicControl } from './KinematicControl';
 import { combineRules, type MechanicalMaterial } from '../material/MechanicalMaterial';
 import { type BodyMotion, motionFlags } from './PhysicsBody';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
@@ -348,6 +349,10 @@ export class RigidBody extends PhysicsBody {
     private readonly schema: StructSchema;
     /** O material mecânico do corpo (spec 045), ou `undefined`. */
     readonly material: MechanicalMaterial | undefined = undefined;
+    /** O alvo do corpo cinemático (spec 045, T049): o recurso à parte, da CPU, que `moveTo` muda; `undefined` nos outros. */
+    readonly kinematic: KinematicControl | undefined = undefined;
+    /** O centro de massa a partir da origem da forma (o `moveTo` recebe a origem, o alvo é o centro de massa). */
+    private readonly centerOfMass: readonly [number, number, number] = [0, 0, 0];
 
     constructor(options: RigidBodyOptions) {
         super();
@@ -362,14 +367,40 @@ export class RigidBody extends PhysicsBody {
         // O corpo cinemático ou estático (spec 045, T043): massa zero no solver, com a marca dele no registro.
         const moving = withMaterial(options);
         const flags = motionFlags(options.motion);
-        this.data = this.schema.applyDefaults(
-            buildLcpData(flags === 0 ? moving : { ...moving, mass: 0 }, flags),
-        );
+        const data = buildLcpData(flags === 0 ? moving : { ...moving, mass: 0 }, flags);
         // Fonte única de transform: a mesma `position` alimenta pos e Transform.
         const [px, py, pz] = options.position ?? [0, 0, 0];
         const rot = options.rotation ?? [0, 0, 0, 1];
+        const com = shapeMass(options).com;
+        this.centerOfMass = [com[0], com[1], com[2]];
+        if (options.motion === 'kinematic') {
+            // O alvo começa na pose inicial (o centro de massa); o registro guarda o slot dele (spec 045, T049).
+            this.kinematic = new KinematicControl((data.pos as number[]).slice(0, 3), rot);
+            this.add(this.kinematic);
+            data.control = { body: this.kinematic, index: 0 };
+        }
+        this.data = this.schema.applyDefaults(data);
         this.add(new Transform({ position: [px, py, pz, 1], rotation: [...rot] }));
         this.add(colliderFor(options).filter(options.layer ?? 1, options.mask ?? 0xffffffff));
+    }
+
+    /**
+     * Move o corpo cinemático à mão (spec 045, T049): a pose da origem da forma (a mesma de `position`/`rotation` nas
+     * opções) em que ele chega no fim do quadro; o solver tira dela a velocidade do passo, e o corpo empurra os outros
+     * sem ser empurrado.
+     * @throws Error se o corpo não é cinemático (`motion: 'kinematic'`).
+     */
+    moveTo(
+        position: readonly [number, number, number],
+        rotation: readonly [number, number, number, number] = [0, 0, 0, 1],
+    ): void {
+        if (this.kinematic === undefined)
+            throw new Error("RigidBody.moveTo: só o corpo cinemático (motion: 'kinematic') se move à mão.");
+        const lifted = rotate(rotation, this.centerOfMass);
+        this.kinematic.set(
+            [position[0] + lifted[0], position[1] + lifted[1], position[2] + lifted[2]],
+            rotation,
+        );
     }
 
     /**
@@ -385,6 +416,7 @@ export class RigidBody extends PhysicsBody {
                 storage: 'pool',
                 // A simulação é dona do estado após a inserção: a CPU envia só o spawn.
                 upload: 'initial',
+                ...(this.kinematic !== undefined ? { slotRefs: { control: 'ref:target' } } : {}),
             },
             {
                 id: 'energy',

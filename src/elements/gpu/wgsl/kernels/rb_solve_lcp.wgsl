@@ -85,7 +85,8 @@ fn rb_anchor_pose(ci: u32, anchor_a: vec3f, anchor_b: vec3f, base: f32) -> RbCon
     out.j = NONE;
     if (j != NONE && j < rb_params.body_count) {
         out.r_b = quat_rotate_vec(bodies[j].rot, anchor_b);
-        if (bodies[j].pos.w > 0.0) {
+        // O dinâmico e o cinemático (spec 045, T049: massa zero, a velocidade dele entra no contato).
+        if (bodies[j].pos.w > 0.0 || (u32(bodies[j].com.w) & 2u) != 0u) {
             out.j = j;
             apart -= rb_anchor_shift(j, anchor_b, out.r_b);
         }

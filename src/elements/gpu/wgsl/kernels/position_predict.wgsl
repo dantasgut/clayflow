@@ -21,6 +21,22 @@ fn position_predict_main(
         return;
     }
     if (inv_mass == 0.0) {
+        // O corpo cinemático (spec 045, T049): a partícula vai até a pose do alvo do autor no fim do quadro — a posição
+        // dela no corpo, girada e levada ao alvo, no referencial do domínio —, em passos iguais até lá; com massa
+        // infinita, as restrições e os contatos não a movem.
+        let record = body_records[u32(particles[i].block.w)];
+        if ((record.flags & 2u) != 0u) {
+            let aim = kinematic_targets[record.kinematic];
+            let local = kinematic_locals[record.kinematic_first + (i - record.first)].local.xyz;
+            let goal = relative_point(aim.block.xyz, aim.position.xyz + quat_rotate_vec(aim.rotation, local),
+                position_step.anchor.xyz, vec3f(0.0));
+            let dt = time_substep_dt(position_step.substeps);
+            let left = max(time.steps * position_step.substeps, position_step.iteration + 1u) - position_step.iteration;
+            let vel = (goal - particles[i].pos.xyz) / (f32(left) * dt);
+            particles[i].vel = vec4f(vel, particles[i].vel.w);
+            particles[i].pred = vec4f(particles[i].pos.xyz + vel * dt, particles[i].pred.w);
+            return;
+        }
         // Partícula fixa: a predição é a própria posição (as restrições leem `pred`).
         particles[i].pred = vec4f(particles[i].pos.xyz, particles[i].pred.w);
         return;

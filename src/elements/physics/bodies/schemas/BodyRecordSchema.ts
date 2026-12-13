@@ -24,8 +24,10 @@ export const BodyRecordSchema = new StructSchema('BodyRecord', {
     max_speed: FieldType.f32,
     /** O slot do pedido do autor ao sono (`BodySleepControl`, parte do corpo; spec 045, T048). */
     sleep_control: FieldType.u32,
-    _pad1: FieldType.u32,
-    _pad2: FieldType.u32,
+    /** O slot do alvo do corpo cinemático (`KinematicControl`; spec 045, T049); sem uso nos outros. */
+    kinematic: FieldType.u32,
+    /** O slot da primeira posição no corpo (`KinematicLocal`) do corpo cinemático; sem uso nos outros. */
+    kinematic_first: FieldType.u32,
 });
 
 /**

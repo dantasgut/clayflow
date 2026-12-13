@@ -19,6 +19,7 @@
 //
 //   - dormir (spec 045, T047, T048): o cubo mole pousado dorme depois do tempo de sono; `wake()` o acorda e ele volta a
 //     dormir; a gravidade que muda o acorda; `sleep()` o adormece já e ele fica onde está.
+//   - cinematico (spec 045, T049): a plataforma movida por `moveTo` chega ao alvo e leva a caixa pousada nela.
 // Para rodar: `npm run smoke -- energy`. Resultado: `ENERGY SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
@@ -29,6 +30,7 @@ import {
     PlaneCollider,
     RigidBody,
     SoftBody,
+    FluidBody,
 } from 'clayflow/web';
 import type { StagingBufferSpec } from 'clayflow/web';
 import {
@@ -38,7 +40,7 @@ import {
 } from '../elements/physics/reference/energy';
 import { mulberry32 } from './support/random';
 import { BodyEnergySchema } from '../elements/physics/energy/schemas';
-import { XPBDSoftSchema } from '../elements/physics/bodies/schemas';
+import { PBFSchema, XPBDSoftSchema } from '../elements/physics/bodies/schemas';
 import { readPool as readPoolBytes } from './support/extensionScenes';
 
 const U = 2 ** -24;
@@ -319,12 +321,132 @@ async function caseSleep(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * cinematico (spec 045, T049): uma plataforma cinemática (caixa de 2 × 0,2 × 2 m) movida por `moveTo` 1 m em x em 1 s,
+ * acelerando a 2 m/s² (abaixo do que o atrito segura), com uma caixa de 20 cm pousada nela: a plataforma chega ao alvo (a pose lida da GPU) e a caixa vai junto
+ * pelo atrito, sem cair.
+ */
+async function caseKinematic(): Promise<void> {
+    const app = await open();
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    const platform = new RigidBody({
+        shape: 'box',
+        halfExtents: [1, 0.1, 1],
+        mass: 1,
+        motion: 'kinematic',
+        position: [0, 0, 0],
+    });
+    const crate = new RigidBody({
+        shape: 'box',
+        halfExtents: [0.1, 0.1, 0.1],
+        mass: 1,
+        position: [0, 0.2, 0],
+    });
+    app.world.insert(platform);
+    app.world.insert(crate);
+    await app.whenReady();
+    app.step(DT, 5);
+    const read = async (b: RigidBody): Promise<number[]> =>
+        ((await app.resources.read(b, 'body')) as { pos: number[] }).pos;
+    const crate0 = await read(crate);
+    for (let k = 1; k <= 60; k++) {
+        platform.moveTo([(k / 60) ** 2, 0, 0]);
+        app.step(DT);
+    }
+    const p = await read(platform);
+    const c = await read(crate);
+    log(
+        `cinematico: a plataforma em x = ${p[0]!.toFixed(4)} (alvo 1), y = ${p[1]!.toFixed(4)}; a caixa andou ${(c[0]! - crate0[0]!).toFixed(3)} m, a ${c[1]!.toFixed(3)} m de altura (${crate0[1]!.toFixed(3)} antes)`,
+    );
+    check(
+        Math.abs(p[0]! - 1) < 1e-3 && Math.abs(p[1]!) < 1e-4,
+        'cinematico: a plataforma não chegou ao alvo',
+    );
+    check(
+        Math.abs(c[0]! - crate0[0]! - 1) < 0.05,
+        'cinematico: a caixa não foi levada pela plataforma',
+    );
+    check(Math.abs(c[1]! - crate0[1]!) < 0.01, 'cinematico: a caixa caiu ou afundou');
+    app.dispose();
+    await caseKinematicParticles();
+}
+
+/**
+ * cinematico, as partículas (spec 045, T049): um cubo mole XPBD cinemático levado por `moveTo` 1 m em x e girado 90° em
+ * y em 30 quadros chega à pose exata (cada partícula na posição dela no corpo, girada e levada); um fluido PBF estático,
+ * sob a gravidade, não sai do lugar.
+ */
+async function caseKinematicParticles(): Promise<void> {
+    const app = await open();
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    const corners: number[] = [];
+    for (const x of [-0.1, 0.1])
+        for (const y of [0.9, 1.1]) for (const z of [-0.1, 0.1]) corners.push(x, y, z);
+    const a: number[] = [];
+    const b: number[] = [];
+    for (let i = 0; i < 8; i++)
+        for (let j = i + 1; j < 8; j++) {
+            a.push(i);
+            b.push(j);
+        }
+    const cube = new SoftBody({
+        algorithm: 'XPBD',
+        position: corners,
+        edges: { a, b },
+        motion: 'kinematic',
+    });
+    const still: number[] = [];
+    for (const x of [3, 3.05])
+        for (const y of [2, 2.05]) for (const z of [0, 0.05]) still.push(x, y, z);
+    app.world.insert(cube);
+    app.world.insert(new FluidBody({ algorithm: 'PBF', position: still, motion: 'static' }));
+    await app.whenReady();
+    for (let k = 1; k <= 30; k++) {
+        const t = k / 30;
+        const h = (t * Math.PI) / 4;
+        cube.moveTo([t, 1, 0], [0, Math.sin(h), 0, Math.cos(h)]);
+        app.step(DT);
+    }
+    app.step(DT, 30);
+    const positions = async (pool: string, n: number): Promise<number[][]> => {
+        const stride = app.resources.poolInfo(pool)!.stride / 4;
+        const all = new Float32Array((await readPoolBytes(app, pool)).buffer);
+        return Array.from({ length: n }, (_, i) =>
+            Array.from(all.subarray(i * stride, i * stride + 3)),
+        );
+    };
+    const got = await positions(XPBDSoftSchema.name, 8);
+    let worst = 0;
+    for (let i = 0; i < 8; i++) {
+        // A posição no corpo (em volta do centro (0, 1, 0)) girada 90° em y — (x, y, z) → (z, y, −x) — e levada a x = 1.
+        const lx = corners[3 * i]!;
+        const ly = corners[3 * i + 1]! - 1;
+        const lz = corners[3 * i + 2]!;
+        const want = [1 + lz, 1 + ly, -lx];
+        worst = Math.max(worst, Math.hypot(...want.map((w, j) => w - got[i]![j]!)));
+    }
+    const fluid = await positions(PBFSchema.name, 8);
+    let moved = 0;
+    for (let i = 0; i < 8; i++)
+        moved = Math.max(
+            moved,
+            Math.hypot(...[0, 1, 2].map((j) => fluid[i]![j]! - Math.fround(still[3 * i + j]!))),
+        );
+    log(
+        `cinematico: o cubo mole a ${(worst * 1000).toFixed(3)} mm da pose pedida; o fluido estático andou ${(moved * 1000).toFixed(3)} mm`,
+    );
+    check(worst < 1e-4, 'cinematico: o cubo mole não chegou à pose pedida');
+    check(moved === 0, 'cinematico: o fluido estático saiu do lugar');
+    app.dispose();
+}
+
 async function main(): Promise<void> {
     const only = new URLSearchParams(location.search).get('case');
     const cases: Record<string, () => Promise<void>> = {
         exact: caseExact,
         damping: caseDamping,
         dormir: caseSleep,
+        cinematico: caseKinematic,
     };
     for (const [name, run] of Object.entries(cases)) {
         if (only !== null && only !== name) continue;

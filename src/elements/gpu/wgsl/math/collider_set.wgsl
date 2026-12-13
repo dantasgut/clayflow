@@ -63,7 +63,7 @@ fn collider_pose(owner: u32, center_local: vec3f, block: vec3i) -> ColliderPose 
     // em substeps o veria saltar um quadro inteiro no primeiro — a pose volta pela velocidade o tempo que falta até o
     // fim do quadro. O corpo fixo e a consulta no fim do quadro ficam com a pose como está.
     let back = collider_owner_remaining();
-    if (back > 0.0 && collider_bodies[owner].pos.w > 0.0) {
+    if (back > 0.0 && collider_owner_moves(owner)) {
         let w = collider_bodies[owner].omega.xyz;
         body_pos -= back * collider_bodies[owner].vel.xyz;
         // q(t − back) ≈ q − ½·back·(ω ⊗ q).
@@ -144,7 +144,8 @@ fn collider_owner_velocity(owner: u32, p: vec3f) -> vec3f {
 // O collider tem um corpo que se move (dono com massa)?
 fn collider_owner_moves(owner: u32) -> bool {
     if (owner == COLLIDER_NO_OWNER) { return false; }
-    return collider_bodies[owner].pos.w > 0.0;
+    // O dinâmico e o cinemático (spec 045, T049: massa zero, com a marca no centro de massa) se movem.
+    return collider_bodies[owner].pos.w > 0.0 || (u32(collider_bodies[owner].com.w) & 2u) != 0u;
 }
 
 // ── O contato de um ponto com cada collider do conjunto ───────────────────────────────────────────────────────────

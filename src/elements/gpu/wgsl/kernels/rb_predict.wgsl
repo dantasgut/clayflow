@@ -14,9 +14,26 @@ fn rb_predict_main(
 ) {
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= rb_params.body_count) { return; }
-    if (bodies[i].pos.w == 0.0) { return; }  // cinemático — ignora
+    let kinematic = rb_kinematic(i);
+    if (bodies[i].pos.w == 0.0 && !kinematic) { return; }  // fixo — ignora
     bodies[i].pos_pred = vec4f(bodies[i].pos.xyz, bodies[i].pos_pred.w);
     bodies[i].rot_pred = bodies[i].rot;
+    // O cinemático (spec 045, T049): a velocidade do passo que o leva ao alvo no fim do quadro (o tempo que falta: os
+    // passos que restam), linear e angular; ele anda com ela e não recebe impulso (massa zero no solver).
+    if (kinematic) {
+        let aim = rb_kinematic_targets[bodies[i].control];
+        let remaining = f32(max(time.steps, rb_params.step + 1u) - rb_params.step) * time.stepDt;
+        if (remaining > 1e-9) {
+            let goal = relative_point(aim.block.xyz, aim.position.xyz, bodies[i].block.xyz, vec3f(0.0));
+            var dq = quat_mul(aim.rotation, vec4f(-bodies[i].rot.xyz, bodies[i].rot.w));
+            dq = select(dq, -dq, dq.w < 0.0);
+            let s = length(dq.xyz);
+            let angle = 2.0 * atan2(s, dq.w);
+            let axis = select(vec3f(0.0), dq.xyz / s, s > 1e-9);
+            bodies[i].vel = vec4f((goal - bodies[i].pos.xyz) / remaining, 0.0);
+            bodies[i].omega = vec4f(axis * angle / remaining, bodies[i].omega.w);
+        }
+    }
     // O deslocamento do passo recomeça; em `w`, o tempo do fim do passo (a fase estreita escolhe por ele a cópia da
     // superfície animada do passo — a mesma em qualquer taxa de quadros).
     bodies[i].step_shift = vec4f(0.0, 0.0, 0.0, time_step(rb_params.step) + time.stepDt);
@@ -61,12 +78,17 @@ fn rb_integrate_position_main(
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= rb_params.body_count) { return; }
     // O corpo que dorme também anda com a velocidade que os contatos lhe deram no subpasso: a separação dos contatos
-    // dele sai da pose, e o fechamento do passo decide se ele acorda.
-    if (bodies[i].pos.w == 0.0) { return; }
+    // dele sai da pose, e o fechamento do passo decide se ele acorda. O cinemático anda com a dele (spec 045, T049).
+    if (bodies[i].pos.w == 0.0 && !rb_kinematic(i)) { return; }
     let h = rb_params.gravity.w;
     // O deslocamento soma em `step_shift` (números pequenos, sem perda); a posição é a do começo do passo mais ele.
     let shift = bodies[i].step_shift.xyz + bodies[i].vel.xyz * h;
     bodies[i].step_shift = vec4f(shift, bodies[i].step_shift.w);
     bodies[i].pos = vec4f(bodies[i].pos_pred.xyz + shift, bodies[i].pos.w);
     bodies[i].rot = quat_normalize(quat_integrate(bodies[i].rot, bodies[i].omega.xyz, h));
+}
+
+// O corpo `i` é cinemático (spec 045, T049; a marca no quarto componente do centro de massa, `BODY_FLAG.kinematic`)?
+fn rb_kinematic(i: u32) -> bool {
+    return (u32(bodies[i].com.w) & 2u) != 0u;
 }

@@ -1,3 +1,4 @@
+import { KinematicLocalSchema, KinematicTargetSchema } from '../bodies/KinematicControl';
 import { bodySleepSlots } from '../sleep/shaders';
 import {
     POSITION_COLLIDE,
@@ -122,6 +123,9 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
             slotsResolved: {
                 to: 'running',
                 run: (_e, c) => {
+                    // Os alvos e as posições no corpo dos cinemáticos (spec 045, T049): os pools existem mesmo sem nenhum.
+                    this.resources.ensurePool(KinematicTargetSchema);
+                    this.resources.ensurePool(KinematicLocalSchema);
                     this.prepareSolve(c);
                     this.paramsDirty = true;
                     this.selfContact.grid.watchOverflow(c);
@@ -165,6 +169,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
     };
 
     private readonly world: FlowContext['world'];
+    private readonly resources: FlowContext['resources'];
     /** A mudança dos nós para a âncora do domínio (a fase comum, spec 045). */
     private readonly rebase: ParticleRebase;
     /** Os parâmetros das fases comuns (predição, colisão), uma região por iteração (spec 045). */
@@ -199,6 +204,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         });
         const work = new FEMWork();
         const wctx: WorkContext = { core: ctx.core, resources: ctx.resources, work };
+        this.resources = ctx.resources;
         this.slots = {
             ...bodySleepSlots,
             bodies: slot.bodies(),

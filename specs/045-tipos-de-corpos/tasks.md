@@ -275,9 +275,15 @@ um corpo dormindo sem custo de simulação.
       `wake()` no corpo. Acordar por contato depende da 046 fase E (ilhas) e fecha na T096 — o pedido do autor é um
       recurso à parte da CPU (`BodySleepControl`), referido pelo registro; o estágio do sono acorda pela força (campo de
       força que entra, sai ou muda) e pela edição do material
-- [ ] T049 [US5] O corpo cinemático: a pose ou a velocidade vem do `Transform` da entidade ou de uma função do autor
+- [x] T049 [US5] O corpo cinemático: a pose ou a velocidade vem do `Transform` da entidade ou de uma função do autor
       (ponto de extensão), composta na GPU; o solver o trata como massa infinita com velocidade (rígido em
-      `rb_predict.wgsl`; partículas na predição comum). O estático não entra em nenhuma fase
+      `rb_predict.wgsl`; partículas na predição comum). O estático não entra em nenhuma fase — feito pelo alvo do
+      autor (`moveTo(posição, rotação)`, o recurso à parte da CPU `KinematicControl`, referido pelo registro): o rígido
+      tira dele a velocidade do passo e entra nos contatos como o lado que se move, sem receber impulso; o corpo mole
+      (XPBD e FEM) guarda a posição de cada partícula no corpo (`KinematicLocal`) e a predição comum a leva à pose do
+      alvo. O estático: massa zero no rígido e no corpo mole, e no fluido e no MPM a porta do sono, pela marca de fixo
+      no registro (desde o primeiro quadro). O fluido e o MPM não são cinemáticos (erro na criação; o que se move à
+      mão dentro deles é um rígido ou um corpo mole). Caso `cinematico` no `energy`
 - [ ] T050 [US5] Remover um corpo com a cena rodando sem salto nos outros: o `BodyRecord` e a faixa de partículas
       liberados pelo pool; teste em `src/elements/physics/__tests__/vacantSlots.test.ts` com corpos de materiais
       diferentes

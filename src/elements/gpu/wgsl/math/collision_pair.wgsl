@@ -56,7 +56,10 @@ fn collision_pair_class(a: u32, b: u32) -> u32 {
 // A forma `k` é de um corpo que se move? Devolve o corpo (`NONE`: a forma não gera par por si).
 fn collision_pair_body(k: u32) -> u32 {
     if (collision_shape_word(k, COLLISION_WORD_LEVEL) == NONE) { return NONE; }
-    return collision_moving_owner(k);
+    // Só o dinâmico gera par (o cinemático é sempre o lado B: o solve resolve o lado A).
+    let owner = collision_moving_owner(k);
+    if (owner == NONE || collider_bodies[owner].pos.w == 0.0) { return NONE; }
+    return owner;
 }
 
 // O corpo dono da forma `k`, se ele se move (`NONE`: sem dono, ou dono fixo) — também nas formas fora da grade (o corpo
@@ -64,8 +67,9 @@ fn collision_pair_body(k: u32) -> u32 {
 fn collision_moving_owner(k: u32) -> u32 {
     let owner = collision_shape_owner(k);
     if (owner == NONE) { return NONE; }
-    // Corpo fixo não gera contato.
-    if (collider_bodies[owner].pos.w == 0.0) { return NONE; }
+    // Corpo fixo não gera contato; o cinemático (spec 045, T049: massa zero, com a marca no centro de massa) entra com a
+    // velocidade dele (o lado A do par é sempre o dinâmico).
+    if (collider_bodies[owner].pos.w == 0.0 && (u32(collider_bodies[owner].com.w) & 2u) == 0u) { return NONE; }
     return owner;
 }
 
@@ -79,7 +83,8 @@ fn collision_pair_margin(owner: u32, lo: vec3f, hi: vec3f) -> f32 {
 
 // A margem do movimento da forma `k` neste intervalo (0 na forma de corpo que não se move).
 fn collision_pair_margin_of(k: u32) -> f32 {
-    let body = collision_pair_body(k);
+    if (collision_shape_word(k, COLLISION_WORD_LEVEL) == NONE) { return 0.0; }
+    let body = collision_moving_owner(k);
     if (body == NONE) { return 0.0; }
     return collision_pair_margin(body, collision_shape_vec(k, COLLISION_WORD_MIN),
         collision_shape_vec(k, COLLISION_WORD_MAX));

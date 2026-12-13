@@ -70,8 +70,9 @@ export interface SoftBodyDomainOptions {
     /** O material mecânico do corpo (spec 045). Sem ele, o material padrão da cena. */
     readonly material?: MechanicalMaterial;
     /**
-     * Como o corpo se move (spec 045, T043): `dynamic` (padrão), `kinematic` (o movimento vem de fora) ou `static`
-     * (não se move). Os dois últimos não respondem a força nem a contato.
+     * Como o corpo se move (spec 045, T043, T049): `dynamic` (padrão); `kinematic`, movido à mão por `moveTo` (XPBD e
+     * FEM: as partículas seguem em bloco o alvo do autor, com massa infinita — empurram, não são empurradas); ou
+     * `static` (não se move nem entra em fase alguma). Os dois últimos não respondem a força nem a contato.
      */
     readonly motion?: BodyMotion;
     /**
@@ -302,8 +303,19 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.faceCount = (faces.a as Uint32Array).length;
             this.faceEdges = edgeRange(triangles, options.position);
         }
+        // O cinemático (spec 045, T049): as partículas seguem o alvo do autor (`moveTo`) pela predição comum do XPBD e
+        // do FEM.
+        let locals: Float32Array | undefined;
+        if (options.motion === 'kinematic') {
+            if (options.algorithm === 'MPM')
+                throw new Error(
+                    "SoftBody: o corpo cinemático é do XPBD e do FEM (motion: 'kinematic' no MPM não se move pela grade).",
+                );
+            locals = this.makeKinematic(options.position);
+        }
         this.data = {
             ...this.bodyData(body, softMaxSpeed(options.maxSpeed), flags | BODY_FLAG.sleeps),
+            ...(locals === undefined ? {} : { locals: { local: locals } }),
             ...(fields === undefined ? {} : { edges: fields }),
             ...(faces === undefined ? {} : { faces }),
             ...(elements === undefined
@@ -347,6 +359,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.bodyDescriptor(),
             this.recordDescriptor(),
             ...this.sleepDescriptors(),
+            ...this.kinematicDescriptors(),
         ];
         if (this.edgeCount > 0)
             out.push({

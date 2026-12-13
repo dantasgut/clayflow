@@ -1,3 +1,4 @@
+import { KinematicLocalSchema, KinematicTargetSchema } from '../bodies/KinematicControl';
 import { bodySleeping } from '../sleep/shaders';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
@@ -14,7 +15,8 @@ import positionVelocitySource from '../../gpu/wgsl/kernels/position_velocity.wgs
 import softSelfContactSource from '../../gpu/wgsl/kernels/soft_self_contact.wgsl?raw';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
 import { XPBDFaceSchema } from '../bodies/schemas/SoftFaceSchema';
-import { bodyMaterial } from '../material/shaders';
+import { bodyMaterial, bodyRecord } from '../material/shaders';
+import { quat } from '../../gpu/shaders/math';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 
 // As fases comuns dos corpos resolvidos por posição (XPBD e FEM; spec 045, R4): a predição, a colisão e a velocidade, as
@@ -77,11 +79,40 @@ export const positionStepResources = Object.freeze({
 const R = positionStepResources;
 
 /** Predição (gravidade e campos + integração explícita; a partícula fixa copia `pos` para `pred`). */
+/**
+ * Os alvos e as posições no corpo dos corpos cinemáticos (spec 045, T049; os pools da cena, `KinematicTarget` e
+ * `KinematicLocal`), com o registro do corpo.
+ */
+const positionKinematic = wgslModule({
+    name: 'position_kinematic',
+    source: '',
+    requires: [
+        bodyRecord,
+        quat,
+        wgslResource({
+            name: 'kinematic_targets',
+            binding: { storage: 'read' },
+            type: { schema: KinematicTargetSchema, array: true },
+            frequency: 'stage',
+            provider: { pool: KinematicTargetSchema.name },
+        }),
+        wgslResource({
+            name: 'kinematic_locals',
+            binding: { storage: 'read' },
+            type: { schema: KinematicLocalSchema, array: true },
+            frequency: 'stage',
+            provider: { pool: KinematicLocalSchema.name },
+        }),
+    ],
+    structs: [KinematicTargetSchema, KinematicLocalSchema],
+});
+
 export const positionPredict = wgslModule({
     name: 'position_predict',
     source: positionPredictSource,
     requires: [
         bodySleeping,
+        positionKinematic,
         positionBlock,
         poolLive,
         fieldPointTypes,
