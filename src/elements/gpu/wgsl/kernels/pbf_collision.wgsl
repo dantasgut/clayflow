@@ -51,8 +51,8 @@ fn pbf_collision_main(
 
     // ── Colliders (pools tipados; pose pelo corpo dono) ──────────────────────
     // Partícula como esfera de raio s/2 (ocupa o próprio espaçamento). Colisão contínua desde o início do passo
-    // (`posOld`): o passo do PBF é longo, e a partícula rápida atravessaria um sólido fino (spec 034).
-    pos = collider_set_sweep(particles[i].posOld.xyz, pos, pbf_params.collision_radius);
+    // (`posOld`, a varredura comum, spec 046): a partícula rápida não atravessa um sólido fino.
+    pos = collision_sweep(particles[i].posOld.xyz, pos, pbf_params.collision_radius);
     // A fração do quadro desta passada: a colisão roda a cada iteração do solver de cada substep de cada passo.
     let share = 1.0 / f32(max(pbf_params.substeps * pbf_params.solver_iters * time.steps, 1u));
     // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade das posições do substep; a colisão roda

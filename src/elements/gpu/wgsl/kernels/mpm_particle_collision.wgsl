@@ -34,6 +34,9 @@ fn mpm_particle_collision_main(
         }
     }
     var vel = particles[p].vel.xyz;
+    // Colisão contínua desde o começo do substep (o G2P andou `vel · dt`; a varredura comum, spec 046): o empurrão
+    // daqui é de um ponto (raio 0), então qualquer passo pode atravessar um sólido fino — a medida é zero.
+    pos = collision_sweep(pos - vel * mpm_params.dt_sub, pos, 0.0);
     // Contato inelástico: a componente normal entrante é removida (a grade já resolveu o rebote).
     // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade dela.
     contact_push_out_coupled(

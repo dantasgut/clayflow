@@ -191,7 +191,7 @@ fn collision_narrow_plane_main(
     let plane = collision_shape_vec4(ib, COLLISION_WORD_DIMS);
     let n = normalize(plane.xyz);
     let offset = collision_plane_offset(plane.w, n, frame);
-    let margin = collision_pair_margin_of(ia);
+    let margin = collision_pair_reach(ia, ib, collision_pair_margin_of(ia));
     var m: CollisionManifold;
     m.count = 0u;
     m.normal = n;

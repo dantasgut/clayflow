@@ -1,5 +1,5 @@
-// O fechamento do passo do solver de corpos rígidos (spec 004; spec 046, R10 e R12): o sono da ilha, a mudança de
-// bloco e a pose em que o resto do quadro lê o corpo. A posição já andou a cada subpasso (`rb_integrate_position_main`).
+// O fechamento do passo do solver de corpos rígidos (spec 004; spec 046, R9, R10 e R12): o corte do passo do corpo
+// rápido no tempo de impacto, o sono da ilha, a mudança de bloco e a pose em que o resto do quadro lê o corpo. A posição já andou a cada subpasso (`rb_integrate_position_main`).
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn rb_lcp_commit_main(
@@ -15,6 +15,16 @@ fn rb_lcp_commit_main(
     if (dt < 1e-12) { return; }
     var vel = bodies[i].vel.xyz;
     var omega = bodies[i].omega.xyz;
+
+    // O corpo rápido que tocou algo no caminho (`rb_toi.wgsl`): o passo dele é cortado no tempo do toque — a pose sai do
+    // mesmo caminho (o centro em linha reta, a rotação pelo giro do passo), e a velocidade fica para o passo seguinte,
+    // em que o contato está ao alcance do solve.
+    let cut = rb_toi_read[i];
+    if (cut != 0u) {
+        let t = 1.0 - bitcast<f32>(cut);
+        bodies[i].pos = vec4f(bodies[i].pos_pred.xyz + bodies[i].step_shift.xyz * t, bodies[i].pos.w);
+        bodies[i].rot = quat_mul(quat_from_rotation(omega * dt * t), bodies[i].rot_pred);
+    }
 
     // O sono é da ilha inteira (`island_label.wgsl`): o corpo dorme se nenhum corpo da ilha dele a manteve acordada.
     let is_sleeping = rb_island_awake_read[rb_island_label_read[i]] == 0u;

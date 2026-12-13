@@ -295,15 +295,22 @@ os colisores.
 
 **Independent Test**: smoke `fastBodies`.
 
-- [ ] T066 [US3] O corpo rápido (anda mais que a sua menor medida no passo): avanço conservador pela distância do GJK
-      até o tempo de impacto, com orçamento; o passo do corpo cortado ali
-- [ ] T067 [US3] `collision_sweep` no módulo comum, sobre as formas da fase larga com a caixa do movimento; substitui
-      `collider_set_sweep`
-- [ ] T068 [US3] SPH, MPM, FEM, XPBD, emissor e secundárias adotam `collision_sweep` (hoje só o PBF varre)
-- [ ] T069 [US3] Smoke novo `src/__smokes__/fastBodies.ts`: projétil contra parede fina, partículas rápidas contra
-      placa, corpo girando rápido
-- [ ] T070 [GPU] [US3] Rodar `fastBodies` e os smokes de fluido
-- [ ] T071 Ponto de controle da fase F; registro e envio
+- [x] T066 [US3] O corpo rápido (anda mais que a sua menor medida no passo): avanço conservador pela distância do GJK
+      até o tempo de impacto, com orçamento; o passo do corpo cortado ali — `rb_toi.wgsl` (pares das listas da fase
+      estreita, planos) e `rb_toi_surface.wgsl` (superfícies, pelos pontos de amostra, agora em
+      `collision_samples.wgsl`), o corte em `rb_lcp_commit`. Junto, o contato preditivo com teto na menor medida do
+      par (`collision_pair_reach`: o contato fantasma), a massa efetiva do contato calculada no solve com os braços do
+      momento (a divergência a NaN do corpo que gira muito no passo) e o termo giroscópico implícito (adendo R9)
+- [x] T067 [US3] `collision_sweep` no módulo comum (`collider_set.wgsl`), sobre as formas da consulta com a caixa do
+      movimento, por avanço conservador; substitui `collider_set_sweep`
+- [x] T068 [US3] SPH, MPM, FEM, XPBD, emissor e secundárias adotam `collision_sweep` (o PBF também)
+- [x] T069 [US3] Smoke novo `src/__smokes__/fastBodies.ts`: projétil contra parede fina (até 400 m/s), o que passa
+      raspando, prancha girando rápido (80 e 600 rad/s), jatos de PBF, SPH e MPM contra placa e corpos moles caindo a
+      55 m/s
+- [x] T070 [GPU] [US3] Rodar `fastBodies` e os smokes de fluido — passam; `trajectories` (cenas rígida e PBF),
+      `contactSet` e `particles` (a imagem do PBF) regravados; critério do `coupling` soft-float trocado (ver o ponto de
+      controle)
+- [x] T071 Ponto de controle da fase F; registro e envio
 
 ---
 

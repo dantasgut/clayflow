@@ -34,6 +34,7 @@ import collisionNarrowAnalyticSource from '../../gpu/wgsl/kernels/collision_narr
 import collisionNarrowGjkSource from '../../gpu/wgsl/kernels/collision_narrow_gjk.wgsl?raw';
 import collisionNarrowSatSource from '../../gpu/wgsl/kernels/collision_narrow_sat.wgsl?raw';
 import collisionNarrowSdfSource from '../../gpu/wgsl/kernels/collision_narrow_sdf.wgsl?raw';
+import collisionSamplesSource from '../../gpu/wgsl/math/collision_samples.wgsl?raw';
 import collisionTableSource from '../../gpu/wgsl/kernels/collision_table.wgsl?raw';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { BoxCollider } from '../colliders/BoxCollider';
@@ -398,7 +399,7 @@ const collisionContact = wgslModule({
 });
 
 /** O par de uma invocação da fase estreita: as duas formas no mundo e a margem do par. */
-const collisionNarrow = wgslModule({
+export const collisionNarrow = wgslModule({
     name: 'collision_narrow',
     source: collisionNarrowSource,
     requires: [collisionPair, collisionWorld, collisionContact, P.listRead, P.countsRead],
@@ -413,7 +414,14 @@ const sat = wgslModule({
 });
 
 /** GJK e EPA sobre a função de suporte. */
-const gjk = wgslModule({ name: 'gjk', source: gjkSource, requires: [collisionWorld] });
+export const gjk = wgslModule({ name: 'gjk', source: gjkSource, requires: [collisionWorld] });
+
+/** Os pontos de amostra de uma forma (a superfície na fase estreita e no tempo de impacto). */
+export const collisionSamples = wgslModule({
+    name: 'collision_samples',
+    source: collisionSamplesSource,
+    requires: [collisionWorld, collisionNarrow, sat],
+});
 
 const narrow = (
     name: string,
@@ -432,7 +440,7 @@ const collisionNarrowAnalytic = narrow('collision_narrow_analytic', collisionNar
 const collisionNarrowSat = narrow('collision_narrow_sat', collisionNarrowSatSource, [sat]);
 const collisionNarrowGjk = narrow('collision_narrow_gjk', collisionNarrowGjkSource, [gjk]);
 const collisionNarrowSdf = narrow('collision_narrow_sdf', collisionNarrowSdfSource, [
-    sat,
+    collisionSamples,
     colliderSet,
 ]);
 

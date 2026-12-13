@@ -21,6 +21,8 @@ fn sph_collision_main(
 
     var pos = particles[i].pos.xyz;
     var vel = particles[i].vel.xyz;
+    // O começo do trajeto do substep (a integração andou `vel · dt`), para a colisão contínua.
+    let start = pos - vel * sph_params.dt;
     // O coeficiente da pressão da fronteira sólida deste substep (`sph_forces`), lido e devolvido a zero: o registro
     // da partícula sai do passo como sempre saiu.
     let boundary_coef = particles[i].force.w;
@@ -58,6 +60,8 @@ fn sph_collision_main(
 
     // ── Colliders (pools tipados; pose pelo corpo dono) ──────────────────────
     // Partícula como esfera de raio s/2 (ocupa o próprio espaçamento).
+    // Colisão contínua (a varredura comum, spec 046): a partícula rápida não atravessa um sólido fino.
+    pos = collision_sweep(start, pos, sph_params.collision_radius);
     // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade dela.
     contact_push_out_coupled(
         &pos, &vel, sph_params.collision_radius, restitution, vel, 1.0, 0.0, mass,

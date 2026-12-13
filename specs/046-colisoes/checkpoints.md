@@ -376,3 +376,31 @@ vértices, no lugar de zerar os buffers por corpo (32 limpezas por passo a menos
 (1 000 corpos: 8,0 ms por quadro; 10 000: 8,3 ms, 190 MiB — as arestas têm 16 B por contato no lugar da lista de 4 B).
 
 **Próximo**: a fase F (contato contínuo).
+
+## 2026-12-12 — Fase F fechada: nada atravessa por ser rápido ou fino
+
+As partículas de todos os solvers passam pela mesma colisão contínua (`collision_sweep`, avanço conservador sobre as
+formas da caixa do movimento). Os corpos rígidos: o contato preditivo só até a menor medida do par, e o corpo mais
+rápido que isso vai pelo tempo de impacto no fim do passo, com o passo cortado no toque. O smoke novo `fastBodies`
+passa: projéteis até 400 m/s, a esfera que passa raspando segue, a prancha girando a 80 e 600 rad/s não atravessa,
+jatos de PBF, SPH e MPM e corpos moles a 55 m/s não passam de uma placa de 1 cm.
+
+**Achados e consertos** (adendo R9): a massa efetiva do contato passou a ser calculada no solve com os braços do
+momento (a prancha girando divergia até NaN: massa da montagem com braços girados); o termo giroscópico passou a
+implícito (o explícito ganhava energia e estourava em voo livre).
+
+**Critérios**: `coupling` soft-float — o cubo leve no tanque de PBF fica de face ou inclinado (uma aresta embaixo)
+conforme o respingo: com o mesmo código, a semente 8 deixa de face e as 9 e 11 inclinado; "a base acima de 8 cm" não
+mede se ele boia quando inclina. O critério passou a ser a fração dos nós acima da superfície do fluido (> 10 %; deu
+23–25 % nas quatro sementes, de face ou inclinado; afundado daria 0).
+
+**Regravados**: `trajectories` (a cena rígida, pela massa do momento, o giroscópico implícito e o teto do preditivo; a
+do PBF, pela varredura nova; SPH, MPM, XPBD e FEM idênticas bit a bit), `contactSet`, `particles` (a imagem do PBF).
+
+**Conferido**: testes de unidade (2 769) passam; CPU por quadro do solver em 18; a bateria da física passa
+(`trajectories`, `contactSet`, `particles`, `fastBodies`, `stacking`, `joints`, `energy`, `rigidContacts`, `shapePairs`,
+`rigidShapes`, `farOrigin`, `fluidBehavior`, `wetting`, `coupling`, `meshCollider`, `softSurface`, `femElastic`,
+`softEnergy`, `materials2`, `spatialQueries`, `broadphase`). `rigidContacts`: 1 000 corpos 6,6 ms por quadro, 10 000
+9,0 ms e 186 MiB.
+
+**Próximo**: a fase G (malhas, corpo mole e tecido).

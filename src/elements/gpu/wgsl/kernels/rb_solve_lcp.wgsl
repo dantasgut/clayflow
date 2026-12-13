@@ -150,6 +150,16 @@ fn rb_pair_push(s: ptr<function, RbPairState>, c: RbContactPose, p: vec3f, l: ve
     (*s).w_b -= rigid_inertia_apply((*s).f_b, (*s).I_b, cross(c.r_b, p) + l);
 }
 
+// A massa efetiva do par na direção `dir` no ponto de pose `c`, com os braços e a inércia do momento: o impulso e a
+// massa usam a mesma linearização (com a massa da montagem e os braços girados, o corpo que gira muito no passo vê uma
+// massa muito maior que a dele e o impulso diverge).
+fn rb_pair_mass(s: ptr<function, RbPairState>, c: RbContactPose, dir: vec3f) -> f32 {
+    let k = (*s).m_a + (*s).m_b
+        + rigid_inertia_response((*s).f_a, (*s).I_a, cross(c.r_a, dir))
+        + rigid_inertia_response((*s).f_b, (*s).I_b, cross(c.r_b, dir));
+    return 1.0 / max(k, 1e-10);
+}
+
 // A velocidade relativa no ponto de pose `c` (A menos B).
 fn rb_pair_velocity(s: ptr<function, RbPairState>, c: RbContactPose) -> vec3f {
     return contact_point_velocity((*s).v_a, (*s).w_a, c.r_a) - contact_point_velocity((*s).v_b, (*s).w_b, c.r_b);
@@ -166,7 +176,7 @@ struct RbImpulse {
 fn rb_solve_normal(ci: u32, c: RbContactPose, s: ptr<function, RbPairState>, biased: bool) -> vec3f {
     let n = collision_contacts[ci].normal;
     let step = lcp_normal_step(
-        c.separation, dot(rb_pair_velocity(s, c), n), contacts[ci].mass_n, contacts[ci].lambda_n, biased, rb_params,
+        c.separation, dot(rb_pair_velocity(s, c), n), rb_pair_mass(s, c, n), contacts[ci].lambda_n, biased, rb_params,
     );
     contacts[ci].lambda_n = step.y;
     contacts[ci].peak = max(contacts[ci].peak, step.y);
@@ -192,7 +202,9 @@ fn rb_solve_friction(
         let t1 = tangent_orthogonal(n);
         let t2 = cross(n, t1);
         let old = contacts[first].lambda_t;
-        let mass = contacts[first].mass_t;
+        let twist_response = rigid_inertia_response((*s).f_a, (*s).I_a, n)
+            + rigid_inertia_response((*s).f_b, (*s).I_b, n);
+        let mass = vec3f(rb_pair_mass(s, c, t1), rb_pair_mass(s, c, t2), 1.0 / max(twist_response, 1e-10));
         var v_rel = rb_pair_velocity(s, c);
         if (biased) {
             let h = rb_params.gravity.w;
@@ -362,8 +374,13 @@ fn rb_restitution_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     let n = collision_contacts[ci].normal;
     var v_rel = contact_point_velocity(bodies[c.i].vel.xyz, bodies[c.i].omega.xyz, c.r_a);
     if (c.j != NONE) { v_rel -= contact_point_velocity(bodies[c.j].vel.xyz, bodies[c.j].omega.xyz, c.r_b); }
+    // A massa do par como no solve dele: dividida na cor de sobra.
+    let spare = contacts[ci].color == RB_COLOR_OVERFLOW;
+    var split_b = 1.0;
+    if (spare && c.j != NONE) { split_b = split_of(c.j); }
+    var s = rb_pair_state(c, select(1.0, split_of(c.i), spare), split_b);
     let lambda = contacts[ci].lambda_n;
-    let next = max(lambda - contacts[ci].mass_n * (dot(v_rel, n) + restitution * approach), 0.0);
+    let next = max(lambda - rb_pair_mass(&s, c, n) * (dot(v_rel, n) + restitution * approach), 0.0);
     contacts[ci].lambda_n = next;
     add_contact_impulse(c, n * (next - lambda), vec3f(0.0));
 }

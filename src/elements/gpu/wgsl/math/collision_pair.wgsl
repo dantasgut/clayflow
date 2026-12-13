@@ -79,6 +79,30 @@ fn collision_pair_margin_of(k: u32) -> f32 {
         collision_shape_vec(k, COLLISION_WORD_MAX));
 }
 
+// A menor meia medida da forma `k` (a espessura que um corpo rápido pode atravessar num passo): a caixa e o casco, a
+// menor meia medida (o casco, a da caixa dele) mais o arredondamento; a esfera, o raio; a cápsula, o raio; o cilindro e
+// o cone, a menor entre a meia altura e o raio, mais o arredondamento. O plano e a superfície não têm (sem limite).
+fn collision_shape_size(k: u32) -> f32 {
+    let kind = collision_shape_word(k, COLLISION_WORD_TYPE);
+    let dims = collision_shape_vec4(k, COLLISION_WORD_DIMS);
+    if (kind == COLLISION_SHAPE_PLANE || kind == COLLISION_SHAPE_SURFACE) { return 3.0e38; }
+    if (kind == COLLISION_SHAPE_SPHERE) { return dims.x; }
+    if (kind == COLLISION_SHAPE_CAPSULE) { return dims.y; }
+    if (kind == COLLISION_SHAPE_CYLINDER || kind == COLLISION_SHAPE_CONE) { return min(dims.x, dims.y) + dims.w; }
+    if (kind == COLLISION_SHAPE_CONVEX) {
+        let half = 0.5 * (collision_shape_vec(k, COLLISION_WORD_MAX) - collision_shape_vec(k, COLLISION_WORD_MIN));
+        return min(min(half.x, half.y), half.z);
+    }
+    return min(min(dims.x, dims.y), dims.z) + dims.w;
+}
+
+// O alcance do contato preditivo do par (spec 046, R9): a margem do movimento, até a menor medida das duas formas — o
+// corpo que anda mais que isso no passo é rápido e vai pelo tempo de impacto (`rb_toi.wgsl`). Sem o teto, um contato
+// achado longe na pose do começo do passo segura um corpo rápido que só passaria perto (o contato fantasma).
+fn collision_pair_reach(a: u32, b: u32, margin: f32) -> f32 {
+    return min(margin, max(collision_pairs.skin, min(collision_shape_size(a), collision_shape_size(b))));
+}
+
 // A caixa da forma `x`, alargada de `margin`, toca a da forma `y`? No referencial do bloco de `x`.
 fn collision_pair_touch(x: u32, margin: f32, y: u32) -> bool {
     let block = collision_shape_block(x);

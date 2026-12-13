@@ -20,8 +20,9 @@ fn emit_collide_main(
     if (q.ageAndLife.y <= 0.0) { return; }
     let same = all(q.block.xyz == collider_counts.anchor.xyz);
     let before = relative_point(q.block.xyz, q.position.xyz, collider_counts.anchor.xyz, vec3f(0.0));
-    var p = before;
     var v = q.velocity.xyz;
+    // Colisão contínua desde o começo do passo (a atualização andou `v · dt`; a varredura comum, spec 046).
+    var p = collision_sweep(before - v * emit_dt(), before, 0.0);
     contact_push_out(&p, &v, 0.0, EMIT_RESTITUTION);
     // No bloco da âncora, o ponto que a colisão devolveu; noutro, o ponto da partícula mais o que ela andou.
     q.position = vec4f(select(q.position.xyz + (p - before), p, same), q.position.w);

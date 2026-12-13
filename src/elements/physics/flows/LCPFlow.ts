@@ -93,6 +93,8 @@ import {
     rbPublishPose,
     rbSolveLcp,
     rbSprings,
+    rbToi,
+    rbToiSurface,
 } from '../shaders/lcp';
 import { JointConstraint } from '../constraints/JointConstraint';
 import { SpringConstraint } from '../constraints/SpringConstraint';
@@ -159,6 +161,32 @@ const NARROW_CLASSES = (
     label: `LCPFlow.narrow.${args}`,
     offset: CollisionPairArgsSchema.offsetOf(args),
 }));
+
+/**
+ * O tempo de impacto do corpo rápido (spec 046, R9): o avanço conservador por classe de par (despacho indireto pela
+ * lista da classe), contra os planos e contra as superfícies.
+ */
+const TOI_CLASSES = (['point', 'segment', 'polyhedra', 'convex'] as const).map((args) => ({
+    pipeline: {
+        id: `lcp_toi_${args}`,
+        role: 'compute',
+        shader: rbToi,
+        entryPoints: [`rb_toi_${args}_main`],
+    } satisfies PipelineDescriptor,
+    offset: CollisionPairArgsSchema.offsetOf(args),
+}));
+const TOI_PLANE: PipelineDescriptor = {
+    id: 'lcp_toi_plane',
+    role: 'compute',
+    shader: rbToi,
+    entryPoints: ['rb_toi_plane_main'],
+};
+const TOI_SURFACE: PipelineDescriptor = {
+    id: 'lcp_toi_surface',
+    role: 'compute',
+    shader: rbToiSurface,
+    entryPoints: ['rb_toi_surface_main'],
+};
 
 /** Fontes de ligação do Flow: por recurso (todos os pipelines) ou por recurso num pipeline. */
 type Sources = Map<BindingKey, BindingSource>;
@@ -557,6 +585,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             ...NARROW_CLASSES.map((c) => c.pipeline),
             COLLISION_NARROW_PLANE,
             COLLISION_NARROW_SDF,
+            ...TOI_CLASSES.map((c) => c.pipeline),
+            TOI_PLANE,
+            TOI_SURFACE,
             {
                 id: 'lcp_publish_pose',
                 role: 'compute',
@@ -736,6 +767,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 wordBuffer('lcp_island_label', this.bodyCapacity * 4),
                 wordBuffer('lcp_island_awake', this.bodyCapacity * 4),
                 wordBuffer('lcp_island_before', this.bodyCapacity * 4),
+                wordBuffer('lcp_toi', this.bodyCapacity * 4),
             );
         if (this.pairCapacity > 0)
             out.push(
@@ -787,6 +819,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     }
     private get islandAwake(): StorageBufferSpec {
         return this.own('lcp_island_awake');
+    }
+    /** O tempo de impacto de cada corpo rápido no passo. */
+    private get toi(): StorageBufferSpec {
+        return this.own('lcp_toi');
     }
     /** Os argumentos do despacho que percorre os contatos do passo. */
     private get contactArgs(): IndirectBufferSpec {
@@ -935,6 +971,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             });
         };
         const narrowPlane = bound.compute(COLLISION_NARROW_PLANE.id);
+        const toiPlane = bound.compute(TOI_PLANE.id);
+        const toiSurface = bound.compute(TOI_SURFACE.id);
         const narrowSdf = bound.compute(COLLISION_NARROW_SDF.id);
         // As molas e as juntas: o pipeline de cada uma, se o pool tem alguma e o kernel está pronto.
         const linked = (id: string, count: number): PreparedCompute | undefined => {
@@ -1007,6 +1045,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             const stepOffset = [this.params.offset(step * perStep)];
             // Predict 1× por passo: damping, giroscópico e pose predita.
             run('LCPFlow.predict', predict, stepOffset, bodyCount);
+            // O tempo de impacto do passo recomeça (o fechamento o lê, com ou sem contatos).
+            frame.clear(this.toi);
             // A tabela de formas (e a grade, com muitas) 1× por passo: a pose predita é a do passo inteiro; os pares, em
             // cada substep.
             if (shapes > 0) {
@@ -1199,6 +1239,31 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     pass.bind.setPipeline(warmStore.spec);
                     warmStore.bindTo(pass.bind, { draw: stepOffset });
                     pass.dispatch.workgroupsIndirect(this.contactArgs, allContacts);
+                });
+            // O tempo de impacto do corpo rápido: o caminho do passo conferido por avanço conservador nos pares da fase
+            // estreita, contra os planos e contra as superfícies; o fechamento corta o passo dele no toque.
+            if (contacts)
+                frame.compute('LCPFlow.toi', (pass) => {
+                    if (finite > 0)
+                        for (const c of TOI_CLASSES) {
+                            const p = bound.compute(c.pipeline.id);
+                            pass.bind.setPipeline(p.spec);
+                            p.bindTo(pass.bind);
+                            pass.dispatch.workgroupsIndirect(this.npArgs, c.offset);
+                        }
+                    if (planes > 0) {
+                        pass.bind.setPipeline(toiPlane.spec);
+                        toiPlane.bindTo(pass.bind);
+                        pass.dispatch.invocations(shapes * planes, WORKGROUP_SIZE.value);
+                    }
+                    if (surfaces > 0) {
+                        pass.bind.setPipeline(toiSurface.spec);
+                        toiSurface.bindTo(pass.bind);
+                        pass.dispatch.invocations(
+                            (shapes - surfaces) * surfaces,
+                            WORKGROUP_SIZE.value,
+                        );
+                    }
                 });
             // As ilhas: os rótulos pelos pares em contato (rodadas com orçamento) e a marca das ilhas acordadas.
             frame.compute('LCPFlow.islands', (pass) => {
@@ -1431,6 +1496,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             [R.islandAwakeRead, this.islandAwake],
             [R.islandBefore, this.own<StorageBufferSpec>('lcp_island_before')],
             [R.bodySplit, this.bodySplit],
+            [R.toi, this.toi],
+            [R.toiRead, this.toi],
         ]);
     }
 

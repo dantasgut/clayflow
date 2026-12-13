@@ -41,6 +41,13 @@ fn quat_integrate(q: vec4f, omega: vec3f, dt: f32) -> vec4f {
     return quat_normalize(q + dq);
 }
 
+// O quatérnio do vetor de rotação `v` (eixo · ângulo, no mundo): a exponencial exata, para giros de qualquer tamanho.
+fn quat_from_rotation(v: vec3f) -> vec4f {
+    let angle = length(v);
+    if (angle < 1e-12) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    return vec4f(v / angle * sin(0.5 * angle), cos(0.5 * angle));
+}
+
 // Aplica um delta de rotação (vetor em world space) ao quaternion.
 // Usado em constraint posicional XPBD para corpos rígidos (SolveStage).
 fn quat_apply_angular_delta(q: vec4f, delta: vec3f) -> vec4f {

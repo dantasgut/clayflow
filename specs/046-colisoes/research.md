@@ -350,6 +350,38 @@ que a sua menor medida no passo), avanço conservador pela distância do GJK at�
 passo do corpo é cortado ali. (b) partículas: a varredura de `collider_set_sweep` passa a valer para todo solver de
 partículas, sobre as formas vindas da fase larga com a caixa do movimento.
 
+#### R9 — adendo da fase F: como ficou (2026-12-12)
+
+- **Partículas**: `collision_sweep` no módulo comum (`collider_set.wgsl`), no lugar de `collider_set_sweep` (8 amostras
+  e 12 bissecções, só no PBF). As formas vêm uma vez da consulta com a caixa do movimento (até 16; com mais, a distância
+  volta à consulta por ponto) e o trajeto é percorrido por avanço conservador — cada passo anda a distância livre, então
+  nenhum passo pula uma parede, por fina que seja; perto da superfície (um quarto da medida da partícula, ou 1/32 do
+  trajeto), o resto do deslocamento segue sem a parte que entra. Todos os solvers de partículas a usam: PBF, SPH,
+  XPBD e FEM (desde o começo do subpasso), MPM (a medida é zero: o empurrão dele é de um ponto), o emissor e as
+  secundárias (pelo `v · dt` do passo).
+- **Corpos**: o contato preditivo alcança só a menor medida das formas do par (`collision_pair_reach`); sem o teto, um
+  contato achado longe na pose do começo do passo segurava um corpo rápido que só passaria perto — a esfera a 400 m/s
+  2 cm acima da parede voltava a 79 m/s (o contato fantasma). O corpo que anda mais que a sua menor medida no passo vai
+  pelo tempo de impacto no fim do passo (`rb_toi.wgsl`): avanço conservador pelo GJK nos pares das listas da fase
+  estreita, pelo ponto de apoio contra os planos e pelos pontos de amostra contra as superfícies; o passo dele é
+  cortado no toque (`rb_lcp_commit`), e o contato do passo seguinte o resolve.
+- **Achados no caminho** (o smoke `fastBodies`): (1) a massa efetiva do contato vinha da montagem (os braços do começo
+  do passo) e o impulso usava os braços girados — a prancha a 80 rad/s (76° num passo) via uma massa centenas de vezes
+  maior que a dela e o impulso divergia até NaN. A massa passou a ser calculada no solve, com os braços e a inércia do
+  momento (`rb_pair_mass`); a linha do solve perdeu as massas guardadas (144 → 128 B). Fixar os braços no começo do
+  passo (o caminho do Box2D v3) também resolvia, mas mudava o contato que rola: na cena do vórtice do `farOrigin` o
+  arredondamento a 10⁶ m virava 2,9 mm em 1,5 s, contra 0,17 mm com os braços do momento. (2) O termo giroscópico era
+  explícito e ganhava energia: a prancha girando fora do eixo principal (600 rad/s) crescia até NaN em voo livre. Passou
+  ao implícito, um passo de Newton (Catto, GDC 2015; o `computeGyroscopicImpulseImplicit_Body` do Bullet).
+
+| Caso (`fastBodies`) | Resultado |
+| --- | --- |
+| esfera e caixa a 20, 100 e 400 m/s contra parede de 1 cm | param na parede (voltam com a restituição) |
+| esfera a 400 m/s 2 cm acima da parede | segue a 398 m/s |
+| prancha de 1 m a 80 e 600 rad/s, andando para a parede ou parada com a ponta varrendo | nenhum canto passa; o giro muda |
+| jatos de 64 partículas de PBF, SPH e MPM a 60 m/s contra placa de 1 cm | nenhuma passa |
+| cubos de XPBD e FEM sob 1 500 m/s² (55 m/s) sobre placa de 1 cm | nenhuma partícula passa |
+
 ### R10 — Correção de penetração sem criar energia
 
 **Decisão**: sai o par viés na velocidade + correção de posição a 0,1. Entra um mecanismo só: a penetração é

@@ -43,14 +43,14 @@ afterEach(() => {
 });
 
 describe('LCPFlow — contatos compactados (R19)', () => {
-    it('capacidade = min(N·M·4, N × maxContactsPerBody, limite de binding / 144)', async () => {
+    it('capacidade = min(N·M·4, N × maxContactsPerBody, limite de binding / 128)', async () => {
         expect((await setup(0)).flow().contactCapacity(1000, 1001)).toBe(32_000);
         expect((await setup(0, { maxContactsPerBody: 4 })).flow().contactCapacity(1000, 1001)).toBe(
             4000,
         );
         expect((await setup(0)).flow().contactCapacity(3, 2)).toBe(24); // 3 × 2 pares × 4 contatos
-        // 8000 / 144: a linha do solve é o maior dos dois registros por contato.
-        expect((await setup(0, { maxBinding: 8000 })).flow().contactCapacity(1000, 1001)).toBe(55);
+        // 8000 / 128: a linha do solve é o maior dos dois registros por contato.
+        expect((await setup(0, { maxBinding: 8000 })).flow().contactCapacity(1000, 1001)).toBe(62);
     });
 
     it('buffers de contatos, linhas do solve e partida a quente dimensionados pela capacidade, não por N·M (em framePrepare)', async () => {
@@ -58,13 +58,13 @@ describe('LCPFlow — contatos compactados (R19)', () => {
         s.step(1 / 60);
         // 41 corpos × 41 formas; capacidade = 41 × 32 = 1312 < 41 × 41 × 4 (descritores do trabalho, spec 039)
         const capacity = 41 * 32;
-        // O contato (só geometria, 64 B) e a linha do solve (144 B), no mesmo índice; e a aresta de cada contato para a
+        // O contato (só geometria, 64 B) e a linha do solve (128 B), no mesmo índice; e a aresta de cada contato para a
         // coloração (`vec4u`) e a lista dos pares por cor dela.
         expect(created(s.core, 'lcp_contacts:').at(-1)!.byteSize).toBe(capacity * 64);
         expect(created(s.core, 'lcp_rows:').at(-1)!.byteSize).toBe(
             capacity * RBContactSchema.stride,
         );
-        expect(RBContactSchema.stride).toBe(144);
+        expect(RBContactSchema.stride).toBe(128);
         expect(created(s.core, 'lcp_contact_edges:').at(-1)!.byteSize).toBe(capacity * 16);
         expect(created(s.core, 'lcp_pair_colors:order:').at(-1)!.byteSize).toBe(capacity * 4);
         // Cada fatia da série: 2^k ≥ 2C entradas de 32 B (a identidade e os impulsos).

@@ -13,7 +13,8 @@
 // E o contato entre partículas de solvers diferentes (`ParticleContactFlow`):
 //   - fluid-cloth: um bloco de fluido (PBF) cai num pano (XPBD) preso pelas bordas — nenhuma partícula o atravessa e
 //     o pano cede com o peso.
-//   - soft-float: um cubo elástico (FEM) leve pousado no tanque de PBF boia.
+//   - soft-float: um cubo elástico (FEM) leve pousado no tanque de PBF boia: uma parte dos nós dele fica acima da
+//     superfície do fluido (a pose — de face ou inclinado, com uma aresta embaixo — muda com o respingo).
 //   - two-fluids: um bloco de SPH cai sobre o MPM assentado no tanque — os dois se misturam na queda e se separam
 //     em camadas, sem partículas de um dentro das do outro.
 // Para rodar: `npm run smoke -- coupling [--query "case=float-pbf"]`. Resultado: `COUPLING SMOKE PASSED` ou `FAIL: …`.
@@ -499,12 +500,20 @@ async function main(): Promise<void> {
         const fluid = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
         const level = levelOf(fluid, PBFSchema.stride / 4, FLUID) + SPACING / 2;
         const top = low.top;
+        // A fração dos nós acima da superfície do fluido: não depende da pose (o cubo leve boia de face ou inclinado,
+        // com uma aresta embaixo, conforme o respingo); afundado, é zero.
+        const stride = FEMSchema.stride / 4;
+        // Os 64 nós do cubo (4 × 4 × 4), no começo do pool.
+        const count = 64;
+        let above = 0;
+        for (let k = 0; k < count; k++) if (nodes[k * stride + 1]! > level) above++;
+        const out = above / count;
         log(
-            `soft-float: o cubo elástico com a base a ${(low.bottom * 100).toFixed(1)} cm e o topo a ${(top * 100).toFixed(1)} cm, movendo-se ${((low.bottom - first.bottom) * 100).toFixed(2)} cm em 1 s; o fluido a ${(level * 100).toFixed(1)} cm`,
+            `soft-float: o cubo elástico com a base a ${(low.bottom * 100).toFixed(1)} cm e o topo a ${(top * 100).toFixed(1)} cm, ${(out * 100).toFixed(0)} % dos nós acima do fluido, movendo-se ${((low.bottom - first.bottom) * 100).toFixed(2)} cm em 1 s; o fluido a ${(level * 100).toFixed(1)} cm`,
         );
         check(
-            low.bottom > 0.08,
-            `soft-float: o cubo elástico afundou (base a ${(low.bottom * 100).toFixed(1)} cm)`,
+            out > 0.1,
+            `soft-float: o cubo elástico afundou (${(out * 100).toFixed(0)} % dos nós acima do fluido)`,
         );
         check(
             top > level,

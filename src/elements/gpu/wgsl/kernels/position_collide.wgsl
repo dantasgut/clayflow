@@ -13,7 +13,9 @@ fn position_collide_main(
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= position_step.count || !pool_live(live[i >> 5u], i)) { return; }
     if (particles[i].pos.w == 0.0) { return; }  // partícula fixada
-    var p = particles[i].pred.xyz;
+    // Colisão contínua desde o começo do substep (a varredura comum, spec 046): a partícula rápida não atravessa um
+    // sólido fino.
+    var p = collision_sweep(particles[i].pos.xyz, particles[i].pred.xyz, position_step.radius);
     // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade das posições (a massa inversa em `pos.w`),
     // e o corpo recebe no máximo o que ela foi empurrada para fora (Δx / dt): a velocidade das posições carrega também
     // o puxão das restrições (as arestas do pano), que não é contato. O atrito contra o sólido, pelo material do corpo

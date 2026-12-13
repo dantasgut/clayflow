@@ -17,7 +17,6 @@ export const RBContactSchema = new StructSchema('RBContact', {
     rb_idx: FieldType.u32,
     rb_idx_b: FieldType.u32,
     lambda_n: FieldType.f32,
-    mass_n: FieldType.f32,
     /** A velocidade relativa na normal antes do solve do passo (negativa: aproximando). */
     approach: FieldType.f32,
     /** O maior impulso normal acumulado no passo. */
@@ -25,6 +24,8 @@ export const RBContactSchema = new StructSchema('RBContact', {
     restitution: FieldType.f32,
     /** A cor do par na ordem do solve (`GraphColorRounds`); a de sobra segue por Jacobi. */
     color: FieldType.u32,
+    /** O atrito estático do par (o dinâmico é `friction`). */
+    static_friction: FieldType.f32,
     anchor_a: FieldType.vec3f,
     friction: FieldType.f32,
     anchor_b: FieldType.vec3f,
@@ -34,10 +35,6 @@ export const RBContactSchema = new StructSchema('RBContact', {
     lambda_t: FieldType.vec3f,
     /** O raio do contato (m): a distância média dos pontos ao centro. */
     patch_radius: FieldType.f32,
-    /** As massas efetivas do atrito: nas duas tangentes e na torção. */
-    mass_t: FieldType.vec3f,
-    /** O atrito estático do par (o dinâmico é `friction`). */
-    static_friction: FieldType.f32,
     patch_a: FieldType.vec3f,
     _pad1: FieldType.f32,
     patch_b: FieldType.vec3f,

@@ -8,7 +8,8 @@ struct CollisionNarrowPair {
     ib: u32,
     a: CollisionWorldShape,
     b: CollisionWorldShape,
-    // A margem do par: a soma das margens de movimento das duas formas no intervalo.
+    // O alcance do contato do par: a soma das margens de movimento das duas formas no intervalo, até a menor medida
+    // delas (`collision_pair_reach`).
     margin: f32,
 }
 
@@ -23,7 +24,9 @@ fn collision_narrow_pair(group: u32, index: u32) -> CollisionNarrowPair {
     let frame = collider_bodies[collision_shape_owner(pair.a)].block.xyz;
     out.a = collision_world_shape(pair.a, frame);
     out.b = collision_world_shape(pair.b, frame);
-    out.margin = collision_pair_margin_of(pair.a) + collision_pair_margin_of(pair.b);
+    out.margin = collision_pair_reach(
+        pair.a, pair.b, collision_pair_margin_of(pair.a) + collision_pair_margin_of(pair.b),
+    );
     return out;
 }
 

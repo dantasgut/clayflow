@@ -16,6 +16,7 @@ import {
     rigidInertia,
     xpbd,
     hashAddress,
+    colliderSet,
 } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import rbClockSource from '../../gpu/wgsl/kernels/rb_clock.wgsl?raw';
@@ -30,6 +31,8 @@ import islandLabelSource from '../../gpu/wgsl/kernels/island_label.wgsl?raw';
 import rbBuildLcpSource from '../../gpu/wgsl/kernels/rb_build_lcp.wgsl?raw';
 import rbSolveLcpSource from '../../gpu/wgsl/kernels/rb_solve_lcp.wgsl?raw';
 import rbLcpCommitSource from '../../gpu/wgsl/kernels/rb_lcp_commit.wgsl?raw';
+import rbToiSource from '../../gpu/wgsl/kernels/rb_toi.wgsl?raw';
+import rbToiSurfaceSource from '../../gpu/wgsl/kernels/rb_toi_surface.wgsl?raw';
 import rbPublishPoseSource from '../../gpu/wgsl/kernels/rb_publish_pose.wgsl?raw';
 import rbJointsSource from '../../gpu/wgsl/kernels/rb_joints.wgsl?raw';
 import rbJointPairsSource from '../../gpu/wgsl/kernels/rb_joint_pairs.wgsl?raw';
@@ -48,7 +51,13 @@ import { Transform } from '../../scene/Transform';
 import { PosePublishParamsSchema, RigidPoseInstanceSchema, RigidPoseSchema } from '../schemas/pose';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
 import { CollisionContactSchema } from '../collision/schemas';
-import { collisionPairExempt, collisionPairResources } from './collision';
+import {
+    collisionNarrow,
+    collisionPairExempt,
+    collisionPairResources,
+    collisionSamples,
+    gjk,
+} from './collision';
 import { RBSimParamsSchema } from '../../physics/schemas/simParams';
 import {
     RBBodyDeltaSchema,
@@ -144,6 +153,9 @@ export const lcpResources = Object.freeze({
     contactArgs: stageBuffer('rb_contact_args', 'read_write', { wgsl: 'vec4u', array: true }),
     bodyOverflow: stageBuffer('rb_body_overflow', 'read_write', atomicU32s),
     bodyOverflowRead: stageBuffer('rb_body_overflow_read', 'read', u32s),
+    /** O tempo de impacto de cada corpo rápido no passo (spec 046, R9): o maior 1 − t, em bits de `f32` (0: nenhum). */
+    toi: stageBuffer('rb_toi', 'read_write', atomicU32s),
+    toiRead: stageBuffer('rb_toi_read', 'read', u32s),
     /** As ilhas (spec 046, R12): o rótulo de cada corpo e a marca de ilha acordada, por rótulo. */
     islandLabel: stageBuffer('rb_island_label', 'read_write', atomicU32s),
     islandLabelRead: stageBuffer('rb_island_label_read', 'read', u32s),
@@ -382,7 +394,6 @@ export const rbBuildLcp = wgslModule({
         R.counter,
         rbColorLayout,
         G.colorRead,
-        R.bodyOverflowRead,
     ],
     structs: [
         LCPSchema,
@@ -455,12 +466,31 @@ export const rbLcpCommit = wgslModule({
     requires: [
         positionBlock,
         WORKGROUP_SIZE.module,
+        quat,
         R.params,
         R.bodies,
         R.islandLabelRead,
         R.islandAwakeRead,
+        R.toiRead,
     ],
     structs: [LCPSchema, RBSimParamsSchema],
+});
+
+/**
+ * O tempo de impacto do corpo rápido (spec 046, R9): o avanço conservador nos pares das listas da fase estreita e
+ * contra os planos, no fim do passo.
+ */
+export const rbToi = wgslModule({
+    name: 'rb_toi_kernels',
+    source: rbToiSource,
+    requires: [collisionNarrow, gjk, quat, WORKGROUP_SIZE.module, R.toi],
+});
+
+/** O tempo de impacto do corpo rápido contra o colisor de superfície (os pontos de amostra no campo). */
+export const rbToiSurface = wgslModule({
+    name: 'rb_toi_surface',
+    source: rbToiSurfaceSource,
+    requires: [rbToi, collisionSamples, colliderSet],
 });
 
 /** Publicação da pose de cada corpo no seu `Transform` (spec 007, fim do readback). */

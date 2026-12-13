@@ -234,43 +234,78 @@ fn collider_set_nearest_body(p: vec3f, reach: f32) -> ColliderBodyHit {
     return out;
 }
 
-// Colisão contínua de uma partícula que andou de `start` (centro fora dos colliders) até `end` no passo: se o centro
-// entra num sólido em algum ponto do trajeto (no fim ou no meio — a partícula rápida atravessa um sólido fino, ou a
-// quina dele, e sai do outro lado; e a partícula encostada num canto, que o empurrão comum pode jogar pela face de
-// fora), acha o primeiro ponto em que o centro chega à superfície (amostras em oitavos do trajeto, depois bissecção de
-// 12 iterações) e segue dele com o resto do deslocamento sem a parte que entra no sólido (normal pela diferença central
-// da distância); o empurrão comum completa até o raio `radius`. A partícula com o centro sempre fora passa direto, sem
-// perder o deslize.
-fn collider_set_sweep(start: vec3f, end: vec3f, radius: f32) -> vec3f {
-    // Um passo menor que o raio não atravessa nada que o empurrão comum não resolva: a busca só para os rápidos.
-    // Só o sinal da distância e, junto do toque, a diferença dela: bastam os colliders a até o raio de cada ponto.
-    if (dot(end - start, end - start) <= radius * radius || collider_set_distance_within(start, radius) < 0.0) {
-        return end;
+// ── Colisão contínua (spec 046, R9): a mesma para toda partícula ─────────────────────────────────────────────────
+// Formas que a varredura guarda (as da caixa do movimento); com mais, a distância volta à consulta por ponto.
+const COLLISION_TRAJECTORY_SHAPES: u32 = 16u;
+// Avanços, no máximo: cada um anda ao menos 1/32 do trajeto (o limiar do toque), então o orçamento cobre o trajeto.
+const COLLISION_TRAJECTORY_BUDGET: u32 = 32u;
+
+// As formas perto do trajeto, juntadas uma vez; `overflow`: eram mais que as guardadas.
+struct CollisionSweepSet {
+    shapes: array<u32, COLLISION_TRAJECTORY_SHAPES>,
+    count: u32,
+    overflow: bool,
+    reach: f32,
+}
+
+// A menor distância com sinal de `p` às formas do trajeto (descontada a margem de cada uma).
+fn collision_sweep_distance(shapes_near: ptr<function, CollisionSweepSet>, p: vec3f) -> f32 {
+    if ((*shapes_near).overflow) { return collider_set_distance_within(p, (*shapes_near).reach); }
+    var d = 3.0e38;
+    for (var k = 0u; k < (*shapes_near).count; k++) {
+        let c = collider_set_contact((*shapes_near).shapes[k], p);
+        d = min(d, c.hit.dist - c.margin);
     }
-    // O primeiro oitavo do trajeto com o centro dentro de um sólido.
-    var hi = 2.0;
-    for (var k = 1u; k <= 8u; k++) {
-        let t = f32(k) / 8.0;
-        if (collider_set_distance_within(mix(start, end, t), radius) < 0.0) {
-            hi = t;
+    return d;
+}
+
+// Colisão contínua de uma partícula que andou de `start` (centro fora dos colliders) até `end` no passo: o trajeto é
+// percorrido por avanço conservador — a distância do centro à superfície mais próxima é o quanto ele anda sem tocar
+// nada, então nenhum avanço passa por cima de uma parede, por fina que seja. Chegado a menos do limiar da superfície
+// (um quarto de `size`, a medida da partícula, ou 1/32 do trajeto), o centro segue dali com o resto do deslocamento
+// sem a parte que entra no sólido (a normal pela diferença central da distância); o empurrão comum completa até o raio.
+// As formas vêm uma vez da consulta com a caixa do movimento. A partícula que anda menos que a sua medida, ou que
+// começa dentro de um sólido, passa direto (o empurrão comum resolve).
+fn collision_sweep(start: vec3f, end: vec3f, size: f32) -> vec3f {
+    let path = end - start;
+    let len = length(path);
+    if (len <= size || len == 0.0) { return end; }
+    var shapes_near: CollisionSweepSet;
+    shapes_near.count = 0u;
+    shapes_near.overflow = false;
+    shapes_near.reach = len + size;
+    let pad = vec3f(size);
+    var near = collision_box_begin(min(start, end) - pad, max(start, end) + pad, collider_counts.anchor.xyz);
+    while (collision_near_next(&near)) {
+        if (shapes_near.count == COLLISION_TRAJECTORY_SHAPES) {
+            shapes_near.overflow = true;
             break;
         }
+        shapes_near.shapes[shapes_near.count] = near.shape;
+        shapes_near.count += 1u;
     }
-    if (hi > 1.0) { return end; }
-    var lo = 0.0;
-    for (var k = 0u; k < 12u; k++) {
-        let mid = 0.5 * (lo + hi);
-        if (collider_set_distance_within(mix(start, end, mid), radius) >= 0.0) { lo = mid; } else { hi = mid; }
+    if (shapes_near.count == 0u) { return end; }
+    let eps = max(0.25 * size, len / f32(COLLISION_TRAJECTORY_BUDGET));
+    var t = 0.0;
+    var touched = false;
+    for (var k = 0u; k < COLLISION_TRAJECTORY_BUDGET; k++) {
+        let d = collision_sweep_distance(&shapes_near, start + path * t);
+        // Começa dentro de um sólido: o empurrão comum.
+        if (k == 0u && d < 0.0) { return end; }
+        if (d < eps) {
+            touched = true;
+            break;
+        }
+        t += d / len;
+        if (t >= 1.0) { return end; }
     }
-    let touch = mix(start, end, lo);
-    let e = 0.25 * radius;
+    if (!touched) { return end; }
+    let touch = start + path * t;
+    let e = vec3f(eps, 0.0, 0.0);
     let n = normalize(vec3f(
-        collider_set_distance_within(touch + vec3f(e, 0.0, 0.0), radius)
-            - collider_set_distance_within(touch - vec3f(e, 0.0, 0.0), radius),
-        collider_set_distance_within(touch + vec3f(0.0, e, 0.0), radius)
-            - collider_set_distance_within(touch - vec3f(0.0, e, 0.0), radius),
-        collider_set_distance_within(touch + vec3f(0.0, 0.0, e), radius)
-            - collider_set_distance_within(touch - vec3f(0.0, 0.0, e), radius),
+        collision_sweep_distance(&shapes_near, touch + e.xyy) - collision_sweep_distance(&shapes_near, touch - e.xyy),
+        collision_sweep_distance(&shapes_near, touch + e.yxy) - collision_sweep_distance(&shapes_near, touch - e.yxy),
+        collision_sweep_distance(&shapes_near, touch + e.yyx) - collision_sweep_distance(&shapes_near, touch - e.yyx),
     ) + vec3f(0.0, 1e-20, 0.0));
     let rest = end - touch;
     return touch + rest - min(dot(rest, n), 0.0) * n;

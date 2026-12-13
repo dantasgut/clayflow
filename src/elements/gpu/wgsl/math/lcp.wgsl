@@ -70,13 +70,29 @@ fn contact_point_velocity(v_cm: vec3f, omega: vec3f, r: vec3f) -> vec3f {
     return v_cm + cross(omega, r);
 }
 
-// Correção giroscópica: Δω = -I⁻¹ · (ω × (I·ω)) · dt
-// I — tensor de inércia diagonal (não invertido) nos eixos principais do corpo.
+// O produto vetorial como matriz: `gyroscopic_skew(v) * u = v × u`.
+fn gyroscopic_skew(v: vec3f) -> mat3x3f {
+    return mat3x3f(0.0, v.z, -v.y, -v.z, 0.0, v.x, v.y, -v.x, 0.0);
+}
+
+// O termo giroscópico implícito (Catto, "Numerical Methods", GDC 2015; o `computeGyroscopicImpulseImplicit_Body` do
+// Bullet): ω₂ resolve I·(ω₂ − ω₁) + h · ω₂ × (I·ω₂) = 0 por um passo de Newton a partir de ω₁. O passo explícito
+// (ω₁ − h·I⁻¹·(ω₁ × I·ω₁)) ganha energia a cada passo e, com o giro fora de um eixo principal num corpo de inércias
+// muito diferentes, cresce até estourar; o implícito não.
+// I — tensor de inércia diagonal (não invertido) nos eixos principais do corpo; ω nos mesmos eixos.
 fn gyroscopic_correction(omega: vec3f, I: vec3f, dt: f32) -> vec3f {
-    let Iw     = I * omega;
-    let torque = cross(omega, Iw);
-    let I_safe = max(I, vec3f(1e-6));
-    return omega - (torque / I_safe) * dt;
+    let Iw = I * omega;
+    let f = dt * cross(omega, Iw);
+    let inertia = mat3x3f(I.x, 0.0, 0.0, 0.0, I.y, 0.0, 0.0, 0.0, I.z);
+    let J = inertia + (gyroscopic_skew(omega) * inertia - gyroscopic_skew(Iw)) * dt;
+    // O inverso de J pelos produtos vetoriais das colunas (as linhas do inverso, divididas pelo determinante).
+    let r0 = cross(J[1], J[2]);
+    let r1 = cross(J[2], J[0]);
+    let r2 = cross(J[0], J[1]);
+    let det = dot(J[0], r0);
+    if (abs(det) < 1e-30) { return omega; }
+    let solved = vec3f(dot(r0, f), dot(r1, f), dot(r2, f)) / det;
+    return omega - solved;
 }
 
 // Coeficiente de atrito combinado: √(μA·μB) se ambos > 0, max caso contrário.
