@@ -357,13 +357,16 @@ desenhado; o mesmo corpo com o solver trocado dá o mesmo comportamento dentro d
       Feito: a massa de cada vértice por um terço da área dos triângulos em volta (a densidade por área, a do material
       vezes a espessura ou declarada); as arestas dos triângulos sem repetir, com a complacência de membrana
       1 / (E · espessura); vértices presos; a malha desenhada e o autocontato pelos triângulos
-- [ ] T060 [P] [US1] `src/elements/physics/bodies/Rod.ts`: linha de pontos, raio, material, torção; traduz para o
+- [x] T060 [P] [US1] `src/elements/physics/bodies/Rod.ts`: linha de pontos, raio, material, torção; traduz para o
       `XPBDSoftSchema` (massa pelo raio e pela densidade). A flexão e a torção são ligadas na fase F (T072)
-- [ ] T061 [P] [US1] `src/elements/physics/bodies/GranularBody.ts`: partículas ou volume a preencher, material;
+      Feito: a massa por comprimento (densidade · π r²) repartida pelos segmentos; a complacência da barra L / (E · π r²); pontos presos; sem material, náilon inextensível
+- [x] T061 [P] [US1] `src/elements/physics/bodies/GranularBody.ts`: partículas ou volume a preencher, material;
       traduz para o `MPMSoftSchema`. O modelo granular é ligado na fase G (T081)
-- [ ] T062 [P] [US1] `src/elements/physics/bodies/ArticulatedBody.ts`: corpos rígidos e juntas declarados como um
+      Feito: o MPM sólido, um ponto material por grão; o ângulo de atrito e a coesão no material são erro até a fase G (a tabela de suporte)
+- [x] T062 [P] [US1] `src/elements/physics/bodies/ArticulatedBody.ts`: corpos rígidos e juntas declarados como um
       conjunto (`src/elements/physics/constraints/JointConstraint.ts`). O solve das juntas por cores é ligado na fase
       H (T095)
+      Feito: o conjunto é um Resource; `articulatedBodiesByEvent` (ligado na montagem da cena) insere os elos, cada um na sua entidade, e depois as juntas quando ele entra, e os tira quando ele sai
 - [ ] T063 [US1] A opção `fill` (volume a preencher) em `FluidBody.ts` e `GranularBody.ts`: as partículas geradas na
       criação pelo espaçamento do domínio; `SoftBody.ts` aceita volume em tetraedros ou em partículas
 - [ ] T064 [US1] O rígido composto em `src/elements/physics/bodies/RigidBody.ts`: várias formas; massa, centro de

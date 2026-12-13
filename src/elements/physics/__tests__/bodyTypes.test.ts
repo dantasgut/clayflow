@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { FluidBody, DEFAULT_FLUID_SOLVER } from '../bodies/FluidBody';
 import { SoftBody } from '../bodies/SoftBody';
 import { Cloth } from '../bodies/Cloth';
+import { Rod } from '../bodies/Rod';
+import { GranularBody } from '../bodies/GranularBody';
+import { ArticulatedBody, articulatedBodiesByEvent } from '../bodies/ArticulatedBody';
+import { RigidBody } from '../bodies/RigidBody';
+import { JointConstraint } from '../constraints/JointConstraint';
+import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
 import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import {
     FEMSchema,
@@ -120,6 +126,120 @@ describe('os tipos de corpo pelo vocabulário do tipo (spec 045, fase E)', () =>
             ).toThrow(/área zero/);
             expect(() => new Cloth({ position: [0, 0, 0], triangles: [0, 1] })).toThrow(
                 /3 por triângulo/,
+            );
+        });
+    });
+
+    describe('a haste e a corda (T060)', () => {
+        const line = (n: number, length: number): number[] =>
+            Array.from({ length: n }, (_, i) => [(i * length) / (n - 1), 2, 0]).flat();
+        const massOf = (r: Rod): number[] => {
+            const pos = r.data.body.pos!;
+            return Array.from({ length: r.count }, (_, i) => {
+                const w = pos[4 * i + 3]!;
+                return w > 0 ? 1 / w : 0;
+            });
+        };
+
+        it('a massa é a densidade vezes a seção vezes o comprimento; as pontas levam meio segmento', () => {
+            const steel = new MechanicalMaterial({ density: 7850, youngModulus: 2e11 });
+            const rod = new Rod({ position: line(11, 1), radius: 0.01, material: steel });
+            const linear = 7850 * Math.PI * 0.01 ** 2;
+            expect(rod.length).toBeCloseTo(1, 10);
+            expect(rod.linearDensity).toBeCloseTo(linear, 10);
+            const mass = massOf(rod);
+            expect(mass.reduce((a, b) => a + b, 0) / linear).toBeCloseTo(1, 5);
+            expect(mass[0]! / mass[5]!).toBeCloseTo(0.5, 5);
+            expect(rod.edgeCount).toBe(10);
+            expect(rod.algorithm).toBe('XPBD');
+        });
+
+        it('a complacência é a da barra do material, L / (E · π r²); os pontos presos ficam fixos', () => {
+            const steel = new MechanicalMaterial({ density: 7850, youngModulus: 2e11 });
+            const rod = new Rod({
+                position: line(5, 2),
+                radius: 0.01,
+                material: steel,
+                pinned: [0],
+            });
+            const expected = 0.5 / (2e11 * Math.PI * 0.01 ** 2);
+            for (const c of Array.from(rod.data.edges!.compliance!))
+                expect(c / expected).toBeCloseTo(1, 5);
+            expect(massOf(rod)[0]).toBe(0);
+        });
+
+        it('sem material: náilon, inextensível; erros claros', () => {
+            const rope = new Rod({ position: line(3, 1) });
+            expect(rope.linearDensity).toBeCloseTo(1150 * Math.PI * 0.005 ** 2, 12);
+            expect(Array.from(rope.data.edges!.compliance!).every((c) => c === 0)).toBe(true);
+            expect(() => new Rod({ position: [0, 0, 0] })).toThrow(/ao menos dois pontos/);
+            expect(() => new Rod({ position: [0, 0, 0, 0, 0, 0] })).toThrow(/comprimento zero/);
+        });
+    });
+
+    describe('o granular (T061)', () => {
+        it('vai ao MPM sólido; o ângulo de atrito e a coesão esperam a fase G', () => {
+            const sand = new GranularBody({ position: TETRA });
+            expect(sand.algorithm).toBe('MPM');
+            expect(sand.particleSchema).toBe(MPMSoftSchema);
+            const wet = new MechanicalMaterial(MechanicalMaterial.SAND);
+            expect(() => new GranularBody({ position: TETRA, material: wet })).toThrow(
+                /'frictionAngle' \(lida por: nenhum solver ainda\)/,
+            );
+            expect(() => new GranularBody({ position: TETRA, motion: 'kinematic' })).toThrow(
+                /não é cinemático/,
+            );
+        });
+    });
+
+    describe('o corpo articulado (T062)', () => {
+        const arm = (): ArticulatedBody =>
+            new ArticulatedBody({
+                links: [
+                    new RigidBody({ shape: 'box', halfExtents: [0.1, 0.1, 0.1], motion: 'static' }),
+                    new RigidBody({
+                        shape: 'capsule',
+                        radius: 0.05,
+                        halfHeight: 0.2,
+                        position: [0, 0.3, 0],
+                    }),
+                    new RigidBody({
+                        shape: 'capsule',
+                        radius: 0.05,
+                        halfHeight: 0.2,
+                        position: [0, 0.8, 0],
+                    }),
+                ],
+                joints: [
+                    { a: 0, b: 1, kind: 'hinge', anchor: [0, 0.1, 0], axis: [0, 0, 1] },
+                    { a: 1, b: 2, kind: 'ball', anchor: [0, 0.55, 0] },
+                ],
+            });
+
+        it('entra na cena com os elos e as juntas, e sai com eles', () => {
+            const h = workHarness();
+            const stop = articulatedBodiesByEvent(h.world, h.events);
+            const body = arm();
+            h.world.insert(body);
+            for (const m of [...body.links, ...body.joints])
+                expect(h.world.entityIdOfResource(m)).toBeDefined();
+            expect(body.joints.every((j) => j instanceof JointConstraint)).toBe(true);
+            h.world.remove(body);
+            for (const m of [...body.links, ...body.joints])
+                expect(h.world.entityIdOfResource(m)).toBeUndefined();
+            stop();
+        });
+
+        it('erros claros: junta para elo que não existe, elo ligado a ele mesmo, elo repetido', () => {
+            const link = new RigidBody({ shape: 'sphere', radius: 0.1 });
+            expect(() => new ArticulatedBody({ links: [link], joints: [{ a: 0, b: 1 }] })).toThrow(
+                /aponta o elo b 1/,
+            );
+            expect(() => new ArticulatedBody({ links: [link], joints: [{ a: 0, b: 0 }] })).toThrow(
+                /a ele mesmo/,
+            );
+            expect(() => new ArticulatedBody({ links: [link, link], joints: [] })).toThrow(
+                /duas vezes/,
             );
         });
     });
