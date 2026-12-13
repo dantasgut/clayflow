@@ -2,11 +2,14 @@ import type { MechanicalMaterial } from '../material/MechanicalMaterial';
 import type { ParticlePositions } from './ParticleBody';
 import type { BodyMotion } from './PhysicsBody';
 import { SoftBody } from './SoftBody';
+import { type BodyFill, positionsOf } from './fill';
 
 /** Opções de um `GranularBody`: os grãos e o material. */
 export interface GranularBodyOptions {
-    /** As posições dos grãos (mundo): `x, y, z` por grão, no espaçamento do domínio (`ParticlePhysics`). */
-    readonly position: ParticlePositions;
+    /** As posições dos grãos (mundo): `x, y, z` por grão, no espaçamento do domínio (`ParticlePhysics`). Ou `fill`. */
+    readonly position?: ParticlePositions;
+    /** O volume a preencher de grãos no espaçamento do domínio (spec 045, T063), no lugar de `position`. */
+    readonly fill?: BodyFill;
     /** O material mecânico: a densidade e, com a fase G, o ângulo de atrito interno e a coesão. */
     readonly material?: MechanicalMaterial;
     /** Como o monte se move (`dynamic` ou `static`; spec 045, T043). */
@@ -28,7 +31,7 @@ export class GranularBody extends SoftBody {
             );
         super({
             solver: 'MPM',
-            position: options.position,
+            position: positionsOf('GranularBody', options.position, options.fill),
             ...(options.material === undefined ? {} : { material: options.material }),
             ...(options.motion === undefined ? {} : { motion: options.motion }),
         });

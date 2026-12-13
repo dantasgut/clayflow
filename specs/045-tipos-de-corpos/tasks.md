@@ -367,15 +367,18 @@ desenhado; o mesmo corpo com o solver trocado dá o mesmo comportamento dentro d
       conjunto (`src/elements/physics/constraints/JointConstraint.ts`). O solve das juntas por cores é ligado na fase
       H (T095)
       Feito: o conjunto é um Resource; `articulatedBodiesByEvent` (ligado na montagem da cena) insere os elos, cada um na sua entidade, e depois as juntas quando ele entra, e os tira quando ele sai
-- [ ] T063 [US1] A opção `fill` (volume a preencher) em `FluidBody.ts` e `GranularBody.ts`: as partículas geradas na
+- [x] T063 [US1] A opção `fill` (volume a preencher) em `FluidBody.ts` e `GranularBody.ts`: as partículas geradas na
       criação pelo espaçamento do domínio; `SoftBody.ts` aceita volume em tetraedros ou em partículas
-- [ ] T064 [US1] O rígido composto em `src/elements/physics/bodies/RigidBody.ts`: várias formas; massa, centro de
+      Feito: `fill` (caixa ou esfera) no `FluidBody` e na `GranularBody`, uma grade no espaçamento do `ParticlePhysics` dado (ou o padrão do motor), centrada no volume; `position` ou `fill`, um dos dois (`bodies/fill.ts`)
+- [x] T064 [US1] O rígido composto em `src/elements/physics/bodies/RigidBody.ts`: várias formas; massa, centro de
       massa e inércia calculados na criação da densidade e das formas, no referencial principal (a inércia continua
       diagonal na GPU); massa à mão continua valendo. Aceitar toda forma da colisão **depende da 046 fase D** (formas
       novas); antes dela valem a esfera, a caixa e a cápsula e a composição delas
-- [ ] T065 [US1] As referências de massa e inércia em `src/elements/physics/reference/inertia.ts` (esfera, caixa,
+      Feito (a composição e a massa pelas formas desde a 046, a densidade do material desde a T014): conferido contra a referência da T065 — esfera, caixa, cápsula e um haltere composto a 9 algarismos; a massa à mão vale
+- [x] T065 [US1] As referências de massa e inércia em `src/elements/physics/reference/inertia.ts` (esfera, caixa,
       cápsula, composição com eixos paralelos) e os testes em `rigidBodyAuthoring.test.ts`; os testes da tradução de
       cada tipo para o esquema em `src/elements/physics/__tests__/bodyTypes.test.ts`
+      Feito: `reference/inertia.ts` pelas fórmulas fechadas, sem o código do motor, e `reference/__tests__/inertia.test.ts`
 - [ ] T066 [GPU] [US1] **Medida** (R1): o solver padrão do líquido, PBF contra SPH, nas cenas do `fluidBehavior` e no
       `agua-oleo` do `materials2`. **Critério**: fica o de menor erro contra as referências dos casos entre os que
       cabem no orçamento do quadro de 60 Hz no piso M4; no empate, PBF (o padrão do plano). O resultado vai para
@@ -384,8 +387,9 @@ desenhado; o mesmo corpo com o solver trocado dá o mesmo comportamento dentro d
       linha no `README.md`): casos `cada-tipo` (SC-001), `solver-trocado` (volume elástico em FEM, XPBD e MPM; líquido
       em PBF, SPH e MPM), `caminho-cru` (esquema e dados, FR-013) e `longe` (os mesmos corpos a 10^6 m da origem,
       motor contra motor). Os casos de XPBD com volume e de tecido com flexão entram quando a fase F fechar
-- [ ] T068 Exportar as classes novas em `src/elements/physics/bodies/index.ts` e `src/index.ts`; testes de unidade do
+- [x] T068 Exportar as classes novas em `src/elements/physics/bodies/index.ts` e `src/index.ts`; testes de unidade do
       que mudou: `npm run test -- src/elements/physics`
+      Feito: `Cloth`, `Rod`, `GranularBody`, `ArticulatedBody`, o preenchimento e a tabela de suporte exportados
 - [ ] T069 [GPU] Smoke do caso que mudou: `bodyTypes`; `rigidShapes` (o rígido pela densidade)
 - [ ] T070 Ponto de controle da fase E em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 

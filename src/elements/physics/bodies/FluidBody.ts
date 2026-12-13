@@ -20,6 +20,7 @@ import {
     type ParticlePositions,
 } from './ParticleBody';
 import { checkSupport } from '../material/support';
+import { type BodyFill, positionsOf } from './fill';
 
 /** Algoritmo de fluido, em vocabulário de domínio. */
 export type FluidAlgorithm = 'SPH' | 'PBF' | 'MPM';
@@ -49,8 +50,10 @@ export interface FluidBodyDomainOptions {
     readonly solver?: FluidAlgorithm;
     /** Sinônimo de `solver` (o nome de antes). Os dois juntos têm de ser iguais. */
     readonly algorithm?: FluidAlgorithm;
-    /** Posições iniciais (mundo): `x, y, z` por partícula; o tamanho define N. */
-    readonly position: ParticlePositions;
+    /** Posições iniciais (mundo): `x, y, z` por partícula; o tamanho define N. Ou `fill`. */
+    readonly position?: ParticlePositions;
+    /** O volume a preencher de partículas no espaçamento do domínio (spec 045, T063), no lugar de `position`. */
+    readonly fill?: BodyFill;
     /** Velocidades iniciais: `x, y, z` por partícula. Default zero. */
     readonly velocity?: ArrayLike<number>;
     /**
@@ -117,7 +120,11 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
             this.data = { ...this.bodyData({ ...input.data }), ...this.energyData() };
             return;
         }
-        const options = { ...input, algorithm: fluidSolverOf(input) };
+        const options = {
+            ...input,
+            algorithm: fluidSolverOf(input),
+            position: positionsOf('FluidBody', input.position, input.fill),
+        };
         // O material contra o solver escolhido (spec 045, T058).
         checkSupport('FluidBody', `líquido (${options.algorithm})`, options.material);
         const schema = FLUID_SCHEMAS[options.algorithm] as StructSchema | undefined;

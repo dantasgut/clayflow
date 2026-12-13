@@ -8,6 +8,8 @@ import { ArticulatedBody, articulatedBodiesByEvent } from '../bodies/Articulated
 import { RigidBody } from '../bodies/RigidBody';
 import { JointConstraint } from '../constraints/JointConstraint';
 import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
+import { fillPositions } from '../bodies/fill';
+import { ParticlePhysics } from '../ParticlePhysics';
 import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import {
     FEMSchema,
@@ -241,6 +243,50 @@ describe('os tipos de corpo pelo vocabulário do tipo (spec 045, fase E)', () =>
             expect(() => new ArticulatedBody({ links: [link, link], joints: [] })).toThrow(
                 /duas vezes/,
             );
+        });
+    });
+
+    describe('o volume a preencher (T063)', () => {
+        it('a caixa: uma grade no espaçamento do domínio, centrada no volume', () => {
+            const physics = new ParticlePhysics({ particleSpacing: 0.1 });
+            const p = fillPositions({
+                shape: { box: { center: [0, 1, 0], halfExtents: [0.2, 0.1, 0.3] } },
+                physics,
+            });
+            // 4 × 2 × 6 partículas de 10 cm nas larguras de 40, 20 e 60 cm.
+            expect(p.length / 3).toBe(4 * 2 * 6);
+            const ys = new Set(
+                Array.from({ length: p.length / 3 }, (_, i) => p[3 * i + 1]!.toFixed(6)),
+            );
+            expect([...ys].sort()).toEqual(['0.950000', '1.050000']);
+        });
+
+        it('a esfera: só as partículas de centro dentro dela', () => {
+            const p = fillPositions({
+                shape: { sphere: { center: [0, 0, 0], radius: 0.5 } },
+                physics: new ParticlePhysics({ particleSpacing: 0.1 }),
+            });
+            for (let i = 0; i < p.length; i += 3)
+                expect(Math.hypot(p[i]!, p[i + 1]!, p[i + 2]!)).toBeLessThanOrEqual(0.5 + 1e-9);
+            // Perto do volume da esfera em partículas (4/3 π r³ / s³ ≈ 524).
+            expect(p.length / 3).toBeGreaterThan(400);
+            expect(p.length / 3).toBeLessThan(560);
+        });
+
+        it('no líquido e no granular, no lugar das posições; um dos dois, nunca os dois', () => {
+            const shape = { box: { center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] } } as const;
+            const water = new FluidBody({ fill: { shape } });
+            expect(water.count).toBe(4 * 4 * 4);
+            expect(new GranularBody({ fill: { shape } }).count).toBe(64);
+            expect(() => new FluidBody({ position: [0, 0, 0], fill: { shape } })).toThrow(
+                /não os dois/,
+            );
+            expect(() => new FluidBody({})).toThrow(/dê position .* ou fill/);
+            expect(() =>
+                fillPositions({
+                    shape: { box: { center: [0, 0, 0], halfExtents: [0.01, 0.01, 0.01] } },
+                }),
+            ).toThrow(/nenhuma partícula cabe/);
         });
     });
 });
