@@ -6,6 +6,7 @@ import type { FrameGraphRejection } from '../events/EventMap';
 import type { World } from '../world/World';
 import { type Flow } from './Flow';
 import { PHASE_ORDER, type Phase } from './Phase';
+import { planSubstepGroups } from './Substeps';
 import type { FrameAccess, FrameDatum } from './frameAccess';
 
 /** O que uma factory recebe para construir o Flow. */
@@ -492,6 +493,8 @@ export class FlowRegistry {
     private frame: FrameGraph | undefined;
     /** Os estágios do quadro, na ordem do grafo. */
     private ordered: readonly Flow[] = [];
+    /** Os grupos de subpassos da ordem (`substepGroups`). */
+    private substeps: ReadonlyMap<Flow, readonly Flow[]> = new Map();
     /** Em que ordem os estágios ficaram prontos (para recusar o último que fechou um erro). */
     private readonly readyAt = new Map<Flow, number>();
     private readySeq = 0;
@@ -628,6 +631,14 @@ export class FlowRegistry {
         };
     }
 
+    /**
+     * Os grupos de subpassos da ordem do quadro (spec 045, T051b): por primeiro membro, os membros na ordem — o executor
+     * grava o grupo inteiro, intercalado, na posição do primeiro. Refeitos com a ordem.
+     */
+    substepGroups(): ReadonlyMap<Flow, readonly Flow[]> {
+        return this.substeps;
+    }
+
     /** O estágio parou neste quadro (`ctx.idle()`, spec 043). */
     isIdle(flow: Flow): boolean {
         return this.host?.allocator.isIdle?.(flow) === true;
@@ -716,6 +727,14 @@ export class FlowRegistry {
         }
         this.frame = graph;
         this.ordered = graph.order.map((n) => flows.get(n)!);
+        // Os grupos de subpassos (spec 045, T051b): intercalados só onde a ordem deixa.
+        const edges = new Set(
+            graph.edges.map((e) => `${frameNodeName(e.from)}→${frameNodeName(e.to)}`),
+        );
+        const names = new Map(graph.order.map((n) => [flows.get(n)!, frameNodeName(n)] as const));
+        this.substeps = planSubstepGroups(this.ordered, (a, b) =>
+            edges.has(`${names.get(a)}→${names.get(b)}`),
+        );
         host.allocator.frameOrderChanged?.(this.ordered);
         const epoch = ++this.frameEpoch;
         host.context.events.emit('frameGraphChanged', {

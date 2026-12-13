@@ -44,6 +44,8 @@ import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 import { SoftBodyRangeSchema } from '../energy/schemas';
+import type { SubstepSolver } from '../../../scene/flows/Substeps';
+import { PARTICLE_SUBSTEPS } from './particleSubsteps';
 
 /** Iterações das restrições por substep (medido: com 1 o pano preso por dois cantos ganha energia; com 4, ≤ 1 %). */
 const SOLVER_ITERATIONS = 4;
@@ -124,7 +126,7 @@ const DISTANCE_SERIAL = 'xpbd_distance_solve_serial';
  * preparado numa transição quando o pool de restrições existe. Os parâmetros por iteração são escritos por evento
  * (o tempo e a duração do substep saem do relógio da cena nos kernels) — o `dispatch` só grava.
  */
-export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
+export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolver {
     readonly type = 'XPBDFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
@@ -247,66 +249,83 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> {
         };
     }
 
-    /** Grava as iterações do quadro com a região de parâmetros de cada uma. */
+    /** O grupo dos solvers de partículas que avançam juntos, subpasso a subpasso (spec 045, T051b). */
+    readonly substepGroup = PARTICLE_SUBSTEPS;
+
+    /** Grava as iterações do quadro com a região de parâmetros de cada uma (em sequência; fora do grupo). */
     dispatch(frame: Frame, bound: BoundFlow<XPBDSlots>): void {
-        const iterations = this.iterations(bound);
-        const count = bound.slots.bodies.count;
-        if (iterations === 0 || count === 0) return;
-        const predict = bound.compute(POSITION_PREDICT.id);
-        const velocity = bound.compute(POSITION_VELOCITY.id);
-        const collide = bound.compute(POSITION_COLLIDE.id);
-        const prepared = bound.pipelines.get(DISTANCE);
-        const distance = prepared?.role === 'compute' && prepared.ready ? prepared : undefined;
-        const preparedSerial = bound.pipelines.get(DISTANCE_SERIAL);
-        const serial =
-            preparedSerial?.role === 'compute' && preparedSerial.ready ? preparedSerial : undefined;
-        const ranges = bound.slots.ranges?.count ?? 0;
-        const solve =
-            distance !== undefined && (bound.slots.constraints?.count ?? 0) > 0 && ranges > 0;
-        // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        const rebase = bound.compute(PARTICLE_REBASE.id);
+        const iterations = this.substepCount(bound);
+        if (iterations === 0) return;
+        this.recordBegin(frame, bound);
+        for (let i = 0; i < iterations; i++) this.recordSubstep(frame, bound, i);
+    }
+
+    /** Os subpassos do quadro (0 sem partículas ou sem passo). */
+    substepCount(bound: BoundFlow): number {
+        const b = bound as BoundFlow<XPBDSlots>;
+        return b.slots.bodies.count === 0 ? 0 : this.iterations(b);
+    }
+
+    /** Antes dos subpassos: as partículas de outro bloco passam à âncora do domínio (spec 044). */
+    recordBegin(frame: Frame, bound: BoundFlow): void {
+        const b = bound as BoundFlow<XPBDSlots>;
+        const rebase = b.compute(PARTICLE_REBASE.id);
         frame.compute('XPBDFlow.rebase', (pass) => {
             pass.bind.setPipeline(rebase.spec);
             rebase.bindTo(pass.bind);
+            pass.dispatch.invocations(b.slots.bodies.count, WORKGROUP_SIZE.value);
+        });
+    }
+
+    /** O subpasso `i`: predição, restrições, autocontato, colisão e velocidade, com a região de parâmetros dele. */
+    recordSubstep(frame: Frame, bound: BoundFlow, i: number): void {
+        const b = bound as BoundFlow<XPBDSlots>;
+        const count = b.slots.bodies.count;
+        const predict = b.compute(POSITION_PREDICT.id);
+        const velocity = b.compute(POSITION_VELOCITY.id);
+        const collide = b.compute(POSITION_COLLIDE.id);
+        const prepared = b.pipelines.get(DISTANCE);
+        const distance = prepared?.role === 'compute' && prepared.ready ? prepared : undefined;
+        const preparedSerial = b.pipelines.get(DISTANCE_SERIAL);
+        const serial =
+            preparedSerial?.role === 'compute' && preparedSerial.ready ? preparedSerial : undefined;
+        const ranges = b.slots.ranges?.count ?? 0;
+        const solve = distance !== undefined && (b.slots.constraints?.count ?? 0) > 0 && ranges > 0;
+        const offset = [this.params.offset(0)];
+        // As fases comuns (predição, colisão) leem os parâmetros do passo, uma região por iteração.
+        const step = [this.step.offset(i)];
+        frame.compute('XPBDFlow.predict', (pass) => {
+            pass.bind.setPipeline(predict.spec);
+            predict.bindTo(pass.bind, { draw: step });
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         });
-        for (let i = 0; i < iterations; i++) {
-            const offset = [this.params.offset(0)];
-            // As fases comuns (predição, colisão) leem os parâmetros do passo, uma região por iteração.
-            const step = [this.step.offset(i)];
-            frame.compute('XPBDFlow.predict', (pass) => {
-                pass.bind.setPipeline(predict.spec);
-                predict.bindTo(pass.bind, { draw: step });
-                pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        if (solve) {
+            // Um grupo de trabalho por corpo: as cores e as iterações dentro dele (Gauss-Seidel por cor).
+            frame.compute('XPBDFlow.distance_solve', (pass) => {
+                pass.bind.setPipeline(distance.spec);
+                distance.bindTo(pass.bind, { draw: offset });
+                pass.dispatch.invocations(ranges * BODY_THREADS, BODY_THREADS);
             });
-            if (solve) {
-                // Um grupo de trabalho por corpo: as cores e as iterações dentro dele (Gauss-Seidel por cor).
-                frame.compute('XPBDFlow.distance_solve', (pass) => {
-                    pass.bind.setPipeline(distance.spec);
-                    distance.bindTo(pass.bind, { draw: offset });
-                    pass.dispatch.invocations(ranges * BODY_THREADS, BODY_THREADS);
+            if (this.serial && serial !== undefined)
+                frame.compute('XPBDFlow.distance_solve_serial', (pass) => {
+                    pass.bind.setPipeline(serial.spec);
+                    serial.bindTo(pass.bind, { draw: offset });
+                    pass.dispatch.workgroups(1);
                 });
-                if (this.serial && serial !== undefined)
-                    frame.compute('XPBDFlow.distance_solve_serial', (pass) => {
-                        pass.bind.setPipeline(serial.spec);
-                        serial.bindTo(pass.bind, { draw: offset });
-                        pass.dispatch.workgroups(1);
-                    });
-            }
-            // O autocontato (vértice contra triângulo, aresta contra aresta), depois das restrições.
-            this.selfContact.record(frame, bound.pipelines, step, count);
-            if (this.collide)
-                frame.compute('XPBDFlow.collide', (pass) => {
-                    pass.bind.setPipeline(collide.spec);
-                    collide.bindTo(pass.bind, { draw: step });
-                    pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
-                });
-            frame.compute('XPBDFlow.velocity_update', (pass) => {
-                pass.bind.setPipeline(velocity.spec);
-                velocity.bindTo(pass.bind, { draw: step });
-                pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
-            });
         }
+        // O autocontato (vértice contra triângulo, aresta contra aresta), depois das restrições.
+        this.selfContact.record(frame, b.pipelines, step, count);
+        if (this.collide)
+            frame.compute('XPBDFlow.collide', (pass) => {
+                pass.bind.setPipeline(collide.spec);
+                collide.bindTo(pass.bind, { draw: step });
+                pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+            });
+        frame.compute('XPBDFlow.velocity_update', (pass) => {
+            pass.bind.setPipeline(velocity.spec);
+            velocity.bindTo(pass.bind, { draw: step });
+            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        });
     }
 
     private iterations(bound: BoundFlow<XPBDSlots>): number {

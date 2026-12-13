@@ -298,12 +298,19 @@ um corpo dormindo sem custo de simulação.
       mostrou o contato entre solvers sem lado e a correção de posição virando velocidade (o pano pulava sob o
       fluido) — o contato tem lado agora, e a correção muda só a posição; o caso passou a medir energia e queda (o pano
       não declara permeabilidade: C21 em `PENDENCIAS.md`); o esticamento sob o fluido é a T051b
-- [ ] T051b [US3] O contato entre solvers de partículas a cada subpasso: os solvers de partículas avançam juntos,
+- [x] T051b [US3] O contato entre solvers de partículas a cada subpasso: os solvers de partículas avançam juntos,
       subpasso a subpasso, e o `ParticleContactFlow` roda entre eles (o modelo do FleX e do Vellum). Achado da T051:
       com o contato uma vez por quadro, depois dos solvers, a tensão do pano não age enquanto o fluido o empurra — cada
-      partícula de fluido pesa 12× um nó do pano e o empurra para o lado; o pano termina o quadro esticado até 4× (o
-      `coupling` fluid-cloth). Critério: o esticamento do pano sob o fluido igual ao da elasticidade declarada (o pano
-      com a mesma carga parada), medido no `coupling`; o custo por quadro publicado como fração do quadro de 60 Hz
+      partícula de fluido pesa 12× um nó do pano e o empurra para o lado; o pano terminava o quadro esticado até 4× e o
+      fluido o atravessava (o `coupling` fluid-cloth). Feito: o grupo de subpassos (`src/scene/flows/Substeps.ts`) — os
+      solvers gravam o começo e cada subpasso (`SubstepSolver`), o contato uma rodada (`SubstepCoupler`); o executor
+      grava o grupo intercalado na posição do primeiro membro, com o contato no começo de cada rodada (o quadro fecha
+      com as restrições dos solvers), e o `FlowRegistry` só o intercala onde nenhum estágio do meio escreve o que um
+      membro posterior lê (as partículas secundárias passaram a ler o fluido depois do contato). Medido no `coupling`:
+      o pano segura 97 % do fluido; assentado, estica 1,117× contra 1,097× do mesmo pano com a mesma carga nos nós (o
+      meio a 67,7 contra 70,5 cm); o pico do impacto caiu de 4,00× para 1,38×. Custo (`contact-cost`, o quadro inteiro
+      sem marcas por passe): 0,343 ms contra 0,204 ms com o contato depois dos solvers — +0,14 ms, 0,84 % do quadro de
+      60 Hz
 - [ ] T052 [US3] O caso da pilha (SC-003, FR-011): 10 rígidos em repouso por 60 s sem ganhar energia e sem afundar
       além da folga, no `src/__smokes__/energy.ts`. **Depende da 046 fase E** (a correção de penetração fora da
       velocidade); antes dela o caso fica escrito e medido, com o resultado registrado

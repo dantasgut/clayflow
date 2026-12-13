@@ -4,7 +4,7 @@ import type { World } from '../../../scene/world/World';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { Flow } from '../../../scene/flows/Flow';
-import type { BindingSource, TransitionContext } from '../../../scene/flows/FlowBinding';
+import type { BindingSource, BoundFlow, TransitionContext } from '../../../scene/flows/FlowBinding';
 import type { FlowContext } from '../../../scene/flows/FlowRegistry';
 import type { FlowTransitions } from '../../../scene/flows/FlowTransitions';
 import { FlowWork, type WorkContext } from '../../../scene/flows/FlowWork';
@@ -38,10 +38,14 @@ import {
     PARTICLE_CONTACT_KINDS,
     ParticleContactKindSchema,
     ParticleContactRangesSchema,
+    ParticleContactRoundSchema,
     ParticleContactVec4Schema,
     particleContact,
     particleContactResources as R,
 } from './shaders';
+import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
+import { MAX_SUBSTEP_SLOTS, type SubstepCoupler } from '../../../scene/flows/Substeps';
+import { PARTICLE_SUBSTEPS } from '../flows/particleSubsteps';
 
 /**
  * Os pools de partículas que entram no contato entre solvers, com o estágio que os avança. `soft`: o corpo mole guarda o
@@ -58,10 +62,13 @@ const KINDS = [
 ] as const;
 
 /**
- * Rodadas do contato por quadro (juntar, pôr na grade, resolver, devolver): uma só deixa o contato mole. O `dispatch`
- * grava uma chamada por rodada.
+ * Rodadas do contato por quadro (juntar, pôr na grade, resolver, devolver) quando ele roda depois dos solvers, fora do
+ * grupo de subpassos: uma só deixa o contato mole. No grupo (spec 045, T051b) é uma rodada por rodada dos solvers.
  */
 const ROUNDS = 4 as const;
+
+/** A região da rodada fora do grupo (as de 1 a `MAX_SUBSTEP_SLOTS` rodadas intercaladas vêm antes dela). */
+const SEQUENTIAL_ROUND = MAX_SUBSTEP_SLOTS;
 
 type KindId = (typeof KINDS)[number]['id'];
 
@@ -103,8 +110,13 @@ const kindParams = (id: KindId): string => `contact_kind:${id}`;
  * pools com partículas na cena, nada roda. A lista, a grade e os parâmetros são do Resource de trabalho, refeitos só
  * quando um evento marca (os pools, as contagens).
  */
-export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
+export class ParticleContactFlow
+    extends Flow<ParticleContactSlots, 'idle'>
+    implements SubstepCoupler
+{
     readonly type = 'ParticleContactFlow';
+    /** O grupo dos solvers de partículas: uma rodada depois de cada rodada dos subpassos deles (spec 045, T051b). */
+    readonly substepGroup = PARTICLE_SUBSTEPS;
     readonly slots: ParticleContactSlots;
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;
@@ -121,6 +133,13 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
     private readonly grid: SpatialHashGrid;
     /** A massa das partículas de fluido pelo material do corpo de cada uma (spec 045). */
     private readonly materials: MaterialTable;
+    /** As regiões da rodada (uma por número de rodadas intercaladas, e a das rodadas fora do grupo). */
+    private readonly roundParams: PerStepUniforms;
+    /**
+     * Os offsets da região de cada número de rodadas intercaladas (índice = rodadas); o índice 0, o das rodadas fora do
+     * grupo. Calculados quando a lista é refeita, não por quadro.
+     */
+    private roundOffsets: readonly number[][] = [];
     private readonly offs: readonly (() => void)[];
     private total = 0;
     /** Refazer a lista: só um evento marca (os slots, as contagens, um pool realocado). */
@@ -141,6 +160,14 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
             discriminator: 'contact_materials',
             schema: FluidMaterialRowSchema,
         });
+        this.roundParams = new PerStepUniforms(this.workContext, {
+            id: 'contact_round',
+            schema: ParticleContactRoundSchema,
+        });
+        this.roundParams.reserve(SEQUENTIAL_ROUND + 1);
+        for (let k = 1; k <= MAX_SUBSTEP_SLOTS; k++)
+            this.roundParams.write(k - 1, { slots: k, interleaved: 1 });
+        this.roundParams.write(SEQUENTIAL_ROUND, { slots: ROUNDS, interleaved: 0 });
         this.grid = new SpatialHashGrid(this.workContext, {
             discriminator: 'contact_grid',
             label: 'ParticleContactFlow.grid',
@@ -216,18 +243,26 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
         };
     }
 
+    /** Fora do grupo de subpassos: as rodadas do quadro (`ROUNDS`) depois dos solvers, cada uma com a sua grade. */
     dispatch(frame: Frame): void {
         const solve = this.solve;
         if (this.steps === 0 || solve === null) return;
-        // As rodadas do quadro (`ROUNDS`), cada uma com a sua grade.
-        this.round(frame, solve);
-        this.round(frame, solve);
-        this.round(frame, solve);
-        this.round(frame, solve);
+        const offsets = this.roundOffsets[0]!;
+        this.round(frame, solve, offsets);
+        this.round(frame, solve, offsets);
+        this.round(frame, solve, offsets);
+        this.round(frame, solve, offsets);
+    }
+
+    /** No grupo de subpassos: uma rodada das `slots` do quadro, depois da rodada dos solvers. */
+    recordCoupling(frame: Frame, _bound: BoundFlow, slots: number): void {
+        const solve = this.solve;
+        if (this.steps === 0 || solve === null) return;
+        this.round(frame, solve, this.roundOffsets[slots]!);
     }
 
     /** Uma rodada: juntar os pools na lista comum, montar a grade sobre ela e, no último passe dela, resolver e devolver. */
-    private round(frame: Frame, solve: string): void {
+    private round(frame: Frame, solve: string, round: number[]): void {
         const pipelines = this.workContext.work.pipelines;
         const active = this.active;
         const total = this.total;
@@ -238,10 +273,10 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
             }
         });
         this.grid.record(frame, undefined, (pass) => {
-            pipelines.use(pass.bind, solve);
+            pipelines.use(pass.bind, solve, { draw: round });
             pass.dispatch.invocations(total, WORKGROUP_SIZE.value);
             for (const kind of active) {
-                pipelines.use(pass.bind, kind.scatter);
+                pipelines.use(pass.bind, kind.scatter, { draw: round });
                 pass.dispatch.invocations(kind.count, WORKGROUP_SIZE.value);
             }
         });
@@ -356,7 +391,6 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
                 table_mask: hashTableSize(total) - 1,
                 // A célula do dobro do maior raio: o par em contato está na célula da partícula ou numa vizinha.
                 cell_size: 2 * largest,
-                rounds: ROUNDS,
             }),
         );
         // A massa das partículas de fluido pelo material do corpo de cada uma (spec 045): a tabela por corpo dos pools
@@ -366,6 +400,11 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
             present.filter((p) => !p.k.soft).map((p) => p.pool),
             (m, slot, reference) => physics.fluidRow(m, slot, reference),
         );
+        // As regiões da rodada (escritas uma vez; enviadas com o trabalho) e os offsets de cada uma.
+        this.roundParams.flush(SEQUENTIAL_ROUND + 1);
+        this.roundOffsets = Array.from({ length: MAX_SUBSTEP_SLOTS + 1 }, (_, k) => [
+            this.roundParams.offset(k === 0 ? SEQUENTIAL_ROUND : k - 1),
+        ]);
         const proxies = this.own<StorageBufferSpec>('contact_proxies');
         const lists: [WgslResource, BindingSource][] = [
             [R.proxies, proxies],
@@ -379,6 +418,7 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
                 [R.kind, this.own<UniformBufferSpec>(kindParams(k.id))],
                 [R.ranges, this.own<UniformBufferSpec>('contact_ranges')],
                 [fluidMaterialRows, this.materials.buffer],
+                [R.round, this.roundParams.source()],
                 ...lists,
             ];
             const kernel = (entry: string): string =>
@@ -390,8 +430,8 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
                 });
             return { gather: kernel('gather'), scatter: kernel('scatter'), count: pool.count };
         });
-        // A grade sobre a lista comum, uma reconstrução por rodada.
-        this.grid.prepare(proxies, total, 2 * largest, ROUNDS);
+        // A grade sobre a lista comum, uma reconstrução por rodada: até uma reconstrução por rodada intercalada (o teto do grupo de subpassos).
+        this.grid.prepare(proxies, total, 2 * largest, MAX_SUBSTEP_SLOTS);
         this.solve = work.pipelines.kernel({
             discriminator: 'contact:solve',
             shader: particleContact,
@@ -399,6 +439,7 @@ export class ParticleContactFlow extends Flow<ParticleContactSlots, 'idle'> {
             bindings: new Map<WgslResource, BindingSource>([
                 ...lists,
                 [R.ranges, this.own<UniformBufferSpec>('contact_ranges')],
+                [R.round, this.roundParams.source()],
                 [R.cellStart, this.grid.cellStart],
                 [R.cellCount, this.grid.cellCount],
                 [R.cellItems, this.grid.cellItems],

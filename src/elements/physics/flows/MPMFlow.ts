@@ -8,11 +8,7 @@ import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDesc
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { Flow } from '../../../scene/flows/Flow';
 import { FlowWork, type WorkContext } from '../../../scene/flows/FlowWork';
-import type {
-    BoundFlow,
-    PreparedCompute,
-    TransitionContext,
-} from '../../../scene/flows/FlowBinding';
+import type { BoundFlow, TransitionContext } from '../../../scene/flows/FlowBinding';
 import type { FlowContext } from '../../../scene/flows/FlowRegistry';
 import type { FlowTransitions } from '../../../scene/flows/FlowTransitions';
 import {
@@ -42,6 +38,8 @@ import { mpmMaterialRows } from '../material/shaders';
 import { MPMGridNodeSchema } from '../schemas/simState';
 import { mpmClearGrid, mpmG2P, mpmGridUpdate, mpmP2G, mpmParticleCollision } from '../shaders/mpm';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
+import type { SubstepSolver } from '../../../scene/flows/Substeps';
+import { PARTICLE_SUBSTEPS } from './particleSubsteps';
 
 /** Escala do ponto fixo das somas atômicas da grade. */
 const MPM_FIXED_SCALE = 1e7;
@@ -96,7 +94,7 @@ type Ctx = TransitionContext<MPMSlots>;
  * colisão (`CollisionScene`, spec 046). O espaço de trabalho — grade e parâmetros por iteração — é do Resource de
  * trabalho (`MPMWork`, spec 039), redimensionado em transições (`framePrepare`), nunca no `dispatch`.
  */
-export class MPMFlow extends Flow<MPMSlots, 'running'> {
+export class MPMFlow extends Flow<MPMSlots, 'running'> implements SubstepSolver {
     readonly type = 'MPMFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
@@ -275,22 +273,41 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
         };
     }
 
-    /** Grava as iterações do quadro (decididas em `framePrepare`). */
+    /** O grupo dos solvers de partículas que avançam juntos, subpasso a subpasso (spec 045, T051b). */
+    readonly substepGroup = PARTICLE_SUBSTEPS;
+
+    /** Grava as iterações do quadro (decididas em `framePrepare`), em sequência; fora do grupo. */
     dispatch(frame: Frame, bound: BoundFlow<MPMSlots>): void {
-        const count = bound.slots.bodies.count;
-        if (this.iterations === 0 || count === 0) return;
+        const iterations = this.substepCount(bound);
+        if (iterations === 0) return;
+        this.recordBegin(frame, bound);
+        for (let i = 0; i < iterations; i++) this.recordSubstep(frame, bound, i);
+    }
+
+    /** Os subpassos do quadro (0 sem partículas ou sem passo). */
+    substepCount(bound: BoundFlow): number {
+        return (bound as BoundFlow<MPMSlots>).slots.bodies.count === 0 ? 0 : this.iterations;
+    }
+
+    /** Antes dos subpassos: as partículas de outro bloco passam à âncora do domínio (spec 044). */
+    recordBegin(frame: Frame, bound: BoundFlow): void {
+        const b = bound as BoundFlow<MPMSlots>;
+        const rebase = b.compute(PARTICLE_REBASE.id);
+        frame.compute('MPMFlow.rebase', (pass) => {
+            pass.bind.setPipeline(rebase.spec);
+            rebase.bindTo(pass.bind);
+            pass.dispatch.invocations(b.slots.bodies.count, WORKGROUP_SIZE.value);
+        });
+    }
+
+    /** O subpasso `i`: limpar a grade, partículas para a grade, a grade, a grade para as partículas, a colisão. */
+    recordSubstep(frame: Frame, bound: BoundFlow, i: number): void {
+        const b = bound as BoundFlow<MPMSlots>;
+        const count = b.slots.bodies.count;
         const cells = this.gridCellCount();
-        const clear = bound.compute('mpm_clear_grid');
-        const p2g = bound.compute('mpm_p2g');
-        const gridUpdate = bound.compute('mpm_grid_update');
-        const g2p = bound.compute('mpm_g2p');
-        const collision = bound.compute('mpm_particle_collision');
-        const run = (
-            label: string,
-            p: PreparedCompute,
-            invocations: number,
-            offset: number[],
-        ): void => {
+        const offset = [this.params.offset(i)];
+        const run = (label: string, id: string, invocations: number): void => {
+            const p = b.compute(id);
             frame.compute(label, (pass) => {
                 pass.bind.setPipeline(p.spec);
                 // Grupo dos parâmetros (`draw`) com o offset dinâmico da iteração; demais grupos sem offset.
@@ -298,21 +315,11 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> {
                 pass.dispatch.invocations(invocations, WORKGROUP_SIZE.value);
             });
         };
-        // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        const rebase = bound.compute(PARTICLE_REBASE.id);
-        frame.compute('MPMFlow.rebase', (pass) => {
-            pass.bind.setPipeline(rebase.spec);
-            rebase.bindTo(pass.bind);
-            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
-        });
-        for (let i = 0; i < this.iterations; i++) {
-            const offset = [this.params.offset(i)];
-            run('MPMFlow.clear_grid', clear, cells, offset);
-            run('MPMFlow.p2g', p2g, count, offset);
-            run('MPMFlow.grid_update', gridUpdate, cells, offset);
-            run('MPMFlow.g2p', g2p, count, offset);
-            run('MPMFlow.collision', collision, count, offset);
-        }
+        run('MPMFlow.clear_grid', 'mpm_clear_grid', cells);
+        run('MPMFlow.p2g', 'mpm_p2g', count);
+        run('MPMFlow.grid_update', 'mpm_grid_update', cells);
+        run('MPMFlow.g2p', 'mpm_g2p', count);
+        run('MPMFlow.collision', 'mpm_particle_collision', count);
     }
 
     private gridCellCount(): number {

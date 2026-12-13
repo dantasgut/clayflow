@@ -43,6 +43,8 @@ import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene'
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
+import type { SubstepSolver } from '../../../scene/flows/Substeps';
+import { PARTICLE_SUBSTEPS } from './particleSubsteps';
 
 /** Opções do `FEMFlow`. */
 export interface FEMFlowOptions {
@@ -107,7 +109,7 @@ const SOLVE: PipelineDescriptor = {
  * Slots: o pool de nós do `bodyType` do registro, o `Time` e o `GravityField` (opcional). Pipelines declarados (o pool vem
  * do slot `bodies`); parâmetros por iteração escritos em `framePrepare` — o `dispatch` só grava.
  */
-export class FEMFlow extends Flow<FEMSlots, 'running'> {
+export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver {
     readonly type = 'FEMFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
@@ -234,60 +236,78 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> {
         this.pipelines = [PARTICLE_REBASE, POSITION_PREDICT, POSITION_COLLIDE, POSITION_VELOCITY];
     }
 
-    /** Grava as iterações do quadro com a região de parâmetros de cada uma. */
+    /** O grupo dos solvers de partículas que avançam juntos, subpasso a subpasso (spec 045, T051b). */
+    readonly substepGroup = PARTICLE_SUBSTEPS;
+
+    /** Grava as iterações do quadro com a região de parâmetros de cada uma (em sequência; fora do grupo). */
     dispatch(frame: Frame, bound: BoundFlow<FEMSlots>): void {
-        const iterations = this.iterations(bound);
-        const count = bound.slots.bodies.count;
-        if (iterations === 0 || count === 0) return;
-        const predict = bound.compute(POSITION_PREDICT.id);
-        const velocity = bound.compute(POSITION_VELOCITY.id);
-        const collide = bound.compute(POSITION_COLLIDE.id);
-        const prepared = bound.pipelines.get(SOLVE.id);
-        const femBodies = bound.slots.femBodies?.count ?? 0;
+        const iterations = this.substepCount(bound);
+        if (iterations === 0) return;
+        this.recordBegin(frame, bound);
+        for (let i = 0; i < iterations; i++) this.recordSubstep(frame, bound, i);
+    }
+
+    /** Os subpassos do quadro (0 sem nós ou sem passo). */
+    substepCount(bound: BoundFlow): number {
+        const b = bound as BoundFlow<FEMSlots>;
+        return b.slots.bodies.count === 0 ? 0 : this.iterations(b);
+    }
+
+    /** Antes dos subpassos: os nós de outro bloco passam à âncora do domínio (spec 044). */
+    recordBegin(frame: Frame, bound: BoundFlow): void {
+        const b = bound as BoundFlow<FEMSlots>;
+        const rebase = b.compute(PARTICLE_REBASE.id);
+        frame.compute('FEMFlow.rebase', (pass) => {
+            pass.bind.setPipeline(rebase.spec);
+            rebase.bindTo(pass.bind);
+            pass.dispatch.invocations(b.slots.bodies.count, WORKGROUP_SIZE.value);
+        });
+    }
+
+    /** O subpasso `i`: predição, solve elástico, autocontato, colisão e velocidade. */
+    recordSubstep(frame: Frame, bound: BoundFlow, i: number): void {
+        const b = bound as BoundFlow<FEMSlots>;
+        const count = b.slots.bodies.count;
+        const predict = b.compute(POSITION_PREDICT.id);
+        const velocity = b.compute(POSITION_VELOCITY.id);
+        const collide = b.compute(POSITION_COLLIDE.id);
+        const prepared = b.pipelines.get(SOLVE.id);
+        const femBodies = b.slots.femBodies?.count ?? 0;
         const solve =
             prepared?.role === 'compute'
             && prepared.ready
             && femBodies > 0
-            && (bound.slots.elements?.count ?? 0) > 0
+            && (b.slots.elements?.count ?? 0) > 0
                 ? prepared
                 : undefined;
-        // Os nós de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        const rebase = bound.compute(PARTICLE_REBASE.id);
-        frame.compute('FEMFlow.rebase', (pass) => {
-            pass.bind.setPipeline(rebase.spec);
-            rebase.bindTo(pass.bind);
+        const offset = [this.params.offset(0)];
+        // As fases comuns (predição, colisão) leem os parâmetros do passo, uma região por iteração.
+        const step = [this.step.offset(i)];
+        frame.compute('FEMFlow.predict', (pass) => {
+            pass.bind.setPipeline(predict.spec);
+            predict.bindTo(pass.bind, { draw: step });
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         });
-        for (let i = 0; i < iterations; i++) {
-            const offset = [this.params.offset(0)];
-            // As fases comuns (predição, colisão) leem os parâmetros do passo, uma região por iteração.
-            const step = [this.step.offset(i)];
-            frame.compute('FEMFlow.predict', (pass) => {
-                pass.bind.setPipeline(predict.spec);
-                predict.bindTo(pass.bind, { draw: step });
+        if (solve !== undefined)
+            // Um grupo de trabalho por corpo: as cores dos tetraedros dentro dele (Gauss-Seidel por cor).
+            frame.compute('FEMFlow.solve', (pass) => {
+                pass.bind.setPipeline(solve.spec);
+                solve.bindTo(pass.bind, { draw: offset });
+                pass.dispatch.invocations(femBodies * BODY_THREADS, BODY_THREADS);
+            });
+        // O autocontato (vértice contra triângulo, aresta contra aresta), depois do solve elástico.
+        this.selfContact.record(frame, b.pipelines, step, count);
+        if (this.collide)
+            frame.compute('FEMFlow.collide', (pass) => {
+                pass.bind.setPipeline(collide.spec);
+                collide.bindTo(pass.bind, { draw: step });
                 pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
             });
-            if (solve !== undefined)
-                // Um grupo de trabalho por corpo: as cores dos tetraedros dentro dele (Gauss-Seidel por cor).
-                frame.compute('FEMFlow.solve', (pass) => {
-                    pass.bind.setPipeline(solve.spec);
-                    solve.bindTo(pass.bind, { draw: offset });
-                    pass.dispatch.invocations(femBodies * BODY_THREADS, BODY_THREADS);
-                });
-            // O autocontato (vértice contra triângulo, aresta contra aresta), depois do solve elástico.
-            this.selfContact.record(frame, bound.pipelines, step, count);
-            if (this.collide)
-                frame.compute('FEMFlow.collide', (pass) => {
-                    pass.bind.setPipeline(collide.spec);
-                    collide.bindTo(pass.bind, { draw: step });
-                    pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
-                });
-            frame.compute('FEMFlow.velocity_update', (pass) => {
-                pass.bind.setPipeline(velocity.spec);
-                velocity.bindTo(pass.bind, { draw: step });
-                pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
-            });
-        }
+        frame.compute('FEMFlow.velocity_update', (pass) => {
+            pass.bind.setPipeline(velocity.spec);
+            velocity.bindTo(pass.bind, { draw: step });
+            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        });
     }
 
     /** O pipeline do solve elástico segue os pools dos tetraedros: preparado quando existem, solto quando somem. */
