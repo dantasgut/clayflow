@@ -45,7 +45,8 @@ export const xpbdResources = Object.freeze({
     }),
     constraints: wgslResource({
         name: 'constraints',
-        binding: { storage: 'read' },
+        // O multiplicador acumulado (`lambda`) é escrito pelo solve (spec 045, T051).
+        binding: { storage: 'read_write' },
         type: { schema: DistanceConstraint.schema, array: true },
         frequency: 'stage',
         provider: { slot: 'constraints' },

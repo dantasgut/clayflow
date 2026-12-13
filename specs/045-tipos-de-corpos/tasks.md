@@ -290,10 +290,20 @@ um corpo dormindo sem custo de simulação.
       liberado. Achado: o slot reaproveitado de um pool produzido pela GPU guardava o estado do anterior (o corpo novo
       nascia dormindo se o removido dormia; a janela da série de energia vinha suja) — a C2 zera agora, na inserção, o
       slot reaproveitado em todas as fatias do pool sem envio da CPU
-- [ ] T051 [US3] Referências em `src/elements/physics/reference/energy.ts` (pêndulo, oscilador amortecido na taxa
+- [x] T051 [US3] Referências em `src/elements/physics/reference/energy.ts` (pêndulo, oscilador amortecido na taxa
       declarada) com testes; os casos no `src/__smokes__/energy.ts` e no `src/__smokes__/softEnergy.ts`: pêndulo 10 s
       sem dissipação dentro do limiar; corpo elástico solto; amortecimento na taxa declarada; fluido em repouso sem
-      ganhar energia
+      ganhar energia. Achados: o XPBD não acumulava o multiplicador nas iterações (a mola ~1000× mais rígida que a
+      declarada) — acumula agora (Macklin et al. 2016); com o pano mole como declarado, o `coupling` fluid-cloth
+      mostrou o contato entre solvers sem lado e a correção de posição virando velocidade (o pano pulava sob o
+      fluido) — o contato tem lado agora, e a correção muda só a posição; o caso passou a medir energia e queda (o pano
+      não declara permeabilidade: C21 em `PENDENCIAS.md`); o esticamento sob o fluido é a T051b
+- [ ] T051b [US3] O contato entre solvers de partículas a cada subpasso: os solvers de partículas avançam juntos,
+      subpasso a subpasso, e o `ParticleContactFlow` roda entre eles (o modelo do FleX e do Vellum). Achado da T051:
+      com o contato uma vez por quadro, depois dos solvers, a tensão do pano não age enquanto o fluido o empurra — cada
+      partícula de fluido pesa 12× um nó do pano e o empurra para o lado; o pano termina o quadro esticado até 4× (o
+      `coupling` fluid-cloth). Critério: o esticamento do pano sob o fluido igual ao da elasticidade declarada (o pano
+      com a mesma carga parada), medido no `coupling`; o custo por quadro publicado como fração do quadro de 60 Hz
 - [ ] T052 [US3] O caso da pilha (SC-003, FR-011): 10 rígidos em repouso por 60 s sem ganhar energia e sem afundar
       além da folga, no `src/__smokes__/energy.ts`. **Depende da 046 fase E** (a correção de penetração fora da
       velocidade); antes dela o caso fica escrito e medido, com o resultado registrado

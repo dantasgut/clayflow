@@ -19,6 +19,7 @@
 //
 //   - dormir (spec 045, T047, T048): o cubo mole pousado dorme depois do tempo de sono; `wake()` o acorda e ele volta a
 //     dormir; a gravidade que muda o acorda; `sleep()` o adormece já e ele fica onde está.
+//   - pendulo (spec 045, T051): o pêndulo de 10 s sem dissipação além do limiar e com o período exato.
 //   - cinematico (spec 045, T049): a plataforma movida por `moveTo` chega ao alvo e leva a caixa pousada nela.
 // Para rodar: `npm run smoke -- energy`. Resultado: `ENERGY SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -31,11 +32,13 @@ import {
     RigidBody,
     SoftBody,
     FluidBody,
+    JointConstraint,
 } from 'clayflow/web';
 import type { StagingBufferSpec } from 'clayflow/web';
 import {
     bodyEnergy,
     dampedEnergyRatio,
+    pendulumPeriod,
     type RigidBodyState,
 } from '../elements/physics/reference/energy';
 import { mulberry32 } from './support/random';
@@ -68,6 +71,14 @@ function log(msg: string): void {
 function check(ok: boolean, msg: string): void {
     if (!ok) failures.push(msg);
 }
+
+/**
+ * A variação da energia do pêndulo em 10 s, em fração da energia do balanço: 1 %. Medido: oscila até 0,66 % ao longo
+ * do balanço (a correção de posição da junta a cada substep), sem perda — −0,10 % no fim dos 10 s.
+ */
+const PENDULUM_ENERGY_TOL = 0.01;
+/** O erro do período do pêndulo contra o exato: 0,1 % (medido 0,008 %). */
+const PENDULUM_PERIOD_TOL = 0.001;
 
 async function open(): Promise<Application> {
     const canvas = document.createElement('canvas');
@@ -440,6 +451,73 @@ async function caseKinematicParticles(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * pendulo (spec 045, T051): uma esfera de 1 kg presa por junta esférica a 1 m de um ponto fixo, solta de 30°, sem
+ * amortecimento, por 10 s. A energia da série (cinética + potencial) não cai nem sobe além do limiar, e o período bate
+ * com o exato do pêndulo físico (`pendulumPeriod`, a integral elíptica; I = m·L² + 2/5·m·r²: o ponto da junta é preso
+ * à esfera, que gira com o balanço).
+ */
+async function casePendulum(): Promise<void> {
+    const app = await open();
+    const g = 9.81;
+    app.world.insert(new GravityField({ acceleration: [0, -g, 0, 0] }));
+    app.world.insert(new EnergyMeter());
+    const L = 1;
+    const r = 0.05;
+    const m = 1;
+    const theta0 = Math.PI / 6;
+    const top: [number, number, number] = [0, 3, 0];
+    const fixed = new RigidBody({ shape: 'sphere', radius: 0.02, motion: 'static', position: top });
+    const bob = new RigidBody({
+        shape: 'sphere',
+        radius: r,
+        mass: m,
+        position: [L * Math.sin(theta0), top[1] - L * Math.cos(theta0), 0],
+        linearDamping: 0,
+        angularDamping: 0,
+    });
+    app.world.insert(fixed);
+    app.world.insert(bob);
+    app.world.insert(new JointConstraint({ a: fixed, b: bob, kind: 'ball', anchor: top }));
+    await app.whenReady();
+    const swing = m * g * L * (1 - Math.cos(theta0));
+    const energyOf = async (): Promise<number> => {
+        const e = (await app.resources.read(bob, 'energy')) as {
+            kinetic: number;
+            potential: number;
+        };
+        return e.kinetic + e.potential;
+    };
+    app.step(DT);
+    const e0 = await energyOf();
+    let worst = 0;
+    const crossings: number[] = [];
+    let prevX = L * Math.sin(theta0);
+    for (let k = 1; k <= 600; k++) {
+        app.step(DT);
+        const x = ((await app.resources.read(bob, 'body')) as { pos: number[] }).pos[0]!;
+        // A passagem pelo meio indo para −x: o tempo por interpolação no quadro.
+        if (prevX > 0 && x <= 0) crossings.push((k - 1 + prevX / (prevX - x)) * DT);
+        prevX = x;
+        if (k % 30 === 0) worst = Math.max(worst, Math.abs((await energyOf()) - e0));
+    }
+    const end = (await energyOf()) - e0;
+    const period =
+        crossings.length < 2
+            ? NaN
+            : (crossings[crossings.length - 1]! - crossings[0]!) / (crossings.length - 1);
+    const expected = pendulumPeriod(m * L * L + 0.4 * m * r * r, m, L, g, theta0);
+    log(
+        `pendulo: 10 s — a energia variou no máximo ${((worst / swing) * 100).toFixed(3)} % da energia do balanço (${swing.toFixed(4)} J), ${((end / swing) * 100).toFixed(3)} % no fim; período ${period.toFixed(4)} s (exato ${expected.toFixed(4)} s, ${((period / expected - 1) * 100).toFixed(3)} %)`,
+    );
+    check(worst / swing < PENDULUM_ENERGY_TOL, 'pendulo: a energia variou além do limiar');
+    check(
+        Math.abs(period / expected - 1) < PENDULUM_PERIOD_TOL,
+        'pendulo: o período fora do exato',
+    );
+    app.dispose();
+}
+
 async function main(): Promise<void> {
     const only = new URLSearchParams(location.search).get('case');
     const cases: Record<string, () => Promise<void>> = {
@@ -447,6 +525,7 @@ async function main(): Promise<void> {
         damping: caseDamping,
         dormir: caseSleep,
         cinematico: caseKinematic,
+        pendulo: casePendulum,
     };
     for (const [name, run] of Object.entries(cases)) {
         if (only !== null && only !== name) continue;

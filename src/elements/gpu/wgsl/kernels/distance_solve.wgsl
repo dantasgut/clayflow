@@ -43,7 +43,9 @@ fn distance_solve_one(ci: u32, dt2: f32) {
     let wA          = particles[c.i].pos.w;                 // invMass A
     let wB          = particles[c.j].pos.w;                 // invMass B
     let alpha_tilde = c.compliance / dt2;                   // compliance normalizado
-    let dLambda     = xpbd_delta_lambda(C, wA + wB, alpha_tilde);
+    // O acumulado das iterações anteriores do substep (zerado no começo dele).
+    let dLambda     = xpbd_delta_lambda_acc(C, c.lambda, wA + wB, alpha_tilde);
+    constraints[ci].lambda = c.lambda + dLambda;
 
     // pA.pred -= wA * dLambda * n  (= xpbd_position_correction com sinal A)
     particles[c.i].pred = vec4f(pA - wA * dLambda * n, particles[c.i].pred.w);
@@ -81,9 +83,13 @@ fn distance_solve_body_main(
     for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
         let k = lid + t * XPBD_BODY_THREADS;
         if (k >= edges) { break; }
+        // O multiplicador acumulado recomeça em cada substep (um despacho por substep).
+        constraints[first + k].lambda = 0.0;
         let c = constraints[first + k].color;
         if (c < XPBD_SERIAL_COLOR && (k == 0u || constraints[first + k - 1u].color != c)) { xpbd_color_start[c] = k; }
     }
+    // Os multiplicadores zerados acima são lidos por outras invocações nas cores.
+    storageBarrier();
     workgroupBarrier();
     for (var it = 0u; it < XPBD_MAX_ITERATIONS; it++) {
         if (it >= params.constraint_iterations) { break; }
@@ -108,6 +114,10 @@ fn distance_solve_body_main(
 fn distance_solve_serial_main() {
     let dt = time_substep_dt(params.substeps);
     let dt2 = dt * dt;
+    for (var k = 0u; k < XPBD_SERIAL_BUDGET; k++) {
+        if (k >= params.constraint_count) { break; }
+        if (constraints[k].color == XPBD_SERIAL_COLOR) { constraints[k].lambda = 0.0; }
+    }
     for (var it = 0u; it < XPBD_MAX_ITERATIONS; it++) {
         if (it >= params.constraint_iterations) { break; }
         for (var k = 0u; k < XPBD_SERIAL_BUDGET; k++) {
