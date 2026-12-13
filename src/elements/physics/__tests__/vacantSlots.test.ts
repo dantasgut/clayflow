@@ -9,6 +9,12 @@ import { SPHFlow } from '../flows/SPHFlow';
 import { FluidBody } from '../bodies/FluidBody';
 import { ParticlePhysics } from '../ParticlePhysics';
 import { solverScene } from './helpers/solverScene';
+import type { EntityId } from '../../../scene/world/EntityId';
+import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
+import { SoftBody } from '../bodies/SoftBody';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { BodyRecordSchema, BodySleepSchema } from '../bodies/schemas/BodyRecordSchema';
+import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
 
 /** Bloco de `n` partículas em linha (x, 0, 0). */
 const line = (n: number, x0 = 0): number[] =>
@@ -76,5 +82,80 @@ describe('slots liberados nos solvers de partícula (spec 008)', () => {
             count: 5,
         });
         expect(peak).toBe(5 + 7);
+    });
+});
+
+describe('remover um corpo com a cena rodando (spec 045, T050)', () => {
+    it('com materiais diferentes: o registro e a faixa são liberados; os outros não mudam; o slot reaproveitado começa limpo', () => {
+        const h = workHarness();
+        h.world.insert(new MechanicalMaterial());
+        const rubber = new MechanicalMaterial(MechanicalMaterial.RUBBER);
+        const steel = new MechanicalMaterial(MechanicalMaterial.STEEL);
+        h.world.insert(rubber);
+        h.world.insert(steel);
+        const soft = (n: number, x0: number, material: MechanicalMaterial): SoftBody =>
+            new SoftBody({ algorithm: 'XPBD', position: line(n, x0), mass: 1, material });
+        const a = soft(3, 0, rubber);
+        const b = soft(4, 1, steel);
+        const c = soft(2, 2, rubber);
+        const ids = [a, b, c].map((body) => h.world.insert(body));
+        h.frame();
+        const slot = (pool: string, id: EntityId): number => h.resources.poolSlotOf(pool, id)!;
+        const records = (): Uint32Array => {
+            const bytes = h.bytesOf(h.resources.poolBufferSpec(BodyRecordSchema.name)!);
+            return new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+        };
+        const words = BodyRecordSchema.stride / 4;
+        const recordOf = (id: EntityId): number[] => {
+            const r = slot(BodyRecordSchema.name, id);
+            return [...records().slice(r * words, r * words + 3)];
+        };
+        const before = [ids[0]!, ids[2]!].map((id) => ({
+            record: slot(BodyRecordSchema.name, id),
+            range: h.resources.poolRangeOf(XPBDSoftSchema.name, id),
+            data: recordOf(id),
+        }));
+        const freed = slot(BodyRecordSchema.name, ids[1]!);
+        // A GPU deixou o corpo b dormindo no canal do sono (o estado do quadro, no slot do registro).
+        const sleepSpec = h.resources.poolBufferSpec(BodySleepSchema.name)!;
+        const stale = new Float32Array([0.5, 0, 0, 0]);
+        new Uint32Array(stale.buffer)[1] = 1;
+        h.core.write(sleepSpec, new Uint8Array(stale.buffer), freed * BodySleepSchema.stride);
+
+        h.world.remove(b);
+        h.frame();
+        // Os outros: o mesmo slot do registro, a mesma faixa de partículas e o mesmo dado (o material de cada um).
+        expect(
+            [ids[0]!, ids[2]!].map((id) => ({
+                record: slot(BodyRecordSchema.name, id),
+                range: h.resources.poolRangeOf(XPBDSoftSchema.name, id),
+                data: recordOf(id),
+            })),
+        ).toEqual(before);
+        expect(before[0]!.data[2]).toBe(
+            h.resources.poolSlotOf(
+                MechanicalMaterial.schema.name,
+                h.world.entityIdOfResource(rubber)!,
+            ),
+        );
+
+        // Um corpo novo, de outro material e outro tamanho, reaproveita o registro liberado: o dado é o dele, e o estado
+        // do sono deixado pelo anterior foi zerado na inserção.
+        const d = soft(2, 3, steel);
+        const idD = h.world.insert(d);
+        h.frame();
+        expect(slot(BodyRecordSchema.name, idD)).toBe(freed);
+        const [first, count, material] = recordOf(idD);
+        expect(first).toBe(h.resources.poolRangeOf(XPBDSoftSchema.name, idD)!.first);
+        expect(count).toBe(2);
+        expect(material).toBe(
+            h.resources.poolSlotOf(
+                MechanicalMaterial.schema.name,
+                h.world.entityIdOfResource(steel)!,
+            ),
+        );
+        const sleep = h.bytesOf(sleepSpec);
+        const sleepWords = new Uint32Array(sleep.buffer, sleep.byteOffset, sleep.byteLength / 4);
+        expect([...sleepWords.slice(freed * 4, freed * 4 + 4)]).toEqual([0, 0, 0, 0]);
     });
 });

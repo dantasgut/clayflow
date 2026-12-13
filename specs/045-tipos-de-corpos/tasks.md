@@ -284,9 +284,12 @@ um corpo dormindo sem custo de simulação.
       alvo. O estático: massa zero no rígido e no corpo mole, e no fluido e no MPM a porta do sono, pela marca de fixo
       no registro (desde o primeiro quadro). O fluido e o MPM não são cinemáticos (erro na criação; o que se move à
       mão dentro deles é um rígido ou um corpo mole). Caso `cinematico` no `energy`
-- [ ] T050 [US5] Remover um corpo com a cena rodando sem salto nos outros: o `BodyRecord` e a faixa de partículas
+- [x] T050 [US5] Remover um corpo com a cena rodando sem salto nos outros: o `BodyRecord` e a faixa de partículas
       liberados pelo pool; teste em `src/elements/physics/__tests__/vacantSlots.test.ts` com corpos de materiais
-      diferentes
+      diferentes — os outros mantêm o slot do registro, a faixa e o dado; o corpo novo reaproveita o registro
+      liberado. Achado: o slot reaproveitado de um pool produzido pela GPU guardava o estado do anterior (o corpo novo
+      nascia dormindo se o removido dormia; a janela da série de energia vinha suja) — a C2 zera agora, na inserção, o
+      slot reaproveitado em todas as fatias do pool sem envio da CPU
 - [ ] T051 [US3] Referências em `src/elements/physics/reference/energy.ts` (pêndulo, oscilador amortecido na taxa
       declarada) com testes; os casos no `src/__smokes__/energy.ts` e no `src/__smokes__/softEnergy.ts`: pêndulo 10 s
       sem dissipação dentro do limiar; corpo elástico solto; amortecimento na taxa declarada; fluido em repouso sem

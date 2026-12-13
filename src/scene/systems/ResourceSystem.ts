@@ -3239,6 +3239,10 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
     ): void {
         const end = first + span;
         while (end > entry.capacity) this.growPool(entry);
+        // O pool produzido pela GPU (`upload: 'never'`) não recebe o dado do ocupante: o slot reaproveitado guardaria o
+        // estado do anterior (o sono, a série de energia; spec 045, T050). Zerado em todas as fatias, na inserção.
+        if (entry.upload === 'never' && entry.demanded && first < entry.count)
+            this.zeroProduced(entry, first, Math.min(end, entry.count));
         // Slots pulados (ocupados em outro pool do grupo) ficam livres neste pool.
         if (first > entry.count) entry.free.release(entry.count, first - entry.count);
         entry.free.take(first, span);
@@ -3252,6 +3256,18 @@ export class ResourceSystem implements ResourceDirectory, FlowAllocator {
         if (entityId !== undefined) entry.slotByEntity.set(entityId, first);
         // Entidade nova no pool de uma série: o slot pode ter sido de outra (spec 037).
         entry.channel?.invalidate();
+    }
+
+    /** Zera os slots `[first, end)` do pool produzido pela GPU, em cada fatia da série (ou no buffer, sem série). */
+    private zeroProduced(entry: PoolEntry, first: number, end: number): void {
+        const zeros = new Uint8Array((end - first) * entry.stride);
+        const offset = entry.base + first * entry.stride;
+        const slices = entry.channel?.allSlices();
+        if (slices === undefined) {
+            this.core.write(entry.bufferSpec, zeros, offset);
+            return;
+        }
+        for (const slice of slices) if (slice.buffer !== undefined) this.core.write(slice.buffer, zeros, offset);
     }
 
     /** Empacota o dado de `upload: 'initial'` da faixa (o do momento da inserção), por slot. */
