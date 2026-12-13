@@ -61,6 +61,8 @@ struct RbContactPose {
     r_a: vec3f,
     r_b: vec3f,
     separation: f32,
+    // O quanto o ponto em A se afastou do ponto em B desde o começo do passo (no centro do contato, o deslizamento).
+    drift: vec3f,
 }
 
 // O quanto o ponto de braço local `anchor` do corpo `rb` andou desde o começo do passo: o deslocamento do corpo
@@ -89,6 +91,7 @@ fn rb_anchor_pose(ci: u32, anchor_a: vec3f, anchor_b: vec3f, base: f32) -> RbCon
         }
     }
     out.separation = base + dot(collision_contacts[ci].normal, apart);
+    out.drift = apart;
     return out;
 }
 
@@ -173,9 +176,13 @@ fn rb_solve_normal(ci: u32, c: RbContactPose, s: ptr<function, RbPairState>, bia
 }
 
 // Uma iteração do atrito do par de primeiro contato `first`, no centro do contato (de pose `c`), com o impulso normal
-// do par `load`: as duas tangentes no cone de Coulomb, a torção em volta da normal (o cone com o braço do raio do
-// contato) e a resistência ao rolamento. Devolve o impulso aplicado.
-fn rb_solve_friction(first: u32, c: RbContactPose, s: ptr<function, RbPairState>, load: f32) -> RbImpulse {
+// do par `load`: as duas tangentes no cone de Coulomb (estático e dinâmico), a torção em volta da normal (o cone com o
+// braço do raio do contato) e a resistência ao rolamento. A âncora: os dois pontos do centro estão presos aos corpos
+// desde o começo do passo; com a correção (`biased`), o deslizamento tangencial acumulado entre eles volta pela mesma
+// mola do contato — enquanto o contato prende, o ponto não anda aos poucos. Devolve o impulso aplicado.
+fn rb_solve_friction(
+    first: u32, c: RbContactPose, s: ptr<function, RbPairState>, load: f32, biased: bool,
+) -> RbImpulse {
     var total: RbImpulse;
     total.p = vec3f(0.0);
     total.l = vec3f(0.0);
@@ -186,8 +193,15 @@ fn rb_solve_friction(first: u32, c: RbContactPose, s: ptr<function, RbPairState>
         let t2 = cross(n, t1);
         let old = contacts[first].lambda_t;
         let mass = contacts[first].mass_t;
-        let v_rel = rb_pair_velocity(s, c);
-        let tangent = lcp_friction_step(vec2f(dot(v_rel, t1), dot(v_rel, t2)), mass.xy, old.xy, load, mu);
+        var v_rel = rb_pair_velocity(s, c);
+        if (biased) {
+            let h = rb_params.gravity.w;
+            let soft = lcp_softness(min(rb_params.contact_hertz, 0.25 / h), rb_params.contact_damping, h);
+            v_rel += soft.x * (c.drift - n * dot(c.drift, n));
+        }
+        let tangent = lcp_friction_step(
+            vec2f(dot(v_rel, t1), dot(v_rel, t2)), mass.xy, old.xy, load, contacts[first].static_friction, mu,
+        );
         let p_t = t1 * tangent.x + t2 * tangent.y;
         rb_pair_push(s, c, p_t, vec3f(0.0));
         total.p += p_t;
@@ -288,7 +302,7 @@ fn rb_solve_spare(k: u32, biased: bool) {
     }
     let centre = rb_patch_pose(first);
     var s = rb_pair_state(centre, split_a, split_b);
-    let friction = rb_solve_friction(first, centre, &s, rb_pair_load(first));
+    let friction = rb_solve_friction(first, centre, &s, rb_pair_load(first), biased);
     add_contact_impulse(centre, friction.p, friction.l);
 }
 
@@ -305,7 +319,7 @@ fn rb_solve_color(k: u32, biased: bool) {
     for (var m = 0u; m < count; m++) {
         rb_solve_normal(first + m, rb_contact_pose(first + m), &s, biased);
     }
-    rb_solve_friction(first, rb_patch_pose(first), &s, rb_pair_load(first));
+    rb_solve_friction(first, rb_patch_pose(first), &s, rb_pair_load(first), biased);
     bodies[lead.i].vel = vec4f(s.v_a, bodies[lead.i].vel.w);
     bodies[lead.i].omega = vec4f(s.w_a, bodies[lead.i].omega.w);
     if (lead.j != NONE) {
@@ -373,28 +387,6 @@ fn rb_apply_body_delta_main(@builtin(global_invocation_id) gid3: vec3u, @builtin
     bodies[i].omega = vec4f(bodies[i].omega.xyz + dw, bodies[i].omega.w);
 }
 
-// Grava na região da tabela deste passo os impulsos da chave (par, feição).
-fn rb_warm_put(pair: u32, feature: u32, held: vec3f) {
-    let capacity = rb_params.warm_capacity;
-    let region = rb_warm_region(rb_step_stamp(), capacity);
-    let key  = rb_warm_key(pair, feature);
-    let home = rb_warm_home(key, capacity);
-    for (var p = 0u; p < RB_WARM_PROBES; p++) {
-        let s = region + ((home + p) & (capacity - 1u));
-        var r = atomicCompareExchangeWeak(&warm_table[s].key, 0u, key);
-        // Falha espúria da versão fraca: repete enquanto o slot continua vazio.
-        while (!r.exchanged && r.old_value == 0u) {
-            r = atomicCompareExchangeWeak(&warm_table[s].key, 0u, key);
-        }
-        if (r.exchanged || r.old_value == key) {
-            warm_table[s].lambda_n  = held.x;
-            warm_table[s].lambda_tx = held.y;
-            warm_table[s].lambda_ty = held.z;
-            return;
-        }
-    }
-}
-
 // A partida a quente do passo seguinte: o impulso normal de cada contato (pela feição dele) e, no primeiro do bloco,
 // o atrito do par (as tangentes e a torção, pela feição do atrito).
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -402,7 +394,8 @@ fn rb_warm_store_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     let ci = contact_index(gid3, nwg);
     if (ci >= active_contacts()) { return; }
     if (rb_params.warm_capacity == 0u) { return; }
-    let key = collision_contacts[ci].key;
-    rb_warm_put(key, collision_contacts[ci].feature, vec3f(contacts[ci].lambda_n, 0.0, 0.0));
-    if (collision_contacts[ci].first == ci) { rb_warm_put(key, RB_PATCH_FEATURE, contacts[ci].lambda_t); }
+    let capacity = rb_params.warm_capacity;
+    let c = collision_contacts[ci];
+    rb_warm_store(capacity, c.a, c.b, c.feature, vec3f(contacts[ci].lambda_n, 0.0, 0.0));
+    if (c.first == ci) { rb_warm_store(capacity, c.a, c.b, RB_PATCH_FEATURE, contacts[ci].lambda_t); }
 }

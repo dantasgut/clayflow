@@ -233,31 +233,55 @@ os colisores.
 
 **Independent Test**: smoke `stacking` — pilha de 20, rampa, duas pilhas; a energia não cresce.
 
-- [ ] T053 [US5] A correção de penetração por impulso separado em `rb_solve_lcp.wgsl` e `rb_lcp_commit.wgsl`; saem
-      `lcp_bias` e a correção de posição a 0,1
-- [ ] T054 [GPU] [US5] Medir a alternativa do contato mole por subpasso contra o impulso separado (pilha em repouso:
-      energia e afundamento); fica o que passar na SC-004 com menor custo; registrar em `research.md` (R10)
-- [ ] T055 [US5] A ordem por cores: o `GraphColorer` sobre o grafo de contatos, juntas e molas; o solve cor a cor; o
-      que passa do teto de cores segue pela divisão de massa
-- [ ] T056 [US5] `rb_joints_main.wgsl` e `rb_springs_main.wgsl` deixam o fio único e entram no mesmo grafo colorido
-- [ ] T057 [GPU] [US5] Medir colorir por subpasso contra colorir por passo e reusar; fixar o teto de cores;
-      registrar em `research.md` (R11)
-- [ ] T058 [US5] As ilhas: `island_label.wgsl` (propagação do menor rótulo com salto de ponteiro, rodadas com
-      orçamento); sono e despertar da ilha inteira; o contato com corpo acordado acorda a ilha (corrige
-      `rb_solve_lcp.wgsl:194`); o estado pelo canal temporal
-- [ ] T059 [US5] O contato persistente pelo canal temporal: a chave (par, feição), os impulsos e as âncoras nos dois
-      referenciais (`contact_persist.wgsl`); a tabela de partida a quente de hoje migra; a sondagem com teto
-- [ ] T060 [US5] As âncoras de atrito (`contact_anchor.wgsl`); o atrito e a restituição lidos dos dois corpos pela
-      regra de combinação da 045
-- [ ] T061 [US5] O estado do contato da partícula (forma tocada, âncora, impulso) num pool no slot da partícula; os
-      solvers de partículas ganham atrito estático contra sólido
-- [ ] T062 [US5] O amortecimento aplicado uma vez (sai a aplicação dupla em `rb_predict.wgsl` e `rb_lcp_commit.wgsl`;
-      a 045 fase B fecha o mesmo ponto — fazer uma vez só)
-- [ ] T063 [US5] Smoke novo `src/__smokes__/stacking.ts`: pilha de 20 caixas, corpo em rampa no limite do atrito, duas
-      pilhas que se tocam, corpo dormindo atingido por outro; a série de energia
-- [ ] T064 [GPU] [US5] Rodar `stacking`, `joints`, `energy`, `rigidContacts`, `coupling`; regravar as referências só
-      com a diferença explicada pela troca do estabilizador
-- [ ] T065 Ponto de controle da fase E; registro e envio
+- [x] T053 [US5] Saem `lcp_bias` (o viés de Baumgarte na velocidade) e a correção de posição a 0,1
+      (`rb_contact_accumulate.wgsl` saiu). No lugar, a escolha da T054: o contato mole por subpasso (`lcp.wgsl`,
+      `lcp_normal_step`) e um passe de relaxamento sem a correção depois de a posição andar
+- [x] T054 [GPU] [US5] Medido em `research.md` (adendo do R10): a correção rígida desfeita no relaxamento ganha
+      energia e balança a torre (até 0,7 m/s); o contato mole fica de pé sem ganho de energia. Fica o contato mole
+      (60 Hz, amortecimento 10, 8 subpassos, 2 iterações + 1 de relaxamento)
+- [x] T055 [US5] A ordem por cores: os pares em contato coloridos na GPU a cada passo (`rb_color.wgsl`: rodadas com
+      orçamento, disputa por corpo com duas chaves), o solve cor a cor; o que não acha cor segue por Jacobi com divisão
+      de massa. **Desvio**: não é o `GraphColorer` — ele lê o estado de volta na CPU a cada lote de rodadas e os
+      intervalos das cores para gravar os despachos, o que não cabe a cada passo; ficam duas peças de coloração (a
+      unificação é a T055b)
+- [ ] T055b [US5] Unificar a coloração: o `GraphColorer` ganha o modo só na GPU (rodadas fixas, argumentos indiretos
+      por cor) e o solver de corpos passa a usá-lo para os pares e para as juntas; `rb_color.wgsl` e
+      `rb_joint_color.wgsl` saem. Relatado ao usuário (2026-12-12) antes de fazer
+- [x] T056 [US5] As molas: uma invocação por mola, os impulsos somados em ponto fixo (`rb_springs_main.wgsl`). As
+      juntas: coloridas na GPU quando o pool delas muda (`rb_joint_color.wgsl`) e resolvidas cor a cor
+      (`rb_joints_color_main`); as sem cor, em sequência (`rb_joints_spare_main`). Juntas e molas ligam os corpos nas
+      ilhas. **Desvio**: num grafo próprio, não no dos contatos (as juntas são resolvidas antes dos contatos, numa fase
+      à parte do subpasso: não disputam corpo com eles)
+- [x] T057 [GPU] [US5] Medido em `research.md` (adendo do R11): a coloração por passo (os contatos mudam a cada passo;
+      reusar não cabe) custa pouco — de 4 para 16 rodadas, 7,35 para 8,65 ms por quadro na pilha de 10 000, que usa 9
+      cores. Teto de 12 cores, 16 rodadas (0 pares de sobra)
+- [x] T058 [US5] As ilhas: `island_label.wgsl` (o menor rótulo pelos pares em contato, pelas juntas e pelas molas, com
+      salto de ponteiro, 12 rodadas; cada meia rodada lê uma cópia dos rótulos — o resultado não depende da ordem);
+      a ilha dorme e acorda inteira; o corpo que chega acorda a ilha. O estado entre quadros é o do corpo (o tempo
+      quieto no registro dele); os rótulos são refeitos a cada passo
+- [x] T059 [US5] A partida a quente pelo canal temporal: uma série de duas fatias no trabalho do solver (slot `warm`);
+      o primeiro passo do quadro lê a anterior, os outros a atual (`rb_warm.wgsl`). A entrada guarda a identidade
+      inteira (as duas formas e a feição): duas identidades com a mesma mistura de 32 bits não se sobrescrevem mais
+      (era o que fazia o conjunto de contatos de 10 000 corpos variar de uma execução para outra). **Desvio**: as âncoras
+      não persistem entre passos (a T060 mostra que não precisa)
+- [x] T060 [US5] O atrito estático e o dinâmico no cone (`lcp_friction_step`) e a âncora no centro do contato: o
+      deslizamento tangencial acumulado no passo volta pela mesma mola. O atrito é do par (no centro do contato, com a
+      torção); atrito e restituição combinados dos dois corpos (média geométrica, máximo). O atrito estático do corpo
+      rígido (`staticFriction`, do material ou dado à mão). **Desvio**: sem `contact_anchor.wgsl` à parte (a âncora é
+      o centro do contato preso aos dois corpos, em `rb_solve_lcp.wgsl`)
+- [x] T061 [US5] Os solvers de posição (XPBD e FEM) ganham atrito estático e dinâmico contra sólido
+      (`contact_push_out_frictional`, Müller et al. 2014), com o atrito do material da partícula combinado com o do
+      corpo do sólido e a reação tangencial no corpo. **Desvios**: sem pool de estado do contato (o atrito de posição
+      desfaz o deslizamento relativo a cada subpasso: o cubo elástico a 20° anda 0,01 cm em 5 s); os fluidos (SPH,
+      PBF) não ganham atrito de Coulomb (a fronteira deles é a adesão e a viscosidade); o MPM fica com o contato da
+      grade
+- [x] T062 [US5] O amortecimento aplicado uma vez, por segundo, em cada subpasso (`rb_predict.wgsl`); o do material
+      entra no corpo rígido
+- [x] T063 [US5] Smoke novo `src/__smokes__/stacking.ts`: a torre de 20, duas pilhas encostadas, a rampa (25°, 32°, o
+      atrito estático a 30°), o corpo dormindo atingido, o cubo elástico na rampa; a energia da torre
+- [x] T064 [GPU] [US5] Rodados `stacking`, `joints`, `energy`, `rigidContacts`, `coupling` e o resto da física;
+      referências regravadas com a diferença explicada (no ponto de controle)
+- [x] T065 Ponto de controle da fase E; registro e envio
 
 ---
 

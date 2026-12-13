@@ -97,6 +97,52 @@ fn contact_push_out_coupled(
     }
 }
 
+// O atrito do par entre a partícula (`own`: o estático e o dinâmico do material dela) e o sólido do contato: a média
+// geométrica com o do corpo dono do sólido (o estático em `_rb_pad.z`, o dinâmico em `mat_props.y`), ou o da partícula
+// se o sólido não tem corpo — a regra do solver de corpos rígidos (spec 045, R3).
+fn contact_friction_pair(owner: u32, own: vec2f) -> vec2f {
+    if (owner == COLLIDER_NO_OWNER) { return own; }
+    let solid = vec2f(collider_bodies[owner]._rb_pad.z, collider_bodies[owner].mat_props.y);
+    return select(max(own, solid), sqrt(own * solid), (own > vec2f(0.0)) & (solid > vec2f(0.0)));
+}
+
+// Empurra a partícula de um solver de posição para fora dos colliders perto dela, com a reação nos corpos donos (as
+// contas de `contact_resolve_coupled`), e o atrito contra o sólido (spec 046, T061; Müller et al., "Unified Particle
+// Physics for Real-Time Applications", 2014): o deslocamento tangencial da partícula no subpasso, relativo ao ponto do
+// sólido (desde `start`), é desfeito por inteiro quando cabe em μ estático · a penetração (prende); senão, reduzido de
+// μ dinâmico · a penetração (escorrega). O sólido que se move recebe a reação tangencial. `friction`: o estático e o
+// dinâmico do material da partícula.
+fn contact_push_out_frictional(
+    p: ptr<function, vec3f>,
+    radius: f32,
+    start: vec3f,
+    inv_dt: f32,
+    mass: f32,
+    share: f32,
+    friction: vec2f,
+) {
+    var v = vec3f(0.0);
+    let v_react = (*p - start) * inv_dt;
+    var near = collision_near_begin(*p, 2.0 * radius);
+    while (collision_near_next(&near)) {
+        let c = collider_set_contact(near.shape, *p);
+        let reach = radius + c.margin;
+        if (c.hit.dist >= reach) { continue; }
+        let push = reach - c.hit.dist;
+        contact_resolve_coupled(c, p, &v, reach, 0.0, v_react, 1.0, inv_dt, mass, share);
+        let mu = contact_friction_pair(c.owner, friction);
+        if (!(mu.y > 0.0 || mu.x > 0.0)) { continue; }
+        let n = c.hit.normal;
+        let rel = (*p - start) - collider_owner_velocity(c.owner, *p) / inv_dt;
+        let tangential = rel - n * dot(rel, n);
+        let len = length(tangential);
+        var removed = tangential;
+        if (len > max(mu.x, mu.y) * push) { removed = tangential * min(mu.y * push / max(len, 1e-12), 1.0); }
+        *p -= removed;
+        if (collider_owner_moves(c.owner)) { contact_react(c.owner, *p, -mass * removed * inv_dt, vec3f(0.0)); }
+    }
+}
+
 // A pressão da fronteira sólida dos fluidos deu o impulso `j` (N·s) na partícula em `p`, que está a menos de `reach`
 // de um corpo: o corpo recebe o oposto da parte de `j` que empurra a partícula para fora dele. O termo da fronteira
 // soma todos os sólidos em volta (o chão, as paredes): a parte ao longo da normal do corpo é a dele. É uma força de

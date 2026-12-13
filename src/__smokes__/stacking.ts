@@ -6,10 +6,23 @@
 //     (cinética mais potencial) não passa da inicial.
 //   - twin: duas pilhas de 10 encostadas lado a lado: as duas ficam de pé, sem ganho de energia.
 //   - ramp: uma caixa numa rampa abaixo do ângulo de atrito (25°, μ = 0,5: o limite é 26,6°) não anda mais de 1 cm;
-//     numa rampa acima dele (32°) desce com a aceleração g·(sen θ − μ·cos θ) ± 10 %.
+//     numa rampa acima dele (32°) desce com a aceleração g·(sen θ − μ·cos θ) ± 10 %; a 30°, com μ estático 0,7 e
+//     dinâmico 0,4, fica; com os dois em 0,4, desce com a aceleração do dinâmico.
+//   - soft-ramp: um cubo elástico (FEM) com atrito 0,5 numa rampa de 20° fica (não anda 1 cm em 5 s); numa de 40°
+//     escorrega com a aceleração do atrito dinâmico ± 10 % — o atrito das partículas contra o sólido (spec 046, T061).
 //   - wake: uma caixa dormindo no chão, atingida por uma esfera que cai nela, acorda (anda) e a esfera não a atravessa.
 // Para rodar: `npm run smoke -- stacking`. Resultado: `STACKING SMOKE PASSED` ou `FAIL: …`.
-import { Application, createScene, GravityField, LCPSchema, RigidBody } from 'clayflow/web';
+import {
+    Application,
+    createScene,
+    GravityField,
+    LCPSchema,
+    MechanicalMaterial,
+    RigidBody,
+    SoftBody,
+} from 'clayflow/web';
+import { FEMSchema } from '../elements/physics/bodies/schemas';
+import { readPool } from './support/extensionScenes';
 import type { StagingBufferSpec } from 'clayflow/web';
 
 const failures: string[] = [];
@@ -176,7 +189,11 @@ async function towers(name: string, columns: readonly number[], height: number):
 }
 
 /** Uma caixa numa rampa de `degrees` graus, com atrito 0,5 nos dois: quanto ela anda ao longo da rampa em `seconds`. */
-async function slide(degrees: number, seconds: number): Promise<number> {
+async function slide(
+    degrees: number,
+    seconds: number,
+    friction: { friction: number; staticFriction?: number } = { friction: 0.5 },
+): Promise<number> {
     const { app, close } = await open();
     const angle = (degrees * Math.PI) / 180;
     const tilt: [number, number, number, number] = [0, 0, Math.sin(angle / 2), Math.cos(angle / 2)];
@@ -189,7 +206,7 @@ async function slide(degrees: number, seconds: number): Promise<number> {
             halfExtents: [20, 0.5, 2],
             position: [-0.5 * up[0], -0.5 * up[1], 0],
             rotation: tilt,
-            friction: 0.5,
+            ...friction,
         }),
     );
     app.world.insert(
@@ -199,7 +216,7 @@ async function slide(degrees: number, seconds: number): Promise<number> {
             mass: 1,
             position: [HALF * up[0], HALF * up[1], 0],
             rotation: tilt,
-            friction: 0.5,
+            ...friction,
             linearDamping: 0,
             angularDamping: 0,
         }),
@@ -224,6 +241,23 @@ async function caseRamp(): Promise<void> {
     check(
         Math.abs(held) < 0.01,
         `ramp: a 25° a caixa andou ${(Math.abs(held) * 100).toFixed(2)} cm (limite 1)`,
+    );
+    // O atrito estático: a 30° (tan 30° = 0,58) a caixa com μ estático 0,7 e dinâmico 0,4 fica; com os dois em 0,4,
+    // desce com a aceleração do dinâmico.
+    const sticky = await slide(30, SECONDS, { friction: 0.4, staticFriction: 0.7 });
+    const slick = await slide(30, seconds, { friction: 0.4 });
+    const steep = (30 * Math.PI) / 180;
+    const along = 0.5 * G * (Math.sin(steep) - 0.4 * Math.cos(steep)) * seconds * seconds;
+    log(
+        `ramp: a 30° com μ estático 0,7 a caixa andou ${(Math.abs(sticky) * 100).toFixed(2)} cm em ${SECONDS} s; só com o dinâmico 0,4 desceu ${slick.toFixed(3)} m em ${seconds} s (${along.toFixed(3)} m, ${((slick / along - 1) * 100).toFixed(1)} %)`,
+    );
+    check(
+        Math.abs(sticky) < 0.01,
+        `ramp: com μ estático 0,7 a caixa andou ${(Math.abs(sticky) * 100).toFixed(2)} cm`,
+    );
+    check(
+        Math.abs(slick / along - 1) < 0.1,
+        `ramp: com μ 0,4 desceu ${slick.toFixed(3)} m (${along.toFixed(3)} ± 10 %)`,
     );
     check(
         Math.abs(went / expected - 1) < 0.1,
@@ -276,11 +310,110 @@ async function caseWake(): Promise<void> {
     close();
 }
 
+/**
+ * Um cubo elástico (FEM, 30 cm de lado) pousado numa rampa de `degrees` graus, com atrito 0,5 nos dois lados: quanto o
+ * centro dele anda ao longo da rampa em `seconds`, depois de 1 s assentando.
+ */
+async function softSlide(degrees: number, seconds: number): Promise<number> {
+    const { app, close } = await open();
+    const angle = (degrees * Math.PI) / 180;
+    const [c, s] = [Math.cos(angle), Math.sin(angle)];
+    const tilt: [number, number, number, number] = [0, 0, Math.sin(angle / 2), Math.cos(angle / 2)];
+    app.world.insert(
+        new RigidBody({
+            shape: 'box',
+            mass: 0,
+            halfExtents: [20, 0.5, 2],
+            position: [0.5 * s, -0.5 * c, 0],
+            rotation: tilt,
+            friction: 0.5,
+        }),
+    );
+    const cells = 3;
+    const h = 0.1;
+    const side = cells + 1;
+    const position: number[] = [];
+    for (let z = 0; z < side; z++)
+        for (let y = 0; y < side; y++)
+            for (let x = 0; x < side; x++) {
+                const [lx, ly] = [(x - 1.5) * h, 0.06 + y * h];
+                position.push(lx * c - ly * s, lx * s + ly * c, (z - 1.5) * h);
+            }
+    const id = (x: number, y: number, z: number): number => x + side * (y + side * z);
+    const tetrahedra: number[] = [];
+    for (let z = 0; z < cells; z++)
+        for (let y = 0; y < cells; y++)
+            for (let x = 0; x < cells; x++)
+                for (const order of [
+                    [0, 1, 2],
+                    [0, 2, 1],
+                    [1, 0, 2],
+                    [1, 2, 0],
+                    [2, 0, 1],
+                    [2, 1, 0],
+                ]) {
+                    const p = [x, y, z];
+                    tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                    for (const axis of order) {
+                        p[axis]!++;
+                        tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                    }
+                }
+    // O material entra na cena antes do corpo que o refere.
+    const material = new MechanicalMaterial({ density: 500, friction: 0.5 });
+    app.world.insert(material);
+    app.world.insert(
+        new SoftBody({
+            algorithm: 'FEM',
+            position,
+            mass: 0.4,
+            tetrahedra,
+            elastic: { youngModulus: 50_000, poissonRatio: 0.3 },
+            material,
+        }),
+    );
+    await app.whenReady({ timeoutMs: 180_000 });
+    const center = async (): Promise<number> => {
+        const f = new Float32Array((await readPool(app, FEMSchema.name)).buffer);
+        const stride = FEMSchema.stride / 4;
+        let along = 0;
+        for (let k = 0; k < side * side * side; k++)
+            along += (f[k * stride]! * -c + f[k * stride + 1]! * -s) / (side * side * side);
+        return along;
+    };
+    app.step(1 / 60, 60);
+    const start = await center();
+    for (let k = 0; k < seconds; k++) app.step(1 / 60, 60);
+    const end = await center();
+    close();
+    return end - start;
+}
+
+async function caseSoftRamp(): Promise<void> {
+    const held = await softSlide(20, 5);
+    const went = await softSlide(40, 2);
+    // A 40° o cubo já escorrega no segundo em que assenta: de 1 s a 3 s, ½·a·(3² − 1²), a = g·(sen θ − μ·cos θ).
+    const steep = (40 * Math.PI) / 180;
+    const expected = 0.5 * G * (Math.sin(steep) - 0.5 * Math.cos(steep)) * (9 - 1);
+    log(
+        `soft-ramp: o cubo elástico (atrito 0,5) a 20° andou ${(Math.abs(held) * 100).toFixed(2)} cm em 5 s; a 40° desceu ${went.toFixed(3)} m de 1 s a 3 s (½·a·(3² − 1²) = ${expected.toFixed(3)} m, ${((went / expected - 1) * 100).toFixed(1)} %)`,
+    );
+    check(
+        Math.abs(held) < 0.01,
+        `soft-ramp: a 20° o cubo elástico andou ${(Math.abs(held) * 100).toFixed(2)} cm`,
+    );
+    check(
+        Math.abs(went / expected - 1) < 0.1,
+        `soft-ramp: a 40° o cubo elástico desceu ${went.toFixed(3)} m (${expected.toFixed(3)} ± 10 %)`,
+    );
+}
+
 async function main(): Promise<void> {
     await towers('tower', [0], 20);
     await towers('twin', [-HALF, HALF], 10);
     await caseRamp();
     await caseWake();
+    await caseSoftRamp();
     if (failures.length === 0) log('STACKING SMOKE PASSED');
     else log(`FAIL: ${failures.join(' | ')}`);
 }

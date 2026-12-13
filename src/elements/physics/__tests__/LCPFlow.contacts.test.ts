@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { rbClock } from '../shaders/lcp';
 import { RigidBody } from '../bodies/RigidBody';
 import type { StorageBufferSpec } from '../../../scene/contracts/gpu';
 import { AtomicAllocCounterSchema } from '../../gpu/compute/schemas';
 import { RBSimParamsSchema } from '../schemas/simParams';
-import { RB_COLORS, RBColorArgsSchema, RBContactSchema } from '../schemas/simState';
+import {
+    RB_COLORS,
+    RBColorArgsSchema,
+    RBContactSchema,
+    RBWarmEntrySchema,
+} from '../schemas/simState';
 import { lcpScene } from './helpers/lcpScene';
 
 async function setup(
@@ -66,7 +70,9 @@ describe('LCPFlow — contatos compactados (R19)', () => {
         );
         expect(RBContactSchema.stride).toBe(144);
         expect(created(s.core, 'lcp_color_order:').at(-1)!.byteSize).toBe(capacity * 4);
-        expect(created(s.core, 'lcp_warm:').at(-1)!.byteSize).toBe(2 * 4096 * 16); // 2 regiões de 2^k ≥ 2C
+        // Cada fatia da série: 2^k ≥ 2C entradas de 32 B (a identidade e os impulsos).
+        expect(created(s.core, 'lcp_warm:').at(-1)!.byteSize).toBe(4096 * RBWarmEntrySchema.stride);
+        expect(RBWarmEntrySchema.stride).toBe(32);
         // Um registro AtomicAllocCounter (a C2 alinha os buffers próprios a 16 B).
         expect(created(s.core, 'lcp_contact_counter:')[0]!.byteSize).toBe(
             Math.ceil(AtomicAllocCounterSchema.stride / 16) * 16,
@@ -74,7 +80,7 @@ describe('LCPFlow — contatos compactados (R19)', () => {
         expect(s.createdWhileRecording()).toBe(0);
     });
 
-    it('por passo: contador, contatos por corpo, somas do solve e a região da partida a quente zerados antes da fase estreita; os contatos procurados uma vez', async () => {
+    it('por passo: contador, contatos por corpo e somas do solve zerados antes da fase estreita, a partida a quente depois da montagem; os contatos procurados uma vez', async () => {
         const s = await setup(3);
         s.step(1 / 60);
         const seq = s
@@ -88,14 +94,14 @@ describe('LCPFlow — contatos compactados (R19)', () => {
                     || e === 'pass:LCPFlow.warmStore'
                     || e === 'pass:LCPFlow.commit',
             );
-        // O carimbo do primeiro passo é 0: a região 0 da tabela de partida a quente.
         expect(seq).toEqual([
             expect.stringMatching(/^clear:lcp_contact_counter:[^@]*$/),
             expect.stringMatching(/^clear:lcp_body_split:/),
             expect.stringMatching(/^clear:lcp_body_delta:/),
-            expect.stringMatching(/^clear:lcp_warm:[^@]*@0$/),
             'pass:LCPFlow.narrow.convex',
             'pass:LCPFlow.buildLcp',
+            // A fatia atual da partida a quente (série do canal temporal), zerada depois da montagem.
+            expect.stringMatching(/^clear:lcp_warm:/),
             // Dois substeps (a velocidade de cada um), sem procurar contatos de novo.
             'pass:LCPFlow.gravity',
             'pass:LCPFlow.gravity',
@@ -131,7 +137,6 @@ describe('LCPFlow — contatos compactados (R19)', () => {
         expect(
             Array.from({ length: RB_COLORS }, (_, c) => u32[(2 + c) * 64 + word('color')]),
         ).toEqual(Array.from({ length: RB_COLORS }, (_, c) => c));
-        expect(rbClock.source).toContain('return time.stepCount + rb_params.step;');
         expect(u32[64 + word('max_contacts')]).toBe(64);
         expect(u32[64 + word('warm_capacity')]).toBe(128); // 2^k ≥ 2 × 64
     });

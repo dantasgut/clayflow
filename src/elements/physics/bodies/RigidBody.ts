@@ -39,8 +39,13 @@ export type RigidBodyDomainOptions = RigidBodyShape & {
      * restituição e a resistência ao rolamento. Os valores dados à mão nestas opções valem sobre os do material.
      */
     readonly material?: MechanicalMaterial;
-    /** Coeficiente de atrito (default: o atrito dinâmico do material, ou 0.5). */
+    /** Coeficiente de atrito dinâmico (default: o do material, ou 0.5). */
     readonly friction?: number;
+    /**
+     * Coeficiente de atrito estático (default: o do material, ou o dinâmico): enquanto o atrito necessário cabe nele, o
+     * contato prende. Não fica abaixo do dinâmico.
+     */
+    readonly staticFriction?: number;
     /** Restituição / "quique" (default: a do material, ou 0.2). */
     readonly restitution?: number;
     /**
@@ -187,6 +192,10 @@ function withMaterial(o: RigidBodyDomainOptions): RigidBodyDomainOptions {
         ...o,
         mass: o.mass ?? m.density * shapeVolume(o),
         friction: o.friction ?? m.dynamicFriction,
+        // O estático do material só quando o dinâmico também vem dele (dado à mão, o dinâmico vale para os dois).
+        ...(o.staticFriction !== undefined || o.friction === undefined
+            ? { staticFriction: o.staticFriction ?? m.staticFriction }
+            : {}),
         restitution: o.restitution ?? m.restitution,
         rollingFriction: o.rollingFriction ?? m.rollingResistance,
         linearDamping: o.linearDamping ?? m.linearDamping,
@@ -213,8 +222,8 @@ function buildLcpData(o: RigidBodyDomainOptions): Record<string, unknown> {
         I_inv: inertia.inverse,
         mat_props: packMatProps(o),
         inertia_axes: [inertia.axes[0], inertia.axes[1], inertia.axes[2], 0],
-        // x = temporizador de sono (runtime), y = resistência ao rolamento.
-        _rb_pad: [0, o.rollingFriction ?? 0, 0, 0],
+        // x = temporizador de sono (runtime), y = resistência ao rolamento, z = atrito estático.
+        _rb_pad: [0, o.rollingFriction ?? 0, o.staticFriction ?? o.friction ?? 0.5, 0],
         com: [com[0], com[1], com[2], 0],
     };
 }

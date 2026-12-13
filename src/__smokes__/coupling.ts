@@ -8,7 +8,8 @@
 //   - sink: o mesmo cubo com o triplo da densidade da água vai ao fundo.
 //   - soft-fem: uma esfera rígida de 2 kg solta sobre um cubo elástico (FEM) pousa em cima dele, afundando-o um pouco —
 //     sem a reação, atravessava o cubo até o chão.
-//   - soft-xpbd: uma esfera rígida solta sobre um pano (XPBD) preso pelas bordas é segurada pelo pano.
+//   - soft-xpbd: uma esfera rígida solta sobre um pano (XPBD) preso pelas bordas é segurada pelo pano: assenta apoiada
+//     nele (a partícula mais próxima à distância de contato, ± 1 cm), sem atravessar.
 // E o contato entre partículas de solvers diferentes (`ParticleContactFlow`):
 //   - fluid-cloth: um bloco de fluido (PBF) cai num pano (XPBD) preso pelas bordas — nenhuma partícula o atravessa e
 //     o pano cede com o peso.
@@ -386,16 +387,30 @@ async function main(): Promise<void> {
         const f = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
         const stride = XPBDSoftSchema.stride / 4;
         const middle = f[at((n - 1) / 2, (n - 1) / 2) * stride + 1]!;
+        // A esfera apoia-se nas partículas do pano em volta do centro dela: a mais próxima fica à distância de contato
+        // (o raio da esfera mais o de contato das partículas).
+        const ballAt = (await app.resources.read(ball, 'body')) as { pos: number[] };
+        let nearest = Infinity;
+        for (let i = 0; i < n * n; i++)
+            nearest = Math.min(
+                nearest,
+                Math.hypot(
+                    f[i * stride]! - ballAt.pos[0]!,
+                    f[i * stride + 1]! - ballAt.pos[1]!,
+                    f[i * stride + 2]! - ballAt.pos[2]!,
+                ),
+            );
+        const touch = 0.1 + SoftBody.CONTACT_RADIUS;
         log(
-            `soft-xpbd: a esfera de 0,5 kg com o centro a ${(y * 100).toFixed(1)} cm, movendo-se ${(drift * 100).toFixed(2)} cm em 1 s; o meio do pano a ${(middle * 100).toFixed(1)} cm (as bordas presas a 80)`,
+            `soft-xpbd: a esfera de 0,5 kg com o centro a ${(y * 100).toFixed(1)} cm, movendo-se ${(drift * 100).toFixed(2)} cm em 1 s; o meio do pano a ${(middle * 100).toFixed(1)} cm (as bordas presas a 80); a partícula mais próxima a ${(nearest * 100).toFixed(2)} cm do centro (contato: ${(touch * 100).toFixed(0)} cm)`,
         );
         check(
             y > 0.5,
             `soft-xpbd: a esfera atravessou o pano (centro a ${(y * 100).toFixed(1)} cm)`,
         );
         check(
-            y < 0.95,
-            `soft-xpbd: a esfera não pousou no pano (centro a ${(y * 100).toFixed(1)} cm)`,
+            Math.abs(nearest - touch) < 0.01,
+            `soft-xpbd: a esfera não está apoiada no pano (a partícula mais próxima a ${(nearest * 100).toFixed(2)} cm; contato ${(touch * 100).toFixed(0)} ± 1 cm)`,
         );
         check(middle < 0.79, 'soft-xpbd: o pano não cedeu embaixo da esfera');
         check(

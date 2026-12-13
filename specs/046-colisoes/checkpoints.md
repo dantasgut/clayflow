@@ -324,3 +324,41 @@ rígido sobre eles.
 
 **Próximo**: fase E — o estabilizador (T053 em diante). A pose do passo que fica velha dentro do passo (adendo do R6)
 entra com ele.
+
+## 2026-12-12 — fase E fechada: o passo do solver de corpos
+
+**Feito**
+
+- O passo do solver de corpos refeito: contatos uma vez por passo, 8 subpassos com a posição integrada em cada um,
+  contato mole com relaxamento, ordem por cores na GPU, ilhas, atrito do par no centro do contato (estático e
+  dinâmico, com a torção e a âncora), amortecimento por segundo. Juntas por cores e molas em paralelo. A partida a
+  quente pelo canal temporal, com a identidade inteira do contato. Atrito das partículas do solver de posição contra
+  sólido. Smoke novo `stacking`. Medidas e desvios no adendo R10–R13 de `research.md`.
+
+**Achados**
+
+- A colisão da chave de 32 bits da partida a quente trocava impulsos entre contatos (defeito da fase D).
+- A reação do pano sobre um corpo usava a velocidade das posições sem teto: a esfera flutuava 1,6 cm acima do pano.
+- Longe do centro do bloco, somar o deslocamento de cada subpasso direto na posição perdia os deslocamentos pequenos.
+
+**Desvios** (nas tarefas): a coloração não é a do `GraphColorer` (T055b, a unificar); as juntas num grafo próprio; sem
+pool de estado do contato das partículas; sem atrito de Coulomb nos fluidos.
+
+**Conferido**
+
+- Testes de unidade: 2 677 passam. Smokes da física: ver o registro desta entrada.
+- `coupling`: o critério da esfera sobre o pano passou a ser o contato (a partícula mais próxima à distância de
+  contato, ± 1 cm), no lugar de "centro abaixo de 95 cm".
+- `energy`: a tolerância do amortecimento conta o arredondamento das 8 multiplicações por passo.
+- `femElastic`: o cubo solto de 30 cm agora é olhado aos 10 s, não aos 6 — o atrito do chão prende a base e a vibração
+  só se dissipa pelo amortecimento do material (8,2 cm/s aos 6 s, 2,9 aos 10 s, 1,1 aos 24 s: decai, sem energia
+  entrando; sem atrito, 2,5 cm/s aos 6 s).
+- `rigidContacts`: a conferência de explosão passou a ser a velocidade de queda livre da altura do monte, √(2·g·H), no
+  lugar de 1 m/s. O monte de esferas é uma ilha só e não dorme enquanto algo nele se mexe: avalanches tardias soltam
+  esferas que rolam a 1–2 m/s aos 9–13 s (ω·r igual a v, freando pela resistência ao rolamento). Repouso: 99,8 %
+  parados, média 0,0016 m/s.
+- `trajectories` (a cena rígida) e `contactSet` regravados: o atrito estático e a tabela de partida a quente nova
+  mudam o conjunto de contatos. As outras cenas de `trajectories` seguem idênticas bit a bit (o atrito das partículas
+  não as toca: sem colliders com dono que se move nem contato tangencial nelas).
+
+**Próximo**: a T055b (unificar a coloração), depois a fase F (contato contínuo).

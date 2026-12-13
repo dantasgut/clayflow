@@ -379,6 +379,75 @@ ilha (corrige o defeito de hoje). O estado da ilha passa pelo canal temporal.
 tangencial entre os dois é corrigida dentro do cone de atrito. Para partícula contra sólido, o mesmo num pool no slot
 da partícula (R7). O coeficiente vem do material (045), combinado dos dois lados.
 
+#### R10–R13 — adendo da fase E: o passo do solver de corpos (2026-12-11 e 12)
+
+**O passo.** Os contatos são procurados uma vez por passo, na pose do começo; o passo tem 8 subpassos, e em cada um a
+velocidade (gravidade, campos, giroscópico, amortecimento por segundo), as molas e as juntas, os contatos com a
+correção de penetração, a posição, e os contatos de novo sem a correção (o relaxamento; Catto, "Solver2D: Soft Step",
+2024). A separação de cada contato em cada subpasso sai dos pontos presos aos dois corpos e do deslocamento deles desde
+o começo do passo (`step_shift`): a pose velha dentro do passo, achada na fase D, deixa de existir. O deslocamento soma à
+parte e a posição é arredondada uma vez — longe do centro do bloco o f32 da posição anda em dezenas de micrômetros, e a
+soma direta perdia os deslocamentos pequenos (o caso do vórtice do `farOrigin` errava 2,7 mm a 10⁶ m; com a soma à
+parte, 0,17 mm, abaixo do que a mesma diferença de partida dá na origem).
+
+**R10 — a correção de penetração (T053, T054).** Medido na torre de 20 caixas e na pilha de 5 (posição do topo e o
+corpo mais rápido depois de 4 s; o tremor numa pilha que devia estar parada):
+
+| Correção                                    | Topo da torre (9,75) | Mais rápido     | Energia      |
+| ------------------------------------------- | -------------------- | --------------- | ------------ |
+| Viés de Baumgarte + correção a 0,1 (antes)  | desaba               | —               | sobe 3 778 % |
+| Rígida (viés 0,2/h) desfeita no relaxamento | 9,73 a 9,79 m        | 0,6 a 0,7 m/s   | sobe         |
+| Mole 60 Hz, 4 subpassos, 2 + 1 iterações    | 9,722 m              | 0,03 a 0,08 m/s | não sobe     |
+| Mole 120 Hz (teto ¼ da taxa), 8 subpassos   | 9,743 m              | 0,03 a 0,05 m/s | não sobe     |
+
+Fica o contato mole: frequência 120 Hz limitada a um quarto da taxa dos subpassos (60 Hz com 8 subpassos a 60 Hz),
+amortecimento 10, velocidade de saída até 3 m/s, folga zero; 8 subpassos, 2 iterações e 1 de relaxamento. Com 4
+subpassos a torre fica de pé por 10 s e desaba aos 12 s (o tremor cresce); com 8 fica 60 s.
+
+**R13 — o atrito é do par.** Com o atrito em cada ponto de um contato de face, os quatro pontos ficavam com forças
+tangenciais presas entre si (os impulsos de cada ponto trocavam de sinal a cada passo), alimentando um balanço da
+pilha que não amortecia. O atrito passou a ser resolvido no centro do contato (as duas tangentes, com a soma dos
+impulsos normais do par como carga) mais a torção em volta da normal (o cone com o raio do contato); o balanço da
+pilha de 5 caiu de 0,1 m/s para menos de 0,01 m/s. Atrito estático e dinâmico no cone; a âncora é o centro do contato
+preso aos dois corpos, e o deslizamento acumulado no passo volta pela mesma mola do contato. Na rampa a 25° (μ 0,5) a
+caixa não anda em 60 s; a 32° desce a 0,1 % do analítico; a 30° com μ estático 0,7 e dinâmico 0,4 fica, e só com o
+dinâmico desce a 0,1 %.
+
+**R11 — a ordem por cores (T055, T057).** Os pares em contato são coloridos na GPU a cada passo: em cada rodada, cada
+par sem cor disputa os corpos dele (duas chaves de 32 bits — a disputa não depende da ordem das invocações) e o que
+ganha os dois toma a menor cor livre neles. Medido (pilhas do `rigidContacts`, mediana por quadro com leitura de
+volta):
+
+| Cena         | Pares  | Cores usadas | Sobra com 16 / 12 / 10 / 4 rodadas | Custo com 16 / 4 rodadas |
+| ------------ | ------ | ------------ | ---------------------------------- | ------------------------ |
+| pilha 10 000 | 18 650 | 9            | 0 / 79 / 510 / 8 127               | 8,65 / 7,35 ms           |
+| pilha 1 000  | 1 001  | 2            | 0 em todas                         | 5,40 / 4,93 ms           |
+| torre de 20  | 20     | 3            | 0 em todas                         | 5,47 / 4,88 ms           |
+
+Teto de 12 cores e 16 rodadas. Colorir por passo e reusar entre passos não cabe: os contatos mudam a cada passo. A
+coloração não é a do `GraphColorer` (ele lê o estado de volta na CPU a cada lote de rodadas e os intervalos das cores
+para gravar os despachos): ficaram duas peças de coloração, e a unificação é a T055b. As juntas têm a coloração delas
+(refeita quando o pool delas muda) e são resolvidas antes dos contatos; as molas, uma invocação por mola, somando em
+ponto fixo. No smoke `joints`, o período do pêndulo ficou exato (antes −0,02 %), a dobradiça anda 0,10 cm (antes
+0,76), o motor fraco dá 0,1 % do τ/I (antes −3,9 %).
+
+**R12 — as ilhas.** O rótulo pelos pares, pelas juntas e pelas molas, com salto de ponteiro, 12 rodadas; cada meia
+rodada lê uma cópia dos rótulos. O sono é da ilha: um corpo parado no meio de uma pilha que se mexe não dorme sozinho.
+
+**A partida a quente (T059).** Uma série do canal temporal de duas fatias; a entrada guarda a identidade inteira do
+contato. Com a mistura de 32 bits só, duas identidades com a mesma mistura se sobrescreviam conforme a ordem das
+invocações — impulsos de partida trocados entre contatos, e o conjunto de contatos da pilha de 10 000 variava de uma
+execução para outra a partir do passo 47.
+
+**As partículas (T061).** Os solvers de posição ganham atrito contra sólido (Müller et al. 2014): o cubo elástico a
+20° anda 0,01 cm em 5 s, a 40° desce a 3,4 % do analítico. E a reação de uma partícula no corpo passou a ter o teto do
+que ela foi empurrada (a velocidade das posições do pano carrega o puxão das arestas, que não é contato): a esfera
+sobre o pano ficava 1,6 cm acima dele; agora toca (15,00 cm do centro à partícula mais próxima, o contato).
+
+**O custo.** `rigidContacts` 1 000 corpos: 3,7 ms por quadro antes da fase, 6 a 7,6 ms agora; 10 000: 7,5 antes, 7,3 a
+9,2 agora (a medida varia entre execuções). O que subiu é a quantidade de despachos (8 subpassos × as cores), não o
+trabalho por contato. A tabela de partida a quente dobrou de tamanho (32 bytes por entrada, a identidade inteira).
+
 ### R14 — Consultas
 
 **Decisão**: `SpatialQueryFlow` lê `CollisionScene`. O raio e a forma varrida atravessam a árvore das formas com

@@ -36,7 +36,8 @@ export const RBContactSchema = new StructSchema('RBContact', {
     patch_radius: FieldType.f32,
     /** As massas efetivas do atrito: nas duas tangentes e na torção. */
     mass_t: FieldType.vec3f,
-    _pad0: FieldType.f32,
+    /** O atrito estático do par (o dinâmico é `friction`). */
+    static_friction: FieldType.f32,
     patch_a: FieldType.vec3f,
     _pad1: FieldType.f32,
     patch_b: FieldType.vec3f,
@@ -62,12 +63,22 @@ export const RBColorArgsSchema = new StructSchema(
     ] as [string, FieldType][]),
 );
 
-/** Entrada da tabela de warm start (chave por CAS + multiplicadores). */
+/**
+ * Entrada da tabela de partida a quente: a identidade do contato (as duas formas e a feição) e os impulsos. A mistura
+ * da identidade em 32 bits só endereça: duas identidades com a mesma mistura ocupam entradas diferentes, e a busca
+ * confere a identidade inteira — a gravação nunca sobrescreve uma entrada, e o resultado não depende da ordem.
+ */
 export const RBWarmEntrySchema = new StructSchema('RBWarmEntry', {
+    /** A mistura da identidade (0: vazia), para achar a entrada; a identidade inteira confere. */
     key: FieldType.atomicU32,
+    /** A identidade do contato: as duas formas do par e a feição. */
+    shape_a: FieldType.u32,
+    shape_b: FieldType.u32,
+    feature: FieldType.u32,
     lambda_n: FieldType.f32,
     lambda_tx: FieldType.f32,
     lambda_ty: FieldType.f32,
+    _pad0: FieldType.f32,
 });
 
 /** Somas do solve Jacobi por corpo (ponto fixo). */

@@ -1,4 +1,6 @@
-// As juntas (P4): ver `rb_joints.wgsl`. Requer: rb_joints (as funções), rb_joints_pool, rb_joint_live.
+// As juntas (P4): ver `rb_joints.wgsl`. Resolvidas cor a cor (`rb_joint_color.wgsl`), `RB_JOINT_ITERATIONS` passadas por
+// substep (o `LCPFlow` grava as passadas). Requer: rb_joints (as funções), rb_joints_pool, rb_color_layout,
+// rb_joint_state_read, rb_joint_order_read.
 
 /** O impulso ao longo do eixo livre que leva a velocidade `speed` (relativa, no eixo) ao alvo dos limites e do motor. */
 fn rb_joint_axis_impulse(j: JointConstraint, value: f32, speed: f32, mass: f32, inv_dt: f32, dt_sub: f32) -> f32 {
@@ -97,15 +99,26 @@ fn rb_joint_solve(k: u32, inv_dt: f32, dt_sub: f32) {
     rb_apply_angular(a, -l);
 }
 
-@compute @workgroup_size(1)
-fn rb_joints_main() {
+// As juntas da cor da região (`rb_params.color`), uma invocação por junta: nenhuma outra da cor toca os corpos dela.
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn rb_joints_color_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let k = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     let dt = rb_params.dt_frame;
     if (dt < 1.0e-12) { return; }
-    let count = min(arrayLength(&rb_joints_pool), RB_JOINT_BUDGET);
-    for (var it = 0u; it < RB_JOINT_ITERATIONS; it++) {
-        for (var k = 0u; k < RB_JOINT_BUDGET; k++) {
-            if (k >= count) { break; }
-            if (pool_live(rb_joint_live[k >> 5u], k)) { rb_joint_solve(k, 1.0 / dt, rb_params.gravity.w); }
-        }
+    let color = rb_params.color;
+    if (k >= rb_joint_state_read[color]) { return; }
+    rb_joint_solve(rb_joint_order_read[rb_joint_state_read[2u * RB_COLOR_SLOTS + color] + k], 1.0 / dt, rb_params.gravity.w);
+}
+
+// As juntas da cor de sobra, uma a uma numa invocação (Gauss-Seidel).
+@compute @workgroup_size(1)
+fn rb_joints_spare_main() {
+    let dt = rb_params.dt_frame;
+    if (dt < 1.0e-12) { return; }
+    let count = min(rb_joint_state_read[RB_COLOR_OVERFLOW], RB_JOINT_BUDGET);
+    let start = rb_joint_state_read[2u * RB_COLOR_SLOTS + RB_COLOR_OVERFLOW];
+    for (var k = 0u; k < RB_JOINT_BUDGET; k++) {
+        if (k >= count) { break; }
+        rb_joint_solve(rb_joint_order_read[start + k], 1.0 / dt, rb_params.gravity.w);
     }
 }

@@ -15,10 +15,15 @@ import {
     quat,
     rigidInertia,
     xpbd,
+    hashAddress,
 } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import rbClockSource from '../../gpu/wgsl/kernels/rb_clock.wgsl?raw';
 import rbPredictSource from '../../gpu/wgsl/kernels/rb_predict.wgsl?raw';
+import rbWarmSource from '../../gpu/wgsl/math/rb_warm.wgsl?raw';
+import rbJointColorSource from '../../gpu/wgsl/kernels/rb_joint_color.wgsl?raw';
+import rbIslandJointsSource from '../../gpu/wgsl/kernels/rb_island_joints.wgsl?raw';
+import rbIslandSpringsSource from '../../gpu/wgsl/kernels/rb_island_springs.wgsl?raw';
 import rbColorSource from '../../gpu/wgsl/kernels/rb_color.wgsl?raw';
 import rbColorLayoutSource from '../../gpu/wgsl/math/rb_color_layout.wgsl?raw';
 import islandLabelSource from '../../gpu/wgsl/kernels/island_label.wgsl?raw';
@@ -103,15 +108,40 @@ export const lcpResources = Object.freeze({
     /** Contador da lista lido como `u32` (`[0]` = contatos reservados). */
     counter: stageBuffer('contact_counter', 'read', u32s),
     /** Tabela de warm start (duas regiões por paridade do carimbo). */
-    warmTable: stageBuffer('warm_table', 'read_write', { schema: RBWarmEntrySchema, array: true }),
+    /**
+     * A tabela de partida a quente: a série do canal temporal (slot `warm`), a fatia atual (escrita) e a anterior (lida,
+     * em palavras).
+     */
+    warmTable: wgslResource({
+        name: 'warm_table',
+        binding: { storage: 'read_write' },
+        type: { schema: RBWarmEntrySchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'warm', lag: 0 },
+    }),
+    warmPrevious: wgslResource({
+        name: 'warm_previous',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'warm', lag: 1 },
+    }),
     /** Contatos por corpo no substep, leitura (montagem, solve). */
     bodySplit: stageBuffer('body_split', 'read', u32s),
     /**
      * A ordem por cores (spec 046, R11): as marcas de cor e a disputa de cada corpo, os contatos de sobra por corpo, o
      * estado das cores (contagens, cursores, começos), a lista dos pares por cor e os argumentos do despacho indireto.
      */
+    /** A ordem por cores das juntas: a cor de cada junta, o estado das cores, a lista por cor e os argumentos. */
+    jointColor: stageBuffer('rb_joint_color', 'read_write', u32s),
+    jointState: stageBuffer('rb_joint_state', 'read_write', atomicU32s),
+    jointStateRead: stageBuffer('rb_joint_state_read', 'read', u32s),
+    jointOrder: stageBuffer('rb_joint_order', 'read_write', u32s),
+    jointOrderRead: stageBuffer('rb_joint_order_read', 'read', u32s),
+    jointArgs: stageBuffer('rb_joint_args', 'read_write', { wgsl: 'vec4u', array: true }),
     bodyColors: stageBuffer('rb_body_colors', 'read_write', atomicU32s),
     bodyClaim: stageBuffer('rb_body_claim', 'read_write', atomicU32s),
+    bodyTiebreak: stageBuffer('rb_body_tiebreak', 'read_write', atomicU32s),
     bodyOverflow: stageBuffer('rb_body_overflow', 'read_write', atomicU32s),
     bodyOverflowRead: stageBuffer('rb_body_overflow_read', 'read', u32s),
     colorState: stageBuffer('rb_color_state', 'read_write', atomicU32s),
@@ -169,36 +199,109 @@ const rbJointCommon = wgslModule({
     structs: [LCPSchema, RBSimParamsSchema],
 });
 
-/** As molas entre corpos rígidos (P4): o pool `SpringConstraint` (slot `springs`), uma a uma. */
+/** As cores do solve: o teto, a cor de sobra e o formato do estado das cores. */
+const rbColorLayout = wgslModule({ name: 'rb_color_layout', source: rbColorLayoutSource });
+
+const springsPool = stageBuffer(
+    'rb_springs',
+    'read',
+    { schema: SpringConstraint.schema, array: true },
+    { slot: 'springs' },
+);
+const springLive = stageBuffer('rb_spring_live', 'read', u32s, { slot: 'springs', part: 'live' });
+const jointsPool = stageBuffer(
+    'rb_joints_pool',
+    'read',
+    { schema: JointConstraint.schema, array: true },
+    { slot: 'joints' },
+);
+const jointLive = stageBuffer('rb_joint_live', 'read', u32s, { slot: 'joints', part: 'live' });
+
+/**
+ * As molas entre corpos rígidos (P4): o pool `SpringConstraint` (slot `springs`), uma invocação por mola; os impulsos
+ * somam nos corpos em ponto fixo.
+ */
 export const rbSprings = wgslModule({
     name: 'rb_springs_main',
     source: rbSpringsMainSource,
     requires: [
         rbJointCommon,
-        stageBuffer(
-            'rb_springs',
-            'read',
-            { schema: SpringConstraint.schema, array: true },
-            { slot: 'springs' },
-        ),
-        stageBuffer('rb_spring_live', 'read', u32s, { slot: 'springs', part: 'live' }),
+        lcpState,
+        fixedPoint,
+        WORKGROUP_SIZE.module,
+        springsPool,
+        springLive,
+        R.bodyDelta,
     ],
+    structs: [RBBodyDeltaSchema],
 });
 
-/** As juntas entre corpos rígidos (P4): o pool `JointConstraint` (slot `joints`), uma a uma. */
+/** As juntas entre corpos rígidos (P4): o pool `JointConstraint` (slot `joints`), cor a cor e as de sobra. */
 export const rbJoints = wgslModule({
     name: 'rb_joints_main',
     source: rbJointsMainSource,
     requires: [
         rbJointCommon,
-        stageBuffer(
-            'rb_joints_pool',
-            'read',
-            { schema: JointConstraint.schema, array: true },
-            { slot: 'joints' },
-        ),
-        stageBuffer('rb_joint_live', 'read', u32s, { slot: 'joints', part: 'live' }),
+        rbColorLayout,
+        WORKGROUP_SIZE.module,
+        jointsPool,
+        R.jointStateRead,
+        R.jointOrderRead,
     ],
+});
+
+/** A ordem por cores das juntas (spec 046, R11): a coloração por rodadas e a lista das juntas por cor. */
+export const rbJointColor = wgslModule({
+    name: 'rb_joint_coloring',
+    source: rbJointColorSource,
+    requires: [
+        rbColorLayout,
+        poolLive,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.bodiesRead,
+        jointsPool,
+        jointLive,
+        R.bodyColors,
+        R.bodyClaim,
+        R.jointColor,
+        R.jointState,
+        R.jointOrder,
+        R.jointArgs,
+    ],
+    structs: [LCPSchema, RBSimParamsSchema],
+});
+
+/** As juntas e as molas ligam os corpos nas ilhas (spec 046, R12): uma meia rodada do rótulo para cada pool. */
+export const rbIslandJoints = wgslModule({
+    name: 'rb_island_joints',
+    source: rbIslandJointsSource,
+    requires: [
+        poolLive,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.bodiesRead,
+        jointsPool,
+        jointLive,
+        R.islandLabel,
+        R.islandBefore,
+    ],
+    structs: [LCPSchema, RBSimParamsSchema],
+});
+export const rbIslandSprings = wgslModule({
+    name: 'rb_island_springs',
+    source: rbIslandSpringsSource,
+    requires: [
+        poolLive,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.bodiesRead,
+        springsPool,
+        springLive,
+        R.islandLabel,
+        R.islandBefore,
+    ],
+    structs: [LCPSchema, RBSimParamsSchema],
 });
 
 /**
@@ -207,18 +310,7 @@ export const rbJoints = wgslModule({
 export const rbJointPairs = wgslModule({
     name: 'rb_joint_pairs',
     source: rbJointPairsSource,
-    requires: [
-        collisionPairExempt,
-        poolLive,
-        stageBuffer(
-            'rb_joints_pool',
-            'read',
-            { schema: JointConstraint.schema, array: true },
-            { slot: 'joints' },
-        ),
-        stageBuffer('rb_joint_live', 'read', u32s, { slot: 'joints', part: 'live' }),
-        collisionPairResources.exempt,
-    ],
+    requires: [collisionPairExempt, poolLive, jointsPool, jointLive, collisionPairResources.exempt],
 });
 
 /** O começo do passo e a integração de cada subpasso (a velocidade e a posição). */
@@ -241,8 +333,13 @@ export const rbPredict = wgslModule({
     structs: [LCPSchema, RBSimParamsSchema],
 });
 
-/** As cores do solve: o teto, a cor de sobra e o formato do estado das cores. */
-const rbColorLayout = wgslModule({ name: 'rb_color_layout', source: rbColorLayoutSource });
+/** A busca e a gravação na tabela de partida a quente (a identidade inteira do contato confere). */
+const rbWarm = wgslModule({
+    name: 'rb_warm',
+    source: rbWarmSource,
+    requires: [lcpState, R.warmTable, R.warmPrevious],
+    structs: [RBWarmEntrySchema],
+});
 
 /**
  * A ordem por cores do solve dos contatos (spec 046, R11): a coloração dos pares por rodadas, a contagem, os
@@ -253,6 +350,7 @@ export const rbColor = wgslModule({
     source: rbColorSource,
     requires: [
         rbColorLayout,
+        hashAddress,
         NONE.module,
         WORKGROUP_SIZE.module,
         R.params,
@@ -262,6 +360,7 @@ export const rbColor = wgslModule({
         R.counter,
         R.bodyColors,
         R.bodyClaim,
+        R.bodyTiebreak,
         R.bodyOverflow,
         R.colorState,
         R.colorOrder,
@@ -289,7 +388,7 @@ export const rbBuildLcp = wgslModule({
         R.bodiesRead,
         R.contacts,
         collisionPairResources.contactsRead,
-        R.warmTable,
+        rbWarm,
         R.counter,
         rbColorLayout,
         R.bodyOverflowRead,
@@ -328,7 +427,7 @@ export const rbSolveLcp = wgslModule({
         R.contacts,
         collisionPairResources.contactsRead,
         R.counter,
-        R.warmTable,
+        rbWarm,
         R.bodyDelta,
         rbColorLayout,
         R.bodyOverflowRead,

@@ -15,23 +15,13 @@ fn rb_combine_restitution(a: f32, b: f32) -> f32 {
     return max(a, b);
 }
 
-// Impulsos do contato (par, feição) gravados pelo solver no passo anterior (a região da outra paridade da tabela —
-// partida a quente); zero se ausentes.
-fn rb_warm_start_of(pair: u32, feature: u32) -> vec3f {
+// Impulsos da identidade (formas `a` e `b`, feição) gravados pelo solver no passo anterior (partida a quente): no
+// primeiro passo do quadro, na fatia anterior do canal; nos outros, na atual (a do passo de antes); zero se ausentes.
+fn rb_warm_start_of(a: u32, b: u32, feature: u32) -> vec3f {
     let capacity = rb_params.warm_capacity;
     if (capacity == 0u) { return vec3f(0.0); }
-    let region = rb_warm_region(rb_step_stamp() + 1u, capacity);
-    let key  = rb_warm_key(pair, feature);
-    let home = rb_warm_home(key, capacity);
-    for (var p = 0u; p < RB_WARM_PROBES; p++) {
-        let s = region + ((home + p) & (capacity - 1u));
-        let k = atomicLoad(&warm_table[s].key);
-        if (k == 0u) { break; }
-        if (k == key) {
-            return vec3f(warm_table[s].lambda_n, warm_table[s].lambda_tx, warm_table[s].lambda_ty);
-        }
-    }
-    return vec3f(0.0);
+    if (rb_params.step == 0u) { return rb_warm_find_previous(capacity, a, b, feature); }
+    return rb_warm_find(capacity, a, b, feature);
 }
 
 // O corpo de um lado do contato na montagem: a massa inversa e a inércia (divididas na cor de sobra), os eixos de
@@ -100,7 +90,7 @@ fn rb_build_lcp(
     }
     contacts[ci].rb_idx      = rb_i;
     contacts[ci].rb_idx_b    = rb_j;
-    contacts[ci].lambda_n    = rb_warm_start_of(contact.key, contact.feature).x;
+    contacts[ci].lambda_n    = rb_warm_start_of(contact.a, contact.b, contact.feature).x;
     contacts[ci].mass_n      = 1.0 / max(k_n, 1e-10);
     contacts[ci].approach    = approach;
     contacts[ci].peak        = 0.0;
@@ -124,6 +114,7 @@ fn rb_build_lcp(
     // A torção: a resposta angular dos dois em volta da normal.
     var k_twist = rigid_inertia_response(a.frame, a.I, n);
     var friction = bodies[rb_i].mat_props.y;
+    var static_friction = bodies[rb_i]._rb_pad.z;
     var rolling = bodies[rb_i]._rb_pad.y;
     var patch_b = center;
     if (has_b) {
@@ -132,12 +123,15 @@ fn rb_build_lcp(
         k_t2 += rb_build_response(b, p_b, t2);
         k_twist += rigid_inertia_response(b.frame, b.I, n);
         friction = combine_mu(friction, bodies[rb_j].mat_props.y);
+        static_friction = combine_mu(static_friction, bodies[rb_j]._rb_pad.z);
         rolling = max(rolling, bodies[rb_j]._rb_pad.y);
         patch_b = quat_rotate_vec_inv(b.rot, p_b);
     }
     contacts[ci].friction      = friction;
+    // O estático nunca abaixo do dinâmico (um corpo sem estático declarado tem os dois iguais).
+    contacts[ci].static_friction = max(static_friction, friction);
     contacts[ci].rolling_reach = rolling;
-    contacts[ci].lambda_t      = rb_warm_start_of(contact.key, RB_PATCH_FEATURE);
+    contacts[ci].lambda_t      = rb_warm_start_of(contact.a, contact.b, RB_PATCH_FEATURE);
     contacts[ci].patch_radius  = radius;
     contacts[ci].mass_t        = vec3f(1.0 / max(k_t1, 1e-10), 1.0 / max(k_t2, 1e-10), 1.0 / max(k_twist, 1e-10));
     contacts[ci].patch_a       = quat_rotate_vec_inv(a.rot, p_a);

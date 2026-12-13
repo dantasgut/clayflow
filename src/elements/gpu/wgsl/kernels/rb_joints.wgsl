@@ -1,6 +1,7 @@
-// As molas e as juntas entre corpos rígidos (P4), resolvidas em cada substep do `LCPFlow`, depois da gravidade.
-// Uma invocação percorre todas, uma a uma (Gauss-Seidel): são poucas por cena e ligam corpos quaisquer — duas no mesmo
-// corpo não podem ser resolvidas em paralelo. Os laços têm orçamento (`RB_JOINT_BUDGET`).
+// As molas e as juntas entre corpos rígidos (P4), resolvidas em cada substep do `LCPFlow`, depois da gravidade: as
+// molas uma invocação por mola (a força é explícita: os impulsos somam em ponto fixo); as juntas cor a cor, uma
+// invocação por junta (duas juntas da mesma cor nunca tocam o mesmo corpo), as sem cor em sequência. Os laços têm
+// orçamento (`RB_JOINT_BUDGET`).
 //   - Mola: F = −k·(|d| − repouso)·d̂ − c·(v_rel·d̂)·d̂ nos pontos de fixação; o impulso F·dt do substep vai para a
 //     velocidade e a velocidade angular dos dois corpos.
 //   - Junta: a restrição de velocidade no ponto (v_B + ω_B × r_B − v_A − ω_A × r_A = −β·C/dt, com C o afastamento dos
@@ -8,8 +9,8 @@
 //     (a velocidade angular relativa, menos a componente no eixo na dobradiça, com a correção do desalinhamento); a
 //     deslizante solta o ponto ao longo do eixo e trava a rotação. No eixo livre da dobradiça e da deslizante entram os
 //     limites (fora deles, a velocidade que traz de volta) e o motor (a velocidade alvo, com a força máxima).
-// As posições só avançam no fim do passo (`rb_lcp_commit`): o erro de posição é o do começo do passo e o prazo da
-// correção é o passo inteiro (`rb_params.dt_frame`).
+// O erro de posição é o da pose do momento (a posição anda a cada substep); o prazo da correção é o passo inteiro
+// (`rb_params.dt_frame`): a correção se reparte pelos substeps.
 // Requer: quat, linalg (mat3_inverse), position_block, pool_live, rb_params, bodies, e os pools de cada entrada (rb_springs, rb_spring_live;
 // rb_joints, rb_joint_live).
 

@@ -1,6 +1,7 @@
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import type {
+    ComputePass,
     EngineCore,
     Frame,
     IndirectBufferSpec,
@@ -29,6 +30,7 @@ import {
     type EntitiesSlot,
     type PoolSlot,
     type PoolsSlot,
+    type ChannelSlot,
     type SingletonSlot,
     type SlotMap,
     type WorkSlot,
@@ -87,6 +89,9 @@ import {
     rbLcpCommit,
     rbPredict,
     rbJointPairs,
+    rbIslandJoints,
+    rbIslandSprings,
+    rbJointColor,
     rbJoints,
     rbPublishPose,
     rbSolveLcp,
@@ -208,7 +213,15 @@ export interface LCPSlots extends SlotMap {
      * hash.
      */
     readonly work: WorkSlot<LCPWork>;
+    /**
+     * A tabela de partida a quente (spec 046, R13; constituição VII): série do canal temporal no trabalho, de duas
+     * fatias — a atual, gravada no fim de cada passo, e a do quadro anterior, lida no primeiro passo do quadro.
+     */
+    readonly warm: ChannelSlot<false>;
 }
+
+/** O descritor da série da tabela de partida a quente no trabalho. */
+const WARM_SERIES = 'lcp_warm';
 
 /** Resource de trabalho do `LCPFlow` (spec 039). */
 class LCPWork extends FlowWork {
@@ -230,6 +243,10 @@ function slotsOf(bodiesPoolKey: string, work: LCPWork): LCPSlots {
         }),
         poses: POSES_SLOT,
         work: slot.work(() => work),
+        warm: slot.channel(LCPWork.schema, WARM_SERIES, {
+            select: (r) => r === work,
+            access: 'write',
+        }),
     };
 }
 
@@ -254,8 +271,43 @@ const JOINTS: PipelineDescriptor = {
     id: 'lcp_joints',
     role: 'compute',
     shader: rbJoints,
-    entryPoints: ['rb_joints_main'],
+    entryPoints: ['rb_joints_color_main'],
 };
+const JOINTS_SPARE: PipelineDescriptor = {
+    id: 'lcp_joints_spare',
+    role: 'compute',
+    shader: rbJoints,
+    entryPoints: ['rb_joints_spare_main'],
+};
+/** A coloração das juntas (spec 046, R11) e a ligação das juntas e das molas nas ilhas (R12). */
+const jointColor = (id: string, entry: string): PipelineDescriptor => ({
+    id,
+    role: 'compute',
+    shader: rbJointColor,
+    entryPoints: [entry],
+});
+const JOINT_COLOR = [
+    jointColor('lcp_joint_color_begin', 'rb_joint_color_begin_main'),
+    jointColor('lcp_joint_color_claim', 'rb_joint_color_claim_main'),
+    jointColor('lcp_joint_color_resolve', 'rb_joint_color_resolve_main'),
+    jointColor('lcp_joint_color_count', 'rb_joint_color_count_main'),
+    jointColor('lcp_joint_color_ranges', 'rb_joint_color_ranges_main'),
+    jointColor('lcp_joint_color_scatter', 'rb_joint_color_scatter_main'),
+] as const;
+const ISLAND_JOINTS: PipelineDescriptor = {
+    id: 'lcp_island_joints',
+    role: 'compute',
+    shader: rbIslandJoints,
+    entryPoints: ['rb_island_joints_main'],
+};
+const ISLAND_SPRINGS: PipelineDescriptor = {
+    id: 'lcp_island_springs',
+    role: 'compute',
+    shader: rbIslandSprings,
+    entryPoints: ['rb_island_springs_main'],
+};
+/** Passadas das juntas por substep (Gauss-Seidel cor a cor). */
+const JOINT_ITERATIONS = 8;
 
 /** Os pares de corpos ligados por junta (spec 046, R6): a tabela dos pares que não colidem, refeita por quadro. */
 const JOINT_PAIRS: PipelineDescriptor = {
@@ -374,6 +426,11 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private exemptFilled = false;
     /** A capacidade das juntas pode ter mudado (um evento marcou): a tabela é conferida no próximo quadro. */
     private exemptDirty = true;
+    /** As listas das cores das juntas (pela capacidade do pool delas) e se a coloração espera ser refeita. */
+    private jointCapacity = 1;
+    private jointColorsDirty = true;
+    /** Os pools das molas e das juntas podem ter entrado ou saído (um evento de slot): os pipelines são conferidos. */
+    private linksDirty = true;
     private writtenBroadphase = '';
 
     /** Região por passo (predict/commit) + uma por substep, ligadas por offset dinâmico. */
@@ -473,6 +530,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             compute('lcp_contact_args', rbColor, 'rb_contact_args_main'),
             compute('lcp_color_begin', rbColor, 'rb_color_begin_main'),
             compute('lcp_color_claim', rbColor, 'rb_color_claim_main'),
+            compute('lcp_color_tiebreak', rbColor, 'rb_color_tiebreak_main'),
             compute('lcp_color_resolve', rbColor, 'rb_color_resolve_main'),
             compute('lcp_color_count', rbColor, 'rb_color_count_main'),
             compute('lcp_color_ranges', rbColor, 'rb_color_ranges_main'),
@@ -499,6 +557,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         ];
         const colliders = {
             run: (_e: unknown, c: Ctx) => {
+                this.linksDirty = true;
                 this.syncColliders(c);
                 this.paramsDirty = true;
                 this.exemptDirty = true;
@@ -519,6 +578,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                                 ...this.bodySources(),
                                 ...this.broadphaseSources(),
                                 ...this.exemptSources(),
+                                ...this.jointSources(),
                             ]),
                         );
                         this.syncColliders(c);
@@ -530,6 +590,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 entitiesChanged: {
                     run: () => {
                         this.paramsDirty = true;
+                        this.jointColorsDirty = true;
                     },
                 },
                 poolReallocated: {
@@ -537,6 +598,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                         this.onPoolReallocated(e, c);
                         this.paramsDirty = true;
                         this.exemptDirty = true;
+                        this.jointColorsDirty = true;
                     },
                 },
                 slotLost: 'ignore',
@@ -637,6 +699,16 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 schema: CollisionPairArgsSchema,
                 upload: 'never',
             },
+            // A ordem por cores das juntas: a cor de cada uma, o estado, a lista por cor e os argumentos.
+            wordBuffer('lcp_joint_color', this.jointCapacity * 4),
+            wordBuffer('lcp_joint_state', 3 * RB_COLOR_SLOTS * 4),
+            wordBuffer('lcp_joint_order', this.jointCapacity * 4),
+            {
+                id: 'lcp_joint_args',
+                role: 'indirect',
+                schema: RBColorArgsSchema,
+                upload: 'never',
+            },
             // A ordem por cores: o estado das cores e os argumentos do despacho de cada uma.
             wordBuffer('lcp_color_state', 3 * RB_COLOR_SLOTS * 4),
             {
@@ -651,7 +723,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 typed('lcp_contacts', CollisionContactSchema, this.contactsCapacity),
                 typed('lcp_rows', RBContactSchema, this.contactsCapacity),
                 wordBuffer('lcp_color_order', this.contactsCapacity * 4),
-                typed('lcp_warm', RBWarmEntrySchema, 2 * this.warmCapacity),
+                {
+                    ...typed(WARM_SERIES, RBWarmEntrySchema, this.warmCapacity),
+                    history: { depth: 2 },
+                },
             );
         // A tabela dos pares de corpos que não colidem: duas palavras por entrada.
         out.push(wordBuffer('lcp_exempt', this.exemptEntries * 8));
@@ -661,6 +736,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 wordBuffer('lcp_body_split', this.bodyCapacity * 4),
                 wordBuffer('lcp_body_colors', this.bodyCapacity * 4),
                 wordBuffer('lcp_body_claim', this.bodyCapacity * 4),
+                wordBuffer('lcp_body_tiebreak', this.bodyCapacity * 4),
                 wordBuffer('lcp_body_overflow', this.bodyCapacity * 4),
                 wordBuffer('lcp_island_label', this.bodyCapacity * 4),
                 wordBuffer('lcp_island_awake', this.bodyCapacity * 4),
@@ -702,10 +778,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     private get rows(): StorageBufferSpec {
         return this.own('lcp_rows');
     }
-    /** Tabela de warm start por par (duas regiões, pela paridade do carimbo). */
-    private get warm(): StorageBufferSpec {
-        return this.own('lcp_warm');
-    }
     private get bodyDelta(): StorageBufferSpec {
         return this.own('lcp_body_delta');
     }
@@ -717,6 +789,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     }
     private get bodyClaim(): StorageBufferSpec {
         return this.own('lcp_body_claim');
+    }
+    private get bodyTiebreak(): StorageBufferSpec {
+        return this.own('lcp_body_tiebreak');
     }
     private get bodyOverflow(): StorageBufferSpec {
         return this.own('lcp_body_overflow');
@@ -782,6 +857,11 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         readonly pairCapacity: number;
         /** A estrutura de que os pares saíram na última gravação (a escolhida, com os programas dela prontos). */
         readonly pairStructure: CollisionPairStructure;
+        /**
+         * O estado das cores do último passo (`RB_COLOR_SLOTS` palavras por parte): os pares de cada cor em `[c]` e os da
+         * cor de sobra em `[RB_COLORS]`.
+         */
+        readonly colorState: StorageBufferSpec;
     } {
         return {
             contacts:
@@ -800,6 +880,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             pairs: this.pairs,
             pairCapacity: this.pairCapacity,
             pairStructure: this.recorded,
+            colorState: this.colorState,
         };
     }
 
@@ -828,8 +909,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     dispatch(frame: Frame, bound: BoundFlow<LCPSlots>): void {
         const work = this.work;
         if (work === null || this.steps === 0 || work.bodyCount === 0) return;
-        // O carimbo do primeiro passo do quadro, como o kernel o tira do relógio (`rb_step_stamp`).
-        const firstStep = (bound.slots.time.resource as Time).data.stepCount;
         const { bodyCount, totalCol } = work;
         const perStep = 1 + this.substeps * SUBSTEP_REGIONS;
         const predict = bound.compute('lcp_predict');
@@ -852,6 +931,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const contactArgs = bound.compute('lcp_contact_args');
         const colorBegin = bound.compute('lcp_color_begin');
         const colorClaim = bound.compute('lcp_color_claim');
+        const colorTiebreak = bound.compute('lcp_color_tiebreak');
         const colorResolve = bound.compute('lcp_color_resolve');
         const colorCount = bound.compute('lcp_color_count');
         const colorRanges = bound.compute('lcp_color_ranges');
@@ -884,8 +964,13 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             const p = bound.pipelines.get(id);
             return count > 0 && p?.role === 'compute' && p.ready ? p : undefined;
         };
-        const springs = linked(SPRINGS.id, bound.slots.springs?.count ?? 0);
-        const joints = linked(JOINTS.id, bound.slots.joints?.count ?? 0);
+        const jointCount = bound.slots.joints?.count ?? 0;
+        const springCount = bound.slots.springs?.count ?? 0;
+        const springs = linked(SPRINGS.id, springCount);
+        const joints = linked(JOINTS.id, jointCount);
+        const jointsSpare = linked(JOINTS_SPARE.id, jointCount);
+        const islandJoints = linked(ISLAND_JOINTS.id, jointCount);
+        const islandSprings = linked(ISLAND_SPRINGS.id, springCount);
         const { finite, planes, surfaces, shapes } = work;
         const tableBegin = bound.compute(COLLISION_INDEX_BEGIN.id);
         const table = bound.compute(COLLISION_TABLE.id);
@@ -914,10 +999,13 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         const treePairs = treeBoxes === undefined ? undefined : ready(COLLISION_PAIRS_TREE.id);
         this.recorded =
             sweepPairs !== undefined ? 'sweep' : treePairs !== undefined ? 'tree' : 'grid';
-        const warmRegionBytes = this.warmCapacity * RBWarmEntrySchema.stride;
-        // Slots dos corpos mudaram (pool realocado): o warm start recomeça do zero.
+        // A série da partida a quente: a fatia atual (zerada e regravada a cada passo) e a anterior.
+        const warm = bound.slots.warm;
+        const warmCurrent = warm.buffer(0) as StorageBufferSpec;
+        // Slots dos corpos mudaram (pool realocado): a partida a quente recomeça do zero — a fatia anterior não vale.
         if (this.clearWarm) {
-            frame.clear(this.warm);
+            warm.invalidate();
+            frame.clear(warm.buffer(1) as StorageBufferSpec);
             this.clearWarm = false;
         }
         // Os pares de corpos ligados por junta: a tabela refeita das juntas do quadro (e zerada quando elas somem).
@@ -932,6 +1020,10 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 jointPairs.bindTo(pass.bind);
                 pass.dispatch.workgroups(1);
             });
+        // A coloração das juntas: só quando o pool delas mudou (por evento).
+        if (this.jointColorsDirty) {
+            if (joints !== undefined) this.recordJointColors(frame, bound, jointCount);
+        }
         for (let step = 0; step < this.steps; step++) {
             const stepOffset = [this.params.offset(step * perStep)];
             // Predict 1× por passo: damping, giroscópico e pose predita.
@@ -974,15 +1066,12 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     });
                 }
             }
-            // Os contatos do passo: a lista, os contatos por corpo e a região da tabela de partida a quente que este
-            // passo grava recomeçam (no fluxo de comandos); os pares e a fase estreita rodam uma vez, na pose do começo.
+            // Os contatos do passo: a lista e os contatos por corpo recomeçam (no fluxo de comandos); os pares e a fase estreita rodam uma vez, na pose do começo.
             const contacts = totalCol > 0;
             if (contacts) {
-                const stamp = (firstStep + step) >>> 0;
                 frame.clear(this.counter);
                 frame.clear(this.bodySplit);
                 frame.clear(this.bodyDelta);
-                frame.clear(this.warm, (stamp & 1) * warmRegionBytes, warmRegionBytes);
                 if (finite > 0) {
                     frame.clear(this.pairCounts);
                     frame.compute('LCPFlow.pairs', (pass) => {
@@ -1028,9 +1117,13 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 });
                 for (let round = 0; round < COLOR_ROUNDS; round++) {
                     frame.clear(this.bodyClaim);
+                    frame.clear(this.bodyTiebreak);
                     frame.compute('LCPFlow.colorRound', (pass) => {
                         pass.bind.setPipeline(colorClaim.spec);
                         colorClaim.bindTo(pass.bind, { draw: stepOffset });
+                        pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                        pass.bind.setPipeline(colorTiebreak.spec);
+                        colorTiebreak.bindTo(pass.bind, { draw: stepOffset });
                         pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
                         pass.bind.setPipeline(colorResolve.spec);
                         colorResolve.bindTo(pass.bind, { draw: stepOffset });
@@ -1054,6 +1147,9 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     build.bindTo(pass.bind, { draw: stepOffset });
                     pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
                 });
+                // A montagem já copiou os impulsos guardados para as linhas: a fatia atual recomeça e recebe os deste
+                // passo no fim dele.
+                frame.clear(warmCurrent);
             }
             // Os subpassos: a velocidade (gravidade, campos, amortecimento), as molas e as juntas, os contatos com a
             // correção de penetração, a posição, e os contatos de novo sem a correção (o relaxamento).
@@ -1091,17 +1187,30 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     };
                     pass.marker('LCPFlow.gravity');
                     each(gravity, bodyCount);
-                    // As molas e as juntas (P4), uma a uma numa invocação cada: a força das molas e a restrição das
-                    // juntas entram na velocidade antes dos contatos do substep.
-                    for (const [label, linked] of [
-                        ['LCPFlow.springs', springs],
-                        ['LCPFlow.joints', joints],
-                    ] as const) {
-                        if (linked === undefined) continue;
-                        pass.marker(label);
-                        pass.bind.setPipeline(linked.spec);
-                        linked.bindTo(pass.bind, { draw: subOffset });
-                        pass.dispatch.workgroups(1);
+                    // As molas (uma invocação por mola; os impulsos somam e são aplicados) e as juntas (cor a cor, em
+                    // passadas; as de sobra em sequência) entram na velocidade antes dos contatos do substep.
+                    if (springs !== undefined) {
+                        pass.marker('LCPFlow.springs');
+                        each(springs, springCount);
+                        each(applyDelta, bodyCount);
+                    }
+                    if (joints !== undefined && jointsSpare !== undefined) {
+                        pass.marker('LCPFlow.joints');
+                        for (let it = 0; it < JOINT_ITERATIONS; it++) {
+                            pass.bind.setPipeline(joints.spec);
+                            for (let c = 0; c < RB_COLORS; c++) {
+                                joints.bindTo(pass.bind, {
+                                    draw: [this.params.offset(subRegion + 1 + c)],
+                                });
+                                pass.dispatch.workgroupsIndirect(
+                                    this.jointArgs,
+                                    RBColorArgsSchema.offsetOf(`color${c}`),
+                                );
+                            }
+                            pass.bind.setPipeline(jointsSpare.spec);
+                            jointsSpare.bindTo(pass.bind, { draw: subOffset });
+                            pass.dispatch.workgroups(1);
+                        }
                     }
                     if (contacts) {
                         pass.marker('LCPFlow.warmApply');
@@ -1139,15 +1248,27 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                 pass.bind.setPipeline(islandBegin.spec);
                 islandBegin.bindTo(pass.bind, { draw: stepOffset });
                 pass.dispatch.invocations(bodyCount, WORKGROUP_SIZE.value);
-                if (contacts)
+                if (contacts || islandJoints !== undefined || islandSprings !== undefined)
                     for (let round = 0; round < ISLAND_ROUNDS; round++) {
                         // Cada metade da rodada lê a cópia dos rótulos feita antes dela.
                         pass.bind.setPipeline(islandCopy.spec);
                         islandCopy.bindTo(pass.bind, { draw: stepOffset });
                         pass.dispatch.invocations(bodyCount, WORKGROUP_SIZE.value);
-                        pass.bind.setPipeline(islandLink.spec);
-                        islandLink.bindTo(pass.bind, { draw: stepOffset });
-                        pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                        if (contacts) {
+                            pass.bind.setPipeline(islandLink.spec);
+                            islandLink.bindTo(pass.bind, { draw: stepOffset });
+                            pass.dispatch.workgroupsIndirect(this.colorArgs, ALL_CONTACTS);
+                        }
+                        // As juntas e as molas também ligam os corpos (leem a mesma cópia dos rótulos).
+                        for (const [p, n] of [
+                            [islandJoints, jointCount],
+                            [islandSprings, springCount],
+                        ] as const) {
+                            if (p === undefined) continue;
+                            pass.bind.setPipeline(p.spec);
+                            p.bindTo(pass.bind, { draw: stepOffset });
+                            pass.dispatch.invocations(n, WORKGROUP_SIZE.value);
+                        }
                         pass.bind.setPipeline(islandCopy.spec);
                         islandCopy.bindTo(pass.bind, { draw: stepOffset });
                         pass.dispatch.invocations(bodyCount, WORKGROUP_SIZE.value);
@@ -1162,30 +1283,82 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             // O fechamento do passo: o sono, a mudança de bloco e a pose que o resto do quadro lê.
             run('LCPFlow.commit', commit, stepOffset, bodyCount);
         }
+        // A fatia atual da partida a quente foi gravada: a série gira no próximo quadro.
+        if (totalCol > 0) warm.written();
         // Pose de cada corpo vivo no seu Transform, na GPU (a composição da matriz vem depois, na fase transform).
         if (this.publishCount > 0)
             run('LCPFlow.publishPose', bound.compute('lcp_publish_pose'), [], this.publishCount);
     }
 
-    /** Os pipelines das molas e das juntas seguem os pools delas: preparados quando existem, soltos quando somem. */
-    private prepareLinks(ctx: Ctx): void {
+    /**
+     * A coloração das juntas (spec 046, R11), gravada quando o pool delas mudou (por evento): as marcas de cor dos
+     * corpos recomeçam, as rodadas da disputa, a contagem, os intervalos e a lista por cor.
+     */
+    private recordJointColors(frame: Frame, bound: BoundFlow<LCPSlots>, jointCount: number): void {
+        const prepared = (id: string): PreparedCompute | undefined => {
+            const p = bound.pipelines.get(id);
+            return p?.role === 'compute' && p.ready ? p : undefined;
+        };
+        const [begin, claim, resolve, count, ranges, scatter] = JOINT_COLOR.map((p) =>
+            prepared(p.id),
+        );
+        if (!begin || !claim || !resolve || !count || !ranges || !scatter) return;
+        this.jointColorsDirty = false;
+        const region = [this.params.offset(0)];
+        const over = (p: PreparedCompute, pass: ComputePass, n: number): void => {
+            pass.bind.setPipeline(p.spec);
+            p.bindTo(pass.bind, { draw: region });
+            pass.dispatch.invocations(n, WORKGROUP_SIZE.value);
+        };
+        frame.clear(this.bodyColors);
+        frame.clear(this.own<StorageBufferSpec>('lcp_joint_state'));
+        frame.compute('LCPFlow.jointColorBegin', (pass) => over(begin, pass, this.jointCapacity));
+        for (let round = 0; round < COLOR_ROUNDS; round++) {
+            frame.clear(this.bodyClaim);
+            frame.compute('LCPFlow.jointColorRound', (pass) => {
+                over(claim, pass, jointCount);
+                over(resolve, pass, jointCount);
+            });
+        }
+        frame.compute('LCPFlow.jointColorOrder', (pass) => {
+            over(count, pass, jointCount);
+            pass.bind.setPipeline(ranges.spec);
+            ranges.bindTo(pass.bind, { draw: region });
+            pass.dispatch.workgroups(1);
+            over(scatter, pass, jointCount);
+        });
+    }
+
+    /** Prepara ou solta os pipelines das molas e das juntas pela presença dos pools delas. */
+    private syncLinks(ctx: Ctx): void {
+        this.linksDirty = false;
         const springs = ctx.bound.slots.springs !== undefined;
         const joints = ctx.bound.slots.joints !== undefined;
         if (springs !== this.springsPrepared) {
             this.springsPrepared = springs;
-            if (springs) ctx.prepare(SPRINGS);
-            else ctx.release(SPRINGS.id);
+            if (springs) {
+                ctx.prepare(SPRINGS);
+                ctx.prepare(ISLAND_SPRINGS);
+            } else {
+                ctx.release(SPRINGS.id);
+                ctx.release(ISLAND_SPRINGS.id);
+            }
         }
         if (joints !== this.jointsPrepared) {
             this.jointsPrepared = joints;
-            if (joints) {
-                ctx.prepare(JOINTS);
-                ctx.prepare(JOINT_PAIRS);
-            } else {
-                ctx.release(JOINTS.id);
-                ctx.release(JOINT_PAIRS.id);
+            const linked = [JOINTS, JOINTS_SPARE, JOINT_PAIRS, ISLAND_JOINTS, ...JOINT_COLOR];
+            for (const p of linked) {
+                if (joints) ctx.prepare(p);
+                else ctx.release(p.id);
             }
+            this.jointColorsDirty = true;
         }
+    }
+
+    /** Os pipelines das molas e das juntas seguem os pools delas: preparados quando existem, soltos quando somem. */
+    private prepareLinks(ctx: Ctx): void {
+        // Os pools das molas e das juntas entram e saem por evento (os slots).
+        if (this.linksDirty) this.syncLinks(ctx);
         if (this.exemptDirty) this.sizeExempt(ctx);
     }
 
@@ -1195,8 +1368,15 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
      */
     private sizeExempt(ctx: Ctx): void {
         this.exemptDirty = false;
+        const capacity = ctx.bound.slots.joints?.capacity ?? 0;
+        if (capacity > this.jointCapacity) {
+            this.jointCapacity = capacity;
+            this.lcpWork.work.refresh();
+            ctx.bind(this.jointSources());
+        }
+        this.jointColorsDirty = true;
         let entries = EXEMPT_ENTRIES_MIN;
-        const wanted = EXEMPT_ENTRIES_PER_JOINT * (ctx.bound.slots.joints?.capacity ?? 0);
+        const wanted = EXEMPT_ENTRIES_PER_JOINT * capacity;
         while (entries < wanted) entries *= 2;
         if (entries <= this.exemptEntries) return;
         this.exemptEntries = entries;
@@ -1243,7 +1423,6 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             [R.contactsRead, this.rows],
             [R.colorOrder, this.colorOrder],
             [R.colorOrderRead, this.colorOrder],
-            [R.warmTable, this.warm],
         ]);
     }
 
@@ -1253,6 +1432,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             [P.contactBodies, this.bodySplit],
             [R.bodyColors, this.bodyColors],
             [R.bodyClaim, this.bodyClaim],
+            [R.bodyTiebreak, this.bodyTiebreak],
             [R.bodyOverflow, this.bodyOverflow],
             [R.bodyOverflowRead, this.bodyOverflow],
             [R.islandLabel, this.islandLabel],
@@ -1476,6 +1656,21 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
         this.pairCapacity = c;
         this.lcpWork.work.refresh();
         return true;
+    }
+
+    private jointSources(): Sources {
+        return new Map<BindingKey, BindingSource>([
+            [R.jointColor, this.own<StorageBufferSpec>('lcp_joint_color')],
+            [R.jointState, this.own<StorageBufferSpec>('lcp_joint_state')],
+            [R.jointStateRead, this.own<StorageBufferSpec>('lcp_joint_state')],
+            [R.jointOrder, this.own<StorageBufferSpec>('lcp_joint_order')],
+            [R.jointOrderRead, this.own<StorageBufferSpec>('lcp_joint_order')],
+            [R.jointArgs, { kind: 'buffer', buffer: this.jointArgs }],
+        ]);
+    }
+
+    private get jointArgs(): IndirectBufferSpec {
+        return this.own('lcp_joint_args');
     }
 
     private exemptSources(): Sources {

@@ -98,6 +98,7 @@ export const positionCollide = wgslModule({
     requires: [
         poolLive,
         contactReaction,
+        bodyMaterial,
         stepClock,
         WORKGROUP_SIZE.module,
         R.params,

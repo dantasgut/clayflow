@@ -40,15 +40,17 @@ fn lcp_normal_step(separation: f32, v_n: f32, mass: f32, lambda: f32, biased: bo
     return vec2f(next - lambda, next);
 }
 
-/// Um passo do atrito (cone de Coulomb isotrópico). `v_t`: a velocidade relativa nas duas tangentes; `mass_t`: a massa
-/// efetiva em cada uma; `lambda_t`: o acumulado; `lambda_n`: o impulso normal acumulado; `mu`: o atrito do par.
-/// Devolve (o incremento xy, o novo acumulado xy).
-fn lcp_friction_step(v_t: vec2f, mass_t: vec2f, lambda_t: vec2f, lambda_n: f32, mu: f32) -> vec4f {
+/// Um passo do atrito (cone de Coulomb isotrópico, estático e dinâmico). `v_t`: a velocidade relativa nas duas
+/// tangentes (com o viés da âncora); `mass_t`: a massa efetiva em cada uma; `lambda_t`: o acumulado; `lambda_n`: o
+/// impulso normal acumulado; `mu_static` e `mu`: o atrito estático e o dinâmico do par. Enquanto o impulso que prende
+/// cabe em μ estático · λₙ, o contato prende; senão escorrega, com μ dinâmico · λₙ. Devolve (o incremento xy, o novo
+/// acumulado xy).
+fn lcp_friction_step(v_t: vec2f, mass_t: vec2f, lambda_t: vec2f, lambda_n: f32, mu_static: f32, mu: f32) -> vec4f {
     let raw = lambda_t - mass_t * v_t;
-    // Projeção no disco de Coulomb: |λₜ| ≤ μ · λₙ
-    let limit = mu * max(lambda_n, 0.0);
+    let load = max(lambda_n, 0.0);
     let len = length(raw);
-    let next = select(raw, raw * (limit / max(len, 1e-10)), len > limit);
+    if (len <= max(mu_static, mu) * load) { return vec4f(raw - lambda_t, raw); }
+    let next = raw * (mu * load / max(len, 1e-10));
     return vec4f(next - lambda_t, next);
 }
 

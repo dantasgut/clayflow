@@ -79,14 +79,15 @@ describe('RigidBody authoring — equivalência domínio↔cru (T011 / FR-006)',
                 rot_pred: [0, 0, 0, 1],
                 I_inv: inertiaInv(1, { shape: 'sphere', radius: 0.4 }),
                 mat_props: [0.45, 0.3, 0.1, 0.1],
-                _rb_pad: [0, 0, 0, 0],
+                // O atrito estático (sem um declarado, o dinâmico).
+                _rb_pad: [0, 0, 0.3, 0],
             },
         });
         // Mesmo buffer empacotado ⇒ mesmo Resource (sem regressão de pool).
         expect(LCPSchema.pack(domain.data)).toEqual(LCPSchema.pack(raw.data));
     });
 
-    it('pose predita inicial = posição; resistência ao rolamento em _rb_pad.y', () => {
+    it('pose predita inicial = posição; resistência ao rolamento em _rb_pad.y, atrito estático em .z', () => {
         const body = new RigidBody({
             shape: 'sphere',
             radius: 0.25,
@@ -95,7 +96,14 @@ describe('RigidBody authoring — equivalência domínio↔cru (T011 / FR-006)',
             rollingFriction: 0.01,
         });
         expect(body.data.pos_pred).toEqual([1, -0.5, 2, 0]);
-        expect(body.data._rb_pad).toEqual([0, 0.01, 0, 0]);
+        expect(body.data._rb_pad).toEqual([0, 0.01, 0.5, 0]);
+        const sticky = new RigidBody({
+            shape: 'sphere',
+            radius: 0.25,
+            friction: 0.4,
+            staticFriction: 0.7,
+        });
+        expect((sticky.data._rb_pad as number[])[2]).toBeCloseTo(0.7, 12);
     });
 
     it('a forma crua continua funcionando (retrocompat)', () => {

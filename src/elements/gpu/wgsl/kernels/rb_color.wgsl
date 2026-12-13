@@ -15,7 +15,7 @@
 // O estado das cores (`rb_color_state`, palavras atômicas): as contagens em `[c]`, os cursores do espalhamento em
 // `[RB_COLOR_SLOTS + c]`, o começo de cada cor na lista em `[2 · RB_COLOR_SLOTS + c]`.
 // Requer: `rb_params`, `contact_counter`, `collision_contacts`, `contacts` (as linhas do solve: a cor), `bodies`
-// (leitura), `rb_body_colors`, `rb_body_claim`, `rb_body_overflow`, `rb_color_state`, `rb_color_order`,
+// (leitura), `hash_address`, `rb_body_colors`, `rb_body_claim`, `rb_body_tiebreak`, `rb_body_overflow`, `rb_color_state`, `rb_color_order`,
 // `rb_color_args`.
 
 fn rb_color_index(gid3: vec3u, nwg: vec3u) -> u32 {
@@ -39,9 +39,16 @@ fn rb_color_other(ci: u32) -> u32 {
     return j;
 }
 
-// A chave do par na disputa: única por par (o multiplicador ímpar permuta os 32 bits) e sem ordem com o índice.
+// As duas chaves do par na disputa, de misturas diferentes das duas formas: a primeira decide; a segunda desempata os
+// pares de um corpo com a mesma primeira (a disputa não depende da ordem das invocações, e dois pares só empatariam
+// com as duas iguais, 64 bits).
 fn rb_color_key(ci: u32) -> u32 {
     return collision_contacts[ci].key | 1u;
+}
+
+fn rb_color_tiebreak(ci: u32) -> u32 {
+    let c = collision_contacts[ci];
+    return (hash_knuth(c.b ^ 0x5BD1E995u) ^ (c.a * 0x27D4EB2Du)) | 1u;
 }
 
 // Grupos de `WORKGROUP_SIZE` para `count` invocações, distribuídos em x/y dentro do limite por dimensão (como
@@ -78,9 +85,9 @@ fn rb_color_claim_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     if (j != NONE) { atomicMax(&rb_body_claim[j], key); }
 }
 
-// O fim da rodada: o par que ficou com os corpos dele toma a menor cor livre nos dois.
+// O desempate da rodada: os pares que ficaram com a primeira chave nos corpos deles põem a segunda (fica a maior).
 @compute @workgroup_size(WORKGROUP_SIZE)
-fn rb_color_resolve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+fn rb_color_tiebreak_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let ci = rb_color_index(gid3, nwg);
     if (ci >= rb_color_active()) { return; }
     if (!rb_color_leader(ci) || contacts[ci].color != RB_COLOR_NONE) { return; }
@@ -89,6 +96,23 @@ fn rb_color_resolve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(nu
     let j = rb_color_other(ci);
     if (atomicLoad(&rb_body_claim[i]) != key) { return; }
     if (j != NONE && atomicLoad(&rb_body_claim[j]) != key) { return; }
+    let second = rb_color_tiebreak(ci);
+    atomicMax(&rb_body_tiebreak[i], second);
+    if (j != NONE) { atomicMax(&rb_body_tiebreak[j], second); }
+}
+
+// O fim da rodada: o par que ficou com os corpos dele (as duas chaves) toma a menor cor livre nos dois.
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn rb_color_resolve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let ci = rb_color_index(gid3, nwg);
+    if (ci >= rb_color_active()) { return; }
+    if (!rb_color_leader(ci) || contacts[ci].color != RB_COLOR_NONE) { return; }
+    let key = rb_color_key(ci);
+    let i = collision_contacts[ci].body_a;
+    let j = rb_color_other(ci);
+    let second = rb_color_tiebreak(ci);
+    if (atomicLoad(&rb_body_claim[i]) != key || atomicLoad(&rb_body_tiebreak[i]) != second) { return; }
+    if (j != NONE && (atomicLoad(&rb_body_claim[j]) != key || atomicLoad(&rb_body_tiebreak[j]) != second)) { return; }
     // Os dois corpos são só deste par nesta rodada: as marcas deles não mudam por outro.
     var used = atomicLoad(&rb_body_colors[i]);
     if (j != NONE) { used |= atomicLoad(&rb_body_colors[j]); }

@@ -1,5 +1,6 @@
-// Colisão dos corpos resolvidos por posição (XPBD e FEM; a fase comum, spec 045, R4) com os colliders (spec 010): a posição prevista sai de dentro de cada collider (plano,
-// caixa, esfera, superfície) antes da atualização da velocidade — a velocidade vem do deslocamento corrigido. Só é
+// Colisão dos corpos resolvidos por posição (XPBD e FEM; a fase comum, spec 045, R4) com os colliders (spec 010): a
+// posição prevista sai de dentro de cada collider antes da atualização da velocidade, com o atrito contra o sólido (spec
+// 046, T061) — a velocidade vem do deslocamento corrigido. Só é
 // despachado com colliders na cena (sem eles, a trajetória é a de antes, bit a bit).
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -13,12 +14,16 @@ fn position_collide_main(
     if (i >= position_step.count || !pool_live(live[i >> 5u], i)) { return; }
     if (particles[i].pos.w == 0.0) { return; }  // partícula fixada
     var p = particles[i].pred.xyz;
-    var v = vec3f(0.0);
-    // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade das posições (a massa inversa em `pos.w`).
+    // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade das posições (a massa inversa em `pos.w`),
+    // e o corpo recebe no máximo o que ela foi empurrada para fora (Δx / dt): a velocidade das posições carrega também
+    // o puxão das restrições (as arestas do pano), que não é contato. O atrito contra o sólido, pelo material do corpo
+    // da partícula (o estático e o dinâmico).
     let dt = max(time_substep_dt(position_step.substeps), 1e-9);
-    contact_push_out_coupled(
-        &p, &v, position_step.radius, 0.0, (p - particles[i].pos.xyz) / dt, 1.0, 0.0, 1.0 / particles[i].pos.w,
+    let material = material_of(body_of(particles[i].block));
+    contact_push_out_frictional(
+        &p, position_step.radius, particles[i].pos.xyz, 1.0 / dt, 1.0 / particles[i].pos.w,
         1.0 / f32(max(position_step.substeps * time.steps, 1u)),
+        vec2f(material.static_friction, material.dynamic_friction),
     );
     particles[i].pred = vec4f(p, particles[i].pred.w);
 }

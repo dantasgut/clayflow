@@ -4,7 +4,8 @@
 //     chão sob a gravidade, 4 s: ele se sustenta — a altura cai entre 0,3 e 3 vezes o afundamento de uma coluna elástica
 //     sob o próprio peso (ρ·g·H²/(2E) = 1,57 cm), os lados seguem com 40 cm ± 10 %, o volume muda menos de 10 % e ele
 //     para (velocidade média < 5 cm/s). Os mesmos nós sem os tetraedros desabam (altura < 10 cm): a força é do solve.
-//   - drop: o mesmo cubo solto de 30 cm de altura: quica, e em 6 s está pousado com a mesma forma do `rest` (± 2 cm).
+//   - drop: o mesmo cubo solto de 30 cm de altura: quica, e em 10 s está pousado com a mesma forma do `rest` (± 2 cm)
+//     — o atrito do chão prende a base e a vibração só se dissipa pelo amortecimento do material.
 // Para rodar: `npm run smoke -- femElastic`. Resultado: `FEMELASTIC SMOKE PASSED` ou `FAIL: …`.
 import { Application, createScene, EnergyMeter, SoftBody } from 'clayflow/web';
 import { FEMSchema } from '../elements/physics/bodies/schemas';
@@ -177,9 +178,11 @@ async function main(): Promise<void> {
     );
     check(loose.elastic === 0, `rest: sem tetraedros a energia elástica é ${loose.elastic} J`);
 
-    const fallen = await run(0.3, true, 360);
+    // 10 s: com o atrito do chão (spec 046, T061) a base do cubo fica presa e a vibração só se dissipa pelo
+    // amortecimento do material; sem atrito a base escorregava e o cubo assentava em 6 s.
+    const fallen = await run(0.3, true, 600);
     log(
-        `drop: solto de 30 cm, em 6 s — altura ${(fallen.height * 100).toFixed(2)} cm, lados ${(fallen.width * 100).toFixed(2)} × ${(fallen.depth * 100).toFixed(2)} cm, velocidade média ${(fallen.speed * 100).toFixed(2)} cm/s`,
+        `drop: solto de 30 cm, em 10 s — altura ${(fallen.height * 100).toFixed(2)} cm, lados ${(fallen.width * 100).toFixed(2)} × ${(fallen.depth * 100).toFixed(2)} cm, velocidade média ${(fallen.speed * 100).toFixed(2)} cm/s`,
     );
     check(fallen.finite, 'drop: posição não finita');
     check(

@@ -3,8 +3,11 @@
 // Valida na GPU real pilhas de esferas e caixas (colunas em grade, camadas sobrepostas) soltas dentro de um recinto
 // estático (chão e quatro paredes), com 1 000 e com 10 000 corpos. Após 12 s simulados:
 //   - nenhum corpo atravessa o chão (ponto mais baixo ≥ topo do chão − folga − 1 cm) nem sai do recinto;
-//   - repouso: ≥ 99 % dos corpos abaixo de 0,05 m/s (limiar de sono), velocidade média < 0,01 m/s e nenhum corpo
-//     acima de 1 m/s (sem explosão) — numa pilha de milhares de corpos sempre resta algum se acomodando nas bordas;
+//   - repouso: ≥ 99 % dos corpos abaixo de 0,05 m/s (limiar de sono) e velocidade média < 0,01 m/s — numa pilha de
+//     milhares de corpos sempre resta algum se acomodando nas bordas (o monte de esferas ainda desliza aos 12 s: uma
+//     esfera que desce dele rola a até 1–2 m/s);
+//   - sem explosão: nenhum corpo acima da velocidade de queda livre da altura do monte no começo, √(2·g·H) — a energia
+//     não vem de outro lugar;
 //   - nenhum contato acima da capacidade.
 // Registra o tempo de GPU por quadro (quadro sincronizado por leitura de volta).
 //
@@ -26,7 +29,6 @@ const SIM_SECONDS = 12;
 const REST_SPEED = 0.05;
 const REST_FRACTION = 0.99;
 const MEAN_SPEED = 0.01;
-const EXPLOSION_SPEED = 1;
 
 function log(msg: string): void {
     console.log(`[rigidContacts] ${msg}`);
@@ -100,7 +102,14 @@ async function scenario(count: number, failures: string[]): Promise<void> {
 
     // Tempo de GPU por quadro: 4 quadros sincronizados por leitura de volta.
     app.step(1 / 60, 2);
-    await readPool(app);
+    // A altura do monte no começo: nenhum corpo pode passar da velocidade de queda livre dela (a energia não vem de
+    // outro lugar).
+    const start = await readPool(app);
+    let top = 0;
+    for (let slot = 0; slot < app.resources.poolCount('LCPSchema'); slot++)
+        if (start[slot * BODY_STRIDE_F32 + 3] !== 0)
+            top = Math.max(top, start[slot * BODY_STRIDE_F32 + 1]!);
+    const fall = Math.sqrt(2 * 9.81 * top);
     const gpuTimes: number[] = [];
     for (let i = 0; i < 4; i++) {
         const t0 = performance.now();
@@ -154,8 +163,10 @@ async function scenario(count: number, failures: string[]): Promise<void> {
         failures.push(`${count}: só ${(restFraction * 100).toFixed(2)} % dos corpos em repouso`);
     if (!(meanSpeed < MEAN_SPEED))
         failures.push(`${count}: velocidade média ${meanSpeed} m/s — corpos não repousaram`);
-    if (!(fastest < EXPLOSION_SPEED))
-        failures.push(`${count}: corpo a ${fastest} m/s — explosão do solver`);
+    if (!(fastest < fall))
+        failures.push(
+            `${count}: corpo a ${fastest} m/s, acima da queda livre do alto do monte (${fall.toFixed(2)} m/s) — explosão do solver`,
+        );
     if (escaped > 0) failures.push(`${count}: ${escaped} corpos saíram do recinto`);
     if (overflow.length > 0) failures.push(`${count}: excedente de contatos — ${overflow[0]}`);
     if (engineErrors > 0) failures.push(`${count}: engineErrors=${engineErrors}`);
