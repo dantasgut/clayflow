@@ -12,7 +12,7 @@
     "fields": {},
     "builtinFields": {},
     "ring": {
-      "ring": "03c45ea9"
+      "ring": "6a88c391"
     },
     "emitters": {
       "spiral": "2cda2586"
@@ -30,7 +30,7 @@
     },
     "errors": {},
     "rates": {
-      "field": "42def49f",
+      "field": "3859e575",
       "emit": "9c89f5ef",
       "surface": "a4bf2e05"
     }

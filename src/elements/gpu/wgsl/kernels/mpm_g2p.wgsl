@@ -10,7 +10,8 @@ fn mpm_g2p_main(
     let p = gid.x;
     if (p >= mpm_params.particle_count || !pool_live(live[p >> 5u], p)) { return; }
     // O corpo que dorme (spec 045, T047): fica onde está, parado (a massa dele segue na grade, como obstáculo).
-    if (body_sleeping(u32(particles[p].block.w))) {
+    // O corpo estático (spec 045, T049; a marca na linha dele) também fica parado, desde o primeiro quadro.
+    if (body_sleeping(u32(particles[p].block.w)) || mpm_materials[u32(particles[p].block.w)].fixed != 0u) {
         particles[p].vel = vec4f(0.0, 0.0, 0.0, particles[p].vel.w);
         return;
     }

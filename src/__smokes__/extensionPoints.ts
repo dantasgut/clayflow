@@ -298,14 +298,8 @@ const CASES: Record<string, Case> = {
             await settle(app);
             for (let k = 0; k < T; k++) app.step(1 / 60);
             const v = await meanOf(app, schema, 'vel');
-            // O FEM multiplica a velocidade por 0,95 a cada passo (amortecimento do solver): v = a·dt·Σ 0,95^k.
-            const t =
-                solver === 'fem'
-                    ? Array.from({ length: T }, (_, k) => 0.95 ** (k + 1) / 60).reduce(
-                          (a, b) => a + b,
-                          0,
-                      )
-                    : T / 60;
+            // O XPBD e o FEM levam o amortecimento do material (0,05/s no padrão; spec 045, T024): abaixo de 1 % em 0,1 s.
+            const t = T / 60;
             const ex = c.measure(`${solver}: vento / esperado`, v[0] / (2 * t));
             const ez = c.measure(`${solver}: função / esperado`, v[2] / (1.5 * t));
             c.check(Math.abs(ex - 1) <= 0.01, `${solver}: vento fora de 1 % (${ex})`);

@@ -132,6 +132,6 @@ export function sleepMark(schema: StructSchema, slotName: string): WgslModule {
 export const bodySleeping = wgslModule({
     name: 'body_sleeping_read',
     source: bodySleepingSource,
-    requires: [R.latest, R.records],
-    structs: [BodySleepSchema, BodyRecordSchema],
+    requires: [R.latest],
+    structs: [BodySleepSchema],
 });

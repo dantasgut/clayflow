@@ -16,7 +16,8 @@ fn pbf_predict_main(
     let i = gid.x;
     if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
     // O corpo que dorme (spec 045, T047): o começo do substep é onde ele está, parado.
-    if (body_sleeping(u32(particles[i].block.w))) {
+    // O corpo estático (spec 045, T049; a marca na linha dele) também fica parado, desde o primeiro quadro.
+    if (body_sleeping(u32(particles[i].block.w)) || fluid_materials[u32(particles[i].block.w)].fixed != 0u) {
         particles[i].posOld = particles[i].pos;
         particles[i].vel = vec4f(0.0, 0.0, 0.0, particles[i].vel.w);
         return;

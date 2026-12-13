@@ -11,7 +11,8 @@ fn pbf_velocity_update_main(
     let i = neighbor_particle(t, pbf_params.particle_count);
     if (i == NONE) { return; }
     // O corpo que dorme (spec 045, T047): volta ao começo do substep (as correções da densidade não o movem), parado.
-    if (body_sleeping(u32(particles[i].block.w))) {
+    // O corpo estático (spec 045, T049; a marca na linha dele) também fica parado, desde o primeiro quadro.
+    if (body_sleeping(u32(particles[i].block.w)) || fluid_materials[u32(particles[i].block.w)].fixed != 0u) {
         particles[i].pos = vec4f(particles[i].posOld.xyz, particles[i].pos.w);
         particles[i].vel = vec4f(0.0, 0.0, 0.0, particles[i].vel.w);
         return;

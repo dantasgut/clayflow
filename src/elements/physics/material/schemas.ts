@@ -111,14 +111,15 @@ export const FluidMaterialRowSchema = new StructSchema('FluidMaterialRow', {
     wet_neighbors: FieldType.u32,
     /** As regras de combinação do material no contato (`combineRules`). */
     combine: FieldType.u32,
-    _pad1: FieldType.u32,
+    /** O corpo é estático (spec 045, T049: `motion: 'static'`): as partículas dele não se movem — o contorno. */
+    fixed: FieldType.u32,
     /** O ancoramento da gota solta em cada superfície física da cena (m/s²), quatro por vetor; a padrão na entrada 0. */
     wet_pinning: fieldArray(FieldType.vec4f, WET_PINNING_VECS),
 });
 
 /**
  * As grandezas do material de um corpo no domínio do MPM (spec 045, R2), uma linha por corpo (indexada pelo slot do
- * registro do corpo, `block.w`): a massa da partícula e as constantes da lei do material. 32 bytes.
+ * registro do corpo, `block.w`): a massa da partícula e as constantes da lei do material. 48 bytes.
  */
 export const MPMMaterialRowSchema = new StructSchema('MPMMaterialRow', {
     /** A massa de uma partícula: ρ₀s³ (kg). */
@@ -137,4 +138,9 @@ export const MPMMaterialRowSchema = new StructSchema('MPMMaterialRow', {
     combine: FieldType.u32,
     /** O atrito dinâmico do material contra os sólidos (spec 045, T037). */
     friction: FieldType.f32,
+    /** O corpo é estático (spec 045, T049: `motion: 'static'`): as partículas dele não se movem. */
+    fixed: FieldType.u32,
+    _pad0: FieldType.u32,
+    _pad1: FieldType.u32,
+    _pad2: FieldType.u32,
 });
