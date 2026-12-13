@@ -25,7 +25,8 @@ fn position_collide_main(
     contact_push_out_frictional(
         &p, position_step.radius, particles[i].pos.xyz, 1.0 / dt, 1.0 / particles[i].pos.w,
         1.0 / f32(max(position_step.substeps * time.steps, 1u)),
-        vec2f(material.static_friction, material.dynamic_friction),
+        vec2f(material.static_friction, material.dynamic_friction), material.restitution,
+        material_rules_pack(material.friction_combine, material.restitution_combine),
     );
     particles[i].pred = vec4f(p, particles[i].pred.w);
 }

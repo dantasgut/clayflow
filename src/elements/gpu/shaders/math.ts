@@ -9,6 +9,7 @@ import sphKernelsSource from '../wgsl/math/sph_kernels.wgsl?raw';
 import mpmWeightsSource from '../wgsl/math/mpm_weights.wgsl?raw';
 import xpbdSource from '../wgsl/math/xpbd.wgsl?raw';
 import lcpSource from '../wgsl/math/lcp.wgsl?raw';
+import materialCombineSource from '../wgsl/math/material_combine.wgsl?raw';
 import colliderSetSource from '../wgsl/math/collider_set.wgsl?raw';
 import contactResponseSource from '../wgsl/math/contact_response.wgsl?raw';
 import contactReactionSource from '../wgsl/math/contact_reaction.wgsl?raw';
@@ -216,6 +217,12 @@ export const mpmWeights = wgslModule({
 /** XPBD: Δλ com compliance, correção de posição, massa generalizada de corpo rígido. */
 export const xpbd = wgslModule({ name: 'xpbd', source: xpbdSource });
 
+/** A combinação de uma propriedade dos dois materiais de um contato (`material_combine`, spec 045). */
+export const materialCombine = wgslModule({
+    name: 'material_combine',
+    source: materialCombineSource,
+});
+
 /** O contato do solver rígido: a restrição mole por subpasso, o atrito no cone de Coulomb e a matemática do ponto. */
 export const lcp = wgslModule({
     name: 'lcp',
@@ -352,7 +359,7 @@ export const contactResponse = wgslModule({
 export const contactReaction = wgslModule({
     name: 'contact_reaction',
     source: contactReactionSource,
-    requires: [colliderSet, colliderResources.reaction],
+    requires: [colliderSet, colliderResources.reaction, materialCombine],
 });
 
 /** Adesão dos fluidos às fronteiras (spec 030): os planos do domínio e os colliders. */

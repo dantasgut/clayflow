@@ -94,9 +94,3 @@ fn gyroscopic_correction(omega: vec3f, I: vec3f, dt: f32) -> vec3f {
     let solved = vec3f(dot(r0, f), dot(r1, f), dot(r2, f)) / det;
     return omega - solved;
 }
-
-// Coeficiente de atrito combinado: √(μA·μB) se ambos > 0, max caso contrário.
-fn combine_mu(mu_a: f32, mu_b: f32) -> f32 {
-    if (mu_a > 0.0 && mu_b > 0.0) { return sqrt(mu_a * mu_b); }
-    return max(mu_a, mu_b);
-}

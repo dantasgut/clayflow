@@ -23,7 +23,10 @@ export const LCPSchema = new StructSchema(
          * normaliza); zero = os eixos do corpo. `I_inv` é a diagonal nesses eixos.
          */
         inertia_axes: FieldType.vec4f,
-        /** x = o tempo parado (sono), y = a resistência ao rolamento (m). */
+        /**
+         * x = o tempo parado (sono), y = a resistência ao rolamento (m), z = o atrito estático, w = as regras de
+         * combinação do material (`combineRules`; spec 045, R4).
+         */
         _rb_pad: FieldType.vec4f,
         /**
          * O centro de massa no referencial do corpo, a partir da origem da forma: `pos` é a posição do centro de massa, e

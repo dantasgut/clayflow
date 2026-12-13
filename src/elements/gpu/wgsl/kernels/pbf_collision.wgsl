@@ -59,7 +59,8 @@ fn pbf_collision_main(
     // a cada iteração do solver, e cada passada leva a sua parte da aproximação, no máximo o que ela empurrou para fora.
     let inv_dt = 1.0 / max(pbf_params.dt, 1e-9);
     contact_push_out_coupled(
-        &pos, &vel, pbf_params.collision_radius, restitution, (pos - particles[i].posOld.xyz) * inv_dt,
+        &pos, &vel, pbf_params.collision_radius, restitution,
+        fluid_materials[fluid_material_index(particles[i].block)].combine, (pos - particles[i].posOld.xyz) * inv_dt,
         f32(max(pbf_params.solver_iters, 1u)), inv_dt, mass, share,
     );
 

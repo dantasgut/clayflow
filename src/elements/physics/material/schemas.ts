@@ -109,7 +109,8 @@ export const FluidMaterialRowSchema = new StructSchema('FluidMaterialRow', {
     wet_cos: FieldType.f32,
     /** As vizinhas abaixo das quais a partícula é gota solta (0: o líquido não molha). */
     wet_neighbors: FieldType.u32,
-    _pad0: FieldType.u32,
+    /** As regras de combinação do material no contato (`combineRules`). */
+    combine: FieldType.u32,
     _pad1: FieldType.u32,
     /** O ancoramento da gota solta em cada superfície física da cena (m/s²), quatro por vetor; a padrão na entrada 0. */
     wet_pinning: fieldArray(FieldType.vec4f, WET_PINNING_VECS),
@@ -132,6 +133,7 @@ export const MPMMaterialRowSchema = new StructSchema('MPMMaterialRow', {
     lambda: FieldType.f32,
     /** O material do corpo (o slot dele; 0: o padrão). */
     material: FieldType.u32,
-    _pad0: FieldType.u32,
+    /** As regras de combinação do material no contato (`combineRules`). */
+    combine: FieldType.u32,
     _pad1: FieldType.u32,
 });

@@ -107,6 +107,20 @@ export function combineMaterial(rule: MaterialCombine, a: number, b: number): nu
     }
 }
 
+/**
+ * As regras de combinação do atrito e da restituição do material (spec 045, R4) num número: (o código do atrito + 1) +
+ * 8 × (o da restituição + 1), `MATERIAL_COMBINE`; o zero de cada parte (o registro cru) vale a regra padrão — a média
+ * geométrica no atrito, o maior na restituição (`rb_build_lcp.wgsl`). Sem material, as padrão.
+ */
+export function combineRules(material: MechanicalMaterial | undefined): number {
+    const o = material?.options();
+    return (
+        MATERIAL_COMBINE[o?.frictionCombine ?? 'geometric']
+        + 1
+        + 8 * (MATERIAL_COMBINE[o?.restitutionCombine ?? 'max'] + 1)
+    );
+}
+
 /** A ordem das regras quando os dois materiais de um contato declaram regras diferentes: vale a de maior código. */
 function ruleOf(code: number): MaterialCombine {
     const name = (Object.keys(MATERIAL_COMBINE) as MaterialCombine[]).find(

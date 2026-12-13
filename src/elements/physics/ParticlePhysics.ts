@@ -8,7 +8,7 @@ import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
 import type { World } from '../../scene/world/World';
 import type { SurfacePhysics } from './wetting/SurfacePhysics';
-import type { MechanicalMaterial } from './material/MechanicalMaterial';
+import { combineRules, type MechanicalMaterial } from './material/MechanicalMaterial';
 import { dropPinning } from './wetting/wetting';
 
 /** Opções de domínio da física das partículas (fluidos SPH/PBF/MPM e sólidos MPM). */
@@ -583,6 +583,7 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
             restitution: m.restitution,
             material: slot,
             weight: reference.data.density / m.density,
+            combine: combineRules(material),
             ...surface,
         };
     }
@@ -602,9 +603,11 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
         mu: number;
         lambda: number;
         material: number;
+        combine: number;
     } {
         const m = material.data;
         return {
+            combine: combineRules(material),
             mass: m.density * this.particleVolume,
             bulk_modulus: m.density * this.speedOfSound ** 2,
             viscosity: m.viscosity,

@@ -1,4 +1,4 @@
-import type { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { combineRules, type MechanicalMaterial } from '../material/MechanicalMaterial';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { Transform } from '../../scene/Transform';
@@ -234,8 +234,14 @@ function buildLcpData(o: RigidBodyDomainOptions): Record<string, unknown> {
         I_inv: inertia.inverse,
         mat_props: packMatProps(o),
         inertia_axes: [inertia.axes[0], inertia.axes[1], inertia.axes[2], 0],
-        // x = temporizador de sono (runtime), y = resistência ao rolamento, z = atrito estático.
-        _rb_pad: [0, o.rollingFriction ?? 0, o.staticFriction ?? o.friction ?? 0.5, 0],
+        // x = temporizador de sono (runtime), y = resistência ao rolamento, z = atrito estático, w = as regras de
+        // combinação do material (`combineRules`; spec 045, R4).
+        _rb_pad: [
+            0,
+            o.rollingFriction ?? 0,
+            o.staticFriction ?? o.friction ?? 0.5,
+            combineRules(o.material),
+        ],
         com: [com[0], com[1], com[2], 0],
     };
 }

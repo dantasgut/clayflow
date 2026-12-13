@@ -66,7 +66,7 @@ fn sph_collision_main(
     pos = collision_sweep(start, pos, sph_params.collision_radius);
     // Com a reação nos corpos rígidos (P7): a partícula chega com a velocidade dela.
     contact_push_out_coupled(
-        &pos, &vel, sph_params.collision_radius, restitution, vel, 1.0, 0.0, mass,
+        &pos, &vel, sph_params.collision_radius, restitution, fluid_materials[mat].combine, vel, 1.0, 0.0, mass,
         1.0 / f32(max(sph_params.substeps * time.steps, 1u)),
     );
 

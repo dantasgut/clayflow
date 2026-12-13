@@ -93,7 +93,9 @@ solvers leem o material por corpo; `ParticlePhysics` fica só com o domínio num
       A massa e a restituição chegam à colisão por `curl.xy` (livre até a vorticidade do substep). **Fica para a
       T009**: a tensão superficial e o ângulo de contato por material
 - [x] T012 [P] [US2] MPM lê o material por corpo: `MPMFlow.ts`, `shaders/mpm.ts`, `mpm_p2g.wgsl`,
-      `mpm_particle_collision.wgsl`. A tabela por corpo (`MPMMaterialRow`: a massa da partícula, o módulo volumétrico,
+      `mpm_particle_collision.wgsl` — **feito**: a partícula combina a restituição com a do corpo no contato comum
+      (a linha do MPM leva as regras). **Falta**: o atrito e a restituição nos nós da grade (`mpm_grid_update.wgsl`), que
+      hoje só tiram a velocidade normal entrante. A tabela por corpo (`MPMMaterialRow`: a massa da partícula, o módulo volumétrico,
       a viscosidade, os parâmetros de Lamé), indexada por `block.w`; saem dos parâmetros a massa, o módulo
       volumétrico, a viscosidade, μ e λ. **Fica para a fase G (T081 em diante)**: a lei do material (`material_id`)
       continua a do pool (fluido ou sólido elástico) até a plasticidade e o granular entrarem; a densidade dos campos
@@ -186,20 +188,26 @@ restituição batem num chão parado e a altura do quique segue a restituição 
 **⚠️ Depende da 046 fase D** (`Contact` só com geometria). A fase E da 046 espera esta fase (lê o atrito e a
 restituição combinados).
 
-- [ ] T032 [US2] `material_combine` em `src/elements/gpu/wgsl/math/body_material.wgsl`: média geométrica no atrito,
+- [x] T032 [US2] `material_combine` em `src/elements/gpu/wgsl/math/body_material.wgsl`: média geométrica no atrito,
       máximo na restituição, a regra declarável no material; teste de valores no smoke `shaderLibrary` (o WGSL não
-      roda no Vitest)
-- [ ] T033 [US2] Rígido (depende da 046 fase D): o atrito e a restituição do par combinados dos dois corpos em
+      roda no Vitest) — feito em `material_combine.wgsl` (módulo próprio, sem pool; as regras na forma gravada,
+      `combineRules`/`material_rules`); o `shaderLibrary`, que não carregava desde a 046, voltou a passar
+- [x] T033 [US2] Rígido (depende da 046 fase D): o atrito e a restituição do par combinados dos dois corpos em
       `rb_build_lcp.wgsl` e `rb_solve_lcp.wgsl` (hoje o atrito lê só `bodies[rb_i].mat_props.y`); a restituição
-      global fixa (`restitution: 0.2` em `LCPFlow.ts`) sai
-- [ ] T034 [US3] O amortecimento duplo do rígido sai: fica o do material, exponencial, em `rb_predict.wgsl`; sai o
+      global fixa (`restitution: 0.2` em `LCPFlow.ts`) sai — o par já era combinado (046, fase E); agora pela regra do
+      material (as regras no registro do corpo, `_rb_pad.w`), e a restituição global já tinha saído
+- [x] T034 [US3] O amortecimento duplo do rígido sai: fica o do material, exponencial, em `rb_predict.wgsl`; sai o
       global de `rb_lcp_commit.wgsl` (`rb_params.linear_damping`, `angular_damping`) e os campos dele em
-      `simParams.ts` e `LCPFlow.ts`
-- [ ] T035 [P] [US2] XPBD e FEM (depende da 046 fase D): a restituição e o atrito do material passam à resposta do
-      módulo de colisão da T025 (hoje o contato passa restituição 0)
-- [ ] T036 [P] [US2] SPH e PBF (depende da 046 fase D): restituição e atrito do material em `sph_collision.wgsl`,
+      `simParams.ts` e `LCPFlow.ts` — conferido no código: só o do material, exponencial, na predição
+- [x] T035 [P] [US2] XPBD e FEM (depende da 046 fase D): a restituição e o atrito do material passam à resposta do
+      módulo de colisão da T025 (hoje o contato passa restituição 0) — o atrito (046, T061) e a restituição do
+      material, combinados com os do corpo dono do sólido; a restituição no próprio contato (a partícula que chega
+      acima de 0,5 m/s sai também a fração da velocidade normal, e a velocidade das posições leva o quique)
+- [x] T036 [P] [US2] SPH e PBF (depende da 046 fase D): restituição e atrito do material em `sph_collision.wgsl`,
       `sph_boundary.wgsl`, `pbf_collision.wgsl`, `pbf_boundary.wgsl`, por `contact_response.wgsl`; saem
-      `restitution` e `collision_radius` copiados do `ParticlePhysics` em `SPHFlow.ts` e `PBFFlow.ts`
+      `restitution` e `collision_radius` copiados do `ParticlePhysics` em `SPHFlow.ts` e `PBFFlow.ts` — a restituição do
+      material (a linha do corpo) combinada com a do corpo dono do sólido no contato comum; o raio de colisão é do
+      domínio (metade do espaçamento), não do material
 - [ ] T037 [P] [US2] MPM (depende da 046 fase D): restituição e atrito do material em `mpm_grid_update.wgsl` e
       `mpm_particle_collision.wgsl`
 - [ ] T038 [US3] O grampo de velocidade do XPBD (`MAX_SPEED` 30 m/s no módulo de velocidade) vira limite declarado

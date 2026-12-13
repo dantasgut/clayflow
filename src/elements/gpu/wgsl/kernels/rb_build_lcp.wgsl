@@ -9,9 +9,9 @@
 // Contador da lista compactada: [0] = contatos reservados na fase estreita. A cor de cada par vem da coloração
 // (`GraphColorRounds`). As massas efetivas são do solve, com os braços do momento (`rb_pair_mass`).
 
-// Restituição combinada do par (padrão Bullet/Box2D).
-fn rb_combine_restitution(a: f32, b: f32) -> f32 {
-    return max(a, b);
+// As regras de combinação do material do corpo (spec 045, R4), gravadas no registro (`_rb_pad.w`, `combineRules`).
+fn rb_rules(body: u32) -> vec2u {
+    return material_rules(u32(bodies[body]._rb_pad.w));
 }
 
 // Impulsos da identidade (formas `a` e `b`, feição) gravados pelo solver no passo anterior (partida a quente): no
@@ -70,7 +70,7 @@ fn rb_build_lcp(
     if (has_b) {
         let r_b = on_b - b.center;
         approach -= dot(contact_point_velocity(bodies[rb_j].vel.xyz, bodies[rb_j].omega.xyz, r_b), n);
-        restitution = rb_combine_restitution(restitution, bodies[rb_j].mat_props.x);
+        restitution = material_combine(rb_rules(rb_i).y, rb_rules(rb_j).y, restitution, bodies[rb_j].mat_props.x);
         anchor_b = quat_rotate_vec_inv(b.rot, r_b);
     }
     contacts[ci].rb_idx      = rb_i;
@@ -99,8 +99,10 @@ fn rb_build_lcp(
     var patch_b = center;
     if (has_b) {
         let p_b = center - b.center;
-        friction = combine_mu(friction, bodies[rb_j].mat_props.y);
-        static_friction = combine_mu(static_friction, bodies[rb_j]._rb_pad.z);
+        let rule_i = rb_rules(rb_i).x;
+        let rule_j = rb_rules(rb_j).x;
+        friction = material_combine(rule_i, rule_j, friction, bodies[rb_j].mat_props.y);
+        static_friction = material_combine(rule_i, rule_j, static_friction, bodies[rb_j]._rb_pad.z);
         rolling = max(rolling, bodies[rb_j]._rb_pad.y);
         patch_b = quat_rotate_vec_inv(b.rot, p_b);
     }

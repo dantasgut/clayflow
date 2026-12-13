@@ -2,7 +2,20 @@
 // `collider_set`. O solver de partículas ou de nós chama a resposta que cabe a ele (o empurrão para fora com a
 // restituição do corpo, a restrição do nó de grade, a pressão da fronteira dos fluidos) e o sólido que tem corpo
 // recebe o impulso oposto.
-// Requer: collider_set, collider_reaction.
+// Requer: collider_set, collider_reaction, material_combine.
+
+// A velocidade de aproximação abaixo da qual o contato não quica (m/s): a do solver de corpos rígidos
+// (`restitution_threshold`). Abaixo dela a restituição só faria tremer o que está pousado.
+const CONTACT_RESTITUTION_THRESHOLD: f32 = 0.5;
+
+// A restituição do par entre a partícula (`own`, com as regras `rules` do material dela, na forma gravada) e o sólido
+// do contato: a combinação com a do corpo dono do sólido, pela regra de maior código (spec 045, R4); a da partícula se o
+// sólido não tem corpo.
+fn contact_restitution_pair(owner: u32, own: f32, rules: u32) -> f32 {
+    if (owner == COLLIDER_NO_OWNER) { return own; }
+    let solid = material_rules(u32(collider_bodies[owner]._rb_pad.w));
+    return material_combine(material_rules(rules).y, solid.y, own, collider_bodies[owner].mat_props.x);
+}
 
 // ── A reação nos corpos donos (P7) ────────────────────────────────────────────────────────────────────────────────
 // Quem é empurrado por um collider de corpo rígido devolve o impulso ao corpo: a soma por corpo, em ponto fixo, no pool
@@ -56,6 +69,7 @@ fn contact_resolve_coupled(
     v: ptr<function, vec3f>,
     radius: f32,
     restitution: f32,
+    rules: u32,
     v_react: vec3f,
     passes: f32,
     inv_dt: f32,
@@ -68,7 +82,8 @@ fn contact_resolve_coupled(
     *p += push * hit.normal;
     let vb = collider_owner_velocity(c.owner, *p);
     let vn = dot(*v - vb, hit.normal);
-    if (vn < 0.0) { *v -= (1.0 + restitution) * vn * hit.normal; }
+    let e = contact_restitution_pair(c.owner, restitution, rules);
+    if (vn < 0.0) { *v -= (1.0 + e) * vn * hit.normal; }
     if (!collider_owner_moves(c.owner)) { return; }
     var approach = max(-dot(v_react - vb, hit.normal), 0.0) / passes;
     if (inv_dt > 0.0) { approach = min(approach, push * inv_dt); }
@@ -84,6 +99,7 @@ fn contact_push_out_coupled(
     v: ptr<function, vec3f>,
     radius: f32,
     restitution: f32,
+    rules: u32,
     v_react: vec3f,
     passes: f32,
     inv_dt: f32,
@@ -93,17 +109,23 @@ fn contact_push_out_coupled(
     var near = collision_near_begin(*p, 2.0 * radius);
     while (collision_near_next(&near)) {
         let c = collider_set_contact(near.shape, *p);
-        contact_resolve_coupled(c, p, v, radius + c.margin, restitution, v_react, passes, inv_dt, mass, share);
+        contact_resolve_coupled(c, p, v, radius + c.margin, restitution, rules, v_react, passes, inv_dt, mass, share);
     }
 }
 
-// O atrito do par entre a partícula (`own`: o estático e o dinâmico do material dela) e o sólido do contato: a média
-// geométrica com o do corpo dono do sólido (o estático em `_rb_pad.z`, o dinâmico em `mat_props.y`), ou o da partícula
-// se o sólido não tem corpo — a regra do solver de corpos rígidos (spec 045, R3).
-fn contact_friction_pair(owner: u32, own: vec2f) -> vec2f {
+// O atrito do par entre a partícula (`own`: o estático e o dinâmico do material dela, com as regras `rules`) e o
+// sólido do contato: a combinação com o do corpo dono do sólido (o estático em `_rb_pad.z`, o dinâmico em
+// `mat_props.y`) pela regra de maior código, ou o da partícula se o sólido não tem corpo — a regra do solver de corpos
+// rígidos (spec 045, R4).
+fn contact_friction_pair(owner: u32, own: vec2f, rules: u32) -> vec2f {
     if (owner == COLLIDER_NO_OWNER) { return own; }
-    let solid = vec2f(collider_bodies[owner]._rb_pad.z, collider_bodies[owner].mat_props.y);
-    return select(max(own, solid), sqrt(own * solid), (own > vec2f(0.0)) & (solid > vec2f(0.0)));
+    let solid = collider_bodies[owner];
+    let rule_a = material_rules(rules).x;
+    let rule_b = material_rules(u32(solid._rb_pad.w)).x;
+    return vec2f(
+        material_combine(rule_a, rule_b, own.x, solid._rb_pad.z),
+        material_combine(rule_a, rule_b, own.y, solid.mat_props.y),
+    );
 }
 
 // Empurra a partícula de um solver de posição para fora dos colliders perto dela, com a reação nos corpos donos (as
@@ -111,7 +133,9 @@ fn contact_friction_pair(owner: u32, own: vec2f) -> vec2f {
 // Physics for Real-Time Applications", 2014): o deslocamento tangencial da partícula no subpasso, relativo ao ponto do
 // sólido (desde `start`), é desfeito por inteiro quando cabe em μ estático · a penetração (prende); senão, reduzido de
 // μ dinâmico · a penetração (escorrega). O sólido que se move recebe a reação tangencial. `friction`: o estático e o
-// dinâmico do material da partícula.
+// dinâmico do material da partícula; `restitution` e `rules`, a restituição e as regras dele. A restituição (spec 045,
+// T035): a partícula que chega mais rápido que o limiar sai do sólido também a fração `e` da velocidade normal com que
+// chegou, no subpasso — a velocidade que a fase comum tira das posições leva o quique.
 fn contact_push_out_frictional(
     p: ptr<function, vec3f>,
     radius: f32,
@@ -120,6 +144,8 @@ fn contact_push_out_frictional(
     mass: f32,
     share: f32,
     friction: vec2f,
+    restitution: f32,
+    rules: u32,
 ) {
     var v = vec3f(0.0);
     let v_react = (*p - start) * inv_dt;
@@ -129,10 +155,16 @@ fn contact_push_out_frictional(
         let reach = radius + c.margin;
         if (c.hit.dist >= reach) { continue; }
         let push = reach - c.hit.dist;
-        contact_resolve_coupled(c, p, &v, reach, 0.0, v_react, 1.0, inv_dt, mass, share);
-        let mu = contact_friction_pair(c.owner, friction);
-        if (!(mu.y > 0.0 || mu.x > 0.0)) { continue; }
         let n = c.hit.normal;
+        let approach = -dot(v_react - collider_owner_velocity(c.owner, *p), n);
+        contact_resolve_coupled(c, p, &v, reach, 0.0, rules, v_react, 1.0, inv_dt, mass, share);
+        let e = contact_restitution_pair(c.owner, restitution, rules);
+        if (e > 0.0 && approach > CONTACT_RESTITUTION_THRESHOLD) {
+            *p += n * (e * approach / inv_dt);
+            if (collider_owner_moves(c.owner)) { contact_react(c.owner, *p, mass * e * approach * n, vec3f(0.0)); }
+        }
+        let mu = contact_friction_pair(c.owner, friction, rules);
+        if (!(mu.y > 0.0 || mu.x > 0.0)) { continue; }
         let rel = (*p - start) - collider_owner_velocity(c.owner, *p) / inv_dt;
         let tangential = rel - n * dot(rel, n);
         let len = length(tangential);

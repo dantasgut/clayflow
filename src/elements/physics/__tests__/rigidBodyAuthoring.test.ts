@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { RigidBody, invMassOf, packMatProps, inertiaInv, shapeVolume } from '../bodies/RigidBody';
-import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { combineRules, MechanicalMaterial } from '../material/MechanicalMaterial';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import {
     partMass,
@@ -87,7 +87,7 @@ describe('RigidBody authoring — equivalência domínio↔cru (T011 / FR-006)',
                 I_inv: inertiaInv(1, { shape: 'sphere', radius: 0.4 }),
                 mat_props: [0.45, 0.3, 0.1, 0.1],
                 // O atrito estático (sem um declarado, o dinâmico).
-                _rb_pad: [0, 0, 0.3, 0],
+                _rb_pad: [0, 0, 0.3, combineRules(undefined)],
             },
         });
         // Mesmo buffer empacotado ⇒ mesmo Resource (sem regressão de pool).
@@ -103,7 +103,7 @@ describe('RigidBody authoring — equivalência domínio↔cru (T011 / FR-006)',
             rollingFriction: 0.01,
         });
         expect(body.data.pos_pred).toEqual([1, -0.5, 2, 0]);
-        expect(body.data._rb_pad).toEqual([0, 0.01, 0.5, 0]);
+        expect(body.data._rb_pad).toEqual([0, 0.01, 0.5, combineRules(undefined)]);
         const sticky = new RigidBody({
             shape: 'sphere',
             radius: 0.25,
@@ -471,5 +471,19 @@ describe('RigidBody — a forma de malha (spec 046, T076)', () => {
         expect(
             () => new RigidBody({ shape: 'mesh', triangles: triangles.slice(0, 9), mass: 1 }),
         ).toThrow(/malha/);
+    });
+});
+
+describe('RigidBody — as regras de combinação do material (spec 045, R4)', () => {
+    it('sem material, as padrão; com material, as dele; o código + 1 de cada uma no registro', () => {
+        // geometric (1) + 1 = 2; max (3) + 1 = 4 → 2 + 8 × 4.
+        expect(combineRules(undefined)).toBe(2 + 8 * 4);
+        const ice = new MechanicalMaterial({
+            frictionCombine: 'min',
+            restitutionCombine: 'multiply',
+        });
+        expect(combineRules(ice)).toBe(3 + 8 * 5);
+        const body = new RigidBody({ shape: 'sphere', radius: 0.1, material: ice });
+        expect((body.data as { _rb_pad: number[] })._rb_pad[3]).toBe(3 + 8 * 5);
     });
 });

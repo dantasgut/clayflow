@@ -17,6 +17,7 @@ import {
     xpbd,
     hashAddress,
     colliderSet,
+    materialCombine,
 } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import rbClockSource from '../../gpu/wgsl/kernels/rb_clock.wgsl?raw';
@@ -382,6 +383,7 @@ export const rbBuildLcp = wgslModule({
         rigidInertia,
         lcp,
         lcpState,
+        materialCombine,
         xpbd,
         NONE.module,
         WORKGROUP_SIZE.module,

@@ -634,21 +634,52 @@ const CASES: readonly ReferenceCase[] = [
         tol: 2e-5,
     },
     {
-        name: 'xpbd e lcp (Δλ, massa generalizada, atrito)',
+        name: 'xpbd e lcp (Δλ, a mola do contato, o atrito no cone)',
         requires: [wgslLib.xpbd, wgslLib.lcp],
-        body: `return vec4f(xpbd_delta_lambda(a.x, a.y, a.z), rigid_generalized_mass(b.xyz, vec3f(0.0, 1.0, 0.0), 2.0, vec3f(1.0, 2.0, 3.0)),
-                coulomb_clamp(a.w, b.w, 0.5), combine_mu(a.x, a.y));`,
+        body: `let soft = lcp_softness(a.w * 10.0 + 1.0, 1.0, 1.0 / 480.0);
+                let fr = lcp_friction_step(b.xy, vec2f(1.0, 2.0), vec2f(0.0), a.y, 0.6, 0.4);
+                return vec4f(xpbd_delta_lambda(a.x, a.y, a.z), soft.x, fr.x, fr.y);`,
         input: (r) => [
             [r() * 2 - 1, 0.5 + r(), r() * 0.1, r() * 3],
             [r() - 0.5, r() - 0.5, r() - 0.5, r() * 4 - 2],
         ],
         cpu: (a, b) => {
-            const rxn = [-b[2], 0, b[0]]; // r × (0, 1, 0)
-            const mass = 2 + rxn[0]! ** 2 * 1 + rxn[1]! ** 2 * 2 + rxn[2]! ** 2 * 3;
-            const mu = a[0] > 0 && a[1] > 0 ? Math.sqrt(a[0] * a[1]) : Math.max(a[0], a[1]);
-            return [-a[0] / (a[1] + a[2]), mass, Math.min(a[3], 0.5 * Math.abs(b[3])), mu];
+            // A mola amortecida implícita (Catto, Soft Step): ω / (2ζ + h ω).
+            const omega = 2 * Math.PI * (a[3] * 10 + 1);
+            const h = 1 / 480;
+            const soft = omega / (2 + h * omega);
+            // O cone de Coulomb: prende dentro de μ estático · λₙ; senão escorrega com o dinâmico.
+            const raw = [-1 * b[0], -2 * b[1]];
+            const len = Math.hypot(raw[0]!, raw[1]!);
+            const load = Math.max(a[1], 0);
+            const k = len <= 0.6 * load ? 1 : (0.4 * load) / Math.max(len, 1e-10);
+            return [-a[0] / (a[1] + a[2]), soft, raw[0]! * k, raw[1]! * k];
         },
         tol: 2e-5,
+    },
+    {
+        name: 'combinação dos materiais do contato (spec 045, R4)',
+        requires: [wgslLib.materialCombine],
+        body: `let ra = u32(b.x);
+                let rb = u32(b.y);
+                return vec4f(material_combine(ra, rb, a.x, a.y), material_combine(1u, 0u, a.z, a.w),
+                    material_combine(3u, 2u, a.x, a.z), material_combine(4u, 4u, a.y, a.w));`,
+        input: (r) => [
+            [r(), r() * 2, r(), r() * 1.5],
+            [Math.floor(r() * 5), Math.floor(r() * 5), 0, 0],
+        ],
+        cpu: (a, b) => {
+            // `combineMaterial` (spec 045): 0 média, 1 geométrica, 2 menor, 3 maior, 4 produto; vale o maior código.
+            const combine = (rule: number, x: number, y: number): number =>
+                [(x + y) / 2, Math.sqrt(x * y), Math.min(x, y), Math.max(x, y), x * y][rule]!;
+            return [
+                combine(Math.max(b[0], b[1]), a[0], a[1]),
+                combine(1, a[2], a[3]),
+                combine(3, a[0], a[2]),
+                combine(4, a[1], a[3]),
+            ];
+        },
+        tol: 2e-6,
     },
 ];
 
@@ -1077,16 +1108,14 @@ function probeProgram(schema: StructSchema): { wgsl: string; probes: Probe[] } {
  * têm layout a conferir: o WGSL não aceita struct vazio.
  */
 const SCHEMAS: readonly StructSchema[] = [
-    ...Object.values(Bodies).filter(
-        (s): s is StructSchema => typeof s === 'object' && 'wgslName' in s,
-    ),
+    ...Object.values(Bodies).filter((s): s is StructSchema => s instanceof StructSchema),
     PlaneCollider.schema,
     BoxCollider.schema,
     SphereCollider.schema,
     CollisionSceneSchema,
     DistanceConstraint.schema,
     ...Object.values(Params).filter((s): s is StructSchema => s instanceof StructSchema),
-    ...Object.values(State),
+    ...Object.values(State).filter((s): s is StructSchema => s instanceof StructSchema),
     NsSimParamsSchema,
     ...Object.values(ComputeSchemas).filter((s): s is StructSchema => s instanceof StructSchema),
     TransformParamsSchema,
