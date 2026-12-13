@@ -33,6 +33,7 @@ import {
     type RigidBodyState,
 } from '../elements/physics/reference/energy';
 import { mulberry32 } from './support/random';
+import { BodyEnergySchema } from '../elements/physics/energy/schemas';
 
 const U = 2 ** -24;
 const ENERGY_TOL = 48 * U;
@@ -43,7 +44,10 @@ const DT = 1 / 60;
 const SUBSTEPS = 8;
 /** f32 por corpo no pool do LCP (pelo schema: a spec 044 acrescentou o bloco). */
 const BODY_F32 = LCPSchema.stride / 4;
-const ENERGY_F32 = 4;
+/** A fatia da série de um corpo, em f32, e os campos dela (os comuns a todo corpo; spec 045, T045). */
+const ENERGY_F32 = BodyEnergySchema.stride / 4;
+const E_POWER = BodyEnergySchema.offsetOf('power') / 4;
+const E_WINDOW = BodyEnergySchema.offsetOf('window') / 4;
 
 const failures: string[] = [];
 
@@ -190,9 +194,9 @@ async function caseDamping(): Promise<void> {
     await app.whenReady();
     app.step(DT);
     const first = (await readBoth(app)).energy;
-    log(`damping: passo 1 — potência ${first[2]}, janela ${first[3]}`);
+    log(`damping: passo 1 — potência ${first[E_POWER]}, janela ${first[E_WINDOW]}`);
     check(
-        first[2] === 0 && first[3] === 0,
+        first[E_POWER] === 0 && first[E_WINDOW] === 0,
         'damping: potência ou janela antes de a série ter as fatias',
     );
 
@@ -202,8 +206,8 @@ async function caseDamping(): Promise<void> {
     const f = Math.exp(-DAMPING * DT);
     const r1 = dampedEnergyRatio(DAMPING, DT, 1) - 1;
     const r7 = dampedEnergyRatio(DAMPING, DT, 7) - 1;
-    const m1 = (energy[2]! * DT) / e;
-    const m7 = energy[3]! / e;
+    const m1 = (energy[E_POWER]! * DT) / e;
+    const m7 = energy[E_WINDOW]! / e;
     // O arredondamento: a conta da energia (96 u) mais, por passo, a multiplicação da velocidade em cada subpasso
     // (2 u cada na energia, que vai com o quadrado).
     const tol1 = ((96 + 2 * SUBSTEPS) * U * (1 + r1)) / r1;
@@ -225,7 +229,7 @@ async function caseDamping(): Promise<void> {
     log(`damping: 3 quadros sem passo — série ${frames} → ${channel()} passos gravados`);
     check(channel() === frames, 'damping: o anel girou sem passo de física');
     check(
-        still[0] === energy[0] && still[2] === energy[2],
+        still[0] === energy[0] && still[E_POWER] === energy[E_POWER],
         'damping: a fatia mais recente mudou sem passo de física',
     );
     app.dispose();

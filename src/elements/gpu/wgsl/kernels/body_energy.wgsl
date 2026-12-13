@@ -32,5 +32,6 @@ fn body_energy_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
         let o = body_energy_oldest[i];
         window = o.kinetic + o.potential - e;
     }
-    body_energy[i] = BodyEnergy(kinetic, potential, power, window);
+    // Os campos comuns da série (spec 045, T045): sem elástica nem grampo no rígido.
+    body_energy[i] = BodyEnergy(kinetic, potential, 0.0, power, window, 0.0, 0.0, 0.0);
 }

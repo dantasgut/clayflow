@@ -250,9 +250,12 @@ um corpo dormindo sem custo de simulação.
       da série (a peça foi para a base dos corpos de partículas, a mesma do corpo mole); as fontes do SPH (Tait), do PBF
       (pressão zero: a incompressibilidade é restrição) e do fluido do MPM (V₀·K/2·(J − 1)²), com a tabela por corpo dos
       fluidos no estágio; caso `fluids` no `softEnergy`
-- [ ] T045 [US3] O formato da série igual para todos (cinética, potencial, elástica ou de pressão, dissipada) em
+- [x] T045 [US3] O formato da série igual para todos (cinética, potencial, elástica ou de pressão, dissipada) em
       `src/elements/physics/energy/schemas.ts`; `EnergyFlow.ts` (rígido) e `SoftEnergyFlow.ts` publicam no mesmo
-      formato pelo canal temporal; `EnergyMeter.ts` lê qualquer corpo do mesmo jeito
+      formato pelo canal temporal; `EnergyMeter.ts` lê qualquer corpo do mesmo jeito — os mesmos campos nas duas séries
+      (cinética, potencial, elástica ou de pressão, potência, janela, grampeadas; o rígido grava zero nos que não
+      tem); `resources.read(corpo, 'energy')` devolve os mesmos campos de qualquer corpo; o smoke `energy` lê pelos
+      campos
 - [ ] T046 [GPU] [US5] **Medida** (R6): tirar a faixa do corpo dormindo do disparo por compactação
       (`src/elements/gpu/compute/Compaction.ts`) contra testar a marca por partícula. Cena: metade dos corpos
       dormindo, em XPBD e em PBF. **Critério**: fica a de menor tempo de GPU por estágio, desde que a cena com todos

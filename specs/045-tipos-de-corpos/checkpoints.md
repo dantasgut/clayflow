@@ -383,3 +383,15 @@ partículas e no do rígido (o quarto componente do centro de massa); o cinemát
 **Regravado**: `trajectories` — a cena do FEM é queda livre sem chão, e no fim os nós passam de 30 m/s: o grampo já
 agia; desde a T038 a marca dele fica no quarto componente da velocidade, que a comparação lê (as posições e as
 velocidades são as mesmas).
+
+## 2026-12-13 — Fase D: a energia dos fluidos e o formato comum (T044, T045)
+
+**T044**: o fluido ganhou a série de energia — a faixa e os blocos foram para a base dos corpos de partículas (a mesma
+peça do corpo mole) — e o estágio da energia, as fontes do SPH (a energia de Tait, pela densidade da partícula), do PBF
+(pressão zero: a incompressibilidade é restrição, sem equação de estado) e do fluido do MPM (V₀·K/2·(J − 1)²), com a
+tabela por corpo dos fluidos. Caso `fluids` no `softEnergy`: os três contra a f64 do estado lido no mesmo quadro
+(iguais nos seis algarismos impressos). A ordem do quadro: a energia vem depois do campo dos fluidos, que escreve nos
+pools deles.
+
+**T045**: as duas séries (a do rígido e a dos corpos de partículas) com os mesmos campos; o rígido grava zero na
+elástica e nas grampeadas.
