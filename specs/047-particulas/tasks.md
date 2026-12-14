@@ -96,11 +96,12 @@ pontos) integradas no `develop`.
       a compactação entra se o tempo do estágio mais o da compactação for menor que o do disparo inteiro com 50% de
       ocupação; senão o disparo fica sobre a faixa. Registrar em `baseline.md`
       Feito: o caso `ocupacao` do `particleCost` (2²⁰ slots, 0 a 100 %); a compactação não atende o critério (ela lê a marca de cada slot, quase todo o custo do sistema vazio); o disparo fica sobre a faixa (`baseline.md`)
-- [ ] T015 [P] [US1] Testes de unidade: `src/elements/particles/__tests__/ParticleSystem.test.ts`,
+- [x] T015 [P] [US1] Testes de unidade: `src/elements/particles/__tests__/ParticleSystem.test.ts`,
       `ParticleSource.test.ts` (inclui os nomes aceitos), `ParticleLife.test.ts`, `ring.test.ts` (as duas políticas e
       os contadores contra a referência); `DiffuseParticles.test.ts`,
       `src/elements/physics/__tests__/defaultFlows.test.ts` e `src/presentation/flows/__tests__/cpuPerFrame.test.ts`
       ajustados
+      Feito: `ParticleSystem.test.ts`, `ParticleSource.test.ts` (com os nomes aceitos), `ParticleLife.test.ts`, `reference/__tests__/ring.test.ts`; `DiffuseParticles.test.ts` ajustado; a tabela da dívida da CPU por quadro acompanhou o `EmitterFlow` (7 → 6); o `defaultFlows.test.ts` passa sem mudança (o registro dos estágios não mudou)
 - [ ] T016 [GPU] [US1] Smokes `particles` e `fluidBehavior` com as mesmas referências; `fluidField` pelo caso da
       retirada (T011); regravar só com a diferença explicada e relatada
 - [ ] T017 Ponto de controle da fase A em `specs/047-particulas/checkpoints.md`; registro e envio
