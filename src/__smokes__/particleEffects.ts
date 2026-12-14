@@ -29,7 +29,9 @@
 //     atrás delas;
 //   - malha (T023): uma malha de dois triângulos no plano y = 0,5 — um de área 1 m² e outro de 0,25 m² (índices de 16
 //     bits) — com a velocidade de 1 m/s pela normal: toda partícula nasce na superfície (a 10⁻⁵ m), sobe a 1 m/s, e a
-//     fração das que nascem no triângulo pequeno é 0,2 ± 0,04.
+//     fração das que nascem no triângulo pequeno é 0,2 ± 0,04;
+//   - grude (T029): 10 partículas caem numa plataforma cinemática num sistema que gruda; a plataforma anda 0,5 m em x —
+//     as presas andam o mesmo (a 2 mm) e ficam na altura do topo dela.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -41,6 +43,7 @@ import {
     MechanicalMaterial,
     PARTICLE_LIFE_FLAG,
     PlaneCollider,
+    RigidBody,
     PointEmitterShape,
     SphereEmitterShape,
     ConeEmitterShape,
@@ -149,6 +152,69 @@ fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnPa
 }`;
 
 const cases: Record<string, () => Promise<void>> = {
+    async grude() {
+        const app = await createApp(9.81);
+        const platform = new RigidBody({
+            shape: 'box',
+            halfExtents: [1, 0.1, 1],
+            mass: 1,
+            motion: 'kinematic',
+            position: [0, 0, 0],
+        });
+        app.world.insert(platform);
+        const sys = new ParticleSystem({ capacity: 16, onHit: 'stick' });
+        app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: sys,
+                rate: 0,
+                lifetime: 30,
+                shape: new BoxEmitterShape([0, 0.6, 0], [0.5, 0, 0.5], [0, 0, 0]),
+                burst: { count: 10, at: 0.1 },
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 60; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const read = async () => ({
+            body: (await app.resources.read(sys, 'body')) as { pos: number[] },
+            life: (await app.resources.read(sys, 'life')) as { flags: number[] },
+        });
+        const before = await read();
+        for (let k = 1; k <= 60; k++) {
+            platform.moveTo([0.5 * (k / 60), 0, 0]);
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        for (let k = 0; k < 5; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const after = await read();
+        const plat = ((await app.resources.read(platform, 'body')) as { pos: number[] }).pos;
+        let n = 0;
+        let dx = 0;
+        let dy = 0;
+        for (let i = 0; i < sys.count; i++) {
+            if ((after.life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            n++;
+            dx = Math.max(
+                dx,
+                Math.abs(after.body.pos[4 * i]! - before.body.pos[4 * i]! - plat[0]!),
+            );
+            dy = Math.max(dy, Math.abs(after.body.pos[4 * i + 1]! - 0.1));
+        }
+        log(
+            `grude: ${n} presas; a plataforma andou ${plat[0]!.toFixed(4)} m, o erro do x das presas ${dx.toExponential(2)} m, a altura a ${dy.toExponential(2)} m do topo`,
+        );
+        check(n === 10, `grude: ${n} vivas`);
+        check(Math.abs(plat[0]! - 0.5) <= 1e-3, `grude: a plataforma em ${plat[0]}`);
+        check(dx <= 2e-3, `grude: as presas não seguiram a plataforma (${dx} m)`);
+        check(dy <= 5e-3, `grude: as presas fora do topo (${dy} m)`);
+        app.dispose();
+    },
     async malha() {
         const app = await createApp();
         // O triângulo grande (0,0)–(2,0)–(0,1) e o pequeno (3,0)–(4,0)–(3,0,5), no plano y = 0,5 com a normal +y.

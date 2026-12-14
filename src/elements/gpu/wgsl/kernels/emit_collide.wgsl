@@ -10,6 +10,9 @@
 // `effect_step`, `effect_particles`, `particle_rings`, `particle_events`.
 // O sistema com eventos (spec 047, T025) grava cada contato na metade do passo (a par ou a ímpar) do pool dos eventos
 // dele; sem espaço, conta o perdido. `emit_events_reset_main` zera, no começo do passo, a metade que ele vai escrever.
+// O sistema que gruda (spec 047, T029): a partícula que toca guarda o corpo dono do sólido e a posição no referencial
+// dele (`particle_stick`, na arena da GPU, com a semente da vida dela); a presa vai, a cada passo, à pose do corpo, com
+// a velocidade dele naquele ponto; no sólido sem corpo, fica onde tocou.
 
 /**
  * A casca da partícula no contato (m). A varredura contínua para a partícula a menos de um limiar da superfície (o maior
@@ -63,15 +66,43 @@ fn emit_collide_main(
     let same = all(q.block.xyz == collider_counts.anchor.xyz);
     let before = relative_point(q.block.xyz, q.pos.xyz, collider_counts.anchor.xyz, vec3f(0.0));
     var v = q.vel.xyz;
+    let sticks = particle_rings[ring].on_hit == PARTICLE_HIT_STICK;
+    if (sticks) {
+        let st = particle_stick[i];
+        if (st.stuck == 1u && st.seed == particle_life[i].seed) {
+            var at = st.local.xyz;
+            var vb = vec3f(0.0);
+            if (st.owner != COLLIDER_NO_OWNER) {
+                let pose = collider_pose(st.owner, vec3f(0.0), vec3i(0));
+                at = pose.pos + quat_rotate_vec(pose.rot, st.local.xyz);
+                vb = collider_owner_velocity(st.owner, at);
+            }
+            q.pos = vec4f(select(q.pos.xyz + (at - before), at, same), q.pos.w);
+            q.vel = vec4f(vb, q.vel.w);
+            effect_particles[i] = q;
+            return;
+        }
+    }
     // Colisão contínua desde o começo do passo (a atualização andou `v · dt`; a varredura comum, spec 046).
     var p = collision_sweep(before - v * dt, before, EMIT_SKIN);
     let reach = max(2.0 * EMIT_SKIN, 1.5 * length(v) * dt / f32(COLLISION_TRAJECTORY_BUDGET));
-    let touched = contact_push_out_material(
+    let touch = contact_push_out_material(
         &p, &v, reach, particle_rings[ring].restitution,
         vec2f(particle_rings[ring].static_friction, particle_rings[ring].dynamic_friction), particle_rings[ring].combine,
     );
     // No bloco da âncora, o ponto que a colisão devolveu; noutro, o ponto da partícula mais o que ela andou.
     let pos = select(q.pos.xyz + (p - before), p, same);
+    let touched = touch.touched;
+    if (touched && sticks) {
+        // Gruda: a posição no referencial do corpo (no do sólido sem corpo, a da âncora) e a velocidade dele.
+        var local = p;
+        if (touch.owner != COLLIDER_NO_OWNER) {
+            let pose = collider_pose(touch.owner, vec3f(0.0), vec3i(0));
+            local = quat_rotate_vec_inv(pose.rot, p - pose.pos);
+        }
+        particle_stick[i] = ParticleStick(vec4f(local, 0.0), touch.owner, particle_life[i].seed, 1u, 0u);
+        v = collider_owner_velocity(touch.owner, p);
+    }
     if (touched && (particle_rings[ring].flags & PARTICLE_RING_EVENTS) != 0u) {
         emit_event(ring, ParticleEvent(vec4f(pos, 1.0), vec4f(v, 0.0), q.block));
     }

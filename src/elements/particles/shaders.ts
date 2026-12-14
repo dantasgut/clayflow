@@ -41,7 +41,9 @@ import {
     ParticleEventSchema,
     ParticleRingSchema,
     ParticleSourceRecordSchema,
+    ParticleStickSchema,
 } from './EmitterSchemas';
+import { poolArenaWriter } from '../../scene/shaders/poolArena';
 
 /** As marcas da vida como constantes comuns da CPU e da GPU (`PARTICLE_ALIVE`, `PARTICLE_RETIRED`). */
 export const PARTICLE_ALIVE = sharedConstant('PARTICLE_ALIVE', PARTICLE_LIFE_FLAG.alive, 'u32');
@@ -72,6 +74,14 @@ export const PARTICLE_RING_EVENTS = sharedConstant(
     PARTICLE_RING_FLAG.events,
     'u32',
 );
+export const PARTICLE_HIT_STICK = sharedConstant('PARTICLE_HIT_STICK', PARTICLE_HIT.stick, 'u32');
+
+/** O grude das partículas (spec 047, T029): o pool `ParticleStick` lido e escrito pela arena da GPU. */
+const stickWriter = poolArenaWriter({
+    name: 'particle_stick',
+    pool: ParticleStickSchema.name,
+    schema: ParticleStickSchema,
+});
 export const PARTICLE_HIT_DIE = sharedConstant('PARTICLE_HIT_DIE', PARTICLE_HIT.die, 'u32');
 export const PARTICLE_RING_WAIT = sharedConstant(
     'PARTICLE_RING_WAIT',
@@ -439,7 +449,9 @@ export const emitCollide = wgslModule({
         PARTICLE_RING_COLLIDES.module,
         PARTICLE_RING_EVENTS.module,
         PARTICLE_HIT_DIE.module,
+        PARTICLE_HIT_STICK.module,
         R.events,
+        stickWriter,
     ],
     structs: [EffectStepSchema, EffectParticleSchema, ParticleRingSchema, ParticleEventSchema],
 });

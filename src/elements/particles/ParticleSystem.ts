@@ -12,6 +12,7 @@ import {
     EffectParticleSchema,
     PARTICLE_HIT,
     ParticleEventSchema,
+    ParticleStickSchema,
     PARTICLE_RING_FLAG,
     PARTICLE_RING_POLICY,
     ParticleRingSchema,
@@ -53,7 +54,7 @@ export interface ParticleSystemOptions {
      * combinação com o material do corpo do sólido. Sem ele, a restituição 0,3 e sem atrito.
      */
     readonly material?: MechanicalMaterial;
-    /** O que a partícula faz ao tocar um collider: quicar (padrão) ou morrer. */
+    /** O que a partícula faz ao tocar um collider: quicar (padrão), morrer ou grudar (e seguir o corpo do sólido). */
     readonly onHit?: ParticleHit;
     /**
      * Os eventos de colisão (spec 047, T025): cada contato vira um pedido (onde tocou e a velocidade depois), que as
@@ -197,6 +198,19 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
                           storage: 'pool' as const,
                           upload: 'never' as const,
                           count: 2 * this.eventCapacity,
+                      },
+                  ]),
+            // O grude (spec 047, T029): o corpo e a posição no referencial dele, de quem se prendeu.
+            ...(this.onHit !== 'stick'
+                ? []
+                : [
+                      {
+                          id: 'stick',
+                          role: 'storage-rw' as const,
+                          schema: ParticleStickSchema,
+                          storage: 'pool' as const,
+                          upload: 'never' as const,
+                          count: this.count,
                       },
                   ]),
             {

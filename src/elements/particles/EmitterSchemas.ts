@@ -169,7 +169,21 @@ export const ParticleEventSchema = new StructSchema('ParticleEvent', {
 });
 
 /** O que a partícula de um sistema faz ao tocar um collider (`ParticleRing.on_hit`; spec 047, T028). */
-export const PARTICLE_HIT = Object.freeze({ bounce: 0, die: 1 } as const);
+export const PARTICLE_HIT = Object.freeze({ bounce: 0, die: 1, stick: 2 } as const);
+
+/**
+ * O grude de uma partícula (spec 047, T029), num pool paralelo no slot dela (na arena da GPU): o corpo dono do sólido em
+ * que ela se prendeu (`COLLIDER_NO_OWNER`: o sólido sem corpo), a posição dela no referencial do corpo (no do sólido sem
+ * corpo, a da âncora das colisões), e a semente da vida de quem se prendeu — a partícula que nascer depois no mesmo
+ * slot tem outra semente e não herda o grude.
+ */
+export const ParticleStickSchema = new StructSchema('ParticleStick', {
+    local: FieldType.vec4f,
+    owner: FieldType.u32,
+    seed: FieldType.u32,
+    stuck: FieldType.u32,
+    _pad: FieldType.u32,
+});
 
 /** As marcas do sistema (`ParticleRing.flags`): as partículas colidem com os colliders da cena. */
 export const PARTICLE_RING_FLAG = Object.freeze({ collides: 1, events: 2 } as const);
