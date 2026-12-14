@@ -57,6 +57,14 @@ export const EffectStepSchema = new StructSchema(
         /** O slot do registro da `UpdateFunction` do sistema no pool da forma dela (0 sem ela). */
         record_slot: FieldType.u32,
         gravity: FieldType.vec3f,
+        /** O anel do sistema (a passagem que ele recebe avança a cabeça dele; spec 047, T021). */
+        ring: FieldType.u32,
+        /** A região do sistema (spec 047, T021): o bloco e os cantos locais a ele; `region_min.w` 1 quando há região. */
+        region_block: FieldType.vec4i,
+        region_min: FieldType.vec4f,
+        region_max: FieldType.vec4f,
+        /** O anel do sistema que recebe a partícula que sai da região (`NONE`: ela morre). */
+        exit_ring: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
@@ -96,6 +104,10 @@ export const ParticleRingSchema = new StructSchema('ParticleRing', {
     unborn: FieldType.atomicU32,
     /** `PARTICLE_RING_FLAG`. */
     flags: FieldType.u32,
+    /** As partículas que outro sistema passou a este no passo (spec 047, T021): somadas à cabeça depois dos passos. */
+    handoff: FieldType.atomicU32,
+    /** As partículas recebidas de outro sistema (mod 2³²). */
+    received: FieldType.u32,
 });
 
 /** As marcas do sistema (`ParticleRing.flags`): as partículas colidem com os colliders da cena. */

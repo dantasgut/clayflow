@@ -242,6 +242,10 @@ export function emitUpdateFor(layout: ParticleAttributeLayout): WgslModule {
                 effectLife,
                 layout.io,
                 updateFnReady,
+                R.rings,
+                NONE.module,
+                PARTICLE_ALIVE.module,
+                PARTICLE_RING_WAIT.module,
             ],
             structs: [
                 EffectStepSchema,

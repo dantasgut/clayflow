@@ -8,7 +8,11 @@
 //     tamanho 0,5, a carga e o turno (o índice da partícula); a `particle_update` faz o tamanho crescer com a idade
 //     (0,5 + idade) e mata as de turno ímpar depois de 1 s; um campo de força do autor empurra em +x pela carga
 //     (`body.charge`): a cor é a da fonte, o tamanho segue a idade a 10⁻⁵, nenhuma de turno ímpar com mais de 1 s vive,
-//     e a velocidade em x é a carga × o tempo de vida.
+//     e a velocidade em x é a carga × o tempo de vida;
+//   - regiao (T021): partículas a 1 m/s em +x num sistema com a região x < 0,5 m, que passa quem sai a um segundo
+//     sistema, e num terceiro que só mata: nenhuma do primeiro e do terceiro fora da região; as do segundo do outro lado,
+//     com a vida que restava (a duração delas é a vida da fonte menos o tempo até a borda, a um passo) e a contagem das
+//     recebidas igual à das que saíram do primeiro.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -18,6 +22,7 @@ import {
     EmitFunction,
     FieldFunction,
     PARTICLE_LIFE_FLAG,
+    PointEmitterShape,
     ParticleSource,
     ParticleSystem,
     PointSpriteMaterial,
@@ -118,6 +123,86 @@ fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnPa
 }`;
 
 const cases: Record<string, () => Promise<void>> = {
+    async regiao() {
+        const app = await createApp();
+        const life = 3;
+        const out = new ParticleSystem({ capacity: 512, collision: false });
+        const inside = new ParticleSystem({
+            capacity: 512,
+            collision: false,
+            region: { min: [-1, -1, -1], max: [0.5, 1, 1], onExit: out },
+        });
+        const dies = new ParticleSystem({
+            capacity: 512,
+            collision: false,
+            region: { min: [-1, -1, -1], max: [0.5, 1, 1] },
+        });
+        for (const s of [out, inside, dies]) {
+            app.world.insert(s.add(new PointSpriteMaterial()).add(new Transform()));
+        }
+        for (const s of [inside, dies])
+            app.world.insert(
+                new ParticleSource({
+                    target: s,
+                    rate: 1 / DT,
+                    lifetime: life,
+                    shape: new PointEmitterShape([0, 0, 0], [1, 0, 0]),
+                }).add(new Transform()),
+            );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 120; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const read = async (s: ParticleSystem) => ({
+            body: (await app.resources.read(s, 'body')) as { pos: number[] },
+            life: (await app.resources.read(s, 'life')) as {
+                age: number[];
+                duration: number[];
+                flags: number[];
+            },
+            ring: (await app.resources.read(s, 'ring')) as Record<string, number[]>,
+        });
+        const a = await read(inside);
+        const b = await read(out);
+        const c = await read(dies);
+        const alive = (r: Awaited<ReturnType<typeof read>>, i: number) =>
+            (r.life.flags[i]! & PARTICLE_LIFE_FLAG.alive) !== 0;
+        let outsideA = 0;
+        let outsideC = 0;
+        let insideB = 0;
+        let nA = 0;
+        let nB = 0;
+        let nC = 0;
+        let lifeErr = 0;
+        for (let i = 0; i < 512; i++) {
+            if (alive(a, i)) {
+                nA++;
+                if (a.body.pos[4 * i]! > 0.5) outsideA++;
+            }
+            if (alive(c, i)) {
+                nC++;
+                if (c.body.pos[4 * i]! > 0.5) outsideC++;
+            }
+            if (alive(b, i)) {
+                nB++;
+                if (b.body.pos[4 * i]! <= 0.5) insideB++;
+                // A vida que restava: a da fonte menos o tempo até passar da borda (0,5 s a 1 m/s), a um passo.
+                lifeErr = Math.max(lifeErr, Math.abs(b.life.duration[i]! - (life - 0.5)));
+            }
+        }
+        const received = b.ring.received![0]!;
+        log(
+            `regiao: ${nA} vivas dentro, ${nB} passadas (${received} recebidas), ${nC} no sistema que só mata; fora da região ${outsideA}/${outsideC}, dentro no segundo ${insideB}; erro da vida que restava ${lifeErr.toFixed(4)} s`,
+        );
+        check(nA > 20 && nB > 20 && nC > 20, `regiao: vivas ${nA}/${nB}/${nC}`);
+        check(outsideA === 0 && outsideC === 0, `regiao: ${outsideA + outsideC} fora da região`);
+        check(insideB === 0, `regiao: ${insideB} passadas ainda dentro da região`);
+        check(received === nB, `regiao: ${received} recebidas, ${nB} vivas no segundo`);
+        check(nC === nA, `regiao: o que só mata tem ${nC} vivas, o que passa ${nA}`);
+        check(lifeErr <= 1.5 * DT, `regiao: a vida que restava erra ${lifeErr} s`);
+        app.dispose();
+    },
     async atributos() {
         const app = await createApp();
         const charge = 0.25;

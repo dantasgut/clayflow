@@ -2,6 +2,8 @@ import { SurfaceCollider } from '../physics/colliders/SurfaceCollider';
 import { use, type FrameAccess } from '../../scene/flows/frameAccess';
 import { NONE, WORKGROUP_SIZE as ENGINE_WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import { Transform } from '../scene/Transform';
+import { BLOCK_SIZE } from '../../scene/descriptors/blockPosition';
+import type { World } from '../../scene/world/World';
 import type { Frame } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
@@ -136,6 +138,8 @@ interface SystemState {
     range: { readonly first: number; readonly count: number } | undefined;
     /** Os deslocamentos da região de cada passo nos parâmetros das partículas (escritos com eles). */
     offsets: { readonly draw: readonly number[] }[];
+    /** O pipeline que soma à cabeça do anel as partículas que outro sistema passou a este (só nos que recebem). */
+    handoff: string | undefined;
 }
 
 /** Um passe de um passo: o pipeline, as regiões dos passos, as invocações (0: um grupo só) e se é a colisão. */
@@ -172,6 +176,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
 
     private readonly work: WorkContext;
     private readonly resources: ResourceDirectory;
+    /** O mundo: a entidade do sistema que recebe quem sai da região de outro. */
+    private readonly world: World;
     /** As fontes, na ordem em que entraram (a ordem dos passes de criação de cada passo). */
     private readonly states = new Map<EntityId, SourceState>();
     /** Os parâmetros por passo das fontes: a região `fonte × passos + passo`. */
@@ -225,6 +231,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             work: slot.work(() => work),
         };
         this.resources = ctx.resources;
+        this.world = ctx.world;
         this.params = new PerStepUniforms(this.work, {
             id: 'emitter_params',
             schema: EmitterParamsSchema,
@@ -352,6 +359,16 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 collide: false,
             });
         }
+        for (const sys of this.systems.values()) {
+            if (sys.handoff === undefined) continue;
+            plan.push({
+                label: 'EmitterFlow.handoff',
+                pipeline: sys.handoff,
+                offsets: sys.offsets,
+                invocations: 0,
+                collide: false,
+            });
+        }
         plan.push({
             label: 'EmitterFlow.collide',
             pipeline: COLLIDE,
@@ -458,6 +475,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     layout: system.attributes,
                     range: undefined,
                     offsets: [],
+                    handoff: undefined,
                 });
             const fn = updates.entry(id)?.get(UpdateFunction);
             const host = emitUpdateFor(system.attributes);
@@ -480,6 +498,29 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         ...(fn === undefined ? {} : { verify: true, extensions: [fn] }),
                     }).ready,
             );
+        }
+        // Os que recebem quem sai da região de outro: o passe que soma a passagem à cabeça do anel deles (spec 047, T021).
+        const targets = new Set<EntityId>();
+        for (const entry of systems.entries) {
+            const exit = entry.get(ParticleSystem).region?.onExit;
+            const target = exit === undefined ? undefined : this.world.entityIdOfResource(exit);
+            if (target !== undefined) targets.add(target);
+        }
+        for (const [id, sys] of this.systems) {
+            const wanted = present.has(id) && targets.has(id);
+            if (wanted && sys.handoff === undefined) {
+                sys.handoff = `emit_handoff:${id}:${sys.layout.hash}`;
+                ctx.bind(at(sys.handoff, [[R.step, step]]));
+                ctx.prepare({
+                    id: sys.handoff,
+                    role: 'compute',
+                    shader: emitUpdateFor(sys.layout),
+                    entryPoints: ['emit_handoff_main'],
+                });
+            } else if (!wanted && sys.handoff !== undefined) {
+                ctx.release(sys.handoff);
+                sys.handoff = undefined;
+            }
         }
         for (const id of [...this.systems.keys()]) if (!present.has(id)) this.systems.delete(id);
         this.updatePipelines.retain(ctx, present);
@@ -542,6 +583,54 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     }
 
     /**
+     * A região do sistema `id` nos parâmetros do passo dele (spec 047, T021): o anel dele, o bloco do centro e os
+     * cantos locais a ele (em f64 antes de ir a f32), e o anel de quem recebe quem sai (`NONE`: morre). Sem o anel do
+     * sistema ou do que recebe ainda no pool, os parâmetros voltam a ser escritos no quadro seguinte.
+     */
+    private regionOf(
+        id: EntityId,
+        system: ParticleSystem | undefined,
+    ): {
+        ring: number;
+        region_block: number[];
+        region_min: number[];
+        region_max: number[];
+        exit_ring: number;
+    } {
+        const ring = this.resources.poolSlotOf(ParticleRingSchema.name, id);
+        if (ring === undefined) this.stepsDirty = true;
+        const region = system?.region;
+        if (region === undefined)
+            return {
+                ring: ring ?? 0,
+                region_block: [0, 0, 0, 0],
+                region_min: [0, 0, 0, 0],
+                region_max: [0, 0, 0, 0],
+                exit_ring: NONE.value,
+            };
+        // O bloco do centro da região: os cantos ficam pequenos (exatos) perto dele.
+        const block = region.min.map((v, k) => Math.round((v + region.max[k]!) / 2 / BLOCK_SIZE));
+        const local = (p: readonly number[]) => p.map((v, k) => v - block[k]! * BLOCK_SIZE);
+        let exit: number = NONE.value;
+        if (region.onExit !== undefined) {
+            const target = this.world.entityIdOfResource(region.onExit);
+            const slot =
+                target === undefined
+                    ? undefined
+                    : this.resources.poolSlotOf(ParticleRingSchema.name, target);
+            if (slot === undefined) this.stepsDirty = true;
+            else exit = slot;
+        }
+        return {
+            ring: ring ?? 0,
+            region_block: [...block, 0],
+            region_min: [...local(region.min), 1],
+            region_max: [...local(region.max), 0],
+            exit_ring: exit,
+        };
+    }
+
+    /**
      * Quando um evento marca: a base de cada fonte no passo global de agora e os parâmetros de todos os passos que um
      * quadro pode ter (o teto de passos do relógio), e os das partículas. A contagem das partículas de cada passo e o
      * tempo saem do relógio da cena no kernel; cada região leva só o passo dela.
@@ -550,7 +639,15 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         if (!this.stepsDirty) return;
         this.stepsDirty = false;
         this.planDirty = true;
-        const { emitters, functions, gravity, time, particles, updates } = ctx.bound.slots;
+        const {
+            emitters,
+            functions,
+            gravity,
+            time,
+            particles,
+            updates,
+            systems: systems_,
+        } = ctx.bound.slots;
         const clock = time.resource as Time;
         const stepDt = clock.stepDt;
         const limit = Math.max(1, clock.stepLimit);
@@ -565,9 +662,10 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         const regions = (1 + systems.length) * limit;
         if (this.steps.reserve(regions)) {
             const step = this.steps.source();
-            const passes = systems.flatMap((sys) =>
-                this.updatePipelines.bindable(sys.id).map((v) => v.id),
-            );
+            const passes = systems.flatMap((sys) => [
+                ...this.updatePipelines.bindable(sys.id).map((v) => v.id),
+                ...(sys.handoff === undefined ? [] : [sys.handoff]),
+            ]);
             for (const pid of [...passes, COLLIDE]) ctx.bind(at(pid, [[R.step, step]]));
         }
         const gravityOf: [number, number, number] = [g[0] ?? 0, g[1] ?? -9.81, g[2] ?? 0];
@@ -578,6 +676,11 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 first: 0,
                 record_slot: 0,
                 gravity: gravityOf,
+                ring: 0,
+                region_block: [0, 0, 0, 0],
+                region_min: [0, 0, 0, 0],
+                region_max: [0, 0, 0, 0],
+                exit_ring: NONE.value,
             });
         systems.forEach((sys, n) => {
             sys.range = this.resources.poolRangeOf(EffectParticleSchema.name, sys.id);
@@ -586,6 +689,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             const fn = updates.entry(sys.id)?.get(UpdateFunction);
             const record =
                 fn === undefined ? undefined : this.resources.poolSlotOf(fn.record.name, sys.id);
+            const region = this.regionOf(sys.id, systems_.entry(sys.id)?.get(ParticleSystem));
             for (let k = 0; k < limit; k++)
                 this.steps.write((1 + n) * limit + k, {
                     step: k,
@@ -593,6 +697,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     first: sys.range?.first ?? 0,
                     record_slot: record ?? 0,
                     gravity: gravityOf,
+                    ...region,
                 });
             sys.offsets = Array.from({ length: limit }, (_, k) => ({
                 draw: [this.steps.offset((1 + n) * limit + k)],

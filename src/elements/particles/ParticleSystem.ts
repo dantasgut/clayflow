@@ -35,6 +35,18 @@ export interface ParticleSystemOptions {
      * fonte dá, a carga é a que os campos de força recebem.
      */
     readonly attributes?: ParticleAttributesDeclaration;
+    /**
+     * A região do sistema (spec 047, T021), em metros no mundo: a partícula que sai dela morre — ou passa ao sistema
+     * `onExit` (o mesmo layout de atributos: eles vão junto), com a vida que lhe restava, pela política do anel dele.
+     */
+    readonly region?: ParticleRegion;
+}
+
+/** A região de um sistema de partículas: a caixa no mundo e o sistema que recebe quem sai. */
+export interface ParticleRegion {
+    readonly min: readonly [number, number, number];
+    readonly max: readonly [number, number, number];
+    readonly onExit?: ParticleSystem;
 }
 
 /** Dado de um `ParticleSystem`: as partículas (zeradas: o sistema nasce vazio) e o anel. */
@@ -58,6 +70,8 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
     readonly collision: boolean;
     /** O layout dos atributos do autor (sem atributos: o layout vazio, sem pool). */
     readonly attributes: ParticleAttributeLayout;
+    /** A região do sistema, ou `undefined` (sem região). */
+    readonly region: ParticleRegion | undefined;
 
     /**
      * `schema`: o esquema das partículas (o pool); padrão, as partículas de efeito. Um estágio com dinâmica própria usa o
@@ -71,6 +85,16 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
         this.policy = policy;
         this.collision = options.collision ?? true;
         this.attributes = particleAttributes(options.attributes);
+        const region = options.region;
+        if (region !== undefined) {
+            if (![0, 1, 2].every((k) => region.max[k]! > region.min[k]!))
+                throw new RangeError('ParticleSystem: a região precisa de max > min em cada eixo.');
+            if (region.onExit !== undefined && region.onExit.attributes !== this.attributes)
+                throw new RangeError(
+                    'ParticleSystem: o sistema que recebe quem sai da região precisa do mesmo layout de atributos.',
+                );
+        }
+        this.region = region;
         const { body } = this.bodyData({});
         this.data = {
             body,
@@ -83,6 +107,8 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
                 replaced: [0],
                 unborn: [0],
                 flags: [this.collision ? PARTICLE_RING_FLAG.collides : 0],
+                handoff: [0],
+                received: [0],
             },
         };
     }

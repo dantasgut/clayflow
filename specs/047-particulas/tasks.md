@@ -134,9 +134,10 @@ grude.
       (`emit_point_types.wgsl`, `emit_spawn.wgsl`, `field_point_types.wgsl`); a cor devolvida pelo `emit` passa a ser
       gravada no atributo de cor
       Feito: a função `emit` escreve os atributos em `emitted_attributes` (zerados antes de cada partícula; o `EmittedParticle` ficou como era, para não quebrar as funções existentes) e a cor dela vai ao atributo `color`; os campos de força recebem a carga (`FieldBody.charge`, que era um campo vago). O caso `atributos` do `particleEffects` confere os três
-- [ ] T021 [US2] A morte por idade, por sair de uma região e por condição do autor, pelas marcas de `ParticleLife` e
+- [x] T021 [US2] A morte por idade, por sair de uma região e por condição do autor, pelas marcas de `ParticleLife` e
       pelo `ParticleChange` (`emit_update.wgsl`); a partícula que sai do domínio de um fluido é retirada ou passa a
       outro sistema, declarado em `ParticleSystem`
+      Feito: a morte por idade (a duração), por condição do autor (`ParticleChange.kill`) e por sair da região do sistema (`ParticleSystem({ region })`, nos parâmetros do passo, em duas partes); quem sai passa ao sistema `onExit` (o mesmo layout de atributos) com a vida que restava, pelo anel e pela política dele (`handoff` atômico, somado à cabeça por `emit_handoff_main`; `received` conta). O caso `regiao` do `particleEffects` confere. A partícula do fluido que sai do domínio segue retirada (a película a devolve); passá-la a um sistema de efeito é a fonte que lê o pool de origem (T024)
 - [ ] T022 [P] [US2] `BoxEmitterShape` em `src/elements/particles/shapes/BoxEmitterShape.ts`, no molde de
       `EmitterShape.ts`
 - [ ] T023 [P] [US2] `MeshEmitterShape` em `src/elements/particles/shapes/MeshEmitterShape.ts`: triângulo sorteado por
