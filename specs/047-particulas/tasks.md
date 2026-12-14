@@ -47,10 +47,10 @@ pontos) integradas no `develop`.
       `src/elements/particles/ParticleLife.ts`, como pool paralelo no slot da partícula, no molde de
       `src/elements/physics/bodies/schemas/fluidWork.ts`
       Feito: `ParticleLife.ts` (o esquema por pool, as marcas viva e retirada, o dado da criação, o descritor); o `FluidBody` declara a vida no slot das partículas
-- [ ] T004 [US1] O teste de vida compõe a marca da faixa (CPU) com a marca da GPU em
+- [x] T004 [US1] O teste de vida compõe a marca da faixa (CPU) com a marca da GPU em
       `src/elements/gpu/compute/wgsl/pool_live.wgsl` (registro em `src/elements/gpu/compute/shaders.ts`); os programas
       que já chamam `pool_live` em `src/elements/gpu/wgsl/kernels/` recebem o pool de vida pelo slot
-      Em andamento: o teste de vida comum (`particle_life.wgsl`, instanciado por pool em `particles/shaders.ts`; as marcas como constantes comuns) nos programas do SPH e do PBF, pelo slot `life`; a colisão retira pela marca e devolve à vida a gota que a película traz de volta. `fluidBehavior`, `particles` e `wetting` idênticos ou passando. Falta o MPM (fluido e sólido, o mesmo programa) e os leitores do campo, do contato e das secundárias. Os corpos moles do XPBD/FEM e os rígidos ficam fora (não são sistemas de partículas: decisão de 2026-12-13)
+      Feito: o teste de vida comum (`particle_life.wgsl`, instanciado por pool em `particles/shaders.ts`; as marcas como constantes comuns) nos programas do SPH, do PBF e do MPM (fluido e sólido: o mesmo programa; o `SoftBody` do MPM declara a vida), pelo slot `life`; a colisão retira pela marca e devolve à vida a gota que a película traz de volta. `fluidBehavior`, `particles`, `wetting` e `mechanics` (areia, neve) idênticos ou passando. Fora: a consulta espacial (raios e personagens), a marca do sono (todos os corpos; a retirada está parada) e os corpos do XPBD, do FEM e rígidos (não são sistemas de partículas). O contato entre partículas e o campo dos fluidos leem a retirada pela posição estacionada: passam à marca na T011
 - [ ] T005 [US1] `ParticleSystem` em `src/elements/particles/ParticleSystem.ts`: um Resource que declara capacidade,
       política do anel (`whenFull: 'oldest' | 'wait'`), colisão e desenho, e reserva a faixa como
       `src/elements/physics/bodies/ParticleBody.ts` faz. O estado do anel (cabeça, emitidas, não nascidas) fica no
