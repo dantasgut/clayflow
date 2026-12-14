@@ -3,7 +3,8 @@
 // (pronta: a forma da fonte). O anel cheio nunca sobrescreve em silêncio: com a política `'oldest'` a viva do slot é
 // substituída e contada (`replaced`); com `'wait'` a nova não nasce e é contada (`unborn`). Partícula com valor não
 // finito não nasce (o slot fica morto). A cabeça avança depois do passe (`emit_advance_main`), por quem leu a mesma.
-// Requer: structs EmitterParams, EffectParticle, ParticleRing, ParticleSourceRecord, ParticleLife; emit_point_types;
+// Requer: emit_store (o slot do anel e a gravação); structs EmitterParams, EffectParticle, ParticleRing,
+// ParticleSourceRecord, ParticleLife; emit_point_types;
 // emit_fn (ponto, com o carregador do registro da função: `emit_params.record_slot` no pool da forma dela); finite;
 // emit_clock; emit_frame; particle_io (os atributos do layout do sistema alvo); PARTICLE_ALIVE; recursos `emit_params`, `effect_particles`, `particle_life`, `particle_rings`,
 // `particle_sources`, `particle_events`; NONE.
@@ -39,15 +40,8 @@ fn emit_spawn_main(
     // Quantas nascem neste passo e o índice global delas: pelo relógio da cena (`emit_clock.wgsl`).
     if (k >= emit_count()) { return; }
     let ring = particle_sources[emit_params.source_slot].ring;
-    let capacity = particle_rings[ring].capacity;
-    let slot = particle_rings[ring].first + (particle_rings[ring].head + k) % capacity;
-    if ((particle_life[slot].flags & PARTICLE_ALIVE) != 0u) {
-        if (particle_rings[ring].policy == PARTICLE_RING_WAIT) {
-            atomicAdd(&particle_rings[ring].unborn, 1u);
-            return;
-        }
-        atomicAdd(&particle_rings[ring].replaced, 1u);
-    }
+    let slot = emit_ring_slot(ring, k);
+    if (slot == NONE) { return; }
     let event = emit_params.event_ring != NONE;
     // O índice global: o da fonte pelo relógio; nas de evento, o do anel do alvo (os pedidos chegam em ordem atômica).
     let i = select(emit_emitted(), particle_rings[ring].emitted, event) + k;
@@ -55,29 +49,22 @@ fn emit_spawn_main(
     // Os atributos que a função dá (spec 047, T020): zerados antes dela.
     emitted_attributes = ParticleAttributes();
     let p = emit_fn(i, emit_time(), emit_params.seed, data);
-    let ok = finite4(vec4f(p.position, p.life)) && finite4(vec4f(p.velocity, 0.0))
-        && finite4(p.color) && p.life > 0.0;
-    var q: EffectParticle;
     if (event) {
         // No ponto do impacto (no mundo), com a fração da velocidade de quem tocou mais a que a função deu.
         let origin = emit_params.event_ring;
         let capacity_e = particle_rings[origin].event_capacity;
         let ev = particle_events[particle_rings[origin].events_first + emit_events_half() * capacity_e
             + k / emit_params.per_event];
-        q.pos = vec4f(ev.pos.xyz + p.position, 1.0);
-        q.vel = vec4f(ev.vel.xyz * emit_params.event_inherit + p.velocity, 0.0);
-        q.block = vec4i(ev.block.xyz, i32(ring));
+        emit_store(
+            slot, ring, i, p, ev.pos.xyz + p.position, ev.vel.xyz * emit_params.event_inherit + p.velocity,
+            ev.block.xyz,
+        );
     } else {
         let f = emit_frame();
-        q.pos = vec4f((f.world * vec4f(p.position, 1.0)).xyz, 1.0);
-        q.vel = vec4f((f.world * vec4f(p.velocity, 0.0)).xyz, 0.0);
-        q.block = vec4i(f.block, i32(ring));
+        emit_store(
+            slot, ring, i, p, (f.world * vec4f(p.position, 1.0)).xyz, (f.world * vec4f(p.velocity, 0.0)).xyz, f.block,
+        );
     }
-    q.color = p.color;
-    effect_particles[slot] = q;
-    particle_life[slot] = ParticleLife(0.0, select(0.0, p.life, ok), i, select(0u, PARTICLE_ALIVE, ok));
-    // Os atributos do autor (spec 047, T018, T020): os que a função deu, com a cor dela.
-    particle_attributes_born(slot, p.color);
 }
 
 /** A cabeça do anel depois dos nascimentos do passo (uma invocação; a mesma contagem do passe de criação). */

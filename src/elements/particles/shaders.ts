@@ -21,6 +21,7 @@ import { wgslResource } from '../../scene/shaders/WgslResource';
 import { POINT_PARAMS, wgslPoint } from '../../scene/shaders/WgslPoint';
 import emitPointTypesSource from '../gpu/wgsl/kernels/emit_point_types.wgsl?raw';
 import emitFnReadySource from '../gpu/wgsl/kernels/emit_fn_ready.wgsl?raw';
+import emitStoreSource from '../gpu/wgsl/kernels/emit_store.wgsl?raw';
 import emitSpawnSource from '../gpu/wgsl/kernels/emit_spawn.wgsl?raw';
 import emitUpdateSource from '../gpu/wgsl/kernels/emit_update.wgsl?raw';
 import updateFnReadySource from '../gpu/wgsl/kernels/particle_update_fn_ready.wgsl?raw';
@@ -185,6 +186,37 @@ export const emitFrame = wgslModule({
 });
 
 /** Criação das partículas de um passo de uma fonte pela função `emit_fn`, no anel do sistema, e o avanço do anel. */
+const stores = new Map<string, WgslModule>();
+
+/** O miolo comum do nascer (o slot do anel e a gravação da partícula), pelo layout dos atributos (spec 047, T023). */
+export function emitStoreFor(layout: ParticleAttributeLayout): WgslModule {
+    let m = stores.get(layout.hash);
+    if (m === undefined) {
+        m = wgslModule({
+            name: `emit_store_${layout.hash}`,
+            source: emitStoreSource,
+            requires: [
+                emitPointTypes,
+                finite,
+                R.particles,
+                R.life,
+                R.rings,
+                NONE.module,
+                PARTICLE_ALIVE.module,
+                PARTICLE_RING_WAIT.module,
+                layout.io,
+            ],
+            structs: [
+                EffectParticleSchema,
+                ParticleRingSchema,
+                particleLifeSchema(EffectParticleSchema),
+            ],
+        });
+        stores.set(layout.hash, m);
+    }
+    return m;
+}
+
 const spawns = new Map<string, WgslModule>();
 
 /**
@@ -216,6 +248,7 @@ export function emitSpawnFor(layout: ParticleAttributeLayout): WgslModule {
                 PARTICLE_ALIVE.module,
                 PARTICLE_RING_WAIT.module,
                 layout.io,
+                emitStoreFor(layout),
                 // O subemissor (spec 047, T024): o teste de vida da origem e o sorteio da direção.
                 effectLife,
                 sampling,
