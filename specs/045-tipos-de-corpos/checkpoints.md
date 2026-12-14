@@ -331,10 +331,10 @@ cubo mole).
 
 **Quique** (`materials2`, solto de 1 m sobre um plano; referência com o amortecimento do material, `bounce.ts`):
 
-| Material | Esfera rígida | Cubo mole (XPBD) | Partícula | Referência |
-| -------- | ------------- | ---------------- | --------- | ---------- |
-| borracha (e = 0,8) | 61,1 cm | 62,8 cm | 62,9 cm | 62,3 cm |
-| aço (e = 0,5) | 23,9 cm | 24,5 cm | 24,8 cm | 24,4 cm |
+| Material           | Esfera rígida | Cubo mole (XPBD) | Partícula | Referência |
+| ------------------ | ------------- | ---------------- | --------- | ---------- |
+| borracha (e = 0,8) | 61,1 cm       | 62,8 cm          | 62,9 cm   | 62,3 cm    |
+| aço (e = 0,5)      | 23,9 cm       | 24,5 cm          | 24,8 cm   | 24,4 cm    |
 
 **Achado no caminho**: o caso `cubos` do `softSurface` (um cubo FEM de 32 kg caindo sobre outro) passava com 0,75 cm de
 folga contra o mínimo de 0,625, e caiu para −0,33 cm só porque o programa compilado mudou (com a restituição zero, o
@@ -413,3 +413,155 @@ contato (T096); (3) a gravidade tem objetos próprios (chega como recurso pronto
 envio do pool): o estágio escuta os dois.
 
 **Falta da fase D**: T047 (o fluido e o rígido na mesma marca), T049–T056.
+
+## 2026-12-13 — Fase D fechada (T049–T056)
+
+**T049, T050** (integradas no develop pelo #66; o conserto dos testes pelo #67): o corpo cinemático movido à mão e o
+estático fora de todas as fases; a remoção sem salto nos outros.
+
+**T051**: o XPBD acumula o multiplicador nas iterações do substep (Macklin et al. 2016) — antes, 4 iterações davam à
+mola ~1000× a rigidez declarada. Referências do pêndulo (período a 0,008 % do exato em 10 s) e do oscilador (a mola a
+0,036 % do passo implícito). O contato entre solvers ganhou lado, e a correção de posição deixou de virar velocidade (o
+pano pulava sob o fluido). O `coupling` fluid-cloth passou a medir energia, queda livre e cedência (no develop ele
+passava porque todo o fluido caía fora da janela conferida); o pano não declara permeabilidade (C21).
+
+**T051b**: os solvers de partículas avançam juntos, subpasso a subpasso, com o contato entre eles no começo de cada
+rodada (`src/scene/flows/Substeps.ts`; intercalados só onde nenhum estágio do meio escreve o que um membro posterior
+lê). O pano segura 97 % do fluido e, assentado, estica 1,117× contra 1,097× do mesmo pano com a mesma carga nos nós; o
+pico do impacto caiu de 4,00× para 1,38×. Custo: +0,14 ms por quadro na cena (0,84 % do quadro de 60 Hz).
+
+**T047 (o rígido), T052, T053**: o corpo rígido tem registro, `wake()`/`sleep()` e a fatia do canal `BodySleep`; a ilha
+do solver decide a cada passo (a trajetória não depende da taxa de quadros), com o limiar e o tempo dos corpos de
+partículas, e o estágio do sono copia o estado para o canal. A pilha de 10 caixas por 60 s: a energia da série sobe no
+máximo 0,0154 %, a de baixo entra 0,17 mm no chão. Um corpo de cada tipo dorme e acorda pela força e pela edição do
+material; com muitos corpos, o XPBD custa 55 a 80 % menos dormindo; FEM, MPM e rígido caem 4 a 11 %, dentro do ruído da
+frequência da GPU deste Mac.
+
+**Achados e consertos**: o solve elástico do FEM não tinha a porta do sono; o autocontato pula o par de dois lados
+parados; as partículas secundárias passaram a ler o fluido depois do contato; a medida por passe passa de 128 passes
+com o grupo de subpassos. Registrados: a edição do material não chega ao rígido (C22); o corpo por posição rígido, leve
+e com quique pousado vibra (C23).
+
+**Fica aberto da fase D**: a T047 só no fluido — ele dorme com o acordar pelo contato (T096, fase H).
+
+## 2026-12-13 — Fase E fechada (T057–T070)
+
+O autor cria pelo tipo, sem citar algoritmo: `Cloth` (a malha, a espessura e o material; a massa pela área), `Rod` (a
+linha, o raio e o material; a complacência da barra), `GranularBody` (o MPM sólido, com `fill`), `ArticulatedBody` (elos
+e juntas, inseridos por evento), o `SoftBody` de volume (o solver pelo que ele declara) e o `FluidBody` (PBF por padrão,
+com `fill`). `solver` substitui `algorithm` (sinônimo aceito). A tabela de suporte segue a regra "erro só se aplicável"
+(decisão do usuário): o que não se aplica ao tipo é ignorado — viscosidade e tensão superficial são só de líquido. O PBF
+lê a viscosidade do material. A massa e a inércia do rígido batem com a referência analítica a 9 algarismos.
+
+**Smoke `bodyTypes`**: cada tipo simula e aparece na imagem; o cubo elástico com o mesmo material no FEM, no XPBD e no
+MPM a 14,8, 14,9 e 17,2 cm; a água no PBF e no SPH no que o volume dá, a do MPM no que a folga de uma célula junto aos
+sólidos fixos dá (C14); o caminho cru; a cena a 10⁶ m igual à da origem (0,000 mm).
+
+**Achados**: o `SoftBody` de tetraedros sem massa nem material ficava fixo (a massa vem agora da densidade do material
+padrão) — e o `dormir-custo` media os cubos do FEM fixos sem querer; os casos `close` e `edge` do `fluidField`
+dependiam de um instante só da água (C24, feita: 5 trajetórias; o realce pelo percentil 99,9); o tecido longe da
+origem diferia pelas coordenadas do autor, não pelo motor; a C14 (a faixa de contato da grade do MPM) medida com quatro
+faixas — fica a de hoje, o conserto é o contato no nível da partícula.
+
+## 2026-12-14 — Fase F fechada (T071–T080)
+
+**Flexão do tecido (T071)**: a dobradiça pelo ângulo diedro com sinal, resolvida pelo grupo do corpo junto das
+arestas; rigidez k = D·|e|²/(A₁ + A₂) — a energia das dobradiças bate com a da placa curvada a 3 % nas malhas em grade
+e equiláteras. Numa chapa rígida o XPBD por cores converge devagar (a chapa de plástico verga 9× a viga): mantido no
+XPBD com a flecha publicada, por decisão do usuário; a convergência é a C26.
+
+**Haste de Cosserat (T072)**: a flexão e a torção ao longo da cadeia, com um referencial por segmento. O Gauss-Seidel
+pedia ~64 subpassos numa haste de 16 pontos; o usuário escolheu o solver direto (Deul et al. 2018): a eliminação por
+blocos 6 × 6 resolve cada haste exata numa invocação. A haste engastada fica a 0,960 da viga de Euler–Bernoulli
+(L − l/2) e o quadro em L a 0,960, com a torção em 55 % da flecha.
+
+**Volume no XPBD (T073)**: um volume por tetraedro; o cubo assenta a 14,9 cm no XPBD e 14,8 no FEM.
+
+**Coloração na GPU (T074)**: as arestas, as dobradiças, os volumes e os tetraedros do FEM coloridos e ordenados na GPU,
+um grupo por corpo, na mudança de topologia (disputa dos nós pela chave `pcg_hash`). O teto das arestas foi a 63 (a
+paralela usa mais cores). Os pools novos ligados por slot (o slot religa na realocação; pelo nome, o grupo de ligação
+ficava com o buffer de antes).
+
+**Energias (T075)**: a flexão, o volume e a haste na série de energia; a da haste engastada dá 0,925 da viga.
+
+**Custo (T077)**: a flexão abaixo do ruído, os volumes de 1296 tetraedros 1,8 %, a haste de 64 pontos 0,3 % do quadro.
+
+**Achados**: C27 (anterior à 045) — inserir um tecido com a cena andando deixa o desenho da superfície ligado ao pool
+de partículas de antes. O `coupling` `soft-xpbd` media a parada da esfera em dois instantes (dependia da fase): agora a
+média de 1 s contra a do seguinte.
+
+## 2026-12-14 — Fase G fechada: plasticidade e granular (T081–T088)
+
+Ramo `feature/045-plasticidade` (sobre `feature/045-flexao`).
+
+**Leis do MPM (T081)**: a lei vem do material — von Mises (o escoamento e o endurecimento) e Drucker-Prager (o ângulo
+de atrito e a coesão) sobre a deformação de Hencky; a neve de Stomakhin pelos limites críticos (θc, θs, ξ; três opções
+novas no `MechanicalMaterial`, e o `SNOW` pronto). Uma lei por material. O estado plástico, a energia dissipada e a
+marca do escoamento nos componentes livres da partícula, sem campo nem ligação a mais.
+
+**Areia**: o cone de Klár casado com Mohr-Coulomb em deformação plana (o externo deixava o monte 7° a 9° acima do
+atrito), com a correção de volume de Klár. O sono passou a ver o grão que ainda cede: só pela velocidade, o monte
+dormia no meio do desmoronamento. O flanco: 21,6°, 31,3° e 37,3° para φ de 20°, 30° e 40° (limite ±4°).
+
+**FEM (T082)**: o retorno de von Mises no fim de cada passo move a forma de repouso do elemento. Achado: o FEM rígido
+para o tamanho do elemento respira ~8 % na entrada (C28, anterior à 045); o caso usa uma espuma.
+
+**Energia (T083)**: a série ganhou a energia dissipada pela plasticidade (MPM e FEM).
+
+**Passo (T084)**: três defeitos do MPM achados e corrigidos — o passo ignorava o material de cada corpo; a neve
+endurecia sem teto (agora 20×, com que o passo conta); e a grade truncava as parcelas em ponto fixo para o zero, o
+que freava os grãos leves com a ordem da gravidade (agora arredonda, com a escala pela massa da partícula). Em 10 s, a
+energia com a dissipada não sobe.
+
+**Referências regravadas**: `trajectories`, `particles` (MPM), `fluidBehavior` e `parametricSurfaces` (o estado do
+MPM e o lago): o arredondamento da grade muda o resultado do MPM nos últimos bits (0,45 mm no sólido, 0,03 mm no
+fluido, nas trajetórias).
+
+## 2026-12-14 — Fase H fechada: ruptura e articulado (T089–T100)
+
+Ramo `feature/045-plasticidade` (a fase H segue no mesmo ramo da G).
+
+**Decisões do usuário** (2026-12-14): "Reserva na entrada" para os pedaços; "Ligações entre partículas" para o que
+rompe (o tecido não rasga).
+
+**Ruptura (T089, T090, T094)**: cada ligação guarda a deformação de ruptura do material (tensão de ruptura sobre o
+Young). Rompem a aresta, o segmento da haste e o elemento do FEM; a dobradiça e o tetraedro do volume caem quando um
+par de nós deles passa do limite. A energia no limite entra na série como dissipada (o campo da série virou
+`dissipated`: plasticidade e ruptura).
+
+**Pedaços (T091)**: o corpo que pode partir reserva `maxPieces` registros (padrão 8). A rotulagem por componente conexo
+é a mesma das ilhas da 046 (`component_label.wgsl`, que as ilhas passaram a usar), num grupo por corpo, só quando
+as ligações rompidas mudam. Os pedaços colidem entre si e dormem cada um por si; a leitura dá o registro de cada
+partícula e `SoftBody.piecesOf` o pedaço. Passar do teto avisa uma vez.
+
+**Rígido (T092)**: `breakForce`/`breakTorque` na junta. **Custo (T093)**: refazer os pedaços custa 0,05 ms na barra e
+1,48 ms (8,9 %) no pior quadro da placa que estilhaça em 64 pedaços — sem fatiar. **Articulado (T095)**: o conjunto
+dorme, acorda e tem energia como um corpo; o boneco tomba sem as juntas abrirem. **Acordar por contato (T096)**: os
+corpos de partículas que dormem acordam quando um sólido que se move os toca (XPBD e FEM) ou a grade em volta se move
+(MPM).
+
+**Referências regravadas**: `trajectories` (a corrente do XPBD, 2,3 mm) e `parametricSurfaces` (o estado do XPBD e do
+FEM): o ramo da ruptura no solve das arestas e do FEM, nunca tomado nessas cenas, muda o código que o compilador gera
+(a junção das contas em ponto flutuante); conferido — sem o ramo, bit a bit; só com o retorno antecipado, bit a bit.
+
+## 2026-12-14 — Fase I: guias, inventário, bateria e portões (T101–T107)
+
+**Guias (T101, T102)**: os guias da física descrevem os tipos de corpo, o material e a tabela de suporte, as fases
+comuns, o ciclo de vida, os limiares publicados e cada solver como está; o inventário dos smokes cobre todos.
+
+**Inventário (T103)**: nove repetições achadas entre os solvers, corrigidas: a fronteira e as paredes dos fluidos (com a
+C30), a escolha da cor comum aos dois modos da coloração (decisão do usuário, "Conta comum, dois modos"; a disputa e
+a contagem ficam em cada modo, pelo arranjo de memória de cada um), o começo de cada cor, o gradiente e a energia do
+elemento do FEM, os limiares do sono, a cinética e a potencial das fontes de energia, a rotação da haste e os testes
+da ruptura.
+
+**C30 (decisão do usuário)**: o domínio dos fluidos segura o fluido no chão e nas quatro paredes (antes, só nos lados
+mínimos; pelos máximos ele saía). O topo ficou aberto: um teto esmagava o bloco do `particles`, que começa acima da
+caixa.
+
+**Tentado e desfeito**: o fluido dormir (C29). **Medida (T104)**: o custo das mecânicas novas está publicado; a
+comparação por estágio contra a partida não pôde ser refeita (C31: o perfil por passe não marca os subpassos do grupo
+dos solvers de partículas).
+
+**Bateria (T105)**: os smokes de física passam, menos o tempo do `fluidField`, que a comparação na mesma hora contra a
+árvore de antes mostrou ser o estado da GPU (C25). **Portões (T107)**: todos os do servidor passam.

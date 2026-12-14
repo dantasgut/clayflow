@@ -15,6 +15,8 @@ fn rb_joint_pairs_main() {
     for (var k = 0u; k < RB_JOINT_PAIR_BUDGET; k++) {
         if (k >= count) { break; }
         if (!pool_live(rb_joint_live[k >> 5u], k)) { continue; }
+        // Os corpos da junta quebrada (spec 045, T092) voltam a colidir.
+        if (rb_joints_pool[k].broken != 0u) { continue; }
         let a = rb_joints_pool[k].bodyA;
         let b = rb_joints_pool[k].bodyB;
         if (a == b) { continue; }

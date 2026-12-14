@@ -24,8 +24,8 @@ export const LCPSchema = new StructSchema(
          */
         inertia_axes: FieldType.vec4f,
         /**
-         * x = o tempo parado (sono), y = a resistência ao rolamento (m), z = o atrito estático, w = as regras de
-         * combinação do material (`combineRules`; spec 045, R4).
+         * x = o tempo parado (o sono, decidido a cada passo pela ilha), y = a resistência ao rolamento (m), z = o atrito
+         * estático, w = as regras de combinação do material (`combineRules`; spec 045, R4).
          */
         _rb_pad: FieldType.vec4f,
         /**
@@ -43,9 +43,15 @@ export const LCPSchema = new StructSchema(
         block: FieldType.vec4i,
         /** O slot do alvo do corpo cinemático (`KinematicControl`; spec 045, T049); sem uso nos outros. */
         control: FieldType.u32,
-        _ctl0: FieldType.u32,
-        _ctl1: FieldType.u32,
-        _ctl2: FieldType.u32,
+        /**
+         * O slot do registro do corpo (`BodyRecord`; spec 045, T047): o estágio do sono copia o estado do corpo para o
+         * canal `BodySleep` no slot dele — a mesma marca dos corpos de partículas.
+         */
+        body_record: FieldType.u32,
+        /** O slot do pedido do autor ao sono (`BodySleepControl`; spec 045, T048), lido pela ilha a cada passo. */
+        sleep_control: FieldType.u32,
+        /** O último pedido do autor atendido pela ilha (o contador do pedido). */
+        sleep_served: FieldType.u32,
     },
     { wgslName: 'RigidBody', blocks: { pos: 'block', pos_pred: 'block' } },
 );

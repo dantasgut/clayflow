@@ -61,7 +61,9 @@ Comparativo técnico de métodos de simulação baseados em partículas relevant
 - Compressibilidade espúria: ondas de pressão artificiais
 - Time step restrito por CFL
 
-**Relevância para o engine:** Ideal para fluidos de baixo custo (< 100k partículas), spray, respingos. Neighbor hash GPU é infraestrutura reutilizável por SPH, DFSPH e PBF.
+**Relevância para o engine:** implementado (`SPHFlow`, `FluidBody` com `solver: 'SPH'`). Lê o material de cada corpo;
+na interface entre dois líquidos de densidades diferentes a conta é a da densidade de número (Solenthaler e Pajarola
+2008). A busca de vizinhos na GPU serve ao SPH e ao PBF.
 
 ---
 
@@ -69,19 +71,23 @@ Comparativo técnico de métodos de simulação baseados em partículas relevant
 
 **Princípio:** Em vez de integrar forças, as posições são corrigidas diretamente para satisfazer constraints geométricas (distância, volume, ângulo). Extended PBD (XPBD) introduz compliance α para controle independente de rigidez/time step.
 
-**Já presente na engine** como `SoftBodyXPBDComputePass` (tecido, soft bodies). O XPBD aqui é PBD com compliance.
+**Presente no motor** como `XPBDFlow` (spec 045): o `Cloth` (arestas e flexão entre triângulos), o `Rod` (haste de
+Cosserat pelo solver direto) e o `SoftBody` de arestas, dobradiças ou volumes. O XPBD aqui é PBD com complacência e o
+multiplicador acumulado no subpasso. O FEM usa as mesmas fases de predição, colisão e velocidade.
 
 **Prós:**
 - Incondicionalmente estável
-- Controle intuitivo de rigidez por compliance
-- Alta paralelizabilidade (graph coloring ou Jacobi)
+- Controle intuitivo de rigidez por compliance (vinda do material: E, ν, espessura, raio)
+- Alta paralelizabilidade (coloração do grafo)
 
 **Contras:**
 - Não conserva quantidade de movimento exatamente
-- Rigidez real depende de substeps (não apenas α)
+- Numa chapa muito rígida, o Gauss-Seidel por cores converge devagar (C26)
 - Fluidos com PBD puro convergem lentamente
 
-**Relevância para o engine:** Já implementado. Graph coloring GPU é a otimização pendente (ver `project_graph_coloring_plan.md`).
+**Relevância para o engine:** implementado. A coloração das restrições roda na GPU, um grupo de trabalho por corpo,
+quando a topologia muda (`constraint_color.wgsl`); a ruptura das ligações e os pedaços também (ver
+[Pipeline XPBD](./pipeline_xpbd.md)).
 
 ---
 
@@ -99,7 +105,10 @@ Comparativo técnico de métodos de simulação baseados em partículas relevant
 - Compressibilidade residual (iterações limitadas)
 - Sem conservação rigorosa de momento
 
-**Relevância para o engine:** Alta — neighbor hash GPU serve para SPH e PBF. Pode reutilizar o solver XPBD com constraint de densidade.
+**Relevância para o engine:** implementado (`PBFFlow`), com a busca de vizinhos comum ao SPH. É o solver padrão do
+`FluidBody` (`DEFAULT_FLUID_SOLVER`, spec 045): o PBF e o SPH passam nos mesmos casos de referência, e no empate fica o
+PBF. Lê do material de cada corpo a densidade, a viscosidade (o termo de Müller et al. 2003, o mesmo do SPH), a tensão
+superficial, o ângulo de contato e a restituição.
 
 ---
 
@@ -144,32 +153,37 @@ Comparativo técnico de métodos de simulação baseados em partículas relevant
 
 ---
 
-## Resumo de Prioridades para Roadmap
+## Situação no motor
 
-| Método | Prioridade | Justificativa | Infraestrutura reutilizável |
-|--------|-----------|--------------|----------------------------|
-| **PBF** | Alta | Reutiliza solver XPBD + neighbor hash | SoftBodyXPBDComputePass, XPBD constraints |
-| **SPH (WCSPH)** | Alta | Neighbor hash serve PBF e SPH | Hash grid GPU |
-| **FLIP/APIC** | Média | Água realista; P2G/G2P já existe no MPM | MPMComputePass (P2G, G2P, grid) |
-| **LBM** | Média | Fumaça/vento; totalmente local | PointCloudGeometry, GPUParticleEmitter |
-| **MPS** | Baixa | Solver esparso global; custo alto | — |
+| Método | Situação | Onde |
+|--------|----------|------|
+| **PBF** | implementado; padrão do líquido | `PBFFlow` |
+| **SPH (WCSPH)** | implementado | `SPHFlow` |
+| **PBD/XPBD** | implementado | `XPBDFlow` (`Cloth`, `Rod`, `SoftBody`) |
+| **MPM (MLS-MPM, APIC)** | implementado: sólido elástico e plástico, areia, neve, fluido | `MPMFlow` (`GranularBody`, `SoftBody`, `FluidBody`) |
+| **FLIP/APIC** | não implementado; a água realista em grande escala é da spec 029 | — |
+| **LBM** | não implementado; fumaça e vento ficam para a fila | — |
+| **MPS** | não recomendado (solver esparso global) | — |
 
 ---
 
-## Relação com o Pipeline Atual
+## Relação com o pipeline atual
+
+Cada solver é um `Flow` registrado por factory com o esquema das partículas do seu pool (ver
+[Physics Flows](./physics_flows.md)); o autor cria o corpo pelo tipo, e o Flow do solver entra na cena com o primeiro
+corpo:
 
 ```
-PhysicsComputePass (interface)
-├── LCPComputePass        — RigidBody
-├── SoftBodyXPBDComputePass — PBD/XPBD (tecido, soft bodies)
-├── FEMComputePass        — FEM (gelatina, elásticos)
-├── MPMComputePass        — MPM (neve, areia, argila)  ← atual
-│
-│   [Roadmap de partículas]
-├── SPHComputePass        — fluidos lagrangianos
-├── PBFComputePass        — fluidos interativos (reutiliza XPBD)
-├── FLIPComputePass       — água com superfície livre
-└── LBMComputePass        — fumaça / aerdinâmica
+Solvers de corpos (DEFAULT_SOLVER_REGISTRATIONS)
+├── LCPFlow   — RigidBody, ArticulatedBody
+├── XPBDFlow  — Cloth, Rod, SoftBody (arestas, dobradiças, volumes, haste)
+├── FEMFlow   — SoftBody com tetraedros
+├── MPMFlow   — GranularBody, SoftBody (pontos), FluidBody (solver: 'MPM')
+├── SPHFlow   — FluidBody (solver: 'SPH')
+└── PBFFlow   — FluidBody (padrão)
 ```
 
-Todos registrados no `GpuComputePassRegistry` via `createGpuPhysicsWorld`, seguindo o padrão estabelecido.
+As fases iguais entre eles são um programa só (spec 045): a mudança para a âncora nos cinco de partículas; a predição,
+a colisão, a velocidade, o autocontato, a coloração, a ruptura e os pedaços no XPBD e no FEM; o retorno de von Mises no
+MPM e no FEM; o sono em todos fora os fluidos; a energia em todos. Os solvers de partículas avançam juntos, subpasso a subpasso, e se tocam pelo
+`ParticleContactFlow`.

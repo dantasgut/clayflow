@@ -1,6 +1,7 @@
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema, fieldArray } from '../../../scene/descriptors/StructSchema';
 import { WET_PINNING_VECS } from '../schemas/simParams';
+import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 
 /**
  * O registro de GPU de um `MechanicalMaterial` (spec 045, R2): as propriedades já nas unidades do solve (SI; ângulos em
@@ -49,9 +50,12 @@ export const MechanicalMaterialSchema = new StructSchema('MechanicalMaterial', {
     friction_combine: FieldType.u32,
     /** A regra de combinação da restituição no contato (`MATERIAL_COMBINE`). */
     restitution_combine: FieldType.u32,
-    _pad0: FieldType.u32,
-    _pad1: FieldType.u32,
-    _pad2: FieldType.u32,
+    /** A compressão crítica da neve, θc (Stomakhin et al. 2013; adimensional); 0: não é neve. */
+    critical_compression: FieldType.f32,
+    /** O alongamento crítico da neve, θs (adimensional). */
+    critical_stretch: FieldType.f32,
+    /** O expoente de endurecimento da neve, ξ (adimensional). */
+    hardening_exponent: FieldType.f32,
 });
 
 /** As regras de combinação de uma propriedade dos dois materiais de um contato, com o código gravado no registro. */
@@ -140,7 +144,28 @@ export const MPMMaterialRowSchema = new StructSchema('MPMMaterialRow', {
     friction: FieldType.f32,
     /** O corpo é estático (spec 045, T049: `motion: 'static'`): as partículas dele não se movem. */
     fixed: FieldType.u32,
+    /** A lei do sólido (spec 045, T081; `MPM_LAW`): elástica, von Mises, neve ou Drucker-Prager. */
+    law: FieldType.u32,
+    /** Os parâmetros da lei: von Mises (σy, H, —); neve (θc, θs, ξ); Drucker-Prager (α, c·cot φ, —). */
+    plastic_a: FieldType.f32,
+    plastic_b: FieldType.f32,
+    plastic_c: FieldType.f32,
     _pad0: FieldType.u32,
     _pad1: FieldType.u32,
     _pad2: FieldType.u32,
 });
+
+/**
+ * O teto do endurecimento da neve (spec 045, T084): μ e λ crescem por e^{ξ(1 − Jp)} até este fator — 20×, a neve
+ * compactada a 70 % do volume com ξ = 10. O passo estável do MPM conta com ele (a onda elástica cresce pela raiz): sem
+ * teto, a neve muito compactada passaria do passo (medido: 7,5× num bloco solto de 22 cm, a onda 2,75× a do passo).
+ */
+export const MPM_SNOW_HARDENING_MAX = sharedConstant('MPM_SNOW_HARDENING_MAX', 20, 'f32');
+
+/** As leis do sólido do MPM (`MPMMaterialRow.law`; as constantes `MPM_LAW_*` de `mpm_material.wgsl`). */
+export const MPM_LAW = Object.freeze({
+    elastic: 0,
+    vonMises: 1,
+    snow: 2,
+    druckerPrager: 3,
+} as const);

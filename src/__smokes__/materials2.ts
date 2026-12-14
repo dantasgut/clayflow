@@ -7,6 +7,7 @@
 //     pelo menos um quarto da altura da coluna, nenhuma partícula se perde e nada explode. O mesmo com as densidades
 //     iguais não se separa (a diferença das alturas médias fica como começou, a menos de um espaçamento).
 //   - padrao: um corpo sem material e um com um material igual ao padrão caem juntos: mesma altura média (± 1 mm).
+//   - viscosidade (T058): uma barragem de líquido de 50 Pa·s espalha ao menos 20 % menos que a de água em 0,75 s.
 //   - quique (fase C): uma esfera rígida, um cubo mole (XPBD) e uma partícula solta, de borracha (restituição 0,8) e de
 //     aço (0,5), soltos de 1 m sobre um plano parado: a altura do primeiro quique segue a referência (`bounce.ts`: e²·h
 //     com o amortecimento linear do material) dentro do limiar de cada tipo — a esfera e a partícula ±5 %, o cubo mole
@@ -222,6 +223,74 @@ async function bounce(
     };
 }
 
+/**
+ * A frente de uma barragem (spec 045, T058): um bloco de 8 × 8 × 8 partículas do líquido de material `material`, solto
+ * no canto de um chão largo (até 3 m da parede); a maior distância de uma partícula à parede de trás depois de `frames`
+ * quadros (m).
+ */
+async function spread(
+    algorithm: 'SPH' | 'PBF',
+    material: MechanicalMaterial,
+    frames: number,
+): Promise<{ front: number; finite: boolean }> {
+    const schema = algorithm === 'SPH' ? SPHSchema : PBFSchema;
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+    });
+    app.events.on('engineError', (e) => failures.push(`engineError: ${e.message}`));
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    app.world.insert(
+        new ParticlePhysics({
+            particleSpacing: S,
+            domainMin: [-1, -0.5, -1],
+            domainMax: [1, 2, 1],
+        }),
+    );
+    app.world.insert(
+        new RigidBody({ shape: 'box', mass: 0, halfExtents: [3, 0.5, 1], position: [0, -0.5, 0] }),
+    );
+    // A parede de trás, em x = −0,6: o bloco encostado nela escorre para +x.
+    app.world.insert(
+        new RigidBody({
+            shape: 'box',
+            mass: 0,
+            halfExtents: [0.1, 0.5, 1],
+            position: [-0.7, 0.5, 0],
+        }),
+    );
+    app.world.insert(material);
+    const position: number[] = [];
+    for (let y = 0; y < 8; y++)
+        for (let z = 0; z < 8; z++)
+            for (let x = 0; x < 8; x++)
+                position.push(-0.6 + (x + 0.5) * S, (y + 0.5) * S, -0.16 + (z + 0.5) * S);
+    app.world.insert(new FluidBody({ solver: algorithm, position, material }));
+    await app.whenReady({ timeoutMs: 120_000 });
+    for (let i = 0; i < frames; i++) {
+        app.step(1 / 60);
+        if (i % 30 === 29) await new Promise((r) => setTimeout(r, 0));
+    }
+    const f = new Float32Array((await readPool(app, schema.name)).buffer);
+    const stride = schema.stride / 4;
+    let front = 0;
+    let finite = true;
+    for (let i = 0; i < 512; i++) {
+        const x = f[i * stride]!;
+        if (!Number.isFinite(x)) finite = false;
+        else front = Math.max(front, x + 0.6);
+    }
+    app.dispose();
+    canvas.remove();
+    return { front, finite };
+}
+
 async function main(): Promise<void> {
     // quique: a borracha e o aço.
     const heights: Record<string, number> = {};
@@ -289,6 +358,28 @@ async function main(): Promise<void> {
         check(
             yHigh - yLow >= column / 4,
             `iguais ${algorithm}: os dois líquidos de mesma densidade trocaram de lugar (de baixo ${(yLow * 100).toFixed(1)} cm, de cima ${(yHigh * 100).toFixed(1)} cm)`,
+        );
+
+        // viscosidade (T058): o líquido de 50 Pa·s (tempo viscoso L²ρ/μ abaixo de 1 s na escala do bloco) espalha ao
+        // menos 20 % menos que a água em 0,75 s (a frente ainda no chão) — a exigência do MPM no `fluidBehavior` (SC-006
+        // da 030).
+        const water = await spread(
+            algorithm,
+            new MechanicalMaterial({ density: 1000, viscosity: 1e-3 }),
+            45,
+        );
+        const thick = await spread(
+            algorithm,
+            new MechanicalMaterial({ density: 1000, viscosity: 50 }),
+            45,
+        );
+        log(
+            `viscosidade ${algorithm}: em 0,75 s a frente da água a ${(water.front * 100).toFixed(1)} cm, a do líquido de 50 Pa·s a ${(thick.front * 100).toFixed(1)} cm (${((1 - thick.front / water.front) * 100).toFixed(0)} % menos)`,
+        );
+        check(water.finite && thick.finite, `viscosidade ${algorithm}: posição não finita`);
+        check(
+            thick.front <= 0.8 * water.front,
+            `viscosidade ${algorithm}: o viscoso espalhou ${(thick.front * 100).toFixed(1)} cm contra ${(water.front * 100).toFixed(1)} cm da água (pedia ≥ 20 % menos)`,
         );
 
         // padrao: sem material e com um material igual ao padrão, em cenas separadas.

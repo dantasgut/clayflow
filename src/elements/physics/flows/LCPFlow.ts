@@ -22,6 +22,7 @@ import type {
     TransitionContext,
 } from '../../../scene/flows/FlowBinding';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { BODY_SLEEP_SPEED } from '../sleep/shaders';
 import type { FlowContext } from '../../../scene/flows/FlowRegistry';
 import type { FlowEvent, FlowTransitions } from '../../../scene/flows/FlowTransitions';
 import {
@@ -1801,7 +1802,7 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
             contact_damping: CONTACT_DAMPING,
             push_limit: CONTACT_PUSH_LIMIT,
             restitution_threshold: 0.5,
-            sleep_lin_threshold: 0.05,
+            sleep_lin_threshold: BODY_SLEEP_SPEED.value,
             warm_start_factor: 1.0,
             warm_capacity: this.warmCapacity,
             substeps: this.substeps,

@@ -51,7 +51,8 @@ fn pbf_predict_main(
         let normal_accel = select(fluid_materials[mat].adhesion_accel, 0.0, fluid_materials[mat].surface_tension > 0.0);
         fluid_adhesion(
             p.pos.xyz, &v, pbf_params.support, normal_accel, fluid_materials[mat].adhesion_tangential, dt,
-            fluid_adhesion_min(pbf_params.bound_min, pbf_params.open_bounds),
+            fluid_walls_min(pbf_params.bound_min, pbf_params.open_bounds),
+            fluid_walls_max(pbf_params.bound_max, pbf_params.open_bounds),
         );
         p.vel = vec4f(v, 0.0);
     }

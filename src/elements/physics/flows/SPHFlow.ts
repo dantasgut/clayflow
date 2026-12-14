@@ -54,6 +54,8 @@ import {
     sphResources,
 } from '../shaders/sph';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
+import type { SubstepSolver } from '../../../scene/flows/Substeps';
+import { PARTICLE_SUBSTEPS } from './particleSubsteps';
 
 /** Opções do `SPHFlow`. */
 export interface SPHFlowOptions {
@@ -109,7 +111,7 @@ type Ctx = TransitionContext<SPHSlots>;
  * corpo (spec 039). Tudo é preparado e religado em transições (`framePrepare`, entidades e pools de collider), nunca no
  * `dispatch`.
  */
-export class SPHFlow extends Flow<SPHSlots, 'running'> {
+export class SPHFlow extends Flow<SPHSlots, 'running'> implements SubstepSolver {
     readonly type = 'SPHFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
@@ -273,53 +275,66 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> {
         };
     }
 
-    /** Grava as iterações do quadro (decididas em `framePrepare`). */
+    /** O grupo dos solvers de partículas que avançam juntos, subpasso a subpasso (spec 045, T051b). */
+    readonly substepGroup = PARTICLE_SUBSTEPS;
+
+    /** Grava as iterações do quadro (decididas em `framePrepare`), em sequência; fora do grupo. */
     dispatch(frame: Frame, bound: BoundFlow<SPHSlots>): void {
-        const count = bound.slots.bodies.count;
-        if (this.iterations === 0 || count === 0) return;
-        const boundary = bound.compute('sph_boundary');
-        const density = bound.compute('sph_density');
-        const normals = bound.compute('sph_normals');
-        const pressure = bound.compute('sph_pressure');
-        const forces = bound.compute('sph_forces');
-        const integrate = bound.compute('sph_integrate');
-        const collision = bound.compute('sph_collision');
-        const wetPinning = bound.compute('sph_wet_pinning');
-        // A iteração inteira no passe da busca de vizinhos: cada passe aberto custa mais que um despacho destas
-        // partículas, e dentro do passe cada despacho vê o que o anterior escreveu.
-        const run = (
-            pass: ComputePass,
-            p: PreparedCompute,
-            offset: number[],
-            label: string,
-        ): void => {
+        const iterations = this.substepCount(bound);
+        if (iterations === 0) return;
+        this.recordBegin(frame, bound);
+        for (let i = 0; i < iterations; i++) this.recordSubstep(frame, bound, i);
+    }
+
+    /** Os subpassos do quadro (0 sem partículas ou sem passo). */
+    substepCount(bound: BoundFlow): number {
+        return (bound as BoundFlow<SPHSlots>).slots.bodies.count === 0 ? 0 : this.iterations;
+    }
+
+    /** Antes dos subpassos: as partículas de outro bloco passam à âncora do domínio (spec 044). */
+    recordBegin(frame: Frame, bound: BoundFlow): void {
+        const b = bound as BoundFlow<SPHSlots>;
+        const rebase = b.compute(PARTICLE_REBASE.id);
+        frame.compute('SPHFlow.rebase', (pass) => {
+            pass.marker('SPHFlow.rebase');
+            pass.bind.setPipeline(rebase.spec);
+            rebase.bindTo(pass.bind);
+            pass.dispatch.invocations(b.slots.bodies.count, WORKGROUP_SIZE.value);
+        });
+    }
+
+    /**
+     * O subpasso `i`, inteiro no passe da busca de vizinhos: cada passe aberto custa mais que um despacho destas
+     * partículas, e dentro do passe cada despacho vê o que o anterior escreveu.
+     */
+    recordSubstep(frame: Frame, bound: BoundFlow, i: number): void {
+        const b = bound as BoundFlow<SPHSlots>;
+        const count = b.slots.bodies.count;
+        const boundary = b.compute('sph_boundary');
+        const density = b.compute('sph_density');
+        const normals = b.compute('sph_normals');
+        const pressure = b.compute('sph_pressure');
+        const forces = b.compute('sph_forces');
+        const integrate = b.compute('sph_integrate');
+        const collision = b.compute('sph_collision');
+        const wetPinning = b.compute('sph_wet_pinning');
+        const offset = [this.params.offset(i)];
+        const run = (pass: ComputePass, p: PreparedCompute, label: string): void => {
             pass.marker(label);
             pass.bind.setPipeline(p.spec);
             p.bindTo(pass.bind, { draw: offset });
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         };
-        // As partículas de outro bloco passam à âncora do domínio antes do passo (spec 044).
-        const rebase = bound.compute(PARTICLE_REBASE.id);
-        frame.compute('SPHFlow.rebase', (pass) => {
-            pass.marker('SPHFlow.rebase');
-            pass.bind.setPipeline(rebase.spec);
-            rebase.bindTo(pass.bind);
-            pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+        this.neighborSearch.record(frame, count, (pass) => {
+            run(pass, boundary, 'SPHFlow.boundary');
+            run(pass, density, 'SPHFlow.density');
+            if (this.cohesionOn) run(pass, normals, 'SPHFlow.normals');
+            run(pass, pressure, 'SPHFlow.pressure');
+            run(pass, forces, 'SPHFlow.forces');
+            run(pass, integrate, 'SPHFlow.integrate');
+            run(pass, collision, 'SPHFlow.collision');
+            run(pass, wetPinning, 'SPHFlow.wet_pinning');
         });
-        for (let i = 0; i < this.iterations; i++) {
-            const offset = [this.params.offset(i)];
-            // A vizinhança acompanha cada iteração (as posições mudam entre elas).
-            this.neighborSearch.record(frame, count, (pass) => {
-                run(pass, boundary, offset, 'SPHFlow.boundary');
-                run(pass, density, offset, 'SPHFlow.density');
-                if (this.cohesionOn) run(pass, normals, offset, 'SPHFlow.normals');
-                run(pass, pressure, offset, 'SPHFlow.pressure');
-                run(pass, forces, offset, 'SPHFlow.forces');
-                run(pass, integrate, offset, 'SPHFlow.integrate');
-                run(pass, collision, offset, 'SPHFlow.collision');
-                run(pass, wetPinning, offset, 'SPHFlow.wet_pinning');
-            });
-        }
     }
 
     /** Libera os kernels da busca de vizinhança (os buffers são do `SPHWork` e saem da cena com ele). */

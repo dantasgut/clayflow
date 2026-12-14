@@ -34,10 +34,12 @@ fn fluid_adhesion(
     tangential: f32,
     dt: f32,
     bound_min: vec3f,
+    bound_max: vec3f,
 ) {
-    fluid_adhesion_contact(ColliderHit(p.y - bound_min.y, vec3f(0.0, 1.0, 0.0)), v, H, accel, tangential, dt);
-    fluid_adhesion_contact(ColliderHit(p.x - bound_min.x, vec3f(1.0, 0.0, 0.0)), v, H, accel, tangential, dt);
-    fluid_adhesion_contact(ColliderHit(p.z - bound_min.z, vec3f(0.0, 0.0, 1.0)), v, H, accel, tangential, dt);
+    // As paredes do domínio (`fluid_walls_min`/`fluid_walls_max`: nenhuma no domínio aberto) e os colliders.
+    for (var k = 0u; k < FLUID_WALLS; k++) {
+        fluid_adhesion_contact(fluid_wall(k, p, bound_min, bound_max), v, H, accel, tangential, dt);
+    }
     var near = collision_near_begin(p, H);
     while (collision_near_next(&near)) {
         fluid_adhesion_contact(collider_set_contact(near.shape, p).hit, v, H, accel, tangential, dt);

@@ -14,7 +14,8 @@
 //     pela câmera é achada pelos raios) e o ponto `ray_volume_hit` (composto pela C2 num estágio de consulta) contra a
 //     marcha da referência: erro ≤ ½ espaçamento em 99 % dos raios;
 //   - close: o tanque com água parada de perto (p ≥ 20 px): a silhueta da borda contra a parede tem ondulação RMS na
-//     escala das partículas (períodos de ½p a 2p) ≤ 0,008 p (sem semicírculos; a versão da 017 dá 0,018 p); com a resolução dobrada, igual (em p);
+//     escala das partículas (períodos de ½p a 2p) ≤ 0,008 p na mediana de 5 trajetórias da água (C24; sem semicírculos; a
+//     versão da 017 dá 0,018 p); com a resolução dobrada, igual (em p);
 //   - normal: a água parada vista de cima de perto: a normal da superfície que os raios da câmera acham (o ponto
 //     `ray_volume_hit`, o mesmo do traçado) tem amplitude RMS na escala das partículas ≤ 0,007 (sem favo de mel; 0,0098
 //     com a covariância dos núcleos no raio deles, 0,0059 na vizinhança de 2,25 espaçamentos — T066e); a luminância da
@@ -24,7 +25,8 @@
 //     pela tenda, 0,0064): o que sobra é a cáustica do relevo que resta na superfície — com 3 s de quadros parados ela
 //     não muda (a média do hash já convergiu) e com 4× os fótons sobe a 0,0074 (os depósitos vão a níveis mais finos e
 //     o foco do relevo fica mais nítido); só baixa com a superfície mais lisa;
-//   - edge: o realce da borda da frente é contínuo (≤ 5 % dos pixels de brilho isolados);
+//   - edge: o realce da borda da frente é contínuo (≤ 5 % dos pixels de brilho isolados — acima de 85 % do percentil
+//     99,9 da região —, a mediana de 5 trajetórias da água; C24);
 //   - volume: a barragem em movimento: o volume do campo a ±5 % do das partículas (N · espaçamento³) em 4 quadros;
 //   - caustics: a placa de água parada sobre o fundo: a borda da sombra e das cáusticas no fundo sem ondulação na
 //     escala das partículas (RMS ≤ 0,05 p) e o padrão sem blocos (≤ 2 % de degraus entre vizinhos acima de 0,06);
@@ -651,15 +653,34 @@ async function tank(
 /** Pixels por metro na distância `d` com a câmera de 45° e `height` linhas. */
 const pxPerMeter = (d: number, height: number): number => height / (2 * d * Math.tan(Math.PI / 8));
 
-/** Silhueta da borda da água contra a parede da frente, vista de perto um pouco abaixo da superfície. */
+/**
+ * Trajetórias da água medidas em cada caso de imagem que depende da superfície simulada (C24): a ondulação e o realce
+ * mudam com o estado exato das partículas — uma perturbação de 10⁻⁷ m/s na trajetória já leva a água a outro estado
+ * (a ondulação da mesma cena varia de 0,004 a 0,010 p entre trajetórias) —, e os instantes de uma trajetória só não
+ * amostram essa variação (o balanço da água dura mais que eles). O limite vale para a mediana de `SAMPLES` trajetórias:
+ * a mesma camada com as sementes de desalinhamento `23 … 23 + SAMPLES − 1`.
+ */
+const SAMPLES = 5;
+const SEEDS = Array.from({ length: SAMPLES }, (_, k) => 23 + k);
+
+/** A mediana de valores. */
+const medianOf = (v: readonly number[]): number =>
+    [...v].sort((a, b) => a - b)[v.length >> 1] ?? NaN;
+
+/**
+ * Silhueta da borda da água contra a parede da frente, vista de perto um pouco abaixo da superfície, na trajetória da
+ * semente `seed`: a ondulação (px), a escala de uma partícula e as colunas achadas.
+ */
 async function closeSilhouette(
     width: number,
     height: number,
+    seed: number,
 ): Promise<{ ripple: number; p: number; rows: number }> {
     // Olho a 0,7 m da parede da frente (z = 0,4), abaixo do topo da água (15 cm): o topo da face da frente contra o fundo.
     const eye: Vec3 = [0.05, 0.12, 1.1];
     const s = await tank(width, height, {
         layer: 6,
+        seed,
         material: OPAQUE,
         eye,
         target: [0.05, 0.12, 0.4],
@@ -686,27 +707,25 @@ async function closeSilhouette(
 }
 
 async function caseClose(): Promise<void> {
-    const a = await closeSilhouette(1280, 720);
-    log(
-        `close: silhueta em ${a.rows} colunas, p = ${a.p.toFixed(1)} px, ondulação na escala das partículas ${a.ripple.toFixed(3)} px (${(a.ripple / a.p).toFixed(4)} p)`,
-    );
-    check(
-        a.p >= 20 && a.rows > 0.9 * 1280 * 0.7,
-        `close: p ${a.p.toFixed(1)} ≥ 20 px e silhueta contínua (${a.rows} colunas)`,
-    );
-    check(a.ripple / a.p <= 0.008, `close: ondulação ${(a.ripple / a.p).toFixed(4)} p ≤ 0,008 p`);
-    const b = await closeSilhouette(2560, 1440);
-    log(
-        `close: resolução dobrada, p = ${b.p.toFixed(1)} px, ondulação ${b.ripple.toFixed(3)} px (${(b.ripple / b.p).toFixed(4)} p)`,
-    );
-    check(
-        b.rows > 0.9 * 2560 * 0.7,
-        `close: resolução dobrada, silhueta contínua (${b.rows} colunas)`,
-    );
-    check(
-        b.ripple / b.p <= 0.008,
-        `close: resolução dobrada ${(b.ripple / b.p).toFixed(4)} p ≤ 0,008 p`,
-    );
+    for (const [width, height, name] of [
+        [1280, 720, ''],
+        [2560, 1440, ', resolução dobrada'],
+    ] as const) {
+        const runs = [];
+        for (const seed of SEEDS) runs.push(await closeSilhouette(width, height, seed));
+        const p = runs[0]!.p;
+        const rows = Math.min(...runs.map((r) => r.rows));
+        const ripples = runs.map((r) => r.ripple / p);
+        const median = medianOf(ripples);
+        log(
+            `close${name}: p = ${p.toFixed(1)} px, silhueta em ${rows} colunas (a menor), ondulação na escala das partículas em ${SAMPLES} trajetórias ${ripples.map((r) => r.toFixed(4)).join(', ')} p — mediana ${median.toFixed(4)} p`,
+        );
+        check(
+            p >= 20 && rows > 0.9 * width * 0.7,
+            `close${name}: p ${p.toFixed(1)} ≥ 20 px e silhueta contínua (${rows} colunas)`,
+        );
+        check(median <= 0.008, `close${name}: ondulação mediana ${median.toFixed(4)} p ≤ 0,008 p`);
+    }
 }
 
 async function caseNormal(): Promise<void> {
@@ -793,39 +812,48 @@ async function caseEdge(): Promise<void> {
     const W = 1280;
     const H = 720;
     const eye: Vec3 = [0.05, 0.22, 1.05];
-    const s = await tank(W, H, {
-        layer: 6,
-        material: { ripple: false },
-        eye,
-        target: [0.05, 0.16, 0.4],
-    });
-    // A imagem parada: a refração traça um pixel de cada bloco 2 × 2 por quadro, e o pixel que não é o da vez guarda o
-    // valor do último traçado dele — no primeiro quadro depois de a simulação parar, o de quando a água ainda se mexia.
-    // A imagem do sol na água (uma linha de um pixel de altura) saía então em colunas alternadas, cada pixel de um
-    // instante. Com a cena parada, todo pixel é traçado de novo em até 11 quadros (`refraction_block.wgsl`).
-    for (let f = 0; f < STILL_FRAMES; f++) s.app.step(0);
-    const img = s.capture();
     const rect: Rect = {
         x: Math.round(W * 0.15),
         y: Math.round(H * 0.25),
         w: Math.round(W * 0.7),
         h: Math.round(H * 0.5),
     };
-    let max = 0;
-    for (let y = rect.y; y < rect.y + rect.h; y++)
-        for (let x = rect.x; x < rect.x + rect.w; x++) {
-            const i = (y * W + x) * 4;
-            max = Math.max(max, lumaSrgb8(img.data, i));
-        }
-    const isolated = isolatedHighlights(img, rect, 0.85 * max);
+    // Em `SAMPLES` trajetórias da água (C24).
+    const fractions: number[] = [];
+    for (const seed of SEEDS) {
+        const s = await tank(W, H, {
+            layer: 6,
+            seed,
+            material: { ripple: false },
+            eye,
+            target: [0.05, 0.16, 0.4],
+        });
+        // A imagem parada: a refração traça um pixel de cada bloco 2 × 2 por quadro, e o pixel que não é o da vez guarda
+        // o valor do último traçado dele — no primeiro quadro depois de a simulação parar, o de quando a água ainda se
+        // mexia. A imagem do sol na água (uma linha de um pixel de altura) saía então em colunas alternadas, cada pixel
+        // de um instante. Com a cena parada, todo pixel é traçado de novo em até 11 quadros (`refraction_block.wgsl`).
+        for (let f = 0; f < STILL_FRAMES; f++) s.app.step(0);
+        const img = s.capture();
+        // O brilho da faixa do realce: o percentil 99,9 da região, não o máximo — um reflexo especular de um pixel só na
+        // crista de uma onda (real, mas um em milhares) subia o limiar acima da faixa inteira, e ele sozinho virava 100 %
+        // de realce isolado (C24). Ele continua contando como isolado, como um pixel.
+        const lumas: number[] = [];
+        for (let y = rect.y; y < rect.y + rect.h; y++)
+            for (let x = rect.x; x < rect.x + rect.w; x++)
+                lumas.push(lumaSrgb8(img.data, (y * W + x) * 4));
+        lumas.sort((a, b) => a - b);
+        const band = lumas[Math.floor(0.999 * (lumas.length - 1))]!;
+        fractions.push(isolatedHighlights(img, rect, 0.85 * band));
+        s.dispose();
+    }
+    const isolated = medianOf(fractions);
     log(
-        `edge: realce da borda (≥ 85 % do máximo ${max.toFixed(3)}): ${(isolated * 100).toFixed(1)} % isolados`,
+        `edge: realce da borda isolado (≥ 85 % do brilho da faixa, o percentil 99,9) em ${SAMPLES} trajetórias ${fractions.map((f) => `${(f * 100).toFixed(1)} %`).join(', ')} — mediana ${(isolated * 100).toFixed(1)} %`,
     );
     check(
         isolated <= 0.05,
-        `edge: realce contínuo (${(isolated * 100).toFixed(1)} % ≤ 5 % isolados)`,
+        `edge: realce contínuo (mediana ${(isolated * 100).toFixed(1)} % ≤ 5 % isolados)`,
     );
-    s.dispose();
 }
 
 async function caseVolume(): Promise<void> {

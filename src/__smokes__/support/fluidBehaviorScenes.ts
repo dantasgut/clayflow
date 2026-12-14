@@ -156,7 +156,14 @@ export function filament(
     const position = centered(n, [0, 0, 0], 37);
     return {
         algorithm,
-        material: { particleSpacing: S, cohesion, ...(xsph !== undefined ? { xsph } : {}) },
+        // O domínio largo: o jato esticado não chega às paredes (a cena mede a quebra dele, não o choque).
+        material: {
+            particleSpacing: S,
+            cohesion,
+            domainMin: [-8, -2, -2],
+            domainMax: [8, 2, 2],
+            ...(xsph !== undefined ? { xsph } : {}),
+        },
         gravity: ZERO_G,
         position,
         velocity: position.map((v, i) => (i % 3 === 0 ? stretch * v : 0)),

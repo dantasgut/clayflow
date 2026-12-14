@@ -579,11 +579,25 @@ export class StructSchema extends Schema {
         return this.withoutBlocks(out);
     }
 
-    /** O dado sem os campos de bloco das posições em duas partes (o dado da aplicação não os tem). */
+    /**
+     * O dado sem os campos de bloco das posições em duas partes (o dado da aplicação não os tem). O quarto inteiro do
+     * bloco não é da posição: nas partículas, é o registro do corpo da partícula (spec 045, R2; o do pedaço dela no
+     * corpo que partiu, T091) — entregue como `record` (um número por registro lido).
+     */
     private withoutBlocks(out: Record<string, unknown>): Record<string, unknown> {
         if (this.blockPairs.length === 0) return out;
         const hidden = new Set(this.blockPairs.map((pair) => pair.block));
-        return Object.fromEntries(Object.entries(out).filter(([name]) => !hidden.has(name)));
+        const kept = Object.fromEntries(Object.entries(out).filter(([name]) => !hidden.has(name)));
+        const first = this.blockPairs[0]!.block;
+        const block = out[first];
+        if (!this.fields.has('record') && block !== undefined) {
+            if (block instanceof Int32Array) {
+                const record = new Int32Array(block.length >> 2);
+                for (let i = 0; i < record.length; i++) record[i] = block[4 * i + 3]!;
+                kept.record = record;
+            } else if (Array.isArray(block)) kept.record = block[3];
+        }
+        return kept;
     }
 
     /**

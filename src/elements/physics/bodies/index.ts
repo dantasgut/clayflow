@@ -19,7 +19,17 @@ export type {
     SoftBodyEdges,
     SoftBodySurface,
 } from './SoftBody';
-export { FluidBody } from './FluidBody';
+export { FluidBody, DEFAULT_FLUID_SOLVER } from './FluidBody';
+export { Cloth } from './Cloth';
+export type { ClothOptions } from './Cloth';
+export { Rod } from './Rod';
+export type { RodOptions } from './Rod';
+export { GranularBody } from './GranularBody';
+export type { GranularBodyOptions } from './GranularBody';
+export { ArticulatedBody } from './ArticulatedBody';
+export type { ArticulatedBodyOptions, ArticulatedJoint } from './ArticulatedBody';
+export { fillPositions } from './fill';
+export type { BodyFill, FillShape } from './fill';
 export type {
     FluidBodyOptions,
     FluidBodyDomainOptions,

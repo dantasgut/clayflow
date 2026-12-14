@@ -145,7 +145,10 @@ do autor (`wake()`/`sleep()`) é um recurso à parte (`BodySleepControl`), da CP
 GPU depois da inserção, e uma mudança no dado dele seria ignorada. Acorda pela força (um campo de força que entra, sai
 ou muda) e pela edição do material. Dorme só o corpo mole (`BODY_FLAG.sleeps`): o fluido toca tudo em volta, e sem
 acordar pelo contato (T096) o corpo que boia nele afundaria no fluido parado — os programas do fluido já têm a porta.
-O rígido segue com o sono por ilha da 046 (o mesmo limiar de 5 cm/s), com o temporizador no registro dele.
+O rígido (2026-12-13): registro de corpo, `wake()`/`sleep()` e a fatia do canal; a ilha da 046 decide a cada passo
+(o tempo parado no pool do corpo, com o limiar e o tempo dos corpos de partículas, e o pedido do autor), porque a
+decisão do estágio do sono, uma vez por quadro, faria a trajetória depender da taxa de quadros; o estágio copia o
+estado para o canal (`BODY_FLAG.rigid`).
 
 ### R7 — Energia para todo corpo
 
@@ -169,6 +172,42 @@ A coloração das restrições novas usa o `GraphColorer` da GPU (hoje só num s
 tem teto de 15 cores e roda na criação.
 
 **A medir**: o passo estável do MPM com plasticidade; o custo da ruptura (re-rotular) por evento.
+
+**Medido (T084, 2026-12-14)** — o passo estável do MPM com plasticidade (`mechanics`, caso `passo`): o bloco de von
+Mises (E = 200 kPa, σy = 10 kPa), o monte de areia (Klár, φ = 35°) e o bloco de neve (Stomakhin) soltos de 12 cm, 10 s,
+grãos de 1 cm. Achados no caminho, todos corrigidos:
+
+- o passo do MPM saía só do domínio (`ParticlePhysics`: E = 50 kPa, c = 10 m/s) e ignorava o material de cada corpo —
+  um corpo mais rígido que o domínio passava do passo. Agora vale o menor entre o do domínio e o de cada material
+  presente (0,3 dx / √((λ+2μ)/ρ); `mpmStableDtOf`);
+- a neve endurece por e^{ξ(1 − Jp)} sem teto: no bloco solto chegou a 7,5×, com a onda elástica 2,75× a do passo (o CFL
+  efetivo a 0,82). O endurecimento ganhou teto de 20× (a neve a 70 % do volume com ξ = 10;
+  `MPM_SNOW_HARDENING_MAX`) e o passo da neve conta com ele;
+- a grade somava as parcelas em ponto fixo de escala fixa (1e7) truncando para o zero: com grãos leves (0,3 g, de 5 mm)
+  cada parcela tinha poucas unidades, e o truncamento de 27 parcelas por nó a cada subpasso freava a grade com a ordem da
+  gravidade (a coluna de areia ficava em pé). Agora arredonda, e a escala é 1,25e6 / (a maior massa de partícula): a
+  mesma resolução de velocidade e a mesma folga (~200 m/s por nó) em qualquer espaçamento — no domínio padrão, 1e7.
+
+**Critério**: com o passo do motor, a soma das energias com a dissipada pela plasticidade, lida a cada 2 quadros no
+primeiro segundo e a cada 0,5 s até 10 s, nunca sobe mais que 0,03 % da queda (as perdas são da grade e do contato);
+nenhuma partícula sai do domínio nem vira não finita; a neve endureceu até 7,1×, dentro do teto. O passo de hoje, com os
+materiais presentes, serve: os subpassos padrão não sobem além do que o material pede.
+
+**Medido (T093, 2026-12-14)** — o custo de refazer os pedaços (`mechanics`, caso `custoruptura`; o tempo de GPU do passe
+dos pedaços, por quadro, no M4): a barra frágil de 117 nós partida em 8 pedaços, 0,05 ms (0,3 % do quadro de 60 Hz)
+no quadro que refaz os pedaços e 0,006 ms nos que só contam as ligações rompidas; a placa de 1250 nós e 3456
+tetraedros que estilhaça num apoio (64 pedaços, o teto), 1,48 ms (8,9 %) no pior quadro e 0,30 ms na mediana enquanto
+ainda parte. **Critério**: nenhum evento passa do quadro — a rotulagem não precisa ser fatiada entre quadros. A
+rotulagem é a das ilhas da 046 (`component_label.wgsl`, comum aos dois), num grupo de trabalho por corpo.
+
+**Plasticidade (T081–T083)** — a lei por material: von Mises e Drucker-Prager sobre a deformação de Hencky, a neve pelos
+valores singulares presos (o corotacional endurecido). O cone de Drucker-Prager é casado com Mohr-Coulomb em
+deformação plana (B = tan φ / √(9 + 12 tan² φ)): o cone externo de Klár (o da compressão triaxial) deixa o talude 7° a
+9° acima do atrito declarado (medido com φ = 20°, 30°, 40°). Com a correção de volume de Klár (§7.3), o monte para; o
+grão que ainda cede mais que 50 %/s mantém o corpo acordado (sem isso o sono, só pela velocidade, prendia o monte no
+meio do desmoronamento). O ângulo do monte, contra o talude de Coulomb: 21,6°, 31,3° e 37,3° para 20°, 30° e 40°
+(grãos de 5 mm). No FEM, o retorno roda no fim de cada passo sobre as posições resolvidas (no meio dos subpassos o
+XPBD ainda não convergiu) e move a forma de repouso do elemento.
 
 ### R9 — Limpeza
 

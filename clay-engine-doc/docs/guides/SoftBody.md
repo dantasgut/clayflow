@@ -1,90 +1,119 @@
-As principais abordagens para SoftBody:
+# Corpos moles: as abordagens
 
-  ---
-  1. Spring-Mass (Massa-Mola)
+As principais abordagens para corpos deformáveis, e o que o motor usa de cada uma (spec 045).
 
-  O que o stub atual sugere. Cada aresta da malha é uma mola: F = k·(|Δp| - restLength) · n̂. Integração explícita (Euler/Verlet).
+---
 
-  Prós: simples, intuitivo, GPU-friendly (paralelo por partícula).
-  Contras: instável para k alto (rigidez exige dt pequeno), não conserva volume, parâmetros físicos sem significado real (k ≠ módulo de Young).
+## 1. Massa-mola
 
-  ---
-  2. XPBD Particles
+Cada aresta da malha é uma mola: F = k·(|Δp| − L₀)·n̂, integrada de forma explícita.
 
-  O que descrevi antes. Constraints de distância resolvidas por projeção iterativa com compliance α.
+**Prós:** simples, paralela por partícula.
+**Contras:** instável para k alto (a rigidez pede passos pequenos), não conserva volume, k não é o módulo de Young.
 
-  Prós: incondicionalmente estável, α mapeia diretamente para rigidez física, reaproveita toda a infraestrutura XPBD já implementada.
-  Contras: convergência lenta para alta rigidez sem muitos substeps.
+**No motor:** só como `SpringConstraint` entre corpos rígidos. Os corpos moles não usam molas explícitas.
+
+---
+
+## 2. XPBD
+
+Restrições resolvidas por projeção das posições, com complacência α (o inverso da rigidez) e o multiplicador acumulado
+no subpasso.
+
+**Prós:** estável, α vem do material (E, ν, espessura, raio), paralelo por cores.
+**Contras:** numa chapa muito rígida, o Gauss-Seidel por cores converge devagar (C26).
 
 ```mermaid
 flowchart TD
-    Pred["1. Predict\npos_pred = pos + vel * dt + a * dt²"]
-    Solve["2. Solve Constraints\nPara cada aresta (i,j):\nΔx = (|pi-pj| - L₀) / (wi+wj)\nλ += Δλ (com alphaTilde)"]
-    Vel["3. Derive Velocity\nvel = (pos_pred - pos) / dt\nvel *= dampFactor"]
-    Commit["4. Commit Position\npos = pos_pred"]
-    Sync["5. Sync\nTransform.position = pos"]
+    Pred["1. Predição (comum com o FEM)\npred = pos + v·dt, gravidade e campos"]
+    Solve["2. Restrições do corpo, cor a cor\narestas, dobradiças, volumes; haste pelo solver direto\nλ acumulado: Δλ = (−C − α̃λ) / (Σ w|∇C|² + α̃)"]
+    Contact["3. Autocontato e colisão (comuns com o FEM)"]
+    Vel["4. Velocidade (comum com o FEM)\nv = (pred − pos)/dt, amortecimento do material\npos = pred"]
 
-    Pred --> Solve --> Vel --> Commit --> Sync
-    Solve -->|"itera N vezes\npor substep"| Solve
-
-    style Pred fill:#4ecdc4
-    style Sync fill:#ffe66d
+    Pred --> Solve --> Contact --> Vel
+    Solve -->|"iterações por subpasso"| Solve
 ```
 
-  ---
-  3. FEM (Finite Element Method)
+**No motor:** `Cloth` (arestas e flexão entre triângulos), `Rod` (haste de Cosserat, resolvida inteira pelo solver
+direto de Deul et al. 2018) e o `SoftBody` de arestas, dobradiças ou volumes (`solver: 'XPBD'`). Ver
+[Pipeline XPBD](./pipeline_xpbd.md).
 
-  Divide o corpo em tetraedros; calcula stress/strain por elemento usando tensor de deformação. Base da simulação industrial (Abaqus, FEniCS).
+---
 
-  Prós: fisicamente correto, parâmetros são módulo de Young + coeficiente de Poisson.
-  Contras: complexo, requer malha volumétrica (não apenas superfície), custo alto.
+## 3. FEM
 
-  ---
-  4. Shape Matching
+Divide o corpo em tetraedros e calcula a tensão de cada um pelo gradiente de deformação. Base da simulação de
+engenharia.
 
-  Não usa constraints por aresta — computa a transformação rígida "mais próxima" do estado deformado e puxa partículas de volta a ela.
+**Prós:** fisicamente correto; os parâmetros são o módulo de Young e o coeficiente de Poisson.
+**Contras:** pede malha de volume (não só a superfície); custo maior.
 
-  Prós: extremamente estável e rápido, sem parâmetros de constraint por aresta.
-  Contras: não é fisicamente correto, deformação é visual não mecânica.
+**No motor:** o padrão do `SoftBody` com `tetrahedra`. O Neo-Hookeano estável por restrições de XPBD (Macklin e Müller
+2021), o escoamento de von Mises que move a forma de repouso e a ruptura do elemento. As fases de predição, colisão e
+velocidade são as do XPBD. Ver [Pipeline FEM](./pipeline_fem.md).
 
-  ---
-  5. MPM (Material Point Method)
+---
 
-  Híbrido partícula-grade: partículas carregam momentum, grade resolve forças, partículas atualizam posição. Usado em neve (Frozen), água, areia.
+## 4. Shape matching
 
-  Prós: lida com grandes deformações, fratura, fluidos e granulares com o mesmo framework.
-  Contras: custo alto de memória (grade 3D), implementação complexa.
+Não usa restrições por aresta: calcula a transformação rígida mais próxima do estado deformado e puxa as partículas
+para ela.
 
-  ---
-  Qual faz sentido aqui
+**Prós:** muito estável e rápido.
+**Contras:** não é fisicamente correto; a deformação é visual, não mecânica.
 
-  Dado que o engine já tem XPBD funcionando:
+**No motor:** não usado.
+
+---
+
+## 5. MPM
+
+Híbrido partícula-grade: as partículas carregam o material, a grade resolve as forças. Usado em neve (Frozen), água e
+areia.
+
+**Prós:** grandes deformações, fratura, fluidos e granulares no mesmo método.
+**Contras:** memória da grade 3D; o passo estável cai com a rigidez do material.
+
+**No motor:** o `GranularBody` (areia por Drucker-Prager, neve de Stomakhin), o `SoftBody` só com pontos (ou
+`solver: 'MPM'`) e o fluido do MPM. A lei vem do material: elástica, von Mises, neve ou Drucker-Prager. Ver
+[Pipeline MPM](./pipeline_mpm.md).
+
+---
+
+## Como escolher
+
+O autor escolhe o tipo, não o método: o motor dá o solver padrão de cada tipo, e `solver` troca quando faz sentido.
 
 ```mermaid
 flowchart LR
-    subgraph "Spring-Mass"
-        SM_Int["Integração: Baixa\n(solver separado)"]
-        SM_Custo["Custo: Baixo"]
-        SM_Qual["Qualidade: Fraca\n(instabilidade numérica)"]
+    subgraph Tipos
+        Cloth["Cloth\ntecido, casca"]
+        Rod["Rod\nhaste, corda"]
+        Soft["SoftBody\nvolume deformável"]
+        Gran["GranularBody\nareia, neve"]
     end
-    subgraph "XPBD Particles ✅ Implementado"
-        XP_Int["Integração: Alta\n(reaproveita pipeline)"]
-        XP_Custo["Custo: Médio"]
-        XP_Qual["Qualidade: Boa\n(compliance físico)"]
+    subgraph Solvers
+        XPBD["XPBD\nposição, por cores"]
+        FEM["FEM\ntetraedros"]
+        MPM["MPM\npartícula e grade"]
     end
-    subgraph "Shape Matching"
-        SH_Int["Integração: Média"]
-        SH_Custo["Custo: Médio"]
-        SH_Qual["Qualidade: Visual\n(não conserva energia)"]
-    end
-    subgraph "FEM"
-        FEM_Int["Integração: Nenhuma\n(pipeline separado)"]
-        FEM_Custo["Custo: Alto"]
-        FEM_Qual["Qualidade: Excelente\n(fisicamente correto)"]
-    end
-    subgraph "MPM"
-        MPM_Int["Integração: Nenhuma"]
-        MPM_Custo["Custo: Muito alto\n(grade 3D esparsa)"]
-        MPM_Qual["Qualidade: Excelente\n(fluidos, areia, neve)"]
-    end
+    Cloth --> XPBD
+    Rod --> XPBD
+    Soft -->|"tetraedros (padrão)"| FEM
+    Soft -->|"arestas, dobradiças, haste;\nou solver: 'XPBD'"| XPBD
+    Soft -->|"só pontos;\nou solver: 'MPM'"| MPM
+    Gran --> MPM
 ```
+
+| Quero                                            | Tipo e solver                                       |
+| ------------------------------------------------ | --------------------------------------------------- |
+| um pano, uma bandeira, uma casca fina            | `Cloth` (XPBD)                                      |
+| uma corda, um cabo, uma haste que torce          | `Rod` (XPBD, haste de Cosserat)                     |
+| uma gelatina, uma borracha, uma espuma que amassa| `SoftBody` com tetraedros (FEM)                     |
+| um volume que se desfaz, se espalha ou parte em grãos | `SoftBody` com `solver: 'MPM'`                 |
+| areia, neve                                      | `GranularBody` (MPM)                                |
+| uma barra que parte                              | `SoftBody` ou `Rod` com `fractureStress` (XPBD, FEM)|
+
+O mesmo cubo elástico, com o mesmo material, assenta a 14,8 cm no FEM, 14,9 no XPBD e 17,2 no MPM (smoke `bodyTypes`,
+caso `solver-trocado`). A tabela das propriedades que cada solver lê está em
+[Physics Flows](./physics_flows.md#quem-lê-o-quê).

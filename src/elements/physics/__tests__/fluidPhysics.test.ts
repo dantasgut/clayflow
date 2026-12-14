@@ -404,7 +404,13 @@ describe('MPMFlow — parâmetros do ParticlePhysics', () => {
     });
 
     it('corpo com material: a linha dele leva a massa pela densidade e o Lamé do material (spec 045)', async () => {
-        const rubber = new MechanicalMaterial(MechanicalMaterial.RUBBER);
+        // A borracha sem o quique: o MPM não o lê (spec 045, T058).
+        const rubber = new MechanicalMaterial({
+            density: 1100,
+            youngModulus: 5e6,
+            poissonRatio: 0.48,
+            friction: 0.9,
+        });
         const s = await mpm(
             () => new SoftBody({ algorithm: 'MPM', position: [0, 0, 0], material: rubber }),
             'MPMSoftSchema',

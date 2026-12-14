@@ -13,8 +13,20 @@ fn position_collide_main(
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= position_step.count || !pool_live(live[i >> 5u], i)) { return; }
     if (particles[i].pos.w == 0.0) { return; }  // partícula fixada
-    // O corpo que dorme (spec 045, T047) não avança: nada a colidir.
-    if (body_sleeping(u32(particles[i].block.w))) { return; }
+    // O corpo que dorme (spec 045, T047) não avança: nada a colidir. Acorda por contato (T096): a partícula tocada por um
+    // sólido que se move ganha a velocidade do ponto dele — a marca do sono a vê, e o corpo acorda no quadro seguinte.
+    if (body_sleeping(u32(particles[i].block.w))) {
+        let at = particles[i].pos.xyz;
+        var near = collision_near_begin(at, position_step.radius);
+        while (collision_near_next(&near)) {
+            let c = collider_set_contact(near.shape, at);
+            if (c.hit.dist - c.margin < position_step.radius && collider_owner_moves(c.owner)) {
+                particles[i].vel = vec4f(collider_owner_velocity(c.owner, at), particles[i].vel.w);
+                break;
+            }
+        }
+        return;
+    }
     // Colisão contínua desde o começo do substep (a varredura comum, spec 046): a partícula rápida não atravessa um
     // sólido fino.
     var p = collision_sweep(particles[i].pos.xyz, particles[i].pred.xyz, position_step.radius);

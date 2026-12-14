@@ -3,9 +3,9 @@ import { SoftBody } from '../bodies/SoftBody';
 import { DistanceConstraint, XPBD_SERIAL_COLOR } from '../constraints/DistanceConstraint';
 
 /**
- * As cores das arestas do `SoftBody` (spec 034, T061b): o solver XPBD resolve cada cor em paralelo e as cores em
- * sequência (Gauss-Seidel por cor), então arestas da mesma cor não podem compartilhar nó; elas vêm ordenadas por cor
- * (cada cor um trecho contíguo) e a contagem vai na faixa do corpo. A restrição avulsa vai na cor serial.
+ * As cores das arestas do `SoftBody` (spec 034, T061b; na GPU desde a spec 045, T074): o solver XPBD resolve cada cor em
+ * paralelo e as cores em sequência (Gauss-Seidel por cor). As arestas sobem sem cor e a GPU as colore e ordena na
+ * entrada do corpo (conferido no smoke `mechanics`, caso `cores`). A restrição avulsa vai na cor serial.
  */
 describe('cores das arestas do SoftBody (spec 034, T061b)', () => {
     /** Pano n × n com as estruturais e as duas diagonais de cada quadrado (o do smoke `softSurface`). */
@@ -34,27 +34,13 @@ describe('cores das arestas do SoftBody (spec 034, T061b)', () => {
         return new SoftBody({ algorithm: 'XPBD', position, mass: 0.01, edges: { a, b } });
     }
 
-    it('nenhum nó com duas arestas da mesma cor; em ordem de cor; a contagem na faixa', () => {
+    it('as arestas sobem sem cor, na ordem dada, e a faixa com zero cores: a GPU colore na entrada (T074)', () => {
         const body = cloth(16);
         const edges = body.data.edges!;
-        const i = edges.i as Uint32Array;
-        const j = edges.j as Uint32Array;
-        const color = edges.color as Uint32Array;
-        const seen = new Set<string>();
-        for (let k = 0; k < color.length; k++) {
-            for (const node of [i[k]!, j[k]!]) {
-                const key = `${node}:${color[k]}`;
-                expect(seen.has(key)).toBe(false);
-                seen.add(key);
-            }
-            if (k > 0) expect(color[k]!).toBeGreaterThanOrEqual(color[k - 1]!);
-        }
-        const colors = Math.max(...color) + 1;
-        expect(colors).toBeLessThan(XPBD_SERIAL_COLOR);
-        // As cores usadas são contíguas (a gulosa só usa a cor c depois de todas as menores).
-        expect(new Set(color).size).toBe(colors);
-        expect(body.edgeColors).toBe(colors);
-        expect(Array.from(body.data.range!.edge_colors!)).toEqual([colors]);
+        expect(Array.from(edges.color as Uint32Array).every((c) => c === 0)).toBe(true);
+        // A primeira aresta da grade é a (0, 1), na ordem dada.
+        expect([(edges.i as Uint32Array)[0], (edges.j as Uint32Array)[0]]).toEqual([0, 1]);
+        expect(Array.from(body.data.range!.edge_colors!)).toEqual([0]);
     });
 
     it('a restrição avulsa vai na cor serial', () => {

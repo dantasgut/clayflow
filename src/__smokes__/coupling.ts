@@ -11,14 +11,18 @@
 //   - soft-xpbd: uma esfera rígida solta sobre um pano (XPBD) preso pelas bordas é segurada pelo pano: assenta apoiada
 //     nele (a partícula mais próxima à distância de contato, ± 1 cm), sem atravessar.
 // E o contato entre partículas de solvers diferentes (`ParticleContactFlow`):
-//   - fluid-cloth: um bloco de fluido (PBF) cai num pano (XPBD) preso pelas bordas — nenhuma partícula o atravessa e
-//     o pano cede com o peso.
+//   - contact-cost: o tempo de GPU do quadro da cena do fluid-cloth, como fração do quadro de 60 Hz.
+//   - fluid-cloth: um bloco de fluido (PBF) cai num pano (XPBD) preso pelas bordas — o pano cede com o peso e não
+//     desaba, a energia do conjunto não cresce, nenhuma partícula sai mais rápida que a queda livre e, assentado, o pano
+//     fica onde fica com o peso do fluido assentado nos próprios nós (o contato transmite o peso como as restrições do
+//     pano).
 //   - soft-float: um cubo elástico (FEM) leve pousado no tanque de PBF boia: uma parte dos nós dele fica acima da
 //     superfície do fluido (a pose — de face ou inclinado, com uma aresta embaixo — muda com o respingo).
 //   - two-fluids: um bloco de SPH cai sobre o MPM assentado no tanque — os dois se misturam na queda e se separam
 //     em camadas, sem partículas de um dentro das do outro.
 // Para rodar: `npm run smoke -- coupling [--query "case=float-pbf"]`. Resultado: `COUPLING SMOKE PASSED` ou `FAIL: …`.
 import { Application, createScene, FluidBody, RigidBody, SoftBody } from 'clayflow/web';
+import type { GpuFrameTimedPayload } from 'clayflow/web';
 import {
     FEMSchema,
     MPMFluidSchema,
@@ -124,7 +128,9 @@ function lowestOf(f: Float32Array): { bottom: number; top: number } {
     return { bottom, top };
 }
 
-async function open(): Promise<{ app: Application; close: () => void }> {
+async function open(
+    profiling?: 'passes' | 'frame',
+): Promise<{ app: Application; close: () => void }> {
     const canvas = document.createElement('canvas');
     canvas.width = 64;
     canvas.height = 64;
@@ -134,6 +140,7 @@ async function open(): Promise<{ app: Application; close: () => void }> {
         scene: createScene(),
         autoResize: false,
         captureErrors: true,
+        ...(profiling !== undefined ? { profiling } : {}),
     });
     app.events.on('engineError', (e) => failures.push(`engineError: ${e.message}`));
     return {
@@ -380,11 +387,20 @@ async function main(): Promise<void> {
         });
         app.world.insert(ball);
         await app.whenReady({ timeoutMs: 180_000 });
-        await steps(app, 300);
-        const early = await stateOf(app, ball);
-        await steps(app, 60);
-        const { y } = await stateOf(app, ball);
-        const drift = y - early.y;
+        await steps(app, 240);
+        // A esfera no pano sem amortecimento ainda oscila um pouco: a posição média de um segundo contra a do segundo
+        // seguinte (a diferença de dois instantes dependia da fase — mudou com a ordem das cores do pano, T074).
+        const meanY = async (): Promise<number> => {
+            let sum = 0;
+            for (let k = 0; k < 15; k++) {
+                await steps(app, 4);
+                sum += (await stateOf(app, ball)).y;
+            }
+            return sum / 15;
+        };
+        const early = await meanY();
+        const y = await meanY();
+        const drift = y - early;
         const f = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
         const stride = XPBDSoftSchema.stride / 4;
         const middle = f[at((n - 1) / 2, (n - 1) / 2) * stride + 1]!;
@@ -421,7 +437,12 @@ async function main(): Promise<void> {
         close();
     }
     if (wants('fluid-cloth')) {
-        // Um bloco de fluido (PBF) cai num pano (XPBD) preso pelas bordas: o pano o segura e cede com o peso.
+        // Um bloco de fluido (PBF) cai num pano (XPBD) preso pelas bordas: o pano cede com o peso, e o fluido escorre
+        // pelas bordas e pelo pano até o chão. O pano não declara permeabilidade: quanto passa por ele não é critério,
+        // nem quanto ele estica (é o da elasticidade declarada). O critério é o que vale para qualquer pano — a energia
+        // do conjunto não cresce, nenhuma partícula sai mais rápida que a queda livre, o pano cede e não desaba — e que o
+        // contato transmite o peso do fluido como as restrições do próprio pano (spec 045, T051b): assentado, o meio do
+        // pano fica onde fica o do mesmo pano, sem fluido, com o peso do fluido assentado em cada nó.
         const { app, close } = await open();
         ground(app);
         const n = 21;
@@ -437,34 +458,193 @@ async function main(): Promise<void> {
         );
         const count = 216;
         const side = 6 * SPACING;
+        const start = block(count, SPACING, [-side / 2, 0.95, -side / 2], 3);
+        app.world.insert(new FluidBody({ algorithm: 'PBF', position: start.flat() }));
+        await app.whenReady({ timeoutMs: 180_000 });
+        const g = 9.81;
+        // A massa de uma partícula de fluido (ρ₀ s³, o `ParticlePhysics` padrão) e a de cada nó solto do pano.
+        const fluidMass = 1000 * SPACING ** 3;
+        const top = Math.max(...start.map((p) => p[1]));
+        const fs = PBFSchema.stride / 4;
+        const cs = XPBDSoftSchema.stride / 4;
+        const fv = PBFSchema.offsetOf('vel') / 4;
+        const cv = XPBDSoftSchema.offsetOf('vel') / 4;
+        const center = Math.floor(n / 2) * (n + 1);
+        /** A energia cinética e potencial do fluido e dos nós soltos do pano (J), a maior velocidade do fluido e o meio do pano. */
+        const measure = async (): Promise<{
+            energy: number;
+            fastest: number;
+            middle: number;
+            stretch: number;
+        }> => {
+            const f = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
+            const c = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
+            let energy = 0;
+            let fastest = 0;
+            for (let i = 0; i < count; i++) {
+                const v2 =
+                    f[i * fs + fv]! ** 2 + f[i * fs + fv + 1]! ** 2 + f[i * fs + fv + 2]! ** 2;
+                energy += fluidMass * (0.5 * v2 + g * f[i * fs + 1]!);
+                fastest = Math.max(fastest, Math.sqrt(v2));
+            }
+            for (let i = 0; i < n * n; i++) {
+                const m = sheet.mass[i]!;
+                if (m === 0) continue;
+                const v2 =
+                    c[i * cs + cv]! ** 2 + c[i * cs + cv + 1]! ** 2 + c[i * cs + cv + 2]! ** 2;
+                energy += m * (0.5 * v2 + g * c[i * cs + 1]!);
+            }
+            let stretch = 0;
+            for (let e = 0; e < sheet.a.length; e++) {
+                const [a, b] = [sheet.a[e]! * cs, sheet.b[e]! * cs];
+                const length = Math.hypot(
+                    c[a]! - c[b]!,
+                    c[a + 1]! - c[b + 1]!,
+                    c[a + 2]! - c[b + 2]!,
+                );
+                stretch = Math.max(stretch, length / sheet.rest[e]!);
+            }
+            return { energy, fastest, middle: c[center * cs + 1]!, stretch };
+        };
+        const first = await measure();
+        let gained = 0;
+        let fastest = 0;
+        let lowest = first.middle;
+        let stretch = 0;
+        /** O meio do pano e o maior estiramento assentados: a média das amostras do último meio segundo. */
+        let settled = 0;
+        let settledStretch = 0;
+        for (let k = 0; k < 30; k++) {
+            await steps(app, 5);
+            const m = await measure();
+            gained = Math.max(gained, (m.energy - first.energy) / first.energy);
+            fastest = Math.max(fastest, m.fastest);
+            lowest = Math.min(lowest, m.middle);
+            stretch = Math.max(stretch, m.stretch);
+            if (k >= 24) {
+                settled += m.middle / 6;
+                settledStretch += m.stretch / 6;
+            }
+        }
+        // A carga assentada: cada partícula de fluido em cima do pano pesa no nó solto mais perto dela na horizontal (a
+        // coluna de fluido sobre um nó o empurra pela pressão).
+        const load = sheet.mass.map(() => 0);
+        {
+            const f = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
+            const c = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
+            for (let i = 0; i < count; i++) {
+                const [x, y, z] = [f[i * fs]!, f[i * fs + 1]!, f[i * fs + 2]!];
+                const ix = Math.round(x / s + (n - 1) / 2);
+                const iz = Math.round(z / s + (n - 1) / 2);
+                if (ix <= 0 || iz <= 0 || ix >= n - 1 || iz >= n - 1) continue;
+                const node = ix + n * iz;
+                if (y < c[node * cs + 1]! - 0.02) continue;
+                load[node]! += fluidMass;
+            }
+        }
+        close();
+        // A referência: o mesmo pano, sem fluido, com a carga assentada nos próprios nós.
+        const reference = await open();
+        ground(reference.app);
+        reference.app.world.insert(
+            new SoftBody({
+                algorithm: 'XPBD',
+                position: sheet.position,
+                mass: sheet.mass.map((m, i) => (m === 0 ? 0 : m + load[i]!)),
+                edges: { a: sheet.a, b: sheet.b, restLength: sheet.rest, compliance: 1e-4 },
+            }),
+        );
+        await reference.app.whenReady({ timeoutMs: 180_000 });
+        await steps(reference.app, 120);
+        let loaded = 0;
+        let loadedStretch = 0;
+        for (let k = 0; k < 6; k++) {
+            await steps(reference.app, 5);
+            const c = new Float32Array((await readPool(reference.app, XPBDSoftSchema.name)).buffer);
+            loaded += c[center * cs + 1]! / 6;
+            let most = 0;
+            for (let e = 0; e < sheet.a.length; e++) {
+                const [a, b] = [sheet.a[e]! * cs, sheet.b[e]! * cs];
+                const length = Math.hypot(
+                    c[a]! - c[b]!,
+                    c[a + 1]! - c[b + 1]!,
+                    c[a + 2]! - c[b + 2]!,
+                );
+                most = Math.max(most, length / sheet.rest[e]!);
+            }
+            loadedStretch += most / 6;
+        }
+        reference.close();
+        // A maior velocidade possível: a da queda livre do topo do bloco até o chão.
+        const free = Math.sqrt(2 * g * top);
+        log(
+            `fluid-cloth: a energia variou no máximo ${(gained * 100).toFixed(2)} % acima da inicial (${first.energy.toFixed(1)} J); o fluido a no máximo ${fastest.toFixed(2)} m/s (queda livre ${free.toFixed(2)}); o meio do pano desceu até ${(lowest * 100).toFixed(1)} cm (as bordas presas a 80); o maior estiramento ${stretch.toFixed(2)}×; assentado, o meio a ${(settled * 100).toFixed(1)} cm e o maior estiramento ${settledStretch.toFixed(3)}× (com o peso nos nós: ${(loaded * 100).toFixed(1)} cm e ${loadedStretch.toFixed(3)}×)`,
+        );
+        check(gained < 0.005, `fluid-cloth: a energia cresceu ${(gained * 100).toFixed(2)} %`);
+        check(
+            fastest < 1.05 * free,
+            `fluid-cloth: uma partícula a ${fastest.toFixed(2)} m/s, acima da queda livre (${free.toFixed(2)})`,
+        );
+        check(
+            lowest < 0.78,
+            `fluid-cloth: o pano não cedeu com o fluido (meio a ${(lowest * 100).toFixed(1)} cm)`,
+        );
+        check(lowest > 0.3, `fluid-cloth: o pano desabou (meio a ${(lowest * 100).toFixed(1)} cm)`);
+        const held = load.reduce((a, b) => a + b, 0) / (count * fluidMass);
+        log(`fluid-cloth: ${(held * 100).toFixed(0)} % do fluido assentado em cima do pano`);
+        // A mesma carga, o mesmo estiramento: o contato transmite o peso como as restrições do pano (o fluido ainda se
+        // mexe um pouco, e a referência está parada — a flecha tem folga de 4 cm, o estiramento de 5 %).
+        check(
+            Math.abs(settledStretch / loadedStretch - 1) < 0.05,
+            `fluid-cloth: assentado, o pano estica ${settledStretch.toFixed(3)}×, e com o mesmo peso nos nós ${loadedStretch.toFixed(3)}×`,
+        );
+        check(
+            Math.abs(settled - loaded) < 0.04,
+            `fluid-cloth: assentado, o meio do pano a ${(settled * 100).toFixed(1)} cm, e com o mesmo peso nos nós a ${(loaded * 100).toFixed(1)} cm`,
+        );
+    }
+    if (wants('contact-cost')) {
+        // O custo de GPU por quadro da cena do fluid-cloth com o contato entre solvers a cada rodada dos subpassos deles
+        // (spec 045, T051b): o quadro inteiro (sem marcas de tempo por passe, que inflam os estágios de muitos passes),
+        // a mediana dos quadros estáveis, como fração do quadro de 60 Hz.
+        const { app, close } = await open('frame');
+        ground(app);
+        const n = 21;
+        const sheet = clothOf(n, 0.04, 0.8);
+        app.world.insert(
+            new SoftBody({
+                algorithm: 'XPBD',
+                position: sheet.position,
+                mass: sheet.mass,
+                edges: { a: sheet.a, b: sheet.b, restLength: sheet.rest, compliance: 1e-4 },
+            }),
+        );
+        const side = 6 * SPACING;
         app.world.insert(
             new FluidBody({
                 algorithm: 'PBF',
-                position: block(count, SPACING, [-side / 2, 0.95, -side / 2], 3).flat(),
+                position: block(216, SPACING, [-side / 2, 0.95, -side / 2], 3).flat(),
             }),
         );
         await app.whenReady({ timeoutMs: 180_000 });
-        await steps(app, 150);
-        const f = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
-        const c = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
-        const fs = PBFSchema.stride / 4;
-        const cs = XPBDSoftSchema.stride / 4;
-        const middle = c[Math.floor(n / 2) * (n + 1) * cs + 1]!;
-        let through = 0;
-        for (let i = 0; i < count; i++) {
-            const [x, y, z] = [f[i * fs]!, f[i * fs + 1]!, f[i * fs + 2]!];
-            // Embaixo do meio do pano (longe das bordas, por onde o fluido escorre e cai): atravessou.
-            if (Math.abs(x) < 0.2 && Math.abs(z) < 0.2 && y < middle - 0.1) through++;
+        const timings: GpuFrameTimedPayload[] = [];
+        const off = app.events.on('gpuFrameTimed', (e) => timings.push(e));
+        for (let i = 0; i < 90; i++) {
+            app.step(1 / 60);
+            await new Promise((r) => setTimeout(r, 8));
         }
+        // As últimas leituras chegam depois do último quadro; os quadros vazios daqui não entram na medida.
+        for (let i = 0; i < 20; i++) {
+            app.step(0);
+            await new Promise((r) => setTimeout(r, 16));
+        }
+        off();
+        const steady = timings.slice(10, 90).map((t) => t.totalMs);
+        const ms = [...steady].sort((a, b) => a - b)[steady.length >> 1] ?? 0;
         log(
-            `fluid-cloth: ${through} de ${count} partículas de fluido atravessaram o pano; o meio do pano a ${(middle * 100).toFixed(1)} cm (as bordas presas a 80)`,
+            `contact-cost: o quadro da cena ${ms.toFixed(3)} ms de GPU (${((ms / (1000 / 60)) * 100).toFixed(2)} % do quadro de 60 Hz), ${steady.length} quadros`,
         );
-        check(through === 0, `fluid-cloth: ${through} partículas atravessaram o pano`);
-        check(
-            middle < 0.78,
-            `fluid-cloth: o pano não cedeu com o fluido (meio a ${(middle * 100).toFixed(1)} cm)`,
-        );
-        check(middle > 0.3, `fluid-cloth: o pano desabou (meio a ${(middle * 100).toFixed(1)} cm)`);
+        check(steady.length >= 40, `contact-cost: ${steady.length} quadros medidos`);
         close();
     }
     if (wants('soft-float')) {

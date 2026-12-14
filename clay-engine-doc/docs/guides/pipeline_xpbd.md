@@ -1,303 +1,187 @@
-# Pipeline XPBD — Corpos Rígidos
+# Pipeline XPBD — Corpos moles por posição
 
-**Extended Position-Based Dynamics** para corpos rígidos, implementado inteiramente em compute shaders WGSL.
+**Extended Position-Based Dynamics** para os corpos moles resolvidos por posição: tecido (`Cloth`), haste e corda
+(`Rod`) e o `SoftBody` de arestas, dobradiças ou volumes. Tudo em compute shaders WGSL, no estágio `XPBDFlow`.
 
-Referência principal: Müller et al. 2020, *"Detailed Rigid Body Simulation with Extended Position Based Dynamics"*.
+Referências: Macklin, Müller e Chentanez 2016, _"XPBD: Position-Based Simulation of Compliant Constrained Dynamics"_;
+Bridson, Marino e Fedkiw 2003 (a flexão); Deul, Kugelstadt, Weiler e Bender 2018, _"Direct Position-Based Solver for
+Stiff Rods"_ (a haste).
+
+> O corpo rígido por posição do legado não existe no motor: o corpo rígido é do [Pipeline LCP](./pipeline_lcp.md).
 
 ---
 
 ## 1. Visão geral
 
-O pipeline XPBD simula corpos rígidos resolvendo **restrições de contato no espaço de posição**. Cada frame é dividido em $N$ substeps; dentro de cada substep, um solver PGS itera $K$ vezes sobre todos os contatos ativos, corrigindo posições previstas.
+O quadro roda `passos × substeps` subpassos. A predição, a colisão e a velocidade são as fases comuns com o FEM
+(`position_predict`, `position_collide`, `position_velocity`; spec 045): o mesmo programa nos dois solvers, escrito
+contra o slot `bodies` (as partículas do XPBD e os nós do FEM têm o mesmo layout). As restrições são do XPBD.
 
 ```mermaid
 flowchart TD
-    A["**rb_predict**\n1× por frame\nIntegra forças externas\nPrediz pos_pred / rot_pred"]
-    B["**rb_update_colliders**\n1× por frame\nSincroniza matrizes de colisores"]
-    subgraph substep ["Loop de substeps (N vezes)"]
-        C["**rb_narrowphase**\nDetecta contatos via SDF\nCalcula normal e profundidade"]
-        D["**rb_solve**\nPGS posicional — K iterações\nCorrige pos_pred / rot_pred"]
-        E["**rb_substep_update**\nDeriva vel = Δpos/Δt\nAvança pos ← pos_pred"]
-        C --> D --> E
+    C["**cc_*_main** (quando a topologia muda)\nColoração das arestas, dobradiças e volumes na GPU\nUm grupo de trabalho por corpo"]
+    P0["**body_pieces** (a cada quadro)\nRefaz os pedaços do corpo que partiu"]
+    R["**particle_rebase**\nAs partículas passam à âncora do domínio (spec 044)"]
+    subgraph sub ["Subpasso (passos × substeps vezes)"]
+        A["**position_predict**\nGravidade e campos → v; pred = pos + v·dt\nCinemático: até a pose do alvo"]
+        H["**rod_solve**\nHaste de Cosserat inteira\nSolver direto, uma invocação por haste"]
+        D["**distance_solve_body_main**\nUm grupo por corpo: arestas, dobradiças, volumes\ncor a cor (Gauss-Seidel por cor)"]
+        S["**distance_solve_serial_main**\nRestrições entre corpos, uma a uma"]
+        SC["**soft_self_contact**\nVértice contra triângulo, aresta contra aresta"]
+        CO["**position_collide**\nSai dos sólidos; atrito; restituição"]
+        V["**position_velocity**\nv = (pred − pos)/dt, amortecimento do material\nteto de velocidade; pos ← pred"]
+        A --> H --> D --> S --> SC --> CO --> V
     end
-    F["**rb_velocity_recovery**\n1× por frame\nDamping global + pseudo-sleep"]
-    G["**rb_solve_velocity**\n1× por frame\nRestituição + fricção de Coulomb"]
-
-    A --> B --> substep --> F --> G
+    C --> P0 --> R --> sub
 ```
 
 ---
 
-## 2. Estrutura de dados
+## 2. Os dados
 
-### 2.1 RigidBody
+| Registro             | O que guarda                                                                                         |
+| -------------------- | ---------------------------------------------------------------------------------------------------- |
+| `XPBDSoftSchema`     | por partícula: `pos` (w = 1/m; 0 = fixa), `pred`, `vel` (w = a marca do grampo), `block` (w = o registro do corpo) |
+| `SoftBodyRange`      | por corpo: a faixa das partículas, das arestas, das dobradiças, dos volumes e dos segmentos da haste, e as cores de cada tipo |
+| `DistanceConstraint` | aresta: `i`, `j`, comprimento de repouso, complacência α, multiplicador λ, cor, deformação de ruptura |
+| `BendingConstraint`  | dobradiça: as asas `a`, `b`, a aresta comum `c`–`d`, ângulo de repouso, complacência, λ, cor, ruptura |
+| `VolumeConstraint`   | tetraedro: `a`…`d`, volume de repouso, complacência V₀/K, λ, cor, os seis comprimentos de repouso dos pares, ruptura |
+| `RodSegment`         | segmento da haste: `i`, `j`, a orientação (quatérnio), a inércia, as complacências, ruptura            |
+| `BodyRecord`         | o material, o sono, o cinemático, o teto de velocidade (`max_speed`)                                 |
 
-Cada corpo armazena estado duplo (atual e previsto) mais propriedades físicas:
-
-| Campo | Tipo | Significado |
-|-------|------|-------------|
-| `pos.xyz` | `vec3f` | Posição do centro de massa |
-| `pos.w` | `f32` | Massa inversa $m^{-1}$ (0 = cinemático) |
-| `rot` | `vec4f` | Quaternion de rotação atual (XYZW) |
-| `vel.xyz` | `vec3f` | Velocidade linear |
-| `vel.w` | `f32` | Flag de sleep (1 = dormindo) |
-| `omega.xyz` | `vec3f` | Velocidade angular |
-| `pos_pred` | `vec4f` | Posição prevista (usada pelo solver) |
-| `rot_pred` | `vec4f` | Rotação prevista |
-| `I_inv.xyz` | `vec3f` | Tensor de inércia inverso (diagonal, espaço local) |
-| `mat_props` | `vec4f` | `(restitution, friction, lin_damp, ang_damp)` |
-
-### 2.2 RBContact
-
-Cada slot de contato armazena:
-
-| Campo | Significado |
-|-------|-------------|
-| `normal.xyz` | Normal do contato (aponta para fora do collider) |
-| `normal.w` | $-d_\text{eff}$ — profundidade efetiva |
-| `point.xyz` | Ponto de contato em world space |
-| `point.w` | $\lambda_n$ — impulso normal acumulado (warm-start) |
-| `lambda_tx/ty` | Impulsos tangenciais acumulados |
+O material do corpo dá a massa (pela área no tecido, pela seção na haste), as complacências e a ruptura; o
+amortecimento e a restituição são lidos na GPU pelo registro de cada partícula.
 
 ---
 
-## 3. Fase 1 — Predição (`rb_predict`)
+## 3. O multiplicador acumulado
 
-Executa **1× por frame**, antes do loop de substeps.
-
-### 3.1 Integração de forças externas (Semi-Implicit Euler)
+Toda restrição do XPBD resolve, por iteração, o incremento
 
 $$
-\mathbf{v}_\text{ext} = \mathbf{v} + \mathbf{g} \cdot \Delta t_\text{sub}
+\Delta\lambda = \frac{-C - \tilde{\alpha}\,\lambda}{\sum_i w_i \|\nabla_i C\|^2 + \tilde{\alpha}}, \qquad \tilde{\alpha} = \frac{\alpha}{\Delta t_\text{sub}^2}
 $$
 
-### 3.2 Correção giroscópica
-
-Para corpos com tensor de inércia não-uniforme, a equação de Euler introduz torque giroscópico. A correção implícita de primeira ordem é:
-
-$$
-\boldsymbol{\omega}' = \boldsymbol{\omega} - \Delta t \cdot \mathbf{I}^{-1} \left( \boldsymbol{\omega} \times (\mathbf{I} \cdot \boldsymbol{\omega}) \right)
-$$
-
-onde $\mathbf{I}$ é o tensor de inércia no espaço mundo.
-
-### 3.3 Damping exponencial (frame-rate independent)
-
-$$
-\mathbf{v}_d = \mathbf{v}_\text{ext} \cdot e^{-k_\text{lin} \cdot \Delta t}, \qquad
-\boldsymbol{\omega}_d = \boldsymbol{\omega}' \cdot e^{-k_\text{ang} \cdot \Delta t}
-$$
-
-### 3.4 Predição de posição e rotação
-
-$$
-\tilde{\mathbf{x}} = \mathbf{x} + \mathbf{v}_d \cdot \Delta t_\text{sub}
-$$
-
-$$
-\tilde{\mathbf{q}} = \mathbf{q} + \frac{\Delta t_\text{sub}}{2} \begin{pmatrix} \boldsymbol{\omega}_d \\ 0 \end{pmatrix} \otimes \mathbf{q}
-$$
-
-O quaternion previsto $\tilde{\mathbf{q}}$ é normalizado antes de usar.
-
-> **Observação:** `rb_predict` não modifica `vel` nem `omega` — apenas `pos_pred` e `rot_pred`. O estado atual é preservado para `rb_velocity_recovery`.
+e acumula $\lambda \leftarrow \lambda + \Delta\lambda$ nas iterações do subpasso (zerado no começo dele). Sem o
+acumulado, 4 iterações davam à mola cerca de 1000× a rigidez declarada (spec 045, T051). A correção de cada partícula é
+$\Delta\mathbf{x}_i = w_i\,\Delta\lambda\,\nabla_i C$.
 
 ---
 
-## 4. Detecção de colisões (`rb_narrowphase`)
+## 4. As restrições
 
-Executa **1× por substep**, paralelizando sobre todos os pares (corpo, collider).
+### 4.1 Distância (arestas)
 
-### 4.1 SDF e contato especulativo
+$C = |\mathbf{x}_j - \mathbf{x}_i| - L_0$. No tecido, a complacência é a de uma membrana do material,
+$\alpha = 1/(E\,t)$ (t a espessura); sem material, inextensível.
 
-Para cada par $(A, C)$, a distância com sinal é avaliada em espaço local do collider:
+### 4.2 Flexão (dobradiças)
 
-$$
-d = \text{SDF}_C(\mathbf{x}_\text{test}) - r_A
-$$
-
-onde $r_A = 0$ para BoxShape e $r_A = $ raio para SphereShape.
-
-O **contato especulativo** prevê se haverá penetração no próximo substep:
+O ângulo diedro com sinal entre os dois triângulos de uma aresta comum: $C = \theta - \theta_0$, com a diferença
+levada a $(-\pi, \pi]$. Com a aresta $\mathbf{e} = \mathbf{d} - \mathbf{c}$ e as normais sem normalizar
+$\mathbf{n}_1 = (\mathbf{c} - \mathbf{a}) \times (\mathbf{d} - \mathbf{a})$,
+$\mathbf{n}_2 = (\mathbf{d} - \mathbf{b}) \times (\mathbf{c} - \mathbf{b})$ (Bridson et al. 2003):
 
 $$
-d_\text{spec} = d + (\mathbf{v}_A \cdot \hat{\mathbf{n}}) \cdot \Delta t_\text{sub}
+\nabla_a\theta = -|\mathbf{e}|\,\frac{\mathbf{n}_1}{|\mathbf{n}_1|^2}, \quad
+\nabla_b\theta = -|\mathbf{e}|\,\frac{\mathbf{n}_2}{|\mathbf{n}_2|^2}, \quad
+\nabla_d\theta = -(\nabla_a + \nabla_b + \nabla_c)\theta
 $$
 
-O contato é ativado se $d < 0$ ou $d_\text{spec} < 0$.
+A rigidez de cada dobradiça é $k = D\,|\mathbf{e}|^2 / (A_1 + A_2)$, com $D = E\,t^3 / 12(1 - \nu^2)$ a rigidez de placa
+do material: a soma das dobradiças dá a energia da placa curvada a 3 % nas malhas em grade e equiláteras. Numa chapa
+rígida o Gauss-Seidel por cores converge devagar (a chapa de plástico verga 9× a viga): a flecha é publicada, e a
+convergência é a C26.
 
-A **profundidade efetiva** usada pelo solver é:
+### 4.3 Volume (tetraedros)
+
+$C = V - V_0$, $V = (\mathbf{b} - \mathbf{a}) \cdot ((\mathbf{c} - \mathbf{a}) \times (\mathbf{d} - \mathbf{a}))/6$, com
+complacência $V_0 / K$. Dá o `SoftBody` de volume no XPBD (`solver: 'XPBD'` com `tetrahedra`: as arestas e um volume por
+tetraedro). O cubo de gelatina assenta a 14,9 cm no XPBD e 14,8 no FEM, com o mesmo material.
+
+### 4.4 Haste de Cosserat (solver direto)
+
+A haste é uma cadeia de pontos com um referencial material por segmento. Por segmento k, dois blocos de três linhas:
 
 $$
-d_\text{eff} = \begin{cases} d_\text{spec} & \text{se } d \geq 0 \text{ (contato preditivo)} \\ d & \text{se } d < 0 \text{ (penetração real)} \end{cases}
+\mathbf{C}_s = \mathbf{R}_k^\top(\mathbf{x}_j - \mathbf{x}_i) - l\,\mathbf{e}_3 \quad \text{(estiramento e cisalhamento)}, \qquad
+\mathbf{C}_b = \operatorname{Im}(\bar{\mathbf{q}}_k\,\mathbf{q}_{k+1}) - \boldsymbol{\Omega}_0 \quad \text{(flexão e torção)}
 $$
 
-### 4.2 Ponto de contato e normal
+O sistema do XPBD, $(\mathbf{J}\mathbf{M}^{-1}\mathbf{J}^\top + \tilde{\boldsymbol{\alpha}})\,\Delta\boldsymbol{\lambda} = -\mathbf{C} - \tilde{\boldsymbol{\alpha}}\boldsymbol{\lambda}$,
+é tridiagonal por blocos 6 × 6 na cadeia: a eliminação por blocos o resolve exato em tempo linear, numa invocação por
+haste (`torsion_solve.wgsl`), com duas iterações de Newton por subpasso. O Gauss-Seidel por restrição pedia ~64
+subpassos numa haste de 16 pontos; o solver direto converge com os subpassos do motor.
 
-A normal $\hat{\mathbf{n}}$ é o gradiente normalizado do SDF transformado para o espaço mundo. O ponto de contato é projetado na superfície do collider:
-
-$$
-\mathbf{p}_c = \mathbf{x}_\text{test} - (d_\text{eff} + r_A) \cdot \hat{\mathbf{n}}
-$$
-
-### 4.3 BoxShape — canto mais penetrante
-
-Para BoxShape, os 8 cantos do OBB são testados. O **canto mais penetrante** (menor SDF) é usado como ponto de teste. Quando 2+ cantos penetram um plano, usa-se o **centróide** para suprimir torque espúrio em pousamentos planos.
+O `Rod` dá a massa por comprimento (densidade · π r²), a inércia de cilindro de cada segmento
+($m(3r^2 + l^2)/12$ para dobrar, $m r^2/2$ para torcer), as complacências $l/(EA)$ e $l/(GA)$ no estiramento e no
+cisalhamento, e $\bar{l}/(4EI)$ e $\bar{l}/(4GJ)$ na flexão e na torção ($I = \pi r^4/4$, $J = 2I$). Prender os dois
+primeiros pontos engasta a haste. Sem material, a corda ideal: inextensível e sem resistir a dobrar nem a torcer.
 
 ---
 
-## 5. Solver XPBD posicional (`rb_solve`)
+## 5. A ordem por cores na GPU
 
-Executa serial (1 thread), **1× por substep**, com $K$ iterações Gauss-Seidel internas.
+As arestas, as dobradiças e os volumes de cada corpo são coloridos na GPU quando a topologia muda (um corpo entra ou
+sai), não por quadro (`constraint_color.wgsl`, `ConstraintColoring`, spec 045, T074): por rodadas (Jones e Plassmann
+1993), cada restrição sem cor disputa os nós dela pela chave dela (`pcg_hash` do índice: chaves únicas, o resultado não
+depende da ordem das invocações); a que ganha todos os nós toma a menor cor que nenhum deles tem. Depois a contagem por
+cor ordena o trecho do corpo, e a faixa recebe quantas cores há. O FEM usa o mesmo programa nos tetraedros.
 
-### 5.1 Restrição de contato
-
-A violação da restrição de não-penetração é:
-
-$$
-C = -d_\text{eff} \geq 0
-$$
-
-### 5.2 Massa generalizada
-
-A massa generalizada ao longo da direção $\hat{\mathbf{n}}$ mede a resistência combinada à translação e rotação:
-
-$$
-w_A(\hat{\mathbf{n}}) = m_A^{-1} + (\mathbf{r} \times \hat{\mathbf{n}})^\top \mathbf{I}_A^{-1} (\mathbf{r} \times \hat{\mathbf{n}})
-$$
-
-onde $\mathbf{r} = \mathbf{p}_c - \tilde{\mathbf{x}}_A$ é o vetor do CM ao ponto de contato.
-
-### 5.3 Incremento de multiplicador XPBD
-
-Com compliance $\tilde{\alpha} = 0$ (contato rígido):
-
-$$
-\Delta\lambda = -\frac{C}{\sum_i w_i}
-$$
-
-O multiplicador acumulado é clampeado para garantir unilateralidade (Signorini):
-
-$$
-\lambda_\text{novo} = \max(\lambda_\text{antigo} + \Delta\lambda,\ 0)
-$$
-
-$$
-\delta\lambda = \lambda_\text{novo} - \lambda_\text{antigo}
-$$
-
-### 5.4 Correção de posição e rotação
-
-$$
-\Delta \tilde{\mathbf{x}}_A = m_A^{-1} \cdot \delta\lambda \cdot \hat{\mathbf{n}}
-$$
-
-$$
-\Delta \tilde{\boldsymbol{\theta}}_A = \mathbf{I}_A^{-1} (\mathbf{r} \times \hat{\mathbf{n}}) \cdot \delta\lambda
-$$
-
-A atualização do quaternion usa a fórmula de integração angular:
-
-$$
-\tilde{\mathbf{q}}_A \leftarrow \tilde{\mathbf{q}}_A + \frac{1}{2} \begin{pmatrix} \Delta\tilde{\boldsymbol{\theta}}_A \\ 0 \end{pmatrix} \otimes \tilde{\mathbf{q}}_A
-$$
-
-O quaternion é renormalizado após cada correção para evitar drift numérico.
-
-> **Clamp angular:** para evitar instabilidade com grandes $\delta\lambda$, o vetor de correção angular é limitado a $|\Delta\tilde{\boldsymbol{\theta}}| \leq 0.2$ rad/iteração.
+O solve roda um grupo de trabalho por corpo (`distance_solve_body_main`): as invocações dividem as restrições da cor
+corrente, e uma barreira separa as cores — as das arestas, depois as das dobradiças, depois as dos volumes —, por
+`constraint_iterations` iterações. Os tetos: 63 cores nas arestas e nos volumes, 32 nas dobradiças; a restrição que não
+acha cor abaixo do teto fica fora do solve. As restrições entre corpos (`DistanceConstraint` avulsas) vão uma a uma
+numa invocação (`distance_solve_serial_main`).
 
 ---
 
-## 6. Atualização de substep (`rb_substep_update`)
+## 6. Ruptura e pedaços
 
-Ao final de cada substep, derive velocidades a partir das correções posicionais:
+O material com `fractureStress` dá a cada ligação a deformação de ruptura $\varepsilon_r = \sigma_r / E$ (`bond_break.wgsl`,
+comum com o FEM):
 
-$$
-\mathbf{v}_\text{novo} = \frac{\tilde{\mathbf{x}} - \mathbf{x}}{\Delta t_\text{sub}}
-$$
+- a aresta esticada além de $\varepsilon_r L_0$ rompe;
+- o segmento da haste rompe e perde as juntas com os vizinhos;
+- a dobradiça e o tetraedro do volume caem quando um par de nós deles passa do limite.
 
-$$
-\boldsymbol{\omega}_\text{novo} = \frac{2}{\Delta t_\text{sub}} \cdot \text{Im}\left( \tilde{\mathbf{q}} \otimes \mathbf{q}^{-1} \right)
-$$
+A ligação rompida sai do solve, e a energia que ela guardava no limite ($\tfrac{1}{2}C^2/\alpha$ com C no limite) entra
+na série do corpo como dissipada. O tecido não rasga (os vértices são compartilhados entre os triângulos).
 
-Em seguida: $\mathbf{x} \leftarrow \tilde{\mathbf{x}}$, $\mathbf{q} \leftarrow \tilde{\mathbf{q}}$.
-
----
-
-## 7. Recuperação de velocidade (`rb_velocity_recovery`)
-
-Executa **1× por frame**, após o loop de substeps.
-
-Aplica damping global e **pseudo-sleep**: se a velocidade linear e angular estão abaixo dos thresholds, zera ambas:
-
-$$
-|\mathbf{v}|^2 < v_\text{sleep}^2 \quad\text{e}\quad |\boldsymbol{\omega}|^2 < 25 \cdot v_\text{sleep}^2 \implies \mathbf{v} = \mathbf{0},\ \boldsymbol{\omega} = \mathbf{0}
-$$
+O corpo que pode partir reserva `maxPieces` registros (padrão 8). A cada quadro, um grupo de trabalho por corpo conta as
+ligações rompidas; quando a contagem muda, refaz os pedaços pela rotulagem por componente conexo das ligações inteiras
+(`body_pieces.wgsl` com `component_label.wgsl`, a mesma conta das ilhas dos corpos rígidos) e cada partícula passa a
+apontar o registro do pedaço dela. Os pedaços colidem entre si e dormem cada um por si. Passar do teto deixa o resto
+no último pedaço e avisa uma vez. Custo no M4: 0,05 ms na barra de 117 nós partida em 8 (0,3 % do quadro de 60 Hz).
 
 ---
 
-## 8. Solver de velocidade — Restituição e Fricção (`rb_solve_velocity`)
+## 7. As fases comuns
 
-Executa serial, **1× por frame**, após `rb_velocity_recovery`.
-
-### 8.1 Correção de velocidade normal (restituição $e = 0$)
-
-Quando $v_n = \hat{\mathbf{n}} \cdot \mathbf{v}_c < -\epsilon$, aplica impulso para zerar a componente de aproximação:
-
-$$
-j_n = \frac{-v_n}{w_A(\hat{\mathbf{n}})}
-$$
-
-$$
-\mathbf{v}_A \leftarrow \mathbf{v}_A + j_n \cdot m_A^{-1} \cdot \hat{\mathbf{n}}, \qquad
-\boldsymbol{\omega}_A \leftarrow \boldsymbol{\omega}_A + j_n \cdot \mathbf{I}_A^{-1} (\mathbf{r} \times \hat{\mathbf{n}})
-$$
-
-### 8.2 Fricção de Coulomb
-
-Após corrigir $v_n$, a velocidade tangencial no ponto de contato é:
-
-$$
-\mathbf{v}_\text{tan} = \mathbf{v}_c - v_n \hat{\mathbf{n}}
-$$
-
-O impulso de parada total e o máximo pelo cone de Coulomb:
-
-$$
-j_\text{stop} = \frac{|\mathbf{v}_\text{tan}|}{w_A(\hat{\mathbf{t}})}, \qquad j_\text{max} = \frac{\mu \cdot \lambda_n}{\Delta t}
-$$
-
-O impulso aplicado respeita o cone: $j_t = \min(j_\text{stop},\ j_\text{max})$ na direção $-\hat{\mathbf{t}}$.
+- **Predição** (`position_predict`): a gravidade e os campos de força na velocidade, $\tilde{\mathbf{x}} = \mathbf{x} + \mathbf{v}\,\Delta t_\text{sub}$.
+  A partícula fixa (massa zero) fica; a do corpo cinemático vai até a pose do alvo do autor (`moveTo`) em passos
+  iguais; a do corpo que dorme não avança.
+- **Autocontato** (`soft_self_contact`): vértice contra triângulo e aresta contra aresta, numa grade própria, com a média
+  de Jacobi sobrerrelaxada (1,5).
+- **Colisão** (`position_collide`): a varredura contínua desde o começo do subpasso, a saída de dentro dos sólidos da
+  cena de colisão (spec 046) com o atrito do material (estático e dinâmico), e a restituição: a partícula que chega
+  acima de 0,5 m/s sai com $e\,v$. A reação vai para o corpo rígido tocado.
+- **Velocidade** (`position_velocity`): $\mathbf{v} = (\tilde{\mathbf{x}} - \mathbf{x})/\Delta t_\text{sub}$ com o
+  amortecimento linear do material (por segundo), e o teto de velocidade do corpo (`maxSpeed`, padrão 30 m/s;
+  `Infinity` sem teto): a partícula grampeada fica marcada e aparece na série de energia.
 
 ---
 
-## 9. Desacoplamento posição/velocidade (Müller 2020)
+## 8. Opções
 
-```mermaid
-sequenceDiagram
-    participant rb_solve as rb_solve (posicional)
-    participant rb_substep_update as rb_substep_update
-    participant rb_velocity_recovery as rb_velocity_recovery
-    participant rb_solve_velocity as rb_solve_velocity
+| Opção                       | Onde                        | Efeito                                                        |
+| --------------------------- | --------------------------- | ------------------------------------------------------------- |
+| `substeps`, `solverIters`   | `XPBDFlow`                  | subpassos por passo; iterações das restrições por subpasso    |
+| `thickness`, `material`     | `Cloth`                     | massa por área, membrana, flexão                              |
+| `radius`, `material`        | `Rod`                       | massa por comprimento, rigidez da haste                       |
+| `edges`, `bends`, `rod`, `tetrahedra` | `SoftBody` (`solver: 'XPBD'`) | as restrições à mão                                 |
+| `maxSpeed`                  | todo corpo mole             | teto de velocidade (m/s)                                      |
+| `maxPieces`                 | `SoftBody`                  | registros reservados para os pedaços                          |
+| `motion`                    | todo corpo mole             | `dynamic`, `kinematic` (`moveTo`), `static`                   |
 
-    loop N substeps
-        rb_solve->>rb_solve: Corrige penetração (pos_pred, rot_pred)
-        rb_substep_update->>rb_substep_update: Deriva vel = Δpos/Δt
-    end
-    rb_velocity_recovery->>rb_velocity_recovery: Damping + sleep
-    rb_solve_velocity->>rb_solve_velocity: Restituição + fricção (velocidade)
-```
-
-Separa a correção de **penetração** (espaço de posição, XPBD posicional) da correção de **velocidade** (espaço de velocidade, impulsos). Isso elimina acoplamento entre os dois efeitos e permite tratar restituição e fricção com $\lambda_n$ já estabilizado.
-
----
-
-## 10. Parâmetros de configuração
-
-| Parâmetro | Descrição | Típico |
-|-----------|-----------|--------|
-| `substeps` | Subdivisões de $\Delta t_\text{frame}$ | 4–16 |
-| `iterations` | Iterações PGS por substep ($K$) | 10–30 |
-| `sleepLinThreshold` | $v_\text{sleep}$ em m/s | 0.05–0.1 |
-| `restitutionThreshold` | Velocidade mínima para bounce | 0.5 m/s |
-| `linearDamping` / `angularDamping` | Coeficientes de damping por corpo | 0.0–0.5 |
+Custo no M4 (fração do quadro de 60 Hz): a flexão abaixo do ruído; 1296 volumes, 1,8 %; a haste de 64 pontos, 0,3 %.

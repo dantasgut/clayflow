@@ -66,6 +66,10 @@ import {
     RBContactSchema,
     RBWarmEntrySchema,
 } from '../../physics/schemas/simState';
+import { BODY_SLEEP_TIME, bodySleepResources } from '../sleep/shaders';
+import { BodySleepRequestSchema } from '../bodies/schemas/BodyRecordSchema';
+import { componentLabel } from './componentLabel';
+import { timeResource } from '../../scene/resources';
 
 // Kernels do LCP de corpos rígidos (spec 004: contatos compactados, solve Jacobi paralelo, manifold de caixas).
 
@@ -220,7 +224,8 @@ const springsPool = stageBuffer(
 const springLive = stageBuffer('rb_spring_live', 'read', u32s, { slot: 'springs', part: 'live' });
 const jointsPool = stageBuffer(
     'rb_joints_pool',
-    'read',
+    // O solve escreve a carga do subpasso e a ruptura da junta (spec 045, T092).
+    'read_write',
     { schema: JointConstraint.schema, array: true },
     { slot: 'joints' },
 );
@@ -250,6 +255,8 @@ export const rbJoints = wgslModule({
     name: 'rb_joints_main',
     source: rbJointsMainSource,
     requires: [
+        // O relógio: a marca do subpasso da carga das juntas que quebram (spec 045, T092).
+        timeResource,
         rbJointCommon,
         rbColorLayout,
         WORKGROUP_SIZE.module,
@@ -278,6 +285,9 @@ export const rbJointEdges = wgslModule({
     structs: [LCPSchema, RBSimParamsSchema],
 });
 
+/** A rotulagem das ilhas: a conta comum por componente conexo sobre os rótulos dos corpos. */
+const rbLabel = componentLabel('rb', R.islandLabel, R.islandBefore);
+
 /** As juntas e as molas ligam os corpos nas ilhas (spec 046, R12): uma meia rodada do rótulo para cada pool. */
 export const rbIslandJoints = wgslModule({
     name: 'rb_island_joints',
@@ -291,6 +301,7 @@ export const rbIslandJoints = wgslModule({
         jointLive,
         R.islandLabel,
         R.islandBefore,
+        rbLabel,
     ],
     structs: [LCPSchema, RBSimParamsSchema],
 });
@@ -306,6 +317,7 @@ export const rbIslandSprings = wgslModule({
         springLive,
         R.islandLabel,
         R.islandBefore,
+        rbLabel,
     ],
     structs: [LCPSchema, RBSimParamsSchema],
 });
@@ -453,11 +465,12 @@ export const rbSolveLcp = wgslModule({
     structs: [LCPSchema, RBSimParamsSchema, RBContactSchema, CollisionContactSchema],
 });
 
-/** As ilhas: o rótulo de cada corpo pelos pares em contato, o tempo quieto e a marca de ilha acordada. */
+/** As ilhas: o rótulo de cada corpo pelos pares em contato, o tempo parado, o pedido do autor e a marca de ilha acordada. */
 export const rbIsland = wgslModule({
     name: 'island_label',
     source: islandLabelSource,
     requires: [
+        BODY_SLEEP_TIME.module,
         NONE.module,
         WORKGROUP_SIZE.module,
         R.params,
@@ -468,8 +481,10 @@ export const rbIsland = wgslModule({
         R.islandLabel,
         R.islandAwake,
         R.islandBefore,
+        rbLabel,
+        bodySleepResources.requests,
     ],
-    structs: [LCPSchema, RBSimParamsSchema, CollisionContactSchema],
+    structs: [LCPSchema, RBSimParamsSchema, CollisionContactSchema, BodySleepRequestSchema],
 });
 
 /** O fechamento do passo: o sono, a mudança de bloco e a pose que o resto do quadro lê. */

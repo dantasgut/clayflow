@@ -1,6 +1,10 @@
 import { KinematicControl } from './KinematicControl';
 import { combineRules, type MechanicalMaterial } from '../material/MechanicalMaterial';
 import { type BodyMotion, motionFlags } from './PhysicsBody';
+import { BodySleepControl } from './BodySleepControl';
+import type { BodyRecordData } from './ParticleBody';
+import { BODY_FLAG, BodyRecordSchema, BodySleepSchema } from './schemas/BodyRecordSchema';
+import { NONE } from '../../../scene/shaders/engineConstants';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { Transform } from '../../scene/Transform';
@@ -26,6 +30,7 @@ import { LCPSchema } from './schemas/LCPSchema';
 import { RigidReactionSchema } from './schemas/RigidReactionSchema';
 import { BODY_ENERGY_HISTORY, BodyEnergySchema } from '../energy/schemas';
 import { PhysicsBody } from './PhysicsBody';
+import { checkSupport } from '../material/support';
 
 /**
  * Opções de domínio do RigidBody dinâmico — vocabulário de física (massa,
@@ -353,15 +358,36 @@ export class RigidBody extends PhysicsBody {
     readonly kinematic: KinematicControl | undefined = undefined;
     /** O centro de massa a partir da origem da forma (o `moveTo` recebe a origem, o alvo é o centro de massa). */
     private readonly centerOfMass: readonly [number, number, number] = [0, 0, 0];
+    /**
+     * O pedido do autor ao sono (spec 045, T047/T048): o mesmo recurso dos corpos de partículas, parte do corpo e referido
+     * pelo registro dele.
+     */
+    readonly sleepControl = new BodySleepControl();
 
     constructor(options: RigidBodyOptions) {
         super();
+        this.add(this.sleepControl);
         if (isRaw(options)) {
             this.schema = options.schema;
-            this.data = this.schema.applyDefaults(options.data ?? {});
+            const raw = this.schema.applyDefaults(options.data ?? {});
+            // O corpo cru do solver de corpos também tem o registro (o sono pelo canal): parado se a massa é zero.
+            this.data =
+                this.schema === LCPSchema
+                    ? {
+                          ...raw,
+                          sleep_control: { body: this.sleepControl, index: 0 },
+                          record: this.recordData(
+                              ((raw.pos as number[] | undefined)?.[3] ?? 0) === 0
+                                  ? BODY_FLAG.fixed
+                                  : BODY_FLAG.sleeps,
+                          ),
+                      }
+                    : raw;
             return;
         }
         validateDomain(options);
+        // O material contra o solver (spec 045, T058).
+        checkSupport('RigidBody', 'rígido (LCP)', options.material);
         this.schema = LCPSchema;
         this.material = options.material;
         // O corpo cinemático ou estático (spec 045, T043): massa zero no solver, com a marca dele no registro.
@@ -379,7 +405,14 @@ export class RigidBody extends PhysicsBody {
             this.add(this.kinematic);
             data.control = { body: this.kinematic, index: 0 };
         }
-        this.data = this.schema.applyDefaults(data);
+        // O registro do corpo (spec 045, T047): as marcas do movimento — o dinâmico pode dormir — e o pedido ao sono.
+        this.data = {
+            ...this.schema.applyDefaults({
+                ...data,
+                sleep_control: { body: this.sleepControl, index: 0 },
+            }),
+            record: this.recordData(flags === 0 ? BODY_FLAG.sleeps : flags),
+        };
         this.add(new Transform({ position: [px, py, pz, 1], rotation: [...rot] }));
         this.add(colliderFor(options).filter(options.layer ?? 1, options.mask ?? 0xffffffff));
     }
@@ -405,6 +438,62 @@ export class RigidBody extends PhysicsBody {
         );
     }
 
+    /** Acorda o corpo já (spec 045, T048): o estágio do sono atende no quadro seguinte. */
+    wake(): void {
+        this.sleepControl.request(false);
+    }
+
+    /** Adormece o corpo já (spec 045, T048): o solver deixa de avançá-lo a partir do quadro seguinte. */
+    sleep(): void {
+        this.sleepControl.request(true);
+    }
+
+    /** O registro do corpo (`BodyRecord`, um): a faixa é o próprio corpo; sem material por corpo nem alvo no registro. */
+    private recordData(flags: number): BodyRecordData {
+        return {
+            first: [0],
+            count: [1],
+            material: [NONE.value],
+            // O sono do rígido é decidido pela ilha do solver a cada passo; o estágio do sono só o copia (`rigid`).
+            flags: [flags | BODY_FLAG.rigid],
+            max_speed: [0],
+            sleep_control: [{ body: this.sleepControl, index: 0 }],
+            kinematic: [0],
+            kinematic_first: [0],
+        };
+    }
+
+    /**
+     * O registro do corpo (spec 045, T047; um slot, com os slots resolvidos pela C2) e o sono (o canal `BodySleep`,
+     * escrito pelo `BodySleepFlow` e lido pela ilha do solver).
+     */
+    private recordDescriptors(): GPUDescriptor[] {
+        return [
+            {
+                id: 'record',
+                role: 'storage-rw',
+                schema: BodyRecordSchema,
+                storage: 'pool',
+                upload: 'initial',
+                count: 1,
+                slotRefs: { first: 'self:body', sleep_control: 'ref:request' },
+            },
+            {
+                id: 'sleep',
+                role: 'storage-rw',
+                schema: BodySleepSchema,
+                storage: 'pool',
+                upload: 'never',
+                history: { depth: 2 },
+            },
+        ];
+    }
+
+    /** O corpo tem registro (o do solver de corpos)? */
+    private get recorded(): boolean {
+        return this.schema === LCPSchema;
+    }
+
     /**
      * Pool storage para coalescer N RigidBodies do mesmo schema em 1 buffer GPU; e a série temporal da energia do corpo
      * (spec 037: o canal `BodyEnergy`, no mesmo slot, de 8 fatias), alocada só quando um `EnergyMeter` a pede.
@@ -418,7 +507,15 @@ export class RigidBody extends PhysicsBody {
                 storage: 'pool',
                 // A simulação é dona do estado após a inserção: a CPU envia só o spawn.
                 upload: 'initial',
-                ...(this.kinematic !== undefined ? { slotRefs: { control: 'ref:target' } } : {}),
+                ...(this.recorded
+                    ? {
+                          slotRefs: {
+                              body_record: 'self:record',
+                              sleep_control: 'ref:request',
+                              ...(this.kinematic !== undefined ? { control: 'ref:target' } : {}),
+                          },
+                      }
+                    : {}),
             },
             {
                 id: 'energy',
@@ -429,6 +526,7 @@ export class RigidBody extends PhysicsBody {
                 allocation: 'onDemand',
                 history: { depth: BODY_ENERGY_HISTORY },
             },
+            ...(this.recorded ? this.recordDescriptors() : []),
             {
                 // A reação de quem toca o corpo (P7): os solvers de partículas somam, o `RigidReactionFlow` aplica.
                 id: 'reaction',

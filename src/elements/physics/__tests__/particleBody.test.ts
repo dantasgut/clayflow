@@ -349,7 +349,8 @@ describe('o corpo mole com material mecânico (spec 045, T013)', () => {
     });
 
     it('XPBD sem compliance dada: a de uma barra do material, 1 / (E × comprimento de repouso)', () => {
-        const wood = new MechanicalMaterial(MechanicalMaterial.WOOD);
+        // A madeira sem o Poisson: o XPBD não o lê (spec 045, T058).
+        const wood = new MechanicalMaterial({ density: 500, youngModulus: 1e10, friction: 0.5 });
         const edges = { a: [0, 1], b: [1, 2] };
         const line = [0, 0, 0, 0.5, 0, 0, 0.5, 0.25, 0];
         const body = new SoftBody({

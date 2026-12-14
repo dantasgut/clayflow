@@ -90,8 +90,11 @@ describe('RigidBody authoring — equivalência domínio↔cru (T011 / FR-006)',
                 _rb_pad: [0, 0, 0.3, combineRules(undefined)],
             },
         });
-        // Mesmo buffer empacotado ⇒ mesmo Resource (sem regressão de pool).
-        expect(LCPSchema.pack(domain.data)).toEqual(LCPSchema.pack(raw.data));
+        // Mesmo buffer empacotado ⇒ mesmo Resource (sem regressão de pool). O slot do pedido ao sono é uma referência ao
+        // recurso do pedido de cada corpo (spec 045, T047), que a C2 troca pelo slot: fora da comparação.
+        const packed = (data: Record<string, unknown>): Uint8Array =>
+            LCPSchema.pack({ ...data, sleep_control: 0 });
+        expect(packed(domain.data)).toEqual(packed(raw.data));
     });
 
     it('pose predita inicial = posição; resistência ao rolamento em _rb_pad.y, atrito estático em .z', () => {

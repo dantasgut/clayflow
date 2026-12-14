@@ -1,6 +1,7 @@
 // portado de legacy/elements/physics/gpu/wgsl/kernels/pbf_xsph.wgsl.ts
 // Correção de velocidade do PBF (spec 005, R18): XSPH (Schechter & Bridson 2012) + confinamento de vorticidade
-// (Macklin & Müller 2013) a partir de ω calculado no passe anterior. Grava Δv em `pbf_delta` (os vizinhos leem as
+// (Macklin & Müller 2013) a partir de ω calculado no passe anterior, e a viscosidade dinâmica do material (spec 045,
+// T058; o termo de Müller et al. 2003, o mesmo do SPH, com a densidade de repouso: o PBF a mantém). Grava Δv em `pbf_delta` (os vizinhos leem as
 // velocidades deste passe, sem corrida); `pbf_apply_velocity_main` soma depois.
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -30,6 +31,9 @@ fn pbf_xsph_main(
 
     var xsph = vec3f(0.0);
     var eta  = vec3f(0.0);
+    // A viscosidade dinâmica do material da partícula (Pa·s); entre materiais, a média harmônica do par.
+    let mu_i = fluid_materials[mat_i].viscosity;
+    var visc = vec3f(0.0);
     // Tensão superficial contínua (spec 034, T066e): só com σ > 0, somada ao Δv como dt · a.
     let sigma   = fluid_materials[mat_i].surface_tension;
     let surface = sigma > 0.0;
@@ -47,6 +51,9 @@ fn pbf_xsph_main(
         let dv   = xi - particles[j].pos.xyz;
         let r_sq = dot(dv, dv);
         xsph += (particles[j].vel.xyz - vi) * W_poly6(r_sq, h);
+        let mu_j = fluid_materials[fluid_material_index(particles[j].block)].viscosity;
+        let mu_ij = 2.0 * mu_i * mu_j / max(mu_i + mu_j, 1e-12);
+        if (mu_ij > 0.0) { visc += mu_ij * (particles[j].vel.xyz - vi) * laplacian_W_visc(sqrt(r_sq), h); }
         eta  += length(particles[j].curl.xyz) * grad_W_spiky(dv, sqrt(r_sq), h);
         if (surface && r_sq > 1e-12) {
             let grad_j = pbf_normal[j].xyz - pbf_boundary[j].xyz;
@@ -70,7 +77,9 @@ fn pbf_xsph_main(
     if (eta_len > 0.0001) {
         f_vort = eps_v * cross(eta / eta_len, omega_i);
     }
-    var dvel = c * m_rho0 * xsph + dt * f_vort;
+    // a_visc = (1/ρ₀) Σ μᵢⱼ (m/ρ₀) (vⱼ − vᵢ) ∇²W (Müller 2003; ρⱼ = ρ₀ no PBF).
+    let a_visc = visc * m_rho0 / fluid_materials[mat_i].rest_density;
+    var dvel = c * m_rho0 * xsph + dt * (f_vort + a_visc);
     if (surface) {
         // A parede como vizinha com a normal de Young (Breinlinger et al. 2013), e os regimes da tensão (a reação
         // do sólido na primeira camada, 1,3 s = 0,65 h).

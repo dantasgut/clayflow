@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+    ellipticK,
+    implicitEulerEnergyRatio,
+    oscillatorEnergy,
+    pendulumPeriod,
     bodyEnergy,
     dampedEnergyRatio,
     det3,
@@ -123,5 +127,114 @@ describe('referência f64 da energia dos corpos moles (spec 037)', () => {
         expect(positionDampingFactor(0.05, 1 / 60)).toBeCloseTo(1 - 0.05 / 60, 15);
         expect(positionDampingFactor(120, 1 / 60)).toBe(0);
         expect(substepEnergyRatio(0.95, 2, 3)).toBeCloseTo(0.95 ** -12, 12);
+    });
+});
+
+describe('o pêndulo e o oscilador amortecido (spec 045, T051)', () => {
+    it('K(k): K(0) = π/2; K(sin 45°) pelo valor tabelado; o período tende ao de pequenas amplitudes', () => {
+        expect(ellipticK(0)).toBeCloseTo(Math.PI / 2, 14);
+        // K(1/√2) = Γ(1/4)²/(4·√π).
+        expect(ellipticK(Math.SQRT1_2)).toBeCloseTo(1.854074677301372, 13);
+        const small = 2 * Math.PI * Math.sqrt(1 / 9.81);
+        expect(pendulumPeriod(1, 1, 1, 9.81, 1e-6)).toBeCloseTo(small, 10);
+        // A 90°, o período é K(sin 45°)/(π/2) ≈ 1,18034 vezes o de pequenas amplitudes.
+        expect(pendulumPeriod(1, 1, 1, 9.81, Math.PI / 2) / small).toBeCloseTo(1.180340599, 8);
+    });
+
+    it('o período contra a integração numérica do pêndulo (RK4 fino), a 60°', () => {
+        const g = 9.81;
+        const L = 0.8;
+        let th = Math.PI / 3;
+        let w = 0;
+        const dt = 1e-5;
+        const f = (a: number): number => -(g / L) * Math.sin(a);
+        let t = 0;
+        // Do ângulo máximo até cruzar zero: um quarto de período.
+        while (th > 0) {
+            const k1 = [w, f(th)];
+            const k2 = [w + (dt / 2) * k1[1]!, f(th + (dt / 2) * k1[0]!)];
+            const k3 = [w + (dt / 2) * k2[1]!, f(th + (dt / 2) * k2[0]!)];
+            const k4 = [w + dt * k3[1]!, f(th + dt * k3[0]!)];
+            const prev = th;
+            th += (dt / 6) * (k1[0]! + 2 * k2[0]! + 2 * k3[0]! + k4[0]!);
+            w += (dt / 6) * (k1[1]! + 2 * k2[1]! + 2 * k3[1]! + k4[1]!);
+            t += th > 0 ? dt : (dt * prev) / (prev - th);
+        }
+        expect(4 * t).toBeCloseTo(pendulumPeriod(L * L, 1, L, g, Math.PI / 3), 4);
+    });
+
+    it('o oscilador: sem amortecimento a energia fica; com ele, cai e bate com a integração nos três regimes', () => {
+        expect(oscillatorEnergy(2, 50, 0, 0.1, 3.7)).toBeCloseTo(0.5 * 50 * 0.01, 12);
+        for (const c of [1, 2 * Math.sqrt(50 * 2), 40]) {
+            // A integração (RK4 fino) do mesmo oscilador.
+            let x = 0.1;
+            let v = 0;
+            const dt = 1e-4;
+            const acc = (xx: number, vv: number): number => (-50 * xx - c * vv) / 2;
+            for (let n = 0; n < 10000; n++) {
+                const k1 = [v, acc(x, v)];
+                const k2 = [
+                    v + (dt / 2) * k1[1]!,
+                    acc(x + (dt / 2) * k1[0]!, v + (dt / 2) * k1[1]!),
+                ];
+                const k3 = [
+                    v + (dt / 2) * k2[1]!,
+                    acc(x + (dt / 2) * k2[0]!, v + (dt / 2) * k2[1]!),
+                ];
+                const k4 = [v + dt * k3[1]!, acc(x + dt * k3[0]!, v + dt * k3[1]!)];
+                x += (dt / 6) * (k1[0]! + 2 * k2[0]! + 2 * k3[0]! + k4[0]!);
+                v += (dt / 6) * (k1[1]! + 2 * k2[1]! + 2 * k3[1]! + k4[1]!);
+            }
+            const integrated = 0.5 * 2 * v * v + 0.5 * 50 * x * x;
+            expect(oscillatorEnergy(2, 50, c, 0.1, 1)).toBeCloseTo(integrated, 9);
+        }
+    });
+});
+
+describe('a dissipação de Euler implícito (spec 045, T051)', () => {
+    it('a razão exata bate com o passo implícito do oscilador, passo a passo, e com o XPBD de uma mola', () => {
+        const omega = 10;
+        const h = 1 / 480;
+        // O passo implícito: v₁ = v₀ − h·ω²·x₁, x₁ = x₀ + h·v₁.
+        let x = 0.02;
+        let v = 0;
+        const energy = (): number => 0.5 * (v * v + omega * omega * x * x);
+        const e0 = energy();
+        for (let n = 0; n < 960; n++) {
+            x = (x + h * v) / (1 + omega * omega * h * h);
+            v = v - h * omega * omega * x;
+        }
+        expect(energy() / e0).toBeCloseTo(implicitEulerEnergyRatio(omega, h, 960), 12);
+        // O XPBD de uma mola entre duas partículas (a mesma representação do solver): predição, o multiplicador
+        // acumulado em 4 iterações, a velocidade pelo deslocamento.
+        const m = 0.01;
+        const w = 2 / m;
+        const alpha = 1 / ((omega * omega) / w);
+        const rest = 0.1;
+        let a = 0;
+        let b = rest + 0.02;
+        let va = 0;
+        let vb = 0;
+        const springEnergy = (): number =>
+            0.5 * m * (va * va + vb * vb) + (0.5 * (b - a - rest) ** 2) / alpha;
+        const s0 = springEnergy();
+        for (let n = 0; n < 960; n++) {
+            let pa = a + h * va;
+            let pb = b + h * vb;
+            let lambda = 0;
+            for (let it = 0; it < 4; it++) {
+                const c = pb - pa - rest;
+                const at = alpha / (h * h);
+                const dl = (-c - at * lambda) / (w + at);
+                lambda += dl;
+                pa -= (1 / m) * dl;
+                pb += (1 / m) * dl;
+            }
+            va = (pa - a) / h;
+            vb = (pb - b) / h;
+            a = pa;
+            b = pb;
+        }
+        expect(springEnergy() / s0).toBeCloseTo(implicitEulerEnergyRatio(omega, h, 960), 10);
     });
 });
