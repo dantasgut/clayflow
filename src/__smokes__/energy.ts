@@ -578,7 +578,7 @@ async function caseSleepTypes(): Promise<void> {
  * O custo de quem dorme (spec 045, T053; a medida da R6): uma cena por tipo, com muitos corpos pousados — 64 panos de
  * 1 024 partículas (XPBD), 27 cubos elásticos (FEM), um bloco de 32 768 partículas (MPM), 400 caixas (rígido). O tempo
  * de GPU do solver com todos dormindo, contra todos acordados e parados (logo depois de a gravidade mudar, que acorda
- * todos; e depois de dormirem de novo), a mediana de 20 quadros cada; publicado, e o XPBD cai ao menos 30 %.
+ * todos; e depois de dormirem de novo), a mediana de 20 quadros cada; publicado, e o XPBD e o FEM caem ao menos 30 %.
  */
 async function caseSleepCost(): Promise<void> {
     const scenes: Record<string, (app: Application) => (SoftBody | RigidBody)[]> = {
@@ -618,10 +618,19 @@ async function caseSleepCost(): Promise<void> {
         },
         FEMFlow: (app) => {
             app.world.insert(new PlaneCollider());
+            // Firme e sem quique, como no `dormir-tipos`: a gelatina mole (12,5 kPa) balança por muitos segundos acima do
+            // limiar de sono (o amortecimento padrão é de 0,05/s), e com quique o cubo pousado vibra (C23).
+            const jelly = new MechanicalMaterial({
+                density: 400,
+                youngModulus: 2e5,
+                restitution: 0,
+            });
+            app.world.insert(jelly);
             return Array.from({ length: 27 }, (_, k) => {
                 const cube = new SoftBody({
                     algorithm: 'FEM',
                     ...cubeMesh(4, 0.05, [(k % 9) * 0.5 - 2, 0.06, Math.floor(k / 9) * 0.5 - 0.5]),
+                    material: jelly,
                 });
                 app.world.insert(cube);
                 return cube;
@@ -709,14 +718,15 @@ async function caseSleepCost(): Promise<void> {
             `dormir-custo: ${sample.length - resting} corpos do ${flow} acordados`,
         );
         // A queda só se mede acima do ruído onde a porta tira quase todo o trabalho: no XPBD (55 a 80 % nas rodadas; a
-        // R6 mediu 21 % com metade dormindo), que cai ao menos 30 %. Nos outros, o que ainda roda para quem dorme é a
-        // maior parte — a busca do autocontato do FEM, a passagem das partículas à grade do MPM (o corpo que dorme ainda é
-        // obstáculo nela), as fases larga e estreita do rígido —, e a frequência da GPU deste Mac baixa com a carga leve:
-        // a diferença (de −110 a +30 % entre rodadas no rígido) fica dentro do ruído, publicada sem limiar.
-        if (flow === 'XPBDFlow')
+        // R6 mediu 21 % com metade dormindo), que cai ao menos 30 %, e no FEM (54 %: o solve elástico e o par parado do
+        // autocontato pulados). No MPM e no rígido, o que ainda roda para quem dorme é a maior parte — a passagem das
+        // partículas à grade do MPM (o corpo que dorme ainda é obstáculo nela), as fases larga e estreita do rígido —, e a
+        // frequência da GPU deste Mac baixa com a carga leve: a diferença (de −125 a +30 % entre rodadas no rígido) fica
+        // dentro do ruído, publicada sem limiar.
+        if (flow === 'XPBDFlow' || flow === 'FEMFlow')
             check(
                 sleeping < 0.7 * awake,
-                `dormir-custo: o XPBD caiu só ${((1 - sleeping / awake) * 100).toFixed(1)} % dormindo`,
+                `dormir-custo: o ${flow} caiu só ${((1 - sleeping / awake) * 100).toFixed(1)} % dormindo`,
             );
         app.dispose();
     }

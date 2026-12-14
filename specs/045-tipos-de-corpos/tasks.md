@@ -383,14 +383,16 @@ desenhado; o mesmo corpo com o solver trocado dá o mesmo comportamento dentro d
       `agua-oleo` do `materials2`. **Critério**: fica o de menor erro contra as referências dos casos entre os que
       cabem no orçamento do quadro de 60 Hz no piso M4; no empate, PBF (o padrão do plano). O resultado vai para
       `research.md` (R1) e para a tabela de suporte
-- [ ] T067 [US1] O smoke `src/__smokes__/bodyTypes.ts` pelo caminho de autoria (cena em `src/__smokes__/support/`,
+- [x] T067 [US1] O smoke `src/__smokes__/bodyTypes.ts` pelo caminho de autoria (cena em `src/__smokes__/support/`,
       linha no `README.md`): casos `cada-tipo` (SC-001), `solver-trocado` (volume elástico em FEM, XPBD e MPM; líquido
       em PBF, SPH e MPM), `caminho-cru` (esquema e dados, FR-013) e `longe` (os mesmos corpos a 10^6 m da origem,
       motor contra motor). Os casos de XPBD com volume e de tecido com flexão entram quando a fase F fechar
+      Feito: `cada-tipo` (cada tipo simula e aparece na imagem na cor dele), `solver-trocado` (o cubo com o mesmo material: FEM 14,8, XPBD 14,9, MPM 17,2 cm; a água contra o que o volume dá em cada solver — a folga de uma célula do MPM junto aos sólidos fixos é a C14), `caminho-cru`, `longe` (0,000 mm; o tecido pede coordenadas exatas em binário: a soma do autor a 10⁶ m arredonda diferente). Achado: o `SoftBody` de tetraedros sem massa nem material ficava fixo — a massa vem agora da densidade do material padrão
 - [x] T068 Exportar as classes novas em `src/elements/physics/bodies/index.ts` e `src/index.ts`; testes de unidade do
       que mudou: `npm run test -- src/elements/physics`
       Feito: `Cloth`, `Rod`, `GranularBody`, `ArticulatedBody`, o preenchimento e a tabela de suporte exportados
-- [ ] T069 [GPU] Smoke do caso que mudou: `bodyTypes`; `rigidShapes` (o rígido pela densidade)
+- [x] T069 [GPU] Smoke do caso que mudou: `bodyTypes`; `rigidShapes` (o rígido pela densidade)
+      Feito: `bodyTypes`, `rigidShapes`, `femElastic`, `energy` (o `dormir-custo` tinha os cubos do FEM fixos sem querer; com massa, eles custam 54 % menos dormindo, e o FEM ganhou o limiar dos 30 %)
 - [ ] T070 Ponto de controle da fase E em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
 ---

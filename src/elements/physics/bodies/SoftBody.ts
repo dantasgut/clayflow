@@ -1,5 +1,5 @@
 import { BODY_FLAG } from './schemas/BodyRecordSchema';
-import type { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { type BodyMotion, motionFlags } from './PhysicsBody';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -92,7 +92,10 @@ export interface SoftBodyDomainOptions {
     readonly algorithm?: SoftBodyAlgorithm;
     /** Posições iniciais (mundo): `x, y, z` por partícula; o tamanho define N. */
     readonly position: ParticlePositions;
-    /** Massa de cada partícula (kg), ou uma para todas. 0 ⇒ fixa (inv_mass = 0). Default 0. Ignorada no MPM. */
+    /**
+     * Massa de cada partícula (kg), ou uma para todas. 0 ⇒ fixa (inv_mass = 0). Default: com `tetrahedra`, a de cada nó
+     * pela densidade do material (o padrão, 1000 kg/m³, sem material; spec 045, T067); sem eles, 0. Ignorada no MPM.
+     */
     readonly mass?: ArrayLike<number> | number;
     /** Restrições de distância internas (só XPBD), resolvidas na faixa do próprio corpo. */
     readonly edges?: SoftBodyEdges;
@@ -230,20 +233,20 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         const count = particleCount('SoftBody', options.position);
         super('SoftBody', schema, count, options.material);
         this.algorithm = options.algorithm;
-        // Sem massa dada, num corpo de tetraedros com material (spec 045): a de cada nó pela densidade do material — um
-        // quarto da massa de cada tetraedro em volta dele.
+        // Sem massa dada, num corpo de tetraedros (spec 045): a de cada nó pela densidade do material (o padrão sem ele) —
+        // um quarto da massa de cada tetraedro em volta dele.
         // O corpo cinemático ou estático (spec 045, T043) não responde: as partículas ficam fixas no solver.
         const flags = motionFlags(options.motion);
         const mass =
             flags !== 0
                 ? 0
                 : (options.mass
-                  ?? (options.material !== undefined && options.tetrahedra !== undefined
+                  ?? (options.tetrahedra !== undefined
                       ? lumpedMass(
                             options.position,
                             count,
                             options.tetrahedra,
-                            options.material.density,
+                            (options.material ?? MechanicalMaterial.defaults).density,
                         )
                       : 0));
         if (typeof mass !== 'number') requireLength('SoftBody', 'mass', mass, count, 1);
