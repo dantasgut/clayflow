@@ -43,9 +43,10 @@ pontos) integradas no `develop`.
 - [x] T002 [GPU] Rodar `particles`, `fluidBehavior`, `coupling` e `energy` na partida, um por vez; registrar em
       `baseline.md` o resultado e o tempo dos estágios `EmitterFlow`, `DiffuseFlow`, `SPHFlow` e `PBFFlow`
       Feito: os quatro smokes passam; o tempo dos estágios pelo smoke novo `particleCost` em `baseline.md`
-- [ ] T003 [US1] O esquema `ParticleLife` (idade, duração, semente, marcas viva e retirada) em
+- [x] T003 [US1] O esquema `ParticleLife` (idade, duração, semente, marcas viva e retirada) em
       `src/elements/particles/ParticleLife.ts`, como pool paralelo no slot da partícula, no molde de
       `src/elements/physics/bodies/schemas/fluidWork.ts`
+      Feito: `ParticleLife.ts` (o esquema por pool, as marcas viva e retirada, o dado da criação, o descritor); o `FluidBody` declara a vida no slot das partículas
 - [ ] T004 [US1] O teste de vida compõe a marca da faixa (CPU) com a marca da GPU em
       `src/elements/gpu/compute/wgsl/pool_live.wgsl` (registro em `src/elements/gpu/compute/shaders.ts`); os programas
       que já chamam `pool_live` em `src/elements/gpu/wgsl/kernels/` recebem o pool de vida pelo slot
