@@ -24,7 +24,7 @@ import type {
     TransitionContext,
 } from '../../scene/flows/FlowBinding';
 import { sameBindGroup } from '../../scene/flows/FlowBinding';
-import type { BindGroupSpec } from '../../scene/contracts/gpu';
+import type { BindGroupSpec, StorageBufferSpec } from '../../scene/contracts/gpu';
 import { BINDING_FREQUENCIES } from '../../scene/shaders/WgslResource';
 import type { FlowContext } from '../../scene/flows/FlowRegistry';
 import type { FlowTransitions } from '../../scene/flows/FlowTransitions';
@@ -57,6 +57,8 @@ import { ParticleBody } from '../../elements/physics/bodies/ParticleBody';
 import { Camera } from '../../elements/scene/Camera';
 import { TemporalAntialiasing } from '../../elements/scene/TemporalAntialiasing';
 import { NONE } from '../../scene/shaders/engineConstants';
+import { particleLifeSchema } from '../../elements/particles/ParticleLife';
+import { EffectParticleSchema } from '../../elements/particles/EmitterSchemas';
 import { Time } from '../../scene/time/Time';
 import { FrameTargets } from '../app/FrameTargets';
 import { DRAW_CULL_HZB, DRAW_CULL_STATS } from './DrawCulling';
@@ -162,6 +164,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         use.pool(XPBDSoftSchema.name),
         use.pool(FEMSchema.name),
         use.pool(MPMSoftSchema.name),
+        use.pool(EffectParticleSchema.name),
     ];
     readonly slots: ParticleSlots;
     protected readonly initialState = 'idle' as const;
@@ -476,6 +479,8 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                     : NONE.value,
                 materialSlot:
                     this.resources.poolSlotOf(PointSpriteMaterial.schema.name, drawn.entity) ?? 0,
+                // A vida (spec 047, T012): o pool paralelo do schema, se o corpo a tem.
+                ...this.lifeOf(schema, drawn.entity, pool),
                 enabled,
             });
         }
@@ -504,6 +509,19 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 this.pending.delete(input.entity);
             }
         }
+    }
+
+    /** O pool da vida do corpo e o primeiro slot dele lá (spec 047, T012); sem ela, o pool do corpo e `NONE`. */
+    private lifeOf(
+        schema: StructSchema,
+        entity: EntityId,
+        pool: StorageBufferSpec,
+    ): { life: StorageBufferSpec; lifeFirst: number } {
+        const key = particleLifeSchema(schema).name;
+        const life = this.resources.poolBufferSpec(key);
+        const range = this.resources.poolRangeOf(key, entity);
+        if (life === undefined || range === undefined) return { life: pool, lifeFirst: NONE.value };
+        return { life, lifeFirst: range.first };
     }
 
     private idOf(o: object): number {

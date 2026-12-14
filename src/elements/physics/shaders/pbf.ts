@@ -78,14 +78,7 @@ export const pbfResources = Object.freeze({
     boundaryRead: slotStorage('pbf_boundary', 'read', 'boundary'),
 });
 const R = pbfResources;
-const own = [
-    WORKGROUP_SIZE.module,
-    stepClock,
-    R.params,
-    R.particles,
-    R.live,
-    fluidParticleLife,
-] as const;
+const own = [WORKGROUP_SIZE.module, stepClock, R.params, R.particles, R.live] as const;
 const neighbors = [neighborParticle, R.neighborList, R.neighborCount] as const;
 
 /** Predição. */
@@ -149,7 +142,15 @@ export const pbfApply = wgslModule({
 export const pbfCollision = wgslModule({
     name: 'pbf_collision',
     source: pbfCollisionSource,
-    requires: [poolLive, contactReaction, fluidBounds, fluidMaterial, ...own, R.boundaryRead],
+    requires: [
+        poolLive,
+        contactReaction,
+        fluidBounds,
+        fluidMaterial,
+        ...own,
+        fluidParticleLife,
+        R.boundaryRead,
+    ],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 

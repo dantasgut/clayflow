@@ -416,22 +416,17 @@ const CASES: Record<string, Case> = {
      */
     async emitters() {
         const c = collector();
+        // As partículas e a vida do sistema do emissor (spec 047): por campo, 4 valores por partícula nos vetores.
         const read = async (app: Application, emitter: clayflow.ComputeParticleEmitter) => {
-            const spec = app.resources.bufferOf(emitter, 'particles');
-            if (spec === undefined) throw new Error('emissor sem buffer de partículas');
-            const staging = app.core.create<clayflow.StagingBufferSpec>({
-                kind: 'buffer',
-                subkind: 'staging',
-                discriminator: `emitter_readback_${spec.byteSize}`,
-                byteSize: spec.byteSize,
-            });
-            app.core.record('emitter-readback', (frame) => {
-                frame.copy(spec, staging, spec.byteSize);
-            });
-            app.core.submit();
-            const bytes = new Uint8Array(await app.core.readback(staging));
-            app.core.destroy(staging);
-            return bytes;
+            const body = (await app.resources.read(emitter.system, 'body')) as
+                | { pos: number[]; vel: number[]; color: number[]; block: number[] }
+                | undefined;
+            const life = (await app.resources.read(emitter.system, 'life')) as
+                | { age: number[]; duration: number[]; flags: number[] }
+                | undefined;
+            if (body === undefined || life === undefined) throw new Error('emissor sem partículas');
+            const alive = (i: number) => (life.flags[i]! & clayflow.PARTICLE_LIFE_FLAG.alive) !== 0;
+            return { ...body, ...life, alive };
         };
         {
             const app = await createApp();
@@ -443,23 +438,16 @@ const CASES: Record<string, Case> = {
                 lifetime: 2,
                 shape: new clayflow.ConeEmitterShape([0, 0, 0], [0, 1, 0], half, 2),
             });
-            app.world.insert(
-                emitter
-                    .add(new clayflow.PointCloudGeometry({ maxPoints: 4096 }))
-                    .add(new clayflow.PointSpriteMaterial())
-                    .add(new Transform()),
-            );
+            app.world.insert(emitter.add(new clayflow.PointSpriteMaterial()).add(new Transform()));
             await settle(app);
             for (let k = 0; k < 300; k++) app.step(1 / 60);
-            const bytes = await read(app, emitter);
-            const f = new Float32Array(bytes.buffer);
+            const r = await read(app, emitter);
             let alive = 0;
             let outside = 0;
             for (let i = 0; i < 4096; i++) {
-                const o = i * (clayflow.ComputeParticleEmitter.schema.stride / 4);
-                if (!(f[o + 9]! > 0)) continue;
+                if (!r.alive(i)) continue;
                 alive++;
-                const v = [f[o + 4]!, f[o + 5]!, f[o + 6]!];
+                const v = [r.vel[4 * i]!, r.vel[4 * i + 1]!, r.vel[4 * i + 2]!];
                 const cos = v[1]! / Math.hypot(...v);
                 if (cos < Math.cos(half) - 1e-5) outside++;
             }
@@ -481,7 +469,6 @@ const CASES: Record<string, Case> = {
             });
             app.world.insert(
                 emitter
-                    .add(new clayflow.PointCloudGeometry({ maxPoints: 512 }))
                     .add(new clayflow.PointSpriteMaterial())
                     .add(new Transform())
                     .add(
@@ -494,21 +481,19 @@ const CASES: Record<string, Case> = {
             );
             await settle(app);
             for (let k = 0; k < 120; k++) app.step(1 / 60);
-            const bytes = await read(app, emitter);
-            const f = new Float32Array(bytes.buffer);
+            const r = await read(app, emitter);
             let worst = 0;
             let alive = 0;
             for (let i = 0; i < 512; i++) {
-                const o = i * (clayflow.ComputeParticleEmitter.schema.stride / 4);
-                if (!(f[o + 9]! > 0)) continue;
+                if (!r.alive(i)) continue;
                 alive++;
                 const a = i * 0.1;
                 worst = Math.max(
                     worst,
                     Math.hypot(
-                        f[o]! - 0.5 * Math.cos(a),
-                        f[o + 1]! - i * 0.01,
-                        f[o + 2]! - 0.5 * Math.sin(a),
+                        r.pos[4 * i]! - 0.5 * Math.cos(a),
+                        r.pos[4 * i + 1]! - i * 0.01,
+                        r.pos[4 * i + 2]! - 0.5 * Math.sin(a),
                     ),
                 );
             }
@@ -516,7 +501,11 @@ const CASES: Record<string, Case> = {
             c.measure('espiral: erro máximo (m)', worst);
             c.check(alive === 120, `espiral: ${alive} vivas (esperado 120)`);
             c.check(worst <= 1e-5, `espiral fora da função (${worst})`);
-            c.hash('spiral', bytes);
+            // As partículas como o motor as guarda (spec 047: o pool das partículas de efeito e a vida).
+            c.hash(
+                'spiral',
+                new Uint8Array(Float32Array.from([...r.pos, ...r.vel, ...r.age]).buffer),
+            );
             app.dispose();
         }
         {
@@ -532,63 +521,36 @@ const CASES: Record<string, Case> = {
                 lifetime: 2,
                 shape: new clayflow.ConeEmitterShape([0, 0, 0], [0, 1, 0], half, 2),
             });
-            const cloud = new clayflow.PointCloudGeometry({ maxPoints: 1024 });
             app.world.insert(
-                emitter
-                    .add(cloud)
-                    .add(new clayflow.PointSpriteMaterial())
-                    .add(
-                        new Transform({
-                            position: [...at, 1],
-                            rotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2],
-                        }),
-                    ),
+                emitter.add(new clayflow.PointSpriteMaterial()).add(
+                    new Transform({
+                        position: [...at, 1],
+                        rotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2],
+                    }),
+                ),
             );
             await settle(app);
             for (let k = 0; k < 180; k++) app.step(1 / 60);
-            const bytes = await read(app, emitter);
-            const f = new Float32Array(bytes.buffer);
-            const blocks = new Int32Array(bytes.buffer);
-            const stride = clayflow.ComputeParticleEmitter.schema.stride / 4;
-            const vertices = await readBuffer(
-                app,
-                app.resources.bufferOf(cloud, 'vertices')!,
-                'far_emitter_vertices',
-            );
-            const vertexStride = vertices.length / 1024;
+            const r = await read(app, emitter);
             let alive = 0;
             let outside = 0;
             let worst = 0;
-            let worstObject = 0;
             for (let i = 0; i < 1024; i++) {
-                const o = i * stride;
-                const age = f[o + 8]!;
-                if (!(f[o + 9]! > 0)) continue;
+                if (!r.alive(i)) continue;
+                const age = r.age[i]!;
                 alive++;
-                const v = [f[o + 4]!, f[o + 5]!, f[o + 6]!];
+                const v = [r.vel[4 * i]!, r.vel[4 * i + 1]!, r.vel[4 * i + 2]!];
                 // O eixo do cone no mundo: −x.
                 if (-v[0]! / Math.hypot(...v) < Math.cos(half) - 1e-5) outside++;
                 // A posição no mundo (bloco · 1024 + local, em f64) contra a do emissor mais a velocidade × a idade.
-                const world = [0, 1, 2].map((a) => blocks[o + 16 + a]! * 1024 + f[o + a]!);
+                const world = [0, 1, 2].map((k) => r.block[4 * i + k]! * 1024 + r.pos[4 * i + k]!);
                 worst = Math.max(
                     worst,
-                    Math.hypot(...[0, 1, 2].map((a) => world[a]! - at[a]! - v[a]! * age)),
-                );
-                // O vértice no espaço do objeto do emissor: a partícula andou `velocidade × idade` no eixo +y dele (o
-                // giro desfeito: o x do mundo é o −y do objeto).
-                const q = i * vertexStride;
-                worstObject = Math.max(
-                    worstObject,
-                    Math.hypot(
-                        vertices[q]! - v[1]! * age,
-                        vertices[q + 1]! + v[0]! * age,
-                        vertices[q + 2]! - v[2]! * age,
-                    ),
+                    Math.hypot(...[0, 1, 2].map((k) => world[k]! - at[k]! - v[k]! * age)),
                 );
             }
             c.measure('longe: vivas', alive);
             c.measure('longe: erro máximo no mundo (m)', worst);
-            c.measure('longe: erro máximo no espaço do objeto (m)', worstObject);
             c.check(
                 Math.abs(alive / 400 - 1) <= 0.02,
                 `longe: ${alive} vivas (esperado 400 ± 2 %)`,
@@ -597,7 +559,6 @@ const CASES: Record<string, Case> = {
             // A parte local ao bloco chega a 1 km: o passo do f32 ali é de 0,06 mm, e os 120 passos da integração somam
             // até alguns milímetros (na posição absoluta em f32, a 10^7 m, o passo seria de 1 m).
             c.check(worst <= 5e-3, `longe: partícula a ${worst} m de onde devia estar no mundo`);
-            c.check(worstObject <= 5e-3, `longe: vértice a ${worstObject} m no espaço do objeto`);
             app.dispose();
         }
         return c.result();
@@ -941,7 +902,6 @@ fn transform_fn(slot: u32, t: Transform, data: TransformFnParams, time: f32) -> 
         solverBodies(app, 'sph', clayflow);
         app.world.insert(
             new clayflow.ComputeParticleEmitter({ maxParticles: 64, rate: 10 })
-                .add(new clayflow.PointCloudGeometry({ maxPoints: 64 }))
                 .add(new clayflow.PointSpriteMaterial())
                 .add(new Transform())
                 .add(new clayflow.EmitFunction({ code: BAD.emit })),
@@ -1038,7 +998,6 @@ fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle 
             });
             app.world.insert(
                 emitter
-                    .add(new clayflow.PointCloudGeometry({ maxPoints: 256 }))
                     .add(new clayflow.PointSpriteMaterial())
                     .add(new Transform())
                     .add(new clayflow.EmitFunction({ code: PULSE })),
@@ -1063,9 +1022,22 @@ fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle 
             await settle(app);
             for (let k = 0; k < rate; k++) app.step(1 / rate);
             states.field!.push(hashBytes(await readPool(app, clayflow.FEMSchema.name)));
-            const particles = app.resources.bufferOf(emitter, 'particles')!;
+            // As partículas e a vida do sistema do emissor (spec 047).
+            const body = (await app.resources.read(emitter.system, 'body')) as {
+                pos: number[];
+                vel: number[];
+            };
+            const life = (await app.resources.read(emitter.system, 'life')) as {
+                age: number[];
+                flags: number[];
+            };
             states.emit!.push(
-                hashBytes(new Uint8Array((await readBuffer(app, particles, 'rates_emit')).buffer)),
+                hashBytes(
+                    new Uint8Array(
+                        Float32Array.from([...body.pos, ...body.vel, ...life.age, ...life.flags])
+                            .buffer,
+                    ),
+                ),
             );
             const vertices = app.resources.bufferOf(surface, 'vertices')!;
             states.surface!.push(

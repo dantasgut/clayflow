@@ -646,26 +646,19 @@ const CASES: Record<string, Case> = {
             lifetime: 10,
             shape: new clayflow.ConeEmitterShape([0.4, 0.3, -0.2], [0, 1, 0], 0.4, 1.5),
         });
-        app.world.insert(
-            emitter
-                .add(new clayflow.PointCloudGeometry({ maxPoints: 512 }))
-                .add(new clayflow.PointSpriteMaterial())
-                .add(new Transform()),
-        );
+        app.world.insert(emitter.add(new clayflow.PointSpriteMaterial()).add(new Transform()));
         await settle(app);
         run(app, 240);
         const xpbd = await readPositions(app, clayflow.XPBDSoftSchema);
         const fem = await readPositions(app, clayflow.FEMSchema);
-        const spec = app.resources.bufferOf(emitter, 'particles');
-        if (spec === undefined) throw new Error('emissor sem partículas');
-        const raw = await readBuffer(app, spec, 'emitter');
+        // As partículas e a vida do sistema do emissor (spec 047; a cena fica no bloco 0).
+        const body = (await app.resources.read(emitter.system, 'body')) as { pos: number[] };
+        const life = (await app.resources.read(emitter.system, 'life')) as { flags: number[] };
         app.dispose();
         const emitted: [number, number, number][] = [];
-        // O registro da partícula (spec 044: com o bloco no fim; a cena fica no bloco 0).
-        const stride = clayflow.ComputeParticleEmitter.schema.stride / 4;
-        for (let i = 0; i < raw.length / stride; i++)
-            if (raw[i * stride + 9]! > 0)
-                emitted.push([raw[i * stride]!, raw[i * stride + 1]!, raw[i * stride + 2]!]);
+        for (let i = 0; i < life.flags.length; i++)
+            if ((life.flags[i]! & clayflow.PARTICLE_LIFE_FLAG.alive) !== 0)
+                emitted.push([body.pos[4 * i]!, body.pos[4 * i + 1]!, body.pos[4 * i + 2]!]);
         for (const [name, pts, radius] of [
             ['XPBD', xpbd, 0.05],
             ['FEM', fem, 0.05],

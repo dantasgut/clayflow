@@ -104,22 +104,19 @@ export const sphResources = Object.freeze({
 });
 const R = sphResources;
 
-/** O teste de vida das partículas dos fluidos (spec 047, T004): a faixa do corpo e a marca da GPU (`particle_alive`). */
+/**
+ * O teste de vida das partículas dos fluidos (spec 047, T004): a faixa do corpo e a marca da GPU (`particle_alive`). Só na
+ * colisão, onde a retirada acontece: a retirada segue estacionada fora da cena, e os outros programas do solver não
+ * ligam o pool da vida (com uma função de campo do autor, `sph_forces` e `pbf_predict` chegam a 11 buffers ligados).
+ */
 export const fluidParticleLife = particleLife('particle', R.live, R.life);
-const own = [
-    WORKGROUP_SIZE.module,
-    stepClock,
-    R.params,
-    R.particles,
-    R.live,
-    fluidParticleLife,
-] as const;
+const own = [WORKGROUP_SIZE.module, stepClock, R.params, R.particles, R.live] as const;
 
 /** A partícula de um posto da ordem por célula: os kernels que leem vizinhos rodam nessa ordem (SPH e PBF). */
 export const neighborParticle = wgslModule({
     name: 'neighbor_particle',
     source: neighborParticleSource,
-    requires: [NONE.module, fluidParticleLife, R.neighborOrder],
+    requires: [NONE.module, poolLive, R.neighborOrder, R.live],
 });
 
 const neighbors = [neighborParticle, R.neighborList, R.neighborCount] as const;
@@ -202,6 +199,7 @@ export const sphCollision = wgslModule({
         fluidBounds,
         fluidMaterial,
         ...own,
+        fluidParticleLife,
         neighborParticle,
         R.neighborCount,
         R.boundaryRead,

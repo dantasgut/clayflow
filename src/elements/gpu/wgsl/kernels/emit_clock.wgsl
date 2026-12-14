@@ -1,10 +1,11 @@
-// A contagem das partículas de um emissor pelo relógio da cena (spec 042: nada na CPU por quadro; nenhum estado de
+// A contagem das partículas de uma fonte pelo relógio da cena (spec 042: nada na CPU por quadro; nenhum estado de
 // simulação guardado na CPU). A taxa por passo (`rate × stepDt`) vem em ponto fixo — a parte inteira `rate_whole` e a
-// fração `rate_fraction` / 2³² — e a base do emissor (escrita por evento) diz onde ele estava no passo global
-// `base_step`: o anel (`base_head`), o total emitido (`base_emitted`) e a fração acumulada (`base_acc` / 2³²). No passo
+// fração `rate_fraction` / 2³² — e a base da fonte (escrita por evento) diz onde ela estava no passo global
+// `base_step`: o total emitido (`base_emitted`) e a fração acumulada (`base_acc` / 2³²). No passo
 // global g, com m = g − base_step passos dados desde a base, as partículas devidas até ali são
 // T(m) = m · rate_whole + ⌊(m · rate_fraction + base_acc) / 2³²⌋ — a mesma sequência em qualquer taxa de quadros.
-// Com a taxa por passo ≥ a capacidade, cada passo cria a capacidade inteira e o anel fica onde está.
+// Com a taxa por passo ≥ a capacidade, cada passo cria a capacidade inteira. O anel (a cabeça) é do sistema, na GPU
+// (`ParticleRing`, spec 047).
 // Requer: time, time_step, emit_params.
 
 /** A metade alta do produto de dois u32. */
@@ -42,12 +43,6 @@ fn emit_spawn_count() -> u32 {
     if (emit_saturated()) { return emit_params.capacity; }
     let m = emit_steps();
     return min(emit_total(m + 1u) - emit_total(m), emit_params.capacity);
-}
-
-/** O slot do anel da primeira partícula deste passo. */
-fn emit_head() -> u32 {
-    if (emit_saturated()) { return emit_params.base_head; }
-    return (emit_params.base_head + emit_total(emit_steps())) % emit_params.capacity;
 }
 
 /** O índice global da primeira partícula deste passo. */

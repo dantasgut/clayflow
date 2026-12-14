@@ -54,15 +54,20 @@ export function particleLifeData(count: number, seed = 0): Record<string, ArrayL
 
 /**
  * O descritor da vida das `count` partículas de um corpo do pool `particle`: um pool paralelo no slot das partículas,
- * enviado na criação (a GPU é dona dele depois: ela faz nascer, envelhecer e morrer).
+ * enviado na criação (a GPU é dona dele depois: ela faz nascer, envelhecer e morrer); com `'never'`, começa zerado (todas
+ * mortas: o sistema que nasce vazio).
  */
-export function particleLifeDescriptor(particle: StructSchema, count: number): GPUDescriptor {
+export function particleLifeDescriptor(
+    particle: StructSchema,
+    count: number,
+    upload: 'initial' | 'never' = 'initial',
+): GPUDescriptor {
     return {
         id: 'life',
         role: 'storage-rw',
         schema: particleLifeSchema(particle),
         storage: 'pool',
-        upload: 'initial',
+        upload,
         count,
     };
 }

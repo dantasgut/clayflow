@@ -39,6 +39,10 @@ export interface CullBodyInput {
     /** Deslocamento do campo `block` (spec 044); `NONE` sem ele. */
     readonly blockOffsetVec4: number;
     readonly materialSlot: number;
+    /** O pool da vida das partículas (spec 047, T012), ou o do corpo sem ela (não lido). */
+    readonly life: StorageBufferSpec;
+    /** O primeiro slot do corpo no pool da vida; `NONE` sem ela. */
+    readonly lifeFirst: number;
     /** O descarte ligado (`FrameTargets.culling`). */
     readonly enabled: boolean;
 }
@@ -166,6 +170,8 @@ export class ParticleCulling implements WorkPart {
                 HZB_WIDTH,
                 HZB_HEIGHT,
                 levels,
+                0,
+                b.lifeFirst,
             ];
             const wordsKey = words.join(':');
             if (wordsKey !== s.wordsKey) {
@@ -174,7 +180,9 @@ export class ParticleCulling implements WorkPart {
                 this.ctx.resources.writeNow(this.ctx.work, `${p}:body`, data);
                 s.wordsKey = wordsKey;
             }
-            const boundKey = [b.pool, body, list, counter].map((o) => this.idOf(o)).join(':');
+            const boundKey = [b.pool, b.life, body, list, counter]
+                .map((o) => this.idOf(o))
+                .join(':');
             if (boundKey === s.boundKey && s.compaction !== undefined) continue;
             s.compaction?.destroy();
             const R = particleCullResources;
@@ -187,6 +195,7 @@ export class ParticleCulling implements WorkPart {
                 bindings: new Map<BindingKey, BindingSource>([
                     [particlePoolResource, b.pool],
                     [R.body, body as BindingSource],
+                    [R.life, b.life],
                 ]),
             });
             s.compaction.prepare(list as StorageBufferSpec, counter as StorageBufferSpec, 1);

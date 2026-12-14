@@ -14,7 +14,7 @@ fn sph_boundary_main(
     collider_back = time_step(time.steps) - collider_time;
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;
-    if (i >= sph_params.particle_count || !particle_alive(i)) { return; }
+    if (i >= sph_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
     let lo = fluid_walls_min(sph_params.bound_min, sph_params.open_bounds);
     let hi = fluid_walls_max(sph_params.bound_max, sph_params.open_bounds);
     let p = particles[i].pos.xyz;

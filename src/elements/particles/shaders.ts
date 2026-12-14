@@ -1,7 +1,7 @@
 import { sharedConstant } from '../../scene/shaders/SharedConstant';
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import particleLifeSource from '../gpu/wgsl/math/particle_life.wgsl?raw';
-import { PARTICLE_LIFE_FLAG } from './ParticleLife';
+import { PARTICLE_LIFE_FLAG, particleLifeSchema } from './ParticleLife';
 import {
     basis,
     contactResponse,
@@ -25,14 +25,56 @@ import emitSpawnSource from '../gpu/wgsl/kernels/emit_spawn.wgsl?raw';
 import emitUpdateSource from '../gpu/wgsl/kernels/emit_update.wgsl?raw';
 import emitCollideSource from '../gpu/wgsl/kernels/emit_collide.wgsl?raw';
 import { fieldAccelReady, fieldPointTypes } from '../physics/shaders/fields';
-import { ComputeParticleEmitter } from './ComputeParticleEmitter';
-import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
-import { EmitterParamsSchema } from './EmitterSchemas';
+import {
+    EffectParticleSchema,
+    EffectStepSchema,
+    EmitterParamsSchema,
+    PARTICLE_RING_FLAG,
+    PARTICLE_RING_POLICY,
+    ParticleRingSchema,
+    ParticleSourceRecordSchema,
+} from './EmitterSchemas';
+
+/** As marcas da vida como constantes comuns da CPU e da GPU (`PARTICLE_ALIVE`, `PARTICLE_RETIRED`). */
+export const PARTICLE_ALIVE = sharedConstant('PARTICLE_ALIVE', PARTICLE_LIFE_FLAG.alive, 'u32');
+export const PARTICLE_RETIRED = sharedConstant(
+    'PARTICLE_RETIRED',
+    PARTICLE_LIFE_FLAG.retired,
+    'u32',
+);
 
 /**
- * Recursos dos emissores (spec 031): privados do `EmitterFlow` (por pipeline: cada emissor tem os seus). Os parâmetros
- * de cada passo (`emit_params`, uma região por passo, offset dinâmico) mudam entre despachos (`draw`). O registro da
- * `EmitFunction` chega com o módulo dela (pool da forma, R8).
+ * O teste de vida das partículas de um pool (`particle_life.wgsl`; spec 047, T004), sobre o conjunto de vivos `live`
+ * e a vida `life` dele: as funções `${prefix}_alive`, `_retired`, `_retire` e `_revive`.
+ */
+export function particleLife(prefix: string, live: WgslResource, life: WgslResource): WgslModule {
+    return wgslModule({
+        name: `particle_life_${prefix}`,
+        source: particleLifeSource
+            .replaceAll('{{P}}', prefix)
+            .replaceAll('{{LIVE}}', live.name)
+            .replaceAll('{{LIFE}}', life.name),
+        requires: [poolLive, PARTICLE_ALIVE.module, PARTICLE_RETIRED.module, live, life],
+    });
+}
+
+/** A política `'wait'` do anel e a marca de colisão do sistema, comuns à CPU e à GPU (spec 047, T007). */
+export const PARTICLE_RING_WAIT = sharedConstant(
+    'PARTICLE_RING_WAIT',
+    PARTICLE_RING_POLICY.wait,
+    'u32',
+);
+export const PARTICLE_RING_COLLIDES = sharedConstant(
+    'PARTICLE_RING_COLLIDES',
+    PARTICLE_RING_FLAG.collides,
+    'u32',
+);
+
+/**
+ * Recursos das partículas de efeito (spec 009, 031; spec 047): os parâmetros de cada passo de uma fonte (`emit_params`) e
+ * das partículas (`effect_step`), uma região por passo, offset dinâmico (`draw`); o pool das partículas, a vida, os anéis
+ * e os registros das fontes pelos slots do `EmitterFlow`. O registro da `EmitFunction` chega com o módulo dela (pool da
+ * forma, R8).
  */
 export const emitResources = Object.freeze({
     params: wgslResource({
@@ -42,22 +84,53 @@ export const emitResources = Object.freeze({
         frequency: 'draw',
         provider: 'private',
     }),
-    particles: wgslResource({
-        name: 'emit_particles',
-        binding: { storage: 'read_write' },
-        type: { schema: ComputeParticleEmitter.schema, array: true },
-        frequency: 'stage',
+    step: wgslResource({
+        name: 'effect_step',
+        binding: { uniform: true },
+        type: { schema: EffectStepSchema },
+        frequency: 'draw',
         provider: 'private',
     }),
-    vertices: wgslResource({
-        name: 'emit_vertices',
+    particles: wgslResource({
+        name: 'effect_particles',
         binding: { storage: 'read_write' },
-        type: { schema: MeshVertexSchema, array: true },
+        type: { schema: EffectParticleSchema, array: true },
         frequency: 'stage',
-        provider: 'private',
+        provider: { slot: 'particles' },
+    }),
+    live: wgslResource({
+        name: 'effect_live',
+        binding: { storage: 'read' },
+        type: { wgsl: 'u32', array: true },
+        frequency: 'stage',
+        provider: { slot: 'particles', part: 'live' },
+    }),
+    life: wgslResource({
+        name: 'particle_life',
+        binding: { storage: 'read_write' },
+        type: { schema: particleLifeSchema(EffectParticleSchema), array: true },
+        frequency: 'stage',
+        provider: { slot: 'life' },
+    }),
+    rings: wgslResource({
+        name: 'particle_rings',
+        binding: { storage: 'read_write' },
+        type: { schema: ParticleRingSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'rings' },
+    }),
+    sources: wgslResource({
+        name: 'particle_sources',
+        binding: { storage: 'read' },
+        type: { schema: ParticleSourceRecordSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'sources' },
     }),
 });
 const R = emitResources;
+
+/** O teste de vida das partículas de efeito (`particle_alive`; spec 047, T004). */
+const effectLife = particleLife('particle', R.live, R.life);
 
 /** Tipos do ponto `emit`: `EmittedParticle` e o sorteio `emit_rand(i, semente, canal)`. */
 export const emitPointTypes = wgslModule({
@@ -82,7 +155,7 @@ export const emitClock = wgslModule({
     structs: [EmitterParamsSchema],
 });
 
-/** O referencial das partículas (spec 044): a matriz de mundo da entidade do emissor e o vértice no espaço do objeto. */
+/** O referencial das partículas (spec 044): a matriz de mundo da entidade da fonte. */
 export const emitFrame = wgslModule({
     name: 'emit_frame',
     source: emitFrameSource,
@@ -90,7 +163,7 @@ export const emitFrame = wgslModule({
     structs: [EmitterParamsSchema],
 });
 
-/** Criação das partículas de um passo pela função `emit_fn`. */
+/** Criação das partículas de um passo de uma fonte pela função `emit_fn`, no anel do sistema, e o avanço do anel. */
 export const emitSpawn = wgslModule({
     name: 'emit_spawn',
     source: emitSpawnSource,
@@ -105,11 +178,22 @@ export const emitSpawn = wgslModule({
         emitClock,
         emitFrame,
         R.particles,
+        R.life,
+        R.rings,
+        R.sources,
+        PARTICLE_ALIVE.module,
+        PARTICLE_RING_WAIT.module,
     ],
-    structs: [EmitterParamsSchema, ComputeParticleEmitter.schema],
+    structs: [
+        EmitterParamsSchema,
+        EffectParticleSchema,
+        ParticleRingSchema,
+        ParticleSourceRecordSchema,
+        particleLifeSchema(EffectParticleSchema),
+    ],
 });
 
-/** Um passo das partículas: idade, gravidade e campos, vértices da nuvem. */
+/** Um passo das partículas de efeito, sobre o pool: idade e morte, gravidade e campos. */
 export const emitUpdate = wgslModule({
     name: 'emit_update',
     source: emitUpdateSource,
@@ -117,13 +201,12 @@ export const emitUpdate = wgslModule({
         fieldPointTypes,
         fieldAccelReady,
         WORKGROUP_SIZE.module,
-        R.params,
-        emitClock,
-        emitFrame,
+        stepClock,
+        R.step,
         R.particles,
-        R.vertices,
+        effectLife,
     ],
-    structs: [EmitterParamsSchema, ComputeParticleEmitter.schema],
+    structs: [EffectStepSchema, EffectParticleSchema, particleLifeSchema(EffectParticleSchema)],
 });
 
 /** Colisão das partículas vivas com os colliders, depois do passo (spec 010; só com colliders na cena). */
@@ -133,13 +216,15 @@ export const emitCollide = wgslModule({
     requires: [
         contactResponse,
         WORKGROUP_SIZE.module,
-        R.params,
-        emitClock,
-        emitFrame,
+        stepClock,
+        positionBlock,
+        R.step,
         R.particles,
-        R.vertices,
+        R.rings,
+        effectLife,
+        PARTICLE_RING_COLLIDES.module,
     ],
-    structs: [EmitterParamsSchema, ComputeParticleEmitter.schema],
+    structs: [EffectStepSchema, EffectParticleSchema, ParticleRingSchema],
 });
 
 /**
@@ -159,26 +244,3 @@ export const emitPoint = wgslPoint({
     ready: emitFnReady,
     hosts: () => [emitSpawn],
 });
-
-/** As marcas da vida como constantes comuns da CPU e da GPU (`PARTICLE_ALIVE`, `PARTICLE_RETIRED`). */
-export const PARTICLE_ALIVE = sharedConstant('PARTICLE_ALIVE', PARTICLE_LIFE_FLAG.alive, 'u32');
-export const PARTICLE_RETIRED = sharedConstant(
-    'PARTICLE_RETIRED',
-    PARTICLE_LIFE_FLAG.retired,
-    'u32',
-);
-
-/**
- * O teste de vida das partículas de um pool (`particle_life.wgsl`; spec 047, T004), sobre o conjunto de vivos `live`
- * e a vida `life` dele: as funções `${prefix}_alive`, `_retired`, `_retire` e `_revive`.
- */
-export function particleLife(prefix: string, live: WgslResource, life: WgslResource): WgslModule {
-    return wgslModule({
-        name: `particle_life_${prefix}`,
-        source: particleLifeSource
-            .replaceAll('{{P}}', prefix)
-            .replaceAll('{{LIVE}}', live.name)
-            .replaceAll('{{LIFE}}', life.name),
-        requires: [poolLive, PARTICLE_ALIVE.module, PARTICLE_RETIRED.module, live, life],
-    });
-}

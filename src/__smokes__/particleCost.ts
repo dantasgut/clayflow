@@ -14,7 +14,6 @@ import {
     FluidBody,
     GravityField,
     ParticlePhysics,
-    PointCloudGeometry,
     PointSpriteMaterial,
     Transform,
 } from 'clayflow/web';
@@ -92,12 +91,7 @@ const cases: Record<string, () => Promise<void>> = {
                     lifetime: 2,
                     shape: new ConeEmitterShape([0, 0, 0], [0, 1, 0], Math.PI / 8, 3),
                 });
-                app.world.insert(
-                    emitter
-                        .add(new PointCloudGeometry({ maxPoints: 131072 }))
-                        .add(new PointSpriteMaterial())
-                        .add(new Transform()),
-                );
+                app.world.insert(emitter.add(new PointSpriteMaterial()).add(new Transform()));
             },
             ['EmitterFlow'],
         );
