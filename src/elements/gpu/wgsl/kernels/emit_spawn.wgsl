@@ -30,6 +30,8 @@ fn emit_spawn_main(
     }
     let i = emit_emitted() + k;
     let data = emit_fn_params(emit_params.record_slot);
+    // Os atributos que a função dá (spec 047, T020): zerados antes dela.
+    emitted_attributes = ParticleAttributes();
     let p = emit_fn(i, emit_time(), emit_params.seed, data);
     let ok = finite4(vec4f(p.position, p.life)) && finite4(vec4f(p.velocity, 0.0))
         && finite4(p.color) && p.life > 0.0;
@@ -41,7 +43,7 @@ fn emit_spawn_main(
     q.block = vec4i(f.block, i32(ring));
     effect_particles[slot] = q;
     particle_life[slot] = ParticleLife(0.0, select(0.0, p.life, ok), i, select(0u, PARTICLE_ALIVE, ok));
-    // Os atributos do autor (spec 047, T018, T020): zerados, com a cor que a fonte deu.
+    // Os atributos do autor (spec 047, T018, T020): os que a função deu, com a cor dela.
     particle_attributes_born(slot, p.color);
 }
 

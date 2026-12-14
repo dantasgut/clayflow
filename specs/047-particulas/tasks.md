@@ -121,16 +121,19 @@ evento de colisão e rajada; a fonte que emite num fluido; colisão com quique, 
 (restituição e atrito do material valendo em todo solver); fase E da 046 (contato persistente de partículas) para o
 grude.
 
-- [ ] T018 [US1] Atributos do autor: o esquema declarado em `ParticleSystem` vira um pool paralelo no slot da partícula
+- [x] T018 [US1] Atributos do autor: o esquema declarado em `ParticleSystem` vira um pool paralelo no slot da partícula
       (`src/elements/particles/ParticleAttributes.ts`), com o leitor `ParticleView` gerado como os registros de
       parâmetros dos pontos de extensão; prontos: cor, tamanho, rotação, temperatura, carga, espécie
-- [ ] T019 [US1] O ponto de extensão `particle_update` (`fn particle_update_fn(p: ParticleView, data: $P) ->
+      Feito: `ParticleAttributes.ts` — nomes prontos ou nome → tipo; um struct `ParticleAttributes` e um pool por layout na arena da GPU (sem ligação própria), no slot da partícula; o módulo `io` gerado (a vista, a mudança, os acessores); `ParticleSystem({ attributes })`
+- [x] T019 [US1] O ponto de extensão `particle_update` (`fn particle_update_fn(p: ParticleView, data: $P) ->
   ParticleChange`): `src/elements/particles/UpdateFunction.ts` no molde de `src/elements/extension/EmitFunction.ts`;
       `src/elements/gpu/wgsl/kernels/particle_update_point_types.wgsl` e `particle_update_fn_ready.wgsl`; chamado em
       `emit_update.wgsl`
-- [ ] T020 [US1] A função `emit` e os campos de força leem e escrevem os atributos do autor
+      Feito: `UpdateFunction.ts`, `particle_update_fn_ready.wgsl`; o passo é por sistema (a faixa dele, o programa do layout e da função dele), com a lista de passes montada por evento; a `ParticleView` traz o slot, a posição local ao bloco, o bloco, a velocidade, a idade, a duração e os atributos
+- [x] T020 [US1] A função `emit` e os campos de força leem e escrevem os atributos do autor
       (`emit_point_types.wgsl`, `emit_spawn.wgsl`, `field_point_types.wgsl`); a cor devolvida pelo `emit` passa a ser
       gravada no atributo de cor
+      Feito: a função `emit` escreve os atributos em `emitted_attributes` (zerados antes de cada partícula; o `EmittedParticle` ficou como era, para não quebrar as funções existentes) e a cor dela vai ao atributo `color`; os campos de força recebem a carga (`FieldBody.charge`, que era um campo vago). O caso `atributos` do `particleEffects` confere os três
 - [ ] T021 [US2] A morte por idade, por sair de uma região e por condição do autor, pelas marcas de `ParticleLife` e
       pelo `ParticleChange` (`emit_update.wgsl`); a partícula que sai do domínio de um fluido é retirada ou passa a
       outro sistema, declarado em `ParticleSystem`

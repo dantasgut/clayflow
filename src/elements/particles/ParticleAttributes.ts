@@ -38,8 +38,9 @@ export type ParticleAttributesDeclaration =
  * - `struct ParticleView` — o que a função `particle_update_fn` vê: o slot, a posição (local ao bloco), o bloco, a
  *   velocidade, a idade, a duração e os atributos;
  * - `struct ParticleChange` — o que ela devolve: a velocidade, a morte (`kill`, 0 ou 1) e os atributos;
- * - `particle_attributes_get(slot)`, `particle_attributes_set(slot, a)` e `particle_attributes_born(slot, cor)` (os
- *   atributos zerados, com a cor da fonte se o layout a tem); `particle_charge(a)` (a carga, 0 sem ela).
+ * - `emitted_attributes` — os atributos que a função `emit` dá à partícula que nasce (zerados antes de cada uma);
+ * - `particle_attributes_get(slot)`, `particle_attributes_set(slot, a)` e `particle_attributes_born(slot, cor)` (os que
+ *   a função `emit` deu, com a cor da fonte se o layout a tem); `particle_charge(a)` (a carga, 0 sem ela).
  */
 export interface ParticleAttributeLayout {
     /** O esquema dos atributos (struct `ParticleAttributes`); `undefined` sem atributos (nenhum pool). */
@@ -113,6 +114,12 @@ struct ParticleChange {
     kill: u32,
     attributes: ParticleAttributes,
 }
+
+/**
+ * Os atributos que a função \`emit\` dá à partícula que nasce (zerados antes de cada uma; spec 047, T020): ela escreve
+ * \`emitted_attributes.<nome> = ...\`. A cor é a de \`EmittedParticle.color\`.
+ */
+var<private> emitted_attributes: ParticleAttributes;
 
 /** A mudança que deixa a partícula como está. */
 fn particle_keep(p: ParticleView) -> ParticleChange {
@@ -198,7 +205,7 @@ fn particle_attributes_set(slot: u32, a: ParticleAttributes) {
 }
 
 fn particle_attributes_born(slot: u32, color: vec4f) {
-    var a: ParticleAttributes;${color}
+    var a = emitted_attributes;${color}
     particle_attributes[slot] = a;
 }
 
