@@ -38,6 +38,7 @@ import presentSource from '../wgsl/math/present.wgsl?raw';
 import bsdfSource from '../wgsl/math/bsdf.wgsl?raw';
 import shadowVirtualSource from '../wgsl/math/shadow_virtual.wgsl?raw';
 import mpmMaterialSource from '../wgsl/math/mpm_material.wgsl?raw';
+import { MPM_SNOW_HARDENING_MAX } from '../../physics/material/schemas';
 import cameraSource from '../wgsl/math/camera.wgsl?raw';
 import positionBlockSource from '../wgsl/math/position_block.wgsl?raw';
 import spatialHashSource from '../compute/wgsl/spatial_hash.wgsl?raw';
@@ -240,7 +241,11 @@ export const lcpState = wgslModule({
 });
 
 /** Tipos de material do MPM (`material_id`). */
-export const mpmMaterial = wgslModule({ name: 'mpm_material', source: mpmMaterialSource });
+export const mpmMaterial = wgslModule({
+    name: 'mpm_material',
+    source: mpmMaterialSource,
+    requires: [linalg, MPM_SNOW_HARDENING_MAX.module],
+});
 
 /**
  * Consulta de um colisor de superfície (spec 010): altura ou distância com sinal da cópia do passo corrente; os

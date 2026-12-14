@@ -24,7 +24,11 @@ const ENERGY_FIELDS = {
     window: FieldType.f32,
     /** As partículas grampeadas no limite de velocidade do corpo no passo (`SoftBody.maxSpeed`); 0 no rígido. */
     clamped: FieldType.f32,
-    _pad1: FieldType.f32,
+    /**
+     * A energia que a plasticidade dissipou desde a criação do corpo (J; spec 045, T083): só o MPM sólido de lei
+     * plástica; 0 nos demais. A soma das três energias com ela só cai pela dissipação numérica e pelo contato.
+     */
+    plastic: FieldType.f32,
     _pad2: FieldType.f32,
 } as const;
 
@@ -109,6 +113,11 @@ export const SoftBodyPartialSchema = new StructSchema('SoftBodyPartial', {
     elastic: FieldType.f32,
     /** As partículas do bloco no limite de velocidade do corpo (spec 045, T038). */
     clamped: FieldType.f32,
+    /** A energia dissipada pela plasticidade nas partículas do bloco (J; spec 045, T083). */
+    plastic: FieldType.f32,
+    _pad0: FieldType.f32,
+    _pad1: FieldType.f32,
+    _pad2: FieldType.f32,
 });
 
 /** A série dos corpos de partículas (moles e fluidos): o canal temporal `SoftBodyEnergy`, nos campos comuns. */

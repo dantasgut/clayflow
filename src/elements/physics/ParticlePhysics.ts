@@ -8,7 +8,8 @@ import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
 import type { World } from '../../scene/world/World';
 import type { SurfacePhysics } from './wetting/SurfacePhysics';
-import { combineRules, type MechanicalMaterial } from './material/MechanicalMaterial';
+import { combineRules, type MechanicalMaterial, mpmLawOf } from './material/MechanicalMaterial';
+import { MPM_SNOW_HARDENING_MAX } from './material/schemas';
 import { dropPinning } from './wetting/wetting';
 
 /** Opções de domínio da física das partículas (fluidos SPH/PBF/MPM e sólidos MPM). */
@@ -605,6 +606,10 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
         material: number;
         combine: number;
         friction: number;
+        law: number;
+        plastic_a: number;
+        plastic_b: number;
+        plastic_c: number;
     } {
         const m = material.data;
         return {
@@ -616,6 +621,7 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
             mu: m.lame_mu,
             lambda: m.lame_lambda,
             material: slot,
+            ...mpmLawOf(m),
         };
     }
 
@@ -652,6 +658,28 @@ export class ParticlePhysics extends Entity<ParticlePhysicsData> implements Reso
         const viscosity = this.viscosity;
         if (viscosity <= 0) return wave;
         return Math.min(wave, (this.mpmCellSize ** 2 * this.restDensity) / (6 * viscosity));
+    }
+
+    /**
+     * O passo estável do MPM para um corpo do material `material` (spec 045, T084): no sólido, 0,3 dx / √((λ+2μ)/ρ) com
+     * a rigidez e a densidade do material (a onda elástica mais rápida dele; na neve, a rigidez do teto do
+     * endurecimento); no fluido (`fluid`), a onda é a velocidade
+     * do som do domínio (o módulo volumétrico da linha, ρc²) e entra a restrição difusiva dx²ρ/(6 μ) da viscosidade do
+     * material. O estágio usa o menor entre este de cada material presente e o do domínio (`mpmStableDt`).
+     */
+    mpmStableDtOf(material: MechanicalMaterial, fluid: boolean): number {
+        const m = material.data;
+        const dx = this.mpmCellSize;
+        if (fluid) {
+            const wave = (0.3 * dx) / this.speedOfSound;
+            return m.viscosity > 0
+                ? Math.min(wave, (dx ** 2 * m.density) / (6 * m.viscosity))
+                : wave;
+        }
+        // A neve endurece até `MPM_SNOW_HARDENING_MAX` × a rigidez: o passo conta com o teto.
+        const snow = m.critical_compression > 0 || m.critical_stretch > 0;
+        const stiffening = snow ? MPM_SNOW_HARDENING_MAX.value : 1;
+        return (0.3 * dx) / Math.sqrt((stiffening * (m.lame_lambda + 2 * m.lame_mu)) / m.density);
     }
 
     /**

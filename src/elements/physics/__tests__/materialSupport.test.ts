@@ -44,11 +44,14 @@ describe('a tabela de suporte do material mecânico (spec 045, T058)', () => {
         expect(
             () => new FluidBody({ solver: 'MPM', position: [0, 0, 0], material: water }),
         ).toThrow(/'surfaceTension' \(lida por: líquido \(SPH\), líquido \(PBF\)\)/);
-        // O escoamento ainda não tem solver (a plasticidade é da fase G).
+        // O escoamento no XPBD (a plasticidade é do FEM e do MPM; spec 045, fase G).
         const steel = new MechanicalMaterial(MechanicalMaterial.STEEL);
+        expect(() => new SoftBody({ solver: 'XPBD', position: TETRA, material: steel })).toThrow(
+            /'yieldStress' \(lida por: corpo mole \(FEM\), corpo mole \(MPM\)\).*corpo mole \(XPBD\) não a lê/,
+        );
         expect(
             () => new SoftBody({ position: TETRA, tetrahedra: [0, 1, 2, 3], material: steel }),
-        ).toThrow(/'yieldStress' \(lida por: nenhum solver ainda\)/);
+        ).not.toThrow();
     });
 
     it('a água pronta vale no líquido padrão (PBF) e no SPH; a borracha no FEM; o atrito único no MPM', () => {
@@ -67,20 +70,23 @@ describe('a tabela de suporte do material mecânico (spec 045, T058)', () => {
         ).not.toThrow();
     });
 
-    it('a tabela: toda propriedade lida por algum solver, menos as das fases G e H', () => {
+    it('a tabela: toda propriedade lida por algum solver, menos a ruptura (fase H)', () => {
         expect(solversReading('viscosity')).toEqual([
             'líquido (SPH)',
             'líquido (PBF)',
             'líquido (MPM)',
         ]);
+        expect(solversReading('fractureStress')).toEqual([]);
+        for (const p of ['yieldStress', 'hardening'] as const)
+            expect(solversReading(p)).toEqual(['corpo mole (FEM)', 'corpo mole (MPM)']);
         for (const p of [
-            'yieldStress',
-            'hardening',
-            'fractureStress',
             'frictionAngle',
             'cohesion',
+            'criticalCompression',
+            'criticalStretch',
+            'hardeningExponent',
         ] as const)
-            expect(solversReading(p)).toEqual([]);
+            expect(solversReading(p)).toEqual(['corpo mole (MPM)']);
         // Nenhuma propriedade é lida e ignorada pelo mesmo solver.
         for (const s of Object.values(SOLVER_SUPPORT))
             expect(s.reads.filter((p) => s.notApplicable.includes(p))).toEqual([]);

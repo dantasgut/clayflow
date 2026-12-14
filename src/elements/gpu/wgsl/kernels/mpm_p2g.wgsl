@@ -43,6 +43,10 @@ fn mpm_p2g_main(
             vec3f(0.0, s_f, 0.0) + mu_v * (C[1] + CT[1]),
             vec3f(0.0, 0.0, s_f) + mu_v * (C[2] + CT[2]),
         );
+    } else if (material.law != MPM_LAW_ELASTIC) {
+        // A lei plástica do material (spec 045, T081): Hencky em von Mises e Drucker-Prager, corotacional na neve, sobre
+        // o gradiente elástico que o retorno do G2P deixou; o estado plástico (o endurecimento da neve) em `F_col1.w`.
+        PFT = mpm_kirchhoff(F, material.law, material.mu, material.lambda, material.plastic_c, particle.F_col1.w);
     } else {
         // Neo-Hookean com μ/λ do material.
         let J         = mat3_det(F);
@@ -99,14 +103,16 @@ fn mpm_p2g_main(
         let dmom = w_ip * mass_p * affine_vel
                  + (-dt * vol0_p) * (PFT * grad_w);
 
-        // Acumula atomicamente em ponto fixo
-        atomicAdd(&grid[node_idx].mass_i32,  i32(dm * fs));
+        // Acumula atomicamente em ponto fixo, arredondando (spec 045, T084): truncar puxa cada parcela para o zero, e a
+        // soma de 27 parcelas por nó em cada subpasso vira um freio da grade — com partículas leves, do tamanho da
+        // gravidade.
+        atomicAdd(&grid[node_idx].mass_i32,  i32(round(dm * fs)));
         // O atrito contra os sólidos é do sólido (o fluido não tem atrito de Coulomb: a viscosidade segura junto à parede).
         if (mpm_params.material_id != MPM_MATERIAL_FLUID) {
-            atomicAdd(&grid[node_idx].friction_i32, i32(dm * material.friction * fs));
+            atomicAdd(&grid[node_idx].friction_i32, i32(round(dm * material.friction * fs)));
         }
-        atomicAdd(&grid[node_idx].mom_x_i32, i32(dmom.x * fs));
-        atomicAdd(&grid[node_idx].mom_y_i32, i32(dmom.y * fs));
-        atomicAdd(&grid[node_idx].mom_z_i32, i32(dmom.z * fs));
+        atomicAdd(&grid[node_idx].mom_x_i32, i32(round(dmom.x * fs)));
+        atomicAdd(&grid[node_idx].mom_y_i32, i32(round(dmom.y * fs)));
+        atomicAdd(&grid[node_idx].mom_z_i32, i32(round(dmom.z * fs)));
     }}}
 }

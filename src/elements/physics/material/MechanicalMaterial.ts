@@ -4,7 +4,12 @@ import type { Resource } from '../../../scene/contracts/Resource';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import type { World } from '../../../scene/world/World';
-import { MATERIAL_COMBINE, MechanicalMaterialSchema, type MaterialCombine } from './schemas';
+import {
+    MATERIAL_COMBINE,
+    MechanicalMaterialSchema,
+    MPM_LAW,
+    type MaterialCombine,
+} from './schemas';
 
 /** As propriedades de um material mecânico, em unidades físicas (SI; ângulos em graus). */
 export interface MechanicalMaterialOptions {
@@ -42,8 +47,17 @@ export interface MechanicalMaterialOptions {
     readonly fractureStress?: number;
     /** Ângulo de atrito interno dos granulares, em graus, em [0, 90) (padrão 0). */
     readonly frictionAngle?: number;
-    /** Coesão dos granulares em Pa (padrão 0). */
+    /** Coesão dos granulares em Pa (padrão 0). Pede o ângulo de atrito interno (o vértice do cone é c·cot φ). */
     readonly cohesion?: number;
+    /**
+     * A compressão crítica da neve, θc (Stomakhin et al. 2013; adimensional, em (0, 1)): os valores singulares do
+     * gradiente elástico não descem de 1 − θc. Declarar `criticalCompression` ou `criticalStretch` escolhe a lei da neve.
+     */
+    readonly criticalCompression?: number;
+    /** O alongamento crítico da neve, θs (adimensional, > 0): os valores singulares não passam de 1 + θs. */
+    readonly criticalStretch?: number;
+    /** O expoente de endurecimento da neve, ξ (adimensional, ≥ 0; padrão 10): μ e λ crescem por e^{ξ(1 − Jp)}. */
+    readonly hardeningExponent?: number;
     /** Como o atrito deste material se combina com o do outro no contato (padrão `'geometric'`). */
     readonly frictionCombine?: MaterialCombine;
     /** Como a restituição se combina com a do outro no contato (padrão `'max'`). */
@@ -93,6 +107,9 @@ export interface MechanicalMaterialData {
     cohesion: number;
     friction_combine: number;
     restitution_combine: number;
+    critical_compression: number;
+    critical_stretch: number;
+    hardening_exponent: number;
 }
 
 const RADIANS = Math.PI / 180;
@@ -125,6 +142,49 @@ export function combineMaterial(rule: MaterialCombine, a: number, b: number): nu
         case 'multiply':
             return a * b;
     }
+}
+
+/**
+ * A lei do sólido do MPM e os parâmetros dela (spec 045, T081; `MPMMaterialRow`), do material: a neve quando declara os
+ * limites críticos (θc, θs, ξ); von Mises quando declara o escoamento (σy, H); Drucker-Prager quando declara o ângulo
+ * de atrito interno; senão a elástica. O material aceita uma lei só (a conferência da criação).
+ *
+ * O cone de Drucker-Prager é o retorno de Klár et al. (2016) — |ε̂| + (3λ + 2μ)/(2μ)·α·tr ε ≤ 0, em Hencky —, casado
+ * com Mohr-Coulomb em deformação plana: √(J₂) + B·I₁ ≤ c' com B = tan φ / √(9 + 12 tan² φ), e α = √2·B. Klár usa o
+ * cone externo (o da compressão triaxial, B = 2 sen φ / (√3 (3 − sen φ))), que no talude resiste mais que φ (25° vira
+ * cerca de 37°); casado em deformação plana, o talude infinito fica parado até φ e o ângulo de repouso é o declarado.
+ * A tensão média de tração no vértice do cone é c·cot φ.
+ */
+export function mpmLawOf(m: MechanicalMaterialData): {
+    law: number;
+    plastic_a: number;
+    plastic_b: number;
+    plastic_c: number;
+} {
+    if (m.critical_compression > 0 || m.critical_stretch > 0)
+        return {
+            law: MPM_LAW.snow,
+            plastic_a: m.critical_compression,
+            plastic_b: m.critical_stretch,
+            plastic_c: m.hardening_exponent,
+        };
+    if (m.yield_stress > 0)
+        return {
+            law: MPM_LAW.vonMises,
+            plastic_a: m.yield_stress,
+            plastic_b: m.hardening,
+            plastic_c: 0,
+        };
+    if (m.friction_angle > 0) {
+        const tan = Math.tan(m.friction_angle);
+        return {
+            law: MPM_LAW.druckerPrager,
+            plastic_a: (Math.SQRT2 * tan) / Math.sqrt(9 + 12 * tan * tan),
+            plastic_b: m.cohesion / tan,
+            plastic_c: 0,
+        };
+    }
+    return { law: MPM_LAW.elastic, plastic_a: 0, plastic_b: 0, plastic_c: 0 };
 }
 
 /**
@@ -215,14 +275,30 @@ export class MechanicalMaterial extends Entity<MechanicalMaterialData> implement
         restitution: 0.4,
     };
 
-    /** Areia seca: 1600 kg/m³, ângulo de atrito interno de 33°, sem coesão. */
+    /**
+     * Neve compactada (Stomakhin et al. 2013): 400 kg/m³, E = 140 kPa, ν = 0,2, θc = 2,5 %, θs = 0,75 %, ξ = 10.
+     */
+    static readonly SNOW: MechanicalMaterialOptions = {
+        density: 400,
+        youngModulus: 1.4e5,
+        poissonRatio: 0.2,
+        friction: 0.3,
+        criticalCompression: 2.5e-2,
+        criticalStretch: 7.5e-3,
+        hardeningExponent: 10,
+    };
+
+    /**
+     * Areia seca (Klár et al. 2016): 2200 kg/m³, E = 354 kPa, ν = 0,3, ângulo de atrito interno de 35°, sem coesão — a
+     * rigidez do grão solto da simulação (a da areia compactada, dezenas de MPa, pede passos cem vezes menores). Sem
+     * restituição declarada: o grão do MPM não quica (a restituição não se aplica à grade).
+     */
     static readonly SAND: MechanicalMaterialOptions = {
-        density: 1600,
-        youngModulus: 3.5e7,
+        density: 2200,
+        youngModulus: 3.537e5,
         poissonRatio: 0.3,
         friction: 0.6,
-        restitution: 0,
-        frictionAngle: 33,
+        frictionAngle: 35,
     };
 
     /**
@@ -306,6 +382,29 @@ export class MechanicalMaterial extends Entity<MechanicalMaterialData> implement
             frictionAngle >= 0 && frictionAngle < 90,
             'em [0, 90)',
         );
+        const criticalCompression = o.criticalCompression ?? 0;
+        check(
+            'criticalCompression',
+            criticalCompression,
+            criticalCompression >= 0 && criticalCompression < 1,
+            'em [0, 1)',
+        );
+        const declaredStretch = positive('criticalStretch', 0);
+        const snow = criticalCompression > 0 || declaredStretch > 0;
+        // A neve com um só limite declarado: o outro é o de Stomakhin et al. (2013).
+        const compression = snow && criticalCompression === 0 ? 2.5e-2 : criticalCompression;
+        const criticalStretch = snow && declaredStretch === 0 ? 7.5e-3 : declaredStretch;
+        const yieldStress = positive('yieldStress', 0);
+        const cohesion = positive('cohesion', 0);
+        const laws = [snow, yieldStress > 0, frictionAngle > 0].filter(Boolean).length;
+        if (laws > 1)
+            throw new RangeError(
+                'MechanicalMaterial: uma lei de plasticidade por material — a neve (criticalCompression, criticalStretch), o escoamento (yieldStress) ou o granular (frictionAngle).',
+            );
+        if (cohesion > 0 && frictionAngle === 0)
+            throw new RangeError(
+                'MechanicalMaterial: a coesão pede o ângulo de atrito interno (frictionAngle > 0): o vértice do cone de Drucker-Prager é c·cot φ.',
+            );
         const [mu, lambda] = lameOf(young, poisson);
         return {
             density,
@@ -322,13 +421,16 @@ export class MechanicalMaterial extends Entity<MechanicalMaterialData> implement
             viscosity: positive('viscosity', 0.01),
             surface_tension: positive('surfaceTension', 0),
             contact_angle: contactAngle * RADIANS,
-            yield_stress: positive('yieldStress', 0),
+            yield_stress: yieldStress,
             hardening: positive('hardening', 0),
             fracture_stress: positive('fractureStress', 0),
             friction_angle: frictionAngle * RADIANS,
-            cohesion: positive('cohesion', 0),
+            cohesion,
             friction_combine: MATERIAL_COMBINE[o.frictionCombine ?? 'geometric'],
             restitution_combine: MATERIAL_COMBINE[o.restitutionCombine ?? 'max'],
+            critical_compression: compression,
+            critical_stretch: criticalStretch,
+            hardening_exponent: positive('hardeningExponent', 10),
         };
     }
 
@@ -361,6 +463,9 @@ export class MechanicalMaterial extends Entity<MechanicalMaterialData> implement
             cohesion: d.cohesion,
             frictionCombine: ruleOf(d.friction_combine),
             restitutionCombine: ruleOf(d.restitution_combine),
+            criticalCompression: d.critical_compression,
+            criticalStretch: d.critical_stretch,
+            hardeningExponent: d.hardening_exponent,
         };
     }
 

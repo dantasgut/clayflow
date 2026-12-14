@@ -30,8 +30,14 @@ interface SolverSupport {
 const NO_ROTATION: readonly DeclaredProperty[] = ['angularDamping', 'rollingResistance'];
 /** O que é só de líquido: a viscosidade, a tensão superficial e o ângulo de contato. */
 const LIQUID_ONLY: readonly DeclaredProperty[] = ['viscosity', 'surfaceTension', 'contactAngle'];
-/** O que é só de granular: o ângulo de atrito interno e a coesão. */
-const GRANULAR_ONLY: readonly DeclaredProperty[] = ['frictionAngle', 'cohesion'];
+/** O que é só de granular: o ângulo de atrito interno e a coesão (a areia) e os limites críticos da neve. */
+const GRANULAR_ONLY: readonly DeclaredProperty[] = [
+    'frictionAngle',
+    'cohesion',
+    'criticalCompression',
+    'criticalStretch',
+    'hardeningExponent',
+];
 /** O que não se aplica a um líquido. */
 const NOT_A_SOLID: readonly DeclaredProperty[] = [
     ...NO_ROTATION,
@@ -40,8 +46,7 @@ const NOT_A_SOLID: readonly DeclaredProperty[] = [
     'yieldStress',
     'hardening',
     'fractureStress',
-    'frictionAngle',
-    'cohesion',
+    ...GRANULAR_ONLY,
 ];
 /** O atrito, estático e dinâmico. */
 const FRICTION: readonly DeclaredProperty[] = ['staticFriction', 'dynamicFriction'];
@@ -49,7 +54,8 @@ const FRICTION: readonly DeclaredProperty[] = ['staticFriction', 'dynamicFrictio
 /**
  * A tabela de suporte (spec 045, T058; publicada no guia de física): quem lê o quê, conferida contra o código dos
  * solvers. Uma propriedade declarada que se aplica ao tipo do corpo e que o solver dele não lê é erro na criação; a
- * que não se aplica ao tipo é ignorada. A plasticidade, a ruptura e o granular entram com as fases G e H.
+ * que não se aplica ao tipo é ignorada. A plasticidade (MPM e FEM) e o granular entraram na fase G; a ruptura entra
+ * com a fase H.
  */
 export const SOLVER_SUPPORT: Readonly<Record<BodySolver, SolverSupport>> = Object.freeze({
     'rígido (LCP)': {
@@ -84,6 +90,7 @@ export const SOLVER_SUPPORT: Readonly<Record<BodySolver, SolverSupport>> = Objec
         notApplicable: [...NO_ROTATION, ...LIQUID_ONLY, ...GRANULAR_ONLY],
     },
     'corpo mole (FEM)': {
+        // O escoamento por elemento (spec 045, T082): von Mises com endurecimento linear.
         reads: [
             'density',
             'youngModulus',
@@ -91,11 +98,23 @@ export const SOLVER_SUPPORT: Readonly<Record<BodySolver, SolverSupport>> = Objec
             ...FRICTION,
             'restitution',
             'linearDamping',
+            'yieldStress',
+            'hardening',
         ],
         notApplicable: [...NO_ROTATION, ...LIQUID_ONLY, ...GRANULAR_ONLY],
     },
     'corpo mole (MPM)': {
-        reads: ['density', 'youngModulus', 'poissonRatio', 'dynamicFriction'],
+        // A plasticidade (spec 045, T081): von Mises pelo escoamento e o endurecimento, a neve pelos limites críticos,
+        // Drucker-Prager pelo ângulo de atrito interno e a coesão.
+        reads: [
+            'density',
+            'youngModulus',
+            'poissonRatio',
+            'dynamicFriction',
+            'yieldStress',
+            'hardening',
+            ...GRANULAR_ONLY,
+        ],
         notApplicable: [...NO_ROTATION, ...LIQUID_ONLY],
     },
     'líquido (SPH)': {

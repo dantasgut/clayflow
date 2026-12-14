@@ -471,27 +471,35 @@ limiar; o tecido que dobra com resistência.
 **Independent Test**: no smoke `mechanics`, o ângulo de repouso segue o atrito interno declarado; um bloco plástico
 fica deformado depois de descarregado.
 
-- [ ] T081 [US4] Em `src/elements/gpu/wgsl/math/mpm_material.wgsl`: o retorno ao limite de escoamento no gradiente de
+- [x] T081 [US4] Em `src/elements/gpu/wgsl/math/mpm_material.wgsl`: o retorno ao limite de escoamento no gradiente de
       deformação (von Mises, com endurecimento), a neve (Stomakhin 2013) e Drucker-Prager com o ângulo de atrito
       interno e a coesão (Klár 2016), escolhidos pelo material do corpo; `mpm_p2g.wgsl` e `mpm_g2p.wgsl` ajustados; o
       estado plástico por partícula nos componentes livres dos campos que existem no `MPMSoftSchema.ts` (sem campo
       nem ligação a mais)
-- [ ] T082 [US4] A plasticidade no FEM: o retorno ao limite de escoamento por elemento em `fem_solve.wgsl` e
+      Feito: as leis em `mpm_material.wgsl` (a SVD por Jacobi com orçamento fixo; von Mises e Drucker-Prager em Hencky, a neve pelos valores singulares presos e o corotacional endurecido, com teto de 20× — `MPM_SNOW_HARDENING_MAX`), escolhidas por `mpmLawOf` (a linha `MPMMaterialRow` ganhou a lei e três parâmetros; o material, os limites da neve `criticalCompression`, `criticalStretch`, `hardeningExponent`, uma lei por material). O estado plástico em `F_col1.w`, a energia dissipada em `F_col2.w`, a marca do escoamento em `C_col0.w` (o sono a lê: o grão que cede mais que 50 %/s mantém o corpo acordado). O cone de Drucker-Prager casado em deformação plana e com a correção de volume de Klár (ver R8). A grade passou a arredondar e a escalar o ponto fixo pela massa da partícula (T084)
+- [x] T082 [US4] A plasticidade no FEM: o retorno ao limite de escoamento por elemento em `fem_solve.wgsl` e
       `src/elements/gpu/wgsl/math/fem.wgsl`, com a forma de repouso do elemento atualizada no `FEMElementSchema.ts`
-- [ ] T083 [US4] `GranularBody` ligado ao modelo granular (T061, T081); a fonte de energia do granular pela fonte do
+      Feito: o retorno de von Mises (o mesmo `mpm_plastic_return`) numa passada por elemento no fim de cada passo (`fem_plastic_main`), sobre as posições resolvidas; a forma de repouso passa a D_m⁻¹ F⁻¹ Fₑ; o escoamento, o endurecimento e o estado no `FEMElementSchema`. O FEM rígido para o tamanho do elemento tem um transitório de entrada acima do escoamento (C28): o caso do FEM usa uma espuma
+- [x] T083 [US4] `GranularBody` ligado ao modelo granular (T061, T081); a fonte de energia do granular pela fonte do
       MPM que existe (`soft_energy_source_mpm.wgsl`), com a dissipação plástica somada à série
-- [ ] T084 [GPU] [US4] **Medida** (R8): o passo estável do MPM com plasticidade. Cena: o bloco plástico e o monte de
+      Feito: o `GranularBody` escolhe a lei pelo material (`SAND` de Klár, `SNOW` de Stomakhin); a série de energia ganhou `plastic` (a dissipada desde a criação, J), somada pelas fontes do MPM e do FEM (as fontes devolvem `SoftEnergyTerms`)
+- [x] T084 [GPU] [US4] **Medida** (R8): o passo estável do MPM com plasticidade. Cena: o bloco plástico e o monte de
       areia por 10 s. **Critério**: o maior passo em que a série de energia não cresce e nenhuma partícula sai do
       domínio nem vira não finita. Se for menor que o passo de hoje, o número de subpassos padrão dos corpos com
       plasticidade sobe para esse valor e o custo é publicado como fração do quadro. O resultado vai para
       `research.md` (R8)
-- [ ] T085 [US4] A referência do ângulo de repouso em `src/elements/physics/reference/reposeAngle.ts` com teste; os
+      Feito: medido no caso `passo` do `mechanics` (R8): o passo do MPM passou a contar com o material de cada corpo e com o teto do endurecimento da neve; a soma das energias com a dissipada não sobe (0,03 % da queda no pior) em 10 s
+- [x] T085 [US4] A referência do ângulo de repouso em `src/elements/physics/reference/reposeAngle.ts` com teste; os
       casos `areia` (ângulo de repouso contra o atrito interno, limiar publicado), `neve` e `plastico` (deformação
       permanente no MPM e no FEM) no `src/__smokes__/mechanics.ts`
-- [ ] T086 Testes de unidade do que mudou: `npm run test -- src/elements/physics`
-- [ ] T087 [GPU] Smokes dos casos que mudaram: `mechanics` (`areia`, `neve`, `plastico`), `femElastic`, `bodyTypes`
+      Feito: `reference/reposeAngle.ts` (o talude de Coulomb e o flanco medido por anéis) com teste; os casos `areia` (21,6°, 31,3°, 37,3° para φ de 20°, 30°, 40°; limite ±4°), `neve` (ln Jp médio −0,08, 1,1 cm mais baixa que o gêmeo elástico) e `plastico` (MPM 12,9 contra 15,0 cm; FEM 14,0 contra 15,5 cm; a dissipada abaixo da energia da queda)
+- [x] T086 Testes de unidade do que mudou: `npm run test -- src/elements/physics`
+      Feito: `npm run test` inteiro (fora `cloudWeather`), com os contratos
+- [x] T087 [GPU] Smokes dos casos que mudaram: `mechanics` (`areia`, `neve`, `plastico`), `femElastic`, `bodyTypes`
       (o granular)
-- [ ] T088 Ponto de controle da fase G em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+      Feito: `mechanics`, `femElastic`, `bodyTypes`, `softEnergy`, `energy`, `coupling`, `materials2` passam; `trajectories`, `particles`, `fluidBehavior` e `parametricSurfaces` regravados (o arredondamento da grade do MPM) e conferidos
+- [x] T088 Ponto de controle da fase G em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+      Feito: o ponto de controle da fase G em `checkpoints.md`
 
 ---
 

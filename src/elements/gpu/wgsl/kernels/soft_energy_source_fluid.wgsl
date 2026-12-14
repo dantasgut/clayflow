@@ -4,7 +4,7 @@
 // Requer: WORKGROUP_SIZE, SOFT_ENERGY_CHUNK, soft_energy_params, soft_fluid_particles, fluid_materials,
 // soft_energy_fluid_pressure.
 
-fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> vec4f {
+fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> SoftEnergyTerms {
     var kinetic = 0.0;
     var potential = 0.0;
     var pressure = 0.0;
@@ -17,5 +17,5 @@ fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> vec4f {
         potential += -m * dot(soft_energy_params.gravity.xyz, p.pos.xyz);
         pressure += soft_energy_fluid_pressure(p, row);
     }
-    return vec4f(kinetic, potential, pressure, 0.0);
+    return SoftEnergyTerms(vec4f(kinetic, potential, pressure, 0.0), 0.0);
 }

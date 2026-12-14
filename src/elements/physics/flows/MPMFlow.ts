@@ -42,7 +42,13 @@ import type { SubstepSolver } from '../../../scene/flows/Substeps';
 import { PARTICLE_SUBSTEPS } from './particleSubsteps';
 
 /** Escala do ponto fixo das somas atômicas da grade. */
-const MPM_FIXED_SCALE = 1e7;
+/**
+ * As unidades do ponto fixo da grade por partícula (spec 045, T084): a escala é `MPM_FIXED_UNITS / m`, com `m` a maior
+ * massa de partícula dos materiais presentes — a mesma resolução de velocidade e a mesma folga (cerca de 200 m/s por nó
+ * antes de transbordar o i32) em qualquer espaçamento e densidade. No domínio padrão (5 cm, 1000 kg/m³: 0,125 kg) dá
+ * 1e7, a escala fixa de antes; com grãos de 5 mm a escala fixa deixava cada parcela com poucas unidades.
+ */
+const MPM_FIXED_UNITS = 1.25e6;
 /** `material_id` do WGSL. */
 const MPM_MATERIAL_ELASTIC = 0;
 const MPM_MATERIAL_FLUID = 2;
@@ -355,11 +361,19 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> implements SubstepSolver 
             // A C2 realoca a grade e religa o fornecedor do trabalho.
             this.work.work.refresh();
         }
-        const substeps = ParticlePhysics.substepsFor(
-            time.stepDt,
+        // O passo estável do domínio e o de cada material presente (spec 045, T084): a onda mais rápida manda.
+        const fluid = this.bodyType === MPMFluidSchema.name;
+        const present = this.materials.materialsOf(this.world, bound.slots.bodies);
+        const stableDt = Math.min(
             physics.mpmStableDt,
-            this.minSubsteps,
+            ...present.map((m) => physics.mpmStableDtOf(m, fluid)),
         );
+        // A escala do ponto fixo pela partícula mais pesada (`MPM_FIXED_UNITS`).
+        const heaviest = Math.max(
+            physics.particleMass,
+            ...present.map((m) => m.density * physics.particleVolume),
+        );
+        const substeps = ParticlePhysics.substepsFor(time.stepDt, stableDt, this.minSubsteps);
         this.substeps = substeps;
         const iterations = this.seenSteps * substeps;
         this.params.reserve(iterations);
@@ -380,7 +394,7 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> implements SubstepSolver 
             this.params.write(i, {
                 gravity: [accel[0] ?? 0, accel[1] ?? -9.81, accel[2] ?? 0],
                 dt_sub: time.stepDt / substeps,
-                fixed_scale: MPM_FIXED_SCALE,
+                fixed_scale: MPM_FIXED_UNITS / heaviest,
                 particle_volume: physics.particleVolume,
                 particle_count: count,
                 grid_x: this.grid.gridDim[0],

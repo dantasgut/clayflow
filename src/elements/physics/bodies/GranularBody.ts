@@ -10,18 +10,18 @@ export interface GranularBodyOptions {
     readonly position?: ParticlePositions;
     /** O volume a preencher de grãos no espaçamento do domínio (spec 045, T063), no lugar de `position`. */
     readonly fill?: BodyFill;
-    /** O material mecânico: a densidade e, com a fase G, o ângulo de atrito interno e a coesão. */
+    /** O material mecânico: a densidade e a lei do grão (o ângulo de atrito interno e a coesão, ou os limites da neve). */
     readonly material?: MechanicalMaterial;
     /** Como o monte se move (`dynamic` ou `static`; spec 045, T043). */
     readonly motion?: BodyMotion;
 }
 
 /**
- * GranularBody — um material granular, areia ou neve (spec 045, T061): o autor dá os grãos e o material; o monte
- * traduz para o MPM sólido (`MPMSoftSchema`), um ponto material por grão no espaçamento do domínio. O modelo granular —
- * o retorno ao cone de Drucker-Prager pelo ângulo de atrito interno e a coesão do material — entra na fase G (T081, T083);
- * até lá o monte é um sólido elástico do MPM, e o material que declara o ângulo de atrito ou a coesão é erro na criação
- * (a tabela de suporte, `material/support.ts`).
+ * GranularBody — um material granular, areia ou neve (spec 045, T061, T083): o autor dá os grãos e o material; o monte
+ * traduz para o MPM sólido (`MPMSoftSchema`), um ponto material por grão no espaçamento do domínio. A lei vem do
+ * material: a areia pelo ângulo de atrito interno e a coesão (o retorno ao cone de Drucker-Prager, Klár et al. 2016;
+ * `MechanicalMaterial.SAND`), a neve pelos limites críticos (Stomakhin et al. 2013; `MechanicalMaterial.SNOW`). O
+ * material sem nenhuma das duas deixa o monte um sólido elástico do MPM.
  */
 export class GranularBody extends SoftBody {
     constructor(options: GranularBodyOptions) {

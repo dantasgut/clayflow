@@ -1,7 +1,18 @@
 // As cenas do smoke `mechanics` (spec 045, T076): vigas, hastes e tecidos pelo caminho de autoria (`Rod`, `Cloth`,
 // `MechanicalMaterial`), sozinhos no ar com a gravidade, cada um numa aplicação.
-import { Application, type Cloth, createScene, type MechanicalMaterial, Rod } from 'clayflow/web';
+import {
+    Application,
+    type Cloth,
+    createScene,
+    type MechanicalMaterial,
+    ParticlePhysics,
+    RigidBody,
+    Rod,
+} from 'clayflow/web';
 import { gravity } from './particleScenes';
+
+/** Um corpo que `app.resources.read` lê. */
+type Readable = Parameters<Application['resources']['read']>[0];
 
 export type Vec3 = [number, number, number];
 
@@ -33,12 +44,54 @@ export async function open(
 }
 
 /** A posição das partículas de um corpo (na ordem dele). */
-export async function pointsOf(app: Application, body: Rod | Cloth): Promise<Vec3[]> {
-    const data = (await app.resources.read(body)) as { pos?: ArrayLike<number> } | undefined;
-    const pos = data?.pos ?? [];
-    const out: Vec3[] = [];
-    for (let i = 0; i + 3 < pos.length; i += 4) out.push([pos[i]!, pos[i + 1]!, pos[i + 2]!]);
+export async function pointsOf(app: Application, body: Readable): Promise<Vec3[]> {
+    return (await fieldOf(app, body, 'pos')).map((v) => [v[0], v[1], v[2]]);
+}
+
+/** Um campo vec4 das partículas de um corpo (na ordem dele). */
+export async function fieldOf(
+    app: Application,
+    body: Readable,
+    name: string,
+): Promise<[number, number, number, number][]> {
+    const data = (await app.resources.read(body)) as Record<string, ArrayLike<number>> | undefined;
+    const v = data?.[name] ?? [];
+    const out: [number, number, number, number][] = [];
+    for (let i = 0; i + 3 < v.length; i += 4) out.push([v[i]!, v[i + 1]!, v[i + 2]!, v[i + 3]!]);
     return out;
+}
+
+/**
+ * O palco dos grãos e dos blocos (spec 045, T085): o domínio das partículas de espaçamento `spacing` em volta da origem
+ * (1 m × 0,55 m × 1 m) e o chão rígido parado com o topo em y = 0.
+ */
+export function grainStage(app: Application, spacing: number): ParticlePhysics {
+    const physics = new ParticlePhysics({
+        particleSpacing: spacing,
+        domainMin: [-0.5, -0.05, -0.5],
+        domainMax: [0.5, 0.5, 0.5],
+    });
+    app.world.insert(physics);
+    app.world.insert(
+        new RigidBody({
+            shape: 'box',
+            motion: 'static',
+            halfExtents: [0.6, 0.05, 0.6],
+            position: [0, -0.05, 0],
+        }),
+    );
+    return physics;
+}
+
+/** A altura de um corpo: do ponto mais baixo ao mais alto. */
+export function heightOf(points: readonly Vec3[]): number {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const p of points) {
+        lo = Math.min(lo, p[1]);
+        hi = Math.max(hi, p[1]);
+    }
+    return hi - lo;
 }
 
 /** Avança `frames` quadros de 60 Hz, cedendo ao navegador a cada 30. */

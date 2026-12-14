@@ -103,11 +103,21 @@ export const bodySleep = wgslModule({
 /**
  * A marca de movimento sobre o pool do slot `slotName`: as partículas (o struct `schema`, com `vel` e `block`); ou, com
  * `rigid`, a cópia do sono dos corpos rígidos (`LCPSchema`: decidido pela ilha do solver) para a fatia atual do canal.
+ * `flowing` é a expressão WGSL, sobre a partícula `p`, da partícula que escoa sem velocidade que conte (padrão: nunca);
+ * no MPM sólido, a marca do escoamento plástico que o G2P deixa em `C_col0.w` (spec 045, T085).
  */
-export function sleepMark(schema: StructSchema, slotName: string, rigid = false): WgslModule {
+export function sleepMark(
+    schema: StructSchema,
+    slotName: string,
+    rigid = false,
+    flowing = 'false',
+): WgslModule {
+    const source = rigid
+        ? bodySleepMarkRigidSource
+        : `${bodySleepMarkSource}\nfn sleep_particle_flowing(p: ${schema.wgslName}) -> bool {\n    return ${flowing};\n}\n`;
     return wgslModule({
         name: `body_sleep_mark_${slotName}`,
-        source: rigid ? bodySleepMarkRigidSource : bodySleepMarkSource,
+        source,
         requires: [
             WORKGROUP_SIZE.module,
             R.params,

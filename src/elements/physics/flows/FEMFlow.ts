@@ -100,6 +100,14 @@ const SOLVE: PipelineDescriptor = {
     entryPoints: ['fem_solve_main'],
 };
 
+/** O escoamento dos tetraedros no fim de cada passo (spec 045, T082), preparado com o solve. */
+const PLASTIC: PipelineDescriptor = {
+    id: 'fem_plastic',
+    role: 'compute',
+    shader: femSolve,
+    entryPoints: ['fem_plastic_main'],
+};
+
 /**
  * FEMFlow — corpos macios por elementos finitos (predição, solve elástico dos tetraedros, colisão e atualização de
  * velocidade). Com tetraedros na cena (`SoftBody({ tetrahedra })`), o solve Neo-Hookeano por restrições roda uma
@@ -174,6 +182,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
 
     private readonly world: FlowContext['world'];
     private readonly resources: FlowContext['resources'];
+    /** As iterações do quadro que fecham um passo (escritas com os parâmetros, por evento). */
+    private stepEnds: boolean[] = [];
     /** A mudança dos nós para a âncora do domínio (a fase comum, spec 045). */
     private readonly rebase: ParticleRebase;
     /** Os parâmetros das fases comuns (predição, colisão), uma região por iteração (spec 045). */
@@ -316,6 +326,20 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
             velocity.bindTo(pass.bind, { draw: step });
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         });
+        // No fim do passo, o escoamento dos tetraedros sobre as posições resolvidas (T082).
+        const plastic = b.pipelines.get(PLASTIC.id);
+        if (
+            solve !== undefined
+            && this.stepEnds[i] === true
+            && plastic?.role === 'compute'
+            && plastic.ready
+        ) {
+            frame.compute('FEMFlow.plastic', (pass) => {
+                pass.bind.setPipeline(plastic.spec);
+                plastic.bindTo(pass.bind, { draw: offset });
+                pass.dispatch.invocations(b.slots.elements!.count, WORKGROUP_SIZE.value);
+            });
+        }
     }
 
     /** O pipeline do solve elástico segue os pools dos tetraedros: preparado quando existem, solto quando somem. */
@@ -324,8 +348,13 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
             ctx.bound.slots.elements !== undefined && ctx.bound.slots.femBodies !== undefined;
         if (has === this.solvePrepared) return;
         this.solvePrepared = has;
-        if (has) ctx.prepare(SOLVE);
-        else ctx.release(SOLVE.id);
+        if (has) {
+            ctx.prepare(SOLVE);
+            ctx.prepare(PLASTIC);
+        } else {
+            ctx.release(SOLVE.id);
+            ctx.release(PLASTIC.id);
+        }
     }
 
     private iterations(bound: BoundFlow<FEMSlots>): number {
@@ -348,6 +377,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         const bound = ctx.bound;
         this.seenSteps = (bound.slots.time.resource as Time).stepLimit;
         const iterations = this.seenSteps * this.substeps;
+        // As iterações que fecham um passo (o escoamento dos tetraedros roda depois delas; T082).
+        this.stepEnds = Array.from({ length: iterations }, (_, i) => (i + 1) % this.substeps === 0);
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];

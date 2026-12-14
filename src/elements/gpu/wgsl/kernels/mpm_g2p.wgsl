@@ -105,22 +105,43 @@ fn mpm_g2p_main(
     );
 
     var F_new = mat3_mul(I_plus_dC, F_old);
-    let J_new = mat3_det(F_new);
+    var J_new = mat3_det(F_new);
+    var plastic_state = particles[p].F_col1.w;
+    var dissipated = particles[p].F_col2.w;
+    // A marca do escoamento (`C_col0.w`; o sono a lê): a deformação plástica cresceu mais que MPM_FLOW_RATE por segundo
+    // neste subpasso — o grão que ainda cede devagar não deixa o corpo dormir.
+    var flowing = 0.0;
     if (mpm_params.material_id == MPM_MATERIAL_FLUID) {
         // Fluido sem cisalhamento acumulado: F = J^{1/3} I.
         let c = pow(max(J_new, 1e-6), 1.0 / 3.0);
         F_new = mat3_from_cols(vec3f(c, 0.0, 0.0), vec3f(0.0, c, 0.0), vec3f(0.0, 0.0, c));
+    } else {
+        // O retorno ao limite de escoamento pela lei do material do corpo (spec 045, T081): F guarda só a parte elástica;
+        // o estado plástico e a energia dissipada (por volume de repouso) seguem na partícula.
+        let row = mpm_materials[u32(particles[p].block.w)];
+        if (row.law != MPM_LAW_ELASTIC) {
+            let r = mpm_plastic_return(
+                F_new, row.law, row.mu, row.lambda, row.plastic_a, row.plastic_b, row.plastic_c, plastic_state,
+            );
+            F_new = r.f;
+            J_new = mat3_det(F_new);
+            flowing = select(0.0, 1.0, r.flow > MPM_FLOW_RATE * dt);
+            plastic_state = r.state;
+            dissipated += r.dissipated;
+        }
     }
 
     // ── Escreve resultados ────────────────────────────────────────────────────
     particles[p].vel    = vec4f(v_new,    particles[p].vel.w);
     particles[p].pos    = vec4f(new_pos,  particles[p].pos.w);
     particles[p].F_col0 = vec4f(F_new[0], J_new);
-    particles[p].F_col1 = vec4f(F_new[1], particles[p].F_col1.w);
-    particles[p].F_col2 = vec4f(F_new[2], particles[p].F_col2.w);
-    particles[p].C_col0 = vec4f(C_col0, 0.0);
+    particles[p].F_col1 = vec4f(F_new[1], plastic_state);
+    particles[p].F_col2 = vec4f(F_new[2], dissipated);
+    particles[p].C_col0 = vec4f(C_col0, flowing);
     particles[p].C_col1 = vec4f(C_col1, 0.0);
     particles[p].C_col2 = vec4f(C_col2, 0.0);
 }
 
 const MPM_BOUNDARY_G2P: u32 = 3u;
+/** A taxa de deformação plástica (1/s) acima da qual a partícula escoa para o sono. */
+const MPM_FLOW_RATE: f32 = 0.5;

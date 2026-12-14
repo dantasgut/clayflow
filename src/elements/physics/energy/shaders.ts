@@ -14,7 +14,14 @@ import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { slot } from '../../../scene/flows/slots';
 import type { BindablePoint } from '../../../scene/shaders/bindPoints';
-import { constants, linalg, positionBlock, quat, rigidInertia } from '../../gpu/shaders/math';
+import {
+    constants,
+    linalg,
+    mpmMaterial,
+    positionBlock,
+    quat,
+    rigidInertia,
+} from '../../gpu/shaders/math';
 import bodyEnergySource from '../../gpu/wgsl/kernels/body_energy.wgsl?raw';
 import softEnergySource from '../../gpu/wgsl/kernels/soft_energy.wgsl?raw';
 import softEnergyPartialSource from '../../gpu/wgsl/kernels/soft_energy_partial.wgsl?raw';
@@ -238,6 +245,7 @@ function fluidSource(
         name: `soft_energy_source_${name}`,
         source: softEnergySourceFluid,
         requires: [
+            softEnergyTerms,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
             SR.params,
@@ -254,10 +262,20 @@ function fluidSource(
     });
 }
 
+/**
+ * O que uma fonte devolve da fatia de um corpo (spec 045, T083): a cinética, a potencial, a elástica (ou de pressão) e as
+ * grampeadas em `sums`, e a energia que a plasticidade dissipou até agora em `plastic` (J; só o MPM sólido plástico).
+ */
+const softEnergyTerms = wgslModule({
+    name: 'soft_energy_terms',
+    source: 'struct SoftEnergyTerms {\n    sums: vec4f,\n    plastic: f32,\n}\n',
+});
+
 /** Fonte pronta: sem partículas, sem energia. */
 export const softEnergySourceReady = wgslModule({
     name: 'soft_energy_source_ready',
     source: softEnergyReadySource,
+    requires: [softEnergyTerms],
     structs: [SoftBodyRangeSchema],
 });
 
@@ -277,6 +295,7 @@ export const softEnergyPartialKernel = wgslModule({
         SR.ranges,
         SR.chunks,
         SR.partials,
+        softEnergyTerms,
         softEnergySourceReady,
     ],
     structs: [SoftBodyRangeSchema, SoftBodyChunkSchema, SoftBodyPartialSchema],
@@ -320,6 +339,7 @@ export const softEnergySources = Object.freeze({
         name: 'soft_energy_source_edges',
         source: softEnergySourceEdges,
         requires: [
+            softEnergyTerms,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
             constants,
@@ -337,7 +357,7 @@ export const softEnergySources = Object.freeze({
     xpbdNodes: wgslModule({
         name: 'soft_energy_source_nodes_xpbd',
         source: softEnergySourceNodes,
-        requires: [xpbdNodes],
+        requires: [softEnergyTerms, xpbdNodes],
         structs: [SoftBodyRangeSchema],
     }),
     /** FEM com tetraedros (o pool `FEMElement` na cena): o Neo-Hookeano que o solve minimiza. */
@@ -345,6 +365,7 @@ export const softEnergySources = Object.freeze({
         name: 'soft_energy_source_elements',
         source: softEnergySourceElements,
         requires: [
+            softEnergyTerms,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
             femNodes,
@@ -357,17 +378,18 @@ export const softEnergySources = Object.freeze({
     femNodes: wgslModule({
         name: 'soft_energy_source_nodes_fem',
         source: softEnergySourceNodes,
-        requires: [femNodes],
+        requires: [softEnergyTerms, femNodes],
         structs: [SoftBodyRangeSchema],
     }),
-    /** MPM: Neo-Hookean do material. */
+    /** MPM: a elástica pela lei do material do corpo e a energia dissipada pela plasticidade (T083). */
     mpm: wgslModule({
         name: 'soft_energy_source_mpm',
         source: softEnergySourceMpm,
         requires: [
+            softEnergyTerms,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
-            linalg,
+            mpmMaterial,
             SR.params,
             SR.mpm,
             mpmMaterialRows,
@@ -381,6 +403,7 @@ export const softEnergySources = Object.freeze({
         name: 'soft_energy_source_mpm_fluid',
         source: softEnergySourceMpmFluid,
         requires: [
+            softEnergyTerms,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
             linalg,

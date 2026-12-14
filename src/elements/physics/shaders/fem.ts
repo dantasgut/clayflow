@@ -1,6 +1,8 @@
 import { stepClock } from '../../gpu/shaders/stepClock';
+import { mpmMaterial } from '../../gpu/shaders/math';
 import { poolLive } from '../../gpu/compute/shaders';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
+import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import femSolveSource from '../../gpu/wgsl/kernels/fem_solve.wgsl?raw';
 import {
@@ -45,9 +47,10 @@ export const femResources = Object.freeze({
         provider: { slot: 'bodies', part: 'live' },
     }),
     /** Os tetraedros dos corpos (pool `FEMElement`) e os vivos dele. */
+    /** Os tetraedros (o solve reescreve a forma de repouso e o estado plástico de quem escoa; spec 045, T082). */
     elements: wgslResource({
         name: 'fem_elements',
-        binding: { storage: 'read' },
+        binding: { storage: 'read_write' },
         type: { schema: FEMElementSchema, array: true },
         frequency: 'stage',
         provider: { slot: 'elements' },
@@ -83,6 +86,7 @@ export const femSolve = wgslModule({
     name: 'fem_solve',
     source: femSolveSource,
     requires: [
+        WORKGROUP_SIZE.module,
         poolLive,
         stepClock,
         R.params,
@@ -93,6 +97,7 @@ export const femSolve = wgslModule({
         R.femBodies,
         R.femBodyLive,
         bodySleeping,
+        mpmMaterial,
     ],
 });
 

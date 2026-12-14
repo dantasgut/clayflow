@@ -6,7 +6,7 @@
 // Requer: WORKGROUP_SIZE, SOFT_ENERGY_CHUNK, constants, quat, soft_energy_nodes, soft_nodes, soft_edges, soft_bends,
 // soft_volumes, soft_segments.
 
-fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> vec4f {
+fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> SoftEnergyTerms {
     var elastic = 0.0;
     let end = min((chunk + 1u) * SOFT_ENERGY_CHUNK, r.edge_count);
     for (var k = chunk * SOFT_ENERGY_CHUNK + lane; k < end; k += WORKGROUP_SIZE) {
@@ -67,5 +67,5 @@ fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> vec4f {
         }
     }
     let n = soft_energy_node_terms(r, chunk, lane);
-    return vec4f(n.xy, elastic, n.z);
+    return SoftEnergyTerms(vec4f(n.xy, elastic, n.z), 0.0);
 }

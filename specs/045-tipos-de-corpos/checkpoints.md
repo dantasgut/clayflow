@@ -489,3 +489,30 @@ ficava com o buffer de antes).
 **Achados**: C27 (anterior à 045) — inserir um tecido com a cena andando deixa o desenho da superfície ligado ao pool
 de partículas de antes. O `coupling` `soft-xpbd` media a parada da esfera em dois instantes (dependia da fase): agora a
 média de 1 s contra a do seguinte.
+
+## 2026-12-14 — Fase G fechada: plasticidade e granular (T081–T088)
+
+Ramo `feature/045-plasticidade` (sobre `feature/045-flexao`).
+
+**Leis do MPM (T081)**: a lei vem do material — von Mises (o escoamento e o endurecimento) e Drucker-Prager (o ângulo
+de atrito e a coesão) sobre a deformação de Hencky; a neve de Stomakhin pelos limites críticos (θc, θs, ξ; três opções
+novas no `MechanicalMaterial`, e o `SNOW` pronto). Uma lei por material. O estado plástico, a energia dissipada e a
+marca do escoamento nos componentes livres da partícula, sem campo nem ligação a mais.
+
+**Areia**: o cone de Klár casado com Mohr-Coulomb em deformação plana (o externo deixava o monte 7° a 9° acima do
+atrito), com a correção de volume de Klár. O sono passou a ver o grão que ainda cede: só pela velocidade, o monte
+dormia no meio do desmoronamento. O flanco: 21,6°, 31,3° e 37,3° para φ de 20°, 30° e 40° (limite ±4°).
+
+**FEM (T082)**: o retorno de von Mises no fim de cada passo move a forma de repouso do elemento. Achado: o FEM rígido
+para o tamanho do elemento respira ~8 % na entrada (C28, anterior à 045); o caso usa uma espuma.
+
+**Energia (T083)**: a série ganhou a energia dissipada pela plasticidade (MPM e FEM).
+
+**Passo (T084)**: três defeitos do MPM achados e corrigidos — o passo ignorava o material de cada corpo; a neve
+endurecia sem teto (agora 20×, com que o passo conta); e a grade truncava as parcelas em ponto fixo para o zero, o
+que freava os grãos leves com a ordem da gravidade (agora arredonda, com a escala pela massa da partícula). Em 10 s, a
+energia com a dissipada não sobe.
+
+**Referências regravadas**: `trajectories`, `particles` (MPM), `fluidBehavior` e `parametricSurfaces` (o estado do
+MPM e o lago): o arredondamento da grade muda o resultado do MPM nos últimos bits (0,45 mm no sólido, 0,03 mm no
+fluido, nas trajetórias).

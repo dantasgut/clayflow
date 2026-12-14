@@ -14,9 +14,18 @@
 //     na GPU na entrada (ordem de cor, nenhuma cor repetindo nó, a contagem na faixa), e de novo quando entra outro.
 //   - tecido: a mesma chapa sem flexão cai pendurada, e com ela resiste a dobrar; o algodão preso pelos dois cantos estica
 //     pouco (as arestas a menos de 6 % do repouso).
+//   - areia (T085): a coluna de grãos de Drucker-Prager desmorona num monte cujo flanco segue o ângulo de atrito interno
+//     (o talude de Coulomb, `reference/reposeAngle.ts`) em dois materiais; o monte para.
+//   - neve (T085): o bloco de neve (Stomakhin et al. 2013) solto no chão compacta de vez (ln Jp < 0, mais baixo que o
+//     gêmeo elástico) e a energia dissipada aparece na série.
+//   - plastico (T085): o bloco de von Mises solto no chão fica amassado (mais baixo que o gêmeo elástico, parado), no MPM
+//     e no FEM, com a energia dissipada na série.
+//   - passo (T084): o bloco plástico, o monte de areia e o bloco de neve soltos de 12 cm, por 10 s, no passo que o motor
+//     escolhe (o menor passo estável dos materiais presentes; o da neve com o teto do endurecimento): a soma das
+//     energias com a dissipada não cresce, nenhuma partícula sai do domínio nem vira não finita.
 // As flechas são a média de 30 leituras em 2 s depois de 4 s (o corpo ainda oscila em volta do equilíbrio).
 // Para rodar: `npm run smoke -- mechanics [--query "case=corda"]`. Resultado: `MECHANICS SMOKE PASSED` ou `FAIL: …`.
-import { Cloth, EnergyMeter, MechanicalMaterial, SoftBody } from 'clayflow/web';
+import { Cloth, EnergyMeter, GranularBody, MechanicalMaterial, SoftBody } from 'clayflow/web';
 import type { Application, GpuFrameTimedPayload } from 'clayflow/web';
 import type { StructSchema } from '../scene/descriptors/StructSchema';
 import { DistanceConstraint } from '../elements/physics/constraints/DistanceConstraint';
@@ -29,7 +38,12 @@ import {
 import { SoftBodyRangeSchema } from '../elements/physics/energy/schemas';
 import { readPool } from './support/extensionScenes';
 import { cantileverTip, lFrameTip, plateRigidity } from '../elements/physics/reference/cantilever';
+import { pileFlankAngle, reposeAngle } from '../elements/physics/reference/reposeAngle';
+import { cubeMesh } from './support/bodyTypeScenes';
 import {
+    fieldOf,
+    grainStage,
+    heightOf,
     lFrame,
     NYLON,
     open,
@@ -549,12 +563,294 @@ async function caseCusto(): Promise<void> {
         check(Number.isFinite(ms), `custo: ${name} sem medida`);
 }
 
+/** A série de energia de um corpo: as três energias e a dissipada pela plasticidade (J). */
+async function energyOf(
+    app: Application,
+    body: Parameters<Application['resources']['read']>[0],
+): Promise<{ total: number; plastic: number }> {
+    const e = (await app.resources.read(body, 'energy')) as
+        | { kinetic?: number; potential?: number; elastic?: number; plastic?: number }
+        | undefined;
+    const plastic = e?.plastic ?? NaN;
+    return {
+        total: (e?.kinetic ?? NaN) + (e?.potential ?? NaN) + (e?.elastic ?? NaN) + plastic,
+        plastic,
+    };
+}
+
+/** O espaçamento dos grãos e dos blocos (a célula do MPM, o dobro: 2 cm). */
+const GRAIN = 0.01;
+
+/** O material da areia de Klár et al. (2016) com o ângulo de atrito interno `phi` (graus). */
+const sandOf = (phi: number): MechanicalMaterial =>
+    new MechanicalMaterial({ ...MechanicalMaterial.SAND, frictionAngle: phi });
+
+async function caseAreia(): Promise<void> {
+    // T085: o cilindro de grãos de 24 cm de diâmetro e 20 cm de altura desmorona; o flanco do monte (a reta da altura
+    // contra o raio entre 20 % e 80 % da altura do topo, em anéis de 1 cm) contra o ângulo de repouso de Coulomb (φ),
+    // em três ângulos de atrito. Medido (2026-12-14, grãos de 5 mm): 21,6°, 31,3° e 37,3° para 20°, 30° e 40°.
+    const LIMIT = 4;
+    const measured: number[] = [];
+    for (const phi of [20, 30, 40]) {
+        const { app, close } = await open(failures);
+        const s = GRAIN / 2;
+        grainStage(app, s);
+        const material = sandOf(phi);
+        app.world.insert(material);
+        // O cilindro de 24 cm de diâmetro e 20 cm de altura, no espaçamento do domínio.
+        const position: number[] = [];
+        for (let x = -0.12 + s / 2; x < 0.12; x += s)
+            for (let z = -0.12 + s / 2; z < 0.12; z += s)
+                if (Math.hypot(x, z) <= 0.12)
+                    for (let y = s / 2; y < 0.2; y += s) position.push(x, y, z);
+        const sand = new GranularBody({ position, material });
+        app.world.insert(sand);
+        await app.whenReady({ timeoutMs: 120_000 });
+        await steps(app, 180);
+        const before = await pointsOf(app, sand);
+        await steps(app, 30);
+        const after = await pointsOf(app, sand);
+        close();
+        const flank = pileFlankAngle(after, [0, 0], 0, GRAIN);
+        let moved = 0;
+        for (let i = 0; i < after.length; i++)
+            moved = Math.max(moved, Math.hypot(...after[i]!.map((v, k) => v - before[i]![k]!)));
+        const expected = reposeAngle(phi);
+        measured.push(flank.angle);
+        log(
+            `areia: φ = ${phi}°, o flanco a ${flank.angle.toFixed(1)}° (${flank.rings} anéis; o topo a ${(flank.height * 100).toFixed(1)} cm); o grão que mais andou no último 0,5 s, ${(moved * 1000).toFixed(2)} mm`,
+        );
+        check(
+            Math.abs(flank.angle - expected) <= LIMIT,
+            `areia: φ = ${phi}°, flanco a ${flank.angle.toFixed(1)}° (limite ±${LIMIT}°)`,
+        );
+        check(
+            moved < 2e-3,
+            `areia: φ = ${phi}°, o monte não parou (${(moved * 1000).toFixed(2)} mm)`,
+        );
+    }
+    check(measured[1]! > measured[0]!, 'areia: o flanco não segue o atrito interno');
+}
+
+/** Solta o bloco `body` e o gêmeo elástico `twin` (já inseridos) e devolve as alturas no fim e a dissipada. */
+async function dropPair(
+    app: Application,
+    body: Parameters<Application['resources']['read']>[0],
+    twin: Parameters<Application['resources']['read']>[0],
+): Promise<{ height: number; twin: number; drift: number; plastic: number; twinPlastic: number }> {
+    await app.whenReady({ timeoutMs: 120_000 });
+    await steps(app, 150);
+    const settled = heightOf(await pointsOf(app, body));
+    await steps(app, 60);
+    const height = heightOf(await pointsOf(app, body));
+    const twinHeight = heightOf(await pointsOf(app, twin));
+    const e = await energyOf(app, body);
+    const t = await energyOf(app, twin);
+    return {
+        height,
+        twin: twinHeight,
+        drift: Math.abs(height - settled),
+        plastic: e.plastic,
+        twinPlastic: t.plastic,
+    };
+}
+
+async function caseNeve(): Promise<void> {
+    // T085: dois blocos de 16 cm soltos de 22 cm: a neve e o gêmeo elástico (o mesmo E, ν e ρ, sem limites).
+    const { app, close } = await open(failures);
+    app.world.insert(new EnergyMeter());
+    const physics = grainStage(app, GRAIN);
+    const snowMaterial = new MechanicalMaterial(MechanicalMaterial.SNOW);
+    const elastic = new MechanicalMaterial({
+        density: 400,
+        youngModulus: 1.4e5,
+        poissonRatio: 0.2,
+        friction: 0.3,
+    });
+    app.world.insert(snowMaterial);
+    app.world.insert(elastic);
+    const block = (x: number, material: MechanicalMaterial): GranularBody =>
+        new GranularBody({
+            fill: {
+                shape: { box: { center: [x, 0.3, 0], halfExtents: [0.08, 0.08, 0.08] } },
+                physics,
+            },
+            material,
+        });
+    const snow = block(-0.2, snowMaterial);
+    const twin = block(0.2, elastic);
+    app.world.insert(snow);
+    app.world.insert(twin);
+    const r = await dropPair(app, snow, twin);
+    const lnJp = (await fieldOf(app, snow, 'F_col1')).map((v) => v[3]);
+    close();
+    const meanLnJp = lnJp.reduce((a, b) => a + b, 0) / Math.max(1, lnJp.length);
+    log(
+        `neve: a altura depois do impacto ${(r.height * 100).toFixed(2)} cm, a do gêmeo elástico ${(r.twin * 100).toFixed(2)} cm; ln Jp médio ${meanLnJp.toFixed(4)}; a dissipada ${r.plastic.toExponential(3)} J (gêmeo ${r.twinPlastic.toExponential(2)} J)`,
+    );
+    check(
+        r.height < 0.97 * r.twin,
+        `neve: não compactou (${r.height.toFixed(4)} contra ${r.twin.toFixed(4)} m)`,
+    );
+    check(meanLnJp < -0.005, `neve: ln Jp médio ${meanLnJp.toFixed(4)} (esperado < −0,005)`);
+    check(
+        r.plastic > 0 && r.twinPlastic === 0,
+        `neve: a dissipada ${r.plastic} J, gêmeo ${r.twinPlastic} J`,
+    );
+    check(r.drift < 1e-3, `neve: o bloco não parou (${(r.drift * 1000).toFixed(2)} mm)`);
+}
+
+/**
+ * A massa de modelar do MPM: 1500 kg/m³, E = 200 kPa, ν = 0,3; o escoamento de 10 kPa (o peso próprio, 2,4 kPa, não
+ * escoa). No FEM, uma espuma mais macia (500 kg/m³, E = 20 kPa, escoamento de 2 kPa; o peso próprio dá 0,8 kPa): com
+ * E/(ρ h²) alto o FEM, uma passada por subpasso, tem um transitório de uns 8 % na entrada (C28), acima do escoamento.
+ */
+const PLASTICINE = { density: 1500, youngModulus: 2e5, poissonRatio: 0.3, friction: 0.5 } as const;
+const FOAM = { density: 500, youngModulus: 2e4, poissonRatio: 0.3, friction: 0.5 } as const;
+
+async function casePlastico(): Promise<void> {
+    // T085: o bloco de von Mises e o gêmeo elástico, soltos de 22 cm, no MPM (blocos de grãos) e no FEM (cubos de
+    // tetraedros de 16 cm).
+    for (const solver of ['MPM', 'FEM'] as const) {
+        const { app, close } = await open(failures);
+        app.world.insert(new EnergyMeter());
+        grainStage(app, GRAIN);
+        const base = solver === 'MPM' ? PLASTICINE : FOAM;
+        const plastic = new MechanicalMaterial({
+            ...base,
+            yieldStress: solver === 'MPM' ? 1e4 : 2e3,
+        });
+        const elastic = new MechanicalMaterial(base);
+        app.world.insert(plastic);
+        app.world.insert(elastic);
+        const block = (x: number, material: MechanicalMaterial): SoftBody =>
+            solver === 'MPM'
+                ? new SoftBody({
+                      solver: 'MPM',
+                      position: (() => {
+                          const out: number[] = [];
+                          for (let i = 0; i < 16; i++)
+                              for (let j = 0; j < 16; j++)
+                                  for (let k = 0; k < 16; k++)
+                                      out.push(
+                                          x - 0.075 + i * GRAIN,
+                                          0.225 + j * GRAIN,
+                                          -0.075 + k * GRAIN,
+                                      );
+                          return out;
+                      })(),
+                      material,
+                  })
+                : new SoftBody({ ...cubeMesh(8, 0.02, [x - 0.08, 0.22, -0.08]), material });
+        const body = block(-0.2, plastic);
+        const twin = block(0.2, elastic);
+        app.world.insert(body);
+        app.world.insert(twin);
+        const r = await dropPair(app, body, twin);
+        close();
+        log(
+            `plastico (${solver}): a altura depois do impacto ${(r.height * 100).toFixed(2)} cm, a do gêmeo elástico ${(r.twin * 100).toFixed(2)} cm; deriva no último 1 s ${(r.drift * 1000).toFixed(2)} mm; a dissipada ${r.plastic.toExponential(3)} J (gêmeo ${r.twinPlastic.toExponential(2)} J)`,
+        );
+        check(
+            r.height < 0.95 * r.twin,
+            `plastico (${solver}): não ficou amassado (${r.height.toFixed(4)} contra ${r.twin.toFixed(4)} m)`,
+        );
+        check(
+            r.drift < 1e-3,
+            `plastico (${solver}): não parou (${(r.drift * 1000).toFixed(2)} mm)`,
+        );
+        // A dissipada não passa da energia da queda (a potencial de 22 cm mais o assentamento).
+        const fall = base.density * 0.16 ** 3 * G * 0.3;
+        check(
+            r.plastic > 0 && r.plastic <= fall && r.twinPlastic === 0,
+            `plastico (${solver}): a dissipada ${r.plastic} J (teto ${fall.toFixed(2)} J), gêmeo ${r.twinPlastic} J`,
+        );
+    }
+}
+
+async function casePasso(): Promise<void> {
+    // T084: 10 s do bloco plástico, do monte de areia e do bloco de neve no passo que o motor escolhe (o menor passo
+    // estável dos materiais presentes). A soma das energias com a dissipada de cada corpo, lida a cada 0,5 s, não passa
+    // do menor valor já visto mais 2 % da queda total; nenhuma partícula sai do domínio nem vira não finita.
+    const { app, close } = await open(failures);
+    app.world.insert(new EnergyMeter());
+    const physics = grainStage(app, GRAIN);
+    const plasticMaterial = new MechanicalMaterial({ ...PLASTICINE, yieldStress: 1e4 });
+    const sandMaterial = sandOf(35);
+    const snowMaterial = new MechanicalMaterial(MechanicalMaterial.SNOW);
+    for (const m of [plasticMaterial, sandMaterial, snowMaterial]) app.world.insert(m);
+    const box = (x: number, material: MechanicalMaterial): GranularBody =>
+        new GranularBody({
+            fill: {
+                shape: { box: { center: [x, 0.2, 0], halfExtents: [0.08, 0.08, 0.08] } },
+                physics,
+            },
+            material,
+        });
+    const bodies = {
+        plástico: box(-0.3, plasticMaterial),
+        areia: box(0, sandMaterial),
+        neve: box(0.3, snowMaterial),
+    };
+    for (const b of Object.values(bodies)) app.world.insert(b);
+    await app.whenReady({ timeoutMs: 120_000 });
+    const series: Record<string, number[]> = { plástico: [], areia: [], neve: [] };
+    // A cada 2 quadros no primeiro segundo (a queda e o impacto), depois a cada 0,5 s até os 10 s.
+    for (let frame = 0; frame < 600; ) {
+        const every = frame < 60 ? 2 : 30;
+        await steps(app, every);
+        frame += every;
+        for (const [name, b] of Object.entries(bodies))
+            series[name]!.push((await energyOf(app, b)).total);
+    }
+    const lnJp = (await fieldOf(app, bodies.neve, 'F_col1')).map((v) => v[3]);
+    let escaped = 0;
+    for (const b of Object.values(bodies))
+        for (const p of await pointsOf(app, b))
+            if (
+                !p.every(Number.isFinite)
+                || Math.abs(p[0]) > 0.5
+                || Math.abs(p[2]) > 0.5
+                || p[1] < -0.05
+                || p[1] > 0.5
+            )
+                escaped++;
+    close();
+    for (const [name, e] of Object.entries(series)) {
+        let low = e[0]!;
+        let rise = 0;
+        for (const v of e) {
+            rise = Math.max(rise, v - low);
+            low = Math.min(low, v);
+        }
+        const drop = Math.max(1e-9, e[0]! - Math.min(...e));
+        log(
+            `passo: ${name}, a soma com a dissipada de ${e[0]!.toExponential(3)} a ${e[e.length - 1]!.toExponential(3)} J; a maior subida ${((rise / drop) * 100).toFixed(2)} % da queda`,
+        );
+        check(
+            e.every(Number.isFinite) && rise <= 0.02 * drop,
+            `passo: ${name}, a energia subiu ${((rise / drop) * 100).toFixed(2)} % da queda (limite 2 %)`,
+        );
+    }
+    // A rigidez da neve cresce por e^{ξ(1 − Jp)} até o teto (20×) com que o passo conta: o endurecimento alcançado.
+    const xi = 10;
+    const worst = Math.max(...lnJp.map((l) => Math.min(Math.exp(xi * (1 - Math.exp(l))), 20)));
+    log(
+        `passo: a neve endureceu até ${worst.toFixed(2)}× (o passo conta com 20×); partículas fora ou não finitas: ${escaped}`,
+    );
+    check(escaped === 0, `passo: ${escaped} partículas fora do domínio ou não finitas`);
+}
+
 async function main(): Promise<void> {
     if (wants('corda')) await caseCorda();
     if (wants('viga')) await caseViga();
     if (wants('tecido')) await caseTecido();
     if (wants('cores')) await caseCores();
     if (wants('custo')) await caseCusto();
+    if (wants('areia')) await caseAreia();
+    if (wants('neve')) await caseNeve();
+    if (wants('plastico')) await casePlastico();
+    if (wants('passo')) await casePasso();
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('MECHANICS SMOKE PASSED');
 }

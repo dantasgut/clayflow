@@ -231,14 +231,14 @@ describe('os tipos de corpo pelo vocabulário do tipo (spec 045, fase E)', () =>
     });
 
     describe('o granular (T061)', () => {
-        it('vai ao MPM sólido; o ângulo de atrito e a coesão esperam a fase G', () => {
+        it('vai ao MPM sólido, com a areia e a neve pelo material (fase G)', () => {
             const sand = new GranularBody({ position: TETRA });
             expect(sand.algorithm).toBe('MPM');
             expect(sand.particleSchema).toBe(MPMSoftSchema);
-            const wet = new MechanicalMaterial(MechanicalMaterial.SAND);
-            expect(() => new GranularBody({ position: TETRA, material: wet })).toThrow(
-                /'frictionAngle' \(lida por: nenhum solver ainda\)/,
-            );
+            const dry = new MechanicalMaterial(MechanicalMaterial.SAND);
+            expect(() => new GranularBody({ position: TETRA, material: dry })).not.toThrow();
+            const snow = new MechanicalMaterial(MechanicalMaterial.SNOW);
+            expect(() => new GranularBody({ position: TETRA, material: snow })).not.toThrow();
             expect(() => new GranularBody({ position: TETRA, motion: 'kinematic' })).toThrow(
                 /não é cinemático/,
             );

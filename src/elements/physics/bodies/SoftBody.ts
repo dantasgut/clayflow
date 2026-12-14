@@ -404,6 +404,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                       options.position,
                       count,
                       elasticOf(options.elastic, options.material),
+                      options.material,
                   );
         if (elements !== undefined) this.elementCount = (elements.i0 as Uint32Array).length;
         // Os triângulos do autocontato: os da superfície dada, ou a casca dos tetraedros.
@@ -657,6 +658,7 @@ function elementFields(
     position: ParticlePositions,
     count: number,
     elastic: SoftBodyElastic = {},
+    material?: MechanicalMaterial,
 ): ParticleFields {
     if (tetrahedra.length < 4 || tetrahedra.length % 4 !== 0) {
         throw new RangeError(
@@ -718,7 +720,8 @@ function elementFields(
         q[1]![k * 4 + 3] = mu;
         q[2]![k * 4 + 3] = lambda;
     }
-    // Sem cor: a coloração e a ordem por cor são da GPU, na entrada do corpo (spec 045, T074).
+    // Sem cor: a coloração e a ordem por cor são da GPU, na entrada do corpo (spec 045, T074). O escoamento e o
+    // endurecimento do material (spec 045, T082); o estado plástico parte de zero.
     return {
         i0: nodes[0]!,
         i1: nodes[1]!,
@@ -728,6 +731,8 @@ function elementFields(
         q1: q[1]!,
         q2: q[2]!,
         color: new Uint32Array(n),
+        yield_stress: new Float32Array(n).fill(material?.data.yield_stress ?? 0),
+        hardening: new Float32Array(n).fill(material?.data.hardening ?? 0),
     };
 }
 
