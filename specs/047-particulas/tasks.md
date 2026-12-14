@@ -168,8 +168,9 @@ grude.
 - [x] T029 [US2] O grude: a partícula fica presa ao dono pelo contato persistente — **depende da persistência de
       contato para partículas da 046 (fase E)**
       Feito sem o contato persistente da 046 (ela não o fez para partículas: o atrito de posição desfaz o deslizamento a cada subpasso): `onHit: 'stick'` — no contato, a partícula grava no pool paralelo `ParticleStick` (arena da GPU) o corpo dono do sólido, a posição no referencial dele e a semente da vida (quem nasce depois no slot não herda); a presa vai a cada passo à pose do corpo, com a velocidade dele; no sólido sem corpo, fica onde tocou. A resposta ao contato devolve o corpo tocado (`ContactTouch`). O caso `grude` do `particleEffects` confere
-- [ ] T030 [US1] As secundárias do fluido com a evolução por tipo (espuma, borrifo, bolha) escrita como funções
+- [x] T030 [US1] As secundárias do fluido com a evolução por tipo (espuma, borrifo, bolha) escrita como funções
       `particle_update` prontas (`src/elements/gpu/wgsl/diffuse/diffuse_update.wgsl`, `src/elements/particles/DiffuseParticles.ts`)
+      Feito: a evolução de cada tipo é uma função no formato do `particle_update` (`diffuse_spray_update`, `diffuse_bubble_update`, `diffuse_foam_update`: a vista da partícula e a vizinhança do fluido — quantas e a velocidade média —, devolvendo a mudança); depois dela vale a `UpdateFunction` anexada às secundárias (o passo delas pela função, a nova ao compilar). As secundárias seguem no estágio delas (a classificação lê a grade do fluido, que o estágio das partículas de efeito não tem). O caso `secundarias` do `particleEffects` confere; o lago, o `readiness` e o `wetting` seguem iguais
 - [ ] T031 [P] Testes de unidade: `src/elements/particles/shapes/__tests__/shapes.test.ts` (cada forma contra a
       referência em 64 bits na mesma representação); `src/elements/particles/__tests__/UpdateFunction.test.ts` (a
       composição do ponto novo); `ParticleAttributes.test.ts` (o leitor gerado); `ParticleSource.test.ts` (rajada,

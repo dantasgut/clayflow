@@ -69,6 +69,8 @@ export const DiffuseParamsSchema = new StructSchema(
         block_offset: FieldType.u32,
         /** O bloco da âncora do domínio (spec 044): as secundárias são locais a ele (para os campos de força). */
         anchor: FieldType.vec4i,
+        /** O slot do registro da `UpdateFunction` das secundárias no pool da forma dela (spec 047, T030; 0 sem ela). */
+        record_slot: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

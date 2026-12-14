@@ -35,7 +35,9 @@
 //   - torneira (T027): uma fonte de 20 partículas por segundo a 2 m/s para baixo (10 cm entre uma e outra, acima do
 //     espaçamento de 5 cm) num corpo de PBF de 1000 partículas com reserva de 400 — em 2 s nascem 40 na reserva (as
 //     emitidas pelo relógio), todas vivas como água, nenhuma estacionada, nenhuma acima da torneira (a do último passo
-//     está nela: entra no solver no quadro seguinte) e todas dentro do domínio.
+//     está nela: entra no solver no quadro seguinte) e todas dentro do domínio;
+//   - secundarias (T030): uma represa de PBF que cai e respinga, com as secundárias — sem função, há secundárias vivas;
+//     com uma `UpdateFunction` nas secundárias que mata as de idade acima de 0, nenhuma viva.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -49,6 +51,7 @@ import {
     PlaneCollider,
     RigidBody,
     FluidBody,
+    DiffuseParticles,
     ParticlePhysics,
     PointEmitterShape,
     SphereEmitterShape,
@@ -158,6 +161,61 @@ fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnPa
 }`;
 
 const cases: Record<string, () => Promise<void>> = {
+    async secundarias() {
+        const run = async (kill: boolean) => {
+            const app = await createApp(9.81);
+            app.world.insert(
+                new ParticlePhysics({
+                    particleSpacing: 0.05,
+                    domainMin: [-1, 0, -1],
+                    domainMax: [1, 2, 1],
+                }),
+            );
+            const dam: number[] = [];
+            for (let x = 0; x < 12; x++)
+                for (let y = 0; y < 12; y++)
+                    for (let z = 0; z < 12; z++)
+                        dam.push(-0.9 + x * 0.05, 0.5 + y * 0.05, -0.9 + z * 0.05);
+            const water = new FluidBody({ solver: 'PBF', position: dam });
+            app.world.insert(water);
+            const spray = new DiffuseParticles({ source: water, maxParticles: 8192 });
+            if (kill)
+                spray.add(
+                    new UpdateFunction({
+                        code: `fn particle_update_fn(p: ParticleView, data: UpdateFnParams) -> ParticleChange {
+    var c = particle_keep(p);
+    if (p.age > 0.0) { c.kill = 1u; }
+    return c;
+}`,
+                    }),
+                );
+            app.world.insert(spray);
+            await app.whenReady({ timeoutMs: 120_000 });
+            for (let k = 0; k < 60; k++) {
+                app.step(DT);
+                await new Promise((r) => setTimeout(r, 4));
+            }
+            const life = (await app.resources.read(spray.system, 'life')) as { flags: number[] };
+            const ring = (await app.resources.read(spray.system, 'ring')) as Record<
+                string,
+                number[]
+            >;
+            let alive = 0;
+            for (const f of life.flags) if ((f & PARTICLE_LIFE_FLAG.alive) !== 0) alive++;
+            app.dispose();
+            return { alive, emitted: ring.emitted![0]! };
+        };
+        const free = await run(false);
+        const killed = await run(true);
+        log(
+            `secundarias: sem função ${free.alive} vivas (${free.emitted} geradas); com a função que mata ${killed.alive} vivas (${killed.emitted} geradas)`,
+        );
+        check(free.alive > 0, 'secundarias: o respingo não gerou secundárias');
+        check(
+            killed.emitted > 0 && killed.alive === 0,
+            `secundarias: a função não matou (${killed.alive})`,
+        );
+    },
     async torneira() {
         const app = await createApp(9.81);
         app.world.insert(

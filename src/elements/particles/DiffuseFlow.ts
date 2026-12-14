@@ -50,6 +50,10 @@ import {
     diffuseUpdate,
 } from '../physics/shaders/diffuse';
 import { DiffuseParticles } from './DiffuseParticles';
+import { UpdateFunction } from './UpdateFunction';
+import { updatePoint } from './shaders';
+import { ExtensionPipelines, type PipelineVariant } from '../../scene/flows/ExtensionPipelines';
+import { bindPoints } from '../../scene/shaders/bindPoints';
 import { DiffuseParamsSchema, DiffuseParticleSchema } from './DiffuseSchemas';
 import { ParticleRingSchema } from './EmitterSchemas';
 import { particleLifeSchema } from './ParticleLife';
@@ -63,6 +67,8 @@ const MAX_NEIGHBORS = 64;
 export interface DiffuseSlots extends SlotMap {
     /** Partículas secundárias com a nuvem de pontos onde são desenhadas (o estágio escreve os vértices). */
     readonly diffuse: EntitiesSlot;
+    /** As secundárias com `UpdateFunction` (spec 047, T030): a função do autor depois da evolução pronta. */
+    readonly functions: EntitiesSlot;
     /** Relógio da cena. */
     readonly time: SingletonSlot<false>;
     /** Gravidade uniforme (opcional; padrão −9,81 em y). */
@@ -146,6 +152,8 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         use.pool(MPMFluidSchema.name, { after: ['MPMFlow', 'ParticleContactFlow'] }),
     ];
     readonly slots: DiffuseSlots;
+    /** Os registros de todas as formas das funções `particle_update` (spec 031, R8; spec 047, T030). */
+    override readonly listens = [updatePoint];
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;
 
@@ -154,6 +162,8 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     /** O mundo: a entidade do corpo de fluido de origem (o registro dele nos parâmetros). */
     private readonly world: World;
     private readonly states = new Map<EntityId, DiffuseState>();
+    /** O pipeline do passo de cada entidade (pela `UpdateFunction` dela), ativo ao compilar (spec 047, T030). */
+    private readonly updatePipelines = new ExtensionPipelines<EntityId>();
     private dirty = true;
     /**
      * Os parâmetros esperam ser escritos: só um evento os marca (as entidades e os slots, as secundárias, a física ou a
@@ -182,6 +192,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 all: [DiffuseParticles, PointCloudGeometry],
                 owns: [[PointCloudGeometry, 'vertices']],
             }),
+            functions: slot.entities({ all: [DiffuseParticles, UpdateFunction] }),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
@@ -224,11 +235,23 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 slotChanged: changed,
                 entitiesChanged: changed,
                 poolReallocated: changed,
+                // O registro de uma `UpdateFunction` escrito (spec 047, T030): os parâmetros levam o slot dele.
+                poolWritten: changed,
                 bindGroupReplaced: 'ignore',
                 // Os pipelines prontos (spec 043): a marca de produção só vale com o despacho garantido.
                 pipelinesCompiled: {
                     to: 'idle',
-                    run: (_e, c) => {
+                    run: (e, c) => {
+                        if (e.type === 'pipelinesCompiled' && e.pipeline !== undefined)
+                            this.updatePipelines.compiled(e.pipeline, c);
+                        this.checkReady(c);
+                    },
+                },
+                pipelineRejected: {
+                    to: 'idle',
+                    run: (e, c) => {
+                        if (e.type === 'pipelineRejected')
+                            this.updatePipelines.rejected(e.pipeline, c);
                         this.checkReady(c);
                     },
                 },
@@ -269,7 +292,10 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 return x?.role === 'compute' && x.ready ? x : undefined;
             };
             const spawn = SPAWN_ENTRIES.map(p);
-            const update = p('update');
+            const updateId = this.updatePipelines.active(st.id)?.id;
+            const updatePass = updateId === undefined ? undefined : bound.pipelines.get(updateId);
+            const update =
+                updatePass?.role === 'compute' && updatePass.ready ? updatePass : undefined;
             const collide = p('collide');
             if (spawn.some((x) => x === undefined) || update === undefined || collide === undefined)
                 continue;
@@ -422,7 +448,31 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 });
             };
             for (const e of SPAWN_ENTRIES) prepare(e, diffuseSpawn, `diffuse_${e}_main`);
-            prepare('update', diffuseUpdate, 'diffuse_update_main');
+            // O passo, pela função do autor (spec 047, T030): a nova vale ao compilar; rejeitada, segue a anterior.
+            const fn = ctx.bound.slots.functions.entry(id)?.get(UpdateFunction);
+            const key = fn?.module.name ?? 'ready';
+            const next: PipelineVariant = { key, id: `diffuse_update:${id}:${key}` };
+            for (const { id: pid } of this.updatePipelines.bindable(id, next))
+                ctx.bind(
+                    new Map<BindingKey, BindingSource>(
+                        shared.map(([resource, source]) => [{ pipeline: pid, resource }, source]),
+                    ),
+                );
+            this.updatePipelines.select(
+                id,
+                next,
+                ({ id: pid }) =>
+                    ctx.prepare({
+                        id: pid,
+                        role: 'compute',
+                        shader:
+                            fn === undefined
+                                ? diffuseUpdate
+                                : bindPoints(diffuseUpdate, new Map([[updatePoint, fn.module]])),
+                        entryPoints: ['diffuse_update_main'],
+                        ...(fn === undefined ? {} : { verify: true, extensions: [fn] }),
+                    }).ready,
+            );
             prepare('collide', diffuseCollide, 'diffuse_collide_main');
         }
         for (const [id, st] of [...this.states]) {
@@ -431,6 +481,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             this.destroyState(st);
             this.states.delete(id);
         }
+        this.updatePipelines.retain(ctx, present);
         // Os pipelines preparados agora (ou que já estavam prontos): a prontidão confere de novo.
         this.checkReady(ctx);
     }
@@ -492,16 +543,26 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         };
     }
 
+    /** O slot do registro da `UpdateFunction` das secundárias `id` (0 sem ela). */
+    private recordOf(ctx: Ctx, id: EntityId): number {
+        const fn = ctx.bound.slots.functions.entry(id)?.get(UpdateFunction);
+        return fn === undefined ? 0 : (this.resources.poolSlotOf(fn.record.name, id) ?? 0);
+    }
+
     private releasePipelines(ctx: Ctx, id: EntityId): void {
-        for (const e of [...SPAWN_ENTRIES, 'update', 'collide']) ctx.release(`diffuse_${e}:${id}`);
+        for (const e of [...SPAWN_ENTRIES, 'collide']) ctx.release(`diffuse_${e}:${id}`);
     }
 
     /** Os pipelines do despacho de cada entidade estão prontos? (no evento da compilação e quando eles são preparados) */
     private checkReady(ctx: Ctx): void {
         for (const st of this.states.values()) {
-            st.ready = [...SPAWN_ENTRIES, 'update', 'collide'].every(
-                (name) => ctx.bound.pipelines.get(`diffuse_${name}:${st.id}`)?.ready === true,
-            );
+            const update = this.updatePipelines.active(st.id)?.id;
+            st.ready =
+                [...SPAWN_ENTRIES, 'collide'].every(
+                    (name) => ctx.bound.pipelines.get(`diffuse_${name}:${st.id}`)?.ready === true,
+                )
+                && update !== undefined
+                && ctx.bound.pipelines.get(update)?.ready === true;
         }
     }
 
@@ -618,6 +679,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                     ? schema.offsetOf('block') / 4
                     : NONE.value,
                 anchor: [...physics.anchor, 0],
+                record_slot: this.recordOf(ctx, st.id),
             };
             st.params.write(0, base);
             for (let k = 0; k < steps; k++) st.params.write(1 + k, { ...base, step: k });
