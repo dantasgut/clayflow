@@ -3,7 +3,7 @@ import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { type BodyMotion, motionFlags } from './PhysicsBody';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
-import { DistanceConstraint, XPBD_SERIAL_COLOR } from '../constraints/DistanceConstraint';
+import { DistanceConstraint } from '../constraints/DistanceConstraint';
 import {
     ROD_SCRATCH_PER_SEGMENT,
     RodScratchSchema,
@@ -11,15 +11,11 @@ import {
     rodFrames,
 } from '../constraints/TorsionConstraint';
 import { VolumeConstraintSchema } from '../constraints/VolumeConstraint';
-import {
-    BendingConstraintSchema,
-    dihedralAngle,
-    XPBD_BEND_COLORS,
-} from '../constraints/BendingConstraint';
+import { BendingConstraintSchema, dihedralAngle } from '../constraints/BendingConstraint';
 import { SurfaceGeometry } from '../../geometry/SurfaceGeometry';
 import { XPBDSoftSchema } from './schemas/XPBDSoftSchema';
 import { FEMSchema } from './schemas/FEMSchema';
-import { FEM_MAX_COLORS, FEMBodySchema, FEMElementSchema } from './schemas/FEMElementSchema';
+import { FEMBodySchema, FEMElementSchema } from './schemas/FEMElementSchema';
 import { FEMFaceSchema, XPBDFaceSchema } from './schemas/SoftFaceSchema';
 import { MPM_REST_DEFORMATION, MPMSoftSchema } from './schemas/MPMSoftSchema';
 import { SOFT_ENERGY_ALGORITHM, softEnergyChunks } from '../energy/schemas';
@@ -260,18 +256,12 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
     readonly surface: SurfaceGeometry | undefined = undefined;
     /** Algoritmo do corpo (pelo schema das partículas), ou `undefined` num corpo cru de outro schema. */
     readonly algorithm: SoftBodyAlgorithm | undefined;
-    /** Cores das arestas (spec 034, T061b): os despachos de cor que o solver precisa para este corpo (0 sem arestas). */
-    readonly edgeColors: number = 0;
     /** Número de dobradiças de flexão (spec 045, T071; 0 sem flexão). */
     readonly bendCount: number = 0;
-    /** Cores das dobradiças (0 sem flexão). */
-    readonly bendColors: number = 0;
     /** Segmentos da haste de Cosserat (spec 045, T072; 0 sem haste). */
     readonly segmentCount: number = 0;
     /** Volumes dos tetraedros no XPBD (spec 045, T073; 0 sem eles). */
     readonly volumeCount: number = 0;
-    /** Cores dos volumes (0 sem eles). */
-    readonly volumeColors: number = 0;
     /** Número de tetraedros (só FEM; 0 sem força elástica). */
     readonly elementCount: number = 0;
     /**
@@ -382,7 +372,6 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             edges === undefined
                 ? undefined
                 : edgeFields(edges, options.position, count, options.material);
-        if (fields !== undefined) this.edgeColors = 1 + Math.max(...(fields.color as Uint32Array));
         if (options.bends !== undefined && options.algorithm !== 'XPBD')
             throw new Error(
                 `SoftBody: bends (flexão entre triângulos) são do XPBD; o algoritmo '${options.algorithm}' não as resolve.`,
@@ -393,7 +382,6 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                 : bendFields(options.bends, options.position, count);
         if (bendData !== undefined) {
             this.bendCount = (bendData.a as Uint32Array).length;
-            this.bendColors = 1 + Math.max(...(bendData.color as Uint32Array));
         }
         if (options.rod !== undefined && options.algorithm !== 'XPBD')
             throw new Error(
@@ -407,7 +395,6 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             : undefined;
         if (volumes !== undefined) {
             this.volumeCount = (volumes.a as Uint32Array).length;
-            this.volumeColors = 1 + Math.max(...(volumes.color as Uint32Array));
         }
         const elements =
             options.tetrahedra === undefined || options.algorithm !== 'FEM'
@@ -458,7 +445,8 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                       femBody: {
                           first_element: [0],
                           element_count: [this.elementCount],
-                          colors: [1 + Math.max(...(elements.color as Uint32Array))],
+                          // As cores vêm da GPU, na entrada do corpo (spec 045, T074).
+                          colors: [0],
                       },
                   }),
             ...this.rangeData(),
@@ -477,12 +465,12 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         return this.energyRange(
             SOFT_ENERGY_ALGORITHM[this.algorithm],
             Math.max(this.edgeCount, this.elementCount),
-            this.edgeColors,
+            0,
             this.bendCount,
-            this.bendColors,
+            0,
             this.segmentCount,
             this.volumeCount,
-            this.volumeColors,
+            0,
         );
     }
 
@@ -719,59 +707,17 @@ function elementFields(
         q[1]![k * 4 + 3] = mu;
         q[2]![k * 4 + 3] = lambda;
     }
-    const color = elementColors(nodes, count);
-    const order = Array.from({ length: n }, (_, k) => k).sort(
-        (x, y) => color[x]! - color[y]! || x - y,
-    );
-    const pickU = (src: Uint32Array): Uint32Array => Uint32Array.from(order, (k) => src[k]!);
-    const pickQ = (src: Float32Array): Float32Array => {
-        const out = new Float32Array(n * 4);
-        order.forEach((k, at2) => out.set(src.subarray(k * 4, k * 4 + 4), at2 * 4));
-        return out;
-    };
+    // Sem cor: a coloração e a ordem por cor são da GPU, na entrada do corpo (spec 045, T074).
     return {
-        i0: pickU(nodes[0]!),
-        i1: pickU(nodes[1]!),
-        i2: pickU(nodes[2]!),
-        i3: pickU(nodes[3]!),
-        q0: pickQ(q[0]!),
-        q1: pickQ(q[1]!),
-        q2: pickQ(q[2]!),
-        color: pickU(color),
+        i0: nodes[0]!,
+        i1: nodes[1]!,
+        i2: nodes[2]!,
+        i3: nodes[3]!,
+        q0: q[0]!,
+        q1: q[1]!,
+        q2: q[2]!,
+        color: new Uint32Array(n),
     };
-}
-
-/**
- * Coloração gulosa dos tetraedros: os da mesma cor não compartilham nó. A menor cor livre nos quatro nós de cada um;
- * erro acima de `FEM_MAX_COLORS` (nó com tetraedros demais em volta para o solver).
- */
-function elementColors(nodes: readonly Uint32Array[], count: number): Uint32Array {
-    const n = nodes[0]!.length;
-    // As cores ocupadas em cada nó, em duas palavras de 32 bits.
-    const low = new Uint32Array(count);
-    const high = new Uint32Array(count);
-    const color = new Uint32Array(n);
-    for (let k = 0; k < n; k++) {
-        let busyLow = 0;
-        let busyHigh = 0;
-        for (const list of nodes) {
-            busyLow |= low[list[k]!]!;
-            busyHigh |= high[list[k]!]!;
-        }
-        let c = 0;
-        while (c < FEM_MAX_COLORS && ((c < 32 ? busyLow : busyHigh) & (1 << (c & 31))) !== 0) c++;
-        if (c >= FEM_MAX_COLORS) {
-            throw new RangeError(
-                `SoftBody: os tetraedros pedem mais de ${FEM_MAX_COLORS} cores (nó com tetraedros demais em volta para o solver).`,
-            );
-        }
-        color[k] = c;
-        for (const list of nodes) {
-            if (c < 32) low[list[k]!]! |= 1 << c;
-            else high[list[k]!]! |= 1 << (c - 32);
-        }
-    }
-    return color;
 }
 
 /** Arestas por campo no layout de `DistanceConstraint`, validadas contra as `count` partículas. */
@@ -915,24 +861,8 @@ function edgeFields(
                   ? compliance
                   : compliance[k]!;
     }
-    const color = edgeColors(i, j, count);
-    // As arestas em ordem de cor (estável): cada cor é um trecho contíguo, que o grupo de trabalho do corpo percorre
-    // sozinho (sem passar pelas das outras cores).
-    const order = Array.from({ length: e }, (_, k) => k).sort(
-        (x, y) => color[x]! - color[y]! || x - y,
-    );
-    const pick = <T extends Uint32Array | Float32Array>(src: T): T => {
-        const out = new (src.constructor as new (n: number) => T)(e);
-        for (let k = 0; k < e; k++) out[k] = src[order[k]!]!;
-        return out;
-    };
-    return {
-        i: pick(i),
-        j: pick(j),
-        rest_length: pick(rest),
-        compliance: pick(comp),
-        color: pick(color),
-    };
+    // Sem cor: a coloração e a ordem por cor são da GPU, na entrada do corpo (spec 045, T074).
+    return { i, j, rest_length: rest, compliance: comp, color: new Uint32Array(e) };
 }
 
 /**
@@ -967,7 +897,6 @@ function bendFields(
     const rest = new Float32Array(n);
     const comp = new Float32Array(n);
     const color = new Uint32Array(n);
-    const used = new Uint32Array(count);
     for (let k = 0; k < n; k++) {
         for (const name of ['a', 'b', 'c', 'd'] as const) {
             const v = bends[name][k]!;
@@ -989,32 +918,16 @@ function bendFields(
         if (!(c >= 0))
             throw new RangeError(`SoftBody: bends.compliance[${k}] = ${c} deve ser ≥ 0.`);
         comp[k] = c;
-        const busy = four.reduce((m, i) => m | used[i]!, 0);
-        let col = 0;
-        while (col < XPBD_BEND_COLORS && (busy & (2 ** col)) !== 0) col++;
-        if (col >= XPBD_BEND_COLORS)
-            throw new RangeError(
-                `SoftBody: as dobradiças pedem mais de ${XPBD_BEND_COLORS} cores (nó com dobradiças demais para o solver).`,
-            );
-        color[k] = col;
-        for (const i of four) used[i] = (used[i]! | (2 ** col)) >>> 0;
     }
-    const order = Array.from({ length: n }, (_, k) => k).sort(
-        (x, y) => color[x]! - color[y]! || x - y,
-    );
-    const pick = <T extends Uint32Array | Float32Array>(src: T): T => {
-        const out = new (src.constructor as new (m: number) => T)(n);
-        for (let k = 0; k < n; k++) out[k] = src[order[k]!]!;
-        return out;
-    };
+    // Sem cor: a coloração e a ordem por cor são da GPU, na entrada do corpo (spec 045, T074).
     return {
-        a: pick(ids.a),
-        b: pick(ids.b),
-        c: pick(ids.c),
-        d: pick(ids.d),
-        rest_angle: pick(rest),
-        compliance: pick(comp),
-        color: pick(color),
+        a: ids.a,
+        b: ids.b,
+        c: ids.c,
+        d: ids.d,
+        rest_angle: rest,
+        compliance: comp,
+        color,
     };
 }
 
@@ -1149,49 +1062,16 @@ function volumeFields(
         rest[k] = volume;
         comp[k] = Number.isFinite(bulk) ? Math.abs(volume) / bulk : 0;
     }
-    const color = elementColors(nodes, count);
-    const order = Array.from({ length: n }, (_, k) => k).sort(
-        (x, y) => color[x]! - color[y]! || x - y,
-    );
-    const pick = <T extends Uint32Array | Float32Array>(src: T): T => {
-        const out = new (src.constructor as new (q: number) => T)(n);
-        for (let k = 0; k < n; k++) out[k] = src[order[k]!]!;
-        return out;
-    };
+    // Sem cor: a coloração e a ordem por cor são da GPU, na entrada do corpo (spec 045, T074).
     return {
-        a: pick(nodes[0]!),
-        b: pick(nodes[1]!),
-        c: pick(nodes[2]!),
-        d: pick(nodes[3]!),
-        rest_volume: pick(rest),
-        compliance: pick(comp),
-        color: pick(color),
+        a: nodes[0]!,
+        b: nodes[1]!,
+        c: nodes[2]!,
+        d: nodes[3]!,
+        rest_volume: rest,
+        compliance: comp,
+        color: new Uint32Array(n),
     };
-}
-
-/**
- * Coloração gulosa das arestas (spec 034, T061b): cada aresta recebe a menor cor que nenhuma aresta dos seus dois nós
- * já usa — as da mesma cor não compartilham nó, e o solver as resolve em paralelo sem corrida, uma cor depois da outra
- * (Gauss-Seidel por cor). Com grau máximo d, no máximo 2d − 1 cores; acima de `XPBD_SERIAL_COLOR`, o corpo é recusado.
- * Feita uma vez na criação do corpo, com o resto da montagem das arestas.
- */
-function edgeColors(i: Uint32Array, j: Uint32Array, count: number): Uint32Array {
-    const used = new Uint32Array(count);
-    const color = new Uint32Array(i.length);
-    for (let k = 0; k < i.length; k++) {
-        const busy = used[i[k]!]! | used[j[k]!]!;
-        let c = 0;
-        while (c < XPBD_SERIAL_COLOR && (busy & (1 << c)) !== 0) c++;
-        if (c >= XPBD_SERIAL_COLOR) {
-            throw new RangeError(
-                `SoftBody: as arestas pedem mais de ${XPBD_SERIAL_COLOR} cores (nó de grau alto demais para o solver).`,
-            );
-        }
-        color[k] = c;
-        used[i[k]!]! |= 1 << c;
-        used[j[k]!]! |= 1 << c;
-    }
-    return color;
 }
 
 /**

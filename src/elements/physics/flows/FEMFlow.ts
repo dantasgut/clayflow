@@ -37,7 +37,8 @@ import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
 import { GravityField } from '../forcefields/GravityField';
 import { FEMSimParamsSchema } from '../schemas/simParams';
-import { femSolve } from '../shaders/fem';
+import { FEM_COLORING, femSolve } from '../shaders/fem';
+import { ConstraintColoring } from './ConstraintColoring';
 import { FEMBodySchema, FEMElementSchema } from '../bodies/schemas/FEMElementSchema';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -159,6 +160,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
                         || (c.bound.slots.time.resource as Time).stepLimit !== this.seenSteps
                         || elements !== this.seenElements
                         || (c.bound.slots.faces?.count ?? 0) !== this.seenFaces
+                        || (c.bound.slots.femBodies?.count ?? 0) !== this.seenFemBodies
                     )
                         this.paramsDirty = true;
                     // Com tetraedros, os substeps do solve elástico (passos pequenos).
@@ -188,6 +190,9 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
     private readonly elasticSubsteps: number;
     /** Tetraedros na cena no quadro (o solve elástico é gravado). */
     private seenElements = -1;
+    private seenFemBodies = -1;
+    /** A coloração dos tetraedros dos corpos na GPU (spec 045, T074), na mudança de topologia. */
+    private readonly coloring: ConstraintColoring;
     private solvePrepared = false;
     private readonly params: PerStepUniforms;
     /**
@@ -232,6 +237,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         this.rebase = new ParticleRebase(wctx, FEMSchema);
         this.step = new PositionStep(wctx);
         this.selfContact = new SoftSelfContact(wctx, 'FEMFlow');
+        this.coloring = new ConstraintColoring(wctx, 'FEMFlow', FEM_COLORING);
         this.world = ctx.world;
         this.pipelines = [PARTICLE_REBASE, POSITION_PREDICT, POSITION_COLLIDE, POSITION_VELOCITY];
     }
@@ -256,6 +262,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
     /** Antes dos subpassos: os nós de outro bloco passam à âncora do domínio (spec 044). */
     recordBegin(frame: Frame, bound: BoundFlow): void {
         const b = bound as BoundFlow<FEMSlots>;
+        // Os tetraedros dos corpos que entraram, coloridos e ordenados por cor (uma vez, na mudança de topologia).
+        this.coloring.record(frame, b.pipelines);
         const rebase = b.compute(PARTICLE_REBASE.id);
         frame.compute('FEMFlow.rebase', (pass) => {
             pass.bind.setPipeline(rebase.spec);
@@ -362,5 +370,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         const faces = bound.slots.faces?.count ?? 0;
         this.seenFaces = faces;
         this.selfContact.prepare(ctx, faces, count, softFaceEdges(this.world, 'FEM'), iterations);
+        const femBodies = bound.slots.femBodies?.count ?? 0;
+        this.seenFemBodies = femBodies;
+        this.coloring.prepare(ctx, [bound.slots.elements?.count ?? 0], count, femBodies);
     }
 }

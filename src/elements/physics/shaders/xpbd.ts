@@ -4,15 +4,22 @@ import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { SoftBodyRangeSchema } from '../energy/schemas';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import { quat, xpbd } from '../../gpu/shaders/math';
+import { constants, quat, xpbd } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import bendingSolveSource from '../../gpu/wgsl/kernels/bending_solve.wgsl?raw';
 import distanceSolveSource from '../../gpu/wgsl/kernels/distance_solve.wgsl?raw';
 import torsionSolveSource from '../../gpu/wgsl/kernels/torsion_solve.wgsl?raw';
 import volumeSolveSource from '../../gpu/wgsl/kernels/volume_solve.wgsl?raw';
-import { VolumeConstraintSchema } from '../../physics/constraints/VolumeConstraint';
-import { BendingConstraintSchema } from '../../physics/constraints/BendingConstraint';
-import { DistanceConstraint } from '../../physics/constraints/DistanceConstraint';
+import {
+    VolumeConstraintSchema,
+    XPBD_VOLUME_COLORS,
+} from '../../physics/constraints/VolumeConstraint';
+import { coloringKernel } from './coloring';
+import {
+    BendingConstraintSchema,
+    XPBD_BEND_COLORS,
+} from '../../physics/constraints/BendingConstraint';
+import { DistanceConstraint, XPBD_EDGE_COLORS } from '../../physics/constraints/DistanceConstraint';
 import { RodScratchSchema, RodSegmentSchema } from '../../physics/constraints/TorsionConstraint';
 import { XPBDSoftSchema } from '../../physics/bodies/schemas/XPBDSoftSchema';
 import { SimParamsSchema } from '../../physics/schemas/simParams';
@@ -66,31 +73,31 @@ export const xpbdResources = Object.freeze({
         provider: { slot: 'ranges' },
     }),
     /**
-     * As dobradiças dos corpos (spec 045, T071): o pool da cena (garantido pelo `XPBDFlow`, vazio sem tecido com
-     * flexão); o multiplicador acumulado é escrito pelo solve.
+     * As dobradiças dos corpos (spec 045, T071): o slot `bends` (o pool garantido pelo `XPBDFlow`, vazio sem tecido com
+     * flexão; o slot religa quando ele realoca); o multiplicador acumulado é escrito pelo solve.
      */
     bends: wgslResource({
         name: 'bends',
         binding: { storage: 'read_write' },
         type: { schema: BendingConstraintSchema, array: true },
         frequency: 'stage',
-        provider: { pool: BendingConstraintSchema.name },
+        provider: { slot: 'bends' },
     }),
-    /** Os volumes dos tetraedros (spec 045, T073): o pool da cena, garantido pelo `XPBDFlow`. */
+    /** Os volumes dos tetraedros (spec 045, T073): o slot `volumes` (o pool garantido pelo `XPBDFlow`). */
     volumes: wgslResource({
         name: 'volumes',
         binding: { storage: 'read_write' },
         type: { schema: VolumeConstraintSchema, array: true },
         frequency: 'stage',
-        provider: { pool: VolumeConstraintSchema.name },
+        provider: { slot: 'volumes' },
     }),
-    /** Os segmentos das hastes de Cosserat (spec 045, T072): o pool da cena, garantido pelo `XPBDFlow`. */
+    /** Os segmentos das hastes de Cosserat (spec 045, T072): o slot `segments` (o pool garantido pelo `XPBDFlow`). */
     segments: wgslResource({
         name: 'rod_segments',
         binding: { storage: 'read_write' },
         type: { schema: RodSegmentSchema, array: true },
         frequency: 'stage',
-        provider: { pool: RodSegmentSchema.name },
+        provider: { slot: 'segments' },
     }),
     /** O rascunho do solver direto das hastes (escrito e lido no mesmo despacho). */
     scratch: wgslResource({
@@ -98,7 +105,7 @@ export const xpbdResources = Object.freeze({
         binding: { storage: 'read_write' },
         type: { schema: RodScratchSchema, array: true },
         frequency: 'stage',
-        provider: { pool: RodScratchSchema.name },
+        provider: { slot: 'rodScratch' },
     }),
     /** Slots vivos do pool de restrições. */
     constraintLive: wgslResource({
@@ -116,7 +123,7 @@ const R = xpbdResources;
 const xpbdBendingSolve = wgslModule({
     name: 'xpbd_bending_solve',
     source: bendingSolveSource,
-    requires: [poolLive, xpbd, R.particles, R.live, R.bends],
+    requires: [constants, poolLive, xpbd, R.particles, R.live, R.bends],
     structs: [BendingConstraintSchema],
 });
 
@@ -164,6 +171,7 @@ export const xpbdRodSolve = wgslModule({
         bodySleeping,
         quat,
         stepClock,
+        WORKGROUP_SIZE.module,
         R.params,
         R.particles,
         R.ranges,
@@ -172,3 +180,62 @@ export const xpbdRodSolve = wgslModule({
     ],
     structs: [SoftBodyRangeSchema, RodSegmentSchema, RodScratchSchema],
 });
+
+/** A faixa dos corpos do XPBD na coloração (o algoritmo na faixa, `SOFT_ENERGY_ALGORITHM.XPBD`). */
+const XPBD_RANGES = {
+    rangeSchema: SoftBodyRangeSchema,
+    ranges: { slot: 'ranges' },
+    filter: 'r.algorithm == 1u',
+} as const;
+
+/**
+ * A coloração das restrições dos corpos do XPBD na GPU (spec 045, T074): as arestas (até `XPBD_EDGE_COLORS` cores, a
+ * fila do grupo do corpo), as dobradiças e os volumes.
+ */
+export const XPBD_COLORING = [
+    {
+        kernel: coloringKernel({
+            key: 'xpbd_edges',
+            schema: DistanceConstraint.schema,
+            records: { slot: 'constraints' },
+            nodes: ['i', 'j'],
+            color: 'color',
+            first: 'first_edge',
+            count: 'edge_count',
+            colors: 'edge_colors',
+            maxColors: XPBD_EDGE_COLORS,
+            ...XPBD_RANGES,
+        }),
+        schema: DistanceConstraint.schema,
+    },
+    {
+        kernel: coloringKernel({
+            key: 'xpbd_bends',
+            schema: BendingConstraintSchema,
+            records: { slot: 'bends' },
+            nodes: ['a', 'b', 'c', 'd'],
+            color: 'color',
+            first: 'first_bend',
+            count: 'bend_count',
+            colors: 'bend_colors',
+            maxColors: XPBD_BEND_COLORS,
+            ...XPBD_RANGES,
+        }),
+        schema: BendingConstraintSchema,
+    },
+    {
+        kernel: coloringKernel({
+            key: 'xpbd_volumes',
+            schema: VolumeConstraintSchema,
+            records: { slot: 'volumes' },
+            nodes: ['a', 'b', 'c', 'd'],
+            color: 'color',
+            first: 'first_volume',
+            count: 'volume_count',
+            colors: 'volume_colors',
+            maxColors: XPBD_VOLUME_COLORS,
+            ...XPBD_RANGES,
+        }),
+        schema: VolumeConstraintSchema,
+    },
+] as const;

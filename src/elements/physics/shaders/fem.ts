@@ -3,7 +3,12 @@ import { poolLive } from '../../gpu/compute/shaders';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import femSolveSource from '../../gpu/wgsl/kernels/fem_solve.wgsl?raw';
-import { FEMBodySchema, FEMElementSchema } from '../../physics/bodies/schemas/FEMElementSchema';
+import {
+    FEM_MAX_COLORS,
+    FEMBodySchema,
+    FEMElementSchema,
+} from '../../physics/bodies/schemas/FEMElementSchema';
+import { coloringKernel } from './coloring';
 import { XPBDSoftSchema } from '../../physics/bodies/schemas/XPBDSoftSchema';
 import { FEMSimParamsSchema } from '../../physics/schemas/simParams';
 import { bodySleeping } from '../sleep/shaders';
@@ -90,3 +95,24 @@ export const femSolve = wgslModule({
         bodySleeping,
     ],
 });
+
+/** A coloração dos tetraedros dos corpos do FEM na GPU (spec 045, T074): até `FEM_MAX_COLORS` cores. */
+export const FEM_COLORING = [
+    {
+        kernel: coloringKernel({
+            key: 'fem_elements',
+            schema: FEMElementSchema,
+            records: { slot: 'elements' },
+            nodes: ['i0', 'i1', 'i2', 'i3'],
+            color: 'color',
+            rangeSchema: FEMBodySchema,
+            ranges: { slot: 'femBodies' },
+            first: 'first_element',
+            count: 'element_count',
+            colors: 'colors',
+            filter: 'true',
+            maxColors: FEM_MAX_COLORS,
+        }),
+        schema: FEMElementSchema,
+    },
+] as const;

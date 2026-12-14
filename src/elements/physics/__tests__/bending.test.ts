@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Cloth } from '../bodies/Cloth';
 import { SoftBody } from '../bodies/SoftBody';
-import { dihedralAngle, XPBD_BEND_COLORS } from '../constraints/BendingConstraint';
+import { dihedralAngle } from '../constraints/BendingConstraint';
 import { MechanicalMaterial } from '../material/MechanicalMaterial';
 
 type V = [number, number, number];
@@ -129,27 +129,15 @@ describe('a flexão entre triângulos vizinhos (spec 045, T071)', () => {
                 expect(energy / plate).toBeLessThan(1.01);
             });
 
-    it('as cores: nenhuma dobradiça da mesma cor compartilha partícula; em ordem de cor, dentro do teto', () => {
+    it('as dobradiças: uma por aresta interna, sem cor (a GPU colore na entrada, T074)', () => {
         const { position, triangles } = sheet(16, 0.05, 'grade');
         const cloth = new Cloth({
             position,
             triangles,
             material: new MechanicalMaterial({ youngModulus: 1e6 }),
         });
-        const b = cloth.data.bends!;
-        const color = b.color as Uint32Array;
-        const seen = new Map<number, Set<number>>();
-        for (let k = 0; k < color.length; k++) {
-            if (k > 0) expect(color[k]!).toBeGreaterThanOrEqual(color[k - 1]!);
-            const set = seen.get(color[k]!) ?? new Set<number>();
-            for (const f of ['a', 'b', 'c', 'd'] as const) {
-                const i = (b[f] as Uint32Array)[k]!;
-                expect(set.has(i)).toBe(false);
-                set.add(i);
-            }
-            seen.set(color[k]!, set);
-        }
-        expect(cloth.bendColors).toBeLessThanOrEqual(XPBD_BEND_COLORS);
+        expect(Array.from(cloth.data.bends!.color as Uint32Array).every((c) => c === 0)).toBe(true);
+        expect(Array.from(cloth.data.range!.bend_colors!)).toEqual([0]);
         // As arestas internas da grade n × n com diagonais: 2n(n + 1) + n² arestas, 4n na borda — 3n² − 2n.
         expect(cloth.bendCount).toBe(3 * 16 * 16 - 2 * 16);
     });

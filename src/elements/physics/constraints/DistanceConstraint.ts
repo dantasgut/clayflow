@@ -32,11 +32,17 @@ export interface DistanceConstraintData {
 }
 
 /**
- * Cores das restrições de distância por despacho (spec 034, T061b): de 0 a `XPBD_SERIAL_COLOR − 1` as de um corpo
- * (coloração gulosa das arestas na criação do `SoftBody`: arestas da mesma cor não compartilham nó); a
- * `XPBD_SERIAL_COLOR` (`distance_solve.wgsl`), as avulsas, resolvidas uma a uma por uma invocação.
+ * A marca das restrições avulsas (spec 034, T061b): as que ligam partículas de qualquer corpo, resolvidas uma a uma por
+ * uma invocação (`distance_solve.wgsl`); fora das cores dos corpos (de 0 a `XPBD_EDGE_COLORS − 1`).
  */
-export const XPBD_SERIAL_COLOR = 15;
+export const XPBD_SERIAL_COLOR = 255;
+
+/**
+ * O teto das cores das arestas de um corpo (spec 045, T074): a coloração na GPU, em paralelo, usa algumas cores a mais
+ * que a gulosa sequencial — a malha de cubos em tetraedros (nós de grau 14) pede mais de 15. A fila de cores do grupo de
+ * trabalho do corpo tem este tamanho.
+ */
+export const XPBD_EDGE_COLORS = 63;
 
 /** Valores do construtor do `DistanceConstraint`. */
 export interface DistanceConstraintValues {

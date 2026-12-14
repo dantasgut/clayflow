@@ -39,7 +39,8 @@ import { BendingConstraintSchema } from '../constraints/BendingConstraint';
 import { DistanceConstraint } from '../constraints/DistanceConstraint';
 import { GravityField } from '../forcefields/GravityField';
 import { SimParamsSchema } from '../schemas/simParams';
-import { xpbdDistanceSolve, xpbdRodSolve } from '../shaders/xpbd';
+import { XPBD_COLORING, xpbdDistanceSolve, xpbdRodSolve } from '../shaders/xpbd';
+import { ConstraintColoring } from './ConstraintColoring';
 import { RodScratchSchema, RodSegmentSchema } from '../constraints/TorsionConstraint';
 import { VolumeConstraintSchema } from '../constraints/VolumeConstraint';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
@@ -87,6 +88,14 @@ export interface XPBDSlots extends SlotMap {
     readonly collision: SingletonSlot<false>;
     /** Os triângulos dos corpos (o autocontato, spec 046 T075; opcional). */
     readonly faces: PoolSlot<true>;
+    /**
+     * As dobradiças, os volumes, os segmentos das hastes e o rascunho do solver delas (spec 045, T071–T073): pools
+     * garantidos pelo estágio, ligados por slot (o slot religa os pipelines quando o pool realoca).
+     */
+    readonly bends: PoolSlot<true>;
+    readonly volumes: PoolSlot<true>;
+    readonly segments: PoolSlot<true>;
+    readonly rodScratch: PoolSlot<true>;
     /** O espaço de trabalho do solver: parâmetros por iteração e colliders (spec 039). */
     readonly work: WorkSlot<XPBDWork>;
 }
@@ -109,6 +118,10 @@ function slotsOf(constraintPoolKey: string, work: XPBDWork): XPBDSlots {
         bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
         collision: slot.singleton(CollisionScene.schema),
         faces: slot.pool(XPBDFaceSchema.name, { optional: true }),
+        bends: slot.pool(BendingConstraintSchema.name, { optional: true }),
+        volumes: slot.pool(VolumeConstraintSchema.name, { optional: true }),
+        segments: slot.pool(RodSegmentSchema.name, { optional: true }),
+        rodScratch: slot.pool(RodScratchSchema.name, { optional: true }),
         work: slot.work(() => work),
     };
 }
@@ -120,8 +133,6 @@ const DISTANCE = 'xpbd_distance_solve';
 const DISTANCE_SERIAL = 'xpbd_distance_solve_serial';
 /** O solver direto das hastes (uma invocação por faixa de corpo; spec 045, T072). */
 const ROD = 'xpbd_rod_solve';
-/** Invocações por grupo no solver das hastes (`rod_solve_main`). */
-const ROD_GROUP = 64;
 
 /**
  * XPBDFlow — corpos macios por XPBD (partículas + restrições de distância). O quadro executa `time.steps × substeps`
@@ -175,6 +186,12 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
     /** O autocontato dos tecidos (spec 046, T075). */
     private readonly selfContact: SoftSelfContact;
     private seenFaces = -1;
+    /** A coloração das restrições dos corpos na GPU (spec 045, T074), na mudança de topologia. */
+    private readonly coloring: ConstraintColoring;
+    private readonly resources: FlowContext['resources'];
+    private seenBends = -1;
+    private seenVolumes = -1;
+    private seenRanges = -1;
 
     constructor(ctx: FlowContext, options: XPBDFlowOptions = {}) {
         super();
@@ -190,6 +207,8 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
         this.rebase = new ParticleRebase(wctx, XPBDSoftSchema);
         this.step = new PositionStep(wctx);
         this.selfContact = new SoftSelfContact(wctx, 'XPBDFlow');
+        this.coloring = new ConstraintColoring(wctx, 'XPBDFlow', XPBD_COLORING);
+        this.resources = resources;
         this.world = ctx.world;
         this.stopListening = ctx.events.on('resourceReady', (e) => {
             if (e.payload.resource instanceof GravityField) this.paramsDirty = true;
@@ -263,6 +282,9 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
                             s.bodies.count !== this.seenCount
                             || (s.constraints?.count ?? 0) !== this.seenConstraints
                             || (s.faces?.count ?? 0) !== this.seenFaces
+                            || (s.ranges?.count ?? 0) !== this.seenRanges
+                            || this.poolCount(BendingConstraintSchema.name) !== this.seenBends
+                            || this.poolCount(VolumeConstraintSchema.name) !== this.seenVolumes
                             || (c.bound.slots.time.resource as Time).stepLimit !== this.seenSteps
                         )
                             this.paramsDirty = true;
@@ -293,6 +315,8 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
     /** Antes dos subpassos: as partículas de outro bloco passam à âncora do domínio (spec 044). */
     recordBegin(frame: Frame, bound: BoundFlow): void {
         const b = bound as BoundFlow<XPBDSlots>;
+        // As restrições dos corpos que entraram, coloridas e ordenadas por cor (uma vez, na mudança de topologia).
+        this.coloring.record(frame, b.pipelines);
         const rebase = b.compute(PARTICLE_REBASE.id);
         frame.compute('XPBDFlow.rebase', (pass) => {
             pass.bind.setPipeline(rebase.spec);
@@ -330,7 +354,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
             frame.compute('XPBDFlow.rod_solve', (pass) => {
                 pass.bind.setPipeline(rod.spec);
                 rod.bindTo(pass.bind, { draw: offset });
-                pass.dispatch.invocations(ranges, ROD_GROUP);
+                pass.dispatch.invocations(ranges, WORKGROUP_SIZE.value);
             });
         if (solve) {
             // Um grupo de trabalho por corpo: as cores e as iterações dentro dele (Gauss-Seidel por cor).
@@ -385,16 +409,24 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
     /** O pipeline de restrições existe enquanto o pool de restrições existe (o slot fornece o pool e o bitset dele). */
     private prepareConstraints(ctx: Ctx): void {
         this.countSerial();
-        // As hastes leem só as faixas (os segmentos e o rascunho são pools da cena).
-        if (ctx.bound.slots.ranges === undefined) ctx.release(ROD);
+        const s = ctx.bound.slots;
+        // As hastes: as faixas, os segmentos e o rascunho.
+        if (s.ranges === undefined || s.segments === undefined || s.rodScratch === undefined)
+            ctx.release(ROD);
         else ctx.prepare(this.rodSolve);
-        if (ctx.bound.slots.constraints === undefined) {
+        // As arestas, as dobradiças e os volumes num despacho: os três pools ligados.
+        if (s.constraints === undefined || s.bends === undefined || s.volumes === undefined) {
             ctx.release(DISTANCE);
             ctx.release(DISTANCE_SERIAL);
             return;
         }
         ctx.prepare(this.distance);
         ctx.prepare(this.distanceSerial);
+    }
+
+    /** Os slots do pool `name` (0 sem ele). */
+    private poolCount(name: string): number {
+        return this.resources.poolCount(name);
     }
 
     /** Solta a escuta do barramento. */
@@ -439,6 +471,16 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
         this.params.flush(1);
         const faces = bound.slots.faces?.count ?? 0;
         this.seenFaces = faces;
+        const ranges = bound.slots.ranges?.count ?? 0;
+        this.seenRanges = ranges;
+        this.seenBends = this.poolCount(BendingConstraintSchema.name);
+        this.seenVolumes = this.poolCount(VolumeConstraintSchema.name);
+        this.coloring.prepare(
+            ctx,
+            [constraintCount, this.seenBends, this.seenVolumes],
+            count,
+            ranges,
+        );
         this.selfContact.prepare(ctx, faces, count, softFaceEdges(this.world, 'XPBD'), iterations);
     }
 }

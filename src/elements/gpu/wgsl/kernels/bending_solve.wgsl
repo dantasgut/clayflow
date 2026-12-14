@@ -26,7 +26,7 @@ fn bending_solve_one(bi: u32, dt2: f32) {
     let theta = atan2(dot(cross(n1, n2), e) / el, dot(n1, n2));
     // A diferença ao repouso no intervalo (−π, π]: a dobradiça que passa de π não salta para o outro lado.
     var C = theta - h.rest_angle;
-    C = C - 6.283185307 * round(C / 6.283185307);
+    C = C - TAU * round(C / TAU);
     let m1 = n1 / q1;
     let m2 = n2 / q2;
     let ga = -el * m1;

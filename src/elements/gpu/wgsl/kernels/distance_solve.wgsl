@@ -8,7 +8,9 @@
 // por quadro com uma iteração, e com uma só ele não convergia — a correção pendente virava velocidade e o pano ganhava
 // energia (girava por cima dos pinos).
 
-const XPBD_SERIAL_COLOR: u32 = 15u;
+const XPBD_SERIAL_COLOR: u32 = 255u;
+/** O teto das cores das arestas de um corpo (`XPBD_EDGE_COLORS`, `DistanceConstraint.ts`). */
+const XPBD_EDGE_COLORS: u32 = 63u;
 /** O algoritmo XPBD na faixa (`SoftBodyRange.algorithm`). */
 const XPBD_RANGE_ALGORITHM: u32 = 1u;
 /** Teto das iterações por substep e das rodadas de arestas por invocação (orçamento dos laços). */
@@ -26,7 +28,7 @@ var<workgroup> xpbd_body_first: u32;
 var<workgroup> xpbd_body_edges: u32;
 var<workgroup> xpbd_body_colors: u32;
 /** Início de cada cor nas arestas do corpo (as arestas vêm ordenadas por cor da criação); a última, o fim. */
-var<workgroup> xpbd_color_start: array<u32, 16>;
+var<workgroup> xpbd_color_start: array<u32, 64>;
 /** As dobradiças do corpo (spec 045, T071): o começo, quantas, as cores e o início de cada cor. */
 var<workgroup> xpbd_bend_first: u32;
 var<workgroup> xpbd_bend_count: u32;
@@ -90,7 +92,7 @@ fn distance_solve_body_main(
             && !body_sleeping(u32(particles[r.first].block.w));
         xpbd_body_first = r.first_edge;
         xpbd_body_edges = select(0u, r.edge_count, solving);
-        xpbd_body_colors = select(0u, min(r.edge_colors, XPBD_SERIAL_COLOR), solving);
+        xpbd_body_colors = select(0u, min(r.edge_colors, XPBD_EDGE_COLORS), solving);
         xpbd_bend_first = r.first_bend;
         xpbd_bend_count = select(0u, r.bend_count, solving);
         xpbd_bend_colors = select(0u, min(r.bend_colors, XPBD_BEND_COLORS), solving);
@@ -120,7 +122,7 @@ fn distance_solve_body_main(
         // O multiplicador acumulado recomeça em cada substep (um despacho por substep).
         constraints[first + k].lambda = 0.0;
         let c = constraints[first + k].color;
-        if (c < XPBD_SERIAL_COLOR && (k == 0u || constraints[first + k - 1u].color != c)) { xpbd_color_start[c] = k; }
+        if (c < XPBD_EDGE_COLORS && (k == 0u || constraints[first + k - 1u].color != c)) { xpbd_color_start[c] = k; }
     }
     for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
         let k = lid + t * XPBD_BODY_THREADS;
@@ -143,7 +145,7 @@ fn distance_solve_body_main(
     workgroupBarrier();
     for (var it = 0u; it < XPBD_MAX_ITERATIONS; it++) {
         if (it >= params.constraint_iterations) { break; }
-        for (var color = 0u; color < XPBD_SERIAL_COLOR; color++) {
+        for (var color = 0u; color < XPBD_EDGE_COLORS; color++) {
             if (color >= colors) { break; }
             let begin = xpbd_color_start[color];
             let end = xpbd_color_start[color + 1u];

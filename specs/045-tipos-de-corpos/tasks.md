@@ -425,10 +425,20 @@ limiar; o tecido que dobra com resistência.
       Feito: `VolumeConstraint` (C = V − V₀ com sinal, complacência V₀/K) resolvido pelo grupo do corpo depois das arestas
       e das dobradiças (as cores dos tetraedros do FEM, até 63); `SoftBody` com tetraedros e `solver: 'XPBD'` tira as
       arestas dos tetraedros e um volume por tetraedro; no `bodyTypes`, o cubo assenta a 14,9 cm no XPBD e 14,8 no FEM
-- [ ] T074 [US4] A coloração das restrições pelo `GraphColorer` da GPU (`src/elements/gpu/compute/GraphColorer.ts`)
+- [x] T074 [US4] A coloração das restrições pelo `GraphColorer` da GPU (`src/elements/gpu/compute/GraphColorer.ts`)
       no lugar de `edgeColors` e `elementColors` da CPU em `SoftBody.ts` (teto de 15 cores); as rodadas da coloração
       com orçamento total; a ordenação por cor na GPU; ajustar `softBodyColors.test.ts` e `softBodyElements.test.ts`.
       A coloração roda na criação e na mudança de topologia, não por quadro
+      Feito: `constraint_color.wgsl` (instanciado por tipo: as arestas, as dobradiças e os volumes do XPBD, os tetraedros
+      do FEM) — um grupo por faixa de corpo, rodadas de disputa dos nós pela chave `pcg_hash` (Jones e Plassmann), a
+      contagem por cor ordena o trecho e a faixa recebe as cores; `ConstraintColoring` grava só na mudança de topologia
+      (marcada por evento). O `GraphColorer` colore pares; as restrições de 4 nós pediram a disputa por nó, no molde do
+      `GraphColorRounds`. A CPU sobe as restrições sem cor. O teto das arestas foi a 63 (a paralela usa mais cores que a
+      gulosa: o cubo de Kuhn pedia 16) e a marca das avulsas a 255. Os pools das dobradiças, dos volumes e da haste
+      passaram a slots (o slot religa na realocação). Conferido no `mechanics` caso `cores` (na entrada e depois de outro
+      corpo); regravados `softSurface` (pano) e `trajectories` (xpbd), a ordem das cores muda o Gauss-Seidel; o
+      `coupling` `soft-xpbd` mede a média de 1 s (a esfera ainda oscila); o algodão do `mechanics` estica 5,1 % (limite
+      6 %). Achada a C27 (anterior)
 - [ ] T075 [US3] As energias elásticas novas (flexão, torção, volume) na fonte de energia do XPBD
       (`soft_energy_source_edges.wgsl` e `src/elements/physics/energy/shaders.ts`)
 - [x] T076 [US4] A referência da viga em balanço em `src/elements/physics/reference/cantilever.ts` com teste; o smoke

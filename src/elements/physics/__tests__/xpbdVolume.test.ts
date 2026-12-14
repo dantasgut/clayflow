@@ -54,18 +54,8 @@ describe('o volume dos tetraedros no XPBD (spec 045, T073)', () => {
         const comp = v.compliance as Float32Array;
         for (let k = 0; k < rest.length; k++)
             expect((comp[k]! * K) / Math.abs(rest[k]!)).toBeCloseTo(1, 5);
-        // Os da mesma cor não compartilham nó.
-        const color = v.color as Uint32Array;
-        const used = new Map<number, Set<number>>();
-        for (let k = 0; k < color.length; k++) {
-            const set = used.get(color[k]!) ?? new Set<number>();
-            for (const f of ['a', 'b', 'c', 'd'] as const) {
-                const i = (v[f] as Uint32Array)[k]!;
-                expect(set.has(i)).toBe(false);
-                set.add(i);
-            }
-            used.set(color[k]!, set);
-        }
+        // Sem cor: a GPU colore e ordena na entrada (T074).
+        expect(Array.from(v.color as Uint32Array).every((c) => c === 0)).toBe(true);
         // A massa de cada nó pela densidade (como no FEM).
         const pos = body.data.body.pos!;
         let mass = 0;

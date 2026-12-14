@@ -323,9 +323,9 @@ fn rod_newton(first: u32, count: u32, scratch: u32, dt2: f32) {
 }
 
 /** Uma haste por invocação (a faixa do corpo): a predição das orientações, os passos de Newton e a velocidade angular. */
-@compute @workgroup_size(64)
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn rod_solve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    let body = gid3.x + gid3.y * nwg.x * 64u;
+    let body = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (body >= arrayLength(&xpbd_ranges)) { return; }
     let r = xpbd_ranges[body];
     if (r.algorithm != ROD_RANGE_ALGORITHM || r.segment_count == 0u) { return; }

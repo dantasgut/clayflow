@@ -8,11 +8,23 @@
 //   - viga: a chapa de plástico de 2 mm engastada por um lado (duas colunas de vértices presas), contra a viga em
 //     balanço com a rigidez de placa D = E t³/12(1 − ν²), de comprimento L − h/2 — publicada; a flexão por cores do XPBD
 //     converge devagar numa chapa rígida (C26).
+//   - cores (T074): o tecido, o cubo do XPBD e o do FEM — as arestas, as dobradiças, os volumes e os tetraedros coloridos
+//     na GPU na entrada (ordem de cor, nenhuma cor repetindo nó, a contagem na faixa), e de novo quando entra outro.
 //   - tecido: a mesma chapa sem flexão cai pendurada, e com ela resiste a dobrar; o algodão preso pelos dois cantos estica
-//     pouco (as arestas a menos de 5 % do repouso).
+//     pouco (as arestas a menos de 6 % do repouso).
 // As flechas são a média de 30 leituras em 2 s depois de 4 s (o corpo ainda oscila em volta do equilíbrio).
 // Para rodar: `npm run smoke -- mechanics [--query "case=corda"]`. Resultado: `MECHANICS SMOKE PASSED` ou `FAIL: …`.
-import { Cloth, MechanicalMaterial } from 'clayflow/web';
+import { Cloth, MechanicalMaterial, SoftBody } from 'clayflow/web';
+import type { StructSchema } from '../scene/descriptors/StructSchema';
+import { DistanceConstraint } from '../elements/physics/constraints/DistanceConstraint';
+import { BendingConstraintSchema } from '../elements/physics/constraints/BendingConstraint';
+import { VolumeConstraintSchema } from '../elements/physics/constraints/VolumeConstraint';
+import {
+    FEMBodySchema,
+    FEMElementSchema,
+} from '../elements/physics/bodies/schemas/FEMElementSchema';
+import { SoftBodyRangeSchema } from '../elements/physics/energy/schemas';
+import { readPool } from './support/extensionScenes';
 import { cantileverTip, lFrameTip, plateRigidity } from '../elements/physics/reference/cantilever';
 import {
     lFrame,
@@ -213,21 +225,198 @@ async function caseTecido(): Promise<void> {
     );
     check(limp > 0.2, `tecido: sem flexão a ponta ficou só ${(limp * 100).toFixed(1)} cm abaixo`);
     check(bent < 0.5 * limp, 'tecido: com flexão a chapa não resistiu a dobrar');
-    // O tecido preso por dois cantos não estica além de 5 % (a membrana do algodão).
+    // O tecido preso por dois cantos não estica além de 6 % (a membrana do algodão): o estiramento máximo fica nas
+    // arestas dos cantos presos e depende da ordem das cores no Gauss-Seidel do XPBD — 4,1 % com a coloração da CPU,
+    // 5,1 % com a da GPU (T074), as duas válidas.
     const cotton = await hanging(5e6, 0.0005, 1500);
     log(
         `tecido: o algodão preso pelos dois cantos, com o meio ${(cotton.sag * 100).toFixed(1)} cm abaixo e o estiramento máximo ${cotton.stretch.toFixed(3)}×`,
     );
     check(
-        cotton.stretch < 1.05,
-        `tecido: o algodão esticou ${cotton.stretch.toFixed(3)}× (limite 1,05)`,
+        cotton.stretch < 1.06,
+        `tecido: o algodão esticou ${cotton.stretch.toFixed(3)}× (limite 1,06)`,
     );
+}
+
+/** Os campos inteiros de um registro do pool `bytes` no slot `slot`. */
+function fieldsOf(
+    bytes: Uint8Array,
+    schema: StructSchema,
+    slot: number,
+): (field: string) => number {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return (field) => view.getUint32(slot * schema.stride + schema.offsetOf(field), true);
+}
+
+/**
+ * Confere a coloração de um trecho de restrições (spec 045, T074): `colors` cores em uso (ao menos uma, até `max`), as
+ * restrições em ordem de cor, nenhuma cor repetindo nó. Devolve a falha, ou `undefined`.
+ */
+function verifyColoring(
+    bytes: Uint8Array,
+    schema: StructSchema,
+    first: number,
+    count: number,
+    colors: number,
+    nodes: readonly string[],
+    max: number,
+): string | undefined {
+    if (count === 0) return undefined;
+    if (colors < 1 || colors > max) return `${colors} cores (de 1 a ${max})`;
+    const seen = new Set<string>();
+    let last = -1;
+    for (let k = 0; k < count; k++) {
+        const f = fieldsOf(bytes, schema, first + k);
+        const c = f('color');
+        if (c >= colors) return `a restrição ${k} na cor ${c} (há ${colors})`;
+        if (c < last) return `a restrição ${k} fora da ordem de cor`;
+        last = c;
+        for (const n of nodes) {
+            const key = `${c}:${f(n)}`;
+            if (seen.has(key)) return `a cor ${c} repete o nó ${f(n)}`;
+            seen.add(key);
+        }
+    }
+    return undefined;
+}
+
+async function caseCores(): Promise<void> {
+    const { app, close } = await open(failures);
+    const material = new MechanicalMaterial({
+        density: 1000,
+        youngModulus: 1e6,
+        poissonRatio: 0.3,
+    });
+    app.world.insert(material);
+    const cloth = (dx: number): Cloth => {
+        const { position, triangles } = sheet(10, 10, 0.04);
+        for (let i = 0; i < position.length; i += 3) position[i]! += dx;
+        return new Cloth({ position, triangles, material, thickness: 0.001, pinned: [0, 10] });
+    };
+    const cube = (solver: 'XPBD' | 'FEM', dx: number): SoftBody => {
+        const position: number[] = [];
+        const side = 4;
+        for (let z = 0; z < side; z++)
+            for (let y = 0; y < side; y++)
+                for (let x = 0; x < side; x++) position.push(dx + x * 0.05, 1 + y * 0.05, z * 0.05);
+        const id = (x: number, y: number, z: number): number => x + side * (y + side * z);
+        const tetrahedra: number[] = [];
+        for (let z = 0; z + 1 < side; z++)
+            for (let y = 0; y + 1 < side; y++)
+                for (let x = 0; x + 1 < side; x++)
+                    for (const order of [
+                        [0, 1, 2],
+                        [0, 2, 1],
+                        [1, 0, 2],
+                        [1, 2, 0],
+                        [2, 0, 1],
+                        [2, 1, 0],
+                    ]) {
+                        const p = [x, y, z];
+                        tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                        for (const axis of order) {
+                            p[axis]!++;
+                            tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                        }
+                    }
+        return new SoftBody({ solver, position, tetrahedra, material });
+    };
+    app.world.insert(cloth(0));
+    app.world.insert(cube('XPBD', 1));
+    app.world.insert(cube('FEM', 2));
+    await app.whenReady({ timeoutMs: 120_000 });
+    await steps(app, 2);
+    const check2 = async (when: string): Promise<number> => {
+        const pools = await Promise.all(
+            [
+                'SoftBodyRange',
+                DistanceConstraint.schema.name,
+                BendingConstraintSchema.name,
+                VolumeConstraintSchema.name,
+                FEMElementSchema.name,
+                FEMBodySchema.name,
+            ].map((k) => readPool(app, k)),
+        );
+        const [ranges, edges, bends, volumes, elements, femBodies] = pools as [
+            Uint8Array,
+            Uint8Array,
+            Uint8Array,
+            Uint8Array,
+            Uint8Array,
+            Uint8Array,
+        ];
+        let verified = 0;
+        for (let slot = 0; slot < app.resources.poolCount('SoftBodyRange'); slot++) {
+            const r = fieldsOf(ranges, SoftBodyRangeSchema, slot);
+            if (r('algorithm') !== 1) continue;
+            for (const [name, bytes, schema, nodes, max, prefix] of [
+                ['arestas', edges, DistanceConstraint.schema, ['i', 'j'], 63, 'edge'],
+                ['dobradiças', bends, BendingConstraintSchema, ['a', 'b', 'c', 'd'], 32, 'bend'],
+                ['volumes', volumes, VolumeConstraintSchema, ['a', 'b', 'c', 'd'], 63, 'volume'],
+            ] as const) {
+                const count = r(`${prefix}_count`);
+                if (count === 0) continue;
+                const fail = verifyColoring(
+                    bytes,
+                    schema,
+                    r(`first_${prefix}`),
+                    count,
+                    r(`${prefix}_colors`),
+                    nodes,
+                    max,
+                );
+                check(fail === undefined, `cores (${when}): as ${name} do corpo ${slot} — ${fail}`);
+                if (fail === undefined)
+                    log(
+                        `cores (${when}): ${count} ${name} do corpo ${slot} em ${r(`${prefix}_colors`)} cores`,
+                    );
+                verified++;
+            }
+        }
+        for (let slot = 0; slot < app.resources.poolCount(FEMBodySchema.name); slot++) {
+            const b = fieldsOf(femBodies, FEMBodySchema, slot);
+            if (b('element_count') === 0) continue;
+            const fail = verifyColoring(
+                elements,
+                FEMElementSchema,
+                b('first_element'),
+                b('element_count'),
+                b('colors'),
+                ['i0', 'i1', 'i2', 'i3'],
+                63,
+            );
+            check(fail === undefined, `cores (${when}): os tetraedros do FEM ${slot} — ${fail}`);
+            if (fail === undefined)
+                log(
+                    `cores (${when}): ${b('element_count')} tetraedros do FEM em ${b('colors')} cores`,
+                );
+            verified++;
+        }
+        return verified;
+    };
+    const first = await check2('na entrada');
+    check(
+        first === 5,
+        `cores: ${first} trechos conferidos (esperados 5: arestas e dobradiças do tecido, arestas e volumes do cubo, tetraedros do FEM)`,
+    );
+    // Um corpo novo depois: a coloração roda de novo (a topologia mudou) e todos seguem coloridos. Um cubo do XPBD (sem
+    // superfície desenhada: o tecido entrando com a cena andando é a C27).
+    app.world.insert(cube('XPBD', 3));
+    await app.whenReady({ timeoutMs: 120_000 });
+    await steps(app, 2);
+    const second = await check2('depois de outro corpo');
+    check(
+        second === 7,
+        `cores: ${second} trechos depois de outro corpo (esperados 7: mais as arestas e os volumes do cubo novo)`,
+    );
+    close();
 }
 
 async function main(): Promise<void> {
     if (wants('corda')) await caseCorda();
     if (wants('viga')) await caseViga();
     if (wants('tecido')) await caseTecido();
+    if (wants('cores')) await caseCores();
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('MECHANICS SMOKE PASSED');
 }

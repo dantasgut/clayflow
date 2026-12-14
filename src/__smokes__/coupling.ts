@@ -387,11 +387,20 @@ async function main(): Promise<void> {
         });
         app.world.insert(ball);
         await app.whenReady({ timeoutMs: 180_000 });
-        await steps(app, 300);
-        const early = await stateOf(app, ball);
-        await steps(app, 60);
-        const { y } = await stateOf(app, ball);
-        const drift = y - early.y;
+        await steps(app, 240);
+        // A esfera no pano sem amortecimento ainda oscila um pouco: a posição média de um segundo contra a do segundo
+        // seguinte (a diferença de dois instantes dependia da fase — mudou com a ordem das cores do pano, T074).
+        const meanY = async (): Promise<number> => {
+            let sum = 0;
+            for (let k = 0; k < 15; k++) {
+                await steps(app, 4);
+                sum += (await stateOf(app, ball)).y;
+            }
+            return sum / 15;
+        };
+        const early = await meanY();
+        const y = await meanY();
+        const drift = y - early;
         const f = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
         const stride = XPBDSoftSchema.stride / 4;
         const middle = f[at((n - 1) / 2, (n - 1) / 2) * stride + 1]!;
