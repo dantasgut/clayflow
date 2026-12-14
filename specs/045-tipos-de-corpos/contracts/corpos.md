@@ -39,7 +39,7 @@ leem.
 | ------------------------------- | ------------ | ---- | --- | ---------- | --- | --- | ---------- |
 | densidade                       | lê           | lê   | lê  | lê         | lê  | lê  | lê         |
 | módulo de Young                 | —            | lê   | lê  | lê         | —   | —   | —          |
-| Poisson                         | —            | erro | lê  | lê         | —   | —   | —          |
+| Poisson                         | —            | lê   | lê  | lê         | —   | —   | —          |
 | atrito estático                 | lê           | lê   | lê  | erro       | erro| erro| erro       |
 | atrito dinâmico (`friction`)    | lê           | lê   | lê  | lê         | erro| erro| lê         |
 | restituição                     | lê           | lê   | lê  | erro       | lê  | lê  | erro       |

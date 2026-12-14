@@ -31,8 +31,10 @@ function setup() {
         for (const w of fake.writes.filter((c) => c.spec === spec)) {
             const u32 = new Uint32Array(w.bytes.buffer, w.bytes.byteOffset, w.bytes.byteLength / 4);
             const first = w.offset / SoftBodyRangeSchema.stride;
-            for (let k = 0; k * 8 < u32.length; k++)
-                out.set(first + k, Array.from(u32.subarray(k * 8, k * 8 + 7)));
+            // Os sete primeiros campos de cada faixa (os de depois, as cores das arestas e as dobradiças).
+            const words = SoftBodyRangeSchema.stride / 4;
+            for (let k = 0; k * words < u32.length; k++)
+                out.set(first + k, Array.from(u32.subarray(k * words, k * words + 7)));
         }
         return out;
     };

@@ -72,7 +72,15 @@ export const SOLVER_SUPPORT: Readonly<Record<BodySolver, SolverSupport>> = Objec
     },
     'corpo mole (XPBD)': {
         // A densidade dá a massa do tecido e da haste pela área e pelo raio (`Cloth`, `Rod`); com a massa à mão, ela vale.
-        reads: ['density', 'youngModulus', ...FRICTION, 'restitution', 'linearDamping'],
+        // O coeficiente de Poisson, com o módulo de Young e a espessura, dá a rigidez de flexão do tecido (T071).
+        reads: [
+            'density',
+            'youngModulus',
+            'poissonRatio',
+            ...FRICTION,
+            'restitution',
+            'linearDamping',
+        ],
         notApplicable: [...NO_ROTATION, ...LIQUID_ONLY, ...GRANULAR_ONLY],
     },
     'corpo mole (FEM)': {

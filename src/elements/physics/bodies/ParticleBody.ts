@@ -213,6 +213,8 @@ export abstract class ParticleBody<
         algorithm: number,
         edges = 0,
         edgeColors = 0,
+        bends = 0,
+        bendColors = 0,
     ): { range: ParticleFields; chunks: ParticleFields } {
         const chunks = softEnergyChunks(this.count, edges);
         return {
@@ -225,6 +227,9 @@ export abstract class ParticleBody<
                 first_chunk: [0],
                 chunk_count: [chunks],
                 edge_colors: [edgeColors],
+                first_bend: [0],
+                bend_count: [bends],
+                bend_colors: [bendColors],
             },
             chunks: {
                 range: new Uint32Array(chunks),
@@ -238,7 +243,11 @@ export abstract class ParticleBody<
      * bloco (`SoftBodyPartial`) e a série (o canal `SoftBodyEnergy`, de 8 fatias, no slot da faixa), alocadas só quando
      * um `EnergyMeter` as pede. `edgeRef`: o descritor dos elementos (`self:edges`, `self:elements`), se há.
      */
-    protected energyDescriptors(edges: number, edgeRef?: `self:${string}`): GPUDescriptor[] {
+    protected energyDescriptors(
+        edges: number,
+        edgeRef?: `self:${string}`,
+        bendRef?: `self:${string}`,
+    ): GPUDescriptor[] {
         const chunks = softEnergyChunks(this.count, edges);
         return [
             {
@@ -248,10 +257,12 @@ export abstract class ParticleBody<
                 storage: 'pool',
                 upload: 'initial',
                 count: 1,
-                slotRefs:
-                    edgeRef !== undefined
-                        ? { first: 'self:body', first_edge: edgeRef, first_chunk: 'self:chunks' }
-                        : { first: 'self:body', first_chunk: 'self:chunks' },
+                slotRefs: {
+                    first: 'self:body',
+                    first_chunk: 'self:chunks',
+                    ...(edgeRef === undefined ? {} : { first_edge: edgeRef }),
+                    ...(bendRef === undefined ? {} : { first_bend: bendRef }),
+                },
             },
             {
                 id: 'chunks',

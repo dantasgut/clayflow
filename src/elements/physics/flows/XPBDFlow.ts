@@ -35,6 +35,7 @@ import {
 } from '../../../scene/flows/slots';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
+import { BendingConstraintSchema } from '../constraints/BendingConstraint';
 import { DistanceConstraint } from '../constraints/DistanceConstraint';
 import { GravityField } from '../forcefields/GravityField';
 import { SimParamsSchema } from '../schemas/simParams';
@@ -213,6 +214,9 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
                         // nenhum.
                         resources.ensurePool(KinematicTargetSchema);
                         resources.ensurePool(KinematicLocalSchema);
+                        // As dobradiças de flexão (spec 045, T071): o solve das arestas as lê; o pool existe mesmo sem
+                        // nenhum tecido com flexão.
+                        resources.ensurePool(BendingConstraintSchema);
                         constraints.run(e, c);
                         this.selfContact.grid.watchOverflow(c);
                     },

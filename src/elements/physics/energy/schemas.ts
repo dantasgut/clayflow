@@ -82,6 +82,10 @@ export const SoftBodyRangeSchema = new StructSchema('SoftBodyRange', {
     chunk_count: FieldType.u32,
     /** Cores das arestas do corpo (spec 034, T061b): o solver XPBD resolve uma cor depois da outra no grupo do corpo. */
     edge_colors: FieldType.u32,
+    /** As dobradiças do corpo no pool `BendingConstraint` (spec 045, T071; só XPBD): o começo, quantas e as cores. */
+    first_bend: FieldType.u32,
+    bend_count: FieldType.u32,
+    bend_colors: FieldType.u32,
 });
 
 /** Um bloco de um corpo mole (enviado na inserção): o slot da faixa do corpo (`slotRefs` `self:range`) e o índice. */

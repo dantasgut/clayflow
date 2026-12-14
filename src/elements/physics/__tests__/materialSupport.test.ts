@@ -34,12 +34,10 @@ describe('a tabela de suporte do material mecânico (spec 045, T058)', () => {
     });
 
     it('o que se aplica e o solver não lê é erro, com os solvers que a leem', () => {
-        // O Poisson no XPBD (as restrições de distância não o têm).
-        const rubber = new MechanicalMaterial(MechanicalMaterial.RUBBER);
-        expect(
-            () => new SoftBody({ solver: 'XPBD', position: TETRA, mass: 0.1, material: rubber }),
-        ).toThrow(
-            /'poissonRatio' \(lida por: corpo mole \(FEM\), corpo mole \(MPM\)\).*corpo mole \(XPBD\) não a lê/,
+        // O atrito estático no MPM sólido (a grade tem um atrito só, o dinâmico).
+        const grippy = new MechanicalMaterial({ staticFriction: 0.9 });
+        expect(() => new SoftBody({ solver: 'MPM', position: TETRA, material: grippy })).toThrow(
+            /'staticFriction' \(lida por: .*\).*corpo mole \(MPM\) não a lê/,
         );
         // A tensão superficial no MPM.
         const water = new MechanicalMaterial(MechanicalMaterial.WATER);

@@ -407,10 +407,14 @@ restrições na GPU.
 **Independent Test**: no smoke `mechanics`, a placa presa por um lado com a flecha da viga em balanço dentro do
 limiar; o tecido que dobra com resistência.
 
-- [ ] T071 [US4] A flexão entre triângulos vizinhos (ângulo diedro):
+- [x] T071 [US4] A flexão entre triângulos vizinhos (ângulo diedro):
       `src/elements/physics/constraints/BendingConstraint.ts` (pool de 4 partículas),
       `src/elements/gpu/wgsl/kernels/bending_solve.wgsl`, registrada em `src/elements/physics/shaders/xpbd.ts` e
       disparada no `XPBDFlow.ts` junto das arestas; a rigidez sai do material e da espessura do `Cloth`
+      Feito: a dobradiça pelo ângulo diedro com sinal (gradiente de Bridson et al. 2003, conferido contra diferenças
+      finitas), resolvida pelo grupo do corpo depois das cores das arestas em cada iteração (até 32 cores); rigidez
+      k = D·|e|²/(A₁ + A₂) com D = E t³/12(1 − ν²) — a soma das dobradiças dá a energia da placa curvada a 3 % (as bordas)
+      nas malhas em grade e equiláteras, nas duas direções (`bending.test.ts`); o XPBD passou a ler o Poisson
 - [ ] T072 [US4] A haste: distância e flexão ao longo da cadeia com as restrições que existem
       (`DistanceConstraint.ts`, a flexão da T071); a torção por haste de Cosserat em
       `src/elements/physics/constraints/TorsionConstraint.ts` e `src/elements/gpu/wgsl/kernels/torsion_solve.wgsl`

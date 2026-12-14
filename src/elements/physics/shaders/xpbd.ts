@@ -6,7 +6,9 @@ import { SoftBodyRangeSchema } from '../energy/schemas';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { xpbd } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
+import bendingSolveSource from '../../gpu/wgsl/kernels/bending_solve.wgsl?raw';
 import distanceSolveSource from '../../gpu/wgsl/kernels/distance_solve.wgsl?raw';
+import { BendingConstraintSchema } from '../../physics/constraints/BendingConstraint';
 import { DistanceConstraint } from '../../physics/constraints/DistanceConstraint';
 import { XPBDSoftSchema } from '../../physics/bodies/schemas/XPBDSoftSchema';
 import { SimParamsSchema } from '../../physics/schemas/simParams';
@@ -59,6 +61,17 @@ export const xpbdResources = Object.freeze({
         frequency: 'stage',
         provider: { slot: 'ranges' },
     }),
+    /**
+     * As dobradiças dos corpos (spec 045, T071): o pool da cena (garantido pelo `XPBDFlow`, vazio sem tecido com
+     * flexão); o multiplicador acumulado é escrito pelo solve.
+     */
+    bends: wgslResource({
+        name: 'bends',
+        binding: { storage: 'read_write' },
+        type: { schema: BendingConstraintSchema, array: true },
+        frequency: 'stage',
+        provider: { pool: BendingConstraintSchema.name },
+    }),
     /** Slots vivos do pool de restrições. */
     constraintLive: wgslResource({
         name: 'constraint_live',
@@ -71,6 +84,14 @@ export const xpbdResources = Object.freeze({
 
 const R = xpbdResources;
 
+/** A flexão entre triângulos vizinhos (spec 045, T071): a dobradiça resolvida pelo grupo de trabalho do corpo. */
+const xpbdBendingSolve = wgslModule({
+    name: 'xpbd_bending_solve',
+    source: bendingSolveSource,
+    requires: [poolLive, xpbd, R.particles, R.live, R.bends],
+    structs: [BendingConstraintSchema],
+});
+
 /**
  * Restrições de distância por cor (spec 034 T061b): um grupo de trabalho por corpo, as cores em sequência com barreira
  * (Gauss-Seidel por cor, em paralelo dentro da cor); as avulsas por uma invocação.
@@ -82,6 +103,7 @@ export const xpbdDistanceSolve = wgslModule({
         bodySleeping,
         poolLive,
         xpbd,
+        xpbdBendingSolve,
         stepClock,
         WORKGROUP_SIZE.module,
         R.params,
