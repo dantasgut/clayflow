@@ -12,6 +12,11 @@ import {
     ParticleRingSchema,
 } from './EmitterSchemas';
 import { particleLifeDescriptor } from './ParticleLife';
+import {
+    particleAttributes,
+    type ParticleAttributeLayout,
+    type ParticleAttributesDeclaration,
+} from './ParticleAttributes';
 
 /** O que o anel cheio faz (spec 047, R2): substitui a mais velha, ou a nova não nasce. Os dois contam. */
 export type ParticleRingPolicy = keyof typeof PARTICLE_RING_POLICY;
@@ -24,6 +29,12 @@ export interface ParticleSystemOptions {
     readonly whenFull?: ParticleRingPolicy;
     /** As partículas colidem com os colliders da cena (padrão `true`). */
     readonly collision?: boolean;
+    /**
+     * Os atributos do autor por partícula (spec 047, T018): nomes prontos (`color`, `size`, `rotation`, `temperature`,
+     * `charge`, `species`) ou nome → tipo. Lidos e escritos pela função `particle_update` e pelo desenho; a cor é a que a
+     * fonte dá, a carga é a que os campos de força recebem.
+     */
+    readonly attributes?: ParticleAttributesDeclaration;
 }
 
 /** Dado de um `ParticleSystem`: as partículas (zeradas: o sistema nasce vazio) e o anel. */
@@ -45,6 +56,8 @@ export interface ParticleSystemData extends ParticleBodyData {
 export class ParticleSystem extends ParticleBody<ParticleSystemData> {
     readonly policy: ParticleRingPolicy;
     readonly collision: boolean;
+    /** O layout dos atributos do autor (sem atributos: o layout vazio, sem pool). */
+    readonly attributes: ParticleAttributeLayout;
 
     /**
      * `schema`: o esquema das partículas (o pool); padrão, as partículas de efeito. Um estágio com dinâmica própria usa o
@@ -57,6 +70,7 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
             throw new RangeError(`ParticleSystem: whenFull '${policy}' desconhecido.`);
         this.policy = policy;
         this.collision = options.collision ?? true;
+        this.attributes = particleAttributes(options.attributes);
         const { body } = this.bodyData({});
         this.data = {
             body,
@@ -83,6 +97,19 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
                 ? { ...this.bodyDescriptor(), slotRefs: { 'block.w': 'self:ring' } }
                 : this.bodyDescriptor(),
             particleLifeDescriptor(this.particleSchema, this.count, 'never'),
+            // Os atributos do autor (spec 047, T018): começam zerados; a fonte os escreve no nascimento.
+            ...(this.attributes.schema === undefined
+                ? []
+                : [
+                      {
+                          id: 'attributes',
+                          role: 'storage-rw' as const,
+                          schema: this.attributes.schema,
+                          storage: 'pool' as const,
+                          upload: 'never' as const,
+                          count: this.count,
+                      },
+                  ]),
             {
                 id: 'ring',
                 role: 'storage-rw',

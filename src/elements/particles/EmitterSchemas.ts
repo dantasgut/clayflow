@@ -43,14 +43,19 @@ export const EmitterParamsSchema = new StructSchema(
 );
 
 /**
- * Parâmetros de um passo das partículas de efeito (spec 047, T008; uma região por passo): o passo do quadro, as
- * partículas do pool (o despacho percorre o pool inteiro) e a gravidade.
+ * Parâmetros de um passo das partículas de efeito (spec 047, T008, T019; uma região por sistema e passo): o passo do
+ * quadro, a faixa do sistema no pool, o registro da função `particle_update` dele e a gravidade. As regiões do bloco 0
+ * são as da colisão, que percorre o pool inteiro (a faixa toda).
  */
 export const EffectStepSchema = new StructSchema(
     'EffectStep',
     {
         step: FieldType.u32,
+        /** As partículas do sistema (a faixa dele no pool, a partir de `first`). */
         count: FieldType.u32,
+        first: FieldType.u32,
+        /** O slot do registro da `UpdateFunction` do sistema no pool da forma dela (0 sem ela). */
+        record_slot: FieldType.u32,
         gravity: FieldType.vec3f,
     },
     { addressSpace: 'uniform' },

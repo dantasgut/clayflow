@@ -18,6 +18,7 @@ import type { FlowContext } from '../../scene/flows/FlowRegistry';
 import type { FlowTransitions } from '../../scene/flows/FlowTransitions';
 import {
     slot,
+    type BoundEntities,
     type EntitiesSlot,
     type PoolSlot,
     type PoolsSlot,
@@ -43,7 +44,18 @@ import {
 } from './EmitterSchemas';
 import { particleLifeSchema } from './ParticleLife';
 import { ParticleSource } from './ParticleSource';
-import { emitCollide, emitPoint, emitResources as R, emitSpawn, emitUpdate } from './shaders';
+import {
+    emitCollide,
+    emitPoint,
+    emitResources as R,
+    emitSpawn,
+    emitSpawnFor,
+    emitUpdateFor,
+    updatePoint,
+} from './shaders';
+import { ParticleSystem } from './ParticleSystem';
+import { UpdateFunction } from './UpdateFunction';
+import type { ParticleAttributeLayout } from './ParticleAttributes';
 
 const WORKGROUP_SIZE = ENGINE_WORKGROUP_SIZE.value;
 
@@ -53,6 +65,10 @@ export interface EmitterSlots extends SlotMap {
     readonly emitters: EntitiesSlot;
     /** Fontes com `EmitFunction` (registros nos pools das formas, spec 031). */
     readonly functions: EntitiesSlot;
+    /** Os sistemas (`ParticleSystem`; os das partículas de efeito: os outros têm estágio próprio). */
+    readonly systems: EntitiesSlot;
+    /** Sistemas com `UpdateFunction` (spec 047, T019). */
+    readonly updates: EntitiesSlot;
     /** O pool das partículas de efeito (os sistemas: `ParticleSystem`), com o conjunto de vivos. */
     readonly particles: PoolSlot<true>;
     /** A vida de cada partícula (spec 047; o pool paralelo `ParticleLife`). */
@@ -112,7 +128,25 @@ interface SourceState {
     seenShape: unknown;
 }
 
-const UPDATE = 'emit_update';
+/** Estado de um sistema: a faixa dele no pool, o layout dos atributos e os deslocamentos das regiões do passo dele. */
+interface SystemState {
+    readonly id: EntityId;
+    readonly layout: ParticleAttributeLayout;
+    /** A faixa no pool das partículas (`undefined` antes da alocação). */
+    range: { readonly first: number; readonly count: number } | undefined;
+    /** Os deslocamentos da região de cada passo nos parâmetros das partículas (escritos com eles). */
+    offsets: { readonly draw: readonly number[] }[];
+}
+
+/** Um passe de um passo: o pipeline, as regiões dos passos, as invocações (0: um grupo só) e se é a colisão. */
+interface PassPlan {
+    readonly label: string;
+    readonly pipeline: string;
+    readonly offsets: readonly { readonly draw: readonly number[] }[];
+    readonly invocations: number;
+    readonly collide: boolean;
+}
+
 const COLLIDE = 'emit_collide';
 const ADVANCE = 'emit_advance';
 
@@ -131,8 +165,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
     readonly slots: EmitterSlots;
-    /** Os registros de todas as formas das funções `emit` (spec 031, R8). */
-    override readonly listens = [emitPoint];
+    /** Os registros de todas as formas das funções `emit` e `particle_update` (spec 031, R8). */
+    override readonly listens = [emitPoint, updatePoint];
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;
 
@@ -148,6 +182,10 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     private stepOffsets: { readonly draw: readonly number[] }[] = [];
     /** Pipeline de criação de cada fonte (pela forma ou pela `EmitFunction`), ativo ao compilar. */
     private readonly spawnPipelines = new ExtensionPipelines<EntityId>();
+    /** Os sistemas, na ordem em que entraram (a ordem dos passes do passo de cada passo). */
+    private readonly systems = new Map<EntityId, SystemState>();
+    /** Pipeline do passo de cada sistema (pelo layout dos atributos e pela `UpdateFunction`), ativo ao compilar. */
+    private readonly updatePipelines = new ExtensionPipelines<EntityId>();
     private dirty = true;
     /**
      * Os parâmetros dos passos esperam ser escritos: só um evento os marca (as fontes e os slots, a gravidade enviada)
@@ -163,6 +201,9 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     private readonly stopListening: () => void;
     /** Colliders na cena no quadro: grava a colisão depois de cada passo (spec 010). */
     private collide = false;
+    /** Os passes de um passo (`writePlan`), e se esperam ser refeitos. */
+    private plan: PassPlan[] = [];
+    private planDirty = true;
 
     constructor(ctx: FlowContext) {
         super();
@@ -171,6 +212,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         this.slots = {
             emitters: slot.entities({ all: [ParticleSource] }),
             functions: slot.entities({ all: [ParticleSource, EmitFunction] }),
+            systems: slot.entities({ all: [ParticleSystem] }),
+            updates: slot.entities({ all: [ParticleSystem, UpdateFunction] }),
             particles: slot.pool(EffectParticleSchema.name, { optional: true }),
             life: slot.pool(particleLifeSchema(EffectParticleSchema).name, { optional: true }),
             rings: slot.pool(ParticleRingSchema.name, { optional: true }),
@@ -200,6 +243,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             run: (): void => {
                 this.dirty = true;
                 this.stepsDirty = true;
+                this.planDirty = true;
             },
         };
         this.transitions = {
@@ -214,15 +258,21 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 pipelinesCompiled: {
                     to: 'idle',
                     run: (e, c) => {
-                        if (e.type === 'pipelinesCompiled' && e.pipeline !== undefined)
+                        if (e.type === 'pipelinesCompiled' && e.pipeline !== undefined) {
                             this.spawnPipelines.compiled(e.pipeline, c);
+                            this.updatePipelines.compiled(e.pipeline, c);
+                            this.planDirty = true;
+                        }
                     },
                 },
                 pipelineRejected: {
                     to: 'idle',
                     run: (e, c) => {
-                        if (e.type === 'pipelineRejected')
+                        if (e.type === 'pipelineRejected') {
                             this.spawnPipelines.rejected(e.pipeline, c);
+                            this.updatePipelines.rejected(e.pipeline, c);
+                            this.planDirty = true;
+                        }
                     },
                 },
                 framePrepare: {
@@ -233,6 +283,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         this.sync(c);
                         this.watchSteps(c);
                         this.writeSteps(c);
+                        this.writePlan(c);
                     },
                 },
             },
@@ -246,42 +297,69 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     dispatch(frame: Frame, bound: BoundFlow<EmitterSlots>): void {
         const pool = bound.slots.particles;
         if (pool === undefined || pool.count === 0) return;
-        const update = bound.pipelines.get(UPDATE);
-        if (update?.role !== 'compute' || !update.ready) return;
-        const advance = bound.pipelines.get(ADVANCE);
-        const collide = this.collide ? bound.pipelines.get(COLLIDE) : undefined;
         const steps = (bound.slots.time.resource as Time).steps;
         for (let k = 0; k < steps; k++) {
-            for (const st of this.states.values()) {
-                if (st.spawnBound === 0 || advance?.role !== 'compute' || !advance.ready) continue;
-                const spawnId = this.spawnPipelines.active(st.id)?.id;
-                const spawn = spawnId === undefined ? undefined : bound.pipelines.get(spawnId);
-                if (spawn?.role !== 'compute' || !spawn.ready) continue;
-                const offsets = st.offsets[k]!;
-                frame.compute('EmitterFlow.spawn', (pass) => {
-                    pass.bind.setPipeline(spawn.spec);
-                    spawn.bindTo(pass.bind, offsets);
-                    pass.dispatch.invocations(st.spawnBound, WORKGROUP_SIZE);
-                });
-                frame.compute('EmitterFlow.advance', (pass) => {
-                    pass.bind.setPipeline(advance.spec);
-                    advance.bindTo(pass.bind, offsets);
-                    pass.dispatch.workgroups(1);
+            for (const p of this.plan) {
+                if (p.collide && !this.collide) continue;
+                const x = bound.pipelines.get(p.pipeline);
+                if (x?.role !== 'compute' || !x.ready) continue;
+                const offsets = p.offsets[k]!;
+                frame.compute(p.label, (pass) => {
+                    pass.bind.setPipeline(x.spec);
+                    x.bindTo(pass.bind, offsets);
+                    if (p.invocations === 0) pass.dispatch.workgroups(1);
+                    else pass.dispatch.invocations(p.invocations, WORKGROUP_SIZE);
                 });
             }
-            const offsets = this.stepOffsets[k]!;
-            frame.compute('EmitterFlow.update', (pass) => {
-                pass.bind.setPipeline(update.spec);
-                update.bindTo(pass.bind, offsets);
-                pass.dispatch.invocations(pool.count, WORKGROUP_SIZE);
-            });
-            if (collide?.role === 'compute' && collide.ready)
-                frame.compute('EmitterFlow.collide', (pass) => {
-                    pass.bind.setPipeline(collide.spec);
-                    collide.bindTo(pass.bind, offsets);
-                    pass.dispatch.invocations(pool.count, WORKGROUP_SIZE);
-                });
         }
+    }
+
+    /**
+     * Os passes de um passo, na ordem (escritos quando um evento marca o estágio): por fonte, o nascer e o avanço do anel
+     * (o pipeline ativo dela); por sistema, o passo sobre a faixa dele; a colisão sobre o pool inteiro.
+     */
+    private writePlan(ctx: Ctx): void {
+        if (!this.planDirty) return;
+        this.planDirty = false;
+        const pool = ctx.bound.slots.particles?.count ?? 0;
+        const plan: PassPlan[] = [];
+        for (const st of this.states.values()) {
+            const spawn = this.spawnPipelines.active(st.id)?.id;
+            if (st.spawnBound === 0 || spawn === undefined) continue;
+            plan.push({
+                label: 'EmitterFlow.spawn',
+                pipeline: spawn,
+                offsets: st.offsets,
+                invocations: st.spawnBound,
+                collide: false,
+            });
+            plan.push({
+                label: 'EmitterFlow.advance',
+                pipeline: ADVANCE,
+                offsets: st.offsets,
+                invocations: 0,
+                collide: false,
+            });
+        }
+        for (const sys of this.systems.values()) {
+            const update = this.updatePipelines.active(sys.id)?.id;
+            if (update === undefined || sys.range === undefined) continue;
+            plan.push({
+                label: 'EmitterFlow.update',
+                pipeline: update,
+                offsets: sys.offsets,
+                invocations: sys.range.count,
+                collide: false,
+            });
+        }
+        plan.push({
+            label: 'EmitterFlow.collide',
+            pipeline: COLLIDE,
+            offsets: this.stepOffsets,
+            invocations: pool,
+            collide: true,
+        });
+        this.plan = plan;
     }
 
     /** Esquece as fontes (os objetos de GPU são do `EmitterWork`; a C2 os libera com ele). */
@@ -298,18 +376,11 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     private sync(ctx: Ctx): void {
         if (!this.dirty) return;
         this.dirty = false;
-        const { emitters, functions, particles } = ctx.bound.slots;
+        const { emitters, functions, particles, systems, updates } = ctx.bound.slots;
         const params = this.params.source();
         if (particles !== undefined && !this.poolPrepared) {
             this.poolPrepared = true;
             const step = this.steps.source();
-            ctx.bind(at(UPDATE, [[R.step, step]]));
-            ctx.prepare({
-                id: UPDATE,
-                role: 'compute',
-                shader: emitUpdate,
-                entryPoints: ['emit_update_main'],
-            });
             ctx.bind(at(COLLIDE, [[R.step, step]]));
             ctx.prepare({
                 id: COLLIDE,
@@ -341,7 +412,10 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     seenShape: undefined,
                 });
             const fn = functions.entry(id)?.get(EmitFunction);
-            const key = fn?.module.name ?? 'shape';
+            // O programa pela função e pelo layout dos atributos do sistema alvo (spec 047, T018).
+            const layout = entry.get(ParticleSource).target.attributes;
+            const host = emitSpawnFor(layout);
+            const key = `${layout.hash}:${fn?.module.name ?? 'shape'}`;
             const next: PipelineVariant = { key, id: `emit_spawn:${id}:${key}` };
             for (const { id: pid } of this.spawnPipelines.bindable(id, next))
                 ctx.bind(at(pid, [[R.params, params]]));
@@ -354,8 +428,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         role: 'compute',
                         shader:
                             fn === undefined
-                                ? emitSpawn
-                                : bindPoints(emitSpawn, new Map([[emitPoint, fn.module]])),
+                                ? host
+                                : bindPoints(host, new Map([[emitPoint, fn.module]])),
                         entryPoints: ['emit_spawn_main'],
                         ...(fn === undefined ? {} : { verify: true, extensions: [fn] }),
                     }).ready,
@@ -363,6 +437,52 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         }
         for (const id of [...this.states.keys()]) if (!present.has(id)) this.states.delete(id);
         this.spawnPipelines.retain(ctx, present);
+        this.syncSystems(ctx, systems, updates);
+    }
+
+    /**
+     * Os sistemas das partículas de efeito presentes: o estado e o pipeline do passo de cada um (pelo layout dos
+     * atributos e pela `UpdateFunction`; a função nova ou trocada vale ao compilar, rejeitada segue a anterior).
+     */
+    private syncSystems(ctx: Ctx, systems: BoundEntities, updates: BoundEntities): void {
+        const present = new Set<EntityId>();
+        const step = this.steps.source();
+        for (const entry of systems.entries) {
+            const system = entry.get(ParticleSystem);
+            if (system.particleSchema !== EffectParticleSchema) continue;
+            const id = entry.entityId;
+            present.add(id);
+            if (!this.systems.has(id))
+                this.systems.set(id, {
+                    id,
+                    layout: system.attributes,
+                    range: undefined,
+                    offsets: [],
+                });
+            const fn = updates.entry(id)?.get(UpdateFunction);
+            const host = emitUpdateFor(system.attributes);
+            const key = `${system.attributes.hash}:${fn?.module.name ?? 'ready'}`;
+            const next: PipelineVariant = { key, id: `emit_update:${id}:${key}` };
+            for (const { id: pid } of this.updatePipelines.bindable(id, next))
+                ctx.bind(at(pid, [[R.step, step]]));
+            this.updatePipelines.select(
+                id,
+                next,
+                ({ id: updateId }) =>
+                    ctx.prepare({
+                        id: updateId,
+                        role: 'compute',
+                        shader:
+                            fn === undefined
+                                ? host
+                                : bindPoints(host, new Map([[updatePoint, fn.module]])),
+                        entryPoints: ['emit_update_main'],
+                        ...(fn === undefined ? {} : { verify: true, extensions: [fn] }),
+                    }).ready,
+            );
+        }
+        for (const id of [...this.systems.keys()]) if (!present.has(id)) this.systems.delete(id);
+        this.updatePipelines.retain(ctx, present);
     }
 
     /** O que o motor não avisa, por comparação: o dado de cada fonte, o passo e o teto de passos do relógio. */
@@ -429,7 +549,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     private writeSteps(ctx: Ctx): void {
         if (!this.stepsDirty) return;
         this.stepsDirty = false;
-        const { emitters, functions, gravity, time, particles } = ctx.bound.slots;
+        this.planDirty = true;
+        const { emitters, functions, gravity, time, particles, updates } = ctx.bound.slots;
         const clock = time.resource as Time;
         const stepDt = clock.stepDt;
         const limit = Math.max(1, clock.stepLimit);
@@ -439,17 +560,45 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         const g = (gravity?.resource as GravityField | undefined)?.uniformAcceleration() ?? [
             0, -9.81, 0, 0,
         ];
-        if (this.steps.reserve(limit)) {
+        // As regiões do passo: o bloco 0, a colisão sobre o pool inteiro; o bloco 1 + n, o sistema n.
+        const systems = [...this.systems.values()];
+        const regions = (1 + systems.length) * limit;
+        if (this.steps.reserve(regions)) {
             const step = this.steps.source();
-            for (const pid of [UPDATE, COLLIDE]) ctx.bind(at(pid, [[R.step, step]]));
+            const passes = systems.flatMap((sys) =>
+                this.updatePipelines.bindable(sys.id).map((v) => v.id),
+            );
+            for (const pid of [...passes, COLLIDE]) ctx.bind(at(pid, [[R.step, step]]));
         }
+        const gravityOf: [number, number, number] = [g[0] ?? 0, g[1] ?? -9.81, g[2] ?? 0];
         for (let k = 0; k < limit; k++)
             this.steps.write(k, {
                 step: k,
                 count: particles?.count ?? 0,
-                gravity: [g[0] ?? 0, g[1] ?? -9.81, g[2] ?? 0],
+                first: 0,
+                record_slot: 0,
+                gravity: gravityOf,
             });
-        this.steps.flush(limit);
+        systems.forEach((sys, n) => {
+            sys.range = this.resources.poolRangeOf(EffectParticleSchema.name, sys.id);
+            // O sistema ainda sem faixa no pool: os parâmetros voltam a ser escritos no quadro seguinte.
+            if (sys.range === undefined) this.stepsDirty = true;
+            const fn = updates.entry(sys.id)?.get(UpdateFunction);
+            const record =
+                fn === undefined ? undefined : this.resources.poolSlotOf(fn.record.name, sys.id);
+            for (let k = 0; k < limit; k++)
+                this.steps.write((1 + n) * limit + k, {
+                    step: k,
+                    count: sys.range?.count ?? 0,
+                    first: sys.range?.first ?? 0,
+                    record_slot: record ?? 0,
+                    gravity: gravityOf,
+                });
+            sys.offsets = Array.from({ length: limit }, (_, k) => ({
+                draw: [this.steps.offset((1 + n) * limit + k)],
+            }));
+        });
+        this.steps.flush(regions);
         this.stepOffsets = Array.from({ length: limit }, (_, k) => ({
             draw: [this.steps.offset(k)],
         }));

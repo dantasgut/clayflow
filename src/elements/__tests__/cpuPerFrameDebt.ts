@@ -24,7 +24,7 @@ export const KNOWN_CPU_PER_FRAME: Readonly<Record<string, number>> = {
     // O laço das cópias das grades de densidade (uma por volume com grade): veio do `FroxelFlow` com os dados da névoa.
     'elements/media/FroxelFrameFlow.ts#FroxelFrameFlow': 1,
     'elements/particles/DiffuseFlow.ts#DiffuseFlow': 13,
-    'elements/particles/EmitterFlow.ts#EmitterFlow': 6,
+    'elements/particles/EmitterFlow.ts#EmitterFlow': 5,
     'elements/physics/energy/EnergyFlow.ts#EnergyFlow': 1,
     'elements/physics/energy/SoftEnergyFlow.ts#SoftEnergyFlow': 4,
     'elements/physics/flows/FEMFlow.ts#FEMFlow': 4,

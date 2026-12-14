@@ -15,8 +15,10 @@ fn emit_collide_main(
 ) {
     let dt = time.stepDt;
     collider_time = time_step(effect_step.step) + dt;
-    let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
-    if (i >= effect_step.count || !particle_alive(i)) { return; }
+    let k = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
+    if (k >= effect_step.count) { return; }
+    let i = effect_step.first + k;
+    if (!particle_alive(i)) { return; }
     var q = effect_particles[i];
     if ((particle_rings[u32(q.block.w)].flags & PARTICLE_RING_COLLIDES) == 0u) { return; }
     let same = all(q.block.xyz == collider_counts.anchor.xyz);

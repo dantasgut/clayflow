@@ -23,6 +23,8 @@ import emitPointTypesSource from '../gpu/wgsl/kernels/emit_point_types.wgsl?raw'
 import emitFnReadySource from '../gpu/wgsl/kernels/emit_fn_ready.wgsl?raw';
 import emitSpawnSource from '../gpu/wgsl/kernels/emit_spawn.wgsl?raw';
 import emitUpdateSource from '../gpu/wgsl/kernels/emit_update.wgsl?raw';
+import updateFnReadySource from '../gpu/wgsl/kernels/particle_update_fn_ready.wgsl?raw';
+import { particleAttributes, type ParticleAttributeLayout } from './ParticleAttributes';
 import emitCollideSource from '../gpu/wgsl/kernels/emit_collide.wgsl?raw';
 import { fieldAccelReady, fieldPointTypes } from '../physics/shaders/fields';
 import {
@@ -164,49 +166,113 @@ export const emitFrame = wgslModule({
 });
 
 /** Criação das partículas de um passo de uma fonte pela função `emit_fn`, no anel do sistema, e o avanço do anel. */
-export const emitSpawn = wgslModule({
-    name: 'emit_spawn',
-    source: emitSpawnSource,
-    // `emit_rand` e o ruído ficam à mão da função do usuário.
-    requires: [
-        emitPointTypes,
-        noise,
-        emitFnReady,
-        finite,
-        WORKGROUP_SIZE.module,
-        R.params,
-        emitClock,
-        emitFrame,
-        R.particles,
-        R.life,
-        R.rings,
-        R.sources,
-        PARTICLE_ALIVE.module,
-        PARTICLE_RING_WAIT.module,
-    ],
-    structs: [
-        EmitterParamsSchema,
-        EffectParticleSchema,
-        ParticleRingSchema,
-        ParticleSourceRecordSchema,
-        particleLifeSchema(EffectParticleSchema),
-    ],
-});
+const spawns = new Map<string, WgslModule>();
+
+/**
+ * Criação das partículas de um passo de uma fonte pela função `emit_fn`, no anel do sistema alvo, e o avanço do anel;
+ * os atributos do autor do layout do sistema alvo (`particle_io`; spec 047, T018) nascem com a cor da fonte.
+ */
+export function emitSpawnFor(layout: ParticleAttributeLayout): WgslModule {
+    let m = spawns.get(layout.hash);
+    if (m === undefined) {
+        m = wgslModule({
+            name: `emit_spawn_${layout.hash}`,
+            source: emitSpawnSource,
+            // `emit_rand` e o ruído ficam à mão da função do usuário.
+            requires: [
+                emitPointTypes,
+                noise,
+                emitFnReady,
+                finite,
+                WORKGROUP_SIZE.module,
+                R.params,
+                emitClock,
+                emitFrame,
+                R.particles,
+                R.life,
+                R.rings,
+                R.sources,
+                PARTICLE_ALIVE.module,
+                PARTICLE_RING_WAIT.module,
+                layout.io,
+            ],
+            structs: [
+                EmitterParamsSchema,
+                EffectParticleSchema,
+                ParticleRingSchema,
+                ParticleSourceRecordSchema,
+                particleLifeSchema(EffectParticleSchema),
+            ],
+        });
+        spawns.set(layout.hash, m);
+    }
+    return m;
+}
+
+/** A criação sem atributos do autor (o hospedeiro em que a função `emit` é conferida). */
+export const emitSpawn = emitSpawnFor(particleAttributes());
 
 /** Um passo das partículas de efeito, sobre o pool: idade e morte, gravidade e campos. */
-export const emitUpdate = wgslModule({
-    name: 'emit_update',
-    source: emitUpdateSource,
-    requires: [
-        fieldPointTypes,
-        fieldAccelReady,
-        WORKGROUP_SIZE.module,
-        stepClock,
-        R.step,
-        R.particles,
-        effectLife,
-    ],
-    structs: [EffectStepSchema, EffectParticleSchema, particleLifeSchema(EffectParticleSchema)],
+/** Função pronta do ponto `particle_update`: a partícula segue como está (spec 047, T019). */
+export const updateFnReady = wgslModule({
+    name: 'particle_update_fn_ready',
+    source: updateFnReadySource,
+});
+
+const updates = new Map<string, WgslModule>();
+
+/**
+ * Um passo das partículas de efeito de um sistema, sobre a faixa dele: idade e morte, gravidade e campos, e a função
+ * `particle_update` (ponto; spec 047, T019) com a vista dos atributos do layout do sistema (`particle_io`).
+ */
+export function emitUpdateFor(layout: ParticleAttributeLayout): WgslModule {
+    let m = updates.get(layout.hash);
+    if (m === undefined) {
+        m = wgslModule({
+            name: `emit_update_${layout.hash}`,
+            source: emitUpdateSource,
+            requires: [
+                fieldPointTypes,
+                fieldAccelReady,
+                WORKGROUP_SIZE.module,
+                stepClock,
+                positionBlock,
+                R.step,
+                R.particles,
+                effectLife,
+                layout.io,
+                updateFnReady,
+            ],
+            structs: [
+                EffectStepSchema,
+                EffectParticleSchema,
+                particleLifeSchema(EffectParticleSchema),
+            ],
+        });
+        updates.set(layout.hash, m);
+    }
+    return m;
+}
+
+/** O passo sem atributos do autor (o hospedeiro em que a função `particle_update` é conferida). */
+export const emitUpdate = emitUpdateFor(particleAttributes());
+
+/**
+ * Ponto `particle_update` (spec 047, T019): `fn particle_update_fn(p: ParticleView, data: UpdateFnParams) ->
+ * ParticleChange` — a partícula depois da gravidade e dos campos do passo; devolve a velocidade, os atributos e a morte.
+ * Pronta: deixa como está (`particle_keep(p)`).
+ */
+export const updatePoint = wgslPoint({
+    name: 'particle_update',
+    required: {
+        name: 'particle_update_fn',
+        params: ['ParticleView', POINT_PARAMS],
+        returns: 'ParticleChange',
+        names: ['p', 'data'],
+    },
+    paramsAlias: 'UpdateFnParams',
+    ready: updateFnReady,
+    hosts: () => [emitUpdate],
 });
 
 /** Colisão das partículas vivas com os colliders, depois do passo (spec 010; só com colliders na cena). */

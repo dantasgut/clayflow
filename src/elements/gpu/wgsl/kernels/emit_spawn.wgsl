@@ -5,7 +5,7 @@
 // finito não nasce (o slot fica morto). A cabeça avança depois do passe (`emit_advance_main`), por quem leu a mesma.
 // Requer: structs EmitterParams, EffectParticle, ParticleRing, ParticleSourceRecord, ParticleLife; emit_point_types;
 // emit_fn (ponto, com o carregador do registro da função: `emit_params.record_slot` no pool da forma dela); finite;
-// emit_clock; emit_frame; PARTICLE_ALIVE; recursos `emit_params`, `effect_particles`, `particle_life`, `particle_rings`,
+// emit_clock; emit_frame; particle_io (os atributos do layout do sistema alvo); PARTICLE_ALIVE; recursos `emit_params`, `effect_particles`, `particle_life`, `particle_rings`,
 // `particle_sources`.
 // A função devolve a partícula no espaço do objeto da fonte; ela nasce no mundo pela matriz da entidade, no bloco dela
 // (spec 044, `emit_frame.wgsl`).
@@ -41,6 +41,8 @@ fn emit_spawn_main(
     q.block = vec4i(f.block, i32(ring));
     effect_particles[slot] = q;
     particle_life[slot] = ParticleLife(0.0, select(0.0, p.life, ok), i, select(0u, PARTICLE_ALIVE, ok));
+    // Os atributos do autor (spec 047, T018, T020): zerados, com a cor que a fonte deu.
+    particle_attributes_born(slot, p.color);
 }
 
 /** A cabeça do anel depois dos nascimentos do passo (uma invocação; a mesma contagem do passe de criação). */
