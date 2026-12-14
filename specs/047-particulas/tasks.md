@@ -70,14 +70,16 @@ pontos) integradas no `develop`.
       registro do corpo); `emit_frame.wgsl`, `emit_update.wgsl`, `emit_collide.wgsl` e `emit_fn_ready.wgsl` ajustados;
       registro em `src/elements/particles/shaders.ts`
       Feito: o `EmitterFlow` lê os pools por slot (partículas, vida, anéis, registros das fontes); um despacho do passo e um da colisão sobre o pool inteiro; por fonte, o nascer e o avanço do anel; os parâmetros por passo de todas as fontes num buffer só. O desenho deixou a nuvem de pontos (`PointCloudGeometry`) e passou ao do sistema
-- [ ] T009 [US1] `DiffuseParticle` passa a esquema em pool (`src/elements/particles/DiffuseSchemas.ts`,
+- [x] T009 [US1] `DiffuseParticle` passa a esquema em pool (`src/elements/particles/DiffuseSchemas.ts`,
       `DiffuseParticles.ts`); `src/elements/particles/DiffuseFlow.ts` vira uma fonte ("nasce do fluido pelos
       potenciais") sobre o molde, lê só o corpo de origem (não o pool inteiro) e aplica os campos de força
       (`field_accel_ready.wgsl`); programas em `src/elements/gpu/wgsl/diffuse/` (`diffuse_spawn`, `diffuse_update`,
       `diffuse_collide`, `diffuse_common`) e registro em `src/elements/physics/shaders/diffuse.ts`
-- [ ] T010 [US1] As secundárias leem a grade de vizinhos do solver do fluido em vez de montar a delas
+      Feito: o sistema das secundárias é um `ParticleSystem` com o esquema delas (`DiffuseParticle`: a vida saiu de `vel.w` para o pool paralelo, a cabeça do anel saiu do buffer de estado próprio para o `ParticleRing`, e a viva substituída é contada); `DiffuseParticles.system`; só o corpo de origem gera (o registro dele em `block.w`, pelos parâmetros; a vizinhança é a de todo o fluido do pool); o spray e as bolhas sentem os campos de força (`field_accel`). O desenho segue pela nuvem de pontos e pelo `DiffuseMaterial` até a fase C (cor e tamanho por partícula)
+- [x] T010 [US1] As secundárias leem a grade de vizinhos do solver do fluido em vez de montar a delas
       (`src/elements/gpu/NeighborSearchGrid.ts` sai do `DiffuseFlow`) — **depende da grade única de pontos da 046
       (fase B)**
+      Fechada pela 046 (R5, T019/T020): a grade do solver é a de uma iteração antes do fim do quadro, e as secundárias leem as posições do fim; ficam com instância própria da mesma implementação (`SpatialHashGrid`). O `NeighborSearchGrid` já não é usado pelo `DiffuseFlow`
 - [ ] T011 [US1] A convenção de retirada dos fluidos (`FLUID_RETIRED_Y`) vira a marca de `ParticleLife`:
       `src/elements/gpu/wgsl/fields/field_revive.wgsl`, `field_drops.wgsl`, `field_film_absorb.wgsl` e os demais
       leitores achados por busca de `FLUID_RETIRED_Y` nos programas do SPH, do PBF e do MPM

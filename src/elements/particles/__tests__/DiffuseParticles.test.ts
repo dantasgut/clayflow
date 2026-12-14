@@ -12,6 +12,7 @@ import { DiffuseMaterial } from '../../material/DiffuseMaterial';
 import { FluidBody } from '../../physics/bodies/FluidBody';
 import { Transform } from '../../scene/Transform';
 import { DiffuseFlow } from '../DiffuseFlow';
+import { DiffuseParticleSchema } from '../DiffuseSchemas';
 import { DiffuseParticles } from '../DiffuseParticles';
 
 function fluid(): FluidBody {
@@ -19,13 +20,14 @@ function fluid(): FluidBody {
 }
 
 describe('DiffuseParticles (spec 010)', () => {
-    it('anel de partículas só da GPU, com a nuvem de pontos, o material e o Transform anexados', () => {
+    it('o sistema delas em pool (spec 047), com a nuvem de pontos, o material e o Transform anexados', () => {
         const d = new DiffuseParticles({ source: fluid(), maxParticles: 1024 });
-        expect(d.getDescriptors()[0]).toMatchObject({
-            id: 'particles',
-            count: 1024,
-            upload: 'never',
-        });
+        expect(d.getDescriptors()).toEqual([]);
+        expect(d.attached).toContain(d.system);
+        expect(d.system.particleSchema).toBe(DiffuseParticleSchema);
+        expect(d.system.count).toBe(1024);
+        const ids = d.system.getDescriptors().map((x) => x.id);
+        expect(ids).toEqual(['body', 'life', 'ring']);
         expect(d.attached.some((r) => r instanceof PointCloudGeometry)).toBe(true);
         expect(d.attached.some((r) => r instanceof DiffuseMaterial)).toBe(true);
         expect(d.attached.some((r) => r instanceof Transform)).toBe(true);

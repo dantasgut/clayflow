@@ -184,18 +184,25 @@ async function countDiffuse(
     app: Application,
     diffuse: clayflow.DiffuseParticles,
 ): Promise<{ alive: number; spray: number; foam: number; bubble: number; below: number }> {
-    const spec = app.resources.bufferOf(diffuse, 'particles');
-    if (spec === undefined) throw new Error('partículas secundárias sem buffer');
-    const f = await readBuffer(app, spec, 'diffuse');
+    // O sistema das secundárias (spec 047): as partículas e a vida delas.
+    const body = (await app.resources.read(diffuse.system, 'body')) as
+        | { pos: number[] }
+        | undefined;
+    const life = (await app.resources.read(diffuse.system, 'life')) as
+        | { flags: number[] }
+        | undefined;
+    if (body === undefined || life === undefined)
+        throw new Error('partículas secundárias sem buffer');
+    const f = body.pos;
     const out = { alive: 0, spray: 0, foam: 0, bubble: 0, below: 0 };
-    for (let i = 0; i < f.length / 8; i++) {
-        if (!(f[i * 8 + 7]! > 0)) continue;
+    for (let i = 0; i < life.flags.length; i++) {
+        if ((life.flags[i]! & clayflow.PARTICLE_LIFE_FLAG.alive) === 0) continue;
         out.alive++;
-        const kind = f[i * 8 + 3]!;
+        const kind = f[i * 4 + 3]!;
         if (kind < 0.5) out.spray++;
         else if (kind < 1.5) out.foam++;
         else out.bubble++;
-        const [x, y, z] = [f[i * 8]!, f[i * 8 + 1]!, f[i * 8 + 2]!];
+        const [x, y, z] = [f[i * 4]!, f[i * 4 + 1]!, f[i * 4 + 2]!];
         if (y < valleyHeight(x, z, 0, LAKE_VALLEY) - LAKE_SPACING) out.below++;
     }
     return out;

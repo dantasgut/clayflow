@@ -1,4 +1,5 @@
 import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
+import type { StructSchema } from '../../scene/descriptors/StructSchema';
 import {
     ParticleBody,
     type ParticleBodyData,
@@ -45,8 +46,12 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
     readonly policy: ParticleRingPolicy;
     readonly collision: boolean;
 
-    constructor(options: ParticleSystemOptions) {
-        super('ParticleSystem', EffectParticleSchema, options.capacity);
+    /**
+     * `schema`: o esquema das partículas (o pool); padrão, as partículas de efeito. Um estágio com dinâmica própria usa o
+     * dele (as secundárias dos fluidos: `DiffuseParticle`).
+     */
+    constructor(options: ParticleSystemOptions, schema: StructSchema = EffectParticleSchema) {
+        super('ParticleSystem', schema, options.capacity);
         const policy = options.whenFull ?? 'oldest';
         if (!(policy in PARTICLE_RING_POLICY))
             throw new RangeError(`ParticleSystem: whenFull '${policy}' desconhecido.`);
@@ -74,8 +79,10 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
      */
     override getDescriptors(): readonly GPUDescriptor[] {
         return [
-            { ...this.bodyDescriptor(), slotRefs: { 'block.w': 'self:ring' } },
-            particleLifeDescriptor(EffectParticleSchema, this.count, 'never'),
+            this.particleSchema.fields.has('block')
+                ? { ...this.bodyDescriptor(), slotRefs: { 'block.w': 'self:ring' } }
+                : this.bodyDescriptor(),
+            particleLifeDescriptor(this.particleSchema, this.count, 'never'),
             {
                 id: 'ring',
                 role: 'storage-rw',

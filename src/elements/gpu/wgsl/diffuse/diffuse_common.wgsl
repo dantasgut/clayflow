@@ -1,6 +1,8 @@
 // Partículas secundárias de um fluido — spray, espuma e bolhas (spec 010; Ihmsen et al. 2012, "Unified Spray, Foam and
 // Bubbles for Particle-Based Fluids"). Peças comuns: leitura das partículas do fluido no pool (layout pelo schema:
 // passo e deslocamentos em floats), o peso radial W(r) = 1 − r/h, números pseudoaleatórios determinísticos e o tipo.
+// O sistema das secundárias é um corpo de partículas em pool (spec 047, T009): a partícula `i` do sistema fica no slot
+// `first + i` do pool delas e do pool da vida (`ParticleLife`).
 // Requer: struct `DiffuseParams`; os recursos `diffuse_params` e `fluid` (array<f32>).
 
 const DIFFUSE_SPRAY: f32 = 0.0;
@@ -10,6 +12,13 @@ const DIFFUSE_BUBBLE: f32 = 2.0;
 fn diffuse_fluid_pos(j: u32) -> vec3f {
     let o = j * diffuse_params.fluid_stride + diffuse_params.pos_offset;
     return vec3f(fluid[o], fluid[o + 1u], fluid[o + 2u]);
+}
+
+/** A partícula `j` do fluido é do corpo de origem (o registro dele em `block.w`; sem `block`, todas). */
+fn diffuse_from_source(j: u32) -> bool {
+    if (diffuse_params.block_offset == NONE) { return true; }
+    return bitcast<u32>(fluid[j * diffuse_params.fluid_stride + diffuse_params.block_offset + 3u])
+        == diffuse_params.source_record;
 }
 
 fn diffuse_fluid_vel(j: u32) -> vec3f {

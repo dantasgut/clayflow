@@ -1,8 +1,8 @@
 // Partículas secundárias (spec 010), depois do passo: colisão com os colliders da cena (o spray que toca um sólido se
 // desfaz nele; espuma e bolha saem de dentro) e o vértice de cada uma na nuvem de pontos do desenho — posição, tipo e
 // fração de vida no uv; a morta vai para longe (cortada).
-// Requer: structs DiffuseParams, DiffuseParticle; collider_set; recursos `diffuse_params`,
-// `diffuse`, `diffuse_vertices`.
+// Requer: structs DiffuseParams, DiffuseParticle, ParticleLife; collider_set; PARTICLE_ALIVE; recursos `diffuse_params`,
+// `diffuse`, `diffuse_life`, `diffuse_vertices`.
 
 const DIFFUSE_FAR: f32 = 1.0e9;
 
@@ -11,8 +11,9 @@ fn diffuse_collide_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     collider_time = time_step(diffuse_params.step) + time.stepDt;
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= diffuse_params.capacity) { return; }
-    var d = diffuse[i];
-    var alive = d.vel.w > 0.0;
+    let slot = diffuse_params.first + i;
+    var d = diffuse[slot];
+    var alive = (diffuse_life[slot].flags & PARTICLE_ALIVE) != 0u;
     if (alive) {
         var x = d.pos.xyz;
         var v = d.vel.xyz;
@@ -22,13 +23,13 @@ fn diffuse_collide_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
         contact_push_out(&x, &v, 0.0, 0.0);
         if (any(x != before) && d.pos.w == 0.0) {
             // Spray que bateu num sólido: absorvido.
-            d.vel.w = 0.0;
+            diffuse_life[slot].flags = 0u;
             alive = false;
         } else {
             d.pos = vec4f(x, d.pos.w);
             d.vel = vec4f(v, d.vel.w);
+            diffuse[slot] = d;
         }
-        diffuse[i] = d;
     }
     let o = i * 8u;
     let pos = select(vec3f(0.0, DIFFUSE_FAR, 0.0), d.pos.xyz, alive);
@@ -39,5 +40,6 @@ fn diffuse_collide_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     diffuse_vertices[o + 4u] = 1.0;
     diffuse_vertices[o + 5u] = 0.0;
     diffuse_vertices[o + 6u] = d.pos.w;
-    diffuse_vertices[o + 7u] = clamp(d.vel.w / max(diffuse_params.lifetime, 1e-6), 0.0, 1.0);
+    let remaining = diffuse_life[slot].duration - diffuse_life[slot].age;
+    diffuse_vertices[o + 7u] = clamp(remaining / max(diffuse_params.lifetime, 1e-6), 0.0, 1.0);
 }

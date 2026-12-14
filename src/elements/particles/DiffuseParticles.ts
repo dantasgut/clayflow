@@ -8,6 +8,7 @@ import { DiffuseMaterial, type DiffuseMaterialOptions } from '../material/Diffus
 import type { FluidBody } from '../physics/bodies/FluidBody';
 import { Transform } from '../scene/Transform';
 import { DiffuseParticleSchema } from './DiffuseSchemas';
+import { ParticleSystem } from './ParticleSystem';
 
 /** Faixa [mínimo, máximo] de um potencial de geração (Φ normaliza para [0, 1] entre eles). */
 export type PotentialRange = readonly [number, number];
@@ -86,7 +87,8 @@ function nonNegative(name: string, v: number): number {
  * vizinhança do fluido classifica — **spray** (fora da água: balística com arrasto do ar; o que bate num sólido se
  * desfaz), **espuma** (na superfície: levada pelo fluido, se dissolve) e **bolhas** (dentro: empuxo e arrasto para o
  * fluido). O detalhe do respingo menor que o espaçamento das partículas do fluido. Tudo na GPU (`DiffuseFlow`),
- * determinístico; desenhadas pela nuvem de pontos e pelo `DiffuseMaterial` que a entidade já traz.
+ * determinístico; desenhadas pela nuvem de pontos e pelo `DiffuseMaterial` que a entidade já traz. Geradas só do corpo
+ * de origem; o spray e as bolhas sentem os campos de força da cena.
  *
  *     app.world.insert(new DiffuseParticles({ source: agua }));
  */
@@ -94,6 +96,11 @@ export class DiffuseParticles extends Entity<DiffuseParticlesData> implements Re
     state: ResourceState = ResourceState.Uninitialized;
     /** O corpo de fluido de origem. */
     readonly source: FluidBody;
+    /**
+     * O sistema das secundárias (spec 047, T009): um corpo de partículas em pool (`DiffuseParticle`), com a vida e o anel
+     * dele; leia com `resources.read(secundarias.system, 'body')` e `'life'`.
+     */
+    readonly system: ParticleSystem;
 
     constructor(options: DiffuseParticlesOptions) {
         super();
@@ -116,22 +123,16 @@ export class DiffuseParticles extends Entity<DiffuseParticlesData> implements Re
             sprayNeighbors: nonNegative('sprayNeighbors', options.sprayNeighbors ?? 6),
             bubbleNeighbors: nonNegative('bubbleNeighbors', options.bubbleNeighbors ?? 20),
         };
+        this.system = new ParticleSystem({ capacity: max }, DiffuseParticleSchema);
+        this.add(this.system);
         this.add(new PointCloudGeometry({ maxPoints: max }));
         this.add(new DiffuseMaterial(options.appearance));
         this.add(new Transform());
     }
 
-    /** Partículas (posição e tipo; velocidade e vida), escritas só pela GPU — começam zeradas, nenhuma viva. */
+    /** As partículas são as do sistema (`system`). */
     getDescriptors(): readonly GPUDescriptor[] {
-        return [
-            {
-                id: 'particles',
-                role: 'storage-rw',
-                schema: DiffuseParticleSchema,
-                count: this.data.maxParticles,
-                upload: 'never',
-            },
-        ];
+        return [];
     }
 
     getPipelineDescriptors(): readonly PipelineDescriptor[] {
