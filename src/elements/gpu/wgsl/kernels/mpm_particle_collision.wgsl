@@ -16,6 +16,7 @@ fn mpm_particle_collision_main(
     collider_back = time_step(time.steps) - collider_time;
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let p = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
+    // A colisão olha a faixa do corpo, não a marca: ela retira pela posição e devolve à vida a que voltou (spec 047).
     if (p >= mpm_params.particle_count || !pool_live(live[p >> 5u], p)) { return; }
 
     var pos = particles[p].pos.xyz;
@@ -28,11 +29,13 @@ fn mpm_particle_collision_main(
             * mpm_params.cell_size;
         let eps = 1e-4 * mpm_params.cell_size;
         if (fluid_outside(pos, lo + vec3f(eps), hi - vec3f(eps))) {
+            particle_retire(p);
             particles[p].pos = vec4f(pos.x, FLUID_RETIRED_Y, pos.z, particles[p].pos.w);
             particles[p].vel = vec4f(0.0, 0.0, 0.0, particles[p].vel.w);
             return;
         }
     }
+    if (particle_retired(p)) { particle_revive(p); }
     var vel = particles[p].vel.xyz;
     // Colisão contínua desde o começo do substep (o G2P andou `vel · dt`; a varredura comum, spec 046): o empurrão
     // daqui é de um ponto (raio 0), então qualquer passo pode atravessar um sólido fino — a medida é zero.

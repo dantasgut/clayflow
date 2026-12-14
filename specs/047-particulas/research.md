@@ -50,7 +50,7 @@ módulo) serve a pontos novos sem mudança.
 
 ### R1 — O molde: um corpo de partículas com partes declaradas
 
-**Decisão**: todo sistema de partículas é um `ParticleBody` num pool (como os fluidos e os corpos moles já são),
+**Decisão**: todo sistema de partículas é um `ParticleBody` num pool (como os fluidos já são),
 mais partes declaradas como Resources na mesma entidade ou referidas por ela:
 
 | Parte     | O que é                                            | Peça usada                                                 |
@@ -68,7 +68,9 @@ mais partes declaradas como Resources na mesma entidade ou referidas por ela:
 O solver é escolhido pelo esquema do pool, como hoje. `ComputeParticle` e `DiffuseParticle` passam a esquemas de
 `ParticleBody` em pool; o emissor e as secundárias deixam de ter buffer próprio.
 
-**Por quê**: é o que os fluidos e os corpos moles já são; o emissor e as secundárias são os casos fora do molde.
+**Por quê**: é o que os fluidos já são; o emissor e as secundárias são os casos fora do molde. Os corpos moles ficam
+fora dele (são corpos da 045: a discretização de um corpo contínuo, sem pontos que nascem e morrem; decisão do usuário,
+2026-12-13) e reusam a infraestrutura de pontos — os pools com faixas, o conjunto de vivos, a grade, a colisão.
 
 ### R2 — Vida e nascimento na GPU dentro de qualquer pool
 

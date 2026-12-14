@@ -1,3 +1,4 @@
+import { particleLifeSchema } from '../../particles/ParticleLife';
 import { bodySleepSlots } from '../sleep/shaders';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import type { World } from '../../../scene/world/World';
@@ -106,6 +107,8 @@ export interface PBFSlots extends SlotMap {
     readonly normals: PoolSlot<false>;
     /** Fronteira sólida por partícula (pool do corpo, mesmo slot; Σ −B' n, Σ B; spec 034). */
     readonly boundary: PoolSlot<false>;
+    /** A vida de cada partícula (spec 047, T004; o pool paralelo `ParticleLife`). */
+    readonly life: PoolSlot<false>;
     /** O espaço de trabalho do solver: parâmetros por iteração, vizinhança, colliders (spec 039). */
     readonly work: WorkSlot<PBFWork>;
 }
@@ -209,6 +212,8 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
             delta: slot.pool(PBFDeltaSchema.name),
             normals: slot.pool(PBFNormalSchema.name),
             boundary: slot.pool(PBFBoundarySchema.name),
+            // A vida de cada partícula (spec 047, T004).
+            life: slot.pool(particleLifeSchema(PBFSchema).name),
             work: slot.work(() => work),
         };
         this.minSubsteps = Math.max(1, options.substeps ?? 1);

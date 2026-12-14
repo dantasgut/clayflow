@@ -28,7 +28,7 @@ import {
     type SlotMap,
     type WorkSlot,
 } from '../../scene/flows/slots';
-import { WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
+import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import type { WgslModule } from '../../scene/shaders/WgslModule';
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import { Time } from '../../scene/time/Time';
@@ -50,7 +50,11 @@ import {
     diffuseUpdate,
 } from '../physics/shaders/diffuse';
 import { DiffuseParticles } from './DiffuseParticles';
-import { DiffuseParamsSchema } from './DiffuseSchemas';
+import { DiffuseParamsSchema, DiffuseParticleSchema } from './DiffuseSchemas';
+import { ParticleRingSchema } from './EmitterSchemas';
+import { particleLifeSchema } from './ParticleLife';
+import { BodyRecordSchema } from '../physics/bodies/schemas/BodyRecordSchema';
+import type { World } from '../../scene/world/World';
 
 /** Vizinhos lidos por partícula do fluido nos potenciais. */
 const MAX_NEIGHBORS = 64;
@@ -94,12 +98,11 @@ interface DiffuseState {
     readonly params: PerStepUniforms;
     readonly search: SpatialHashGrid;
     readonly scan: PrefixSum;
-    /** Os buffers próprios da entidade no trabalho (normais, contagens, posições, estado). */
+    /** Os buffers próprios da entidade no trabalho (normais, contagens, posições). */
     readonly part: WorkPart;
     readonly normals: StorageBufferSpec;
     readonly counts: StorageBufferSpec;
     readonly offsets: StorageBufferSpec;
-    readonly state: StorageBufferSpec;
     /** Grade da busca (recriada quando a física muda). */
     gridKey: string;
     /** Pool do fluido ligado (detecta realocação). */
@@ -110,6 +113,8 @@ interface DiffuseState {
     fluidCount: number;
     /** Os pipelines do despacho estão prontos (conferido no evento da compilação, não por quadro). */
     ready: boolean;
+    /** Os parâmetros foram escritos com o sistema e o corpo de origem nos pools (spec 047, T009). */
+    written: boolean;
 }
 
 /**
@@ -127,7 +132,11 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
     override readonly uses: readonly FrameAccess[] = [
         use.pool(SurfaceCollider.cellSchema.name),
-        use.resource(DiffuseParticles, 'particles', { access: 'readWrite', scope: 'entities' }),
+        // O sistema de cada entidade (spec 047, T009): as partículas, a vida e o anel, nos pools.
+        use.pool(DiffuseParticleSchema.name, { access: 'readWrite' }),
+        use.pool(particleLifeSchema(DiffuseParticleSchema).name, { access: 'readWrite' }),
+        // Os anéis de todos os sistemas: o estágio das partículas de efeito escreve os dele antes.
+        use.pool(ParticleRingSchema.name, { access: 'readWrite', after: ['EmitterFlow'] }),
         // As partículas do fluido de origem como o solver e o contato entre solvers as deixam, antes de o campo devolver
         // os pingos. Depois do contato: o grupo de subpassos dos solvers (spec 045, T051b) grava inteiro, sem estágio do
         // meio que leia um pool antes de um membro escrevê-lo.
@@ -141,6 +150,8 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
 
     private readonly work: WorkContext;
     private readonly resources: ResourceDirectory;
+    /** O mundo: a entidade do corpo de fluido de origem (o registro dele nos parâmetros). */
+    private readonly world: World;
     private readonly states = new Map<EntityId, DiffuseState>();
     private dirty = true;
     /**
@@ -178,6 +189,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             work: slot.work(() => work),
         };
         this.resources = ctx.resources;
+        this.world = ctx.world;
         const changed = {
             to: 'idle' as const,
             run: (): void => {
@@ -232,7 +244,10 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                             c.produced(
                                 e.get(PointCloudGeometry),
                                 'vertices',
-                                st?.ready === true && st.steps !== 0 && st.fluidCount !== 0,
+                                st?.ready === true
+                                    && st.written
+                                    && st.steps !== 0
+                                    && st.fluidCount !== 0,
                             );
                         }
                     },
@@ -244,7 +259,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
     /** Geração uma vez por quadro e um passo de dinâmica por passo fixo, por entidade. */
     dispatch(frame: Frame, bound: BoundFlow<DiffuseSlots>): void {
         for (const st of this.states.values()) {
-            if (st.steps === 0 || st.fluidCount === 0) continue;
+            if (st.steps === 0 || st.fluidCount === 0 || !st.written) continue;
             const entry = bound.slots.diffuse.entry(st.id);
             if (entry === undefined) continue;
             const capacity = entry.get(DiffuseParticles).data.maxParticles;
@@ -323,7 +338,12 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             const at = physics.anchor.map((b) => b * BLOCK_SIZE);
             if (transform !== undefined && at.some((v, k) => transform.data.position[k] !== v))
                 transform.data.position = [...at, 1];
-            const particles = this.resources.bufferOf(diffuse, 'particles');
+            // O sistema das secundárias (spec 047, T009): os pools dele.
+            const particles = this.resources.poolBufferSpec(DiffuseParticleSchema.name);
+            const life = this.resources.poolBufferSpec(
+                particleLifeSchema(DiffuseParticleSchema).name,
+            );
+            const rings = this.resources.poolBufferSpec(ParticleRingSchema.name);
             // Os pontos pela série (spec 043): a fatia atual, que o bind group acompanha.
             const vertices = sourceOfDescriptor(
                 this.resources,
@@ -342,11 +362,15 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             const gridKey = `${gridBase}|${capacity}`;
             const pool = this.resources.poolBufferSpec(schema.name);
             const live = this.resources.poolLiveBuffer(schema.name);
+            const fluidLife = this.resources.poolBufferSpec(particleLifeSchema(schema).name);
             if (
-                particles?.subkind !== 'storage'
+                particles === undefined
+                || life === undefined
+                || rings === undefined
                 || vertices === undefined
                 || pool === undefined
                 || live === undefined
+                || fluidLife === undefined
             )
                 continue;
             let st = this.states.get(id);
@@ -368,13 +392,15 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 [R.params, st.params.source()],
                 [R.fluid, pool],
                 [R.fluidLive, live],
+                [R.fluidLife, fluidLife],
                 [R.neighborList, st.search.neighborList],
                 [R.neighborCount, st.search.neighborCount],
                 [R.normals, st.normals],
                 [R.counts, st.counts],
                 [R.offsets, st.offsets],
                 [R.particles, particles],
-                [R.state, st.state],
+                [R.life, life],
+                [R.rings, rings],
                 [neighborResources.cellStart, g.cellStart],
                 [R.cellCount, g.cellCount],
                 [neighborResources.sortedParticlesRead, g.sortedParticles],
@@ -422,7 +448,6 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 wordBuffer(own('normals'), capacity * 16),
                 wordBuffer(own('counts'), capacity * 4),
                 wordBuffer(own('offsets'), capacity * 4),
-                wordBuffer(own('state'), 16),
             ],
         };
         this.work.work.use(part);
@@ -457,12 +482,12 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             normals: storage('normals'),
             counts: storage('counts'),
             offsets: storage('offsets'),
-            state: storage('state'),
             gridKey,
             pool: undefined,
             steps: 0,
             fluidCount: 0,
             ready: false,
+            written: false,
         };
     }
 
@@ -529,6 +554,20 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             if (entry === undefined || st.fluidCount === 0) continue;
             const d = entry.get(DiffuseParticles);
             const schema = d.source.particleSchema;
+            // O sistema das secundárias e o corpo de origem nos pools (spec 047, T009); antes de chegarem, de novo no
+            // quadro seguinte.
+            const range = this.resources.poolRangeOf(DiffuseParticleSchema.name, st.id);
+            const ring = this.resources.poolSlotOf(ParticleRingSchema.name, st.id);
+            const sourceId = this.world.entityIdOfResource(d.source);
+            const sourceRecord =
+                sourceId === undefined
+                    ? undefined
+                    : this.resources.poolSlotOf(BodyRecordSchema.name, sourceId);
+            if (range === undefined || ring === undefined || sourceRecord === undefined) {
+                st.written = false;
+                this.paramsDirty = true;
+                continue;
+            }
             if (st.params.reserve(1 + steps)) this.dirty = true;
             const grid = st.search.tableView;
             const data = d.data;
@@ -571,10 +610,18 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 spawn_spread: 0.1,
                 spray_aging: data.sprayAging,
                 step: 0,
+                source_record: sourceRecord,
+                ring,
+                first: range.first,
+                block_offset: schema.fields.has('block')
+                    ? schema.offsetOf('block') / 4
+                    : NONE.value,
+                anchor: [...physics.anchor, 0],
             };
             st.params.write(0, base);
             for (let k = 0; k < steps; k++) st.params.write(1 + k, { ...base, step: k });
             st.params.flush(1 + steps);
+            st.written = true;
         }
         if (this.dirty) this.sync(ctx);
     }

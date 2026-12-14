@@ -184,18 +184,25 @@ async function countDiffuse(
     app: Application,
     diffuse: clayflow.DiffuseParticles,
 ): Promise<{ alive: number; spray: number; foam: number; bubble: number; below: number }> {
-    const spec = app.resources.bufferOf(diffuse, 'particles');
-    if (spec === undefined) throw new Error('partículas secundárias sem buffer');
-    const f = await readBuffer(app, spec, 'diffuse');
+    // O sistema das secundárias (spec 047): as partículas e a vida delas.
+    const body = (await app.resources.read(diffuse.system, 'body')) as
+        | { pos: number[] }
+        | undefined;
+    const life = (await app.resources.read(diffuse.system, 'life')) as
+        | { flags: number[] }
+        | undefined;
+    if (body === undefined || life === undefined)
+        throw new Error('partículas secundárias sem buffer');
+    const f = body.pos;
     const out = { alive: 0, spray: 0, foam: 0, bubble: 0, below: 0 };
-    for (let i = 0; i < f.length / 8; i++) {
-        if (!(f[i * 8 + 7]! > 0)) continue;
+    for (let i = 0; i < life.flags.length; i++) {
+        if ((life.flags[i]! & clayflow.PARTICLE_LIFE_FLAG.alive) === 0) continue;
         out.alive++;
-        const kind = f[i * 8 + 3]!;
+        const kind = f[i * 4 + 3]!;
         if (kind < 0.5) out.spray++;
         else if (kind < 1.5) out.foam++;
         else out.bubble++;
-        const [x, y, z] = [f[i * 8]!, f[i * 8 + 1]!, f[i * 8 + 2]!];
+        const [x, y, z] = [f[i * 4]!, f[i * 4 + 1]!, f[i * 4 + 2]!];
         if (y < valleyHeight(x, z, 0, LAKE_VALLEY) - LAKE_SPACING) out.below++;
     }
     return out;
@@ -646,26 +653,19 @@ const CASES: Record<string, Case> = {
             lifetime: 10,
             shape: new clayflow.ConeEmitterShape([0.4, 0.3, -0.2], [0, 1, 0], 0.4, 1.5),
         });
-        app.world.insert(
-            emitter
-                .add(new clayflow.PointCloudGeometry({ maxPoints: 512 }))
-                .add(new clayflow.PointSpriteMaterial())
-                .add(new Transform()),
-        );
+        app.world.insert(emitter.add(new clayflow.PointSpriteMaterial()).add(new Transform()));
         await settle(app);
         run(app, 240);
         const xpbd = await readPositions(app, clayflow.XPBDSoftSchema);
         const fem = await readPositions(app, clayflow.FEMSchema);
-        const spec = app.resources.bufferOf(emitter, 'particles');
-        if (spec === undefined) throw new Error('emissor sem partículas');
-        const raw = await readBuffer(app, spec, 'emitter');
+        // As partículas e a vida do sistema do emissor (spec 047; a cena fica no bloco 0).
+        const body = (await app.resources.read(emitter.system, 'body')) as { pos: number[] };
+        const life = (await app.resources.read(emitter.system, 'life')) as { flags: number[] };
         app.dispose();
         const emitted: [number, number, number][] = [];
-        // O registro da partícula (spec 044: com o bloco no fim; a cena fica no bloco 0).
-        const stride = clayflow.ComputeParticleEmitter.schema.stride / 4;
-        for (let i = 0; i < raw.length / stride; i++)
-            if (raw[i * stride + 9]! > 0)
-                emitted.push([raw[i * stride]!, raw[i * stride + 1]!, raw[i * stride + 2]!]);
+        for (let i = 0; i < life.flags.length; i++)
+            if ((life.flags[i]! & clayflow.PARTICLE_LIFE_FLAG.alive) !== 0)
+                emitted.push([body.pos[4 * i]!, body.pos[4 * i + 1]!, body.pos[4 * i + 2]!]);
         for (const [name, pts, radius] of [
             ['XPBD', xpbd, 0.05],
             ['FEM', fem, 0.05],

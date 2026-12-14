@@ -1,4 +1,5 @@
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
+import { PARTICLE_ALIVE } from '../../elements/particles/shaders';
 import { wgslResource, type WgslResource } from '../../scene/shaders/WgslResource';
 import { sky, skySun, skySunTrack, skySunVisibility } from '../../elements/scene/sky/shaders';
 import { CLOUD_TILE, cloudResources, cloudTiles } from '../../elements/media/clouds/shaders';
@@ -465,6 +466,8 @@ export const drawCull = wgslModule({
 export const particleCullResources = {
     /** O corpo (palavras: primeiro slot, stride, `pos`, material, câmera, bits, a hierarquia e se ela vale), um por corpo. */
     body: privateStorage('pc_body', 'read', 'u32'),
+    /** A vida das partículas do corpo (o pool `ParticleLife` do schema dele, em palavras; spec 047, T012). */
+    life: privateStorage('pc_life', 'read', 'u32'),
     /** As medidas do descarte do desenho principal deste quadro (o estado: a hierarquia montada pela GPU). */
     cullState: wgslResource({
         name: 'pc_cull_state',
@@ -491,7 +494,9 @@ export const particleCull = wgslModule({
         pointSpriteMaterialsResource,
         particlePoolResource,
         particleCullResources.body,
+        particleCullResources.life,
         particleCullResources.cullState,
+        PARTICLE_ALIVE.module,
         drawCullResources.hzb,
     ],
     structs: [Camera.matricesSchema, PointSpriteMaterialSchema],

@@ -33,6 +33,7 @@ fn pbf_xsph_main(
     var eta  = vec3f(0.0);
     // A viscosidade dinâmica do material da partícula (Pa·s); entre materiais, a média harmônica do par.
     let mu_i = fluid_materials[mat_i].viscosity;
+    let several = pbf_params.mixed_materials != 0u;
     var visc = vec3f(0.0);
     // Tensão superficial contínua (spec 034, T066e): só com σ > 0, somada ao Δv como dt · a.
     let sigma   = fluid_materials[mat_i].surface_tension;
@@ -51,9 +52,13 @@ fn pbf_xsph_main(
         let dv   = xi - particles[j].pos.xyz;
         let r_sq = dot(dv, dv);
         xsph += (particles[j].vel.xyz - vi) * W_poly6(r_sq, h);
-        let mu_j = fluid_materials[fluid_material_index(particles[j].block)].viscosity;
-        let mu_ij = 2.0 * mu_i * mu_j / max(mu_i + mu_j, 1e-12);
-        if (mu_ij > 0.0) { visc += mu_ij * (particles[j].vel.xyz - vi) * laplacian_W_visc(sqrt(r_sq), h); }
+        // Com um material só nos corpos (o atalho da T017), o vizinho tem a viscosidade da partícula: nada a ler dele.
+        if (mu_i > 0.0 || several) {
+            var mu_j = mu_i;
+            if (several) { mu_j = fluid_materials[fluid_material_index(particles[j].block)].viscosity; }
+            let mu_ij = 2.0 * mu_i * mu_j / max(mu_i + mu_j, 1e-12);
+            if (mu_ij > 0.0) { visc += mu_ij * (particles[j].vel.xyz - vi) * laplacian_W_visc(sqrt(r_sq), h); }
+        }
         eta  += length(particles[j].curl.xyz) * grad_W_spiky(dv, sqrt(r_sq), h);
         if (surface && r_sq > 1e-12) {
             let grad_j = pbf_normal[j].xyz - pbf_boundary[j].xyz;

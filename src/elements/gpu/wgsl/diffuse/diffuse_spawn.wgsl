@@ -2,14 +2,23 @@
 // ar aprisionado (Σ |v_ij| (1 − v̂_ij·x̂_ij) W), crista de onda (curvatura convexa onde a superfície avança) e energia
 // cinética, e o número a gerar n = Φ_k (k_ta Φ_ta + k_wc Φ_wc) Δt com arredondamento aleatório determinístico; (3) com
 // os deslocamentos da soma de prefixos dos números, cada partícula grava as suas no anel a partir do topo (lugares
-// determinísticos); (4) o topo avança pelo total.
-// Requer: structs DiffuseParams, DiffuseParticle; diffuse_common; pool_live.
+// determinísticos, no anel do sistema das secundárias: a viva substituída é contada); (4) a cabeça do anel avança pelo
+// total. Só o corpo de origem gera (spec 047, T009); a vizinhança é a de todo o fluido do pool.
+// Requer: structs DiffuseParams, DiffuseParticle, ParticleLife, ParticleRing; diffuse_common; pool_live; PARTICLE_ALIVE;
+// `fluid_life` (a vida do fluido);
+// recursos `diffuse_life`, `diffuse_rings`.
 
 const DIFFUSE_MAX_PER_PARTICLE: u32 = 16u;
 
+/** A partícula `i` do fluido está viva: a faixa do corpo e a marca da vida (a retirada não; spec 047, T011). */
 fn diffuse_alive(i: u32) -> bool {
     return i < diffuse_params.fluid_count && pool_live(fluid_live[i >> 5u], i)
-        && diffuse_fluid_pos(i).y > -1.0e6;
+        && (fluid_life[i * 4u + 3u] & PARTICLE_ALIVE) != 0u;
+}
+
+/** A partícula `i` do fluido gera secundárias: viva e do corpo de origem. */
+fn diffuse_generates(i: u32) -> bool {
+    return diffuse_alive(i) && diffuse_from_source(i);
 }
 
 // Normal de superfície (para fora do fluido) e quão de superfície a partícula é (w: |Σ|, 0 no interior).
@@ -38,7 +47,7 @@ fn diffuse_normals_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
 fn diffuse_potential_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= diffuse_params.fluid_count) { return; }
-    if (!diffuse_alive(i)) {
+    if (!diffuse_generates(i)) {
         diffuse_counts[i] = 0u;
         return;
     }
@@ -94,9 +103,10 @@ fn diffuse_spawn_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     let speed = length(vi);
     let dir = select(vec3f(0.0, 1.0, 0.0), vi / speed, speed > 1e-6);
     let e = diffuse_basis(dir);
-    let head = diffuse_state[0];
+    let head = diffuse_rings[p.ring].head;
     for (var k = 0u; k < count; k++) {
-        let slot = (head + diffuse_offsets[i] + k) % p.capacity;
+        let slot = p.first + (head + diffuse_offsets[i] + k) % p.capacity;
+        if ((diffuse_life[slot].flags & PARTICLE_ALIVE) != 0u) { atomicAdd(&diffuse_rings[p.ring].replaced, 1u); }
         let xr = diffuse_rand(i, diffuse_frame(), 1u + 3u * k);
         let xt = diffuse_rand(i, diffuse_frame(), 2u + 3u * k);
         let xh = diffuse_rand(i, diffuse_frame(), 3u + 3u * k);
@@ -106,17 +116,19 @@ fn diffuse_spawn_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
         let radial = cos(theta) * e[0] + sin(theta) * e[1];
         var d: DiffuseParticle;
         d.pos = vec4f(xi + r * radial + xh * speed * diffuse_frame_dt() * dir, DIFFUSE_SPRAY);
-        d.vel = vec4f(vi + radial * p.spawn_spread * speed, p.lifetime * (0.5 + xr));
+        d.vel = vec4f(vi + radial * p.spawn_spread * speed, 0.0);
         diffuse[slot] = d;
+        diffuse_life[slot] = ParticleLife(0.0, p.lifetime * (0.5 + xr), i, PARTICLE_ALIVE);
     }
 }
 
-// Topo do anel: avança pelo total gerado (último deslocamento + última contagem).
+// A cabeça do anel: avança pelo total gerado (último deslocamento + última contagem).
 @compute @workgroup_size(1)
 fn diffuse_head_main() {
     let n = diffuse_params.fluid_count;
     if (n == 0u) { return; }
     let total = diffuse_offsets[n - 1u] + diffuse_counts[n - 1u];
-    diffuse_state[0] = (diffuse_state[0] + total) % diffuse_params.capacity;
-    diffuse_state[1] = total;
+    let ring = diffuse_params.ring;
+    diffuse_rings[ring].head = (diffuse_rings[ring].head + total) % diffuse_params.capacity;
+    diffuse_rings[ring].emitted += total;
 }

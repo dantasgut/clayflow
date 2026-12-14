@@ -11,7 +11,6 @@
 // Para rodar: `npm run smoke -- readiness [--query case=lateFog]`. Resultado: `READINESS SMOKE PASSED` ou `FAIL: …`.
 import * as clayflow from 'clayflow/web';
 import { FogVolume, type Application } from 'clayflow/web';
-import { readBuffer } from './support/extensionScenes';
 import { buildGiScene, giApp, windowRoom, type GiScene, type Vec3 } from './support/giScenes';
 import { hdrLuminance, readHdrTexture, type HdrImage } from './support/imageMeasures';
 import { insertValley, LAKE_VALLEY, readPositions } from './support/surfaceScenes';
@@ -187,11 +186,23 @@ async function damHash(delayMs: number): Promise<{ hash: number; frames: number;
     off();
     app.step(1 / 60, 150);
     const water = new Float32Array((await readPositions(app, clayflow.PBFSchema)).flat());
-    const spec = app.resources.bufferOf(diffuse, 'particles');
-    if (spec === undefined) throw new Error('partículas secundárias sem buffer');
-    const secondary = await readBuffer(app, spec, 'readiness_diffuse');
+    // O sistema das secundárias (spec 047): as partículas e a vida delas.
+    const sprayBody = (await app.resources.read(diffuse.system, 'body')) as {
+        pos: number[];
+        vel: number[];
+    };
+    const life = (await app.resources.read(diffuse.system, 'life')) as {
+        age: number[];
+        flags: number[];
+    };
+    const secondary = Float32Array.from([
+        ...sprayBody.pos,
+        ...sprayBody.vel,
+        ...life.age,
+        ...life.flags,
+    ]);
     let alive = 0;
-    for (let i = 0; i < secondary.length / 8; i++) if (secondary[i * 8 + 7]! > 0) alive++;
+    for (const f of life.flags) if ((f & clayflow.PARTICLE_LIFE_FLAG.alive) !== 0) alive++;
     const hash = fnv(new Uint8Array(secondary.buffer), fnv(new Uint8Array(water.buffer)));
     app.dispose();
     canvas.remove();

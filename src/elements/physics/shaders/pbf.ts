@@ -3,7 +3,7 @@ import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import { fluidMaterial } from '../material/shaders';
-import { neighborParticle, sphResources } from './sph';
+import { fluidParticleLife, neighborParticle, sphResources } from './sph';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
@@ -65,6 +65,7 @@ export const pbfResources = Object.freeze({
         provider: { slot: 'bodies' },
     }),
     live: sphResources.live,
+    life: sphResources.life,
     neighborList: sphResources.neighborList,
     neighborCount: sphResources.neighborCount,
     neighborOrder: sphResources.neighborOrder,
@@ -141,7 +142,15 @@ export const pbfApply = wgslModule({
 export const pbfCollision = wgslModule({
     name: 'pbf_collision',
     source: pbfCollisionSource,
-    requires: [poolLive, contactReaction, fluidBounds, fluidMaterial, ...own, R.boundaryRead],
+    requires: [
+        poolLive,
+        contactReaction,
+        fluidBounds,
+        fluidMaterial,
+        ...own,
+        fluidParticleLife,
+        R.boundaryRead,
+    ],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 

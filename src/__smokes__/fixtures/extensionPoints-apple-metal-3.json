@@ -15,7 +15,7 @@
       "ring": "6a88c391"
     },
     "emitters": {
-      "spiral": "2cda2586"
+      "spiral": "86c7842a"
     },
     "surfaces": {
       "sphere": "62b135d5",
@@ -31,7 +31,7 @@
     "errors": {},
     "rates": {
       "field": "3859e575",
-      "emit": "9c89f5ef",
+      "emit": "b6109373",
       "surface": "a4bf2e05"
     }
   }

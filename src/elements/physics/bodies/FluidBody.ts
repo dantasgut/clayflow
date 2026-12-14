@@ -8,6 +8,7 @@ import { MPM_REST_DEFORMATION } from './schemas/MPMSoftSchema';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { SOFT_ENERGY_ALGORITHM } from '../energy/schemas';
 import { fluidWorkDescriptors } from './schemas/fluidWork';
+import { particleLifeData, particleLifeDescriptor } from '../../particles/ParticleLife';
 import {
     ParticleBody,
     particleCount,
@@ -76,6 +77,8 @@ export type FluidBodyOptions = FluidBodyDomainOptions | FluidBodyRawOptions;
 export interface FluidBodyData extends ParticleBodyData {
     range?: ParticleFields;
     chunks?: ParticleFields;
+    /** A vida de cada partícula (spec 047, T003; `ParticleLife`). */
+    life?: ParticleFields;
 }
 
 /** O código da fonte de energia de cada esquema de fluido (`SOFT_ENERGY_ALGORITHM`; spec 045, T044). */
@@ -117,7 +120,11 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
     constructor(input: FluidBodyOptions) {
         if (isRaw(input)) {
             super('FluidBody', input.schema, input.count, input.material);
-            this.data = { ...this.bodyData({ ...input.data }), ...this.energyData() };
+            this.data = {
+                ...this.bodyData({ ...input.data }),
+                ...this.energyData(),
+                life: particleLifeData(this.count),
+            };
             return;
         }
         const options = {
@@ -154,6 +161,7 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
         this.data = {
             ...this.bodyData(body, 0, motionFlags(options.motion)),
             ...this.energyData(),
+            life: particleLifeData(this.count),
         };
     }
 
@@ -170,6 +178,8 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
             this.recordDescriptor(),
             ...this.sleepDescriptors(),
             ...fluidWorkDescriptors(this.particleSchema, this.count),
+            // A vida de cada partícula (spec 047, T003): o pool paralelo no slot das partículas.
+            particleLifeDescriptor(this.particleSchema, this.count),
             // A série de energia (spec 045, T044), como a dos corpos moles.
             ...(energyAlgorithmOf(this.particleSchema) === undefined
                 ? []

@@ -19,6 +19,8 @@ import mpmGridUpdateSource from '../../gpu/wgsl/kernels/mpm_grid_update.wgsl?raw
 import mpmG2PSource from '../../gpu/wgsl/kernels/mpm_g2p.wgsl?raw';
 import mpmParticleCollisionSource from '../../gpu/wgsl/kernels/mpm_particle_collision.wgsl?raw';
 import { MPMFluidSchema } from '../../physics/bodies/schemas/MPMFluidSchema';
+import { particleLifeSchema } from '../../particles/ParticleLife';
+import { particleLife } from '../../particles/shaders';
 import { mpmMaterialRows } from '../material/shaders';
 import { MPMMaterialRowSchema } from '../material/schemas';
 import { MPMSimParamsSchema } from '../../physics/schemas/simParams';
@@ -63,9 +65,20 @@ export const mpmResources = Object.freeze({
         frequency: 'stage',
         provider: { slot: 'bodies', part: 'live' },
     }),
+    /** A vida de cada partícula (spec 047, T004; o pool paralelo `ParticleLife` do slot `life`, o mesmo struct nos dois pools). */
+    life: wgslResource({
+        name: 'particle_life',
+        binding: { storage: 'read_write' },
+        type: { schema: particleLifeSchema(MPMFluidSchema), array: true },
+        frequency: 'stage',
+        provider: { slot: 'life' },
+    }),
 });
 
 const R = mpmResources;
+
+/** O teste de vida das partículas do MPM (spec 047, T004): a faixa do corpo e a marca da GPU (`particle_alive`). */
+const mpmParticleLife = particleLife('particle', R.live, R.life);
 
 /** Zera a grade. */
 export const mpmClearGrid = wgslModule({
@@ -93,6 +106,7 @@ export const mpmP2G = wgslModule({
         mpmMaterialRows,
         R.particles,
         R.live,
+        mpmParticleLife,
     ],
     structs: [MPMSimParamsSchema, MPMGridNodeSchema, MPMFluidSchema, MPMMaterialRowSchema],
 });
@@ -134,6 +148,7 @@ export const mpmG2P = wgslModule({
         R.grid,
         R.particles,
         R.live,
+        mpmParticleLife,
     ],
     structs: [MPMSimParamsSchema, MPMGridNodeSchema, MPMFluidSchema],
 });
@@ -153,6 +168,7 @@ export const mpmParticleCollision = wgslModule({
         mpmMaterialRows,
         R.particles,
         R.live,
+        mpmParticleLife,
     ],
     structs: [MPMSimParamsSchema, MPMFluidSchema, MPMMaterialRowSchema],
 });

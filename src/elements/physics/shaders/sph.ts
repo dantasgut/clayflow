@@ -23,6 +23,8 @@ import sphIntegrateSource from '../../gpu/wgsl/kernels/sph_integrate.wgsl?raw';
 import sphCollisionSource from '../../gpu/wgsl/kernels/sph_collision.wgsl?raw';
 import sphBoundarySource from '../../gpu/wgsl/kernels/sph_boundary.wgsl?raw';
 import neighborParticleSource from '../../gpu/wgsl/kernels/neighbor_particle.wgsl?raw';
+import { particleLifeSchema } from '../../particles/ParticleLife';
+import { particleLife } from '../../particles/shaders';
 import { SPHSchema } from '../../physics/bodies/schemas/SPHSchema';
 import { SPHSimParamsSchema } from '../../physics/schemas/simParams';
 
@@ -82,6 +84,14 @@ export const sphResources = Object.freeze({
         frequency: 'stage',
         provider: { slot: 'bodies', part: 'live' },
     }),
+    /** A vida de cada partícula (spec 047, T004; o pool paralelo `ParticleLife` do slot `life`). */
+    life: wgslResource({
+        name: 'particle_life',
+        binding: { storage: 'read_write' },
+        type: { schema: particleLifeSchema(SPHSchema), array: true },
+        frequency: 'stage',
+        provider: { slot: 'life' },
+    }),
     neighborList: privateStorage('neighbor_list', 'read', u32s),
     neighborCount: privateStorage('neighbor_count', 'read', u32s),
     /** A ordem por célula da busca (`SpatialHashGrid.neighborOrder`): no posto, a partícula + 1. */
@@ -93,6 +103,13 @@ export const sphResources = Object.freeze({
     boundaryRead: slotStorage('sph_boundary', 'read', 'boundary'),
 });
 const R = sphResources;
+
+/**
+ * O teste de vida das partículas dos fluidos (spec 047, T004): a faixa do corpo e a marca da GPU (`particle_alive`). Só na
+ * colisão, onde a retirada acontece: a retirada segue estacionada fora da cena, e os outros programas do solver não
+ * ligam o pool da vida (com uma função de campo do autor, `sph_forces` e `pbf_predict` chegam a 11 buffers ligados).
+ */
+export const fluidParticleLife = particleLife('particle', R.live, R.life);
 const own = [WORKGROUP_SIZE.module, stepClock, R.params, R.particles, R.live] as const;
 
 /** A partícula de um posto da ordem por célula: os kernels que leem vizinhos rodam nessa ordem (SPH e PBF). */
@@ -182,6 +199,7 @@ export const sphCollision = wgslModule({
         fluidBounds,
         fluidMaterial,
         ...own,
+        fluidParticleLife,
         neighborParticle,
         R.neighborCount,
         R.boundaryRead,

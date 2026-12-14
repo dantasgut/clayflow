@@ -1,7 +1,10 @@
 import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
 
-/** Partícula secundária de um fluido (spec 010): posição e tipo (w: 0 spray, 1 espuma, 2 bolha); velocidade e vida (w). */
+/**
+ * Partícula secundária de um fluido (spec 010): posição e tipo (w: 0 spray, 1 espuma, 2 bolha); velocidade. A vida fica no
+ * pool paralelo `ParticleLife` (spec 047, T009): o sistema das secundárias é um corpo de partículas em pool.
+ */
 export const DiffuseParticleSchema = new StructSchema('DiffuseParticle', {
     pos: FieldType.vec4f,
     vel: FieldType.vec4f,
@@ -21,7 +24,8 @@ export const DiffuseParamsSchema = new StructSchema(
         max_neighbors: FieldType.u32,
         list_stride: FieldType.u32,
         capacity: FieldType.u32,
-        _frame_pad: FieldType.u32,
+        /** O registro do corpo de fluido de origem (`block.w` das partículas dele, spec 045): só ele gera. */
+        source_record: FieldType.u32,
         grid_x: FieldType.u32,
         grid_y: FieldType.u32,
         grid_z: FieldType.u32,
@@ -29,7 +33,8 @@ export const DiffuseParamsSchema = new StructSchema(
         grid_origin: FieldType.vec3f,
         cell_size: FieldType.f32,
         gravity: FieldType.vec3f,
-        _dt_pad: FieldType.f32,
+        /** O anel do sistema das secundárias (`ParticleRing`; spec 047, T009). */
+        ring: FieldType.u32,
         bound_min: FieldType.vec3f,
         h: FieldType.f32,
         bound_max: FieldType.vec3f,
@@ -58,6 +63,12 @@ export const DiffuseParamsSchema = new StructSchema(
         domain_x: FieldType.u32,
         domain_y: FieldType.u32,
         domain_z: FieldType.u32,
+        /** O primeiro slot do sistema das secundárias no pool delas. */
+        first: FieldType.u32,
+        /** O deslocamento de `block` no registro da partícula do fluido (em floats), `NONE` sem ele. */
+        block_offset: FieldType.u32,
+        /** O bloco da âncora do domínio (spec 044): as secundárias são locais a ele (para os campos de força). */
+        anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
 );

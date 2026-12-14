@@ -1,18 +1,14 @@
-import { Entity } from '../../scene/contracts/Entity';
-import { ResourceState } from '../../scene/contracts/ResourceState';
-import type { Resource } from '../../scene/contracts/Resource';
-import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
-import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import type { EmitterShape } from './shapes/EmitterShape';
+import { ParticleSource, type ParticleSourceData } from './ParticleSource';
+import { ParticleSystem } from './ParticleSystem';
 
 /**
- * Opções comuns a todos os particle emitters. A subclasse concreta
- * (ComputeParticleEmitter) pode adicionar opções específicas via cast em `data`.
+ * Opções comuns a todos os particle emitters: uma fonte com o sistema dela (spec 047, T006).
  */
 export interface ParticleEmitterOptions {
-    /** Capacidade máxima do pool de partículas. Default: 1024. */
+    /** Capacidade de partículas: a do sistema implícito. Default: 1024. */
     readonly maxParticles?: number;
-    /** Taxa de emissão (partículas por segundo). Default: 100. */
+    /** Partículas emitidas por segundo. Default: 100. */
     readonly rate?: number;
     /** Lifetime de cada partícula em segundos antes de morrer. Default: 2.0. */
     readonly lifetime?: number;
@@ -23,43 +19,25 @@ export interface ParticleEmitterOptions {
 }
 
 /** Dado de um `ParticleEmitter`. */
-export interface ParticleEmitterData {
-    /** Capacidade de partículas. */
+export interface ParticleEmitterData extends ParticleSourceData {
+    /** Capacidade de partículas (a do sistema; fixa na criação). */
     maxParticles: number;
-    /** Partículas emitidas por segundo. */
-    rate: number;
-    /** Vida de cada partícula (s). */
-    lifetime: number;
-    /** Forma de emissão. */
-    shape: EmitterShape | undefined;
-    /** Semente do sorteio da emissão na GPU. */
-    seed: number;
 }
 
 /**
- * ParticleEmitter é a base de emissores de partículas. A subclasse concreta é o `ComputeParticleEmitter`: emissão e
- * simulação inteiramente em compute shaders; a lógica própria de emissão entra pelo ponto de extensão `emit` (uma
- * função WGSL, na GPU).
+ * ParticleEmitter é o nome aceito de uma `ParticleSource` com o sistema implícito (spec 047, T006): o emissor cria o
+ * `ParticleSystem` dele (`system`, capacidade `maxParticles`, o anel que substitui a mais velha) na mesma entidade, e
+ * faz nascer nele. O desenho é o do sistema: o material de pontos da entidade.
  */
-export abstract class ParticleEmitter extends Entity<ParticleEmitterData> implements Resource {
-    state: ResourceState = ResourceState.Uninitialized;
+export class ParticleEmitter extends ParticleSource<ParticleEmitterData> {
+    /** O sistema implícito do emissor. */
+    readonly system: ParticleSystem;
 
     constructor(options: ParticleEmitterOptions = {}) {
-        super();
-        this.data = {
-            maxParticles: options.maxParticles ?? 1024,
-            rate: options.rate ?? 100,
-            lifetime: options.lifetime ?? 2.0,
-            shape: options.shape,
-            seed: options.seed ?? 1,
-        };
-    }
-
-    /** Subclasses declaram pool de partículas + buffers auxiliares (life, velocity). */
-    abstract getDescriptors(): readonly GPUDescriptor[];
-
-    /** Sem pipelines próprios — flow consumidor cria. */
-    getPipelineDescriptors(): readonly PipelineDescriptor[] {
-        return [];
+        const system = new ParticleSystem({ capacity: options.maxParticles ?? 1024 });
+        super({ ...options, target: system });
+        this.system = system;
+        this.data = { ...this.data, maxParticles: system.count };
+        this.add(system);
     }
 }

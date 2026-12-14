@@ -1,10 +1,14 @@
-import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { particleLifeSchema } from '../../particles/ParticleLife';
+import { ParticleRingSchema } from '../../particles/EmitterSchemas';
+import { PARTICLE_ALIVE } from '../../particles/shaders';
+import { fieldAccelReady, fieldPointTypes } from './fields';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { timeResource } from '../../scene/resources';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { poolLive } from '../../gpu/compute/shaders';
-import { basis, contactResponse, constants, random } from '../../gpu/shaders/math';
+import { basis, contactResponse, constants, positionBlock, random } from '../../gpu/shaders/math';
 import { neighborResources, nsTableCell } from '../../gpu/shaders/neighborSearch';
 import diffuseCommonSource from '../../gpu/wgsl/diffuse/diffuse_common.wgsl?raw';
 import diffuseSpawnSource from '../../gpu/wgsl/diffuse/diffuse_spawn.wgsl?raw';
@@ -46,14 +50,23 @@ export const diffuseResources = Object.freeze({
     /** Pool das partículas do fluido de origem, lido em floats (passo e deslocamentos nos parâmetros). */
     fluid: stage('fluid', 'read', { wgsl: 'f32', array: true }),
     fluidLive: stage('fluid_live', 'read', u32s),
+    /** A vida das partículas do fluido (`ParticleLife`, 4 palavras por partícula; spec 047, T011). */
+    fluidLife: stage('fluid_life', 'read', u32s),
     neighborList: stage('neighbor_list', 'read', u32s),
     neighborCount: stage('neighbor_count', 'read', u32s),
     cellCount: stage('cell_count', 'read', u32s),
     normals: stage('diffuse_normals', 'read_write', { wgsl: 'vec4f', array: true }),
     counts: stage('diffuse_counts', 'read_write', u32s),
     offsets: stage('diffuse_offsets', 'read', u32s),
+    /** O pool das secundárias (spec 047, T009: o do sistema delas). */
     particles: stage('diffuse', 'read_write', { schema: DiffuseParticleSchema, array: true }),
-    state: stage('diffuse_state', 'read_write', u32s),
+    /** A vida das secundárias (o pool paralelo `ParticleLife`). */
+    life: stage('diffuse_life', 'read_write', {
+        schema: particleLifeSchema(DiffuseParticleSchema),
+        array: true,
+    }),
+    /** Os anéis dos sistemas (`ParticleRing`): a cabeça e as substituídas do das secundárias. */
+    rings: stage('diffuse_rings', 'read_write', { schema: ParticleRingSchema, array: true }),
     vertices: stage('diffuse_vertices', 'read_write', { wgsl: 'f32', array: true }),
 });
 const R = diffuseResources;
@@ -62,7 +75,7 @@ const R = diffuseResources;
 export const diffuseCommon = wgslModule({
     name: 'diffuse_common',
     source: diffuseCommonSource,
-    requires: [random, timeResource, R.params, R.fluid],
+    requires: [random, timeResource, NONE.module, R.params, R.fluid],
     structs: [DiffuseParamsSchema],
 });
 
@@ -79,15 +92,23 @@ export const diffuseSpawn = wgslModule({
         R.params,
         R.fluid,
         R.fluidLive,
+        R.fluidLife,
         R.neighborList,
         R.neighborCount,
         R.normals,
         R.counts,
         R.offsets,
         R.particles,
-        R.state,
+        R.life,
+        R.rings,
+        PARTICLE_ALIVE.module,
     ],
-    structs: [DiffuseParamsSchema, DiffuseParticleSchema],
+    structs: [
+        DiffuseParamsSchema,
+        DiffuseParticleSchema,
+        particleLifeSchema(DiffuseParticleSchema),
+        ParticleRingSchema,
+    ],
 });
 
 /** Um passo: vizinhança do fluido pela grade, classificação e dinâmica de spray, espuma e bolha. */
@@ -104,8 +125,18 @@ export const diffuseUpdate = wgslModule({
         R.cellCount,
         neighborResources.sortedParticlesRead,
         R.particles,
+        R.life,
+        fieldPointTypes,
+        fieldAccelReady,
+        positionBlock,
+        stepClock,
+        PARTICLE_ALIVE.module,
     ],
-    structs: [DiffuseParamsSchema, DiffuseParticleSchema],
+    structs: [
+        DiffuseParamsSchema,
+        DiffuseParticleSchema,
+        particleLifeSchema(DiffuseParticleSchema),
+    ],
 });
 
 /** Colisão com os colliders e vértices da nuvem de pontos do desenho. */
@@ -118,7 +149,13 @@ export const diffuseCollide = wgslModule({
         WORKGROUP_SIZE.module,
         R.params,
         R.particles,
+        R.life,
         R.vertices,
+        PARTICLE_ALIVE.module,
     ],
-    structs: [DiffuseParamsSchema, DiffuseParticleSchema],
+    structs: [
+        DiffuseParamsSchema,
+        DiffuseParticleSchema,
+        particleLifeSchema(DiffuseParticleSchema),
+    ],
 });

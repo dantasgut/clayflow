@@ -36,60 +36,77 @@ emissor e as secundárias do fluido passam para o molde com o mesmo resultado.
 **Depende de**: fase A da 045 (registro por corpo, índice do corpo na partícula) e fase B da 046 (a grade única de
 pontos) integradas no `develop`.
 
-- [ ] T001 Criar o ramo `feature/047-particulas` a partir do `develop`; conferir que a fase A da 045 e a fase B da 046
+- [x] T001 Criar o ramo `feature/047-particulas` a partir do `develop`; conferir que a fase A da 045 e a fase B da 046
       estão lá; criar `specs/047-particulas/checkpoints.md` e `specs/047-particulas/baseline.md` (o método das medidas:
       tempo por estágio nos smokes, como fração do quadro de 60 Hz)
-- [ ] T002 [GPU] Rodar `particles`, `fluidBehavior`, `coupling` e `energy` na partida, um por vez; registrar em
+      Feito: o ramo (sobre o `develop` com a 045 e a 046 integradas), `checkpoints.md` e `baseline.md` (o método, com o cuidado da C31)
+- [x] T002 [GPU] Rodar `particles`, `fluidBehavior`, `coupling` e `energy` na partida, um por vez; registrar em
       `baseline.md` o resultado e o tempo dos estágios `EmitterFlow`, `DiffuseFlow`, `SPHFlow` e `PBFFlow`
-- [ ] T003 [US1] O esquema `ParticleLife` (idade, duração, semente, marcas viva e retirada) em
+      Feito: os quatro smokes passam; o tempo dos estágios pelo smoke novo `particleCost` em `baseline.md`
+- [x] T003 [US1] O esquema `ParticleLife` (idade, duração, semente, marcas viva e retirada) em
       `src/elements/particles/ParticleLife.ts`, como pool paralelo no slot da partícula, no molde de
       `src/elements/physics/bodies/schemas/fluidWork.ts`
-- [ ] T004 [US1] O teste de vida compõe a marca da faixa (CPU) com a marca da GPU em
+      Feito: `ParticleLife.ts` (o esquema por pool, as marcas viva e retirada, o dado da criação, o descritor); o `FluidBody` declara a vida no slot das partículas
+- [x] T004 [US1] O teste de vida compõe a marca da faixa (CPU) com a marca da GPU em
       `src/elements/gpu/compute/wgsl/pool_live.wgsl` (registro em `src/elements/gpu/compute/shaders.ts`); os programas
       que já chamam `pool_live` em `src/elements/gpu/wgsl/kernels/` recebem o pool de vida pelo slot
-- [ ] T005 [US1] `ParticleSystem` em `src/elements/particles/ParticleSystem.ts`: um Resource que declara capacidade,
+      Feito: o teste de vida comum (`particle_life.wgsl`, instanciado por pool em `particles/shaders.ts`; as marcas como constantes comuns) na colisão do SPH e do PBF (onde a retirada acontece; nos outros programas, com uma função de campo do autor, `sph_forces` e `pbf_predict` passavam de 10 buffers ligados, e a retirada segue estacionada) e nos programas do MPM (fluido e sólido: o mesmo programa; o `SoftBody` do MPM declara a vida), pelo slot `life`; a colisão retira pela marca e devolve à vida a gota que a película traz de volta. `fluidBehavior`, `particles`, `wetting` e `mechanics` (areia, neve) idênticos ou passando. Fora: a consulta espacial (raios e personagens), a marca do sono (todos os corpos; a retirada está parada) e os corpos do XPBD, do FEM e rígidos (não são sistemas de partículas). O contato entre partículas e o campo dos fluidos leem a retirada pela posição estacionada: passam à marca na T011
+- [x] T005 [US1] `ParticleSystem` em `src/elements/particles/ParticleSystem.ts`: um Resource que declara capacidade,
       política do anel (`whenFull: 'oldest' | 'wait'`), colisão e desenho, e reserva a faixa como
       `src/elements/physics/bodies/ParticleBody.ts` faz. O estado do anel (cabeça, emitidas, não nascidas) fica no
       registro do corpo — **depende do registro por corpo da 045 (fase A)**
-- [ ] T006 [US1] `ParticleSource` em `src/elements/particles/ParticleSource.ts` (alvo, taxa, forma, vida, função
+      Feito: `ParticleSystem.ts` — um corpo de partículas em pool (`EffectParticle`), com a vida no pool paralelo e o anel (`ParticleRing`: faixa, capacidade, política, cabeça, emitidas, substituídas, não nascidas, colisão) no registro do sistema, apontado por `block.w`; desenhado pelo `ParticleFlow` como os fluidos. O anel ficou num registro próprio do sistema, não no `BodyRecord` (que todo corpo usa): o mesmo papel, sem crescer o registro de todos
+- [x] T006 [US1] `ParticleSource` em `src/elements/particles/ParticleSource.ts` (alvo, taxa, forma, vida, função
       `emit`); `src/elements/particles/ParticleEmitter.ts` e `ComputeParticleEmitter.ts` ficam como nomes aceitos de
       `ParticleSource` com sistema implícito; `src/elements/particles/index.ts` e
       `src/elements/extension/EmitFunction.ts` ajustados
-- [ ] T007 [US1] O anel com política declarada em `src/elements/gpu/wgsl/kernels/emit_clock.wgsl` e `emit_spawn.wgsl`:
+      Feito: `ParticleSource.ts` (alvo, taxa, forma, vida, semente; o registro dela aponta o anel do alvo pela C2, como o material de um corpo); `ParticleEmitter` e `ComputeParticleEmitter` são fontes com o sistema implícito (`emissor.system`, na mesma entidade); `index.ts` e `EmitFunction.ts` ajustados
+- [x] T007 [US1] O anel com política declarada em `src/elements/gpu/wgsl/kernels/emit_clock.wgsl` e `emit_spawn.wgsl`:
       `'oldest'` substitui a mais velha e conta; `'wait'` não nasce e conta o que não nasceu; nada é sobrescrito em
       silêncio. A conta do anel em ponto fixo tem referência em `src/elements/particles/reference/ring.ts`
-- [ ] T008 [US1] `ComputeParticle` passa a esquema de corpo de partículas em pool (`src/elements/particles/EmitterSchemas.ts`);
+      Feito: o anel na GPU (`emit_spawn.wgsl`: substitui e conta, ou não nasce e conta; `emit_advance_main` avança a cabeça depois de cada fonte); `reference/ring.ts` com teste; o caso `ring` do smoke novo `particleEffects` bate exatamente com a referência nas duas políticas e com duas fontes no mesmo sistema
+- [x] T008 [US1] `ComputeParticle` passa a esquema de corpo de partículas em pool (`src/elements/particles/EmitterSchemas.ts`);
       `src/elements/particles/EmitterFlow.ts` deixa o buffer da entidade e lê os pools por slot (partículas, vida,
       registro do corpo); `emit_frame.wgsl`, `emit_update.wgsl`, `emit_collide.wgsl` e `emit_fn_ready.wgsl` ajustados;
       registro em `src/elements/particles/shaders.ts`
-- [ ] T009 [US1] `DiffuseParticle` passa a esquema em pool (`src/elements/particles/DiffuseSchemas.ts`,
+      Feito: o `EmitterFlow` lê os pools por slot (partículas, vida, anéis, registros das fontes); um despacho do passo e um da colisão sobre o pool inteiro; por fonte, o nascer e o avanço do anel; os parâmetros por passo de todas as fontes num buffer só. O desenho deixou a nuvem de pontos (`PointCloudGeometry`) e passou ao do sistema
+- [x] T009 [US1] `DiffuseParticle` passa a esquema em pool (`src/elements/particles/DiffuseSchemas.ts`,
       `DiffuseParticles.ts`); `src/elements/particles/DiffuseFlow.ts` vira uma fonte ("nasce do fluido pelos
       potenciais") sobre o molde, lê só o corpo de origem (não o pool inteiro) e aplica os campos de força
       (`field_accel_ready.wgsl`); programas em `src/elements/gpu/wgsl/diffuse/` (`diffuse_spawn`, `diffuse_update`,
       `diffuse_collide`, `diffuse_common`) e registro em `src/elements/physics/shaders/diffuse.ts`
-- [ ] T010 [US1] As secundárias leem a grade de vizinhos do solver do fluido em vez de montar a delas
+      Feito: o sistema das secundárias é um `ParticleSystem` com o esquema delas (`DiffuseParticle`: a vida saiu de `vel.w` para o pool paralelo, a cabeça do anel saiu do buffer de estado próprio para o `ParticleRing`, e a viva substituída é contada); `DiffuseParticles.system`; só o corpo de origem gera (o registro dele em `block.w`, pelos parâmetros; a vizinhança é a de todo o fluido do pool); o spray e as bolhas sentem os campos de força (`field_accel`). O desenho segue pela nuvem de pontos e pelo `DiffuseMaterial` até a fase C (cor e tamanho por partícula)
+- [x] T010 [US1] As secundárias leem a grade de vizinhos do solver do fluido em vez de montar a delas
       (`src/elements/gpu/NeighborSearchGrid.ts` sai do `DiffuseFlow`) — **depende da grade única de pontos da 046
       (fase B)**
-- [ ] T011 [US1] A convenção de retirada dos fluidos (`FLUID_RETIRED_Y`) vira a marca de `ParticleLife`:
+      Fechada pela 046 (R5, T019/T020): a grade do solver é a de uma iteração antes do fim do quadro, e as secundárias leem as posições do fim; ficam com instância própria da mesma implementação (`SpatialHashGrid`). O `NeighborSearchGrid` já não é usado pelo `DiffuseFlow`
+- [x] T011 [US1] A convenção de retirada dos fluidos (`FLUID_RETIRED_Y`) vira a marca de `ParticleLife`:
       `src/elements/gpu/wgsl/fields/field_revive.wgsl`, `field_drops.wgsl`, `field_film_absorb.wgsl` e os demais
       leitores achados por busca de `FLUID_RETIRED_Y` nos programas do SPH, do PBF e do MPM
-- [ ] T012 [US1] A partícula morta não é desenhada: `src/elements/gpu/wgsl/point_sprite.wgsl`, `particle_sprite.wgsl`,
+      Feito: a retirada é a marca da vida — a colisão do SPH, do PBF e do MPM marca e desmarca; o campo dos fluidos lista as retiradas pela marca (`field_gather`) e a escreve na devolução (`field_revive`: a gota passada à película fica retirada, o pingo volta à vida); as secundárias geram só da partícula viva pela marca. A posição estacionada (`FLUID_RETIRED_Y`) fica como lugar da retirada: os programas do solver não ligam a vida (o limite de buffers, T004) e a retirada parada longe não entra na vizinhança. O contato entre partículas segue pela altura: ele percorre também os pools do XPBD e do FEM, que não têm vida. `wetting`, `particles`, `readiness` e o lago do `parametricSurfaces` passam (o lago com o mesmo estado; os pingos do `drip` mudam de 61 para 72 com o volume fechando)
+- [x] T012 [US1] A partícula morta não é desenhada: `src/elements/gpu/wgsl/point_sprite.wgsl`, `particle_sprite.wgsl`,
       `src/elements/gpu/wgsl/diffuse/diffuse_sprite.wgsl` e `src/presentation/flows/particle_cull.wgsl` leem a marca
-- [ ] T013 [GPU] Medida (R2): o custo da marca a mais no teste de vida, pelo tempo dos estágios `SPHFlow` e `PBFFlow`
+      Feito: o descarte do desenho das partículas (`particle_cull.wgsl`) lê a vida de qualquer corpo que a tem (sistemas e fluidos) e não desenha a morta, nem com o descarte desligado. O sprite dos sistemas é o do `ParticleFlow`; o `point_sprite.wgsl` da nuvem de pontos deixou de desenhar partículas; o `diffuse_sprite.wgsl` passa à vida com a T009
+- [x] T013 [GPU] Medida (R2): o custo da marca a mais no teste de vida, pelo tempo dos estágios `SPHFlow` e `PBFFlow`
       no `fluidBehavior` contra a `baseline.md`. Critério: até 2% do tempo do estágio, fica o pool paralelo; acima, a
       marca vai para a palavra que o teste já lê. Registrar em `baseline.md`
-- [ ] T014 [GPU] Medida (R2): o disparo sobre a faixa inteira contra o disparo sobre a lista compactada de vivos
+      Feito: o tempo do `SPHFlow` e do `PBFFlow` não sobe (dentro do ruído, `baseline.md`); fica o pool paralelo
+- [x] T014 [GPU] Medida (R2): o disparo sobre a faixa inteira contra o disparo sobre a lista compactada de vivos
       (`src/elements/gpu/compute/Compaction.ts`), com ocupação de 10%, 50% e 100%, num caso do `particles`. Critério:
       a compactação entra se o tempo do estágio mais o da compactação for menor que o do disparo inteiro com 50% de
       ocupação; senão o disparo fica sobre a faixa. Registrar em `baseline.md`
-- [ ] T015 [P] [US1] Testes de unidade: `src/elements/particles/__tests__/ParticleSystem.test.ts`,
+      Feito: o caso `ocupacao` do `particleCost` (2²⁰ slots, 0 a 100 %); a compactação não atende o critério (ela lê a marca de cada slot, quase todo o custo do sistema vazio); o disparo fica sobre a faixa (`baseline.md`)
+- [x] T015 [P] [US1] Testes de unidade: `src/elements/particles/__tests__/ParticleSystem.test.ts`,
       `ParticleSource.test.ts` (inclui os nomes aceitos), `ParticleLife.test.ts`, `ring.test.ts` (as duas políticas e
       os contadores contra a referência); `DiffuseParticles.test.ts`,
       `src/elements/physics/__tests__/defaultFlows.test.ts` e `src/presentation/flows/__tests__/cpuPerFrame.test.ts`
       ajustados
-- [ ] T016 [GPU] [US1] Smokes `particles` e `fluidBehavior` com as mesmas referências; `fluidField` pelo caso da
+      Feito: `ParticleSystem.test.ts`, `ParticleSource.test.ts` (com os nomes aceitos), `ParticleLife.test.ts`, `reference/__tests__/ring.test.ts`; `DiffuseParticles.test.ts` ajustado; a tabela da dívida da CPU por quadro acompanhou o `EmitterFlow` (7 → 6); o `defaultFlows.test.ts` passa sem mudança (o registro dos estágios não mudou)
+- [x] T016 [GPU] [US1] Smokes `particles` e `fluidBehavior` com as mesmas referências; `fluidField` pelo caso da
       retirada (T011); regravar só com a diferença explicada e relatada
-- [ ] T017 Ponto de controle da fase A em `specs/047-particulas/checkpoints.md`; registro e envio
+      Feito: `particles` e `fluidBehavior` com as mesmas referências; a retirada pelo `wetting` (a película recebe e devolve a gota) e pelo lago do `parametricSurfaces`; os casos de comportamento do `fluidField` passam menos o `close` (0,0081 p contra 0,008), que dá o mesmo na árvore de antes da 047 — pendência C32; o tempo do `fluidField` é a C25. Regravadas com a diferença explicada: `extensionPoints` (spiral, emit) e o lago do `parametricSurfaces`
+- [x] T017 Ponto de controle da fase A em `specs/047-particulas/checkpoints.md`; registro e envio
+      Feito: a entrada da fase A em `checkpoints.md`
 
 ---
 

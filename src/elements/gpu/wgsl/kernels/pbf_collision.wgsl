@@ -12,6 +12,8 @@ fn pbf_collision_main(
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;
+    // A colisão olha a faixa do corpo, não a marca: ela acompanha a retirada pela posição (o campo dos fluidos ainda
+    // devolve a gota retirada pela posição; spec 047, T011) — retira a estacionada e devolve à vida a que voltou.
     if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
 
     // A massa e a restituição do material do corpo da partícula (spec 045), que a predição deixou em `curl.xy`.
@@ -26,6 +28,7 @@ fn pbf_collision_main(
     // Usa bound_min como piso e assume domínio simétrico em y (apenas piso)
     // A retirada segue retirada (também com as paredes: a gota que virou película, T066d).
     if (fluid_retired(pos)) {
+        particle_retire(i);
         particles[i].pos = vec4f(pos.x, FLUID_RETIRED_Y, pos.z, particles[i].pos.w);
         particles[i].posOld = vec4f(pos.x, FLUID_RETIRED_Y, pos.z, particles[i].posOld.w);
         particles[i].vel = vec4f(0.0);
@@ -34,6 +37,7 @@ fn pbf_collision_main(
     if (pbf_params.open_bounds != 0u) {
         // Domínio aberto (spec 010): quem sai da caixa é retirado.
         if (fluid_outside(pos, bound_min, pbf_params.bound_max)) {
+            particle_retire(i);
             particles[i].pos = vec4f(pos.x, FLUID_RETIRED_Y, pos.z, particles[i].pos.w);
             // A velocidade sai de (pos − posOld)/dt: a posição anterior vai junto, parada.
             particles[i].posOld = vec4f(pos.x, FLUID_RETIRED_Y, pos.z, particles[i].posOld.w);
@@ -44,6 +48,8 @@ fn pbf_collision_main(
         // O chão e as quatro paredes do domínio (C30 da 045).
         fluid_walls_clamp(&pos, &vel, bound_min, pbf_params.bound_max, restitution);
     }
+
+    if (particle_retired(i)) { particle_revive(i); }
 
     // ── Colliders (pools tipados; pose pelo corpo dono) ──────────────────────
     // Partícula como esfera de raio s/2 (ocupa o próprio espaçamento). Colisão contínua desde o início do passo

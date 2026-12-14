@@ -3,7 +3,24 @@ export type { ParticleEmitterOptions } from './ParticleEmitter';
 export { ComputeParticleEmitter } from './ComputeParticleEmitter';
 export * from './shapes/index';
 export { EmitterFlow, type EmitterSlots } from './EmitterFlow';
-export { EmitterParamsSchema } from './EmitterSchemas';
+export {
+    EmitterParamsSchema,
+    EffectParticleSchema,
+    EffectStepSchema,
+    ParticleRingSchema,
+    ParticleSourceRecordSchema,
+    PARTICLE_RING_POLICY,
+    PARTICLE_RING_FLAG,
+} from './EmitterSchemas';
+export { ParticleSystem } from './ParticleSystem';
+export type {
+    ParticleSystemOptions,
+    ParticleSystemData,
+    ParticleRingPolicy,
+} from './ParticleSystem';
+export { ParticleSource } from './ParticleSource';
+export type { ParticleSourceOptions, ParticleSourceData } from './ParticleSource';
+export { PARTICLE_LIFE_FLAG, particleLifeSchema } from './ParticleLife';
 export { DiffuseParticles } from './DiffuseParticles';
 export type {
     DiffuseParticlesOptions,

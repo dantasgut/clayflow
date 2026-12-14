@@ -1,0 +1,97 @@
+import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
+import type { StructSchema } from '../../scene/descriptors/StructSchema';
+import {
+    ParticleBody,
+    type ParticleBodyData,
+    type ParticleFields,
+} from '../physics/bodies/ParticleBody';
+import {
+    EffectParticleSchema,
+    PARTICLE_RING_FLAG,
+    PARTICLE_RING_POLICY,
+    ParticleRingSchema,
+} from './EmitterSchemas';
+import { particleLifeDescriptor } from './ParticleLife';
+
+/** O que o anel cheio faz (spec 047, R2): substitui a mais velha, ou a nova não nasce. Os dois contam. */
+export type ParticleRingPolicy = keyof typeof PARTICLE_RING_POLICY;
+
+/** Opções de um `ParticleSystem`. */
+export interface ParticleSystemOptions {
+    /** As partículas que o sistema guarda (a faixa dele no pool). */
+    readonly capacity: number;
+    /** O anel cheio: `'oldest'` substitui a mais velha (padrão), `'wait'` não faz nascer. */
+    readonly whenFull?: ParticleRingPolicy;
+    /** As partículas colidem com os colliders da cena (padrão `true`). */
+    readonly collision?: boolean;
+}
+
+/** Dado de um `ParticleSystem`: as partículas (zeradas: o sistema nasce vazio) e o anel. */
+export interface ParticleSystemData extends ParticleBodyData {
+    ring: ParticleFields;
+}
+
+/**
+ * Um sistema de partículas de efeito (spec 047, T005): partículas sem interação entre si — nascem pelas fontes
+ * (`ParticleSource`), envelhecem, sentem a gravidade e os campos, colidem e morrem, inteiras na GPU (o `EmitterFlow`).
+ * É um corpo de partículas em pool como os fluidos: reserva a faixa de `capacity` slots no pool das partículas de efeito
+ * (`EffectParticle`), com a vida no pool paralelo (`ParticleLife`) e o anel (`ParticleRing`) no registro do sistema; o
+ * registro vai em `block.w` de cada partícula. Desenho: o material de pontos na mesma entidade (`PointSpriteMaterial`),
+ * como os fluidos — a partícula morta não é desenhada.
+ *
+ * O anel cheio nunca sobrescreve em silêncio: `'oldest'` substitui a mais velha e conta (`replaced`), `'wait'` não faz
+ * nascer e conta (`unborn`); leia com `resources.read(sistema, 'ring')`.
+ */
+export class ParticleSystem extends ParticleBody<ParticleSystemData> {
+    readonly policy: ParticleRingPolicy;
+    readonly collision: boolean;
+
+    /**
+     * `schema`: o esquema das partículas (o pool); padrão, as partículas de efeito. Um estágio com dinâmica própria usa o
+     * dele (as secundárias dos fluidos: `DiffuseParticle`).
+     */
+    constructor(options: ParticleSystemOptions, schema: StructSchema = EffectParticleSchema) {
+        super('ParticleSystem', schema, options.capacity);
+        const policy = options.whenFull ?? 'oldest';
+        if (!(policy in PARTICLE_RING_POLICY))
+            throw new RangeError(`ParticleSystem: whenFull '${policy}' desconhecido.`);
+        this.policy = policy;
+        this.collision = options.collision ?? true;
+        const { body } = this.bodyData({});
+        this.data = {
+            body,
+            ring: {
+                first: [0],
+                capacity: [this.count],
+                policy: [PARTICLE_RING_POLICY[policy]],
+                head: [0],
+                emitted: [0],
+                replaced: [0],
+                unborn: [0],
+                flags: [this.collision ? PARTICLE_RING_FLAG.collides : 0],
+            },
+        };
+    }
+
+    /**
+     * As partículas (zeradas; `block.w` aponta o anel), a vida (zerada: todas mortas) e o anel, no mesmo slot dos três
+     * pools.
+     */
+    override getDescriptors(): readonly GPUDescriptor[] {
+        return [
+            this.particleSchema.fields.has('block')
+                ? { ...this.bodyDescriptor(), slotRefs: { 'block.w': 'self:ring' } }
+                : this.bodyDescriptor(),
+            particleLifeDescriptor(this.particleSchema, this.count, 'never'),
+            {
+                id: 'ring',
+                role: 'storage-rw',
+                schema: ParticleRingSchema,
+                storage: 'pool',
+                upload: 'initial',
+                count: 1,
+                slotRefs: { first: 'self:body' },
+            },
+        ];
+    }
+}

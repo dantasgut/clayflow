@@ -2,19 +2,21 @@ import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
 
 /**
- * Parâmetros de um passo de um emissor (spec 009; uma região por passo, offset dinâmico): o anel (início, criadas no
- * passo, índice global, capacidade), o tempo e o passo, a semente, o slot do registro da função, a gravidade, a vida e
- * a forma pronta (tipo e vetores).
+ * Parâmetros de um passo de uma fonte (spec 009; spec 047: uma região por passo, offset dinâmico): a taxa por passo em
+ * ponto fixo e a base da fonte (o total emitido e a fração acumulada no passo global `base_step`; `emit_clock.wgsl`), a
+ * capacidade do sistema alvo, o registro da fonte (o anel do sistema), a semente, o registro da função, a vida, a forma
+ * pronta e a matriz de mundo da entidade. A cabeça do anel fica na GPU (`ParticleRing`).
  */
 export const EmitterParamsSchema = new StructSchema(
     'EmitterParams',
     {
-        /** O slot do anel no passo global `base_step` (a base do emissor, escrita por evento; `emit_clock.wgsl`). */
-        base_head: FieldType.u32,
+        /** O slot do registro da fonte (`ParticleSourceRecord`): o anel do sistema alvo. */
+        source_slot: FieldType.u32,
         /** A parte inteira da taxa por passo (`rate × stepDt`). */
         rate_whole: FieldType.u32,
         /** O total emitido até a base. */
         base_emitted: FieldType.u32,
+        /** A capacidade do sistema alvo. */
         capacity: FieldType.u32,
         /** O passo do quadro desta região: o tempo e a contagem das partículas saem dele e do relógio da cena. */
         step: FieldType.u32,
@@ -22,7 +24,6 @@ export const EmitterParamsSchema = new StructSchema(
         rate_fraction: FieldType.u32,
         seed: FieldType.u32,
         record_slot: FieldType.u32,
-        gravity: FieldType.vec3f,
         lifetime: FieldType.f32,
         shape_kind: FieldType.u32,
         /** O passo global da base (`time.stepCount` quando ela foi escrita). */
@@ -30,8 +31,8 @@ export const EmitterParamsSchema = new StructSchema(
         /** A fração acumulada da taxa na base, em 2⁻³². */
         base_acc: FieldType.u32,
         /**
-         * O slot da matriz de mundo da entidade do emissor (pool `WorldTransform`, spec 044); `NONE` sem `Transform`. As
-         * partículas nascem por ela e a nuvem de pontos é desenhada por ela.
+         * O slot da matriz de mundo da entidade da fonte (pool `WorldTransform`, spec 044); `NONE` sem `Transform`. As
+         * partículas nascem por ela.
          */
         transform_slot: FieldType.u32,
         shape_a: FieldType.vec4f,
@@ -40,3 +41,62 @@ export const EmitterParamsSchema = new StructSchema(
     },
     { addressSpace: 'uniform' },
 );
+
+/**
+ * Parâmetros de um passo das partículas de efeito (spec 047, T008; uma região por passo): o passo do quadro, as
+ * partículas do pool (o despacho percorre o pool inteiro) e a gravidade.
+ */
+export const EffectStepSchema = new StructSchema(
+    'EffectStep',
+    {
+        step: FieldType.u32,
+        count: FieldType.u32,
+        gravity: FieldType.vec3f,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/**
+ * A partícula de efeito (spec 047, T008): um corpo de partículas em pool, sem interação entre si (o `ParticleSystem`). A
+ * posição é local ao bloco (`block.xyz`, spec 044); `block.w` é o registro do sistema (`BodyRecord`, como nos corpos
+ * de partículas). A vida fica no pool paralelo `ParticleLife` (o mesmo slot).
+ */
+export const EffectParticleSchema = new StructSchema('EffectParticle', {
+    pos: FieldType.vec4f,
+    vel: FieldType.vec4f,
+    /** A cor da partícula (a que a fonte deu). */
+    color: FieldType.vec4f,
+    block: FieldType.vec4i,
+});
+
+/** A política do anel cheio (`ParticleRing.policy`; spec 047, R2): substitui a mais velha, ou não nasce. */
+export const PARTICLE_RING_POLICY = Object.freeze({ oldest: 0, wait: 1 } as const);
+
+/**
+ * O anel de um sistema de partículas (spec 047, T005, T007): a faixa do sistema no pool e a cabeça, que a GPU avança a
+ * cada nascimento (o estado entre quadros fica na GPU). Nada é sobrescrito em silêncio: `replaced` conta as vivas que a
+ * política `'oldest'` substituiu e `unborn` as que a política `'wait'` não fez nascer.
+ */
+export const ParticleRingSchema = new StructSchema('ParticleRing', {
+    /** O primeiro slot do sistema no pool das partículas (resolvido pela C2). */
+    first: FieldType.u32,
+    capacity: FieldType.u32,
+    /** `PARTICLE_RING_POLICY`. */
+    policy: FieldType.u32,
+    /** O próximo slot do anel (local à faixa). */
+    head: FieldType.u32,
+    /** O total de nascimentos pedidos (mod 2³²). */
+    emitted: FieldType.u32,
+    replaced: FieldType.atomicU32,
+    unborn: FieldType.atomicU32,
+    /** `PARTICLE_RING_FLAG`. */
+    flags: FieldType.u32,
+});
+
+/** As marcas do sistema (`ParticleRing.flags`): as partículas colidem com os colliders da cena. */
+export const PARTICLE_RING_FLAG = Object.freeze({ collides: 1 } as const);
+
+/** O registro de uma fonte (spec 047, T006): o anel do sistema em que ela faz nascer (o slot resolvido pela C2). */
+export const ParticleSourceRecordSchema = new StructSchema('ParticleSourceRecord', {
+    ring: FieldType.u32,
+});
