@@ -419,9 +419,12 @@ limiar; o tecido que dobra com resistência.
       (`DistanceConstraint.ts`, a flexão da T071); a torção por haste de Cosserat em
       `src/elements/physics/constraints/TorsionConstraint.ts` e `src/elements/gpu/wgsl/kernels/torsion_solve.wgsl`
       Feito: a haste de Cosserat pelo solver direto (Deul et al. 2018; decisão do usuário, 2026-12-14, "Solver direto"): o Gauss-Seidel por restrição precisava de ~64 subpassos numa haste de 16 pontos (37 cm de flecha contra 2,3 cm com 8); a eliminação por blocos 6 × 6 resolve a cadeia exata numa invocação por haste (`torsion_solve.wgsl`, `RodSegment`, `RodScratch`). Estiramento e cisalhamento por segmento, flexão e torção por junta, a inércia de cilindro no referencial do segmento; dois pontos presos engastam. A distância das arestas saiu da `Rod` (o estiramento é da haste)
-- [ ] T073 [US4] O volume por tetraedro no XPBD: `src/elements/physics/constraints/VolumeConstraint.ts` (pool de 4
+- [x] T073 [US4] O volume por tetraedro no XPBD: `src/elements/physics/constraints/VolumeConstraint.ts` (pool de 4
       partículas) e `src/elements/gpu/wgsl/kernels/volume_solve.wgsl`; `SoftBody` com tetraedros e `solver: 'XPBD'`
       deixa de ser erro (`SoftBody.ts`)
+      Feito: `VolumeConstraint` (C = V − V₀ com sinal, complacência V₀/K) resolvido pelo grupo do corpo depois das arestas
+      e das dobradiças (as cores dos tetraedros do FEM, até 63); `SoftBody` com tetraedros e `solver: 'XPBD'` tira as
+      arestas dos tetraedros e um volume por tetraedro; no `bodyTypes`, o cubo assenta a 14,9 cm no XPBD e 14,8 no FEM
 - [ ] T074 [US4] A coloração das restrições pelo `GraphColorer` da GPU (`src/elements/gpu/compute/GraphColorer.ts`)
       no lugar de `edgeColors` e `elementColors` da CPU em `SoftBody.ts` (teto de 15 cores); as rodadas da coloração
       com orçamento total; a ordenação por cor na GPU; ajustar `softBodyColors.test.ts` e `softBodyElements.test.ts`.

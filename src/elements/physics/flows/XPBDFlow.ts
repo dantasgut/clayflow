@@ -41,6 +41,7 @@ import { GravityField } from '../forcefields/GravityField';
 import { SimParamsSchema } from '../schemas/simParams';
 import { xpbdDistanceSolve, xpbdRodSolve } from '../shaders/xpbd';
 import { RodScratchSchema, RodSegmentSchema } from '../constraints/TorsionConstraint';
+import { VolumeConstraintSchema } from '../constraints/VolumeConstraint';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
@@ -233,6 +234,8 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
                         resources.ensurePool(BendingConstraintSchema);
                         // As hastes de Cosserat (T072): os segmentos e o rascunho do solver direto.
                         resources.ensurePool(RodSegmentSchema);
+                        // Os volumes dos tetraedros (T073).
+                        resources.ensurePool(VolumeConstraintSchema);
                         resources.ensurePool(RodScratchSchema, true);
                         constraints.run(e, c);
                         this.selfContact.grid.watchOverflow(c);

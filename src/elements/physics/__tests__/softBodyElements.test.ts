@@ -127,14 +127,17 @@ describe('tetraedros do SoftBody FEM (P1)', () => {
         });
         const plain = new SoftBody({ algorithm: 'FEM', position: UNIT, mass: 1 });
         expect(plain.getDescriptors().some((d) => d.id === 'elements')).toBe(false);
+        // No XPBD os tetraedros são volumes (spec 045, T073), não elementos do FEM; no MPM, erro.
+        const xpbd = new SoftBody({
+            algorithm: 'XPBD',
+            position: UNIT,
+            mass: 1,
+            tetrahedra: [0, 1, 2, 3],
+        });
+        expect(xpbd.getDescriptors().some((d) => d.id === 'elements')).toBe(false);
+        expect(xpbd.volumeCount).toBe(1);
         expect(
-            () =>
-                new SoftBody({
-                    algorithm: 'XPBD',
-                    position: UNIT,
-                    mass: 1,
-                    tetrahedra: [0, 1, 2, 3],
-                }),
-        ).toThrow(/são do FEM/);
+            () => new SoftBody({ algorithm: 'MPM', position: UNIT, tetrahedra: [0, 1, 2, 3] }),
+        ).toThrow(/são do FEM e do XPBD/);
     });
 });

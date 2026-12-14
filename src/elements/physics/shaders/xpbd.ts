@@ -9,6 +9,8 @@ import { stepClock } from '../../gpu/shaders/stepClock';
 import bendingSolveSource from '../../gpu/wgsl/kernels/bending_solve.wgsl?raw';
 import distanceSolveSource from '../../gpu/wgsl/kernels/distance_solve.wgsl?raw';
 import torsionSolveSource from '../../gpu/wgsl/kernels/torsion_solve.wgsl?raw';
+import volumeSolveSource from '../../gpu/wgsl/kernels/volume_solve.wgsl?raw';
+import { VolumeConstraintSchema } from '../../physics/constraints/VolumeConstraint';
 import { BendingConstraintSchema } from '../../physics/constraints/BendingConstraint';
 import { DistanceConstraint } from '../../physics/constraints/DistanceConstraint';
 import { RodScratchSchema, RodSegmentSchema } from '../../physics/constraints/TorsionConstraint';
@@ -74,6 +76,14 @@ export const xpbdResources = Object.freeze({
         frequency: 'stage',
         provider: { pool: BendingConstraintSchema.name },
     }),
+    /** Os volumes dos tetraedros (spec 045, T073): o pool da cena, garantido pelo `XPBDFlow`. */
+    volumes: wgslResource({
+        name: 'volumes',
+        binding: { storage: 'read_write' },
+        type: { schema: VolumeConstraintSchema, array: true },
+        frequency: 'stage',
+        provider: { pool: VolumeConstraintSchema.name },
+    }),
     /** Os segmentos das hastes de Cosserat (spec 045, T072): o pool da cena, garantido pelo `XPBDFlow`. */
     segments: wgslResource({
         name: 'rod_segments',
@@ -110,6 +120,14 @@ const xpbdBendingSolve = wgslModule({
     structs: [BendingConstraintSchema],
 });
 
+/** O volume dos tetraedros no XPBD (spec 045, T073): resolvido pelo grupo de trabalho do corpo. */
+const xpbdVolumeSolve = wgslModule({
+    name: 'xpbd_volume_solve',
+    source: volumeSolveSource,
+    requires: [poolLive, xpbd, R.particles, R.live, R.volumes],
+    structs: [VolumeConstraintSchema],
+});
+
 /**
  * Restrições de distância por cor (spec 034 T061b): um grupo de trabalho por corpo, as cores em sequência com barreira
  * (Gauss-Seidel por cor, em paralelo dentro da cor); as avulsas por uma invocação.
@@ -122,6 +140,7 @@ export const xpbdDistanceSolve = wgslModule({
         poolLive,
         xpbd,
         xpbdBendingSolve,
+        xpbdVolumeSolve,
         stepClock,
         WORKGROUP_SIZE.module,
         R.params,

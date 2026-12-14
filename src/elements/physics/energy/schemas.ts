@@ -90,6 +90,10 @@ export const SoftBodyRangeSchema = new StructSchema('SoftBodyRange', {
     first_segment: FieldType.u32,
     segment_count: FieldType.u32,
     first_scratch: FieldType.u32,
+    /** Os volumes dos tetraedros no pool `VolumeConstraint` (spec 045, T073; só XPBD): o começo, quantos e as cores. */
+    first_volume: FieldType.u32,
+    volume_count: FieldType.u32,
+    volume_colors: FieldType.u32,
 });
 
 /** Um bloco de um corpo mole (enviado na inserção): o slot da faixa do corpo (`slotRefs` `self:range`) e o índice. */

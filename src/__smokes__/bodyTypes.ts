@@ -6,7 +6,7 @@
 //     simulam 2 s e são desenhados: o tecido cede no meio, a corda pende, a gelatina e a caixa pousam no chão, a areia e
 //     a água descem e a água se espalha, o elo da ponta do braço cai e balança; cada tipo aparece na imagem na cor dele;
 //     nenhum valor não finito.
-//   - solver-trocado (FR-002): o mesmo cubo elástico, com o mesmo material, no FEM, no XPBD (as arestas dos tetraedros)
+//   - solver-trocado (FR-002): o mesmo cubo elástico, com o mesmo material, no FEM, no XPBD (as arestas e os volumes dos tetraedros)
 //     e no MPM (o mesmo volume em pontos): assentado, o centro de massa a menos de 5 cm (25 % do lado) do do FEM; a
 //     mesma água no PBF, no SPH e no MPM: assentada, o centro de massa a menos de 25 % do que o volume dela dá na área
 //     útil do tanque (a folga junto aos sólidos fixos é a de cada solver: nenhuma no PBF e no SPH, meia célula no MPM).
@@ -35,7 +35,6 @@ import {
     add,
     cubeMesh,
     stage,
-    tetraEdges,
     TYPE_COLORS,
     typeScene,
     type TypeName,
@@ -261,7 +260,6 @@ async function settled(
 async function caseSolverSwap(): Promise<void> {
     // O cubo elástico de 20 cm, solto de 10 cm.
     const jelly = cubeMesh(4, 0.05, [-0.1, 0.1, -0.1]);
-    const edges = tetraEdges(jelly.tetrahedra);
     const elastic: Record<string, number> = {};
     for (const solver of ['FEM', 'XPBD', 'MPM'] as const) {
         const r = await settled((app, physics) => {
@@ -269,29 +267,21 @@ async function caseSolverSwap(): Promise<void> {
             // do XPBD, o módulo do domínio no MPM) e não seria o mesmo corpo.
             const material = new MechanicalMaterial({ density: 1000, youngModulus: 1e5 });
             app.world.insert(material);
-            const nodeMass = (1000 * 0.2 ** 3) / (jelly.position.length / 3);
+            // No FEM e no XPBD os mesmos tetraedros (no XPBD, as arestas deles e um volume por tetraedro).
             const body =
-                solver === 'FEM'
+                solver === 'FEM' || solver === 'XPBD'
                     ? new SoftBody({ solver, ...jelly, material })
-                    : solver === 'XPBD'
-                      ? new SoftBody({
-                            solver,
-                            position: jelly.position,
-                            mass: nodeMass,
-                            edges,
-                            material,
-                        })
-                      : // No MPM, o mesmo volume em pontos materiais no espaçamento do domínio.
-                        new SoftBody({
-                            solver,
-                            position: fillPositions({
-                                shape: {
-                                    box: { center: [0, 0.2, 0], halfExtents: [0.1, 0.1, 0.1] },
-                                },
-                                physics,
-                            }),
-                            material,
-                        });
+                    : // No MPM, o mesmo volume em pontos materiais no espaçamento do domínio.
+                      new SoftBody({
+                          solver,
+                          position: fillPositions({
+                              shape: {
+                                  box: { center: [0, 0.2, 0], halfExtents: [0.1, 0.1, 0.1] },
+                              },
+                              physics,
+                          }),
+                          material,
+                      });
             app.world.insert(body);
             return body;
         });

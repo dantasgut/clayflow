@@ -10,6 +10,7 @@ import {
     RodSegmentSchema,
     rodFrames,
 } from '../constraints/TorsionConstraint';
+import { VolumeConstraintSchema } from '../constraints/VolumeConstraint';
 import {
     BendingConstraintSchema,
     dihedralAngle,
@@ -152,7 +153,8 @@ export interface SoftBodyDomainOptions {
     /** A haste de Cosserat (só XPBD; spec 045, T072): o estiramento, a flexão e a torção ao longo da cadeia. */
     readonly rod?: SoftBodyRod;
     /**
-     * Os tetraedros do corpo (só FEM): 4 índices locais de partícula por tetraedro. Com eles o corpo tem força elástica
+     * Os tetraedros do corpo (FEM; no XPBD, as arestas deles e um volume por tetraedro, spec 045 T073): 4 índices locais
+     * de partícula por tetraedro. Com eles o corpo tem força elástica
      * (volta à forma de repouso, a das posições iniciais); sem eles, os nós só caem e colidem. Um tetraedro de volume
      * zero é erro; o de orientação invertida é reordenado.
      */
@@ -189,6 +191,8 @@ export interface SoftBodyData extends ParticleBodyData {
     bends?: ParticleFields;
     /** Os segmentos da haste no layout de `RodSegment` (partículas locais, resolvidas pela C2). */
     segments?: ParticleFields;
+    /** Os volumes dos tetraedros no XPBD no layout de `VolumeConstraint` (partículas locais, resolvidas pela C2). */
+    volumes?: ParticleFields;
     /** Os tetraedros no layout de `FEMElement` (nós locais, resolvidos pela C2 na faixa do corpo). */
     elements?: ParticleFields;
     /** Os triângulos do autocontato no layout de `XPBDFace`/`FEMFace` (partículas locais, resolvidas pela C2). */
@@ -264,6 +268,10 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
     readonly bendColors: number = 0;
     /** Segmentos da haste de Cosserat (spec 045, T072; 0 sem haste). */
     readonly segmentCount: number = 0;
+    /** Volumes dos tetraedros no XPBD (spec 045, T073; 0 sem eles). */
+    readonly volumeCount: number = 0;
+    /** Cores dos volumes (0 sem eles). */
+    readonly volumeColors: number = 0;
     /** Número de tetraedros (só FEM; 0 sem força elástica). */
     readonly elementCount: number = 0;
     /**
@@ -343,8 +351,20 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                           contactRadii(options.position, count, options.tetrahedra),
                       ),
                   };
-        const edges = options.edges;
-        if (edges !== undefined && options.algorithm !== 'XPBD') {
+        if (
+            options.tetrahedra !== undefined
+            && options.algorithm !== 'FEM'
+            && options.algorithm !== 'XPBD'
+        ) {
+            throw new Error(
+                `SoftBody: tetrahedra são do FEM e do XPBD; o algoritmo '${options.algorithm}' não os resolve.`,
+            );
+        }
+        // O volume no XPBD (spec 045, T073): as arestas dos tetraedros (sem as dadas) e um volume por tetraedro.
+        const xpbdVolume = options.tetrahedra !== undefined && options.algorithm === 'XPBD';
+        const edges =
+            options.edges ?? (xpbdVolume ? tetraEdgeList(options.tetrahedra!, count) : undefined);
+        if (options.edges !== undefined && options.algorithm !== 'XPBD') {
             throw new Error(
                 `SoftBody: edges (restrições de distância) são do XPBD; o algoritmo '${options.algorithm}' não as resolve.`,
             );
@@ -382,13 +402,15 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         const segments =
             options.rod === undefined ? undefined : rodFields(options.rod, options.position, count);
         if (segments !== undefined) this.segmentCount = (segments.i as Uint32Array).length;
-        if (options.tetrahedra !== undefined && options.algorithm !== 'FEM') {
-            throw new Error(
-                `SoftBody: tetrahedra (elementos finitos) são do FEM; o algoritmo '${options.algorithm}' não os resolve.`,
-            );
+        const volumes = xpbdVolume
+            ? volumeFields(options.tetrahedra!, options.position, count, options.material)
+            : undefined;
+        if (volumes !== undefined) {
+            this.volumeCount = (volumes.a as Uint32Array).length;
+            this.volumeColors = 1 + Math.max(...(volumes.color as Uint32Array));
         }
         const elements =
-            options.tetrahedra === undefined
+            options.tetrahedra === undefined || options.algorithm !== 'FEM'
                 ? undefined
                 : elementFields(
                       options.tetrahedra,
@@ -427,6 +449,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             ...(fields === undefined ? {} : { edges: fields }),
             ...(bendData === undefined ? {} : { bends: bendData }),
             ...(segments === undefined ? {} : { segments }),
+            ...(volumes === undefined ? {} : { volumes }),
             ...(faces === undefined ? {} : { faces }),
             ...(elements === undefined
                 ? {}
@@ -458,6 +481,8 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.bendCount,
             this.bendColors,
             this.segmentCount,
+            this.volumeCount,
+            this.volumeColors,
         );
     }
 
@@ -492,6 +517,16 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                 storage: 'pool',
                 upload: 'initial',
                 count: this.bendCount,
+                slotRefs: { a: 'self:body', b: 'self:body', c: 'self:body', d: 'self:body' },
+            });
+        if (this.volumeCount > 0)
+            out.push({
+                id: 'volumes',
+                role: 'storage-ro',
+                schema: VolumeConstraintSchema,
+                storage: 'pool',
+                upload: 'initial',
+                count: this.volumeCount,
                 slotRefs: { a: 'self:body', b: 'self:body', c: 'self:body', d: 'self:body' },
             });
         if (this.segmentCount > 0)
@@ -565,6 +600,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                           first_scratch: 'self:scratch' as const,
                       }
                     : {}),
+                ...(this.volumeCount > 0 ? { first_volume: 'self:volumes' as const } : {}),
             }),
         );
         return out;
@@ -1044,6 +1080,92 @@ function rodFields(rod: SoftBodyRod, position: ParticlePositions, count: number)
             rod.bend !== undefined && k < n - 1 ? 1 : 0,
         ),
         rest_length: Float32Array.from({ length: n }, (_, k) => length(k)),
+    };
+}
+
+/** As arestas dos tetraedros, sem repetir (o XPBD de volume: a forma pelas distâncias, o volume pelos tetraedros). */
+function tetraEdgeList(tetrahedra: ArrayLike<number>, count: number): SoftBodyEdges {
+    const seen = new Set<number>();
+    const a: number[] = [];
+    const b: number[] = [];
+    for (let k = 0; k + 3 < tetrahedra.length; k += 4)
+        for (let i = 0; i < 4; i++)
+            for (let j = i + 1; j < 4; j++) {
+                const p = Math.min(tetrahedra[k + i]!, tetrahedra[k + j]!);
+                const q = Math.max(tetrahedra[k + i]!, tetrahedra[k + j]!);
+                if (seen.has(p * count + q)) continue;
+                seen.add(p * count + q);
+                a.push(p);
+                b.push(q);
+            }
+    return { a, b };
+}
+
+/**
+ * Os volumes dos tetraedros no layout de `VolumeConstraint` (spec 045, T073), validados contra as `count` partículas:
+ * o volume de repouso com sinal, a complacência da compressão do material V₀/K (K = E / 3(1 − 2ν); 0 se
+ * incompressível) e a cor (a dos tetraedros do FEM), em ordem de cor.
+ */
+function volumeFields(
+    tetrahedra: ArrayLike<number>,
+    position: ParticlePositions,
+    count: number,
+    material: MechanicalMaterial | undefined,
+): ParticleFields {
+    if (tetrahedra.length < 4 || tetrahedra.length % 4 !== 0)
+        throw new RangeError(
+            `SoftBody: tetrahedra tem ${tetrahedra.length} índices (4 por tetraedro, ao menos um).`,
+        );
+    const n = tetrahedra.length / 4;
+    const m = (material ?? MechanicalMaterial.defaults).options();
+    const bulk = m.poissonRatio >= 0.5 ? Infinity : m.youngModulus / (3 * (1 - 2 * m.poissonRatio));
+    const nodes = [0, 1, 2, 3].map(() => new Uint32Array(n));
+    const rest = new Float32Array(n);
+    const comp = new Float32Array(n);
+    const at = (i: number): [number, number, number] => [
+        position[3 * i]!,
+        position[3 * i + 1]!,
+        position[3 * i + 2]!,
+    ];
+    for (let k = 0; k < n; k++) {
+        for (let c = 0; c < 4; c++) {
+            const v = tetrahedra[4 * k + c]!;
+            if (!Number.isInteger(v) || v < 0 || v >= count)
+                throw new RangeError(
+                    `SoftBody: tetrahedra[${4 * k + c}] = ${v} fora das ${count} partículas do corpo.`,
+                );
+            nodes[c]![k] = v;
+        }
+        const [a, b, c, d] = [0, 1, 2, 3].map((q) => at(nodes[q]![k]!));
+        const ab = [b![0] - a![0], b![1] - a![1], b![2] - a![2]] as const;
+        const ac = [c![0] - a![0], c![1] - a![1], c![2] - a![2]] as const;
+        const ad = [d![0] - a![0], d![1] - a![1], d![2] - a![2]] as const;
+        const volume =
+            (ab[0] * (ac[1] * ad[2] - ac[2] * ad[1])
+                + ab[1] * (ac[2] * ad[0] - ac[0] * ad[2])
+                + ab[2] * (ac[0] * ad[1] - ac[1] * ad[0]))
+            / 6;
+        if (volume === 0) throw new RangeError(`SoftBody: o tetraedro ${k} tem volume zero.`);
+        rest[k] = volume;
+        comp[k] = Number.isFinite(bulk) ? Math.abs(volume) / bulk : 0;
+    }
+    const color = elementColors(nodes, count);
+    const order = Array.from({ length: n }, (_, k) => k).sort(
+        (x, y) => color[x]! - color[y]! || x - y,
+    );
+    const pick = <T extends Uint32Array | Float32Array>(src: T): T => {
+        const out = new (src.constructor as new (q: number) => T)(n);
+        for (let k = 0; k < n; k++) out[k] = src[order[k]!]!;
+        return out;
+    };
+    return {
+        a: pick(nodes[0]!),
+        b: pick(nodes[1]!),
+        c: pick(nodes[2]!),
+        d: pick(nodes[3]!),
+        rest_volume: pick(rest),
+        compliance: pick(comp),
+        color: pick(color),
     };
 }
 

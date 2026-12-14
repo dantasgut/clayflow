@@ -216,6 +216,8 @@ export abstract class ParticleBody<
         bends = 0,
         bendColors = 0,
         segments = 0,
+        volumes = 0,
+        volumeColors = 0,
     ): { range: ParticleFields; chunks: ParticleFields } {
         const chunks = softEnergyChunks(this.count, edges);
         return {
@@ -234,6 +236,9 @@ export abstract class ParticleBody<
                 first_segment: [0],
                 segment_count: [segments],
                 first_scratch: [0],
+                first_volume: [0],
+                volume_count: [volumes],
+                volume_colors: [volumeColors],
             },
             chunks: {
                 range: new Uint32Array(chunks),
@@ -255,6 +260,7 @@ export abstract class ParticleBody<
             readonly first_bend?: `self:${string}`;
             readonly first_segment?: `self:${string}`;
             readonly first_scratch?: `self:${string}`;
+            readonly first_volume?: `self:${string}`;
         } = {},
     ): GPUDescriptor[] {
         const chunks = softEnergyChunks(this.count, edges);

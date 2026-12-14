@@ -32,6 +32,12 @@ var<workgroup> xpbd_bend_first: u32;
 var<workgroup> xpbd_bend_count: u32;
 var<workgroup> xpbd_bend_colors: u32;
 var<workgroup> xpbd_bend_start: array<u32, 33>;
+/** Os volumes dos tetraedros do corpo (spec 045, T073): o começo, quantos, as cores e o início de cada cor. */
+const XPBD_VOLUME_COLORS: u32 = 63u;
+var<workgroup> xpbd_volume_first: u32;
+var<workgroup> xpbd_volume_count: u32;
+var<workgroup> xpbd_volume_colors: u32;
+var<workgroup> xpbd_volume_start: array<u32, 64>;
 
 /** Resolve a restrição `ci` (viva, entre partículas vivas). */
 fn distance_solve_one(ci: u32, dt2: f32) {
@@ -62,8 +68,8 @@ fn distance_solve_one(ci: u32, dt2: f32) {
 }
 
 /**
- * As arestas e as dobradiças do corpo de cada grupo (um grupo por faixa), uma cor depois da outra — as das arestas e
- * depois as das dobradiças —, `params.constraint_iterations` vezes.
+ * As arestas, as dobradiças e os volumes do corpo de cada grupo (um grupo por faixa), uma cor depois da outra — as das
+ * arestas, depois as das dobradiças, depois as dos volumes —, `params.constraint_iterations` vezes.
  */
 @compute @workgroup_size(256)
 fn distance_solve_body_main(
@@ -80,13 +86,17 @@ fn distance_solve_body_main(
         // O corpo que dorme (spec 045, T046/T047) não é resolvido: o grupo inteiro sai — o mesmo que tirar a faixa dele do
         // disparo, sem compactar.
         let solving = body < arrayLength(&xpbd_ranges) && r.algorithm == XPBD_RANGE_ALGORITHM
-            && (r.edge_count > 0u || r.bend_count > 0u) && !body_sleeping(u32(particles[r.first].block.w));
+            && (r.edge_count > 0u || r.bend_count > 0u || r.volume_count > 0u)
+            && !body_sleeping(u32(particles[r.first].block.w));
         xpbd_body_first = r.first_edge;
         xpbd_body_edges = select(0u, r.edge_count, solving);
         xpbd_body_colors = select(0u, min(r.edge_colors, XPBD_SERIAL_COLOR), solving);
         xpbd_bend_first = r.first_bend;
         xpbd_bend_count = select(0u, r.bend_count, solving);
         xpbd_bend_colors = select(0u, min(r.bend_colors, XPBD_BEND_COLORS), solving);
+        xpbd_volume_first = r.first_volume;
+        xpbd_volume_count = select(0u, r.volume_count, solving);
+        xpbd_volume_colors = select(0u, min(r.volume_colors, XPBD_VOLUME_COLORS), solving);
     }
     // Uniformes no grupo (as barreiras do laço pedem o mesmo caminho em todas as invocações).
     let edges = workgroupUniformLoad(&xpbd_body_edges);
@@ -95,10 +105,14 @@ fn distance_solve_body_main(
     let bend_count = workgroupUniformLoad(&xpbd_bend_count);
     let bend_colors = workgroupUniformLoad(&xpbd_bend_colors);
     let bend_first = workgroupUniformLoad(&xpbd_bend_first);
+    let volume_count = workgroupUniformLoad(&xpbd_volume_count);
+    let volume_colors = workgroupUniformLoad(&xpbd_volume_colors);
+    let volume_first = workgroupUniformLoad(&xpbd_volume_first);
     // Os trechos das cores: onde a cor muda nas arestas ordenadas.
     if (lid == 0u) {
         xpbd_color_start[colors] = edges;
         xpbd_bend_start[bend_colors] = bend_count;
+        xpbd_volume_start[volume_colors] = volume_count;
     }
     for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
         let k = lid + t * XPBD_BODY_THREADS;
@@ -114,6 +128,15 @@ fn distance_solve_body_main(
         bends[bend_first + k].lambda = 0.0;
         let c = bends[bend_first + k].color;
         if (c < XPBD_BEND_COLORS && (k == 0u || bends[bend_first + k - 1u].color != c)) { xpbd_bend_start[c] = k; }
+    }
+    for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
+        let k = lid + t * XPBD_BODY_THREADS;
+        if (k >= volume_count) { break; }
+        volumes[volume_first + k].lambda = 0.0;
+        let c = volumes[volume_first + k].color;
+        if (c < XPBD_VOLUME_COLORS && (k == 0u || volumes[volume_first + k - 1u].color != c)) {
+            xpbd_volume_start[c] = k;
+        }
     }
     // Os multiplicadores zerados acima são lidos por outras invocações nas cores.
     storageBarrier();
@@ -141,6 +164,18 @@ fn distance_solve_body_main(
                 let k = begin + lid + t * XPBD_BODY_THREADS;
                 if (k >= end) { break; }
                 bending_solve_one(bend_first + k, dt2);
+            }
+            storageBarrier();
+            workgroupBarrier();
+        }
+        for (var color = 0u; color < XPBD_VOLUME_COLORS; color++) {
+            if (color >= volume_colors) { break; }
+            let begin = xpbd_volume_start[color];
+            let end = xpbd_volume_start[color + 1u];
+            for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
+                let k = begin + lid + t * XPBD_BODY_THREADS;
+                if (k >= end) { break; }
+                volume_solve_one(volume_first + k, dt2);
             }
             storageBarrier();
             workgroupBarrier();
