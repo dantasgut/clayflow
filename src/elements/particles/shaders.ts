@@ -21,6 +21,8 @@ import { wgslResource } from '../../scene/shaders/WgslResource';
 import { POINT_PARAMS, wgslPoint } from '../../scene/shaders/WgslPoint';
 import emitPointTypesSource from '../gpu/wgsl/kernels/emit_point_types.wgsl?raw';
 import emitFnReadySource from '../gpu/wgsl/kernels/emit_fn_ready.wgsl?raw';
+import emitMeshSource from '../gpu/wgsl/kernels/emit_mesh.wgsl?raw';
+import emitMeshPrepSource from '../gpu/wgsl/kernels/emit_mesh_prep.wgsl?raw';
 import emitStoreSource from '../gpu/wgsl/kernels/emit_store.wgsl?raw';
 import emitSpawnSource from '../gpu/wgsl/kernels/emit_spawn.wgsl?raw';
 import emitUpdateSource from '../gpu/wgsl/kernels/emit_update.wgsl?raw';
@@ -31,6 +33,7 @@ import { fieldAccelReady, fieldPointTypes } from '../physics/shaders/fields';
 import {
     EffectParticleSchema,
     EffectStepSchema,
+    MeshEmitParamsSchema,
     EmitterParamsSchema,
     PARTICLE_HIT,
     PARTICLE_RING_FLAG,
@@ -186,6 +189,89 @@ export const emitFrame = wgslModule({
 });
 
 /** Criação das partículas de um passo de uma fonte pela função `emit_fn`, no anel do sistema, e o avanço do anel. */
+/** O recurso privado de um buffer da malha (spec 047, T023). */
+const meshStorage = (name: string, access: 'read' | 'read_write', wgsl: string) =>
+    wgslResource({
+        name,
+        binding: { storage: access },
+        type: { wgsl, array: true },
+        frequency: 'stage',
+        provider: 'private',
+    });
+
+/**
+ * Os recursos da malha de uma fonte (spec 047, T023): os vértices e os índices da geometria (em palavras), a tabela
+ * acumulada dos pesos, o total (`mesh_meta[1]`) e, na preparação, as áreas, os pesos e os parâmetros.
+ */
+export const meshResources = Object.freeze({
+    vertices: meshStorage('mesh_vertices', 'read', 'f32'),
+    indices: meshStorage('mesh_indices', 'read', 'u32'),
+    cumulative: meshStorage('mesh_cumulative', 'read', 'u32'),
+    meta: meshStorage('mesh_meta', 'read', 'u32'),
+    metaWrite: meshStorage('mesh_meta_rw', 'read_write', 'atomic<u32>'),
+    areas: meshStorage('mesh_areas', 'read_write', 'f32'),
+    weights: meshStorage('mesh_weights', 'read_write', 'u32'),
+    params: wgslResource({
+        name: 'mesh_params',
+        binding: { uniform: true },
+        type: { schema: MeshEmitParamsSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+});
+const M = meshResources;
+
+/** A tabela de áreas da malha de uma fonte: as áreas, a maior, os pesos e o total (spec 047, T023). */
+export const emitMeshPrep = wgslModule({
+    name: 'emit_mesh_prep',
+    source: emitMeshPrepSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        M.params,
+        M.vertices,
+        M.indices,
+        M.areas,
+        M.weights,
+        M.cumulative,
+        M.metaWrite,
+    ],
+    structs: [MeshEmitParamsSchema],
+});
+
+const meshSpawns = new Map<string, WgslModule>();
+
+/** O nascer pela malha (spec 047, T023), pelo layout dos atributos do sistema alvo. */
+export function emitMeshSpawnFor(layout: ParticleAttributeLayout): WgslModule {
+    let m = meshSpawns.get(layout.hash);
+    if (m === undefined) {
+        m = wgslModule({
+            name: `emit_mesh_spawn_${layout.hash}`,
+            source: emitMeshSource,
+            requires: [
+                emitPointTypes,
+                noise,
+                emitFnReady,
+                WORKGROUP_SIZE.module,
+                R.params,
+                emitClock,
+                emitFrame,
+                R.sources,
+                R.rings,
+                NONE.module,
+                layout.io,
+                emitStoreFor(layout),
+                M.vertices,
+                M.indices,
+                M.cumulative,
+                M.meta,
+            ],
+            structs: [EmitterParamsSchema, ParticleSourceRecordSchema, ParticleRingSchema],
+        });
+        meshSpawns.set(layout.hash, m);
+    }
+    return m;
+}
+
 const stores = new Map<string, WgslModule>();
 
 /** O miolo comum do nascer (o slot do anel e a gravação da partícula), pelo layout dos atributos (spec 047, T023). */

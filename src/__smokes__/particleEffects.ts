@@ -26,7 +26,10 @@
 //     espaço para 5 eventos, 5 × 3 faíscas e 15 eventos perdidos contados;
 //   - subemissor (T024): 4 partículas a 1 m/s em x, cada uma soltando 30 por segundo num rastro de vida 0,5 s — as
 //     recebidas pelo rastro são 4 × 30 × o tempo (± 4), as vivas ≈ 4 × 30 × 0,5 (± 4), todas na reta das de origem e
-//     atrás delas.
+//     atrás delas;
+//   - malha (T023): uma malha de dois triângulos no plano y = 0,5 — um de área 1 m² e outro de 0,25 m² (índices de 16
+//     bits) — com a velocidade de 1 m/s pela normal: toda partícula nasce na superfície (a 10⁻⁵ m), sobe a 1 m/s, e a
+//     fração das que nascem no triângulo pequeno é 0,2 ± 0,04.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -44,6 +47,8 @@ import {
     BoxEmitterShape,
     EventEmitterShape,
     ParticleEmitterShape,
+    MeshEmitterShape,
+    MeshGeometry,
     ParticleSource,
     ParticleSystem,
     PointSpriteMaterial,
@@ -144,6 +149,57 @@ fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnPa
 }`;
 
 const cases: Record<string, () => Promise<void>> = {
+    async malha() {
+        const app = await createApp();
+        // O triângulo grande (0,0)–(2,0)–(0,1) e o pequeno (3,0)–(4,0)–(3,0,5), no plano y = 0,5 com a normal +y.
+        const mesh = new MeshGeometry({
+            positions: [0, 0.5, 0, 0, 0.5, 1, 2, 0.5, 0, 3, 0.5, 0, 3, 0.5, 0.5, 4, 0.5, 0],
+            indices: new Uint16Array([0, 1, 2, 3, 4, 5]),
+        });
+        app.world.insert(mesh);
+        const sys = new ParticleSystem({ capacity: 2048, collision: false });
+        app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: sys,
+                rate: 30 / DT,
+                lifetime: 10,
+                shape: new MeshEmitterShape(mesh, 1),
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 40; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const body = (await app.resources.read(sys, 'body')) as { pos: number[]; vel: number[] };
+        const life = (await app.resources.read(sys, 'life')) as { age: number[]; flags: number[] };
+        let n = 0;
+        let small = 0;
+        let off = 0;
+        let speed = 0;
+        for (let i = 0; i < sys.count; i++) {
+            if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            n++;
+            const age = life.age[i]!;
+            const y0 = body.pos[4 * i + 1]! - body.vel[4 * i + 1]! * age;
+            off = Math.max(off, Math.abs(y0 - 0.5));
+            speed = Math.max(
+                speed,
+                Math.hypot(body.vel[4 * i]!, body.vel[4 * i + 1]! - 1, body.vel[4 * i + 2]!),
+            );
+            if (body.pos[4 * i]! > 2.5) small++;
+        }
+        const fraction = small / Math.max(n, 1);
+        log(
+            `malha: ${n} vivas, ${(fraction * 100).toFixed(1)} % no triângulo pequeno (esperado 20 %); fora da superfície ${off.toExponential(2)} m, erro da velocidade ${speed.toExponential(2)} m/s`,
+        );
+        check(n > 900, `malha: ${n} vivas`);
+        check(Math.abs(fraction - 0.2) <= 0.04, `malha: ${fraction} no triângulo pequeno`);
+        check(off <= 1e-5, `malha: nasceu fora da superfície (${off})`);
+        check(speed <= 1e-5, `malha: velocidade fora da normal (${speed})`);
+        app.dispose();
+    },
     async subemissor() {
         const app = await createApp();
         const heads = new ParticleSystem({ capacity: 8, collision: false });

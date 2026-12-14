@@ -25,13 +25,13 @@ export interface EmitterShape {
 }
 
 /**
- * Forma pronta na GPU (spec 009; spec 047, T022, T024, T025): 0 ponto, 1 esfera, 2 cone, 3 caixa, 4 evento, 5
- * subemissor; `a`, `b`, `c`,
+ * Forma pronta na GPU (spec 009; spec 047, T022–T025): 0 ponto, 1 esfera, 2 cone, 3 caixa, 4 evento, 5 subemissor,
+ * 6 malha; `a`, `b`, `c`,
  * `s` como em
  * `emit_fn_ready.wgsl` (`c`, o terceiro vetor, só nas formas que o usam).
  */
 export interface EmitterShapeGpu {
-    readonly kind: 0 | 1 | 2 | 3 | 4 | 5;
+    readonly kind: 0 | 1 | 2 | 3 | 4 | 5 | 6;
     readonly a: readonly [number, number, number];
     readonly b: readonly [number, number, number];
     readonly c?: readonly [number, number, number];

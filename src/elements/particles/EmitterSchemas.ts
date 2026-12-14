@@ -54,6 +54,22 @@ export const EmitterParamsSchema = new StructSchema(
         /** O subemissor (spec 047, T024): a faixa do sistema de origem no pool (`src_count` 0: não é subemissor). */
         src_first: FieldType.u32,
         src_count: FieldType.u32,
+        /** A malha (spec 047, T023): os triângulos, os índices de 16 bits (1) e as palavras por vértice. */
+        mesh_tris: FieldType.u32,
+        mesh_index_u16: FieldType.u32,
+        mesh_stride: FieldType.u32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/** Parâmetros da tabela de áreas da malha de uma fonte (spec 047, T023): o peso do maior triângulo (2³¹ / triângulos). */
+export const MeshEmitParamsSchema = new StructSchema(
+    'MeshEmitParams',
+    {
+        tris: FieldType.u32,
+        index_u16: FieldType.u32,
+        stride: FieldType.u32,
+        unit: FieldType.f32,
     },
     { addressSpace: 'uniform' },
 );

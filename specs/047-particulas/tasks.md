@@ -141,9 +141,10 @@ grude.
 - [x] T022 [P] [US2] `BoxEmitterShape` em `src/elements/particles/shapes/BoxEmitterShape.ts`, no molde de
       `EmitterShape.ts`
       Feito: `BoxEmitterShape` (centro, meia-extensão, velocidade; o terceiro vetor das formas, `c`/`shape_c`); o caso `formas` do `particleEffects` confere o ponto, a esfera, o cone e a caixa
-- [ ] T023 [P] [US2] `MeshEmitterShape` em `src/elements/particles/shapes/MeshEmitterShape.ts`: triângulo sorteado por
+- [x] T023 [P] [US2] `MeshEmitterShape` em `src/elements/particles/shapes/MeshEmitterShape.ts`: triângulo sorteado por
       área; a tabela acumulada é calculada na GPU com `src/elements/gpu/compute/PrefixSum.ts` na criação e quando a
       malha muda, nunca por quadro
+      Feito: `MeshEmitterShape(malha, velocidade)` — a tabela acumulada calculada na GPU quando a fonte entra e quando a malha muda (as áreas, a maior por máximo atômico, os pesos em ponto fixo relativos a ela, `PrefixSum`, o total; nunca por quadro); o nascer pela malha é uma entrada própria (`emit_mesh.wgsl`: busca binária na tabela, ponto baricêntrico uniforme, a velocidade pela normal; índices de 16 ou 32 bits), com o miolo comum do nascer num módulo (`emit_store.wgsl`). O estágio das partículas de efeito passou a vir depois das secundárias (ele lê as geometrias, e elas escrevem a nuvem de pontos delas). O caso `malha` do `particleEffects` confere (19,3 % no triângulo de 20 %)
 - [x] T024 [P] [US2] `ParticleEmitterShape` (subemissor) em `src/elements/particles/shapes/ParticleEmitterShape.ts`: a
       fonte lê o pool de origem pelo slot
       Feito para a origem num sistema de partículas: `ParticleEmitterShape(origem, { rate, inherit, spread })` — cada viva da origem faz nascer pela contagem do relógio dela (a fase pela semente) no anel do alvo, pela passagem (`handoff`); o caso `subemissor` do `particleEffects` confere. A origem num fluido (e a gota que sai do domínio passando a um sistema de efeito, da T021) ficou na pendência C33

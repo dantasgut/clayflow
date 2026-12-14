@@ -7,7 +7,7 @@ import type { World } from '../../scene/world/World';
 import type { Frame } from '../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../scene/contracts/ResourceDirectory';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
-import { FlowWork, type WorkContext } from '../../scene/flows/FlowWork';
+import { FlowWork, type WorkContext, type WorkPart } from '../../scene/flows/FlowWork';
 import { ExtensionPipelines, type PipelineVariant } from '../../scene/flows/ExtensionPipelines';
 import { Flow } from '../../scene/flows/Flow';
 import type {
@@ -41,12 +41,19 @@ import {
     EffectParticleSchema,
     EffectStepSchema,
     EmitterParamsSchema,
+    MeshEmitParamsSchema,
     ParticleEventSchema,
     ParticleRingSchema,
     ParticleSourceRecordSchema,
 } from './EmitterSchemas';
 import { EventEmitterShape } from './shapes/EventEmitterShape';
 import { ParticleEmitterShape } from './shapes/ParticleEmitterShape';
+import { MeshEmitterShape } from './shapes/MeshEmitterShape';
+import { MeshGeometry } from '../geometry/MeshGeometry';
+import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
+import { PrefixSum } from '../gpu/compute/PrefixSum';
+import { wordBuffer } from '../gpu/compute/schemas';
+import type { StorageBufferSpec } from '../../scene/contracts/gpu';
 import { particleLifeSchema } from './ParticleLife';
 import { ParticleSource } from './ParticleSource';
 import {
@@ -55,6 +62,9 @@ import {
     emitResources as R,
     emitSpawn,
     emitSpawnFor,
+    emitMeshPrep,
+    emitMeshSpawnFor,
+    meshResources as M,
     emitUpdateFor,
     updatePoint,
 } from './shaders';
@@ -124,6 +134,8 @@ interface SourceState {
     base: SourceBase | undefined;
     /** Invocações do passe de criação de um passo: o teto das partículas que um passo cria. */
     spawnBound: number;
+    /** A malha da fonte (spec 047, T023), ou `undefined`. */
+    mesh: MeshState | undefined;
     /** O pipeline do subemissor (spec 047, T024) e as partículas da faixa de origem (as invocações dele). */
     sub: string | undefined;
     subCount: number;
@@ -153,6 +165,26 @@ interface SystemState {
     readonly events: boolean;
 }
 
+/**
+ * A malha de uma fonte (spec 047, T023): a tabela de áreas no trabalho do estágio (as áreas, os pesos, a tabela
+ * acumulada e o total), a soma de prefixos, os parâmetros da preparação, os pipelines dela e se ela espera ser refeita.
+ */
+interface MeshState {
+    readonly geometry: MeshGeometry;
+    readonly tris: number;
+    readonly part: WorkPart;
+    readonly scan: PrefixSum;
+    readonly params: PerStepUniforms;
+    /** Os buffers da tabela no trabalho (resolvidos a cada sincronização: a alocação vem depois da declaração). */
+    areas: StorageBufferSpec;
+    weights: StorageBufferSpec;
+    cumulative: StorageBufferSpec;
+    meta: StorageBufferSpec;
+    readonly own: (name: string) => string;
+    readonly ids: readonly [string, string, string];
+    pending: boolean;
+}
+
 /** Um passe de um passo: o pipeline, as regiões dos passos, as invocações (0: um grupo só) e se é a colisão. */
 interface PassPlan {
     readonly label: string;
@@ -179,7 +211,12 @@ const ADVANCE = 'emit_advance';
 export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     readonly type = 'EmitterFlow';
     /** O que o estágio alcança sem slot nem recurso de shader que o mostre (spec 043). */
-    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        // As malhas das fontes de malha (spec 047, T023): os vértices e os índices.
+        use.resource(MeshGeometry, 'vertices'),
+        use.resource(MeshGeometry, 'indices'),
+    ];
     readonly slots: EmitterSlots;
     /** Os registros de todas as formas das funções `emit` e `particle_update` (spec 031, R8). */
     override readonly listens = [emitPoint, updatePoint];
@@ -219,6 +256,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     private readonly stopListening: () => void;
     /** Colliders na cena no quadro: grava a colisão depois de cada passo (spec 010). */
     private collide = false;
+    /** Alguma malha de fonte espera a tabela de áreas (spec 047, T023): gravada antes dos passos. */
+    private meshDirty = false;
     /** Os passes de um passo (`writePlan`), e se esperam ser refeitos. */
     private plan: PassPlan[] = [];
     private planDirty = true;
@@ -234,7 +273,13 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             updates: slot.entities({ all: [ParticleSystem, UpdateFunction] }),
             particles: slot.pool(EffectParticleSchema.name, { optional: true }),
             life: slot.pool(particleLifeSchema(EffectParticleSchema).name, { optional: true }),
-            rings: slot.pool(ParticleRingSchema.name, { optional: true }),
+            // Os anéis de todos os sistemas: as secundárias escrevem os delas antes (este estágio lê as geometrias, e elas
+            // escrevem a nuvem de pontos delas).
+            rings: slot.pool(ParticleRingSchema.name, {
+                optional: true,
+                access: 'readWrite',
+                after: ['DiffuseFlow'],
+            }),
             sources: slot.pool(ParticleSourceRecordSchema.name, { optional: true }),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             time: slot.singleton(Time.schema),
@@ -255,7 +300,15 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         });
         this.steps.reserve(1);
         this.stopListening = ctx.events.on('resourceReady', (e) => {
-            if (e.payload.resource instanceof GravityField) this.stepsDirty = true;
+            const r = e.payload.resource;
+            if (r instanceof GravityField) this.stepsDirty = true;
+            // A malha de uma fonte mudou: a tabela de áreas é refeita (spec 047, T023).
+            if (r instanceof MeshGeometry)
+                for (const st of this.states.values())
+                    if (st.mesh?.geometry === r) {
+                        st.mesh.pending = true;
+                        this.meshDirty = true;
+                    }
         });
         const changed = {
             to: 'idle' as const,
@@ -316,6 +369,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     dispatch(frame: Frame, bound: BoundFlow<EmitterSlots>): void {
         const pool = bound.slots.particles;
         if (pool === undefined || pool.count === 0) return;
+        if (this.meshDirty) this.recordMeshPrep(frame, bound);
         const steps = (bound.slots.time.resource as Time).steps;
         for (let k = 0; k < steps; k++) {
             for (const p of this.plan) {
@@ -490,6 +544,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     id,
                     base: undefined,
                     spawnBound: 0,
+                    mesh: undefined,
                     sub: undefined,
                     subCount: 0,
                     burst: undefined,
@@ -511,14 +566,18 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 params,
                 events,
             );
-            const host = emitSpawnFor(layout);
-            const key = `${layout.hash}:${fn?.module.name ?? 'shape'}`;
+            // A malha (spec 047, T023): o nascer pela malha, com a tabela de áreas dela.
+            const shape = entry.get(ParticleSource).data.shape;
+            const mesh = this.syncMesh(ctx, this.states.get(id)!, shape);
+            const host = mesh === undefined ? emitSpawnFor(layout) : emitMeshSpawnFor(layout);
+            const key = `${layout.hash}:${mesh === undefined ? '' : 'mesh:'}${fn?.module.name ?? 'shape'}`;
             const next: PipelineVariant = { key, id: `emit_spawn:${id}:${key}` };
             for (const { id: pid } of this.spawnPipelines.bindable(id, next))
                 ctx.bind(
                     at(pid, [
                         [R.params, params],
                         [R.events, events],
+                        ...(mesh === undefined ? [] : this.meshSources(mesh)),
                     ]),
                 );
             this.spawnPipelines.select(
@@ -532,7 +591,9 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                             fn === undefined
                                 ? host
                                 : bindPoints(host, new Map([[emitPoint, fn.module]])),
-                        entryPoints: ['emit_spawn_main'],
+                        entryPoints: [
+                            mesh === undefined ? 'emit_spawn_main' : 'emit_mesh_spawn_main',
+                        ],
                         ...(fn === undefined ? {} : { verify: true, extensions: [fn] }),
                     }).ready,
             );
@@ -540,6 +601,166 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         for (const id of [...this.states.keys()]) if (!present.has(id)) this.states.delete(id);
         this.spawnPipelines.retain(ctx, present);
         this.syncSystems(ctx, systems, updates);
+    }
+
+    /** Os buffers da malha que o nascer pela malha liga (spec 047, T023). */
+    private meshSources(mesh: MeshState): [WgslResource, BindingSource][] {
+        const vertices = this.resources.bufferOf(mesh.geometry, 'vertices');
+        const indices = this.resources.bufferOf(mesh.geometry, 'indices');
+        if (vertices === undefined || indices === undefined) return [];
+        return [
+            [M.vertices, vertices as BindingSource],
+            [M.indices, indices as BindingSource],
+            [M.cumulative, mesh.cumulative],
+            [M.meta, mesh.meta],
+        ];
+    }
+
+    /**
+     * A malha de uma fonte (spec 047, T023): o estado (os buffers da tabela de áreas no trabalho, a soma de prefixos, os
+     * parâmetros e os pipelines da preparação), criado quando a forma passa a ser uma malha e solto quando deixa de ser;
+     * a preparação espera ser gravada (`meshDirty`). `undefined` sem malha ou sem os buffers dela na cena ainda.
+     */
+    private syncMesh(ctx: Ctx, st: SourceState, shape: unknown): MeshState | undefined {
+        const geometry = shape instanceof MeshEmitterShape ? shape.geometry : undefined;
+        if (st.mesh !== undefined && st.mesh.geometry !== geometry) {
+            for (const pid of st.mesh.ids) ctx.release(pid);
+            st.mesh.scan.destroy();
+            this.work.work.drop(st.mesh.scan);
+            this.work.work.drop(st.mesh.params);
+            this.work.work.drop(st.mesh.part);
+            st.mesh = undefined;
+        }
+        if (geometry === undefined) return undefined;
+        const vertices = this.resources.bufferOf(geometry, 'vertices');
+        const indices = this.resources.bufferOf(geometry, 'indices');
+        if (vertices === undefined || indices === undefined) {
+            this.dirty = true;
+            return undefined;
+        }
+        if (st.mesh === undefined) {
+            const tris = Math.floor(geometry.indexCount / 3);
+            const own = (name: string): string => `emit_mesh_${name}:${st.id}`;
+            const part: WorkPart = {
+                descriptors: () => [
+                    wordBuffer(own('areas'), tris * 4),
+                    wordBuffer(own('weights'), tris * 4),
+                    wordBuffer(own('cumulative'), tris * 4),
+                    wordBuffer(own('meta'), 16),
+                ],
+            };
+            this.work.work.use(part);
+            const params = new PerStepUniforms(this.work, {
+                id: own('params'),
+                schema: MeshEmitParamsSchema,
+            });
+            params.reserve(1);
+            params.write(0, {
+                tris,
+                index_u16: geometry.data.indices instanceof Uint16Array ? 1 : 0,
+                stride: MeshVertexSchema.stride / 4,
+                // O peso do maior: a soma de todos cabe em 2³¹.
+                unit: Math.floor(2 ** 31 / tris),
+            });
+            params.flush(1);
+            const scan = new PrefixSum(this.work, { discriminator: own('scan'), capacity: tris });
+            st.mesh = {
+                geometry,
+                tris,
+                part,
+                scan,
+                params,
+                areas: undefined as unknown as StorageBufferSpec,
+                weights: undefined as unknown as StorageBufferSpec,
+                cumulative: undefined as unknown as StorageBufferSpec,
+                meta: undefined as unknown as StorageBufferSpec,
+                own,
+                ids: [own('area'), own('weight'), own('total')],
+                pending: true,
+            };
+            this.meshDirty = true;
+        }
+        const m = st.mesh;
+        const buffers = (['areas', 'weights', 'cumulative', 'meta'] as const).map((name) =>
+            this.resources.bufferOf(this.work.work, m.own(name)),
+        );
+        if (buffers.some((b) => b?.subkind !== 'storage')) {
+            this.dirty = true;
+            return undefined;
+        }
+        const [areas, weights, cumulative, meta] = buffers as StorageBufferSpec[];
+        m.areas = areas!;
+        m.weights = weights!;
+        m.cumulative = cumulative!;
+        m.meta = meta!;
+        m.scan.prepare(m.cumulative, 1);
+        const sources: [WgslResource, BindingSource][] = [
+            [M.params, m.params.source()],
+            [M.vertices, vertices as BindingSource],
+            [M.indices, indices as BindingSource],
+            [M.areas, m.areas],
+            [M.weights, m.weights],
+            [M.cumulative, m.cumulative],
+            [M.metaWrite, m.meta],
+        ];
+        m.ids.forEach((pid, n) => {
+            ctx.bind(at(pid, sources));
+            ctx.prepare({
+                id: pid,
+                role: 'compute',
+                shader: emitMeshPrep,
+                entryPoints: [
+                    ['emit_mesh_area_main', 'emit_mesh_weight_main', 'emit_mesh_total_main'][n]!,
+                ],
+            });
+        });
+        return m;
+    }
+
+    /**
+     * A tabela de áreas das malhas que esperam (spec 047, T023; gravada só quando uma fonte de malha entra ou a malha
+     * muda): o máximo zerado, as áreas e a maior, os pesos, a soma de prefixos e o total. A que ainda compila espera o
+     * quadro seguinte.
+     */
+    private recordMeshPrep(frame: Frame, bound: BoundFlow<EmitterSlots>): void {
+        let waiting = false;
+        for (const st of this.states.values()) {
+            const m = st.mesh;
+            if (m === undefined || !m.pending) continue;
+            const [area, weight, total] = m.ids.map((pid) => bound.pipelines.get(pid));
+            if (
+                area?.role !== 'compute'
+                || weight?.role !== 'compute'
+                || total?.role !== 'compute'
+                || !area.ready
+                || !weight.ready
+                || !total.ready
+                || !m.scan.ready
+            ) {
+                waiting = true;
+                continue;
+            }
+            // Os parâmetros da preparação: a região da malha (deslocamento dinâmico).
+            const offsets = { stage: [m.params.offset(0)] };
+            frame.clear(m.meta);
+            for (const [k, label] of [
+                [area, 'EmitterFlow.meshArea'],
+                [weight, 'EmitterFlow.meshWeight'],
+            ] as const)
+                frame.compute(label, (pass) => {
+                    pass.bind.setPipeline(k.spec);
+                    k.bindTo(pass.bind, offsets);
+                    pass.dispatch.invocations(m.tris, WORKGROUP_SIZE);
+                });
+            m.scan.record(frame, { src: m.weights, dst: m.cumulative, count: m.tris });
+            frame.compute('EmitterFlow.meshTotal', (pass) => {
+                pass.bind.setPipeline(total.spec);
+                total.bindTo(pass.bind, offsets);
+                pass.dispatch.workgroups(1);
+            });
+            m.pending = false;
+        }
+        this.meshDirty = waiting;
     }
 
     /**
@@ -979,6 +1200,9 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     burst_step: burst?.step ?? NONE.value,
                     ...event,
                     ...sub,
+                    mesh_tris: st.mesh?.tris ?? 0,
+                    mesh_index_u16: st.mesh?.geometry.data.indices instanceof Uint16Array ? 1 : 0,
+                    mesh_stride: MeshVertexSchema.stride / 4,
                     // O subemissor: a taxa por partícula por passo.
                     ...(d.shape instanceof ParticleEmitterShape
                         ? { shape_s: [d.shape.rate * stepDt, d.shape.spread, 0, 0] }
