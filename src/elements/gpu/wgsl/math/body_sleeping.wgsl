@@ -4,6 +4,13 @@
 // (`fixed`), desde o primeiro quadro.
 // Requer: body_sleep_latest.
 
+/**
+ * A velocidade (m/s) que acorda a partícula de um corpo que dorme (spec 045, T096): a do limiar da marca do sono, 5 cm/s
+ * (`body_sleep_mark.wgsl`). Os solvers que veem a partícula parada ser empurrada (pela grade, pelos vizinhos, pela
+ * colisão) passam a velocidade acima dela à partícula, e a marca acorda o corpo.
+ */
+const BODY_WAKE_SPEED: f32 = 0.05;
+
 fn body_sleeping(record: u32) -> bool {
     return record < arrayLength(&body_sleep_latest) && body_sleep_latest[record].asleep != 0u;
 }

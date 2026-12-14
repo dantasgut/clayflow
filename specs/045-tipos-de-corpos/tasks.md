@@ -263,7 +263,7 @@ um corpo dormindo sem custo de simulação.
       dormindo, fica o teste da marca. O resultado e a escolha vão para `research.md` (R6) — medido: 2,65 ms todos
       acordados, 2,09 com metade dormindo pela porta, 1,94 o teto sem a metade; com todos acordados a porta não pesa.
       Fica a porta (a compactação ganharia no máximo 0,15 ms, menos o passe dela, que rodaria sempre)
-- [ ] T047 [US5] O sono por corpo em `src/elements/gpu/wgsl/kernels/body_sleep.wgsl`: energia cinética por massa
+- [x] T047 [US5] O sono por corpo em `src/elements/gpu/wgsl/kernels/body_sleep.wgsl`: energia cinética por massa
       abaixo do limiar durante o tempo de sono, lida da fase de energia; o estado de sono pelo canal temporal; o corpo
       dormindo não roda as fases do solver (pelo caminho escolhido na T046); adotado por `SPHFlow.ts`, `PBFFlow.ts`,
       `MPMFlow.ts`, `XPBDFlow.ts` e `FEMFlow.ts`; o sono do rígido (`rb_predict.wgsl`, `rb_lcp_commit.wgsl`) passa a
@@ -272,7 +272,9 @@ um corpo dormindo sem custo de simulação.
       (2026-12-13): o corpo rígido tem registro, o pedido do autor (`wake()`/`sleep()`) e a fatia do canal; a ilha do
       solver decide a cada passo — a trajetória não depende da taxa de quadros — com o limiar e o tempo dos corpos de
       partículas e atende o pedido; o estágio do sono copia o estado para o canal (caso `dormir-rigido` no `energy`).
-      **Falta**: o fluido dormir (a porta já está no SPH, no PBF e no MPM fluido; entra com o acordar pelo contato, T096)
+      O fluido dormir: tentado com o acordar pelo contato (2026-12-14) e desfeito — o MPM em repouso carrega a gravidade
+      de um subpasso acima do limiar, a edição do domínio não acorda o fluido e as poças de PBF e SPH mostraram um estado
+      a investigar. Vai para a fila como C29 (`PENDENCIAS.md`); a porta nos solvers e o acordar pelo contato ficam
 - [x] T048 [US5] Acordar por força (campo novo ou mudado) e por edição do autor, por evento do Resource; `sleep()` e
       `wake()` no corpo. Acordar por contato depende da 046 fase E (ilhas) e fecha na T096 — o pedido do autor é um
       recurso à parte da CPU (`BodySleepControl`), referido pelo registro; o estágio do sono acorda pela força (campo de
@@ -552,6 +554,7 @@ fica em pé e cai sem as juntas abrirem.
       `energy` (`acordar-por-contato`)
       Feito: `mechanics`, `joints`, `stacking`, `rigidContacts`, `energy`, `bodyTypes`, `femElastic`, `softSurface`, `softEnergy`, `coupling`, `materials2`, `particles`, `fluidBehavior` passam; `trajectories` e `parametricSurfaces` regravados (o código gerado do solve; ver o ponto de controle) e conferidos
 - [x] T100 Ponto de controle da fase H em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+      Feito: o ponto de controle da fase H em `checkpoints.md`
 
 ---
 
@@ -560,14 +563,14 @@ fica em pé e cai sem as juntas abrirem.
 **Goal**: a documentação descreve o que existe; nenhuma fase idêntica em mais de um solver; os portões do servidor
 passam.
 
-      Feito: o ponto de controle da fase H em `checkpoints.md`
-
-- [ ] T101 [P] O guia `clay-engine-doc/docs/guides/physics_flows.md` com a tabela de tipos, solvers padrão e
+- [x] T101 [P] O guia `clay-engine-doc/docs/guides/physics_flows.md` com a tabela de tipos, solvers padrão e
       propriedades suportadas por solver (FR-016), o material padrão, as fases comuns, o ciclo de vida e os limiares
       publicados por tipo
-- [ ] T102 [P] Os guias por solver atualizados: `clay-engine-doc/docs/guides/pipeline_xpbd.md`, `pipeline_fem.md`,
+      Feito: a seção dos tipos de corpo, do material, da tabela de suporte, das fases comuns, do ciclo de vida e dos limiares publicados em `physics_flows.md`
+- [x] T102 [P] Os guias por solver atualizados: `clay-engine-doc/docs/guides/pipeline_xpbd.md`, `pipeline_fem.md`,
       `pipeline_mpm.md`, `pipeline_lcp.md`, `SoftBody.md` e `metodos_simulacao_particulas.md`; o inventário de
       `src/__smokes__/README.md` conferido com os smokes novos
+      Feito: `pipeline_xpbd.md`, `pipeline_fem.md`, `pipeline_mpm.md` e `pipeline_lcp.md` reescritos pelo que existe; `SoftBody.md` e `metodos_simulacao_particulas.md` atualizados; o inventário do `src/__smokes__/README.md` com todo smoke e os casos novos
 - [ ] T103 O inventário de fechamento (SC-006) em `specs/045-tipos-de-corpos/inventario.md`: nenhuma fase idêntica em
       mais de um solver, conferido contra o código; o que sobrar repetido é corrigido aqui
 - [ ] T104 [GPU] A medida de fechamento (SC-005): o tempo de GPU por estágio nas cenas da T002 contra

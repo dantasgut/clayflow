@@ -76,7 +76,8 @@ fn mpm_g2p_main(
     if (sleeping) {
         // A gravidade do subpasso entra em todo nó com massa: o limiar fica acima do dobro dela.
         let floor_speed = 2.0 * length(mpm_params.gravity) * dt;
-        let woken = dot(v_new, v_new) > max(MPM_WAKE_SPEED_SQ, floor_speed * floor_speed);
+        let wake = max(BODY_WAKE_SPEED, floor_speed);
+        let woken = dot(v_new, v_new) > wake * wake;
         particles[p].vel = vec4f(select(vec3f(0.0), v_new, woken), particles[p].vel.w);
         return;
     }
@@ -155,7 +156,5 @@ fn mpm_g2p_main(
 }
 
 const MPM_BOUNDARY_G2P: u32 = 3u;
-/** O quadrado da velocidade da grade que acorda a partícula que dorme (m²/s²): 5 cm/s, o limiar do sono. */
-const MPM_WAKE_SPEED_SQ: f32 = 0.0025;
 /** A taxa de deformação plástica (1/s) acima da qual a partícula escoa para o sono. */
 const MPM_FLOW_RATE: f32 = 0.5;
