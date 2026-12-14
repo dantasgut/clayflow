@@ -144,8 +144,9 @@ grude.
 - [ ] T023 [P] [US2] `MeshEmitterShape` em `src/elements/particles/shapes/MeshEmitterShape.ts`: triângulo sorteado por
       área; a tabela acumulada é calculada na GPU com `src/elements/gpu/compute/PrefixSum.ts` na criação e quando a
       malha muda, nunca por quadro
-- [ ] T024 [P] [US2] `ParticleEmitterShape` (subemissor) em `src/elements/particles/shapes/ParticleEmitterShape.ts`: a
+- [x] T024 [P] [US2] `ParticleEmitterShape` (subemissor) em `src/elements/particles/shapes/ParticleEmitterShape.ts`: a
       fonte lê o pool de origem pelo slot
+      Feito para a origem num sistema de partículas: `ParticleEmitterShape(origem, { rate, inherit, spread })` — cada viva da origem faz nascer pela contagem do relógio dela (a fase pela semente) no anel do alvo, pela passagem (`handoff`); o caso `subemissor` do `particleEffects` confere. A origem num fluido (e a gota que sai do domínio passando a um sistema de efeito, da T021) ficou na pendência C33
 - [x] T025 [US2] Os pedidos de nascimento por evento de colisão: um recurso de trabalho do estágio (posição, velocidade,
       origem) com alocação por `src/elements/gpu/compute/wgsl/atomic_alloc.wgsl`, tamanho fixo e contador dos pedidos
       perdidos; `EventEmitterShape` em `src/elements/particles/shapes/EventEmitterShape.ts` os consome no passo

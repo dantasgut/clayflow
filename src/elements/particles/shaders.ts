@@ -216,6 +216,9 @@ export function emitSpawnFor(layout: ParticleAttributeLayout): WgslModule {
                 PARTICLE_ALIVE.module,
                 PARTICLE_RING_WAIT.module,
                 layout.io,
+                // O subemissor (spec 047, T024): o teste de vida da origem e o sorteio da direção.
+                effectLife,
+                sampling,
             ],
             structs: [
                 EmitterParamsSchema,

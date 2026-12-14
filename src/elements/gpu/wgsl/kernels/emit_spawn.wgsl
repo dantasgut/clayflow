@@ -88,3 +88,50 @@ fn emit_advance_main() {
     particle_rings[ring].head = (particle_rings[ring].head + n) % particle_rings[ring].capacity;
     particle_rings[ring].emitted += n;
 }
+
+/**
+ * O subemissor (spec 047, T024): cada partícula viva da faixa de origem faz nascer, neste passo, as que o relógio dela
+ * pede — a taxa por passo `shape_s.x`, com a fase sorteada pela semente dela (a mesma contagem em qualquer taxa de
+ * quadros) — no anel do sistema alvo, pelo contador de passagem dele (`emit_handoff_main` soma depois à cabeça) e pela
+ * política dele; da posição dela, com a fração `shape_a.x` da velocidade dela mais o espalhamento `shape_s.y`.
+ */
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn emit_sub_main(
+    @builtin(global_invocation_id) gid3: vec3u,
+    @builtin(num_workgroups) nwg: vec3u,
+) {
+    let k = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
+    if (k >= emit_params.src_count) { return; }
+    let s = emit_params.src_first + k;
+    if (!particle_alive(s)) { return; }
+    let per_step = emit_params.shape_s.x;
+    let phase = random_unit(hash3(vec3u(particle_life[s].seed, emit_params.seed, 7u)));
+    let g = f32(emit_global_step());
+    let n = u32(floor((g + 1.0) * per_step + phase) - floor(g * per_step + phase));
+    if (n == 0u) { return; }
+    let ring = particle_sources[emit_params.source_slot].ring;
+    let src = effect_particles[s];
+    let capacity = particle_rings[ring].capacity;
+    for (var j = 0u; j < n; j++) {
+        let m = atomicAdd(&particle_rings[ring].handoff, 1u);
+        let slot = particle_rings[ring].first + (particle_rings[ring].head + m) % capacity;
+        if (particle_alive(slot)) {
+            if (particle_rings[ring].policy == PARTICLE_RING_WAIT) {
+                atomicAdd(&particle_rings[ring].unborn, 1u);
+                continue;
+            }
+            atomicAdd(&particle_rings[ring].replaced, 1u);
+        }
+        let idx = emit_global_step() * 65536u + k * 8u + j;
+        let dir = sample_sphere(vec2f(emit_rand(idx, emit_params.seed, 0u), emit_rand(idx, emit_params.seed, 1u))).xzy;
+        var q: EffectParticle;
+        q.pos = src.pos;
+        q.vel = vec4f(src.vel.xyz * emit_params.shape_a.x + dir * emit_params.shape_s.y, 0.0);
+        q.color = src.color;
+        q.block = vec4i(src.block.xyz, i32(ring));
+        effect_particles[slot] = q;
+        particle_life[slot] = ParticleLife(0.0, emit_params.lifetime, idx, PARTICLE_ALIVE);
+        emitted_attributes = ParticleAttributes();
+        particle_attributes_born(slot, src.color);
+    }
+}

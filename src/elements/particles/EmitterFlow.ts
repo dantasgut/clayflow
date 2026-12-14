@@ -46,6 +46,7 @@ import {
     ParticleSourceRecordSchema,
 } from './EmitterSchemas';
 import { EventEmitterShape } from './shapes/EventEmitterShape';
+import { ParticleEmitterShape } from './shapes/ParticleEmitterShape';
 import { particleLifeSchema } from './ParticleLife';
 import { ParticleSource } from './ParticleSource';
 import {
@@ -123,6 +124,9 @@ interface SourceState {
     base: SourceBase | undefined;
     /** Invocações do passe de criação de um passo: o teto das partículas que um passo cria. */
     spawnBound: number;
+    /** O pipeline do subemissor (spec 047, T024) e as partículas da faixa de origem (as invocações dele). */
+    sub: string | undefined;
+    subCount: number;
     /** A rajada escrita nos parâmetros (o passo global dela), para a base seguinte contá-la quando a passar. */
     burst: { readonly count: number; readonly step: number } | undefined;
     /** Os deslocamentos da região de cada passo nos parâmetros das fontes (escritos com eles). */
@@ -367,6 +371,17 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 collide: false,
             });
         }
+        // Os subemissores depois de todos os nascimentos do passo (eles tomam o lugar pela passagem, depois da cabeça).
+        for (const st of this.states.values()) {
+            if (st.sub === undefined || st.subCount === 0) continue;
+            plan.push({
+                label: 'EmitterFlow.sub',
+                pipeline: st.sub,
+                offsets: st.offsets,
+                invocations: st.subCount,
+                collide: false,
+            });
+        }
         for (const sys of this.systems.values()) {
             const update = this.updatePipelines.active(sys.id)?.id;
             if (update === undefined || sys.range === undefined) continue;
@@ -475,6 +490,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     id,
                     base: undefined,
                     spawnBound: 0,
+                    sub: undefined,
+                    subCount: 0,
                     burst: undefined,
                     offsets: [],
                     seenRate: Number.NaN,
@@ -486,6 +503,14 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             const fn = functions.entry(id)?.get(EmitFunction);
             // O programa pela função e pelo layout dos atributos do sistema alvo (spec 047, T018).
             const layout = entry.get(ParticleSource).target.attributes;
+            this.syncSub(
+                ctx,
+                this.states.get(id)!,
+                entry.get(ParticleSource),
+                layout,
+                params,
+                events,
+            );
             const host = emitSpawnFor(layout);
             const key = `${layout.hash}:${fn?.module.name ?? 'shape'}`;
             const next: PipelineVariant = { key, id: `emit_spawn:${id}:${key}` };
@@ -515,6 +540,49 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         for (const id of [...this.states.keys()]) if (!present.has(id)) this.states.delete(id);
         this.spawnPipelines.retain(ctx, present);
         this.syncSystems(ctx, systems, updates);
+    }
+
+    /**
+     * O pipeline do subemissor de uma fonte (spec 047, T024): preparado quando a forma dela é `ParticleEmitterShape`
+     * (pelo layout do alvo), solto quando deixa de ser.
+     */
+    private syncSub(
+        ctx: Ctx,
+        st: SourceState,
+        source: ParticleSource,
+        layout: ParticleAttributeLayout,
+        params: BindingSource,
+        events: BindingSource,
+    ): void {
+        const want =
+            source.data.shape instanceof ParticleEmitterShape
+                ? `emit_sub:${st.id}:${layout.hash}`
+                : undefined;
+        if (st.sub === want) {
+            if (want !== undefined)
+                ctx.bind(
+                    at(want, [
+                        [R.params, params],
+                        [R.events, events],
+                    ]),
+                );
+            return;
+        }
+        if (st.sub !== undefined) ctx.release(st.sub);
+        st.sub = want;
+        if (want === undefined) return;
+        ctx.bind(
+            at(want, [
+                [R.params, params],
+                [R.events, events],
+            ]),
+        );
+        ctx.prepare({
+            id: want,
+            role: 'compute',
+            shader: emitSpawnFor(layout),
+            entryPoints: ['emit_sub_main'],
+        });
     }
 
     /**
@@ -562,6 +630,13 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         }
         // Os que recebem quem sai da região de outro: o passe que soma a passagem à cabeça do anel deles (spec 047, T021).
         const targets = new Set<EntityId>();
+        for (const st of this.states.values())
+            if (st.sub !== undefined) {
+                const target = this.world.entityIdOfResource(
+                    ctx.bound.slots.emitters.entry(st.id)!.get(ParticleSource).target,
+                );
+                if (target !== undefined) targets.add(target);
+            }
         for (const entry of systems.entries) {
             const exit = entry.get(ParticleSystem).region?.onExit;
             const target = exit === undefined ? undefined : this.world.entityIdOfResource(exit);
@@ -648,6 +723,17 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             fraction,
             capacity,
         };
+    }
+
+    /** A faixa do sistema de origem do subemissor (spec 047, T024); `src_count` 0 nas outras (ou antes da alocação). */
+    private subOf(shape: unknown): { src_first: number; src_count: number } {
+        if (!(shape instanceof ParticleEmitterShape)) return { src_first: 0, src_count: 0 };
+        const origin = this.world.entityIdOfResource(shape.from);
+        const range =
+            origin === undefined
+                ? undefined
+                : this.resources.poolRangeOf(EffectParticleSchema.name, origin);
+        return { src_first: range?.first ?? 0, src_count: range?.count ?? 0 };
     }
 
     /** Os parâmetros da fonte de evento (spec 047, T025); `event_ring` `NONE` nas outras (ou sem a origem no pool). */
@@ -804,7 +890,9 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             const spawns = sources.flatMap((st) =>
                 this.spawnPipelines.bindable(st.id).map((v) => v.id),
             );
-            for (const pid of [...spawns, ADVANCE]) ctx.bind(at(pid, [[R.params, params]]));
+            const subs = sources.flatMap((st) => (st.sub === undefined ? [] : [st.sub]));
+            for (const pid of [...spawns, ...subs, ADVANCE])
+                ctx.bind(at(pid, [[R.params, params]]));
         }
         sources.forEach((st, n) => {
             const entry = emitters.entry(st.id);
@@ -845,6 +933,13 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 base.whole === 0 && base.fraction === 0 && pending === 0
                     ? 0
                     : Math.min(capacity, base.whole + 1 + pending);
+            // O subemissor (spec 047, T024): a faixa da origem; o nascer comum não roda.
+            const sub = this.subOf(d.shape);
+            st.subCount = sub.src_count;
+            if (d.shape instanceof ParticleEmitterShape) {
+                st.spawnBound = 0;
+                if (sub.src_count === 0) this.stepsDirty = true;
+            }
             // A fonte de evento (spec 047, T025): o anel do sistema de origem e o teto dos eventos de um passo.
             const event = this.eventOf(d.shape);
             if (d.shape instanceof EventEmitterShape) {
@@ -883,6 +978,11 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     burst_count: burst?.count ?? 0,
                     burst_step: burst?.step ?? NONE.value,
                     ...event,
+                    ...sub,
+                    // O subemissor: a taxa por partícula por passo.
+                    ...(d.shape instanceof ParticleEmitterShape
+                        ? { shape_s: [d.shape.rate * stepDt, d.shape.spread, 0, 0] }
+                        : {}),
                 });
         });
         this.params.flush(Math.max(1, sources.length * limit));

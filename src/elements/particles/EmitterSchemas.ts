@@ -51,6 +51,9 @@ export const EmitterParamsSchema = new StructSchema(
         per_event: FieldType.u32,
         event_inherit: FieldType.f32,
         event_spread: FieldType.f32,
+        /** O subemissor (spec 047, T024): a faixa do sistema de origem no pool (`src_count` 0: não é subemissor). */
+        src_first: FieldType.u32,
+        src_count: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

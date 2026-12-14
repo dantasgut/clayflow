@@ -23,7 +23,10 @@
 //     0,09 m ± 15 % e segue em x a 1 m/s) e um que morre ao tocar;
 //   - evento (T025): 20 partículas caem juntas no chão num sistema que morre ao tocar e grava eventos; uma fonte de
 //     evento faz nascer 3 faíscas por impacto no passo seguinte, junto ao chão — 60 faíscas, nenhum evento perdido; com
-//     espaço para 5 eventos, 5 × 3 faíscas e 15 eventos perdidos contados.
+//     espaço para 5 eventos, 5 × 3 faíscas e 15 eventos perdidos contados;
+//   - subemissor (T024): 4 partículas a 1 m/s em x, cada uma soltando 30 por segundo num rastro de vida 0,5 s — as
+//     recebidas pelo rastro são 4 × 30 × o tempo (± 4), as vivas ≈ 4 × 30 × 0,5 (± 4), todas na reta das de origem e
+//     atrás delas.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -40,6 +43,7 @@ import {
     ConeEmitterShape,
     BoxEmitterShape,
     EventEmitterShape,
+    ParticleEmitterShape,
     ParticleSource,
     ParticleSystem,
     PointSpriteMaterial,
@@ -140,6 +144,70 @@ fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnPa
 }`;
 
 const cases: Record<string, () => Promise<void>> = {
+    async subemissor() {
+        const app = await createApp();
+        const heads = new ParticleSystem({ capacity: 8, collision: false });
+        const trail = new ParticleSystem({ capacity: 256, collision: false });
+        for (const sys of [heads, trail])
+            app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: heads,
+                rate: 0,
+                lifetime: 10,
+                shape: new PointEmitterShape([0, 0.5, 0], [1, 0, 0]),
+                burst: { count: 4, at: 0.1 },
+            }).add(new Transform()),
+        );
+        app.world.insert(
+            new ParticleSource({
+                target: trail,
+                lifetime: 0.5,
+                shape: new ParticleEmitterShape(heads, { rate: 30 }),
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 90; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const hb = (await app.resources.read(heads, 'body')) as { pos: number[] };
+        const hl = (await app.resources.read(heads, 'life')) as { age: number[]; flags: number[] };
+        const tb = (await app.resources.read(trail, 'body')) as { pos: number[] };
+        const tl = (await app.resources.read(trail, 'life')) as { flags: number[] };
+        const ring = (await app.resources.read(trail, 'ring')) as Record<string, number[]>;
+        let headX = -Infinity;
+        let age = 0;
+        for (let i = 0; i < heads.count; i++)
+            if ((hl.flags[i]! & PARTICLE_LIFE_FLAG.alive) !== 0) {
+                headX = Math.max(headX, hb.pos[4 * i]!);
+                age = hl.age[i]!;
+            }
+        let alive = 0;
+        let off = 0;
+        let ahead = 0;
+        for (let i = 0; i < trail.count; i++) {
+            if ((tl.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            alive++;
+            off = Math.max(off, Math.hypot(tb.pos[4 * i + 1]! - 0.5, tb.pos[4 * i + 2]!));
+            if (tb.pos[4 * i]! > headX + 1e-5) ahead++;
+        }
+        const received = ring.received![0]!;
+        const want = 4 * 30 * age;
+        log(
+            `subemissor: ${received} recebidas em ${age.toFixed(3)} s (esperado ${want.toFixed(1)}), ${alive} vivas (esperado 60); fora da reta ${off.toExponential(2)} m, ${ahead} à frente das de origem`,
+        );
+        check(
+            Math.abs(received - want) <= 4,
+            `subemissor: ${received} recebidas (esperado ${want})`,
+        );
+        check(Math.abs(alive - 60) <= 4, `subemissor: ${alive} vivas (esperado 60)`);
+        check(
+            off <= 1e-5 && ahead === 0,
+            `subemissor: rastro fora da reta (${off}) ou à frente (${ahead})`,
+        );
+        app.dispose();
+    },
     async evento() {
         const app = await createApp(9.81);
         app.world.insert(new PlaneCollider());
