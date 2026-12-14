@@ -1,5 +1,5 @@
 import { BODY_FLAG } from './schemas/BodyRecordSchema';
-import type { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { type BodyMotion, motionFlags } from './PhysicsBody';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -22,6 +22,7 @@ import {
     type ParticleFields,
     type ParticlePositions,
 } from './ParticleBody';
+import { checkSupport } from '../material/support';
 
 /** Algoritmo de soft body, em vocabulário de domínio. */
 export type SoftBodyAlgorithm = 'XPBD' | 'FEM' | 'MPM';
@@ -82,13 +83,19 @@ export interface SoftBodyDomainOptions {
      */
     readonly maxSpeed?: number;
     /**
-     * Seleciona o schema e o estágio que simula: XPBD, FEM ou MPM (sólido elástico; massa, volume e rigidez vêm do
-     * `ParticlePhysics` da cena).
+     * O solver que simula o corpo (spec 045, T057): XPBD, FEM ou MPM (sólido elástico; massa, volume e rigidez vêm do
+     * `ParticlePhysics` da cena). Sem ele, o padrão do que o corpo declara: com `tetrahedra`, FEM (o volume elástico);
+     * com `edges`, XPBD; só com pontos, MPM (o volume elástico pelos pontos).
      */
-    readonly algorithm: SoftBodyAlgorithm;
+    readonly solver?: SoftBodyAlgorithm;
+    /** Sinônimo de `solver` (o nome de antes). Os dois juntos têm de ser iguais. */
+    readonly algorithm?: SoftBodyAlgorithm;
     /** Posições iniciais (mundo): `x, y, z` por partícula; o tamanho define N. */
     readonly position: ParticlePositions;
-    /** Massa de cada partícula (kg), ou uma para todas. 0 ⇒ fixa (inv_mass = 0). Default 0. Ignorada no MPM. */
+    /**
+     * Massa de cada partícula (kg), ou uma para todas. 0 ⇒ fixa (inv_mass = 0). Default: com `tetrahedra`, a de cada nó
+     * pela densidade do material (o padrão, 1000 kg/m³, sem material; spec 045, T067); sem eles, 0. Ignorada no MPM.
+     */
     readonly mass?: ArrayLike<number> | number;
     /** Restrições de distância internas (só XPBD), resolvidas na faixa do próprio corpo. */
     readonly edges?: SoftBodyEdges;
@@ -143,12 +150,29 @@ function isRaw(o: SoftBodyOptions): o is SoftBodyRawOptions {
 }
 
 /**
+ * O solver do corpo (spec 045, T057): o declarado (`solver`, ou o sinônimo `algorithm`), ou o padrão do que o corpo
+ * declara — tetraedros, FEM; arestas, XPBD; só pontos, MPM.
+ * @throws Error se `solver` e `algorithm` vêm diferentes.
+ */
+function softSolverOf(o: SoftBodyDomainOptions): SoftBodyAlgorithm {
+    if (o.solver !== undefined && o.algorithm !== undefined && o.solver !== o.algorithm)
+        throw new Error(
+            `SoftBody: solver '${o.solver}' e algorithm '${o.algorithm}' diferentes — algorithm é o nome antigo de solver; use só um.`,
+        );
+    const chosen = o.solver ?? o.algorithm;
+    if (chosen !== undefined) return chosen;
+    if (o.tetrahedra !== undefined) return 'FEM';
+    if (o.edges !== undefined) return 'XPBD';
+    return 'MPM';
+}
+
+/**
  * SoftBody — um corpo deformável (tecido, gelatina, malha FEM) de N partículas num único Resource (spec 008), na faixa
  * de N slots do pool do algoritmo (`XPBDSoftSchema`, `FEMSchema`, `MPMSoftSchema`), que roteia para o `XPBDFlow`,
  * `FEMFlow` ou `MPMFlow`. No XPBD, `edges` são restrições de distância do próprio corpo, numa faixa do pool
  * `DistanceConstraint` (índices locais; a C2 soma o início da faixa das partículas).
  *
- *  - **Domínio**: `new SoftBody({ algorithm: 'XPBD', position, mass, edges })`.
+ *  - **Domínio**: `new SoftBody({ position, mass, edges })` — o solver pelo que o corpo declara, ou `solver: 'XPBD'`.
  *  - **Cru** (avançado): `new SoftBody({ schema, count, data })`.
  */
 export class SoftBody extends ParticleBody<SoftBodyData> {
@@ -188,17 +212,20 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
     /** A menor e a maior aresta de repouso dos triângulos (m): a espessura e a célula do autocontato. */
     readonly faceEdges: readonly [number, number] = [0, 0];
 
-    constructor(options: SoftBodyOptions) {
-        if (isRaw(options)) {
-            super('SoftBody', options.schema, options.count, options.material);
+    constructor(input: SoftBodyOptions) {
+        if (isRaw(input)) {
+            super('SoftBody', input.schema, input.count, input.material);
             this.edgeCount = 0;
-            this.algorithm = algorithmOf(options.schema);
+            this.algorithm = algorithmOf(input.schema);
             this.data = {
-                ...this.bodyData({ ...options.data }, SoftBody.DEFAULT_MAX_SPEED, BODY_FLAG.sleeps),
+                ...this.bodyData({ ...input.data }, SoftBody.DEFAULT_MAX_SPEED, BODY_FLAG.sleeps),
                 ...this.rangeData(),
             };
             return;
         }
+        const options = { ...input, algorithm: softSolverOf(input) };
+        // O material contra o solver escolhido (spec 045, T058).
+        checkSupport('SoftBody', `corpo mole (${options.algorithm})`, options.material);
         const schema = SOFT_SCHEMAS[options.algorithm] as StructSchema | undefined;
         if (schema === undefined) {
             throw new Error(`SoftBody: algoritmo desconhecido '${options.algorithm}'`);
@@ -206,20 +233,20 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         const count = particleCount('SoftBody', options.position);
         super('SoftBody', schema, count, options.material);
         this.algorithm = options.algorithm;
-        // Sem massa dada, num corpo de tetraedros com material (spec 045): a de cada nó pela densidade do material — um
-        // quarto da massa de cada tetraedro em volta dele.
+        // Sem massa dada, num corpo de tetraedros (spec 045): a de cada nó pela densidade do material (o padrão sem ele) —
+        // um quarto da massa de cada tetraedro em volta dele.
         // O corpo cinemático ou estático (spec 045, T043) não responde: as partículas ficam fixas no solver.
         const flags = motionFlags(options.motion);
         const mass =
             flags !== 0
                 ? 0
                 : (options.mass
-                  ?? (options.material !== undefined && options.tetrahedra !== undefined
+                  ?? (options.tetrahedra !== undefined
                       ? lumpedMass(
                             options.position,
                             count,
                             options.tetrahedra,
-                            options.material.density,
+                            (options.material ?? MechanicalMaterial.defaults).density,
                         )
                       : 0));
         if (typeof mass !== 'number') requireLength('SoftBody', 'mass', mass, count, 1);

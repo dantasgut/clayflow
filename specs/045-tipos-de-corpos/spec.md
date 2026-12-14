@@ -229,6 +229,10 @@ operações, com o mesmo nome, em todo tipo.
 - Mudança de tipo durante a cena (derreter, congelar, evaporar) fica com a spec 040 (dinâmicas da água), que já existe
   na fila.
 - Cabelo e pelo ficam com a spec própria da fila; a haste e a corda daqui são a base.
+- Os corpos moles (tecido e casca, haste e corda, volume deformável, granular) são tipos de corpo desta spec, e só dela:
+  a 047 os tirou do molde dos sistemas de partículas (decisão do usuário, 2026-12-13 — o corpo mole é um corpo contínuo
+  discretizado em pontos, sem pontos que nascem e morrem por conta própria). Eles reusam a infraestrutura de pontos que
+  a 047 consolida (os pools com faixas, o conjunto de vivos, a grade de vizinhos, a colisão).
 - Os números de spec 015 e 016 do ROADMAP (solvers paralelos, corpos moles e campos) descreviam parte deste alcance; o
   que deles ainda falta entra aqui e na 046.
 - Os limiares de cada caso seguem o princípio do projeto: exatidão contra referência e tempo como fração do quadro.

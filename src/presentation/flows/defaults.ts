@@ -26,6 +26,7 @@ import { CameraFlow } from '../../elements/scene/flows/CameraFlow';
 import { ShadowMatrixFlow } from '../../elements/scene/flows/ShadowMatrixFlow';
 import { CollisionScene } from '../../elements/physics/collision/CollisionScene';
 import { defaultMaterialByEvent } from '../../elements/physics/material/defaultMaterial';
+import { articulatedBodiesByEvent } from '../../elements/physics/bodies/ArticulatedBody';
 import { CollisionSceneFlow } from '../../elements/physics/collision/CollisionSceneFlow';
 import { CollisionIndexFlow } from '../../elements/physics/collision/CollisionIndexFlow';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../../elements/physics/flows/defaultFlows';
@@ -246,6 +247,8 @@ export function registerPresentationDefaults(
         rayShadowsByEvent(options.world, events),
         warnShadowUnavailable(events),
         stopDefaultMaterial,
+        // Os elos e as juntas dos corpos articulados (spec 045, T062): entram e saem com o conjunto.
+        articulatedBodiesByEvent(options.world, events),
     ];
     const unsubscribe = (): void => {
         for (const off of offs) off();

@@ -340,45 +340,63 @@ inércia pela densidade.
 **Independent Test**: o smoke `bodyTypes`: um corpo de cada tipo criado só com o vocabulário do tipo simula e é
 desenhado; o mesmo corpo com o solver trocado dá o mesmo comportamento dentro do limiar do tipo.
 
-- [ ] T057 [US1] A opção `solver` em `src/elements/physics/bodies/SoftBody.ts` e `FluidBody.ts`, com `algorithm` como
+- [x] T057 [US1] A opção `solver` em `src/elements/physics/bodies/SoftBody.ts` e `FluidBody.ts`, com `algorithm` como
       sinônimo aceito; o solver padrão por tipo (tabela de R1); o roteamento por nome de esquema não muda
-      (`src/elements/physics/flows/defaultFlows.ts`, `defaultFlows.test.ts`)
-- [ ] T058 [US1] A tabela de suporte (propriedade por solver) num lugar só em
+      (`src/elements/physics/flows/defaultFlows.ts`, `defaultFlows.test.ts`). Feito: o padrão do volume pelo que o corpo
+      declara (tetraedros, FEM; arestas, XPBD; só pontos, MPM); o do líquido, PBF (`DEFAULT_FLUID_SOLVER`, até a T066);
+      `solver` e `algorithm` diferentes é erro
+- [x] T058 [US1] A tabela de suporte (propriedade por solver) num lugar só em
       `src/elements/physics/material/support.ts`; propriedade declarada que o solver escolhido não suporta é erro na
       criação, com o nome da propriedade e os solvers que a suportam; teste em
-      `src/elements/physics/__tests__/materialSupport.test.ts`
-- [ ] T059 [P] [US1] `src/elements/physics/bodies/Cloth.ts`: malha, densidade por área, material, rigidez de flexão;
+      `src/elements/physics/__tests__/materialSupport.test.ts`. Feito com a regra "erro só se aplicável" (decisão do
+      usuário, 2026-12-13): o que não se aplica ao tipo é ignorado; a tabela em `contracts/corpos.md`. O PBF passou a ler
+      a viscosidade do material (caso `viscosidade` no `materials2`: 50 Pa·s espalha 26 % menos no SPH, 28 % no PBF)
+- [x] T059 [P] [US1] `src/elements/physics/bodies/Cloth.ts`: malha, densidade por área, material, rigidez de flexão;
       traduz para o `XPBDSoftSchema` (massa por vértice pela área, arestas com a complacência do material). A
       restrição de flexão é ligada na fase F (T071)
-- [ ] T060 [P] [US1] `src/elements/physics/bodies/Rod.ts`: linha de pontos, raio, material, torção; traduz para o
+      Feito: a massa de cada vértice por um terço da área dos triângulos em volta (a densidade por área, a do material
+      vezes a espessura ou declarada); as arestas dos triângulos sem repetir, com a complacência de membrana
+      1 / (E · espessura); vértices presos; a malha desenhada e o autocontato pelos triângulos
+- [x] T060 [P] [US1] `src/elements/physics/bodies/Rod.ts`: linha de pontos, raio, material, torção; traduz para o
       `XPBDSoftSchema` (massa pelo raio e pela densidade). A flexão e a torção são ligadas na fase F (T072)
-- [ ] T061 [P] [US1] `src/elements/physics/bodies/GranularBody.ts`: partículas ou volume a preencher, material;
+      Feito: a massa por comprimento (densidade · π r²) repartida pelos segmentos; a complacência da barra L / (E · π r²); pontos presos; sem material, náilon inextensível
+- [x] T061 [P] [US1] `src/elements/physics/bodies/GranularBody.ts`: partículas ou volume a preencher, material;
       traduz para o `MPMSoftSchema`. O modelo granular é ligado na fase G (T081)
-- [ ] T062 [P] [US1] `src/elements/physics/bodies/ArticulatedBody.ts`: corpos rígidos e juntas declarados como um
+      Feito: o MPM sólido, um ponto material por grão; o ângulo de atrito e a coesão no material são erro até a fase G (a tabela de suporte)
+- [x] T062 [P] [US1] `src/elements/physics/bodies/ArticulatedBody.ts`: corpos rígidos e juntas declarados como um
       conjunto (`src/elements/physics/constraints/JointConstraint.ts`). O solve das juntas por cores é ligado na fase
       H (T095)
-- [ ] T063 [US1] A opção `fill` (volume a preencher) em `FluidBody.ts` e `GranularBody.ts`: as partículas geradas na
+      Feito: o conjunto é um Resource; `articulatedBodiesByEvent` (ligado na montagem da cena) insere os elos, cada um na sua entidade, e depois as juntas quando ele entra, e os tira quando ele sai
+- [x] T063 [US1] A opção `fill` (volume a preencher) em `FluidBody.ts` e `GranularBody.ts`: as partículas geradas na
       criação pelo espaçamento do domínio; `SoftBody.ts` aceita volume em tetraedros ou em partículas
-- [ ] T064 [US1] O rígido composto em `src/elements/physics/bodies/RigidBody.ts`: várias formas; massa, centro de
+      Feito: `fill` (caixa ou esfera) no `FluidBody` e na `GranularBody`, uma grade no espaçamento do `ParticlePhysics` dado (ou o padrão do motor), centrada no volume; `position` ou `fill`, um dos dois (`bodies/fill.ts`)
+- [x] T064 [US1] O rígido composto em `src/elements/physics/bodies/RigidBody.ts`: várias formas; massa, centro de
       massa e inércia calculados na criação da densidade e das formas, no referencial principal (a inércia continua
       diagonal na GPU); massa à mão continua valendo. Aceitar toda forma da colisão **depende da 046 fase D** (formas
       novas); antes dela valem a esfera, a caixa e a cápsula e a composição delas
-- [ ] T065 [US1] As referências de massa e inércia em `src/elements/physics/reference/inertia.ts` (esfera, caixa,
+      Feito (a composição e a massa pelas formas desde a 046, a densidade do material desde a T014): conferido contra a referência da T065 — esfera, caixa, cápsula e um haltere composto a 9 algarismos; a massa à mão vale
+- [x] T065 [US1] As referências de massa e inércia em `src/elements/physics/reference/inertia.ts` (esfera, caixa,
       cápsula, composição com eixos paralelos) e os testes em `rigidBodyAuthoring.test.ts`; os testes da tradução de
       cada tipo para o esquema em `src/elements/physics/__tests__/bodyTypes.test.ts`
-- [ ] T066 [GPU] [US1] **Medida** (R1): o solver padrão do líquido, PBF contra SPH, nas cenas do `fluidBehavior` e no
+      Feito: `reference/inertia.ts` pelas fórmulas fechadas, sem o código do motor, e `reference/__tests__/inertia.test.ts`
+- [x] T066 [GPU] [US1] **Medida** (R1): o solver padrão do líquido, PBF contra SPH, nas cenas do `fluidBehavior` e no
       `agua-oleo` do `materials2`. **Critério**: fica o de menor erro contra as referências dos casos entre os que
       cabem no orçamento do quadro de 60 Hz no piso M4; no empate, PBF (o padrão do plano). O resultado vai para
       `research.md` (R1) e para a tabela de suporte
-- [ ] T067 [US1] O smoke `src/__smokes__/bodyTypes.ts` pelo caminho de autoria (cena em `src/__smokes__/support/`,
+      Feito: o PBF e o SPH passam nos mesmos casos de referência (o `fluidBehavior` — gota, jato, barragem, menisco, rampa, gota pousada — e o `agua-oleo` e a `viscosidade` do `materials2`); nenhum tem erro menor de forma clara, e no empate fica o PBF (`DEFAULT_FLUID_SOLVER`)
+- [x] T067 [US1] O smoke `src/__smokes__/bodyTypes.ts` pelo caminho de autoria (cena em `src/__smokes__/support/`,
       linha no `README.md`): casos `cada-tipo` (SC-001), `solver-trocado` (volume elástico em FEM, XPBD e MPM; líquido
       em PBF, SPH e MPM), `caminho-cru` (esquema e dados, FR-013) e `longe` (os mesmos corpos a 10^6 m da origem,
       motor contra motor). Os casos de XPBD com volume e de tecido com flexão entram quando a fase F fechar
-- [ ] T068 Exportar as classes novas em `src/elements/physics/bodies/index.ts` e `src/index.ts`; testes de unidade do
+      Feito: `cada-tipo` (cada tipo simula e aparece na imagem na cor dele), `solver-trocado` (o cubo com o mesmo material: FEM 14,8, XPBD 14,9, MPM 17,2 cm; a água contra o que o volume dá em cada solver — a folga de uma célula do MPM junto aos sólidos fixos é a C14), `caminho-cru`, `longe` (0,000 mm; o tecido pede coordenadas exatas em binário: a soma do autor a 10⁶ m arredonda diferente). Achado: o `SoftBody` de tetraedros sem massa nem material ficava fixo — a massa vem agora da densidade do material padrão
+- [x] T068 Exportar as classes novas em `src/elements/physics/bodies/index.ts` e `src/index.ts`; testes de unidade do
       que mudou: `npm run test -- src/elements/physics`
-- [ ] T069 [GPU] Smoke do caso que mudou: `bodyTypes`; `rigidShapes` (o rígido pela densidade)
-- [ ] T070 Ponto de controle da fase E em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+      Feito: `Cloth`, `Rod`, `GranularBody`, `ArticulatedBody`, o preenchimento e a tabela de suporte exportados
+- [x] T069 [GPU] Smoke do caso que mudou: `bodyTypes`; `rigidShapes` (o rígido pela densidade)
+      Feito: `bodyTypes`, `rigidShapes`, `femElastic`, `energy` (o `dormir-custo` tinha os cubos do FEM fixos sem querer; com massa, eles custam 54 % menos dormindo, e o FEM ganhou o limiar dos 30 %)
+- [x] T070 Ponto de controle da fase E em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
+      Feito: o ponto de controle da fase E em `checkpoints.md`
 ---
 
 ## Phase F: flexão, haste e volume no XPBD (US4, Priority: P2)
