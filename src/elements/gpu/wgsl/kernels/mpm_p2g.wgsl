@@ -8,7 +8,7 @@ fn mpm_p2g_main(
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let p = gid.x;
-    if (p >= mpm_params.particle_count || !pool_live(live[p >> 5u], p)) { return; }
+    if (p >= mpm_params.particle_count || !particle_alive(p)) { return; }
 
     let particle = particles[p];
     let pos      = particle.pos.xyz;

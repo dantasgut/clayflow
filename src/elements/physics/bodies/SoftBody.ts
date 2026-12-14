@@ -18,6 +18,7 @@ import { FEMSchema } from './schemas/FEMSchema';
 import { FEMBodySchema, FEMElementSchema } from './schemas/FEMElementSchema';
 import { FEMFaceSchema, XPBDFaceSchema } from './schemas/SoftFaceSchema';
 import { MPM_REST_DEFORMATION, MPMSoftSchema } from './schemas/MPMSoftSchema';
+import { particleLifeData, particleLifeDescriptor } from '../../particles/ParticleLife';
 import { SOFT_ENERGY_ALGORITHM, softEnergyChunks } from '../energy/schemas';
 import {
     ParticleBody,
@@ -186,6 +187,8 @@ export type SoftBodyOptions = SoftBodyDomainOptions | SoftBodyRawOptions;
 
 /** Dado de um `SoftBody`: as partículas e as arestas por campo. */
 export interface SoftBodyData extends ParticleBodyData {
+    /** A vida de cada partícula no MPM (spec 047, T004; `ParticleLife`). */
+    life?: ParticleFields;
     /** Arestas no layout de `DistanceConstraint` (`i`/`j` locais, resolvidos pela C2 na faixa do corpo). */
     edges?: ParticleFields;
     /** As dobradiças de flexão no layout de `BendingConstraint` (partículas locais, resolvidas pela C2). */
@@ -299,6 +302,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.data = {
                 ...this.bodyData({ ...input.data }, SoftBody.DEFAULT_MAX_SPEED, BODY_FLAG.sleeps),
                 ...this.rangeData(),
+                ...this.lifeData(),
             };
             return;
         }
@@ -461,6 +465,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         }
         this.data = {
             ...this.bodyData(body, softMaxSpeed(options.maxSpeed), flags | BODY_FLAG.sleeps),
+            ...this.lifeData(),
             ...(locals === undefined ? {} : { locals: { local: locals } }),
             ...(fields === undefined ? {} : { edges: fields }),
             ...(bendData === undefined ? {} : { bends: bendData }),
@@ -518,6 +523,11 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             : { ...data, range: { ...data.range, pieces: [this.pieceSlots] } };
     }
 
+    /** O dado da vida das partículas no MPM (todas vivas; spec 047, T004); vazio nos outros algoritmos. */
+    private lifeData(): Pick<SoftBodyData, 'life'> {
+        return this.particleSchema === MPMSoftSchema ? { life: particleLifeData(this.count) } : {};
+    }
+
     /**
      * Partículas e, com arestas, a faixa de restrições de distância (enviadas só na inserção); num corpo de um dos três
      * algoritmos, a faixa do corpo (`SoftBodyRange`) e os blocos da energia (`SoftBodyChunk`), enviados na inserção, a
@@ -530,6 +540,10 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.recordDescriptor(),
             ...this.sleepDescriptors(),
             ...this.kinematicDescriptors(),
+            // A vida de cada partícula do MPM (spec 047, T004): o programa do MPM é o mesmo do fluido, que a tem.
+            ...(this.particleSchema === MPMSoftSchema
+                ? [particleLifeDescriptor(MPMSoftSchema, this.count)]
+                : []),
         ];
         if (this.edgeCount > 0)
             out.push({

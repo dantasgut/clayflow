@@ -8,7 +8,7 @@ fn mpm_g2p_main(
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let p = gid.x;
-    if (p >= mpm_params.particle_count || !pool_live(live[p >> 5u], p)) { return; }
+    if (p >= mpm_params.particle_count || !particle_alive(p)) { return; }
     // O corpo estático (spec 045, T049; a marca na linha dele) fica parado, desde o primeiro quadro.
     if (mpm_materials[u32(particles[p].block.w)].fixed != 0u) {
         particles[p].vel = vec4f(0.0, 0.0, 0.0, particles[p].vel.w);

@@ -1,4 +1,5 @@
 import { bodySleepSlots } from '../sleep/shaders';
+import { particleLifeSchema } from '../../particles/ParticleLife';
 import { MPMFluidSchema } from '../bodies/schemas/MPMFluidSchema';
 import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
@@ -14,6 +15,7 @@ import type { FlowTransitions } from '../../../scene/flows/FlowTransitions';
 import {
     slot,
     type BodiesSlot,
+    type PoolSlot,
     type PoolsSlot,
     type SingletonSlot,
     type SlotMap,
@@ -73,6 +75,8 @@ export interface MPMSlots extends SlotMap {
     readonly physics: SingletonSlot<true>;
     /** Pools de colliders e de corpos rígidos (cada um presente ou não). */
     readonly colliderPools: PoolsSlot;
+    /** A vida de cada partícula (spec 047, T004; o pool paralelo `ParticleLife`). */
+    readonly life: PoolSlot<false>;
     /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
     readonly bodyPools: PoolsSlot;
     /** Entidades com collider (donos dos registros nos pools de collider). */
@@ -170,6 +174,12 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> implements SubstepSolver 
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
             colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
+            // A vida de cada partícula do pool do `bodyType` (spec 047, T004).
+            life: slot.pool(
+                particleLifeSchema(
+                    ctx.bodyType === MPMSoftSchema.name ? MPMSoftSchema : MPMFluidSchema,
+                ).name,
+            ),
             // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
             bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
             collision: slot.singleton(CollisionScene.schema),
