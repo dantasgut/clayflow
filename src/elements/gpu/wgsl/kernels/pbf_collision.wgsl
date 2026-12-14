@@ -41,12 +41,8 @@ fn pbf_collision_main(
             return;
         }
     } else {
-        if (pos.y < bound_min.y) {
-            pos.y = bound_min.y;
-            vel.y = max(0.0, vel.y * -restitution);
-        }
-        if (pos.x < bound_min.x) { pos.x = bound_min.x; vel.x = abs(vel.x) * restitution; }
-        if (pos.z < bound_min.z) { pos.z = bound_min.z; vel.z = abs(vel.z) * restitution; }
+        // O chão e as quatro paredes do domínio (C30 da 045).
+        fluid_walls_clamp(&pos, &vel, bound_min, pbf_params.bound_max, restitution);
     }
 
     // ── Colliders (pools tipados; pose pelo corpo dono) ──────────────────────

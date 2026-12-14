@@ -251,16 +251,23 @@ export const mpmMaterial = wgslModule({
     requires: [linalg, MPM_SNOW_HARDENING_MAX.module],
 });
 
+/** Fronteira genérica de colisão: `ColliderHit` (distância com sinal e normal de mundo). */
+export const colliderHit = wgslModule({ name: 'collider_hit', source: colliderHitSource });
+
+/**
+ * Limites do domínio dos fluidos (spec 010): o chão e as quatro paredes da caixa (C30 da 045), ou o domínio aberto — a
+ * retirada de quem sai da caixa, sem paredes nem adesão.
+ */
+export const fluidBounds = wgslModule({
+    name: 'fluid_bounds',
+    source: fluidBoundsSource,
+    requires: [colliderHit],
+});
+
 /**
  * Consulta de um colisor de superfície (spec 010): altura ou distância com sinal da cópia do passo corrente; os
  * bindings (`collider_surfaces`, `collider_surface_field`, `collider_step`) são declarados por quem hospeda.
  */
-/** Limites do domínio dos fluidos (spec 010): domínio aberto — retirada de quem sai da caixa, sem adesão aos planos. */
-export const fluidBounds = wgslModule({ name: 'fluid_bounds', source: fluidBoundsSource });
-
-/** Fronteira genérica de colisão: `ColliderHit` (distância com sinal e normal de mundo). */
-export const colliderHit = wgslModule({ name: 'collider_hit', source: colliderHitSource });
-
 export const surfaceColliderHit = wgslModule({
     name: 'surface_collider_hit',
     source: surfaceColliderHitSource,
@@ -393,7 +400,7 @@ export const colliderSurface = wgslModule({
 export const fluidBoundary = wgslModule({
     name: 'fluid_boundary',
     source: fluidBoundarySource,
-    requires: [colliderSet, sphKernels],
+    requires: [colliderSet, sphKernels, fluidBounds, colliderSurface],
 });
 
 /** Constante de pipeline do núcleo poly6 na fronteira sólida (PBF). */

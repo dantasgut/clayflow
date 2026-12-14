@@ -37,7 +37,8 @@ fn sph_collision_main(
         let normal_accel = select(fluid_materials[mat].adhesion_accel, 0.0, fluid_materials[mat].surface_tension > 0.0);
         fluid_adhesion(
             pos, &vel, sph_params.support, normal_accel, fluid_materials[mat].adhesion_tangential,
-            sph_params.dt, fluid_adhesion_min(bound_min, sph_params.open_bounds),
+            sph_params.dt, fluid_walls_min(bound_min, sph_params.open_bounds),
+            fluid_walls_max(sph_params.bound_max, sph_params.open_bounds),
         );
     }
 
@@ -55,9 +56,8 @@ fn sph_collision_main(
             return;
         }
     } else {
-        if (pos.y < bound_min.y) { pos.y = bound_min.y; vel.y = max(0.0, vel.y * -restitution); }
-        if (pos.x < bound_min.x) { pos.x = bound_min.x; vel.x = abs(vel.x) * restitution; }
-        if (pos.z < bound_min.z) { pos.z = bound_min.z; vel.z = abs(vel.z) * restitution; }
+        // O chão e as quatro paredes do domínio (C30 da 045).
+        fluid_walls_clamp(&pos, &vel, bound_min, sph_params.bound_max, restitution);
     }
 
     // ── Colliders (pools tipados; pose pelo corpo dono) ──────────────────────
