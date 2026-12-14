@@ -219,7 +219,8 @@ export abstract class ParticleBody<
         volumes = 0,
         volumeColors = 0,
     ): { range: ParticleFields; chunks: ParticleFields } {
-        const chunks = softEnergyChunks(this.count, edges);
+        // Os blocos cobrem o maior dos trechos (as partículas e cada tipo de restrição).
+        const chunks = softEnergyChunks(this.count, Math.max(edges, bends, segments, volumes));
         return {
             range: {
                 first: [0],

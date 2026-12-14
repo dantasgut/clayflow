@@ -251,6 +251,8 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
                         // As dobradiças de flexão (spec 045, T071): o solve das arestas as lê; o pool existe mesmo sem
                         // nenhum tecido com flexão.
                         resources.ensurePool(BendingConstraintSchema);
+                        // As arestas (a energia do XPBD liga o pool delas; uma cena só de hastes não teria).
+                        resources.ensurePool(DistanceConstraint.schema);
                         // As hastes de Cosserat (T072): os segmentos e o rascunho do solver direto.
                         resources.ensurePool(RodSegmentSchema);
                         // Os volumes dos tetraedros (T073).

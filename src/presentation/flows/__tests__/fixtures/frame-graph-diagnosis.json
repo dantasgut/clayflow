@@ -615,6 +615,10 @@
     "XPBDFlow[XPBDSoftSchema] → RigidReactionFlow: pool:LCPSchema",
     "XPBDFlow[XPBDSoftSchema] → RigidReactionFlow: pool:RigidReaction",
     "XPBDFlow[XPBDSoftSchema] → ShadowFlow: pool:XPBDSoftSchema",
+    "XPBDFlow[XPBDSoftSchema] → SoftEnergyFlow: pool:BendingConstraint",
+    "XPBDFlow[XPBDSoftSchema] → SoftEnergyFlow: pool:DistanceConstraint",
+    "XPBDFlow[XPBDSoftSchema] → SoftEnergyFlow: pool:RodSegment",
+    "XPBDFlow[XPBDSoftSchema] → SoftEnergyFlow: pool:VolumeConstraint",
     "XPBDFlow[XPBDSoftSchema] → SoftEnergyFlow: pool:XPBDSoftSchema",
     "XPBDFlow[XPBDSoftSchema] → SoftSurfaceFlow: pool:XPBDSoftSchema"
   ],

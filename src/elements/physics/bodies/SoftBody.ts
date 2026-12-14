@@ -453,9 +453,20 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         };
     }
 
+    /** O maior trecho de restrições do corpo (os blocos da energia o cobrem). */
+    private get constraintCount(): number {
+        return Math.max(
+            this.edgeCount,
+            this.elementCount,
+            this.bendCount,
+            this.volumeCount,
+            this.segmentCount,
+        );
+    }
+
     /** Blocos da energia do corpo (um grupo da GPU por bloco). */
     get energyChunks(): number {
-        return softEnergyChunks(this.count, Math.max(this.edgeCount, this.elementCount));
+        return softEnergyChunks(this.count, this.constraintCount);
     }
 
     /** A faixa e os blocos da série de energia (`energyRange`), num corpo de um dos três algoritmos. */
@@ -575,7 +586,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             );
         if (this.algorithm === undefined) return out;
         out.push(
-            ...this.energyDescriptors(Math.max(this.edgeCount, this.elementCount), {
+            ...this.energyDescriptors(this.constraintCount, {
                 ...(this.edgeCount > 0
                     ? { first_edge: 'self:edges' as const }
                     : this.elementCount > 0

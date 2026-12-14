@@ -439,8 +439,12 @@ limiar; o tecido que dobra com resistência.
       corpo); regravados `softSurface` (pano) e `trajectories` (xpbd), a ordem das cores muda o Gauss-Seidel; o
       `coupling` `soft-xpbd` mede a média de 1 s (a esfera ainda oscila); o algodão do `mechanics` estica 5,1 % (limite
       6 %). Achada a C27 (anterior)
-- [ ] T075 [US3] As energias elásticas novas (flexão, torção, volume) na fonte de energia do XPBD
+- [x] T075 [US3] As energias elásticas novas (flexão, torção, volume) na fonte de energia do XPBD
       (`soft_energy_source_edges.wgsl` e `src/elements/physics/energy/shaders.ts`)
+      Feito: a fonte de energia do XPBD soma a flexão das dobradiças, o volume dos tetraedros e a haste (estiramento,
+      cisalhamento, flexão e torção), ½·C²/α de cada; os pools ligados por slot do `SoftEnergyFlow`; os blocos cobrem o
+      maior trecho de restrições do corpo. No `mechanics`, a energia elástica da haste engastada na série dá 0,925 da
+      viga (w² L⁵/40EI), coerente com a flecha a 0,960
 - [x] T076 [US4] A referência da viga em balanço em `src/elements/physics/reference/cantilever.ts` com teste; o smoke
       `src/__smokes__/mechanics.ts` (cena em `support/`, linha no `README.md`) com os casos `viga` (placa presa, flecha
       contra a referência, limiar publicado), `tecido` (cai, dobra com resistência, não estica além do limite) e

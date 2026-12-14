@@ -32,6 +32,9 @@ import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
 import { FEMSchema } from '../bodies/schemas/FEMSchema';
 import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { DistanceConstraint } from '../constraints/DistanceConstraint';
+import { BendingConstraintSchema } from '../constraints/BendingConstraint';
+import { VolumeConstraintSchema } from '../constraints/VolumeConstraint';
+import { RodSegmentSchema } from '../constraints/TorsionConstraint';
 import { GravityField } from '../forcefields/GravityField';
 import { ParticlePhysics } from '../ParticlePhysics';
 import type { World } from '../../../scene/world/World';
@@ -76,6 +79,10 @@ export interface SoftEnergySlots extends SlotMap {
     readonly fem: PoolSlot<true>;
     readonly mpm: PoolSlot<true>;
     readonly edges: PoolSlot<true>;
+    /** As dobradiças, os volumes e os segmentos das hastes do XPBD (spec 045, T075). */
+    readonly bends: PoolSlot<true>;
+    readonly volumes: PoolSlot<true>;
+    readonly segments: PoolSlot<true>;
     /** Os tetraedros dos corpos FEM (a energia elástica deles). */
     readonly elements: PoolSlot<true>;
     /** A série da energia (o canal do pool `SoftBodyEnergy`). */
@@ -160,6 +167,10 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
         pbf: slot.pool(PBFSchema.name, { optional: true }),
         mpmFluid: slot.pool(MPMFluidSchema.name, { optional: true }),
         edges: slot.pool(DistanceConstraint.schema.name, { optional: true }),
+        // As restrições novas do XPBD (spec 045, T075): as dobradiças, os volumes e as hastes.
+        bends: slot.pool(BendingConstraintSchema.name, { optional: true }),
+        volumes: slot.pool(VolumeConstraintSchema.name, { optional: true }),
+        segments: slot.pool(RodSegmentSchema.name, { optional: true }),
         elements: slot.pool(FEMElementSchema.name, { optional: true }),
         ...softEnergySlots,
         work: slot.work(() => this.work),
@@ -299,7 +310,15 @@ export class SoftEnergyFlow extends Flow<SoftEnergySlots, 'idle'> {
         const s = c.bound.slots;
         const want = new Map<Algorithm, PipelineDescriptor>();
         if (s.xpbd !== undefined)
-            want.set('XPBD', s.edges !== undefined ? PIPELINES.xpbdEdges : PIPELINES.xpbdNodes);
+            want.set(
+                'XPBD',
+                s.edges !== undefined
+                    && s.bends !== undefined
+                    && s.volumes !== undefined
+                    && s.segments !== undefined
+                    ? PIPELINES.xpbdEdges
+                    : PIPELINES.xpbdNodes,
+            );
         if (s.fem !== undefined)
             want.set('FEM', s.elements !== undefined ? PIPELINES.femElements : PIPELINES.fem);
         if (s.mpm !== undefined) want.set('MPM', PIPELINES.mpm);

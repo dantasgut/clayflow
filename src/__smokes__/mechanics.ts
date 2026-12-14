@@ -14,7 +14,7 @@
 //     pouco (as arestas a menos de 6 % do repouso).
 // As flechas são a média de 30 leituras em 2 s depois de 4 s (o corpo ainda oscila em volta do equilíbrio).
 // Para rodar: `npm run smoke -- mechanics [--query "case=corda"]`. Resultado: `MECHANICS SMOKE PASSED` ou `FAIL: …`.
-import { Cloth, MechanicalMaterial, SoftBody } from 'clayflow/web';
+import { Cloth, EnergyMeter, MechanicalMaterial, SoftBody } from 'clayflow/web';
 import type { StructSchema } from '../scene/descriptors/StructSchema';
 import { DistanceConstraint } from '../elements/physics/constraints/DistanceConstraint';
 import { BendingConstraintSchema } from '../elements/physics/constraints/BendingConstraint';
@@ -61,8 +61,10 @@ async function rodTip(
     radius: number,
     values: typeof NYLON | undefined,
     pinned: number[],
-): Promise<number> {
+): Promise<{ tip: number; elastic: number }> {
     const { app, close } = await open(failures);
+    // A série de energia dos corpos (a energia elástica da haste, T075).
+    app.world.insert(new EnergyMeter());
     // Um material por aplicação (o recurso pertence a uma cena só).
     const material = values === undefined ? undefined : new MechanicalMaterial(values);
     if (material !== undefined) app.world.insert(material);
@@ -71,13 +73,14 @@ async function rodTip(
     await app.whenReady({ timeoutMs: 120_000 });
     await steps(app, SETTLE);
     const tip = await settledMean(app, rod, (p) => 1 - p[p.length - 1]![1]);
+    const energy = (await app.resources.read(rod, 'energy')) as { elastic?: number } | undefined;
     const p = await pointsOf(app, rod);
     check(
         p.every((v) => v.every(Number.isFinite)),
         'corda: posição não finita',
     );
     close();
-    return tip;
+    return { tip, elastic: energy?.elastic ?? NaN };
 }
 
 async function caseCorda(): Promise<void> {
@@ -92,7 +95,7 @@ async function caseCorda(): Promise<void> {
     const n = 16;
     const length = 0.6;
     const l = length / (n - 1);
-    const tip = await rodTip(straightRod(n, length), r, NYLON, [0, 1]);
+    const { tip, elastic } = await rodTip(straightRod(n, length), r, NYLON, [0, 1]);
     const ref = cantileverTip(load, length - l / 2, bending);
     log(
         `corda: a haste de náilon engastada, ${n} pontos em ${length * 100} cm, com a ponta ${(tip * 1000).toFixed(2)} mm abaixo; Euler–Bernoulli de ${((length - l / 2) * 100).toFixed(1)} cm, ${(ref * 1000).toFixed(2)} mm (${(tip / ref).toFixed(3)}×)`,
@@ -101,12 +104,22 @@ async function caseCorda(): Promise<void> {
         Math.abs(tip / ref - 1) < 0.05,
         `corda: a flecha ${(tip / ref).toFixed(3)}× a da viga (limite 5 %)`,
     );
+    // A energia elástica na série (T075): a de flexão da viga sob o próprio peso, w² L⁵/(40 E I) (o estiramento e o
+    // cisalhamento de uma haste fina são desprezíveis perto dela).
+    const beamEnergy = (load * load * (length - l / 2) ** 5) / (40 * bending);
+    log(
+        `corda: a energia elástica da haste na série ${(elastic * 1e3).toFixed(4)} mJ; a da viga, ${(beamEnergy * 1e3).toFixed(4)} mJ (${(elastic / beamEnergy).toFixed(3)}×)`,
+    );
+    check(
+        Math.abs(elastic / beamEnergy - 1) < 0.1,
+        `corda: a energia elástica ${(elastic / beamEnergy).toFixed(3)}× a da viga (limite 10 %)`,
+    );
 
     // (2) O quadro em L: a torção do primeiro braço.
     const segments = 8;
     const step = 0.0375;
     const arm = segments * step;
-    const frame = await rodTip(lFrame(segments, step), r, NYLON, [0, 1]);
+    const { tip: frame } = await rodTip(lFrame(segments, step), r, NYLON, [0, 1]);
     const frameRef = lFrameTip(load, arm - step / 2, arm, bending, torsion);
     const rigid = lFrameTip(load, arm - step / 2, arm, bending, Infinity);
     log(
@@ -118,7 +131,7 @@ async function caseCorda(): Promise<void> {
     );
 
     // (3) A corda sem material: não resiste a dobrar.
-    const rope = await rodTip(straightRod(n, length), r, undefined, [0, 1]);
+    const { tip: rope } = await rodTip(straightRod(n, length), r, undefined, [0, 1]);
     log(
         `corda: sem material, a ponta da corda engastada do mesmo jeito ${(rope * 100).toFixed(1)} cm abaixo`,
     );

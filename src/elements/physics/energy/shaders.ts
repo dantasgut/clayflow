@@ -14,7 +14,7 @@ import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { slot } from '../../../scene/flows/slots';
 import type { BindablePoint } from '../../../scene/shaders/bindPoints';
-import { linalg, positionBlock, quat, rigidInertia } from '../../gpu/shaders/math';
+import { constants, linalg, positionBlock, quat, rigidInertia } from '../../gpu/shaders/math';
 import bodyEnergySource from '../../gpu/wgsl/kernels/body_energy.wgsl?raw';
 import softEnergySource from '../../gpu/wgsl/kernels/soft_energy.wgsl?raw';
 import softEnergyPartialSource from '../../gpu/wgsl/kernels/soft_energy_partial.wgsl?raw';
@@ -30,6 +30,9 @@ import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
 import { FEMSchema } from '../bodies/schemas/FEMSchema';
 import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { DistanceConstraint } from '../constraints/DistanceConstraint';
+import { BendingConstraintSchema } from '../constraints/BendingConstraint';
+import { VolumeConstraintSchema } from '../constraints/VolumeConstraint';
+import { RodSegmentSchema } from '../constraints/TorsionConstraint';
 import {
     BODY_ENERGY_HISTORY,
     BodyEnergySchema,
@@ -182,6 +185,31 @@ export const softEnergyResources = Object.freeze({
         frequency: 'stage',
         provider: { pool: DistanceConstraint.schema.name },
     }),
+    /**
+     * As dobradiças, os volumes e os segmentos das hastes dos corpos XPBD (spec 045, T075): os slots do estágio (o slot
+     * religa na realocação do pool).
+     */
+    bends: wgslResource({
+        name: 'soft_bends',
+        binding: { storage: 'read' },
+        type: { schema: BendingConstraintSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'bends' },
+    }),
+    volumes: wgslResource({
+        name: 'soft_volumes',
+        binding: { storage: 'read' },
+        type: { schema: VolumeConstraintSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'volumes' },
+    }),
+    segments: wgslResource({
+        name: 'soft_segments',
+        binding: { storage: 'read' },
+        type: { schema: RodSegmentSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'segments' },
+    }),
     /** Os tetraedros dos corpos FEM (P1). */
     elements: wgslResource({
         name: 'soft_elements',
@@ -284,16 +312,24 @@ const femNodes = nodes('soft_energy_nodes_fem', SR.femNodes);
 
 /** As fontes de cada algoritmo (o lugar do ponto `soft_energy_source`). */
 export const softEnergySources = Object.freeze({
-    /** XPBD com as arestas (o pool `DistanceConstraint` na cena). */
+    /**
+     * XPBD com as restrições (os pools `DistanceConstraint`, `BendingConstraint`, `VolumeConstraint` e `RodSegment` na
+     * cena): as arestas, as dobradiças, os volumes e as hastes.
+     */
     xpbdEdges: wgslModule({
         name: 'soft_energy_source_edges',
         source: softEnergySourceEdges,
         requires: [
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
+            constants,
+            quat,
             xpbdNodes,
             SR.xpbdNodes,
             SR.edges,
+            SR.bends,
+            SR.volumes,
+            SR.segments,
         ],
         structs: [SoftBodyRangeSchema],
     }),
