@@ -153,7 +153,7 @@ export const emitFnReady = wgslModule({
 export const emitClock = wgslModule({
     name: 'emit_clock',
     source: emitClockSource,
-    requires: [stepClock, R.params],
+    requires: [stepClock, R.params, NONE.module],
     structs: [EmitterParamsSchema],
 });
 

@@ -19,6 +19,14 @@ export interface ParticleSourceOptions {
     readonly shape?: EmitterShape;
     /** A semente do sorteio da emissão na GPU (padrão 1). */
     readonly seed?: number;
+    /** Uma rajada (spec 047, T026): `count` partículas juntas no instante `at` (s de tempo simulado da cena). */
+    readonly burst?: ParticleBurst;
+}
+
+/** Uma rajada: quantas partículas e quando (no passo da física em que o tempo simulado chega a `at`). */
+export interface ParticleBurst {
+    readonly count: number;
+    readonly at: number;
 }
 
 /** Dado de uma `ParticleSource`. */
@@ -31,8 +39,21 @@ export interface ParticleSourceData {
     shape: EmitterShape | undefined;
     /** Semente do sorteio da emissão na GPU. */
     seed: number;
+    /** A rajada, ou `undefined`. */
+    burst: ParticleBurst | undefined;
     /** O registro da fonte: o anel do sistema alvo (`ParticleSourceRecord`). */
     record: { ring: { readonly body: ParticleSystem; readonly index: number }[] };
+}
+
+function checkedBurst(burst: ParticleBurst | undefined): ParticleBurst | undefined {
+    if (burst === undefined) return undefined;
+    if (!Number.isInteger(burst.count) || burst.count < 1)
+        throw new RangeError(
+            `ParticleSource: a rajada precisa de count inteiro ≥ 1 (recebeu ${burst.count}).`,
+        );
+    if (!(burst.at >= 0) || !Number.isFinite(burst.at))
+        throw new RangeError(`ParticleSource: a rajada precisa de at ≥ 0 (recebeu ${burst.at}).`);
+    return { count: burst.count, at: burst.at };
 }
 
 /**
@@ -58,6 +79,7 @@ export class ParticleSource<TData extends ParticleSourceData = ParticleSourceDat
             lifetime: options.lifetime ?? 2.0,
             shape: options.shape,
             seed: options.seed ?? 1,
+            burst: checkedBurst(options.burst),
             record: { ring: [{ body: options.target, index: 0 }] },
         } as TData;
     }

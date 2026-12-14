@@ -6,7 +6,9 @@
 // T(m) = m · rate_whole + ⌊(m · rate_fraction + base_acc) / 2³²⌋ — a mesma sequência em qualquer taxa de quadros.
 // Com a taxa por passo ≥ a capacidade, cada passo cria a capacidade inteira. O anel (a cabeça) é do sistema, na GPU
 // (`ParticleRing`, spec 047).
-// Requer: time, time_step, emit_params.
+// A rajada (spec 047, T026): `burst_count` partículas a mais no passo global `burst_step`; o índice global das seguintes
+// continua depois dela.
+// Requer: time, time_step, emit_params, NONE.
 
 /** A metade alta do produto de dois u32. */
 fn emit_mulhi(a: u32, b: u32) -> u32 {
@@ -38,17 +40,36 @@ fn emit_saturated() -> bool {
     return emit_params.rate_whole >= emit_params.capacity;
 }
 
-/** Partículas a criar neste passo. */
+/** O passo global desta região. */
+fn emit_global_step() -> u32 {
+    return time.stepCount + emit_params.step;
+}
+
+/** A rajada da fonte nasce neste passo (spec 047, T026). */
+fn emit_burst_now() -> bool {
+    return emit_params.burst_step != NONE && emit_global_step() == emit_params.burst_step;
+}
+
+/** As partículas da rajada já nascidas antes deste passo, se a base veio antes dela. */
+fn emit_burst_before() -> u32 {
+    let after = emit_params.burst_step != NONE && emit_global_step() > emit_params.burst_step
+        && emit_params.base_step <= emit_params.burst_step;
+    return select(0u, emit_params.burst_count, after);
+}
+
+/** Partículas a criar neste passo: as da taxa e, no passo dela, a rajada. */
 fn emit_spawn_count() -> u32 {
+    let burst = select(0u, emit_params.burst_count, emit_burst_now());
     if (emit_saturated()) { return emit_params.capacity; }
     let m = emit_steps();
-    return min(emit_total(m + 1u) - emit_total(m), emit_params.capacity);
+    return min(emit_total(m + 1u) - emit_total(m) + burst, emit_params.capacity);
 }
 
 /** O índice global da primeira partícula deste passo. */
 fn emit_emitted() -> u32 {
     let m = emit_steps();
-    return emit_params.base_emitted + select(emit_total(m), m * emit_params.capacity, emit_saturated());
+    return emit_params.base_emitted + select(emit_total(m), m * emit_params.capacity, emit_saturated())
+        + emit_burst_before();
 }
 
 /** A duração do passo (s). */

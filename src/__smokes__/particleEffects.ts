@@ -14,7 +14,10 @@
 //     com a vida que restava (a duração delas é a vida da fonte menos o tempo até a borda, a um passo) e a contagem das
 //     recebidas igual à das que saíram do primeiro;
 //   - formas (T022, T032): ponto, esfera, cone e caixa sem gravidade — cada partícula onde a forma a põe mais a
-//     velocidade × a idade (a 10⁻⁴ m), a caixa coberta (os cantos sorteados chegam a 10 % da borda).
+//     velocidade × a idade (a 10⁻⁴ m), a caixa coberta (os cantos sorteados chegam a 10 % da borda);
+//   - rajada (T026): uma fonte só de rajada (50 partículas aos 0,5 s) e outra de 1 por passo com uma rajada de 20 a 1 s —
+//     as 50 nascem no mesmo passo (a mesma idade), as emitidas da segunda são os passos mais 20, e o índice global de
+//     cada partícula (a semente da vida) não se repete.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -128,6 +131,73 @@ fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnPa
 }`;
 
 const cases: Record<string, () => Promise<void>> = {
+    async rajada() {
+        const app = await createApp();
+        const only = new ParticleSystem({ capacity: 128, collision: false });
+        const mixed = new ParticleSystem({ capacity: 512, collision: false });
+        for (const sys of [only, mixed])
+            app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: only,
+                rate: 0,
+                lifetime: 10,
+                burst: { count: 50, at: 0.5 },
+            }).add(new Transform()),
+        );
+        app.world.insert(
+            new ParticleSource({
+                target: mixed,
+                rate: 1 / DT,
+                lifetime: 10,
+                burst: { count: 20, at: 1 },
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 150; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const read = async (sys: ParticleSystem) => ({
+            life: (await app.resources.read(sys, 'life')) as {
+                age: number[];
+                seed: number[];
+                flags: number[];
+            },
+            ring: (await app.resources.read(sys, 'ring')) as Record<string, number[]>,
+        });
+        const a = await read(only);
+        const b = await read(mixed);
+        const ages = new Set<number>();
+        let aliveA = 0;
+        for (let i = 0; i < only.count; i++)
+            if ((a.life.flags[i]! & PARTICLE_LIFE_FLAG.alive) !== 0) {
+                aliveA++;
+                ages.add(a.life.age[i]!);
+            }
+        const seeds = new Set<number>();
+        let aliveB = 0;
+        for (let i = 0; i < mixed.count; i++)
+            if ((b.life.flags[i]! & PARTICLE_LIFE_FLAG.alive) !== 0) {
+                aliveB++;
+                seeds.add(b.life.seed[i]!);
+            }
+        const emittedB = b.ring.emitted![0]!;
+        log(
+            `rajada: ${aliveA} vivas da rajada só (${ages.size} idade(s), emitidas ${a.ring.emitted![0]}); a mista com ${emittedB} emitidas, ${aliveB} vivas e ${seeds.size} índices distintos`,
+        );
+        check(
+            aliveA === 50 && a.ring.emitted![0] === 50,
+            `rajada: ${aliveA} vivas da rajada de 50`,
+        );
+        check(ages.size === 1, `rajada: a rajada nasceu em ${ages.size} passos`);
+        check(
+            emittedB >= 140 + 20 && emittedB === aliveB,
+            `rajada: ${emittedB} emitidas, ${aliveB} vivas`,
+        );
+        check(seeds.size === aliveB, `rajada: índices repetidos (${seeds.size} de ${aliveB})`);
+        app.dispose();
+    },
     async formas() {
         const app = await createApp();
         const half = Math.PI / 6;

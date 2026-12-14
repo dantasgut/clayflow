@@ -150,8 +150,9 @@ grude.
       origem) com alocação por `src/elements/gpu/compute/wgsl/atomic_alloc.wgsl`, tamanho fixo e contador dos pedidos
       perdidos; `EventEmitterShape` em `src/elements/particles/shapes/EventEmitterShape.ts` os consome no passo
       seguinte
-- [ ] T026 [US2] A rajada (uma quantidade num instante) pelo mesmo relógio do anel (`emit_clock.wgsl`,
+- [x] T026 [US2] A rajada (uma quantidade num instante) pelo mesmo relógio do anel (`emit_clock.wgsl`,
       `ParticleSource.ts`)
+      Feito: `ParticleSource({ burst: { count, at } })` — as partículas nascem juntas no passo da física em que o tempo simulado chega a `at`, pelo relógio do anel (`emit_clock.wgsl`: `burst_count` e `burst_step` nos parâmetros; o índice global das seguintes continua depois dela, e a base que a passa a conta). O caso `rajada` do `particleEffects` confere
 - [ ] T027 [US1] A fonte que emite em qualquer corpo de partículas (a torneira): `emit_spawn.wgsl` grava os atributos
       do solver do pool do alvo (SPH, PBF, MPM; `src/elements/physics/bodies/schemas/`), e a partícula nascida entra
       na vizinhança do fluido no mesmo passo — **depende do índice do corpo na partícula e do material por corpo da

@@ -40,6 +40,9 @@ export const EmitterParamsSchema = new StructSchema(
         shape_s: FieldType.vec4f,
         /** O terceiro vetor da forma (a velocidade da caixa; spec 047, T022). */
         shape_c: FieldType.vec4f,
+        /** A rajada (spec 047, T026): as partículas e o passo global em que nascem juntas (`NONE`: sem rajada). */
+        burst_count: FieldType.u32,
+        burst_step: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

@@ -121,6 +121,8 @@ interface SourceState {
     base: SourceBase | undefined;
     /** Invocações do passe de criação de um passo: o teto das partículas que um passo cria. */
     spawnBound: number;
+    /** A rajada escrita nos parâmetros (o passo global dela), para a base seguinte contá-la quando a passar. */
+    burst: { readonly count: number; readonly step: number } | undefined;
     /** Os deslocamentos da região de cada passo nos parâmetros das fontes (escritos com eles). */
     offsets: { readonly draw: readonly number[] }[];
     /** O que a fonte pedia quando os parâmetros foram escritos (o motor não avisa a mudança do dado dela). */
@@ -128,6 +130,7 @@ interface SourceState {
     seenLifetime: number;
     seenSeed: number;
     seenShape: unknown;
+    seenBurst: unknown;
 }
 
 /** Estado de um sistema: a faixa dele no pool, o layout dos atributos e os deslocamentos das regiões do passo dele. */
@@ -422,11 +425,13 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     id,
                     base: undefined,
                     spawnBound: 0,
+                    burst: undefined,
                     offsets: [],
                     seenRate: Number.NaN,
                     seenLifetime: Number.NaN,
                     seenSeed: -1,
                     seenShape: undefined,
+                    seenBurst: undefined,
                 });
             const fn = functions.entry(id)?.get(EmitFunction);
             // O programa pela função e pelo layout dos atributos do sistema alvo (spec 047, T018).
@@ -544,6 +549,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 || d.lifetime !== st.seenLifetime
                 || d.seed !== st.seenSeed
                 || d.shape !== st.seenShape
+                || d.burst !== st.seenBurst
             )
                 this.stepsDirty = true;
         }
@@ -558,6 +564,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         step: number,
         ratePerStep: number,
         capacity: number,
+        burst: { readonly count: number; readonly step: number } | undefined,
     ): SourceBase {
         // A fração para cima (com a folga do erro da precisão dupla): uma taxa por passo racional (200 / 60) soma o
         // inteiro exato no passo certo, e o total emitido é o da taxa vezes o tempo.
@@ -569,9 +576,14 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         const m = BigInt((step - previous.step) >>> 0);
         const acc = m * BigInt(previous.fraction) + BigInt(previous.acc);
         const saturated = previous.whole >= previous.capacity;
-        const total = saturated
-            ? m * BigInt(previous.capacity)
-            : m * BigInt(previous.whole) + (acc >> 32n);
+        // A rajada que a base passou (spec 047, T026): o índice global das seguintes continua depois dela.
+        const crossed =
+            burst !== undefined && previous.step <= burst.step && burst.step < step
+                ? burst.count
+                : 0;
+        const total =
+            (saturated ? m * BigInt(previous.capacity) : m * BigInt(previous.whole) + (acc >> 32n))
+            + BigInt(crossed);
         return {
             step,
             emitted: Number((BigInt(previous.emitted) + total) & 0xffff_ffffn),
@@ -729,11 +741,31 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             st.seenLifetime = d.lifetime;
             st.seenSeed = d.seed;
             st.seenShape = d.shape;
-            const base = this.rebase(st.base, clock.data.stepCount, d.rate * stepDt, capacity);
+            st.seenBurst = d.burst;
+            // A rajada no passo da física em que o tempo simulado chega a `at` (o fim do passo).
+            const burst =
+                d.burst === undefined
+                    ? undefined
+                    : {
+                          count: d.burst.count,
+                          step: Math.max(0, Math.ceil(d.burst.at / stepDt - 1e-9) - 1),
+                      };
+            const base = this.rebase(
+                st.base,
+                clock.data.stepCount,
+                d.rate * stepDt,
+                capacity,
+                st.base === undefined ? undefined : st.burst,
+            );
+            st.burst = burst;
             st.base = base;
             // O teto do que um passo cria: a parte inteira da taxa por passo mais um (a fração), até a capacidade.
+            const pending =
+                burst !== undefined && burst.step >= clock.data.stepCount ? burst.count : 0;
             st.spawnBound =
-                base.whole === 0 && base.fraction === 0 ? 0 : Math.min(capacity, base.whole + 1);
+                base.whole === 0 && base.fraction === 0 && pending === 0
+                    ? 0
+                    : Math.min(capacity, base.whole + 1 + pending);
             const sourceSlot = this.resources.poolSlotOf(ParticleSourceRecordSchema.name, st.id);
             if (sourceSlot === undefined) {
                 // O registro da fonte ainda não está no pool: os parâmetros voltam a ser escritos no quadro seguinte.
@@ -763,6 +795,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     shape_b: [...shape.b, 0],
                     shape_s: [...shape.s, 0, 0],
                     shape_c: [...(shape.c ?? [0, 0, 0]), 0],
+                    burst_count: burst?.count ?? 0,
+                    burst_step: burst?.step ?? NONE.value,
                 });
         });
         this.params.flush(Math.max(1, sources.length * limit));
