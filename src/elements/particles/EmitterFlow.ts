@@ -726,7 +726,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         let waiting = false;
         for (const st of this.states.values()) {
             const m = st.mesh;
-            if (m === undefined || !m.pending) continue;
+            if (!m?.pending) continue;
             const [area, weight, total] = m.ids.map((pid) => bound.pipelines.get(pid));
             if (
                 area?.role !== 'compute'
@@ -1043,7 +1043,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             time,
             particles,
             updates,
-            systems: systems_,
+            systems: systemSlot,
         } = ctx.bound.slots;
         const clock = time.resource as Time;
         const stepDt = clock.stepDt;
@@ -1087,7 +1087,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             const fn = updates.entry(sys.id)?.get(UpdateFunction);
             const record =
                 fn === undefined ? undefined : this.resources.poolSlotOf(fn.record.name, sys.id);
-            const region = this.regionOf(sys.id, systems_.entry(sys.id)?.get(ParticleSystem));
+            const region = this.regionOf(sys.id, systemSlot.entry(sys.id)?.get(ParticleSystem));
             for (let k = 0; k < limit; k++)
                 this.steps.write((1 + n) * limit + k, {
                     step: k,
