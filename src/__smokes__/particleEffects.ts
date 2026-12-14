@@ -12,7 +12,9 @@
 //   - regiao (T021): partículas a 1 m/s em +x num sistema com a região x < 0,5 m, que passa quem sai a um segundo
 //     sistema, e num terceiro que só mata: nenhuma do primeiro e do terceiro fora da região; as do segundo do outro lado,
 //     com a vida que restava (a duração delas é a vida da fonte menos o tempo até a borda, a um passo) e a contagem das
-//     recebidas igual à das que saíram do primeiro.
+//     recebidas igual à das que saíram do primeiro;
+//   - formas (T022, T032): ponto, esfera, cone e caixa sem gravidade — cada partícula onde a forma a põe mais a
+//     velocidade × a idade (a 10⁻⁴ m), a caixa coberta (os cantos sorteados chegam a 10 % da borda).
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -23,6 +25,9 @@ import {
     FieldFunction,
     PARTICLE_LIFE_FLAG,
     PointEmitterShape,
+    SphereEmitterShape,
+    ConeEmitterShape,
+    BoxEmitterShape,
     ParticleSource,
     ParticleSystem,
     PointSpriteMaterial,
@@ -123,6 +128,87 @@ fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnPa
 }`;
 
 const cases: Record<string, () => Promise<void>> = {
+    async formas() {
+        const app = await createApp();
+        const half = Math.PI / 6;
+        const shapes = {
+            ponto: new PointEmitterShape([0.1, 0.2, 0.3], [0, 1, 0]),
+            esfera: new SphereEmitterShape(0.5, [0, 1, 0], 2),
+            cone: new ConeEmitterShape([0, 0, 0], [0, 1, 0], half, 2),
+            caixa: new BoxEmitterShape([1, 2, 3], [0.5, 0.25, 1], [0, 0, 1]),
+        };
+        const systems = Object.fromEntries(
+            Object.entries(shapes).map(([name, shape]) => {
+                const sys = new ParticleSystem({ capacity: 512, collision: false });
+                app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+                app.world.insert(
+                    new ParticleSource({ target: sys, rate: 4 / DT, lifetime: 1, shape }).add(
+                        new Transform(),
+                    ),
+                );
+                return [name, sys];
+            }),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 40; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        for (const [name, sys] of Object.entries(systems)) {
+            const body = (await app.resources.read(sys, 'body')) as {
+                pos: number[];
+                vel: number[];
+            };
+            const life = (await app.resources.read(sys, 'life')) as {
+                age: number[];
+                flags: number[];
+            };
+            let n = 0;
+            let worst = 0;
+            const lo = [Infinity, Infinity, Infinity];
+            const hi = [-Infinity, -Infinity, -Infinity];
+            for (let i = 0; i < sys.count; i++) {
+                if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+                n++;
+                const age = life.age[i]!;
+                const p = [0, 1, 2].map((k) => body.pos[4 * i + k]!);
+                const v = [0, 1, 2].map((k) => body.vel[4 * i + k]!);
+                // Onde nasceu: a posição menos o que andou.
+                const b = p.map((x, k) => x - v[k]! * age);
+                let err = 0;
+                if (name === 'ponto')
+                    err =
+                        Math.hypot(b[0]! - 0.1, b[1]! - 0.2, b[2]! - 0.3)
+                        + Math.hypot(v[0]!, v[1]! - 1, v[2]!);
+                else if (name === 'esfera') {
+                    const d = [b[0]!, b[1]! - 1, b[2]!];
+                    err = Math.abs(Math.hypot(...d) - 0.5) + Math.abs(Math.hypot(...v) - 2);
+                } else if (name === 'cone') {
+                    err = Math.hypot(...b) + Math.abs(Math.hypot(...v) - 2);
+                    if (v[1]! / Math.hypot(...v) < Math.cos(half) - 1e-5) err += 1;
+                } else {
+                    const c = [1, 2, 3];
+                    const h = [0.5, 0.25, 1];
+                    for (let k = 0; k < 3; k++) {
+                        err += Math.max(0, Math.abs(b[k]! - c[k]!) - h[k]!);
+                        lo[k] = Math.min(lo[k]!, (b[k]! - c[k]!) / h[k]!);
+                        hi[k] = Math.max(hi[k]!, (b[k]! - c[k]!) / h[k]!);
+                    }
+                    err += Math.hypot(v[0]!, v[1]!, v[2]! - 1);
+                }
+                worst = Math.max(worst, err);
+            }
+            log(`formas ${name}: ${n} vivas, erro máximo ${worst.toExponential(2)}`);
+            check(n > 100, `formas ${name}: ${n} vivas`);
+            check(worst <= 1e-4, `formas ${name}: erro ${worst}`);
+            if (name === 'caixa')
+                check(
+                    lo.every((x) => x < -0.9) && hi.every((x) => x > 0.9),
+                    `formas caixa: a caixa não foi coberta (${lo.join(', ')} a ${hi.join(', ')})`,
+                );
+        }
+        app.dispose();
+    },
     async regiao() {
         const app = await createApp();
         const life = 3;

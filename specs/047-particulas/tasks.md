@@ -138,8 +138,9 @@ grude.
       pelo `ParticleChange` (`emit_update.wgsl`); a partícula que sai do domínio de um fluido é retirada ou passa a
       outro sistema, declarado em `ParticleSystem`
       Feito: a morte por idade (a duração), por condição do autor (`ParticleChange.kill`) e por sair da região do sistema (`ParticleSystem({ region })`, nos parâmetros do passo, em duas partes); quem sai passa ao sistema `onExit` (o mesmo layout de atributos) com a vida que restava, pelo anel e pela política dele (`handoff` atômico, somado à cabeça por `emit_handoff_main`; `received` conta). O caso `regiao` do `particleEffects` confere. A partícula do fluido que sai do domínio segue retirada (a película a devolve); passá-la a um sistema de efeito é a fonte que lê o pool de origem (T024)
-- [ ] T022 [P] [US2] `BoxEmitterShape` em `src/elements/particles/shapes/BoxEmitterShape.ts`, no molde de
+- [x] T022 [P] [US2] `BoxEmitterShape` em `src/elements/particles/shapes/BoxEmitterShape.ts`, no molde de
       `EmitterShape.ts`
+      Feito: `BoxEmitterShape` (centro, meia-extensão, velocidade; o terceiro vetor das formas, `c`/`shape_c`); o caso `formas` do `particleEffects` confere o ponto, a esfera, o cone e a caixa
 - [ ] T023 [P] [US2] `MeshEmitterShape` em `src/elements/particles/shapes/MeshEmitterShape.ts`: triângulo sorteado por
       área; a tabela acumulada é calculada na GPU com `src/elements/gpu/compute/PrefixSum.ts` na criação e quando a
       malha muda, nunca por quadro

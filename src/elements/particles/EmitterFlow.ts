@@ -762,6 +762,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     shape_a: [...shape.a, 0],
                     shape_b: [...shape.b, 0],
                     shape_s: [...shape.s, 0, 0],
+                    shape_c: [...(shape.c ?? [0, 0, 0]), 0],
                 });
         });
         this.params.flush(Math.max(1, sources.length * limit));

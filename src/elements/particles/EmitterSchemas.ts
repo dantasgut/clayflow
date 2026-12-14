@@ -38,6 +38,8 @@ export const EmitterParamsSchema = new StructSchema(
         shape_a: FieldType.vec4f,
         shape_b: FieldType.vec4f,
         shape_s: FieldType.vec4f,
+        /** O terceiro vetor da forma (a velocidade da caixa; spec 047, T022). */
+        shape_c: FieldType.vec4f,
     },
     { addressSpace: 'uniform' },
 );
