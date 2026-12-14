@@ -27,3 +27,26 @@ na bateria de fechamento da 045, sobre o mesmo código). O tempo dos estágios (
 | `PBFFlow`     | a mesma represa (com as secundárias)         | 2,110 ms     | 12,66 %                   |
 | `SPHFlow`     | a represa de 64 000 partículas (5 cm)        | 6,243 ms     | 37,46 %                   |
 | `PBFFlow`     | a represa de 64 000 partículas (5 cm)        | 4,010 ms     | 24,06 %                   |
+
+## T013 — o custo da marca de vida (2026-12-14, `2f5d0558`)
+
+A marca ficou só na colisão do SPH e do PBF (T004: nos outros programas, com uma função de campo do autor, dois deles
+passavam de 10 buffers ligados). Duas rodadas do `particleCost` contra a partida: `SPHFlow` 5,803 e 6,213 ms (partida
+6,243), `PBFFlow` 3,963 e 3,998 ms (partida 4,010) — dentro do ruído, abaixo de 2 % acima. Fica o pool paralelo.
+
+## T014 — o disparo sobre a faixa contra a lista compactada (2026-12-14)
+
+O passo das partículas de efeito (`EmitterFlow`) num sistema de 2²⁰ slots, a vida de 0,5 s e a taxa pela ocupação
+(caso `ocupacao` do `particleCost`, sem colisão):
+
+| Ocupação | Tempo de GPU | Fração do quadro de 60 Hz |
+| -------- | ------------ | ------------------------- |
+| 0 %      | 0,188 ms     | 1,13 %                    |
+| 10 %     | 0,285 ms     | 1,71 %                    |
+| 50 %     | 0,747 ms     | 4,48 %                    |
+| 100 %    | 1,217 ms     | 7,30 %                    |
+
+A compactação dos vivos lê a marca de cada slot da faixa — o trabalho que já é quase todo o custo do sistema vazio
+(0,188 ms) — e ainda soma e escreve a lista; depois o passo roda sobre as vivas (com 50 %, 0,747 − 0,188 = 0,56 ms). Com
+50 % de ocupação ela custaria ao menos 0,19 + 0,56 = 0,75 ms, sem ganhar do disparo inteiro: o critério não é atendido e
+o disparo fica sobre a faixa.

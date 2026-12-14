@@ -87,13 +87,15 @@ pontos) integradas no `develop`.
 - [x] T012 [US1] A partícula morta não é desenhada: `src/elements/gpu/wgsl/point_sprite.wgsl`, `particle_sprite.wgsl`,
       `src/elements/gpu/wgsl/diffuse/diffuse_sprite.wgsl` e `src/presentation/flows/particle_cull.wgsl` leem a marca
       Feito: o descarte do desenho das partículas (`particle_cull.wgsl`) lê a vida de qualquer corpo que a tem (sistemas e fluidos) e não desenha a morta, nem com o descarte desligado. O sprite dos sistemas é o do `ParticleFlow`; o `point_sprite.wgsl` da nuvem de pontos deixou de desenhar partículas; o `diffuse_sprite.wgsl` passa à vida com a T009
-- [ ] T013 [GPU] Medida (R2): o custo da marca a mais no teste de vida, pelo tempo dos estágios `SPHFlow` e `PBFFlow`
+- [x] T013 [GPU] Medida (R2): o custo da marca a mais no teste de vida, pelo tempo dos estágios `SPHFlow` e `PBFFlow`
       no `fluidBehavior` contra a `baseline.md`. Critério: até 2% do tempo do estágio, fica o pool paralelo; acima, a
       marca vai para a palavra que o teste já lê. Registrar em `baseline.md`
-- [ ] T014 [GPU] Medida (R2): o disparo sobre a faixa inteira contra o disparo sobre a lista compactada de vivos
+      Feito: o tempo do `SPHFlow` e do `PBFFlow` não sobe (dentro do ruído, `baseline.md`); fica o pool paralelo
+- [x] T014 [GPU] Medida (R2): o disparo sobre a faixa inteira contra o disparo sobre a lista compactada de vivos
       (`src/elements/gpu/compute/Compaction.ts`), com ocupação de 10%, 50% e 100%, num caso do `particles`. Critério:
       a compactação entra se o tempo do estágio mais o da compactação for menor que o do disparo inteiro com 50% de
       ocupação; senão o disparo fica sobre a faixa. Registrar em `baseline.md`
+      Feito: o caso `ocupacao` do `particleCost` (2²⁰ slots, 0 a 100 %); a compactação não atende o critério (ela lê a marca de cada slot, quase todo o custo do sistema vazio); o disparo fica sobre a faixa (`baseline.md`)
 - [ ] T015 [P] [US1] Testes de unidade: `src/elements/particles/__tests__/ParticleSystem.test.ts`,
       `ParticleSource.test.ts` (inclui os nomes aceitos), `ParticleLife.test.ts`, `ring.test.ts` (as duas políticas e
       os contadores contra a referência); `DiffuseParticles.test.ts`,

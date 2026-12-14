@@ -9,6 +9,8 @@ import {
     Application,
     ComputeParticleEmitter,
     ConeEmitterShape,
+    ParticleSource,
+    ParticleSystem,
     createScene,
     DiffuseParticles,
     FluidBody,
@@ -96,6 +98,34 @@ const cases: Record<string, () => Promise<void>> = {
             ['EmitterFlow'],
         );
         log(`emissor: EmitterFlow ${pct(r.EmitterFlow!)} com 100 000 vivas`);
+    },
+    /**
+     * T014: o passo das partículas de efeito sobre a faixa inteira de um sistema de 2²⁰ slots com 0, 10, 50 e 100 %
+     * vivas (a taxa × a vida de 0,5 s). A compactação dos vivos (`Compaction`) lê a marca de cada slot da faixa e escreve
+     * a lista; ela só ganha se o passo sobre a faixa inteira custar, com poucas vivas, mais que essa leitura.
+     */
+    async ocupacao() {
+        const capacity = 1 << 20;
+        const out: string[] = [];
+        for (const occupancy of [0, 0.1, 0.5, 1]) {
+            const r = await stageMs(
+                (app) => {
+                    const system = new ParticleSystem({ capacity, collision: false });
+                    app.world.insert(system.add(new PointSpriteMaterial()).add(new Transform()));
+                    app.world.insert(
+                        new ParticleSource({
+                            target: system,
+                            rate: (occupancy * capacity) / 0.5,
+                            lifetime: 0.5,
+                            shape: new ConeEmitterShape([0, 0, 0], [0, 1, 0], Math.PI / 8, 3),
+                        }).add(new Transform()),
+                    );
+                },
+                ['EmitterFlow'],
+            );
+            out.push(`${occupancy * 100} % ${pct(r.EmitterFlow!)}`);
+        }
+        log(`ocupacao: EmitterFlow com 2^20 slots — ${out.join(', ')}`);
     },
     async secundarias() {
         const r = await stageMs(

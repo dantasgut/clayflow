@@ -135,7 +135,8 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
         // O sistema de cada entidade (spec 047, T009): as partículas, a vida e o anel, nos pools.
         use.pool(DiffuseParticleSchema.name, { access: 'readWrite' }),
         use.pool(particleLifeSchema(DiffuseParticleSchema).name, { access: 'readWrite' }),
-        use.pool(ParticleRingSchema.name, { access: 'readWrite' }),
+        // Os anéis de todos os sistemas: o estágio das partículas de efeito escreve os dele antes.
+        use.pool(ParticleRingSchema.name, { access: 'readWrite', after: ['EmitterFlow'] }),
         // As partículas do fluido de origem como o solver e o contato entre solvers as deixam, antes de o campo devolver
         // os pingos. Depois do contato: o grupo de subpassos dos solvers (spec 045, T051b) grava inteiro, sem estágio do
         // meio que leia um pool antes de um membro escrevê-lo.
