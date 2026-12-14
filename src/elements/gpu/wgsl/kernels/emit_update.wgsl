@@ -14,7 +14,7 @@
 fn particle_handoff(t: u32, q: EffectParticle, remaining: f32, seed: u32, a: ParticleAttributes) {
     let capacity = particle_rings[t].capacity;
     let n = atomicAdd(&particle_rings[t].handoff, 1u);
-    let slot = particle_rings[t].first + (particle_rings[t].head + n) % capacity;
+    let slot = particle_rings[t].first + particle_rings[t].offset + (particle_rings[t].head + n) % capacity;
     if (particle_alive(slot)) {
         if (particle_rings[t].policy == PARTICLE_RING_WAIT) {
             atomicAdd(&particle_rings[t].unborn, 1u);

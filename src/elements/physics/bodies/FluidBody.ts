@@ -8,7 +8,13 @@ import { MPM_REST_DEFORMATION } from './schemas/MPMSoftSchema';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { SOFT_ENERGY_ALGORITHM } from '../energy/schemas';
 import { fluidWorkDescriptors } from './schemas/fluidWork';
-import { particleLifeData, particleLifeDescriptor } from '../../particles/ParticleLife';
+import { NONE } from '../../../scene/shaders/engineConstants';
+import {
+    PARTICLE_LIFE_FLAG,
+    particleLifeData,
+    particleLifeDescriptor,
+} from '../../particles/ParticleLife';
+import { PARTICLE_RING_POLICY, ParticleRingSchema } from '../../particles/EmitterSchemas';
 import {
     ParticleBody,
     particleCount,
@@ -65,7 +71,16 @@ export interface FluidBodyDomainOptions {
 
     /** O material mecânico do fluido (spec 045). Sem ele, o material padrão da cena. */
     readonly material?: MechanicalMaterial;
+    /**
+     * As partículas que o corpo pode ter (spec 047, T027; padrão, as iniciais): os slots a mais são a reserva, que
+     * começa retirada (fora da simulação e do desenho) e que uma fonte (`ParticleSource` com este corpo como alvo, a
+     * torneira) faz nascer — sem sobrescrever água viva — e a película pode devolver num pingo.
+     */
+    readonly capacity?: number;
 }
+
+/** A altura em que a reserva do fluido fica estacionada (a mesma da retirada, `FLUID_RETIRED_Y` dos programas). */
+const RESERVE_Y = -1.0e7;
 
 /** Opções cruas do FluidBody: schema, contagem e dado por campo. */
 export type FluidBodyRawOptions = ParticleBodyRawOptions;
@@ -75,6 +90,8 @@ export type FluidBodyOptions = FluidBodyDomainOptions | FluidBodyRawOptions;
 
 /** Dado de um `FluidBody`: as partículas por campo, a faixa e os blocos da série de energia. */
 export interface FluidBodyData extends ParticleBodyData {
+    /** O anel da reserva (spec 047, T027), com reserva. */
+    ring?: ParticleFields;
     range?: ParticleFields;
     chunks?: ParticleFields;
     /** A vida de cada partícula (spec 047, T003; `ParticleLife`). */
@@ -117,6 +134,8 @@ function fluidSolverOf(o: FluidBodyDomainOptions): FluidAlgorithm {
  *  - **Cru** (avançado): `new FluidBody({ schema, count, data })`, com `data` por campo do schema.
  */
 export class FluidBody extends ParticleBody<FluidBodyData> {
+    /** Os slots da reserva (spec 047, T027): os que a torneira faz nascer (0 sem reserva). */
+    readonly reserve: number = 0;
     constructor(input: FluidBodyOptions) {
         if (isRaw(input)) {
             super('FluidBody', input.schema, input.count, input.material);
@@ -145,23 +164,62 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
                 "FluidBody: o fluido não é cinemático (motion: 'dynamic' ou 'static'); mova à mão um RigidBody ou um SoftBody.",
             );
         const count = particleCount('FluidBody', options.position);
-        super('FluidBody', schema, count, options.material);
+        const capacity = options.capacity ?? count;
+        if (!Number.isInteger(capacity) || capacity < count)
+            throw new RangeError(
+                `FluidBody: capacity ${capacity} precisa ser inteira e ≥ as ${count} partículas iniciais.`,
+            );
+        super('FluidBody', schema, capacity, options.material);
+        this.reserve = capacity - count;
         if (options.velocity !== undefined)
             requireLength('FluidBody', 'velocity', options.velocity, count, 3);
         // pos.w / vel.w são do algoritmo (densidade, pressão, lambda): zero para o solver inicializar.
-        const body: ParticleFields = {
-            pos: vec4Of(options.position, count),
-            vel: vec4Of(options.velocity, count),
-        };
+        // A reserva (spec 047, T027): estacionada, parada.
+        const pos = new Float32Array(4 * capacity);
+        pos.set(vec4Of(options.position, count));
+        for (let i = count; i < capacity; i++) pos[4 * i + 1] = RESERVE_Y;
+        const vel = new Float32Array(4 * capacity);
+        vel.set(vec4Of(options.velocity, count));
+        const body: ParticleFields = { pos, vel };
         if (options.algorithm === 'MPM') {
             // Gradiente de deformação em repouso (identidade); massa e volume vêm do `ParticlePhysics`.
             for (const [field, value] of Object.entries(MPM_REST_DEFORMATION))
-                body[field] = repeated(value, count);
+                body[field] = repeated(value, capacity);
         }
+        const life = particleLifeData(capacity);
+        (life.flags as Uint32Array).fill(PARTICLE_LIFE_FLAG.retired, count);
         this.data = {
             ...this.bodyData(body, 0, motionFlags(options.motion)),
             ...this.energyData(),
-            life: particleLifeData(this.count),
+            life,
+            ...(this.reserve === 0 ? {} : { ring: this.ringData(count) }),
+        };
+    }
+
+    /** O anel da reserva (spec 047, T027): depois das partículas iniciais, sem sobrescrever água viva (`'wait'`). */
+    private ringData(count: number): ParticleFields {
+        return {
+            first: [0],
+            offset: [count],
+            capacity: [this.reserve],
+            policy: [PARTICLE_RING_POLICY.wait],
+            head: [0],
+            emitted: [0],
+            replaced: [0],
+            unborn: [0],
+            flags: [0],
+            handoff: [0],
+            received: [0],
+            restitution: [0],
+            static_friction: [0],
+            dynamic_friction: [0],
+            combine: [0],
+            on_hit: [0],
+            events_first: [NONE.value],
+            event_capacity: [0],
+            event_count0: [0],
+            event_count1: [0],
+            event_lost: [0],
         };
     }
 
@@ -180,6 +238,20 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
             ...fluidWorkDescriptors(this.particleSchema, this.count),
             // A vida de cada partícula (spec 047, T003): o pool paralelo no slot das partículas.
             particleLifeDescriptor(this.particleSchema, this.count),
+            // O anel da reserva (spec 047, T027): a torneira faz nascer nele.
+            ...(this.reserve === 0
+                ? []
+                : [
+                      {
+                          id: 'ring',
+                          role: 'storage-rw' as const,
+                          schema: ParticleRingSchema,
+                          storage: 'pool' as const,
+                          upload: 'initial' as const,
+                          count: 1,
+                          slotRefs: { first: 'self:body' as const },
+                      },
+                  ]),
             // A série de energia (spec 045, T044), como a dos corpos moles.
             ...(energyAlgorithmOf(this.particleSchema) === undefined
                 ? []

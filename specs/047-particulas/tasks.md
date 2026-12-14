@@ -156,10 +156,11 @@ grude.
 - [x] T026 [US2] A rajada (uma quantidade num instante) pelo mesmo relógio do anel (`emit_clock.wgsl`,
       `ParticleSource.ts`)
       Feito: `ParticleSource({ burst: { count, at } })` — as partículas nascem juntas no passo da física em que o tempo simulado chega a `at`, pelo relógio do anel (`emit_clock.wgsl`: `burst_count` e `burst_step` nos parâmetros; o índice global das seguintes continua depois dela, e a base que a passa a conta). O caso `rajada` do `particleEffects` confere
-- [ ] T027 [US1] A fonte que emite em qualquer corpo de partículas (a torneira): `emit_spawn.wgsl` grava os atributos
+- [x] T027 [US1] A fonte que emite em qualquer corpo de partículas (a torneira): `emit_spawn.wgsl` grava os atributos
       do solver do pool do alvo (SPH, PBF, MPM; `src/elements/physics/bodies/schemas/`), e a partícula nascida entra
       na vizinhança do fluido no mesmo passo — **depende do índice do corpo na partícula e do material por corpo da
       045 (fase A)**
+      Feito: `FluidBody({ capacity })` — a reserva começa retirada (estacionada, fora do solver e do desenho; a película pode usá-la nos pingos) e tem um anel (`ParticleRing` com `offset`: o anel cobre só a reserva) na política `'wait'` (nunca sobrescreve água viva); `ParticleSource({ target: fluido })` grava a partícula pelo layout do pool do solver (`emit_fluid.wgsl`: um programa para SPH, PBF e MPM, em `vec4f`, com o bloco que guarda o registro do corpo). O avanço do anel passou a módulo próprio (`emit_advance.wgsl`), sem o pool das partículas de efeito. **Desvio**: este estágio roda depois do solver e do campo dos fluidos (ele lê as geometrias e escreve os fluidos depois de quem os escreve): a partícula nascida entra na vizinhança no primeiro passo do quadro seguinte, antes de ser simulada. O caso `torneira` do `particleEffects` confere; `fluidBehavior`, `particles`, `wetting`, `readiness`, `energy`, `coupling` e o lago passam com as mesmas referências
 - [x] T028 [US2] A colisão com efeito em `emit_collide.wgsl`: a constante `EMIT_RESTITUTION` sai; a geometria vem do
       recurso único de colisão — **depende da 046 (fases A e C)**; a restituição e o atrito vêm do material do corpo
       — **depende da 045 (fases A e C)**; comportamento por sistema: quicar, morrer, gerar evento (T025)

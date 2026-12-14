@@ -31,7 +31,11 @@
 //     bits) — com a velocidade de 1 m/s pela normal: toda partícula nasce na superfície (a 10⁻⁵ m), sobe a 1 m/s, e a
 //     fração das que nascem no triângulo pequeno é 0,2 ± 0,04;
 //   - grude (T029): 10 partículas caem numa plataforma cinemática num sistema que gruda; a plataforma anda 0,5 m em x —
-//     as presas andam o mesmo (a 2 mm) e ficam na altura do topo dela.
+//     as presas andam o mesmo (a 2 mm) e ficam na altura do topo dela;
+//   - torneira (T027): uma fonte de 20 partículas por segundo a 2 m/s para baixo (10 cm entre uma e outra, acima do
+//     espaçamento de 5 cm) num corpo de PBF de 1000 partículas com reserva de 400 — em 2 s nascem 40 na reserva (as
+//     emitidas pelo relógio), todas vivas como água, nenhuma estacionada, nenhuma acima da torneira (a do último passo
+//     está nela: entra no solver no quadro seguinte) e todas dentro do domínio.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -44,6 +48,8 @@ import {
     PARTICLE_LIFE_FLAG,
     PlaneCollider,
     RigidBody,
+    FluidBody,
+    ParticlePhysics,
     PointEmitterShape,
     SphereEmitterShape,
     ConeEmitterShape,
@@ -152,6 +158,66 @@ fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnPa
 }`;
 
 const cases: Record<string, () => Promise<void>> = {
+    async torneira() {
+        const app = await createApp(9.81);
+        app.world.insert(
+            new ParticlePhysics({
+                particleSpacing: 0.05,
+                domainMin: [-1, 0, -1],
+                domainMax: [1, 2, 1],
+            }),
+        );
+        const dam: number[] = [];
+        for (let x = 0; x < 10; x++)
+            for (let y = 0; y < 10; y++)
+                for (let z = 0; z < 10; z++)
+                    dam.push(-0.9 + x * 0.05, 0.025 + y * 0.05, -0.9 + z * 0.05);
+        const water = new FluidBody({ solver: 'PBF', position: dam, capacity: 1400 });
+        app.world.insert(water.add(new PointSpriteMaterial()));
+        const tap = new ParticleSource({
+            target: water,
+            rate: 20,
+            lifetime: 1,
+            shape: new PointEmitterShape([0.5, 1, 0.5], [0, -2, 0]),
+        });
+        app.world.insert(tap.add(new Transform()));
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 120; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const body = (await app.resources.read(water, 'body')) as { pos: number[] };
+        const life = (await app.resources.read(water, 'life')) as { flags: number[] };
+        const ring = (await app.resources.read(water, 'ring')) as Record<string, number[]>;
+        let alive = 0;
+        let born = 0;
+        let parked = 0;
+        let high = 0;
+        let outside = 0;
+        for (let i = 0; i < water.count; i++) {
+            const y = body.pos[4 * i + 1]!;
+            if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            alive++;
+            if (y < -1e6) parked++;
+            if (y < -0.01 || y > 2.01) outside++;
+            if (i >= 1000) {
+                born++;
+                high = Math.max(high, y);
+            }
+        }
+        const emitted = ring.emitted![0]!;
+        log(
+            `torneira: ${emitted} emitidas, ${born} nascidas na reserva (${ring.unborn![0]} sem lugar), ${alive} vivas; ${parked} estacionadas, ${outside} fora do domínio; a mais alta das nascidas a ${high.toFixed(3)} m`,
+        );
+        check(Math.abs(emitted - 40) <= 1, `torneira: ${emitted} emitidas (esperado 40)`);
+        check(
+            born === emitted && alive === 1000 + born,
+            `torneira: ${born} nascidas, ${alive} vivas`,
+        );
+        check(parked === 0 && outside === 0, `torneira: ${parked} estacionadas, ${outside} fora`);
+        check(high <= 1 + 1e-4, `torneira: nascida acima da torneira (${high})`);
+        app.dispose();
+    },
     async grude() {
         const app = await createApp(9.81);
         const platform = new RigidBody({

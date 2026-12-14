@@ -3,7 +3,7 @@
 // (pronta: a forma da fonte). O anel cheio nunca sobrescreve em silêncio: com a política `'oldest'` a viva do slot é
 // substituída e contada (`replaced`); com `'wait'` a nova não nasce e é contada (`unborn`). Partícula com valor não
 // finito não nasce (o slot fica morto). A cabeça avança depois do passe (`emit_advance_main`), por quem leu a mesma.
-// Requer: emit_store (o slot do anel e a gravação); structs EmitterParams, EffectParticle, ParticleRing,
+// Requer: emit_store (o slot do anel e a gravação); emit_advance (a contagem com os eventos, `emit_count`); structs EmitterParams, EffectParticle, ParticleRing,
 // ParticleSourceRecord, ParticleLife; emit_point_types;
 // emit_fn (ponto, com o carregador do registro da função: `emit_params.record_slot` no pool da forma dela); finite;
 // emit_clock; emit_frame; particle_io (os atributos do layout do sistema alvo); PARTICLE_ALIVE; recursos `emit_params`, `effect_particles`, `particle_life`, `particle_rings`,
@@ -12,24 +12,6 @@
 // de origem (a outra metade do pool dos eventos dele), no ponto do impacto.
 // A função devolve a partícula no espaço do objeto da fonte; ela nasce no mundo pela matriz da entidade, no bloco dela
 // (spec 044, `emit_frame.wgsl`).
-
-/** Os eventos do passo anterior do sistema de origem de uma fonte de evento (spec 047, T025): a metade e quantos. */
-fn emit_events_half() -> u32 {
-    return (emit_global_step() + 1u) & 1u;
-}
-
-fn emit_events_prev() -> u32 {
-    let ring = emit_params.event_ring;
-    var n = atomicLoad(&particle_rings[ring].event_count0);
-    if (emit_events_half() == 1u) { n = atomicLoad(&particle_rings[ring].event_count1); }
-    return min(n, particle_rings[ring].event_capacity);
-}
-
-/** Partículas a criar neste passo: pelo relógio, ou pelos eventos do passo anterior (as fontes de evento). */
-fn emit_count() -> u32 {
-    if (emit_params.event_ring == NONE) { return emit_spawn_count(); }
-    return min(emit_events_prev() * emit_params.per_event, emit_params.capacity);
-}
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn emit_spawn_main(
@@ -67,14 +49,6 @@ fn emit_spawn_main(
     }
 }
 
-/** A cabeça do anel depois dos nascimentos do passo (uma invocação; a mesma contagem do passe de criação). */
-@compute @workgroup_size(1)
-fn emit_advance_main() {
-    let n = emit_count();
-    let ring = particle_sources[emit_params.source_slot].ring;
-    particle_rings[ring].head = (particle_rings[ring].head + n) % particle_rings[ring].capacity;
-    particle_rings[ring].emitted += n;
-}
 
 /**
  * O subemissor (spec 047, T024): cada partícula viva da faixa de origem faz nascer, neste passo, as que o relógio dela
@@ -101,7 +75,7 @@ fn emit_sub_main(
     let capacity = particle_rings[ring].capacity;
     for (var j = 0u; j < n; j++) {
         let m = atomicAdd(&particle_rings[ring].handoff, 1u);
-        let slot = particle_rings[ring].first + (particle_rings[ring].head + m) % capacity;
+        let slot = particle_rings[ring].first + particle_rings[ring].offset + (particle_rings[ring].head + m) % capacity;
         if (particle_alive(slot)) {
             if (particle_rings[ring].policy == PARTICLE_RING_WAIT) {
                 atomicAdd(&particle_rings[ring].unborn, 1u);

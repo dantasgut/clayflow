@@ -60,15 +60,22 @@ import {
     emitCollide,
     emitPoint,
     emitResources as R,
-    emitSpawn,
+    emitAdvance,
     emitSpawnFor,
     emitMeshPrep,
+    emitFluidSpawn,
+    fluidTargetResources as F,
     emitMeshSpawnFor,
     meshResources as M,
     emitUpdateFor,
     updatePoint,
 } from './shaders';
 import { ParticleSystem } from './ParticleSystem';
+import { FluidBody } from '../physics/bodies/FluidBody';
+import { SPHSchema } from '../physics/bodies/schemas/SPHSchema';
+import { PBFSchema } from '../physics/bodies/schemas/PBFSchema';
+import { MPMFluidSchema } from '../physics/bodies/schemas/MPMFluidSchema';
+import { particleAttributes } from './ParticleAttributes';
 import { UpdateFunction } from './UpdateFunction';
 import type { ParticleAttributeLayout } from './ParticleAttributes';
 
@@ -195,6 +202,8 @@ interface PassPlan {
 }
 
 const COLLIDE = 'emit_collide';
+/** Os estágios que escrevem os fluidos antes da torneira (spec 047, T027). */
+const FLUID_WRITERS = ['SPHFlow', 'PBFFlow', 'MPMFlow', 'ParticleContactFlow', 'FluidFieldFlow'];
 const EVENTS_RESET = 'emit_events_reset';
 const ADVANCE = 'emit_advance';
 
@@ -216,6 +225,14 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         // As malhas das fontes de malha (spec 047, T023): os vértices e os índices.
         use.resource(MeshGeometry, 'vertices'),
         use.resource(MeshGeometry, 'indices'),
+        // A torneira (spec 047, T027): as partículas e a vida dos fluidos, escritas depois dos solvers e do campo deles.
+        ...[SPHSchema, PBFSchema, MPMFluidSchema].flatMap((schema) => [
+            use.pool(schema.name, { access: 'readWrite', after: FLUID_WRITERS }),
+            use.pool(particleLifeSchema(schema).name, {
+                access: 'readWrite',
+                after: FLUID_WRITERS,
+            }),
+        ]),
     ];
     readonly slots: EmitterSlots;
     /** Os registros de todas as formas das funções `emit` e `particle_update` (spec 031, R8). */
@@ -253,6 +270,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
     private seenCount = -1;
     /** Os pipelines do pool foram preparados (o pool existe: há sistemas na cena). */
     private poolPrepared = false;
+    /** O pipeline do avanço do anel foi preparado. */
+    private advancePrepared = false;
     private readonly stopListening: () => void;
     /** Colliders na cena no quadro: grava a colisão depois de cada passo (spec 010). */
     private collide = false;
@@ -367,8 +386,6 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
      * passo das partículas e a colisão, sobre o pool inteiro.
      */
     dispatch(frame: Frame, bound: BoundFlow<EmitterSlots>): void {
-        const pool = bound.slots.particles;
-        if (pool === undefined || pool.count === 0) return;
         if (this.meshDirty) this.recordMeshPrep(frame, bound);
         const steps = (bound.slots.time.resource as Time).steps;
         for (let k = 0; k < steps; k++) {
@@ -518,23 +535,26 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 shader: emitCollide,
                 entryPoints: ['emit_collide_main'],
             });
-            ctx.bind(
-                at(ADVANCE, [
-                    [R.params, params],
-                    [R.events, events],
-                ]),
-            );
+        }
+        // O avanço do anel: sem o pool das partículas (serve também à reserva dos fluidos; spec 047, T027).
+        if (
+            !this.advancePrepared
+            && emitters.entries.length > 0
+            && ctx.bound.slots.rings !== undefined
+            && ctx.bound.slots.sources !== undefined
+        ) {
+            this.advancePrepared = true;
+            ctx.bind(at(ADVANCE, [[R.params, params]]));
             ctx.prepare({
                 id: ADVANCE,
                 role: 'compute',
-                shader: emitSpawn,
+                shader: emitAdvance,
                 entryPoints: ['emit_advance_main'],
             });
         }
         // Os eventos nos programas fixos, religados a cada vez (o pool pode ter crescido).
         if (this.poolPrepared)
-            for (const pid of [ADVANCE, COLLIDE, EVENTS_RESET])
-                ctx.bind(at(pid, [[R.events, events]]));
+            for (const pid of [COLLIDE, EVENTS_RESET]) ctx.bind(at(pid, [[R.events, events]]));
         const present = new Set<EntityId>();
         for (const entry of emitters.entries) {
             const id = entry.entityId;
@@ -557,7 +577,11 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 });
             const fn = functions.entry(id)?.get(EmitFunction);
             // O programa pela função e pelo layout dos atributos do sistema alvo (spec 047, T018).
-            const layout = entry.get(ParticleSource).target.attributes;
+            const target = entry.get(ParticleSource).target;
+            // A torneira (spec 047, T027): o alvo é um fluido — o programa que grava pelo layout do pool dele.
+            const fluid = target instanceof FluidBody ? target : undefined;
+            const layout =
+                fluid === undefined ? (target as ParticleSystem).attributes : particleAttributes();
             this.syncSub(
                 ctx,
                 this.states.get(id)!,
@@ -569,8 +593,14 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             // A malha (spec 047, T023): o nascer pela malha, com a tabela de áreas dela.
             const shape = entry.get(ParticleSource).data.shape;
             const mesh = this.syncMesh(ctx, this.states.get(id)!, shape);
-            const host = mesh === undefined ? emitSpawnFor(layout) : emitMeshSpawnFor(layout);
-            const key = `${layout.hash}:${mesh === undefined ? '' : 'mesh:'}${fn?.module.name ?? 'shape'}`;
+            const host =
+                fluid !== undefined
+                    ? emitFluidSpawn
+                    : mesh === undefined
+                      ? emitSpawnFor(layout)
+                      : emitMeshSpawnFor(layout);
+            const kind = fluid !== undefined ? 'fluid:' : mesh === undefined ? '' : 'mesh:';
+            const key = `${layout.hash}:${kind}${fn?.module.name ?? 'shape'}`;
             const next: PipelineVariant = { key, id: `emit_spawn:${id}:${key}` };
             for (const { id: pid } of this.spawnPipelines.bindable(id, next))
                 ctx.bind(
@@ -578,6 +608,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         [R.params, params],
                         [R.events, events],
                         ...(mesh === undefined ? [] : this.meshSources(mesh)),
+                        ...(fluid === undefined ? [] : this.fluidSources(fluid)),
                     ]),
                 );
             this.spawnPipelines.select(
@@ -592,7 +623,11 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                                 ? host
                                 : bindPoints(host, new Map([[emitPoint, fn.module]])),
                         entryPoints: [
-                            mesh === undefined ? 'emit_spawn_main' : 'emit_mesh_spawn_main',
+                            fluid !== undefined
+                                ? 'emit_fluid_spawn_main'
+                                : mesh === undefined
+                                  ? 'emit_spawn_main'
+                                  : 'emit_mesh_spawn_main',
                         ],
                         ...(fn === undefined ? {} : { verify: true, extensions: [fn] }),
                     }).ready,
@@ -601,6 +636,20 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         for (const id of [...this.states.keys()]) if (!present.has(id)) this.states.delete(id);
         this.spawnPipelines.retain(ctx, present);
         this.syncSystems(ctx, systems, updates);
+    }
+
+    /** O pool do fluido alvo e a vida dele, que a torneira liga (spec 047, T027). */
+    private fluidSources(fluid: FluidBody): [WgslResource, BindingSource][] {
+        const pool = this.resources.poolBufferSpec(fluid.particleSchema.name);
+        const life = this.resources.poolBufferSpec(particleLifeSchema(fluid.particleSchema).name);
+        if (pool === undefined || life === undefined) {
+            this.dirty = true;
+            return [];
+        }
+        return [
+            [F.particles, pool],
+            [F.life, life],
+        ];
     }
 
     /** Os buffers da malha que o nascer pela malha liga (spec 047, T023). */
@@ -1120,7 +1169,22 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             if (entry === undefined) return;
             const source = entry.get(ParticleSource);
             const d = source.data;
-            const capacity = source.target.count;
+            const capacity =
+                source.target instanceof FluidBody ? source.target.reserve : source.target.count;
+            // O layout do pool do fluido alvo (a torneira, spec 047, T027), em `vec4f`.
+            const fluidSchema =
+                source.target instanceof FluidBody ? source.target.particleSchema : undefined;
+            const vec4At = (field: string): number =>
+                fluidSchema?.fields.has(field) === true
+                    ? fluidSchema.offsetOf(field) / 16
+                    : NONE.value;
+            const fluidLayout = {
+                fluid_stride: fluidSchema === undefined ? 0 : fluidSchema.stride / 16,
+                fluid_pos: vec4At('pos'),
+                fluid_vel: vec4At('vel'),
+                fluid_pos_old: vec4At('posOld'),
+                fluid_block: vec4At('block'),
+            };
             const shape = d.shape?.gpu() ?? { kind: 0, a: [0, 0, 0], b: [0, 0, 0], s: [0, 0] };
             const fn = functions.entry(st.id)?.get(EmitFunction);
             const record =
@@ -1200,6 +1264,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     burst_step: burst?.step ?? NONE.value,
                     ...event,
                     ...sub,
+                    ...fluidLayout,
                     mesh_tris: st.mesh?.tris ?? 0,
                     mesh_index_u16: st.mesh?.geometry.data.indices instanceof Uint16Array ? 1 : 0,
                     mesh_stride: MeshVertexSchema.stride / 4,

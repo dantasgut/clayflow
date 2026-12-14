@@ -8,7 +8,7 @@
 /** O slot do anel `ring` para a `k`-ésima partícula do passo, ou `NONE` (o anel cheio na política `'wait'`). */
 fn emit_ring_slot(ring: u32, k: u32) -> u32 {
     let capacity = particle_rings[ring].capacity;
-    let slot = particle_rings[ring].first + (particle_rings[ring].head + k) % capacity;
+    let slot = particle_rings[ring].first + particle_rings[ring].offset + (particle_rings[ring].head + k) % capacity;
     if ((particle_life[slot].flags & PARTICLE_ALIVE) != 0u) {
         if (particle_rings[ring].policy == PARTICLE_RING_WAIT) {
             atomicAdd(&particle_rings[ring].unborn, 1u);

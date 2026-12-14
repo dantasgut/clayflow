@@ -58,6 +58,15 @@ export const EmitterParamsSchema = new StructSchema(
         mesh_tris: FieldType.u32,
         mesh_index_u16: FieldType.u32,
         mesh_stride: FieldType.u32,
+        /**
+         * A torneira (spec 047, T027): o layout do pool do fluido alvo em `vec4f` — o registro, a posição, a velocidade,
+         * a posição anterior e o bloco (`NONE` sem eles).
+         */
+        fluid_stride: FieldType.u32,
+        fluid_pos: FieldType.u32,
+        fluid_vel: FieldType.u32,
+        fluid_pos_old: FieldType.u32,
+        fluid_block: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
@@ -125,6 +134,11 @@ export const PARTICLE_RING_POLICY = Object.freeze({ oldest: 0, wait: 1 } as cons
 export const ParticleRingSchema = new StructSchema('ParticleRing', {
     /** O primeiro slot do sistema no pool das partículas (resolvido pela C2). */
     first: FieldType.u32,
+    /**
+     * Onde o anel começa na faixa (local; 0 nos sistemas): a reserva de um fluido que recebe partículas de uma torneira
+     * fica depois das partículas dele (spec 047, T027).
+     */
+    offset: FieldType.u32,
     capacity: FieldType.u32,
     /** `PARTICLE_RING_POLICY`. */
     policy: FieldType.u32,

@@ -281,9 +281,20 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         expect(reaction).toContain('LCPFlow[LCPSchema] → CollisionIndexFlow: pool:LCPSchema');
         expect(diagnosis.fixed.filter((edge) => !reaction.includes(edge))).toEqual([
             'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
+            // A torneira (spec 047, T027): o estágio das partículas de efeito escreve os fluidos depois do campo deles, e a
+            // série de energia os lê depois dele.
+            'EmitterFlow → SoftEnergyFlow: pool:MPMFluidSchema',
+            'EmitterFlow → SoftEnergyFlow: pool:PBFSchema',
+            'EmitterFlow → SoftEnergyFlow: pool:SPHSchema',
             // O sono dos corpos moles (spec 045, T047) e a energia dos fluidos (T044) leem os pools que os solvers e o
             // campo dos fluidos escrevem: vêm depois deles.
             'FEMFlow[FEMSchema] → BodySleepFlow: pool:FEMSchema',
+            'FluidFieldFlow → EmitterFlow: pool:MPMFluidSchema',
+            'FluidFieldFlow → EmitterFlow: pool:MPMFluidSchemaLife',
+            'FluidFieldFlow → EmitterFlow: pool:PBFSchema',
+            'FluidFieldFlow → EmitterFlow: pool:PBFSchemaLife',
+            'FluidFieldFlow → EmitterFlow: pool:SPHSchema',
+            'FluidFieldFlow → EmitterFlow: pool:SPHSchemaLife',
             'FluidFieldFlow → SoftEnergyFlow: pool:MPMFluidSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:PBFSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',

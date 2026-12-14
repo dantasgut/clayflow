@@ -6,11 +6,15 @@ import type { Resource } from '../../scene/contracts/Resource';
 import type { EmitterShape } from './shapes/EmitterShape';
 import { ParticleSourceRecordSchema } from './EmitterSchemas';
 import type { ParticleSystem } from './ParticleSystem';
+import type { FluidBody } from '../physics/bodies/FluidBody';
 
 /** Opções de uma `ParticleSource`. */
 export interface ParticleSourceOptions {
-    /** O sistema em que as partículas nascem. */
-    readonly target: ParticleSystem;
+    /**
+     * O sistema em que as partículas nascem — ou um corpo de fluido com reserva (`FluidBody({ capacity })`: a torneira,
+     * spec 047, T027), em que nascem como partículas do solver dele.
+     */
+    readonly target: ParticleSystem | FluidBody;
     /** Partículas por segundo (padrão 100). */
     readonly rate?: number;
     /** A vida de cada partícula (s; padrão 2). */
@@ -42,7 +46,7 @@ export interface ParticleSourceData {
     /** A rajada, ou `undefined`. */
     burst: ParticleBurst | undefined;
     /** O registro da fonte: o anel do sistema alvo (`ParticleSourceRecord`). */
-    record: { ring: { readonly body: ParticleSystem; readonly index: number }[] };
+    record: { ring: { readonly body: ParticleSystem | FluidBody; readonly index: number }[] };
 }
 
 function checkedBurst(burst: ParticleBurst | undefined): ParticleBurst | undefined {
@@ -68,11 +72,15 @@ export class ParticleSource<TData extends ParticleSourceData = ParticleSourceDat
     implements Resource
 {
     state: ResourceState = ResourceState.Uninitialized;
-    /** O sistema em que as partículas nascem. */
-    readonly target: ParticleSystem;
+    /** O sistema (ou o fluido) em que as partículas nascem. */
+    readonly target: ParticleSystem | FluidBody;
 
     constructor(options: ParticleSourceOptions) {
         super();
+        if ('reserve' in options.target && options.target.reserve === 0)
+            throw new RangeError(
+                'ParticleSource: o fluido alvo precisa de reserva (FluidBody({ capacity }) maior que as partículas).',
+            );
         this.target = options.target;
         this.data = {
             rate: options.rate ?? 100,

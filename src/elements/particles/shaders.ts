@@ -21,6 +21,8 @@ import { wgslResource } from '../../scene/shaders/WgslResource';
 import { POINT_PARAMS, wgslPoint } from '../../scene/shaders/WgslPoint';
 import emitPointTypesSource from '../gpu/wgsl/kernels/emit_point_types.wgsl?raw';
 import emitFnReadySource from '../gpu/wgsl/kernels/emit_fn_ready.wgsl?raw';
+import emitAdvanceSource from '../gpu/wgsl/kernels/emit_advance.wgsl?raw';
+import emitFluidSource from '../gpu/wgsl/kernels/emit_fluid.wgsl?raw';
 import emitMeshSource from '../gpu/wgsl/kernels/emit_mesh.wgsl?raw';
 import emitMeshPrepSource from '../gpu/wgsl/kernels/emit_mesh_prep.wgsl?raw';
 import emitStoreSource from '../gpu/wgsl/kernels/emit_store.wgsl?raw';
@@ -282,6 +284,55 @@ export function emitMeshSpawnFor(layout: ParticleAttributeLayout): WgslModule {
     return m;
 }
 
+/** A torneira (spec 047, T027): o pool do fluido alvo (em `vec4f`) e a vida dele, ligados pelo estágio. */
+export const fluidTargetResources = Object.freeze({
+    particles: meshStorage('fluid_target', 'read_write', 'vec4f'),
+    life: wgslResource({
+        name: 'fluid_target_life',
+        binding: { storage: 'read_write' },
+        type: { schema: particleLifeSchema(EffectParticleSchema), array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+});
+
+/** O nascer num corpo de fluido (a torneira; spec 047, T027): um programa para os três solvers, pelo layout do pool. */
+export const emitFluidSpawn = wgslModule({
+    name: 'emit_fluid_spawn',
+    source: emitFluidSource,
+    requires: [
+        emitPointTypes,
+        noise,
+        emitFnReady,
+        finite,
+        WORKGROUP_SIZE.module,
+        R.params,
+        emitClock,
+        emitFrame,
+        R.sources,
+        R.rings,
+        NONE.module,
+        PARTICLE_ALIVE.module,
+        particleAttributes().io,
+        fluidTargetResources.particles,
+        fluidTargetResources.life,
+    ],
+    structs: [
+        EmitterParamsSchema,
+        ParticleSourceRecordSchema,
+        ParticleRingSchema,
+        particleLifeSchema(EffectParticleSchema),
+    ],
+});
+
+/** A contagem do passo de uma fonte (com os eventos) e o avanço do anel do alvo (spec 047, T007, T025, T027). */
+export const emitAdvance = wgslModule({
+    name: 'emit_advance',
+    source: emitAdvanceSource,
+    requires: [WORKGROUP_SIZE.module, R.params, emitClock, R.sources, R.rings, NONE.module],
+    structs: [EmitterParamsSchema, ParticleSourceRecordSchema, ParticleRingSchema],
+});
+
 const stores = new Map<string, WgslModule>();
 
 /** O miolo comum do nascer (o slot do anel e a gravação da partícula), pelo layout dos atributos (spec 047, T023). */
@@ -345,6 +396,7 @@ export function emitSpawnFor(layout: ParticleAttributeLayout): WgslModule {
                 PARTICLE_RING_WAIT.module,
                 layout.io,
                 emitStoreFor(layout),
+                emitAdvance,
                 // O subemissor (spec 047, T024): o teste de vida da origem e o sorteio da direção.
                 effectLife,
                 sampling,

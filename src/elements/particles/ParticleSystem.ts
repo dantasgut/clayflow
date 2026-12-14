@@ -138,6 +138,7 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
             body,
             ring: {
                 first: [0],
+                offset: [0],
                 capacity: [this.count],
                 policy: [PARTICLE_RING_POLICY[policy]],
                 head: [0],
