@@ -450,8 +450,10 @@ limiar; o tecido que dobra com resistência.
       contra a referência, limiar publicado), `tecido` (cai, dobra com resistência, não estica além do limite) e
       `corda` (haste presa numa ponta, sem torção livre)
       Feito: `reference/cantilever.ts` com teste; smoke `mechanics` — `corda` (a haste engastada a 0,960 da viga de L − l/2; o quadro em L a 0,960 com a torção em 55 % da flecha; a corda sem material cai), `viga` (a chapa a 9,05× a viga, publicada: a convergência do XPBD por cores numa chapa rígida, C26), `tecido` (a chapa com flexão 8,3 cm contra 23,4 sem; o algodão estica 4,1 %)
-- [ ] T077 [GPU] O custo das restrições novas publicado como fração do quadro de 60 Hz no piso M4, no `mechanics` e
+- [x] T077 [GPU] O custo das restrições novas publicado como fração do quadro de 60 Hz no piso M4, no `mechanics` e
       em `baseline.md`
+      Feito: `mechanics` caso `custo` e `baseline.md` (fase F): a flexão abaixo do ruído, o volume 0,31 ms (1,8 %), a
+      haste de 64 pontos 0,05 ms (0,3 %) do quadro de 60 Hz no M4
 - [ ] T078 Testes de unidade do que mudou: `npm run test -- src/elements/physics src/elements/gpu`
 - [ ] T079 [GPU] Smokes dos casos que mudaram: `mechanics` (`viga`, `tecido`, `corda`), `bodyTypes` (os casos de
       tecido, haste e volume em XPBD), `softSurface`

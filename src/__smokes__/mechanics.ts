@@ -8,6 +8,8 @@
 //   - viga: a chapa de plástico de 2 mm engastada por um lado (duas colunas de vértices presas), contra a viga em
 //     balanço com a rigidez de placa D = E t³/12(1 − ν²), de comprimento L − h/2 — publicada; a flexão por cores do XPBD
 //     converge devagar numa chapa rígida (C26).
+//   - custo (T077): o tempo de GPU da flexão, dos volumes e da haste pela diferença entre a cena com eles e sem, como
+//     fração do quadro de 60 Hz.
 //   - cores (T074): o tecido, o cubo do XPBD e o do FEM — as arestas, as dobradiças, os volumes e os tetraedros coloridos
 //     na GPU na entrada (ordem de cor, nenhuma cor repetindo nó, a contagem na faixa), e de novo quando entra outro.
 //   - tecido: a mesma chapa sem flexão cai pendurada, e com ela resiste a dobrar; o algodão preso pelos dois cantos estica
@@ -15,6 +17,7 @@
 // As flechas são a média de 30 leituras em 2 s depois de 4 s (o corpo ainda oscila em volta do equilíbrio).
 // Para rodar: `npm run smoke -- mechanics [--query "case=corda"]`. Resultado: `MECHANICS SMOKE PASSED` ou `FAIL: …`.
 import { Cloth, EnergyMeter, MechanicalMaterial, SoftBody } from 'clayflow/web';
+import type { Application, GpuFrameTimedPayload } from 'clayflow/web';
 import type { StructSchema } from '../scene/descriptors/StructSchema';
 import { DistanceConstraint } from '../elements/physics/constraints/DistanceConstraint';
 import { BendingConstraintSchema } from '../elements/physics/constraints/BendingConstraint';
@@ -425,11 +428,133 @@ async function caseCores(): Promise<void> {
     close();
 }
 
+/**
+ * O tempo de GPU do quadro de uma cena montada por `build` (a mediana de 80 quadros estáveis; o quadro inteiro, sem
+ * marcas por passe, que inflam os estágios de muitos passes).
+ */
+async function frameMs(build: (app: Application) => void): Promise<number> {
+    const { app, close } = await open(failures, 'frame');
+    build(app);
+    await app.whenReady({ timeoutMs: 120_000 });
+    const timings: GpuFrameTimedPayload[] = [];
+    const off = app.events.on('gpuFrameTimed', (e) => timings.push(e));
+    for (let i = 0; i < 90; i++) {
+        app.step(1 / 60);
+        await new Promise((r) => setTimeout(r, 8));
+    }
+    for (let i = 0; i < 20; i++) {
+        app.step(0);
+        await new Promise((r) => setTimeout(r, 16));
+    }
+    off();
+    close();
+    const steady = timings.slice(10, 90).map((t) => t.totalMs);
+    check(steady.length >= 40, `custo: ${steady.length} quadros medidos`);
+    return [...steady].sort((a, b) => a - b)[steady.length >> 1] ?? NaN;
+}
+
+async function caseCusto(): Promise<void> {
+    // T077: o custo de GPU das restrições novas, como fração do quadro de 60 Hz (o piso é este Mac M4), pela diferença
+    // entre a cena com elas e a mesma sem elas.
+    const frame = 1000 / 60;
+    const pct = (ms: number): string =>
+        `${ms.toFixed(3)} ms (${((ms / frame) * 100).toFixed(2)} %)`;
+    const plastic = (app: Application): MechanicalMaterial => {
+        const m = new MechanicalMaterial({ density: 1200, youngModulus: 3e9, poissonRatio: 0.3 });
+        app.world.insert(m);
+        return m;
+    };
+    const n = 32;
+    const clothScene =
+        (bending: boolean) =>
+        (app: Application): void => {
+            const { position, triangles } = sheet(n, n, 0.02);
+            app.world.insert(
+                new Cloth({
+                    position,
+                    triangles,
+                    pinned: [0, n],
+                    thickness: 0.001,
+                    ...(bending ? { material: plastic(app) } : { arealDensity: 1.2 }),
+                }),
+            );
+        };
+    const withBends = await frameMs(clothScene(true));
+    const withoutBends = await frameMs(clothScene(false));
+    const side = 7;
+    const cubeScene =
+        (volumes: boolean) =>
+        (app: Application): void => {
+            const position: number[] = [];
+            for (let z = 0; z < side; z++)
+                for (let y = 0; y < side; y++)
+                    for (let x = 0; x < side; x++) position.push(x * 0.04, 1 + y * 0.04, z * 0.04);
+            const id = (x: number, y: number, z: number): number => x + side * (y + side * z);
+            const tetrahedra: number[] = [];
+            for (let z = 0; z + 1 < side; z++)
+                for (let y = 0; y + 1 < side; y++)
+                    for (let x = 0; x + 1 < side; x++)
+                        for (const order of [
+                            [0, 1, 2],
+                            [0, 2, 1],
+                            [1, 0, 2],
+                            [1, 2, 0],
+                            [2, 0, 1],
+                            [2, 1, 0],
+                        ]) {
+                            const p = [x, y, z];
+                            tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                            for (const axis of order) {
+                                p[axis]!++;
+                                tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                            }
+                        }
+            const body = new SoftBody({
+                solver: 'XPBD',
+                position,
+                tetrahedra,
+                material: plastic(app),
+            });
+            app.world.insert(
+                volumes
+                    ? body
+                    : new SoftBody({
+                          solver: 'XPBD',
+                          position,
+                          mass: 0.01,
+                          edges: {
+                              a: Array.from(body.data.edges!.i as Uint32Array),
+                              b: Array.from(body.data.edges!.j as Uint32Array),
+                          },
+                      }),
+            );
+        };
+    const withVolumes = await frameMs(cubeScene(true));
+    const withoutVolumes = await frameMs(cubeScene(false));
+    const empty = await frameMs(() => undefined);
+    const rodScene = (app: Application): void => {
+        const material = new MechanicalMaterial(NYLON);
+        app.world.insert(material);
+        app.world.insert(rodOf(straightRod(64, 1.2), 0.004, material, [0, 1]));
+    };
+    const withRod = await frameMs(rodScene);
+    log(
+        `custo: a flexão de um tecido de ${n} × ${n} (${3 * n * n - 2 * n} dobradiças) ${pct(withBends - withoutBends)}; os volumes de um cubo de ${(side - 1) ** 3 * 6} tetraedros ${pct(withVolumes - withoutVolumes)}; a haste de 64 pontos pelo solver direto ${pct(withRod - empty)} — do quadro de 60 Hz`,
+    );
+    for (const [name, ms] of [
+        ['flexão', withBends - withoutBends],
+        ['volumes', withVolumes - withoutVolumes],
+        ['haste', withRod - empty],
+    ] as const)
+        check(Number.isFinite(ms), `custo: ${name} sem medida`);
+}
+
 async function main(): Promise<void> {
     if (wants('corda')) await caseCorda();
     if (wants('viga')) await caseViga();
     if (wants('tecido')) await caseTecido();
     if (wants('cores')) await caseCores();
+    if (wants('custo')) await caseCusto();
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('MECHANICS SMOKE PASSED');
 }

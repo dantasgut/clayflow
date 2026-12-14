@@ -6,7 +6,10 @@ import { gravity } from './particleScenes';
 export type Vec3 = [number, number, number];
 
 /** A aplicação sem desenho que importe (64 × 64), com a gravidade e os erros do motor em `failures`. */
-export async function open(failures: string[]): Promise<{ app: Application; close: () => void }> {
+export async function open(
+    failures: string[],
+    profiling?: 'frame',
+): Promise<{ app: Application; close: () => void }> {
     const canvas = document.createElement('canvas');
     canvas.width = 64;
     canvas.height = 64;
@@ -16,6 +19,7 @@ export async function open(failures: string[]): Promise<{ app: Application; clos
         scene: createScene(),
         autoResize: false,
         captureErrors: true,
+        ...(profiling === undefined ? {} : { profiling }),
     });
     app.events.on('engineError', (e) => failures.push(`engineError: ${e.message}`));
     gravity(app);
