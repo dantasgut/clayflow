@@ -444,3 +444,22 @@ e com quique pousado vibra (C23).
 
 **Fica aberto da fase D**: a T047 só no fluido — ele dorme com o acordar pelo contato (T096, fase H).
 
+## 2026-12-13 — Fase E fechada (T057–T070)
+
+O autor cria pelo tipo, sem citar algoritmo: `Cloth` (a malha, a espessura e o material; a massa pela área), `Rod` (a
+linha, o raio e o material; a complacência da barra), `GranularBody` (o MPM sólido, com `fill`), `ArticulatedBody` (elos
+e juntas, inseridos por evento), o `SoftBody` de volume (o solver pelo que ele declara) e o `FluidBody` (PBF por padrão,
+com `fill`). `solver` substitui `algorithm` (sinônimo aceito). A tabela de suporte segue a regra "erro só se aplicável"
+(decisão do usuário): o que não se aplica ao tipo é ignorado — viscosidade e tensão superficial são só de líquido. O PBF
+lê a viscosidade do material. A massa e a inércia do rígido batem com a referência analítica a 9 algarismos.
+
+**Smoke `bodyTypes`**: cada tipo simula e aparece na imagem; o cubo elástico com o mesmo material no FEM, no XPBD e no
+MPM a 14,8, 14,9 e 17,2 cm; a água no PBF e no SPH no que o volume dá, a do MPM no que a folga de uma célula junto aos
+sólidos fixos dá (C14); o caminho cru; a cena a 10⁶ m igual à da origem (0,000 mm).
+
+**Achados**: o `SoftBody` de tetraedros sem massa nem material ficava fixo (a massa vem agora da densidade do material
+padrão) — e o `dormir-custo` media os cubos do FEM fixos sem querer; os casos `close` e `edge` do `fluidField`
+dependiam de um instante só da água (C24, feita: 5 trajetórias; o realce pelo percentil 99,9); o tecido longe da
+origem diferia pelas coordenadas do autor, não pelo motor; a C14 (a faixa de contato da grade do MPM) medida com quatro
+faixas — fica a de hoje, o conserto é o contato no nível da partícula.
+

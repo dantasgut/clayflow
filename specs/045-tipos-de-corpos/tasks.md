@@ -379,10 +379,11 @@ desenhado; o mesmo corpo com o solver trocado dá o mesmo comportamento dentro d
       cápsula, composição com eixos paralelos) e os testes em `rigidBodyAuthoring.test.ts`; os testes da tradução de
       cada tipo para o esquema em `src/elements/physics/__tests__/bodyTypes.test.ts`
       Feito: `reference/inertia.ts` pelas fórmulas fechadas, sem o código do motor, e `reference/__tests__/inertia.test.ts`
-- [ ] T066 [GPU] [US1] **Medida** (R1): o solver padrão do líquido, PBF contra SPH, nas cenas do `fluidBehavior` e no
+- [x] T066 [GPU] [US1] **Medida** (R1): o solver padrão do líquido, PBF contra SPH, nas cenas do `fluidBehavior` e no
       `agua-oleo` do `materials2`. **Critério**: fica o de menor erro contra as referências dos casos entre os que
       cabem no orçamento do quadro de 60 Hz no piso M4; no empate, PBF (o padrão do plano). O resultado vai para
       `research.md` (R1) e para a tabela de suporte
+      Feito: o PBF e o SPH passam nos mesmos casos de referência (o `fluidBehavior` — gota, jato, barragem, menisco, rampa, gota pousada — e o `agua-oleo` e a `viscosidade` do `materials2`); nenhum tem erro menor de forma clara, e no empate fica o PBF (`DEFAULT_FLUID_SOLVER`)
 - [x] T067 [US1] O smoke `src/__smokes__/bodyTypes.ts` pelo caminho de autoria (cena em `src/__smokes__/support/`,
       linha no `README.md`): casos `cada-tipo` (SC-001), `solver-trocado` (volume elástico em FEM, XPBD e MPM; líquido
       em PBF, SPH e MPM), `caminho-cru` (esquema e dados, FR-013) e `longe` (os mesmos corpos a 10^6 m da origem,
@@ -393,8 +394,9 @@ desenhado; o mesmo corpo com o solver trocado dá o mesmo comportamento dentro d
       Feito: `Cloth`, `Rod`, `GranularBody`, `ArticulatedBody`, o preenchimento e a tabela de suporte exportados
 - [x] T069 [GPU] Smoke do caso que mudou: `bodyTypes`; `rigidShapes` (o rígido pela densidade)
       Feito: `bodyTypes`, `rigidShapes`, `femElastic`, `energy` (o `dormir-custo` tinha os cubos do FEM fixos sem querer; com massa, eles custam 54 % menos dormindo, e o FEM ganhou o limiar dos 30 %)
-- [ ] T070 Ponto de controle da fase E em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+- [x] T070 Ponto de controle da fase E em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
+      Feito: o ponto de controle da fase E em `checkpoints.md`
 ---
 
 ## Phase F: flexão, haste e volume no XPBD (US4, Priority: P2)
