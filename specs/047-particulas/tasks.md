@@ -36,11 +36,13 @@ emissor e as secundárias do fluido passam para o molde com o mesmo resultado.
 **Depende de**: fase A da 045 (registro por corpo, índice do corpo na partícula) e fase B da 046 (a grade única de
 pontos) integradas no `develop`.
 
-- [ ] T001 Criar o ramo `feature/047-particulas` a partir do `develop`; conferir que a fase A da 045 e a fase B da 046
+- [x] T001 Criar o ramo `feature/047-particulas` a partir do `develop`; conferir que a fase A da 045 e a fase B da 046
       estão lá; criar `specs/047-particulas/checkpoints.md` e `specs/047-particulas/baseline.md` (o método das medidas:
       tempo por estágio nos smokes, como fração do quadro de 60 Hz)
-- [ ] T002 [GPU] Rodar `particles`, `fluidBehavior`, `coupling` e `energy` na partida, um por vez; registrar em
+      Feito: o ramo (sobre o `develop` com a 045 e a 046 integradas), `checkpoints.md` e `baseline.md` (o método, com o cuidado da C31)
+- [x] T002 [GPU] Rodar `particles`, `fluidBehavior`, `coupling` e `energy` na partida, um por vez; registrar em
       `baseline.md` o resultado e o tempo dos estágios `EmitterFlow`, `DiffuseFlow`, `SPHFlow` e `PBFFlow`
+      Feito: os quatro smokes passam; o tempo dos estágios pelo smoke novo `particleCost` em `baseline.md`
 - [ ] T003 [US1] O esquema `ParticleLife` (idade, duração, semente, marcas viva e retirada) em
       `src/elements/particles/ParticleLife.ts`, como pool paralelo no slot da partícula, no molde de
       `src/elements/physics/bodies/schemas/fluidWork.ts`
