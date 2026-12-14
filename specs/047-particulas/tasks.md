@@ -171,10 +171,11 @@ grude.
 - [x] T030 [US1] As secundárias do fluido com a evolução por tipo (espuma, borrifo, bolha) escrita como funções
       `particle_update` prontas (`src/elements/gpu/wgsl/diffuse/diffuse_update.wgsl`, `src/elements/particles/DiffuseParticles.ts`)
       Feito: a evolução de cada tipo é uma função no formato do `particle_update` (`diffuse_spray_update`, `diffuse_bubble_update`, `diffuse_foam_update`: a vista da partícula e a vizinhança do fluido — quantas e a velocidade média —, devolvendo a mudança); depois dela vale a `UpdateFunction` anexada às secundárias (o passo delas pela função, a nova ao compilar). As secundárias seguem no estágio delas (a classificação lê a grade do fluido, que o estágio das partículas de efeito não tem). O caso `secundarias` do `particleEffects` confere; o lago, o `readiness` e o `wetting` seguem iguais
-- [ ] T031 [P] Testes de unidade: `src/elements/particles/shapes/__tests__/shapes.test.ts` (cada forma contra a
+- [x] T031 [P] Testes de unidade: `src/elements/particles/shapes/__tests__/shapes.test.ts` (cada forma contra a
       referência em 64 bits na mesma representação); `src/elements/particles/__tests__/UpdateFunction.test.ts` (a
       composição do ponto novo); `ParticleAttributes.test.ts` (o leitor gerado); `ParticleSource.test.ts` (rajada,
       alvo fluido)
+      Feito: `shapes/__tests__/shapes.test.ts` (a caixa contra a conta em 64 bits e o que cada forma manda à GPU), `UpdateFunction.test.ts` (a função montada no passo do layout, a pronta, a assinatura errada), `ParticleAttributes.test.ts` (o layout, a memorização, o módulo gerado, as recusas), `ParticleSource.test.ts` (a rajada e a torneira, com a reserva do fluido)
 - [ ] T032 [US2] Criar o smoke `src/__smokes__/particleEffects.ts` e as cenas em
       `src/__smokes__/support/particleEffectScenes.ts`, pelo caminho de autoria. Casos da parte 1: atributos lidos por
       força, cada forma de emissão, rajada, subemissor, quique com a restituição do material, morte na colisão, evento
