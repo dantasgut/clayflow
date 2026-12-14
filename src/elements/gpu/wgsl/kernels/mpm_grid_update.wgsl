@@ -66,8 +66,8 @@ fn mpm_grid_update_main(
 
     // ── Colliders (pools tipados; pose pelo corpo dono) ──────────────────────
     let node_world = vec3f(f32(ix), f32(iy), f32(iz)) * mpm_params.cell_size + mpm_params.grid_origin;
-    // Faixa de uma célula: a grade não segura paredes finas (dentro de uma parede de ~2 células a face mais próxima
-    // já é a de fora e a normal inverte); bloquear a velocidade entrante a até dx da superfície mantém o fluido fora.
+    // A faixa (`contact_constrain_coupled`, C14): meia célula e o nó de dentro parado no sólido fixo, um quarto de célula
+    // no corpo que se move; a placa fina contra o que vem rápido é segurada pela varredura da partícula.
     // Com a reação nos corpos rígidos (P7): o nó devolve ao corpo o impulso da velocidade que perdeu.
     // O atrito do nó: a média do das partículas que caem nele, pesada pela massa (spec 045, T037).
     let friction = f32(atomicLoad(&grid[idx].friction_i32)) / fs / m_i;

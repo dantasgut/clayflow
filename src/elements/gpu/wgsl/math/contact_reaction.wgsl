@@ -206,9 +206,18 @@ fn contact_constrain_coupled(
     friction: f32,
 ) {
     let hit = c.hit;
-    // O corpo que se move tem metade da faixa: com a faixa inteira o material o sustenta a uma célula de distância (o
-    // corpo boia sem tocar a superfície); a parede fina, que é o que a faixa inteira protege, é do sólido fixo.
-    if (hit.dist >= select(band, 0.5 * band, collider_owner_moves(c.owner))) { return; }
+    // A faixa da condição de contorno (C14). No corpo que se move, um quarto de célula: a célula tem dois espaçamentos
+    // de partícula, e com o centro parado a meio espaçamento o material acaba na superfície do corpo — o empuxo certo
+    // (com uma faixa maior ele boiava como se fosse mais largo). No sólido fixo, meia célula, e o nó dentro dele parado:
+    // dentro de uma parede fina a face mais próxima já é a de fora e a normal inverte. A placa fina contra o que vem
+    // rápido é segurada pela partícula (a varredura contínua). Com a faixa de uma célula, a água ficava a uma célula da
+    // parede, e num tanque pequeno subia pela área que a folga tirava.
+    let moves = collider_owner_moves(c.owner);
+    if (hit.dist >= select(0.5, 0.25, moves) * band) { return; }
+    if (!moves && hit.dist < 0.0) {
+        *v = vec3f(0.0);
+        return;
+    }
     let vb = collider_owner_velocity(c.owner, p);
     let vn = dot(*v - vb, hit.normal);
     if (vn < 0.0) {

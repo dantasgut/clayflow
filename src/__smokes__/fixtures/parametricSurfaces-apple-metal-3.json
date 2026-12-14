@@ -7,7 +7,7 @@
     "fluids": {
       "SPH": "9f3d5618",
       "PBF": "07cef7d5",
-      "MPM": "63e248b8"
+      "MPM": "8358a583"
     },
     "bodies": {
       "bodies": "476a43f7"
@@ -15,14 +15,14 @@
     "solvers": {
       "XPBD": "31c432fb",
       "FEM": "8afd51d1",
-      "emissor": "aa41a8dc"
+      "emissor": "c5a4bdbc"
     },
     "animated": {
       "bodies": "77eb94e2",
       "fluid": "1958d29c"
     },
     "lake": {
-      "particles": "09ea8d10"
+      "particles": "c5d050ff"
     },
     "distanceField": {
       "field": "e632fb2e"

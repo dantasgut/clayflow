@@ -310,8 +310,10 @@ fn collision_sweep(start: vec3f, end: vec3f, size: f32) -> vec3f {
     var touched = false;
     for (var k = 0u; k < COLLISION_TRAJECTORY_BUDGET; k++) {
         let d = collision_sweep_distance(&shapes_near, start + path * t);
-        // Começa dentro de um sólido: o empurrão comum.
-        if (k == 0u && d < 0.0) { return end; }
+        // Começar dentro de um sólido (encostado com a distância um pouco negativa pelo arredondamento, ou alcançado
+        // por ele) é o toque no começo: o caminho perde a parte que entra pela normal dali, e o empurrão comum o põe
+        // para fora pela face mais próxima. Deixar o caminho inteiro faria o que vem rápido atravessar a placa fina num
+        // passo, e o empurrão o pôr do outro lado.
         if (d < eps) {
             touched = true;
             break;

@@ -9,7 +9,7 @@
 //   - solver-trocado (FR-002): o mesmo cubo elástico, com o mesmo material, no FEM, no XPBD (as arestas dos tetraedros)
 //     e no MPM (o mesmo volume em pontos): assentado, o centro de massa a menos de 5 cm (25 % do lado) do do FEM; a
 //     mesma água no PBF, no SPH e no MPM: assentada, o centro de massa a menos de 25 % do que o volume dela dá na área
-//     útil do tanque (a folga junto aos sólidos é a de cada solver: nenhuma no PBF e no SPH, uma célula no MPM, C14).
+//     útil do tanque (a folga junto aos sólidos fixos é a de cada solver: nenhuma no PBF e no SPH, meia célula no MPM).
 //   - caminho-cru (FR-013): um fluido e um corpo rígido criados por esquema e dados caem.
 //   - longe: a cena de cada tipo a ~10^6 m da origem (múltiplo do bloco de 1024 m), motor contra motor: as posições
 //     depois de 1 s, menos o deslocamento, a menos de 1 mm das da origem.
@@ -326,10 +326,10 @@ async function caseSolverSwap(): Promise<void> {
             return body;
         });
         // O que o volume dá em cada solver: no PBF e no SPH o volume de cada partícula vai até o sólido (o centro dela fica a
-        // meio espaçamento dele), e a água ocupa o tanque inteiro; no MPM a grade a mantém a uma célula dos sólidos fixos
-        // (a faixa, C14), no chão e em cada parede. O centro de massa esperado: a folga mais metade da altura que o volume
+        // meio espaçamento dele), e a água ocupa o tanque inteiro; no MPM a grade guarda o material a meia célula (um
+        // espaçamento) dos sólidos fixos, no chão e em cada parede: a faixa e o nó parado dentro do sólido. O centro de massa esperado: a folga mais metade da altura que o volume
         // das partículas dá na área útil.
-        const gap = solver === 'MPM' ? 2 * SWAP_SPACING : 0;
+        const gap = solver === 'MPM' ? SWAP_SPACING : 0;
         const area = (TANK_INNER - 2 * gap) ** 2;
         const expected = gap + (r.count * SWAP_SPACING ** 3) / area / 2;
         liquid[solver] = { com: r.com, expected };
