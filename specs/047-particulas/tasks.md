@@ -176,11 +176,12 @@ grude.
       composição do ponto novo); `ParticleAttributes.test.ts` (o leitor gerado); `ParticleSource.test.ts` (rajada,
       alvo fluido)
       Feito: `shapes/__tests__/shapes.test.ts` (a caixa contra a conta em 64 bits e o que cada forma manda à GPU), `UpdateFunction.test.ts` (a função montada no passo do layout, a pronta, a assinatura errada), `ParticleAttributes.test.ts` (o layout, a memorização, o módulo gerado, as recusas), `ParticleSource.test.ts` (a rajada e a torneira, com a reserva do fluido)
-- [ ] T032 [US2] Criar o smoke `src/__smokes__/particleEffects.ts` e as cenas em
+- [x] T032 [US2] Criar o smoke `src/__smokes__/particleEffects.ts` e as cenas em
       `src/__smokes__/support/particleEffectScenes.ts`, pelo caminho de autoria. Casos da parte 1: atributos lidos por
       força, cada forma de emissão, rajada, subemissor, quique com a restituição do material, morte na colisão, evento
       que emite no impacto, grude, anel cheio nas duas políticas, sistema vazio e com uma partícula, longe da origem
       atravessando a fronteira de bloco, e `torneira` (a fonte que emite num `FluidBody`)
+      Feito: o smoke `particleEffects` com 17 casos — `ring`, `atributos`, `regiao`, `formas`, `rajada`, `quique` (o quique com a restituição do material e a morte na colisão), `evento`, `subemissor`, `malha`, `grude`, `torneira`, `secundarias`, `limites` (o sistema vazio e o de uma partícula), `longe` (a 10⁷ m, atravessando a fronteira do bloco); as cenas ficaram no próprio smoke, uma função por caso (o `support/particleEffectScenes.ts` não foi preciso: nenhuma cena é usada por outro smoke)
 - [ ] T033 [GPU] [US2] Rodar `particleEffects` (parte 1) e `particles`; `fluidBehavior` só se o T027 mudar programa de
       solver
 - [ ] T034 Ponto de controle da fase B em `specs/047-particulas/checkpoints.md`; registro e envio
