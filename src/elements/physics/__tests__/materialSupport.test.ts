@@ -70,13 +70,13 @@ describe('a tabela de suporte do material mecânico (spec 045, T058)', () => {
         ).not.toThrow();
     });
 
-    it('a tabela: toda propriedade lida por algum solver, menos a ruptura (fase H)', () => {
+    it('a tabela: toda propriedade lida por algum solver', () => {
         expect(solversReading('viscosity')).toEqual([
             'líquido (SPH)',
             'líquido (PBF)',
             'líquido (MPM)',
         ]);
-        expect(solversReading('fractureStress')).toEqual([]);
+        expect(solversReading('fractureStress')).toEqual(['corpo mole (XPBD)', 'corpo mole (FEM)']);
         for (const p of ['yieldStress', 'hardening'] as const)
             expect(solversReading(p)).toEqual(['corpo mole (FEM)', 'corpo mole (MPM)']);
         for (const p of [

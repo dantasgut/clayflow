@@ -29,6 +29,10 @@ export interface DistanceConstraintData {
     color: number;
     /** O multiplicador acumulado no substep (escrito pela GPU; 0 na criação). */
     lambda: number;
+    /** A deformação de ruptura (spec 045, T089): 0 nunca rompe; negativa, rompida (escrita pela GPU). */
+    break_strain: number;
+    /** A energia elástica que a ligação soltou ao romper (J; escrita pela GPU). */
+    released: number;
 }
 
 /**
@@ -54,6 +58,8 @@ export interface DistanceConstraintValues {
     readonly restLength?: number;
     /** Compliance (m/N; 0 = rígida). Default 0. */
     readonly compliance?: number;
+    /** A deformação em que a ligação rompe (spec 045, T089): esticada além de `breakStrain · restLength`. Default 0, nunca. */
+    readonly breakStrain?: number;
 }
 
 /**
@@ -75,6 +81,13 @@ export class DistanceConstraint extends Constraint<DistanceConstraintData> {
          * pelo solver. Com ele, a complacência declarada vale com qualquer número de iterações.
          */
         lambda: FieldType.f32,
+        /**
+         * A deformação de ruptura (spec 045, T089): a ligação esticada além de `break_strain · rest_length` rompe na
+         * GPU (passa a negativa e não é mais resolvida). 0 nunca rompe.
+         */
+        break_strain: FieldType.f32,
+        /** A energia elástica da ligação no momento da ruptura (J): entra na série como dissipada. */
+        released: FieldType.f32,
     });
 
     constructor(values: DistanceConstraintValues) {
@@ -93,6 +106,8 @@ export class DistanceConstraint extends Constraint<DistanceConstraintData> {
             // A avulsa pode ligar partículas de qualquer cor: uma a uma.
             color: XPBD_SERIAL_COLOR,
             lambda: 0,
+            break_strain: values.breakStrain ?? 0,
+            released: 0,
         };
     }
 

@@ -11,10 +11,15 @@ fn bending_solve_one(bi: u32, dt2: f32) {
     let h = bends[bi];
     if (!pool_live(live[h.a >> 5u], h.a) || !pool_live(live[h.b >> 5u], h.b)
         || !pool_live(live[h.c >> 5u], h.c) || !pool_live(live[h.d >> 5u], h.d)) { return; }
+    if (bond_broken(h.break_strain)) { return; }
     let xa = particles[h.a].pred.xyz;
     let xb = particles[h.b].pred.xyz;
     let xc = particles[h.c].pred.xyz;
     let xd = particles[h.d].pred.xyz;
+    // A dobradiça cai quando um dos pares de nós dela estica além do limite (spec 045, T089).
+    let torn = bond_over(xc, xd, h.rest_cd, h.break_strain) || bond_over(xa, xc, h.rest_ac, h.break_strain)
+        || bond_over(xa, xd, h.rest_ad, h.break_strain) || bond_over(xb, xc, h.rest_bc, h.break_strain)
+        || bond_over(xb, xd, h.rest_bd, h.break_strain);
     let e = xd - xc;
     let el = length(e);
     let n1 = cross(xc - xa, xd - xa);
@@ -27,6 +32,11 @@ fn bending_solve_one(bi: u32, dt2: f32) {
     // A diferença ao repouso no intervalo (−π, π]: a dobradiça que passa de π não salta para o outro lado.
     var C = theta - h.rest_angle;
     C = C - TAU * round(C / TAU);
+    if (torn) {
+        bends[bi].break_strain = BOND_BROKEN;
+        bends[bi].released = select(0.0, 0.5 * C * C / h.compliance, h.compliance > 0.0);
+        return;
+    }
     let m1 = n1 / q1;
     let m2 = n2 / q2;
     let ga = -el * m1;

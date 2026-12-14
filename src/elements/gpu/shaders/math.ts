@@ -38,6 +38,7 @@ import presentSource from '../wgsl/math/present.wgsl?raw';
 import bsdfSource from '../wgsl/math/bsdf.wgsl?raw';
 import shadowVirtualSource from '../wgsl/math/shadow_virtual.wgsl?raw';
 import mpmMaterialSource from '../wgsl/math/mpm_material.wgsl?raw';
+import bondBreakSource from '../wgsl/math/bond_break.wgsl?raw';
 import { MPM_SNOW_HARDENING_MAX } from '../../physics/material/schemas';
 import cameraSource from '../wgsl/math/camera.wgsl?raw';
 import positionBlockSource from '../wgsl/math/position_block.wgsl?raw';
@@ -239,6 +240,9 @@ export const lcpState = wgslModule({
     requires: [hashAddress],
     structs: [RBWarmEntrySchema, RBBodyDeltaSchema],
 });
+
+/** A ruptura das ligações entre partículas (spec 045, T089): o limite, a marca de rompida e o par esticado demais. */
+export const bondBreak = wgslModule({ name: 'bond_break', source: bondBreakSource });
 
 /** Tipos de material do MPM (`material_id`). */
 export const mpmMaterial = wgslModule({

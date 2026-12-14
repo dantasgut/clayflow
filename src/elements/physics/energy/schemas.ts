@@ -25,10 +25,11 @@ const ENERGY_FIELDS = {
     /** As partículas grampeadas no limite de velocidade do corpo no passo (`SoftBody.maxSpeed`); 0 no rígido. */
     clamped: FieldType.f32,
     /**
-     * A energia que a plasticidade dissipou desde a criação do corpo (J; spec 045, T083): só o MPM sólido de lei
-     * plástica; 0 nos demais. A soma das três energias com ela só cai pela dissipação numérica e pelo contato.
+     * A energia que a plasticidade (spec 045, T083) e a ruptura (T094) dissiparam desde a criação do corpo (J): a do
+     * escoamento do MPM e do FEM e a elástica das ligações que romperam. A soma das três energias com ela só cai pela
+     * dissipação numérica e pelo contato.
      */
-    plastic: FieldType.f32,
+    dissipated: FieldType.f32,
     _pad2: FieldType.f32,
 } as const;
 
@@ -98,6 +99,11 @@ export const SoftBodyRangeSchema = new StructSchema('SoftBodyRange', {
     first_volume: FieldType.u32,
     volume_count: FieldType.u32,
     volume_colors: FieldType.u32,
+    /**
+     * Os registros do corpo (spec 045, T091): 1, ou o teto de pedaços do corpo que pode partir (os registros seguidos
+     * a partir do do corpo; a GPU aponta as partículas de cada pedaço para o dele).
+     */
+    pieces: FieldType.u32,
 });
 
 /** Um bloco de um corpo mole (enviado na inserção): o slot da faixa do corpo (`slotRefs` `self:range`) e o índice. */
@@ -113,8 +119,8 @@ export const SoftBodyPartialSchema = new StructSchema('SoftBodyPartial', {
     elastic: FieldType.f32,
     /** As partículas do bloco no limite de velocidade do corpo (spec 045, T038). */
     clamped: FieldType.f32,
-    /** A energia dissipada pela plasticidade nas partículas do bloco (J; spec 045, T083). */
-    plastic: FieldType.f32,
+    /** A energia dissipada pela plasticidade e pela ruptura no bloco (J; spec 045, T083, T094). */
+    dissipated: FieldType.f32,
     _pad0: FieldType.f32,
     _pad1: FieldType.f32,
     _pad2: FieldType.f32,

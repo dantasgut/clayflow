@@ -47,6 +47,8 @@ fn distance_solve_one(ci: u32, dt2: f32) {
     // Slot livre do pool de restrições, ou restrição que aponta para slot livre (corpo removido antes): ignorada.
     if (!pool_live(constraint_live[ci >> 5u], ci)) { return; }
     if (!pool_live(live[c.i >> 5u], c.i) || !pool_live(live[c.j >> 5u], c.j)) { return; }
+    // A ligação rompida não é mais resolvida (spec 045, T089).
+    if (bond_broken(c.break_strain)) { return; }
     let pA = particles[c.i].pred.xyz;
     let pB = particles[c.j].pred.xyz;
 
@@ -56,6 +58,14 @@ fn distance_solve_one(ci: u32, dt2: f32) {
 
     let n           = diff / dist;                          // de A → B
     let C           = dist - c.rest_length;                 // violação
+    // Esticada além da deformação de ruptura: rompe, com a energia que guardava no limite (½ C²/α com C no limite — o
+    // excesso da predição do subpasso é movimento, não energia guardada).
+    let limit = c.break_strain * c.rest_length;
+    if (c.break_strain > 0.0 && C > limit) {
+        constraints[ci].break_strain = BOND_BROKEN;
+        constraints[ci].released = select(0.0, 0.5 * limit * limit / c.compliance, c.compliance > 0.0);
+        return;
+    }
     let wA          = particles[c.i].pos.w;                 // invMass A
     let wB          = particles[c.j].pos.w;                 // invMass B
     let alpha_tilde = c.compliance / dt2;                   // compliance normalizado

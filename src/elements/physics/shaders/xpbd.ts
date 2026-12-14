@@ -4,7 +4,9 @@ import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { SoftBodyRangeSchema } from '../energy/schemas';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import { constants, quat, xpbd } from '../../gpu/shaders/math';
+import { bondBreak, constants, quat, xpbd } from '../../gpu/shaders/math';
+import piecesXpbdSource from '../../gpu/wgsl/kernels/body_pieces_xpbd.wgsl?raw';
+import { piecesBonds, piecesKernel } from './pieces';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import bendingSolveSource from '../../gpu/wgsl/kernels/bending_solve.wgsl?raw';
 import distanceSolveSource from '../../gpu/wgsl/kernels/distance_solve.wgsl?raw';
@@ -123,7 +125,7 @@ const R = xpbdResources;
 const xpbdBendingSolve = wgslModule({
     name: 'xpbd_bending_solve',
     source: bendingSolveSource,
-    requires: [constants, poolLive, xpbd, R.particles, R.live, R.bends],
+    requires: [constants, bondBreak, poolLive, xpbd, R.particles, R.live, R.bends],
     structs: [BendingConstraintSchema],
 });
 
@@ -131,7 +133,7 @@ const xpbdBendingSolve = wgslModule({
 const xpbdVolumeSolve = wgslModule({
     name: 'xpbd_volume_solve',
     source: volumeSolveSource,
-    requires: [poolLive, xpbd, R.particles, R.live, R.volumes],
+    requires: [bondBreak, poolLive, xpbd, R.particles, R.live, R.volumes],
     structs: [VolumeConstraintSchema],
 });
 
@@ -144,6 +146,7 @@ export const xpbdDistanceSolve = wgslModule({
     source: distanceSolveSource,
     requires: [
         bodySleeping,
+        bondBreak,
         poolLive,
         xpbd,
         xpbdBendingSolve,
@@ -169,6 +172,7 @@ export const xpbdRodSolve = wgslModule({
     source: torsionSolveSource,
     requires: [
         bodySleeping,
+        bondBreak,
         quat,
         stepClock,
         WORKGROUP_SIZE.module,
@@ -239,3 +243,20 @@ export const XPBD_COLORING = [
         schema: VolumeConstraintSchema,
     },
 ] as const;
+
+/**
+ * Os pedaços dos corpos do XPBD que partem (spec 045, T091): as ligações são as arestas, os volumes e os segmentos da
+ * haste (`body_pieces_xpbd.wgsl`).
+ */
+export const XPBD_PIECES = piecesKernel({
+    key: 'xpbd',
+    particles: R.particles,
+    ranges: R.ranges,
+    filter: 'r.algorithm == 1u',
+    bonds: piecesBonds(
+        'xpbd',
+        piecesXpbdSource,
+        [R.constraints, R.volumes, R.segments],
+        [DistanceConstraint.schema, VolumeConstraintSchema, RodSegmentSchema],
+    ),
+});

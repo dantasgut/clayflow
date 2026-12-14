@@ -86,6 +86,8 @@ export const SOLVER_SUPPORT: Readonly<Record<BodySolver, SolverSupport>> = Objec
             ...FRICTION,
             'restitution',
             'linearDamping',
+            // A ruptura das ligações (spec 045, T089).
+            'fractureStress',
         ],
         notApplicable: [...NO_ROTATION, ...LIQUID_ONLY, ...GRANULAR_ONLY],
     },
@@ -100,6 +102,8 @@ export const SOLVER_SUPPORT: Readonly<Record<BodySolver, SolverSupport>> = Objec
             'linearDamping',
             'yieldStress',
             'hardening',
+            // A ruptura dos elementos (spec 045, T090).
+            'fractureStress',
         ],
         notApplicable: [...NO_ROTATION, ...LIQUID_ONLY, ...GRANULAR_ONLY],
     },

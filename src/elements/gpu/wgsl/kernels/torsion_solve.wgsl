@@ -12,6 +12,8 @@
 //   Cₛ: ∂/∂xᵢ = −Rₖᵀ, ∂/∂xⱼ = Rₖᵀ, ∂/∂θₖ = Rₖᵀ[xⱼ − xᵢ]×;  C_b: ∂/∂θₖ = −½ G Rₖᵀ, ∂/∂θₖ₊₁ = ½ G Rₖᵀ.
 
 /** As iterações de Newton por substep (o sistema linear é exato; a segunda corrige a linearização dos giros grandes). */
+/** A complacência do estiramento do segmento rompido (m/N): nada o segura. */
+const ROD_BROKEN_COMPLIANCE: f32 = 1e20;
 const ROD_NEWTON: u32 = 2u;
 /** O teto dos segmentos de uma haste (orçamento dos laços). */
 const ROD_MAX_SEGMENTS: u32 = 65536u;
@@ -105,9 +107,11 @@ fn rod_diagonal(s: u32, l: RodLocal, dt2: f32, d: ptr<function, RodM6>, b: ptr<f
     let io = rod_diag(l.io);
     let sk = rod_skew(l.vm);
     let ws = l.wi + l.wj;
-    rod_put(d, 0u, 0u, rod_diag(vec3f(ws) + seg.stretch.xyz / dt2) + sk * io * transpose(sk));
+    // O segmento rompido (spec 045, T089) não segura mais os pontos: a complacência do estiramento vai ao infinito.
+    let stretch = select(seg.stretch.xyz, vec3f(ROD_BROKEN_COMPLIANCE), bond_broken(seg.break_strain));
+    rod_put(d, 0u, 0u, rod_diag(vec3f(ws) + stretch / dt2) + sk * io * transpose(sk));
     let cs = l.vm - vec3f(0.0, 0.0, seg.rest_length);
-    for (var c = 0u; c < 3u; c++) { (*b)[c] = -cs[c] - seg.stretch[c] / dt2 * seg.lambda_s[c]; }
+    for (var c = 0u; c < 3u; c++) { (*b)[c] = -cs[c] - stretch[c] / dt2 * seg.lambda_s[c]; }
     if (l.next) {
         let io_next = rod_diag(rod_segments[s + 1u].inertia.xyz);
         let cross_block = -0.5 * sk * io * transpose(l.g);
@@ -322,6 +326,17 @@ fn rod_newton(first: u32, count: u32, scratch: u32, dt2: f32) {
     }
 }
 
+/** A energia da flexão e da torção da junta entre o segmento `s` e o seguinte: ½·Σ C²/α, C = Im(q̄ₛ qₛ₊₁) − Ω₀. */
+fn rod_joint_energy(s: u32) -> f32 {
+    let seg = rod_segments[s];
+    let cb = rod_relative(seg.pred, rod_segments[s + 1u].pred).xyz - seg.rest.xyz;
+    var e = 0.0;
+    for (var c = 0u; c < 3u; c++) {
+        if (seg.bend[c] > 0.0) { e += 0.5 * cb[c] * cb[c] / seg.bend[c]; }
+    }
+    return e;
+}
+
 /** Uma haste por invocação (a faixa do corpo): a predição das orientações, os passos de Newton e a velocidade angular. */
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn rod_solve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
@@ -344,6 +359,24 @@ fn rod_solve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workg
         rod_segments[first + k].lambda_b = vec4f(0.0);
     }
     for (var it = 0u; it < ROD_NEWTON; it++) { rod_newton(first, count, r.first_scratch, dt2); }
+    // A ruptura (spec 045, T089): o segmento esticado além do limite rompe, com a energia do estiramento, e perde as
+    // juntas com os vizinhos (a cadeia passa a duas, resolvidas no mesmo sistema).
+    for (var k = 0u; k < ROD_MAX_SEGMENTS; k++) {
+        if (k >= count) { break; }
+        let seg = rod_segments[first + k];
+        let xi = particles[seg.i].pred.xyz;
+        let xj = particles[seg.j].pred.xyz;
+        if (!bond_over(xi, xj, seg.rest_length, seg.break_strain)) { continue; }
+        // A energia solta: a do estiramento no limite (o excesso é movimento) e a das juntas com os vizinhos, que caem junto.
+        let c = seg.break_strain * seg.rest_length;
+        var released = select(0.0, 0.5 * c * c / seg.stretch.z, seg.stretch.z > 0.0);
+        if (seg.has_next != 0u) { released += rod_joint_energy(first + k); }
+        if (k > 0u && rod_segments[first + k - 1u].has_next != 0u) { released += rod_joint_energy(first + k - 1u); }
+        rod_segments[first + k].break_strain = BOND_BROKEN;
+        rod_segments[first + k].released = released;
+        rod_segments[first + k].has_next = 0u;
+        if (k > 0u) { rod_segments[first + k - 1u].has_next = 0u; }
+    }
     for (var k = 0u; k < ROD_MAX_SEGMENTS; k++) {
         if (k >= count) { break; }
         let seg = rod_segments[first + k];

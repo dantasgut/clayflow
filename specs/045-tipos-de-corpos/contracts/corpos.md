@@ -49,7 +49,7 @@ leem.
 | viscosidade                  | —            | —    | —    | —          | lê   | lê   | lê         |
 | tensão superficial, ângulo   | —            | —    | —    | —          | lê   | lê   | erro       |
 | escoamento, endurecimento    | —            | erro | lê   | lê         | —    | —    | —          |
-| ruptura                      | erro         | erro | erro | erro       | —    | —    | —          |
+| ruptura                      | erro         | lê   | lê   | erro       | —    | —    | —          |
 | ângulo de atrito, coesão     | —            | —    | —    | lê         | —    | —    | —          |
 | limites da neve (θc, θs, ξ)  | —            | —    | —    | lê         | —    | —    | —          |
 

@@ -188,6 +188,15 @@ export function mpmLawOf(m: MechanicalMaterialData): {
 }
 
 /**
+ * A deformação de ruptura das ligações de um corpo do material (spec 045, T089): a tensão de ruptura sobre o módulo de
+ * Young (a ligação rompe esticada além dela); 0 quando o material não rompe ou o corpo não tem material.
+ */
+export function breakStrainOf(material: MechanicalMaterial | undefined): number {
+    const m = material?.data;
+    return m === undefined || !(m.fracture_stress > 0) ? 0 : m.fracture_stress / m.young_modulus;
+}
+
+/**
  * As regras de combinação do atrito e da restituição do material (spec 045, R4) num número: (o código do atrito + 1) +
  * 8 × (o da restituição + 1), `MATERIAL_COMBINE`; o zero de cada parte (o registro cru) vale a regra padrão — a média
  * geométrica no atrito, o maior na restituição (`rb_build_lcp.wgsl`). Sem material, as padrão.

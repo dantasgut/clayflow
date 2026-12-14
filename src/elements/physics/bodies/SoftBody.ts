@@ -1,5 +1,5 @@
 import { BODY_FLAG } from './schemas/BodyRecordSchema';
-import { MechanicalMaterial } from '../material/MechanicalMaterial';
+import { breakStrainOf, MechanicalMaterial } from '../material/MechanicalMaterial';
 import { type BodyMotion, motionFlags } from './PhysicsBody';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
@@ -133,6 +133,11 @@ export interface SoftBodyDomainOptions {
      * com `edges`, XPBD; só com pontos, MPM (o volume elástico pelos pontos).
      */
     readonly solver?: SoftBodyAlgorithm;
+    /**
+     * O teto de pedaços do corpo que pode partir (spec 045, T091; o material com `fractureStress`, no XPBD ou no FEM):
+     * os registros reservados na entrada. Partido em mais, o resto fica no último pedaço, com um aviso. Padrão 8.
+     */
+    readonly maxPieces?: number;
     /** Sinônimo de `solver` (o nome de antes). Os dois juntos têm de ser iguais. */
     readonly algorithm?: SoftBodyAlgorithm;
     /** Posições iniciais (mundo): `x, y, z` por partícula; o tamanho define N. */
@@ -244,6 +249,20 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
      * grampeia — a colisão funda que a lançaria. Declarável por corpo (`maxSpeed`).
      */
     static readonly DEFAULT_MAX_SPEED = 30;
+    /** O teto de pedaços padrão do corpo que pode partir (spec 045, T091). */
+    static readonly DEFAULT_MAX_PIECES = 8;
+
+    /**
+     * O pedaço de cada partícula de um corpo que partiu (spec 045, T091), do dado lido (`resources.read(corpo)`): o
+     * registro de cada partícula menos o da primeira (o pedaço 0 é o dela; vão de 0 ao teto menos 1). Os pedaços
+     * colidem entre si e dormem cada um por si; a série de energia é a do corpo inteiro (todos os pedaços).
+     */
+    static piecesOf(data: Record<string, unknown> | undefined): number[] {
+        const record = data?.record as ArrayLike<number> | undefined;
+        if (record === undefined || record.length === 0) return [];
+        const base = record[0]!;
+        return Array.from(record, (r) => r - base);
+    }
     /**
      * A fração da maior aresta dos tetraedros de um nó que é o raio de contato dele contra as partículas de outros
      * solvers (P7): com 0,4, as esferas dos nós de uma malha regular cobrem o interior e as faces dos elementos — o
@@ -293,6 +312,13 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         const count = particleCount('SoftBody', options.position);
         super('SoftBody', schema, count, options.material);
         this.algorithm = options.algorithm;
+        // O corpo que pode partir (spec 045, T091): os registros dos pedaços reservados na entrada.
+        if (options.algorithm !== 'MPM' && breakStrainOf(options.material) > 0) {
+            const pieces = options.maxPieces ?? SoftBody.DEFAULT_MAX_PIECES;
+            if (!Number.isInteger(pieces) || pieces < 1)
+                throw new RangeError(`SoftBody: maxPieces ${pieces} deve ser inteiro ≥ 1.`);
+            this.pieceSlots = pieces;
+        }
         // Sem massa dada, num corpo de tetraedros (spec 045): a de cada nó pela densidade do material (o padrão sem ele) —
         // um quarto da massa de cada tetraedro em volta dele.
         // O corpo cinemático ou estático (spec 045, T043) não responde: as partículas ficam fixas no solver.
@@ -379,7 +405,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         const bendData =
             options.bends === undefined
                 ? undefined
-                : bendFields(options.bends, options.position, count);
+                : bendFields(options.bends, options.position, count, options.material);
         if (bendData !== undefined) {
             this.bendCount = (bendData.a as Uint32Array).length;
         }
@@ -388,7 +414,9 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                 `SoftBody: rod (haste de Cosserat) é do XPBD; o algoritmo '${options.algorithm}' não a resolve.`,
             );
         const segments =
-            options.rod === undefined ? undefined : rodFields(options.rod, options.position, count);
+            options.rod === undefined
+                ? undefined
+                : rodFields(options.rod, options.position, count, options.material);
         if (segments !== undefined) this.segmentCount = (segments.i as Uint32Array).length;
         const volumes = xpbdVolume
             ? volumeFields(options.tetrahedra!, options.position, count, options.material)
@@ -474,7 +502,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
     private rangeData(): Pick<SoftBodyData, 'range' | 'chunks'> {
         if (this.algorithm === undefined) return {};
         // As arestas do XPBD ou, no FEM, os tetraedros (a energia elástica soma uns ou outros, pelo algoritmo).
-        return this.energyRange(
+        const data = this.energyRange(
             SOFT_ENERGY_ALGORITHM[this.algorithm],
             Math.max(this.edgeCount, this.elementCount),
             0,
@@ -484,6 +512,10 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.volumeCount,
             0,
         );
+        // Os registros dos pedaços (T091).
+        return data.range === undefined
+            ? data
+            : { ...data, range: { ...data.range, pieces: [this.pieceSlots] } };
     }
 
     /**
@@ -733,6 +765,7 @@ function elementFields(
         color: new Uint32Array(n),
         yield_stress: new Float32Array(n).fill(material?.data.yield_stress ?? 0),
         hardening: new Float32Array(n).fill(material?.data.hardening ?? 0),
+        break_strain: new Float32Array(n).fill(breakStrainOf(material)),
     };
 }
 
@@ -877,8 +910,16 @@ function edgeFields(
                   ? compliance
                   : compliance[k]!;
     }
-    // Sem cor: a coloração e a ordem por cor são da GPU, na entrada do corpo (spec 045, T074).
-    return { i, j, rest_length: rest, compliance: comp, color: new Uint32Array(e) };
+    // Sem cor: a coloração e a ordem por cor são da GPU, na entrada do corpo (spec 045, T074). A deformação de ruptura
+    // do material (T089).
+    return {
+        i,
+        j,
+        rest_length: rest,
+        compliance: comp,
+        color: new Uint32Array(e),
+        break_strain: new Float32Array(e).fill(breakStrainOf(material)),
+    };
 }
 
 /**
@@ -890,6 +931,7 @@ function bendFields(
     bends: SoftBodyBends,
     position: ParticlePositions,
     count: number,
+    material?: MechanicalMaterial,
 ): ParticleFields {
     const n = bends.a.length;
     if (n < 1) throw new RangeError('SoftBody: bends sem dobradiças (a vazio).');
@@ -913,6 +955,11 @@ function bendFields(
     const rest = new Float32Array(n);
     const comp = new Float32Array(n);
     const color = new Uint32Array(n);
+    // Os comprimentos de repouso dos pares da dobradiça (a ruptura, T089).
+    const pairs = { cd: ['c', 'd'], ac: ['a', 'c'], ad: ['a', 'd'], bc: ['b', 'c'], bd: ['b', 'd'] } as const;
+    const restPairs = Object.fromEntries(
+        Object.keys(pairs).map((k) => [`rest_${k}`, new Float32Array(n)]),
+    ) as Record<string, Float32Array>;
     for (let k = 0; k < n; k++) {
         for (const name of ['a', 'b', 'c', 'd'] as const) {
             const v = bends[name][k]!;
@@ -934,6 +981,11 @@ function bendFields(
         if (!(c >= 0))
             throw new RangeError(`SoftBody: bends.compliance[${k}] = ${c} deve ser ≥ 0.`);
         comp[k] = c;
+        for (const [key, [p, q]] of Object.entries(pairs)) {
+            const u = at(ids[p][k]!);
+            const v = at(ids[q][k]!);
+            restPairs[`rest_${key}`]![k] = Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]);
+        }
     }
     // Sem cor: a coloração e a ordem por cor são da GPU, na entrada do corpo (spec 045, T074).
     return {
@@ -944,6 +996,8 @@ function bendFields(
         rest_angle: rest,
         compliance: comp,
         color,
+        break_strain: new Float32Array(n).fill(breakStrainOf(material)),
+        ...restPairs,
     };
 }
 
@@ -952,7 +1006,12 @@ function bendFields(
  * os referenciais iniciais pelo transporte paralelo ao longo da cadeia (sem torção) e o vetor de Darboux de repouso de
  * cada junta (o da forma inicial).
  */
-function rodFields(rod: SoftBodyRod, position: ParticlePositions, count: number): ParticleFields {
+function rodFields(
+    rod: SoftBodyRod,
+    position: ParticlePositions,
+    count: number,
+    material?: MechanicalMaterial,
+): ParticleFields {
     const chain = Array.from(rod.chain);
     const n = chain.length - 1;
     if (n < 1) throw new RangeError('SoftBody: rod.chain precisa de ao menos duas partículas.');
@@ -1009,6 +1068,7 @@ function rodFields(rod: SoftBodyRod, position: ParticlePositions, count: number)
             rod.bend !== undefined && k < n - 1 ? 1 : 0,
         ),
         rest_length: Float32Array.from({ length: n }, (_, k) => length(k)),
+        break_strain: new Float32Array(n).fill(breakStrainOf(material)),
     };
 }
 
@@ -1029,6 +1089,16 @@ function tetraEdgeList(tetrahedra: ArrayLike<number>, count: number): SoftBodyEd
             }
     return { a, b };
 }
+
+/** Os seis pares de nós de um tetraedro (`VolumeConstraint.rest_*`), pelos cantos a, b, c, d. */
+const VOLUME_PAIRS = [
+    ['rest_ab', 0, 1],
+    ['rest_ac', 0, 2],
+    ['rest_ad', 0, 3],
+    ['rest_bc', 1, 2],
+    ['rest_bd', 1, 3],
+    ['rest_cd', 2, 3],
+] as const;
 
 /**
  * Os volumes dos tetraedros no layout de `VolumeConstraint` (spec 045, T073), validados contra as `count` partículas:
@@ -1051,6 +1121,9 @@ function volumeFields(
     const nodes = [0, 1, 2, 3].map(() => new Uint32Array(n));
     const rest = new Float32Array(n);
     const comp = new Float32Array(n);
+    const restPairs = Object.fromEntries(
+        VOLUME_PAIRS.map(([key]) => [key, new Float32Array(n)]),
+    ) as Record<string, Float32Array>;
     const at = (i: number): [number, number, number] => [
         position[3 * i]!,
         position[3 * i + 1]!,
@@ -1076,6 +1149,14 @@ function volumeFields(
             / 6;
         if (volume === 0) throw new RangeError(`SoftBody: o tetraedro ${k} tem volume zero.`);
         rest[k] = volume;
+        // Os comprimentos de repouso dos seis pares (a ruptura, T089).
+        const corners = [a!, b!, c!, d!];
+        for (const [key, p, q] of VOLUME_PAIRS)
+            restPairs[key]![k] = Math.hypot(
+                corners[p]![0] - corners[q]![0],
+                corners[p]![1] - corners[q]![1],
+                corners[p]![2] - corners[q]![2],
+            );
         comp[k] = Number.isFinite(bulk) ? Math.abs(volume) / bulk : 0;
     }
     // Sem cor: a coloração e a ordem por cor são da GPU, na entrada do corpo (spec 045, T074).
@@ -1087,6 +1168,8 @@ function volumeFields(
         rest_volume: rest,
         compliance: comp,
         color: new Uint32Array(n),
+        break_strain: new Float32Array(n).fill(breakStrainOf(material)),
+        ...restPairs,
     };
 }
 

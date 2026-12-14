@@ -39,8 +39,9 @@ import { BendingConstraintSchema } from '../constraints/BendingConstraint';
 import { DistanceConstraint } from '../constraints/DistanceConstraint';
 import { GravityField } from '../forcefields/GravityField';
 import { SimParamsSchema } from '../schemas/simParams';
-import { XPBD_COLORING, xpbdDistanceSolve, xpbdRodSolve } from '../shaders/xpbd';
+import { XPBD_COLORING, XPBD_PIECES, xpbdDistanceSolve, xpbdRodSolve } from '../shaders/xpbd';
 import { ConstraintColoring } from './ConstraintColoring';
+import { BodyPieces } from './BodyPieces';
 import { RodScratchSchema, RodSegmentSchema } from '../constraints/TorsionConstraint';
 import { VolumeConstraintSchema } from '../constraints/VolumeConstraint';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
@@ -188,6 +189,8 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
     private seenFaces = -1;
     /** A coloração das restrições dos corpos na GPU (spec 045, T074), na mudança de topologia. */
     private readonly coloring: ConstraintColoring;
+    /** Os pedaços dos corpos que partem (spec 045, T091). */
+    private readonly pieces: BodyPieces;
     private readonly resources: FlowContext['resources'];
     private seenBends = -1;
     private seenVolumes = -1;
@@ -208,6 +211,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
         this.step = new PositionStep(wctx);
         this.selfContact = new SoftSelfContact(wctx, 'XPBDFlow');
         this.coloring = new ConstraintColoring(wctx, 'XPBDFlow', XPBD_COLORING);
+        this.pieces = new BodyPieces(wctx, 'XPBDFlow', XPBD_PIECES);
         this.resources = resources;
         this.world = ctx.world;
         this.stopListening = ctx.events.on('resourceReady', (e) => {
@@ -263,9 +267,18 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
                     },
                 },
                 // O contador de estouro da grade do autocontato (spec 046, R15).
-                timerElapsed: { run: (_e, c) => this.selfContact.grid.readOverflow(c) },
+                // E o dos pedaços (T091), na mesma espera.
+                timerElapsed: {
+                    run: (_e, c) => {
+                        this.selfContact.grid.readOverflow(c);
+                        this.pieces.readOverflow(c);
+                    },
+                },
                 readDelivered: {
-                    run: (e, c) => void this.selfContact.grid.overflowDelivered(e, c),
+                    run: (e, c) => {
+                        if (!this.pieces.overflowDelivered(e))
+                            this.selfContact.grid.overflowDelivered(e, c);
+                    },
                 },
                 slotChanged: constraints,
                 slotLost: 'ignore',
@@ -319,6 +332,8 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
         const b = bound as BoundFlow<XPBDSlots>;
         // As restrições dos corpos que entraram, coloridas e ordenadas por cor (uma vez, na mudança de topologia).
         this.coloring.record(frame, b.pipelines);
+        // Os pedaços dos corpos que partiram no quadro anterior (o grupo do corpo sem ruptura nova só conta).
+        this.pieces.record(frame, b.pipelines);
         const rebase = b.compute(PARTICLE_REBASE.id);
         frame.compute('XPBDFlow.rebase', (pass) => {
             pass.bind.setPipeline(rebase.spec);
@@ -477,6 +492,13 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
         this.seenRanges = ranges;
         this.seenBends = this.poolCount(BendingConstraintSchema.name);
         this.seenVolumes = this.poolCount(VolumeConstraintSchema.name);
+        // Os pedaços dos corpos que partem (spec 045, T091).
+        this.pieces.prepare(
+            ctx,
+            BodyPieces.breakableIn(this.world, bound.slots.bodies),
+            count,
+            ranges,
+        );
         this.coloring.prepare(
             ctx,
             [constraintCount, this.seenBends, this.seenVolumes],

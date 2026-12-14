@@ -516,3 +516,30 @@ energia com a dissipada não sobe.
 **Referências regravadas**: `trajectories`, `particles` (MPM), `fluidBehavior` e `parametricSurfaces` (o estado do
 MPM e o lago): o arredondamento da grade muda o resultado do MPM nos últimos bits (0,45 mm no sólido, 0,03 mm no
 fluido, nas trajetórias).
+
+## 2026-12-14 — Fase H fechada: ruptura e articulado (T089–T100)
+
+Ramo `feature/045-plasticidade` (a fase H segue no mesmo ramo da G).
+
+**Decisões do usuário** (2026-12-14): "Reserva na entrada" para os pedaços; "Ligações entre partículas" para o que
+rompe (o tecido não rasga).
+
+**Ruptura (T089, T090, T094)**: cada ligação guarda a deformação de ruptura do material (tensão de ruptura sobre o
+Young). Rompem a aresta, o segmento da haste e o elemento do FEM; a dobradiça e o tetraedro do volume caem quando um
+par de nós deles passa do limite. A energia no limite entra na série como dissipada (o campo da série virou
+`dissipated`: plasticidade e ruptura).
+
+**Pedaços (T091)**: o corpo que pode partir reserva `maxPieces` registros (padrão 8). A rotulagem por componente conexo
+é a mesma das ilhas da 046 (`component_label.wgsl`, que as ilhas passaram a usar), num grupo por corpo, só quando
+as ligações rompidas mudam. Os pedaços colidem entre si e dormem cada um por si; a leitura dá o registro de cada
+partícula e `SoftBody.piecesOf` o pedaço. Passar do teto avisa uma vez.
+
+**Rígido (T092)**: `breakForce`/`breakTorque` na junta. **Custo (T093)**: refazer os pedaços custa 0,05 ms na barra e
+1,48 ms (8,9 %) no pior quadro da placa que estilhaça em 64 pedaços — sem fatiar. **Articulado (T095)**: o conjunto
+dorme, acorda e tem energia como um corpo; o boneco tomba sem as juntas abrirem. **Acordar por contato (T096)**: os
+corpos de partículas que dormem acordam quando um sólido que se move os toca (XPBD e FEM) ou a grade em volta se move
+(MPM).
+
+**Referências regravadas**: `trajectories` (a corrente do XPBD, 2,3 mm) e `parametricSurfaces` (o estado do XPBD e do
+FEM): o ramo da ruptura no solve das arestas e do FEM, nunca tomado nessas cenas, muda o código que o compilador gera
+(a junção das contas em ponto flutuante); conferido — sem o ramo, bit a bit; só com o retorno antecipado, bit a bit.

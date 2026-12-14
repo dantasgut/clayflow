@@ -19,7 +19,7 @@ export type Vec3 = [number, number, number];
 /** A aplicação sem desenho que importe (64 × 64), com a gravidade e os erros do motor em `failures`. */
 export async function open(
     failures: string[],
-    profiling?: 'frame',
+    profiling?: 'frame' | 'passes',
 ): Promise<{ app: Application; close: () => void }> {
     const canvas = document.createElement('canvas');
     canvas.width = 64;

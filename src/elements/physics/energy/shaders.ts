@@ -264,11 +264,11 @@ function fluidSource(
 
 /**
  * O que uma fonte devolve da fatia de um corpo (spec 045, T083): a cinética, a potencial, a elástica (ou de pressão) e as
- * grampeadas em `sums`, e a energia que a plasticidade dissipou até agora em `plastic` (J; só o MPM sólido plástico).
+ * grampeadas em `sums`, e a energia que a plasticidade e a ruptura dissiparam até agora em `dissipated` (J).
  */
 const softEnergyTerms = wgslModule({
     name: 'soft_energy_terms',
-    source: 'struct SoftEnergyTerms {\n    sums: vec4f,\n    plastic: f32,\n}\n',
+    source: 'struct SoftEnergyTerms {\n    sums: vec4f,\n    dissipated: f32,\n}\n',
 });
 
 /** Fonte pronta: sem partículas, sem energia. */

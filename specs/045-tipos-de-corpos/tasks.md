@@ -397,6 +397,7 @@ desenhado; o mesmo corpo com o solver trocado dá o mesmo comportamento dentro d
 - [x] T070 Ponto de controle da fase E em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
       Feito: o ponto de controle da fase E em `checkpoints.md`
+
 ---
 
 ## Phase F: flexão, haste e volume no XPBD (US4, Priority: P2)
@@ -462,6 +463,7 @@ limiar; o tecido que dobra com resistência.
 - [x] T080 Ponto de controle da fase F em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
       Feito: o ponto de controle da fase F em `checkpoints.md`
+
 ---
 
 ## Phase G: plasticidade e granular (US4, Priority: P2)
@@ -512,33 +514,44 @@ fica em pé e cai sem as juntas abrirem.
 
 **⚠️ Depende da 046 fase E** (ilhas por componente conexo; juntas no solve por cores).
 
-- [ ] T089 [US4] A ruptura no XPBD: a ligação que passa do limite de ruptura do material é desligada na GPU
+- [x] T089 [US4] A ruptura no XPBD: a ligação que passa do limite de ruptura do material é desligada na GPU
       (`distance_solve.wgsl`, a flexão e o volume da fase F), sem leitura na CPU
-- [ ] T090 [US4] A ruptura no FEM: o elemento que passa do limite é desligado em `fem_solve.wgsl`
-- [ ] T091 [US4] Os pedaços viram corpos (depende da 046 fase E): rotulados pelo componente conexo com a mesma fase
+      Feito: a deformação de ruptura do material (`fractureStress / youngModulus`, `breakStrainOf`) em cada ligação; a aresta esticada além dela rompe na GPU (`distance_solve.wgsl`), a dobradiça e o tetraedro do volume caem quando um par de nós deles passa do limite (os comprimentos de repouso dos pares no registro), o segmento da haste rompe e perde as juntas com os vizinhos (`torsion_solve.wgsl`); `bond_break.wgsl` comum. Por decisão do usuário (2026-12-14), o tecido não rasga (os vértices são compartilhados)
+- [x] T090 [US4] A ruptura no FEM: o elemento que passa do limite é desligado em `fem_solve.wgsl`
+      Feito: o elemento cujo maior estiramento principal passa de 1 + o limite cai, na passada do fim do passo (`fem_element_end_main`)
+- [x] T091 [US4] Os pedaços viram corpos (depende da 046 fase E): rotulados pelo componente conexo com a mesma fase
       das ilhas da 046 (não uma segunda rotulagem); cada pedaço ganha um `BodyRecord` do pool e as partículas dele
       recebem o índice novo em `block.w`; o laço da rotulagem com orçamento total; o teto de corpos e de partículas
       respeitado e avisado por evento
-- [ ] T092 [US4] A ruptura do rígido: composição pré-partida com juntas que quebram ao passar do limite
+      Feito (decisão do usuário, 2026-12-14: "Reserva na entrada"): o corpo que pode partir reserva `maxPieces` registros (padrão 8) e o sono deles; a rotulagem comum por componente conexo (`component_label.wgsl`, a mesma das ilhas da 046, que passaram a usá-la) num grupo por corpo (`body_pieces.wgsl`, `BodyPieces`), só quando as ligações rompidas mudam; cada partícula aponta o registro do pedaço; o teto passado deixa o resto no último pedaço e avisa uma vez (o contador lido na espera da grade do autocontato). A leitura entrega o registro de cada partícula (`record`) e `SoftBody.piecesOf` o pedaço. A série de energia segue a do corpo inteiro
+- [x] T092 [US4] A ruptura do rígido: composição pré-partida com juntas que quebram ao passar do limite
       (`src/elements/physics/constraints/JointConstraint.ts`, `rb_joints.wgsl`, `rb_joints_main.wgsl`)
-- [ ] T093 [GPU] [US4] **Medida** (R8): o custo de re-rotular por evento de ruptura. Cena: a barra que parte e uma
+      Feito: `breakForce`/`breakTorque` na `JointConstraint`: os impulsos de cada subpasso somados (`load`), a junta que passa do limite quebra (`broken`) e sai do solve, das ilhas e da tabela de pares sem colisão
+- [x] T093 [GPU] [US4] **Medida** (R8): o custo de re-rotular por evento de ruptura. Cena: a barra que parte e uma
       placa que parte em muitos pedaços. **Critério**: publicado como fração do quadro de 60 Hz no piso M4; se um
       evento passar do orçamento do quadro, a rotulagem é fatiada entre quadros com o estado pelo canal temporal. O
       resultado vai para `research.md` (R8)
-- [ ] T094 [US3] A energia na ruptura: a elástica da ligação desligada entra na série como dissipada
+      Feito: medido no caso `custoruptura` (R8): a barra 0,05 ms (0,3 %), a placa que estilhaça em 64 pedaços 1,48 ms (8,9 %) no pior quadro — nenhum evento passa do quadro, sem fatiar
+- [x] T094 [US3] A energia na ruptura: a elástica da ligação desligada entra na série como dissipada
       (`src/elements/physics/energy/`), sem a total crescer
-- [ ] T095 [US4] `ArticulatedBody` ligado ao solve (depende da 046 fase E): as juntas do conjunto no solve por cores
+      Feito: a energia da ligação no limite de ruptura (`released`) entra na série como dissipada (o campo da série passou de `plastic` a `dissipated`: a plasticidade e a ruptura); a soma não sobe (caso `ruptura`)
+- [x] T095 [US4] `ArticulatedBody` ligado ao solve (depende da 046 fase E): as juntas do conjunto no solve por cores
       da 046, em `LCPFlow.ts`; o conjunto dorme, acorda e é removido como um corpo; a série de energia do conjunto
-- [ ] T096 [US5] Acordar por contato (depende da 046 fase E): o corpo dormindo acorda quando a ilha dele recebe um
+      Feito: o conjunto como corpo — as juntas no solve por cores da 046 e nas ilhas (dorme e acorda inteiro), `wake()`/`sleep()` do conjunto, `ArticulatedBody.energyOf` (a soma das séries dos elos); o boneco do caso `articulado` tomba sem as juntas abrirem (1,8 cm no pior)
+- [x] T096 [US5] Acordar por contato (depende da 046 fase E): o corpo dormindo acorda quando a ilha dele recebe um
       contato com corpo acordado; vale para rígidos e para corpos de partículas; o caso `acordar-por-contato` no
       `src/__smokes__/energy.ts`
-- [ ] T097 [US4] Os casos `ruptura` (barra em XPBD e em FEM: parte em dois corpos que seguem simulando; o teto de
+      Feito: o rígido já acordava pela ilha; os de partículas acordam pelo contato — no XPBD e no FEM a partícula que dorme tocada por um sólido que se move ganha a velocidade dele (`position_collide.wgsl`), no MPM a da grade além do limiar (`mpm_g2p.wgsl`); o caso `acordar-por-contato` do `energy`, com um controle que continua dormindo
+- [x] T097 [US4] Os casos `ruptura` (barra em XPBD e em FEM: parte em dois corpos que seguem simulando; o teto de
       pedaços avisado), `ruptura-rigido` e `articulado` (boneco) no `src/__smokes__/mechanics.ts`; a ruptura e o
       articulado no `bodyTypes`
-- [ ] T098 Testes de unidade do que mudou: `npm run test -- src/elements/physics`
-- [ ] T099 [GPU] Smokes dos casos que mudaram: `mechanics` (`ruptura`, `ruptura-rigido`, `articulado`), `joints`,
+      Feito: `ruptura`, `teto`, `rigido`, `articulado` e `custoruptura` no `mechanics`; `ruptura` no `bodyTypes`
+- [x] T098 Testes de unidade do que mudou: `npm run test -- src/elements/physics`
+      Feito: `fracture.test.ts` e a bateria inteira (fora `cloudWeather`), com os contratos
+- [x] T099 [GPU] Smokes dos casos que mudaram: `mechanics` (`ruptura`, `ruptura-rigido`, `articulado`), `joints`,
       `energy` (`acordar-por-contato`)
-- [ ] T100 Ponto de controle da fase H em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+      Feito: `mechanics`, `joints`, `stacking`, `rigidContacts`, `energy`, `bodyTypes`, `femElastic`, `softSurface`, `softEnergy`, `coupling`, `materials2`, `particles`, `fluidBehavior` passam; `trajectories` e `parametricSurfaces` regravados (o código gerado do solve; ver o ponto de controle) e conferidos
+- [x] T100 Ponto de controle da fase H em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
 ---
 
@@ -546,6 +559,8 @@ fica em pé e cai sem as juntas abrirem.
 
 **Goal**: a documentação descreve o que existe; nenhuma fase idêntica em mais de um solver; os portões do servidor
 passam.
+
+      Feito: o ponto de controle da fase H em `checkpoints.md`
 
 - [ ] T101 [P] O guia `clay-engine-doc/docs/guides/physics_flows.md` com a tabela de tipos, solvers padrão e
       propriedades suportadas por solver (FR-016), o material padrão, as fases comuns, o ciclo de vida e os limiares

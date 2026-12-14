@@ -28,9 +28,12 @@ export interface ArticulatedBodyOptions {
  * ArticulatedBody — um corpo articulado (spec 045, T062): elos rígidos e juntas declarados como um conjunto — um braço,
  * um boneco, uma corrente de elos rígidos. Cada elo é um corpo rígido com a sua entidade (o slot no pool é por
  * entidade), e cada junta precisa dos dois elos na cena antes dela: o conjunto entra na cena como um Resource, e
- * `articulatedBodiesByEvent` insere os elos e depois as juntas quando ele entra, e os tira quando ele sai. O solve das
- * juntas do conjunto por cores (junto do contato) entra na fase H (T095); até lá elas são resolvidas como as juntas
- * soltas.
+ * `articulatedBodiesByEvent` insere os elos e depois as juntas quando ele entra, e os tira quando ele sai.
+ *
+ * O conjunto é um corpo (spec 045, T095): as juntas dele são resolvidas por cores no solver dos rígidos (spec 046, a
+ * coloração das juntas) e ligam os elos numa ilha — o conjunto dorme e acorda inteiro (um elo tocado acorda todos);
+ * `wake()`/`sleep()` pedem para o conjunto; a energia do conjunto é a soma das séries dos elos
+ * (`ArticulatedBody.energyOf`). Uma junta com `breakForce`/`breakTorque` quebra (T092) e o conjunto se separa.
  */
 export class ArticulatedBody extends Entity<Record<string, never>> implements Resource {
     state: ResourceState = ResourceState.Uninitialized;
@@ -62,6 +65,29 @@ export class ArticulatedBody extends Entity<Record<string, never>> implements Re
             return new JointConstraint({ ...j, a: linkOf(j.a, 'a', k), b: linkOf(j.b, 'b', k) });
         });
         this.data = {};
+    }
+
+    /** Acorda o conjunto já (todos os elos; a ilha deles acorda junto). */
+    wake(): void {
+        for (const link of this.links) link.wake();
+    }
+
+    /** Adormece o conjunto já (todos os elos). */
+    sleep(): void {
+        for (const link of this.links) link.sleep();
+    }
+
+    /**
+     * A energia do conjunto (J): a soma, campo a campo, das séries dos elos lidas (`resources.readAll(conjunto.links,
+     * 'energy')`) — a cinética, a potencial, a potência e a dissipada na janela. Um elo sem leitura conta zero.
+     */
+    static energyOf(
+        series: readonly (Record<string, unknown> | undefined)[],
+    ): { kinetic: number; potential: number; power: number; window: number } {
+        const out = { kinetic: 0, potential: 0, power: 0, window: 0 };
+        for (const s of series)
+            for (const key of Object.keys(out) as (keyof typeof out)[]) out[key] += Number(s?.[key] ?? 0);
+        return out;
     }
 
     /** Sem dado de GPU próprio: os elos e as juntas são os recursos. */

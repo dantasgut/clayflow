@@ -1,5 +1,8 @@
 import { stepClock } from '../../gpu/shaders/stepClock';
-import { mpmMaterial } from '../../gpu/shaders/math';
+import { bondBreak, mpmMaterial } from '../../gpu/shaders/math';
+import piecesFemSource from '../../gpu/wgsl/kernels/body_pieces_fem.wgsl?raw';
+import { SoftBodyRangeSchema } from '../energy/schemas';
+import { piecesBonds, piecesKernel } from './pieces';
 import { poolLive } from '../../gpu/compute/shaders';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
@@ -98,6 +101,7 @@ export const femSolve = wgslModule({
         R.femBodyLive,
         bodySleeping,
         mpmMaterial,
+        bondBreak,
     ],
 });
 
@@ -121,3 +125,21 @@ export const FEM_COLORING = [
         schema: FEMElementSchema,
     },
 ] as const;
+
+/** As faixas dos corpos (spec 045, T091): os pedaços leem as partículas e os tetraedros de cada corpo por elas. */
+const femRanges = wgslResource({
+    name: 'fem_ranges',
+    binding: { storage: 'read' },
+    type: { schema: SoftBodyRangeSchema, array: true },
+    frequency: 'stage',
+    provider: { slot: 'ranges' },
+});
+
+/** Os pedaços dos corpos do FEM que partem (spec 045, T091): as ligações são os tetraedros (`body_pieces_fem.wgsl`). */
+export const FEM_PIECES = piecesKernel({
+    key: 'fem',
+    particles: R.nodes,
+    ranges: femRanges,
+    filter: 'r.algorithm == 2u',
+    bonds: piecesBonds('fem', piecesFemSource, [R.elements], [FEMElementSchema]),
+});

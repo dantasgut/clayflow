@@ -193,6 +193,13 @@ primeiro segundo e a cada 0,5 s até 10 s, nunca sobe mais que 0,03 % da queda (
 nenhuma partícula sai do domínio nem vira não finita; a neve endureceu até 7,1×, dentro do teto. O passo de hoje, com os
 materiais presentes, serve: os subpassos padrão não sobem além do que o material pede.
 
+**Medido (T093, 2026-12-14)** — o custo de refazer os pedaços (`mechanics`, caso `custoruptura`; o tempo de GPU do passe
+dos pedaços, por quadro, no M4): a barra frágil de 117 nós partida em 8 pedaços, 0,05 ms (0,3 % do quadro de 60 Hz)
+no quadro que refaz os pedaços e 0,006 ms nos que só contam as ligações rompidas; a placa de 1250 nós e 3456
+tetraedros que estilhaça num apoio (64 pedaços, o teto), 1,48 ms (8,9 %) no pior quadro e 0,30 ms na mediana enquanto
+ainda parte. **Critério**: nenhum evento passa do quadro — a rotulagem não precisa ser fatiada entre quadros. A
+rotulagem é a das ilhas da 046 (`component_label.wgsl`, comum aos dois), num grupo de trabalho por corpo.
+
 **Plasticidade (T081–T083)** — a lei por material: von Mises e Drucker-Prager sobre a deformação de Hencky, a neve pelos
 valores singulares presos (o corotacional endurecido). O cone de Drucker-Prager é casado com Mohr-Coulomb em
 deformação plana (B = tan φ / √(9 + 12 tan² φ)): o cone externo de Klár (o da compressão triaxial) deixa o talude 7° a

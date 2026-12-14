@@ -29,9 +29,14 @@ export const FEMElementSchema = new StructSchema('FEMElement', {
     dissipated: FieldType.f32,
     yield_stress: FieldType.f32,
     hardening: FieldType.f32,
+    /**
+     * A deformação de ruptura (spec 045, T090): o elemento cujo maior estiramento principal passa de 1 + `break_strain`
+     * cai (passa a negativa; o solve e a energia o pulam). 0 nunca cai.
+     */
+    break_strain: FieldType.f32,
+    /** A energia elástica do elemento no momento em que caiu (J). */
+    released: FieldType.f32,
     _pad0: FieldType.u32,
-    _pad1: FieldType.u32,
-    _pad2: FieldType.u32,
 });
 
 /**

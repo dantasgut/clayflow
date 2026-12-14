@@ -92,6 +92,12 @@ export abstract class ParticleBody<
      * As partículas seguem a pose dele, cada uma na posição que tinha no corpo na criação (`KinematicLocal`).
      */
     protected kinematic: KinematicControl | undefined = undefined;
+    /**
+     * Os registros do corpo (spec 045, T091): 1, ou o teto de pedaços do corpo que pode partir — o registro do corpo
+     * inteiro e os reservados para os pedaços, em slots seguidos (o pedaço k usa o registro do corpo + k). Os
+     * reservados são cópias do primeiro; a GPU aponta as partículas de cada pedaço para o registro dele.
+     */
+    protected pieceSlots = 1;
     /** O centro das partículas na criação (a origem do referencial do corpo cinemático). */
     private kinematicCenter: readonly [number, number, number] = [0, 0, 0];
 
@@ -113,6 +119,11 @@ export abstract class ParticleBody<
         this.add(this.sleepControl);
     }
 
+    /** Os registros do corpo: 1, ou o teto de pedaços do corpo que pode partir (spec 045, T091). */
+    get pieceCount(): number {
+        return this.pieceSlots;
+    }
+
     /** O corpo é estático (`motion: 'static'`; spec 045, T049)? A marca de fixo no registro. */
     get isStatic(): boolean {
         const flags = (this.data as ParticleBodyData).record?.flags[0] ?? 0;
@@ -131,18 +142,20 @@ export abstract class ParticleBody<
      */
     protected bodyData(body: ParticleFields, maxSpeed = 0, flags = 0): ParticleBodyData {
         const material = this.material;
+        // Um registro por pedaço possível (1 no corpo que não parte), cópias do do corpo inteiro.
+        const each = <T>(v: T): T[] => Array.from({ length: this.pieceSlots }, () => v);
         return {
             // Um índice local só (0: o registro do corpo), para todas as partículas da faixa.
             body: this.indexed ? { ...body, 'block.w': 0 as unknown as ArrayLike<number> } : body,
             record: {
-                first: [0],
-                count: [this.count],
-                material: [material === undefined ? NONE.value : { body: material, index: 0 }],
-                flags: [flags],
-                max_speed: [maxSpeed],
-                sleep_control: [{ body: this.sleepControl, index: 0 }],
-                kinematic: [this.kinematic === undefined ? 0 : { body: this.kinematic, index: 0 }],
-                kinematic_first: [0],
+                first: each(0),
+                count: each(this.count),
+                material: each(material === undefined ? NONE.value : { body: material, index: 0 }),
+                flags: each(flags),
+                max_speed: each(maxSpeed),
+                sleep_control: each({ body: this.sleepControl, index: 0 }),
+                kinematic: each(this.kinematic === undefined ? 0 : { body: this.kinematic, index: 0 }),
+                kinematic_first: each(0),
             },
         };
     }
@@ -341,6 +354,8 @@ export abstract class ParticleBody<
                 storage: 'pool',
                 upload: 'never',
                 history: { depth: 2 },
+                // Um estado por registro (o slot do sono é o do registro: cada pedaço dorme por si).
+                ...(this.pieceSlots > 1 ? { count: this.pieceSlots } : {}),
             },
         ];
     }
@@ -366,7 +381,7 @@ export abstract class ParticleBody<
             schema: BodyRecordSchema,
             storage: 'pool',
             upload: 'initial',
-            count: 1,
+            count: this.pieceSlots,
             slotRefs: {
                 first: 'self:body',
                 ...(this.material === undefined ? {} : { material: 'ref:material' }),

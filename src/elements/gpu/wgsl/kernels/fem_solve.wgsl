@@ -41,6 +41,8 @@ fn fem_solve_element(e: u32, dt2: f32) {
     let mu = el.q1.w;
     let lambda = el.q2.w;
     if (!(volume > 0.0) || !(mu > 0.0) || !(lambda > 0.0)) { return; }
+    // O elemento caído (spec 045, T090) não é mais resolvido.
+    if (bond_broken(el.break_strain)) { return; }
     if (!pool_live(live[el.i0 >> 5u], el.i0) || !pool_live(live[el.i1 >> 5u], el.i1)
         || !pool_live(live[el.i2 >> 5u], el.i2) || !pool_live(live[el.i3 >> 5u], el.i3)) { return; }
     let w0 = nodes[el.i0].pos.w;
@@ -184,14 +186,44 @@ fn fem_solve_main(
 }
 
 /**
- * O escoamento dos tetraedros no fim de cada passo (spec 045, T082), uma invocação por elemento: sobre as posições já
- * resolvidas pelos subpassos — no meio deles o XPBD ainda não convergiu, e o retorno cederia sobre o erro dele.
+ * A ruptura do elemento `e` no fim do passo (spec 045, T090): o maior estiramento principal do gradiente de deformação
+ * além de 1 + `break_strain` derruba o elemento, com a energia elástica que ele tinha (a do solve: V·(μ/2·(tr FᵀF − 3)
+ * + λ/2·((det F − 1 − μ/λ)² − (μ/λ)²))). Devolve se o elemento caiu.
+ */
+fn fem_break_element(e: u32) -> bool {
+    let el = fem_elements[e];
+    if (!(el.break_strain > 0.0) || !pool_live(fem_element_live[e >> 5u], e)) { return false; }
+    if (!pool_live(live[el.i0 >> 5u], el.i0) || !pool_live(live[el.i1 >> 5u], el.i1)
+        || !pool_live(live[el.i2 >> 5u], el.i2) || !pool_live(live[el.i3 >> 5u], el.i3)) { return false; }
+    let f = fem_deformation(
+        nodes[el.i0].pred.xyz, nodes[el.i1].pred.xyz, nodes[el.i2].pred.xyz, nodes[el.i3].pred.xyz,
+        el.q0.xyz, el.q1.xyz, el.q2.xyz,
+    );
+    let stretch = mpm_svd(f).s.x;
+    if (stretch <= 1.0 + el.break_strain) { return false; }
+    let mu = el.q1.w;
+    let lambda = el.q2.w;
+    let ic = dot(f[0], f[0]) + dot(f[1], f[1]) + dot(f[2], f[2]);
+    let shift = mu / lambda;
+    let ch = dot(f[0], cross(f[1], f[2])) - 1.0 - shift;
+    fem_elements[e].break_strain = BOND_BROKEN;
+    // A energia no limite: a de agora escalada pelo quadrado da deformação (o excesso além do limite é movimento).
+    let to_limit = el.break_strain / (stretch - 1.0);
+    fem_elements[e].released = el.q0.w * (0.5 * mu * (ic - 3.0) + 0.5 * lambda * (ch * ch - shift * shift))
+        * to_limit * to_limit;
+    return true;
+}
+
+/**
+ * O fim de cada passo dos tetraedros (spec 045, T082, T090), uma invocação por elemento, sobre as posições já resolvidas
+ * pelos subpassos — no meio deles o XPBD ainda não convergiu: a ruptura e o escoamento do elemento.
  */
 @compute @workgroup_size(WORKGROUP_SIZE)
-fn fem_plastic_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+fn fem_element_end_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let e = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (e >= arrayLength(&fem_elements)) { return; }
     let head = fem_elements[e].i0;
     if (head >= arrayLength(&nodes) || body_sleeping(u32(nodes[head].block.w))) { return; }
+    if (bond_broken(fem_elements[e].break_strain) || fem_break_element(e)) { return; }
     fem_plastic_element(e);
 }

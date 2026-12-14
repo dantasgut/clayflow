@@ -14,6 +14,11 @@ fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> SoftEner
         let mu = el.q1.w;
         let lambda = el.q2.w;
         if (!(volume > 0.0) || !(lambda > 0.0)) { continue; }
+        // O elemento caído (spec 045, T094): a energia que tinha ao cair entra como dissipada.
+        if (el.break_strain < 0.0) {
+            plastic += el.released;
+            continue;
+        }
         // A energia que o escoamento dissipou no elemento (spec 045, T082), por volume de repouso.
         plastic += volume * el.dissipated;
         let p0 = soft_nodes[el.i0].pos.xyz;

@@ -9,12 +9,13 @@ fn mpm_g2p_main(
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let p = gid.x;
     if (p >= mpm_params.particle_count || !pool_live(live[p >> 5u], p)) { return; }
-    // O corpo que dorme (spec 045, T047): fica onde está, parado (a massa dele segue na grade, como obstáculo).
-    // O corpo estático (spec 045, T049; a marca na linha dele) também fica parado, desde o primeiro quadro.
-    if (body_sleeping(u32(particles[p].block.w)) || mpm_materials[u32(particles[p].block.w)].fixed != 0u) {
+    // O corpo estático (spec 045, T049; a marca na linha dele) fica parado, desde o primeiro quadro.
+    if (mpm_materials[u32(particles[p].block.w)].fixed != 0u) {
         particles[p].vel = vec4f(0.0, 0.0, 0.0, particles[p].vel.w);
         return;
     }
+    // O corpo que dorme (spec 045, T047): fica onde está (a massa dele segue na grade, como obstáculo).
+    let sleeping = body_sleeping(u32(particles[p].block.w));
 
     let pos    = particles[p].pos.xyz;
     let inv_dx = mpm_params.inv_dx;
@@ -68,6 +69,17 @@ fn mpm_g2p_main(
         B_col1 += w_ip * v_i.y * dpos;   // coluna 1: v_i × dpos.y
         B_col2 += w_ip * v_i.z * dpos;   // coluna 2: v_i × dpos.z
     }}}
+
+    // O corpo que dorme não se move; acorda por contato (T096): a grade em volta da partícula, que outro corpo moveu além
+    // da velocidade de sono, passa a velocidade dela à partícula — a marca do sono a vê, e o corpo acorda no quadro
+    // seguinte.
+    if (sleeping) {
+        // A gravidade do subpasso entra em todo nó com massa: o limiar fica acima do dobro dela.
+        let floor_speed = 2.0 * length(mpm_params.gravity) * dt;
+        let woken = dot(v_new, v_new) > max(MPM_WAKE_SPEED_SQ, floor_speed * floor_speed);
+        particles[p].vel = vec4f(select(vec3f(0.0), v_new, woken), particles[p].vel.w);
+        return;
+    }
 
     // ── Campo afim C_p = D^{-1} × B_p ────────────────────────────────────────
     // Para B-spline quadrática: D = (1/4)×dx²×I → D_inv = 4/dx² = 4×inv_dx²
@@ -143,5 +155,7 @@ fn mpm_g2p_main(
 }
 
 const MPM_BOUNDARY_G2P: u32 = 3u;
+/** O quadrado da velocidade da grade que acorda a partícula que dorme (m²/s²): 5 cm/s, o limiar do sono. */
+const MPM_WAKE_SPEED_SQ: f32 = 0.0025;
 /** A taxa de deformação plástica (1/s) acima da qual a partícula escoa para o sono. */
 const MPM_FLOW_RATE: f32 = 0.5;

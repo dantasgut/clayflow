@@ -21,6 +21,20 @@ export const VolumeConstraintSchema = new StructSchema('VolumeConstraint', {
     color: FieldType.u32,
     /** O multiplicador acumulado no substep (escrito pela GPU; 0 na criação). */
     lambda: FieldType.f32,
+    /**
+     * A deformação de ruptura (spec 045, T089): o tetraedro cai quando um dos seis pares de nós estica além do limite.
+     * 0 nunca cai; negativa, caído.
+     */
+    break_strain: FieldType.f32,
+    /** A energia do volume no momento em que caiu (J). */
+    released: FieldType.f32,
+    /** Os comprimentos de repouso dos pares `a`–`b`, `a`–`c`, `a`–`d`, `b`–`c`, `b`–`d`, `c`–`d` (m). */
+    rest_ab: FieldType.f32,
+    rest_ac: FieldType.f32,
+    rest_ad: FieldType.f32,
+    rest_bc: FieldType.f32,
+    rest_bd: FieldType.f32,
+    rest_cd: FieldType.f32,
 });
 
 /** O teto das cores dos volumes de um corpo: o mesmo dos tetraedros do FEM (a mesma vizinhança). */

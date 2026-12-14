@@ -27,7 +27,7 @@ fn rb_island_index(gid3: vec3u, nwg: vec3u) -> u32 {
 fn rb_island_begin_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = rb_island_index(gid3, nwg);
     if (i >= rb_params.body_count) { return; }
-    atomicStore(&rb_island_label[i], i);
+    rb_label_begin(i);
     atomicStore(&rb_island_awake[i], 0u);
 }
 
@@ -42,9 +42,7 @@ fn rb_island_link_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     if (j == NONE || j >= rb_params.body_count) { return; }
     if (bodies[j].pos.w == 0.0) { return; }
     // Os rótulos lidos são os da cópia feita antes da rodada: o resultado não depende da ordem das invocações.
-    let least = min(rb_island_before[i], rb_island_before[j]);
-    atomicMin(&rb_island_label[i], least);
-    atomicMin(&rb_island_label[j], least);
+    rb_label_link(i, j);
 }
 
 // Uma rodada, o salto: cada corpo passa ao rótulo do corpo que o rótulo dele aponta.
@@ -52,7 +50,7 @@ fn rb_island_link_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
 fn rb_island_jump_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = rb_island_index(gid3, nwg);
     if (i >= rb_params.body_count) { return; }
-    atomicMin(&rb_island_label[i], rb_island_before[rb_island_before[i]]);
+    rb_label_jump(i);
 }
 
 // A cópia dos rótulos antes de cada metade da rodada (os pares e o salto leem dela).
@@ -60,7 +58,7 @@ fn rb_island_jump_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
 fn rb_island_copy_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = rb_island_index(gid3, nwg);
     if (i >= rb_params.body_count) { return; }
-    rb_island_before[i] = atomicLoad(&rb_island_label[i]);
+    rb_label_copy(i);
 }
 
 // O tempo parado de cada corpo (`_rb_pad.x`) e a ilha acordada, a cada passo (a trajetória não depende da taxa de

@@ -22,6 +22,7 @@
 //   - dormir-rigido (spec 045, T047): o mesmo com uma caixa rígida — o estado dela no mesmo canal de sono.
 //   - dormir-tipos (spec 045, T053): um corpo de cada tipo que dorme (XPBD, FEM, MPM, rígido) dorme e acorda pela força
 //     e pela edição do material.
+//   - acordar-por-contato (spec 045, T096): o corpo de cada tipo, dormindo, acorda quando uma bola rígida cai nele.
 //   - dormir-custo (spec 045, T053): muitos corpos de cada tipo — o tempo de GPU do solver dormindo contra acordado.
 //   - pendulo (spec 045, T051): o pêndulo de 10 s sem dissipação além do limiar e com o período exato.
 //   - cinematico (spec 045, T049): a plataforma movida por `moveTo` chega ao alvo e leva a caixa pousada nela.
@@ -575,6 +576,120 @@ async function caseSleepTypes(): Promise<void> {
 }
 
 /**
+ * Acordar por contato (spec 045, T096): um corpo de cada tipo que dorme (XPBD, FEM, MPM, rígido) — pousado e posto
+ * para dormir — recebe uma bola rígida de 1 kg solta de 40 cm em cima dele: o contato acorda o corpo (o rígido pela
+ * ilha; os de partículas pela velocidade que o sólido que se move passa à partícula tocada, ou pela grade no MPM).
+ */
+async function caseWakeByContact(): Promise<void> {
+    const app = await open();
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    app.world.insert(new PlaneCollider());
+    const material = new MechanicalMaterial({ density: 400, youngModulus: 2e5, restitution: 0 });
+    app.world.insert(material);
+    const grid = new MechanicalMaterial({ density: 400, youngModulus: 2e5 });
+    app.world.insert(grid);
+    const n = 6;
+    const h = 0.04;
+    const corners: number[] = [];
+    for (let z = 0; z < n; z++)
+        for (let y = 0; y < n; y++)
+            for (let x = 0; x < n; x++) corners.push(-1.2 + x * h, 0.05 + y * h, z * h);
+    const a: number[] = [];
+    const b: number[] = [];
+    const node = (x: number, y: number, z: number): number => x + n * (y + n * z);
+    for (let z = 0; z < n; z++)
+        for (let y = 0; y < n; y++)
+            for (let x = 0; x < n; x++)
+                for (const [dx, dy, dz] of [
+                    [1, 0, 0],
+                    [0, 1, 0],
+                    [0, 0, 1],
+                    [1, 1, 0],
+                    [1, 0, 1],
+                    [0, 1, 1],
+                ] as const) {
+                    if (x + dx >= n || y + dy >= n || z + dz >= n) continue;
+                    a.push(node(x, y, z));
+                    b.push(node(x + dx, y + dy, z + dz));
+                }
+    const xpbd = new SoftBody({
+        algorithm: 'XPBD',
+        position: corners,
+        mass: 0.01,
+        edges: { a, b, compliance: 1e-5 },
+        material,
+    });
+    const fem = new SoftBody({ algorithm: 'FEM', ...cubeMesh(5, 0.05, [-0.4, 0.05, 0]), material });
+    const mpmPositions: number[] = [];
+    for (let z = 0; z < 16; z++)
+        for (let y = 0; y < 16; y++)
+            for (let x = 0; x < 16; x++)
+                mpmPositions.push(0.4 + x * 0.02, 0.05 + y * 0.02, z * 0.02);
+    const mpm = new SoftBody({ algorithm: 'MPM', position: mpmPositions, material: grid });
+    const rigid = new RigidBody({
+        shape: 'box',
+        halfExtents: [0.15, 0.15, 0.15],
+        position: [1.3, 0.16, 0],
+        material,
+    });
+    const bodies = { XPBDFlow: xpbd, FEMFlow: fem, MPMFlow: mpm, LCPFlow: rigid } as const;
+    for (const body of Object.values(bodies)) app.world.insert(body);
+    // O controle: o mesmo cubo do XPBD, dormindo longe das bolas — a bola que entra na cena não o acorda.
+    const control = new SoftBody({
+        algorithm: 'XPBD',
+        position: corners.map((v, i) => (i % 3 === 2 ? v - 1.0 : v)),
+        mass: 0.01,
+        edges: { a, b, compliance: 1e-5 },
+        material,
+    });
+    app.world.insert(control);
+    await app.whenReady({ timeoutMs: 180_000 });
+    const advance = async (frames: number): Promise<void> => {
+        for (let k = 0; k < frames; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+    };
+    const asleep = async (): Promise<Record<string, number>> => {
+        const out: Record<string, number> = {};
+        for (const [flow, body] of Object.entries(bodies))
+            out[flow] = ((await app.resources.read(body, 'sleep')) as { asleep: number }).asleep;
+        return out;
+    };
+    // Pousados, postos para dormir.
+    await advance(90);
+    for (const body of Object.values(bodies)) body.sleep();
+    control.sleep();
+    await advance(10);
+    const before = await asleep();
+    // As bolas em cima de cada um, a 40 cm do topo.
+    const tops: Record<string, [number, number, number]> = {
+        XPBDFlow: [-1.1, 0.7, 0.1],
+        FEMFlow: [-0.275, 0.7, 0.125],
+        MPMFlow: [0.55, 0.77, 0.15],
+        LCPFlow: [1.3, 0.71, 0],
+    };
+    for (const at of Object.values(tops))
+        app.world.insert(new RigidBody({ shape: 'sphere', radius: 0.05, mass: 1, position: at }));
+    await advance(30);
+    const after = await asleep();
+    const untouched = ((await app.resources.read(control, 'sleep')) as { asleep: number }).asleep;
+    const show = (r: Record<string, number>): string =>
+        Object.entries(r)
+            .map(([f, v]) => `${f} ${v ? 'dorme' : 'acordado'}`)
+            .join(', ');
+    log(
+        `acordar-por-contato: antes da bola — ${show(before)}; meio segundo depois — ${show(after)}; o controle sem bola ${untouched ? 'dorme' : 'acordado'}`,
+    );
+    check(untouched === 1, 'acordar-por-contato: o controle sem bola acordou');
+    for (const [flow, v] of Object.entries(before))
+        check(v === 1, `acordar-por-contato: o corpo do ${flow} não dormia antes da bola`);
+    for (const [flow, v] of Object.entries(after))
+        check(v === 0, `acordar-por-contato: a bola não acordou o corpo do ${flow}`);
+    app.dispose();
+}
+
+/**
  * O custo de quem dorme (spec 045, T053; a medida da R6): uma cena por tipo, com muitos corpos pousados — 64 panos de
  * 1 024 partículas (XPBD), 27 cubos elásticos (FEM), um bloco de 32 768 partículas (MPM), 400 caixas (rígido). O tempo
  * de GPU do solver com todos dormindo, contra todos acordados e parados (logo depois de a gravidade mudar, que acorda
@@ -998,6 +1113,7 @@ async function main(): Promise<void> {
         'dormir-rigido': caseSleepRigid,
         'dormir-tipos': caseSleepTypes,
         'dormir-custo': caseSleepCost,
+        'acordar-por-contato': caseWakeByContact,
         cinematico: caseKinematic,
         pendulo: casePendulum,
         pilha: casePile,

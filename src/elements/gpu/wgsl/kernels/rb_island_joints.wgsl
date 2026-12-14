@@ -11,7 +11,7 @@ fn rb_island_joints_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(nu
     let b = rb_joints_pool[k].bodyB;
     if (a == b || a >= rb_params.body_count || b >= rb_params.body_count) { return; }
     if (bodies[a].pos.w == 0.0 || bodies[b].pos.w == 0.0) { return; }
-    let least = min(rb_island_before[a], rb_island_before[b]);
-    atomicMin(&rb_island_label[a], least);
-    atomicMin(&rb_island_label[b], least);
+    // A junta quebrada (spec 045, T092) não liga mais os corpos.
+    if (rb_joints_pool[k].broken != 0u) { return; }
+    rb_label_link(a, b);
 }

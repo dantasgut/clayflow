@@ -27,6 +27,7 @@ import {
     PBFSchema,
     LCPSchema,
     RigidBody,
+    Rod,
     SoftBody,
     Transform,
 } from 'clayflow/web';
@@ -351,6 +352,47 @@ async function caseSolverSwap(): Promise<void> {
         );
 }
 
+async function caseFracture(): Promise<void> {
+    // A ruptura pelo vocabulário do tipo (spec 045, T097): a corda e a gelatina de material que rompe (a tensão de
+    // ruptura abaixo do peso delas), penduradas pelo topo, partem em pedaços que seguem caindo — só pelas opções do
+    // tipo (`Rod`, `SoftBody` com tetraedros) e do material.
+    const { app, close } = await open();
+    stage(app, [0, 0, 0]);
+    const brittle = new MechanicalMaterial({
+        density: 1000,
+        youngModulus: 1e5,
+        poissonRatio: 0.3,
+        fractureStress: 1.5e3,
+    });
+    app.world.insert(brittle);
+    const corda = new Rod({
+        position: Array.from({ length: 13 }, (_, i) => [-0.5, 2.0 - i * 0.02, 0]).flat(),
+        radius: 0.01,
+        material: brittle,
+        pinned: [0],
+    });
+    const mesh = cubeMesh(2, 0.04, [0.5, 1.92, 0]);
+    // A gelatina presa pelos nós de cima (massa zero).
+    const top = Math.max(...mesh.position.filter((_, i) => i % 3 === 1));
+    const mass = mesh.position
+        .filter((_, i) => i % 3 === 1)
+        .map((y) => (y >= top - 1e-6 ? 0 : (1000 * 0.08 ** 3) / 18));
+    const gelatina = new SoftBody({ ...mesh, mass, material: brittle });
+    app.world.insert(corda);
+    app.world.insert(gelatina);
+    await app.whenReady({ timeoutMs: 120_000 });
+    await steps(app, 60);
+    for (const [name, body] of [
+        ['corda', corda],
+        ['gelatina', gelatina],
+    ] as const) {
+        const pieces = new Set(SoftBody.piecesOf(await app.resources.read(body))).size;
+        log(`ruptura: a ${name} em ${pieces} pedaços`);
+        check(pieces >= 2, `ruptura: a ${name} não partiu (${pieces} pedaços)`);
+    }
+    close();
+}
+
 async function caseRawPath(): Promise<void> {
     const { app, close } = await open();
     stage(app, [0, 0, 0]);
@@ -421,6 +463,7 @@ async function main(): Promise<void> {
         'solver-trocado': caseSolverSwap,
         'caminho-cru': caseRawPath,
         longe: caseFar,
+        ruptura: caseFracture,
     };
     for (const [name, run] of Object.entries(cases)) {
         if (only !== null && only !== name) continue;

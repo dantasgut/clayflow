@@ -68,6 +68,12 @@ const ALLOWED: Readonly<Record<string, string>> = {
         'fonte do filtro de sinal traçado (spec 034): a pronta (sem sinal) ou a de quem produz o sinal (a refração) — bindPoints troca uma pela outra',
     soft_energy_source_terms:
         'fonte da energia dos corpos moles (spec 037): a pronta (sem partículas) ou a de cada algoritmo (XPBD com as arestas, nós, MPM, os fluidos) — bindPoints troca uma pela outra',
+    pieces_bond_count:
+        'as ligações de um solver para os pedaços dos corpos que partem (spec 045, T091): as do XPBD (arestas, volumes, segmentos) ou as do FEM (tetraedros) — o kernel comum de cada estágio leva a do solver dele',
+    pieces_bond_broken:
+        'as ligações de um solver para os pedaços dos corpos que partem (spec 045, T091): as do XPBD (arestas, volumes, segmentos) ou as do FEM (tetraedros) — o kernel comum de cada estágio leva a do solver dele',
+    pieces_bond_link:
+        'as ligações de um solver para os pedaços dos corpos que partem (spec 045, T091): as do XPBD (arestas, volumes, segmentos) ou as do FEM (tetraedros) — o kernel comum de cada estágio leva a do solver dele',
     soft_energy_fluid_pressure:
         'a energia de pressão de um fluido de partículas (spec 045, T044): a do modelo de cada solver (Tait no SPH, zero no PBF), o módulo escolhido pela fonte do solver',
     area_shadow_depth:

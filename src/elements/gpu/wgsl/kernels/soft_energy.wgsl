@@ -29,7 +29,7 @@ fn soft_energy_main(
     for (var k = lane; k < r.chunk_count; k += WORKGROUP_SIZE) {
         let p = soft_partials_read[r.first_chunk + k];
         sum += vec4f(p.kinetic, p.potential, p.elastic, p.clamped);
-        plastic += p.plastic;
+        plastic += p.dissipated;
     }
     soft_energy_total[lane] = sum;
     soft_energy_plastic_total[lane] = plastic;

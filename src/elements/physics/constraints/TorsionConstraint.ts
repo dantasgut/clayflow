@@ -39,6 +39,15 @@ export const RodSegmentSchema = new StructSchema('RodSegment', {
     has_next: FieldType.u32,
     /** O comprimento de repouso (m). */
     rest_length: FieldType.f32,
+    /**
+     * A deformação de ruptura (spec 045, T089): o segmento esticado além do limite rompe — sem estiramento e sem as
+     * juntas com os vizinhos. 0 nunca rompe; negativa, rompido.
+     */
+    break_strain: FieldType.f32,
+    /** A energia do estiramento no momento da ruptura (J). */
+    released: FieldType.f32,
+    _pad0: FieldType.u32,
+    _pad1: FieldType.u32,
 });
 
 /**

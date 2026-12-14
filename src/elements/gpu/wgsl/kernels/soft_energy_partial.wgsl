@@ -28,7 +28,7 @@ fn soft_energy_partial_main(
     let chunk = soft_chunks[c];
     let terms = soft_energy_source_terms(soft_ranges[chunk.range], chunk.chunk, lane);
     soft_energy_partial[lane] = terms.sums;
-    soft_energy_plastic[lane] = terms.plastic;
+    soft_energy_plastic[lane] = terms.dissipated;
     workgroupBarrier();
     for (var s = WORKGROUP_SIZE / 2u; s > 0u; s = s >> 1u) {
         if (lane < s) {

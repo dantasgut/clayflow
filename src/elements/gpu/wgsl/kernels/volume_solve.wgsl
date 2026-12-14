@@ -8,6 +8,7 @@ fn volume_solve_one(vi: u32, dt2: f32) {
     let t = volumes[vi];
     if (!pool_live(live[t.a >> 5u], t.a) || !pool_live(live[t.b >> 5u], t.b)
         || !pool_live(live[t.c >> 5u], t.c) || !pool_live(live[t.d >> 5u], t.d)) { return; }
+    if (bond_broken(t.break_strain)) { return; }
     let xa = particles[t.a].pred.xyz;
     let xb = particles[t.b].pred.xyz;
     let xc = particles[t.c].pred.xyz;
@@ -16,6 +17,14 @@ fn volume_solve_one(vi: u32, dt2: f32) {
     let ac = xc - xa;
     let ad = xd - xa;
     let C = dot(ab, cross(ac, ad)) / 6.0 - t.rest_volume;
+    // O tetraedro cai quando um dos seis pares de nós estica além do limite (spec 045, T089).
+    if (bond_over(xa, xb, t.rest_ab, t.break_strain) || bond_over(xa, xc, t.rest_ac, t.break_strain)
+        || bond_over(xa, xd, t.rest_ad, t.break_strain) || bond_over(xb, xc, t.rest_bc, t.break_strain)
+        || bond_over(xb, xd, t.rest_bd, t.break_strain) || bond_over(xc, xd, t.rest_cd, t.break_strain)) {
+        volumes[vi].break_strain = BOND_BROKEN;
+        volumes[vi].released = select(0.0, 0.5 * C * C / t.compliance, t.compliance > 0.0);
+        return;
+    }
     let gb = cross(ac, ad) / 6.0;
     let gc = cross(ad, ab) / 6.0;
     let gd = cross(ab, ac) / 6.0;

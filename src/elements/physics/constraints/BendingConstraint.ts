@@ -24,6 +24,20 @@ export const BendingConstraintSchema = new StructSchema('BendingConstraint', {
     color: FieldType.u32,
     /** O multiplicador acumulado no substep (escrito pela GPU; 0 na criação). */
     lambda: FieldType.f32,
+    /**
+     * A deformação de ruptura (spec 045, T089): a dobradiça cai quando um dos pares de nós dela (a aresta `c`–`d` e as
+     * quatro das asas) estica além do limite. 0 nunca cai; negativa, caída.
+     */
+    break_strain: FieldType.f32,
+    /** A energia da dobradiça no momento em que caiu (J). */
+    released: FieldType.f32,
+    /** Os comprimentos de repouso dos pares: `c`–`d`, `a`–`c`, `a`–`d`, `b`–`c`, `b`–`d` (m). */
+    rest_cd: FieldType.f32,
+    rest_ac: FieldType.f32,
+    rest_ad: FieldType.f32,
+    rest_bc: FieldType.f32,
+    rest_bd: FieldType.f32,
+    _pad0: FieldType.u32,
 });
 
 /**
