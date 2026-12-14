@@ -102,9 +102,11 @@ pontos) integradas no `develop`.
       `src/elements/physics/__tests__/defaultFlows.test.ts` e `src/presentation/flows/__tests__/cpuPerFrame.test.ts`
       ajustados
       Feito: `ParticleSystem.test.ts`, `ParticleSource.test.ts` (com os nomes aceitos), `ParticleLife.test.ts`, `reference/__tests__/ring.test.ts`; `DiffuseParticles.test.ts` ajustado; a tabela da dívida da CPU por quadro acompanhou o `EmitterFlow` (7 → 6); o `defaultFlows.test.ts` passa sem mudança (o registro dos estágios não mudou)
-- [ ] T016 [GPU] [US1] Smokes `particles` e `fluidBehavior` com as mesmas referências; `fluidField` pelo caso da
+- [x] T016 [GPU] [US1] Smokes `particles` e `fluidBehavior` com as mesmas referências; `fluidField` pelo caso da
       retirada (T011); regravar só com a diferença explicada e relatada
-- [ ] T017 Ponto de controle da fase A em `specs/047-particulas/checkpoints.md`; registro e envio
+      Feito: `particles` e `fluidBehavior` com as mesmas referências; a retirada pelo `wetting` (a película recebe e devolve a gota) e pelo lago do `parametricSurfaces`; os casos de comportamento do `fluidField` passam menos o `close` (0,0081 p contra 0,008), que dá o mesmo na árvore de antes da 047 — pendência C32; o tempo do `fluidField` é a C25. Regravadas com a diferença explicada: `extensionPoints` (spiral, emit) e o lago do `parametricSurfaces`
+- [x] T017 Ponto de controle da fase A em `specs/047-particulas/checkpoints.md`; registro e envio
+      Feito: a entrada da fase A em `checkpoints.md`
 
 ---
 
