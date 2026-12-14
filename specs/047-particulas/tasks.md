@@ -146,10 +146,11 @@ grude.
       malha muda, nunca por quadro
 - [ ] T024 [P] [US2] `ParticleEmitterShape` (subemissor) em `src/elements/particles/shapes/ParticleEmitterShape.ts`: a
       fonte lê o pool de origem pelo slot
-- [ ] T025 [US2] Os pedidos de nascimento por evento de colisão: um recurso de trabalho do estágio (posição, velocidade,
+- [x] T025 [US2] Os pedidos de nascimento por evento de colisão: um recurso de trabalho do estágio (posição, velocidade,
       origem) com alocação por `src/elements/gpu/compute/wgsl/atomic_alloc.wgsl`, tamanho fixo e contador dos pedidos
       perdidos; `EventEmitterShape` em `src/elements/particles/shapes/EventEmitterShape.ts` os consome no passo
       seguinte
+      Feito: `ParticleSystem({ events: { capacity } })` — cada contato vira um pedido (onde tocou, a velocidade depois, o bloco) no pool `ParticleEvent` do sistema, em duas metades (a do passo par e a do ímpar), alocado por contador atômico no anel, com os perdidos contados (`event_lost`); um passe zera no começo do passo a metade que vai ser escrita. `EventEmitterShape(origem, { perEvent, inherit, spread })` consome no passo seguinte os da outra metade. O pool dos eventos é garantido vazio sem sistema que os tenha (ligação privada do estágio). O caso `evento` do `particleEffects` confere (60 faíscas; com espaço para 5, 15 nascidas e 15 perdidos). O contador é o do anel, no molde do `atomic_alloc.wgsl` (o struct dele é outro)
 - [x] T026 [US2] A rajada (uma quantidade num instante) pelo mesmo relógio do anel (`emit_clock.wgsl`,
       `ParticleSource.ts`)
       Feito: `ParticleSource({ burst: { count, at } })` — as partículas nascem juntas no passo da física em que o tempo simulado chega a `at`, pelo relógio do anel (`emit_clock.wgsl`: `burst_count` e `burst_step` nos parâmetros; o índice global das seguintes continua depois dela, e a base que a passa a conta). O caso `rajada` do `particleEffects` confere

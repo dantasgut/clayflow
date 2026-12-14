@@ -43,6 +43,12 @@ fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle 
             p.position = a + (2.0 * u - 1.0) * b;
             p.velocity = emit_params.shape_c.xyz;
         }
+        // Evento (spec 047, T025): o espalhamento numa direção sorteada, s.x = a velocidade dele; o ponto e a velocidade
+        // herdada vêm do evento (`emit_spawn.wgsl`).
+        case 4u: {
+            p.position = vec3f(0.0);
+            p.velocity = sample_sphere(vec2f(emit_rand(i, seed, 0u), emit_rand(i, seed, 1u))).xzy * s.x;
+        }
         // Ponto: a = posição, b = velocidade.
         default: {
             p.position = a;

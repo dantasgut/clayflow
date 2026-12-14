@@ -41,9 +41,11 @@ import {
     EffectParticleSchema,
     EffectStepSchema,
     EmitterParamsSchema,
+    ParticleEventSchema,
     ParticleRingSchema,
     ParticleSourceRecordSchema,
 } from './EmitterSchemas';
+import { EventEmitterShape } from './shapes/EventEmitterShape';
 import { particleLifeSchema } from './ParticleLife';
 import { ParticleSource } from './ParticleSource';
 import {
@@ -143,6 +145,8 @@ interface SystemState {
     offsets: { readonly draw: readonly number[] }[];
     /** O pipeline que soma à cabeça do anel as partículas que outro sistema passou a este (só nos que recebem). */
     handoff: string | undefined;
+    /** O sistema grava eventos de colisão (o passe que zera a metade do passo). */
+    readonly events: boolean;
 }
 
 /** Um passe de um passo: o pipeline, as regiões dos passos, as invocações (0: um grupo só) e se é a colisão. */
@@ -155,6 +159,7 @@ interface PassPlan {
 }
 
 const COLLIDE = 'emit_collide';
+const EVENTS_RESET = 'emit_events_reset';
 const ADVANCE = 'emit_advance';
 
 /**
@@ -333,6 +338,17 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         this.planDirty = false;
         const pool = ctx.bound.slots.particles?.count ?? 0;
         const plan: PassPlan[] = [];
+        // A metade dos eventos que cada sistema escreve neste passo, zerada antes de tudo (spec 047, T025).
+        for (const sys of this.systems.values()) {
+            if (!sys.events) continue;
+            plan.push({
+                label: 'EmitterFlow.events',
+                pipeline: EVENTS_RESET,
+                offsets: sys.offsets,
+                invocations: 0,
+                collide: false,
+            });
+        }
         for (const st of this.states.values()) {
             const spawn = this.spawnPipelines.active(st.id)?.id;
             if (st.spawnBound === 0 || spawn === undefined) continue;
@@ -398,17 +414,47 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         this.dirty = false;
         const { emitters, functions, particles, systems, updates } = ctx.bound.slots;
         const params = this.params.source();
+        // O pool dos eventos (spec 047, T025): garantido (vazio sem sistema que os tenha) e ligado aos programas que o
+        // usam — o nascer, o avanço do anel, a colisão e a limpeza; religado quando cresce (`poolReallocated`).
+        this.resources.ensurePool(ParticleEventSchema);
+        const events = this.resources.poolBufferSpec(ParticleEventSchema.name);
+        if (events === undefined) {
+            this.dirty = true;
+            return;
+        }
         if (particles !== undefined && !this.poolPrepared) {
             this.poolPrepared = true;
             const step = this.steps.source();
-            ctx.bind(at(COLLIDE, [[R.step, step]]));
+            ctx.bind(
+                at(EVENTS_RESET, [
+                    [R.step, step],
+                    [R.events, events],
+                ]),
+            );
+            ctx.prepare({
+                id: EVENTS_RESET,
+                role: 'compute',
+                shader: emitCollide,
+                entryPoints: ['emit_events_reset_main'],
+            });
+            ctx.bind(
+                at(COLLIDE, [
+                    [R.step, step],
+                    [R.events, events],
+                ]),
+            );
             ctx.prepare({
                 id: COLLIDE,
                 role: 'compute',
                 shader: emitCollide,
                 entryPoints: ['emit_collide_main'],
             });
-            ctx.bind(at(ADVANCE, [[R.params, params]]));
+            ctx.bind(
+                at(ADVANCE, [
+                    [R.params, params],
+                    [R.events, events],
+                ]),
+            );
             ctx.prepare({
                 id: ADVANCE,
                 role: 'compute',
@@ -416,6 +462,10 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 entryPoints: ['emit_advance_main'],
             });
         }
+        // Os eventos nos programas fixos, religados a cada vez (o pool pode ter crescido).
+        if (this.poolPrepared)
+            for (const pid of [ADVANCE, COLLIDE, EVENTS_RESET])
+                ctx.bind(at(pid, [[R.events, events]]));
         const present = new Set<EntityId>();
         for (const entry of emitters.entries) {
             const id = entry.entityId;
@@ -440,7 +490,12 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             const key = `${layout.hash}:${fn?.module.name ?? 'shape'}`;
             const next: PipelineVariant = { key, id: `emit_spawn:${id}:${key}` };
             for (const { id: pid } of this.spawnPipelines.bindable(id, next))
-                ctx.bind(at(pid, [[R.params, params]]));
+                ctx.bind(
+                    at(pid, [
+                        [R.params, params],
+                        [R.events, events],
+                    ]),
+                );
             this.spawnPipelines.select(
                 id,
                 next,
@@ -481,6 +536,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     range: undefined,
                     offsets: [],
                     handoff: undefined,
+                    events: system.eventCapacity > 0,
                 });
             const fn = updates.entry(id)?.get(UpdateFunction);
             const host = emitUpdateFor(system.attributes);
@@ -594,6 +650,28 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         };
     }
 
+    /** Os parâmetros da fonte de evento (spec 047, T025); `event_ring` `NONE` nas outras (ou sem a origem no pool). */
+    private eventOf(shape: unknown): {
+        event_ring: number;
+        per_event: number;
+        event_inherit: number;
+        event_spread: number;
+    } {
+        if (!(shape instanceof EventEmitterShape))
+            return { event_ring: NONE.value, per_event: 0, event_inherit: 0, event_spread: 0 };
+        const origin = this.world.entityIdOfResource(shape.from);
+        const ring =
+            origin === undefined
+                ? undefined
+                : this.resources.poolSlotOf(ParticleRingSchema.name, origin);
+        return {
+            event_ring: ring ?? NONE.value,
+            per_event: shape.perEvent,
+            event_inherit: shape.inherit,
+            event_spread: shape.spread,
+        };
+    }
+
     /**
      * A região do sistema `id` nos parâmetros do passo dele (spec 047, T021): o anel dele, o bloco do centro e os
      * cantos locais a ele (em f64 antes de ir a f32), e o anel de quem recebe quem sai (`NONE`: morre). Sem o anel do
@@ -678,7 +756,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 ...this.updatePipelines.bindable(sys.id).map((v) => v.id),
                 ...(sys.handoff === undefined ? [] : [sys.handoff]),
             ]);
-            for (const pid of [...passes, COLLIDE]) ctx.bind(at(pid, [[R.step, step]]));
+            for (const pid of [...passes, COLLIDE, EVENTS_RESET])
+                ctx.bind(at(pid, [[R.step, step]]));
         }
         const gravityOf: [number, number, number] = [g[0] ?? 0, g[1] ?? -9.81, g[2] ?? 0];
         for (let k = 0; k < limit; k++)
@@ -766,6 +845,12 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 base.whole === 0 && base.fraction === 0 && pending === 0
                     ? 0
                     : Math.min(capacity, base.whole + 1 + pending);
+            // A fonte de evento (spec 047, T025): o anel do sistema de origem e o teto dos eventos de um passo.
+            const event = this.eventOf(d.shape);
+            if (d.shape instanceof EventEmitterShape) {
+                if (event.event_ring === NONE.value) this.stepsDirty = true;
+                st.spawnBound = Math.min(capacity, d.shape.from.eventCapacity * d.shape.perEvent);
+            }
             const sourceSlot = this.resources.poolSlotOf(ParticleSourceRecordSchema.name, st.id);
             if (sourceSlot === undefined) {
                 // O registro da fonte ainda não está no pool: os parâmetros voltam a ser escritos no quadro seguinte.
@@ -797,6 +882,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     shape_c: [...(shape.c ?? [0, 0, 0]), 0],
                     burst_count: burst?.count ?? 0,
                     burst_step: burst?.step ?? NONE.value,
+                    ...event,
                 });
         });
         this.params.flush(Math.max(1, sources.length * limit));

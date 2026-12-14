@@ -34,6 +34,7 @@ import {
     PARTICLE_HIT,
     PARTICLE_RING_FLAG,
     PARTICLE_RING_POLICY,
+    ParticleEventSchema,
     ParticleRingSchema,
     ParticleSourceRecordSchema,
 } from './EmitterSchemas';
@@ -62,6 +63,11 @@ export function particleLife(prefix: string, live: WgslResource, life: WgslResou
 }
 
 /** A política `'wait'` do anel e a marca de colisão do sistema, comuns à CPU e à GPU (spec 047, T007). */
+export const PARTICLE_RING_EVENTS = sharedConstant(
+    'PARTICLE_RING_EVENTS',
+    PARTICLE_RING_FLAG.events,
+    'u32',
+);
 export const PARTICLE_HIT_DIE = sharedConstant('PARTICLE_HIT_DIE', PARTICLE_HIT.die, 'u32');
 export const PARTICLE_RING_WAIT = sharedConstant(
     'PARTICLE_RING_WAIT',
@@ -122,6 +128,17 @@ export const emitResources = Object.freeze({
         type: { schema: ParticleRingSchema, array: true },
         frequency: 'stage',
         provider: { slot: 'rings' },
+    }),
+    /**
+     * Os eventos de colisão (spec 047, T025): o pool deles, ligado pelo estágio (garantido vazio quando nenhum sistema
+     * os tem: os programas o ligam sempre).
+     */
+    events: wgslResource({
+        name: 'particle_events',
+        binding: { storage: 'read_write' },
+        type: { schema: ParticleEventSchema, array: true },
+        frequency: 'stage',
+        provider: 'private',
     }),
     sources: wgslResource({
         name: 'particle_sources',
@@ -194,6 +211,8 @@ export function emitSpawnFor(layout: ParticleAttributeLayout): WgslModule {
                 R.life,
                 R.rings,
                 R.sources,
+                R.events,
+                NONE.module,
                 PARTICLE_ALIVE.module,
                 PARTICLE_RING_WAIT.module,
                 layout.io,
@@ -203,6 +222,7 @@ export function emitSpawnFor(layout: ParticleAttributeLayout): WgslModule {
                 EffectParticleSchema,
                 ParticleRingSchema,
                 ParticleSourceRecordSchema,
+                ParticleEventSchema,
                 particleLifeSchema(EffectParticleSchema),
             ],
         });
@@ -295,9 +315,11 @@ export const emitCollide = wgslModule({
         R.rings,
         effectLife,
         PARTICLE_RING_COLLIDES.module,
+        PARTICLE_RING_EVENTS.module,
         PARTICLE_HIT_DIE.module,
+        R.events,
     ],
-    structs: [EffectStepSchema, EffectParticleSchema, ParticleRingSchema],
+    structs: [EffectStepSchema, EffectParticleSchema, ParticleRingSchema, ParticleEventSchema],
 });
 
 /**

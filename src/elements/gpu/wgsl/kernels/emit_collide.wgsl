@@ -6,8 +6,10 @@
 // colliders chegam no referencial da âncora das partículas (`collider_counts.anchor`); a partícula vai a ele pela
 // diferença exata de blocos e volta com o deslocamento que a colisão deu (spec 044).
 // Requer: structs EffectStep, EffectParticle, ParticleRing; collider_set; contact_response_material; particle_life
-// (`particle_alive`); PARTICLE_RING_COLLIDES, PARTICLE_HIT_DIE; stepClock; position_block; recursos `effect_step`,
-// `effect_particles`, `particle_rings`.
+// (`particle_alive`); PARTICLE_RING_COLLIDES, PARTICLE_RING_EVENTS, PARTICLE_HIT_DIE; stepClock; position_block; recursos
+// `effect_step`, `effect_particles`, `particle_rings`, `particle_events`.
+// O sistema com eventos (spec 047, T025) grava cada contato na metade do passo (a par ou a ímpar) do pool dos eventos
+// dele; sem espaço, conta o perdido. `emit_events_reset_main` zera, no começo do passo, a metade que ele vai escrever.
 
 /**
  * A casca da partícula no contato (m). A varredura contínua para a partícula a menos de um limiar da superfície (o maior
@@ -15,6 +17,34 @@
  * o contato é estar a menos desse limiar, e o empurrão o usa (com folga), para a velocidade ser refletida ali.
  */
 const EMIT_SKIN: f32 = 1.0e-4;
+
+/** O passo global da região. */
+fn emit_collide_step() -> u32 {
+    return time.stepCount + effect_step.step;
+}
+
+/** Grava o evento `e` do sistema do anel `ring` na metade deste passo (ou conta o perdido). */
+fn emit_event(ring: u32, e: ParticleEvent) {
+    let half = emit_collide_step() & 1u;
+    var k: u32;
+    if (half == 0u) { k = atomicAdd(&particle_rings[ring].event_count0, 1u); }
+    else { k = atomicAdd(&particle_rings[ring].event_count1, 1u); }
+    let capacity = particle_rings[ring].event_capacity;
+    if (k >= capacity) {
+        atomicAdd(&particle_rings[ring].event_lost, 1u);
+        return;
+    }
+    particle_events[particle_rings[ring].events_first + half * capacity + k] = e;
+}
+
+/** Zera a metade dos eventos que o sistema da região escreve neste passo (uma invocação). */
+@compute @workgroup_size(1)
+fn emit_events_reset_main() {
+    let ring = effect_step.ring;
+    if ((particle_rings[ring].flags & PARTICLE_RING_EVENTS) == 0u) { return; }
+    if ((emit_collide_step() & 1u) == 0u) { atomicStore(&particle_rings[ring].event_count0, 0u); }
+    else { atomicStore(&particle_rings[ring].event_count1, 0u); }
+}
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn emit_collide_main(
@@ -40,13 +70,17 @@ fn emit_collide_main(
         &p, &v, reach, particle_rings[ring].restitution,
         vec2f(particle_rings[ring].static_friction, particle_rings[ring].dynamic_friction), particle_rings[ring].combine,
     );
+    // No bloco da âncora, o ponto que a colisão devolveu; noutro, o ponto da partícula mais o que ela andou.
+    let pos = select(q.pos.xyz + (p - before), p, same);
+    if (touched && (particle_rings[ring].flags & PARTICLE_RING_EVENTS) != 0u) {
+        emit_event(ring, ParticleEvent(vec4f(pos, 1.0), vec4f(v, 0.0), q.block));
+    }
     if (touched && particle_rings[ring].on_hit == PARTICLE_HIT_DIE) {
         particle_life[i].age = 0.0;
         particle_life[i].flags = 0u;
         return;
     }
-    // No bloco da âncora, o ponto que a colisão devolveu; noutro, o ponto da partícula mais o que ela andou.
-    q.pos = vec4f(select(q.pos.xyz + (p - before), p, same), q.pos.w);
+    q.pos = vec4f(pos, q.pos.w);
     q.vel = vec4f(v, q.vel.w);
     effect_particles[i] = q;
 }

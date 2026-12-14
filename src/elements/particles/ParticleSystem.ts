@@ -7,9 +7,11 @@ import {
 } from '../physics/bodies/ParticleBody';
 import type { MechanicalMaterial } from '../physics/material/MechanicalMaterial';
 import { combineRules } from '../physics/material/MechanicalMaterial';
+import { NONE } from '../../scene/shaders/engineConstants';
 import {
     EffectParticleSchema,
     PARTICLE_HIT,
+    ParticleEventSchema,
     PARTICLE_RING_FLAG,
     PARTICLE_RING_POLICY,
     ParticleRingSchema,
@@ -53,6 +55,12 @@ export interface ParticleSystemOptions {
     readonly material?: MechanicalMaterial;
     /** O que a partícula faz ao tocar um collider: quicar (padrão) ou morrer. */
     readonly onHit?: ParticleHit;
+    /**
+     * Os eventos de colisão (spec 047, T025): cada contato vira um pedido (onde tocou e a velocidade depois), que as
+     * fontes com `EventEmitterShape` consomem no passo seguinte. `capacity`: os pedidos de um passo; os que passam dela
+     * são contados (`event_lost` do anel).
+     */
+    readonly events?: { readonly capacity: number };
 }
 
 /** O que a partícula faz ao tocar um collider. */
@@ -90,6 +98,8 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
     readonly region: ParticleRegion | undefined;
     /** O que a partícula faz ao tocar um collider. */
     readonly onHit: ParticleHit;
+    /** Os pedidos de evento de um passo (0: sem eventos). */
+    readonly eventCapacity: number;
 
     /**
      * `schema`: o esquema das partículas (o pool); padrão, as partículas de efeito. Um estágio com dinâmica própria usa o
@@ -101,6 +111,10 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
         if (!(onHit in PARTICLE_HIT))
             throw new RangeError(`ParticleSystem: onHit '${onHit}' desconhecido.`);
         this.onHit = onHit;
+        const events = options.events?.capacity ?? 0;
+        if (!Number.isInteger(events) || events < 0)
+            throw new RangeError(`ParticleSystem: events.capacity ${events} inválido.`);
+        this.eventCapacity = events;
         const policy = options.whenFull ?? 'oldest';
         if (!(policy in PARTICLE_RING_POLICY))
             throw new RangeError(`ParticleSystem: whenFull '${policy}' desconhecido.`);
@@ -129,7 +143,10 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
                 emitted: [0],
                 replaced: [0],
                 unborn: [0],
-                flags: [this.collision ? PARTICLE_RING_FLAG.collides : 0],
+                flags: [
+                    (this.collision ? PARTICLE_RING_FLAG.collides : 0)
+                        | (this.eventCapacity > 0 ? PARTICLE_RING_FLAG.events : 0),
+                ],
                 handoff: [0],
                 received: [0],
                 restitution: [m === undefined ? DEFAULT_RESTITUTION : m.restitution],
@@ -137,6 +154,11 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
                 dynamic_friction: [m?.dynamic_friction ?? 0],
                 combine: [combineRules(this.material)],
                 on_hit: [PARTICLE_HIT[this.onHit]],
+                events_first: [this.eventCapacity > 0 ? 0 : NONE.value],
+                event_capacity: [this.eventCapacity],
+                event_count0: [0],
+                event_count1: [0],
+                event_lost: [0],
             },
         };
     }
@@ -164,6 +186,19 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
                           count: this.count,
                       },
                   ]),
+            // Os eventos de colisão (spec 047, T025): as duas metades, a do passo par e a do ímpar.
+            ...(this.eventCapacity === 0
+                ? []
+                : [
+                      {
+                          id: 'events',
+                          role: 'storage-rw' as const,
+                          schema: ParticleEventSchema,
+                          storage: 'pool' as const,
+                          upload: 'never' as const,
+                          count: 2 * this.eventCapacity,
+                      },
+                  ]),
             {
                 id: 'ring',
                 role: 'storage-rw',
@@ -171,7 +206,10 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
                 storage: 'pool',
                 upload: 'initial',
                 count: 1,
-                slotRefs: { first: 'self:body' },
+                slotRefs: {
+                    first: 'self:body',
+                    ...(this.eventCapacity === 0 ? {} : { events_first: 'self:events' }),
+                },
             },
         ];
     }

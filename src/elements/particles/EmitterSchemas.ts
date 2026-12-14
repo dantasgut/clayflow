@@ -43,6 +43,14 @@ export const EmitterParamsSchema = new StructSchema(
         /** A rajada (spec 047, T026): as partículas e o passo global em que nascem juntas (`NONE`: sem rajada). */
         burst_count: FieldType.u32,
         burst_step: FieldType.u32,
+        /**
+         * A fonte de evento (spec 047, T025): o anel do sistema que gera os eventos (`NONE`: não é fonte de evento), as
+         * partículas por evento, a fração da velocidade do impacto que elas herdam e a velocidade do espalhamento.
+         */
+        event_ring: FieldType.u32,
+        per_event: FieldType.u32,
+        event_inherit: FieldType.f32,
+        event_spread: FieldType.f32,
     },
     { addressSpace: 'uniform' },
 );
@@ -120,13 +128,32 @@ export const ParticleRingSchema = new StructSchema('ParticleRing', {
     combine: FieldType.u32,
     /** O que a partícula faz ao tocar um collider (`PARTICLE_HIT`). */
     on_hit: FieldType.u32,
+    /**
+     * Os eventos de colisão (spec 047, T025): o primeiro slot do pool deles (resolvido pela C2; `NONE` sem eventos), a
+     * capacidade de cada metade, os pedidos de cada metade (a do passo par e a do ímpar) e os perdidos.
+     */
+    events_first: FieldType.u32,
+    event_capacity: FieldType.u32,
+    event_count0: FieldType.atomicU32,
+    event_count1: FieldType.atomicU32,
+    event_lost: FieldType.atomicU32,
+});
+
+/**
+ * Um evento de colisão (spec 047, T025): onde a partícula tocou (local ao bloco), a velocidade dela depois do contato e
+ * o bloco. Escrito pela colisão num passo, lido pelas fontes de evento no seguinte.
+ */
+export const ParticleEventSchema = new StructSchema('ParticleEvent', {
+    pos: FieldType.vec4f,
+    vel: FieldType.vec4f,
+    block: FieldType.vec4i,
 });
 
 /** O que a partícula de um sistema faz ao tocar um collider (`ParticleRing.on_hit`; spec 047, T028). */
 export const PARTICLE_HIT = Object.freeze({ bounce: 0, die: 1 } as const);
 
 /** As marcas do sistema (`ParticleRing.flags`): as partículas colidem com os colliders da cena. */
-export const PARTICLE_RING_FLAG = Object.freeze({ collides: 1 } as const);
+export const PARTICLE_RING_FLAG = Object.freeze({ collides: 1, events: 2 } as const);
 
 /** O registro de uma fonte (spec 047, T006): o anel do sistema em que ela faz nascer (o slot resolvido pela C2). */
 export const ParticleSourceRecordSchema = new StructSchema('ParticleSourceRecord', {

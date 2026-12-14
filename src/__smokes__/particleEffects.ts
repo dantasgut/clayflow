@@ -20,7 +20,10 @@
 //     cada partícula (a semente da vida) não se repete;
 //   - quique (T028): uma partícula cai de 1 m a 1 m/s em x sobre o chão em três sistemas — borracha (restituição 0,8,
 //     atrito 0,9: sobe a e² · 1 m ± 5 % e o atrito do impulso normal para o x), sem material (0,3, sem atrito: sobe a
-//     0,09 m ± 15 % e segue em x a 1 m/s) e um que morre ao tocar.
+//     0,09 m ± 15 % e segue em x a 1 m/s) e um que morre ao tocar;
+//   - evento (T025): 20 partículas caem juntas no chão num sistema que morre ao tocar e grava eventos; uma fonte de
+//     evento faz nascer 3 faíscas por impacto no passo seguinte, junto ao chão — 60 faíscas, nenhum evento perdido; com
+//     espaço para 5 eventos, 5 × 3 faíscas e 15 eventos perdidos contados.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -36,6 +39,7 @@ import {
     SphereEmitterShape,
     ConeEmitterShape,
     BoxEmitterShape,
+    EventEmitterShape,
     ParticleSource,
     ParticleSystem,
     PointSpriteMaterial,
@@ -136,6 +140,79 @@ fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnPa
 }`;
 
 const cases: Record<string, () => Promise<void>> = {
+    async evento() {
+        const app = await createApp(9.81);
+        app.world.insert(new PlaneCollider());
+        const run = (capacity: number) => {
+            const drops = new ParticleSystem({ capacity: 32, onHit: 'die', events: { capacity } });
+            const sparks = new ParticleSystem({ capacity: 256, collision: false });
+            for (const sys of [drops, sparks])
+                app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+            app.world.insert(
+                new ParticleSource({
+                    target: drops,
+                    rate: 0,
+                    lifetime: 10,
+                    shape: new BoxEmitterShape([0, 1, 0], [0.5, 0, 0.5], [0, 0, 0]),
+                    burst: { count: 20, at: 0.1 },
+                }).add(new Transform()),
+            );
+            app.world.insert(
+                new ParticleSource({
+                    target: sparks,
+                    lifetime: 10,
+                    shape: new EventEmitterShape(drops, { perEvent: 3, inherit: 0, spread: 0.5 }),
+                }).add(new Transform()),
+            );
+            return { drops, sparks };
+        };
+        const full = run(64);
+        const small = run(5);
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 90; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        for (const [name, c, want, lost] of [
+            ['cheio', full, 60, 0],
+            ['pequeno', small, 15, 15],
+        ] as const) {
+            const ring = (await app.resources.read(c.drops, 'ring')) as Record<string, number[]>;
+            const sparkRing = (await app.resources.read(c.sparks, 'ring')) as Record<
+                string,
+                number[]
+            >;
+            const body = (await app.resources.read(c.sparks, 'body')) as {
+                pos: number[];
+                vel: number[];
+            };
+            const life = (await app.resources.read(c.sparks, 'life')) as {
+                age: number[];
+                flags: number[];
+            };
+            let high = 0;
+            for (let i = 0; i < c.sparks.count; i++) {
+                if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+                // Onde nasceu, pelo passo de Euler semi-implícito: y₀ = y − v t − g t²/2 + g t Δt/2.
+                const t = life.age[i]!;
+                const y0 =
+                    body.pos[4 * i + 1]!
+                    - body.vel[4 * i + 1]! * t
+                    - 0.5 * 9.81 * t * t
+                    + 0.5 * 9.81 * t * DT;
+                high = Math.max(high, Math.abs(y0));
+            }
+            const emitted = sparkRing.emitted![0]!;
+            const lostGpu = ring.event_lost![0]!;
+            log(
+                `evento ${name}: ${emitted} faíscas, ${lostGpu} eventos perdidos; a mais alta nasceu a ${high.toFixed(4)} m do chão`,
+            );
+            check(emitted === want, `evento ${name}: ${emitted} faíscas (esperado ${want})`);
+            check(lostGpu === lost, `evento ${name}: ${lostGpu} perdidos (esperado ${lost})`);
+            check(high <= 0.03, `evento ${name}: faísca nasceu a ${high} m do chão`);
+        }
+        app.dispose();
+    },
     async quique() {
         const app = await createApp(9.81);
         app.world.insert(new PlaneCollider());

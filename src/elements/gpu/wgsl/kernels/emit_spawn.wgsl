@@ -6,9 +6,29 @@
 // Requer: structs EmitterParams, EffectParticle, ParticleRing, ParticleSourceRecord, ParticleLife; emit_point_types;
 // emit_fn (ponto, com o carregador do registro da função: `emit_params.record_slot` no pool da forma dela); finite;
 // emit_clock; emit_frame; particle_io (os atributos do layout do sistema alvo); PARTICLE_ALIVE; recursos `emit_params`, `effect_particles`, `particle_life`, `particle_rings`,
-// `particle_sources`.
+// `particle_sources`, `particle_events`; NONE.
+// A fonte de evento (spec 047, T025) cria `per_event` partículas em cada evento de colisão do passo anterior do sistema
+// de origem (a outra metade do pool dos eventos dele), no ponto do impacto.
 // A função devolve a partícula no espaço do objeto da fonte; ela nasce no mundo pela matriz da entidade, no bloco dela
 // (spec 044, `emit_frame.wgsl`).
+
+/** Os eventos do passo anterior do sistema de origem de uma fonte de evento (spec 047, T025): a metade e quantos. */
+fn emit_events_half() -> u32 {
+    return (emit_global_step() + 1u) & 1u;
+}
+
+fn emit_events_prev() -> u32 {
+    let ring = emit_params.event_ring;
+    var n = atomicLoad(&particle_rings[ring].event_count0);
+    if (emit_events_half() == 1u) { n = atomicLoad(&particle_rings[ring].event_count1); }
+    return min(n, particle_rings[ring].event_capacity);
+}
+
+/** Partículas a criar neste passo: pelo relógio, ou pelos eventos do passo anterior (as fontes de evento). */
+fn emit_count() -> u32 {
+    if (emit_params.event_ring == NONE) { return emit_spawn_count(); }
+    return min(emit_events_prev() * emit_params.per_event, emit_params.capacity);
+}
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn emit_spawn_main(
@@ -17,7 +37,7 @@ fn emit_spawn_main(
 ) {
     let k = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     // Quantas nascem neste passo e o índice global delas: pelo relógio da cena (`emit_clock.wgsl`).
-    if (k >= emit_spawn_count()) { return; }
+    if (k >= emit_count()) { return; }
     let ring = particle_sources[emit_params.source_slot].ring;
     let capacity = particle_rings[ring].capacity;
     let slot = particle_rings[ring].first + (particle_rings[ring].head + k) % capacity;
@@ -28,19 +48,32 @@ fn emit_spawn_main(
         }
         atomicAdd(&particle_rings[ring].replaced, 1u);
     }
-    let i = emit_emitted() + k;
+    let event = emit_params.event_ring != NONE;
+    // O índice global: o da fonte pelo relógio; nas de evento, o do anel do alvo (os pedidos chegam em ordem atômica).
+    let i = select(emit_emitted(), particle_rings[ring].emitted, event) + k;
     let data = emit_fn_params(emit_params.record_slot);
     // Os atributos que a função dá (spec 047, T020): zerados antes dela.
     emitted_attributes = ParticleAttributes();
     let p = emit_fn(i, emit_time(), emit_params.seed, data);
     let ok = finite4(vec4f(p.position, p.life)) && finite4(vec4f(p.velocity, 0.0))
         && finite4(p.color) && p.life > 0.0;
-    let f = emit_frame();
     var q: EffectParticle;
-    q.pos = vec4f((f.world * vec4f(p.position, 1.0)).xyz, 1.0);
-    q.vel = vec4f((f.world * vec4f(p.velocity, 0.0)).xyz, 0.0);
+    if (event) {
+        // No ponto do impacto (no mundo), com a fração da velocidade de quem tocou mais a que a função deu.
+        let origin = emit_params.event_ring;
+        let capacity_e = particle_rings[origin].event_capacity;
+        let ev = particle_events[particle_rings[origin].events_first + emit_events_half() * capacity_e
+            + k / emit_params.per_event];
+        q.pos = vec4f(ev.pos.xyz + p.position, 1.0);
+        q.vel = vec4f(ev.vel.xyz * emit_params.event_inherit + p.velocity, 0.0);
+        q.block = vec4i(ev.block.xyz, i32(ring));
+    } else {
+        let f = emit_frame();
+        q.pos = vec4f((f.world * vec4f(p.position, 1.0)).xyz, 1.0);
+        q.vel = vec4f((f.world * vec4f(p.velocity, 0.0)).xyz, 0.0);
+        q.block = vec4i(f.block, i32(ring));
+    }
     q.color = p.color;
-    q.block = vec4i(f.block, i32(ring));
     effect_particles[slot] = q;
     particle_life[slot] = ParticleLife(0.0, select(0.0, p.life, ok), i, select(0u, PARTICLE_ALIVE, ok));
     // Os atributos do autor (spec 047, T018, T020): os que a função deu, com a cor dela.
@@ -50,7 +83,7 @@ fn emit_spawn_main(
 /** A cabeça do anel depois dos nascimentos do passo (uma invocação; a mesma contagem do passe de criação). */
 @compute @workgroup_size(1)
 fn emit_advance_main() {
-    let n = emit_spawn_count();
+    let n = emit_count();
     let ring = particle_sources[emit_params.source_slot].ring;
     particle_rings[ring].head = (particle_rings[ring].head + n) % particle_rings[ring].capacity;
     particle_rings[ring].emitted += n;
