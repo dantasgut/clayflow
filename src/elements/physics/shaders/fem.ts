@@ -1,8 +1,9 @@
 import { stepClock } from '../../gpu/shaders/stepClock';
-import { bondBreak, mpmMaterial } from '../../gpu/shaders/math';
+import { bondBreak, fem, mpmMaterial } from '../../gpu/shaders/math';
 import piecesFemSource from '../../gpu/wgsl/kernels/body_pieces_fem.wgsl?raw';
-import { SoftBodyRangeSchema } from '../energy/schemas';
+import { SOFT_ENERGY_ALGORITHM, SoftBodyRangeSchema } from '../energy/schemas';
 import { piecesBonds, piecesKernel } from './pieces';
+import { colorPick } from '../../gpu/compute/shaders';
 import { poolLive } from '../../gpu/compute/shaders';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
@@ -102,6 +103,8 @@ export const femSolve = wgslModule({
         bodySleeping,
         mpmMaterial,
         bondBreak,
+        fem,
+        colorPick,
     ],
 });
 
@@ -140,6 +143,6 @@ export const FEM_PIECES = piecesKernel({
     key: 'fem',
     particles: R.nodes,
     ranges: femRanges,
-    filter: 'r.algorithm == 2u',
-    bonds: piecesBonds('fem', piecesFemSource, [R.elements], [FEMElementSchema]),
+    filter: `r.algorithm == ${SOFT_ENERGY_ALGORITHM.FEM}u`,
+    bonds: piecesBonds('fem', piecesFemSource, [R.elements, bondBreak], [FEMElementSchema]),
 });

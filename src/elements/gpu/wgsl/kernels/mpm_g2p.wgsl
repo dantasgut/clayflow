@@ -76,7 +76,7 @@ fn mpm_g2p_main(
     if (sleeping) {
         // A gravidade do subpasso entra em todo nó com massa: o limiar fica acima do dobro dela.
         let floor_speed = 2.0 * length(mpm_params.gravity) * dt;
-        let wake = max(BODY_WAKE_SPEED, floor_speed);
+        let wake = max(BODY_SLEEP_SPEED, floor_speed);
         let woken = dot(v_new, v_new) > wake * wake;
         particles[p].vel = vec4f(select(vec3f(0.0), v_new, woken), particles[p].vel.w);
         return;

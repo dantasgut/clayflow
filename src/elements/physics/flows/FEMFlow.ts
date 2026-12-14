@@ -156,7 +156,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
             },
             readDelivered: {
                 run: (e, c) => {
-                    if (!this.pieces.overflowDelivered(e)) this.selfContact.grid.overflowDelivered(e, c);
+                    if (!this.pieces.overflowDelivered(e))
+                        this.selfContact.grid.overflowDelivered(e, c);
                 },
             },
             slotChanged: {

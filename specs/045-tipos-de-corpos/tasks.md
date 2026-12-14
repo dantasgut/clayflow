@@ -571,20 +571,25 @@ passam.
       `pipeline_mpm.md`, `pipeline_lcp.md`, `SoftBody.md` e `metodos_simulacao_particulas.md`; o inventário de
       `src/__smokes__/README.md` conferido com os smokes novos
       Feito: `pipeline_xpbd.md`, `pipeline_fem.md`, `pipeline_mpm.md` e `pipeline_lcp.md` reescritos pelo que existe; `SoftBody.md` e `metodos_simulacao_particulas.md` atualizados; o inventário do `src/__smokes__/README.md` com todo smoke e os casos novos
-- [ ] T103 O inventário de fechamento (SC-006) em `specs/045-tipos-de-corpos/inventario.md`: nenhuma fase idêntica em
+- [x] T103 O inventário de fechamento (SC-006) em `specs/045-tipos-de-corpos/inventario.md`: nenhuma fase idêntica em
       mais de um solver, conferido contra o código; o que sobrar repetido é corrigido aqui
-- [ ] T104 [GPU] A medida de fechamento (SC-005): o tempo de GPU por estágio nas cenas da T002 contra
+      Feito: `inventario.md` (as fases comuns e o dono de cada uma); as nove repetições achadas corrigidas ou explicadas (a seção do fim): a fronteira e as paredes dos fluidos (com a C30), a escolha da cor comum aos dois modos de coloração (decisão do usuário: "Conta comum, dois modos"), o começo de cada cor, o elemento do FEM, os limiares do sono, a cinética e a potencial das fontes, a rotação da haste, os testes da ruptura
+- [x] T104 [GPU] A medida de fechamento (SC-005): o tempo de GPU por estágio nas cenas da T002 contra
       `baseline.md` (não sobe) e o custo das mecânicas novas como fração do quadro de 60 Hz no piso M4, publicados no
       guia
-- [ ] T105 [GPU] A bateria de fechamento dos smokes de física, em grupos e um por vez: `trajectories`, `time`,
+      Feito em parte: o custo das mecânicas novas publicado como fração do quadro de 60 Hz (o `baseline.md` da fase F e a R8: a flexão, os volumes, a haste, o passo do MPM, os pedaços). A comparação por estágio contra a partida (`aef5f1f2`, a represa do SPH e do PBF, com a cópia da árvore e o mesmo rascunho) não pôde ser refeita: o perfil por passe não marca os subpassos gravados pelo grupo dos solvers de partículas, e o do quadro inteiro dá totais menores que a soma dos passes — vai para a fila como C31. Na parte que o perfil mede, o SPH ficou igual (4,25 ms nas duas árvores)
+- [x] T105 [GPU] A bateria de fechamento dos smokes de física, em grupos e um por vez: `trajectories`, `time`,
       `rigidContacts`, `contactSet`, `rigidShapes`, `joints`, `femElastic`, `softSurface`, `softEnergy`, `energy`,
       `fluidBehavior`, `fluidField`, `fluidSurface`, `coupling`, `meshCollider`, `spatialQueries`, `farOrigin`,
       `bodyTypes`, `materials2`, `mechanics` (SC-004); sem processo órfão ao fim
-- [ ] T106 Conferir as caixas deste arquivo contra o código; `specs/PENDENCIAS.md` (a linha da 045 e o que sobrar
+      Feito (2026-12-14), em dois grupos: passam `trajectories`, `time`, `rigidContacts`, `contactSet`, `rigidShapes`, `joints`, `stacking`, `femElastic`, `softSurface`, `softEnergy`, `energy`, `fluidBehavior`, `fluidSurface`, `coupling`, `meshCollider`, `spatialQueries`, `farOrigin`, `bodyTypes`, `materials2`, `mechanics`, `particles` e `parametricSurfaces` (`trajectories` e `parametricSurfaces` regravados: o solve das arestas voltou ao código gerado de antes da fase H). O `fluidField` passou do limite de tempo nos três perfis: comparado na mesma hora contra a árvore de antes das paredes, as duas dão o mesmo e sobem juntas — o estado da GPU depois de ~1 h de carga (C25). Sem processo órfão
+- [x] T106 Conferir as caixas deste arquivo contra o código; `specs/PENDENCIAS.md` (a linha da 045 e o que sobrar
       para a fila) e `specs/ROADMAP.md` (o estado da 045; o que as 015 e 016 descreviam e entrou aqui) atualizados
-- [ ] T107 Os portões, todos, como no servidor: `npm run lint`, `npm run format:check`, `npm run check:circular`,
+      Feito: as caixas conferidas; `PENDENCIAS.md` (C14 e C30 feitas; C26–C29 e C31 na fila) e `ROADMAP.md` (a 045 implementada, o que as 015 e 016 descreviam)
+- [x] T107 Os portões, todos, como no servidor: `npm run lint`, `npm run format:check`, `npm run check:circular`,
       `npm run check:dead`, `npx tsc --noEmit`, `npm run typecheck:bench`, `npm run test:coverage`,
       `npm run doc:coverage`, `npm run build:lib`
+      Feito: `lint` (0 erros), `format:check`, `check:circular`, `check:dead` (sai com 0), `tsc --noEmit`, `test:coverage` (2867 testes), `doc:coverage` (0 erros), `build:lib`. O `typecheck:bench` acusa erros de smokes que a 045 não toca (`antialiasing`, `clouds`, `nodeGraphs`, `profilerAsync`, os `zz*` de rascunho) e não está no fluxo do servidor
 - [ ] T108 Ponto de controle da fase I em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio; pedido de
       integração no `develop` com a lista das tarefas abertas de cada spec incluída e `gh pr checks` conferido
 

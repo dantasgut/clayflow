@@ -15,25 +15,17 @@ fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> SoftEner
         let lambda = el.q2.w;
         if (!(volume > 0.0) || !(lambda > 0.0)) { continue; }
         // O elemento caído (spec 045, T094): a energia que tinha ao cair entra como dissipada.
-        if (el.break_strain < 0.0) {
+        if (bond_broken(el.break_strain)) {
             plastic += el.released;
             continue;
         }
         // A energia que o escoamento dissipou no elemento (spec 045, T082), por volume de repouso.
         plastic += volume * el.dissipated;
-        let p0 = soft_nodes[el.i0].pos.xyz;
-        let d1 = soft_nodes[el.i1].pos.xyz - p0;
-        let d2 = soft_nodes[el.i2].pos.xyz - p0;
-        let d3 = soft_nodes[el.i3].pos.xyz - p0;
-        let f = mat3x3f(
-            d1 * el.q0.x + d2 * el.q1.x + d3 * el.q2.x,
-            d1 * el.q0.y + d2 * el.q1.y + d3 * el.q2.y,
-            d1 * el.q0.z + d2 * el.q1.z + d3 * el.q2.z,
+        let f = fem_deformation(
+            soft_nodes[el.i0].pos.xyz, soft_nodes[el.i1].pos.xyz, soft_nodes[el.i2].pos.xyz, soft_nodes[el.i3].pos.xyz,
+            el.q0.xyz, el.q1.xyz, el.q2.xyz,
         );
-        let ic = dot(f[0], f[0]) + dot(f[1], f[1]) + dot(f[2], f[2]);
-        let shift = mu / lambda;
-        let ch = dot(f[0], cross(f[1], f[2])) - 1.0 - shift;
-        elastic += volume * (0.5 * mu * (ic - 3.0) + 0.5 * lambda * (ch * ch - shift * shift));
+        elastic += volume * fem_energy_density(f, mu, lambda);
     }
     let n = soft_energy_node_terms(r, chunk, lane);
     return SoftEnergyTerms(vec4f(n.xy, elastic, n.z), plastic);

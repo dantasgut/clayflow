@@ -81,12 +81,16 @@ export class ArticulatedBody extends Entity<Record<string, never>> implements Re
      * A energia do conjunto (J): a soma, campo a campo, das séries dos elos lidas (`resources.readAll(conjunto.links,
      * 'energy')`) — a cinética, a potencial, a potência e a dissipada na janela. Um elo sem leitura conta zero.
      */
-    static energyOf(
-        series: readonly (Record<string, unknown> | undefined)[],
-    ): { kinetic: number; potential: number; power: number; window: number } {
+    static energyOf(series: readonly (Record<string, unknown> | undefined)[]): {
+        kinetic: number;
+        potential: number;
+        power: number;
+        window: number;
+    } {
         const out = { kinetic: 0, potential: 0, power: 0, window: 0 };
         for (const s of series)
-            for (const key of Object.keys(out) as (keyof typeof out)[]) out[key] += Number(s?.[key] ?? 0);
+            for (const key of Object.keys(out) as (keyof typeof out)[])
+                out[key] += Number(s?.[key] ?? 0);
         return out;
     }
 

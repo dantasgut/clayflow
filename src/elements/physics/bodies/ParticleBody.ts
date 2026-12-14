@@ -154,7 +154,9 @@ export abstract class ParticleBody<
                 flags: each(flags),
                 max_speed: each(maxSpeed),
                 sleep_control: each({ body: this.sleepControl, index: 0 }),
-                kinematic: each(this.kinematic === undefined ? 0 : { body: this.kinematic, index: 0 }),
+                kinematic: each(
+                    this.kinematic === undefined ? 0 : { body: this.kinematic, index: 0 },
+                ),
                 kinematic_first: each(0),
             },
         };

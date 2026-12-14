@@ -956,7 +956,13 @@ function bendFields(
     const comp = new Float32Array(n);
     const color = new Uint32Array(n);
     // Os comprimentos de repouso dos pares da dobradiça (a ruptura, T089).
-    const pairs = { cd: ['c', 'd'], ac: ['a', 'c'], ad: ['a', 'd'], bc: ['b', 'c'], bd: ['b', 'd'] } as const;
+    const pairs = {
+        cd: ['c', 'd'],
+        ac: ['a', 'c'],
+        ad: ['a', 'd'],
+        bc: ['b', 'c'],
+        bd: ['b', 'd'],
+    } as const;
     const restPairs = Object.fromEntries(
         Object.keys(pairs).map((k) => [`rest_${k}`, new Float32Array(n)]),
     ) as Record<string, Float32Array>;

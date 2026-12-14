@@ -4,9 +4,12 @@ import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { SoftBodyRangeSchema } from '../energy/schemas';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import { bondBreak, constants, quat, xpbd } from '../../gpu/shaders/math';
+import { sharedConstant } from '../../../scene/shaders/SharedConstant';
+import { SOFT_ENERGY_ALGORITHM } from '../energy/schemas';
+import { bondBreak, constants, mat, quat, xpbd } from '../../gpu/shaders/math';
 import piecesXpbdSource from '../../gpu/wgsl/kernels/body_pieces_xpbd.wgsl?raw';
 import { piecesBonds, piecesKernel } from './pieces';
+import { colorPick } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import bendingSolveSource from '../../gpu/wgsl/kernels/bending_solve.wgsl?raw';
 import distanceSolveSource from '../../gpu/wgsl/kernels/distance_solve.wgsl?raw';
@@ -121,6 +124,13 @@ export const xpbdResources = Object.freeze({
 
 const R = xpbdResources;
 
+/** O algoritmo XPBD na faixa do corpo (`SoftBodyRange.algorithm`, `SOFT_ENERGY_ALGORITHM.XPBD`): os solves o filtram. */
+const XPBD_RANGE_ALGORITHM = sharedConstant(
+    'XPBD_RANGE_ALGORITHM',
+    SOFT_ENERGY_ALGORITHM.XPBD,
+    'u32',
+);
+
 /** A flexão entre triângulos vizinhos (spec 045, T071): a dobradiça resolvida pelo grupo de trabalho do corpo. */
 const xpbdBendingSolve = wgslModule({
     name: 'xpbd_bending_solve',
@@ -153,6 +163,8 @@ export const xpbdDistanceSolve = wgslModule({
         xpbdVolumeSolve,
         stepClock,
         WORKGROUP_SIZE.module,
+        XPBD_RANGE_ALGORITHM.module,
+        colorPick,
         R.params,
         R.particles,
         R.constraints,
@@ -174,8 +186,10 @@ export const xpbdRodSolve = wgslModule({
         bodySleeping,
         bondBreak,
         quat,
+        mat,
         stepClock,
         WORKGROUP_SIZE.module,
+        XPBD_RANGE_ALGORITHM.module,
         R.params,
         R.particles,
         R.ranges,
@@ -189,7 +203,7 @@ export const xpbdRodSolve = wgslModule({
 const XPBD_RANGES = {
     rangeSchema: SoftBodyRangeSchema,
     ranges: { slot: 'ranges' },
-    filter: 'r.algorithm == 1u',
+    filter: `r.algorithm == ${SOFT_ENERGY_ALGORITHM.XPBD}u`,
 } as const;
 
 /**
@@ -252,11 +266,11 @@ export const XPBD_PIECES = piecesKernel({
     key: 'xpbd',
     particles: R.particles,
     ranges: R.ranges,
-    filter: 'r.algorithm == 1u',
+    filter: `r.algorithm == ${SOFT_ENERGY_ALGORITHM.XPBD}u`,
     bonds: piecesBonds(
         'xpbd',
         piecesXpbdSource,
-        [R.constraints, R.volumes, R.segments],
+        [R.constraints, R.volumes, R.segments, bondBreak],
         [DistanceConstraint.schema, VolumeConstraintSchema, RodSegmentSchema],
     ),
 });

@@ -876,7 +876,8 @@ function hangingBar(
     const position: number[] = [];
     for (let z = 0; z <= nz; z++)
         for (let y = 0; y <= ny; y++)
-            for (let x = 0; x <= nx; x++) position.push(origin[0] + x * h, origin[1] + y * h, origin[2] + z * h);
+            for (let x = 0; x <= nx; x++)
+                position.push(origin[0] + x * h, origin[1] + y * h, origin[2] + z * h);
     const tetrahedra: number[] = [];
     for (let z = 0; z < nz; z++)
         for (let y = 0; y < ny; y++)
@@ -904,7 +905,12 @@ function hangingBar(
 }
 
 /** A borracha frágil da ruptura: 1000 kg/m³, E = 100 kPa; rompe a 1,5 kPa (a barra de 24 cm pesa 2,4 kPa no topo). */
-const BRITTLE = { density: 1000, youngModulus: 1e5, poissonRatio: 0.3, fractureStress: 1.5e3 } as const;
+const BRITTLE = {
+    density: 1000,
+    youngModulus: 1e5,
+    poissonRatio: 0.3,
+    fractureStress: 1.5e3,
+} as const;
 
 async function caseRuptura(): Promise<void> {
     for (const kind of ['XPBD', 'FEM', 'haste'] as const) {
@@ -950,7 +956,10 @@ async function caseRuptura(): Promise<void> {
         log(
             `ruptura (${kind}): ${pieces} pedaços; ${fallen} de ${points.length} pontos caíram; a dissipada ${end.dissipated.toExponential(3)} J; a maior subida da soma ${worst.toExponential(2)} J`,
         );
-        check(fallen > points.length / 2, `ruptura (${kind}): a barra não partiu (${fallen} pontos caíram)`);
+        check(
+            fallen > points.length / 2,
+            `ruptura (${kind}): a barra não partiu (${fallen} pontos caíram)`,
+        );
         check(end.dissipated > 0, `ruptura (${kind}): nenhuma energia dissipada na ruptura`);
         check(
             pieces >= 2 && pieces <= 8,
@@ -1002,7 +1011,12 @@ async function caseRupturaRigido(): Promise<void> {
     // é 98 N), a outra 50 N. A fraca quebra e a caixa cai; a forte segura.
     const { app, close } = await open(failures);
     const hang = (x: number, breakForce: number): RigidBody => {
-        const support = new RigidBody({ shape: 'sphere', radius: 0.01, mass: 0, position: [x, 1.2, 0] });
+        const support = new RigidBody({
+            shape: 'sphere',
+            radius: 0.01,
+            mass: 0,
+            position: [x, 1.2, 0],
+        });
         const box = new RigidBody({
             shape: 'box',
             halfExtents: [0.05, 0.05, 0.05],
@@ -1012,7 +1026,13 @@ async function caseRupturaRigido(): Promise<void> {
         app.world.insert(support);
         app.world.insert(box);
         app.world.insert(
-            new JointConstraint({ a: support, b: box, kind: 'ball', anchor: [x, 1.2, 0], breakForce }),
+            new JointConstraint({
+                a: support,
+                b: box,
+                kind: 'ball',
+                anchor: [x, 1.2, 0],
+                breakForce,
+            }),
         );
         return box;
     };
@@ -1025,8 +1045,13 @@ async function caseRupturaRigido(): Promise<void> {
     const strongY = await y(strong);
     const weakY = await y(weak);
     close();
-    log(`ruptura-rigido: a caixa da junta de 200 N em ${strongY.toFixed(3)} m, a da de 50 N em ${weakY.toFixed(3)} m (1 s)`);
-    check(Math.abs(strongY - 1.0) < 0.05, `ruptura-rigido: a junta forte não segurou (${strongY.toFixed(3)} m)`);
+    log(
+        `ruptura-rigido: a caixa da junta de 200 N em ${strongY.toFixed(3)} m, a da de 50 N em ${weakY.toFixed(3)} m (1 s)`,
+    );
+    check(
+        Math.abs(strongY - 1.0) < 0.05,
+        `ruptura-rigido: a junta forte não segurou (${strongY.toFixed(3)} m)`,
+    );
     check(weakY < 0.0, `ruptura-rigido: a junta fraca não quebrou (${weakY.toFixed(3)} m)`);
 }
 
@@ -1064,7 +1089,8 @@ async function caseCustoRuptura(): Promise<void> {
     // de 64 pedaços). O quadro de maior tempo é o que refaz os pedaços; a mediana, a dos quadros seguintes. Medido
     // (2026-12-14, M4): a barra 0,05 ms (0,3 %); a placa 1,48 ms (8,9 %) no pior quadro, 0,30 ms na mediana.
     const frame = 1000 / 60;
-    const pct = (ms: number): string => `${ms.toFixed(3)} ms (${((ms / frame) * 100).toFixed(2)} %)`;
+    const pct = (ms: number): string =>
+        `${ms.toFixed(3)} ms (${((ms / frame) * 100).toFixed(2)} %)`;
     const bar = await piecesMs((app) => {
         const material = new MechanicalMaterial(BRITTLE);
         app.world.insert(material);
@@ -1078,15 +1104,34 @@ async function caseCustoRuptura(): Promise<void> {
     }, 90);
     const plate = await piecesMs((app) => {
         app.world.insert(
-            new RigidBody({ shape: 'box', motion: 'static', halfExtents: [0.1, 0.1, 0.1], position: [0.24, 0.4, 0.24] }),
+            new RigidBody({
+                shape: 'box',
+                motion: 'static',
+                halfExtents: [0.1, 0.1, 0.1],
+                position: [0.24, 0.4, 0.24],
+            }),
         );
         const material = new MechanicalMaterial({ ...BRITTLE, fractureStress: 400 });
         app.world.insert(material);
-        const { position, tetrahedra, mass } = hangingBar(24, 1, 24, 0.02, [0, 0.8, 0], BRITTLE.density);
+        const { position, tetrahedra, mass } = hangingBar(
+            24,
+            1,
+            24,
+            0.02,
+            [0, 0.8, 0],
+            BRITTLE.density,
+        );
         // A placa solta (sem nós presos): a massa toda pela densidade, repartida por igual.
         const total = 24 * 24 * 0.02 ** 3 * BRITTLE.density;
         const free = mass.map(() => total / mass.length);
-        const body = new SoftBody({ solver: 'XPBD', position, tetrahedra, mass: free, material, maxPieces: 64 });
+        const body = new SoftBody({
+            solver: 'XPBD',
+            position,
+            tetrahedra,
+            mass: free,
+            material,
+            maxPieces: 64,
+        });
         app.world.insert(body);
         return body;
     }, 90);
@@ -1101,7 +1146,10 @@ async function caseCustoRuptura(): Promise<void> {
         );
         check(r.per.length >= 40, `custo-ruptura: ${name}, ${r.per.length} quadros medidos`);
         check(r.pieces >= 2, `custo-ruptura: ${name} não partiu (${r.pieces} pedaços)`);
-        check(peak < frame, `custo-ruptura: ${name}, refazer os pedaços passou do quadro (${pct(peak)})`);
+        check(
+            peak < frame,
+            `custo-ruptura: ${name}, refazer os pedaços passou do quadro (${pct(peak)})`,
+        );
     }
 }
 
@@ -1122,7 +1170,12 @@ async function caseArticulado(): Promise<void> {
     const { app, close } = await open(failures);
     app.world.insert(new EnergyMeter());
     app.world.insert(
-        new RigidBody({ shape: 'box', motion: 'static', halfExtents: [2, 0.05, 2], position: [0, 0.32, 0] }),
+        new RigidBody({
+            shape: 'box',
+            motion: 'static',
+            halfExtents: [2, 0.05, 2],
+            position: [0, 0.32, 0],
+        }),
     );
     // O boneco inclinado 9° para frente em volta do pé (y = 0,37): sem isso ele fica em pé, simétrico.
     const tilt = 0.15;
@@ -1133,7 +1186,14 @@ async function caseArticulado(): Promise<void> {
     ];
     const rotation = [Math.sin(tilt / 2), 0, 0, Math.cos(tilt / 2)] as const;
     const capsule = (x: number, y: number, radius: number, half: number, mass: number): RigidBody =>
-        new RigidBody({ shape: 'capsule', radius, halfHeight: half, position: at(x, y), rotation, mass });
+        new RigidBody({
+            shape: 'capsule',
+            radius,
+            halfHeight: half,
+            position: at(x, y),
+            rotation,
+            mass,
+        });
     const links = [
         new RigidBody({
             shape: 'box',
@@ -1175,8 +1235,12 @@ async function caseArticulado(): Promise<void> {
         const poses = await read();
         for (const joint of boneco.joints) {
             const d = joint.data as unknown as { anchorA: number[]; anchorB: number[] };
-            const ia = links.indexOf((joint.data as unknown as { bodyA: { body: RigidBody } }).bodyA.body);
-            const ib = links.indexOf((joint.data as unknown as { bodyB: { body: RigidBody } }).bodyB.body);
+            const ia = links.indexOf(
+                (joint.data as unknown as { bodyA: { body: RigidBody } }).bodyA.body,
+            );
+            const ib = links.indexOf(
+                (joint.data as unknown as { bodyB: { body: RigidBody } }).bodyB.body,
+            );
             const pa = worldPoint(poses[ia]!, d.anchorA);
             const pb = worldPoint(poses[ib]!, d.anchorB);
             worstGap = Math.max(worstGap, Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]));
@@ -1190,7 +1254,10 @@ async function caseArticulado(): Promise<void> {
     );
     check(torso < 0.8, `articulado: o boneco não caiu (o tronco a ${torso.toFixed(3)} m)`);
     check(worstGap < 0.03, `articulado: uma junta abriu ${(worstGap * 100).toFixed(2)} cm`);
-    check(worstRise < 0.01 * Math.abs(start), `articulado: a energia do conjunto subiu ${worstRise} J`);
+    check(
+        worstRise < 0.01 * Math.abs(start),
+        `articulado: a energia do conjunto subiu ${worstRise} J`,
+    );
 }
 
 async function main(): Promise<void> {

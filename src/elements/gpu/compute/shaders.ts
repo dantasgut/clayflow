@@ -20,6 +20,7 @@ import gcInitSource from './wgsl/gc_init.wgsl?raw';
 import gcRoundSource from './wgsl/gc_round.wgsl?raw';
 import gcGroupSource from './wgsl/gc_group.wgsl?raw';
 import gcRoundsSource from './wgsl/gc_rounds.wgsl?raw';
+import colorPickSource from './wgsl/color_pick.wgsl?raw';
 import gcRoundsLayoutSource from './wgsl/gc_rounds_layout.wgsl?raw';
 import countToArgsSource from './wgsl/count_to_args.wgsl?raw';
 import setCountSource from './wgsl/set_count.wgsl?raw';
@@ -268,11 +269,18 @@ export const graphColorRoundsResources = Object.freeze({
     args: stageBuffer('gcr_args', 'read_write', { wgsl: 'vec4u', array: true }),
 });
 
+/**
+ * A escolha da cor (`color_pick.wgsl`): a menor cor livre nas marcas dos nós, com o teto — comum ao modo global da
+ * coloração de arestas e ao modo por corpo das restrições (spec 045, T103).
+ */
+export const colorPick = wgslModule({ name: 'color_pick', source: colorPickSource });
+
 /** Os programas do modo só na GPU da coloração. */
 export const gcRounds = wgslModule({
     name: 'gc_rounds',
     source: gcRoundsSource,
     requires: [
+        colorPick,
         graphColorRoundsLayout,
         NONE.module,
         WORKGROUP_SIZE.module,

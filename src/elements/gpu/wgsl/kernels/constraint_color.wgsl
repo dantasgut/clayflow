@@ -33,13 +33,6 @@ fn cc_nodes(s: u32) -> array<u32, {{K}}> {
     return array<u32, {{K}}>({{NODES}});
 }
 
-/** A menor cor livre nos dois bits de palavras `lo` (0..31) e `hi` (32..63); o teto se nenhuma. */
-fn cc_free(lo: u32, hi: u32) -> u32 {
-    if (~lo != 0u) { return min(countTrailingZeros(~lo), CC_MAX); }
-    if (~hi != 0u) { return min(32u + countTrailingZeros(~hi), CC_MAX); }
-    return CC_MAX;
-}
-
 @compute @workgroup_size(256)
 fn {{ENTRY}}(
     @builtin(global_invocation_id) gid3: vec3u,
@@ -110,7 +103,7 @@ fn {{ENTRY}}(
                 atomicAdd(&cc_left, 1u);
                 continue;
             }
-            let c = cc_free(lo, hi);
+            let c = color_pick(lo, hi, CC_MAX);
             {{RECORDS}}[first + k].{{COLOR}} = c;
             if (c < CC_MAX) {
                 for (var q = 0u; q < CC_NODES; q++) {

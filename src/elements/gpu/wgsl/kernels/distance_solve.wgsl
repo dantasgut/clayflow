@@ -11,8 +11,6 @@
 const XPBD_SERIAL_COLOR: u32 = 255u;
 /** O teto das cores das arestas de um corpo (`XPBD_EDGE_COLORS`, `DistanceConstraint.ts`). */
 const XPBD_EDGE_COLORS: u32 = 63u;
-/** O algoritmo XPBD na faixa (`SoftBodyRange.algorithm`). */
-const XPBD_RANGE_ALGORITHM: u32 = 1u;
 /** Teto das iterações por substep e das rodadas de arestas por invocação (orçamento dos laços). */
 const XPBD_MAX_ITERATIONS: u32 = 16u;
 const XPBD_EDGE_ROUNDS: u32 = 4096u;
@@ -61,7 +59,7 @@ fn distance_solve_one(ci: u32, dt2: f32) {
     // Esticada além da deformação de ruptura: rompe, com a energia que guardava no limite (½ C²/α com C no limite — o
     // excesso da predição do subpasso é movimento, não energia guardada).
     let limit = c.break_strain * c.rest_length;
-    if (c.break_strain > 0.0 && C > limit) {
+    if (bond_over(pA, pB, c.rest_length, c.break_strain)) {
         constraints[ci].break_strain = BOND_BROKEN;
         constraints[ci].released = select(0.0, 0.5 * limit * limit / c.compliance, c.compliance > 0.0);
         return;
@@ -132,23 +130,24 @@ fn distance_solve_body_main(
         // O multiplicador acumulado recomeça em cada substep (um despacho por substep).
         constraints[first + k].lambda = 0.0;
         let c = constraints[first + k].color;
-        if (c < XPBD_EDGE_COLORS && (k == 0u || constraints[first + k - 1u].color != c)) { xpbd_color_start[c] = k; }
+        let prev = constraints[first + max(k, 1u) - 1u].color;
+        if (color_begins(k, c, prev, XPBD_EDGE_COLORS)) { xpbd_color_start[c] = k; }
     }
     for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
         let k = lid + t * XPBD_BODY_THREADS;
         if (k >= bend_count) { break; }
         bends[bend_first + k].lambda = 0.0;
         let c = bends[bend_first + k].color;
-        if (c < XPBD_BEND_COLORS && (k == 0u || bends[bend_first + k - 1u].color != c)) { xpbd_bend_start[c] = k; }
+        let prev = bends[bend_first + max(k, 1u) - 1u].color;
+        if (color_begins(k, c, prev, XPBD_BEND_COLORS)) { xpbd_bend_start[c] = k; }
     }
     for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
         let k = lid + t * XPBD_BODY_THREADS;
         if (k >= volume_count) { break; }
         volumes[volume_first + k].lambda = 0.0;
         let c = volumes[volume_first + k].color;
-        if (c < XPBD_VOLUME_COLORS && (k == 0u || volumes[volume_first + k - 1u].color != c)) {
-            xpbd_volume_start[c] = k;
-        }
+        let prev = volumes[volume_first + max(k, 1u) - 1u].color;
+        if (color_begins(k, c, prev, XPBD_VOLUME_COLORS)) { xpbd_volume_start[c] = k; }
     }
     // Os multiplicadores zerados acima são lidos por outras invocações nas cores.
     storageBarrier();

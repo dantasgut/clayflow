@@ -13,8 +13,9 @@ fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> SoftEner
         let p = soft_fluid_particles[r.first + k];
         let row = fluid_materials[u32(p.block.w)];
         let m = row.mass;
-        kinetic += 0.5 * m * dot(p.vel.xyz, p.vel.xyz);
-        potential += -m * dot(soft_energy_params.gravity.xyz, p.pos.xyz);
+        let point = soft_energy_point(m, p.vel.xyz, p.pos.xyz, soft_energy_params.gravity.xyz);
+        kinetic += point.x;
+        potential += point.y;
         pressure += soft_energy_fluid_pressure(p, row);
     }
     return SoftEnergyTerms(vec4f(kinetic, potential, pressure, 0.0), 0.0);

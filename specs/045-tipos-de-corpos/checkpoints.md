@@ -543,3 +543,25 @@ corpos de partículas que dormem acordam quando um sólido que se move os toca (
 **Referências regravadas**: `trajectories` (a corrente do XPBD, 2,3 mm) e `parametricSurfaces` (o estado do XPBD e do
 FEM): o ramo da ruptura no solve das arestas e do FEM, nunca tomado nessas cenas, muda o código que o compilador gera
 (a junção das contas em ponto flutuante); conferido — sem o ramo, bit a bit; só com o retorno antecipado, bit a bit.
+
+## 2026-12-14 — Fase I: guias, inventário, bateria e portões (T101–T107)
+
+**Guias (T101, T102)**: os guias da física descrevem os tipos de corpo, o material e a tabela de suporte, as fases
+comuns, o ciclo de vida, os limiares publicados e cada solver como está; o inventário dos smokes cobre todos.
+
+**Inventário (T103)**: nove repetições achadas entre os solvers, corrigidas: a fronteira e as paredes dos fluidos (com a
+C30), a escolha da cor comum aos dois modos da coloração (decisão do usuário, "Conta comum, dois modos"; a disputa e
+a contagem ficam em cada modo, pelo arranjo de memória de cada um), o começo de cada cor, o gradiente e a energia do
+elemento do FEM, os limiares do sono, a cinética e a potencial das fontes de energia, a rotação da haste e os testes
+da ruptura.
+
+**C30 (decisão do usuário)**: o domínio dos fluidos segura o fluido no chão e nas quatro paredes (antes, só nos lados
+mínimos; pelos máximos ele saía). O topo ficou aberto: um teto esmagava o bloco do `particles`, que começa acima da
+caixa.
+
+**Tentado e desfeito**: o fluido dormir (C29). **Medida (T104)**: o custo das mecânicas novas está publicado; a
+comparação por estágio contra a partida não pôde ser refeita (C31: o perfil por passe não marca os subpassos do grupo
+dos solvers de partículas).
+
+**Bateria (T105)**: os smokes de física passam, menos o tempo do `fluidField`, que a comparação na mesma hora contra a
+árvore de antes mostrou ser o estado da GPU (C25). **Portões (T107)**: todos os do servidor passam.

@@ -19,8 +19,6 @@ const ROD_NEWTON: u32 = 2u;
 const ROD_MAX_SEGMENTS: u32 = 65536u;
 /** Os vetores de rascunho por segmento (`ROD_SCRATCH_PER_SEGMENT`). */
 const ROD_SCRATCH: u32 = 11u;
-/** O algoritmo XPBD na faixa (`SoftBodyRange.algorithm`). */
-const ROD_RANGE_ALGORITHM: u32 = 1u;
 
 alias RodM6 = array<f32, 36>;
 
@@ -30,14 +28,6 @@ fn rod_skew(v: vec3f) -> mat3x3f {
 
 fn rod_diag(d: vec3f) -> mat3x3f {
     return mat3x3f(vec3f(d.x, 0.0, 0.0), vec3f(0.0, d.y, 0.0), vec3f(0.0, 0.0, d.z));
-}
-
-fn rod_rotation(q: vec4f) -> mat3x3f {
-    return mat3x3f(
-        quat_rotate_vec(q, vec3f(1.0, 0.0, 0.0)),
-        quat_rotate_vec(q, vec3f(0.0, 1.0, 0.0)),
-        quat_rotate_vec(q, vec3f(0.0, 0.0, 1.0)),
-    );
 }
 
 /** O quatérnio relativo q̄ₐ q_b, com w ≥ 0 (o mesmo giro; a restrição perto do repouso). */
@@ -78,7 +68,7 @@ fn rod_local(s: u32, linked: bool) -> RodLocal {
     l.wi = particles[seg.i].pos.w;
     l.wj = particles[seg.j].pos.w;
     l.q = seg.pred;
-    l.r = rod_rotation(seg.pred);
+    l.r = mat3_from_quat(seg.pred);
     l.vm = transpose(l.r) * (particles[seg.j].pred.xyz - particles[seg.i].pred.xyz);
     l.io = seg.inertia.xyz;
     l.next = seg.has_next != 0u;
@@ -87,7 +77,7 @@ fn rod_local(s: u32, linked: bool) -> RodLocal {
     l.qm = rod_diag(vec3f(1.0));
     if (linked) {
         l.o = rod_relative(seg.pred, rod_segments[s + 1u].pred);
-        l.qm = rod_rotation(l.o);
+        l.qm = mat3_from_quat(l.o);
         if (l.next) { l.g = rod_diag(vec3f(l.o.w)) - rod_skew(l.o.xyz); }
     }
     return l;
@@ -311,7 +301,7 @@ fn rod_newton(first: u32, count: u32, scratch: u32, dt2: f32) {
         rod_segments[s].lambda_s = vec4f(rod_segments[s].lambda_s.xyz + xs, 0.0);
         rod_segments[s].lambda_b = vec4f(rod_segments[s].lambda_b.xyz + xb, 0.0);
         let seg = rod_segments[s];
-        let r = rod_rotation(seg.pred);
+        let r = mat3_from_quat(seg.pred);
         let dp = r * xs;
         let wi = particles[seg.i].pos.w;
         let wj = particles[seg.j].pos.w;
@@ -343,7 +333,7 @@ fn rod_solve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workg
     let body = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (body >= arrayLength(&xpbd_ranges)) { return; }
     let r = xpbd_ranges[body];
-    if (r.algorithm != ROD_RANGE_ALGORITHM || r.segment_count == 0u) { return; }
+    if (r.algorithm != XPBD_RANGE_ALGORITHM || r.segment_count == 0u) { return; }
     // O corpo que dorme (spec 045, T047) não é resolvido.
     if (body_sleeping(u32(particles[r.first].block.w))) { return; }
     let dt = time_substep_dt(params.substeps);

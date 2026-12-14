@@ -18,8 +18,9 @@ fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> SoftEner
         let p = soft_mpm_particles[r.first + k];
         let row = mpm_materials[u32(p.block.w)];
         let m = row.mass;
-        kinetic += 0.5 * m * dot(p.vel.xyz, p.vel.xyz);
-        potential += -m * dot(soft_energy_params.gravity.xyz, p.pos.xyz);
+        let point = soft_energy_point(m, p.vel.xyz, p.pos.xyz, soft_energy_params.gravity.xyz);
+        kinetic += point.x;
+        potential += point.y;
         let f = mat3x3f(p.F_col0.xyz, p.F_col1.xyz, p.F_col2.xyz);
         elastic += volume * mpm_elastic_energy(f, row.law, row.mu, row.lambda, row.plastic_c, p.F_col1.w);
         plastic += volume * p.F_col2.w;

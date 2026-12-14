@@ -66,7 +66,7 @@ import {
     RBContactSchema,
     RBWarmEntrySchema,
 } from '../../physics/schemas/simState';
-import { bodySleepResources } from '../sleep/shaders';
+import { BODY_SLEEP_TIME, bodySleepResources } from '../sleep/shaders';
 import { BodySleepRequestSchema } from '../bodies/schemas/BodyRecordSchema';
 import { componentLabel } from './componentLabel';
 import { timeResource } from '../../scene/resources';
@@ -470,6 +470,7 @@ export const rbIsland = wgslModule({
     name: 'island_label',
     source: islandLabelSource,
     requires: [
+        BODY_SLEEP_TIME.module,
         NONE.module,
         WORKGROUP_SIZE.module,
         R.params,

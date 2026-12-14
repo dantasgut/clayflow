@@ -2,7 +2,11 @@ import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDesc
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
-import { wgslResource, type WgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
+import {
+    wgslResource,
+    type WgslResource,
+    type WgslResourceType,
+} from '../../../scene/shaders/WgslResource';
 import piecesSource from '../../gpu/wgsl/kernels/body_pieces.wgsl?raw';
 import { SoftBodyRangeSchema } from '../energy/schemas';
 import { componentLabel } from './componentLabel';
@@ -59,7 +63,16 @@ export function piecesKernel(spec: PiecesSpec): PipelineDescriptor {
             .replaceAll('{{RANGES}}', spec.ranges.name)
             .replaceAll('{{FILTER}}', spec.filter)
             .replaceAll('{{ENTRY}}', entry),
-        requires: [spec.particles, spec.ranges, P.labels, P.before, P.seen, P.overflow, pcLabel, spec.bonds],
+        requires: [
+            spec.particles,
+            spec.ranges,
+            P.labels,
+            P.before,
+            P.seen,
+            P.overflow,
+            pcLabel,
+            spec.bonds,
+        ],
         structs: [SoftBodyRangeSchema, PiecesOverflowSchema],
     });
     return { id: `pc_${spec.key}`, role: 'compute', shader: module, entryPoints: [entry] };
@@ -69,7 +82,7 @@ export function piecesKernel(spec: PiecesSpec): PipelineDescriptor {
 export function piecesBonds(
     key: string,
     source: string,
-    requires: readonly WgslResource[],
+    requires: readonly WgslModule[],
     structs: readonly StructSchema[],
 ): WgslModule {
     return wgslModule({

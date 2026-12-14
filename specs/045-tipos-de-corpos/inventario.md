@@ -137,3 +137,31 @@ mesma conta copiados dentro de programas próprios —, para corrigir.
    linhas 16, 27, 48 e 64, `soft_energy_source_elements.wgsl` linha 18. (b) O teste de estiramento além do limite
    escrito à mão em `distance_solve.wgsl` linhas 63–64 (o mesmo de `bond_over`, reaproveitando o C já calculado). (c) A
    constante do algoritmo XPBD na faixa (1) definida duas vezes: `XPBD_RANGE_ALGORITHM` (`distance_solve.wgsl` linha 15) e `ROD_RANGE_ALGORITHM` (`torsion_solve.wgsl` linha 23).
+
+## O que foi feito com cada repetição (T103, 2026-12-14)
+
+1. **A fronteira sólida do SPH e do PBF** — corrigida: a escolha da superfície da parede mais perto e as paredes do
+   domínio são uma conta só (`fluid_boundary_surface`, `fluid_wall` em `math/fluid_bounds.wgsl`); os dois kernels ficaram
+   com o que é de cada solver (os parâmetros e o campo onde gravam o ancoramento).
+2. **As paredes do domínio dos fluidos** — corrigida junto da C30 (decisão do usuário): o chão e as quatro paredes em
+   `fluid_walls_clamp`, usado pela colisão dos dois; o topo aberto.
+3. **As duas colorações** — a conta comum ficou (decisão do usuário, "Conta comum, dois modos"): a escolha da cor
+   (`compute/wgsl/color_pick.wgsl`: `color_pick`, a menor cor livre com o teto) é a mesma no modo global da 046
+   (`gc_rounds.wgsl`) e no modo por corpo (`constraint_color.wgsl`). A disputa e a contagem seguem em cada modo: o
+   global trabalha sobre buffers da cena com despacho indireto, o por corpo na memória do grupo de trabalho, com três
+   palavras por nó — o WGSL não deixa uma função receber o ponteiro de um elemento de buffer sem tamanho, e um molde
+   de texto (como na rotulagem) misturaria dois arranjos de memória diferentes.
+4. **O começo de cada cor** — corrigida: `color_begins` (no mesmo módulo) nas arestas, nas dobradiças e nos volumes do
+   XPBD e nos tetraedros do FEM. O laço cor a cor segue em cada solver (as barreiras e as restrições de cada um).
+5. **O elemento do FEM** — corrigida: o gradiente de deformação e a energia Neo-Hookeana estável em `math/fem.wgsl`
+   (`fem_deformation`, `fem_energy_density`), usados pelo solve, pela ruptura e pela fonte de energia. As funções antigas
+   do mesmo arquivo (`compute_Ds`, `compute_F`, `grad_hydrostatic`, `fem_delta_lambda`) ficam: são as que o smoke
+   `shaderLibrary` confere contra valores de referência.
+6. **Os limiares do sono** — corrigida: `BODY_SLEEP_TIME` e `BODY_SLEEP_SPEED` (constantes comuns da CPU e da GPU,
+   `sleep/shaders.ts`), usadas pela decisão do sono, pela marca, pelas ilhas dos rígidos, pelo acordar na grade do MPM e
+   pelo limiar do solver rígido.
+7. **A cinética e a potencial das fontes de energia** — corrigida: `soft_energy_point`, no módulo que toda fonte usa.
+8. **A matriz de rotação do quatérnio** — corrigida: a haste usa `mat3_from_quat`.
+9. **Os testes da ruptura e a constante do XPBD na faixa** — corrigidos: `bond_broken` e `bond_over` em toda parte; o
+   algoritmo XPBD na faixa é uma constante comum gerada de `SOFT_ENERGY_ALGORITHM` (os filtros da coloração e dos
+   pedaços também saem dela).

@@ -7,7 +7,7 @@
 // grupo de trabalho (um grupo por registro `FEMBody`): as invocações dividem os elementos da cor corrente e uma barreira
 // separa as cores (Gauss-Seidel por cor) — um despacho por substep, uma passada por substep (λ parte de zero).
 // Requer: WORKGROUP_SIZE, fem_params, nodes, live, fem_elements, fem_bodies, pool_live, step_clock, body_sleeping,
-// mpm_material.
+// mpm_material, fem (o gradiente de deformação e a energia do elemento).
 
 /** Invocações do grupo de um corpo (o máximo portátil por grupo): mais invocações dividem cada cor. */
 const FEM_BODY_THREADS: u32 = 256u;
@@ -20,18 +20,6 @@ var<workgroup> fem_body_elements: u32;
 var<workgroup> fem_body_colors: u32;
 /** Início de cada cor nos elementos do corpo (ordenados por cor na criação); a última, o fim. */
 var<workgroup> fem_color_start: array<u32, 64>;
-
-/** O gradiente de deformação do tetraedro de nós `p` com as linhas `q` da inversa de repouso. */
-fn fem_deformation(p0: vec3f, p1: vec3f, p2: vec3f, p3: vec3f, q0: vec3f, q1: vec3f, q2: vec3f) -> mat3x3f {
-    let d1 = p1 - p0;
-    let d2 = p2 - p0;
-    let d3 = p3 - p0;
-    return mat3x3f(
-        d1 * q0.x + d2 * q1.x + d3 * q2.x,
-        d1 * q0.y + d2 * q1.y + d3 * q2.y,
-        d1 * q0.z + d2 * q1.z + d3 * q2.z,
-    );
-}
 
 /** Resolve as duas restrições do elemento `e` (vivo, entre nós vivos). */
 fn fem_solve_element(e: u32, dt2: f32) {
@@ -167,7 +155,8 @@ fn fem_solve_main(
         let k = lid + t * FEM_BODY_THREADS;
         if (k >= elements) { break; }
         let c = fem_elements[first + k].color;
-        if (c < FEM_COLOR_LIMIT && (k == 0u || fem_elements[first + k - 1u].color != c)) { fem_color_start[c] = k; }
+        let prev = fem_elements[first + max(k, 1u) - 1u].color;
+        if (color_begins(k, c, prev, FEM_COLOR_LIMIT)) { fem_color_start[c] = k; }
     }
     workgroupBarrier();
     for (var color = 0u; color < FEM_COLOR_LIMIT; color++) {
@@ -201,16 +190,10 @@ fn fem_break_element(e: u32) -> bool {
     );
     let stretch = mpm_svd(f).s.x;
     if (stretch <= 1.0 + el.break_strain) { return false; }
-    let mu = el.q1.w;
-    let lambda = el.q2.w;
-    let ic = dot(f[0], f[0]) + dot(f[1], f[1]) + dot(f[2], f[2]);
-    let shift = mu / lambda;
-    let ch = dot(f[0], cross(f[1], f[2])) - 1.0 - shift;
     fem_elements[e].break_strain = BOND_BROKEN;
     // A energia no limite: a de agora escalada pelo quadrado da deformação (o excesso além do limite é movimento).
     let to_limit = el.break_strain / (stretch - 1.0);
-    fem_elements[e].released = el.q0.w * (0.5 * mu * (ic - 3.0) + 0.5 * lambda * (ch * ch - shift * shift))
-        * to_limit * to_limit;
+    fem_elements[e].released = el.q0.w * fem_energy_density(f, el.q1.w, el.q2.w) * to_limit * to_limit;
     return true;
 }
 

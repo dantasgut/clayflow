@@ -5,6 +5,7 @@ import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslReso
 import colorSource from '../../gpu/wgsl/kernels/constraint_color.wgsl?raw';
 import { random } from '../../gpu/shaders/math';
 import { NONE } from '../../../scene/shaders/engineConstants';
+import { colorPick } from '../../gpu/compute/shaders';
 
 /** Quem fornece as restrições ou as faixas: um slot do estágio ou um pool da cena. */
 type Provider = { readonly slot: string } | { readonly pool: string };
@@ -87,7 +88,7 @@ export function coloringKernel(spec: ColoringSpec): ColoringKernel {
     const module = wgslModule({
         name: `constraint_color_${spec.key}`,
         source,
-        requires: [random, NONE.module, records, ranges, scratch, coloringMarks],
+        requires: [random, colorPick, NONE.module, records, ranges, scratch, coloringMarks],
         structs: [spec.schema, spec.rangeSchema],
     });
     return {

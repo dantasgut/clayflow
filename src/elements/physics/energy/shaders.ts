@@ -15,7 +15,9 @@ import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { slot } from '../../../scene/flows/slots';
 import type { BindablePoint } from '../../../scene/shaders/bindPoints';
 import {
+    bondBreak,
     constants,
+    fem,
     linalg,
     mpmMaterial,
     positionBlock,
@@ -268,7 +270,11 @@ function fluidSource(
  */
 const softEnergyTerms = wgslModule({
     name: 'soft_energy_terms',
-    source: 'struct SoftEnergyTerms {\n    sums: vec4f,\n    dissipated: f32,\n}\n',
+    source:
+        'struct SoftEnergyTerms {\n    sums: vec4f,\n    dissipated: f32,\n}\n'
+        // A cinética e a potencial no campo uniforme de um ponto de massa `m` (a mesma conta em toda fonte).
+        + 'fn soft_energy_point(m: f32, v: vec3f, x: vec3f, g: vec3f) -> vec2f {\n'
+        + '    return vec2f(0.5 * m * dot(v, v), -m * dot(g, x));\n}\n',
 });
 
 /** Fonte pronta: sem partículas, sem energia. */
@@ -322,7 +328,13 @@ const nodes = (name: string, resource: typeof SR.xpbdNodes) =>
     wgslModule({
         name,
         source: softEnergyNodesSource,
-        requires: [WORKGROUP_SIZE.module, SOFT_ENERGY_CHUNK.module, SR.params, resource],
+        requires: [
+            softEnergyTerms,
+            WORKGROUP_SIZE.module,
+            SOFT_ENERGY_CHUNK.module,
+            SR.params,
+            resource,
+        ],
         structs: [SoftBodyRangeSchema],
     });
 
@@ -340,6 +352,7 @@ export const softEnergySources = Object.freeze({
         source: softEnergySourceEdges,
         requires: [
             softEnergyTerms,
+            bondBreak,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
             constants,
@@ -366,6 +379,8 @@ export const softEnergySources = Object.freeze({
         source: softEnergySourceElements,
         requires: [
             softEnergyTerms,
+            bondBreak,
+            fem,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
             femNodes,

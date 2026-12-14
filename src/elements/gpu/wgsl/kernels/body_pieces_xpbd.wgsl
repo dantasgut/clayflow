@@ -1,15 +1,15 @@
 // As ligações de um corpo do XPBD para os pedaços (spec 045, T091; `body_pieces.wgsl`): as arestas, os tetraedros do
-// volume e os segmentos da haste, nessa ordem, na faixa do corpo. Requer: constraints, volumes, rod_segments, pc_label.
+// volume e os segmentos da haste, nessa ordem, na faixa do corpo. Requer: constraints, volumes, rod_segments, pc_label, bond_break.
 
 fn pieces_bond_count(r: SoftBodyRange) -> u32 {
     return r.edge_count + r.volume_count + r.segment_count;
 }
 
 fn pieces_bond_broken(r: SoftBodyRange, k: u32) -> bool {
-    if (k < r.edge_count) { return constraints[r.first_edge + k].break_strain < 0.0; }
+    if (k < r.edge_count) { return bond_broken(constraints[r.first_edge + k].break_strain); }
     let v = k - r.edge_count;
-    if (v < r.volume_count) { return volumes[r.first_volume + v].break_strain < 0.0; }
-    return rod_segments[r.first_segment + v - r.volume_count].break_strain < 0.0;
+    if (v < r.volume_count) { return bond_broken(volumes[r.first_volume + v].break_strain); }
+    return bond_broken(rod_segments[r.first_segment + v - r.volume_count].break_strain);
 }
 
 /** Liga as pontas da ligação `k` se ela está inteira; devolve se algum rótulo baixou. */
