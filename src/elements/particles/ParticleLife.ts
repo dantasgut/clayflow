@@ -26,7 +26,7 @@ export function particleLifeSchema(particle: StructSchema): StructSchema {
     if (schema === undefined) {
         // O mesmo struct WGSL em todo pool (`ParticleLife`): os programas de qualquer pool leem a vida igual.
         schema = new StructSchema(
-            `${particle.name}Life`,
+            particleLifePoolKey(particle.name),
             {
                 age: FieldType.f32,
                 duration: FieldType.f32,
@@ -38,6 +38,11 @@ export function particleLifeSchema(particle: StructSchema): StructSchema {
         schemas.set(particle.name, schema);
     }
     return schema;
+}
+
+/** A chave do pool da vida das partículas do pool `poolKey` (o nome do esquema da partícula). */
+export function particleLifePoolKey(poolKey: string): string {
+    return `${poolKey}Life`;
 }
 
 /** O dado da vida das `count` partículas de um corpo criado inteiro: todas vivas, com idade zero e sem fim. */

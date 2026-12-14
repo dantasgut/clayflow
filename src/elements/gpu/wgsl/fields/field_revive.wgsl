@@ -4,7 +4,10 @@
 // - o pedido de pingo de ordem `r` pela chave da célula (um por balde, `field_film_drip.wgsl`) volta na retirada do `r`-ésimo balde
 //   ocupado: se ela é deste corpo, a partícula vai à posição do pingo (a anterior igual, parada; o resto do registro
 //   fica) e a célula perde exatamente o volume dela. A escolha não depende da ordem dos atômicos.
-// Requer: WORKGROUP_SIZE, NONE, field_gather, field_particles_rw, field_drips_read, field_drops, FIELD_FILM_DRIPS,
+// A retirada é também a marca da vida (`field_life_rw`, 4 palavras por partícula; spec 047, T011): a gota passada à
+// película fica retirada; a do pingo volta à vida. A posição estacionada segue: os programas do solver não ligam a vida.
+// Requer: WORKGROUP_SIZE, NONE, field_gather, field_particles_rw, field_life_rw, PARTICLE_ALIVE, PARTICLE_RETIRED,
+// field_drips_read, field_drops, FIELD_FILM_DRIPS,
 // fluid_bounds, fluid_field, field_common, field_film, field_film_update.
 
 /** Põe a partícula do registro `base` (em `vec4f`) parada em `p`. */
@@ -19,6 +22,11 @@ fn field_place(base: u32, p: vec3f) {
         let v = base + field_gather.velOffsetVec4;
         field_particles_rw[v] = vec4f(0.0, 0.0, 0.0, field_particles_rw[v].w);
     }
+}
+
+/** A palavra das marcas da vida da partícula do registro `base` (em `vec4f`). */
+fn field_life_flags(base: u32) -> u32 {
+    return (base / field_gather.strideVec4) * 4u + 3u;
 }
 
 /** O registro (em `vec4f`) do item `item` do array compacto, se ele é deste corpo (ou `NONE`). */
@@ -36,6 +44,8 @@ fn field_revive_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     if (absorbed != NONE) {
         let p = field_particles_rw[absorbed + field_gather.posOffsetVec4].xyz;
         field_place(absorbed, vec3f(p.x, FLUID_RETIRED_Y, p.z));
+        let w = field_life_flags(absorbed);
+        field_life_rw[w] = (field_life_rw[w] & ~PARTICLE_ALIVE) | PARTICLE_RETIRED;
     }
     // O pingo do balde k (`~chave`; 0 vazio): a ordem dele entre os pedidos pela chave (uma por balde, sem empate).
     let o = field_drip_word(k);
@@ -63,6 +73,8 @@ fn field_revive_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     let record = field_revive_record(item);
     if (record == NONE) { return; }
     atomicSub(&field_film_cells[word + 6u], field_film_particle_units());
+    let w = field_life_flags(record);
+    field_life_rw[w] = (field_life_rw[w] & ~PARTICLE_RETIRED) | PARTICLE_ALIVE;
     field_place(record, vec3f(
         bitcast<f32>(field_drips_read[o + 2u]),
         bitcast<f32>(field_drips_read[o + 3u]),

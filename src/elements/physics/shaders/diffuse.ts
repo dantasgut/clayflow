@@ -50,6 +50,8 @@ export const diffuseResources = Object.freeze({
     /** Pool das partículas do fluido de origem, lido em floats (passo e deslocamentos nos parâmetros). */
     fluid: stage('fluid', 'read', { wgsl: 'f32', array: true }),
     fluidLive: stage('fluid_live', 'read', u32s),
+    /** A vida das partículas do fluido (`ParticleLife`, 4 palavras por partícula; spec 047, T011). */
+    fluidLife: stage('fluid_life', 'read', u32s),
     neighborList: stage('neighbor_list', 'read', u32s),
     neighborCount: stage('neighbor_count', 'read', u32s),
     cellCount: stage('cell_count', 'read', u32s),
@@ -90,6 +92,7 @@ export const diffuseSpawn = wgslModule({
         R.params,
         R.fluid,
         R.fluidLive,
+        R.fluidLife,
         R.neighborList,
         R.neighborCount,
         R.normals,

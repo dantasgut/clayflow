@@ -1,4 +1,5 @@
 import { MPMFluidSchema } from '../../elements/physics/bodies/schemas/MPMFluidSchema';
+import { particleLifePoolKey } from '../particles/ParticleLife';
 import { PBFSchema } from '../../elements/physics/bodies/schemas/PBFSchema';
 import { SPHSchema } from '../../elements/physics/bodies/schemas/SPHSchema';
 import { SurfaceCollider } from '../physics/colliders/SurfaceCollider';
@@ -1157,6 +1158,12 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             sources.set({ pipeline: id, resource: R.particles }, pool);
             sources.set({ pipeline: id, resource: R.live }, live);
             sources.set({ pipeline: reviveKernel(poolKey).id, resource: R.particlesWrite }, pool);
+            // A vida das partículas do pool (spec 047, T011): a retirada é a marca dela.
+            const life = this.resources.poolBufferSpec(particleLifePoolKey(poolKey));
+            if (life !== undefined) {
+                sources.set({ pipeline: id, resource: R.life }, life);
+                sources.set({ pipeline: reviveKernel(poolKey).id, resource: R.lifeWrite }, life);
+            }
         }
         // Pela identidade do buffer (uma fonte com região é um objeto novo a cada chamada) e a região dele.
         const key = [...sources.values()]

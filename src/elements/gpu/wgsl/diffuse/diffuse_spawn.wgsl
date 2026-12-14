@@ -5,13 +5,15 @@
 // determinísticos, no anel do sistema das secundárias: a viva substituída é contada); (4) a cabeça do anel avança pelo
 // total. Só o corpo de origem gera (spec 047, T009); a vizinhança é a de todo o fluido do pool.
 // Requer: structs DiffuseParams, DiffuseParticle, ParticleLife, ParticleRing; diffuse_common; pool_live; PARTICLE_ALIVE;
+// `fluid_life` (a vida do fluido);
 // recursos `diffuse_life`, `diffuse_rings`.
 
 const DIFFUSE_MAX_PER_PARTICLE: u32 = 16u;
 
+/** A partícula `i` do fluido está viva: a faixa do corpo e a marca da vida (a retirada não; spec 047, T011). */
 fn diffuse_alive(i: u32) -> bool {
     return i < diffuse_params.fluid_count && pool_live(fluid_live[i >> 5u], i)
-        && diffuse_fluid_pos(i).y > -1.0e6;
+        && (fluid_life[i * 4u + 3u] & PARTICLE_ALIVE) != 0u;
 }
 
 /** A partícula `i` do fluido gera secundárias: viva e do corpo de origem. */

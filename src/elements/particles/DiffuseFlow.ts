@@ -361,6 +361,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
             const gridKey = `${gridBase}|${capacity}`;
             const pool = this.resources.poolBufferSpec(schema.name);
             const live = this.resources.poolLiveBuffer(schema.name);
+            const fluidLife = this.resources.poolBufferSpec(particleLifeSchema(schema).name);
             if (
                 particles === undefined
                 || life === undefined
@@ -368,6 +369,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 || vertices === undefined
                 || pool === undefined
                 || live === undefined
+                || fluidLife === undefined
             )
                 continue;
             let st = this.states.get(id);
@@ -389,6 +391,7 @@ export class DiffuseFlow extends Flow<DiffuseSlots, 'idle'> {
                 [R.params, st.params.source()],
                 [R.fluid, pool],
                 [R.fluidLive, live],
+                [R.fluidLife, fluidLife],
                 [R.neighborList, st.search.neighborList],
                 [R.neighborCount, st.search.neighborCount],
                 [R.normals, st.normals],

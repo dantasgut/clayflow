@@ -80,9 +80,10 @@ pontos) integradas no `develop`.
       (`src/elements/gpu/NeighborSearchGrid.ts` sai do `DiffuseFlow`) — **depende da grade única de pontos da 046
       (fase B)**
       Fechada pela 046 (R5, T019/T020): a grade do solver é a de uma iteração antes do fim do quadro, e as secundárias leem as posições do fim; ficam com instância própria da mesma implementação (`SpatialHashGrid`). O `NeighborSearchGrid` já não é usado pelo `DiffuseFlow`
-- [ ] T011 [US1] A convenção de retirada dos fluidos (`FLUID_RETIRED_Y`) vira a marca de `ParticleLife`:
+- [x] T011 [US1] A convenção de retirada dos fluidos (`FLUID_RETIRED_Y`) vira a marca de `ParticleLife`:
       `src/elements/gpu/wgsl/fields/field_revive.wgsl`, `field_drops.wgsl`, `field_film_absorb.wgsl` e os demais
       leitores achados por busca de `FLUID_RETIRED_Y` nos programas do SPH, do PBF e do MPM
+      Feito: a retirada é a marca da vida — a colisão do SPH, do PBF e do MPM marca e desmarca; o campo dos fluidos lista as retiradas pela marca (`field_gather`) e a escreve na devolução (`field_revive`: a gota passada à película fica retirada, o pingo volta à vida); as secundárias geram só da partícula viva pela marca. A posição estacionada (`FLUID_RETIRED_Y`) fica como lugar da retirada: os programas do solver não ligam a vida (o limite de buffers, T004) e a retirada parada longe não entra na vizinhança. O contato entre partículas segue pela altura: ele percorre também os pools do XPBD e do FEM, que não têm vida. `wetting`, `particles`, `readiness` e o lago do `parametricSurfaces` passam (o lago com o mesmo estado; os pingos do `drip` mudam de 61 para 72 com o volume fechando)
 - [x] T012 [US1] A partícula morta não é desenhada: `src/elements/gpu/wgsl/point_sprite.wgsl`, `particle_sprite.wgsl`,
       `src/elements/gpu/wgsl/diffuse/diffuse_sprite.wgsl` e `src/presentation/flows/particle_cull.wgsl` leem a marca
       Feito: o descarte do desenho das partículas (`particle_cull.wgsl`) lê a vida de qualquer corpo que a tem (sistemas e fluidos) e não desenha a morta, nem com o descarte desligado. O sprite dos sistemas é o do `ParticleFlow`; o `point_sprite.wgsl` da nuvem de pontos deixou de desenhar partículas; o `diffuse_sprite.wgsl` passa à vida com a T009

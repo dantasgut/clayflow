@@ -11,7 +11,9 @@
 // normal do contato pelo array compacto), e o corpo a retira no fim do quadro (T066d).
 // A velocidade de cada partícula vai a `field_velocities` no mesmo índice (zero quando o registro não a tem): a água
 // passada à película espalha pelo impacto (`field_absorb_prepare_main`).
-// Requer: WORKGROUP_SIZE, NONE, field_gather, field_particles, field_live, pool_live, field_items (escrita),
+// A retirada é a marca da vida (`field_life`, `ParticleLife`: 4 palavras por partícula; spec 047, T011).
+// Requer: WORKGROUP_SIZE, NONE, field_gather, field_particles, field_live, field_life, PARTICLE_RETIRED, pool_live,
+// field_items (escrita),
 // field_contacts (escrita), field_velocities (escrita), field_drips, field_drops, FIELD_FILM_DRIPS.
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -21,10 +23,11 @@ fn field_gather_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     let slot = field_gather.first + i;
     let p = field_particles[slot * field_gather.strideVec4 + field_gather.posOffsetVec4].xyz;
     let alive = pool_live(field_live[slot >> 5u], slot);
-    let live = alive && all(abs(p) < vec3f(1e6));
+    let retired = alive && (field_life[slot * 4u + 3u] & PARTICLE_RETIRED) != 0u;
+    let live = alive && !retired && all(abs(p) < vec3f(1e6));
     field_items[field_gather.base + i] = vec4f(p, select(-1.0, f32(field_gather.body), live));
     let item = field_gather.base + i;
-    if (alive && p.y < -1e6) { atomicMax(&field_drips[field_retired_word(item % FIELD_FILM_DRIPS)], ~item); }
+    if (retired) { atomicMax(&field_drips[field_retired_word(item % FIELD_FILM_DRIPS)], ~item); }
     var contact = vec4f(0.0, 0.0, 0.0, 3.0e38);
     if (field_gather.contactOffsetVec4 != NONE) {
         contact = field_particles[slot * field_gather.strideVec4 + field_gather.contactOffsetVec4];

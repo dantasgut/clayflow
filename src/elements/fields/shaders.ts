@@ -34,6 +34,7 @@ import fieldFilmDepositSource from '../gpu/wgsl/fields/field_film_deposit.wgsl?r
 import fieldFilmStepSource from '../gpu/wgsl/fields/field_film_step.wgsl?raw';
 import fieldFilmSolidSource from '../gpu/wgsl/fields/field_film_solid.wgsl?raw';
 import fieldFilmDripSource from '../gpu/wgsl/fields/field_film_drip.wgsl?raw';
+import { PARTICLE_ALIVE, PARTICLE_RETIRED } from '../particles/shaders';
 import fieldReviveSource from '../gpu/wgsl/fields/field_revive.wgsl?raw';
 import fieldDropsSource from '../gpu/wgsl/fields/field_drops.wgsl?raw';
 import fieldFilmAbsorbSource from '../gpu/wgsl/fields/field_film_absorb.wgsl?raw';
@@ -166,6 +167,10 @@ export const fieldResources = Object.freeze({
     /** O pool de um corpo de água para o pingo da película (T066d): a partícula retirada volta a ele. */
     particlesWrite: priv('field_particles_rw', 'read_write', vec4fs),
     live: priv('field_live', 'read', u32s),
+    /** A vida das partículas do pool do corpo (`ParticleLife`, 4 palavras por partícula; spec 047, T011). */
+    life: priv('field_life', 'read', u32s),
+    /** A mesma, escrita na devolução: a gota passada à película fica retirada, o pingo volta à vida. */
+    lifeWrite: priv('field_life_rw', 'read_write', u32s),
     /**
      * As retiradas e os pingos do quadro (T066d, `field_film_drip.wgsl`): a junção lista as partículas retiradas, a
      * película pede os pingos e cada corpo devolve os seus ao pool.
@@ -301,6 +306,8 @@ export const fieldGather = wgslModule({
         R.gather,
         R.particles,
         R.live,
+        R.life,
+        PARTICLE_RETIRED.module,
         poolLive,
         R.itemsWrite,
         R.contactsWrite,
@@ -557,6 +564,9 @@ export const fieldRevive = wgslModule({
         fieldFilmUpdate,
         R.gather,
         R.particlesWrite,
+        R.lifeWrite,
+        PARTICLE_ALIVE.module,
+        PARTICLE_RETIRED.module,
         R.dripsRead,
         fieldDrops,
         fluidBounds,
