@@ -250,6 +250,7 @@
     "DiffuseFlow → FluidFieldFlow: pool:MPMFluidSchema",
     "DiffuseFlow → FluidFieldFlow: pool:PBFSchema",
     "DiffuseFlow → FluidFieldFlow: pool:SPHSchema",
+    "EmitterFlow → DiffuseFlow: pool:ParticleRing",
     "EnvironmentFlow → ForwardFlow: desc:EnvironmentMap.light",
     "FEMFlow[FEMSchema] → BodySleepFlow: pool:FEMSchema",
     "FEMFlow[FEMSchema] → ParticleContactFlow: pool:FEMSchema",
@@ -655,6 +656,7 @@
   ],
   "fixed": [
     "CameraFlow → FroxelFrameFlow: pool:CameraMatrices",
+    "EmitterFlow → DiffuseFlow: pool:ParticleRing",
     "FEMFlow[FEMSchema] → BodySleepFlow: pool:FEMSchema",
     "FEMFlow[FEMSchema] → ParticleContactFlow: pool:FEMSchema",
     "FEMFlow[FEMSchema] → RigidReactionFlow: pool:LCPSchema",

@@ -281,6 +281,9 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         expect(reaction).toContain('LCPFlow[LCPSchema] → CollisionIndexFlow: pool:LCPSchema');
         expect(diagnosis.fixed.filter((edge) => !reaction.includes(edge))).toEqual([
             'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
+            // Os anéis dos sistemas de partículas (spec 047, T009): o estágio das partículas de efeito escreve os dele
+            // antes das secundárias escreverem os delas.
+            'EmitterFlow → DiffuseFlow: pool:ParticleRing',
             // O sono dos corpos moles (spec 045, T047) e a energia dos fluidos (T044) leem os pools que os solvers e o
             // campo dos fluidos escrevem: vêm depois deles.
             'FEMFlow[FEMSchema] → BodySleepFlow: pool:FEMSchema',
