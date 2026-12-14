@@ -41,3 +41,31 @@ Achados:
 
 Referências regravadas, com a diferença explicada: `extensionPoints` (o resumo das partículas do emissor é o do pool
 novo) e o lago do `parametricSurfaces` (600 passos de água: os bits do código gerado da colisão do PBF).
+
+## 2026-12-14 — Fase B: atributos, evolução, fontes novas e colisão com efeito
+
+Feito (T018–T034):
+
+- **Atributos do autor** (`ParticleSystem({ attributes })`): nomes prontos ou nome → tipo, um pool por layout na arena
+  da GPU (sem ligação própria), no slot da partícula; o módulo `io` gerado dá a vista e a mudança.
+- **O ponto `particle_update`** (`UpdateFunction`): a partícula depois da gravidade e dos campos; devolve a velocidade,
+  os atributos e a morte. O passo passou a ser por sistema (o programa do layout e da função dele), com a lista de passes
+  montada por evento.
+- **A função `emit`** dá os atributos (`emitted_attributes`, sem mudar o `EmittedParticle`); os campos de força recebem
+  a carga (`FieldBody.charge`).
+- **A morte** por idade, por condição do autor e por sair da região do sistema; quem sai pode passar a outro sistema.
+- **Fontes novas**: caixa, malha (a tabela de áreas na GPU, nunca por quadro), subemissor (sobre um sistema), evento de
+  colisão (pedidos em duas metades, perdidos contados), rajada, e a torneira (a fonte que emite num fluido com reserva).
+- **A colisão com efeito**: o material do sistema combinado com o do corpo do sólido (quique acima do limiar, atrito de
+  Coulomb), morte no contato, eventos e grude (a presa segue o corpo).
+- **As secundárias**: a evolução de cada tipo no formato do `particle_update`, e a função do autor depois dela.
+
+Achados:
+
+- O contato das partículas de efeito nunca quicava: a varredura contínua as parava na superfície sem refletir a
+  velocidade. O contato passou a ser estar a menos do limiar da varredura (o resumo do emissor sobre o terreno do
+  `parametricSurfaces` foi regravado por isso).
+- O estágio das partículas de efeito passou a vir depois das secundárias e dos solvers dos fluidos (ele lê as
+  geometrias e escreve os fluidos): a partícula da torneira entra na vizinhança no primeiro passo do quadro seguinte.
+- A emissão de um fluido como origem (subemissor sobre o fluido, a gota que sai do domínio virando efeito) ficou na
+  C33.
