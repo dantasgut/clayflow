@@ -87,7 +87,13 @@ const MARK: Readonly<Record<PoolName, PipelineDescriptor>> = Object.freeze(
             name,
             compute(
                 `body_sleep_mark_${name}`,
-                sleepMark(POOLS[name], name, name === 'rigid'),
+                sleepMark(
+                    POOLS[name],
+                    name,
+                    name === 'rigid',
+                    // O MPM sólido: a marca do escoamento plástico do G2P (spec 045, T085).
+                    name === 'mpm' ? 'p.C_col0.w != 0.0' : 'false',
+                ),
                 name === 'rigid' ? 'body_sleep_mark_rigid_main' : 'body_sleep_mark_main',
             ),
         ]),

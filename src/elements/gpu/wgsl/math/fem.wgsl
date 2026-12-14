@@ -76,3 +76,28 @@ fn fem_delta_lambda(C: f32, w_sum: f32, alpha_tilde: f32, lambda: f32) -> f32 {
 fn grad_node0(g1: vec3f, g2: vec3f, g3: vec3f) -> vec3f {
     return -(g1 + g2 + g3);
 }
+
+// ── O elemento do solve (spec 045, T103): o gradiente e a energia, os mesmos no solve, na ruptura e na série ─────────
+
+/** O gradiente de deformação do tetraedro de nós `p` com as linhas `q` da inversa de repouso: F = Σ (pⱼ₊₁ − p₀) ⊗ qⱼ. */
+fn fem_deformation(p0: vec3f, p1: vec3f, p2: vec3f, p3: vec3f, q0: vec3f, q1: vec3f, q2: vec3f) -> mat3x3f {
+    let d1 = p1 - p0;
+    let d2 = p2 - p0;
+    let d3 = p3 - p0;
+    return mat3x3f(
+        d1 * q0.x + d2 * q1.x + d3 * q2.x,
+        d1 * q0.y + d2 * q1.y + d3 * q2.y,
+        d1 * q0.z + d2 * q1.z + d3 * q2.z,
+    );
+}
+
+/**
+ * A energia por volume de repouso do Neo-Hookeano estável que o solve minimiza (Macklin e Müller 2021):
+ * μ/2·(tr FᵀF − 3) + λ/2·((det F − 1 − μ/λ)² − (μ/λ)²) — zero no repouso (F = I).
+ */
+fn fem_energy_density(f: mat3x3f, mu: f32, lambda: f32) -> f32 {
+    let ic = dot(f[0], f[0]) + dot(f[1], f[1]) + dot(f[2], f[2]);
+    let shift = mu / lambda;
+    let ch = dot(f[0], cross(f[1], f[2])) - 1.0 - shift;
+    return 0.5 * mu * (ic - 3.0) + 0.5 * lambda * (ch * ch - shift * shift);
+}

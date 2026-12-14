@@ -30,14 +30,23 @@ fn fluid_boundary_add(b: ptr<function, ColliderBoundary>, hit: ColliderHit, h: f
 }
 
 /** A fronteira no ponto `p` para o núcleo de comprimento `h` e alcance `reach`. */
-fn fluid_boundary(p: vec3f, h: f32, reach: f32, bound_min: vec3f) -> ColliderBoundary {
+fn fluid_boundary(p: vec3f, h: f32, reach: f32, bound_min: vec3f, bound_max: vec3f) -> ColliderBoundary {
     var b = ColliderBoundary(vec4f(0.0), vec4f(0.0, 0.0, 0.0, 3.0e38));
-    fluid_boundary_add(&b, ColliderHit(p.y - bound_min.y, vec3f(0.0, 1.0, 0.0)), h, reach);
-    fluid_boundary_add(&b, ColliderHit(p.x - bound_min.x, vec3f(1.0, 0.0, 0.0)), h, reach);
-    fluid_boundary_add(&b, ColliderHit(p.z - bound_min.z, vec3f(0.0, 0.0, 1.0)), h, reach);
+    for (var k = 0u; k < FLUID_WALLS; k++) { fluid_boundary_add(&b, fluid_wall(k, p, bound_min, bound_max), h, reach); }
     var near = collision_near_begin(p, reach);
     while (collision_near_next(&near)) {
         fluid_boundary_add(&b, collider_set_contact(near.shape, p).hit, h, reach);
     }
     return b;
+}
+
+/**
+ * A superfície física do sólido mais próximo de `p` ao alcance `near` (o ancoramento da gota, T066d): a do collider, ou
+ * a padrão (entrada 0) quando a parede do domínio está mais perto. A mesma conta para o SPH e o PBF.
+ */
+fn fluid_boundary_surface(p: vec3f, near: f32, lo: vec3f, hi: vec3f) -> u32 {
+    if (collider_set_distance_within(p, near) < fluid_wall_distance(p, lo, hi)) {
+        return collider_set_surface(p, near);
+    }
+    return 0u;
 }

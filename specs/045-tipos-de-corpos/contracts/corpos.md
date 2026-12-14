@@ -35,24 +35,28 @@ atrito dinâmico). A regra (decisão do usuário, 2026-12-13, "Erro só se aplic
 ignorado sem erro; o que **se aplica** e o solver não lê é erro na criação, com o nome da propriedade e os solvers que a
 leem.
 
-| Propriedade                     | Rígido (LCP) | XPBD | FEM | MPM sólido | SPH | PBF | MPM fluido |
-| ------------------------------- | ------------ | ---- | --- | ---------- | --- | --- | ---------- |
-| densidade                       | lê           | lê   | lê  | lê         | lê  | lê  | lê         |
-| módulo de Young                 | —            | lê   | lê  | lê         | —   | —   | —          |
-| Poisson                         | —            | erro | lê  | lê         | —   | —   | —          |
-| atrito estático                 | lê           | lê   | lê  | erro       | erro| erro| erro       |
-| atrito dinâmico (`friction`)    | lê           | lê   | lê  | lê         | erro| erro| lê         |
-| restituição                     | lê           | lê   | lê  | erro       | lê  | lê  | erro       |
-| resistência ao rolamento        | lê           | —    | —   | —          | —   | —   | —          |
-| amortecimento linear            | lê           | lê   | lê  | erro       | erro| erro| erro       |
-| amortecimento angular           | lê           | —    | —   | —          | —   | —   | —          |
-| viscosidade                     | —            | —    | —   | —          | lê  | lê  | lê         |
-| tensão superficial, ângulo      | —            | —    | —   | —          | lê  | lê  | erro       |
-| escoamento, endurecimento       | —            | erro | erro| erro       | —   | —   | —          |
-| ruptura                         | erro         | erro | erro| erro       | —   | —   | —          |
-| ângulo de atrito, coesão        | —            | —    | —   | erro       | —   | —   | —          |
+| Propriedade                  | Rígido (LCP) | XPBD | FEM  | MPM sólido | SPH  | PBF  | MPM fluido |
+| ---------------------------- | ------------ | ---- | ---- | ---------- | ---- | ---- | ---------- |
+| densidade                    | lê           | lê   | lê   | lê         | lê   | lê   | lê         |
+| módulo de Young              | —            | lê   | lê   | lê         | —    | —    | —          |
+| Poisson                      | —            | lê   | lê   | lê         | —    | —    | —          |
+| atrito estático              | lê           | lê   | lê   | erro       | erro | erro | erro       |
+| atrito dinâmico (`friction`) | lê           | lê   | lê   | lê         | erro | erro | lê         |
+| restituição                  | lê           | lê   | lê   | erro       | lê   | lê   | erro       |
+| resistência ao rolamento     | lê           | —    | —    | —          | —    | —    | —          |
+| amortecimento linear         | lê           | lê   | lê   | erro       | erro | erro | erro       |
+| amortecimento angular        | lê           | —    | —    | —          | —    | —    | —          |
+| viscosidade                  | —            | —    | —    | —          | lê   | lê   | lê         |
+| tensão superficial, ângulo   | —            | —    | —    | —          | lê   | lê   | erro       |
+| escoamento, endurecimento    | —            | erro | lê   | lê         | —    | —    | —          |
+| ruptura                      | erro         | lê   | lê   | erro       | —    | —    | —          |
+| ângulo de atrito, coesão     | —            | —    | —    | lê         | —    | —    | —          |
+| limites da neve (θc, θs, ξ)  | —            | —    | —    | lê         | —    | —    | —          |
 
 "—": não se aplica ao tipo (o rígido é o ideal infinitamente rígido; o corpo de partículas não gira; o líquido não tem
 módulo de cisalhamento, escoamento nem ruptura; viscosidade, tensão superficial e ângulo de contato são só de líquido; o
-ângulo de atrito interno e a coesão, só de granular — o MPM sólido, até a fase G). A plasticidade, a ruptura e o granular passam a "lê" nas fases G e H.
+ângulo de atrito interno, a coesão e os limites da neve, só de granular). A plasticidade e o granular passaram a "lê"
+na fase G (2026-12-14): o MPM escolhe a lei pelo material (a neve pelos limites críticos, von Mises pelo escoamento,
+Drucker-Prager pelo ângulo de atrito; uma lei por material), o FEM lê o escoamento e o endurecimento (von Mises por
+elemento). A ruptura passa a "lê" na fase H.
 A viscosidade do PBF entrou com a T058 (o termo de Müller et al. 2003, o mesmo do SPH).

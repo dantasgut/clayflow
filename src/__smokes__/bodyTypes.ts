@@ -6,10 +6,10 @@
 //     simulam 2 s e são desenhados: o tecido cede no meio, a corda pende, a gelatina e a caixa pousam no chão, a areia e
 //     a água descem e a água se espalha, o elo da ponta do braço cai e balança; cada tipo aparece na imagem na cor dele;
 //     nenhum valor não finito.
-//   - solver-trocado (FR-002): o mesmo cubo elástico, com o mesmo material, no FEM, no XPBD (as arestas dos tetraedros)
+//   - solver-trocado (FR-002): o mesmo cubo elástico, com o mesmo material, no FEM, no XPBD (as arestas e os volumes dos tetraedros)
 //     e no MPM (o mesmo volume em pontos): assentado, o centro de massa a menos de 5 cm (25 % do lado) do do FEM; a
 //     mesma água no PBF, no SPH e no MPM: assentada, o centro de massa a menos de 25 % do que o volume dela dá na área
-//     útil do tanque (a folga junto aos sólidos é a de cada solver: nenhuma no PBF e no SPH, uma célula no MPM, C14).
+//     útil do tanque (a folga junto aos sólidos fixos é a de cada solver: nenhuma no PBF e no SPH, meia célula no MPM).
 //   - caminho-cru (FR-013): um fluido e um corpo rígido criados por esquema e dados caem.
 //   - longe: a cena de cada tipo a ~10^6 m da origem (múltiplo do bloco de 1024 m), motor contra motor: as posições
 //     depois de 1 s, menos o deslocamento, a menos de 1 mm das da origem.
@@ -27,6 +27,7 @@ import {
     PBFSchema,
     LCPSchema,
     RigidBody,
+    Rod,
     SoftBody,
     Transform,
 } from 'clayflow/web';
@@ -35,7 +36,6 @@ import {
     add,
     cubeMesh,
     stage,
-    tetraEdges,
     TYPE_COLORS,
     typeScene,
     type TypeName,
@@ -261,7 +261,6 @@ async function settled(
 async function caseSolverSwap(): Promise<void> {
     // O cubo elástico de 20 cm, solto de 10 cm.
     const jelly = cubeMesh(4, 0.05, [-0.1, 0.1, -0.1]);
-    const edges = tetraEdges(jelly.tetrahedra);
     const elastic: Record<string, number> = {};
     for (const solver of ['FEM', 'XPBD', 'MPM'] as const) {
         const r = await settled((app, physics) => {
@@ -269,29 +268,21 @@ async function caseSolverSwap(): Promise<void> {
             // do XPBD, o módulo do domínio no MPM) e não seria o mesmo corpo.
             const material = new MechanicalMaterial({ density: 1000, youngModulus: 1e5 });
             app.world.insert(material);
-            const nodeMass = (1000 * 0.2 ** 3) / (jelly.position.length / 3);
+            // No FEM e no XPBD os mesmos tetraedros (no XPBD, as arestas deles e um volume por tetraedro).
             const body =
-                solver === 'FEM'
+                solver === 'FEM' || solver === 'XPBD'
                     ? new SoftBody({ solver, ...jelly, material })
-                    : solver === 'XPBD'
-                      ? new SoftBody({
-                            solver,
-                            position: jelly.position,
-                            mass: nodeMass,
-                            edges,
-                            material,
-                        })
-                      : // No MPM, o mesmo volume em pontos materiais no espaçamento do domínio.
-                        new SoftBody({
-                            solver,
-                            position: fillPositions({
-                                shape: {
-                                    box: { center: [0, 0.2, 0], halfExtents: [0.1, 0.1, 0.1] },
-                                },
-                                physics,
-                            }),
-                            material,
-                        });
+                    : // No MPM, o mesmo volume em pontos materiais no espaçamento do domínio.
+                      new SoftBody({
+                          solver,
+                          position: fillPositions({
+                              shape: {
+                                  box: { center: [0, 0.2, 0], halfExtents: [0.1, 0.1, 0.1] },
+                              },
+                              physics,
+                          }),
+                          material,
+                      });
             app.world.insert(body);
             return body;
         });
@@ -326,10 +317,10 @@ async function caseSolverSwap(): Promise<void> {
             return body;
         });
         // O que o volume dá em cada solver: no PBF e no SPH o volume de cada partícula vai até o sólido (o centro dela fica a
-        // meio espaçamento dele), e a água ocupa o tanque inteiro; no MPM a grade a mantém a uma célula dos sólidos fixos
-        // (a faixa, C14), no chão e em cada parede. O centro de massa esperado: a folga mais metade da altura que o volume
+        // meio espaçamento dele), e a água ocupa o tanque inteiro; no MPM a grade guarda o material a meia célula (um
+        // espaçamento) dos sólidos fixos, no chão e em cada parede: a faixa e o nó parado dentro do sólido. O centro de massa esperado: a folga mais metade da altura que o volume
         // das partículas dá na área útil.
-        const gap = solver === 'MPM' ? 2 * SWAP_SPACING : 0;
+        const gap = solver === 'MPM' ? SWAP_SPACING : 0;
         const area = (TANK_INNER - 2 * gap) ** 2;
         const expected = gap + (r.count * SWAP_SPACING ** 3) / area / 2;
         liquid[solver] = { com: r.com, expected };
@@ -359,6 +350,47 @@ async function caseSolverSwap(): Promise<void> {
             Math.abs(v.com / v.expected - 1) <= 0.25,
             `solver-trocado: a água no ${solver} a ${(v.com * 100).toFixed(1)} cm, o volume dá ${(v.expected * 100).toFixed(1)} cm (limite 25 %)`,
         );
+}
+
+async function caseFracture(): Promise<void> {
+    // A ruptura pelo vocabulário do tipo (spec 045, T097): a corda e a gelatina de material que rompe (a tensão de
+    // ruptura abaixo do peso delas), penduradas pelo topo, partem em pedaços que seguem caindo — só pelas opções do
+    // tipo (`Rod`, `SoftBody` com tetraedros) e do material.
+    const { app, close } = await open();
+    stage(app, [0, 0, 0]);
+    const brittle = new MechanicalMaterial({
+        density: 1000,
+        youngModulus: 1e5,
+        poissonRatio: 0.3,
+        fractureStress: 1.5e3,
+    });
+    app.world.insert(brittle);
+    const corda = new Rod({
+        position: Array.from({ length: 13 }, (_, i) => [-0.5, 2.0 - i * 0.02, 0]).flat(),
+        radius: 0.01,
+        material: brittle,
+        pinned: [0],
+    });
+    const mesh = cubeMesh(2, 0.04, [0.5, 1.92, 0]);
+    // A gelatina presa pelos nós de cima (massa zero).
+    const top = Math.max(...mesh.position.filter((_, i) => i % 3 === 1));
+    const mass = mesh.position
+        .filter((_, i) => i % 3 === 1)
+        .map((y) => (y >= top - 1e-6 ? 0 : (1000 * 0.08 ** 3) / 18));
+    const gelatina = new SoftBody({ ...mesh, mass, material: brittle });
+    app.world.insert(corda);
+    app.world.insert(gelatina);
+    await app.whenReady({ timeoutMs: 120_000 });
+    await steps(app, 60);
+    for (const [name, body] of [
+        ['corda', corda],
+        ['gelatina', gelatina],
+    ] as const) {
+        const pieces = new Set(SoftBody.piecesOf(await app.resources.read(body))).size;
+        log(`ruptura: a ${name} em ${pieces} pedaços`);
+        check(pieces >= 2, `ruptura: a ${name} não partiu (${pieces} pedaços)`);
+    }
+    close();
 }
 
 async function caseRawPath(): Promise<void> {
@@ -431,6 +463,7 @@ async function main(): Promise<void> {
         'solver-trocado': caseSolverSwap,
         'caminho-cru': caseRawPath,
         longe: caseFar,
+        ruptura: caseFracture,
     };
     for (const [name, run] of Object.entries(cases)) {
         if (only !== null && only !== name) continue;

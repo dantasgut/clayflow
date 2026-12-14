@@ -29,6 +29,8 @@ fn rb_joint_solve(k: u32, inv_dt: f32, dt_sub: f32) {
     let a = j.bodyA;
     let b = j.bodyB;
     if (a >= rb_params.body_count || b >= rb_params.body_count || a == b) { return; }
+    // A junta quebrada (spec 045, T092) não segura mais.
+    if (j.broken != 0u) { return; }
     let wa = bodies[a].pos.w;
     let wb = bodies[b].pos.w;
     if (wa + wb == 0.0) { return; }
@@ -64,6 +66,7 @@ fn rb_joint_solve(k: u32, inv_dt: f32, dt_sub: f32) {
         }
         rb_apply_impulse(b, rb, p);
         rb_apply_impulse(a, ra, -p);
+        if (rb_joint_load(k, j, length(p), 0.0, dt_sub)) { return; }
     }
     if (j.kind == RB_JOINT_BALL) { return; }
     // A rotação relativa: a velocidade angular relativa e o desalinhamento (um vetor de rotação pequeno, no mundo).
@@ -97,6 +100,28 @@ fn rb_joint_solve(k: u32, inv_dt: f32, dt_sub: f32) {
     }
     rb_apply_angular(b, l);
     rb_apply_angular(a, -l);
+    _ = rb_joint_load(k, j, 0.0, length(l), dt_sub);
+}
+
+/**
+ * A carga da junta `k` no subpasso (spec 045, T092): soma os impulsos das passadas do subpasso (zerados no primeiro) e
+ * quebra a junta quando a força (o impulso linear sobre o subpasso) ou o torque passam dos limites dela. Devolve se
+ * quebrou.
+ */
+fn rb_joint_load(k: u32, j: JointConstraint, linear: f32, angular: f32, dt_sub: f32) -> bool {
+    if (!(j.breaking.x > 0.0) && !(j.breaking.y > 0.0)) { return false; }
+    // O subpasso, único entre quadros (o quadro, o passo e o subpasso), como inteiro exato em f32 (abaixo de 2²⁴; um
+    // bitcast daria subnormais, que a GPU zera).
+    let marker = f32(((time.frame * 64u + rb_params.step) * 64u + rb_params.substep) & 0xFFFFFFu);
+    var load = rb_joints_pool[k].load;
+    if (load.z != marker) { load = vec4f(0.0, 0.0, marker, 0.0); }
+    load.x += linear;
+    load.y += angular;
+    rb_joints_pool[k].load = load;
+    let over = (j.breaking.x > 0.0 && load.x > j.breaking.x * dt_sub)
+        || (j.breaking.y > 0.0 && load.y > j.breaking.y * dt_sub);
+    if (over) { rb_joints_pool[k].broken = 1u; }
+    return over;
 }
 
 // As juntas da cor da região (`rb_params.color`), uma invocação por junta: nenhuma outra da cor toca os corpos dela.

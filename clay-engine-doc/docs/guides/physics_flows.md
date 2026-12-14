@@ -9,23 +9,36 @@ A Clay Engine roda **toda a física na GPU** via compute shaders. Não há fallb
 
 ## Criando bodies — vocabulário de domínio (recomendado)
 
-Há **três** classes de body — `RigidBody`, `SoftBody` e `FluidBody`. A forma recomendada de criá-los é o
-**construtor de domínio**: você fala em massa, atrito, forma e algoritmo — o motor deriva o layout do struct
-GPU (`pos.w`, `mat_props`, `body_shape`, `I_inv`) internamente, anexa o colisor coerente, e o **Flow do algoritmo
-entra em cena sozinho** ao inserir o body. Mesmo padrão de `StandardMaterial`/`BoxGeometry`.
+O autor cria o corpo pelo **tipo** (spec 045): `RigidBody`, `ArticulatedBody`, `Cloth`, `Rod`, `SoftBody`,
+`GranularBody` e `FluidBody`. Ele diz o que o corpo é e de que material é feito; o motor escolhe o solver, deriva o
+layout do registro da GPU (`pos.w`, `mat_props`, `body_shape`, `I_inv`), anexa o colisor coerente, e o **Flow do
+solver entra em cena sozinho** ao inserir o corpo. Mesmo padrão de `StandardMaterial`/`BoxGeometry`. A tabela dos
+tipos, dos solvers e das propriedades está em [Tipos de corpos, solvers e material](#tipos-de-corpos-solvers-e-material-spec-045).
 
 ```typescript
-import { RigidBody, SoftBody, FluidBody } from 'webgpu-engine';
+import { Cloth, FluidBody, GranularBody, MechanicalMaterial, RigidBody, Rod, SoftBody } from 'webgpu-engine';
 
-// Corpo rígido dinâmico (LCP) — colisor + Transform anexados automaticamente
-const ball = new RigidBody({ shape: 'sphere', radius: 0.4, mass: 1, friction: 0.3, restitution: 0.45 });
+const borracha = new MechanicalMaterial(MechanicalMaterial.RUBBER);
+const areia = new MechanicalMaterial(MechanicalMaterial.SAND);
+app.world.insert(borracha); // o material entra na cena antes dos corpos que o usam
+app.world.insert(areia);
 
-// Soft body (XPBD): um corpo com N partículas em arrays (x, y, z por partícula); pos.w recebe invMass de mass
-const rope = new SoftBody({ algorithm: 'XPBD', position: [0, 2, 0, 0, 1.8, 0], mass: [0, 1] });
-
-// Fluido (SPH/PBF/MPM): um corpo com N partículas
-const water = new FluidBody({ algorithm: 'SPH', position: blockOfPositions });
+// Corpo rígido (LCP): a massa pela densidade e o volume da forma; colisor e Transform anexados
+const bola = new RigidBody({ shape: 'sphere', radius: 0.4, material: borracha, position: [0, 2, 0] });
+// Tecido (XPBD): a malha, a espessura e o material; dois cantos presos
+const pano = new Cloth({ position: vertices, triangles, thickness: 0.001, material: borracha, pinned: [0, 31] });
+// Haste (XPBD, haste de Cosserat): a linha de pontos e o raio
+const cabo = new Rod({ position: pontos, radius: 0.005, material: borracha, pinned: [0, 1] });
+// Volume elástico: com tetraedros, FEM; `solver: 'XPBD'` troca o solver
+const gelatina = new SoftBody({ position: nos, tetrahedra, material: borracha });
+// Areia (MPM): o volume preenchido no espaçamento do domínio
+const monte = new GranularBody({ fill: { shape: { box: { center: [0, 0.2, 0], halfExtents: [0.1, 0.2, 0.1] } } }, material: areia });
+// Líquido: PBF por padrão; `solver: 'SPH'` ou `'MPM'` troca
+const agua = new FluidBody({ fill: { shape: { sphere: { center: [0, 1, 0], radius: 0.2 } } } });
 ```
+
+As opções de antes continuam valendo: `algorithm` é sinônimo de `solver` (os dois juntos têm de ser iguais), e a
+massa, o atrito e a restituição dados à mão no corpo rígido valem sem material.
 
 **Corpos de partículas são contêineres** (spec 008): `FluidBody` e `SoftBody` são **um** Resource com N partículas
 numa faixa contígua do pool do algoritmo (a ordem das partículas é a dos arrays); `mass` e `velocity` vêm por partícula
@@ -45,7 +58,10 @@ metro e reflexão com Fresnel — sem mudar a simulação. Para trocar a aparên
 O PBF calcula os substeps pelo passo estável da física (`ParticlePhysics.pbfStableDt`: a calibração de 5 cm a 60 Hz
 escalada por (h / 0,1)²): 1 substep a 5 cm, 4 a 2,5 cm.
 
-**Coesão, adesão e viscosidade (spec 030).** A física do líquido é declarada no `ParticlePhysics` (um por cena):
+**Coesão, adesão e viscosidade (spec 030).** Desde a spec 045 a viscosidade, a tensão superficial e o ângulo de
+contato são do material de cada corpo (`MechanicalMaterial`), e dois líquidos diferentes convivem no mesmo solver. Os
+campos abaixo, no `ParticlePhysics` (um por cena), valem para o material padrão da cena — o dos corpos que não
+declaram material —, e as cenas de antes não mudam de valor:
 
 | Campo       | Padrão | Efeito                                                                                                                            |
 | ----------- | ------ | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -87,17 +103,201 @@ const drop = new FluidBody({ schema: MPMFluidSchema, count: 1, data: { pos: [0, 
 Os nomes de campo de cada schema (`pos`, `vel`, `F_col0…`) estão na definição do schema — veja a
 [API Reference](/docs/api/README.md) e `src/elements/physics/bodies/schemas/`.
 
+## Tipos de corpos, solvers e material (spec 045)
+
+### Os tipos e o solver de cada um
+
+| Tipo              | O que é                                                                     | Solver padrão                                                                 | Outros       |
+| ----------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------ |
+| `RigidBody`       | corpo rígido: toda forma da colisão (046), composta ou não                  | LCP                                                                           | —            |
+| `ArticulatedBody` | elos rígidos e juntas declarados como um corpo (braço, boneco, corrente)     | LCP                                                                           | —            |
+| `Cloth`           | tecido e casca: malha de triângulos com espessura                           | XPBD (arestas e flexão)                                                       | —            |
+| `Rod`             | haste e corda: linha de pontos com raio                                     | XPBD (haste de Cosserat, solver direto)                                       | —            |
+| `SoftBody`        | volume deformável                                                           | pelo que o corpo declara: tetraedros, FEM; arestas, dobradiças ou haste, XPBD; só pontos, MPM | XPBD, MPM    |
+| `GranularBody`    | areia e neve                                                                | MPM sólido, com a lei do material                                             | —            |
+| `FluidBody`       | líquido                                                                     | PBF (`DEFAULT_FLUID_SOLVER`)                                                  | SPH, MPM     |
+
+- O `SoftBody` com tetraedros e `solver: 'XPBD'` vira arestas e volumes por tetraedro; no MPM o volume é dado em
+  pontos (tetraedros no MPM são erro). O gás é da spec 047.
+- O PBF ficou o padrão do líquido pela medida da T066: o PBF e o SPH passam nos mesmos casos de referência, nenhum com
+  erro menor de forma clara, e no empate fica o PBF.
+- `GranularBody` sem ângulo de atrito nem limites da neve no material é um sólido elástico do MPM.
+- O caminho cru (`{ schema, data }`) continua, para todo tipo de partícula e para o rígido.
+
+### O material mecânico
+
+`MechanicalMaterial` é um Resource em pool: as propriedades em unidades físicas (SI; ângulos em graus), conferidas na
+criação — valor fora do domínio físico (Poisson ≥ 0,5, densidade ≤ 0, atrito negativo…) é erro. O corpo aponta para um
+material (`material` nas opções); um material serve a quantos corpos se queira, de qualquer solver. O material tem de
+estar na cena antes do corpo. Dois corpos de materiais diferentes convivem no mesmo solver: cada partícula leva o
+registro do corpo dela (`block.w`), e os programas leem o material por ele.
+
+| Propriedade                                         | Unidade | Padrão                      |
+| --------------------------------------------------- | ------- | --------------------------- |
+| `density`                                           | kg/m³   | 1000                        |
+| `youngModulus`                                      | Pa      | 5e4                         |
+| `poissonRatio`                                      | —       | 0,3                         |
+| `friction` (ou `staticFriction`, `dynamicFriction`) | —       | 0,5                         |
+| `restitution`                                       | —       | 0,2                         |
+| `rollingResistance`                                 | m       | 0                           |
+| `linearDamping`, `angularDamping`                   | 1/s     | 0,05                        |
+| `viscosity`                                         | Pa·s    | 0,01                        |
+| `surfaceTension`                                    | N/m     | 0 (desligada)               |
+| `contactAngle`                                      | graus   | 90                          |
+| `yieldStress`, `hardening`                          | Pa      | não escoa; 0                |
+| `fractureStress`                                    | Pa      | não rompe                   |
+| `frictionAngle`, `cohesion`                         | graus, Pa | 0; 0                      |
+| `criticalCompression`, `criticalStretch`, `hardeningExponent` | — | sem neve; ξ = 10       |
+| `frictionCombine`, `restitutionCombine`             | regra   | `'geometric'`, `'max'`      |
+
+**O material padrão** (`MechanicalMaterial.defaults`): a densidade da água, E = 50 kPa, ν = 0,3, atrito 0,5,
+restituição 0,2, amortecimento de 0,05/s, viscosidade 0,01 Pa·s, sem tensão superficial, sem escoamento nem ruptura. Na
+cena, ele é um Resource (`defaultMaterialByEvent`), no slot 0 do pool dos materiais; as propriedades de material do
+`ParticlePhysics` (densidade, viscosidade, restituição, Young, Poisson, coesão e adesão) valem para ele, por
+compatibilidade. `MechanicalMaterial.of(world)` devolve o da cena.
+
+**Os prontos** (opções para `new MechanicalMaterial(...)`):
+
+| Pronto     | Valores                                                                                                  |
+| ---------- | -------------------------------------------------------------------------------------------------------- |
+| `WATER`    | 998 kg/m³, 1,0 mPa·s, 0,072 N/m, restituição 0                                                           |
+| `OIL`      | 920 kg/m³, 60 mPa·s, 0,032 N/m, restituição 0                                                            |
+| `RUBBER`   | 1100 kg/m³, E = 5 MPa, ν = 0,48, atrito 0,9, restituição 0,8                                             |
+| `STEEL`    | 7850 kg/m³, E = 200 GPa, ν = 0,3, atrito 0,6, restituição 0,6, escoamento a 250 MPa                      |
+| `WOOD`     | 500 kg/m³, E = 10 GPa, ν = 0,35, atrito 0,5, restituição 0,4                                             |
+| `SAND`     | 2200 kg/m³, E = 354 kPa, ν = 0,3, atrito 0,6, ângulo de atrito interno de 35°, sem coesão (Klár et al. 2016) |
+| `SNOW`     | 400 kg/m³, E = 140 kPa, ν = 0,2, atrito 0,3, θc = 2,5 %, θs = 0,75 %, ξ = 10 (Stomakhin et al. 2013)     |
+
+A rigidez da areia é a do grão solto da simulação: a da areia compactada (dezenas de MPa) pede passos cem vezes
+menores.
+
+**No contato**, o atrito e a restituição do par saem dos dois materiais pela regra de combinação (`material_combine`):
+a média geométrica no atrito e o maior na restituição, por padrão; com regras diferentes nos dois lados, vale a de maior
+código. Vale no solver rígido e no contato das partículas com os sólidos.
+
+### Quem lê o quê
+
+A tabela de suporte (`src/elements/physics/material/support.ts`, conferida contra o código dos solvers). Conta só o
+que o autor declarou no material; `friction` conta como o atrito dinâmico. O que **não se aplica** ao tipo é ignorado
+sem erro; o que **se aplica** e o solver do corpo não lê é **erro na criação**, com o nome da propriedade e os solvers
+que a leem.
+
+| Propriedade                  | Rígido (LCP) | XPBD | FEM  | MPM sólido | SPH  | PBF  | MPM fluido |
+| ---------------------------- | ------------ | ---- | ---- | ---------- | ---- | ---- | ---------- |
+| densidade                    | lê           | lê   | lê   | lê         | lê   | lê   | lê         |
+| módulo de Young              | —            | lê   | lê   | lê         | —    | —    | —          |
+| Poisson                      | —            | lê   | lê   | lê         | —    | —    | —          |
+| atrito estático              | lê           | lê   | lê   | erro       | erro | erro | erro       |
+| atrito dinâmico (`friction`) | lê           | lê   | lê   | lê         | erro | erro | lê         |
+| restituição                  | lê           | lê   | lê   | erro       | lê   | lê   | erro       |
+| resistência ao rolamento     | lê           | —    | —    | —          | —    | —    | —          |
+| amortecimento linear         | lê           | lê   | lê   | erro       | erro | erro | erro       |
+| amortecimento angular        | lê           | —    | —    | —          | —    | —    | —          |
+| viscosidade                  | —            | —    | —    | —          | lê   | lê   | lê         |
+| tensão superficial, ângulo   | —            | —    | —    | —          | lê   | lê   | erro       |
+| escoamento, endurecimento    | —            | erro | lê   | lê         | —    | —    | —          |
+| ruptura                      | erro         | lê   | lê   | erro       | —    | —    | —          |
+| ângulo de atrito, coesão     | —            | —    | —    | lê         | —    | —    | —          |
+| limites da neve (θc, θs, ξ)  | —            | —    | —    | lê         | —    | —    | —          |
+
+"—": não se aplica ao tipo. O rígido é o ideal infinitamente rígido; o corpo de partículas não gira; o líquido não tem
+módulo de cisalhamento, escoamento nem ruptura; a viscosidade, a tensão superficial e o ângulo de contato são só de
+líquido; o ângulo de atrito interno, a coesão e os limites da neve, só de granular.
+
+- **MPM sólido**: a lei vem do material, uma por material — a neve pelos limites críticos, von Mises pelo escoamento,
+  Drucker-Prager pelo ângulo de atrito; sem nenhum, Neo-Hookean elástico. Ver [Pipeline MPM](./pipeline_mpm.md).
+- **FEM**: von Mises por elemento, com o escoamento e o endurecimento; a ruptura do elemento.
+- **XPBD**: a ruptura das ligações (aresta, segmento da haste; a dobradiça e o volume caem com um par de nós deles).
+- **Rígido**: a ruptura é da junta (`breakForce`, `breakTorque` na `JointConstraint`), não do material.
+
+### As fases comuns
+
+Cada solver é um estágio próprio; o que é igual entre eles é um programa só, ligado por slot. O inventário de
+fechamento está em `specs/045-tipos-de-corpos/inventario.md`.
+
+| Fase                                   | Onde                                                                 | Quem usa                       |
+| -------------------------------------- | -------------------------------------------------------------------- | ------------------------------ |
+| mudança para a âncora (spec 044)       | `particle_rebase.wgsl`, `ParticleRebase`                             | SPH, PBF, MPM, XPBD, FEM       |
+| predição, colisão, velocidade          | `position_predict`, `position_collide`, `position_velocity` (`shaders/positionStep.ts`, `PositionStep`) | XPBD, FEM |
+| autocontato                            | `soft_self_contact.wgsl`, `SoftSelfContact`                          | XPBD, FEM                      |
+| coloração das restrições na GPU        | `constraint_color.wgsl`, `ConstraintColoring`                        | XPBD (arestas, dobradiças, volumes), FEM (tetraedros) |
+| ruptura das ligações                   | `bond_break.wgsl`                                                    | XPBD, FEM                      |
+| pedaços (componente conexo)            | `body_pieces.wgsl` com `component_label.wgsl`, `BodyPieces`          | XPBD, FEM; a rotulagem também nas ilhas do LCP |
+| retorno ao escoamento (von Mises)      | `mpm_plastic_return` (`mpm_material.wgsl`)                           | MPM, FEM                       |
+| o material do corpo                    | `body_material.wgsl`, `body_record.wgsl`, `MaterialTable`            | todos os de partículas         |
+| combinação no contato                  | `material_combine.wgsl`                                              | LCP, contato com sólidos       |
+| sono                                   | `BodySleepFlow` (`body_sleep*.wgsl`), a porta `body_sleeping`        | todos, fora os fluidos         |
+| energia                                | `SoftEnergyFlow` (uma fonte por solver), `EnergyFlow` (rígido)       | todos                          |
+| limite de passos por quadro            | `Time.stepLimit`                                                     | todos                          |
+
+O amortecimento é um só, do material, por segundo, em todo solver. Os solvers de partículas avançam juntos, subpasso a
+subpasso, com o contato entre eles no começo de cada rodada.
+
+### O ciclo de vida
+
+Todo tipo tem as mesmas operações:
+
+- **Criar**: `world.insert(corpo)`; o Flow do solver entra na cena com o primeiro corpo do tipo. O material, antes.
+- **Ler o estado**: `app.resources.read(corpo, 'body')` (o dado por campo; nos corpos que partem, o registro de cada
+  partícula, e `SoftBody.piecesOf` o pedaço) e `app.resources.read(corpo, 'energy')` (a série).
+- **Dormir e acordar**: o corpo parado — abaixo de 5 cm/s (e de 0,25 rad/s no rígido) — por 0,5 s dorme e deixa de
+  rodar as fases do solver. Acorda pela força (um campo que entra, sai ou muda), pela edição do material, pelo contato
+  (um sólido que se move o toca, no XPBD e no FEM; a grade em volta se move, no MPM) e pelo autor: `wake()` e
+  `sleep()`. O grão que ainda cede mantém o monte acordado. O rígido é decidido pela ilha do solver a cada passo; o
+  conjunto articulado dorme e acorda inteiro. O fluido não dorme (C29).
+- **Cinemático**: `motion: 'kinematic'` e `moveTo(posição, rotação)`, a pose em que o corpo chega no fim do quadro; o
+  solver tira dela a velocidade do passo, e o corpo empurra os outros sem ser empurrado. Vale no rígido, no XPBD e no
+  FEM; no fluido e no MPM é erro na criação.
+- **Estático**: `motion: 'static'`: não se move e não entra nas fases que movem; os outros o sentem. Massa zero continua
+  valendo como fixo.
+- **Partir**: o corpo de material com `fractureStress` reserva `maxPieces` registros (padrão 8); os pedaços colidem
+  entre si e dormem cada um por si; passar do teto avisa uma vez.
+- **Remover**: `world.remove(corpo)` libera o registro e a faixa de partículas; os outros corpos não saltam, e o corpo
+  novo reaproveita o registro.
+
+### Limiares publicados
+
+Medidos no piso do projeto (Apple M4), pelos smokes do caminho de autoria. Tempo como fração do quadro de 60 Hz.
+
+| Tipo, caso                                       | Referência                                            | Limiar                    | Medido                          |
+| ------------------------------------------------ | ----------------------------------------------------- | ------------------------- | ------------------------------- |
+| pêndulo (XPBD), 10 s                             | período exato                                         | 0,1 %                     | 0,008 %                         |
+| quique, esfera rígida e partícula                | e²·h com o amortecimento do material (`bounce.ts`)    | ±5 %                      | borracha 61,1 e 62,9 cm contra 62,3 |
+| quique, cubo mole (XPBD)                         | idem                                                  | ±10 %                     | borracha 62,8 cm; aço 24,5 contra 24,4 |
+| pilha de 10 caixas, 60 s (SC-003)                | energia que não sobe                                  | 0,1 %                     | 0,0154 %; a de baixo entra 0,17 mm |
+| haste engastada (`Rod`)                          | viga em balanço de Euler–Bernoulli, L − l/2           | 5 %                       | 0,960                           |
+| quadro em L (`Rod`, com torção)                  | referência com a torção do braço                      | 10 %                      | 0,960; a torção 55 % da flecha  |
+| energia elástica da haste                        | w² L⁵/(40 E I)                                        | 10 %                      | 0,925                           |
+| chapa de plástico (`Cloth`)                      | viga com a rigidez de placa                           | publicada, até 12× (C26)  | 9,05×                           |
+| algodão preso pelos cantos                       | não estica além do limite                             | 6 %                       | 4,1 a 5,1 %                     |
+| cubo elástico, mesmo material                    | o FEM                                                 | 5 cm do centro do FEM     | FEM 14,8, XPBD 14,9, MPM 17,2 cm |
+| monte de areia (`GranularBody`)                  | talude de Coulomb (`reference/reposeAngle.ts`)        | ±4°                       | 21,6°, 31,3°, 37,3° para φ de 20°, 30°, 40° |
+| neve solta                                       | gêmeo elástico                                        | ≥ 3 % mais baixa, ln Jp < 0 | ln Jp −0,08; 1,1 cm mais baixa |
+| bloco de von Mises solto (MPM, FEM)              | gêmeo elástico                                        | ≥ 5 % mais baixo, parado  | MPM 12,9 contra 15,0 cm; FEM 14,0 contra 15,5 cm |
+| passo do MPM com plasticidade, 10 s              | energia com a dissipada                               | não sobe além de 2 % da queda | 0,03 %; a neve endureceu 7,1× (teto 20×) |
+| barra que rompe (XPBD, FEM, haste)               | energia com a dissipada                               | 1 % da inicial; 2 a 8 pedaços | parte perto do topo           |
+| junta que quebra (rígido)                        | a forte segura, a fraca quebra                        | 5 cm                      | —                               |
+| boneco articulado                                | juntas fechadas, energia que não sobe                 | 3 cm; 1 %                 | 1,8 cm                          |
+| cena a 10⁶ m                                     | a mesma cena na origem                                | 1 mm                      | 0,000 mm                        |
+| custo: flexão, volumes (1296 tetraedros), haste de 64 pontos | fração do quadro                          | publicado                 | abaixo do ruído; 1,8 %; 0,3 %   |
+| custo: refazer os pedaços                        | fração do quadro                                      | não passa do quadro       | barra 0,3 %; placa em 64 pedaços 8,9 % no pior quadro |
+| custo: sono                                      | o mesmo solver acordado                               | —                             | XPBD 55 a 80 % menos dormindo |
+
 ## Mapa Body → Schema → Flow
 
 | Body class   | Schema (pool key)    | Flow registrado | Algoritmo                        |
 |--------------|----------------------|-----------------|----------------------------------|
-| `RigidBody`  | `LCPSchema`          | `LCPFlow`       | LCP solver + position projection |
-| `SoftBody`   | `XPBDSoftSchema`     | `XPBDFlow`      | Position-Based Dynamics (XPBD)   |
-| `SoftBody`   | `FEMSchema`          | `FEMFlow`       | FEM tetraedral Neo-Hookeano      |
-| `SoftBody`   | `MPMSoftSchema`      | `MPMFlow`       | Material Point Method (soft)     |
+| `RigidBody`  | `LCPSchema`          | `LCPFlow`       | LCP por cores, subpassos, ilhas  |
+| `ArticulatedBody` | (os elos: `LCPSchema`; as juntas: `JointConstraint`) | `LCPFlow` | elos rígidos e juntas como um corpo |
+| `Cloth`      | `XPBDSoftSchema`     | `XPBDFlow`      | XPBD: arestas e flexão           |
+| `Rod`        | `XPBDSoftSchema`     | `XPBDFlow`      | XPBD: haste de Cosserat, solver direto |
+| `SoftBody`   | `XPBDSoftSchema`     | `XPBDFlow`      | Position-Based Dynamics (XPBD): arestas, dobradiças, volumes, haste |
+| `SoftBody`   | `FEMSchema`          | `FEMFlow`       | FEM tetraedral Neo-Hookeano, von Mises, ruptura |
+| `SoftBody`   | `MPMSoftSchema`      | `MPMFlow`       | Material Point Method (sólido: elástico, von Mises, neve, Drucker-Prager) |
+| `GranularBody` | `MPMSoftSchema`    | `MPMFlow`       | MPM sólido com a lei do material (areia, neve) |
 | `FluidBody`  | `SPHSchema`          | `SPHFlow`       | WCSPH                            |
 | `FluidBody`  | `PBFSchema`          | `PBFFlow`       | Position-Based Fluids            |
-| `FluidBody`  | `MPMFluidSchema`     | `MPMFlow`       | Material Point Method (snow)     |
+| `FluidBody`  | `MPMFluidSchema`     | `MPMFlow`       | Material Point Method (fluido fracamente compressível) |
 | `DistanceConstraint` | `DistanceConstraint` | *(consumido por `XPBDFlow.constraintPoolKey`)* | Constraint XPBD escalar (`{ a: { body, index }, b }`; internas: `SoftBody({ edges })`) |
 
 > A pool key default de cada flow corresponde ao schema homônimo (ex.: `MPMFlow.bodyType` default `'MPMFluidSchema'`). Para coexistir duas pools do mesmo algoritmo (ex.: MPM soft e MPM fluido no mesmo frame), use schemas distintos.
@@ -128,46 +328,51 @@ const N = 10;
 const REST = 0.2;
 const links = Array.from({ length: N - 1 }, (_, i) => i);
 const rope = new SoftBody({
-    algorithm: 'XPBD',
+    solver: 'XPBD',
     position: Array.from({ length: N }, (_, i) => [0, 2 - i * REST, 0]).flat(),
     mass: Array.from({ length: N }, (_, i) => (i === 0 ? 0 : 1)),
     edges: { a: links, b: links.map((i) => i + 1), restLength: links.map(() => REST), compliance: 0 },
 });
 app.world.insert(rope);
 // Restrição entre corpos (mesmo pool): partículas por { body, index } — a C2 resolve o slot.
-const other = new SoftBody({ algorithm: 'XPBD', position: [0.3, 2, 0], mass: 1 });
+const other = new SoftBody({ solver: 'XPBD', position: [0.3, 2, 0], mass: 1 });
 app.world.insert(other);
 app.world.insert(new DistanceConstraint({ a: { body: rope, index: N - 1 }, b: { body: other, index: 0 }, restLength: 0.3 }));
 app.start();
 ```
 
-## Receita: snow material com MPM
+## Receita: neve com MPM
 
 ```typescript
-import { Application, FluidBody, GravityField, ParticlePhysics, PointSpriteMaterial } from 'webgpu-engine';
+import {
+    Application, GranularBody, GravityField, MechanicalMaterial, ParticlePhysics, PointSpriteMaterial,
+} from 'webgpu-engine';
 
 const app = await Application.create({ canvas });
 app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
 
 // A grade do MPM vem da física das partículas (slot opcional do MPMFlow): domínio e
 // espaçamento definem origem, células por eixo e aresta da célula (2 × espaçamento).
-app.world.insert(new ParticlePhysics({
-    particleSpacing: 0.05,
-    domainMin: [-1.6, -1.6, -1.6],
-    domainMax: [1.6, 1.6, 1.6],
-}));
+const physics = new ParticlePhysics({
+    particleSpacing: 0.02,
+    domainMin: [-1, 0, -1],
+    domainMax: [1, 1, 1],
+});
+app.world.insert(physics);
 
-// Esfera de 200 partículas num corpo (FluidBody 'MPM' → pool roteia ao MPMFlow)
-const position: number[] = [];
-for (let i = 0; i < 200; i++) {
-    const theta = Math.random() * Math.PI * 2;
-    const phi = Math.random() * Math.PI;
-    const r = 0.3 * Math.cbrt(Math.random());
-    position.push(r * Math.sin(phi) * Math.cos(theta), 0.5 + r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta));
-}
-app.world.insert(new FluidBody({ algorithm: 'MPM', position }).add(new PointSpriteMaterial({ radius: 0.025 })));
+// A neve de Stomakhin et al. 2013 (θc, θs, ξ): o material escolhe a lei do MPM.
+const neve = new MechanicalMaterial(MechanicalMaterial.SNOW);
+app.world.insert(neve);
+const bloco = new GranularBody({
+    fill: { shape: { box: { center: [0, 0.3, 0], halfExtents: [0.1, 0.1, 0.1] } }, physics },
+    material: neve,
+});
+app.world.insert(bloco.add(new PointSpriteMaterial({ radius: 0.01 })));
 app.start();
 ```
+
+O passo do MPM sai do domínio e de cada material presente (a onda elástica mais rápida manda; a neve conta com o teto
+do endurecimento). Ver [Pipeline MPM](./pipeline_mpm.md).
 
 ## Corpos rígidos: broadphase e pose na GPU
 
@@ -195,14 +400,18 @@ de cada corpo rígido do LCP numa **série temporal** — o canal `BodyEnergy` (
 | ----------- | -------------------------------------------------------------------------------------- |
 | `kinetic`   | ½·m·\|v\|² + ½·ω_cᵀ·I·ω_c (ω no mundo levado ao corpo; I a diagonal; eixo travado: 0) |
 | `potential` | −m·g·x no campo uniforme do `GravityField` (sem ele, 0, −9,81, 0)                       |
+| `elastic`   | 0 (o rígido não guarda energia elástica)                                               |
 | `power`     | (E do passo anterior − E)/dt: a potência dissipada no passo (W)                         |
 | `window`    | E de 7 passos atrás − E: a energia dissipada na janela (J)                              |
+| `clamped`, `dissipated` | 0 no rígido                                                                |
 
+Os campos são os mesmos de todo corpo (spec 045): a mesma leitura serve ao rígido e aos corpos de partículas.
 `power` e `window` valem 0 enquanto a série não tem a fatia de que precisam. O anel gira só nos quadros com passo de
 física: a série segue o tempo simulado. Leitura na CPU: `await app.resources.read(corpo, 'energy')` (a fatia mais
 recente). Sem o medidor, nada é alocado nem calculado. A referência f64 está em `physics/reference/energy.ts`; o smoke
-`energy` confere a conta contra ela (48u) e a potência e a janela contra a solução analítica do amortecimento do LCP
-(v ← v·(1 − k·dt) por passo).
+`energy` confere a conta contra ela (48u) e a potência e a janela contra a solução analítica do amortecimento do
+material (v ← v·e^(−k·dt) por passo). A energia de um `ArticulatedBody` é a soma das séries dos elos
+(`ArticulatedBody.energyOf`).
 
 ```ts
 app.world.insert(new EnergyMeter());
@@ -212,26 +421,36 @@ app.step(1 / 60, 60);
 const { kinetic, potential, power, window } = (await app.resources.read(ball, 'energy'))!;
 ```
 
-## Energia dos corpos moles (spec 037)
+## Energia dos corpos de partículas (spec 037, spec 045)
 
-O mesmo `EnergyMeter` liga a série dos corpos moles: o `SoftEnergyFlow` (fase `physics`, depois de todos os solvers)
-grava a cada passo de física a energia de cada `SoftBody` no canal `SoftBodyEnergy` (8 fatias, um registro por corpo):
+O mesmo `EnergyMeter` liga a série dos corpos de partículas — corpos moles, granulares e fluidos: o `SoftEnergyFlow`
+(fase `physics`, depois de todos os solvers) grava a cada passo de física a energia de cada corpo no canal
+`SoftBodyEnergy` (8 fatias, um registro por corpo), com uma fonte por solver:
 
-| Campo       | O quê                                                                                                      |
-| ----------- | ---------------------------------------------------------------------------------------------------------- |
-| `kinetic`   | Σ ½·m·\|v\|² das partículas (partícula fixa, de massa 0, fica fora)                                         |
-| `potential` | Σ −m·g·x no campo uniforme do `GravityField` (os demais campos de força não entram)                          |
-| `elastic`   | XPBD: Σ ½·C²/α das arestas do corpo com α > 0; MPM: Σ V₀·ψ(F), Neo-Hookean do `ParticlePhysics`; FEM: a dos tetraedros |
-| `power`     | (E do passo anterior − E)/dt, E = cinética + potencial + elástica (W)                                      |
-| `window`    | E de 7 passos atrás − E (J)                                                                                |
+| Campo        | O quê                                                                                                      |
+| ------------ | ---------------------------------------------------------------------------------------------------------- |
+| `kinetic`    | Σ ½·m·\|v\|² das partículas (partícula fixa, de massa 0, fica fora)                                         |
+| `potential`  | Σ −m·g·x no campo uniforme do `GravityField` (os demais campos de força não entram)                          |
+| `elastic`    | a elástica pelo modelo do solver (abaixo) ou, nos fluidos, a de pressão                                    |
+| `power`      | (E do passo anterior − E)/dt, E = cinética + potencial + elástica (W)                                      |
+| `window`     | E de 7 passos atrás − E (J)                                                                                |
+| `clamped`    | as partículas grampeadas no limite de velocidade do corpo no passo (`maxSpeed`, padrão 30 m/s)             |
+| `dissipated` | a energia que a plasticidade e a ruptura dissiparam desde a criação (J)                                    |
 
-- **XPBD**: C = |pⱼ − pᵢ| − repouso; ½·C²/α é a energia de que o XPBD com complacência α é a minimização. Aresta com
-  α = 0 é restrição rígida, sem energia definida: não entra. Restrições entre corpos (`DistanceConstraint` à parte) não
-  entram na energia de nenhum corpo.
-- **MPM**: ψ = μ/2·(tr FᵀF − 3) − μ·ln J + λ/2·(ln J)², o mesmo modelo do P2G, com a massa, o volume de repouso e μ, λ
-  do `ParticlePhysics` da cena.
+A soma da cinética, da potencial e da elástica com a dissipada só cai, pela dissipação numérica e pelo contato.
+
+- **XPBD**: Σ ½·C²/α das arestas com α > 0 (C = |pⱼ − pᵢ| − repouso), mais a flexão das dobradiças, o volume dos
+  tetraedros e a haste (estiramento, flexão e torção). Ligação com α = 0 é restrição rígida, sem energia definida: não
+  entra. Restrições entre corpos (`DistanceConstraint` à parte) não entram na energia de nenhum corpo. A ligação que
+  rompe leva para `dissipated` a energia que tinha no limite.
 - **FEM**: Σ V·(μ/2·(tr FᵀF − 3) + λ/2·((det F − 1 − μ/λ)² − (μ/λ)²)) dos tetraedros do corpo, o Neo-Hookeano estável
-  que o solve minimiza (zero no repouso); sem `tetrahedra`, 0.
+  que o solve minimiza (zero no repouso); sem `tetrahedra`, 0. A dissipada soma o escoamento de cada elemento e a
+  energia do elemento que caiu.
+- **MPM sólido**: Σ V₀·ψ(F) pela lei do material do corpo, o mesmo modelo do P2G — Neo-Hookean na elástica, Hencky em
+  von Mises e Drucker-Prager, o corotacional endurecido na neve —, com a massa e μ, λ do material de cada corpo. A
+  dissipada é a do retorno ao escoamento.
+- **Fluidos**: a energia de Tait no SPH (pela densidade da partícula); zero no PBF (a incompressibilidade é restrição,
+  sem equação de estado); V₀·K/2·(J − 1)² no fluido do MPM.
 
 Cada corpo declara a sua faixa (`SoftBodyRange`: as partículas, as arestas, o algoritmo e os blocos, com os inícios
 resolvidos pela C2) e blocos de 1024 elementos. A conta tem duas passadas: um grupo por bloco soma o bloco, pela fonte
@@ -244,7 +463,7 @@ FEM, contra a lei discreta do amortecimento de cada solver.
 
 ```ts
 app.world.insert(new EnergyMeter());
-const cloth = new SoftBody({ algorithm: 'XPBD', position, mass, edges: { a, b, compliance: 1e-4 } });
+const cloth = new SoftBody({ solver: 'XPBD', position, mass, edges: { a, b, compliance: 1e-4 } });
 app.world.insert(cloth);
 app.step(1 / 60, 60);
 const { kinetic, potential, elastic, power, window } = (await app.resources.read(cloth, 'energy'))!;
@@ -418,7 +637,7 @@ arrasto para o fluido). Tudo na GPU pelo `DiffuseFlow` (fase physics), determin�
 pontos, o `DiffuseMaterial` e o `Transform`:
 
 ```typescript
-const agua = new FluidBody({ algorithm: 'PBF', position });
+const agua = new FluidBody({ solver: 'PBF', position });
 app.world.insert(agua);
 app.world.insert(new DiffuseParticles({ source: agua, maxParticles: 32_768 }));
 ```
@@ -482,10 +701,8 @@ que um despacho de dezenas de milhares de partículas; dentro do passe, cada des
   passo/substep, alinhada ao adaptador, escolhida por offset dinâmico no `bindTo`.
 - **Substituição**: `app.flows.override(bodyType, factory, opções)` troca o solver de um tipo de corpo.
 
----
+## Corpos rígidos: formas, molas e juntas
 
-> **Veja também:** os pipelines internos de cada flow em
-> [Pipeline XPBD](./pipeline_xpbd.md), [Pipeline LCP](./pipeline_lcp.md),
 ### Formas do corpo rígido
 
 | `shape`     | Medidas                                   | O que é                                                    |
@@ -554,8 +771,29 @@ world.insert(
 ```
 
 A mola aplica F = −k·(|d| − repouso) − c·v nos pontos de fixação (`anchorA`, `anchorB`, no espaço de cada corpo; o
-padrão é o centro). As restrições são resolvidas uma a uma (até 16 384 por tipo); a mola é explícita — estável com
-k·dt² bem abaixo da massa, com dt o do substep.
+padrão é o centro). As molas são resolvidas uma por invocação e as juntas cor a cor (duas juntas da mesma cor nunca
+tocam o mesmo corpo; as sem cor, em sequência), até 16 384 por tipo; a mola é explícita — estável com k·dt² bem
+abaixo da massa, com dt o do substep.
+
+**Juntas que quebram (spec 045).** `breakForce` (N) e `breakTorque` (N·m) na junta: os impulsos de cada subpasso são
+somados, e a junta que passa do limite quebra — sai do solve e das ilhas, e os dois corpos voltam a colidir. É assim que
+se monta um rígido que parte: a composição pré-partida, com os pedaços soldados por juntas fixas que quebram.
+
+**Corpo articulado.** `ArticulatedBody` declara os elos e as juntas como um corpo; ao entrar na cena, insere os elos
+(cada um na sua entidade) e depois as juntas, e ao sair os tira na ordem inversa. O conjunto dorme e acorda inteiro
+(um elo tocado acorda todos), `wake()`/`sleep()` valem para o conjunto e `ArticulatedBody.energyOf` soma as séries dos
+elos:
+
+```ts
+const tronco = new RigidBody({ shape: 'box', halfExtents: [0.1, 0.25, 0.05], material: madeira, position: [0, 1, 0] });
+const braco = new RigidBody({ shape: 'capsule', radius: 0.03, halfHeight: 0.12, material: madeira, position: [0.15, 1.1, 0] });
+world.insert(
+    new ArticulatedBody({
+        links: [tronco, braco],
+        joints: [{ a: 0, b: 1, kind: 'ball', anchor: [0.12, 1.2, 0], breakForce: 500 }],
+    }),
+);
+```
 
 ### Corpo elástico por elementos finitos
 
@@ -563,13 +801,13 @@ Um `SoftBody` do FEM com `tetrahedra` (4 índices locais de partícula por tetra
 posições iniciais. O material é isotrópico, pelo módulo de Young e pelo coeficiente de Poisson:
 
 ```ts
+const espuma = new MechanicalMaterial({ density: 60, youngModulus: 50_000, poissonRatio: 0.3, yieldStress: 2e3 });
+world.insert(espuma);
 world.insert(
     new SoftBody({
-        algorithm: 'FEM',
         position, // x, y, z por nó
-        mass: 0.5, // kg por nó
-        tetrahedra, // 4 nós por tetraedro
-        elastic: { youngModulus: 50_000, poissonRatio: 0.3 },
+        tetrahedra, // 4 nós por tetraedro: o FEM é o padrão
+        material: espuma, // a massa de cada nó pela densidade e pelo volume dos tetraedros em volta
     }),
 );
 ```
@@ -577,8 +815,14 @@ world.insert(
 O solve é o Neo-Hookeano estável por restrições (Macklin e Müller 2021) em passos pequenos: uma passada por substep,
 os tetraedros de cada corpo resolvidos por cor num grupo de trabalho da GPU. Com tetraedros na cena o `FEMFlow` usa
 `elasticSubsteps` (padrão 10) substeps por passo; mais substeps deixam o corpo mais perto da rigidez pedida. Sem
-`tetrahedra`, os nós só caem e colidem. Até 63 cores por corpo (um nó com tetraedros demais em volta é erro na criação); o
-material é por corpo.
+`tetrahedra`, os nós só caem e colidem. As cores saem da coloração na GPU quando o corpo entra (até 63 por corpo). No
+fim de cada passo, o elemento escoa (von Mises, com `yieldStress` e `hardening`) e cai quando estica além da ruptura
+(`fractureStress`). A opção `elastic: { youngModulus, poissonRatio }` de antes continua valendo; o que ela não der vem
+do material.
 
-> [Pipeline FEM](./pipeline_fem.md) e [Pipeline MPM](./pipeline_mpm.md);
-> a comparação de abordagens de soft body em [SoftBody](./SoftBody.md).
+---
+
+> **Veja também:** os pipelines internos de cada solver em [Pipeline XPBD](./pipeline_xpbd.md),
+> [Pipeline FEM](./pipeline_fem.md), [Pipeline MPM](./pipeline_mpm.md) e [Pipeline LCP](./pipeline_lcp.md); a
+> comparação de abordagens de corpo mole em [SoftBody](./SoftBody.md); os métodos de partículas em
+> [Métodos de simulação de partículas](./metodos_simulacao_particulas.md).

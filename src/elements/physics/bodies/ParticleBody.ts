@@ -92,6 +92,12 @@ export abstract class ParticleBody<
      * As partículas seguem a pose dele, cada uma na posição que tinha no corpo na criação (`KinematicLocal`).
      */
     protected kinematic: KinematicControl | undefined = undefined;
+    /**
+     * Os registros do corpo (spec 045, T091): 1, ou o teto de pedaços do corpo que pode partir — o registro do corpo
+     * inteiro e os reservados para os pedaços, em slots seguidos (o pedaço k usa o registro do corpo + k). Os
+     * reservados são cópias do primeiro; a GPU aponta as partículas de cada pedaço para o registro dele.
+     */
+    protected pieceSlots = 1;
     /** O centro das partículas na criação (a origem do referencial do corpo cinemático). */
     private kinematicCenter: readonly [number, number, number] = [0, 0, 0];
 
@@ -113,6 +119,11 @@ export abstract class ParticleBody<
         this.add(this.sleepControl);
     }
 
+    /** Os registros do corpo: 1, ou o teto de pedaços do corpo que pode partir (spec 045, T091). */
+    get pieceCount(): number {
+        return this.pieceSlots;
+    }
+
     /** O corpo é estático (`motion: 'static'`; spec 045, T049)? A marca de fixo no registro. */
     get isStatic(): boolean {
         const flags = (this.data as ParticleBodyData).record?.flags[0] ?? 0;
@@ -131,18 +142,22 @@ export abstract class ParticleBody<
      */
     protected bodyData(body: ParticleFields, maxSpeed = 0, flags = 0): ParticleBodyData {
         const material = this.material;
+        // Um registro por pedaço possível (1 no corpo que não parte), cópias do do corpo inteiro.
+        const each = <T>(v: T): T[] => Array.from({ length: this.pieceSlots }, () => v);
         return {
             // Um índice local só (0: o registro do corpo), para todas as partículas da faixa.
             body: this.indexed ? { ...body, 'block.w': 0 as unknown as ArrayLike<number> } : body,
             record: {
-                first: [0],
-                count: [this.count],
-                material: [material === undefined ? NONE.value : { body: material, index: 0 }],
-                flags: [flags],
-                max_speed: [maxSpeed],
-                sleep_control: [{ body: this.sleepControl, index: 0 }],
-                kinematic: [this.kinematic === undefined ? 0 : { body: this.kinematic, index: 0 }],
-                kinematic_first: [0],
+                first: each(0),
+                count: each(this.count),
+                material: each(material === undefined ? NONE.value : { body: material, index: 0 }),
+                flags: each(flags),
+                max_speed: each(maxSpeed),
+                sleep_control: each({ body: this.sleepControl, index: 0 }),
+                kinematic: each(
+                    this.kinematic === undefined ? 0 : { body: this.kinematic, index: 0 },
+                ),
+                kinematic_first: each(0),
             },
         };
     }
@@ -213,8 +228,14 @@ export abstract class ParticleBody<
         algorithm: number,
         edges = 0,
         edgeColors = 0,
+        bends = 0,
+        bendColors = 0,
+        segments = 0,
+        volumes = 0,
+        volumeColors = 0,
     ): { range: ParticleFields; chunks: ParticleFields } {
-        const chunks = softEnergyChunks(this.count, edges);
+        // Os blocos cobrem o maior dos trechos (as partículas e cada tipo de restrição).
+        const chunks = softEnergyChunks(this.count, Math.max(edges, bends, segments, volumes));
         return {
             range: {
                 first: [0],
@@ -225,6 +246,15 @@ export abstract class ParticleBody<
                 first_chunk: [0],
                 chunk_count: [chunks],
                 edge_colors: [edgeColors],
+                first_bend: [0],
+                bend_count: [bends],
+                bend_colors: [bendColors],
+                first_segment: [0],
+                segment_count: [segments],
+                first_scratch: [0],
+                first_volume: [0],
+                volume_count: [volumes],
+                volume_colors: [volumeColors],
             },
             chunks: {
                 range: new Uint32Array(chunks),
@@ -236,9 +266,19 @@ export abstract class ParticleBody<
     /**
      * Os descritores da série de energia (`energyRange`): a faixa e os blocos, enviados na inserção; a soma de cada
      * bloco (`SoftBodyPartial`) e a série (o canal `SoftBodyEnergy`, de 8 fatias, no slot da faixa), alocadas só quando
-     * um `EnergyMeter` as pede. `edgeRef`: o descritor dos elementos (`self:edges`, `self:elements`), se há.
+     * um `EnergyMeter` as pede. `refs`: os descritores dos inícios da faixa que o corpo tem (as arestas ou os tetraedros,
+     * as dobradiças, os segmentos e o rascunho da haste).
      */
-    protected energyDescriptors(edges: number, edgeRef?: `self:${string}`): GPUDescriptor[] {
+    protected energyDescriptors(
+        edges: number,
+        refs: {
+            readonly first_edge?: `self:${string}`;
+            readonly first_bend?: `self:${string}`;
+            readonly first_segment?: `self:${string}`;
+            readonly first_scratch?: `self:${string}`;
+            readonly first_volume?: `self:${string}`;
+        } = {},
+    ): GPUDescriptor[] {
         const chunks = softEnergyChunks(this.count, edges);
         return [
             {
@@ -248,10 +288,7 @@ export abstract class ParticleBody<
                 storage: 'pool',
                 upload: 'initial',
                 count: 1,
-                slotRefs:
-                    edgeRef !== undefined
-                        ? { first: 'self:body', first_edge: edgeRef, first_chunk: 'self:chunks' }
-                        : { first: 'self:body', first_chunk: 'self:chunks' },
+                slotRefs: { first: 'self:body', first_chunk: 'self:chunks', ...refs },
             },
             {
                 id: 'chunks',
@@ -319,6 +356,8 @@ export abstract class ParticleBody<
                 storage: 'pool',
                 upload: 'never',
                 history: { depth: 2 },
+                // Um estado por registro (o slot do sono é o do registro: cada pedaço dorme por si).
+                ...(this.pieceSlots > 1 ? { count: this.pieceSlots } : {}),
             },
         ];
     }
@@ -344,7 +383,7 @@ export abstract class ParticleBody<
             schema: BodyRecordSchema,
             storage: 'pool',
             upload: 'initial',
-            count: 1,
+            count: this.pieceSlots,
             slotRefs: {
                 first: 'self:body',
                 ...(this.material === undefined ? {} : { material: 'ref:material' }),

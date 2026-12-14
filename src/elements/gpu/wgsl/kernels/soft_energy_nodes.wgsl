@@ -13,8 +13,9 @@ fn soft_energy_node_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> vec3f {
         let p = soft_nodes[r.first + k];
         if (p.pos.w > 0.0) {
             let m = 1.0 / p.pos.w;
-            kinetic += 0.5 * m * dot(p.vel.xyz, p.vel.xyz);
-            potential += -m * dot(soft_energy_params.gravity.xyz, p.pos.xyz);
+            let point = soft_energy_point(m, p.vel.xyz, p.pos.xyz, soft_energy_params.gravity.xyz);
+            kinetic += point.x;
+            potential += point.y;
             if (p.vel.w > 0.5) { clamped += 1.0; }
         }
     }

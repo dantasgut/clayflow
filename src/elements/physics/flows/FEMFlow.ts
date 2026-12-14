@@ -37,7 +37,10 @@ import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { Time } from '../../../scene/time/Time';
 import { GravityField } from '../forcefields/GravityField';
 import { FEMSimParamsSchema } from '../schemas/simParams';
-import { femSolve } from '../shaders/fem';
+import { FEM_COLORING, FEM_PIECES, femSolve } from '../shaders/fem';
+import { BodyPieces } from './BodyPieces';
+import { SoftBodyRangeSchema } from '../energy/schemas';
+import { ConstraintColoring } from './ConstraintColoring';
 import { FEMBodySchema, FEMElementSchema } from '../bodies/schemas/FEMElementSchema';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -70,6 +73,8 @@ export interface FEMSlots extends SlotMap {
     /** Os tetraedros dos corpos e as faixas deles por corpo (opcionais: sem eles os nós só caem e colidem). */
     readonly elements: PoolSlot<true>;
     readonly femBodies: PoolSlot<true>;
+    /** As faixas dos corpos moles (os pedaços dos que partem; spec 045, T091). */
+    readonly ranges: PoolSlot<true>;
     /** Pools dos colliders e dos corpos donos (spec 010: os nós colidem com os colliders). */
     readonly colliderPools: PoolsSlot;
     /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
@@ -97,6 +102,14 @@ const SOLVE: PipelineDescriptor = {
     role: 'compute',
     shader: femSolve,
     entryPoints: ['fem_solve_main'],
+};
+
+/** A ruptura e o escoamento dos tetraedros no fim de cada passo (spec 045, T082, T090), preparado com o solve. */
+const PLASTIC: PipelineDescriptor = {
+    id: 'fem_element_end',
+    role: 'compute',
+    shader: femSolve,
+    entryPoints: ['fem_element_end_main'],
 };
 
 /**
@@ -134,8 +147,19 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
                 },
             },
             // O contador de estouro da grade do autocontato (spec 046, R15).
-            timerElapsed: { run: (_e, c) => this.selfContact.grid.readOverflow(c) },
-            readDelivered: { run: (e, c) => void this.selfContact.grid.overflowDelivered(e, c) },
+            // E o dos pedaços (spec 045, T091), na mesma espera.
+            timerElapsed: {
+                run: (_e, c) => {
+                    this.selfContact.grid.readOverflow(c);
+                    this.pieces.readOverflow(c);
+                },
+            },
+            readDelivered: {
+                run: (e, c) => {
+                    if (!this.pieces.overflowDelivered(e))
+                        this.selfContact.grid.overflowDelivered(e, c);
+                },
+            },
             slotChanged: {
                 to: 'running',
                 run: (_e, c) => {
@@ -159,6 +183,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
                         || (c.bound.slots.time.resource as Time).stepLimit !== this.seenSteps
                         || elements !== this.seenElements
                         || (c.bound.slots.faces?.count ?? 0) !== this.seenFaces
+                        || (c.bound.slots.femBodies?.count ?? 0) !== this.seenFemBodies
                     )
                         this.paramsDirty = true;
                     // Com tetraedros, os substeps do solve elástico (passos pequenos).
@@ -172,6 +197,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
 
     private readonly world: FlowContext['world'];
     private readonly resources: FlowContext['resources'];
+    /** As iterações do quadro que fecham um passo (escritas com os parâmetros, por evento). */
+    private stepEnds: boolean[] = [];
     /** A mudança dos nós para a âncora do domínio (a fase comum, spec 045). */
     private readonly rebase: ParticleRebase;
     /** Os parâmetros das fases comuns (predição, colisão), uma região por iteração (spec 045). */
@@ -188,6 +215,11 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
     private readonly elasticSubsteps: number;
     /** Tetraedros na cena no quadro (o solve elástico é gravado). */
     private seenElements = -1;
+    private seenFemBodies = -1;
+    /** A coloração dos tetraedros dos corpos na GPU (spec 045, T074), na mudança de topologia. */
+    private readonly coloring: ConstraintColoring;
+    /** Os pedaços dos corpos que partem (spec 045, T091). */
+    private readonly pieces: BodyPieces;
     private solvePrepared = false;
     private readonly params: PerStepUniforms;
     /**
@@ -214,6 +246,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             elements: slot.pool(FEMElementSchema.name, { optional: true }),
             femBodies: slot.pool(FEMBodySchema.name, { optional: true }),
+            // As faixas dos corpos (os pedaços leem as partículas e os tetraedros de cada um; T091).
+            ranges: slot.pool(SoftBodyRangeSchema.name, { optional: true }),
             colliderPools: slot.pools([...COLLIDER_POOL_KEYS], { access: 'read' }),
             // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
             bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
@@ -232,6 +266,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         this.rebase = new ParticleRebase(wctx, FEMSchema);
         this.step = new PositionStep(wctx);
         this.selfContact = new SoftSelfContact(wctx, 'FEMFlow');
+        this.coloring = new ConstraintColoring(wctx, 'FEMFlow', FEM_COLORING);
+        this.pieces = new BodyPieces(wctx, 'FEMFlow', FEM_PIECES);
         this.world = ctx.world;
         this.pipelines = [PARTICLE_REBASE, POSITION_PREDICT, POSITION_COLLIDE, POSITION_VELOCITY];
     }
@@ -256,6 +292,10 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
     /** Antes dos subpassos: os nós de outro bloco passam à âncora do domínio (spec 044). */
     recordBegin(frame: Frame, bound: BoundFlow): void {
         const b = bound as BoundFlow<FEMSlots>;
+        // Os tetraedros dos corpos que entraram, coloridos e ordenados por cor (uma vez, na mudança de topologia).
+        this.coloring.record(frame, b.pipelines);
+        // Os pedaços dos corpos que partiram no quadro anterior (spec 045, T091).
+        this.pieces.record(frame, b.pipelines);
         const rebase = b.compute(PARTICLE_REBASE.id);
         frame.compute('FEMFlow.rebase', (pass) => {
             pass.bind.setPipeline(rebase.spec);
@@ -308,6 +348,20 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
             velocity.bindTo(pass.bind, { draw: step });
             pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
         });
+        // No fim do passo, a ruptura e o escoamento dos tetraedros sobre as posições resolvidas (T082, T090).
+        const plastic = b.pipelines.get(PLASTIC.id);
+        if (
+            solve !== undefined
+            && this.stepEnds[i] === true
+            && plastic?.role === 'compute'
+            && plastic.ready
+        ) {
+            frame.compute('FEMFlow.element_end', (pass) => {
+                pass.bind.setPipeline(plastic.spec);
+                plastic.bindTo(pass.bind, { draw: offset });
+                pass.dispatch.invocations(b.slots.elements!.count, WORKGROUP_SIZE.value);
+            });
+        }
     }
 
     /** O pipeline do solve elástico segue os pools dos tetraedros: preparado quando existem, solto quando somem. */
@@ -316,8 +370,13 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
             ctx.bound.slots.elements !== undefined && ctx.bound.slots.femBodies !== undefined;
         if (has === this.solvePrepared) return;
         this.solvePrepared = has;
-        if (has) ctx.prepare(SOLVE);
-        else ctx.release(SOLVE.id);
+        if (has) {
+            ctx.prepare(SOLVE);
+            ctx.prepare(PLASTIC);
+        } else {
+            ctx.release(SOLVE.id);
+            ctx.release(PLASTIC.id);
+        }
     }
 
     private iterations(bound: BoundFlow<FEMSlots>): number {
@@ -340,6 +399,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         const bound = ctx.bound;
         this.seenSteps = (bound.slots.time.resource as Time).stepLimit;
         const iterations = this.seenSteps * this.substeps;
+        // As iterações que fecham um passo (o escoamento dos tetraedros roda depois delas; T082).
+        this.stepEnds = Array.from({ length: iterations }, (_, i) => (i + 1) % this.substeps === 0);
         const accel = (
             bound.slots.gravity?.resource as GravityField | undefined
         )?.uniformAcceleration() ?? [0, -9.81, 0, 0];
@@ -362,5 +423,15 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         const faces = bound.slots.faces?.count ?? 0;
         this.seenFaces = faces;
         this.selfContact.prepare(ctx, faces, count, softFaceEdges(this.world, 'FEM'), iterations);
+        const femBodies = bound.slots.femBodies?.count ?? 0;
+        this.seenFemBodies = femBodies;
+        this.coloring.prepare(ctx, [bound.slots.elements?.count ?? 0], count, femBodies);
+        // Os pedaços dos corpos que partem (spec 045, T091).
+        this.pieces.prepare(
+            ctx,
+            BodyPieces.breakableIn(this.world, bound.slots.bodies),
+            count,
+            bound.slots.ranges?.count ?? 0,
+        );
     }
 }

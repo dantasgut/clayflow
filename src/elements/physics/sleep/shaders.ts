@@ -2,6 +2,7 @@ import { bodyMaterialResources } from '../material/shaders';
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResource } from '../../../scene/shaders/WgslResource';
 import { slot } from '../../../scene/flows/slots';
@@ -83,12 +84,21 @@ export const bodySleepResources = Object.freeze({
 });
 const R = bodySleepResources;
 
+/**
+ * Os limiares do sono, os mesmos em todo corpo (spec 045, T047): o tempo seguido parado até dormir (s) e a velocidade
+ * abaixo da qual a partícula ou o corpo rígido está parado (m/s) — a que, passada à partícula de um corpo que dorme por
+ * quem a empurra (a grade, a colisão), o acorda (T096).
+ */
+export const BODY_SLEEP_TIME = sharedConstant('BODY_SLEEP_TIME', 0.5, 'f32');
+export const BODY_SLEEP_SPEED = sharedConstant('BODY_SLEEP_SPEED', 0.05, 'f32');
+
 /** As passadas por registro do estágio do sono (a limpeza e a decisão). */
 export const bodySleep = wgslModule({
     name: 'body_sleep_passes',
     source: bodySleepSource,
     requires: [
         WORKGROUP_SIZE.module,
+        BODY_SLEEP_TIME.module,
         timeResource,
         R.params,
         R.records,
@@ -103,12 +113,23 @@ export const bodySleep = wgslModule({
 /**
  * A marca de movimento sobre o pool do slot `slotName`: as partículas (o struct `schema`, com `vel` e `block`); ou, com
  * `rigid`, a cópia do sono dos corpos rígidos (`LCPSchema`: decidido pela ilha do solver) para a fatia atual do canal.
+ * `flowing` é a expressão WGSL, sobre a partícula `p`, da partícula que escoa sem velocidade que conte (padrão: nunca);
+ * no MPM sólido, a marca do escoamento plástico que o G2P deixa em `C_col0.w` (spec 045, T085).
  */
-export function sleepMark(schema: StructSchema, slotName: string, rigid = false): WgslModule {
+export function sleepMark(
+    schema: StructSchema,
+    slotName: string,
+    rigid = false,
+    flowing = 'false',
+): WgslModule {
+    const source = rigid
+        ? bodySleepMarkRigidSource
+        : `${bodySleepMarkSource}\nfn sleep_particle_flowing(p: ${schema.wgslName}) -> bool {\n    return ${flowing};\n}\n`;
     return wgslModule({
         name: `body_sleep_mark_${slotName}`,
-        source: rigid ? bodySleepMarkRigidSource : bodySleepMarkSource,
+        source,
         requires: [
+            BODY_SLEEP_SPEED.module,
             WORKGROUP_SIZE.module,
             R.params,
             rigid ? R.current : R.moving,
@@ -138,6 +159,6 @@ export function sleepMark(schema: StructSchema, slotName: string, rigid = false)
 export const bodySleeping = wgslModule({
     name: 'body_sleeping_read',
     source: bodySleepingSource,
-    requires: [R.latest],
+    requires: [R.latest, BODY_SLEEP_SPEED.module],
     structs: [BodySleepSchema],
 });

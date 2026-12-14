@@ -17,9 +17,47 @@ fn fluid_outside(p: vec3f, lo: vec3f, hi: vec3f) -> bool {
     return p.y < lo.y || p.x < lo.x || p.z < lo.z || p.x > hi.x || p.z > hi.z;
 }
 
-// Planos do domínio que recebem adesão: os do chão e dos lados mínimos com paredes; nenhum com o domínio aberto.
-fn fluid_adhesion_min(lo: vec3f, open: u32) -> vec3f {
+// As paredes do domínio (spec 010; C30 da 045): com `walls`, o chão e as quatro paredes da caixa seguram o fluido,
+// recebem a adesão e entram na fronteira sólida — o topo fica aberto, como num tanque (o fluido acima dele volta a cair;
+// um teto esmagaria o que começa acima da caixa); com o domínio aberto, nenhum (os planos vão ao infinito). Os cantos
+// efetivos: `fluid_walls_min` e `fluid_walls_max`.
+fn fluid_walls_min(lo: vec3f, open: u32) -> vec3f {
     return select(lo, vec3f(-3.0e38), open != 0u);
+}
+
+fn fluid_walls_max(hi: vec3f, open: u32) -> vec3f {
+    return select(hi, vec3f(3.0e38), open != 0u);
+}
+
+/** As paredes do domínio, uma a uma (0 o chão, 1 e 2 os lados mínimos em x e z, 3 e 4 os máximos). */
+const FLUID_WALLS: u32 = 5u;
+
+/** A parede `k` do domínio de cantos `lo`, `hi` (o topo, aberto, não é parede): a distância com sinal de `p` a ela (positiva dentro) e a normal para dentro. */
+fn fluid_wall(k: u32, p: vec3f, lo: vec3f, hi: vec3f) -> ColliderHit {
+    switch k {
+        case 0u: { return ColliderHit(p.y - lo.y, vec3f(0.0, 1.0, 0.0)); }
+        case 1u: { return ColliderHit(p.x - lo.x, vec3f(1.0, 0.0, 0.0)); }
+        case 2u: { return ColliderHit(p.z - lo.z, vec3f(0.0, 0.0, 1.0)); }
+        case 3u: { return ColliderHit(hi.x - p.x, vec3f(-1.0, 0.0, 0.0)); }
+        default: { return ColliderHit(hi.z - p.z, vec3f(0.0, 0.0, -1.0)); }
+    }
+}
+
+/** A distância de `p` à parede mais perto do domínio. */
+fn fluid_wall_distance(p: vec3f, lo: vec3f, hi: vec3f) -> f32 {
+    return min(min(p.y - lo.y, min(p.x - lo.x, p.z - lo.z)), min(hi.x - p.x, hi.z - p.z));
+}
+
+/**
+ * Segura a partícula dentro das paredes do domínio: a posição volta à parede que passou, e a velocidade contra ela
+ * volta com a restituição (no chão, sem passar de zero para cima pela restituição negativa da gravidade).
+ */
+fn fluid_walls_clamp(pos: ptr<function, vec3f>, vel: ptr<function, vec3f>, lo: vec3f, hi: vec3f, restitution: f32) {
+    if ((*pos).y < lo.y) { (*pos).y = lo.y; (*vel).y = max(0.0, (*vel).y * -restitution); }
+    if ((*pos).x < lo.x) { (*pos).x = lo.x; (*vel).x = abs((*vel).x) * restitution; }
+    if ((*pos).z < lo.z) { (*pos).z = lo.z; (*vel).z = abs((*vel).z) * restitution; }
+    if ((*pos).x > hi.x) { (*pos).x = hi.x; (*vel).x = -abs((*vel).x) * restitution; }
+    if ((*pos).z > hi.z) { (*pos).z = hi.z; (*vel).z = -abs((*vel).z) * restitution; }
 }
 
 // ── Gota solta (spec 034): a borda ancorada num sólido que a água molha ─────────────────────────────────────────────

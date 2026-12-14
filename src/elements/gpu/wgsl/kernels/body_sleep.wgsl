@@ -9,8 +9,6 @@
 // body_sleep_previous. A
 // marca fica em `body_sleep_mark.wgsl`.
 
-// O tempo seguido parado até dormir (s).
-const BODY_SLEEP_TIME: f32 = 0.5;
 // A marca do corpo que pode dormir (`BODY_FLAG.sleeps`).
 const BODY_SLEEPS: u32 = 8u;
 // A marca do corpo estático (`BODY_FLAG.fixed`).

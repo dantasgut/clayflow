@@ -24,7 +24,12 @@ const ENERGY_FIELDS = {
     window: FieldType.f32,
     /** As partículas grampeadas no limite de velocidade do corpo no passo (`SoftBody.maxSpeed`); 0 no rígido. */
     clamped: FieldType.f32,
-    _pad1: FieldType.f32,
+    /**
+     * A energia que a plasticidade (spec 045, T083) e a ruptura (T094) dissiparam desde a criação do corpo (J): a do
+     * escoamento do MPM e do FEM e a elástica das ligações que romperam. A soma das três energias com ela só cai pela
+     * dissipação numérica e pelo contato.
+     */
+    dissipated: FieldType.f32,
     _pad2: FieldType.f32,
 } as const;
 
@@ -82,6 +87,23 @@ export const SoftBodyRangeSchema = new StructSchema('SoftBodyRange', {
     chunk_count: FieldType.u32,
     /** Cores das arestas do corpo (spec 034, T061b): o solver XPBD resolve uma cor depois da outra no grupo do corpo. */
     edge_colors: FieldType.u32,
+    /** As dobradiças do corpo no pool `BendingConstraint` (spec 045, T071; só XPBD): o começo, quantas e as cores. */
+    first_bend: FieldType.u32,
+    bend_count: FieldType.u32,
+    bend_colors: FieldType.u32,
+    /** Os segmentos da haste de Cosserat no pool `RodSegment` e o rascunho do solver direto (spec 045, T072). */
+    first_segment: FieldType.u32,
+    segment_count: FieldType.u32,
+    first_scratch: FieldType.u32,
+    /** Os volumes dos tetraedros no pool `VolumeConstraint` (spec 045, T073; só XPBD): o começo, quantos e as cores. */
+    first_volume: FieldType.u32,
+    volume_count: FieldType.u32,
+    volume_colors: FieldType.u32,
+    /**
+     * Os registros do corpo (spec 045, T091): 1, ou o teto de pedaços do corpo que pode partir (os registros seguidos
+     * a partir do do corpo; a GPU aponta as partículas de cada pedaço para o dele).
+     */
+    pieces: FieldType.u32,
 });
 
 /** Um bloco de um corpo mole (enviado na inserção): o slot da faixa do corpo (`slotRefs` `self:range`) e o índice. */
@@ -97,6 +119,11 @@ export const SoftBodyPartialSchema = new StructSchema('SoftBodyPartial', {
     elastic: FieldType.f32,
     /** As partículas do bloco no limite de velocidade do corpo (spec 045, T038). */
     clamped: FieldType.f32,
+    /** A energia dissipada pela plasticidade e pela ruptura no bloco (J; spec 045, T083, T094). */
+    dissipated: FieldType.f32,
+    _pad0: FieldType.f32,
+    _pad1: FieldType.f32,
+    _pad2: FieldType.f32,
 });
 
 /** A série dos corpos de partículas (moles e fluidos): o canal temporal `SoftBodyEnergy`, nos campos comuns. */

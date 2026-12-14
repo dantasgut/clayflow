@@ -30,8 +30,8 @@ export interface JointConstraintData {
     bodyB: SlotRef;
     /** Tipo (`JOINT_KIND`). */
     kind: number;
-    /** Preenchimento do layout. */
-    _pad0: number;
+    /** A junta quebrou (spec 045, T092; 1, escrito pela GPU): não é mais resolvida nem liga os corpos. */
+    broken: number;
     /** O ponto da junta no primeiro corpo (no espaço dele). */
     anchorA: number[];
     /** O ponto da junta no segundo corpo (no espaço dele). */
@@ -46,6 +46,10 @@ export interface JointConstraintData {
     limits: number[];
     /** O motor: `[velocidade alvo, força máxima, ligado, 0]`. */
     motor: number[];
+    /** Os limites de ruptura (spec 045, T092): `[força (N), torque (N·m), 0, 0]`; 0 nunca quebra. */
+    breaking: number[];
+    /** A carga do subpasso (escrita pela GPU): `[impulso linear, impulso angular, o subpasso, 0]`. */
+    load: number[];
 }
 
 /** Valores do construtor do `JointConstraint`. */
@@ -67,6 +71,13 @@ export interface JointConstraintValues {
     readonly limits?: readonly [number, number];
     /** O motor no movimento livre (dobradiça e deslizante). Sem ele, solto. */
     readonly motor?: JointMotor;
+    /**
+     * A força (N) acima da qual a junta quebra (spec 045, T092): a composição pré-partida de rígidos solda os pedaços
+     * por juntas que quebram. Quebrada, a junta não segura mais e os corpos voltam a colidir. Sem ela, nunca quebra.
+     */
+    readonly breakForce?: number;
+    /** O torque (N·m) acima do qual a junta quebra (a dobradiça, a fixa e a deslizante). Sem ele, nunca quebra. */
+    readonly breakTorque?: number;
 }
 
 /**
@@ -83,7 +94,7 @@ export class JointConstraint extends Constraint<JointConstraintData> {
         bodyA: FieldType.u32,
         bodyB: FieldType.u32,
         kind: FieldType.u32,
-        _pad0: FieldType.u32,
+        broken: FieldType.u32,
         anchorA: FieldType.vec4f,
         anchorB: FieldType.vec4f,
         axisA: FieldType.vec4f,
@@ -91,6 +102,8 @@ export class JointConstraint extends Constraint<JointConstraintData> {
         rest: FieldType.vec4f,
         limits: FieldType.vec4f,
         motor: FieldType.vec4f,
+        breaking: FieldType.vec4f,
+        load: FieldType.vec4f,
     });
 
     constructor(values: JointConstraintValues) {
@@ -121,6 +134,14 @@ export class JointConstraint extends Constraint<JointConstraintData> {
         if (values.motor !== undefined && !(values.motor.maxForce >= 0)) {
             throw new RangeError(`JointConstraint: motor.maxForce ${values.motor.maxForce} < 0.`);
         }
+        for (const [name, v] of [
+            ['breakForce', values.breakForce],
+            ['breakTorque', values.breakTorque],
+        ] as const)
+            if (v !== undefined && !(v > 0))
+                throw new RangeError(
+                    `JointConstraint: ${name} ${String(v)} deve ser > 0 (sem ele, nunca quebra).`,
+                );
         const local = (
             pose: ReturnType<typeof poseOf>,
             p: readonly [number, number, number],
@@ -136,7 +157,7 @@ export class JointConstraint extends Constraint<JointConstraintData> {
             bodyA: { body: values.a, index: 0 },
             bodyB: { body: values.b, index: 0 },
             kind: JOINT_KIND[kind],
-            _pad0: 0,
+            broken: 0,
             anchorA: local(a, anchor),
             anchorB: local(b, anchor),
             axisA: [...rotate(conjugate(a.rotation), unit), 0],
@@ -151,6 +172,8 @@ export class JointConstraint extends Constraint<JointConstraintData> {
                 values.motor === undefined
                     ? [0, 0, 0, 0]
                     : [values.motor.speed, values.motor.maxForce, 1, 0],
+            breaking: [values.breakForce ?? 0, values.breakTorque ?? 0, 0, 0],
+            load: [0, 0, 0, 0],
         };
     }
 

@@ -87,24 +87,6 @@ export function cubeMesh(
     return { position, tetrahedra };
 }
 
-/** As arestas (sem repetir) dos tetraedros: o volume no XPBD pelas restrições de distância. */
-export function tetraEdges(tetrahedra: readonly number[]): { a: number[]; b: number[] } {
-    const seen = new Set<string>();
-    const a: number[] = [];
-    const b: number[] = [];
-    for (let k = 0; k < tetrahedra.length; k += 4)
-        for (let i = 0; i < 4; i++)
-            for (let j = i + 1; j < 4; j++) {
-                const p = Math.min(tetrahedra[k + i]!, tetrahedra[k + j]!);
-                const q = Math.max(tetrahedra[k + i]!, tetrahedra[k + j]!);
-                if (seen.has(`${p}:${q}`)) continue;
-                seen.add(`${p}:${q}`);
-                a.push(p);
-                b.push(q);
-            }
-    return { a, b };
-}
-
 /**
  * O chão rígido (o topo em y = 0, mais `offset`), desenhado, a gravidade e o domínio das partículas em volta, no
  * espaçamento `spacing` (m).

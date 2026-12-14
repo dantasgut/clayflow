@@ -25,3 +25,25 @@ removidos depois da medida.
   SPH).
 
 O MPM não entra na medida: a partícula só lê o próprio material, uma vez, na transferência para a grade.
+
+## Fase F: o custo das restrições novas do XPBD (T077, 2026-12-14)
+
+Smoke `mechanics`, caso `custo`: o tempo de GPU do quadro inteiro (sem marcas por passe), a mediana de 80 quadros
+estáveis, a cena com a restrição contra a mesma sem ela. Apple M4, Chrome sem cabeça, 8 subpassos e 4 iterações por
+subpasso.
+
+| Restrição                                                   | Custo de GPU | Fração do quadro de 60 Hz |
+| ----------------------------------------------------------- | ------------ | ------------------------- |
+| Flexão: tecido de 32 × 32 (3008 dobradiças, 17 cores)       | −0,03 ms     | abaixo do ruído           |
+| Volume: cubo de 6³ células (1296 tetraedros, ~27 cores)     | 0,31 ms      | 1,8 %                     |
+| Haste de Cosserat: 64 pontos, solver direto (uma invocação) | 0,05 ms      | 0,3 %                     |
+
+**Leitura**
+
+- A flexão roda no mesmo despacho das arestas, no grupo de trabalho do corpo: as cores dela somam barreiras, mas o
+  tecido pequeno cabe nas 256 invocações do grupo e a diferença fica abaixo da variação da frequência da GPU com carga
+  leve (±0,05 ms entre rodadas).
+- O volume custa mais: cada tetraedro lê e escreve quatro nós, e as ~27 cores são ~27 barreiras por iteração.
+- A haste é uma invocação por haste, sequencial na cadeia (blocos 6 × 6); com 64 pontos, 0,05 ms. Cresce linear com o
+  comprimento; cabelo (milhares de hastes curtas) roda em paralelo, uma invocação por haste.
+- A coloração (T074) roda uma vez, na entrada do corpo, fora da medida por quadro.

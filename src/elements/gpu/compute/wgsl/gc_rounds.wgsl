@@ -79,10 +79,9 @@ fn gcr_resolve_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     var used = 0u;
     if (edge.x != NONE) { used |= atomicLoad(&gcr_marks[edge.x]); }
     if (edge.y != NONE) { used |= atomicLoad(&gcr_marks[edge.y]); }
-    var color = countTrailingZeros(~used);
-    if (color >= gcr_params.max_colors) {
-        color = gcr_params.max_colors;
-    } else {
+    // Até 32 cores: a segunda palavra das marcas vai cheia, todos os bits (o valor de `NONE`; a conta comum, `color_pick`).
+    let color = color_pick(used, NONE, gcr_params.max_colors);
+    if (color < gcr_params.max_colors) {
         if (edge.x != NONE) { atomicOr(&gcr_marks[edge.x], 1u << color); }
         if (edge.y != NONE) { atomicOr(&gcr_marks[edge.y], 1u << color); }
     }

@@ -9,6 +9,8 @@ import {
     MechanicalMaterialSchema,
     combineMaterial,
     lameOf,
+    mpmLawOf,
+    MPM_LAW,
 } from '../material';
 import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
 import { defaultMaterialByEvent } from '../material/defaultMaterial';
@@ -58,8 +60,8 @@ describe('MechanicalMaterial', () => {
 
     it('os ângulos entram em graus e são gravados em radianos; `options()` devolve as unidades de autoria', () => {
         const sand = new MechanicalMaterial(MechanicalMaterial.SAND);
-        expect(sand.data.friction_angle).toBeCloseTo((33 * Math.PI) / 180, 12);
-        expect(sand.options().frictionAngle).toBeCloseTo(33, 10);
+        expect(sand.data.friction_angle).toBeCloseTo((35 * Math.PI) / 180, 12);
+        expect(sand.options().frictionAngle).toBeCloseTo(35, 10);
         const m = new MechanicalMaterial({ contactAngle: 30 });
         expect(m.data.contact_angle).toBeCloseTo(Math.PI / 6, 12);
         expect(m.options().contactAngle).toBeCloseTo(30, 10);
@@ -213,5 +215,46 @@ describe('o material padrão da cena (spec 045, R2)', () => {
         // material custa a um programa: a linha é a do registro do corpo, que a partícula guarda no bloco.
         expect(fluidMaterialRows.resource.provider).toBe('private');
         expect(fluidMaterial.requires).toEqual([fluidMaterialRows]);
+    });
+});
+
+describe('a lei do sólido do MPM pelo material (spec 045, T081)', () => {
+    it('a neve, von Mises, Drucker-Prager e a elástica, com os parâmetros na linha', () => {
+        const snow = mpmLawOf(new MechanicalMaterial(MechanicalMaterial.SNOW).data);
+        expect(snow.law).toBe(MPM_LAW.snow);
+        expect(snow.plastic_a).toBeCloseTo(2.5e-2, 6);
+        expect(snow.plastic_b).toBeCloseTo(7.5e-3, 6);
+        expect(snow.plastic_c).toBe(10);
+        const steel = mpmLawOf(new MechanicalMaterial({ yieldStress: 2.5e8, hardening: 1e9 }).data);
+        expect(steel).toEqual({
+            law: MPM_LAW.vonMises,
+            plastic_a: 2.5e8,
+            plastic_b: 1e9,
+            plastic_c: 0,
+        });
+        // O cone casado com Mohr-Coulomb em deformação plana: α = √2·tan φ / √(9 + 12 tan² φ); o vértice c·cot φ.
+        const sand = mpmLawOf(new MechanicalMaterial({ frictionAngle: 30, cohesion: 100 }).data);
+        expect(sand.law).toBe(MPM_LAW.druckerPrager);
+        const t = Math.tan(Math.PI / 6);
+        expect(sand.plastic_a).toBeCloseTo((Math.SQRT2 * t) / Math.sqrt(9 + 12 * t * t), 5);
+        expect(sand.plastic_b).toBeCloseTo(100 / Math.tan(Math.PI / 6), 3);
+        expect(mpmLawOf(new MechanicalMaterial().data).law).toBe(MPM_LAW.elastic);
+    });
+
+    it('a neve com um limite só completa o outro com o de Stomakhin; uma lei por material; a coesão pede o atrito', () => {
+        const d = new MechanicalMaterial({ criticalStretch: 0.01 }).data;
+        expect(d.critical_compression).toBeCloseTo(2.5e-2, 6);
+        expect(d.critical_stretch).toBeCloseTo(0.01, 6);
+        expect(() => new MechanicalMaterial({ yieldStress: 1e6, frictionAngle: 30 })).toThrow(
+            /uma lei de plasticidade por material/,
+        );
+        expect(() => new MechanicalMaterial({ cohesion: 50 })).toThrow(/a coesão pede o ângulo/);
+        expect(() => new MechanicalMaterial({ criticalCompression: 1 })).toThrow(
+            /criticalCompression/,
+        );
+        // A troca por `set` mantém a conferência e devolve os limites em unidades de autoria.
+        const m = new MechanicalMaterial(MechanicalMaterial.SNOW);
+        expect(m.options().criticalCompression).toBeCloseTo(2.5e-2, 6);
+        expect(() => m.set({ yieldStress: 1e5 })).toThrow(/uma lei/);
     });
 });

@@ -2,7 +2,7 @@
 // tetraedros na cena e o XPBD sem restrições na cena.
 // Requer: soft_energy_nodes.
 
-fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> vec4f {
+fn soft_energy_source_terms(r: SoftBodyRange, chunk: u32, lane: u32) -> SoftEnergyTerms {
     let n = soft_energy_node_terms(r, chunk, lane);
-    return vec4f(n.xy, 0.0, n.z);
+    return SoftEnergyTerms(vec4f(n.xy, 0.0, n.z), 0.0);
 }

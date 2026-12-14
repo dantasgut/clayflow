@@ -8,9 +8,9 @@
 // por quadro com uma iteração, e com uma só ele não convergia — a correção pendente virava velocidade e o pano ganhava
 // energia (girava por cima dos pinos).
 
-const XPBD_SERIAL_COLOR: u32 = 15u;
-/** O algoritmo XPBD na faixa (`SoftBodyRange.algorithm`). */
-const XPBD_RANGE_ALGORITHM: u32 = 1u;
+const XPBD_SERIAL_COLOR: u32 = 255u;
+/** O teto das cores das arestas de um corpo (`XPBD_EDGE_COLORS`, `DistanceConstraint.ts`). */
+const XPBD_EDGE_COLORS: u32 = 63u;
 /** Teto das iterações por substep e das rodadas de arestas por invocação (orçamento dos laços). */
 const XPBD_MAX_ITERATIONS: u32 = 16u;
 const XPBD_EDGE_ROUNDS: u32 = 4096u;
@@ -19,11 +19,25 @@ const XPBD_SERIAL_BUDGET: u32 = 4194304u;
 /** Invocações do grupo de um corpo (o máximo portátil por grupo): mais invocações dividem cada cor. */
 const XPBD_BODY_THREADS: u32 = 256u;
 
+/** O teto das cores das dobradiças de um corpo (`XPBD_BEND_COLORS`, `BendingConstraint.ts`). */
+const XPBD_BEND_COLORS: u32 = 32u;
+
 var<workgroup> xpbd_body_first: u32;
 var<workgroup> xpbd_body_edges: u32;
 var<workgroup> xpbd_body_colors: u32;
 /** Início de cada cor nas arestas do corpo (as arestas vêm ordenadas por cor da criação); a última, o fim. */
-var<workgroup> xpbd_color_start: array<u32, 16>;
+var<workgroup> xpbd_color_start: array<u32, 64>;
+/** As dobradiças do corpo (spec 045, T071): o começo, quantas, as cores e o início de cada cor. */
+var<workgroup> xpbd_bend_first: u32;
+var<workgroup> xpbd_bend_count: u32;
+var<workgroup> xpbd_bend_colors: u32;
+var<workgroup> xpbd_bend_start: array<u32, 33>;
+/** Os volumes dos tetraedros do corpo (spec 045, T073): o começo, quantos, as cores e o início de cada cor. */
+const XPBD_VOLUME_COLORS: u32 = 63u;
+var<workgroup> xpbd_volume_first: u32;
+var<workgroup> xpbd_volume_count: u32;
+var<workgroup> xpbd_volume_colors: u32;
+var<workgroup> xpbd_volume_start: array<u32, 64>;
 
 /** Resolve a restrição `ci` (viva, entre partículas vivas). */
 fn distance_solve_one(ci: u32, dt2: f32) {
@@ -31,6 +45,8 @@ fn distance_solve_one(ci: u32, dt2: f32) {
     // Slot livre do pool de restrições, ou restrição que aponta para slot livre (corpo removido antes): ignorada.
     if (!pool_live(constraint_live[ci >> 5u], ci)) { return; }
     if (!pool_live(live[c.i >> 5u], c.i) || !pool_live(live[c.j >> 5u], c.j)) { return; }
+    // A ligação rompida não é mais resolvida (spec 045, T089).
+    if (bond_broken(c.break_strain)) { return; }
     let pA = particles[c.i].pred.xyz;
     let pB = particles[c.j].pred.xyz;
 
@@ -40,6 +56,14 @@ fn distance_solve_one(ci: u32, dt2: f32) {
 
     let n           = diff / dist;                          // de A → B
     let C           = dist - c.rest_length;                 // violação
+    // Esticada além da deformação de ruptura: rompe, com a energia que guardava no limite (½ C²/α com C no limite — o
+    // excesso da predição do subpasso é movimento, não energia guardada).
+    let limit = c.break_strain * c.rest_length;
+    if (bond_over(pA, pB, c.rest_length, c.break_strain)) {
+        constraints[ci].break_strain = BOND_BROKEN;
+        constraints[ci].released = select(0.0, 0.5 * limit * limit / c.compliance, c.compliance > 0.0);
+        return;
+    }
     let wA          = particles[c.i].pos.w;                 // invMass A
     let wB          = particles[c.j].pos.w;                 // invMass B
     let alpha_tilde = c.compliance / dt2;                   // compliance normalizado
@@ -53,7 +77,10 @@ fn distance_solve_one(ci: u32, dt2: f32) {
     particles[c.j].pred = vec4f(pB + wB * dLambda * n, particles[c.j].pred.w);
 }
 
-/** As arestas do corpo de cada grupo (um grupo por faixa), uma cor depois da outra, `params.constraint_iterations` vezes. */
+/**
+ * As arestas, as dobradiças e os volumes do corpo de cada grupo (um grupo por faixa), uma cor depois da outra — as das
+ * arestas, depois as das dobradiças, depois as dos volumes —, `params.constraint_iterations` vezes.
+ */
 @compute @workgroup_size(256)
 fn distance_solve_body_main(
     @builtin(global_invocation_id) gid3: vec3u,
@@ -68,32 +95,66 @@ fn distance_solve_body_main(
         let r = xpbd_ranges[min(body, arrayLength(&xpbd_ranges) - 1u)];
         // O corpo que dorme (spec 045, T046/T047) não é resolvido: o grupo inteiro sai — o mesmo que tirar a faixa dele do
         // disparo, sem compactar.
-        let solving = body < arrayLength(&xpbd_ranges) && r.algorithm == XPBD_RANGE_ALGORITHM && r.edge_count > 0u
+        let solving = body < arrayLength(&xpbd_ranges) && r.algorithm == XPBD_RANGE_ALGORITHM
+            && (r.edge_count > 0u || r.bend_count > 0u || r.volume_count > 0u)
             && !body_sleeping(u32(particles[r.first].block.w));
         xpbd_body_first = r.first_edge;
         xpbd_body_edges = select(0u, r.edge_count, solving);
-        xpbd_body_colors = select(0u, min(r.edge_colors, XPBD_SERIAL_COLOR), solving);
+        xpbd_body_colors = select(0u, min(r.edge_colors, XPBD_EDGE_COLORS), solving);
+        xpbd_bend_first = r.first_bend;
+        xpbd_bend_count = select(0u, r.bend_count, solving);
+        xpbd_bend_colors = select(0u, min(r.bend_colors, XPBD_BEND_COLORS), solving);
+        xpbd_volume_first = r.first_volume;
+        xpbd_volume_count = select(0u, r.volume_count, solving);
+        xpbd_volume_colors = select(0u, min(r.volume_colors, XPBD_VOLUME_COLORS), solving);
     }
     // Uniformes no grupo (as barreiras do laço pedem o mesmo caminho em todas as invocações).
     let edges = workgroupUniformLoad(&xpbd_body_edges);
     let colors = workgroupUniformLoad(&xpbd_body_colors);
     let first = workgroupUniformLoad(&xpbd_body_first);
+    let bend_count = workgroupUniformLoad(&xpbd_bend_count);
+    let bend_colors = workgroupUniformLoad(&xpbd_bend_colors);
+    let bend_first = workgroupUniformLoad(&xpbd_bend_first);
+    let volume_count = workgroupUniformLoad(&xpbd_volume_count);
+    let volume_colors = workgroupUniformLoad(&xpbd_volume_colors);
+    let volume_first = workgroupUniformLoad(&xpbd_volume_first);
     // Os trechos das cores: onde a cor muda nas arestas ordenadas.
-    if (lid == 0u) { xpbd_color_start[colors] = edges; }
+    if (lid == 0u) {
+        xpbd_color_start[colors] = edges;
+        xpbd_bend_start[bend_colors] = bend_count;
+        xpbd_volume_start[volume_colors] = volume_count;
+    }
     for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
         let k = lid + t * XPBD_BODY_THREADS;
         if (k >= edges) { break; }
         // O multiplicador acumulado recomeça em cada substep (um despacho por substep).
         constraints[first + k].lambda = 0.0;
         let c = constraints[first + k].color;
-        if (c < XPBD_SERIAL_COLOR && (k == 0u || constraints[first + k - 1u].color != c)) { xpbd_color_start[c] = k; }
+        let prev = constraints[first + max(k, 1u) - 1u].color;
+        if (color_begins(k, c, prev, XPBD_EDGE_COLORS)) { xpbd_color_start[c] = k; }
+    }
+    for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
+        let k = lid + t * XPBD_BODY_THREADS;
+        if (k >= bend_count) { break; }
+        bends[bend_first + k].lambda = 0.0;
+        let c = bends[bend_first + k].color;
+        let prev = bends[bend_first + max(k, 1u) - 1u].color;
+        if (color_begins(k, c, prev, XPBD_BEND_COLORS)) { xpbd_bend_start[c] = k; }
+    }
+    for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
+        let k = lid + t * XPBD_BODY_THREADS;
+        if (k >= volume_count) { break; }
+        volumes[volume_first + k].lambda = 0.0;
+        let c = volumes[volume_first + k].color;
+        let prev = volumes[volume_first + max(k, 1u) - 1u].color;
+        if (color_begins(k, c, prev, XPBD_VOLUME_COLORS)) { xpbd_volume_start[c] = k; }
     }
     // Os multiplicadores zerados acima são lidos por outras invocações nas cores.
     storageBarrier();
     workgroupBarrier();
     for (var it = 0u; it < XPBD_MAX_ITERATIONS; it++) {
         if (it >= params.constraint_iterations) { break; }
-        for (var color = 0u; color < XPBD_SERIAL_COLOR; color++) {
+        for (var color = 0u; color < XPBD_EDGE_COLORS; color++) {
             if (color >= colors) { break; }
             let begin = xpbd_color_start[color];
             let end = xpbd_color_start[color + 1u];
@@ -103,6 +164,30 @@ fn distance_solve_body_main(
                 distance_solve_one(first + k, dt2);
             }
             // A cor seguinte vê as posições desta (Gauss-Seidel por cor).
+            storageBarrier();
+            workgroupBarrier();
+        }
+        for (var color = 0u; color < XPBD_BEND_COLORS; color++) {
+            if (color >= bend_colors) { break; }
+            let begin = xpbd_bend_start[color];
+            let end = xpbd_bend_start[color + 1u];
+            for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
+                let k = begin + lid + t * XPBD_BODY_THREADS;
+                if (k >= end) { break; }
+                bending_solve_one(bend_first + k, dt2);
+            }
+            storageBarrier();
+            workgroupBarrier();
+        }
+        for (var color = 0u; color < XPBD_VOLUME_COLORS; color++) {
+            if (color >= volume_colors) { break; }
+            let begin = xpbd_volume_start[color];
+            let end = xpbd_volume_start[color + 1u];
+            for (var t = 0u; t < XPBD_EDGE_ROUNDS; t++) {
+                let k = begin + lid + t * XPBD_BODY_THREADS;
+                if (k >= end) { break; }
+                volume_solve_one(volume_first + k, dt2);
+            }
             storageBarrier();
             workgroupBarrier();
         }

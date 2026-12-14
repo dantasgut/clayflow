@@ -29,14 +29,24 @@ export interface DistanceConstraintData {
     color: number;
     /** O multiplicador acumulado no substep (escrito pela GPU; 0 na criação). */
     lambda: number;
+    /** A deformação de ruptura (spec 045, T089): 0 nunca rompe; negativa, rompida (escrita pela GPU). */
+    break_strain: number;
+    /** A energia elástica que a ligação soltou ao romper (J; escrita pela GPU). */
+    released: number;
 }
 
 /**
- * Cores das restrições de distância por despacho (spec 034, T061b): de 0 a `XPBD_SERIAL_COLOR − 1` as de um corpo
- * (coloração gulosa das arestas na criação do `SoftBody`: arestas da mesma cor não compartilham nó); a
- * `XPBD_SERIAL_COLOR` (`distance_solve.wgsl`), as avulsas, resolvidas uma a uma por uma invocação.
+ * A marca das restrições avulsas (spec 034, T061b): as que ligam partículas de qualquer corpo, resolvidas uma a uma por
+ * uma invocação (`distance_solve.wgsl`); fora das cores dos corpos (de 0 a `XPBD_EDGE_COLORS − 1`).
  */
-export const XPBD_SERIAL_COLOR = 15;
+export const XPBD_SERIAL_COLOR = 255;
+
+/**
+ * O teto das cores das arestas de um corpo (spec 045, T074): a coloração na GPU, em paralelo, usa algumas cores a mais
+ * que a gulosa sequencial — a malha de cubos em tetraedros (nós de grau 14) pede mais de 15. A fila de cores do grupo de
+ * trabalho do corpo tem este tamanho.
+ */
+export const XPBD_EDGE_COLORS = 63;
 
 /** Valores do construtor do `DistanceConstraint`. */
 export interface DistanceConstraintValues {
@@ -48,6 +58,8 @@ export interface DistanceConstraintValues {
     readonly restLength?: number;
     /** Compliance (m/N; 0 = rígida). Default 0. */
     readonly compliance?: number;
+    /** A deformação em que a ligação rompe (spec 045, T089): esticada além de `breakStrain · restLength`. Default 0, nunca. */
+    readonly breakStrain?: number;
 }
 
 /**
@@ -69,6 +81,13 @@ export class DistanceConstraint extends Constraint<DistanceConstraintData> {
          * pelo solver. Com ele, a complacência declarada vale com qualquer número de iterações.
          */
         lambda: FieldType.f32,
+        /**
+         * A deformação de ruptura (spec 045, T089): a ligação esticada além de `break_strain · rest_length` rompe na
+         * GPU (passa a negativa e não é mais resolvida). 0 nunca rompe.
+         */
+        break_strain: FieldType.f32,
+        /** A energia elástica da ligação no momento da ruptura (J): entra na série como dissipada. */
+        released: FieldType.f32,
     });
 
     constructor(values: DistanceConstraintValues) {
@@ -87,6 +106,8 @@ export class DistanceConstraint extends Constraint<DistanceConstraintData> {
             // A avulsa pode ligar partículas de qualquer cor: uma a uma.
             color: XPBD_SERIAL_COLOR,
             lambda: 0,
+            break_strain: values.breakStrain ?? 0,
+            released: 0,
         };
     }
 

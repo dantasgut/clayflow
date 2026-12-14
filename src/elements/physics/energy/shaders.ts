@@ -14,7 +14,16 @@ import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { slot } from '../../../scene/flows/slots';
 import type { BindablePoint } from '../../../scene/shaders/bindPoints';
-import { linalg, positionBlock, quat, rigidInertia } from '../../gpu/shaders/math';
+import {
+    bondBreak,
+    constants,
+    fem,
+    linalg,
+    mpmMaterial,
+    positionBlock,
+    quat,
+    rigidInertia,
+} from '../../gpu/shaders/math';
 import bodyEnergySource from '../../gpu/wgsl/kernels/body_energy.wgsl?raw';
 import softEnergySource from '../../gpu/wgsl/kernels/soft_energy.wgsl?raw';
 import softEnergyPartialSource from '../../gpu/wgsl/kernels/soft_energy_partial.wgsl?raw';
@@ -30,6 +39,9 @@ import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
 import { FEMSchema } from '../bodies/schemas/FEMSchema';
 import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { DistanceConstraint } from '../constraints/DistanceConstraint';
+import { BendingConstraintSchema } from '../constraints/BendingConstraint';
+import { VolumeConstraintSchema } from '../constraints/VolumeConstraint';
+import { RodSegmentSchema } from '../constraints/TorsionConstraint';
 import {
     BODY_ENERGY_HISTORY,
     BodyEnergySchema,
@@ -182,6 +194,31 @@ export const softEnergyResources = Object.freeze({
         frequency: 'stage',
         provider: { pool: DistanceConstraint.schema.name },
     }),
+    /**
+     * As dobradiças, os volumes e os segmentos das hastes dos corpos XPBD (spec 045, T075): os slots do estágio (o slot
+     * religa na realocação do pool).
+     */
+    bends: wgslResource({
+        name: 'soft_bends',
+        binding: { storage: 'read' },
+        type: { schema: BendingConstraintSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'bends' },
+    }),
+    volumes: wgslResource({
+        name: 'soft_volumes',
+        binding: { storage: 'read' },
+        type: { schema: VolumeConstraintSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'volumes' },
+    }),
+    segments: wgslResource({
+        name: 'soft_segments',
+        binding: { storage: 'read' },
+        type: { schema: RodSegmentSchema, array: true },
+        frequency: 'stage',
+        provider: { slot: 'segments' },
+    }),
     /** Os tetraedros dos corpos FEM (P1). */
     elements: wgslResource({
         name: 'soft_elements',
@@ -210,6 +247,7 @@ function fluidSource(
         name: `soft_energy_source_${name}`,
         source: softEnergySourceFluid,
         requires: [
+            softEnergyTerms,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
             SR.params,
@@ -226,10 +264,24 @@ function fluidSource(
     });
 }
 
+/**
+ * O que uma fonte devolve da fatia de um corpo (spec 045, T083): a cinética, a potencial, a elástica (ou de pressão) e as
+ * grampeadas em `sums`, e a energia que a plasticidade e a ruptura dissiparam até agora em `dissipated` (J).
+ */
+const softEnergyTerms = wgslModule({
+    name: 'soft_energy_terms',
+    source:
+        'struct SoftEnergyTerms {\n    sums: vec4f,\n    dissipated: f32,\n}\n'
+        // A cinética e a potencial no campo uniforme de um ponto de massa `m` (a mesma conta em toda fonte).
+        + 'fn soft_energy_point(m: f32, v: vec3f, x: vec3f, g: vec3f) -> vec2f {\n'
+        + '    return vec2f(0.5 * m * dot(v, v), -m * dot(g, x));\n}\n',
+});
+
 /** Fonte pronta: sem partículas, sem energia. */
 export const softEnergySourceReady = wgslModule({
     name: 'soft_energy_source_ready',
     source: softEnergyReadySource,
+    requires: [softEnergyTerms],
     structs: [SoftBodyRangeSchema],
 });
 
@@ -249,6 +301,7 @@ export const softEnergyPartialKernel = wgslModule({
         SR.ranges,
         SR.chunks,
         SR.partials,
+        softEnergyTerms,
         softEnergySourceReady,
     ],
     structs: [SoftBodyRangeSchema, SoftBodyChunkSchema, SoftBodyPartialSchema],
@@ -275,7 +328,13 @@ const nodes = (name: string, resource: typeof SR.xpbdNodes) =>
     wgslModule({
         name,
         source: softEnergyNodesSource,
-        requires: [WORKGROUP_SIZE.module, SOFT_ENERGY_CHUNK.module, SR.params, resource],
+        requires: [
+            softEnergyTerms,
+            WORKGROUP_SIZE.module,
+            SOFT_ENERGY_CHUNK.module,
+            SR.params,
+            resource,
+        ],
         structs: [SoftBodyRangeSchema],
     });
 
@@ -284,16 +343,26 @@ const femNodes = nodes('soft_energy_nodes_fem', SR.femNodes);
 
 /** As fontes de cada algoritmo (o lugar do ponto `soft_energy_source`). */
 export const softEnergySources = Object.freeze({
-    /** XPBD com as arestas (o pool `DistanceConstraint` na cena). */
+    /**
+     * XPBD com as restrições (os pools `DistanceConstraint`, `BendingConstraint`, `VolumeConstraint` e `RodSegment` na
+     * cena): as arestas, as dobradiças, os volumes e as hastes.
+     */
     xpbdEdges: wgslModule({
         name: 'soft_energy_source_edges',
         source: softEnergySourceEdges,
         requires: [
+            softEnergyTerms,
+            bondBreak,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
+            constants,
+            quat,
             xpbdNodes,
             SR.xpbdNodes,
             SR.edges,
+            SR.bends,
+            SR.volumes,
+            SR.segments,
         ],
         structs: [SoftBodyRangeSchema],
     }),
@@ -301,7 +370,7 @@ export const softEnergySources = Object.freeze({
     xpbdNodes: wgslModule({
         name: 'soft_energy_source_nodes_xpbd',
         source: softEnergySourceNodes,
-        requires: [xpbdNodes],
+        requires: [softEnergyTerms, xpbdNodes],
         structs: [SoftBodyRangeSchema],
     }),
     /** FEM com tetraedros (o pool `FEMElement` na cena): o Neo-Hookeano que o solve minimiza. */
@@ -309,6 +378,9 @@ export const softEnergySources = Object.freeze({
         name: 'soft_energy_source_elements',
         source: softEnergySourceElements,
         requires: [
+            softEnergyTerms,
+            bondBreak,
+            fem,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
             femNodes,
@@ -321,17 +393,18 @@ export const softEnergySources = Object.freeze({
     femNodes: wgslModule({
         name: 'soft_energy_source_nodes_fem',
         source: softEnergySourceNodes,
-        requires: [femNodes],
+        requires: [softEnergyTerms, femNodes],
         structs: [SoftBodyRangeSchema],
     }),
-    /** MPM: Neo-Hookean do material. */
+    /** MPM: a elástica pela lei do material do corpo e a energia dissipada pela plasticidade (T083). */
     mpm: wgslModule({
         name: 'soft_energy_source_mpm',
         source: softEnergySourceMpm,
         requires: [
+            softEnergyTerms,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
-            linalg,
+            mpmMaterial,
             SR.params,
             SR.mpm,
             mpmMaterialRows,
@@ -345,6 +418,7 @@ export const softEnergySources = Object.freeze({
         name: 'soft_energy_source_mpm_fluid',
         source: softEnergySourceMpmFluid,
         requires: [
+            softEnergyTerms,
             WORKGROUP_SIZE.module,
             SOFT_ENERGY_CHUNK.module,
             linalg,

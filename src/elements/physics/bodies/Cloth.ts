@@ -1,6 +1,6 @@
 import type { MechanicalMaterial } from '../material/MechanicalMaterial';
 import type { BodyMotion } from './PhysicsBody';
-import { SoftBody } from './SoftBody';
+import { SoftBody, type SoftBodyBends } from './SoftBody';
 import type { ParticlePositions } from './ParticleBody';
 
 /** Opções de um `Cloth`: a malha do tecido e o que ele é feito. */
@@ -38,7 +38,10 @@ const DEFAULT_AREAL_DENSITY = 0.2;
  * do XPBD — a massa de cada vértice, um terço da área de cada triângulo em volta dele vezes a densidade por área; uma
  * restrição de distância por aresta dos triângulos (sem repetir), com a complacência de uma membrana do material,
  * 1 / (E · espessura) (o módulo de esticamento de uma tira da largura da aresta; sem material, inextensível); a malha
- * desenhada e o autocontato pelos mesmos triângulos. A flexão entre triângulos vizinhos entra na fase F (T071).
+ * desenhada e o autocontato pelos mesmos triângulos; com material, a flexão entre triângulos vizinhos (T071): uma
+ * dobradiça por aresta comum a dois triângulos, de rigidez k = D·|e|² / (A₁ + A₂), com D = E·t³ / (12 (1 − ν²)) a
+ * rigidez de placa do material na espessura (a soma das dobradiças dá a energia da placa curvada, D/2 ∫ κ² dA, nas
+ * malhas em grade e nas equiláteras, em qualquer direção — medido em `cloth.test.ts`).
  */
 export class Cloth extends SoftBody {
     /** A área da malha em repouso (m²). */
@@ -63,6 +66,8 @@ export class Cloth extends SoftBody {
         if (!(areal > 0)) throw new RangeError(`Cloth: arealDensity ${areal} deve ser > 0.`);
         const mass = new Float64Array(count);
         const edges = new Map<string, [number, number]>();
+        // As asas de cada aresta: o vértice oposto e a área de cada triângulo que a contém (a aresta de borda tem um).
+        const wings = new Map<string, { p: number; q: number; w: number; area: number }[]>();
         let area = 0;
         const at = (i: number): [number, number, number] => [
             position[3 * i]!,
@@ -96,6 +101,9 @@ export class Cloth extends SoftBody {
                 const q = tri[(k + 1) % 3]!;
                 const key = p < q ? `${p}:${q}` : `${q}:${p}`;
                 if (!edges.has(key)) edges.set(key, [Math.min(p, q), Math.max(p, q)]);
+                const list = wings.get(key) ?? [];
+                list.push({ p, q, w: tri[(k + 2) % 3]!, area: triangle });
+                wings.set(key, list);
             }
         }
         for (const i of Array.from(options.pinned ?? [])) {
@@ -105,6 +113,7 @@ export class Cloth extends SoftBody {
         }
         const pairs = [...edges.values()];
         const material = options.material;
+        const bends = material === undefined ? undefined : hinges(wings, at, material, thickness);
         super({
             solver: 'XPBD',
             position,
@@ -115,6 +124,7 @@ export class Cloth extends SoftBody {
                 compliance:
                     material === undefined ? 0 : 1 / (material.options().youngModulus * thickness),
             },
+            ...(bends === undefined ? {} : { bends }),
             surface: {
                 triangles,
                 ...(options.uvs === undefined ? {} : { uvs: options.uvs }),
@@ -126,4 +136,37 @@ export class Cloth extends SoftBody {
         this.area = area;
         this.arealDensity = areal;
     }
+}
+
+/**
+ * As dobradiças do tecido: cada aresta comum a dois triângulos (na ordem do primeiro, `p → q`, com a asa `w`), a
+ * complacência 1/k com k = D·|e|² / (A₁ + A₂). Sem nenhuma aresta comum, nenhuma.
+ */
+function hinges(
+    wings: ReadonlyMap<string, readonly { p: number; q: number; w: number; area: number }[]>,
+    at: (i: number) => [number, number, number],
+    material: MechanicalMaterial,
+    thickness: number,
+): SoftBodyBends | undefined {
+    const m = material.options();
+    const plate = (m.youngModulus * thickness ** 3) / (12 * (1 - m.poissonRatio ** 2));
+    const a: number[] = [];
+    const b: number[] = [];
+    const c: number[] = [];
+    const d: number[] = [];
+    const compliance: number[] = [];
+    for (const list of wings.values()) {
+        if (list.length !== 2) continue;
+        const [first, second] = list as [(typeof list)[0], (typeof list)[0]];
+        const p = at(first.p);
+        const q = at(first.q);
+        const e2 = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2;
+        // A asa do primeiro triângulo (`w, p, q` no sentido dele) e a do segundo: o triângulo `a, c, d` e o `b, d, c`.
+        a.push(first.w);
+        b.push(second.w);
+        c.push(first.p);
+        d.push(first.q);
+        compliance.push((first.area + second.area) / (plate * e2));
+    }
+    return a.length === 0 ? undefined : { a, b, c, d, compliance };
 }

@@ -1,240 +1,125 @@
-# Pipeline FEM — Corpos Deformáveis
+# Pipeline FEM — Corpos deformáveis por elementos finitos
 
-**Finite Element Method com XPBD** para corpos deformáveis, usando elementos tetraédricos T4 e material Neo-Hookean. Implementado em compute shaders WGSL com **graph coloring** para paralelismo sem condições de corrida.
+**Finite Element Method com XPBD** para volumes deformáveis: tetraedros lineares (T4) e o material Neo-Hookeano
+estável, mais o escoamento de von Mises e a ruptura do elemento. Tudo em compute shaders WGSL, no estágio `FEMFlow`.
+É o solver padrão do `SoftBody` com `tetrahedra`.
 
-Referência: Müller & Gross 2004; Macklin & Müller 2021, *"XPBD: Position-Based Simulation of Compliant Constrained Dynamics"*.
+Referências: Macklin e Müller 2021, _"A Constraint-based Formulation of Stable Neo-Hookean Materials"_; Macklin,
+Müller e Chentanez 2016, _"XPBD"_.
 
 ---
 
 ## 1. Visão geral
 
+A predição, a colisão, a velocidade, o autocontato, a coloração, a ruptura e os pedaços são os mesmos programas do
+[XPBD](./pipeline_xpbd.md) (as fases comuns da spec 045; os nós do FEM têm o layout das partículas do XPBD). Próprios do
+FEM são o solve elástico dos tetraedros e o fim do passo de cada elemento.
+
 ```mermaid
 flowchart TD
-    A["**fem_predict**\n1× por frame\nIntegra gravidade\nPrediz posições dos nós"]
-    subgraph substep ["Loop de substeps (S vezes)"]
-        subgraph color ["Loop de cores (graph coloring)"]
-            B["**fem_solve**\nRestrição hidrostática C_h\nRestrição desviadora C_d\n1 workgroup por elemento"]
-        end
-        C["**fem_collision**\nColisão nós vs colliders SDF\nColisão nós vs RigidBodies"]
+    C["**cc_fem_main** (quando a topologia muda)\nColoração dos tetraedros na GPU"]
+    P0["**body_pieces** (a cada quadro)\nRefaz os pedaços do corpo que partiu"]
+    R["**particle_rebase**\nOs nós passam à âncora do domínio"]
+    subgraph sub ["Subpasso (passos × substeps vezes)"]
+        A["**position_predict**\nGravidade e campos; pred = pos + v·dt"]
+        B["**fem_solve_main**\nUm grupo por corpo, cor a cor\nRestrição desviadora e hidrostática"]
+        SC["**soft_self_contact**"]
+        CO["**position_collide**"]
+        V["**position_velocity**\nAmortecimento do material, por segundo"]
+        E["**fem_element_end_main** (no último subpasso de cada passo)\nRuptura e escoamento do elemento"]
+        A --> B --> SC --> CO --> V --> E
     end
-    D["**fem_velocity_update**\n1× por frame\nDeriva vel = Δpos/Δt\nAvança pos ← pos_pred"]
-    E["**fem_vertex_write**\nEscreve posições no buffer de vértices\npara renderização"]
-
-    A --> substep --> D --> E
+    C --> P0 --> R --> sub
 ```
 
----
-
-## 2. Discretização: Tetraedro T4
-
-O domínio deformável é dividido em **tetraedros T4** (4 nós, 4 faces). Cada elemento possui:
-
-- 4 índices de nós: $n_0, n_1, n_2, n_3$
-- $\mathbf{D}_m^{-1}$ — inversa da shape matrix de repouso (pré-computada na CPU)
-- Volume de repouso $V_0$
-- Parâmetros de material por elemento: $\mu_e$, $\lambda_e$ (Lamé)
-
-### Campos por nó (Particle)
-
-| Campo | Tipo | Significado |
-|-------|------|-------------|
-| `pos.xyz` | `vec3f` | Posição atual |
-| `pos.w` | `f32` | Massa inversa $m^{-1}$ |
-| `pred.xyz` | `vec3f` | Posição prevista (usada pelo solver) |
+Com tetraedros na cena, o `FEMFlow` usa `elasticSubsteps` subpassos por passo (padrão 10); sem tetraedros,
+`substeps` (padrão 1), e os nós só caem e colidem.
 
 ---
 
-## 3. Gradiente de deformação
+## 2. O elemento
 
-### 3.1 Shape matrix atual
+Cada tetraedro (`FEMElement`) guarda os quatro nós, as três linhas $\mathbf{q}_0, \mathbf{q}_1, \mathbf{q}_2$ da inversa
+da matriz de repouso $\mathbf{D}_m^{-1}$, o volume de repouso $V$, os parâmetros de Lamé $\mu$ e $\lambda$ do material,
+a cor, o escoamento e o endurecimento, o estado plástico (a deformação plástica equivalente e a energia dissipada por
+volume de repouso), a deformação de ruptura e a energia liberada ao cair.
 
-$$
-\mathbf{D}_s = [\mathbf{p}_1 - \mathbf{p}_0 \mid \mathbf{p}_2 - \mathbf{p}_0 \mid \mathbf{p}_3 - \mathbf{p}_0]
-$$
-
-### 3.2 Gradiente de deformação F
-
-$$
-\mathbf{F} = \mathbf{D}_s \cdot \mathbf{D}_m^{-1}
-$$
-
-- $\mathbf{F} = \mathbf{I}$ no estado de repouso (sem deformação)
-- $J = \det(\mathbf{F})$ é a razão de volume: $J = 1$ conserva volume, $J < 0$ indica inversão
-
-### 3.3 Shape matrix de repouso
+O gradiente de deformação:
 
 $$
-\mathbf{D}_m = [\mathbf{X}_1 - \mathbf{X}_0 \mid \mathbf{X}_2 - \mathbf{X}_0 \mid \mathbf{X}_3 - \mathbf{X}_0]
+\mathbf{F} = \sum_{j=1}^{3} (\mathbf{p}_j - \mathbf{p}_0) \otimes \mathbf{q}_{j-1}
 $$
 
-onde $\mathbf{X}_i$ são as posições de repouso. $\mathbf{D}_m^{-1}$ é pré-computada uma vez na CPU e armazenada por colunas em `FEMElement.Bm_col{0,1,2}`.
+$\mathbf{F} = \mathbf{I}$ no repouso; $J = \det\mathbf{F}$ é a razão de volume.
+
+As constantes vêm do material do corpo (`lameOf`: $\mu = E/2(1+\nu)$, $\lambda = E\nu/(1+\nu)(1-2\nu)$). A massa de
+cada nó, sem `mass`, sai da densidade do material e do volume dos tetraedros em volta.
 
 ---
 
-## 4. Material Neo-Hookean — Restrições XPBD
+## 3. O solve elástico (Neo-Hookeano estável)
 
-O material Neo-Hookean é modelado por dois tipos de restrição:
+Duas restrições por tetraedro (Macklin e Müller 2021), com o repouso $\mathbf{F} = \mathbf{I}$ no mínimo da soma:
 
-### 4.1 Restrição hidrostática $C_h$ (volume)
+| Restrição    | $C$                                         | Complacência     | Gradiente no nó $j$          |
+| ------------ | ------------------------------------------- | ---------------- | ---------------------------- |
+| desviadora   | $C_D = \|\mathbf{F}\|_F$                    | $1/(\mu V)$      | $(\mathbf{F}\,\mathbf{q}_{j-1})/\|\mathbf{F}\|_F$ |
+| hidrostática | $C_H = \det\mathbf{F} - (1 + \mu/\lambda)$  | $1/(\lambda V)$  | $\operatorname{cof}(\mathbf{F})\,\mathbf{q}_{j-1}$ |
 
-$$
-C_h = J - 1 = \det(\mathbf{F}) - 1
-$$
-
-Penaliza mudança de volume. $C_h = 0$ quando o elemento não expande nem comprime.
-
-**Compliance:** $\alpha_h = \frac{1}{\lambda + 2\mu}$ (inversamente proporcional ao módulo volumétrico)
-
-### 4.2 Restrição desviadora $C_d$ (forma)
+O gradiente do nó 0 é menos a soma dos outros. A matriz dos cofatores vale também com o elemento invertido. Cada
+restrição dá
 
 $$
-C_d = \|\mathbf{F}\|_F - \sqrt{3}
+\Delta\lambda = \frac{-C}{\sum_i w_i\|\mathbf{g}_i\|^2 + \alpha/\Delta t_\text{sub}^2}, \qquad \Delta\mathbf{p}_i = w_i\,\Delta\lambda\,\mathbf{g}_i
 $$
 
-onde $\|\mathbf{F}\|_F = \sqrt{\text{tr}(\mathbf{F}^\top \mathbf{F})}$ é a norma de Frobenius. Penaliza distorção de forma. $C_d = 0$ quando $\mathbf{F}$ é ortogonal uniforme (rotação pura + escala isotrópica).
+numa passada por subpasso (λ parte de zero: passos pequenos). A desviadora é resolvida primeiro e a hidrostática com as
+posições já corrigidas.
 
-**Compliance:** $\alpha_d = \frac{1}{\mu}$
+**Paralelismo.** Os tetraedros de cada corpo são coloridos na GPU quando o corpo entra (`constraint_color.wgsl`, o
+mesmo programa do XPBD; até 63 cores por corpo) e ordenados por cor. O solve roda um grupo de trabalho por corpo
+(`FEMBody`): as invocações dividem os elementos da cor corrente e uma barreira separa as cores (Gauss-Seidel por cor) —
+um despacho por subpasso. O corpo que dorme sai do solve inteiro.
 
 ---
 
-## 5. Gradientes das restrições
+## 4. O fim do passo: escoamento e ruptura
 
-### 5.1 Gradiente hidrostático
+No último subpasso de cada passo, uma invocação por elemento roda sobre as posições já resolvidas (no meio dos
+subpassos o XPBD ainda não convergiu):
 
-Para o nó $k+1$ ($k = 0, 1, 2$):
+1. **Ruptura** (material com `fractureStress`; spec 045, T090). O elemento cujo maior estiramento principal (o maior
+   valor singular de $\mathbf{F}$, `mpm_svd`) passa de $1 + \varepsilon_r$, com $\varepsilon_r = \sigma_r/E$, cai: sai
+   do solve, e a energia elástica dele, escalada ao limite, entra na série como dissipada.
+2. **Escoamento** (material com `yieldStress`; T082). O retorno de von Mises com endurecimento linear sobre a
+   deformação de Hencky — `mpm_plastic_return`, o mesmo do MPM — dá o gradiente elástico projetado $\mathbf{F}_e$. O
+   escoamento move a forma de repouso: a inversa de repouso passa a $\mathbf{D}_m^{-1}\mathbf{F}^{-1}\mathbf{F}_e$, e o
+   elemento descarregado fica na forma nova. O fluxo é isocórico (o volume de repouso fica). Perto da inversão
+   ($\det\mathbf{F} < 0{,}05$) o elemento segue elástico naquele passo. A energia dissipada vai para o elemento.
 
-$$
-\mathbf{g}_{h,k+1} = J \cdot \mathbf{F}^{-T} \cdot \mathbf{b}_k
-$$
-
-onde $\mathbf{b}_k$ é a coluna $k$ de $\mathbf{D}_m^{-1}$.
-
-O gradiente do nó 0 é determinado por **equilíbrio** (partição da unidade):
-
-$$
-\mathbf{g}_{h,0} = -(\mathbf{g}_{h,1} + \mathbf{g}_{h,2} + \mathbf{g}_{h,3})
-$$
-
-Derivação: $\frac{\partial J}{\partial \mathbf{p}_k} = J \cdot \mathbf{F}^{-T} \frac{\partial \mathbf{D}_s}{\partial \mathbf{p}_k} \mathbf{D}_m^{-1}$; como $\frac{\partial \mathbf{D}_s}{\partial \mathbf{p}_{k+1}} = \mathbf{e}_k^\top$ (vetor padrão), o resultado é $J \cdot \mathbf{F}^{-T} \mathbf{b}_k$.
-
-### 5.2 Gradiente desviador
-
-Para o nó $k+1$:
-
-$$
-\mathbf{g}_{d,k+1} = \frac{\mathbf{F} \cdot \mathbf{b}_k}{\|\mathbf{F}\|_F}
-$$
-
-Derivação: $\frac{\partial \|\mathbf{F}\|_F}{\partial \mathbf{p}_{k+1}} = \frac{\mathbf{F}}{\|\mathbf{F}\|_F} \cdot \mathbf{b}_k$.
+O elemento caído deixa de ligar os nós dele: o corpo que parte se divide em pedaços pela rotulagem comum
+(`body_pieces.wgsl`, `component_label.wgsl`), cada pedaço com o seu registro, dentro dos `maxPieces` reservados.
 
 ---
 
-## 6. Solver XPBD-FEM
+## 5. As fases comuns
 
-### 6.1 Compliance normalizada
-
-A compliance $\tilde{\alpha}$ incorpora o passo de tempo e o volume de repouso (Macklin 2021):
-
-$$
-\tilde{\alpha} = \frac{\alpha}{dt_\text{sub}^2 \cdot V_0}
-$$
-
-Isso torna o solver independente da escala temporal e da discretização do malha.
-
-### 6.2 Incremento XPBD
-
-Para cada restrição $C$ (hidrostática ou desviadora):
-
-$$
-\Delta\lambda = \frac{-(C + \tilde{\alpha} \cdot \lambda)}{\displaystyle\sum_{i=0}^{3} w_i \|\mathbf{g}_i\|^2 + \tilde{\alpha}}
-$$
-
-onde $w_i = m_i^{-1}$ é a massa inversa do nó $i$.
-
-> Nota: nesta implementação, $\lambda = 0$ em cada substep (warm-start desabilitado para estabilidade a longo prazo, pois acumulação de lambda cresce indefinidamente).
-
-### 6.3 Correção de posição
-
-Aplica a correção a cada nó:
-
-$$
-\Delta \tilde{\mathbf{p}}_i = w_i \cdot \Delta\lambda \cdot \mathbf{g}_i
-$$
-
-O solver resolve $C_h$ primeiro (usando posições previstas atuais), depois $C_d$ com as posições já corrigidas por $C_h$.
+Ver [Pipeline XPBD §7](./pipeline_xpbd.md#7-as-fases-comuns): a predição (gravidade, campos, cinemático, sono), o
+autocontato, a colisão com os sólidos (atrito e restituição do material, reação nos corpos rígidos) e a velocidade
+(o amortecimento do material por segundo, o mesmo do XPBD; o teto de velocidade do corpo).
 
 ---
 
-## 7. Graph Coloring para paralelismo
+## 6. Opções e limiares
 
-```mermaid
-flowchart LR
-    subgraph cores ["Cores do grafo"]
-        direction TB
-        COR0["Cor 0\nElementos sem nós compartilhados"]
-        COR1["Cor 1"]
-        COR2["Cor 2"]
-        CORN["Cor N"]
-    end
+| Opção                            | Onde       | Efeito                                                   |
+| -------------------------------- | ---------- | -------------------------------------------------------- |
+| `elasticSubsteps`                | `FEMFlow`  | subpassos por passo com tetraedros (padrão 10)           |
+| `substeps`                       | `FEMFlow`  | subpassos sem tetraedros (padrão 1)                      |
+| `tetrahedra`, `material`         | `SoftBody` | os elementos; Young, Poisson, densidade, escoamento, endurecimento, ruptura |
+| `elastic`                        | `SoftBody` | Young e Poisson à mão (o resto vem do material)          |
+| `maxPieces`, `maxSpeed`, `motion`| `SoftBody` | pedaços, teto de velocidade, tipo de movimento           |
 
-    COR0 -->|"próxima cor"| COR1 --> COR2 --> CORN
-
-    note1["Cada cor: dispatch paralelo\nElementos da mesma cor\nnão compartilham nós\n→ sem race conditions"]
-```
-
-O desafio do FEM paralelo: dois elementos que compartilham um nó não podem executar o solver simultaneamente (corrida de escrita em `pred`).
-
-**Solução:** coloração do grafo de elementos (nós = elementos, arestas = nós compartilhados). Elementos da mesma cor não compartilham nós → podem ser resolvidos em paralelo.
-
-Para cada cor, um `dispatch(count_para_essa_cor)` é emitido com `workgroup_size(1)` — cada workgroup processa um elemento de forma serial (os 4 nós do elemento são acoplados e devem ser resolvidos em sequência).
-
----
-
-## 8. Colisão FEM (`fem_collision`)
-
-Executa por substep, após `fem_solve`. Para cada nó, testa contra:
-
-1. **Colliders estáticos**: avalia SDF em espaço local, aplica correção posicional proporcional à penetração
-2. **RigidBodies dinâmicos**: usa `pos_pred` e `rot_pred` do corpo rígido para transformar o nó para espaço local; corrige ambos (nó FEM e corpo rígido) por impulso
-
-Para o nó FEM com penetração $d < 0$:
-
-$$
-\Delta \tilde{\mathbf{p}}_\text{nó} = -w_\text{nó} \cdot \frac{d}{w_\text{nó} + w_\text{rb}} \cdot \hat{\mathbf{n}}
-$$
-
----
-
-## 9. Recuperação de velocidade (`fem_velocity_update`)
-
-Após todos os substeps, deriva velocidades por diferença finita:
-
-$$
-\mathbf{v}_i = \frac{\tilde{\mathbf{p}}_i - \mathbf{x}_i}{\Delta t_\text{frame}}
-$$
-
-Aplica damping e avança: $\mathbf{x}_i \leftarrow \tilde{\mathbf{p}}_i$.
-
----
-
-## 10. Parâmetros de configuração
-
-| Parâmetro | Descrição | Típico |
-|-----------|-----------|--------|
-| `youngsModulus` | Módulo de Young $E$ (Pa) | $10^3$–$10^6$ |
-| `poissonsRatio` | Coeficiente de Poisson $\nu$ | 0.3–0.49 |
-| `mu` | $\mu = E / (2(1+\nu))$ | derivado |
-| `lambda` | $\lambda = E\nu / ((1+\nu)(1-2\nu))$ | derivado |
-| `substeps` | Subdivisões de $\Delta t_\text{frame}$ | 10–30 |
-| `iterations` | Iterações por substep | 10–20 |
-| `damping` | Coeficiente de damping | 0.01–0.05 |
-
-### Relação Lamé ↔ propriedades de engenharia
-
-$$
-\mu = \frac{E}{2(1+\nu)}, \qquad \lambda = \frac{E\nu}{(1+\nu)(1-2\nu)}
-$$
-
-- $\mu$ (segundo coeficiente de Lamé) controla resistência ao cisalhamento
-- $\lambda$ (primeiro coeficiente de Lamé) controla resistência volumétrica
-- Para material quase-incompressível ($\nu \to 0.5$): $\lambda \to \infty$ → usar $C_h$ com compliance muito baixa
+Medidos no M4: o cubo de gelatina assenta a 14,8 cm (o mesmo material no XPBD, 14,9); o bloco de von Mises solto fica
+amassado a 14,0 cm contra 15,5 do gêmeo elástico. O FEM rígido para o tamanho do elemento respira ~8 % na entrada (C28,
+anterior à spec 045).

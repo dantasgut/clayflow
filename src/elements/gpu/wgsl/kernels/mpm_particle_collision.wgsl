@@ -1,5 +1,5 @@
 // Salvaguarda das partículas MPM contra penetração em colliders (spec 005, R18), depois do G2P. A fronteira é imposta
-// na grade (`mpm_grid_update`, faixa de uma célula); aqui só a partícula que ainda assim ficou dentro de um collider
+// na grade (`mpm_grid_update`, faixa de meia célula no sólido fixo); aqui só a partícula que ainda assim ficou dentro de um collider
 // volta à superfície (raio 0 — projetar com raio maior moveria partículas sem atualizar o J e compactaria o fluido).
 
 // Células de borda da grade em que o G2P grampeia as partículas (as mesmas do `mpm_g2p`).
