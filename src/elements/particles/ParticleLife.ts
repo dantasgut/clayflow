@@ -24,12 +24,17 @@ const schemas = new Map<string, StructSchema>();
 export function particleLifeSchema(particle: StructSchema): StructSchema {
     let schema = schemas.get(particle.name);
     if (schema === undefined) {
-        schema = new StructSchema(`${particle.name}Life`, {
-            age: FieldType.f32,
-            duration: FieldType.f32,
-            seed: FieldType.u32,
-            flags: FieldType.u32,
-        });
+        // O mesmo struct WGSL em todo pool (`ParticleLife`): os programas de qualquer pool leem a vida igual.
+        schema = new StructSchema(
+            `${particle.name}Life`,
+            {
+                age: FieldType.f32,
+                duration: FieldType.f32,
+                seed: FieldType.u32,
+                flags: FieldType.u32,
+            },
+            { wgslName: 'ParticleLife' },
+        );
         schemas.set(particle.name, schema);
     }
     return schema;

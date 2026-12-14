@@ -3,7 +3,7 @@ import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import { fluidMaterial } from '../material/shaders';
-import { neighborParticle, sphResources } from './sph';
+import { fluidParticleLife, neighborParticle, sphResources } from './sph';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
@@ -65,6 +65,7 @@ export const pbfResources = Object.freeze({
         provider: { slot: 'bodies' },
     }),
     live: sphResources.live,
+    life: sphResources.life,
     neighborList: sphResources.neighborList,
     neighborCount: sphResources.neighborCount,
     neighborOrder: sphResources.neighborOrder,
@@ -77,7 +78,14 @@ export const pbfResources = Object.freeze({
     boundaryRead: slotStorage('pbf_boundary', 'read', 'boundary'),
 });
 const R = pbfResources;
-const own = [WORKGROUP_SIZE.module, stepClock, R.params, R.particles, R.live] as const;
+const own = [
+    WORKGROUP_SIZE.module,
+    stepClock,
+    R.params,
+    R.particles,
+    R.live,
+    fluidParticleLife,
+] as const;
 const neighbors = [neighborParticle, R.neighborList, R.neighborCount] as const;
 
 /** Predição. */

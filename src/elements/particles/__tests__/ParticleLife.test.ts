@@ -34,6 +34,6 @@ describe('a vida das partículas (spec 047, T003)', () => {
         const fluid = new FluidBody({ solver: 'PBF', position: [0, 0, 0, 0.1, 0, 0] });
         const life = fluid.getDescriptors().find((d) => d.id === 'life');
         expect(life).toEqual(particleLifeDescriptor(PBFSchema, 2));
-        expect((fluid.data as { life?: { flags: ArrayLike<number> } }).life?.flags.length).toBe(2);
+        expect(fluid.data.life?.flags?.length).toBe(2);
     });
 });

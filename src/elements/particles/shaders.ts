@@ -1,3 +1,7 @@
+import { sharedConstant } from '../../scene/shaders/SharedConstant';
+import type { WgslResource } from '../../scene/shaders/WgslResource';
+import particleLifeSource from '../gpu/wgsl/math/particle_life.wgsl?raw';
+import { PARTICLE_LIFE_FLAG } from './ParticleLife';
 import {
     basis,
     contactResponse,
@@ -11,7 +15,8 @@ import emitFrameSource from '../gpu/wgsl/kernels/emit_frame.wgsl?raw';
 import { stepClock } from '../gpu/shaders/stepClock';
 import emitClockSource from '../gpu/wgsl/kernels/emit_clock.wgsl?raw';
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
-import { wgslModule } from '../../scene/shaders/WgslModule';
+import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
+import { poolLive } from '../gpu/compute/shaders';
 import { wgslResource } from '../../scene/shaders/WgslResource';
 import { POINT_PARAMS, wgslPoint } from '../../scene/shaders/WgslPoint';
 import emitPointTypesSource from '../gpu/wgsl/kernels/emit_point_types.wgsl?raw';
@@ -154,3 +159,26 @@ export const emitPoint = wgslPoint({
     ready: emitFnReady,
     hosts: () => [emitSpawn],
 });
+
+/** As marcas da vida como constantes comuns da CPU e da GPU (`PARTICLE_ALIVE`, `PARTICLE_RETIRED`). */
+export const PARTICLE_ALIVE = sharedConstant('PARTICLE_ALIVE', PARTICLE_LIFE_FLAG.alive, 'u32');
+export const PARTICLE_RETIRED = sharedConstant(
+    'PARTICLE_RETIRED',
+    PARTICLE_LIFE_FLAG.retired,
+    'u32',
+);
+
+/**
+ * O teste de vida das partículas de um pool (`particle_life.wgsl`; spec 047, T004), sobre o conjunto de vivos `live`
+ * e a vida `life` dele: as funções `${prefix}_alive`, `_retired`, `_retire` e `_revive`.
+ */
+export function particleLife(prefix: string, live: WgslResource, life: WgslResource): WgslModule {
+    return wgslModule({
+        name: `particle_life_${prefix}`,
+        source: particleLifeSource
+            .replaceAll('{{P}}', prefix)
+            .replaceAll('{{LIVE}}', live.name)
+            .replaceAll('{{LIFE}}', life.name),
+        requires: [poolLive, PARTICLE_ALIVE.module, PARTICLE_RETIRED.module, live, life],
+    });
+}

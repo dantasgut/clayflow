@@ -50,6 +50,7 @@ pontos) integradas no `develop`.
 - [ ] T004 [US1] O teste de vida compõe a marca da faixa (CPU) com a marca da GPU em
       `src/elements/gpu/compute/wgsl/pool_live.wgsl` (registro em `src/elements/gpu/compute/shaders.ts`); os programas
       que já chamam `pool_live` em `src/elements/gpu/wgsl/kernels/` recebem o pool de vida pelo slot
+      Em andamento: o teste de vida comum (`particle_life.wgsl`, instanciado por pool em `particles/shaders.ts`; as marcas como constantes comuns) nos programas do SPH e do PBF, pelo slot `life`; a colisão retira pela marca e devolve à vida a gota que a película traz de volta. `fluidBehavior`, `particles` e `wetting` idênticos ou passando. Falta o MPM (fluido e sólido, o mesmo programa) e os leitores do campo, do contato e das secundárias. Os corpos moles do XPBD/FEM e os rígidos ficam fora (não são sistemas de partículas: decisão de 2026-12-13)
 - [ ] T005 [US1] `ParticleSystem` em `src/elements/particles/ParticleSystem.ts`: um Resource que declara capacidade,
       política do anel (`whenFull: 'oldest' | 'wait'`), colisão e desenho, e reserva a faixa como
       `src/elements/physics/bodies/ParticleBody.ts` faz. O estado do anel (cabeça, emitidas, não nascidas) fica no

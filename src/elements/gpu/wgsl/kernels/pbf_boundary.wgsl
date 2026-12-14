@@ -15,7 +15,7 @@ fn pbf_boundary_main(
     collider_back = time_step(time.steps) - collider_time;
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;
-    if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
+    if (i >= pbf_params.particle_count || !particle_alive(i)) { return; }
     let lo = fluid_walls_min(pbf_params.bound_min, pbf_params.open_bounds);
     let hi = fluid_walls_max(pbf_params.bound_max, pbf_params.open_bounds);
     let p = particles[i].pos.xyz;

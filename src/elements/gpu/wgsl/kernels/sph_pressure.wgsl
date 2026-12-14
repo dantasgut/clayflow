@@ -8,7 +8,7 @@ fn sph_pressure_main(
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let gid = vec3u(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, 0u, 0u);
     let i = gid.x;
-    if (i >= sph_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
+    if (i >= sph_params.particle_count || !particle_alive(i)) { return; }
 
     // A densidade de repouso e a rigidez são do material do corpo da partícula (spec 045).
     let mat  = fluid_material_index(particles[i].block);

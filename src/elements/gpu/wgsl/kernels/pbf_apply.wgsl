@@ -8,7 +8,7 @@ fn pbf_apply_position_main(
 ) {
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
-    if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
+    if (i >= pbf_params.particle_count || !particle_alive(i)) { return; }
     particles[i].pos = vec4f(particles[i].pos.xyz + pbf_delta[i].xyz, particles[i].pos.w);
 }
 
@@ -19,6 +19,6 @@ fn pbf_apply_velocity_main(
 ) {
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
-    if (i >= pbf_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
+    if (i >= pbf_params.particle_count || !particle_alive(i)) { return; }
     particles[i].vel = vec4f(particles[i].vel.xyz + pbf_delta[i].xyz, particles[i].vel.w);
 }

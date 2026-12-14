@@ -12,6 +12,8 @@ fn sph_collision_main(
     // Índice linear: despacho distribuído em x/y dentro do limite por dimensão (Dispatcher.invocations).
     // Na ordem por célula: o posto `t` (a lista e a contagem de vizinhos) e a partícula `i` dele.
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
+    // A colisão olha a faixa do corpo, não a marca: ela acompanha a retirada pela posição (o campo dos fluidos ainda
+    // devolve a gota retirada pela posição; spec 047, T011) — retira a estacionada e devolve à vida a que voltou.
     if (i >= sph_params.particle_count || !pool_live(live[i >> 5u], i)) { return; }
     // A superfície do líquido do corpo da partícula (spec 045, T009).
     let mat = fluid_material_index(particles[i].block);
@@ -45,12 +47,14 @@ fn sph_collision_main(
     // ── Bounds AABB (piso + laterais); domínio aberto: quem sai da caixa é retirado (spec 010) ───────────────────
     // A retirada segue retirada (também com as paredes: a gota que virou película, T066d).
     if (fluid_retired(pos)) {
+        particle_retire(i);
         particles[i].pos = vec4f(pos.x, FLUID_RETIRED_Y, pos.z, particles[i].pos.w);
         particles[i].vel = vec4f(0.0, 0.0, 0.0, particles[i].vel.w);
         return;
     }
     if (sph_params.open_bounds != 0u) {
         if (fluid_outside(pos, bound_min, sph_params.bound_max)) {
+            particle_retire(i);
             particles[i].pos = vec4f(pos.x, FLUID_RETIRED_Y, pos.z, particles[i].pos.w);
             particles[i].vel = vec4f(0.0, 0.0, 0.0, particles[i].vel.w);
             return;
@@ -59,6 +63,8 @@ fn sph_collision_main(
         // O chão e as quatro paredes do domínio (C30 da 045).
         fluid_walls_clamp(&pos, &vel, bound_min, sph_params.bound_max, restitution);
     }
+
+    if (particle_retired(i)) { particle_revive(i); }
 
     // ── Colliders (pools tipados; pose pelo corpo dono) ──────────────────────
     // Partícula como esfera de raio s/2 (ocupa o próprio espaçamento).
