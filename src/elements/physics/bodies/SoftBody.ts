@@ -5,6 +5,12 @@ import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import type { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { DistanceConstraint, XPBD_SERIAL_COLOR } from '../constraints/DistanceConstraint';
 import {
+    ROD_SCRATCH_PER_SEGMENT,
+    RodScratchSchema,
+    RodSegmentSchema,
+    rodFrames,
+} from '../constraints/TorsionConstraint';
+import {
     BendingConstraintSchema,
     dihedralAngle,
     XPBD_BEND_COLORS,
@@ -88,6 +94,24 @@ export interface SoftBodyBends {
 }
 
 /**
+ * A haste de Cosserat de um corpo XPBD (spec 045, T072): uma cadeia de segmentos entre partículas seguidas, cada um
+ * com um referencial material (a orientação), resolvida pelo solver direto. O fim de um segmento é o começo do seguinte.
+ */
+export interface SoftBodyRod {
+    /** As partículas da cadeia, em ordem (índices locais; ao menos duas): o segmento k vai de `chain[k]` a `chain[k + 1]`. */
+    readonly chain: ArrayLike<number>;
+    /** O inverso da inércia de cada segmento no referencial dele: 3 por segmento (flexão, flexão, torção; 0 = fixo). */
+    readonly inertia: ArrayLike<number>;
+    /** As complacências do estiramento e do cisalhamento: 3 por segmento (cisalhamento, cisalhamento, estiramento; m/N). */
+    readonly stretch: ArrayLike<number>;
+    /**
+     * As complacências da flexão e da torção de cada junta com o segmento seguinte: 3 por junta (flexão, flexão, torção;
+     * 1/(N·m)). Sem elas, as juntas não resistem a dobrar nem a torcer (a corda).
+     */
+    readonly bend?: ArrayLike<number>;
+}
+
+/**
  * Opções de domínio do SoftBody — o corpo inteiro: N partículas em arrays e, no XPBD, as restrições de distância
  * internas. `pos.w` carrega o inverso da massa.
  */
@@ -125,6 +149,8 @@ export interface SoftBodyDomainOptions {
     readonly edges?: SoftBodyEdges;
     /** As dobradiças de flexão (só XPBD; spec 045, T071): o ângulo entre triângulos vizinhos. */
     readonly bends?: SoftBodyBends;
+    /** A haste de Cosserat (só XPBD; spec 045, T072): o estiramento, a flexão e a torção ao longo da cadeia. */
+    readonly rod?: SoftBodyRod;
     /**
      * Os tetraedros do corpo (só FEM): 4 índices locais de partícula por tetraedro. Com eles o corpo tem força elástica
      * (volta à forma de repouso, a das posições iniciais); sem eles, os nós só caem e colidem. Um tetraedro de volume
@@ -161,6 +187,8 @@ export interface SoftBodyData extends ParticleBodyData {
     edges?: ParticleFields;
     /** As dobradiças de flexão no layout de `BendingConstraint` (partículas locais, resolvidas pela C2). */
     bends?: ParticleFields;
+    /** Os segmentos da haste no layout de `RodSegment` (partículas locais, resolvidas pela C2). */
+    segments?: ParticleFields;
     /** Os tetraedros no layout de `FEMElement` (nós locais, resolvidos pela C2 na faixa do corpo). */
     elements?: ParticleFields;
     /** Os triângulos do autocontato no layout de `XPBDFace`/`FEMFace` (partículas locais, resolvidas pela C2). */
@@ -190,7 +218,7 @@ function softSolverOf(o: SoftBodyDomainOptions): SoftBodyAlgorithm {
     const chosen = o.solver ?? o.algorithm;
     if (chosen !== undefined) return chosen;
     if (o.tetrahedra !== undefined) return 'FEM';
-    if (o.edges !== undefined || o.bends !== undefined) return 'XPBD';
+    if (o.edges !== undefined || o.bends !== undefined || o.rod !== undefined) return 'XPBD';
     return 'MPM';
 }
 
@@ -234,6 +262,8 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
     readonly bendCount: number = 0;
     /** Cores das dobradiças (0 sem flexão). */
     readonly bendColors: number = 0;
+    /** Segmentos da haste de Cosserat (spec 045, T072; 0 sem haste). */
+    readonly segmentCount: number = 0;
     /** Número de tetraedros (só FEM; 0 sem força elástica). */
     readonly elementCount: number = 0;
     /**
@@ -345,6 +375,13 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.bendCount = (bendData.a as Uint32Array).length;
             this.bendColors = 1 + Math.max(...(bendData.color as Uint32Array));
         }
+        if (options.rod !== undefined && options.algorithm !== 'XPBD')
+            throw new Error(
+                `SoftBody: rod (haste de Cosserat) é do XPBD; o algoritmo '${options.algorithm}' não a resolve.`,
+            );
+        const segments =
+            options.rod === undefined ? undefined : rodFields(options.rod, options.position, count);
+        if (segments !== undefined) this.segmentCount = (segments.i as Uint32Array).length;
         if (options.tetrahedra !== undefined && options.algorithm !== 'FEM') {
             throw new Error(
                 `SoftBody: tetrahedra (elementos finitos) são do FEM; o algoritmo '${options.algorithm}' não os resolve.`,
@@ -389,6 +426,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             ...(locals === undefined ? {} : { locals: { local: locals } }),
             ...(fields === undefined ? {} : { edges: fields }),
             ...(bendData === undefined ? {} : { bends: bendData }),
+            ...(segments === undefined ? {} : { segments }),
             ...(faces === undefined ? {} : { faces }),
             ...(elements === undefined
                 ? {}
@@ -419,6 +457,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             this.edgeColors,
             this.bendCount,
             this.bendColors,
+            this.segmentCount,
         );
     }
 
@@ -455,6 +494,26 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                 count: this.bendCount,
                 slotRefs: { a: 'self:body', b: 'self:body', c: 'self:body', d: 'self:body' },
             });
+        if (this.segmentCount > 0)
+            out.push(
+                {
+                    id: 'segments',
+                    role: 'storage-rw',
+                    schema: RodSegmentSchema,
+                    storage: 'pool',
+                    upload: 'initial',
+                    count: this.segmentCount,
+                    slotRefs: { i: 'self:body', j: 'self:body' },
+                },
+                {
+                    id: 'scratch',
+                    role: 'storage-rw',
+                    schema: RodScratchSchema,
+                    storage: 'pool',
+                    upload: 'never',
+                    count: this.segmentCount * ROD_SCRATCH_PER_SEGMENT,
+                },
+            );
         if (this.faceCount > 0)
             out.push({
                 id: 'faces',
@@ -493,15 +552,20 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             );
         if (this.algorithm === undefined) return out;
         out.push(
-            ...this.energyDescriptors(
-                Math.max(this.edgeCount, this.elementCount),
-                this.edgeCount > 0
-                    ? 'self:edges'
+            ...this.energyDescriptors(Math.max(this.edgeCount, this.elementCount), {
+                ...(this.edgeCount > 0
+                    ? { first_edge: 'self:edges' as const }
                     : this.elementCount > 0
-                      ? 'self:elements'
-                      : undefined,
-                this.bendCount > 0 ? 'self:bends' : undefined,
-            ),
+                      ? { first_edge: 'self:elements' as const }
+                      : {}),
+                ...(this.bendCount > 0 ? { first_bend: 'self:bends' as const } : {}),
+                ...(this.segmentCount > 0
+                    ? {
+                          first_segment: 'self:segments' as const,
+                          first_scratch: 'self:scratch' as const,
+                      }
+                    : {}),
+            }),
         );
         return out;
     }
@@ -915,6 +979,71 @@ function bendFields(
         rest_angle: pick(rest),
         compliance: pick(comp),
         color: pick(color),
+    };
+}
+
+/**
+ * Os segmentos da haste por campo no layout de `RodSegment` (spec 045, T072), validados contra as `count` partículas:
+ * os referenciais iniciais pelo transporte paralelo ao longo da cadeia (sem torção) e o vetor de Darboux de repouso de
+ * cada junta (o da forma inicial).
+ */
+function rodFields(rod: SoftBodyRod, position: ParticlePositions, count: number): ParticleFields {
+    const chain = Array.from(rod.chain);
+    const n = chain.length - 1;
+    if (n < 1) throw new RangeError('SoftBody: rod.chain precisa de ao menos duas partículas.');
+    for (const [k, v] of chain.entries())
+        if (!Number.isInteger(v) || v < 0 || v >= count)
+            throw new RangeError(
+                `SoftBody: rod.chain[${k}] = ${v} fora das ${count} partículas do corpo.`,
+            );
+    requireLength('SoftBody', 'rod.inertia', rod.inertia, n, 3);
+    requireLength('SoftBody', 'rod.stretch', rod.stretch, n, 3);
+    if (rod.bend !== undefined) requireLength('SoftBody', 'rod.bend', rod.bend, n - 1, 3);
+    const points = chain.flatMap((i) => [
+        position[3 * i]!,
+        position[3 * i + 1]!,
+        position[3 * i + 2]!,
+    ]);
+    const length = (k: number): number =>
+        Math.hypot(
+            points[3 * k + 3]! - points[3 * k]!,
+            points[3 * k + 4]! - points[3 * k + 1]!,
+            points[3 * k + 5]! - points[3 * k + 2]!,
+        );
+    for (let k = 0; k < n; k++)
+        if (!(length(k) > 0))
+            throw new RangeError(`SoftBody: o segmento ${k} da haste tem comprimento zero.`);
+    const { frames, darboux } = rodFrames(points);
+    const vec4 = (f: (k: number) => readonly number[]): Float32Array => {
+        const out = new Float32Array(4 * n);
+        for (let k = 0; k < n; k++) out.set(f(k), 4 * k);
+        return out;
+    };
+    const triple = (src: ArrayLike<number>, k: number): number[] => [
+        src[3 * k]!,
+        src[3 * k + 1]!,
+        src[3 * k + 2]!,
+        0,
+    ];
+    const frame = vec4((k) => frames[k]!);
+    return {
+        q: frame,
+        pred: frame.slice(),
+        omega: new Float32Array(4 * n),
+        inertia: vec4((k) => triple(rod.inertia, k)),
+        rest: vec4((k) => darboux[k] ?? [0, 0, 0, 1]),
+        stretch: vec4((k) => triple(rod.stretch, k)),
+        bend: vec4((k) =>
+            rod.bend === undefined || k === n - 1 ? [0, 0, 0, 0] : triple(rod.bend, k),
+        ),
+        lambda_s: new Float32Array(4 * n),
+        lambda_b: new Float32Array(4 * n),
+        i: Uint32Array.from({ length: n }, (_, k) => chain[k]!),
+        j: Uint32Array.from({ length: n }, (_, k) => chain[k + 1]!),
+        has_next: Uint32Array.from({ length: n }, (_, k) =>
+            rod.bend !== undefined && k < n - 1 ? 1 : 0,
+        ),
+        rest_length: Float32Array.from({ length: n }, (_, k) => length(k)),
     };
 }
 

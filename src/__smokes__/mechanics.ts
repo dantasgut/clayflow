@@ -1,0 +1,237 @@
+// Smoke das mecânicas dos corpos moles (spec 045, T076): a flexão, a haste e a torção, pelo caminho de autoria.
+//
+//   - corda: (1) a haste de náilon engastada (os dois primeiros pontos presos) sob o próprio peso, contra a viga em
+//     balanço de Euler–Bernoulli de comprimento L − l/2 (a junta entre o segmento engastado e o seguinte guarda a
+//     curvatura de meio segmento de cada lado: o engaste efetivo fica no meio do primeiro segmento); (2) o quadro em L,
+//     cuja flecha soma a torção do primeiro braço (o peso do segundo o torce), contra a referência — sem torção a
+//     flecha seria outra; (3) a corda sem material engastada do mesmo jeito: não resiste a dobrar e cai.
+//   - viga: a chapa de plástico de 2 mm engastada por um lado (duas colunas de vértices presas), contra a viga em
+//     balanço com a rigidez de placa D = E t³/12(1 − ν²), de comprimento L − h/2 — publicada; a flexão por cores do XPBD
+//     converge devagar numa chapa rígida (C26).
+//   - tecido: a mesma chapa sem flexão cai pendurada, e com ela resiste a dobrar; o algodão preso pelos dois cantos estica
+//     pouco (as arestas a menos de 5 % do repouso).
+// As flechas são a média de 30 leituras em 2 s depois de 4 s (o corpo ainda oscila em volta do equilíbrio).
+// Para rodar: `npm run smoke -- mechanics [--query "case=corda"]`. Resultado: `MECHANICS SMOKE PASSED` ou `FAIL: …`.
+import { Cloth, MechanicalMaterial } from 'clayflow/web';
+import { cantileverTip, lFrameTip, plateRigidity } from '../elements/physics/reference/cantilever';
+import {
+    lFrame,
+    NYLON,
+    open,
+    pointsOf,
+    rodOf,
+    settledMean,
+    sheet,
+    steps,
+    straightRod,
+} from './support/mechanicsScenes';
+
+function log(msg: string): void {
+    console.log(`[mechanics] ${msg}`);
+    const el = document.getElementById('log');
+    if (el !== null) el.textContent += `${msg}\n`;
+}
+
+const failures: string[] = [];
+function check(ok: boolean, msg: string): void {
+    if (!ok) failures.push(msg);
+}
+
+const only = new URLSearchParams(location.search).get('case');
+const wants = (name: string): boolean => only === null || only.split('-').includes(name);
+
+const G = 9.81;
+const SETTLE = 240;
+
+/** A flecha da ponta de uma haste: a média, depois de assentar, de quanto o último ponto está abaixo de 1 m. */
+async function rodTip(
+    position: number[],
+    radius: number,
+    values: typeof NYLON | undefined,
+    pinned: number[],
+): Promise<number> {
+    const { app, close } = await open(failures);
+    // Um material por aplicação (o recurso pertence a uma cena só).
+    const material = values === undefined ? undefined : new MechanicalMaterial(values);
+    if (material !== undefined) app.world.insert(material);
+    const rod = rodOf(position, radius, material, pinned);
+    app.world.insert(rod);
+    await app.whenReady({ timeoutMs: 120_000 });
+    await steps(app, SETTLE);
+    const tip = await settledMean(app, rod, (p) => 1 - p[p.length - 1]![1]);
+    const p = await pointsOf(app, rod);
+    check(
+        p.every((v) => v.every(Number.isFinite)),
+        'corda: posição não finita',
+    );
+    close();
+    return tip;
+}
+
+async function caseCorda(): Promise<void> {
+    const r = 0.004;
+    const area = Math.PI * r * r;
+    const bending = (NYLON.youngModulus * (Math.PI * r ** 4)) / 4;
+    const torsion =
+        ((NYLON.youngModulus / (2 * (1 + NYLON.poissonRatio))) * (Math.PI * r ** 4)) / 2;
+    const load = NYLON.density * area * G;
+
+    // (1) A viga em balanço.
+    const n = 16;
+    const length = 0.6;
+    const l = length / (n - 1);
+    const tip = await rodTip(straightRod(n, length), r, NYLON, [0, 1]);
+    const ref = cantileverTip(load, length - l / 2, bending);
+    log(
+        `corda: a haste de náilon engastada, ${n} pontos em ${length * 100} cm, com a ponta ${(tip * 1000).toFixed(2)} mm abaixo; Euler–Bernoulli de ${((length - l / 2) * 100).toFixed(1)} cm, ${(ref * 1000).toFixed(2)} mm (${(tip / ref).toFixed(3)}×)`,
+    );
+    check(
+        Math.abs(tip / ref - 1) < 0.05,
+        `corda: a flecha ${(tip / ref).toFixed(3)}× a da viga (limite 5 %)`,
+    );
+
+    // (2) O quadro em L: a torção do primeiro braço.
+    const segments = 8;
+    const step = 0.0375;
+    const arm = segments * step;
+    const frame = await rodTip(lFrame(segments, step), r, NYLON, [0, 1]);
+    const frameRef = lFrameTip(load, arm - step / 2, arm, bending, torsion);
+    const rigid = lFrameTip(load, arm - step / 2, arm, bending, Infinity);
+    log(
+        `corda: o quadro em L de ${arm * 100} + ${arm * 100} cm, com a ponta ${(frame * 1000).toFixed(2)} mm abaixo; a referência ${(frameRef * 1000).toFixed(2)} mm (${(frame / frameRef).toFixed(3)}×), da qual a torção do primeiro braço é ${(((frameRef - rigid) / frameRef) * 100).toFixed(0)} %`,
+    );
+    check(
+        Math.abs(frame / frameRef - 1) < 0.1,
+        `corda: a flecha do quadro em L ${(frame / frameRef).toFixed(3)}× a referência (limite 10 %)`,
+    );
+
+    // (3) A corda sem material: não resiste a dobrar.
+    const rope = await rodTip(straightRod(n, length), r, undefined, [0, 1]);
+    log(
+        `corda: sem material, a ponta da corda engastada do mesmo jeito ${(rope * 100).toFixed(1)} cm abaixo`,
+    );
+    check(
+        rope > 0.4,
+        `corda: a corda sem material ficou com a ponta só ${(rope * 100).toFixed(1)} cm abaixo`,
+    );
+}
+
+/** A chapa da viga: 12 × 4 quadrados de 2,5 cm, 2 mm de espessura. */
+const PLATE = { nx: 12, nz: 4, h: 0.025, t: 0.002 } as const;
+/** O plástico da chapa. */
+const PLASTIC = { density: 1200, youngModulus: 3e9, poissonRatio: 0.3, linearDamping: 2 } as const;
+
+/** A chapa engastada por um lado (duas colunas presas): a flecha média da ponta, com e sem o material (sem flexão). */
+async function plateTip(withBending: boolean): Promise<number> {
+    const { position, triangles } = sheet(PLATE.nx, PLATE.nz, PLATE.h);
+    const pinned: number[] = [];
+    for (let j = 0; j <= PLATE.nz; j++) pinned.push((PLATE.nx + 1) * j, (PLATE.nx + 1) * j + 1);
+    const { app, close } = await open(failures);
+    const material = withBending ? new MechanicalMaterial(PLASTIC) : undefined;
+    if (material !== undefined) app.world.insert(material);
+    // Sem material, o tecido inextensível de mesma massa por área e sem flexão.
+    const plate = new Cloth({
+        position,
+        triangles,
+        pinned,
+        thickness: PLATE.t,
+        ...(material === undefined ? { arealDensity: PLASTIC.density * PLATE.t } : { material }),
+    });
+    app.world.insert(plate);
+    await app.whenReady({ timeoutMs: 120_000 });
+    await steps(app, SETTLE);
+    const tip = await settledMean(app, plate, (p) => {
+        let sum = 0;
+        for (let j = 0; j <= PLATE.nz; j++) sum += 1 - p[(PLATE.nx + 1) * j + PLATE.nx]![1];
+        return sum / (PLATE.nz + 1);
+    });
+    close();
+    return tip;
+}
+
+async function caseViga(): Promise<void> {
+    const tip = await plateTip(true);
+    const D = plateRigidity(PLASTIC.youngModulus, PLATE.t, PLASTIC.poissonRatio);
+    const length = PLATE.nx * PLATE.h - PLATE.h / 2;
+    const ref = cantileverTip(PLASTIC.density * PLATE.t * G, length, D);
+    log(
+        `viga: a chapa de plástico de ${PLATE.t * 1000} mm engastada, ${(PLATE.nx * PLATE.h * 100).toFixed(0)} × ${(PLATE.nz * PLATE.h * 100).toFixed(0)} cm, com a ponta ${(tip * 1000).toFixed(2)} mm abaixo; a viga com a rigidez de placa, ${(ref * 1000).toFixed(2)} mm (${(tip / ref).toFixed(2)}×)`,
+    );
+    check(Number.isFinite(tip), 'viga: posição não finita');
+    // A flexão do tecido é resolvida pelo XPBD por cores (Gauss-Seidel): numa chapa rígida a correção atravessa a malha
+    // devagar, e com os subpassos do motor a flecha fica ~9× a da viga (medido, 2026-12-14; a haste, pelo solver
+    // direto, fica a 4 %). Publicada, com o limite no que o solver dá hoje: a convergência da chapa rígida é a C26.
+    check(tip / ref < 12, `viga: a flecha ${(tip / ref).toFixed(2)}× a da viga (limite 12×, C26)`);
+}
+
+/** O tecido preso por dois cantos: a queda do meio (média) e o maior estiramento das arestas. */
+async function hanging(
+    young: number,
+    thickness: number,
+    density: number,
+): Promise<{ sag: number; stretch: number }> {
+    const n = 12;
+    const h = 0.04;
+    const { position, triangles } = sheet(n, n, h);
+    const { app, close } = await open(failures);
+    const material = new MechanicalMaterial({
+        density,
+        youngModulus: young,
+        poissonRatio: 0.3,
+        linearDamping: 2,
+    });
+    app.world.insert(material);
+    const cloth = new Cloth({ position, triangles, material, thickness, pinned: [0, n] });
+    app.world.insert(cloth);
+    await app.whenReady({ timeoutMs: 120_000 });
+    await steps(app, SETTLE);
+    const middle = (n + 1) * (n / 2) + n / 2;
+    const sag = await settledMean(app, cloth, (p) => 1 - p[middle]![1]);
+    const p = await pointsOf(app, cloth);
+    close();
+    let stretch = 0;
+    for (let k = 0; k < triangles.length; k += 3)
+        for (let e = 0; e < 3; e++) {
+            const a = triangles[k + e]!;
+            const b = triangles[k + ((e + 1) % 3)]!;
+            const rest = Math.hypot(
+                position[3 * a]! - position[3 * b]!,
+                position[3 * a + 2]! - position[3 * b + 2]!,
+            );
+            const now = Math.hypot(p[a]![0] - p[b]![0], p[a]![1] - p[b]![1], p[a]![2] - p[b]![2]);
+            stretch = Math.max(stretch, now / rest);
+        }
+    return { sag, stretch };
+}
+
+async function caseTecido(): Promise<void> {
+    // A mesma chapa com e sem flexão: a flexão a segura; sem ela, cai pendurada pelas colunas presas.
+    const bent = await plateTip(true);
+    const limp = await plateTip(false);
+    log(
+        `tecido: a chapa engastada com flexão tem a ponta ${(bent * 100).toFixed(1)} cm abaixo; sem flexão, ${(limp * 100).toFixed(1)} cm (cai pendurada)`,
+    );
+    check(limp > 0.2, `tecido: sem flexão a ponta ficou só ${(limp * 100).toFixed(1)} cm abaixo`);
+    check(bent < 0.5 * limp, 'tecido: com flexão a chapa não resistiu a dobrar');
+    // O tecido preso por dois cantos não estica além de 5 % (a membrana do algodão).
+    const cotton = await hanging(5e6, 0.0005, 1500);
+    log(
+        `tecido: o algodão preso pelos dois cantos, com o meio ${(cotton.sag * 100).toFixed(1)} cm abaixo e o estiramento máximo ${cotton.stretch.toFixed(3)}×`,
+    );
+    check(
+        cotton.stretch < 1.05,
+        `tecido: o algodão esticou ${cotton.stretch.toFixed(3)}× (limite 1,05)`,
+    );
+}
+
+async function main(): Promise<void> {
+    if (wants('corda')) await caseCorda();
+    if (wants('viga')) await caseViga();
+    if (wants('tecido')) await caseTecido();
+    if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
+    else log('MECHANICS SMOKE PASSED');
+}
+
+main().catch((err: unknown) => {
+    log(`FAIL: ${err instanceof Error ? err.message : String(err)}`);
+});

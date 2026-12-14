@@ -4,12 +4,14 @@ import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { SoftBodyRangeSchema } from '../energy/schemas';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import { xpbd } from '../../gpu/shaders/math';
+import { quat, xpbd } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import bendingSolveSource from '../../gpu/wgsl/kernels/bending_solve.wgsl?raw';
 import distanceSolveSource from '../../gpu/wgsl/kernels/distance_solve.wgsl?raw';
+import torsionSolveSource from '../../gpu/wgsl/kernels/torsion_solve.wgsl?raw';
 import { BendingConstraintSchema } from '../../physics/constraints/BendingConstraint';
 import { DistanceConstraint } from '../../physics/constraints/DistanceConstraint';
+import { RodScratchSchema, RodSegmentSchema } from '../../physics/constraints/TorsionConstraint';
 import { XPBDSoftSchema } from '../../physics/bodies/schemas/XPBDSoftSchema';
 import { SimParamsSchema } from '../../physics/schemas/simParams';
 
@@ -72,6 +74,22 @@ export const xpbdResources = Object.freeze({
         frequency: 'stage',
         provider: { pool: BendingConstraintSchema.name },
     }),
+    /** Os segmentos das hastes de Cosserat (spec 045, T072): o pool da cena, garantido pelo `XPBDFlow`. */
+    segments: wgslResource({
+        name: 'rod_segments',
+        binding: { storage: 'read_write' },
+        type: { schema: RodSegmentSchema, array: true },
+        frequency: 'stage',
+        provider: { pool: RodSegmentSchema.name },
+    }),
+    /** O rascunho do solver direto das hastes (escrito e lido no mesmo despacho). */
+    scratch: wgslResource({
+        name: 'rod_scratch',
+        binding: { storage: 'read_write' },
+        type: { schema: RodScratchSchema, array: true },
+        frequency: 'stage',
+        provider: { pool: RodScratchSchema.name },
+    }),
     /** Slots vivos do pool de restrições. */
     constraintLive: wgslResource({
         name: 'constraint_live',
@@ -114,4 +132,24 @@ export const xpbdDistanceSolve = wgslModule({
         R.ranges,
     ],
     structs: [SoftBodyRangeSchema],
+});
+
+/**
+ * As hastes de Cosserat pelo solver direto (spec 045, T072): uma invocação por faixa de corpo, as que têm segmentos
+ * resolvem a cadeia inteira (`torsion_solve.wgsl`).
+ */
+export const xpbdRodSolve = wgslModule({
+    name: 'xpbd_rod_solve',
+    source: torsionSolveSource,
+    requires: [
+        bodySleeping,
+        quat,
+        stepClock,
+        R.params,
+        R.particles,
+        R.ranges,
+        R.segments,
+        R.scratch,
+    ],
+    structs: [SoftBodyRangeSchema, RodSegmentSchema, RodScratchSchema],
 });

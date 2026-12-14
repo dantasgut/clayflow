@@ -152,28 +152,79 @@ describe('os tipos de corpo pelo vocabulário do tipo (spec 045, fase E)', () =>
             const mass = massOf(rod);
             expect(mass.reduce((a, b) => a + b, 0) / linear).toBeCloseTo(1, 5);
             expect(mass[0]! / mass[5]!).toBeCloseTo(0.5, 5);
-            expect(rod.edgeCount).toBe(10);
+            expect(rod.segmentCount).toBe(10);
             expect(rod.algorithm).toBe('XPBD');
         });
 
-        it('a complacência é a da barra do material, L / (E · π r²); os pontos presos ficam fixos', () => {
-            const steel = new MechanicalMaterial({ density: 7850, youngModulus: 2e11 });
+        it('as complacências da haste de Cosserat são as do material (T072); os pontos presos ficam fixos', () => {
+            const steel = new MechanicalMaterial({
+                density: 7850,
+                youngModulus: 2e11,
+                poissonRatio: 0.3,
+            });
             const rod = new Rod({
                 position: line(5, 2),
                 radius: 0.01,
                 material: steel,
                 pinned: [0],
             });
-            const expected = 0.5 / (2e11 * Math.PI * 0.01 ** 2);
-            for (const c of Array.from(rod.data.edges!.compliance!))
-                expect(c / expected).toBeCloseTo(1, 5);
+            const r = 0.01;
+            const l = 0.5;
+            const A = Math.PI * r * r;
+            const I = (Math.PI * r ** 4) / 4;
+            const G = 2e11 / (2 * 1.3);
+            const seg = rod.data.segments!;
+            const stretch = seg.stretch as Float32Array;
+            const bend = seg.bend as Float32Array;
+            // O estiramento l/(E A) e o cisalhamento l/(G A); a flexão l̄/(4 E I) e a torção l̄/(4 G J), J = 2I.
+            expect(stretch[2]! / (l / (2e11 * A))).toBeCloseTo(1, 5);
+            expect(stretch[0]! / (l / (G * A))).toBeCloseTo(1, 5);
+            expect(bend[0]! / (l / (4 * 2e11 * I))).toBeCloseTo(1, 5);
+            expect(bend[2]! / (l / (4 * G * 2 * I))).toBeCloseTo(1, 5);
+            // A última junta não existe.
+            expect(Array.from(seg.has_next as Uint32Array)).toEqual([1, 1, 1, 0]);
+            // A inércia de um cilindro: m (3r² + l²)/12 para dobrar, m r²/2 para torcer.
+            const m = 7850 * A * l;
+            const inertia = seg.inertia as Float32Array;
+            expect((inertia[0]! * (m * (3 * r * r + l * l))) / 12).toBeCloseTo(1, 5);
+            expect((inertia[2]! * (m * r * r)) / 2).toBeCloseTo(1, 5);
             expect(massOf(rod)[0]).toBe(0);
+        });
+
+        it('os referenciais: o terceiro eixo ao longo de cada segmento, sem torção; dois pontos presos engastam', () => {
+            const bent = [0, 0, 0, 0.1, 0, 0, 0.2, 0.05, 0, 0.25, 0.15, 0.05];
+            const rod = new Rod({
+                position: bent,
+                pinned: [0, 1],
+                material: new MechanicalMaterial({ youngModulus: 1e9 }),
+            });
+            const seg = rod.data.segments!;
+            const q = seg.q as Float32Array;
+            for (let k = 0; k < 3; k++) {
+                const [x, y, z, w] = [q[4 * k]!, q[4 * k + 1]!, q[4 * k + 2]!, q[4 * k + 3]!];
+                // A coluna z da rotação de q.
+                const d3 = [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
+                const t = [0, 1, 2].map((c) => bent[3 * k + 3 + c]! - bent[3 * k + c]!);
+                const n = Math.hypot(...t);
+                for (let c = 0; c < 3; c++) expect(d3[c]!).toBeCloseTo(t[c]! / n, 5);
+            }
+            // O segmento entre os dois presos tem a orientação fixa; os outros, livres.
+            const inertia = seg.inertia as Float32Array;
+            expect([inertia[0], inertia[4], inertia[8]].map((v) => v! > 0)).toEqual([
+                false,
+                true,
+                true,
+            ]);
         });
 
         it('sem material: náilon, inextensível; erros claros', () => {
             const rope = new Rod({ position: line(3, 1) });
             expect(rope.linearDensity).toBeCloseTo(1150 * Math.PI * 0.005 ** 2, 12);
-            expect(Array.from(rope.data.edges!.compliance!).every((c) => c === 0)).toBe(true);
+            // Inextensível e sem flexão nem torção (a corda ideal).
+            expect(
+                Array.from(rope.data.segments!.stretch as Float32Array).every((c) => c === 0),
+            ).toBe(true);
+            expect(Array.from(rope.data.segments!.has_next as Uint32Array)).toEqual([0, 0]);
             expect(() => new Rod({ position: [0, 0, 0] })).toThrow(/ao menos dois pontos/);
             expect(() => new Rod({ position: [0, 0, 0, 0, 0, 0] })).toThrow(/comprimento zero/);
         });

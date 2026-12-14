@@ -415,9 +415,10 @@ limiar; o tecido que dobra com resistência.
       finitas), resolvida pelo grupo do corpo depois das cores das arestas em cada iteração (até 32 cores); rigidez
       k = D·|e|²/(A₁ + A₂) com D = E t³/12(1 − ν²) — a soma das dobradiças dá a energia da placa curvada a 3 % (as bordas)
       nas malhas em grade e equiláteras, nas duas direções (`bending.test.ts`); o XPBD passou a ler o Poisson
-- [ ] T072 [US4] A haste: distância e flexão ao longo da cadeia com as restrições que existem
+- [x] T072 [US4] A haste: distância e flexão ao longo da cadeia com as restrições que existem
       (`DistanceConstraint.ts`, a flexão da T071); a torção por haste de Cosserat em
       `src/elements/physics/constraints/TorsionConstraint.ts` e `src/elements/gpu/wgsl/kernels/torsion_solve.wgsl`
+      Feito: a haste de Cosserat pelo solver direto (Deul et al. 2018; decisão do usuário, 2026-12-14, "Solver direto"): o Gauss-Seidel por restrição precisava de ~64 subpassos numa haste de 16 pontos (37 cm de flecha contra 2,3 cm com 8); a eliminação por blocos 6 × 6 resolve a cadeia exata numa invocação por haste (`torsion_solve.wgsl`, `RodSegment`, `RodScratch`). Estiramento e cisalhamento por segmento, flexão e torção por junta, a inércia de cilindro no referencial do segmento; dois pontos presos engastam. A distância das arestas saiu da `Rod` (o estiramento é da haste)
 - [ ] T073 [US4] O volume por tetraedro no XPBD: `src/elements/physics/constraints/VolumeConstraint.ts` (pool de 4
       partículas) e `src/elements/gpu/wgsl/kernels/volume_solve.wgsl`; `SoftBody` com tetraedros e `solver: 'XPBD'`
       deixa de ser erro (`SoftBody.ts`)
@@ -427,10 +428,11 @@ limiar; o tecido que dobra com resistência.
       A coloração roda na criação e na mudança de topologia, não por quadro
 - [ ] T075 [US3] As energias elásticas novas (flexão, torção, volume) na fonte de energia do XPBD
       (`soft_energy_source_edges.wgsl` e `src/elements/physics/energy/shaders.ts`)
-- [ ] T076 [US4] A referência da viga em balanço em `src/elements/physics/reference/cantilever.ts` com teste; o smoke
+- [x] T076 [US4] A referência da viga em balanço em `src/elements/physics/reference/cantilever.ts` com teste; o smoke
       `src/__smokes__/mechanics.ts` (cena em `support/`, linha no `README.md`) com os casos `viga` (placa presa, flecha
       contra a referência, limiar publicado), `tecido` (cai, dobra com resistência, não estica além do limite) e
       `corda` (haste presa numa ponta, sem torção livre)
+      Feito: `reference/cantilever.ts` com teste; smoke `mechanics` — `corda` (a haste engastada a 0,960 da viga de L − l/2; o quadro em L a 0,960 com a torção em 55 % da flecha; a corda sem material cai), `viga` (a chapa a 9,05× a viga, publicada: a convergência do XPBD por cores numa chapa rígida, C26), `tecido` (a chapa com flexão 8,3 cm contra 23,4 sem; o algodão estica 4,1 %)
 - [ ] T077 [GPU] O custo das restrições novas publicado como fração do quadro de 60 Hz no piso M4, no `mechanics` e
       em `baseline.md`
 - [ ] T078 Testes de unidade do que mudou: `npm run test -- src/elements/physics src/elements/gpu`

@@ -86,6 +86,10 @@ export const SoftBodyRangeSchema = new StructSchema('SoftBodyRange', {
     first_bend: FieldType.u32,
     bend_count: FieldType.u32,
     bend_colors: FieldType.u32,
+    /** Os segmentos da haste de Cosserat no pool `RodSegment` e o rascunho do solver direto (spec 045, T072). */
+    first_segment: FieldType.u32,
+    segment_count: FieldType.u32,
+    first_scratch: FieldType.u32,
 });
 
 /** Um bloco de um corpo mole (enviado na inserção): o slot da faixa do corpo (`slotRefs` `self:range`) e o índice. */

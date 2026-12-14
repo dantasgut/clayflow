@@ -74,6 +74,7 @@ import {
 } from '../elements/physics/bodies/schemas';
 import { block, ground, SPACING, tank, TANK } from './support/particleScenes';
 import { DistanceConstraint } from '../elements/physics/constraints/DistanceConstraint';
+import { SoftBodyRangeSchema } from '../elements/physics/energy/schemas';
 
 type Vec3 = [number, number, number];
 
@@ -92,7 +93,7 @@ const HISTORY = 8;
 /** f32 por registro: partícula XPBD/FEM, MPM, faixa (u32), aresta, energia. */
 const NODE_F32 = XPBDSoftSchema.stride / 4;
 const MPM_F32 = MPMSoftSchema.stride / 4;
-const RANGE_U32 = 8;
+const RANGE_U32 = SoftBodyRangeSchema.stride / 4;
 /** As palavras de uma aresta no pool (com o multiplicador acumulado do XPBD, spec 045 T051). */
 const EDGE_U32 = DistanceConstraint.schema.stride / 4;
 const ENERGY_F32 = 8;

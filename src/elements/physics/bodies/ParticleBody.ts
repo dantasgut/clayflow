@@ -215,6 +215,7 @@ export abstract class ParticleBody<
         edgeColors = 0,
         bends = 0,
         bendColors = 0,
+        segments = 0,
     ): { range: ParticleFields; chunks: ParticleFields } {
         const chunks = softEnergyChunks(this.count, edges);
         return {
@@ -230,6 +231,9 @@ export abstract class ParticleBody<
                 first_bend: [0],
                 bend_count: [bends],
                 bend_colors: [bendColors],
+                first_segment: [0],
+                segment_count: [segments],
+                first_scratch: [0],
             },
             chunks: {
                 range: new Uint32Array(chunks),
@@ -241,12 +245,17 @@ export abstract class ParticleBody<
     /**
      * Os descritores da série de energia (`energyRange`): a faixa e os blocos, enviados na inserção; a soma de cada
      * bloco (`SoftBodyPartial`) e a série (o canal `SoftBodyEnergy`, de 8 fatias, no slot da faixa), alocadas só quando
-     * um `EnergyMeter` as pede. `edgeRef`: o descritor dos elementos (`self:edges`, `self:elements`), se há.
+     * um `EnergyMeter` as pede. `refs`: os descritores dos inícios da faixa que o corpo tem (as arestas ou os tetraedros,
+     * as dobradiças, os segmentos e o rascunho da haste).
      */
     protected energyDescriptors(
         edges: number,
-        edgeRef?: `self:${string}`,
-        bendRef?: `self:${string}`,
+        refs: {
+            readonly first_edge?: `self:${string}`;
+            readonly first_bend?: `self:${string}`;
+            readonly first_segment?: `self:${string}`;
+            readonly first_scratch?: `self:${string}`;
+        } = {},
     ): GPUDescriptor[] {
         const chunks = softEnergyChunks(this.count, edges);
         return [
@@ -257,12 +266,7 @@ export abstract class ParticleBody<
                 storage: 'pool',
                 upload: 'initial',
                 count: 1,
-                slotRefs: {
-                    first: 'self:body',
-                    first_chunk: 'self:chunks',
-                    ...(edgeRef === undefined ? {} : { first_edge: edgeRef }),
-                    ...(bendRef === undefined ? {} : { first_bend: bendRef }),
-                },
+                slotRefs: { first: 'self:body', first_chunk: 'self:chunks', ...refs },
             },
             {
                 id: 'chunks',
