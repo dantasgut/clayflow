@@ -157,9 +157,10 @@ grude.
       do solver do pool do alvo (SPH, PBF, MPM; `src/elements/physics/bodies/schemas/`), e a partícula nascida entra
       na vizinhança do fluido no mesmo passo — **depende do índice do corpo na partícula e do material por corpo da
       045 (fase A)**
-- [ ] T028 [US2] A colisão com efeito em `emit_collide.wgsl`: a constante `EMIT_RESTITUTION` sai; a geometria vem do
+- [x] T028 [US2] A colisão com efeito em `emit_collide.wgsl`: a constante `EMIT_RESTITUTION` sai; a geometria vem do
       recurso único de colisão — **depende da 046 (fases A e C)**; a restituição e o atrito vêm do material do corpo
       — **depende da 045 (fases A e C)**; comportamento por sistema: quicar, morrer, gerar evento (T025)
+      Feito: `EMIT_RESTITUTION` saiu; o material do sistema (`ParticleSystem({ material })`: a restituição, o atrito e as regras, no anel) combinado com o do corpo do sólido pela regra dos outros solvers (as contas do par passaram a `contact_material.wgsl`, comum à reação e à resposta sem massa `contact_response_material.wgsl`); a restituição acima do limiar de 0,5 m/s e o atrito de Coulomb pelo impulso normal; `onHit`: `'bounce'` ou `'die'` (o evento é a T025, o grude a T029). O contato é estar a menos do limiar em que a varredura contínua para a partícula — antes, ela parava na superfície sem refletir a velocidade. O caso `quique` do `particleEffects` confere; o resumo do emissor sobre o terreno do `parametricSurfaces` foi regravado por isso
 - [ ] T029 [US2] O grude: a partícula fica presa ao dono pelo contato persistente — **depende da persistência de
       contato para partículas da 046 (fase E)**
 - [ ] T030 [US1] As secundárias do fluido com a evolução por tipo (espuma, borrifo, bolha) escrita como funções

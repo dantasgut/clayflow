@@ -113,7 +113,17 @@ export const ParticleRingSchema = new StructSchema('ParticleRing', {
     handoff: FieldType.atomicU32,
     /** As partículas recebidas de outro sistema (mod 2³²). */
     received: FieldType.u32,
+    /** O material das partículas no contato (spec 047, T028): a restituição, o atrito estático e o dinâmico, as regras. */
+    restitution: FieldType.f32,
+    static_friction: FieldType.f32,
+    dynamic_friction: FieldType.f32,
+    combine: FieldType.u32,
+    /** O que a partícula faz ao tocar um collider (`PARTICLE_HIT`). */
+    on_hit: FieldType.u32,
 });
+
+/** O que a partícula de um sistema faz ao tocar um collider (`ParticleRing.on_hit`; spec 047, T028). */
+export const PARTICLE_HIT = Object.freeze({ bounce: 0, die: 1 } as const);
 
 /** As marcas do sistema (`ParticleRing.flags`): as partículas colidem com os colliders da cena. */
 export const PARTICLE_RING_FLAG = Object.freeze({ collides: 1 } as const);

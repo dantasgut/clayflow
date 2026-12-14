@@ -4,7 +4,7 @@ import particleLifeSource from '../gpu/wgsl/math/particle_life.wgsl?raw';
 import { PARTICLE_LIFE_FLAG, particleLifeSchema } from './ParticleLife';
 import {
     basis,
-    contactResponse,
+    contactResponseMaterial,
     finite,
     noise,
     positionBlock,
@@ -31,6 +31,7 @@ import {
     EffectParticleSchema,
     EffectStepSchema,
     EmitterParamsSchema,
+    PARTICLE_HIT,
     PARTICLE_RING_FLAG,
     PARTICLE_RING_POLICY,
     ParticleRingSchema,
@@ -61,6 +62,7 @@ export function particleLife(prefix: string, live: WgslResource, life: WgslResou
 }
 
 /** A política `'wait'` do anel e a marca de colisão do sistema, comuns à CPU e à GPU (spec 047, T007). */
+export const PARTICLE_HIT_DIE = sharedConstant('PARTICLE_HIT_DIE', PARTICLE_HIT.die, 'u32');
 export const PARTICLE_RING_WAIT = sharedConstant(
     'PARTICLE_RING_WAIT',
     PARTICLE_RING_POLICY.wait,
@@ -284,7 +286,7 @@ export const emitCollide = wgslModule({
     name: 'emit_collide',
     source: emitCollideSource,
     requires: [
-        contactResponse,
+        contactResponseMaterial,
         WORKGROUP_SIZE.module,
         stepClock,
         positionBlock,
@@ -293,6 +295,7 @@ export const emitCollide = wgslModule({
         R.rings,
         effectLife,
         PARTICLE_RING_COLLIDES.module,
+        PARTICLE_HIT_DIE.module,
     ],
     structs: [EffectStepSchema, EffectParticleSchema, ParticleRingSchema],
 });

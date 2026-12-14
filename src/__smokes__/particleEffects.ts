@@ -17,7 +17,10 @@
 //     velocidade × a idade (a 10⁻⁴ m), a caixa coberta (os cantos sorteados chegam a 10 % da borda);
 //   - rajada (T026): uma fonte só de rajada (50 partículas aos 0,5 s) e outra de 1 por passo com uma rajada de 20 a 1 s —
 //     as 50 nascem no mesmo passo (a mesma idade), as emitidas da segunda são os passos mais 20, e o índice global de
-//     cada partícula (a semente da vida) não se repete.
+//     cada partícula (a semente da vida) não se repete;
+//   - quique (T028): uma partícula cai de 1 m a 1 m/s em x sobre o chão em três sistemas — borracha (restituição 0,8,
+//     atrito 0,9: sobe a e² · 1 m ± 5 % e o atrito do impulso normal para o x), sem material (0,3, sem atrito: sobe a
+//     0,09 m ± 15 % e segue em x a 1 m/s) e um que morre ao tocar.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -26,7 +29,9 @@ import {
     GravityField,
     EmitFunction,
     FieldFunction,
+    MechanicalMaterial,
     PARTICLE_LIFE_FLAG,
+    PlaneCollider,
     PointEmitterShape,
     SphereEmitterShape,
     ConeEmitterShape,
@@ -53,7 +58,7 @@ function check(ok: boolean, msg: string): void {
     if (!ok) failures.push(msg);
 }
 
-async function createApp(): Promise<Application> {
+async function createApp(gravity = 0): Promise<Application> {
     const canvas = document.createElement('canvas');
     canvas.width = 64;
     canvas.height = 64;
@@ -66,7 +71,7 @@ async function createApp(): Promise<Application> {
     });
     app.events.on('engineError', (e) => failures.push(`engineError: ${e.stage}: ${e.message}`));
     app.events.on('extensionRejected', (e) => failures.push(`extensionRejected: ${e.message}`));
-    app.world.insert(new GravityField({ acceleration: [0, 0, 0, 0] }));
+    app.world.insert(new GravityField({ acceleration: [0, -gravity, 0, 0] }));
     return app;
 }
 
@@ -131,6 +136,84 @@ fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnPa
 }`;
 
 const cases: Record<string, () => Promise<void>> = {
+    async quique() {
+        const app = await createApp(9.81);
+        app.world.insert(new PlaneCollider());
+        const rubber = new MechanicalMaterial(MechanicalMaterial.RUBBER);
+        app.world.insert(rubber);
+        const systems = {
+            borracha: new ParticleSystem({ capacity: 4, material: rubber }),
+            padrao: new ParticleSystem({ capacity: 4 }),
+            morre: new ParticleSystem({ capacity: 4, onHit: 'die' }),
+        };
+        for (const sys of Object.values(systems)) {
+            app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+            app.world.insert(
+                new ParticleSource({
+                    target: sys,
+                    rate: 0,
+                    lifetime: 10,
+                    shape: new PointEmitterShape([0, 1, 0], [1, 0, 0]),
+                    burst: { count: 1, at: 0.25 },
+                }).add(new Transform()),
+            );
+        }
+        await app.whenReady({ timeoutMs: 120_000 });
+        const track: Record<string, { y: number[]; x: number[]; alive: boolean[] }> = {};
+        for (const name of Object.keys(systems)) track[name] = { y: [], x: [], alive: [] };
+        for (let k = 0; k < 150; k++) {
+            app.step(DT);
+            for (const [name, sys] of Object.entries(systems)) {
+                const body = (await app.resources.read(sys, 'body')) as { pos: number[] };
+                const life = (await app.resources.read(sys, 'life')) as { flags: number[] };
+                const i = life.flags.findIndex((f) => (f & PARTICLE_LIFE_FLAG.alive) !== 0);
+                track[name]!.alive.push(i >= 0);
+                track[name]!.y.push(i >= 0 ? body.pos[4 * i + 1]! : NaN);
+                track[name]!.x.push(i >= 0 ? body.pos[4 * i]! : NaN);
+            }
+        }
+        // O primeiro contato: o quadro em que a altura volta a subir.
+        const bounce = (y: number[]) => {
+            let low = -1;
+            for (let k = 1; k < y.length - 1; k++)
+                if (y[k]! < y[k - 1]! && y[k]! <= y[k + 1]!) {
+                    low = k;
+                    break;
+                }
+            return low;
+        };
+        const apex = (y: number[], from: number) => {
+            let top = -Infinity;
+            for (let k = from; k < y.length; k++) {
+                if (k > from + 1 && y[k]! < y[k - 1]! && y[k - 1]! >= top) break;
+                top = Math.max(top, y[k]!);
+            }
+            return top;
+        };
+        const r = track.borracha!;
+        const d = track.padrao!;
+        const kr = bounce(r.y);
+        const kd = bounce(d.y);
+        const apexR = apex(r.y, kr);
+        const apexD = apex(d.y, kd);
+        const xDrift = Math.abs(r.x[kr + 10]! - r.x[kr + 2]!);
+        const xFree = (d.x[kd + 10]! - d.x[kd + 2]!) / (8 * DT);
+        const dies = track.morre!;
+        const deadAfter = dies.alive.lastIndexOf(true);
+        log(
+            `quique: borracha sobe a ${apexR.toFixed(3)} m (e² = 0,64), x anda ${xDrift.toExponential(2)} m depois do contato; sem material sobe a ${apexD.toFixed(3)} m (0,09) e segue a ${xFree.toFixed(3)} m/s em x; a que morre vive até o quadro ${deadAfter} (contato da borracha no ${kr})`,
+        );
+        check(kr > 0 && kd > 0, 'quique: nenhum contato com o chão');
+        check(Math.abs(apexR / 0.64 - 1) <= 0.05, `quique: a borracha sobe a ${apexR} m`);
+        check(xDrift <= 1e-3, `quique: o atrito não parou a borracha em x (${xDrift} m)`);
+        check(Math.abs(apexD / 0.09 - 1) <= 0.15, `quique: o sem material sobe a ${apexD} m`);
+        check(
+            Math.abs(xFree - 1) <= 1e-3,
+            `quique: o sem material perdeu velocidade em x (${xFree})`,
+        );
+        check(deadAfter >= 0 && deadAfter <= kr + 1, `quique: a que morre viveu até ${deadAfter}`);
+        app.dispose();
+    },
     async rajada() {
         const app = await createApp();
         const only = new ParticleSystem({ capacity: 128, collision: false });

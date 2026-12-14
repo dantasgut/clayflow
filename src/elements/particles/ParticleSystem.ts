@@ -5,8 +5,11 @@ import {
     type ParticleBodyData,
     type ParticleFields,
 } from '../physics/bodies/ParticleBody';
+import type { MechanicalMaterial } from '../physics/material/MechanicalMaterial';
+import { combineRules } from '../physics/material/MechanicalMaterial';
 import {
     EffectParticleSchema,
+    PARTICLE_HIT,
     PARTICLE_RING_FLAG,
     PARTICLE_RING_POLICY,
     ParticleRingSchema,
@@ -17,6 +20,9 @@ import {
     type ParticleAttributeLayout,
     type ParticleAttributesDeclaration,
 } from './ParticleAttributes';
+
+/** A restituição das partículas sem material (a de antes do material por sistema). */
+const DEFAULT_RESTITUTION = 0.3;
 
 /** O que o anel cheio faz (spec 047, R2): substitui a mais velha, ou a nova não nasce. Os dois contam. */
 export type ParticleRingPolicy = keyof typeof PARTICLE_RING_POLICY;
@@ -40,7 +46,17 @@ export interface ParticleSystemOptions {
      * `onExit` (o mesmo layout de atributos: eles vão junto), com a vida que lhe restava, pela política do anel dele.
      */
     readonly region?: ParticleRegion;
+    /**
+     * O material das partículas no contato com os colliders (spec 047, T028): a restituição, o atrito e as regras de
+     * combinação com o material do corpo do sólido. Sem ele, a restituição 0,3 e sem atrito.
+     */
+    readonly material?: MechanicalMaterial;
+    /** O que a partícula faz ao tocar um collider: quicar (padrão) ou morrer. */
+    readonly onHit?: ParticleHit;
 }
+
+/** O que a partícula faz ao tocar um collider. */
+export type ParticleHit = keyof typeof PARTICLE_HIT;
 
 /** A região de um sistema de partículas: a caixa no mundo e o sistema que recebe quem sai. */
 export interface ParticleRegion {
@@ -72,13 +88,19 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
     readonly attributes: ParticleAttributeLayout;
     /** A região do sistema, ou `undefined` (sem região). */
     readonly region: ParticleRegion | undefined;
+    /** O que a partícula faz ao tocar um collider. */
+    readonly onHit: ParticleHit;
 
     /**
      * `schema`: o esquema das partículas (o pool); padrão, as partículas de efeito. Um estágio com dinâmica própria usa o
      * dele (as secundárias dos fluidos: `DiffuseParticle`).
      */
     constructor(options: ParticleSystemOptions, schema: StructSchema = EffectParticleSchema) {
-        super('ParticleSystem', schema, options.capacity);
+        super('ParticleSystem', schema, options.capacity, options.material);
+        const onHit = options.onHit ?? 'bounce';
+        if (!(onHit in PARTICLE_HIT))
+            throw new RangeError(`ParticleSystem: onHit '${onHit}' desconhecido.`);
+        this.onHit = onHit;
         const policy = options.whenFull ?? 'oldest';
         if (!(policy in PARTICLE_RING_POLICY))
             throw new RangeError(`ParticleSystem: whenFull '${policy}' desconhecido.`);
@@ -96,6 +118,7 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
         }
         this.region = region;
         const { body } = this.bodyData({});
+        const m = this.material?.data;
         this.data = {
             body,
             ring: {
@@ -109,6 +132,11 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
                 flags: [this.collision ? PARTICLE_RING_FLAG.collides : 0],
                 handoff: [0],
                 received: [0],
+                restitution: [m === undefined ? DEFAULT_RESTITUTION : m.restitution],
+                static_friction: [m?.static_friction ?? 0],
+                dynamic_friction: [m?.dynamic_friction ?? 0],
+                combine: [combineRules(this.material)],
+                on_hit: [PARTICLE_HIT[this.onHit]],
             },
         };
     }

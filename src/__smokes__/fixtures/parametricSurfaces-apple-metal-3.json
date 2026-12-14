@@ -15,7 +15,7 @@
     "solvers": {
       "XPBD": "f42c3617",
       "FEM": "93dab6f0",
-      "emissor": "c5a4bdbc"
+      "emissor": "3532c724"
     },
     "animated": {
       "bodies": "77eb94e2",
