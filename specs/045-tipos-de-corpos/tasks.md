@@ -454,11 +454,14 @@ limiar; o tecido que dobra com resistência.
       em `baseline.md`
       Feito: `mechanics` caso `custo` e `baseline.md` (fase F): a flexão abaixo do ruído, o volume 0,31 ms (1,8 %), a
       haste de 64 pontos 0,05 ms (0,3 %) do quadro de 60 Hz no M4
-- [ ] T078 Testes de unidade do que mudou: `npm run test -- src/elements/physics src/elements/gpu`
-- [ ] T079 [GPU] Smokes dos casos que mudaram: `mechanics` (`viga`, `tecido`, `corda`), `bodyTypes` (os casos de
+- [x] T078 Testes de unidade do que mudou: `npm run test -- src/elements/physics src/elements/gpu`
+      Feito: a suíte de unidade inteira (2767 passaram)
+- [x] T079 [GPU] Smokes dos casos que mudaram: `mechanics` (`viga`, `tecido`, `corda`), `bodyTypes` (os casos de
       tecido, haste e volume em XPBD), `softSurface`
-- [ ] T080 Ponto de controle da fase F em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
+      Feito: `mechanics`, `bodyTypes`, `softSurface`, `parametricSurfaces` (o estado do XPBD e do FEM regravado: a ordem das cores), `materials2`, `femElastic`, `energy`, `softEnergy`, `trajectories`, `coupling`
+- [x] T080 Ponto de controle da fase F em `specs/045-tipos-de-corpos/checkpoints.md`; registro e envio
 
+      Feito: o ponto de controle da fase F em `checkpoints.md`
 ---
 
 ## Phase G: plasticidade e granular (US4, Priority: P2)

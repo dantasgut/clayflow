@@ -331,10 +331,10 @@ cubo mole).
 
 **Quique** (`materials2`, solto de 1 m sobre um plano; referência com o amortecimento do material, `bounce.ts`):
 
-| Material | Esfera rígida | Cubo mole (XPBD) | Partícula | Referência |
-| -------- | ------------- | ---------------- | --------- | ---------- |
-| borracha (e = 0,8) | 61,1 cm | 62,8 cm | 62,9 cm | 62,3 cm |
-| aço (e = 0,5) | 23,9 cm | 24,5 cm | 24,8 cm | 24,4 cm |
+| Material           | Esfera rígida | Cubo mole (XPBD) | Partícula | Referência |
+| ------------------ | ------------- | ---------------- | --------- | ---------- |
+| borracha (e = 0,8) | 61,1 cm       | 62,8 cm          | 62,9 cm   | 62,3 cm    |
+| aço (e = 0,5)      | 23,9 cm       | 24,5 cm          | 24,8 cm   | 24,4 cm    |
 
 **Achado no caminho**: o caso `cubos` do `softSurface` (um cubo FEM de 32 kg caindo sobre outro) passava com 0,75 cm de
 folga contra o mínimo de 0,625, e caiu para −0,33 cm só porque o programa compilado mudou (com a restituição zero, o
@@ -463,3 +463,29 @@ dependiam de um instante só da água (C24, feita: 5 trajetórias; o realce pelo
 origem diferia pelas coordenadas do autor, não pelo motor; a C14 (a faixa de contato da grade do MPM) medida com quatro
 faixas — fica a de hoje, o conserto é o contato no nível da partícula.
 
+## 2026-12-14 — Fase F fechada (T071–T080)
+
+**Flexão do tecido (T071)**: a dobradiça pelo ângulo diedro com sinal, resolvida pelo grupo do corpo junto das
+arestas; rigidez k = D·|e|²/(A₁ + A₂) — a energia das dobradiças bate com a da placa curvada a 3 % nas malhas em grade
+e equiláteras. Numa chapa rígida o XPBD por cores converge devagar (a chapa de plástico verga 9× a viga): mantido no
+XPBD com a flecha publicada, por decisão do usuário; a convergência é a C26.
+
+**Haste de Cosserat (T072)**: a flexão e a torção ao longo da cadeia, com um referencial por segmento. O Gauss-Seidel
+pedia ~64 subpassos numa haste de 16 pontos; o usuário escolheu o solver direto (Deul et al. 2018): a eliminação por
+blocos 6 × 6 resolve cada haste exata numa invocação. A haste engastada fica a 0,960 da viga de Euler–Bernoulli
+(L − l/2) e o quadro em L a 0,960, com a torção em 55 % da flecha.
+
+**Volume no XPBD (T073)**: um volume por tetraedro; o cubo assenta a 14,9 cm no XPBD e 14,8 no FEM.
+
+**Coloração na GPU (T074)**: as arestas, as dobradiças, os volumes e os tetraedros do FEM coloridos e ordenados na GPU,
+um grupo por corpo, na mudança de topologia (disputa dos nós pela chave `pcg_hash`). O teto das arestas foi a 63 (a
+paralela usa mais cores). Os pools novos ligados por slot (o slot religa na realocação; pelo nome, o grupo de ligação
+ficava com o buffer de antes).
+
+**Energias (T075)**: a flexão, o volume e a haste na série de energia; a da haste engastada dá 0,925 da viga.
+
+**Custo (T077)**: a flexão abaixo do ruído, os volumes de 1296 tetraedros 1,8 %, a haste de 64 pontos 0,3 % do quadro.
+
+**Achados**: C27 (anterior à 045) — inserir um tecido com a cena andando deixa o desenho da superfície ligado ao pool
+de partículas de antes. O `coupling` `soft-xpbd` media a parada da esfera em dois instantes (dependia da fase): agora a
+média de 1 s contra a do seguinte.
