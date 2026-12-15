@@ -9,6 +9,7 @@
 //     `Transform` da entidade recebe a posição.
 //   - characterBodies: o personagem sobe o degrau de 20 cm (sem `stepHeight`, para nele), empurra a caixa de 20 kg (a de
 //     uma tonelada, não: o atrito dela passa da força dos pés) e é levado pela plataforma cinemática em que está (C16).
+//   - characterWater: o personagem anda por dentro da água de PBF e nenhuma partícula fica dentro dele (C16).
 //   - shapes: raios de cima acertam cada forma do corpo rígido parado — a cápsula, o cilindro, o cone (fora do eixo), o
 //     casco convexo (um octaedro, numa face) e a composição — onde a geometria manda (spec 046, R14).
 //   - filters: o raio cuja máscara não vê a camada de uma caixa passa por ela e acerta o chão; o que vê, acerta a caixa;
@@ -20,6 +21,7 @@ import {
     CharacterController,
     COLLISION_SHAPE,
     createScene,
+    FluidBody,
     MeshCollider,
     NONE,
     RayQuery,
@@ -28,7 +30,9 @@ import {
     type CharacterControllerState,
     type RayQueryHit,
 } from 'clayflow/web';
-import { ground } from './support/particleScenes';
+import { block, ground, SPACING, tank } from './support/particleScenes';
+import { readPool } from './support/extensionScenes';
+import { PBFSchema } from '../elements/physics/bodies/schemas';
 
 function log(msg: string): void {
     console.log(`[spatialQueries] ${msg}`);
@@ -554,12 +558,62 @@ async function characterBodies(): Promise<void> {
     close();
 }
 
+/**
+ * O personagem na água (C16): anda 0,6 m por dentro do tanque de PBF com 30 cm de água — as partículas saem da cápsula
+ * dele (nenhuma fica dentro) e ele anda o que pediu (a água não o segura: a cápsula é a do que a aplicação manda).
+ */
+async function characterWater(): Promise<void> {
+    const { app, close } = await open();
+    tank(app);
+    const count = 2400;
+    app.world.insert(
+        new FluidBody({
+            algorithm: 'PBF',
+            position: block(count, SPACING, [-0.35, 0.05, -0.35], 7).flat(),
+        }),
+    );
+    const R = 0.15;
+    const H = 0.3;
+    const walker = new CharacterController({
+        position: [-0.3, R + H + 0.02, 0],
+        radius: R,
+        halfHeight: H,
+    });
+    app.world.insert(walker);
+    await app.whenReady({ timeoutMs: 180_000 });
+    await steps(app, 120);
+    walker.move = [0.3, 0, 0];
+    await steps(app, 120);
+    walker.move = [0, 0, 0];
+    await steps(app, 30);
+    const st = await stateOf(app, walker);
+    const f = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
+    const stride = PBFSchema.stride / 4;
+    let inside = 0;
+    for (let i = 0; i < count; i++) {
+        const [x, y, z] = [f[i * stride]!, f[i * stride + 1]!, f[i * stride + 2]!];
+        const t = Math.min(Math.max(y, st.pos[1]! - H), st.pos[1]! + H);
+        const d = Math.hypot(x - st.pos[0]!, y - t, z - st.pos[2]!);
+        if (d < R) inside++;
+    }
+    log(
+        `characterWater: o personagem andou até x = ${st.pos[0]!.toFixed(3)} m (0,3) na água; ${inside} partículas dentro da cápsula dele`,
+    );
+    check(inside === 0, `characterWater: ${inside} partículas dentro do personagem`);
+    check(
+        Math.abs(st.pos[0]! - 0.3) < 0.03,
+        `characterWater: o personagem parou em x = ${st.pos[0]!.toFixed(3)} (0,3)`,
+    );
+    close();
+}
+
 async function main(): Promise<void> {
     await rays();
     await shapes();
     await filters();
     await character();
     await characterBodies();
+    await characterWater();
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('SPATIALQUERIES SMOKE PASSED');
 }

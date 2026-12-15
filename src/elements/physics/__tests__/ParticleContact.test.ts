@@ -88,6 +88,11 @@ describe('o contato entre partículas de solvers diferentes (P7)', () => {
             'table_mask',
             'cell_size',
             'pressure_h',
+            'characters',
+            '_pad0',
+            '_pad1',
+            '_pad2',
+            'anchor',
         ]);
         // A rodada (spec 045, T051b): quantas no quadro e se os solvers avançam entre elas, uma região por número.
         expect([...ParticleContactRoundSchema.fields.keys()]).toEqual([

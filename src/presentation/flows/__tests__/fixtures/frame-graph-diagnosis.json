@@ -627,6 +627,7 @@
     "SkyFlow → SkyAerialFlow: desc:Sky.transmittance",
     "SkyOverflowFlow → PostFlow: desc:FrameTargets.overflow",
     "SkyReactiveFlow → PostFlow: desc:FrameTargets.reactive",
+    "SpatialQueryFlow → ParticleContactFlow: pool:CharacterState",
     "SpatialQueryFlow → RigidReactionFlow: pool:LCPSchema",
     "SpatialQueryFlow → RigidReactionFlow: pool:RigidReaction",
     "SurfaceColliderFlow[SurfaceCollider] → DiffuseFlow: pool:SurfaceColliderCell",

@@ -25,6 +25,7 @@ import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { FluidMaterialRowSchema } from '../material/schemas';
 import { fluidMaterialRows } from '../material/shaders';
 import { SoftBody } from '../bodies/SoftBody';
+import { CharacterController } from '../queries/CharacterController';
 import { FEMFaceSchema, XPBDFaceSchema } from '../bodies/schemas/SoftFaceSchema';
 import {
     FEMSchema,
@@ -112,7 +113,9 @@ type KindId = (typeof KINDS)[number]['id'];
 
 /** Slots do estágio do contato entre solvers. */
 /** Cada pool de partículas, depois do solver dele (presente ou não). */
-type PoolSlots = Readonly<Record<KindId | FaceKindId, PoolSlot<true>>>;
+type PoolSlots = Readonly<
+    Record<KindId | FaceKindId | 'characterInputs' | 'characterStates', PoolSlot<true>>
+>;
 
 export type ParticleContactSlots = SlotMap
     & PoolSlots & {
@@ -185,7 +188,7 @@ export class ParticleContactFlow
     /** Passos de física no quadro (0: os solvers não rodaram). */
     private steps = 0;
     /** As partículas de cada pool na última vez em que a lista foi refeita. */
-    private seen: Partial<Record<KindId | FaceKindId, number | undefined>> = {};
+    private seen: Partial<Record<KindId | FaceKindId | 'characterStates', number | undefined>> = {};
     /** As faces no contato deste quadro: o kernel do passe delas e quantas. */
     private faceKinds: { readonly gather: string; readonly count: number }[] = [];
 
@@ -224,6 +227,18 @@ export class ParticleContactFlow
                 }),
             ]),
         ) as Record<KindId, PoolSlot<true>>;
+        // Os personagens (C16): as cápsulas de que as partículas saem, na posição do quadro.
+        const characters = {
+            characterInputs: slot.pool(CharacterController.inputSchema.name, {
+                optional: true,
+                access: 'read',
+            }),
+            characterStates: slot.pool(CharacterController.stateSchema.name, {
+                optional: true,
+                access: 'read',
+                after: ['SpatialQueryFlow'],
+            }),
+        };
         // Os triângulos dos corpos moles (C11): lidos, escritos só na inserção.
         const facePools = Object.fromEntries(
             FACE_KINDS.map((k) => [
@@ -234,6 +249,7 @@ export class ParticleContactFlow
         this.slots = {
             ...pools,
             ...facePools,
+            ...characters,
             time: slot.singleton(Time.schema),
             work: slot.work(() => work),
         };
@@ -289,6 +305,7 @@ export class ParticleContactFlow
                             || pools.fem?.count !== seen.fem
                             || pools.xpbdFaces?.count !== seen.xpbdFaces
                             || pools.femFaces?.count !== seen.femFaces
+                            || pools.characterStates?.count !== seen.characterStates
                         )
                             this.dirty = true;
                         this.prepare(c);
@@ -361,6 +378,18 @@ export class ParticleContactFlow
             list('contact_deltas', 2),
             list('contact_pressure', 1),
             list('contact_face_delta', 3),
+            {
+                // O lugar dos pools dos personagens quando não há nenhum (C16): um registro do maior dos dois esquemas.
+                id: 'contact_no_characters',
+                role: 'storage-rw',
+                schema: ParticleContactVec4Schema,
+                upload: 'never',
+                count:
+                    Math.max(
+                        CharacterController.inputSchema.stride,
+                        CharacterController.stateSchema.stride,
+                    ) / 16,
+            },
             ...FACE_KINDS.map(
                 (k): GPUDescriptor => ({
                     id: faceParams(k.id),
@@ -414,12 +443,18 @@ export class ParticleContactFlow
             fem: pools.fem?.count,
             xpbdFaces: pools.xpbdFaces?.count,
             femFaces: pools.femFaces?.count,
+            characterStates: pools.characterStates?.count,
         };
         const present = KINDS.flatMap((k) => {
             const pool = c.bound.slots[k.id];
             return pool === undefined || pool.count === 0 ? [] : [{ k, pool }];
         });
-        if (present.length < 2) return;
+        // Os personagens (C16): com eles, um pool só já tem com quem colidir.
+        const inputs = c.bound.slots.characterInputs;
+        const states = c.bound.slots.characterStates;
+        const characters =
+            inputs !== undefined && states !== undefined ? Math.min(inputs.count, states.count) : 0;
+        if (present.length < (characters > 0 ? 1 : 2)) return;
         const total = present.reduce((n, p) => n + p.pool.count, 0);
         // As faces dos corpos moles presentes (C11).
         const faces = FACE_KINDS.flatMap((f) => {
@@ -468,6 +503,8 @@ export class ParticleContactFlow
                 cell_size: cell,
                 // O comprimento do núcleo da pressão: o espaçamento das partículas de fluido (o suporte, dois).
                 pressure_h: 2 * fluidRadius,
+                characters,
+                anchor: [...physics.anchor, 0],
             }),
         );
         // A massa das partículas de fluido pelo material do corpo de cada uma (spec 045): a tabela por corpo dos pools
@@ -562,6 +599,19 @@ export class ParticleContactFlow
                 [R.cellStart, this.grid.cellStart],
                 [R.cellCount, this.grid.cellCount],
                 [R.cellItems, this.grid.cellItems],
+                // Sem personagens, um buffer vazio próprio (o laço não passa da contagem zero).
+                [
+                    R.characterInputs,
+                    inputs?.buffer ?? this.own<StorageBufferSpec>('contact_no_characters'),
+                ],
+                [
+                    R.characterStates,
+                    states?.buffer ?? this.own<StorageBufferSpec>('contact_no_characters'),
+                ],
+                [
+                    R.characterLive,
+                    inputs?.live ?? this.own<StorageBufferSpec>('contact_no_characters'),
+                ],
             ]),
         });
         this.total = total;

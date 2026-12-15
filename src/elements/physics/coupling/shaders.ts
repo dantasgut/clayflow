@@ -10,7 +10,8 @@ import {
 import { poolLive, spatialHash } from '../../gpu/compute/shaders';
 import { timeResource } from '../../scene/resources';
 import { fluidMaterial } from '../material/shaders';
-import { sphKernels, triangleClosest } from '../../gpu/shaders/math';
+import { positionBlock, sphKernels, triangleClosest } from '../../gpu/shaders/math';
+import { CharacterController } from '../queries/CharacterController';
 import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import particleContactFacesSource from '../../gpu/wgsl/kernels/particle_contact_faces.wgsl?raw';
 import particleContactKindsSource from '../../gpu/wgsl/math/particle_contact_kinds.wgsl?raw';
@@ -53,6 +54,13 @@ export const ParticleContactRangesSchema = new StructSchema(
         cell_size: FieldType.f32,
         /** O comprimento do núcleo da pressão entre fluidos (m; o suporte é o dobro): o espaçamento das partículas (C10). */
         pressure_h: FieldType.f32,
+        /** Os slots do pool dos personagens (C16): as cápsulas de que as partículas saem. */
+        characters: FieldType.u32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
+        _pad2: FieldType.u32,
+        /** A âncora do domínio das partículas (blocos): a posição em duas partes do personagem vem para ela. */
+        anchor: FieldType.vec4i,
     },
     { addressSpace: 'uniform' },
 );
@@ -159,6 +167,16 @@ export const particleContactResources = Object.freeze({
     pressure: priv('contact_pressure', 'read_write', vec4s),
     /** As partes nas faces (C11, C34): `CONTACT_FACE_WORDS` inteiros por item da lista, em ponto fixo. */
     faceDelta: priv('contact_face_delta', 'read_write', { wgsl: 'atomic<i32>', array: true }),
+    /** Os personagens (C16): o que a aplicação manda (o raio e a meia altura), o estado (a posição, a velocidade) e os vivos. */
+    characterInputs: priv('contact_character_inputs', 'read', {
+        schema: CharacterController.inputSchema,
+        array: true,
+    }),
+    characterStates: priv('contact_character_states', 'read', {
+        schema: CharacterController.stateSchema,
+        array: true,
+    }),
+    characterLive: priv('contact_character_live', 'read', words),
     /** Quantas faces o pool tem e onde os nós delas ficam na lista comum. */
     faces: wgslResource({
         name: 'contact_faces',
@@ -191,6 +209,8 @@ export const particleContact = wgslModule({
     requires: [
         spatialHash,
         sphKernels,
+        poolLive,
+        positionBlock,
         timeResource,
         WORKGROUP_SIZE.module,
         contactKinds,
@@ -200,11 +220,19 @@ export const particleContact = wgslModule({
         R.state,
         R.deltas,
         R.pressure,
+        R.characterInputs,
+        R.characterStates,
+        R.characterLive,
         R.cellStart,
         R.cellCount,
         R.cellItems,
     ],
-    structs: [ParticleContactRangesSchema, ParticleContactRoundSchema],
+    structs: [
+        ParticleContactRangesSchema,
+        ParticleContactRoundSchema,
+        CharacterController.inputSchema,
+        CharacterController.stateSchema,
+    ],
 });
 
 /** Como o pool guarda o inverso da massa e o raio de contato (P7). */

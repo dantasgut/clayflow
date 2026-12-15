@@ -19,8 +19,15 @@
 // spec 046, R5): `contact_cell_start[balde]` e `contact_cell_count[balde]` dão a faixa do balde em
 // `contact_cell_items`. Os pares de cada partícula são somados sempre na mesma ordem: o resultado é determinístico.
 // As faces dos corpos moles ficam com o passe delas (C11; `particle_contact_faces.wgsl`).
-// Requer: structs ParticleContactRanges, ParticleContactRound; spatial_hash; sph_kernels; time; `contact_kind_of`
-// (`particle_contact_kinds.wgsl`).
+// E os personagens (C16): a cápsula de cada `CharacterController` (o eixo vertical de meia altura e o raio), na
+// posição do estado dele trazida à âncora do domínio — a partícula sai dela pela normal e perde a velocidade de
+// aproximação relativa à do personagem, inteira (ele não é empurrado: a cápsula anda pelo que a aplicação manda).
+// Requer: structs ParticleContactRanges, ParticleContactRound, CharacterInput, CharacterState; spatial_hash;
+// sph_kernels; pool_live; position_block; time; `contact_kind_of` (`particle_contact_kinds.wgsl`);
+// `contact_character_*`.
+
+// Personagens percorridos por partícula, no máximo.
+const CONTACT_CHARACTERS: u32 = 64u;
 
 // Partículas percorridas por balde, no máximo (um balde tem as de várias células; acima disso o contato é ignorado).
 const CONTACT_BUCKET_WALK: u32 = 256u;
@@ -92,6 +99,24 @@ fn particle_contact_solve_main(@builtin(global_invocation_id) gid3: vec3u, @buil
                 }
             }
         }
+    }
+    // As cápsulas dos personagens (C16).
+    for (var c = 0u; c < min(contact_ranges.characters, CONTACT_CHARACTERS); c++) {
+        if (!pool_live(contact_character_live[c >> 5u], c)) { continue; }
+        let body = contact_character_states[c];
+        let shape = contact_character_inputs[c].shape;
+        let center = relative_point(body.block.xyz, body.pos.xyz, contact_ranges.anchor.xyz, vec3f(0.0));
+        let bottom = center - vec3f(0.0, shape.y, 0.0);
+        let t = clamp((pi.y - bottom.y) / max(2.0 * shape.y, 1e-6), 0.0, 1.0);
+        let d = pi.xyz - (bottom + vec3f(0.0, 2.0 * shape.y * t, 0.0));
+        let dist = length(d);
+        let reach = shape.x + pi.w;
+        if (dist >= reach) { continue; }
+        let n = select(vec3f(1.0, 0.0, 0.0), d / dist, dist > 1e-6);
+        dx += (reach - dist) * n;
+        let vn = dot(vi - body.vel.xyz, n);
+        if (vn < 0.0) { dv -= vn * n; }
+        pairs += 1.0;
     }
     // A força de pressão no tempo da rodada (o quadro dividido entre as rodadas).
     let push = force * wi * frame_dt / f32(max(contact_round.slots, 1u));
