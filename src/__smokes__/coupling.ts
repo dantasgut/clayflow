@@ -18,6 +18,8 @@
 //     desaba, a energia do conjunto não cresce, nenhuma partícula sai mais rápida que a queda livre e, assentado, o pano
 //     fica onde fica com o peso do fluido assentado nos próprios nós (o contato transmite o peso como as restrições do
 //     pano).
+//   - cloth-permeable: o mesmo bloco num pano com permeância (C21) — pelo de 5 × 10⁻⁵ m/(Pa·s) a água atravessa na vazão
+//     de Darcy (a 2×); pelo de 2 × 10⁻⁴ a maior parte passa em 4 s; o de 10⁻⁶ segura quase tudo.
 //   - soft-float: um cubo elástico (FEM) leve pousado no tanque de PBF boia: uma parte dos nós dele fica acima da
 //     superfície do fluido (a pose — de face ou inclinado, com uma aresta embaixo — muda com o respingo).
 //   - two-fluids, two-fluids-leve, two-fluids-pbf, two-fluids-mpm: um bloco de um fluido cai sobre outro de outro
@@ -485,6 +487,77 @@ async function softFem(name: string, drop: number): Promise<void> {
     close();
 }
 
+/**
+ * O pano permeável (C21): o bloco de fluido do `fluid-cloth` cai num pano do mesmo tamanho com a permeância `k`
+ * (m/(Pa·s)) e, depois de 4 s, a fração do fluido que ficou acima dele (as partículas acima de 45 cm: o pano cede até
+ * ~60 cm, e a água que passa cai no chão).
+ */
+async function permeableCloth(
+    k: number,
+): Promise<{ above: number; crossed: number; predicted: number }> {
+    const { app, close } = await open();
+    ground(app);
+    const n = 21;
+    const s = 0.04;
+    const sheet = clothOf(n, s, 0.8);
+    const material = new MechanicalMaterial({ density: 200, permeability: k });
+    app.world.insert(material);
+    app.world.insert(
+        new SoftBody({
+            algorithm: 'XPBD',
+            material,
+            position: sheet.position,
+            mass: sheet.mass,
+            edges: { a: sheet.a, b: sheet.b, restLength: sheet.rest, compliance: 1e-4 },
+        }),
+    );
+    const count = 216;
+    const side = 6 * SPACING;
+    app.world.insert(
+        new FluidBody({
+            algorithm: 'PBF',
+            position: block(count, SPACING, [-side / 2, 0.95, -side / 2], 3).flat(),
+        }),
+    );
+    await app.whenReady({ timeoutMs: 180_000 });
+    const fs = PBFSchema.stride / 4;
+    const cs = XPBDSoftSchema.stride / 4;
+    const pressureAt = PBFSchema.offsetOf('pressure') / 4;
+    /**
+     * As partículas acima de 45 cm (o pano cede até ~60 cm; a água que passa cai no chão) e a vazão de Darcy prevista
+     * (partículas por segundo): a soma de k p / s nas encostadas no pano (a menos do raio delas e o do nó de um nó).
+     */
+    const sample = async (): Promise<{ above: number; rate: number }> => {
+        const f = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
+        const c = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
+        let above = 0;
+        let rate = 0;
+        const reach = SPACING / 2 + SoftBody.CONTACT_RADIUS;
+        for (let i = 0; i < count; i++) {
+            const [x, y, z] = [f[i * fs]!, f[i * fs + 1]!, f[i * fs + 2]!];
+            if (y > 0.45) above++;
+            let touching = false;
+            for (let j = 0; j < n * n && !touching; j++)
+                touching =
+                    Math.hypot(x - c[j * cs]!, y - c[j * cs + 1]!, z - c[j * cs + 2]!) < reach;
+            if (touching) rate += (k * Math.max(f[i * fs + pressureAt]!, 0)) / SPACING;
+        }
+        return { above, rate };
+    };
+    await steps(app, 90);
+    const first = await sample();
+    await steps(app, 60);
+    const second = await sample();
+    await steps(app, 90);
+    const last = await sample();
+    close();
+    return {
+        above: last.above / count,
+        crossed: first.above - second.above,
+        predicted: 0.5 * (first.rate + second.rate),
+    };
+}
+
 async function main(): Promise<void> {
     for (const kind of ['pbf', 'sph', 'mpm'] as const) {
         if (wants(`float-${kind}`)) await floats(`float-${kind}`, kind, SPACING, 0.25);
@@ -942,6 +1015,30 @@ async function main(): Promise<void> {
     // Dois fluidos de solvers diferentes (C10): um bloco de SPH cai sobre o MPM assentado no tanque. O que é mais denso
     // vai ao fundo pelo outro — o contato entre partículas transmite a pressão de um ao outro (o empuxo) — e as
     // partículas de um não ficam dentro das do outro.
+    if (wants('cloth-permeable')) {
+        // A água passa pelo pano na taxa declarada (C21). Com 5 × 10⁻⁵ m/(Pa·s), a vazão muda devagar: entre 1,5 e 2,5 s
+        // atravessa o que a lei de Darcy manda (a soma de k p / s nas partículas encostadas, a 2× para cima ou para
+        // baixo). Com 2 × 10⁻⁴ — o algodão de malha aberta — a maior parte passa em 4 s; com 10⁻⁶, quase nada.
+        const steady = await permeableCloth(5e-5);
+        const open = await permeableCloth(2e-4);
+        const tight = await permeableCloth(1e-6);
+        log(
+            `cloth-permeable: com 5 × 10⁻⁵ m/(Pa·s), ${steady.crossed} partículas atravessaram em 1 s (Darcy: ${steady.predicted.toFixed(1)}); depois de 4 s, ${(open.above * 100).toFixed(0)} % do fluido em cima do pano de 2 × 10⁻⁴ e ${(tight.above * 100).toFixed(0)} % no de 10⁻⁶`,
+        );
+        const ratio = steady.crossed / Math.max(steady.predicted, 1e-9);
+        check(
+            ratio > 0.5 && ratio < 2,
+            `cloth-permeable: ${steady.crossed} partículas atravessaram em 1 s, e Darcy manda ${steady.predicted.toFixed(1)}`,
+        );
+        check(
+            open.above < 0.5,
+            `cloth-permeable: o pano de 2 × 10⁻⁴ segurou ${(open.above * 100).toFixed(0)} % do fluido`,
+        );
+        check(
+            tight.above > 0.8,
+            `cloth-permeable: o pano de 10⁻⁶ deixou passar ${((1 - tight.above) * 100).toFixed(0)} %`,
+        );
+    }
     if (wants('two-fluids')) await twoFluids('two-fluids', 'SPH', 3000, 'MPM', 1000);
     if (wants('two-fluids-leve')) await twoFluids('two-fluids-leve', 'SPH', 300, 'MPM', 1000);
     if (wants('two-fluids-pbf')) await twoFluids('two-fluids-pbf', 'SPH', 300, 'PBF', 1000);

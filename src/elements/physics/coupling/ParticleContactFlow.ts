@@ -22,7 +22,8 @@ import { SpatialHashGrid, hashTableSize } from '../../gpu/compute/SpatialHashGri
 import { ParticleBody } from '../bodies/ParticleBody';
 import { MaterialTable } from '../material/MaterialTable';
 import { MechanicalMaterial } from '../material/MechanicalMaterial';
-import { FluidMaterialRowSchema } from '../material/schemas';
+import { FluidMaterialRowSchema, MechanicalMaterialSchema } from '../material/schemas';
+import { BodyRecordSchema } from '../bodies/schemas/BodyRecordSchema';
 import { fluidMaterialRows } from '../material/shaders';
 import { SoftBody } from '../bodies/SoftBody';
 import { CharacterController } from '../queries/CharacterController';
@@ -114,7 +115,15 @@ type KindId = (typeof KINDS)[number]['id'];
 /** Slots do estágio do contato entre solvers. */
 /** Cada pool de partículas, depois do solver dele (presente ou não). */
 type PoolSlots = Readonly<
-    Record<KindId | FaceKindId | 'characterInputs' | 'characterStates', PoolSlot<true>>
+    Record<
+        | KindId
+        | FaceKindId
+        | 'characterInputs'
+        | 'characterStates'
+        | 'bodyRecords'
+        | 'bodyMaterials',
+        PoolSlot<true>
+    >
 >;
 
 export type ParticleContactSlots = SlotMap
@@ -239,6 +248,14 @@ export class ParticleContactFlow
                 after: ['SpatialQueryFlow'],
             }),
         };
+        // Os registros dos corpos e os materiais (C21): a permeância do pano, pelo material do corpo de cada nó.
+        const bodyTables = {
+            bodyRecords: slot.pool(BodyRecordSchema.name, { optional: true, access: 'read' }),
+            bodyMaterials: slot.pool(MechanicalMaterialSchema.name, {
+                optional: true,
+                access: 'read',
+            }),
+        };
         // Os triângulos dos corpos moles (C11): lidos, escritos só na inserção.
         const facePools = Object.fromEntries(
             FACE_KINDS.map((k) => [
@@ -250,6 +267,7 @@ export class ParticleContactFlow
             ...pools,
             ...facePools,
             ...characters,
+            ...bodyTables,
             time: slot.singleton(Time.schema),
             work: slot.work(() => work),
         };
@@ -535,6 +553,8 @@ export class ParticleContactFlow
                 soft: k.soft,
                 pressure: k.pressure,
             });
+            // O corpo mole lê o material do corpo de cada nó (a permeância, C21): os registros e os materiais vêm dos
+            // pools da cena, pelo fornecedor deles.
             const own: [WgslResource, BindingSource][] = [
                 [poolResource, pool.buffer],
                 [R.live, pool.live],

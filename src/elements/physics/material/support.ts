@@ -30,6 +30,8 @@ interface SolverSupport {
 const NO_ROTATION: readonly DeclaredProperty[] = ['angularDamping', 'rollingResistance'];
 /** O que é só de líquido: a viscosidade, a tensão superficial e o ângulo de contato. */
 const LIQUID_ONLY: readonly DeclaredProperty[] = ['viscosity', 'surfaceTension', 'contactAngle'];
+/** O que é só de tecido: a permeância ao fluido (C21; lida pelo contato entre solvers). */
+const FABRIC_ONLY: readonly DeclaredProperty[] = ['permeability'];
 /** O que é só de granular: o ângulo de atrito interno e a coesão (a areia) e os limites críticos da neve. */
 const GRANULAR_ONLY: readonly DeclaredProperty[] = [
     'frictionAngle',
@@ -41,6 +43,7 @@ const GRANULAR_ONLY: readonly DeclaredProperty[] = [
 /** O que não se aplica a um líquido. */
 const NOT_A_SOLID: readonly DeclaredProperty[] = [
     ...NO_ROTATION,
+    ...FABRIC_ONLY,
     'youngModulus',
     'poissonRatio',
     'yieldStress',
@@ -74,6 +77,7 @@ export const SOLVER_SUPPORT: Readonly<Record<BodySolver, SolverSupport>> = Objec
             'hardening',
             ...LIQUID_ONLY,
             ...GRANULAR_ONLY,
+            ...FABRIC_ONLY,
         ],
     },
     'corpo mole (XPBD)': {
@@ -88,6 +92,8 @@ export const SOLVER_SUPPORT: Readonly<Record<BodySolver, SolverSupport>> = Objec
             'linearDamping',
             // A ruptura das ligações (spec 045, T089).
             'fractureStress',
+            // A permeância do pano ao fluido, no contato entre solvers (C21).
+            'permeability',
         ],
         notApplicable: [...NO_ROTATION, ...LIQUID_ONLY, ...GRANULAR_ONLY],
     },
@@ -104,6 +110,8 @@ export const SOLVER_SUPPORT: Readonly<Record<BodySolver, SolverSupport>> = Objec
             'hardening',
             // A ruptura dos elementos (spec 045, T090).
             'fractureStress',
+            // A permeância ao fluido da superfície, no contato entre solvers (C21).
+            'permeability',
         ],
         notApplicable: [...NO_ROTATION, ...LIQUID_ONLY, ...GRANULAR_ONLY],
     },

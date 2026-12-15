@@ -4,7 +4,8 @@
 // esferas deles só cobriam inflando o corpo. A partícula sai do triângulo pela normal com a restrição ponto-triângulo dos
 // solvers de posição: ela anda wᵢ λ e cada nó, −bₖ wₖ λ (λ = a sobreposição / (wᵢ + Σ bₖ² wₖ)); a velocidade de
 // aproximação, o mesmo com o impulso. As partes dos dois lados se somam por átomos em ponto fixo (`contact_face_delta`),
-// e a devolução tira a média. O lado é o do começo do movimento, como no par entre partículas.
+// e a devolução tira a média. O lado é o do começo do movimento, como no par entre partículas. Na face de um pano
+// permeável (C21), o fluido vaza na velocidade de Darcy (k p): sorteada, a partícula passa ao outro lado.
 // E a pressão do fluido na superfície (C34): o corpo mole como a fronteira sólida do SPH (Akinci et al. 2012, com a
 // pressão espelhada), a força na partícula de fluido j é 2 pⱼ Vⱼ ∇B, e o gradiente do volume do núcleo dentro do
 // sólido é a integral do núcleo sobre a superfície dele (−B′(d) = ∫ W dA): somada face a face (a quadratura de 7 pontos
@@ -142,6 +143,19 @@ fn particle_contact_faces_main(@builtin(global_invocation_id) gid3: vec3u, @buil
                     let overlap = touch - dot(d, n);
                     let wf = dot(hit.bary * hit.bary, wn);
                     if (overlap <= 0.0 || wj + wf <= 0.0) { continue; }
+                    // O pano permeável (C21): a permeância da face (a dos nós pelo peso baricêntrico) e a pressão do
+                    // fluido dão a velocidade de Darcy, k p; sorteada (o mesmo sorteio do par entre partículas, que
+                    // todas as faces em volta tiram igual), a partícula passa ao outro lado — senão, o contato a segura.
+                    let k = dot(hit.bary, vec3f(
+                        contact_pressure[ia].z, contact_pressure[ib].z, contact_pressure[ic].z,
+                    ));
+                    if (k > 0.0 && pressure.x >= 0.0 && pressure.y > 0.0) {
+                        let rate = k * pressure.x / (pressure.y * pressure.y) / (2.0 * pj.w);
+                        if (contact_leak_chance(j, pj.xyz) < rate * dt_round) {
+                            contact_face_push(j, -n * (dot(d, n) + touch), vec3f(0.0));
+                            continue;
+                        }
+                    }
                     let lambda = overlap / (wj + wf);
                     let impulse = max(-dot(vj - vf, n), 0.0) / (wj + wf);
                     contact_face_push(j, wj * lambda * n, wj * impulse * n);

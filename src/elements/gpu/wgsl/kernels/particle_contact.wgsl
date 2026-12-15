@@ -19,6 +19,8 @@
 // spec 046, R5): `contact_cell_start[balde]` e `contact_cell_count[balde]` dão a faixa do balde em
 // `contact_cell_items`. Os pares de cada partícula são somados sempre na mesma ordem: o resultado é determinístico.
 // As faces dos corpos moles ficam com o passe delas (C11; `particle_contact_faces.wgsl`).
+// O pano permeável (C21; a permeância do material dele): o contato segura o fluido como o impermeável, e ele vaza na
+// velocidade de Darcy, k p — a partícula encostada passa ao outro lado com a probabilidade (k p / s) dt por rodada.
 // E os personagens (C16): a cápsula de cada `CharacterController` (o eixo vertical de meia altura e o raio), na
 // posição do estado dele trazida à âncora do domínio — a partícula sai dela pela normal e perde a velocidade de
 // aproximação relativa à do personagem, inteira (ele não é empurrado: a cápsula anda pelo que a aplicação manda).
@@ -56,6 +58,10 @@ fn particle_contact_solve_main(@builtin(global_invocation_id) gid3: vec3u, @buil
     // O núcleo da pressão: a spline cúbica de comprimento do espaçamento do fluido (o suporte, dois, cabe na célula).
     let h = contact_ranges.pressure_h;
     var force = vec3f(0.0);
+    // O vazamento pelo pano permeável (C21): a maior taxa dos nós encostados, a direção e a distância até o outro lado.
+    var leak_rate = 0.0;
+    var leak_dir = vec3f(0.0);
+    var leak_depth = 0.0;
     // O tempo em que o par se moveu desde a rodada anterior: um subpasso, quando os solvers avançam entre as rodadas;
     // o quadro, quando as rodadas rodam depois deles.
     let frame_dt = max(f32(max(time.steps, 1u)) * time.stepDt, 1e-6);
@@ -92,13 +98,32 @@ fn particle_contact_solve_main(@builtin(global_invocation_id) gid3: vec3u, @buil
                     let overlap = pi.w + pj.w - dot(d, n);
                     if (overlap <= 0.0) { continue; }
                     let share = wi / (wi + contact_state[j].w);
-                    dx += share * overlap * n;
                     let vn = dot(vi - contact_state[j].xyz, n);
+                    // O pano permeável (C21): o contato segura o fluido como o impermeável, e ele vaza pelo pano na
+                    // velocidade de Darcy, k p — a partícula encostada passa ao outro lado com a probabilidade
+                    // (k p / s) dt por rodada (s o diâmetro dela: a vazão média por área é k p). O sorteio é depois dos
+                    // pares (`contact_leak_chance`).
+                    let through = contact_permeable(contact_pressure[i], contact_pressure[j]);
+                    // Só a partícula de fluido vaza (o nó do pano fica).
+                    if (through > 0.0 && contact_pressure[i].y > 0.0) {
+                        leak_rate = max(leak_rate, through / (2.0 * pi.w));
+                        leak_dir += n;
+                        leak_depth = max(leak_depth, dot(d, n) + pi.w + pj.w);
+                    }
+                    dx += share * overlap * n;
                     if (vn < 0.0) { dv -= share * vn * n; }
                     pairs += 1.0;
                 }
             }
         }
+    }
+    // O vazamento (C21): sorteada (a taxa vezes a parte do quadro desta rodada), a partícula passa ao outro lado do
+    // pano, à distância de contato, sem mudar a velocidade — o contato desta rodada não a segura.
+    if (leak_rate > 0.0 && dot(leak_dir, leak_dir) > 1e-12
+        && contact_leak_chance(i, pi.xyz) < leak_rate * frame_dt / f32(max(contact_round.slots, 1u))) {
+        dx = -normalize(leak_dir) * leak_depth;
+        dv = vec3f(0.0);
+        pairs = 1.0;
     }
     // As cápsulas dos personagens (C16).
     for (var c = 0u; c < min(contact_ranges.characters, CONTACT_CHARACTERS); c++) {

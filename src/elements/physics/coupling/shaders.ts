@@ -9,8 +9,8 @@ import {
 } from '../../../scene/shaders/WgslResource';
 import { poolLive, spatialHash } from '../../gpu/compute/shaders';
 import { timeResource } from '../../scene/resources';
-import { fluidMaterial } from '../material/shaders';
-import { positionBlock, sphKernels, triangleClosest } from '../../gpu/shaders/math';
+import { bodyMaterial, fluidMaterial } from '../material/shaders';
+import { positionBlock, random, sphKernels, triangleClosest } from '../../gpu/shaders/math';
 import { CharacterController } from '../queries/CharacterController';
 import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import particleContactFacesSource from '../../gpu/wgsl/kernels/particle_contact_faces.wgsl?raw';
@@ -162,7 +162,8 @@ export const particleContactResources = Object.freeze({
     deltas: priv('contact_deltas', 'read_write', vec4s),
     /**
      * O termo de pressão de cada partícula da lista, p/δ² = p V² (`x`; −1 no sólido): o da força de pressão entre
-     * fluidos de solvers diferentes (C10).
+     * fluidos de solvers diferentes (C10); o volume da partícula de fluido (`y`, C34) e a permeância do material do nó
+     * de corpo mole (`z`, m/(Pa·s); C21).
      */
     pressure: priv('contact_pressure', 'read_write', vec4s),
     /** As partes nas faces (C11, C34): `CONTACT_FACE_WORDS` inteiros por item da lista, em ponto fixo. */
@@ -198,7 +199,7 @@ const R = particleContactResources;
 const contactKinds = wgslModule({
     name: 'particle_contact_kinds',
     source: particleContactKindsSource,
-    requires: [R.ranges],
+    requires: [R.ranges, timeResource, random],
     structs: [ParticleContactRangesSchema],
 });
 
@@ -337,6 +338,9 @@ fn contact_pool_pressure(i: u32) -> f32 {
 fn contact_pool_volume(i: u32) -> f32 {
     ${volumeTerm(pressure)}
 }
+fn contact_pool_permeability(i: u32) -> f32 {
+    ${pool.soft ? 'return material_of(body_of(contact_pool[i].block)).permeability;' : 'return 0.0;'}
+}
 fn contact_pool_move(i: u32, dx: vec3f) { contact_pool[i].pos += vec4f(dx, 0.0); }
 fn contact_pool_push(i: u32, dv: vec3f) { contact_pool[i].vel += vec4f(dv, 0.0); }
 ${particleContactPoolSource}`,
@@ -355,7 +359,7 @@ ${particleContactPoolSource}`,
                 R.faceDelta,
                 CONTACT_FACE_FIXED.module,
                 CONTACT_FACE_WORDS.module,
-                ...(pool.soft ? [] : [fluidMaterial]),
+                ...(pool.soft ? [bodyMaterial] : [fluidMaterial]),
             ],
             structs: [pool.schema, ParticleContactKindSchema, ParticleContactRoundSchema],
         });
