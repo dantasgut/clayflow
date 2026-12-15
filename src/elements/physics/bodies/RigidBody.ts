@@ -354,6 +354,10 @@ export class RigidBody extends PhysicsBody {
     private readonly schema: StructSchema;
     /** O material mecânico do corpo (spec 045), ou `undefined`. */
     readonly material: MechanicalMaterial | undefined = undefined;
+    /** As opções de domínio e as marcas do movimento, para refazer o que vem do material quando ele muda (C22). */
+    private readonly domain:
+        | { readonly options: RigidBodyDomainOptions; readonly flags: number }
+        | undefined;
     /** O alvo do corpo cinemático (spec 045, T049): o recurso à parte, da CPU, que `moveTo` muda; `undefined` nos outros. */
     readonly kinematic: KinematicControl | undefined = undefined;
     /** O centro de massa a partir da origem da forma (o `moveTo` recebe a origem, o alvo é o centro de massa). */
@@ -393,6 +397,7 @@ export class RigidBody extends PhysicsBody {
         // O corpo cinemático ou estático (spec 045, T043): massa zero no solver, com a marca dele no registro.
         const moving = withMaterial(options);
         const flags = motionFlags(options.motion);
+        this.domain = { options, flags };
         const data = buildLcpData(flags === 0 ? moving : { ...moving, mass: 0 }, flags);
         // Fonte única de transform: a mesma `position` alimenta pos e Transform.
         const [px, py, pz] = options.position ?? [0, 0, 0];
@@ -436,6 +441,19 @@ export class RigidBody extends PhysicsBody {
             [position[0] + lifted[0], position[1] + lifted[1], position[2] + lifted[2]],
             rotation,
         );
+    }
+
+    /**
+     * O que o material dá ao registro do corpo, com o material como está agora (C22): o inverso da massa (`pos.w`), a
+     * inércia inversa, o quique, o atrito, o amortecimento, a resistência ao rolamento, o atrito estático e as regras de
+     * combinação. O `LCPFlow` regrava esses campos quando o material muda; a pose e a velocidade, que a GPU avança, não
+     * são tocadas. `undefined` sem material.
+     */
+    materialRecord(): Record<string, unknown> | undefined {
+        if (this.domain === undefined || this.material === undefined) return undefined;
+        const { options, flags } = this.domain;
+        const moving = withMaterial(options);
+        return buildLcpData(flags === 0 ? moving : { ...moving, mass: 0 }, flags);
     }
 
     /** Acorda o corpo já (spec 045, T048): o estágio do sono atende no quadro seguinte. */

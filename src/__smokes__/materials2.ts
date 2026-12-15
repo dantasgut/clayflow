@@ -12,6 +12,8 @@
 //     aço (0,5), soltos de 1 m sobre um plano parado: a altura do primeiro quique segue a referência (`bounce.ts`: e²·h
 //     com o amortecimento linear do material) dentro do limiar de cada tipo — a esfera e a partícula ±5 %, o cubo mole
 //     ±10 % (as arestas passam o choque de um nó ao outro); a borracha quica mais alto que o aço.
+//   - quique-editado (C22): o material de aço vira borracha, com o dobro da densidade, com a cena pronta: os três quicam
+//     como a borracha e a esfera rígida fica com a massa nova.
 // Para rodar: `npm run smoke -- materials2`. Resultado: `MATERIALS2 SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
@@ -147,7 +149,8 @@ const BOUNCE_TOLERANCE = { rigido: 0.05, particula: 0.05, mole: 0.1 } as const;
  */
 async function bounce(
     material: MechanicalMaterial,
-): Promise<Record<keyof typeof BOUNCE_TOLERANCE, number>> {
+    edit?: (material: MechanicalMaterial) => void,
+): Promise<Record<keyof typeof BOUNCE_TOLERANCE, number> & { invMass: number }> {
     const canvas = document.createElement('canvas');
     canvas.width = 64;
     canvas.height = 64;
@@ -190,15 +193,19 @@ async function bounce(
         new SoftBody({ algorithm: 'XPBD', position: [-1, 1 + r, 0], mass: 0.1, material }),
     );
     await app.whenReady({ timeoutMs: 120_000 });
+    // A edição do material com a cena pronta (C22): chega a todos os corpos feitos dele, o rígido incluído.
+    edit?.(material);
     const series: Record<keyof typeof BOUNCE_TOLERANCE, number[]> = {
         rigido: [],
         mole: [],
         particula: [],
     };
     const stride = XPBDSoftSchema.stride / 4;
+    let invMass = 0;
     for (let i = 0; i < 120; i++) {
         app.step(1 / 60);
         const body = (await app.resources.read(sphere, 'body')) as { pos: number[] };
+        invMass = body.pos[3]!;
         series.rigido.push(body.pos[1]! - R);
         const f = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
         let low = Infinity;
@@ -220,6 +227,7 @@ async function bounce(
         rigido: apex(series.rigido),
         mole: apex(series.mole),
         particula: apex(series.particula),
+        invMass,
     };
 }
 
@@ -322,6 +330,35 @@ async function main(): Promise<void> {
             heights[`borracha/${kind}`]! > heights[`aço/${kind}`]!,
             `quique ${kind}: a borracha não quicou mais alto que o aço`,
         );
+    // quique-editado (C22): o aço vira borracha (e a densidade dobra) com a cena pronta — os três quicam como a borracha
+    // e a esfera rígida fica com a massa nova.
+    {
+        const material = new MechanicalMaterial({
+            restitution: 0.5,
+            density: 1100,
+            youngModulus: 1e7,
+        });
+        const got = await bounce(material, (m) => m.set({ restitution: 0.8, density: 2200 }));
+        const want = bounceHeight(1, 0.8, material.options().linearDamping);
+        for (const kind of ['rigido', 'mole', 'particula'] as const) {
+            const tol = BOUNCE_TOLERANCE[kind];
+            log(
+                `quique-editado ${kind}: ${(got[kind] * 100).toFixed(1)} cm (a referência da borracha ${(want * 100).toFixed(1)} cm, ±${tol * 100} %)`,
+            );
+            check(
+                Math.abs(got[kind] - want) <= tol * want,
+                `quique-editado ${kind}: ${(got[kind] * 100).toFixed(1)} cm (referência ${(want * 100).toFixed(1)} ± ${tol * 100} %)`,
+            );
+        }
+        const mass = (2200 * 4 * Math.PI * 0.1 ** 3) / 3;
+        log(
+            `quique-editado: a esfera rígida com 1/m = ${got.invMass.toFixed(4)} (${(1 / mass).toFixed(4)})`,
+        );
+        check(
+            Math.abs(got.invMass - 1 / mass) <= 1e-4 / mass,
+            `quique-editado: 1/m da esfera ${got.invMass} (esperado ${1 / mass})`,
+        );
+    }
 
     const count = LAYERS * PER_LAYER * PER_LAYER;
     const column = 2 * LAYERS * S;
