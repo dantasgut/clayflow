@@ -137,6 +137,28 @@ describe('buildFrameGraph (spec 043)', () => {
         }
     });
 
+    it('quem soma (accumulate) não pede sequência entre si; vem antes de quem lê e de quem aplica o total (C6)', () => {
+        // Arrange: os solvers somam a reação nos corpos; o estágio da reação a aplica e zera; outro lê.
+        const sum = (pool: string): FrameAccess => use.pool(pool, { access: 'accumulate' });
+        const sph = node('sph', 'physics', [sum('reacao')]);
+        const pano = node('pano', 'physics', [sum('reacao')]);
+        const aplica = node('aplica', 'physics', [readWrite('reacao', ['sph', 'pano'])]);
+        const olha = node('olha', 'post', [read('reacao')]);
+
+        // Act
+        const graph = buildFrameGraph([olha, aplica, pano, sph]);
+
+        // Assert
+        const order = types(graph.order);
+        expect(order.indexOf('sph')).toBeLessThan(order.indexOf('aplica'));
+        expect(order.indexOf('pano')).toBeLessThan(order.indexOf('aplica'));
+        expect(order.indexOf('aplica')).toBeLessThan(order.indexOf('olha'));
+        // Quem escreve de outro jeito ainda precisa dizer a sequência com quem soma.
+        expect(() => buildFrameGraph([sph, node('zera', 'physics', [write('reacao')])])).toThrow(
+            FrameGraphError,
+        );
+    });
+
     it("ordena os escritores do mesmo dado pelo 'after' e o leitor depois de todos", () => {
         // Arrange: a cadeia dos alvos do quadro — o desenho, as partículas por cima, o céu por cima, e o pós lendo.
         const post = node('pos', 'post', [read('cor')]);
