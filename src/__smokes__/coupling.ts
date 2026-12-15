@@ -6,6 +6,7 @@
 //     tanque com o fluido já assentado, boia parado longe das paredes — não assenta no fundo nem é lançado; a fração
 //     submersa fica a 25 pontos dos 50 % da razão de densidades (a camada da superfície livre, da espessura do núcleo).
 //   - float-pbf-fino, float-sph-fino, float-mpm-fino: o mesmo com metade do espaçamento — a 10 pontos dos 50 % (C8).
+//   - float-leve: um cubo com um décimo da densidade da água no MPM assenta a 25 pontos dos 10 % (C9).
 //   - sink: o mesmo cubo com o triplo da densidade da água vai ao fundo.
 //   - soft-fem: uma esfera rígida de 2 kg solta sobre um cubo elástico (FEM) pousa em cima dele, afundando-o um pouco —
 //     sem a reação, atravessava o cubo até o chão.
@@ -261,12 +262,18 @@ async function drop(
  * 2026-12-15: SPH 30, PBF 42 e MPM 61 % submerso; com 2,5 cm, SPH 44, PBF 56 e MPM 44 — o critério fino é o de
  * Arquimedes com a tolerância dessa camada, e o grosso, o mesmo com o dobro dela e mais a folga da oscilação.
  */
-async function floats(kind: keyof typeof FLUIDS, spacing: number, band: number): Promise<void> {
-    const name = `float-${kind}${spacing === SPACING ? '' : '-fino'}`;
-    const { y, drift, level, wall } = await drop(kind, 0.5 * WATER, 420, spacing);
+async function floats(
+    name: string,
+    kind: keyof typeof FLUIDS,
+    spacing: number,
+    band: number,
+    ratio = 0.5,
+    frames = 420,
+): Promise<void> {
+    const { y, drift, level, wall } = await drop(kind, ratio * WATER, frames, spacing);
     const submerged = (level - (y - HALF)) / (2 * HALF);
     log(
-        `${name}: o cubo de meia densidade com o centro a ${(y * 100).toFixed(1)} cm (${(wall * 100).toFixed(0)} cm das paredes), movendo-se ${(drift * 100).toFixed(2)} cm no último segundo; o fluido a ${(level * 100).toFixed(1)} cm — ${(submerged * 100).toFixed(0)} % submerso (50 % pela razão de densidades)`,
+        `${name}: o cubo com o centro a ${(y * 100).toFixed(1)} cm (${(wall * 100).toFixed(0)} cm das paredes), movendo-se ${(drift * 100).toFixed(2)} cm no último segundo; o fluido a ${(level * 100).toFixed(1)} cm — ${(submerged * 100).toFixed(0)} % submerso (${(ratio * 100).toFixed(0)} % pela razão de densidades)`,
     );
     check(
         y - HALF > 0.03,
@@ -279,8 +286,8 @@ async function floats(kind: keyof typeof FLUIDS, spacing: number, band: number):
     // Encostado na parede, o contato com ela segura o cubo: a altura não mede mais o empuxo.
     check(wall > 0.02, `${name}: o cubo derivou até a parede (${(wall * 100).toFixed(1)} cm)`);
     check(
-        Math.abs(submerged - 0.5) < band,
-        `${name}: ${(submerged * 100).toFixed(0)} % submerso (${((0.5 - band) * 100).toFixed(0)} a ${((0.5 + band) * 100).toFixed(0)})`,
+        Math.abs(submerged - ratio) < band,
+        `${name}: ${(submerged * 100).toFixed(0)} % submerso (${((ratio - band) * 100).toFixed(0)} a ${((ratio + band) * 100).toFixed(0)})`,
     );
     check(
         Math.abs(drift) < 0.01,
@@ -290,9 +297,14 @@ async function floats(kind: keyof typeof FLUIDS, spacing: number, band: number):
 
 async function main(): Promise<void> {
     for (const kind of ['pbf', 'sph', 'mpm'] as const) {
-        if (wants(`float-${kind}`)) await floats(kind, SPACING, 0.25);
-        if (wants(`float-${kind}-fino`)) await floats(kind, SPACING / 2, 0.1);
+        if (wants(`float-${kind}`)) await floats(`float-${kind}`, kind, SPACING, 0.25);
+        if (wants(`float-${kind}-fino`)) await floats(`float-${kind}-fino`, kind, SPACING / 2, 0.1);
     }
+    // O corpo leve (C9): no MPM, os nós da grade que tocam o cubo com um décimo da densidade da água somam mais massa
+    // que a dele, e ela entra como massa adicionada. Com a soma das partículas reduzida a M / massa que toca, o cubo
+    // chegava ao mesmo equilíbrio mas oscilava sem parar (3,3 cm/s depois de 20 s); com a massa adicionada no impulso do
+    // quadro inteiro, assenta (0,1 cm/s) a 9 % submerso.
+    if (wants('float-leve')) await floats('float-leve', 'mpm', SPACING, 0.25, 0.1, 1200);
     if (wants('sink')) {
         const { y, level } = await drop('pbf', 3 * WATER, 300);
         log(

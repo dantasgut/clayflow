@@ -557,6 +557,7 @@ export const rigidReaction = wgslModule({
         REACTION_STRIDE.module,
         rigidInertia,
         WORKGROUP_SIZE.module,
+        timeResource,
         stageBuffer(
             'reaction_bodies',
             'read_write',
