@@ -350,7 +350,7 @@ struct FieldFilmCell {
 fn field_film_receding_cos(cos_t: f32, hold: f32) -> f32 {
     let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
     if (sin_t <= 1e-4) { return cos_t; }
-    let delta = asin(clamp(hold / max(fluid_field.filmShape.y, 1e-12) / (2.0 * sin_t), 0.0, 1.0));
+    let delta = asin(clamp(hold / max(field_liquid().z, 1e-12) / (2.0 * sin_t), 0.0, 1.0));
     return cos(max(acos(clamp(cos_t, -1.0, 1.0)) - delta, 0.0));
 }
 
@@ -365,8 +365,12 @@ fn field_film_cell_in(page: u32, c: vec3i, axes: vec2i) -> FieldFilmCell {
         out.wet.x = -1.0;
         return out;
     }
-    let surface = field_film_surface(max(field_data[w + 5u], 1u) - 1u, 0u);
-    let drop = field_film_surface(max(field_data[w + 5u], 1u) - 1u, 1u);
+    // O líquido da água da célula (C20) e a superfície dela.
+    let word = field_data[w + 5u];
+    field_liquid_set(field_film_word_liquid(word));
+    let index = max(field_film_word_surface(word), 1u) - 1u;
+    let surface = field_film_surface(index, 0u);
+    let drop = field_film_surface(index, 1u);
     let absorbed = f32(field_data[w + 4u]) * FIELD_FILM_UNIT;
     out.wet = vec2f(f32(field_data[w + 1u]) * FIELD_FILM_UNIT,
         select(0.0, min(absorbed / surface.w, 1.0), surface.w > 0.0));
@@ -374,7 +378,7 @@ fn field_film_cell_in(page: u32, c: vec3i, axes: vec2i) -> FieldFilmCell {
     out.cos_t = drop.y;
     out.critical = drop.w;
     // A força da borda com os defeitos do sólido na célula (a mesma do passo, `field_film_flow`).
-    let rows = field_film_surface(max(field_data[w + 5u], 1u) - 1u, 2u);
+    let rows = field_film_surface(index, 2u);
     let base_hold = surface.x * field_film_defect(c, rows.x);
     out.hold = base_hold * select(1.0, rows.y, field_data[w + 7u] != 0u);
     out.flowing = field_data[w + 7u] != 0u;

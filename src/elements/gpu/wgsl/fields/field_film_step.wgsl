@@ -107,7 +107,9 @@ fn field_film_pressure_main(@builtin(global_invocation_id) gid3: vec3u, @builtin
     }
     laplacian /= size * size;
     let gn = max(-dot(fluid_field.filmFlow.xyz, n), 0.0);
-    field_film_pressure[slot] = gn * h - fluid_field.filmShape.y * laplacian;
+    // A tensão do líquido da célula (C20).
+    field_liquid_set(field_film_word_liquid(field_film_previous[pw + 5u]));
+    field_film_pressure[slot] = gn * h - field_liquid().z * laplacian;
 }
 
 /** A pressão da célula na palavra `w` da fatia anterior (`field_film_pressure_main`). */
@@ -189,7 +191,8 @@ fn field_film_flow(c: vec3i, w: u32, n: vec3f, free_units: u32, terms: vec4f, co
     let g = fluid_field.filmFlow.xyz;
     let gt = g - dot(g, n) * n;
     let gl = length(gt);
-    if (gl <= 1e-3 || fluid_field.filmFlow.w <= 0.0) { return 0u; }
+    let nu = field_liquid().w;
+    if (gl <= 1e-3 || nu <= 0.0) { return 0u; }
     // A espessura presa pela borda da célula (os defeitos do sólido, `field_film_defect`); no caminho por onde a água
     // acabou de passar, a frente avança sobre água — só a fração `trail` da borda (`trailRetention`): a gota seguinte
     // desce pelo mesmo caminho, e o caminho vira filete.
@@ -198,10 +201,10 @@ fn field_film_flow(c: vec3i, w: u32, n: vec3f, free_units: u32, terms: vec4f, co
     // A velocidade: a da película fina de Nusselt, limitada na molhagem parcial (θ > 0) pela dissipação na linha de
     // contato da frente (Kim, Lee & Kang 2002; Le Grand, Daerr & Limat 2005): o peso que passa da borda por largura, ρ
     // g_t ℓ (h − h_presa), contra a cunha 3 μ U ln Λ / θ — a gota pouco acima do limiar desce a poucos cm/s.
-    var u = terms.y * gl * h * h / (3.0 * fluid_field.filmFlow.w);
+    var u = terms.y * gl * h * h / (3.0 * nu);
     if (cos_t < 1.0) {
         let theta = acos(clamp(cos_t, -1.0, 1.0));
-        u = min(u, theta * gl * field_voxel() * excess / (3.0 * fluid_field.filmFlow.w * FIELD_FILM_CONTACT_LOG));
+        u = min(u, theta * gl * field_voxel() * excess / (3.0 * nu * FIELD_FILM_CONTACT_LOG));
     }
     let moved = min(free_units, field_film_units(excess * min(1.0, u * dt / size)));
     if (moved == 0u) { return 0u; }
@@ -238,6 +241,7 @@ fn field_film_flow(c: vec3i, w: u32, n: vec3f, free_units: u32, terms: vec4f, co
     let below = field_film_find(next, next_axes, true);
     if (below == NONE) { return 0u; }
     let bw = field_film_cell_word(below);
+    atomicMax(&field_film_cells[bw + 5u], field_film_word_pack(field_liquid_now, 0u));
     // A água molha o que estava seco: a célula nasce com a normal do sólido ali (também a do anterior sem nada, que o
     // passo dela tiraria).
     if (before == NONE || (field_film_previous[before + 1u] == 0u && field_film_previous[before + 4u] == 0u
@@ -264,7 +268,7 @@ fn field_film_spread(
     terms: vec4f,
     dt: f32,
 ) -> u32 {
-    let nu = fluid_field.filmFlow.w;
+    let nu = field_liquid().w;
     if (free_units == 0u || nu <= 0.0) { return 0u; }
     let size = field_film_size();
     let h = f32(free_units) * FIELD_FILM_UNIT;
@@ -299,6 +303,7 @@ fn field_film_spread(
         if (slot == NONE) { continue; }
         let tw = field_film_cell_word(slot);
         if (nw == NONE) { atomicMax(&field_film_cells[tw + 2u], packed); }
+        atomicMax(&field_film_cells[tw + 5u], field_film_word_pack(field_liquid_now, 0u));
         atomicAdd(&field_film_cells[tw + 1u], units);
         sent += units;
     }
@@ -342,6 +347,7 @@ fn field_film_gather_drop(c: vec3i, key: u32, w: u32, n: vec3f, drop_units: u32)
             let slot = field_film_find(next, field_film_axes(normal), true);
             if (slot == NONE) { break; }
             let tw = field_film_cell_word(slot);
+            atomicMax(&field_film_cells[tw + 5u], field_film_word_pack(field_liquid_now, 0u));
             // A normal do sólido ali (a célula pode ser nova, ou a do anterior que o passo dela tiraria por seca).
             atomicMax(&field_film_cells[tw + 2u], pack4x8snorm(vec4f(normal, 0.0)));
             field_film_add_drop(tw, drop_units);
@@ -384,6 +390,7 @@ fn field_film_gather_drop(c: vec3i, key: u32, w: u32, n: vec3f, drop_units: u32)
         field_film_add_drop(w, drop_units);
         return;
     }
+    atomicMax(&field_film_cells[field_film_cell_word(slot) + 5u], field_film_word_pack(field_liquid_now, 0u));
     field_film_add_drop(field_film_cell_word(slot), drop_units);
 }
 
@@ -400,7 +407,10 @@ fn field_film_step_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     let size = field_film_size();
     let c = field_film_coords(key);
     let axes = field_film_previous_axes(slot);
-    var surface = field_film_previous[pw + 5u];
+    // O líquido da água da célula (C20) e a superfície dela.
+    let word = field_film_previous[pw + 5u];
+    field_liquid_set(field_film_word_liquid(word));
+    var surface = field_film_word_surface(word);
     if (surface == 0u) {
         // A célula nova: a superfície do sólido dela — e, sem sólido junto (o disco da deposição que passou da quina),
         // ela sai (a residual no ar não é película).
@@ -421,7 +431,7 @@ fn field_film_step_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
         let own = field_film_find(c, axes, true);
         if (own == NONE) { return; }
         let w = field_film_cell_word(own);
-        atomicStore(&field_film_cells[w + 5u], surface);
+        atomicMax(&field_film_cells[w + 5u], field_film_word_pack(field_liquid_now, surface));
         atomicMax(&field_film_cells[w + 2u], packed_normal);
         // Sob a água, a película é a residual; a água livre além dela (a que desceu pelo sólido até a água do volume, a
         // da gota passada à película) se junta ao volume: passa à pendente, que volta a ser partícula no pingo — nada
@@ -457,7 +467,7 @@ fn field_film_step_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     let own = field_film_find(c, axes, true);
     if (own == NONE) { return; }
     let w = field_film_cell_word(own);
-    atomicStore(&field_film_cells[w + 5u], surface);
+    atomicMax(&field_film_cells[w + 5u], field_film_word_pack(field_liquid_now, surface));
     atomicMax(&field_film_cells[w + 2u], packed_normal);
     atomicStore(&field_film_cells[w + 4u], after_units);
     let n = unpack4x8snorm(packed_normal).xyz;

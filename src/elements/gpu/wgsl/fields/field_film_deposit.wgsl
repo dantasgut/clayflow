@@ -20,6 +20,7 @@ fn field_film_wet(c: vec3i, axes: vec2i, cover: f32, packed: u32, submerged: boo
     let w = field_film_cell_word(slot);
     atomicMax(&field_film_cells[w + 1u], u32(cover * FIELD_FILM_RESIDUAL / FIELD_FILM_UNIT));
     atomicMax(&field_film_cells[w + 2u], packed);
+    atomicMax(&field_film_cells[w + 5u], field_film_word_pack(field_liquid_now, 0u));
     if (submerged) { atomicStore(&field_film_cells[w + 3u], 1u); }
 }
 
@@ -31,6 +32,8 @@ fn field_film_deposit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(
     if (dot(contact.xyz, contact.xyz) <= 0.25 || contact.w >= 0.75 * fluid_field.grid.x) { return; }
     let n = normalize(contact.xyz);
     let q = field_sorted[t].xyz - n * contact.w;
+    // O líquido do corpo da partícula (C20): o da película que ela deixa.
+    field_liquid_set(field_body_liquid(field_sorted[t].w));
     let packed = pack4x8snorm(vec4f(n, 0.0));
     let submerged = field_kernel[t * 3u + 2u].w == 0.0;
     let size = field_film_size();

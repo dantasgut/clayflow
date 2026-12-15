@@ -25,7 +25,7 @@
 // água pendente: a película volta a ser partícula) e `field_film_deposit_main` (por partícula encostada num sólido).
 // Quem sombreia lê a água livre e a saturação dos poros no ponto da superfície (`field_film_at`), quem refrata a
 // inclinação da película (`field_film_slope`).
-// Requer: fluid_field, field_common, random, FIELD_FILM_WORDS, FIELD_FILM_SURFACES.
+// Requer: fluid_field, field_common, random, FIELD_FILM_WORDS, FIELD_FILM_SURFACES, field_liquids.
 
 /**
  * Espessura em ponto fixo, da água livre e da absorvida: unidade de 0,01 nm — a evaporação de um passo de 60 Hz (~0,7 nm
@@ -178,7 +178,11 @@ fn field_film_defect(c: vec3i, spread: f32) -> f32 {
     return exp(spread * 2.449 * n);
 }
 
-/** Linha `row` (0 a 2) da entrada `surface` da tabela das superfícies (fora dela, o padrão). */
+/**
+ * Linha `row` (0 a 2) da entrada `surface` da tabela das superfícies (fora dela, o padrão), a do líquido corrente
+ * (`field_liquid_set`; C20).
+ */
 fn field_film_surface(surface: u32, row: u32) -> vec4f {
-    return fluid_field.filmSurfaces[3u * select(0u, surface, surface < FIELD_FILM_SURFACES) + row];
+    let entry = field_liquid_now * FIELD_FILM_SURFACES + select(0u, surface, surface < FIELD_FILM_SURFACES);
+    return fluid_field.filmSurfaces[3u * entry + row];
 }

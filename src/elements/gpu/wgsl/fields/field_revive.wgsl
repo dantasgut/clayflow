@@ -1,14 +1,15 @@
 // As listas do quadro no pool do corpo de água (spec 034, T066d; `field_drops.wgsl`), por corpo (uma região da junção):
 // - a gota deste corpo passada à película (`field_film_absorb_main`) é retirada — parada muito abaixo da cena
 //   (`FLUID_RETIRED_Y`), como a que sai do domínio aberto: a película a devolve num pingo;
-// - o pedido de pingo de ordem `r` pela chave da célula (um por balde, `field_film_drip.wgsl`) volta na retirada do `r`-ésimo balde
-//   ocupado: se ela é deste corpo, a partícula vai à posição do pingo (a anterior igual, parada; o resto do registro
-//   fica) e a célula perde exatamente o volume dela. A escolha não depende da ordem dos atômicos.
+// - o pedido de pingo de ordem `r` pela chave da célula, entre os do mesmo líquido (um por balde,
+//   `field_film_drip.wgsl`), volta na `r`-ésima retirada deste corpo, se ele é o primeiro corpo do líquido da célula
+//   (C20): a partícula vai à posição do pingo (a anterior igual, parada; o resto do registro fica) e a célula perde
+//   exatamente o volume dela. A escolha não depende da ordem dos atômicos.
 // A retirada é também a marca da vida (`field_life_rw`, 4 palavras por partícula; spec 047, T011): a gota passada à
 // película fica retirada; a do pingo volta à vida. A posição estacionada segue: os programas do solver não ligam a vida.
 // Requer: WORKGROUP_SIZE, NONE, field_gather, field_particles_rw, field_life_rw, PARTICLE_ALIVE, PARTICLE_RETIRED,
 // field_drips_read, field_drops, FIELD_FILM_DRIPS,
-// fluid_bounds, fluid_field, field_common, field_film, field_film_update.
+// fluid_bounds, fluid_field, field_common, field_film, field_film_update, field_liquids.
 
 /** Põe a partícula do registro `base` (em `vec4f`) parada em `p`. */
 fn field_place(base: u32, p: vec3f) {
@@ -47,23 +48,31 @@ fn field_revive_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
         let w = field_life_flags(absorbed);
         field_life_rw[w] = (field_life_rw[w] & ~PARTICLE_ALIVE) | PARTICLE_RETIRED;
     }
-    // O pingo do balde k (`~chave`; 0 vazio): a ordem dele entre os pedidos pela chave (uma por balde, sem empate).
+    // O pingo do balde k (`~chave`; 0 vazio): a ordem dele entre os pedidos do mesmo líquido pela chave (uma por balde,
+    // sem empate). Cada líquido tem os pingos atendidos pelo primeiro corpo dele no campo (C20): a água da película volta
+    // ao corpo do líquido dela.
+    let body = field_body_row(field_gather.body);
+    if (body.w == 0u) { return; }
+    let liquid = body.z;
     let o = field_drip_word(k);
     let stored = field_drips_read[o];
     if (stored == 0u) { return; }
     let key = ~stored;
     let word = field_drips_read[o + 1u];
+    if (field_film_word_liquid(atomicLoad(&field_film_cells[word + 5u])) != liquid) { return; }
     var rank = 0u;
     for (var j = 0u; j < FIELD_FILM_DRIPS; j++) {
         let other = field_drips_read[field_drip_word(j)];
-        if (other != 0u && ~other < key) { rank++; }
+        if (other == 0u || ~other >= key) { continue; }
+        let other_word = field_drips_read[field_drip_word(j) + 1u];
+        if (field_film_word_liquid(atomicLoad(&field_film_cells[other_word + 5u])) == liquid) { rank++; }
     }
-    // O balde ocupado de mesma ordem.
+    // A retirada deste corpo de mesma ordem.
     var item = NONE;
     var seen = 0u;
     for (var b = 0u; b < FIELD_FILM_DRIPS; b++) {
         let it = field_drop_item(field_drips_read[field_retired_word(b)]);
-        if (it == NONE) { continue; }
+        if (field_revive_record(it) == NONE) { continue; }
         if (seen == rank) {
             item = it;
             break;

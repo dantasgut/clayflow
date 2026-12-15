@@ -15,7 +15,7 @@
  * a lâmina que desliza ao longo dele espalha pelo mesmo balanço entre a inércia e a tensão da borda.
  */
 fn field_film_impact_spread(speed: f32, d0: f32) -> f32 {
-    let we = speed * speed * d0 / max(fluid_field.filmShape.y, 1e-12);
+    let we = speed * speed * d0 / max(field_liquid().z, 1e-12);
     return max(1.0, 0.9 * pow(we, 0.25));
 }
 
@@ -28,6 +28,9 @@ fn field_absorb_prepare_main(@builtin(global_invocation_id) gid3: vec3u, @builti
     let contact = field_contacts[item];
     let n = normalize(contact.xyz + vec3f(0.0, 1e-6, 0.0));
     let q = field_items[item].xyz - n * contact.w;
+    // O líquido do corpo da gota (C20): a tensão do impacto e, no byte de cima da normal, o da película que ela vira.
+    let liquid = field_body_liquid(field_items[item].w);
+    field_liquid_set(liquid);
     let pw = field_film_previous_word(field_film_cell(q, n), field_film_axes(n));
     if (pw != NONE && f32(field_film_previous[pw + 1u]) * FIELD_FILM_UNIT >= FIELD_FILM_FULL) {
         atomicStore(&field_drips[field_absorb_word(k)], 0u);
@@ -37,7 +40,7 @@ fn field_absorb_prepare_main(@builtin(global_invocation_id) gid3: vec3u, @builti
     atomicStore(&field_drips[o], bitcast<u32>(q.x));
     atomicStore(&field_drips[o + 1u], bitcast<u32>(q.y));
     atomicStore(&field_drips[o + 2u], bitcast<u32>(q.z));
-    atomicStore(&field_drips[o + 3u], pack4x8snorm(vec4f(n, 0.0)));
+    atomicStore(&field_drips[o + 3u], pack4x8snorm(vec4f(n, 0.0)) | (liquid << 24u));
     let d0 = 2.0 * pow(3.0 * fluid_field.filmShape.z / (4.0 * PI), 1.0 / 3.0);
     let spread = field_film_impact_spread(length(field_velocities[item].xyz), d0);
     atomicStore(&field_drips[o + 4u], bitcast<u32>(spread));

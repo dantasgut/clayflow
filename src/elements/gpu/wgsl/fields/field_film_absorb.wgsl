@@ -55,6 +55,7 @@ fn field_film_absorb_add(c: vec3i, axes: vec2i, packed: u32, units: u32) -> bool
     if (slot == NONE) { return false; }
     let w = field_film_cell_word(slot);
     atomicMax(&field_film_cells[w + 2u], packed);
+    atomicMax(&field_film_cells[w + 5u], field_film_word_pack(field_liquid_now, 0u));
     atomicAdd(&field_film_cells[w + 1u], units * FIELD_FILM_DROP_UNITS);
     return true;
 }
@@ -74,7 +75,9 @@ fn field_film_absorb_main(
         bitcast<f32>(field_drips_read[c + 1u]),
         bitcast<f32>(field_drips_read[c + 2u]),
     );
-    let packed = field_drips_read[c + 3u];
+    // A normal e, no byte de cima, o líquido da gota (C20; `field_absorb_prepare`).
+    let packed = field_drips_read[c + 3u] & 0x00FFFFFFu;
+    field_liquid_set(field_drips_read[c + 3u] >> 24u);
     let n = normalize(unpack4x8snorm(packed).xyz + vec3f(0.0, 1e-6, 0.0));
     let size = field_film_size();
     // O volume da partícula nas unidades da pendente (a mesma conta do pingo).
