@@ -107,10 +107,46 @@ fn spatial_ray_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     );
 }
 
+// O contato de uma esfera da cápsula do personagem: a distância à superfície mais próxima, a normal para fora dela e o
+// corpo dono (`COLLIDER_NO_OWNER` sem). A cápsula do próprio personagem (a entidade `skip`) fica de fora.
+struct CharacterHit {
+    dist: f32,
+    normal: vec3f,
+    owner: u32,
+}
+
+fn character_nearest(p: vec3f, reach: f32, skip: u32) -> CharacterHit {
+    var best = CharacterHit(3.0e38, vec3f(0.0, 1.0, 0.0), COLLIDER_NO_OWNER);
+    var near = collision_near_begin(p, reach);
+    while (collision_near_next(&near)) {
+        if (skip != NONE && collision_shape_word(near.shape, COLLISION_WORD_ENTITY) == skip) { continue; }
+        let c = collider_set_contact(near.shape, p);
+        let d = c.hit.dist - c.margin;
+        if (d < best.dist) { best = CharacterHit(d, c.hit.normal, c.owner); }
+    }
+    return best;
+}
+
+// A cápsula em `p` não toca nada que a empurre de lado (o que ela teria de subir): cada esfera fora dos sólidos, menos
+// o chão em que se fica de pé.
+fn character_free(p: vec3f, radius: f32, half: f32, walkable: f32, skip: u32) -> bool {
+    for (var k = 0u; k < CHARACTER_SPHERES; k++) {
+        let along = (f32(k) / f32(CHARACTER_SPHERES - 1u) * 2.0 - 1.0) * half;
+        let h = character_nearest(p + vec3f(0.0, along, 0.0), radius, skip);
+        if (h.dist < radius * 0.98 && h.normal.y < walkable) { return false; }
+    }
+    return true;
+}
+
 // O personagem de cada controlador: a velocidade pedida mais a gravidade, o movimento em pedaços menores que o raio e,
 // a cada pedaço, a saída dos sólidos esfera a esfera da cápsula. No chão em que se pode ficar de pé (a normal acima do
 // limite de inclinação) ele é levantado na vertical e não escorrega; na parede e na rampa íngreme, sai pela horizontal
 // e desliza. A posição vai para o estado e para o `Transform` da entidade.
+// O personagem e os corpos (C16): o chão que se move o leva (a velocidade do ponto em que ele pisa, do corpo dono, soma
+// ao quadro); o corpo que ele empurra recebe o impulso da velocidade que a parede tirou dele (a massa do personagem
+// reduzida vezes a aproximação, até a força dos pés, pela reação nos corpos rígidos, P7), e o corpo em que ele pisa, o
+// peso dele; o degrau até a altura declarada ele sobe — a esfera de baixo bate numa parede e a cápsula levantada fica
+// livre — e, no fim do quadro, desce até pousar (também o degrau que desce).
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn spatial_character_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
@@ -119,29 +155,42 @@ fn spatial_character_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
     let dt = f32(time.steps) * time.stepDt;
     if (dt <= 0.0) { return; }
     collider_time = 0.0;
+    collider_back = 0.0;
     let input = character_inputs[i];
     let radius = input.shape.x;
     let half = input.shape.y;
     let walkable = input.shape.z;
     let gravity = query_params.gravity.xyz * input.shape.w;
+    let mass = input.body.x;
+    let step = input.body.y;
+    let push = input.body.z;
+    let skip = input.capsule;
     var s = character_states[i];
     let start = relative_point(s.block.xyz, s.pos.xyz, collider_counts.anchor.xyz, vec3f(0.0));
     var p = start;
     var grounded = s.vel.w > 0.5;
+    // O chão do quadro anterior, se ele se move: leva o personagem com a velocidade do ponto em que ele pisa.
+    let floor_owner = u32(max(s.block.w, 0)) - 1u;
+    if (grounded && s.block.w > 0 && collider_owner_moves(floor_owner)) {
+        p += collider_owner_velocity(floor_owner, p - vec3f(0.0, half + radius, 0.0)) * dt;
+    }
     // A horizontal é a pedida; a vertical é a do estado (a queda), ou a pedida sem gravidade.
     var v = vec3f(input.walk.x, select(input.walk.y, s.vel.y, input.shape.w != 0.0), input.walk.z);
     if (grounded && input.walk.w > 0.0) { v.y = input.walk.w; }
     v += gravity * dt;
     let pieces = clamp(u32(ceil(length(v) * dt / (0.5 * radius))), 1u, CHARACTER_MAX_SUBSTEPS);
     let piece_dt = dt / f32(pieces);
+    let was_grounded = grounded;
     grounded = false;
+    var ground = COLLIDER_NO_OWNER;
+    var stepped = false;
     for (var piece = 0u; piece < pieces; piece++) {
         p += v * piece_dt;
         for (var round = 0u; round < CHARACTER_ROUNDS; round++) {
             for (var k = 0u; k < CHARACTER_SPHERES; k++) {
                 let along = (f32(k) / f32(CHARACTER_SPHERES - 1u) * 2.0 - 1.0) * half;
                 let c = p + vec3f(0.0, along, 0.0);
-                let h = collider_set_nearest(c, radius);
+                let h = character_nearest(c, radius, skip);
                 let d = h.dist;
                 if (d >= radius) { continue; }
                 let n = h.normal;
@@ -150,26 +199,70 @@ fn spatial_character_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(n
                     p.y += (radius - d) / n.y;
                     v.y = max(v.y, 0.0);
                     grounded = true;
+                    ground = h.owner;
                 } else {
+                    // O degrau: a esfera de baixo bate e a cápsula levantada da altura dele cabe meio raio à frente, por
+                    // cima dele (o obstáculo mais alto a barra: a borda arredondada dos pés não sobe por ele) — sobe, uma vez no
+                    // quadro (senão, rodada a rodada, subiria o que fosse); a descida até pousar é a do fim do quadro.
+                    let ahead = -vec3f(n.x, 0.0, n.z) / max(length(n.xz), 1e-4);
+                    if (!stepped && k == 0u && step > 0.0 && (was_grounded || grounded)
+                        && character_free(p + vec3f(0.0, step, 0.0) + 0.5 * radius * ahead, radius, half, walkable, skip)) {
+                        p.y += step;
+                        stepped = true;
+                        continue;
+                    }
                     // A parede e a rampa íngreme demais: a saída e o deslize são pela horizontal da normal — sair pela
                     // normal inteira levantaria o personagem, e ele subiria a rampa escorregando para cima.
                     var out = n;
                     let flat = length(n.xz);
                     if (n.y > 0.0 && flat > 1e-4) { out = vec3f(n.x, 0.0, n.z) / flat; }
                     p += (radius - d) / max(dot(out, n), 0.2) * out;
-                    let vn = dot(v, out);
-                    if (vn < 0.0) { v -= vn * out; }
+                    let vb = collider_owner_velocity(h.owner, c);
+                    let vn = dot(v - vb, out);
+                    if (vn < 0.0) {
+                        v -= vn * out;
+                        // O empurrão: o choque sem quique de duas massas (a reduzida, m M / (m + M), vezes a aproximação),
+                        // no máximo o que os pés do personagem aguentam no quadro (`push`, N).
+                        if (mass > 0.0 && collider_owner_moves(h.owner)) {
+                            let reduced = mass / (1.0 + mass * collider_bodies[h.owner].pos.w);
+                            let j = min(reduced * -vn, push * piece_dt);
+                            contact_react(h.owner, c - out * radius, j * out, vec3f(0.0));
+                        }
+                    }
                 }
             }
         }
+    }
+    // A descida até o chão (o degrau subido, ou o que desce): quem estava no chão e não caiu volta a ele se ele está a até
+    // a altura do degrau embaixo dos pés.
+    if (!grounded && (was_grounded || stepped) && v.y <= 0.0 && step > 0.0) {
+        let probe = step / 8.0;
+        var down = p;
+        for (var t = 0u; t < 9u; t++) {
+            let h = character_nearest(down - vec3f(0.0, half, 0.0), radius, skip);
+            if (h.dist < radius && h.normal.y >= walkable) {
+                p = down + vec3f(0.0, (radius - h.dist) / h.normal.y, 0.0);
+                v.y = 0.0;
+                grounded = true;
+                ground = h.owner;
+                break;
+            }
+            down -= vec3f(0.0, probe, 0.0);
+        }
+    }
+    // O peso no corpo em que ele pisa (o quadro inteiro).
+    if (grounded && mass > 0.0 && collider_owner_moves(ground)) {
+        contact_react(ground, p - vec3f(0.0, half + radius, 0.0), -mass * gravity * dt, vec3f(0.0));
     }
     // A mesma posição em duas partes: o deslocamento do quadro somado à parte local, de volta ao bloco dela.
     var local = s.pos.xyz + (p - start);
     let shift = vec3i(floor(local / BLOCK_SIZE));
     local -= vec3f(shift) * BLOCK_SIZE;
     let block = s.block.xyz + shift;
+    // `block.w`: o corpo do chão mais um (zero sem chão de corpo).
+    let floor_word = select(0, i32(ground) + 1, grounded && ground != COLLIDER_NO_OWNER);
     character_states[i].pos = vec4f(local, s.pos.w);
-    character_states[i].block = vec4i(block, 0);
+    character_states[i].block = vec4i(block, floor_word);
     character_states[i].vel = vec4f(v, select(0.0, 1.0, grounded));
     character_transforms[input.transform].position = vec4f(local, 1.0);
     character_transforms[input.transform].block = vec4i(block, 0);

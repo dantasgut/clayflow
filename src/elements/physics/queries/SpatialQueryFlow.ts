@@ -19,6 +19,7 @@ import {
     type WorkSlot,
 } from '../../../scene/flows/slots';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { Time } from '../../../scene/time/Time';
 import { Transform } from '../../scene/Transform';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
@@ -83,7 +84,11 @@ const CHARACTER: PipelineDescriptor = {
  */
 export class SpatialQueryFlow extends Flow<SpatialQuerySlots, 'idle'> {
     readonly type = 'SpatialQueryFlow';
-    override readonly uses: readonly FrameAccess[] = [use.pool(SurfaceCollider.cellSchema.name)];
+    override readonly uses: readonly FrameAccess[] = [
+        use.pool(SurfaceCollider.cellSchema.name),
+        // O personagem empurra os corpos e pesa no chão de corpo (C16): a reação nos corpos rígidos (P7).
+        use.pool(RigidReactionSchema.name, { access: 'accumulate' }),
+    ];
     readonly slots: SpatialQuerySlots;
     protected readonly initialState = 'idle' as const;
     protected readonly transitions: FlowTransitions<'idle', Ctx>;

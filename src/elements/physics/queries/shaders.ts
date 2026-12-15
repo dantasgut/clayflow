@@ -8,7 +8,7 @@ import {
     type WgslResourceType,
 } from '../../../scene/shaders/WgslResource';
 import { poolLive } from '../../gpu/compute/shaders';
-import { colliderSet, positionBlock } from '../../gpu/shaders/math';
+import { contactReaction, positionBlock } from '../../gpu/shaders/math';
 import spatialQuerySource from '../../gpu/wgsl/kernels/spatial_query.wgsl?raw';
 import { timeResource } from '../../scene/resources';
 import { Transform } from '../../scene/Transform';
@@ -86,7 +86,7 @@ export const spatialQuery = wgslModule({
     requires: [
         positionBlock,
         poolLive,
-        colliderSet,
+        contactReaction,
         timeResource,
         NONE.module,
         WORKGROUP_SIZE.module,

@@ -7,6 +7,8 @@
 //   - character: a cápsula solta no ar pousa no chão (o centro a raio + meia altura), anda na velocidade pedida, para na
 //     parede, sobe a rampa de 30° sem escorregar, não sobe a de 65° (acima do limite de 50°), pula e volta ao chão; o
 //     `Transform` da entidade recebe a posição.
+//   - characterBodies: o personagem sobe o degrau de 20 cm (sem `stepHeight`, para nele), empurra a caixa de 20 kg (a de
+//     uma tonelada, não: o atrito dela passa da força dos pés) e é levado pela plataforma cinemática em que está (C16).
 //   - shapes: raios de cima acertam cada forma do corpo rígido parado — a cápsula, o cilindro, o cone (fora do eixo), o
 //     casco convexo (um octaedro, numa face) e a composição — onde a geometria manda (spec 046, R14).
 //   - filters: o raio cuja máscara não vê a camada de uma caixa passa por ela e acerta o chão; o que vê, acerta a caixa;
@@ -440,11 +442,124 @@ async function character(): Promise<void> {
     close();
 }
 
+/**
+ * O personagem e os corpos (C16): sobe o degrau de 20 cm (com `stepHeight` zero, para nele), empurra a caixa de 20 kg
+ * (a de uma tonelada, não),
+ * é levado pela plataforma cinemática em que está de pé e pesa nela; a GPU faz tudo, a CPU só move a plataforma.
+ */
+async function characterBodies(): Promise<void> {
+    const { app, close } = await open();
+    ground(app);
+    const R = 0.3;
+    const H = 0.6;
+    // Raias de z: o degrau (duas, com e sem degrau), a caixa e a plataforma.
+    const step = (z: number): void => {
+        app.world.insert(
+            new RigidBody({
+                shape: 'box',
+                mass: 0,
+                halfExtents: [1, 0.1, 0.9],
+                position: [3, 0.1, z],
+            }),
+        );
+    };
+    step(-3);
+    step(-1);
+    const box = new RigidBody({
+        shape: 'box',
+        mass: 20,
+        halfExtents: [0.25, 0.25, 0.25],
+        position: [2, 0.25, 1],
+    });
+    app.world.insert(box);
+    // A caixa de uma tonelada: o atrito dela no chão passa da força dos pés do personagem (0,6 × o peso dele).
+    const crate = new RigidBody({
+        shape: 'box',
+        mass: 1000,
+        halfExtents: [0.5, 0.5, 0.4],
+        position: [2.25, 0.5, 2],
+    });
+    app.world.insert(crate);
+    const platform = new RigidBody({
+        shape: 'box',
+        motion: 'kinematic',
+        halfExtents: [1, 0.1, 0.9],
+        position: [-2, 0.1, 3],
+    });
+    app.world.insert(platform);
+    const make = (x: number, z: number, stepHeight?: number): CharacterController =>
+        new CharacterController({
+            position: [x, 2, z],
+            radius: R,
+            halfHeight: H,
+            ...(stepHeight === undefined ? {} : { stepHeight }),
+        });
+    const climber = make(0, -3);
+    const blocked = make(0, -1, 0);
+    const pusher = make(0, 1);
+    const leaner = make(0, 2);
+    const rider = make(-2, 3);
+    for (const c of [climber, blocked, pusher, leaner, rider]) app.world.insert(c);
+    await app.whenReady({ timeoutMs: 180_000 });
+    await steps(app, 60);
+    const boxStart = (await app.resources.read(box, 'body')) as { pos: number[] };
+    const crateStart = (await app.resources.read(crate, 'body')) as { pos: number[] };
+    const riderStart = await stateOf(app, rider);
+    for (const c of [climber, blocked, pusher, leaner]) c.move = [1.5, 0, 0];
+    // A plataforma anda 1 m/s para +x durante 2 s.
+    for (let k = 1; k <= 120; k++) {
+        platform.moveTo([-2 + k / 60, 0.1, 3]);
+        app.step(1 / 60);
+        if (k % 30 === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+    // Em 2 s, a 3 m: em cima do degrau (de 2 a 4 m).
+    const up = await stateOf(app, climber);
+    await steps(app, 60);
+    const stop = await stateOf(app, blocked);
+    const boxEnd = (await app.resources.read(box, 'body')) as { pos: number[] };
+    const crateEnd = (await app.resources.read(crate, 'body')) as { pos: number[] };
+    const ride = await stateOf(app, rider);
+    log(
+        `characterBodies: o degrau de 20 cm — subiu até x = ${up.pos[0]!.toFixed(3)} m, y = ${up.pos[1]!.toFixed(3)} m (em cima: ${(0.2 + R + H).toFixed(1)}); sem degrau, parou em x = ${stop.pos[0]!.toFixed(3)} m (1,7)`,
+    );
+    check(
+        up.pos[0]! > 2.5 && Math.abs(up.pos[1]! - (0.2 + R + H)) < 0.02,
+        `characterBodies: não subiu o degrau (x = ${up.pos[0]!.toFixed(3)}, y = ${up.pos[1]!.toFixed(3)})`,
+    );
+    check(
+        Math.abs(stop.pos[0]! - (2 - R)) < 0.03 && Math.abs(stop.pos[1]! - (R + H)) < 0.02,
+        `characterBodies: sem degrau, não parou nele (x = ${stop.pos[0]!.toFixed(3)}, y = ${stop.pos[1]!.toFixed(3)})`,
+    );
+    const pushed = boxEnd.pos[0]! - boxStart.pos[0]!;
+    const leaned = crateEnd.pos[0]! - crateStart.pos[0]!;
+    log(
+        `characterBodies: a caixa de 20 kg empurrada ${(pushed * 100).toFixed(1)} cm em 3 s (o personagem a 1,5 m/s chega nela em 1 s e a leva 3 m); a de uma tonelada, ${(leaned * 100).toFixed(1)} cm`,
+    );
+    check(
+        pushed > 2.4 && pushed < 3.2,
+        `characterBodies: a caixa de 20 kg andou ${(pushed * 100).toFixed(1)} cm (de 240 a 320)`,
+    );
+    check(
+        Math.abs(leaned) < 0.05,
+        `characterBodies: a caixa de uma tonelada andou ${(leaned * 100).toFixed(1)} cm (o personagem não a move)`,
+    );
+    const carried = ride.pos[0]! - riderStart.pos[0]!;
+    log(
+        `characterBodies: na plataforma que andou 2 m, o personagem parado andou ${carried.toFixed(3)} m, no chão: ${ride.vel[3]}`,
+    );
+    check(
+        Math.abs(carried - 2) < 0.1 && ride.vel[3] === 1,
+        `characterBodies: a plataforma não levou o personagem (${carried.toFixed(3)} m)`,
+    );
+    close();
+}
+
 async function main(): Promise<void> {
     await rays();
     await shapes();
     await filters();
     await character();
+    await characterBodies();
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('SPATIALQUERIES SMOKE PASSED');
 }

@@ -59,7 +59,7 @@ describe('a reação nos corpos rígidos (P7)', () => {
             poolKey: RigidReactionSchema.name,
             direction: {
                 access: 'readWrite',
-                after: ['SPHFlow', 'PBFFlow', 'MPMFlow', 'XPBDFlow', 'FEMFlow'],
+                after: ['SPHFlow', 'PBFFlow', 'MPMFlow', 'XPBDFlow', 'FEMFlow', 'SpatialQueryFlow'],
             },
         });
     });
