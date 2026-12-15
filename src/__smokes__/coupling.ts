@@ -3,8 +3,9 @@
 // Os solvers de partículas empurram as suas partículas para fora dos colliders de corpo rígido e devolvem ao corpo o
 // impulso oposto (`contact_react`); o `RigidReactionFlow` o aplica no fim da física do quadro.
 //   - float-pbf, float-sph, float-mpm: um cubo de 20 cm com metade da densidade da água, pousado na superfície de um
-//     tanque com o fluido já assentado, boia parado — não assenta no fundo nem é lançado; a fração submersa fica entre
-//     25 e 65 % (50 % pela razão de densidades; as partículas ficam a um raio das faces e o cubo boia um pouco alto).
+//     tanque com o fluido já assentado, boia parado longe das paredes — não assenta no fundo nem é lançado; a fração
+//     submersa fica a 25 pontos dos 50 % da razão de densidades (a camada da superfície livre, da espessura do núcleo).
+//   - float-pbf-fino, float-sph-fino, float-mpm-fino: o mesmo com metade do espaçamento — a 10 pontos dos 50 % (C8).
 //   - sink: o mesmo cubo com o triplo da densidade da água vai ao fundo.
 //   - soft-fem: uma esfera rígida de 2 kg solta sobre um cubo elástico (FEM) pousa em cima dele, afundando-o um pouco —
 //     sem a reação, atravessava o cubo até o chão.
@@ -21,7 +22,14 @@
 //   - two-fluids: um bloco de SPH cai sobre o MPM assentado no tanque — os dois se misturam na queda e se separam
 //     em camadas, sem partículas de um dentro das do outro.
 // Para rodar: `npm run smoke -- coupling [--query "case=float-pbf"]`. Resultado: `COUPLING SMOKE PASSED` ou `FAIL: …`.
-import { Application, createScene, FluidBody, RigidBody, SoftBody } from 'clayflow/web';
+import {
+    Application,
+    createScene,
+    FluidBody,
+    ParticlePhysics,
+    RigidBody,
+    SoftBody,
+} from 'clayflow/web';
 import type { GpuFrameTimedPayload } from 'clayflow/web';
 import {
     FEMSchema,
@@ -31,7 +39,7 @@ import {
     XPBDSoftSchema,
 } from '../elements/physics/bodies/schemas';
 import { readPool } from './support/extensionScenes';
-import { block, ground, SPACING, tank } from './support/particleScenes';
+import { block, ground, SPACING, TANK, tank } from './support/particleScenes';
 
 function log(msg: string): void {
     console.log(`[coupling] ${msg}`);
@@ -164,12 +172,15 @@ async function stateOf(app: Application, body: RigidBody): Promise<{ y: number; 
     return { y: r.pos[1]!, vy: r.vel[1]! };
 }
 
-/** A altura da superfície do fluido longe do cubo: a mediana das 5 % partículas mais altas fora da coluna dele. */
-function levelOf(f: Float32Array, stride: number, count: number): number {
+/**
+ * A altura da superfície do fluido longe do cubo: a mediana das 5 % partículas mais altas fora da coluna dele (em volta
+ * de `cx`, `cz`: o cubo que boia anda).
+ */
+function levelOf(f: Float32Array, stride: number, count: number, cx = 0, cz = 0): number {
     const ys: number[] = [];
     for (let i = 0; i < count; i++) {
         const [x, y, z] = [f[i * stride]!, f[i * stride + 1]!, f[i * stride + 2]!];
-        if (Math.abs(x) < 2 * HALF && Math.abs(z) < 2 * HALF) continue;
+        if (Math.abs(x - cx) < 2 * HALF && Math.abs(z - cz) < 2 * HALF) continue;
         if (y > -1) ys.push(y);
     }
     ys.sort((a, b) => b - a);
@@ -177,33 +188,40 @@ function levelOf(f: Float32Array, stride: number, count: number): number {
 }
 
 /**
- * Os três fluidos. `radius`: quanto a superfície do fluido fica acima do centro das partículas mais altas — o raio de
- * colisão das partículas do SPH e do PBF (meio espaçamento); no MPM o material é o da grade, sem raio.
+ * Os três fluidos. A superfície do fluido fica meio espaçamento acima do centro das partículas mais altas: cada uma
+ * ocupa o seu espaçamento (no MPM também — junto ao corpo que se move, a faixa de um quarto de célula deixa o centro a
+ * meio espaçamento da face, e o material acaba nela).
  */
 const FLUIDS = {
-    pbf: { algorithm: 'PBF', schema: PBFSchema, radius: SPACING / 2 },
-    sph: { algorithm: 'SPH', schema: SPHSchema, radius: SPACING / 2 },
-    mpm: { algorithm: 'MPM', schema: MPMFluidSchema, radius: 0 },
+    pbf: { algorithm: 'PBF', schema: PBFSchema },
+    sph: { algorithm: 'SPH', schema: SPHSchema },
+    mpm: { algorithm: 'MPM', schema: MPMFluidSchema },
 } as const;
 
 /**
- * O cubo de densidade `density` pousado na superfície do fluido já assentado no tanque: onde ele acaba, quanto ainda
- * se move (a média de 1 s) e o nível do fluido.
+ * O cubo de densidade `density` pousado na superfície do fluido já assentado no tanque, com as partículas a
+ * `spacing`: onde ele acaba (a média do último segundo), quanto ainda se move nesse segundo, a distância dele às
+ * paredes do tanque e o nível do fluido.
  */
 async function drop(
     kind: keyof typeof FLUIDS,
     density: number,
     frames: number,
-): Promise<{ y: number; drift: number; level: number }> {
+    spacing = SPACING,
+): Promise<{ y: number; drift: number; level: number; wall: number }> {
     const { app, close } = await open();
     tank(app);
-    const { algorithm, schema, radius } = FLUIDS[kind];
-    const position = block(FLUID, SPACING, [-0.35, 0.05, -0.35], 7).flat();
+    if (spacing !== SPACING) app.world.insert(new ParticlePhysics({ particleSpacing: spacing }));
+    const { algorithm, schema } = FLUIDS[kind];
+    const stride = schema.stride / 4;
+    // O mesmo volume de fluido (30 cm no tanque) em qualquer espaçamento.
+    const count = Math.round(FLUID * (SPACING / spacing) ** 3);
+    const position = block(count, spacing, [-0.35, 0.05, -0.35], 7).flat();
     app.world.insert(new FluidBody({ algorithm, position }));
     await app.whenReady({ timeoutMs: 180_000 });
     await steps(app, 180);
     const settled = new Float32Array((await readPool(app, schema.name)).buffer);
-    const surface = levelOf(settled, schema.stride / 4, FLUID) + radius;
+    const surface = levelOf(settled, stride, count) + spacing / 2;
     const cube = new RigidBody({
         shape: 'box',
         halfExtents: [HALF, HALF, HALF],
@@ -213,41 +231,67 @@ async function drop(
     app.world.insert(cube);
     await app.whenReady({ timeoutMs: 180_000 });
     await steps(app, frames - 60);
-    const before = await stateOf(app, cube);
-    await steps(app, 60);
-    const { y } = await stateOf(app, cube);
+    const ys: number[] = [];
+    let at = { x: 0, z: 0 };
+    for (let k = 0; k < 12; k++) {
+        await steps(app, 5);
+        const r = (await app.resources.read(cube, 'body')) as { pos: number[] };
+        ys.push(r.pos[1]!);
+        at = { x: r.pos[0]!, z: r.pos[2]! };
+    }
     const f = new Float32Array((await readPool(app, schema.name)).buffer);
-    const level = levelOf(f, schema.stride / 4, FLUID) + radius;
+    const level = levelOf(f, stride, count, at.x, at.z) + spacing / 2;
     close();
-    return { y, drift: y - before.y, level };
+    // A folga entre o cubo e as paredes internas do tanque (meia largura 0,5 m).
+    const wall = TANK - HALF - Math.max(Math.abs(at.x), Math.abs(at.z));
+    return {
+        y: ys.reduce((a, b) => a + b, 0) / ys.length,
+        drift: Math.max(...ys) - Math.min(...ys),
+        level,
+        wall,
+    };
+}
+
+/**
+ * O cubo de meia densidade que boia em cada fluido (C8). A fração submersa pela razão de densidades é 50 %; a das
+ * partículas difere disso pela camada da superfície livre, da espessura do núcleo, em que a pressão não chega a zero
+ * (a camada de cima só tem vizinhas embaixo): a camada de baixo dela precisa de mais pressão para a segurar, e essa
+ * pressão empurra a face molhada do corpo sem nada na face seca (no SPH, medido: 360 Pa na camada de cima, onde a
+ * hidrostática dá zero). Com 5 cm de espaçamento (núcleo de 6,5 a 10 cm contra um cubo de 20 cm), medido em
+ * 2026-12-15: SPH 30, PBF 42 e MPM 61 % submerso; com 2,5 cm, SPH 44, PBF 56 e MPM 44 — o critério fino é o de
+ * Arquimedes com a tolerância dessa camada, e o grosso, o mesmo com o dobro dela e mais a folga da oscilação.
+ */
+async function floats(kind: keyof typeof FLUIDS, spacing: number, band: number): Promise<void> {
+    const name = `float-${kind}${spacing === SPACING ? '' : '-fino'}`;
+    const { y, drift, level, wall } = await drop(kind, 0.5 * WATER, 420, spacing);
+    const submerged = (level - (y - HALF)) / (2 * HALF);
+    log(
+        `${name}: o cubo de meia densidade com o centro a ${(y * 100).toFixed(1)} cm (${(wall * 100).toFixed(0)} cm das paredes), movendo-se ${(drift * 100).toFixed(2)} cm no último segundo; o fluido a ${(level * 100).toFixed(1)} cm — ${(submerged * 100).toFixed(0)} % submerso (50 % pela razão de densidades)`,
+    );
+    check(
+        y - HALF > 0.03,
+        `${name}: o cubo assentou no fundo (base a ${((y - HALF) * 100).toFixed(1)} cm)`,
+    );
+    check(
+        y < level + 2 * HALF,
+        `${name}: o cubo foi lançado (centro a ${(y * 100).toFixed(1)} cm)`,
+    );
+    // Encostado na parede, o contato com ela segura o cubo: a altura não mede mais o empuxo.
+    check(wall > 0.02, `${name}: o cubo derivou até a parede (${(wall * 100).toFixed(1)} cm)`);
+    check(
+        Math.abs(submerged - 0.5) < band,
+        `${name}: ${(submerged * 100).toFixed(0)} % submerso (${((0.5 - band) * 100).toFixed(0)} a ${((0.5 + band) * 100).toFixed(0)})`,
+    );
+    check(
+        Math.abs(drift) < 0.01,
+        `${name}: o cubo não assentou (${(drift * 100).toFixed(2)} cm em 1 s)`,
+    );
 }
 
 async function main(): Promise<void> {
     for (const kind of ['pbf', 'sph', 'mpm'] as const) {
-        if (!wants(`float-${kind}`)) continue;
-        const { y, drift, level } = await drop(kind, 0.5 * WATER, 420);
-        const submerged = (level - (y - HALF)) / (2 * HALF);
-        log(
-            `float-${kind}: o cubo de meia densidade com o centro a ${(y * 100).toFixed(1)} cm, movendo-se ${(drift * 100).toFixed(2)} cm em 1 s; o fluido a ${(level * 100).toFixed(1)} cm — ${(submerged * 100).toFixed(0)} % submerso (50 % pela razão de densidades)`,
-        );
-        check(
-            y - HALF > 0.03,
-            `float-${kind}: o cubo assentou no fundo (base a ${((y - HALF) * 100).toFixed(1)} cm)`,
-        );
-        check(
-            y < level + 2 * HALF,
-            `float-${kind}: o cubo foi lançado (centro a ${(y * 100).toFixed(1)} cm)`,
-        );
-        // As partículas ficam afastadas das faces do cubo (o raio delas; no SPH, o alcance da pressão da fronteira): com
-        // 5 cm de espaçamento contra 20 cm de cubo, o corpo desloca mais do que o volume dele e boia mais alto que os 50 %.
-        check(
-            submerged > 0.25 && submerged < 0.65,
-            `float-${kind}: ${(submerged * 100).toFixed(0)} % submerso (25 a 65)`,
-        );
-        check(
-            Math.abs(drift) < 0.01,
-            `float-${kind}: o cubo não assentou (${(drift * 100).toFixed(2)} cm em 1 s)`,
-        );
+        if (wants(`float-${kind}`)) await floats(kind, SPACING, 0.25);
+        if (wants(`float-${kind}-fino`)) await floats(kind, SPACING / 2, 0.1);
     }
     if (wants('sink')) {
         const { y, level } = await drop('pbf', 3 * WATER, 300);
