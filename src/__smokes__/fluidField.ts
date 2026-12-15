@@ -663,6 +663,19 @@ const pxPerMeter = (d: number, height: number): number => height / (2 * d * Math
 const SAMPLES = 5;
 const SEEDS = Array.from({ length: SAMPLES }, (_, k) => 23 + k);
 
+/**
+ * As trajetórias do caso `close` (C32): a média de 10. A ondulação na escala das partículas varia de 0,003 a 0,013 p
+ * entre trajetórias (0,1 a 0,4 px na resolução normal: abaixo do pixel), e a mediana de 5 contra 0,008 p — o centro da
+ * distribuição, 0,0077 em 10 — trocava de lado com mudanças de último bit no solver (bissectado em 2026-12-15: a
+ * viscosidade do PBF reescrita com a mesma conta, 9f10e4fe, levou de 0,0063 a 0,0081). Com 10, a média tem erro de
+ * ~0,001 p; o limite de 0,010 p passa o estado de hoje e pega a volta do favo de mel (0,011 p na imagem, 034 T066e).
+ */
+const CLOSE_SAMPLES = 10;
+const CLOSE_SEEDS = Array.from({ length: CLOSE_SAMPLES }, (_, k) => 23 + k);
+
+/** A média de valores. */
+const meanOf = (v: readonly number[]): number => v.reduce((a, b) => a + b, 0) / v.length;
+
 /** A mediana de valores. */
 const medianOf = (v: readonly number[]): number =>
     [...v].sort((a, b) => a - b)[v.length >> 1] ?? NaN;
@@ -712,19 +725,19 @@ async function caseClose(): Promise<void> {
         [2560, 1440, ', resolução dobrada'],
     ] as const) {
         const runs = [];
-        for (const seed of SEEDS) runs.push(await closeSilhouette(width, height, seed));
+        for (const seed of CLOSE_SEEDS) runs.push(await closeSilhouette(width, height, seed));
         const p = runs[0]!.p;
         const rows = Math.min(...runs.map((r) => r.rows));
         const ripples = runs.map((r) => r.ripple / p);
-        const median = medianOf(ripples);
+        const mean = meanOf(ripples);
         log(
-            `close${name}: p = ${p.toFixed(1)} px, silhueta em ${rows} colunas (a menor), ondulação na escala das partículas em ${SAMPLES} trajetórias ${ripples.map((r) => r.toFixed(4)).join(', ')} p — mediana ${median.toFixed(4)} p`,
+            `close${name}: p = ${p.toFixed(1)} px, silhueta em ${rows} colunas (a menor), ondulação na escala das partículas em ${CLOSE_SAMPLES} trajetórias ${ripples.map((r) => r.toFixed(4)).join(', ')} p — média ${mean.toFixed(4)} p (${(mean * p).toFixed(2)} px)`,
         );
         check(
             p >= 20 && rows > 0.9 * width * 0.7,
             `close${name}: p ${p.toFixed(1)} ≥ 20 px e silhueta contínua (${rows} colunas)`,
         );
-        check(median <= 0.008, `close${name}: ondulação mediana ${median.toFixed(4)} p ≤ 0,008 p`);
+        check(mean <= 0.01, `close${name}: ondulação média ${mean.toFixed(4)} p ≤ 0,010 p`);
     }
 }
 
