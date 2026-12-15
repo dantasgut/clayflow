@@ -122,7 +122,7 @@ describe('GpuEngineCore — estatísticas por quadro', () => {
         core.attachFake(device);
         core.setFrameProfiling(true, 8);
         core.record('frame', (f) => {
-            f.compute('TransformFlow', () => undefined);
+            f.compute('TransformFlow', (p) => p.dispatch.workgroups(1));
             f.render(target, 'forward', () => undefined);
         });
         core.submit();
@@ -131,6 +131,24 @@ describe('GpuEngineCore — estatísticas por quadro', () => {
         expect(computeDesc.timestampWrites?.beginningOfPassWriteIndex).toBe(64);
         expect(renderDesc.timestampWrites?.beginningOfPassWriteIndex).toBe(66);
         expect(encoder.resolveQuerySet).toHaveBeenCalledTimes(1);
+    });
+
+    it('o passe de compute sem despacho devolve o par (o Metal não grava os timestamps dele)', () => {
+        const core = new TestCore();
+        const { device, beginComputePass, beginRenderPass } = fakeDevice(['timestamp-query']);
+        core.attachFake(device);
+        core.setFrameProfiling(true, 8);
+        core.record('frame', (f) => {
+            f.compute('vazio', () => undefined);
+            f.render(target, 'forward', () => undefined);
+        });
+        core.submit();
+        expect(beginComputePass.mock.calls[0]![0].timestampWrites?.beginningOfPassWriteIndex).toBe(
+            64,
+        );
+        expect(beginRenderPass.mock.calls[0]![0].timestampWrites?.beginningOfPassWriteIndex).toBe(
+            64,
+        );
     });
 
     it('sem timestamp-query, setFrameProfiling avisa uma vez e não injeta nada', () => {

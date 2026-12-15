@@ -200,6 +200,17 @@ export class GpuProfilerSystem implements Profiler {
     }
 
     /**
+     * Tira da conta do quadro o par de um passe que não gravou trabalho (um passe de compute sem despacho não executa no
+     * Metal, e os timestamps dele não são escritos). Na granularidade `'frame'` o par é o do quadro inteiro e fica.
+     */
+    discardPass(writes: ProfilerTimestampWrites): void {
+        if (!this.frameProfilingActive || this.granularity === 'frame') return;
+        if (writes.querySet !== this.querySet) return;
+        const first = writes.beginningOfPassWriteIndex;
+        if (first !== undefined) this.allocator.discard(first);
+    }
+
+    /**
      * Granularidade `'frame'`: um par por gravação — o primeiro passe escreve o início e cada passe de render escreve o
      * fim no mesmo índice (vale o do último executado: o quadro apresentado termina num passe de render, e os passes de
      * render são poucos). Passes de compute depois do primeiro não são amostrados. Um passe marcador no fim não serve:

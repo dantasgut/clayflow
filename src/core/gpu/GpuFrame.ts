@@ -80,6 +80,10 @@ export class GpuFrame implements Frame {
         } finally {
             pass.end();
             this.command.popPass('compute');
+            // Passe sem despacho: o Metal não o executa e os timestamps dele ficam com o valor de um quadro antigo (o
+            // intervalo do quadro passava a medir a idade deles) — o par sai da conta.
+            if (timestampWrites !== undefined && pass.dispatched === 0)
+                this.profiler?.discardPass(timestampWrites);
         }
     }
 
