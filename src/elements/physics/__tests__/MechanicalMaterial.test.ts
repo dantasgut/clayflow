@@ -142,14 +142,22 @@ describe('MechanicalMaterial', () => {
         const slot = h.resources.poolSlotOf('MechanicalMaterial', id)!;
         expect(slot).toBe(1);
         const bytes = h.bytesOf(h.resources.poolBufferSpec('MechanicalMaterial')!);
-        const f32 = new Float32Array(bytes.buffer, bytes.byteOffset + slot * MechanicalMaterialSchema.stride, 25);
+        const f32 = new Float32Array(
+            bytes.buffer,
+            bytes.byteOffset + slot * MechanicalMaterialSchema.stride,
+            25,
+        );
         expect(f32[MechanicalMaterialSchema.offsetOf('density') / 4]).toBe(7850);
         expect(f32[MechanicalMaterialSchema.offsetOf('lame_mu') / 4]).toBeCloseTo(
             Math.fround(lameOf(2e11, 0.3)[0]),
             0,
         );
         expect(f32[MechanicalMaterialSchema.offsetOf('yield_stress') / 4]).toBe(2.5e8);
-        const u32 = new Uint32Array(bytes.buffer, bytes.byteOffset + slot * MechanicalMaterialSchema.stride, 25);
+        const u32 = new Uint32Array(
+            bytes.buffer,
+            bytes.byteOffset + slot * MechanicalMaterialSchema.stride,
+            25,
+        );
         expect(u32[MechanicalMaterialSchema.offsetOf('friction_combine') / 4]).toBe(
             MATERIAL_COMBINE.geometric,
         );

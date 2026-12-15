@@ -793,7 +793,7 @@ function stiffHinges(
     massOf: (i: number) => number,
 ): boolean {
     const ids = ['a', 'b', 'c', 'd'].map((k) => bends[k] as Uint32Array);
-    const compliance = bends['compliance'] as Float32Array;
+    const compliance = bends.compliance as Float32Array;
     const at = (i: number): [number, number, number] => [
         position[3 * i]!,
         position[3 * i + 1]!,

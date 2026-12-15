@@ -1,4 +1,3 @@
-import type { EngineReadiness } from '../../scene/readiness/EngineReadiness';
 import type { FrameGraphView } from '../../scene/flows/FlowRegistry';
 import { defaultScene } from '../../scene/index';
 import type {
@@ -361,7 +360,7 @@ export class Engine {
 
     /** Avança (ou observa) quadros até a prontidão avaliada depois de `start` dar `ready`, ou o prazo. */
     private async untilReady(
-        readiness: EngineReadiness,
+        readiness: ResourceSystem['readiness'],
         start: number,
         deadline: number,
         failed: () => void,
