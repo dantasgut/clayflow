@@ -341,6 +341,8 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                       : 0));
         if (typeof mass !== 'number') requireLength('SoftBody', 'mass', mass, count, 1);
         const massOf = (i: number): number => (typeof mass === 'number' ? mass : (mass[i] ?? 0));
+        // O raio de contato de cada partícula contra as de outros solvers (P7): só os corpos por posição o guardam.
+        const contactRadius = contactRadii(options.position, count, options.tetrahedra);
         for (let i = 0; i < count; i++) {
             if (massOf(i) < 0)
                 throw new RangeError(
@@ -364,12 +366,9 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                           const m = massOf(i);
                           return m > 0 ? 1 / m : 0;
                       }),
-                      // `pred.w`: o raio de contato de cada partícula contra as de outros solvers (P7).
-                      pred: vec4Of(
-                          options.position,
-                          count,
-                          contactRadii(options.position, count, options.tetrahedra),
-                      ),
+                      pred: vec4Of(options.position, count, () => 0),
+                      // O raio de contato de cada partícula contra as de outros solvers (P7).
+                      radius: Float32Array.from({ length: count }, (_, i) => contactRadius(i)),
                   };
         if (
             options.tetrahedra !== undefined

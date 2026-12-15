@@ -2,7 +2,7 @@ import { FieldType } from '../../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../../scene/descriptors/StructSchema';
 
 /**
- * Schema do SoftBody integrado pelo XPBDFlow soft (3 vec4f = 48B).
+ * Schema do SoftBody integrado pelo XPBDFlow soft (4 vec4 e o raio = 80B).
  * Fonte única do struct WGSL `Particle` (gerado deste schema pela montagem dos shaders): pos.w = o inverso da massa;
  * vel.w = a marca da partícula grampeada no limite de velocidade do corpo no passo (spec 045, T038).
  */
@@ -14,6 +14,8 @@ export const XPBDSoftSchema = new StructSchema(
         vel: FieldType.vec4f,
         // A posição em duas partes (spec 044): o bloco das posições; o passo leva a partícula à âncora do domínio.
         block: FieldType.vec4i,
+        // O raio de contato da partícula contra as de outros solvers (P7; `SoftBody`: metade da maior aresta dela).
+        radius: FieldType.f32,
     },
     { wgslName: 'Particle', blocks: { pos: 'block', pred: 'block' } },
 );

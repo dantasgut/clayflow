@@ -36,6 +36,7 @@ import {
     hashBytes,
     hasNaN,
     kinetic,
+    mechanical,
     sparse,
     surfaceHeight,
     type Particles,
@@ -246,21 +247,32 @@ const CASES: Record<string, Case> = {
 
     async dam() {
         const c = collector();
-        const energy: number[] = [];
+        const energy: { kinetic: number; mechanical: number }[] = [];
         const water = await c.run('water', dam('SPH', { cohesion: WATER_C }), 240, {
             every: 30,
-            onSample: (_s, p) => energy.push(kinetic(p)),
+            onSample: (_s, p) =>
+                energy.push({ kinetic: kinetic(p), mechanical: mechanical(p, 9.81) }),
         });
         const none = await c.run('zero', dam('SPH', { cohesion: 0 }), 240);
         // Soltas: menos de 4 vizinhas a 1,5 espaçamento (respingos e borda esgarçada).
         const iw = c.measure('soltas com coesão', sparse(water.p, 1.5 * S, 4));
         const iz = c.measure('soltas sem coesão', sparse(none.p, 1.5 * S, 4));
         c.check(iw < iz, `coesão não reduziu as partículas soltas (${iw} × ${iz})`);
+        log(
+            `dam: energia cinética e mecânica a cada 30 quadros = ${energy.map((e) => `${e.kinetic.toExponential(2)}/${e.mechanical.toExponential(4)}`).join(' ')}`,
+        );
+        // Depois de assentar, a energia mecânica (a cinética mais a potencial) não sobe: a água que balança troca uma
+        // pela outra, e a cinética sozinha pode subir de uma amostra para a seguinte (C3, 2026-12-14). A folga é 5 % da
+        // cinética da amostra anterior.
         const late = energy.slice(-3);
-        c.measure('energia final', late[late.length - 1] ?? 0);
+        c.measure('energia final', late[late.length - 1]?.kinetic ?? 0);
         c.check(
-            late.every((e, i) => i === 0 || e <= late[i - 1]! * 1.05 + 1e-4),
-            `energia cresceu depois de assentar (${late.map((e) => e.toExponential(2)).join(' → ')})`,
+            late.every(
+                (e, i) =>
+                    i === 0
+                    || e.mechanical <= late[i - 1]!.mechanical + 0.05 * late[i - 1]!.kinetic + 1e-4,
+            ),
+            `energia mecânica cresceu depois de assentar (${late.map((e) => e.mechanical.toExponential(4)).join(' → ')})`,
         );
         return c.result();
     },

@@ -1,48 +1,36 @@
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema, fieldArray } from '../../../scene/descriptors/StructSchema';
-import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import { wgslModule } from '../../../scene/shaders/WgslModule';
-import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
+import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
+import {
+    wgslResource,
+    type WgslResource,
+    type WgslResourceType,
+} from '../../../scene/shaders/WgslResource';
 import { poolLive, spatialHash } from '../../gpu/compute/shaders';
 import { timeResource } from '../../scene/resources';
-import { FluidMaterialRowSchema } from '../material/schemas';
-import { fluidMaterialRows } from '../material/shaders';
+import { fluidMaterial } from '../material/shaders';
 import particleContactSource from '../../gpu/wgsl/kernels/particle_contact.wgsl?raw';
+import particleContactPoolSource from '../../gpu/wgsl/kernels/particle_contact_pool.wgsl?raw';
 
 /** Pools que entram no contato entre solvers, no máximo (`CONTACT_KINDS` no kernel). */
 export const PARTICLE_CONTACT_KINDS = 8;
 
 /**
- * Um pool de partículas no contato entre solvers (P7): como ler as partículas dele em palavras e onde elas ficam na
- * lista comum.
+ * Um pool de partículas no contato entre solvers (P7): onde as partículas dele ficam na lista comum (a leitura e a
+ * escrita são pelo registro gerado do esquema dele, `particleContactPoolFor`).
  */
 export const ParticleContactKindSchema = new StructSchema(
     'ParticleContactKind',
     {
-        /** Palavras (f32) por partícula no pool. */
-        stride: FieldType.u32,
-        /** A palavra da velocidade dentro da partícula. */
-        vel: FieldType.u32,
         /** Partículas do pool. */
         count: FieldType.u32,
         /** O início do pool na lista comum. */
         base: FieldType.u32,
-        /** O raio de contato das partículas do pool (m), quando a partícula não guarda o dela (`radius_at`). */
+        /** O raio de contato das partículas do pool (m), quando a partícula não guarda o dela. */
         radius: FieldType.f32,
-        /**
-         * De onde vem o inverso da massa de cada partícula: negativo — ela o guarda em `pos.w` (corpo mole); senão, do
-         * material do corpo dela (a tabela por corpo, pelo registro em `body_at`).
-         */
-        inv_mass: FieldType.f32,
-        /** A palavra, dentro da partícula, do raio de contato dela; `NONE`: o raio é o do pool. */
-        radius_at: FieldType.u32,
         /** 1: o pool é de um solver de grade (MPM) — a correção de posição entra como velocidade (ver o kernel). */
         by_velocity: FieldType.u32,
-        /** A palavra, dentro da partícula, do registro do corpo dela (`block.w`, spec 045). */
-        body_at: FieldType.u32,
-        _pad0: FieldType.u32,
-        _pad1: FieldType.u32,
-        _pad2: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
@@ -102,11 +90,9 @@ const words = { wgsl: 'u32', array: true } as const;
 
 /** Recursos do contato entre solvers: ligados por kernel pelo `ParticleContactFlow` (o pool muda de um para o outro). */
 export const particleContactResources = Object.freeze({
-    /** O pool de partículas, em palavras. */
-    pool: priv('contact_pool', 'read_write', { wgsl: 'f32', array: true }),
     /** Os slots vivos do pool. */
     live: priv('contact_live', 'read', words),
-    /** Como ler o pool. */
+    /** Onde o pool fica na lista comum. */
     kind: wgslResource({
         name: 'contact_kind',
         binding: { uniform: true },
@@ -145,19 +131,14 @@ export const particleContactResources = Object.freeze({
 });
 const R = particleContactResources;
 
-/** O contato entre partículas de solvers diferentes (P7): juntar, resolver, devolver. */
+/** O contato entre partículas de solvers diferentes (P7): resolver, sobre a lista comum. */
 export const particleContact = wgslModule({
     name: 'particle_contact',
     source: particleContactSource,
     requires: [
         spatialHash,
-        poolLive,
-        NONE.module,
         timeResource,
         WORKGROUP_SIZE.module,
-        R.pool,
-        R.live,
-        R.kind,
         R.ranges,
         R.round,
         R.proxies,
@@ -166,12 +147,69 @@ export const particleContact = wgslModule({
         R.cellStart,
         R.cellCount,
         R.cellItems,
-        fluidMaterialRows,
     ],
-    structs: [
-        ParticleContactKindSchema,
-        ParticleContactRangesSchema,
-        ParticleContactRoundSchema,
-        FluidMaterialRowSchema,
-    ],
+    structs: [ParticleContactRangesSchema, ParticleContactRoundSchema],
 });
+
+/** Como o pool guarda o inverso da massa e o raio de contato (P7). */
+export interface ParticleContactPool {
+    /** O esquema das partículas do pool (`pos`, `vel` e `block` lidos pelo registro gerado dele). */
+    readonly schema: StructSchema;
+    /**
+     * O corpo mole: o inverso da massa em `pos.w` e o raio de contato no campo `radius` de cada partícula; senão, o
+     * inverso da massa pelo material do corpo da partícula (a tabela por corpo) e o raio do pool.
+     */
+    readonly soft: boolean;
+}
+
+/** O módulo de juntar e devolver de um pool e o recurso do pool nele (ligado pelo estágio). */
+export interface ParticleContactPoolShader {
+    readonly shader: WgslModule;
+    readonly pool: WgslResource;
+}
+
+const pools = new Map<string, ParticleContactPoolShader>();
+
+/**
+ * Juntar e devolver de um pool (P7): o pool ligado com o registro gerado do esquema dele e os acessores com nome, um
+ * módulo por esquema.
+ */
+export function particleContactPoolFor(pool: ParticleContactPool): ParticleContactPoolShader {
+    const key = `${pool.schema.name}:${pool.soft ? 'soft' : 'material'}`;
+    let m = pools.get(key);
+    if (m === undefined) {
+        const particles = priv('contact_pool', 'read_write', { schema: pool.schema, array: true });
+        const invMass = pool.soft
+            ? 'contact_pool[i].pos.w'
+            : 'fluid_materials[fluid_material_index(contact_pool[i].block)].inv_mass';
+        const radius = pool.soft ? 'contact_pool[i].radius' : 'contact_kind.radius';
+        const shader = wgslModule({
+            name: `particle_contact_pool_${pool.schema.name}`,
+            source: `// Os acessores do pool ${pool.schema.name} no contato entre solvers (P7).
+fn contact_pool_position(i: u32) -> vec3f { return contact_pool[i].pos.xyz; }
+fn contact_pool_velocity(i: u32) -> vec3f { return contact_pool[i].vel.xyz; }
+fn contact_pool_inv_mass(i: u32) -> f32 { return ${invMass}; }
+fn contact_pool_radius(i: u32) -> f32 { return ${radius}; }
+fn contact_pool_move(i: u32, dx: vec3f) { contact_pool[i].pos += vec4f(dx, 0.0); }
+fn contact_pool_push(i: u32, dv: vec3f) { contact_pool[i].vel += vec4f(dv, 0.0); }
+${particleContactPoolSource}`,
+            requires: [
+                poolLive,
+                timeResource,
+                WORKGROUP_SIZE.module,
+                particles,
+                R.live,
+                R.kind,
+                R.round,
+                R.proxies,
+                R.state,
+                R.deltas,
+                ...(pool.soft ? [] : [fluidMaterial]),
+            ],
+            structs: [pool.schema, ParticleContactKindSchema, ParticleContactRoundSchema],
+        });
+        m = { shader, pool: particles };
+        pools.set(key, m);
+    }
+    return m;
+}

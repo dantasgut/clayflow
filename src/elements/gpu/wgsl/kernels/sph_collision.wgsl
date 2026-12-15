@@ -18,9 +18,9 @@ fn sph_collision_main(
     // A superfície do líquido do corpo da partícula (spec 045, T009).
     let mat = fluid_material_index(particles[i].block);
 
-    // A massa e a restituição do material do corpo da partícula (spec 045), que a integração deixou em `force.xy`.
-    let mass           = particles[i].force.x;
-    let restitution    = particles[i].force.y;
+    // A massa e a restituição do material do corpo da partícula (spec 045).
+    let mass           = fluid_materials[mat].mass;
+    let restitution    = fluid_materials[mat].restitution;
     let bound_min      = sph_params.bound_min;
 
     var pos = particles[i].pos.xyz;
@@ -29,8 +29,9 @@ fn sph_collision_main(
     let start = pos - vel * sph_params.dt;
     // O coeficiente da pressão da fronteira sólida deste substep (`sph_forces`), lido e devolvido a zero: o registro
     // da partícula sai do passo como sempre saiu.
-    let boundary_coef = particles[i].force.w;
-    particles[i].force = vec4f(0.0);
+    let boundary_coef = particles[i].boundary;
+    particles[i].force = vec3f(0.0);
+    particles[i].boundary = 0.0;
 
     // ── Adesão às fronteiras (spec 030): só com adesão > 0, antes do empurrão para fora. Com tensão superficial, só o
     // arrasto tangencial: a molhagem da borda resolvida vem do ângulo de contato e a força normal fica com a não
@@ -78,7 +79,7 @@ fn sph_collision_main(
 
     // ── Gota solta (spec 034): a borda ancorada num sólido que a água molha (`fluid_wet_pinning`); com outra água por
     // perto (vizinhas), volta à dinâmica do volume. O contato é o sólido mais próximo do início do passo.
-    // A pressão da fronteira sólida (`sph_forces`: o coeficiente lido de `force.w`) empurrou a partícula para fora do
+    // A pressão da fronteira sólida (`sph_forces`: o coeficiente lido de `boundary`) empurrou a partícula para fora do
     // sólido neste substep: o corpo rígido mais próximo recebe o impulso oposto (P7).
     let boundary_accel = boundary_coef * sph_boundary[i].xyz;
     contact_react_pressure(pos, sph_params.support, mass * sph_params.dt * boundary_accel);

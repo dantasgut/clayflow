@@ -15,7 +15,7 @@ import {
     type SlotMap,
     type WorkSlot,
 } from '../../../scene/flows/slots';
-import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import type { WgslResource } from '../../../scene/shaders/WgslResource';
 import { Time } from '../../../scene/time/Time';
 import { SpatialHashGrid, hashTableSize } from '../../gpu/compute/SpatialHashGrid';
@@ -41,6 +41,7 @@ import {
     ParticleContactRoundSchema,
     ParticleContactVec4Schema,
     particleContact,
+    particleContactPoolFor,
     particleContactResources as R,
 } from './shaders';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
@@ -367,16 +368,9 @@ export class ParticleContactFlow
                 work,
                 kindParams(k.id),
                 ParticleContactKindSchema.pack({
-                    stride: k.schema.stride / 4,
-                    vel: k.schema.offsetOf('vel') / 4,
                     count: pool.count,
                     base,
                     radius,
-                    // O corpo mole guarda o inverso da massa na partícula; os demais, pelo material do corpo.
-                    inv_mass: k.soft ? -1 : 0,
-                    body_at: k.schema.offsetOf('block') / 4 + 3,
-                    // O corpo mole guarda o raio de contato de cada partícula em `pred.w` (`SoftBody`).
-                    radius_at: k.soft ? k.schema.offsetOf('pred') / 4 + 3 : NONE.value,
                     by_velocity: k.grid ? 1 : 0,
                 }),
             );
@@ -413,8 +407,14 @@ export class ParticleContactFlow
             [R.deltas, this.own<StorageBufferSpec>('contact_deltas')],
         ];
         this.active = present.map(({ k, pool }) => {
+            // O pool pelo registro gerado do esquema dele; o corpo mole guarda o inverso da massa e o raio de cada
+            // partícula, os demais os tiram do material do corpo e do pool.
+            const { shader, pool: poolResource } = particleContactPoolFor({
+                schema: k.schema,
+                soft: k.soft,
+            });
             const own: [WgslResource, BindingSource][] = [
-                [R.pool, pool.buffer],
+                [poolResource, pool.buffer],
                 [R.live, pool.live],
                 [R.kind, this.own<UniformBufferSpec>(kindParams(k.id))],
                 [R.ranges, this.own<UniformBufferSpec>('contact_ranges')],
@@ -425,7 +425,7 @@ export class ParticleContactFlow
             const kernel = (entry: string): string =>
                 work.pipelines.kernel({
                     discriminator: `contact:${entry}:${k.id}`,
-                    shader: particleContact,
+                    shader,
                     entryPoint: `particle_contact_${entry}_main`,
                     bindings: new Map(own),
                 });

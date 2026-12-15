@@ -22,7 +22,7 @@ import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
 const list = (v: ArrayLike<number> | undefined): number[] => Array.from(v ?? []);
 
 describe('SoftBody — contêiner de partículas', () => {
-    it('XPBD: N do tamanho de position, inv_mass por partícula em pos.w, pred = pos', () => {
+    it('XPBD: N do tamanho de position, inv_mass por partícula em pos.w, pred = pos, o raio no campo radius', () => {
         const b = new SoftBody({ algorithm: 'XPBD', position: [1, 2, 3, 4, 5, 6], mass: [2, 0] });
         expect(b.count).toBe(2);
         const desc = b.getDescriptors()[0]!;
@@ -30,16 +30,11 @@ describe('SoftBody — contêiner de partículas', () => {
         expect(desc.count).toBe(2);
         expect(desc.upload).toBe('initial');
         expect(list(b.data.body.pos)).toEqual([1, 2, 3, 0.5, 4, 5, 6, 0]);
-        // `pred.w`: o raio de contato contra as partículas de outros solvers (P7).
-        expect(list(b.data.body.pred)).toEqual([
-            1,
-            2,
-            3,
-            SoftBody.CONTACT_RADIUS,
-            4,
-            5,
-            6,
-            SoftBody.CONTACT_RADIUS,
+        expect(list(b.data.body.pred)).toEqual([1, 2, 3, 0, 4, 5, 6, 0]);
+        // O raio de contato contra as partículas de outros solvers (P7), num campo próprio.
+        expect(list(b.data.body.radius)).toEqual([
+            Math.fround(SoftBody.CONTACT_RADIUS),
+            Math.fround(SoftBody.CONTACT_RADIUS),
         ]);
     });
 
@@ -51,12 +46,9 @@ describe('SoftBody — contêiner de partículas', () => {
             mass: 1,
             tetrahedra: [0, 1, 2, 3],
         });
-        const pred = list(b.data.body.pred);
+        const radius = list(b.data.body.radius);
         for (let i = 0; i < 4; i++)
-            expect(pred[i * 4 + 3]).toBeCloseTo(
-                SoftBody.SOLID_CONTACT_FRACTION * 0.2 * Math.SQRT2,
-                12,
-            );
+            expect(radius[i]).toBeCloseTo(SoftBody.SOLID_CONTACT_FRACTION * 0.2 * Math.SQRT2, 7);
         // Elementos pequenos: nunca menos que o raio padrão.
         const small = new SoftBody({
             algorithm: 'FEM',
@@ -64,7 +56,7 @@ describe('SoftBody — contêiner de partículas', () => {
             mass: 1,
             tetrahedra: [0, 1, 2, 3],
         });
-        expect(list(small.data.body.pred)[3]).toBe(SoftBody.CONTACT_RADIUS);
+        expect(list(small.data.body.radius)[0]).toBe(Math.fround(SoftBody.CONTACT_RADIUS));
     });
 
     it('massa única para todas; ausente ⇒ fixas', () => {

@@ -13,7 +13,7 @@ fn sph_integrate_main(
     let dt = sph_params.dt;
 
     var vel = particles[i].vel.xyz;
-    let acc = particles[i].force.xyz;
+    let acc = particles[i].force;
     let xsph = particles[i].color.xyz;
 
     vel += dt * acc + xsph;
@@ -28,12 +28,5 @@ fn sph_integrate_main(
     particles[i].vel = vec4f(vel, particles[i].vel.w);
     particles[i].pos = vec4f(pos, particles[i].pos.w);
 
-    // A força acumulada já foi usada. No lugar dela vão, para a colisão ler e devolver a zero, a massa e a restituição
-    // do material do corpo da partícula (spec 045): a colisão já usa todas as ligações que o adaptador mínimo permite.
-    // `force.w`: o coeficiente da pressão da fronteira sólida deste substep, que a colisão lê (P7).
-    let mat = fluid_material_index(particles[i].block);
-    particles[i].force = vec4f(
-        fluid_materials[mat].mass, fluid_materials[mat].restitution, 0.0, particles[i].force.w,
-    );
     particles[i].color = vec4f(0.0, 0.0, 0.0, particles[i].color.w);
 }

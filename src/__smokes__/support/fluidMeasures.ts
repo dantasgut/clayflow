@@ -148,6 +148,16 @@ export function kinetic(p: Particles): number {
     return (0.5 * e) / p.count;
 }
 
+/**
+ * Energia mecânica por massa sob a gravidade `g` (m/s², para baixo em y): ½ Σ |v|² / N + g · ȳ. Num fluido que dissipa
+ * ela só cai; a cinética sozinha não, porque troca com a potencial quando a água balança.
+ */
+export function mechanical(p: Particles, g: number): number {
+    let y = 0;
+    for (let i = 0; i < p.count; i++) y += p.pos[3 * i + 1]!;
+    return kinetic(p) + (g * y) / p.count;
+}
+
 /** Algum valor não finito em posição ou velocidade. */
 export function hasNaN(p: Particles): boolean {
     for (let i = 0; i < 3 * p.count; i++) {
