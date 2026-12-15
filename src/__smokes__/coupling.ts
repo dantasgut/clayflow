@@ -9,7 +9,7 @@
 //   - float-leve: um cubo com um décimo da densidade da água no MPM assenta a 25 pontos dos 10 % (C9).
 //   - sink: o mesmo cubo com o triplo da densidade da água vai ao fundo.
 //   - soft-fem: uma esfera rígida de 2 kg solta sobre um cubo elástico (FEM) pousa em cima dele, afundando-o um pouco —
-//     sem a reação, atravessava o cubo até o chão.
+//     sem a reação, atravessava o cubo até o chão. soft-fem-rapido: a mesma a 5 m/s não atravessa entre os nós (C11).
 //   - soft-xpbd: uma esfera rígida solta sobre um pano (XPBD) preso pelas bordas é segurada pelo pano: assenta apoiada
 //     nele (a partícula mais próxima à distância de contato, ± 1 cm), sem atravessar.
 // E o contato entre partículas de solvers diferentes (`ParticleContactFlow`):
@@ -376,6 +376,115 @@ async function twoFluids(
     check(inside <= count * 0.03, `${name}: ${inside} partículas de um fluido dentro das do outro`);
 }
 
+/**
+ * Uma esfera rígida de 2 kg solta `drop` acima de um cubo elástico (FEM) de 30 cm: devagar, pousa em cima dele,
+ * afundando-o um pouco; a 5 m/s (C11), não atravessa entre os nós.
+ */
+async function softFem(name: string, drop: number): Promise<void> {
+    const { app, close } = await open();
+    ground(app);
+    const cells = 3;
+    const h = 0.1;
+    const side = cells + 1;
+    const position: number[] = [];
+    for (let z = 0; z < side; z++)
+        for (let y = 0; y < side; y++)
+            for (let x = 0; x < side; x++)
+                position.push((x - 1.5) * h, 0.06 + y * h, (z - 1.5) * h);
+    const id = (x: number, y: number, z: number): number => x + side * (y + side * z);
+    const tetrahedra: number[] = [];
+    for (let z = 0; z < cells; z++)
+        for (let y = 0; y < cells; y++)
+            for (let x = 0; x < cells; x++)
+                for (const order of [
+                    [0, 1, 2],
+                    [0, 2, 1],
+                    [1, 0, 2],
+                    [1, 2, 0],
+                    [2, 0, 1],
+                    [2, 1, 0],
+                ]) {
+                    const p = [x, y, z];
+                    tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                    for (const axis of order) {
+                        p[axis]!++;
+                        tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                    }
+                }
+    app.world.insert(
+        new SoftBody({
+            algorithm: 'FEM',
+            position,
+            mass: 0.4,
+            tetrahedra,
+            elastic: { youngModulus: 50_000, poissonRatio: 0.3 },
+        }),
+    );
+    await app.whenReady({ timeoutMs: 180_000 });
+    const stride = FEMSchema.stride / 4;
+    // O topo do cubo embaixo da esfera: os quatro nós centrais da face de cima.
+    const top = async (): Promise<number> => {
+        const f = new Float32Array((await readPool(app, FEMSchema.name)).buffer);
+        let sum = 0;
+        for (const [x, z] of [
+            [1, 1],
+            [2, 1],
+            [1, 2],
+            [2, 2],
+        ] as const)
+            sum += f[id(x, cells, z) * stride + 1]! / 4;
+        return sum;
+    };
+    // O cubo assenta sozinho; a esfera é solta `drop` acima do topo dele.
+    await steps(app, 90);
+    const before = await top();
+    const ball = new RigidBody({
+        shape: 'sphere',
+        radius: 0.1,
+        mass: 2,
+        position: [0, before + 0.05 + 0.1 + drop, 0],
+    });
+    app.world.insert(ball);
+    await app.whenReady({ timeoutMs: 180_000 });
+    if (drop > 0.5) {
+        // A 5 m/s (C11): o centro da esfera nunca desce abaixo do meio do cubo dentro da área dele — ela quica, e pode
+        // rolar para fora, mas não atravessa entre os nós.
+        let lowest = Infinity;
+        for (let k = 0; k < 90; k++) {
+            await steps(app, 1);
+            const r = (await app.resources.read(ball, 'body')) as { pos: number[] };
+            if (Math.abs(r.pos[0]!) < 0.15 && Math.abs(r.pos[2]!) < 0.15)
+                lowest = Math.min(lowest, r.pos[1]!);
+        }
+        log(
+            `${name}: a esfera de 2 kg a ${Math.sqrt(2 * 9.81 * drop).toFixed(1)} m/s com o centro no máximo a ${(lowest * 100).toFixed(1)} cm dentro da área do cubo (o topo dele a ${(before * 100).toFixed(1)} cm)`,
+        );
+        check(
+            lowest > 0.06 + 0.15 + 0.1,
+            `${name}: a esfera atravessou o cubo (centro a ${(lowest * 100).toFixed(1)} cm dentro da área dele)`,
+        );
+        close();
+        return;
+    }
+    await steps(app, 240);
+    const early = await stateOf(app, ball);
+    await steps(app, 60);
+    const { y } = await stateOf(app, ball);
+    const drift = y - early.y;
+    const center = await top();
+    log(
+        `${name}: a esfera de 2 kg com o centro a ${(y * 100).toFixed(1)} cm, movendo-se ${(drift * 100).toFixed(2)} cm em 1 s; o topo do cubo elástico embaixo dela desceu de ${(before * 100).toFixed(2)} para ${(center * 100).toFixed(2)} cm`,
+    );
+    check(y > 0.3, `${name}: a esfera atravessou o cubo (centro a ${(y * 100).toFixed(1)} cm)`);
+    check(y < 0.6, `${name}: a esfera não pousou (centro a ${(y * 100).toFixed(1)} cm)`);
+    check(
+        Math.abs(drift) < 0.02,
+        `${name}: a esfera não assentou (${(drift * 100).toFixed(2)} cm/s)`,
+    );
+    check(center < before - 0.001, '${name}: o cubo não afundou embaixo da esfera');
+    close();
+}
+
 async function main(): Promise<void> {
     for (const kind of ['pbf', 'sph', 'mpm'] as const) {
         if (wants(`float-${kind}`)) await floats(`float-${kind}`, kind, SPACING, 0.25);
@@ -396,93 +505,8 @@ async function main(): Promise<void> {
             `sink: o cubo denso não foi ao fundo (base a ${((y - HALF) * 100).toFixed(1)} cm)`,
         );
     }
-    if (wants('soft-fem')) {
-        const { app, close } = await open();
-        ground(app);
-        const cells = 3;
-        const h = 0.1;
-        const side = cells + 1;
-        const position: number[] = [];
-        for (let z = 0; z < side; z++)
-            for (let y = 0; y < side; y++)
-                for (let x = 0; x < side; x++)
-                    position.push((x - 1.5) * h, 0.06 + y * h, (z - 1.5) * h);
-        const id = (x: number, y: number, z: number): number => x + side * (y + side * z);
-        const tetrahedra: number[] = [];
-        for (let z = 0; z < cells; z++)
-            for (let y = 0; y < cells; y++)
-                for (let x = 0; x < cells; x++)
-                    for (const order of [
-                        [0, 1, 2],
-                        [0, 2, 1],
-                        [1, 0, 2],
-                        [1, 2, 0],
-                        [2, 0, 1],
-                        [2, 1, 0],
-                    ]) {
-                        const p = [x, y, z];
-                        tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
-                        for (const axis of order) {
-                            p[axis]!++;
-                            tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
-                        }
-                    }
-        app.world.insert(
-            new SoftBody({
-                algorithm: 'FEM',
-                position,
-                mass: 0.4,
-                tetrahedra,
-                elastic: { youngModulus: 50_000, poissonRatio: 0.3 },
-            }),
-        );
-        await app.whenReady({ timeoutMs: 180_000 });
-        const stride = FEMSchema.stride / 4;
-        // O topo do cubo embaixo da esfera: os quatro nós centrais da face de cima.
-        const top = async (): Promise<number> => {
-            const f = new Float32Array((await readPool(app, FEMSchema.name)).buffer);
-            let sum = 0;
-            for (const [x, z] of [
-                [1, 1],
-                [2, 1],
-                [1, 2],
-                [2, 2],
-            ] as const)
-                sum += f[id(x, cells, z) * stride + 1]! / 4;
-            return sum;
-        };
-        // O cubo assenta sozinho; a esfera é solta 10 cm acima do topo dele.
-        await steps(app, 90);
-        const before = await top();
-        const ball = new RigidBody({
-            shape: 'sphere',
-            radius: 0.1,
-            mass: 2,
-            position: [0, before + 0.05 + 0.1 + 0.1, 0],
-        });
-        app.world.insert(ball);
-        await app.whenReady({ timeoutMs: 180_000 });
-        await steps(app, 240);
-        const early = await stateOf(app, ball);
-        await steps(app, 60);
-        const { y } = await stateOf(app, ball);
-        const drift = y - early.y;
-        const center = await top();
-        log(
-            `soft-fem: a esfera de 2 kg com o centro a ${(y * 100).toFixed(1)} cm, movendo-se ${(drift * 100).toFixed(2)} cm em 1 s; o topo do cubo elástico embaixo dela desceu de ${(before * 100).toFixed(2)} para ${(center * 100).toFixed(2)} cm`,
-        );
-        check(
-            y > 0.3,
-            `soft-fem: a esfera atravessou o cubo (centro a ${(y * 100).toFixed(1)} cm)`,
-        );
-        check(y < 0.6, `soft-fem: a esfera não pousou (centro a ${(y * 100).toFixed(1)} cm)`);
-        check(
-            Math.abs(drift) < 0.02,
-            `soft-fem: a esfera não assentou (${(drift * 100).toFixed(2)} cm/s)`,
-        );
-        check(center < before - 0.001, 'soft-fem: o cubo não afundou embaixo da esfera');
-        close();
-    }
+    if (wants('soft-fem')) await softFem('soft-fem', 0.1);
+    if (wants('soft-fem-rapido')) await softFem('soft-fem-rapido', 1.27);
     if (wants('soft-xpbd')) {
         const { app, close } = await open();
         ground(app);
@@ -785,19 +809,21 @@ async function main(): Promise<void> {
         close();
     }
     if (wants('soft-float')) {
-        // Um cubo elástico (FEM) com menos da metade da densidade da água, pousado no tanque de PBF: boia.
+        // Um cubo elástico (FEM) com menos da metade da densidade da água, pousado no tanque de PBF: boia. A água tem 60 cm,
+        // o dobro da dos outros casos: inclinado, com uma quina embaixo, o cubo de 30 cm desce 25 cm nela.
         const { app, close } = await open();
+        const water = 2 * FLUID;
         tank(app);
         app.world.insert(
             new FluidBody({
                 algorithm: 'PBF',
-                position: block(FLUID, SPACING, [-0.35, 0.05, -0.35], 7).flat(),
+                position: block(water, SPACING, [-0.35, 0.05, -0.35], 7).flat(),
             }),
         );
         await app.whenReady({ timeoutMs: 180_000 });
         await steps(app, 180);
         const settled = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
-        const surface = levelOf(settled, PBFSchema.stride / 4, FLUID) + SPACING / 2;
+        const surface = levelOf(settled, PBFSchema.stride / 4, water) + SPACING / 2;
         const cube = jellyOf(3, 0.1, surface + 0.1);
         app.world.insert(
             new SoftBody({
@@ -815,7 +841,7 @@ async function main(): Promise<void> {
         const nodes = new Float32Array((await readPool(app, FEMSchema.name)).buffer);
         const low = lowestOf(nodes);
         const fluid = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
-        const level = levelOf(fluid, PBFSchema.stride / 4, FLUID) + SPACING / 2;
+        const level = levelOf(fluid, PBFSchema.stride / 4, water) + SPACING / 2;
         const top = low.top;
         // A fração dos nós acima da superfície do fluido: não depende da pose (o cubo leve boia de face ou inclinado,
         // com uma aresta embaixo, conforme o respingo); afundado, é zero.
@@ -825,8 +851,64 @@ async function main(): Promise<void> {
         let above = 0;
         for (let k = 0; k < count; k++) if (nodes[k * stride + 1]! > level) above++;
         const out = above / count;
+        // A folga entre o fluido e a superfície do cubo (C11): o cubo pelos eixos dos nós (4 × 4 × 4, a do canto 0 na
+        // origem local), cada partícula de fluido pela distância com sinal à caixa dele, menos o raio dela; a média das
+        // dez mais próximas. Com as esferas dos nós fechando o volume, a folga era de ~5 cm.
+        const node = (x: number, y: number, z: number): [number, number, number] => {
+            const o = (x + 4 * (y + 4 * z)) * stride;
+            return [nodes[o]!, nodes[o + 1]!, nodes[o + 2]!];
+        };
+        const origin = node(0, 0, 0);
+        const axes = [node(3, 0, 0), node(0, 3, 0), node(0, 0, 3)].map((p) =>
+            p.map((v, k) => v - origin[k]!),
+        );
+        const sizes = axes.map((a) => Math.hypot(...a));
+        const units = axes.map((a, k) => a.map((v) => v / sizes[k]!));
+        const ps = PBFSchema.stride / 4;
+        const gaps: number[] = [];
+        for (let i = 0; i < water; i++) {
+            const rel = [0, 1, 2].map((k) => fluid[i * ps + k]! - origin[k]!);
+            // A distância com sinal à caixa [0, tamanho] em cada eixo.
+            const q = units.map((u, k) => {
+                const t = rel[0]! * u[0]! + rel[1]! * u[1]! + rel[2]! * u[2]!;
+                return Math.max(-t, t - sizes[k]!);
+            });
+            const outside = Math.hypot(...q.map((v) => Math.max(v, 0)));
+            const d = outside > 0 ? outside : Math.max(...q);
+            gaps.push(d - SPACING / 2);
+        }
+        gaps.sort((a, b) => a - b);
+        const gap = gaps.slice(0, 10).reduce((a, b) => a + b, 0) / 10;
+        // A fração submersa do volume (C34): 4 × 4 × 4 pontos em cada uma das 27 células, interpolados dos 8 nós dela
+        // (vale de face, de aresta ou de quina para baixo). Pela razão de densidades (9,6 kg em 0,027 m³ contra a água):
+        // 35,6 %.
+        let below = 0;
+        let samples = 0;
+        for (let cz = 0; cz < 3; cz++)
+            for (let cy = 0; cy < 3; cy++)
+                for (let cx = 0; cx < 3; cx++)
+                    for (let k = 0; k < 64; k++) {
+                        const [u, v, w] = [
+                            (k % 4) + 0.5,
+                            (Math.floor(k / 4) % 4) + 0.5,
+                            Math.floor(k / 16) + 0.5,
+                        ].map((t) => t / 4);
+                        let y = 0;
+                        for (let c = 0; c < 8; c++) {
+                            const [dx, dy, dz] = [c & 1, (c >> 1) & 1, (c >> 2) & 1];
+                            const weight =
+                                (dx === 1 ? u! : 1 - u!)
+                                * (dy === 1 ? v! : 1 - v!)
+                                * (dz === 1 ? w! : 1 - w!);
+                            y += weight * node(cx + dx, cy + dy, cz + dz)[1];
+                        }
+                        samples++;
+                        if (y < level) below++;
+                    }
+        const submerged = below / samples;
+        const expected = (count * 0.15) / (0.3 ** 3 * 1000);
         log(
-            `soft-float: o cubo elástico com a base a ${(low.bottom * 100).toFixed(1)} cm e o topo a ${(top * 100).toFixed(1)} cm, ${(out * 100).toFixed(0)} % dos nós acima do fluido, movendo-se ${((low.bottom - first.bottom) * 100).toFixed(2)} cm em 1 s; o fluido a ${(level * 100).toFixed(1)} cm`,
+            `soft-float: o cubo elástico com a base a ${(low.bottom * 100).toFixed(1)} cm e o topo a ${(top * 100).toFixed(1)} cm, ${(out * 100).toFixed(0)} % dos nós acima do fluido, movendo-se ${((low.bottom - first.bottom) * 100).toFixed(2)} cm em 1 s; o fluido a ${(level * 100).toFixed(1)} cm; ${(submerged * 100).toFixed(1)} % do volume submerso (${(expected * 100).toFixed(1)} % pela razão de densidades); a folga entre o fluido e a superfície do cubo, ${(gap * 100).toFixed(1)} cm`,
         );
         check(
             out > 0.1,
@@ -839,6 +921,17 @@ async function main(): Promise<void> {
         check(
             low.bottom < level,
             `soft-float: o cubo elástico não tocou o fluido (base a ${(low.bottom * 100).toFixed(1)} cm)`,
+        );
+        // A pressão do fluido nas faces (C34): a fração submersa a 15 pontos da razão de densidades — a camada da superfície
+        // livre, da espessura do núcleo (2,5 cm de profundidade, uns 10 pontos neste cubo; como na C8).
+        check(
+            Math.abs(submerged - expected) < 0.15,
+            `soft-float: ${(submerged * 100).toFixed(0)} % do volume submerso (${(expected * 100).toFixed(0)} ± 15)`,
+        );
+        // A película das faces (meio centímetro) e a folga do contato: o fluido encosta na superfície do corpo (C11).
+        check(
+            Math.abs(gap) < 0.015,
+            `soft-float: o fluido a ${(gap * 100).toFixed(1)} cm da superfície do cubo (as faces o seguram a ${(SoftBody.SURFACE_SKIN * 100).toFixed(1)} cm)`,
         );
         check(
             Math.abs(low.bottom - first.bottom) < 0.02,

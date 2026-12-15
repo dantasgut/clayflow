@@ -2,10 +2,11 @@
 // (`particle_contact.wgsl`). O pool é lido e escrito pelo registro gerado do esquema dele, pelos acessores do módulo do
 // pool (`ParticleContactFlow`): `contact_pool_position(i)`, `contact_pool_velocity(i)`, `contact_pool_inv_mass(i)` (o
 // que o corpo mole guarda, ou o do material do corpo da partícula), `contact_pool_radius(i)` (o da partícula, ou o do
-// pool), `contact_pool_pressure(i)` (o termo de pressão p V² do fluido; −1 no sólido), `contact_pool_move(i, dx)` e
+// pool), `contact_pool_pressure(i)` (o termo de pressão p V² do fluido; −1 no sólido), `contact_pool_volume(i)` (o
+// volume da partícula de fluido), `contact_pool_move(i, dx)` e
 // `contact_pool_push(i, dv)`.
 // Requer: os acessores do pool; pool_live; time; `contact_kind`, `contact_round`, `contact_live`, `contact_proxies`,
-// `contact_state`, `contact_deltas`, `contact_pressure`.
+// `contact_state`, `contact_deltas`, `contact_pressure`, `contact_face_delta`.
 
 // As partículas retiradas do fluido ficam abaixo disto (`FLUID_RETIRED_Y`): fora do contato.
 const CONTACT_POOL_RETIRED_Y: f32 = -1.0e6;
@@ -26,7 +27,7 @@ fn particle_contact_gather_main(@builtin(global_invocation_id) gid3: vec3u, @bui
     }
     contact_proxies[o] = vec4f(p, contact_pool_radius(i));
     contact_state[o] = vec4f(contact_pool_velocity(i), contact_pool_inv_mass(i));
-    contact_pressure[o] = vec4f(contact_pool_pressure(i), 0.0, 0.0, 0.0);
+    contact_pressure[o] = vec4f(contact_pool_pressure(i), contact_pool_volume(i), 0.0, 0.0);
 }
 
 // Devolver: a correção da partícula `i` do pool — a posição sai da sobreposição e a velocidade perde a aproximação. No
@@ -39,9 +40,35 @@ fn particle_contact_scatter_main(@builtin(global_invocation_id) gid3: vec3u, @bu
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= contact_kind.count) { return; }
     let o = contact_kind.base + i;
-    let delta = contact_deltas[2u * o];
+    var delta = contact_deltas[2u * o];
+    var dv = contact_deltas[2u * o + 1u].xyz;
+    // A parte da partícula nas faces (C11): a média das sobreposições somadas por átomos, junto com a dos pares dela; e o
+    // impulso da pressão do fluido nas faces (C34), somado.
+    let f = CONTACT_FACE_WORDS * o;
+    let faces = atomicExchange(&contact_face_delta[f + 3u], 0);
+    if (faces > 0) {
+        let share = 1.0 / (CONTACT_FACE_FIXED * f32(faces));
+        delta = vec4f(delta.xyz + share * vec3f(
+            f32(atomicExchange(&contact_face_delta[f], 0)),
+            f32(atomicExchange(&contact_face_delta[f + 1u], 0)),
+            f32(atomicExchange(&contact_face_delta[f + 2u], 0)),
+        ), 1.0);
+        dv += share * vec3f(
+            f32(atomicExchange(&contact_face_delta[f + 4u], 0)),
+            f32(atomicExchange(&contact_face_delta[f + 5u], 0)),
+            f32(atomicExchange(&contact_face_delta[f + 6u], 0)),
+        );
+    }
+    let force = vec3f(
+        f32(atomicExchange(&contact_face_delta[f + 8u], 0)),
+        f32(atomicExchange(&contact_face_delta[f + 9u], 0)),
+        f32(atomicExchange(&contact_face_delta[f + 10u], 0)),
+    ) / CONTACT_FACE_FIXED;
+    if (any(force != vec3f(0.0))) {
+        dv += force;
+        delta.w = 1.0;
+    }
     if (delta.w == 0.0) { return; }
-    let dv = contact_deltas[2u * o + 1u].xyz;
     // Nos solvers por partícula a saída da sobreposição muda só a posição; a velocidade perde a aproximação (`dv`). Se a
     // correção de posição também virasse velocidade, a partícula leve (o nó do pano) empurrada para fora de um fluido
     // pesado sairia lançada a cada quadro, e o pano pularia sob a carga (spec 045, T051).

@@ -18,25 +18,18 @@
 // A grade é a grade de pontos do motor (`SpatialHashGrid`, por espalhamento, com a ordem por índice dentro do balde —
 // spec 046, R5): `contact_cell_start[balde]` e `contact_cell_count[balde]` dão a faixa do balde em
 // `contact_cell_items`. Os pares de cada partícula são somados sempre na mesma ordem: o resultado é determinístico.
-// Requer: structs ParticleContactRanges, ParticleContactRound; spatial_hash; sph_kernels; time.
+// As faces dos corpos moles ficam com o passe delas (C11; `particle_contact_faces.wgsl`).
+// Requer: structs ParticleContactRanges, ParticleContactRound; spatial_hash; sph_kernels; time; `contact_kind_of`
+// (`particle_contact_kinds.wgsl`).
 
 // Partículas percorridas por balde, no máximo (um balde tem as de várias células; acima disso o contato é ignorado).
 const CONTACT_BUCKET_WALK: u32 = 256u;
-// Pools que entram no contato, no máximo (os inícios de cada um em `contact_ranges`).
-const CONTACT_KINDS: u32 = 8u;
+
 
 fn contact_linear(gid3: vec3u, nwg: vec3u) -> u32 {
     return gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
 }
 
-// O pool da partícula `i` da lista comum: quantos inícios de pool ficam antes dela.
-fn contact_kind_of(i: u32) -> u32 {
-    var kind = 0u;
-    for (var k = 1u; k < CONTACT_KINDS; k++) {
-        if (i >= contact_ranges.base[k / 4u][k % 4u]) { kind = k; }
-    }
-    return kind;
-}
 
 // Resolver: a correção de posição e de velocidade da partícula `i` contra as vizinhas de outros pools (a média dos
 // pares, como no solver de restrições por posição).

@@ -10,7 +10,10 @@ import {
 import { poolLive, spatialHash } from '../../gpu/compute/shaders';
 import { timeResource } from '../../scene/resources';
 import { fluidMaterial } from '../material/shaders';
-import { sphKernels } from '../../gpu/shaders/math';
+import { sphKernels, triangleClosest } from '../../gpu/shaders/math';
+import { sharedConstant } from '../../../scene/shaders/SharedConstant';
+import particleContactFacesSource from '../../gpu/wgsl/kernels/particle_contact_faces.wgsl?raw';
+import particleContactKindsSource from '../../gpu/wgsl/math/particle_contact_kinds.wgsl?raw';
 import { TAIT_GAMMA } from '../ParticlePhysics';
 import particleContactSource from '../../gpu/wgsl/kernels/particle_contact.wgsl?raw';
 import particleContactPoolSource from '../../gpu/wgsl/kernels/particle_contact_pool.wgsl?raw';
@@ -69,6 +72,30 @@ export const ParticleContactRoundSchema = new StructSchema(
     },
     { addressSpace: 'uniform' },
 );
+
+/**
+ * As faces de um pool de corpos moles no contato (C11): quantas, onde começam os nós delas na lista comum (o início do
+ * pool das partículas do solver) e a ordem desse pool entre os presentes.
+ */
+export const ParticleContactFacesSchema = new StructSchema(
+    'ParticleContactFaces',
+    {
+        count: FieldType.u32,
+        nodes: FieldType.u32,
+        kind: FieldType.u32,
+        _pad: FieldType.u32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/** A escala do ponto fixo das partes dos nós nas faces (m e m/s): 2⁻²⁰ de passo, até ±2 000 por soma (C11). */
+const CONTACT_FACE_FIXED = sharedConstant('CONTACT_FACE_FIXED', 1048576, 'f32');
+
+/**
+ * As palavras de cada item da lista em `contact_face_delta`: Δx da sobreposição e quantos pares, Δv dela, e o impulso
+ * da pressão do fluido nas faces (C34; somado, não entra na média).
+ */
+const CONTACT_FACE_WORDS = sharedConstant('CONTACT_FACE_WORDS', 12, 'u32');
 
 /** Um `vec4f` da lista comum (o centro e o raio; a velocidade e o inverso da massa; as correções). */
 export const ParticleContactVec4Schema = new StructSchema('ParticleContactVec4', {
@@ -130,6 +157,16 @@ export const particleContactResources = Object.freeze({
      * fluidos de solvers diferentes (C10).
      */
     pressure: priv('contact_pressure', 'read_write', vec4s),
+    /** As partes nas faces (C11, C34): `CONTACT_FACE_WORDS` inteiros por item da lista, em ponto fixo. */
+    faceDelta: priv('contact_face_delta', 'read_write', { wgsl: 'atomic<i32>', array: true }),
+    /** Quantas faces o pool tem e onde os nós delas ficam na lista comum. */
+    faces: wgslResource({
+        name: 'contact_faces',
+        binding: { uniform: true },
+        type: { schema: ParticleContactFacesSchema },
+        frequency: 'stage',
+        provider: 'private',
+    }),
     /** A grade sobre a lista comum (`SpatialHashGrid`): o início de cada balde nos itens. */
     cellStart: priv('contact_cell_start', 'read', words),
     /** As partículas de cada balde. */
@@ -138,6 +175,14 @@ export const particleContactResources = Object.freeze({
     cellItems: priv('contact_cell_items', 'read', words),
 });
 const R = particleContactResources;
+
+/** O pool de uma partícula da lista comum (os inícios em `contact_ranges`). */
+const contactKinds = wgslModule({
+    name: 'particle_contact_kinds',
+    source: particleContactKindsSource,
+    requires: [R.ranges],
+    structs: [ParticleContactRangesSchema],
+});
 
 /** O contato entre partículas de solvers diferentes (P7): resolver, sobre a lista comum. */
 export const particleContact = wgslModule({
@@ -148,6 +193,7 @@ export const particleContact = wgslModule({
         sphKernels,
         timeResource,
         WORKGROUP_SIZE.module,
+        contactKinds,
         R.ranges,
         R.round,
         R.proxies,
@@ -179,7 +225,7 @@ export interface ParticleContactPool {
 }
 
 /** De onde vem a pressão de um pool no contato entre solvers (`ParticleContactPool.pressure`). */
-export type ParticleContactPressure = 'none' | 'sph' | 'pbf' | 'mpm';
+type ParticleContactPressure = 'none' | 'sph' | 'pbf' | 'mpm';
 
 /**
  * O corpo do acessor `contact_pool_pressure(i)`: o termo de pressão da partícula, p/δ² = p V² (a densidade de número
@@ -206,6 +252,25 @@ function pressureTerm(kind: ParticleContactPressure): string {
     return max(row.stiffness * ${TAIT_GAMMA.toFixed(1)} * (1.0 - j), 0.0) * v * v;`;
         case 'none':
             return 'return -1.0;';
+    }
+}
+
+/** O corpo do acessor `contact_pool_volume(i)`: o volume da partícula de fluido (m³; zero no sólido). */
+function volumeTerm(kind: ParticleContactPressure): string {
+    const row = 'let row = fluid_materials[fluid_material_index(contact_pool[i].block)];';
+    switch (kind) {
+        case 'sph':
+            return `${row}
+    return row.mass / max(contact_pool[i].pos.w, 1e-6);`;
+        case 'pbf':
+            return `${row}
+    return row.mass / row.rest_density;`;
+        case 'mpm':
+            return `${row}
+    let q = contact_pool[i];
+    return row.mass / row.rest_density * max(determinant(mat3x3f(q.F_col0.xyz, q.F_col1.xyz, q.F_col2.xyz)), 1e-3);`;
+        case 'none':
+            return 'return 0.0;';
     }
 }
 
@@ -241,6 +306,9 @@ fn contact_pool_radius(i: u32) -> f32 { return ${radius}; }
 fn contact_pool_pressure(i: u32) -> f32 {
     ${pressureTerm(pressure)}
 }
+fn contact_pool_volume(i: u32) -> f32 {
+    ${volumeTerm(pressure)}
+}
 fn contact_pool_move(i: u32, dx: vec3f) { contact_pool[i].pos += vec4f(dx, 0.0); }
 fn contact_pool_push(i: u32, dv: vec3f) { contact_pool[i].vel += vec4f(dv, 0.0); }
 ${particleContactPoolSource}`,
@@ -256,12 +324,62 @@ ${particleContactPoolSource}`,
                 R.state,
                 R.deltas,
                 R.pressure,
+                R.faceDelta,
+                CONTACT_FACE_FIXED.module,
+                CONTACT_FACE_WORDS.module,
                 ...(pool.soft ? [] : [fluidMaterial]),
             ],
             structs: [pool.schema, ParticleContactKindSchema, ParticleContactRoundSchema],
         });
         m = { shader, pool: particles };
         pools.set(key, m);
+    }
+    return m;
+}
+
+const faceModules = new Map<string, ParticleContactPoolShader>();
+
+/**
+ * O passe das faces de um pool de corpos moles no contato (C11; `particle_contact_faces.wgsl`) e o recurso do pool das
+ * faces nele (ligado pelo estágio), um por esquema de face.
+ */
+export function particleContactFacesFor(schema: StructSchema): ParticleContactPoolShader {
+    let m = faceModules.get(schema.name);
+    if (m === undefined) {
+        const faces = priv('contact_face_pool', 'read', { schema, array: true });
+        const shader = wgslModule({
+            name: `particle_contact_faces_${schema.name}`,
+            source: particleContactFacesSource,
+            requires: [
+                spatialHash,
+                triangleClosest,
+                timeResource,
+                WORKGROUP_SIZE.module,
+                CONTACT_FACE_FIXED.module,
+                CONTACT_FACE_WORDS.module,
+                sphKernels,
+                contactKinds,
+                faces,
+                R.faces,
+                R.ranges,
+                R.round,
+                R.proxies,
+                R.state,
+                R.pressure,
+                R.cellStart,
+                R.cellCount,
+                R.cellItems,
+                R.faceDelta,
+            ],
+            structs: [
+                schema,
+                ParticleContactFacesSchema,
+                ParticleContactRangesSchema,
+                ParticleContactRoundSchema,
+            ],
+        });
+        m = { shader, pool: faces };
+        faceModules.set(schema.name, m);
     }
     return m;
 }

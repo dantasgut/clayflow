@@ -38,25 +38,16 @@ describe('SoftBody — contêiner de partículas', () => {
         ]);
     });
 
-    it('FEM com tetraedros: o raio de contato de cada nó é metade da maior aresta dos elementos dele', () => {
-        // Um tetraedro de catetos 0,2: a maior aresta é a hipotenusa, 0,2·√2.
+    it('com triângulos (a casca dos tetraedros), o nó tem só a película: a superfície é dos triângulos (C11)', () => {
         const b = new SoftBody({
             algorithm: 'FEM',
             position: [0, 0, 0, 0.2, 0, 0, 0, 0.2, 0, 0, 0, 0.2],
             mass: 1,
             tetrahedra: [0, 1, 2, 3],
         });
-        const radius = list(b.data.body.radius);
-        for (let i = 0; i < 4; i++)
-            expect(radius[i]).toBeCloseTo(SoftBody.SOLID_CONTACT_FRACTION * 0.2 * Math.SQRT2, 7);
-        // Elementos pequenos: nunca menos que o raio padrão.
-        const small = new SoftBody({
-            algorithm: 'FEM',
-            position: [0, 0, 0, 0.02, 0, 0, 0, 0.02, 0, 0, 0, 0.02],
-            mass: 1,
-            tetrahedra: [0, 1, 2, 3],
-        });
-        expect(list(small.data.body.radius)[0]).toBe(Math.fround(SoftBody.CONTACT_RADIUS));
+        expect(b.faceCount).toBe(4);
+        for (const r of list(b.data.body.radius))
+            expect(r).toBe(Math.fround(SoftBody.SURFACE_SKIN));
     });
 
     it('massa única para todas; ausente ⇒ fixas', () => {
@@ -128,6 +119,20 @@ describe('SoftBody — contêiner de partículas', () => {
 });
 
 describe('FluidBody — contêiner de partículas', () => {
+    it('a posição longe da origem fica em 64 bits até o empacotamento (spec 044), com reserva ou sem', () => {
+        // A 10⁶ m, em f32 a posição perderia ~6 cm antes de virar bloco e parte local.
+        const x = 977 * 1024 + 0.123456;
+        for (const capacity of [undefined, 3]) {
+            const b = new FluidBody({
+                algorithm: 'PBF',
+                position: [x, 0.5, -x],
+                ...(capacity === undefined ? {} : { capacity }),
+            });
+            expect(b.data.body.pos![0]).toBe(x);
+            expect(b.data.body.pos![2]).toBe(-x);
+        }
+    });
+
     it('SPH/PBF/MPM selecionam o schema; pos.w/vel.w em 0', () => {
         for (const [algorithm, name] of [
             ['SPH', 'SPHSchema'],

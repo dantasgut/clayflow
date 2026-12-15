@@ -242,10 +242,17 @@ function softSolverOf(o: SoftBodyDomainOptions): SoftBodyAlgorithm {
 export class SoftBody extends ParticleBody<SoftBodyData> {
     /**
      * O raio de contato das partículas e dos nós de um corpo mole (m), contra os colliders; contra as partículas de
-     * outros solvers, o do corpo de arestas (um pano, uma corda). O corpo de tetraedros tem o raio de cada nó pelo
-     * tamanho dos elementos em volta dele (`SOLID_CONTACT_FRACTION`), para que as esferas dos nós fechem o volume.
+     * outros solvers, o do corpo só de arestas (uma corda, um pano sem triângulos). O corpo com triângulos (a superfície
+     * dada, ou a casca dos tetraedros) fecha a superfície por eles, e os nós dele têm só a película (`SURFACE_SKIN`).
      */
     static readonly CONTACT_RADIUS = 0.05;
+
+    /**
+     * A película dos triângulos de um corpo mole contra as partículas de outros solvers (m; C11): a partícula sai do
+     * triângulo a esta distância mais o raio dela, e o nó do corpo com triângulos tem este raio. Com as esferas dos nós
+     * fechando o volume (meia aresta), o fluido ficava até 5 cm afastado do corpo.
+     */
+    static readonly SURFACE_SKIN = 0.005;
 
     /**
      * A maior velocidade padrão de uma partícula de corpo mole (m/s; spec 045, T038): acima dela o solver por posição a
@@ -266,12 +273,6 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         const base = record[0]!;
         return Array.from(record, (r) => r - base);
     }
-    /**
-     * A fração da maior aresta dos tetraedros de um nó que é o raio de contato dele contra as partículas de outros
-     * solvers (P7): com 0,4, as esferas dos nós de uma malha regular cobrem o interior e as faces dos elementos — o
-     * fluido não entra no corpo.
-     */
-    static readonly SOLID_CONTACT_FRACTION = 0.5;
     /** Número de arestas (restrições de distância internas). */
     readonly edgeCount: number;
     /** Superfície desenhada como malha, se declarada (parte do corpo). */
@@ -342,7 +343,11 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         if (typeof mass !== 'number') requireLength('SoftBody', 'mass', mass, count, 1);
         const massOf = (i: number): number => (typeof mass === 'number' ? mass : (mass[i] ?? 0));
         // O raio de contato de cada partícula contra as de outros solvers (P7): só os corpos por posição o guardam.
-        const contactRadius = contactRadii(options.position, count, options.tetrahedra);
+        // Com triângulos (os dados, ou a casca dos tetraedros), a superfície é deles e o nó tem a película (C11).
+        const faced =
+            (options.algorithm === 'XPBD' || options.algorithm === 'FEM')
+            && (options.surface?.triangles !== undefined || options.tetrahedra !== undefined);
+        const contactRadius = faced ? SoftBody.SURFACE_SKIN : SoftBody.CONTACT_RADIUS;
         for (let i = 0; i < count; i++) {
             if (massOf(i) < 0)
                 throw new RangeError(
@@ -368,7 +373,7 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                       }),
                       pred: vec4Of(options.position, count, () => 0),
                       // O raio de contato de cada partícula contra as de outros solvers (P7).
-                      radius: Float32Array.from({ length: count }, (_, i) => contactRadius(i)),
+                      radius: new Float32Array(count).fill(contactRadius),
                   };
         if (
             options.tetrahedra !== undefined
@@ -1190,40 +1195,6 @@ function volumeFields(
         break_strain: new Float32Array(n).fill(breakStrainOf(material)),
         ...restPairs,
     };
-}
-
-/**
- * O raio de contato de cada partícula contra as de outros solvers (P7): no corpo de tetraedros, a fração
- * `SoftBody.SOLID_CONTACT_FRACTION` da maior aresta dos elementos do nó (nunca menos que `SoftBody.CONTACT_RADIUS`); nos
- * demais, `SoftBody.CONTACT_RADIUS`.
- */
-function contactRadii(
-    position: ArrayLike<number>,
-    count: number,
-    tetrahedra: ArrayLike<number> | undefined,
-): (i: number) => number {
-    if (tetrahedra === undefined) return () => SoftBody.CONTACT_RADIUS;
-    const longest = new Float64Array(count);
-    for (let k = 0; k + 3 < tetrahedra.length; k += 4) {
-        for (let a = 0; a < 4; a++) {
-            for (let b = a + 1; b < 4; b++) {
-                const i = tetrahedra[k + a]!;
-                const j = tetrahedra[k + b]!;
-                if (!(i < count && j < count)) continue;
-                const edge = Math.hypot(
-                    position[i * 3]! - position[j * 3]!,
-                    position[i * 3 + 1]! - position[j * 3 + 1]!,
-                    position[i * 3 + 2]! - position[j * 3 + 2]!,
-                );
-                // A maior aresta do elemento vale para os quatro nós dele.
-                for (let c = 0; c < 4; c++) {
-                    const node = tetrahedra[k + c]!;
-                    if (node < count) longest[node] = Math.max(longest[node]!, edge);
-                }
-            }
-        }
-    }
-    return (i) => Math.max(SoftBody.CONTACT_RADIUS, SoftBody.SOLID_CONTACT_FRACTION * longest[i]!);
 }
 
 /** A maior velocidade declarada no registro (0: sem limite). */

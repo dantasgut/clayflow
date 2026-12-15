@@ -176,10 +176,12 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
             requireLength('FluidBody', 'velocity', options.velocity, count, 3);
         // pos.w / vel.w são do algoritmo (densidade, pressão, lambda): zero para o solver inicializar.
         // A reserva (spec 047, T027): estacionada, parada.
-        const pos = new Float32Array(4 * capacity);
+        // Em 64 bits, como `vec4Of` (spec 044): o empacotamento divide a posição em bloco e parte local; em f32 antes
+        // disso, a posição a 10⁶ m perdia ~6 cm (o caso `longe` do smoke `bodyTypes`).
+        const pos = new Float64Array(4 * capacity);
         pos.set(vec4Of(options.position, count));
         for (let i = count; i < capacity; i++) pos[4 * i + 1] = RESERVE_Y;
-        const vel = new Float32Array(4 * capacity);
+        const vel = new Float64Array(4 * capacity);
         vel.set(vec4Of(options.velocity, count));
         const body: ParticleFields = { pos, vel };
         if (options.algorithm === 'MPM') {

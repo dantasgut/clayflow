@@ -19,7 +19,7 @@ import {
     particleContactPoolFor,
 } from '../coupling/shaders';
 import { ParticleContactFlow } from '../coupling/ParticleContactFlow';
-import kernel from '../../gpu/wgsl/kernels/particle_contact.wgsl?raw';
+import kernel from '../../gpu/wgsl/math/particle_contact_kinds.wgsl?raw';
 import { renderScene } from '../../../presentation/flows/__tests__/helpers/renderHarness';
 
 describe('o contato entre partículas de solvers diferentes (P7)', () => {

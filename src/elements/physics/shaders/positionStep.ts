@@ -7,7 +7,7 @@ import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { poolLive, spatialHash } from '../../gpu/compute/shaders';
-import { contactReaction, positionBlock } from '../../gpu/shaders/math';
+import { contactReaction, positionBlock, triangleClosest } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import positionCollideSource from '../../gpu/wgsl/kernels/position_collide.wgsl?raw';
 import positionPredictSource from '../../gpu/wgsl/kernels/position_predict.wgsl?raw';
@@ -248,6 +248,7 @@ export const softSelfContact = wgslModule({
         poolLive,
         spatialHash,
         bodyMaterial,
+        triangleClosest,
         WORKGROUP_SIZE.module,
         R.params,
         R.particles,

@@ -25,6 +25,7 @@ import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { FluidMaterialRowSchema } from '../material/schemas';
 import { fluidMaterialRows } from '../material/shaders';
 import { SoftBody } from '../bodies/SoftBody';
+import { FEMFaceSchema, XPBDFaceSchema } from '../bodies/schemas/SoftFaceSchema';
 import {
     FEMSchema,
     MPMFluidSchema,
@@ -42,6 +43,8 @@ import {
     ParticleContactVec4Schema,
     particleContact,
     particleContactPoolFor,
+    particleContactFacesFor,
+    ParticleContactFacesSchema,
     particleContactResources as R,
 } from './shaders';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
@@ -84,6 +87,19 @@ const KINDS = [
 ] as const;
 
 /**
+ * As faces dos corpos moles no contato (C11): o pool dos triângulos de cada solver de posição e o pool das partículas
+ * deles. A partícula de outro pool sai do triângulo, não só das esferas dos nós.
+ */
+const FACE_KINDS = [
+    { id: 'xpbdFaces', schema: XPBDFaceSchema, nodes: 'xpbd' },
+    { id: 'femFaces', schema: FEMFaceSchema, nodes: 'fem' },
+] as const;
+
+type FaceKindId = (typeof FACE_KINDS)[number]['id'];
+
+const faceParams = (id: FaceKindId): string => `contact_faces:${id}`;
+
+/**
  * Rodadas do contato por quadro (juntar, pôr na grade, resolver, devolver) quando ele roda depois dos solvers, fora do
  * grupo de subpassos: uma só deixa o contato mole. No grupo (spec 045, T051b) é uma rodada por rodada dos solvers.
  */
@@ -96,7 +112,7 @@ type KindId = (typeof KINDS)[number]['id'];
 
 /** Slots do estágio do contato entre solvers. */
 /** Cada pool de partículas, depois do solver dele (presente ou não). */
-type PoolSlots = Readonly<Record<KindId, PoolSlot<true>>>;
+type PoolSlots = Readonly<Record<KindId | FaceKindId, PoolSlot<true>>>;
 
 export type ParticleContactSlots = SlotMap
     & PoolSlots & {
@@ -169,7 +185,9 @@ export class ParticleContactFlow
     /** Passos de física no quadro (0: os solvers não rodaram). */
     private steps = 0;
     /** As partículas de cada pool na última vez em que a lista foi refeita. */
-    private seen: Partial<Record<KindId, number | undefined>> = {};
+    private seen: Partial<Record<KindId | FaceKindId, number | undefined>> = {};
+    /** As faces no contato deste quadro: o kernel do passe delas e quantas. */
+    private faceKinds: { readonly gather: string; readonly count: number }[] = [];
 
     constructor(ctx: FlowContext) {
         super();
@@ -206,7 +224,19 @@ export class ParticleContactFlow
                 }),
             ]),
         ) as Record<KindId, PoolSlot<true>>;
-        this.slots = { ...pools, time: slot.singleton(Time.schema), work: slot.work(() => work) };
+        // Os triângulos dos corpos moles (C11): lidos, escritos só na inserção.
+        const facePools = Object.fromEntries(
+            FACE_KINDS.map((k) => [
+                k.id,
+                slot.pool(k.schema.name, { optional: true, access: 'read' }),
+            ]),
+        ) as Record<FaceKindId, PoolSlot<true>>;
+        this.slots = {
+            ...pools,
+            ...facePools,
+            time: slot.singleton(Time.schema),
+            work: slot.work(() => work),
+        };
         const mark = {
             to: 'idle' as const,
             run: (): void => {
@@ -257,6 +287,8 @@ export class ParticleContactFlow
                             || pools.mpmSoft?.count !== seen.mpmSoft
                             || pools.xpbd?.count !== seen.xpbd
                             || pools.fem?.count !== seen.fem
+                            || pools.xpbdFaces?.count !== seen.xpbdFaces
+                            || pools.femFaces?.count !== seen.femFaces
                         )
                             this.dirty = true;
                         this.prepare(c);
@@ -298,6 +330,11 @@ export class ParticleContactFlow
         this.grid.record(frame, undefined, (pass) => {
             pipelines.use(pass.bind, solve, { draw: round });
             pass.dispatch.invocations(total, WORKGROUP_SIZE.value);
+            // As faces dos corpos moles (C11), sobre a mesma grade, antes da devolução.
+            for (const face of this.faceKinds) {
+                pipelines.use(pass.bind, face.gather, { draw: round });
+                pass.dispatch.invocations(face.count, WORKGROUP_SIZE.value);
+            }
             for (const kind of active) {
                 pipelines.use(pass.bind, kind.scatter, { draw: round });
                 pass.dispatch.invocations(kind.count, WORKGROUP_SIZE.value);
@@ -323,6 +360,15 @@ export class ParticleContactFlow
             list('contact_state', 1),
             list('contact_deltas', 2),
             list('contact_pressure', 1),
+            list('contact_face_delta', 3),
+            ...FACE_KINDS.map(
+                (k): GPUDescriptor => ({
+                    id: faceParams(k.id),
+                    role: 'uniform',
+                    schema: ParticleContactFacesSchema,
+                    upload: 'never',
+                }),
+            ),
             {
                 id: 'contact_ranges',
                 role: 'uniform',
@@ -353,6 +399,8 @@ export class ParticleContactFlow
             work.pipelines.release(kind.gather);
             work.pipelines.release(kind.scatter);
         }
+        for (const face of this.faceKinds) work.pipelines.release(face.gather);
+        this.faceKinds = [];
         if (this.solve !== null) work.pipelines.release(this.solve);
         this.active = [];
         this.solve = null;
@@ -364,6 +412,8 @@ export class ParticleContactFlow
             mpmSoft: pools.mpmSoft?.count,
             xpbd: pools.xpbd?.count,
             fem: pools.fem?.count,
+            xpbdFaces: pools.xpbdFaces?.count,
+            femFaces: pools.femFaces?.count,
         };
         const present = KINDS.flatMap((k) => {
             const pool = c.bound.slots[k.id];
@@ -371,6 +421,12 @@ export class ParticleContactFlow
         });
         if (present.length < 2) return;
         const total = present.reduce((n, p) => n + p.pool.count, 0);
+        // As faces dos corpos moles presentes (C11).
+        const faces = FACE_KINDS.flatMap((f) => {
+            const pool = c.bound.slots[f.id];
+            const order = present.findIndex((p) => p.k.id === f.nodes);
+            return pool === undefined || pool.count === 0 || order < 0 ? [] : [{ f, pool, order }];
+        });
         if (total > this.capacity) {
             this.capacity = 2 ** Math.ceil(Math.log2(total));
             work.refresh();
@@ -432,6 +488,7 @@ export class ParticleContactFlow
             [R.state, this.own<StorageBufferSpec>('contact_state')],
             [R.deltas, this.own<StorageBufferSpec>('contact_deltas')],
             [R.pressure, this.own<StorageBufferSpec>('contact_pressure')],
+            [R.faceDelta, this.own<StorageBufferSpec>('contact_face_delta')],
         ];
         this.active = present.map(({ k, pool }) => {
             // O pool pelo registro gerado do esquema dele; o corpo mole guarda o inverso da massa e o raio de cada
@@ -461,6 +518,39 @@ export class ParticleContactFlow
         });
         // A grade sobre a lista comum, uma reconstrução por rodada: até uma reconstrução por rodada intercalada (o teto do grupo de subpassos).
         this.grid.prepare(proxies, total, cell, MAX_SUBSTEP_SLOTS);
+        // O passe das faces dos corpos moles (C11), ligado à grade já preparada.
+        this.faceKinds = faces.map(({ f, pool, order }) => {
+            const params = this.own<UniformBufferSpec>(faceParams(f.id));
+            this.resources.writeNow(
+                work,
+                faceParams(f.id),
+                ParticleContactFacesSchema.pack({
+                    count: pool.count,
+                    nodes: bases[order]!,
+                    kind: order,
+                }),
+            );
+            const { shader, pool: faceResource } = particleContactFacesFor(f.schema);
+            const gather = work.pipelines.kernel({
+                discriminator: `contact:faces:${f.id}`,
+                shader,
+                entryPoint: 'particle_contact_faces_main',
+                bindings: new Map<WgslResource, BindingSource>([
+                    [faceResource, pool.buffer],
+                    [R.faces, params],
+                    [R.ranges, this.own<UniformBufferSpec>('contact_ranges')],
+                    [R.round, this.roundParams.source()],
+                    [R.proxies, proxies],
+                    [R.state, this.own<StorageBufferSpec>('contact_state')],
+                    [R.pressure, this.own<StorageBufferSpec>('contact_pressure')],
+                    [R.cellStart, this.grid.cellStart],
+                    [R.cellCount, this.grid.cellCount],
+                    [R.cellItems, this.grid.cellItems],
+                    [R.faceDelta, this.own<StorageBufferSpec>('contact_face_delta')],
+                ]),
+            });
+            return { gather, count: pool.count };
+        });
         this.solve = work.pipelines.kernel({
             discriminator: 'contact:solve',
             shader: particleContact,
