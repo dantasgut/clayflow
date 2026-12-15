@@ -10,6 +10,8 @@ import {
 import { poolLive, spatialHash } from '../../gpu/compute/shaders';
 import { timeResource } from '../../scene/resources';
 import { fluidMaterial } from '../material/shaders';
+import { sphKernels } from '../../gpu/shaders/math';
+import { TAIT_GAMMA } from '../ParticlePhysics';
 import particleContactSource from '../../gpu/wgsl/kernels/particle_contact.wgsl?raw';
 import particleContactPoolSource from '../../gpu/wgsl/kernels/particle_contact_pool.wgsl?raw';
 
@@ -44,9 +46,10 @@ export const ParticleContactRangesSchema = new StructSchema(
         total: FieldType.u32,
         /** Baldes da grade menos um (a tabela da grade de pontos, potência de dois). */
         table_mask: FieldType.u32,
-        /** O lado da célula da grade (m): o dobro do maior raio de contato. */
+        /** O lado da célula da grade (m): o dobro do maior raio de contato, e ao menos o suporte do núcleo da pressão. */
         cell_size: FieldType.f32,
-        _pad: FieldType.u32,
+        /** O comprimento do núcleo da pressão entre fluidos (m; o suporte é o dobro): o espaçamento das partículas (C10). */
+        pressure_h: FieldType.f32,
     },
     { addressSpace: 'uniform' },
 );
@@ -122,6 +125,11 @@ export const particleContactResources = Object.freeze({
     state: priv('contact_state', 'read_write', vec4s),
     /** A correção de posição (com a marca de contato em `w`) e a de velocidade, dois `vec4f` por partícula. */
     deltas: priv('contact_deltas', 'read_write', vec4s),
+    /**
+     * O termo de pressão de cada partícula da lista, p/δ² = p V² (`x`; −1 no sólido): o da força de pressão entre
+     * fluidos de solvers diferentes (C10).
+     */
+    pressure: priv('contact_pressure', 'read_write', vec4s),
     /** A grade sobre a lista comum (`SpatialHashGrid`): o início de cada balde nos itens. */
     cellStart: priv('contact_cell_start', 'read', words),
     /** As partículas de cada balde. */
@@ -137,6 +145,7 @@ export const particleContact = wgslModule({
     source: particleContactSource,
     requires: [
         spatialHash,
+        sphKernels,
         timeResource,
         WORKGROUP_SIZE.module,
         R.ranges,
@@ -144,6 +153,7 @@ export const particleContact = wgslModule({
         R.proxies,
         R.state,
         R.deltas,
+        R.pressure,
         R.cellStart,
         R.cellCount,
         R.cellItems,
@@ -160,6 +170,43 @@ export interface ParticleContactPool {
      * inverso da massa pelo material do corpo da partícula (a tabela por corpo) e o raio do pool.
      */
     readonly soft: boolean;
+    /**
+     * A pressão do fluido do pool (C10): `none` no sólido; `sph` (a do Tait em `vel.w`, a densidade em `pos.w`), `pbf`
+     * (a do subpasso em `pressure`, na densidade de repouso), `mpm` (K (1 − J) pelo gradiente de deformação). Padrão
+     * `none`.
+     */
+    readonly pressure?: ParticleContactPressure;
+}
+
+/** De onde vem a pressão de um pool no contato entre solvers (`ParticleContactPool.pressure`). */
+export type ParticleContactPressure = 'none' | 'sph' | 'pbf' | 'mpm';
+
+/**
+ * O corpo do acessor `contact_pool_pressure(i)`: o termo de pressão da partícula, p/δ² = p V² (a densidade de número
+ * δ = 1/V; Solenthaler e Pajarola 2008), com a pressão do solver dela, grampeada em zero como no SPH; −1 no sólido, que
+ * fica de fora da força de pressão (o par só existe entre dois fluidos).
+ */
+function pressureTerm(kind: ParticleContactPressure): string {
+    const row = 'let row = fluid_materials[fluid_material_index(contact_pool[i].block)];';
+    switch (kind) {
+        case 'sph':
+            return `${row}
+    let v = row.mass / max(contact_pool[i].pos.w, 1e-6);
+    return max(contact_pool[i].vel.w, 0.0) * v * v;`;
+        case 'pbf':
+            return `${row}
+    let v = row.mass / row.rest_density;
+    return max(contact_pool[i].pressure, 0.0) * v * v;`;
+        case 'mpm':
+            // O módulo volumétrico do MPM é ρ₀c², a rigidez de Tait da linha vezes γ.
+            return `${row}
+    let q = contact_pool[i];
+    let j = max(determinant(mat3x3f(q.F_col0.xyz, q.F_col1.xyz, q.F_col2.xyz)), 1e-3);
+    let v = row.mass / row.rest_density * j;
+    return max(row.stiffness * ${TAIT_GAMMA.toFixed(1)} * (1.0 - j), 0.0) * v * v;`;
+        case 'none':
+            return 'return -1.0;';
+    }
 }
 
 /** O módulo de juntar e devolver de um pool e o recurso do pool nele (ligado pelo estágio). */
@@ -175,7 +222,8 @@ const pools = new Map<string, ParticleContactPoolShader>();
  * módulo por esquema.
  */
 export function particleContactPoolFor(pool: ParticleContactPool): ParticleContactPoolShader {
-    const key = `${pool.schema.name}:${pool.soft ? 'soft' : 'material'}`;
+    const pressure = pool.pressure ?? 'none';
+    const key = `${pool.schema.name}:${pool.soft ? 'soft' : 'material'}:${pressure}`;
     let m = pools.get(key);
     if (m === undefined) {
         const particles = priv('contact_pool', 'read_write', { schema: pool.schema, array: true });
@@ -190,6 +238,9 @@ fn contact_pool_position(i: u32) -> vec3f { return contact_pool[i].pos.xyz; }
 fn contact_pool_velocity(i: u32) -> vec3f { return contact_pool[i].vel.xyz; }
 fn contact_pool_inv_mass(i: u32) -> f32 { return ${invMass}; }
 fn contact_pool_radius(i: u32) -> f32 { return ${radius}; }
+fn contact_pool_pressure(i: u32) -> f32 {
+    ${pressureTerm(pressure)}
+}
 fn contact_pool_move(i: u32, dx: vec3f) { contact_pool[i].pos += vec4f(dx, 0.0); }
 fn contact_pool_push(i: u32, dv: vec3f) { contact_pool[i].vel += vec4f(dv, 0.0); }
 ${particleContactPoolSource}`,
@@ -204,6 +255,7 @@ ${particleContactPoolSource}`,
                 R.proxies,
                 R.state,
                 R.deltas,
+                R.pressure,
                 ...(pool.soft ? [] : [fluidMaterial]),
             ],
             structs: [pool.schema, ParticleContactKindSchema, ParticleContactRoundSchema],

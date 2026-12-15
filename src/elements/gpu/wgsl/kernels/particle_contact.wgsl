@@ -4,6 +4,12 @@
 // resolve os pares de solvers diferentes que se sobrepõem — cada partícula sai da sobreposição e perde a velocidade
 // de aproximação na proporção do inverso da massa dela (o par conserva o momento) —, e devolve o resultado a cada pool.
 // O lado de cada par é o do começo do quadro: a partícula que passou do centro da outra volta para o lado de que veio.
+// E a pressão (C10): os pares a até dois espaçamentos trocam a força de pressão simétrica do SPH entre materiais, pela densidade
+// de número (Solenthaler e Pajarola 2008), −(pᵢ/δᵢ² + pⱼ/δⱼ²)∇W, cada partícula com a pressão do solver dela (o termo
+// em `contact_pressure`) — a do fluido em volta empurra quem está nele pelo gradiente dela (o empuxo), e o par conserva o
+// momento. Sem ela, o contato só desfazia a sobreposição: o fluido de um solver escorria em volta das partículas do
+// outro, e o leve afundava nele. Só entre dois fluidos (o termo do sólido é −1): o núcleo alcança dois espaçamentos, e o
+// sólido sobre a superfície livre sentiria a pressão do fundo pelo vazio entre eles.
 // Com os solvers no grupo de subpassos (spec 045, T051b), uma rodada roda depois de cada rodada dos subpassos deles: a
 // tensão de um pano age enquanto o fluido o empurra. Sem o grupo, as rodadas rodam depois dos solvers, no fim do quadro.
 // Requer também `contact_round` (a rodada, por offset dinâmico).
@@ -12,7 +18,7 @@
 // A grade é a grade de pontos do motor (`SpatialHashGrid`, por espalhamento, com a ordem por índice dentro do balde —
 // spec 046, R5): `contact_cell_start[balde]` e `contact_cell_count[balde]` dão a faixa do balde em
 // `contact_cell_items`. Os pares de cada partícula são somados sempre na mesma ordem: o resultado é determinístico.
-// Requer: structs ParticleContactRanges, ParticleContactRound; spatial_hash; time.
+// Requer: structs ParticleContactRanges, ParticleContactRound; spatial_hash; sph_kernels; time.
 
 // Partículas percorridas por balde, no máximo (um balde tem as de várias células; acima disso o contato é ignorado).
 const CONTACT_BUCKET_WALK: u32 = 256u;
@@ -44,8 +50,12 @@ fn particle_contact_solve_main(@builtin(global_invocation_id) gid3: vec3u, @buil
     let wi = contact_state[i].w;
     if (pi.w < 0.0 || wi <= 0.0) { return; }
     let vi = contact_state[i].xyz;
+    let qi = contact_pressure[i].x;
     let kind = contact_kind_of(i);
     let home = sh_cell(pi.xyz, contact_ranges.cell_size);
+    // O núcleo da pressão: a spline cúbica de comprimento do espaçamento do fluido (o suporte, dois, cabe na célula).
+    let h = contact_ranges.pressure_h;
+    var force = vec3f(0.0);
     // O tempo em que o par se moveu desde a rodada anterior: um subpasso, quando os solvers avançam entre as rodadas;
     // o quadro, quando as rodadas rodam depois deles.
     let frame_dt = max(f32(max(time.steps, 1u)) * time.stepDt, 1e-6);
@@ -69,6 +79,8 @@ fn particle_contact_solve_main(@builtin(global_invocation_id) gid3: vec3u, @buil
                     if (contact_kind_of(j) == kind) { continue; }
                     let d = pi.xyz - pj.xyz;
                     let dist = length(d);
+                    let qj = contact_pressure[j].x;
+                    if (qi >= 0.0 && qj >= 0.0) { force -= (qi + qj) * grad_W_cubic(d, dist, h); }
                     if (dist >= pi.w + pj.w) { continue; }
                     // O lado do par é o do começo do movimento (a posição de cada uma menos a velocidade dela no tempo
                     // em que se moveu), como no autocontato do tecido: a partícula que passou do centro da outra volta
@@ -88,7 +100,10 @@ fn particle_contact_solve_main(@builtin(global_invocation_id) gid3: vec3u, @buil
             }
         }
     }
-    if (pairs == 0.0) { return; }
-    contact_deltas[2u * i] = vec4f(dx / pairs, 1.0);
-    contact_deltas[2u * i + 1u] = vec4f(dv / pairs, 0.0);
+    // A força de pressão no tempo da rodada (o quadro dividido entre as rodadas).
+    let push = force * wi * frame_dt / f32(max(contact_round.slots, 1u));
+    if (pairs == 0.0 && all(push == vec3f(0.0))) { return; }
+    let n = max(pairs, 1.0);
+    contact_deltas[2u * i] = vec4f(dx / n, 1.0);
+    contact_deltas[2u * i + 1u] = vec4f(dv / n + push, 0.0);
 }

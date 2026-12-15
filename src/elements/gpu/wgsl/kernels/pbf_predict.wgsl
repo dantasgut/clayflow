@@ -60,6 +60,8 @@ fn pbf_predict_main(
     // A massa e a restituição do material, para a colisão ler (ela já usa todas as ligações que o adaptador mínimo
     // permite): em `curl.xy`, livre até a vorticidade deste substep gravar a dela.
     p.curl = vec4f(mass, fluid_materials[mat].restitution, 0.0, p.curl.w);
+    // A pressão do subpasso começa em zero; cada iteração soma a dela (`pbf_density_lambda`).
+    p.pressure = 0.0;
 
     particles[i] = p;
 }

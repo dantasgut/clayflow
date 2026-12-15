@@ -54,12 +54,33 @@ import { PARTICLE_SUBSTEPS } from '../flows/particleSubsteps';
  * `ParticlePhysics` da cena. `grid`: o solver é de grade (MPM) e recebe a correção de posição como velocidade.
  */
 const KINDS = [
-    { id: 'sph', schema: SPHSchema, solver: 'SPHFlow', soft: false, grid: false },
-    { id: 'pbf', schema: PBFSchema, solver: 'PBFFlow', soft: false, grid: false },
-    { id: 'mpmFluid', schema: MPMFluidSchema, solver: 'MPMFlow', soft: false, grid: true },
-    { id: 'mpmSoft', schema: MPMSoftSchema, solver: 'MPMFlow', soft: false, grid: true },
-    { id: 'xpbd', schema: XPBDSoftSchema, solver: 'XPBDFlow', soft: true, grid: false },
-    { id: 'fem', schema: FEMSchema, solver: 'FEMFlow', soft: true, grid: false },
+    { id: 'sph', schema: SPHSchema, solver: 'SPHFlow', soft: false, grid: false, pressure: 'sph' },
+    { id: 'pbf', schema: PBFSchema, solver: 'PBFFlow', soft: false, grid: false, pressure: 'pbf' },
+    {
+        id: 'mpmFluid',
+        schema: MPMFluidSchema,
+        solver: 'MPMFlow',
+        soft: false,
+        grid: true,
+        pressure: 'mpm',
+    },
+    {
+        id: 'mpmSoft',
+        schema: MPMSoftSchema,
+        solver: 'MPMFlow',
+        soft: false,
+        grid: true,
+        pressure: 'none',
+    },
+    {
+        id: 'xpbd',
+        schema: XPBDSoftSchema,
+        solver: 'XPBDFlow',
+        soft: true,
+        grid: false,
+        pressure: 'none',
+    },
+    { id: 'fem', schema: FEMSchema, solver: 'FEMFlow', soft: true, grid: false, pressure: 'none' },
 ] as const;
 
 /**
@@ -301,6 +322,7 @@ export class ParticleContactFlow
             list('contact_proxies', 1),
             list('contact_state', 1),
             list('contact_deltas', 2),
+            list('contact_pressure', 1),
             {
                 id: 'contact_ranges',
                 role: 'uniform',
@@ -376,6 +398,7 @@ export class ParticleContactFlow
             );
             base += pool.count;
         });
+        const cell = Math.max(2 * largest, 4 * fluidRadius);
         this.resources.writeNow(
             work,
             'contact_ranges',
@@ -384,8 +407,11 @@ export class ParticleContactFlow
                 total,
                 // A tabela da grade de pontos para a lista comum (`SpatialHashGrid.prepare`).
                 table_mask: hashTableSize(total) - 1,
-                // A célula do dobro do maior raio: o par em contato está na célula da partícula ou numa vizinha.
-                cell_size: 2 * largest,
+                // A célula do dobro do maior raio, e ao menos o suporte do núcleo da pressão (C10): o par em contato e o
+                // par ao alcance do núcleo estão na célula da partícula ou numa vizinha.
+                cell_size: cell,
+                // O comprimento do núcleo da pressão: o espaçamento das partículas de fluido (o suporte, dois).
+                pressure_h: 2 * fluidRadius,
             }),
         );
         // A massa das partículas de fluido pelo material do corpo de cada uma (spec 045): a tabela por corpo dos pools
@@ -405,6 +431,7 @@ export class ParticleContactFlow
             [R.proxies, proxies],
             [R.state, this.own<StorageBufferSpec>('contact_state')],
             [R.deltas, this.own<StorageBufferSpec>('contact_deltas')],
+            [R.pressure, this.own<StorageBufferSpec>('contact_pressure')],
         ];
         this.active = present.map(({ k, pool }) => {
             // O pool pelo registro gerado do esquema dele; o corpo mole guarda o inverso da massa e o raio de cada
@@ -412,6 +439,7 @@ export class ParticleContactFlow
             const { shader, pool: poolResource } = particleContactPoolFor({
                 schema: k.schema,
                 soft: k.soft,
+                pressure: k.pressure,
             });
             const own: [WgslResource, BindingSource][] = [
                 [poolResource, pool.buffer],
@@ -432,7 +460,7 @@ export class ParticleContactFlow
             return { gather: kernel('gather'), scatter: kernel('scatter'), count: pool.count };
         });
         // A grade sobre a lista comum, uma reconstrução por rodada: até uma reconstrução por rodada intercalada (o teto do grupo de subpassos).
-        this.grid.prepare(proxies, total, 2 * largest, MAX_SUBSTEP_SLOTS);
+        this.grid.prepare(proxies, total, cell, MAX_SUBSTEP_SLOTS);
         this.solve = work.pipelines.kernel({
             discriminator: 'contact:solve',
             shader: particleContact,

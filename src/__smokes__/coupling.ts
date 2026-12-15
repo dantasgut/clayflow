@@ -20,13 +20,16 @@
 //     pano).
 //   - soft-float: um cubo elástico (FEM) leve pousado no tanque de PBF boia: uma parte dos nós dele fica acima da
 //     superfície do fluido (a pose — de face ou inclinado, com uma aresta embaixo — muda com o respingo).
-//   - two-fluids: um bloco de SPH cai sobre o MPM assentado no tanque — os dois se misturam na queda e se separam
-//     em camadas, sem partículas de um dentro das do outro.
+//   - two-fluids, two-fluids-leve, two-fluids-pbf, two-fluids-mpm: um bloco de um fluido cai sobre outro de outro
+//     solver assentado no tanque (SPH sobre MPM, SPH sobre PBF, MPM sobre SPH) — o mais denso vai ao fundo pelo
+//     outro e o mais leve boia (o SPH com o triplo da densidade da água vai ao fundo; o leve, a 300 kg/m³, fica por
+//     cima), sem partículas de um dentro das do outro (C10).
 // Para rodar: `npm run smoke -- coupling [--query "case=float-pbf"]`. Resultado: `COUPLING SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
     createScene,
     FluidBody,
+    MechanicalMaterial,
     ParticlePhysics,
     RigidBody,
     SoftBody,
@@ -293,6 +296,84 @@ async function floats(
         Math.abs(drift) < 0.01,
         `${name}: o cubo não assentou (${(drift * 100).toFixed(2)} cm em 1 s)`,
     );
+}
+
+/** Os esquemas dos fluidos pelo solver. */
+const FLUID_SCHEMAS = { SPH: SPHSchema, PBF: PBFSchema, MPM: MPMFluidSchema } as const;
+
+/**
+ * Dois fluidos de solvers diferentes (C10): 1200 partículas de `lower` com a densidade `below` assentam no tanque e um
+ * bloco de 343 de `upper` com a densidade `above` cai sobre elas. Depois de 7 s, o mais denso tem a altura média menor,
+ * e nenhuma partícula de um fica dentro de uma do outro.
+ */
+async function twoFluids(
+    name: string,
+    upper: keyof typeof FLUID_SCHEMAS,
+    above: number,
+    lower: keyof typeof FLUID_SCHEMAS,
+    below: number,
+): Promise<void> {
+    const { app, close } = await open();
+    tank(app);
+    const lowerMaterial = new MechanicalMaterial({ density: below });
+    const upperMaterial = new MechanicalMaterial({ density: above });
+    app.world.insert(lowerMaterial);
+    app.world.insert(upperMaterial);
+    const bottom = 1200;
+    app.world.insert(
+        new FluidBody({
+            algorithm: lower,
+            material: lowerMaterial,
+            position: block(bottom, SPACING, [-0.35, 0.05, -0.35], 7).flat(),
+        }),
+    );
+    await app.whenReady({ timeoutMs: 180_000 });
+    await steps(app, 150);
+    const count = 343;
+    app.world.insert(
+        new FluidBody({
+            algorithm: upper,
+            material: upperMaterial,
+            position: block(count, SPACING, [-0.175, 0.6, -0.175], 5).flat(),
+        }),
+    );
+    await app.whenReady({ timeoutMs: 180_000 });
+    await steps(app, 420);
+    const top = new Float32Array((await readPool(app, FLUID_SCHEMAS[upper].name)).buffer);
+    const base = new Float32Array((await readPool(app, FLUID_SCHEMAS[lower].name)).buffer);
+    close();
+    const ts = FLUID_SCHEMAS[upper].stride / 4;
+    const bs = FLUID_SCHEMAS[lower].stride / 4;
+    const meanY = (f: Float32Array, stride: number, n: number): number => {
+        let sum = 0;
+        for (let i = 0; i < n; i++) sum += f[i * stride + 1]!;
+        return sum / n;
+    };
+    const yTop = meanY(top, ts, count);
+    const yBase = meanY(base, bs, bottom);
+    // Partículas do bloco com uma do outro fluido a menos de meio diâmetro do centro: uma dentro da outra.
+    let inside = 0;
+    for (let i = 0; i < count; i++) {
+        let near = false;
+        for (let j = 0; j < bottom && !near; j++)
+            near =
+                Math.hypot(
+                    top[i * ts]! - base[j * bs]!,
+                    top[i * ts + 1]! - base[j * bs + 1]!,
+                    top[i * ts + 2]! - base[j * bs + 2]!,
+                )
+                < SPACING / 2;
+        if (near) inside++;
+    }
+    log(
+        `${name}: o ${upper} (${above} kg/m³) que caiu com a altura média a ${(yTop * 100).toFixed(1)} cm e o ${lower} (${below} kg/m³) a ${(yBase * 100).toFixed(1)} cm; ${inside} de ${count} partículas de um com uma do outro a menos de meio diâmetro`,
+    );
+    const heavyLow = above > below ? yTop < yBase : yBase < yTop;
+    check(
+        heavyLow,
+        `${name}: o fluido mais denso não foi ao fundo (${upper} ${(yTop * 100).toFixed(1)}, ${lower} ${(yBase * 100).toFixed(1)} cm)`,
+    );
+    check(inside <= count * 0.03, `${name}: ${inside} partículas de um fluido dentro das do outro`);
 }
 
 async function main(): Promise<void> {
@@ -765,51 +846,13 @@ async function main(): Promise<void> {
         );
         close();
     }
-    if (wants('two-fluids')) {
-        // Um bloco de SPH cai sobre o MPM no tanque: as partículas de um não ficam dentro das do outro.
-        const { app, close } = await open();
-        tank(app);
-        app.world.insert(
-            new FluidBody({
-                algorithm: 'MPM',
-                position: block(1200, SPACING, [-0.35, 0.05, -0.35], 7).flat(),
-            }),
-        );
-        await app.whenReady({ timeoutMs: 180_000 });
-        await steps(app, 150);
-        const count = 343;
-        app.world.insert(
-            new FluidBody({
-                algorithm: 'SPH',
-                position: block(count, SPACING, [-0.175, 0.6, -0.175], 5).flat(),
-            }),
-        );
-        await app.whenReady({ timeoutMs: 180_000 });
-        await steps(app, 240);
-        const sph = new Float32Array((await readPool(app, SPHSchema.name)).buffer);
-        const mpm = new Float32Array((await readPool(app, MPMFluidSchema.name)).buffer);
-        const ss = SPHSchema.stride / 4;
-        const ms = MPMFluidSchema.stride / 4;
-        // Partículas de SPH com uma de MPM a menos de meio diâmetro do centro: uma dentro da outra.
-        let inside = 0;
-        for (let i = 0; i < count; i++) {
-            let near = false;
-            for (let j = 0; j < 1200 && !near; j++)
-                near =
-                    Math.hypot(
-                        sph[i * ss]! - mpm[j * ms]!,
-                        sph[i * ss + 1]! - mpm[j * ms + 1]!,
-                        sph[i * ss + 2]! - mpm[j * ms + 2]!,
-                    )
-                    < SPACING / 2;
-            if (near) inside++;
-        }
-        log(
-            `two-fluids: ${inside} de ${count} partículas do SPH com uma do MPM a menos de meio diâmetro (uma dentro da outra)`,
-        );
-        check(inside <= count * 0.03, `two-fluids: ${inside} partículas do SPH dentro das do MPM`);
-        close();
-    }
+    // Dois fluidos de solvers diferentes (C10): um bloco de SPH cai sobre o MPM assentado no tanque. O que é mais denso
+    // vai ao fundo pelo outro — o contato entre partículas transmite a pressão de um ao outro (o empuxo) — e as
+    // partículas de um não ficam dentro das do outro.
+    if (wants('two-fluids')) await twoFluids('two-fluids', 'SPH', 3000, 'MPM', 1000);
+    if (wants('two-fluids-leve')) await twoFluids('two-fluids-leve', 'SPH', 300, 'MPM', 1000);
+    if (wants('two-fluids-pbf')) await twoFluids('two-fluids-pbf', 'SPH', 300, 'PBF', 1000);
+    if (wants('two-fluids-mpm')) await twoFluids('two-fluids-mpm', 'MPM', 300, 'SPH', 1000);
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('COUPLING SMOKE PASSED');
 }

@@ -2,9 +2,10 @@
 // (`particle_contact.wgsl`). O pool é lido e escrito pelo registro gerado do esquema dele, pelos acessores do módulo do
 // pool (`ParticleContactFlow`): `contact_pool_position(i)`, `contact_pool_velocity(i)`, `contact_pool_inv_mass(i)` (o
 // que o corpo mole guarda, ou o do material do corpo da partícula), `contact_pool_radius(i)` (o da partícula, ou o do
-// pool), `contact_pool_move(i, dx)` e `contact_pool_push(i, dv)`.
+// pool), `contact_pool_pressure(i)` (o termo de pressão p V² do fluido; −1 no sólido), `contact_pool_move(i, dx)` e
+// `contact_pool_push(i, dv)`.
 // Requer: os acessores do pool; pool_live; time; `contact_kind`, `contact_round`, `contact_live`, `contact_proxies`,
-// `contact_state`, `contact_deltas`.
+// `contact_state`, `contact_deltas`, `contact_pressure`.
 
 // As partículas retiradas do fluido ficam abaixo disto (`FLUID_RETIRED_Y`): fora do contato.
 const CONTACT_POOL_RETIRED_Y: f32 = -1.0e6;
@@ -20,10 +21,12 @@ fn particle_contact_gather_main(@builtin(global_invocation_id) gid3: vec3u, @bui
     if (!pool_live(contact_live[i >> 5u], i) || p.y < CONTACT_POOL_RETIRED_Y || !all(p == p)) {
         contact_proxies[o] = vec4f(0.0, 0.0, 0.0, -1.0);
         contact_state[o] = vec4f(0.0);
+        contact_pressure[o] = vec4f(-1.0, 0.0, 0.0, 0.0);
         return;
     }
     contact_proxies[o] = vec4f(p, contact_pool_radius(i));
     contact_state[o] = vec4f(contact_pool_velocity(i), contact_pool_inv_mass(i));
+    contact_pressure[o] = vec4f(contact_pool_pressure(i), 0.0, 0.0, 0.0);
 }
 
 // Devolver: a correção da partícula `i` do pool — a posição sai da sobreposição e a velocidade perde a aproximação. No
