@@ -217,7 +217,7 @@ fn shell_solve_main(
 ) {
     let dt = time_substep_dt(params.substeps);
     let dt2 = max(dt * dt, 1e-20);
-    let body = (gid3.x + gid3.y * nwg.x * SHELL_THREADS) / SHELL_THREADS;
+    let body = (gid3.x + gid3.y * nwg.x * 256u) / SHELL_THREADS;
     if (lid == 0u) {
         let r = xpbd_ranges[min(body, arrayLength(&xpbd_ranges) - 1u)];
         let solving = body < arrayLength(&xpbd_ranges) && r.algorithm == XPBD_RANGE_ALGORITHM && r.shell != 0u
