@@ -36,16 +36,26 @@ export const FEMElementSchema = new StructSchema('FEMElement', {
     break_strain: FieldType.f32,
     /** A energia elástica do elemento no momento em que caiu (J). */
     released: FieldType.f32,
+    /**
+     * Os multiplicadores das duas restrições (a desviadora e a hidrostática) acumulados entre as passadas do solve num
+     * subpasso (C28); a primeira passada parte de zero.
+     */
+    lambda_d: FieldType.f32,
+    lambda_h: FieldType.f32,
     _pad0: FieldType.u32,
+    _pad1: FieldType.u32,
+    _pad2: FieldType.u32,
 });
 
 /**
  * A faixa dos tetraedros de um corpo FEM (pool `FEMBody`, um registro por corpo com tetraedros): o primeiro elemento
- * (resolvido pela C2), quantos e as cores deles — o solver resolve cada corpo num grupo de trabalho.
+ * (resolvido pela C2), quantos e as cores deles — o solver resolve cada corpo num grupo de trabalho. E o passo estável
+ * do solve elástico do corpo (C28; `SoftBody.elasticStableDt`, s; 0 sem limite): o solve faz, em cada subpasso, as
+ * passadas que ele pede.
  */
 export const FEMBodySchema = new StructSchema('FEMBody', {
     first_element: FieldType.u32,
     element_count: FieldType.u32,
     colors: FieldType.u32,
-    _pad0: FieldType.u32,
+    stable_dt: FieldType.f32,
 });

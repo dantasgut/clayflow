@@ -294,6 +294,13 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
     /** Número de tetraedros (só FEM; 0 sem força elástica). */
     readonly elementCount: number = 0;
     /**
+     * O passo estável do solve elástico dos tetraedros (C28; s): 0,25 h / √((λ+2μ)/ρ), com h a menor aresta de um
+     * tetraedro e ρ a densidade do corpo (a massa pelo volume): a onda elástica mais rápida atravessa no máximo um
+     * quarto de elemento a cada passada do solve. `Infinity` sem tetraedros ou sem massa. Vai no registro `FEMBody`
+     * (`stable_dt`): o solve faz, em cada subpasso, as passadas que ele pede, com os multiplicadores acumulados.
+     */
+    readonly elasticStableDt: number = Infinity;
+    /**
      * Os triângulos da superfície no autocontato (spec 046, T075): os da `surface` dada, ou a casca dos tetraedros; 0
      * sem nenhum (o corpo de arestas sem superfície não tem autocontato).
      */
@@ -448,7 +455,16 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                       elasticOf(options.elastic, options.material),
                       options.material,
                   );
-        if (elements !== undefined) this.elementCount = (elements.i0 as Uint32Array).length;
+        if (elements !== undefined) {
+            this.elementCount = (elements.i0 as Uint32Array).length;
+            this.elasticStableDt = elasticStableDt(
+                options.tetrahedra!,
+                options.position,
+                count,
+                massOf,
+                elasticOf(options.elastic, options.material),
+            );
+        }
         // Os triângulos do autocontato: os da superfície dada, ou a casca dos tetraedros.
         const triangles =
             options.surface?.triangles
@@ -495,6 +511,9 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                           element_count: [this.elementCount],
                           // As cores vêm da GPU, na entrada do corpo (spec 045, T074).
                           colors: [0],
+                          stable_dt: [
+                              Number.isFinite(this.elasticStableDt) ? this.elasticStableDt : 0,
+                          ],
                       },
                   }),
             ...this.rangeData(),
@@ -686,6 +705,50 @@ function elasticOf(
         youngModulus: elastic?.youngModulus ?? m.youngModulus,
         poissonRatio: elastic?.poissonRatio ?? m.poissonRatio,
     };
+}
+
+/**
+ * O passo estável do solve elástico de um corpo de tetraedros (C28): 0,25 h / √((λ+2μ)/ρ) no menor elemento, com ρ a
+ * massa do corpo pelo volume dele. `Infinity` sem massa.
+ */
+function elasticStableDt(
+    tetrahedra: ArrayLike<number>,
+    position: ParticlePositions,
+    count: number,
+    massOf: (i: number) => number,
+    elastic: SoftBodyElastic,
+): number {
+    const young = elastic.youngModulus ?? 12_500;
+    const poisson = elastic.poissonRatio ?? 0.25;
+    const mu = young / (2 * (1 + poisson));
+    const lambda = (young * poisson) / ((1 + poisson) * (1 - 2 * poisson));
+    let mass = 0;
+    for (let i = 0; i < count; i++) mass += massOf(i);
+    let volume = 0;
+    let shortest = Infinity;
+    const at = (i: number, a: number): number => position[i * 3 + a]!;
+    for (let k = 0; k + 3 < tetrahedra.length; k += 4) {
+        const ids = [0, 1, 2, 3].map((c) => tetrahedra[k + c]!);
+        const d = [1, 2, 3].map((c) => [0, 1, 2].map((a) => at(ids[c]!, a) - at(ids[0]!, a)));
+        volume +=
+            Math.abs(
+                d[0]![0]! * (d[1]![1]! * d[2]![2]! - d[1]![2]! * d[2]![1]!)
+                    - d[0]![1]! * (d[1]![0]! * d[2]![2]! - d[1]![2]! * d[2]![0]!)
+                    + d[0]![2]! * (d[1]![0]! * d[2]![1]! - d[1]![1]! * d[2]![0]!),
+            ) / 6;
+        for (let a = 0; a < 4; a++)
+            for (let b = a + 1; b < 4; b++)
+                shortest = Math.min(
+                    shortest,
+                    Math.hypot(
+                        at(ids[a]!, 0) - at(ids[b]!, 0),
+                        at(ids[a]!, 1) - at(ids[b]!, 1),
+                        at(ids[a]!, 2) - at(ids[b]!, 2),
+                    ),
+                );
+    }
+    if (!(mass > 0) || !(volume > 0) || !(shortest > 0)) return Infinity;
+    return (0.25 * shortest) / Math.sqrt((lambda + 2 * mu) / (mass / volume));
 }
 
 /** A massa de cada nó de um corpo de tetraedros de densidade `density`: um quarto da massa de cada tetraedro dele. */

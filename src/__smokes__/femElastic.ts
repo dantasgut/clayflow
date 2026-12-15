@@ -6,6 +6,8 @@
 //     para (velocidade média < 5 cm/s). Os mesmos nós sem os tetraedros desabam (altura < 10 cm): a força é do solve.
 //   - drop: o mesmo cubo solto de 30 cm de altura: quica, e em 10 s está pousado com a mesma forma do `rest` (± 2 cm)
 //     — o atrito do chão prende a base e a vibração só se dissipa pelo amortecimento do material.
+//   - entrada: o cubo de 16 cm em elementos de 2 cm, E = 200 kPa, 1500 kg/m³, solto no ar: o volume fica a 1 % do repouso
+//     nos primeiros 10 quadros (C28).
 // Para rodar: `npm run smoke -- femElastic`. Resultado: `FEMELASTIC SMOKE PASSED` ou `FAIL: …`.
 import { Application, createScene, EnergyMeter, SoftBody } from 'clayflow/web';
 import { FEMSchema } from '../elements/physics/bodies/schemas';
@@ -34,13 +36,17 @@ const NODE_RADIUS = 0.05;
 const NODE_F32 = FEMSchema.stride / 4;
 
 /** O cubo em nós e tetraedros (seis por célula, a divisão de Kuhn), com a base a `lift` m do chão. */
-function cube(lift: number): { position: number[]; tetrahedra: number[] } {
-    const side = CELLS + 1;
+function cube(lift: number, cells = CELLS, h = H): { position: number[]; tetrahedra: number[] } {
+    const side = cells + 1;
     const position: number[] = [];
     for (let z = 0; z < side; z++)
         for (let y = 0; y < side; y++)
             for (let x = 0; x < side; x++)
-                position.push(x * H - SIDE / 2, NODE_RADIUS + lift + y * H, z * H - SIDE / 2);
+                position.push(
+                    x * h - (cells * h) / 2,
+                    NODE_RADIUS + lift + y * h,
+                    z * h - (cells * h) / 2,
+                );
     const id = (x: number, y: number, z: number): number => x + side * (y + side * z);
     const orders = [
         [0, 1, 2],
@@ -51,9 +57,9 @@ function cube(lift: number): { position: number[]; tetrahedra: number[] } {
         [2, 1, 0],
     ];
     const tetrahedra: number[] = [];
-    for (let z = 0; z < CELLS; z++)
-        for (let y = 0; y < CELLS; y++)
-            for (let x = 0; x < CELLS; x++)
+    for (let z = 0; z < cells; z++)
+        for (let y = 0; y < cells; y++)
+            for (let x = 0; x < cells; x++)
                 for (const order of orders) {
                     const p = [x, y, z];
                     tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
@@ -138,7 +144,66 @@ async function run(lift: number, elastic: boolean, frames: number): Promise<Shap
     };
 }
 
+/**
+ * A entrada do corpo rígido para o tamanho do elemento (C28): um cubo de 16 cm em elementos de 2 cm, E = 200 kPa e
+ * 1500 kg/m³ (o gêmeo elástico do `plastico` do `mechanics`), solto a 1 m: nos primeiros 10 quadros, ainda no ar, o
+ * volume da caixa dele não passa de 1 % do repouso (com as duas restrições projetadas uma depois da outra, crescia 8 %).
+ */
+async function entry(): Promise<void> {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+    });
+    app.events.on('engineError', (e) => failures.push(`engineError: ${e.message}`));
+    ground(app);
+    const cells = 8;
+    const h = 0.02;
+    const { position, tetrahedra } = cube(1, cells, h);
+    const nodes = position.length / 3;
+    const side = cells * h;
+    app.world.insert(
+        new SoftBody({
+            algorithm: 'FEM',
+            position,
+            mass: (1500 * side ** 3) / nodes,
+            tetrahedra,
+            elastic: { youngModulus: 2e5, poissonRatio: 0.3 },
+        }),
+    );
+    await app.whenReady({ timeoutMs: 120_000 });
+    let worst = 0;
+    for (let k = 0; k < 10; k++) {
+        app.step(1 / 60);
+        const f = new Float32Array((await readPool(app, FEMSchema.name)).buffer);
+        const lo = [Infinity, Infinity, Infinity];
+        const hi = [-Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < nodes; i++)
+            for (let a = 0; a < 3; a++) {
+                lo[a] = Math.min(lo[a]!, f[i * NODE_F32 + a]!);
+                hi[a] = Math.max(hi[a]!, f[i * NODE_F32 + a]!);
+            }
+        const volume = ((hi[0]! - lo[0]!) * (hi[1]! - lo[1]!) * (hi[2]! - lo[2]!)) / side ** 3;
+        worst = Math.max(worst, Math.abs(volume - 1));
+    }
+    app.dispose();
+    canvas.remove();
+    log(
+        `entrada: o cubo rígido de 16 cm (E/(ρ h²) alto) no ar, o volume da caixa até ${(worst * 100).toFixed(2)} % fora do repouso em 10 quadros`,
+    );
+    check(
+        worst < 0.01,
+        `entrada: o volume saiu ${(worst * 100).toFixed(2)} % do repouso (até 1 %)`,
+    );
+}
+
 async function main(): Promise<void> {
+    await entry();
     const sag = (DENSITY * 9.81 * SIDE * SIDE) / (2 * YOUNG);
     const rest = await run(0.002, true, 240);
     const drop = SIDE - rest.height;

@@ -182,14 +182,13 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
                     if (
                         c.bound.slots.bodies.count !== this.seenCount
                         || (c.bound.slots.time.resource as Time).stepLimit !== this.seenSteps
+                        || (c.bound.slots.time.resource as Time).stepDt !== this.seenStepDt
                         || elements !== this.seenElements
                         || (c.bound.slots.faces?.count ?? 0) !== this.seenFaces
                         || (c.bound.slots.femBodies?.count ?? 0) !== this.seenFemBodies
                     )
                         this.paramsDirty = true;
-                    // Com tetraedros, os substeps do solve elástico (passos pequenos).
                     this.seenElements = elements;
-                    this.substeps = elements > 0 ? this.elasticSubsteps : this.baseSubsteps;
                     this.writeParams(c);
                 },
             },
@@ -216,6 +215,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
 
     /** Substeps do quadro: os da base, ou os do solve elástico com tetraedros na cena. */
     private substeps: number;
+    private seenStepDt = 0;
     private readonly baseSubsteps: number;
     private readonly elasticSubsteps: number;
     /** Tetraedros na cena no quadro (o solve elástico é gravado). */
@@ -406,7 +406,21 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         if (!this.paramsDirty) return;
         this.paramsDirty = false;
         const bound = ctx.bound;
-        this.seenSteps = (bound.slots.time.resource as Time).stepLimit;
+        const time = bound.slots.time.resource as Time;
+        this.seenSteps = time.stepLimit;
+        this.seenStepDt = time.stepDt;
+        // Com tetraedros, os substeps do solve elástico (passos pequenos). O corpo rígido para o tamanho dos elementos
+        // dele ganha passadas dentro do subpasso (C28; `FEMBody.stable_dt`, no solve); o que escoa pede também os
+        // subpassos do passo estável dele: o escoamento depende do caminho, e o impacto com o subpasso longo
+        // dissipava mais que a energia da queda (o bloco de massa de modelar do `mechanics`).
+        this.substeps =
+            (bound.slots.elements?.count ?? 0) > 0
+                ? ParticlePhysics.substepsFor(
+                      time.stepDt,
+                      plasticStableDt(this.world),
+                      this.elasticSubsteps,
+                  )
+                : this.baseSubsteps;
         const iterations = this.seenSteps * this.substeps;
         // As iterações que fecham um passo (o escoamento dos tetraedros roda depois delas; T082).
         this.stepEnds = Array.from({ length: iterations }, (_, i) => (i + 1) % this.substeps === 0);
@@ -445,4 +459,21 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
             bound.slots.ranges?.count ?? 0,
         );
     }
+}
+
+/**
+ * O menor passo estável do solve elástico entre os corpos FEM que escoam (C28; `SoftBody.elasticStableDt` dos corpos com
+ * escoamento no material). `Infinity` sem eles.
+ */
+function plasticStableDt(world: FlowContext['world']): number {
+    let dt = Infinity;
+    for (const record of world.allRecords())
+        for (const r of record.resources)
+            if (
+                r instanceof SoftBody
+                && r.algorithm === 'FEM'
+                && (r.material?.data.yield_stress ?? 0) > 0
+            )
+                dt = Math.min(dt, r.elasticStableDt);
+    return dt;
 }

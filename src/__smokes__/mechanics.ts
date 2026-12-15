@@ -722,12 +722,11 @@ async function caseNeve(): Promise<void> {
 }
 
 /**
- * A massa de modelar do MPM: 1500 kg/m³, E = 200 kPa, ν = 0,3; o escoamento de 10 kPa (o peso próprio, 2,4 kPa, não
- * escoa). No FEM, uma espuma mais macia (500 kg/m³, E = 20 kPa, escoamento de 2 kPa; o peso próprio dá 0,8 kPa): com
- * E/(ρ h²) alto o FEM, uma passada por subpasso, tem um transitório de uns 8 % na entrada (C28), acima do escoamento.
+ * A massa de modelar: 1500 kg/m³, E = 200 kPa, ν = 0,3; o escoamento de 10 kPa (o peso próprio, 2,4 kPa, não escoa),
+ * a mesma no MPM e no FEM (com as duas restrições do elemento resolvidas juntas, C28, o FEM rígido não tem mais o
+ * transitório de entrada que passava do escoamento).
  */
 const PLASTICINE = { density: 1500, youngModulus: 2e5, poissonRatio: 0.3, friction: 0.5 } as const;
-const FOAM = { density: 500, youngModulus: 2e4, poissonRatio: 0.3, friction: 0.5 } as const;
 
 async function casePlastico(): Promise<void> {
     // T085: o bloco de von Mises e o gêmeo elástico, soltos de 22 cm, no MPM (blocos de grãos) e no FEM (cubos de
@@ -736,12 +735,8 @@ async function casePlastico(): Promise<void> {
         const { app, close } = await open(failures);
         app.world.insert(new EnergyMeter());
         grainStage(app, GRAIN);
-        const base = solver === 'MPM' ? PLASTICINE : FOAM;
-        const plastic = new MechanicalMaterial({
-            ...base,
-            yieldStress: solver === 'MPM' ? 1e4 : 2e3,
-        });
-        const elastic = new MechanicalMaterial(base);
+        const plastic = new MechanicalMaterial({ ...PLASTICINE, yieldStress: 1e4 });
+        const elastic = new MechanicalMaterial(PLASTICINE);
         app.world.insert(plastic);
         app.world.insert(elastic);
         const block = (x: number, material: MechanicalMaterial): SoftBody =>
@@ -781,7 +776,7 @@ async function casePlastico(): Promise<void> {
             `plastico (${solver}): não parou (${(r.drift * 1000).toFixed(2)} mm)`,
         );
         // A dissipada não passa da energia da queda (a potencial de 22 cm mais o assentamento).
-        const fall = base.density * 0.16 ** 3 * G * 0.3;
+        const fall = PLASTICINE.density * 0.16 ** 3 * G * 0.3;
         check(
             r.plastic > 0 && r.plastic <= fall && r.twinPlastic === 0,
             `plastico (${solver}): a dissipada ${r.plastic} J (teto ${fall.toFixed(2)} J), gêmeo ${r.twinPlastic} J`,
