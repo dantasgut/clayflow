@@ -23,8 +23,10 @@ import sphIntegrateSource from '../../gpu/wgsl/kernels/sph_integrate.wgsl?raw';
 import sphCollisionSource from '../../gpu/wgsl/kernels/sph_collision.wgsl?raw';
 import sphBoundarySource from '../../gpu/wgsl/kernels/sph_boundary.wgsl?raw';
 import neighborParticleSource from '../../gpu/wgsl/kernels/neighbor_particle.wgsl?raw';
-import { particleLifeSchema } from '../../particles/ParticleLife';
+import { fluidExitSchema, particleLifeSchema } from '../../particles/ParticleLife';
 import { particleLife } from '../../particles/shaders';
+import fluidExitSource from '../../gpu/wgsl/kernels/fluid_exit.wgsl?raw';
+import sphExitSource from '../../gpu/wgsl/kernels/sph_exit.wgsl?raw';
 import { SPHSchema } from '../../physics/bodies/schemas/SPHSchema';
 import { SPHSimParamsSchema } from '../../physics/schemas/simParams';
 
@@ -91,6 +93,14 @@ export const sphResources = Object.freeze({
         type: { schema: particleLifeSchema(SPHSchema), array: true },
         frequency: 'stage',
         provider: { slot: 'life' },
+    }),
+    /** As saídas do domínio aberto (spec 047, C33; o pool paralelo `FluidExit` do slot `exits`). */
+    exits: wgslResource({
+        name: 'fluid_exits',
+        binding: { storage: 'read_write' },
+        type: { schema: fluidExitSchema(SPHSchema), array: true },
+        frequency: 'stage',
+        provider: { slot: 'exits' },
     }),
     neighborList: privateStorage('neighbor_list', 'read', u32s),
     neighborCount: privateStorage('neighbor_count', 'read', u32s),
@@ -185,6 +195,22 @@ export const sphIntegrate = wgslModule({
     name: 'sph_integrate',
     source: sphIntegrateSource,
     requires: [bodySleeping, poolLive, fluidMaterial, ...own],
+    structs: [SPHSimParamsSchema, SPHSchema],
+});
+
+/** A gravação da saída de uma partícula de fluido do domínio aberto (spec 047, C33). */
+export const fluidExit = wgslModule({
+    name: 'fluid_exit',
+    source: fluidExitSource,
+    requires: [R.exits],
+    structs: [fluidExitSchema(SPHSchema)],
+});
+
+/** A retirada no domínio aberto antes da colisão, com a saída gravada (spec 047, C33). */
+export const sphExit = wgslModule({
+    name: 'sph_exit',
+    source: sphExitSource,
+    requires: [poolLive, fluidBounds, ...own, fluidParticleLife, fluidExit],
     structs: [SPHSimParamsSchema, SPHSchema],
 });
 

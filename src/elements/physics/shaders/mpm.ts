@@ -3,6 +3,7 @@ import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
+import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import { wgslResource } from '../../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import {
@@ -17,9 +18,11 @@ import mpmClearGridSource from '../../gpu/wgsl/kernels/mpm_clear_grid.wgsl?raw';
 import mpmP2GSource from '../../gpu/wgsl/kernels/mpm_p2g.wgsl?raw';
 import mpmGridUpdateSource from '../../gpu/wgsl/kernels/mpm_grid_update.wgsl?raw';
 import mpmG2PSource from '../../gpu/wgsl/kernels/mpm_g2p.wgsl?raw';
+import mpmExitSource from '../../gpu/wgsl/kernels/mpm_exit.wgsl?raw';
 import mpmParticleCollisionSource from '../../gpu/wgsl/kernels/mpm_particle_collision.wgsl?raw';
 import { MPMFluidSchema } from '../../physics/bodies/schemas/MPMFluidSchema';
 import { particleLifeSchema } from '../../particles/ParticleLife';
+import { fluidExit } from './sph';
 import { particleLife } from '../../particles/shaders';
 import { mpmMaterialRows } from '../material/shaders';
 import { MPMMaterialRowSchema } from '../material/schemas';
@@ -77,6 +80,12 @@ export const mpmResources = Object.freeze({
 
 const R = mpmResources;
 
+/**
+ * As células de borda da grade do MPM (uma constante comum): a grade anula a velocidade que sai por elas, o G2P grampeia
+ * a partícula dentro delas e o domínio aberto retira quem chega nelas.
+ */
+export const MPM_BOUNDARY_CELLS = sharedConstant('MPM_BOUNDARY_CELLS', 3, 'u32');
+
 /** O teste de vida das partículas do MPM (spec 047, T004): a faixa do corpo e a marca da GPU (`particle_alive`). */
 const mpmParticleLife = particleLife('particle', R.live, R.life);
 
@@ -116,6 +125,7 @@ export const mpmGridUpdate = wgslModule({
     name: 'mpm_grid_update',
     source: mpmGridUpdateSource,
     requires: [
+        MPM_BOUNDARY_CELLS.module,
         positionBlock,
         WORKGROUP_SIZE.module,
         contactReaction,
@@ -134,6 +144,7 @@ export const mpmG2P = wgslModule({
     name: 'mpm_g2p',
     source: mpmG2PSource,
     requires: [
+        MPM_BOUNDARY_CELLS.module,
         bodySleeping,
         NONE.module,
         WORKGROUP_SIZE.module,
@@ -158,6 +169,7 @@ export const mpmParticleCollision = wgslModule({
     name: 'mpm_particle_collision',
     source: mpmParticleCollisionSource,
     requires: [
+        MPM_BOUNDARY_CELLS.module,
         WORKGROUP_SIZE.module,
         poolLive,
         contactReaction,
@@ -171,4 +183,23 @@ export const mpmParticleCollision = wgslModule({
         mpmParticleLife,
     ],
     structs: [MPMSimParamsSchema, MPMFluidSchema, MPMMaterialRowSchema],
+});
+
+/** A retirada no domínio aberto antes da colisão do MPM fluido, com a saída gravada (spec 047, C33). */
+export const mpmExit = wgslModule({
+    name: 'mpm_exit',
+    source: mpmExitSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        poolLive,
+        fluidBounds,
+        stepClock,
+        MPM_BOUNDARY_CELLS.module,
+        R.params,
+        R.particles,
+        R.live,
+        mpmParticleLife,
+        fluidExit,
+    ],
+    structs: [MPMSimParamsSchema, MPMFluidSchema],
 });

@@ -1,5 +1,5 @@
 import { bodySleepSlots } from '../sleep/shaders';
-import { particleLifeSchema } from '../../particles/ParticleLife';
+import { fluidExitSchema, particleLifeSchema } from '../../particles/ParticleLife';
 import { MPMFluidSchema } from '../bodies/schemas/MPMFluidSchema';
 import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
@@ -38,7 +38,14 @@ import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { MPMMaterialRowSchema } from '../material/schemas';
 import { mpmMaterialRows } from '../material/shaders';
 import { MPMGridNodeSchema } from '../schemas/simState';
-import { mpmClearGrid, mpmG2P, mpmGridUpdate, mpmP2G, mpmParticleCollision } from '../shaders/mpm';
+import {
+    mpmClearGrid,
+    mpmExit,
+    mpmG2P,
+    mpmGridUpdate,
+    mpmP2G,
+    mpmParticleCollision,
+} from '../shaders/mpm';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 import type { SubstepSolver } from '../../../scene/flows/Substeps';
 import { PARTICLE_SUBSTEPS } from './particleSubsteps';
@@ -77,6 +84,8 @@ export interface MPMSlots extends SlotMap {
     readonly colliderPools: PoolsSlot;
     /** A vida de cada partícula (spec 047, T004; o pool paralelo `ParticleLife`). */
     readonly life: PoolSlot<false>;
+    /** As saídas do domínio aberto do MPM fluido (spec 047, C33); sem elas no sólido. */
+    readonly exits?: PoolSlot<true>;
     /** O pool dos corpos rígidos donos de colliders (a pose e a velocidade que o solver rígido deixa no quadro). */
     readonly bodyPools: PoolsSlot;
     /** Entidades com collider (donos dos registros nos pools de collider). */
@@ -119,6 +128,8 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> implements SubstepSolver 
 
     private readonly work: WorkContext;
     private readonly bodyType: string;
+    /** O corpo é fluido (o passe de retirada com as saídas, spec 047, C33). */
+    private readonly fluid: boolean;
     private readonly minSubsteps: number;
     private readonly params: PerStepUniforms;
     private grid: ReturnType<ParticlePhysics['gridFor']>;
@@ -182,12 +193,22 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> implements SubstepSolver 
                 ).name,
                 { access: 'readWrite', after: ['FluidSourceFlow'] },
             ),
+            // Só o fluido tem as saídas (o mesmo programa serve o sólido, sem elas).
+            ...(ctx.bodyType === MPMSoftSchema.name
+                ? {}
+                : {
+                      exits: slot.pool(fluidExitSchema(MPMFluidSchema).name, {
+                          optional: true,
+                          access: 'readWrite',
+                      }),
+                  }),
             // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
             bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),
             collision: slot.singleton(CollisionScene.schema),
             work: slot.work(() => work),
         };
         this.bodyType = ctx.bodyType ?? 'MPMFluidSchema';
+        this.fluid = this.bodyType === MPMFluidSchema.name;
         this.minSubsteps = Math.max(1, options.substeps ?? 1);
         const physics = ParticlePhysics.defaults;
         this.grid = physics.gridFor(physics.mpmCellSize);
@@ -249,6 +270,17 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> implements SubstepSolver 
                 shader: mpmParticleCollision,
                 entryPoints: ['mpm_particle_collision_main'],
             },
+            // A retirada no domínio aberto do fluido, com a saída gravada (spec 047, C33); o sólido não tem as saídas.
+            ...(this.bodyType === MPMFluidSchema.name
+                ? [
+                      {
+                          id: 'mpm_exit',
+                          role: 'compute' as const,
+                          shader: mpmExit,
+                          entryPoints: ['mpm_exit_main'],
+                      },
+                  ]
+                : []),
         ];
         const colliders = {
             to: 'running' as const,
@@ -337,6 +369,7 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> implements SubstepSolver 
         run('MPMFlow.p2g', 'mpm_p2g', count);
         run('MPMFlow.grid_update', 'mpm_grid_update', cells);
         run('MPMFlow.g2p', 'mpm_g2p', count);
+        if (this.fluid) run('MPMFlow.exit', 'mpm_exit', count);
         run('MPMFlow.collision', 'mpm_particle_collision', count);
     }
 

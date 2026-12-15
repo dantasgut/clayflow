@@ -2,8 +2,7 @@
 // Campos de força (spec 009): `field_accel_ready` (recurso `field_builtin_records` do ponto `field` e os pools das
 // formas das funções).
 // Conjunto de colliders: módulo `collider_set` (recursos `collider_*` declarados).
-
-const MPM_BOUNDARY: u32 = 3u;
+// A borda da grade: as células `MPM_BOUNDARY_CELLS` (comuns ao G2P e à retirada).
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn mpm_grid_update_main(
@@ -56,12 +55,12 @@ fn mpm_grid_update_main(
 
     // ── Condições de contorno (slip-wall); domínio aberto: sem paredes (spec 010) ───────────────────────────────
     if (mpm_params.open_bounds == 0u) {
-        if (ix < MPM_BOUNDARY && v_i.x < 0.0) { v_i.x = 0.0; }
-        if (iy < MPM_BOUNDARY && v_i.y < 0.0) { v_i.y = 0.0; }
-        if (iz < MPM_BOUNDARY && v_i.z < 0.0) { v_i.z = 0.0; }
-        if (ix > gx - MPM_BOUNDARY - 1u && v_i.x > 0.0) { v_i.x = 0.0; }
-        if (iy > gy - MPM_BOUNDARY - 1u && v_i.y > 0.0) { v_i.y = 0.0; }
-        if (iz > mpm_params.grid_z - MPM_BOUNDARY - 1u && v_i.z > 0.0) { v_i.z = 0.0; }
+        if (ix < MPM_BOUNDARY_CELLS && v_i.x < 0.0) { v_i.x = 0.0; }
+        if (iy < MPM_BOUNDARY_CELLS && v_i.y < 0.0) { v_i.y = 0.0; }
+        if (iz < MPM_BOUNDARY_CELLS && v_i.z < 0.0) { v_i.z = 0.0; }
+        if (ix > gx - MPM_BOUNDARY_CELLS - 1u && v_i.x > 0.0) { v_i.x = 0.0; }
+        if (iy > gy - MPM_BOUNDARY_CELLS - 1u && v_i.y > 0.0) { v_i.y = 0.0; }
+        if (iz > mpm_params.grid_z - MPM_BOUNDARY_CELLS - 1u && v_i.z > 0.0) { v_i.z = 0.0; }
     }
 
     // ── Colliders (pools tipados; pose pelo corpo dono) ──────────────────────

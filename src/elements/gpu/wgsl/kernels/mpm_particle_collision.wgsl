@@ -2,8 +2,7 @@
 // na grade (`mpm_grid_update`, faixa de meia célula no sólido fixo); aqui só a partícula que ainda assim ficou dentro de um collider
 // volta à superfície (raio 0 — projetar com raio maior moveria partículas sem atualizar o J e compactaria o fluido).
 
-// Células de borda da grade em que o G2P grampeia as partículas (as mesmas do `mpm_g2p`).
-const MPM_RETIRE_CELLS: u32 = 3u;
+// A borda da grade é a das células `MPM_BOUNDARY_CELLS` (as do grampo do `mpm_g2p`).
 // Conjunto de colliders: módulo `collider_set` (recursos `collider_*` declarados).
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -23,9 +22,9 @@ fn mpm_particle_collision_main(
     // Domínio aberto (spec 010): a partícula que o G2P grampeou na borda da grade (por baixo ou pelos lados) — e a já
     // retirada, que volta grampeada — é retirada: parada muito abaixo da cena, fora da grade.
     if (mpm_params.open_bounds != 0u) {
-        let lo = mpm_params.grid_origin + vec3f(f32(MPM_RETIRE_CELLS)) * mpm_params.cell_size;
+        let lo = mpm_params.grid_origin + vec3f(f32(MPM_BOUNDARY_CELLS)) * mpm_params.cell_size;
         let hi = mpm_params.grid_origin
-            + (vec3f(f32(mpm_params.grid_x), f32(mpm_params.grid_y), f32(mpm_params.grid_z)) - f32(MPM_RETIRE_CELLS))
+            + (vec3f(f32(mpm_params.grid_x), f32(mpm_params.grid_y), f32(mpm_params.grid_z)) - f32(MPM_BOUNDARY_CELLS))
             * mpm_params.cell_size;
         let eps = 1e-4 * mpm_params.cell_size;
         if (fluid_outside(pos, lo + vec3f(eps), hi - vec3f(eps))) {
