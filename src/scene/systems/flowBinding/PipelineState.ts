@@ -122,6 +122,8 @@ export class PipelineState {
         private readonly onRejected: RejectedListener = () => undefined,
         /** Chamado quando a compilação ou a conferência falha no device. */
         private readonly onFailed: FailedListener = () => undefined,
+        /** Chamado com a conferência da criação síncrona (o escopo de erro do device; C7). */
+        private readonly onChecking: (check: Promise<unknown>) => void = () => undefined,
     ) {
         this.role = descriptor.role;
         if (this.role === 'compute' && descriptor.entryPoints.length !== 1) {
@@ -484,7 +486,7 @@ export class PipelineState {
      */
     private createPipeline(token: number, async: boolean): void {
         let spec: ComputePipelineSpec | RenderPipelineSpec | undefined;
-        void this.core
+        const check = this.core
             .withErrorScope('validation', () => {
                 this.shader = this.core.create<ShaderModuleSpec>({ ...this.composedShader });
                 spec =
@@ -497,6 +499,7 @@ export class PipelineState {
             .catch((error: unknown) => {
                 if (token === this.token) this.fail(error);
             });
+        this.onChecking(check);
         if (!async) {
             this.compiled = true;
             return;

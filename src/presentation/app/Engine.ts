@@ -1,3 +1,4 @@
+import type { EngineReadiness } from '../../scene/readiness/EngineReadiness';
 import type { FrameGraphView } from '../../scene/flows/FlowRegistry';
 import { defaultScene } from '../../scene/index';
 import type {
@@ -336,13 +337,37 @@ export class Engine {
      * laço rodando, só observa os quadros dele. O tempo da simulação nunca é tocado.
      *
      * @param options.timeoutMs Prazo (padrão 30 000 ms).
-     * @throws Error ao vencer o prazo, listando o que ainda está pendente (Flow, pipeline, motivo, binding).
+     * @throws Error ao vencer o prazo, listando o que ainda está pendente (Flow, pipeline, motivo, binding); ou com um
+     * pipeline do motor que o device recusou na criação (o WGSL que não compila; C7), com o Flow, o pipeline e a mensagem.
      */
     async whenReady(options: { readonly timeoutMs?: number } = {}): Promise<void> {
         const readiness = this.scene.resourceSystem.readiness;
         const deadline = performance.now() + (options.timeoutMs ?? 30_000);
         const start = readiness.evaluations;
+        const failed = (): void => {
+            if (readiness.failed.length === 0) return;
+            throw new Error(
+                `${this.constructor.name}.whenReady(): pipeline que não compilou — ${readiness.failed.join('; ')}`,
+            );
+        };
+        for (;;) {
+            await this.untilReady(readiness, start, deadline, failed);
+            // A criação síncrona é conferida depois, pelo escopo de erro do device (C7): o erro chega após o pronto.
+            await readiness.settled();
+            failed();
+            if (readiness.state === 'ready') return;
+        }
+    }
+
+    /** Avança (ou observa) quadros até a prontidão avaliada depois de `start` dar `ready`, ou o prazo. */
+    private async untilReady(
+        readiness: EngineReadiness,
+        start: number,
+        deadline: number,
+        failed: () => void,
+    ): Promise<void> {
         while (readiness.evaluations === start || readiness.state !== 'ready') {
+            failed();
             if (performance.now() > deadline) {
                 const list = readiness.pending
                     .map(

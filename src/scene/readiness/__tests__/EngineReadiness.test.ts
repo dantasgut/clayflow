@@ -192,3 +192,29 @@ describe('prontidão pela reconciliação dos Flows', () => {
         expect(errors).not.toHaveBeenCalled();
     });
 });
+
+describe('a falha de criação dos pipelines do motor (C7)', () => {
+    it('guarda a falha por Flow e pipeline, e a apaga quando o shader volta a valer', () => {
+        const r = new EngineReadiness(new DefaultEventBus());
+        r.failure('SpatialQueryFlow', 'query', "palavra reservada 'move'");
+        expect(r.failed).toEqual([
+            "Flow 'SpatialQueryFlow', pipeline 'query': palavra reservada 'move'",
+        ]);
+        r.failure('SpatialQueryFlow', 'query', undefined);
+        expect(r.failed).toEqual([]);
+    });
+
+    it('settled() espera as conferências em andamento, inclusive as que falham', async () => {
+        const r = new EngineReadiness(new DefaultEventBus());
+        let open = (): void => undefined;
+        let ended = false;
+        r.checking(new Promise<void>((resolve) => (open = resolve)));
+        r.checking(Promise.reject(new Error('recusado')));
+        const wait = r.settled().then(() => (ended = true));
+        await Promise.resolve();
+        expect(ended).toBe(false);
+        open();
+        await wait;
+        expect(ended).toBe(true);
+    });
+});

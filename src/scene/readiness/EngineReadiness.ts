@@ -26,6 +26,10 @@ export class EngineReadiness {
     /** Quadros seguidos de cada binding sem fonte (`flow/pipeline/name`). */
     private readonly waiting = new Map<string, number>();
     private readonly warned = new Set<string>();
+    /** As conferências de criação em andamento (o escopo de erro do device; C7). */
+    private readonly checks = new Set<Promise<unknown>>();
+    /** Os pipelines do motor que não compilaram (`flow/pipeline` → a mensagem; C7). */
+    private readonly failures = new Map<string, string>();
 
     constructor(private readonly events: EventBus) {}
 
@@ -61,6 +65,39 @@ export class EngineReadiness {
     /** Quantas vezes foi avaliada (um por quadro gravado). */
     get evaluations(): number {
         return this.evaluated;
+    }
+
+    /**
+     * Os pipelines que o device recusou na criação (o WGSL que não compila, o descritor inválido; C7): `Flow 'x',
+     * pipeline 'y': mensagem`. O estágio fica sem rodar até o shader mudar; `whenReady` falha com esta lista.
+     */
+    get failed(): readonly string[] {
+        return [...this.failures.entries()].map(([key, message]) => {
+            const [flow, pipeline] = key.split('\u0000');
+            return `Flow '${flow}', pipeline '${pipeline}': ${message}`;
+        });
+    }
+
+    /** Uma conferência de criação começou: `settled()` espera por ela. */
+    checking(check: Promise<unknown>): void {
+        const done = check.then(
+            () => undefined,
+            () => undefined,
+        );
+        this.checks.add(done);
+        void done.then(() => this.checks.delete(done));
+    }
+
+    /** O pipeline `pipeline` do Flow `flow` falhou na criação (`message`), ou voltou a valer (`undefined`). */
+    failure(flow: string, pipeline: string, message: string | undefined): void {
+        const key = `${flow}\u0000${pipeline}`;
+        if (message === undefined) this.failures.delete(key);
+        else this.failures.set(key, message);
+    }
+
+    /** Espera as conferências de criação em andamento (as que começarem enquanto espera também). */
+    async settled(): Promise<void> {
+        while (this.checks.size > 0) await Promise.all([...this.checks]);
     }
 
     /** Avalia com o que os Flows ainda esperam neste quadro e emite as transições. */

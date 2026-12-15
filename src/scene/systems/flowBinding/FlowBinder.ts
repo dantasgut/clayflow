@@ -164,11 +164,12 @@ export class FlowBinder {
         if (this.runtimes.has(flow)) return;
         // A instância de uma vista (spec 044) resolve tudo pelo diretório no escopo dela.
         const view = options.view;
+        const base: FlowRuntimeHost = { ...this.host, readiness: this.readiness };
         const host: FlowRuntimeHost =
             view === undefined
-                ? this.host
+                ? base
                 : {
-                      ...this.host,
+                      ...base,
                       resources: this.host.resources.directoryOf?.(view) ?? this.host.resources,
                       isFresh: (datum) => this.host.isFresh(this.viewDatum(datum, view)),
                   };
