@@ -6,18 +6,35 @@
 //   ∇a θ = −|e| n₁/|n₁|², ∇b θ = −|e| n₂/|n₂|²,
 //   ∇c θ = −((a − d)·e/|e|) n₁/|n₁|² − ((b − d)·e/|e|) n₂/|n₂|²,  ∇d θ = −(∇a θ + ∇b θ + ∇c θ).
 
-/** Resolve a dobradiça `bi` (entre partículas vivas). */
-fn bending_solve_one(bi: u32, dt2: f32) {
+/**
+ * A dobradiça `bi` no estado previsto: a violação C, os gradientes nos quatro nós (a, b, c, d) e se ela vale (os nós
+ * vivos, não caída, triângulos não degenerados). `torn`: os pares de nós esticaram além da ruptura (spec 045, T089) —
+ * quem a resolve a derruba.
+ */
+struct BendRow {
+    ok: bool,
+    torn: bool,
+    c: f32,
+    ga: vec3f,
+    gb: vec3f,
+    gc: vec3f,
+    gd: vec3f,
+}
+
+fn bending_row(bi: u32) -> BendRow {
+    var out: BendRow;
+    out.ok = false;
+    out.torn = false;
     let h = bends[bi];
     if (!pool_live(live[h.a >> 5u], h.a) || !pool_live(live[h.b >> 5u], h.b)
-        || !pool_live(live[h.c >> 5u], h.c) || !pool_live(live[h.d >> 5u], h.d)) { return; }
-    if (bond_broken(h.break_strain)) { return; }
+        || !pool_live(live[h.c >> 5u], h.c) || !pool_live(live[h.d >> 5u], h.d)) { return out; }
+    if (bond_broken(h.break_strain)) { return out; }
     let xa = particles[h.a].pred.xyz;
     let xb = particles[h.b].pred.xyz;
     let xc = particles[h.c].pred.xyz;
     let xd = particles[h.d].pred.xyz;
     // A dobradiça cai quando um dos pares de nós dela estica além do limite (spec 045, T089).
-    let torn = bond_over(xc, xd, h.rest_cd, h.break_strain) || bond_over(xa, xc, h.rest_ac, h.break_strain)
+    out.torn = bond_over(xc, xd, h.rest_cd, h.break_strain) || bond_over(xa, xc, h.rest_ac, h.break_strain)
         || bond_over(xa, xd, h.rest_ad, h.break_strain) || bond_over(xb, xc, h.rest_bc, h.break_strain)
         || bond_over(xb, xd, h.rest_bd, h.break_strain);
     let e = xd - xc;
@@ -27,31 +44,47 @@ fn bending_solve_one(bi: u32, dt2: f32) {
     let q1 = dot(n1, n1);
     let q2 = dot(n2, n2);
     // Triângulo degenerado (área nula): sem normal, sem ângulo.
-    if (el < 1e-8 || q1 < 1e-20 || q2 < 1e-20) { return; }
+    if (el < 1e-8 || q1 < 1e-20 || q2 < 1e-20) { return out; }
     let theta = atan2(dot(cross(n1, n2), e) / el, dot(n1, n2));
     // A diferença ao repouso no intervalo (−π, π]: a dobradiça que passa de π não salta para o outro lado.
-    var C = theta - h.rest_angle;
-    C = C - TAU * round(C / TAU);
-    if (torn) {
-        bends[bi].break_strain = BOND_BROKEN;
-        bends[bi].released = select(0.0, 0.5 * C * C / h.compliance, h.compliance > 0.0);
-        return;
-    }
+    let C = theta - h.rest_angle;
+    out.c = C - TAU * round(C / TAU);
     let m1 = n1 / q1;
     let m2 = n2 / q2;
-    let ga = -el * m1;
-    let gb = -el * m2;
-    let gc = -(dot(xa - xd, e) / el) * m1 - (dot(xb - xd, e) / el) * m2;
-    let gd = -(ga + gb + gc);
+    out.ga = -el * m1;
+    out.gb = -el * m2;
+    out.gc = -(dot(xa - xd, e) / el) * m1 - (dot(xb - xd, e) / el) * m2;
+    out.gd = -(out.ga + out.gb + out.gc);
+    out.ok = true;
+    return out;
+}
+
+/** Derruba a dobradiça `bi` com a energia que ela guardava (a violação `c`). */
+fn bending_tear(bi: u32, c: f32) {
+    let h = bends[bi];
+    bends[bi].break_strain = BOND_BROKEN;
+    bends[bi].released = select(0.0, 0.5 * c * c / h.compliance, h.compliance > 0.0);
+}
+
+/** Resolve a dobradiça `bi` (entre partículas vivas). */
+fn bending_solve_one(bi: u32, dt2: f32) {
+    let row = bending_row(bi);
+    if (!row.ok) { return; }
+    if (row.torn) {
+        bending_tear(bi, row.c);
+        return;
+    }
+    let h = bends[bi];
     let wa = particles[h.a].pos.w;
     let wb = particles[h.b].pos.w;
     let wc = particles[h.c].pos.w;
     let wd = particles[h.d].pos.w;
-    let w_sum = wa * dot(ga, ga) + wb * dot(gb, gb) + wc * dot(gc, gc) + wd * dot(gd, gd);
-    let dLambda = xpbd_delta_lambda_acc(C, h.lambda, w_sum, h.compliance / dt2);
+    let w_sum = wa * dot(row.ga, row.ga) + wb * dot(row.gb, row.gb) + wc * dot(row.gc, row.gc)
+        + wd * dot(row.gd, row.gd);
+    let dLambda = xpbd_delta_lambda_acc(row.c, h.lambda, w_sum, h.compliance / dt2);
     bends[bi].lambda = h.lambda + dLambda;
-    particles[h.a].pred = vec4f(xa + wa * dLambda * ga, particles[h.a].pred.w);
-    particles[h.b].pred = vec4f(xb + wb * dLambda * gb, particles[h.b].pred.w);
-    particles[h.c].pred = vec4f(xc + wc * dLambda * gc, particles[h.c].pred.w);
-    particles[h.d].pred = vec4f(xd + wd * dLambda * gd, particles[h.d].pred.w);
+    particles[h.a].pred = vec4f(particles[h.a].pred.xyz + wa * dLambda * row.ga, particles[h.a].pred.w);
+    particles[h.b].pred = vec4f(particles[h.b].pred.xyz + wb * dLambda * row.gb, particles[h.b].pred.w);
+    particles[h.c].pred = vec4f(particles[h.c].pred.xyz + wc * dLambda * row.gc, particles[h.c].pred.w);
+    particles[h.d].pred = vec4f(particles[h.d].pred.xyz + wd * dLambda * row.gd, particles[h.d].pred.w);
 }

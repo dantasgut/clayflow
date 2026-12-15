@@ -104,6 +104,11 @@ export const SoftBodyRangeSchema = new StructSchema('SoftBodyRange', {
      * a partir do do corpo; a GPU aponta as partículas de cada pedaço para o dele).
      */
     pieces: FieldType.u32,
+    /**
+     * 1 na casca rígida (C26; `SoftBody.shell`): as arestas e as dobradiças do corpo resolvidas juntas pelo gradiente
+     * conjugado (`shell_solve.wgsl`), com o rascunho a partir de `first_scratch`; o Gauss-Seidel por cor as pula.
+     */
+    shell: FieldType.u32,
 });
 
 /** Um bloco de um corpo mole (enviado na inserção): o slot da faixa do corpo (`slotRefs` `self:range`) e o índice. */

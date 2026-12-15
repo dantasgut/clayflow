@@ -289,6 +289,13 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
     readonly bendCount: number = 0;
     /** Segmentos da haste de Cosserat (spec 045, T072; 0 sem haste). */
     readonly segmentCount: number = 0;
+    /**
+     * A casca rígida (C26): o corpo do XPBD cujas dobradiças são mais rígidas que a inércia dos nós num subpasso de
+     * referência (`SHELL_REFERENCE_DT`: α/dt² abaixo de Σ w |∇θ|² em alguma dobradiça), com até `SHELL_MAX_PARTICLES`
+     * partículas e sem haste. As arestas e as dobradiças dele são resolvidas juntas pelo gradiente conjugado — no
+     * Gauss-Seidel por cor a correção atravessa a malha rígida devagar.
+     */
+    readonly shell: boolean = false;
     /** Volumes dos tetraedros no XPBD (spec 045, T073; 0 sem eles). */
     readonly volumeCount: number = 0;
     /** Número de tetraedros (só FEM; 0 sem força elástica). */
@@ -429,6 +436,10 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                 : bendFields(options.bends, options.position, count, options.material);
         if (bendData !== undefined) {
             this.bendCount = (bendData.a as Uint32Array).length;
+            this.shell =
+                options.rod === undefined
+                && count <= SHELL_MAX_PARTICLES
+                && stiffHinges(bendData, options.position, massOf);
         }
         if (options.rod !== undefined && options.algorithm !== 'XPBD')
             throw new Error(
@@ -553,7 +564,10 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         // Os registros dos pedaços (T091).
         return data.range === undefined
             ? data
-            : { ...data, range: { ...data.range, pieces: [this.pieceSlots] } };
+            : {
+                  ...data,
+                  range: { ...data.range, pieces: [this.pieceSlots], shell: [this.shell ? 1 : 0] },
+              };
     }
 
     /** O dado da vida das partículas no MPM (todas vivas; spec 047, T004); vazio nos outros algoritmos. */
@@ -628,6 +642,17 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                     count: this.segmentCount * ROD_SCRATCH_PER_SEGMENT,
                 },
             );
+        // O rascunho do gradiente conjugado da casca (C26): cinco vetores por restrição (as arestas e as dobradiças; o
+        // `SHELL_STRIDE` de `shell_solve.wgsl`).
+        else if (this.shell)
+            out.push({
+                id: 'scratch',
+                role: 'storage-rw',
+                schema: RodScratchSchema,
+                storage: 'pool',
+                upload: 'never',
+                count: 5 * (this.edgeCount + this.bendCount),
+            });
         if (this.faceCount > 0)
             out.push({
                 id: 'faces',
@@ -678,7 +703,9 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                           first_segment: 'self:segments' as const,
                           first_scratch: 'self:scratch' as const,
                       }
-                    : {}),
+                    : this.shell
+                      ? { first_scratch: 'self:scratch' as const }
+                      : {}),
                 ...(this.volumeCount > 0 ? { first_volume: 'self:volumes' as const } : {}),
             }),
         );
@@ -749,6 +776,70 @@ function elasticStableDt(
     }
     if (!(mass > 0) || !(volume > 0) || !(shortest > 0)) return Infinity;
     return (0.25 * shortest) / Math.sqrt((lambda + 2 * mu) / (mass / volume));
+}
+
+/** O subpasso de referência da casca rígida (C26; s): o do XPBD no passo de 60 Hz com os 8 subpassos dele. */
+const SHELL_REFERENCE_DT = 1 / 480;
+/** O teto das partículas de uma casca (`SHELL_MAX_PARTICLES` de `shell_solve.wgsl`: a soma na memória do grupo). */
+const SHELL_MAX_PARTICLES = 1024;
+
+/**
+ * Alguma dobradiça mais rígida que a inércia dos nós dela no subpasso de referência (C26): a complacência dividida por
+ * dt² abaixo da massa generalizada Σ w |∇θ|² (o gradiente do ângulo na forma de repouso).
+ */
+function stiffHinges(
+    bends: ParticleFields,
+    position: ParticlePositions,
+    massOf: (i: number) => number,
+): boolean {
+    const ids = ['a', 'b', 'c', 'd'].map((k) => bends[k] as Uint32Array);
+    const compliance = bends['compliance'] as Float32Array;
+    const at = (i: number): [number, number, number] => [
+        position[3 * i]!,
+        position[3 * i + 1]!,
+        position[3 * i + 2]!,
+    ];
+    const sub = (u: number[], v: number[]): number[] => [
+        u[0]! - v[0]!,
+        u[1]! - v[1]!,
+        u[2]! - v[2]!,
+    ];
+    const cross = (u: number[], v: number[]): number[] => [
+        u[1]! * v[2]! - u[2]! * v[1]!,
+        u[2]! * v[0]! - u[0]! * v[2]!,
+        u[0]! * v[1]! - u[1]! * v[0]!,
+    ];
+    const dot = (u: number[], v: number[]): number => u[0]! * v[0]! + u[1]! * v[1]! + u[2]! * v[2]!;
+    const inverse = (i: number): number => {
+        const m = massOf(i);
+        return m > 0 ? 1 / m : 0;
+    };
+    for (let k = 0; k < compliance.length; k++) {
+        const [a, b, c, d] = ids.map((v) => v[k]!) as [number, number, number, number];
+        const [xa, xb, xc, xd] = [a, b, c, d].map(at);
+        const e = sub(xd!, xc!);
+        const el = Math.sqrt(dot(e, e));
+        const n1 = cross(sub(xc!, xa!), sub(xd!, xa!));
+        const n2 = cross(sub(xd!, xb!), sub(xc!, xb!));
+        const q1 = dot(n1, n1);
+        const q2 = dot(n2, n2);
+        if (el < 1e-8 || q1 < 1e-20 || q2 < 1e-20) continue;
+        const m1 = n1.map((v) => v / q1);
+        const m2 = n2.map((v) => v / q2);
+        const ga = m1.map((v) => -el * v);
+        const gb = m2.map((v) => -el * v);
+        const gc = m1.map(
+            (v, j) => -(dot(sub(xa!, xd!), e) / el) * v - (dot(sub(xb!, xd!), e) / el) * m2[j]!,
+        );
+        const gd = [0, 1, 2].map((j) => -(ga[j]! + gb[j]! + gc[j]!));
+        const w =
+            inverse(a) * dot(ga, ga)
+            + inverse(b) * dot(gb, gb)
+            + inverse(c) * dot(gc, gc)
+            + inverse(d) * dot(gd, gd);
+        if (compliance[k]! / SHELL_REFERENCE_DT ** 2 < w) return true;
+    }
+    return false;
 }
 
 /** A massa de cada nó de um corpo de tetraedros de densidade `density`: um quarto da massa de cada tetraedro dele. */

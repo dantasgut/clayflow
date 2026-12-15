@@ -6,8 +6,8 @@
 //     cuja flecha soma a torção do primeiro braço (o peso do segundo o torce), contra a referência — sem torção a
 //     flecha seria outra; (3) a corda sem material engastada do mesmo jeito: não resiste a dobrar e cai.
 //   - viga: a chapa de plástico de 2 mm engastada por um lado (duas colunas de vértices presas), contra a viga em
-//     balanço com a rigidez de placa D = E t³/12(1 − ν²), de comprimento L − h/2 — publicada; a flexão por cores do XPBD
-//     converge devagar numa chapa rígida (C26).
+//     balanço com a rigidez de placa D = E t³/12(1 − ν²), de comprimento L − h/2: de 0,9× a 1,3× (a chapa rígida é uma
+//     casca, resolvida pelo gradiente conjugado, C26).
 //   - custo (T077): o tempo de GPU da flexão, dos volumes e da haste pela diferença entre a cena com eles e sem, como
 //     fração do quadro de 60 Hz.
 //   - cores (T074): o tecido, o cubo do XPBD e o do FEM — as arestas, as dobradiças, os volumes e os tetraedros coloridos
@@ -218,10 +218,14 @@ async function caseViga(): Promise<void> {
         `viga: a chapa de plástico de ${PLATE.t * 1000} mm engastada, ${(PLATE.nx * PLATE.h * 100).toFixed(0)} × ${(PLATE.nz * PLATE.h * 100).toFixed(0)} cm, com a ponta ${(tip * 1000).toFixed(2)} mm abaixo; a viga com a rigidez de placa, ${(ref * 1000).toFixed(2)} mm (${(tip / ref).toFixed(2)}×)`,
     );
     check(Number.isFinite(tip), 'viga: posição não finita');
-    // A flexão do tecido é resolvida pelo XPBD por cores (Gauss-Seidel): numa chapa rígida a correção atravessa a malha
-    // devagar, e com os subpassos do motor a flecha fica ~9× a da viga (medido, 2026-12-14; a haste, pelo solver
-    // direto, fica a 4 %). Publicada, com o limite no que o solver dá hoje: a convergência da chapa rígida é a C26.
-    check(tip / ref < 12, `viga: a flecha ${(tip / ref).toFixed(2)}× a da viga (limite 12×, C26)`);
+    // A chapa rígida é uma casca (C26): as arestas e as dobradiças pelo gradiente conjugado no grupo do corpo (pelo
+    // Gauss-Seidel por cor, a flecha ficava 9× a da viga). A referência é a placa (D = E t³/(12(1 − ν²))); a chapa de
+    // 10 cm de largura fica entre ela e a viga estreita (E t³/12: 1,10×), e as dobradiças da malha de 2,5 cm e o
+    // gradiente de 32 iterações por subpasso dão 1,22× (convergido, 1,18×).
+    check(
+        tip / ref > 0.9 && tip / ref < 1.3,
+        `viga: a flecha ${(tip / ref).toFixed(2)}× a da placa (de 0,9× a 1,3×)`,
+    );
 }
 
 /** O tecido preso por dois cantos: a queda do meio (média) e o maior estiramento das arestas. */
