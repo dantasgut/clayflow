@@ -7,6 +7,7 @@ import {
     PositionStep,
 } from './PositionStep';
 import { SoftSelfContact } from './SoftSelfContact';
+import { SoftBodyMomentum } from './SoftBodyMomentum';
 import { softFaceEdges } from '../bodies/softFaceEdges';
 import { XPBDFaceSchema } from '../bodies/schemas/SoftFaceSchema';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
@@ -186,6 +187,10 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
     private readonly step: PositionStep;
     /** O autocontato dos tecidos (spec 046, T075). */
     private readonly selfContact: SoftSelfContact;
+    /** A velocidade do centro de massa de cada corpo, para o quique (C23). */
+    private readonly momentum: SoftBodyMomentum;
+    /** O offset da região do primeiro passo (o da velocidade do centro de massa), refeito com os parâmetros. */
+    private firstStep: number[] = [0];
     private seenFaces = -1;
     /** A coloração das restrições dos corpos na GPU (spec 045, T074), na mudança de topologia. */
     private readonly coloring: ConstraintColoring;
@@ -210,6 +215,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
         this.rebase = new ParticleRebase(wctx, XPBDSoftSchema);
         this.step = new PositionStep(wctx);
         this.selfContact = new SoftSelfContact(wctx, 'XPBDFlow');
+        this.momentum = new SoftBodyMomentum(wctx, 'XPBDFlow');
         this.coloring = new ConstraintColoring(wctx, 'XPBDFlow', XPBD_COLORING);
         this.pieces = new BodyPieces(wctx, 'XPBDFlow', XPBD_PIECES);
         this.resources = resources;
@@ -340,6 +346,9 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
             rebase.bindTo(pass.bind);
             pass.dispatch.invocations(b.slots.bodies.count, WORKGROUP_SIZE.value);
         });
+        // A velocidade do centro de massa de cada corpo, para o quique da colisão (C23).
+        if (this.collide)
+            this.momentum.record(frame, b.pipelines, this.firstStep, b.slots.bodies.count);
     }
 
     /** O subpasso `i`: predição, restrições, autocontato, colisão e velocidade, com a região de parâmetros dele. */
@@ -506,5 +515,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
             ranges,
         );
         this.selfContact.prepare(ctx, faces, count, softFaceEdges(this.world, 'XPBD'), iterations);
+        this.momentum.prepare(ctx);
+        this.firstStep = [this.step.offset(0)];
     }
 }

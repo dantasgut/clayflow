@@ -18,6 +18,11 @@ export const FEMSchema = new StructSchema(
         block: FieldType.vec4i,
         // O raio de contato da partícula contra as de outros solvers (P7; `SoftBody`: metade da maior aresta dela).
         radius: FieldType.f32,
+        /**
+         * A velocidade do centro de massa do corpo da partícula (m/s; C23), gravada uma vez por quadro: a colisão decide o
+         * quique por ela e pela do nó (`soft_body_momentum.wgsl`).
+         */
+        body_vel: FieldType.vec4f,
     },
     { wgslName: 'Particle', blocks: { pos: 'block', pred: 'block' } },
 );

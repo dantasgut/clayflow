@@ -7,6 +7,7 @@ import {
     PositionStep,
 } from './PositionStep';
 import { SoftSelfContact } from './SoftSelfContact';
+import { SoftBodyMomentum } from './SoftBodyMomentum';
 import { softFaceEdges } from '../bodies/softFaceEdges';
 import { FEMFaceSchema } from '../bodies/schemas/SoftFaceSchema';
 import { FEMSchema } from '../bodies/schemas/FEMSchema';
@@ -205,6 +206,10 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
     private readonly step: PositionStep;
     /** O autocontato dos sólidos (spec 046, T075). */
     private readonly selfContact: SoftSelfContact;
+    /** A velocidade do centro de massa de cada corpo, para o quique (C23). */
+    private readonly momentum: SoftBodyMomentum;
+    /** O offset da região do primeiro passo (o da velocidade do centro de massa), refeito com os parâmetros. */
+    private firstStep: number[] = [0];
     private seenFaces = -1;
     /** Colliders na cena no quadro: grava o passe de colisão (spec 010). */
     private collide = false;
@@ -266,6 +271,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         this.rebase = new ParticleRebase(wctx, FEMSchema);
         this.step = new PositionStep(wctx);
         this.selfContact = new SoftSelfContact(wctx, 'FEMFlow');
+        this.momentum = new SoftBodyMomentum(wctx, 'FEMFlow');
         this.coloring = new ConstraintColoring(wctx, 'FEMFlow', FEM_COLORING);
         this.pieces = new BodyPieces(wctx, 'FEMFlow', FEM_PIECES);
         this.world = ctx.world;
@@ -302,6 +308,9 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
             rebase.bindTo(pass.bind);
             pass.dispatch.invocations(b.slots.bodies.count, WORKGROUP_SIZE.value);
         });
+        // A velocidade do centro de massa de cada corpo, para o quique da colisão (C23).
+        if (this.collide)
+            this.momentum.record(frame, b.pipelines, this.firstStep, b.slots.bodies.count);
     }
 
     /** O subpasso `i`: predição, solve elástico, autocontato, colisão e velocidade. */
@@ -423,6 +432,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         const faces = bound.slots.faces?.count ?? 0;
         this.seenFaces = faces;
         this.selfContact.prepare(ctx, faces, count, softFaceEdges(this.world, 'FEM'), iterations);
+        this.momentum.prepare(ctx);
+        this.firstStep = [this.step.offset(0)];
         const femBodies = bound.slots.femBodies?.count ?? 0;
         this.seenFemBodies = femBodies;
         this.coloring.prepare(ctx, [bound.slots.elements?.count ?? 0], count, femBodies);

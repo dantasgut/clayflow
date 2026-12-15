@@ -13,6 +13,7 @@ import positionCollideSource from '../../gpu/wgsl/kernels/position_collide.wgsl?
 import positionPredictSource from '../../gpu/wgsl/kernels/position_predict.wgsl?raw';
 import positionVelocitySource from '../../gpu/wgsl/kernels/position_velocity.wgsl?raw';
 import softSelfContactSource from '../../gpu/wgsl/kernels/soft_self_contact.wgsl?raw';
+import softBodyMomentumSource from '../../gpu/wgsl/kernels/soft_body_momentum.wgsl?raw';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
 import { XPBDFaceSchema } from '../bodies/schemas/SoftFaceSchema';
 import { bodyMaterial, bodyRecord } from '../material/shaders';
@@ -276,3 +277,35 @@ export const SOFT_SELF_ITEMS = softSelf('items');
 export const SOFT_SELF_VERTEX = softSelf('vertex');
 export const SOFT_SELF_EDGE = softSelf('edge');
 export const SOFT_SELF_APPLY = softSelf('apply');
+
+/** As somas do momento e da massa por registro de corpo (C23): quatro inteiros por registro, em ponto fixo. */
+export const softMomentumResources = Object.freeze({
+    momentum: softPrivate('soft_body_momentum', 'read_write', { wgsl: 'atomic<i32>', array: true }),
+});
+
+/** A velocidade do centro de massa de cada corpo mole, gravada nas partículas (C23; `soft_body_momentum.wgsl`). */
+export const softBodyMomentum = wgslModule({
+    name: 'soft_momentum',
+    source: softBodyMomentumSource,
+    requires: [
+        poolLive,
+        WORKGROUP_SIZE.module,
+        R.params,
+        R.particles,
+        R.live,
+        softMomentumResources.momentum,
+    ],
+    structs: [PositionStepParamsSchema],
+});
+
+const softMomentum = (entry: string): PipelineDescriptor => ({
+    id: `soft_momentum_${entry}`,
+    role: 'compute',
+    shader: softBodyMomentum,
+    entryPoints: [`soft_momentum_${entry}_main`],
+});
+
+/** Os pipelines da velocidade do centro de massa (zerar por registro, somar e espalhar por partícula). */
+export const SOFT_MOMENTUM_CLEAR = softMomentum('clear');
+export const SOFT_MOMENTUM_SUM = softMomentum('sum');
+export const SOFT_MOMENTUM_SPREAD = softMomentum('spread');

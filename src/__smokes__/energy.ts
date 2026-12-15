@@ -468,10 +468,10 @@ async function caseSleepTypes(): Promise<void> {
     const gravity = new GravityField({ acceleration: [0, -9.81, 0, 0] });
     app.world.insert(gravity);
     app.world.insert(new PlaneCollider());
-    // Sem quique: com ele, o cubo elástico rígido e leve pousado vibra sem parar (C23 em `PENDENCIAS.md`).
-    // O Poisson fica no padrão (0,3): o XPBD não o lê, e declará-lo num material que o cubo do XPBD também usa é erro
-    // (spec 045, T058).
-    const material = new MechanicalMaterial({ density: 400, youngModulus: 2e5, restitution: 0 });
+    // Com quique (0,2): o cubo elástico rígido e leve pousado para e dorme — o quique se decide pelo centro de massa do
+    // corpo (C23; antes, a vibração elástica dos nós o realimentava). O Poisson fica no padrão (0,3): o XPBD não o lê,
+    // e declará-lo num material que o cubo do XPBD também usa é erro (spec 045, T058).
+    const material = new MechanicalMaterial({ density: 400, youngModulus: 2e5, restitution: 0.2 });
     app.world.insert(material);
     // O do MPM sem o quique declarado: o MPM não o lê (spec 045, T058).
     const grid = new MechanicalMaterial({ density: 400, youngModulus: 2e5 });
@@ -584,7 +584,7 @@ async function caseWakeByContact(): Promise<void> {
     const app = await open();
     app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
     app.world.insert(new PlaneCollider());
-    const material = new MechanicalMaterial({ density: 400, youngModulus: 2e5, restitution: 0 });
+    const material = new MechanicalMaterial({ density: 400, youngModulus: 2e5, restitution: 0.2 });
     app.world.insert(material);
     const grid = new MechanicalMaterial({ density: 400, youngModulus: 2e5 });
     app.world.insert(grid);
@@ -733,12 +733,12 @@ async function caseSleepCost(): Promise<void> {
         },
         FEMFlow: (app) => {
             app.world.insert(new PlaneCollider());
-            // Firme e sem quique, como no `dormir-tipos`: a gelatina mole (12,5 kPa) balança por muitos segundos acima do
-            // limiar de sono (o amortecimento padrão é de 0,05/s), e com quique o cubo pousado vibra (C23).
+            // Firme, com quique, como no `dormir-tipos`: a gelatina mole (12,5 kPa) balança por muitos segundos acima do
+            // limiar de sono (o amortecimento padrão é de 0,05/s); o quique se decide pelo centro de massa (C23).
             const jelly = new MechanicalMaterial({
                 density: 400,
                 youngModulus: 2e5,
-                restitution: 0,
+                restitution: 0.2,
             });
             app.world.insert(jelly);
             return Array.from({ length: 27 }, (_, k) => {

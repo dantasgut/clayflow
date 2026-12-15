@@ -115,6 +115,7 @@ fn contact_push_out_frictional(
     friction: vec2f,
     restitution: f32,
     rules: u32,
+    body_velocity: vec3f,
 ) {
     var v = vec3f(0.0);
     let v_react = (*p - start) * inv_dt;
@@ -128,7 +129,10 @@ fn contact_push_out_frictional(
         let approach = -dot(v_react - collider_owner_velocity(c.owner, *p), n);
         contact_resolve_coupled(c, p, &v, reach, 0.0, rules, v_react, 1.0, inv_dt, mass, share);
         let e = contact_restitution_pair(c.owner, restitution, rules);
-        if (e > 0.0 && approach > CONTACT_RESTITUTION_THRESHOLD) {
+        // O quique só quando o corpo inteiro chega rápido (C23): o centro de massa dele também acima do limiar — o nó
+        // de um corpo pousado que vibra passa do limiar com o puxão das restrições, e o quique realimentava a vibração.
+        let body_approach = -dot(body_velocity - collider_owner_velocity(c.owner, *p), n);
+        if (e > 0.0 && approach > CONTACT_RESTITUTION_THRESHOLD && body_approach > CONTACT_RESTITUTION_THRESHOLD) {
             // A velocidade normal de saída, relativa ao sólido, é e · a de chegada: a posição vai à normal em que o
             // deslocamento do subpasso (desde `start`, menos o do sólido) dá essa velocidade — nunca para dentro.
             let vb = collider_owner_velocity(c.owner, *p);
