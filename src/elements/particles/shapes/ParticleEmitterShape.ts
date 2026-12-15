@@ -1,5 +1,6 @@
 import type { EmitterShape, EmitterShapeGpu, SpawnSample } from './EmitterShape';
 import type { ParticleSystem } from '../ParticleSystem';
+import type { FluidBody } from '../../physics/bodies/FluidBody';
 
 /** Opções de uma `ParticleEmitterShape`. */
 export interface ParticleEmitterShapeOptions {
@@ -12,7 +13,7 @@ export interface ParticleEmitterShapeOptions {
 }
 
 /**
- * O subemissor (spec 047, T024): cada partícula viva do sistema `from` faz nascer `rate` partículas por segundo no
+ * O subemissor (spec 047, T024; C33): cada partícula viva do sistema `from` — ou do fluido `from` — faz nascer `rate` partículas por segundo no
  * sistema alvo da fonte, a partir da posição dela, com a fração `inherit` da velocidade dela mais o espalhamento
  * `spread` numa direção sorteada — o rastro, a fagulha que solta faíscas. A contagem de cada partícula sai do relógio da
  * cena (a fase dela sorteada pela semente): a mesma em qualquer taxa de quadros. As novas tomam o lugar no anel do alvo
@@ -24,7 +25,7 @@ export class ParticleEmitterShape implements EmitterShape {
     readonly spread: number;
 
     constructor(
-        readonly from: ParticleSystem,
+        readonly from: ParticleSystem | FluidBody,
         options: ParticleEmitterShapeOptions = {},
     ) {
         this.rate = options.rate ?? 10;

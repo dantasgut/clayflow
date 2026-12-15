@@ -8,3 +8,5 @@ export type { EventEmitterShapeOptions } from './EventEmitterShape';
 export { ParticleEmitterShape } from './ParticleEmitterShape';
 export type { ParticleEmitterShapeOptions } from './ParticleEmitterShape';
 export { MeshEmitterShape } from './MeshEmitterShape';
+export { FluidExitEmitterShape } from './FluidExitEmitterShape';
+export type { FluidExitEmitterShapeOptions } from './FluidExitEmitterShape';

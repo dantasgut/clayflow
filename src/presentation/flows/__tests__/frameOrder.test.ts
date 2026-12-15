@@ -284,6 +284,10 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             // O sono dos corpos moles (spec 045, T047) e a energia dos fluidos (T044) leem os pools que os solvers e o
             // campo dos fluidos escrevem: vêm depois deles.
             'FEMFlow[FEMSchema] → BodySleepFlow: pool:FEMSchema',
+            // As fontes com origem num fluido (spec 047, C33) leem o fluido depois do campo dos fluidos.
+            'FluidFieldFlow → EmitterFlow: pool:MPMFluidSchema',
+            'FluidFieldFlow → EmitterFlow: pool:PBFSchema',
+            'FluidFieldFlow → EmitterFlow: pool:SPHSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:MPMFluidSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:PBFSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',

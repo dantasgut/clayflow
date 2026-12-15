@@ -49,13 +49,14 @@ import {
 import { EventEmitterShape } from './shapes/EventEmitterShape';
 import { sourceBurstStep, sourceRebase, type SourceBase } from './sourceClock';
 import { ParticleEmitterShape } from './shapes/ParticleEmitterShape';
+import { FluidExitEmitterShape } from './shapes/FluidExitEmitterShape';
 import { MeshEmitterShape } from './shapes/MeshEmitterShape';
 import { MeshGeometry } from '../geometry/MeshGeometry';
 import { MeshVertexSchema } from '../geometry/MeshVertexSchema';
 import { PrefixSum } from '../gpu/compute/PrefixSum';
 import { wordBuffer } from '../gpu/compute/schemas';
 import type { StorageBufferSpec } from '../../scene/contracts/gpu';
-import { particleLifeSchema } from './ParticleLife';
+import { fluidExitSchema, particleLifeSchema } from './ParticleLife';
 import { ParticleSource } from './ParticleSource';
 import {
     emitCollide,
@@ -64,6 +65,8 @@ import {
     emitAdvance,
     emitSpawnFor,
     emitMeshPrep,
+    emitFromFluidFor,
+    fluidOriginResources as O,
     emitMeshSpawnFor,
     meshResources as M,
     emitUpdateFor,
@@ -71,6 +74,9 @@ import {
 } from './shaders';
 import { ParticleSystem } from './ParticleSystem';
 import { FluidBody } from '../physics/bodies/FluidBody';
+import { SPHSchema } from '../physics/bodies/schemas/SPHSchema';
+import { PBFSchema } from '../physics/bodies/schemas/PBFSchema';
+import { MPMFluidSchema } from '../physics/bodies/schemas/MPMFluidSchema';
 import { UpdateFunction } from './UpdateFunction';
 import type { ParticleAttributeLayout } from './ParticleAttributes';
 
@@ -184,6 +190,8 @@ interface PassPlan {
 }
 
 const COLLIDE = 'emit_collide';
+/** Os estágios que escrevem os fluidos antes das fontes com origem num fluido (spec 047, C33). */
+const FLUID_WRITERS = ['SPHFlow', 'PBFFlow', 'MPMFlow', 'ParticleContactFlow', 'FluidFieldFlow'];
 const EVENTS_RESET = 'emit_events_reset';
 const ADVANCE = 'emit_advance';
 
@@ -205,6 +213,13 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         // As malhas das fontes de malha (spec 047, T023): os vértices e os índices.
         use.resource(MeshGeometry, 'vertices'),
         use.resource(MeshGeometry, 'indices'),
+        // As fontes com origem num fluido (spec 047, C33): as partículas, a vida e as saídas dele, lidas depois de quem
+        // as escreve (os solvers, o contato entre partículas, o campo dos fluidos).
+        ...[SPHSchema, PBFSchema, MPMFluidSchema].flatMap((schema) =>
+            [schema.name, particleLifeSchema(schema).name, fluidExitSchema(schema).name].map(
+                (key) => use.pool(key, { access: 'read', after: FLUID_WRITERS }),
+            ),
+        ),
     ];
     readonly slots: EmitterSlots;
     /** Os registros de todas as formas das funções `emit` e `particle_update` (spec 031, R8). */
@@ -770,35 +785,81 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         params: BindingSource,
         events: BindingSource,
     ): void {
-        const want =
-            source.data.shape instanceof ParticleEmitterShape
-                ? `emit_sub:${st.id}:${layout.hash}`
-                : undefined;
+        const shape = source.data.shape;
+        // A origem num fluido (spec 047, C33): o subemissor sobre as vivas do fluido, ou a saída das gotas.
+        const fluid = fluidOriginOf(shape);
+        const kind =
+            shape instanceof FluidExitEmitterShape
+                ? 'exit'
+                : fluid !== undefined
+                  ? 'fsub'
+                  : shape instanceof ParticleEmitterShape
+                    ? 'sub'
+                    : undefined;
+        const want = kind === undefined ? undefined : `emit_${kind}:${st.id}:${layout.hash}`;
+        const sources: [WgslResource, BindingSource][] = [
+            [R.params, params],
+            [R.events, events],
+            ...(fluid === undefined ? [] : this.fluidOriginSources(fluid)),
+        ];
         if (st.sub === want) {
-            if (want !== undefined)
-                ctx.bind(
-                    at(want, [
-                        [R.params, params],
-                        [R.events, events],
-                    ]),
-                );
+            if (want !== undefined) ctx.bind(at(want, sources));
             return;
         }
         if (st.sub !== undefined) ctx.release(st.sub);
         st.sub = want;
         if (want === undefined) return;
-        ctx.bind(
-            at(want, [
-                [R.params, params],
-                [R.events, events],
-            ]),
-        );
+        ctx.bind(at(want, sources));
         ctx.prepare({
             id: want,
             role: 'compute',
-            shader: emitSpawnFor(layout),
-            entryPoints: ['emit_sub_main'],
+            shader: kind === 'sub' ? emitSpawnFor(layout) : emitFromFluidFor(layout),
+            entryPoints: [
+                kind === 'sub'
+                    ? 'emit_sub_main'
+                    : kind === 'fsub'
+                      ? 'emit_fluid_sub_main'
+                      : 'emit_fluid_exit_main',
+            ],
         });
+    }
+
+    /** Os parâmetros da origem num fluido (spec 047, C33): o layout do pool dele, a herança e o espalhamento. */
+    private fluidOriginParams(shape: unknown): Record<string, number> {
+        const fluid = fluidOriginOf(shape);
+        if (fluid === undefined) return {};
+        const schema = fluid.particleSchema;
+        const vec4At = (field: string): number =>
+            schema.fields.has(field) ? schema.offsetOf(field) / 16 : NONE.value;
+        const exit = shape instanceof FluidExitEmitterShape ? shape : undefined;
+        const sub = shape instanceof ParticleEmitterShape ? shape : undefined;
+        return {
+            fluid_stride: schema.stride / 16,
+            fluid_pos: vec4At('pos'),
+            fluid_vel: vec4At('vel'),
+            fluid_pos_old: vec4At('posOld'),
+            fluid_block: vec4At('block'),
+            per_event: exit?.perExit ?? 0,
+            event_inherit: exit?.inherit ?? sub?.inherit ?? 0,
+            event_spread: exit?.spread ?? sub?.spread ?? 0,
+        };
+    }
+
+    /** O pool do fluido de origem, a vida e as saídas dele (spec 047, C33). */
+    private fluidOriginSources(fluid: FluidBody): [WgslResource, BindingSource][] {
+        const schema = fluid.particleSchema;
+        const pool = this.resources.poolBufferSpec(schema.name);
+        const life = this.resources.poolBufferSpec(particleLifeSchema(schema).name);
+        const exits = this.resources.poolBufferSpec(fluidExitSchema(schema).name);
+        if (pool === undefined || life === undefined || exits === undefined) {
+            this.dirty = true;
+            return [];
+        }
+        return [
+            [O.particles, pool],
+            [O.life, life],
+            [O.exits, exits],
+        ];
     }
 
     /**
@@ -904,12 +965,12 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
 
     /** A faixa do sistema de origem do subemissor (spec 047, T024); `src_count` 0 nas outras (ou antes da alocação). */
     private subOf(shape: unknown): { src_first: number; src_count: number } {
-        if (!(shape instanceof ParticleEmitterShape)) return { src_first: 0, src_count: 0 };
-        const origin = this.world.entityIdOfResource(shape.from);
-        const range =
-            origin === undefined
-                ? undefined
-                : this.resources.poolRangeOf(EffectParticleSchema.name, origin);
+        const fluid = fluidOriginOf(shape);
+        const from = fluid ?? (shape instanceof ParticleEmitterShape ? shape.from : undefined);
+        if (from === undefined) return { src_first: 0, src_count: 0 };
+        const origin = this.world.entityIdOfResource(from);
+        const pool = fluid === undefined ? EffectParticleSchema.name : fluid.particleSchema.name;
+        const range = origin === undefined ? undefined : this.resources.poolRangeOf(pool, origin);
         return { src_first: range?.first ?? 0, src_count: range?.count ?? 0 };
     }
 
@@ -1115,7 +1176,10 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             // O subemissor (spec 047, T024): a faixa da origem; o nascer comum não roda.
             const sub = this.subOf(d.shape);
             st.subCount = sub.src_count;
-            if (d.shape instanceof ParticleEmitterShape) {
+            if (
+                d.shape instanceof ParticleEmitterShape
+                || d.shape instanceof FluidExitEmitterShape
+            ) {
                 st.spawnBound = 0;
                 if (sub.src_count === 0) this.stepsDirty = true;
             }
@@ -1165,6 +1229,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     ...(d.shape instanceof ParticleEmitterShape
                         ? { shape_s: [d.shape.rate * stepDt, d.shape.spread, 0, 0] }
                         : {}),
+                    // A origem num fluido (spec 047, C33): o layout do pool dele e a herança e o espalhamento.
+                    ...this.fluidOriginParams(d.shape),
                 });
         });
         this.params.flush(Math.max(1, sources.length * limit));
@@ -1174,6 +1240,13 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             }));
         });
     }
+}
+
+/** O fluido de origem de uma forma (spec 047, C33): a saída de um fluido, ou o subemissor sobre um fluido. */
+function fluidOriginOf(shape: unknown): FluidBody | undefined {
+    if (shape instanceof FluidExitEmitterShape) return shape.fluid;
+    if (shape instanceof ParticleEmitterShape && shape.from instanceof FluidBody) return shape.from;
+    return undefined;
 }
 
 /** Fontes privadas de um pipeline (chave `{ pipeline, resource }`). */
