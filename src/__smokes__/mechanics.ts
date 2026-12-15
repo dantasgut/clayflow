@@ -447,15 +447,17 @@ async function caseCores(): Promise<void> {
         first === 5,
         `cores: ${first} trechos conferidos (esperados 5: arestas e dobradiças do tecido, arestas e volumes do cubo, tetraedros do FEM)`,
     );
-    // Um corpo novo depois: a coloração roda de novo (a topologia mudou) e todos seguem coloridos. Um cubo do XPBD (sem
-    // superfície desenhada: o tecido entrando com a cena andando é a C27).
+    // Corpos novos depois: a coloração roda de novo (a topologia mudou) e todos seguem coloridos. Um cubo do XPBD e um
+    // segundo tecido com a superfície desenhada (C27: o pool das partículas cresce com a cena andando, e a superfície
+    // dele se liga ao pool novo).
     app.world.insert(cube('XPBD', 3));
+    app.world.insert(cloth(4));
     await app.whenReady({ timeoutMs: 120_000 });
     await steps(app, 2);
-    const second = await check2('depois de outro corpo');
+    const second = await check2('depois de outros corpos');
     check(
-        second === 7,
-        `cores: ${second} trechos depois de outro corpo (esperados 7: mais as arestas e os volumes do cubo novo)`,
+        second === 9,
+        `cores: ${second} trechos depois de outros corpos (esperados 9: mais as arestas e os volumes do cubo novo e as arestas e as dobradiças do tecido novo)`,
     );
     close();
 }
