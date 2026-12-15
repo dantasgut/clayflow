@@ -1,4 +1,5 @@
 import { KinematicTargetSchema } from '../bodies/KinematicControl';
+import { REACTION_SCALE, REACTION_STRIDE } from '../bodies/schemas/RigidReactionSchema';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import {
     wgslResource,
@@ -552,6 +553,8 @@ export const rigidReaction = wgslModule({
     source: rbReactionMainSource,
     requires: [
         quat,
+        REACTION_SCALE.module,
+        REACTION_STRIDE.module,
         rigidInertia,
         WORKGROUP_SIZE.module,
         stageBuffer(

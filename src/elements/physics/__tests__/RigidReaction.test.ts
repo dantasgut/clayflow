@@ -5,13 +5,10 @@
 import { describe, expect, it } from 'vitest';
 import { RigidBody } from '../bodies/RigidBody';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
-import { RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
+import { REACTION_STRIDE, RigidReactionSchema } from '../bodies/schemas/RigidReactionSchema';
 import { RigidReactionFlow } from '../flows/RigidReactionFlow';
 import collisionSet from '../../gpu/wgsl/math/contact_reaction.wgsl?raw';
 import reactionKernel from '../../gpu/wgsl/kernels/rb_reaction_main.wgsl?raw';
-
-const constant = (source: string, name: string): string =>
-    new RegExp(`const ${name}: \\w+ = ([0-9.]+)u?;`).exec(source)![1]!;
 
 describe('a reação nos corpos rígidos (P7)', () => {
     it('o registro tem 12 palavras por corpo: o impulso, o impulso angular e a massa que toca, por eixo', () => {
@@ -19,13 +16,12 @@ describe('a reação nos corpos rígidos (P7)', () => {
         expect(RigidReactionSchema.stride).toBe(48);
     });
 
-    it('quem soma e quem aplica usam a mesma escala e o mesmo tamanho de registro', () => {
-        expect(constant(collisionSet, 'CONTACT_REACTION_SCALE')).toBe(
-            constant(reactionKernel, 'RB_REACTION_SCALE'),
-        );
-        const stride = constant(collisionSet, 'CONTACT_REACTION_STRIDE');
-        expect(stride).toBe(constant(reactionKernel, 'RB_REACTION_STRIDE'));
-        expect(Number(stride) * 4).toBe(RigidReactionSchema.stride);
+    it('quem soma e quem aplica usam as mesmas constantes, e o registro sai do esquema', () => {
+        expect(REACTION_STRIDE.value * 4).toBe(RigidReactionSchema.stride);
+        for (const source of [collisionSet, reactionKernel]) {
+            expect(source).not.toMatch(/const \w*REACTION_(SCALE|STRIDE)/);
+            expect(source).toMatch(/REACTION_SCALE/);
+        }
     });
 
     it('o corpo rígido declara a soma no pool `RigidReaction`, escrita só pela GPU', () => {

@@ -1,4 +1,5 @@
 import { declareConversion } from '../../../scene/graph/NodeGraph';
+import { REACTION_SCALE, REACTION_STRIDE } from '../../physics/bodies/schemas/RigidReactionSchema';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import quatSource from '../wgsl/math/quat.wgsl?raw';
 import mediumPhaseSource from '../wgsl/media/medium_phase.wgsl?raw';
@@ -384,7 +385,14 @@ export const contactMaterial = wgslModule({
 export const contactReaction = wgslModule({
     name: 'contact_reaction',
     source: contactReactionSource,
-    requires: [colliderSet, colliderResources.reaction, materialCombine, contactMaterial],
+    requires: [
+        colliderSet,
+        colliderResources.reaction,
+        materialCombine,
+        contactMaterial,
+        REACTION_SCALE.module,
+        REACTION_STRIDE.module,
+    ],
 });
 
 /**

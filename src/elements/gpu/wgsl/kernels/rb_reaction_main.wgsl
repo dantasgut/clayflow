@@ -4,11 +4,8 @@
 // O acoplamento é explícito (as partículas viram o corpo com a velocidade de antes): com mais massa de partículas
 // tocando o corpo de um lado do que a dele, a soma inteira o faria oscilar cada vez mais, e entra reduzida nesse eixo
 // (M / massa que toca; a massa somada conta os dois lados do eixo — metade dela é a de um lado).
-// Requer: struct RigidBody; quat; `reaction_bodies` (o pool do solver rígido), `reaction_sums` (o pool `RigidReaction`).
+// Requer: struct RigidBody; quat; REACTION_SCALE, REACTION_STRIDE; `reaction_bodies` (o pool do solver rígido), `reaction_sums` (o pool `RigidReaction`).
 
-// As palavras por unidade e por corpo das somas: as mesmas de `contact_reaction.wgsl` (`CONTACT_REACTION_*`).
-const RB_REACTION_SCALE: f32 = 65536.0;
-const RB_REACTION_STRIDE: u32 = 12u;
 
 fn rb_reaction_take(b: u32) -> vec4f {
     return vec4f(
@@ -16,7 +13,7 @@ fn rb_reaction_take(b: u32) -> vec4f {
         f32(atomicExchange(&reaction_sums[b + 1u], 0)),
         f32(atomicExchange(&reaction_sums[b + 2u], 0)),
         f32(atomicExchange(&reaction_sums[b + 3u], 0)),
-    ) / RB_REACTION_SCALE;
+    ) / REACTION_SCALE;
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -25,8 +22,8 @@ fn rb_reaction_main(
     @builtin(num_workgroups) nwg: vec3u,
 ) {
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
-    let b = i * RB_REACTION_STRIDE;
-    if (i >= arrayLength(&reaction_bodies) || b + RB_REACTION_STRIDE > arrayLength(&reaction_sums)) { return; }
+    let b = i * REACTION_STRIDE;
+    if (i >= arrayLength(&reaction_bodies) || b + REACTION_STRIDE > arrayLength(&reaction_sums)) { return; }
     let linear = rb_reaction_take(b);
     let angular = rb_reaction_take(b + 4u);
     let touching = rb_reaction_take(b + 8u);
