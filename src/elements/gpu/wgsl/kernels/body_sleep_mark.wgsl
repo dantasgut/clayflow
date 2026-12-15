@@ -10,7 +10,10 @@ fn body_sleep_mark_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     if (i >= body_sleep_params.particles || !pool_live(sleep_live[i >> 5u], i)) { return; }
     let p = sleep_particles[i];
     // A partícula que escoa devagar também conta (`sleep_particle_flowing`, por pool: o grão que ainda cede).
-    if (dot(p.vel.xyz, p.vel.xyz) > BODY_SLEEP_SPEED * BODY_SLEEP_SPEED || sleep_particle_flowing(p)) {
+    // O limiar mais a folga do pool (`allowance`): no MPM, a velocidade que a partícula parada carrega da gravidade de um
+    // subpasso da grade (C29).
+    let limit = BODY_SLEEP_SPEED + body_sleep_params.allowance;
+    if (dot(p.vel.xyz, p.vel.xyz) > limit * limit || sleep_particle_flowing(p)) {
         atomicOr(&body_sleep_moving[u32(p.block.w)], 1u);
     }
 }

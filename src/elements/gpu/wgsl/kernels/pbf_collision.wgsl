@@ -73,6 +73,10 @@ fn pbf_collision_main(
     let boundary_push = particles[i].pressure * pbf_params.dt * pbf_params.dt / max(rho0, 1e-6) * pbf_boundary[i].xyz;
     contact_react_pressure(pos, pbf_params.h, mass * boundary_push / max(pbf_params.dt, 1e-9));
 
+    // Tocada por um sólido que se move (C29): a marca para a atualização da velocidade — no corpo que dorme, ela guarda
+    // o empurrão, o movimento que a marca do sono vê.
+    let touched = collider_set_nearest_body(pos, 1.5 * pbf_params.collision_radius).owner != COLLIDER_NO_OWNER;
+    particles[i].wake = select(0u, 1u, touched);
     particles[i].pos = vec4f(pos, particles[i].pos.w);
     particles[i].vel = vec4f(vel, 0.0);
 }

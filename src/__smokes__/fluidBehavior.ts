@@ -10,7 +10,8 @@
 //     (SC-004);
 //   - gota pousada: área de contato crescente com a adesão (0; 0,5; 1 × água) (SC-005);
 //   - MPM fluido: viscosidade alta espalha ≥ 20% menos em 2 s (SC-006); XSPH alto dissipa mais;
-//   - troca em execução: coesão ligada no passo N muda o estado a partir de N + 1 (idêntico até N);
+//   - troca em execução: coesão ligada no passo N muda o estado a partir de N + 2 (a gota pousada dorme, e a edição a
+//     acorda para o quadro seguinte; idêntico até N);
 //   - 30/60/144 Hz: mesma trajetória com coesão e adesão, no SPH e no PBF (SC-008);
 //   - nenhum valor não finito em nenhum caso (SC-010).
 // O estado final de cada caso é comparado bit a bit (hash) com a fixture `fluidBehavior-<perfil>.json`; `--record`
@@ -391,15 +392,17 @@ const CASES: Record<string, Case> = {
         };
         const reference = await simulate(drop('SPH', 0), N);
         const untilN = await simulate(drop('SPH', 0), N, { onStep: enable });
-        const off = await c.run('sempre-zero', drop('SPH', 0), N + 1);
-        const on = await c.run('ligada-em-N', drop('SPH', 0), N + 1, { onStep: enable });
+        // A gota pousada dorme (C29): a edição do domínio a acorda para o quadro seguinte (`wake()`), e o efeito
+        // aparece no passo N + 2.
+        const off = await c.run('sempre-zero', drop('SPH', 0), N + 2);
+        const on = await c.run('ligada-em-N', drop('SPH', 0), N + 2, { onStep: enable });
         c.check(
             hashBytes(reference.bytes) === hashBytes(untilN.bytes),
             'estado até o passo N mudou com a troca',
         );
         c.check(
             hashBytes(off.bytes) !== hashBytes(on.bytes),
-            'coesão ligada em execução sem efeito no passo N + 1',
+            'coesão ligada em execução sem efeito no passo N + 2',
         );
         return c.result();
     },

@@ -20,6 +20,8 @@
 //   - dormir (spec 045, T047, T048): o cubo mole pousado dorme depois do tempo de sono; `wake()` o acorda e ele volta a
 //     dormir; a gravidade que muda o acorda; `sleep()` o adormece já e ele fica onde está.
 //   - dormir-rigido (spec 045, T047): o mesmo com uma caixa rígida — o estado dela no mesmo canal de sono.
+//   - dormir-fluidos (C29): uma poça de cada solver de fluido (SPH, PBF, MPM) dorme (o tempo de cada uma) e acorda pela
+//     força e pela edição do domínio das partículas.
 //   - dormir-tipos (spec 045, T053): um corpo de cada tipo que dorme (XPBD, FEM, MPM, rígido) dorme e acorda pela força
 //     e pela edição do material.
 //   - acordar-por-contato (spec 045, T096): o corpo de cada tipo, dormindo, acorda quando uma bola rígida cai nele.
@@ -41,6 +43,7 @@ import {
     FluidBody,
     JointConstraint,
     MechanicalMaterial,
+    ParticlePhysics,
 } from 'clayflow/web';
 import type { GpuFrameTimedPayload, StagingBufferSpec } from 'clayflow/web';
 import {
@@ -572,6 +575,107 @@ async function caseSleepTypes(): Promise<void> {
             edited[flow] === 0,
             `dormir-tipos: a edição do material não acordou o corpo do ${flow}`,
         );
+    app.dispose();
+}
+
+/**
+ * O fluido dorme (C29): uma poça de cada solver (SPH, PBF, MPM), cada uma numa bacia, solta a 5 cm do chão assenta e
+ * dorme — o tempo de cada uma até dormir, no máximo 6 s —, e a gravidade que muda e a edição do domínio das partículas
+ * as acordam.
+ */
+async function caseSleepFluids(): Promise<void> {
+    const app = await open();
+    const gravity = new GravityField({ acceleration: [0, -9.81, 0, 0] });
+    app.world.insert(gravity);
+    const physics = new ParticlePhysics({ domainMin: [-2, -0.5, -2], domainMax: [2, 2, 2] });
+    app.world.insert(physics);
+    app.world.insert(new PlaneCollider());
+    // Cada poça numa bacia de 40 × 40 cm com paredes de 20 cm: sem tensão superficial, a poça num chão aberto se espalha
+    // sem parar (a física: nada a segura).
+    const basin = (x0: number): void => {
+        const wall = (hx: number, hz: number, x: number, z: number): void => {
+            app.world.insert(
+                new RigidBody({
+                    shape: 'box',
+                    mass: 0,
+                    halfExtents: [hx, 0.1, hz],
+                    position: [x, 0.1, z],
+                }),
+            );
+        };
+        const cx = x0 + 0.125;
+        wall(0.05, 0.3, cx - 0.25, 0);
+        wall(0.05, 0.3, cx + 0.25, 0);
+        wall(0.3, 0.05, cx, -0.25);
+        wall(0.3, 0.05, cx, 0.25);
+    };
+    for (const x0 of [-1.5, -0.15, 1.2]) basin(x0);
+    const puddle = (x0: number): number[] => {
+        const out: number[] = [];
+        for (let z = 0; z < 6; z++)
+            for (let y = 0; y < 3; y++)
+                for (let x = 0; x < 6; x++)
+                    out.push(x0 + x * 0.05, 0.075 + y * 0.05, -0.15 + z * 0.05);
+        return out;
+    };
+    const bodies = {
+        SPH: new FluidBody({ algorithm: 'SPH', position: puddle(-1.5) }),
+        PBF: new FluidBody({ algorithm: 'PBF', position: puddle(-0.15) }),
+        MPM: new FluidBody({ algorithm: 'MPM', position: puddle(1.2) }),
+    } as const;
+    for (const body of Object.values(bodies)) app.world.insert(body);
+    await app.whenReady({ timeoutMs: 180_000 });
+    const asleep = async (): Promise<Record<string, number>> => {
+        const out: Record<string, number> = {};
+        for (const [name, body] of Object.entries(bodies))
+            out[name] = ((await app.resources.read(body, 'sleep')) as { asleep: number }).asleep;
+        return out;
+    };
+    const settled: Record<string, number> = {};
+    for (let k = 1; k <= 360; k++) {
+        app.step(DT);
+        await new Promise((r) => setTimeout(r, 4));
+        if (k % 15 !== 0) continue;
+        const now = await asleep();
+        for (const [name, v] of Object.entries(now))
+            if (v === 1 && settled[name] === undefined) settled[name] = k / 60;
+        if (Object.keys(settled).length === 3) break;
+    }
+    log(
+        `dormir-fluidos: dormiram em ${Object.keys(bodies)
+            .map(
+                (n) =>
+                    `${n} ${settled[n] === undefined ? 'nunca (6 s)' : `${settled[n]!.toFixed(2)} s`}`,
+            )
+            .join(', ')}`,
+    );
+    for (const name of Object.keys(bodies))
+        check(settled[name] !== undefined, `dormir-fluidos: a poça do ${name} não dormiu em 6 s`);
+    gravity.data.acceleration = [0, -9.8, 0, 0];
+    await (async () => {
+        for (let k = 0; k < 2; k++) app.step(DT);
+        await new Promise((r) => setTimeout(r, 4));
+    })();
+    const forced = await asleep();
+    for (const [name, v] of Object.entries(forced))
+        check(v === 0, `dormir-fluidos: a força nova não acordou a poça do ${name}`);
+    for (let k = 0; k < 240; k++) {
+        app.step(DT);
+        if (k % 30 === 29) await new Promise((r) => setTimeout(r, 4));
+    }
+    physics.data.viscosity = 0.002;
+    for (let k = 0; k < 2; k++) app.step(DT);
+    await new Promise((r) => setTimeout(r, 4));
+    const edited = await asleep();
+    log(
+        `dormir-fluidos: a gravidade mudou — ${Object.entries(forced)
+            .map(([n, v]) => `${n} ${v ? 'dorme' : 'acordada'}`)
+            .join(', ')}; o domínio editado — ${Object.entries(edited)
+            .map(([n, v]) => `${n} ${v ? 'dorme' : 'acordada'}`)
+            .join(', ')}`,
+    );
+    for (const [name, v] of Object.entries(edited))
+        check(v === 0, `dormir-fluidos: a edição do domínio não acordou a poça do ${name}`);
     app.dispose();
 }
 
@@ -1112,6 +1216,7 @@ async function main(): Promise<void> {
         dormir: caseSleep,
         'dormir-rigido': caseSleepRigid,
         'dormir-tipos': caseSleepTypes,
+        'dormir-fluidos': caseSleepFluids,
         'dormir-custo': caseSleepCost,
         'acordar-por-contato': caseWakeByContact,
         cinematico: caseKinematic,

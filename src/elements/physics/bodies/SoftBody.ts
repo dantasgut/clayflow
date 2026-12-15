@@ -123,6 +123,12 @@ export interface SoftBodyDomainOptions {
      */
     readonly motion?: BodyMotion;
     /**
+     * O corpo pode dormir (padrão: sim; spec 045, T047, C29): parado meio segundo, o solver deixa de avançá-lo, e o
+     * contato, a força e a edição o acordam. `false` o mantém sempre acordado (a trajetória que não pode depender de
+     * quando ele dorme: o sono se decide por quadro).
+     */
+    readonly sleeps?: boolean;
+    /**
      * A maior velocidade de uma partícula (m/s; spec 045, T038), acima da qual o solver por posição a grampeia; as
      * grampeadas aparecem na série de energia do corpo (`clamped`). `Infinity`: sem limite. Padrão
      * `SoftBody.DEFAULT_MAX_SPEED` (30 m/s).
@@ -468,7 +474,11 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             locals = this.makeKinematic(options.position);
         }
         this.data = {
-            ...this.bodyData(body, softMaxSpeed(options.maxSpeed), flags | BODY_FLAG.sleeps),
+            ...this.bodyData(
+                body,
+                softMaxSpeed(options.maxSpeed),
+                flags | (options.sleeps === false ? 0 : BODY_FLAG.sleeps),
+            ),
             ...this.lifeData(),
             ...(locals === undefined ? {} : { locals: { local: locals } }),
             ...(fields === undefined ? {} : { edges: fields }),

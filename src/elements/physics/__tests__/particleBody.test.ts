@@ -215,8 +215,8 @@ describe('o registro do corpo e o índice dele em cada partícula (spec 045, R2)
                 first: [0],
                 count: [2],
                 material: [NONE.value],
-                // O corpo mole pode dormir (spec 045, T047); o fluido não.
-                flags: [body instanceof SoftBody ? BODY_FLAG.sleeps : 0],
+                // O corpo mole e o fluido podem dormir (spec 045, T047; C29).
+                flags: [BODY_FLAG.sleeps],
                 // O limite de velocidade dos corpos moles (spec 045, T038); 0 (sem limite) nos outros.
                 max_speed: [body instanceof SoftBody ? SoftBody.DEFAULT_MAX_SPEED : 0],
                 // O pedido do autor ao sono (spec 045, T048): o recurso à parte, parte do corpo.
@@ -244,8 +244,13 @@ describe('o registro do corpo e o índice dele em cada partícula (spec 045, R2)
         const records = u32('BodyRecord');
         const slotB = h.resources.poolSlotOf('BodyRecord', idB)!;
         expect(slotB).toBe(1);
-        // O corpo b: as partículas 3 e 4 do pool, sem material declarado.
-        expect([...records.slice(slotB * 8, slotB * 8 + 4)]).toEqual([3, 2, NONE.value, 0]);
+        // O corpo b: as partículas 3 e 4 do pool, sem material declarado; o fluido pode dormir (C29).
+        expect([...records.slice(slotB * 8, slotB * 8 + 4)]).toEqual([
+            3,
+            2,
+            NONE.value,
+            BODY_FLAG.sleeps,
+        ]);
         expect([...records.slice(0, 2)]).toEqual([0, 3]);
         const stride = PBFSchema.stride / 4;
         const block = PBFSchema.offsetOf('block') / 4;
@@ -410,7 +415,7 @@ describe('o tipo de movimento do corpo (spec 045, T043)', () => {
         expect(soft.data.record!.flags[0]).toBe(BODY_FLAG.fixed | BODY_FLAG.sleeps);
         expect((soft.data.body as { pos: number[] }).pos[3]).toBe(0);
         const fluid = new FluidBody({ algorithm: 'PBF', position: [0, 0, 0], motion: 'static' });
-        expect(fluid.data.record!.flags[0]).toBe(BODY_FLAG.fixed);
+        expect(fluid.data.record!.flags[0]).toBe(BODY_FLAG.fixed | BODY_FLAG.sleeps);
         // O fluido não é cinemático (o que se move à mão dentro dele é outro corpo; spec 045, T049).
         expect(
             () => new FluidBody({ algorithm: 'PBF', position: [0, 0, 0], motion: 'kinematic' }),

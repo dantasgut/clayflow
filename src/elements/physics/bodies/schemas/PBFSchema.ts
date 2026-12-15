@@ -20,6 +20,11 @@ export const PBFSchema = new StructSchema(
         // A posição em duas partes (spec 044): o bloco das posições; o passo leva a partícula à âncora do domínio.
         block: FieldType.vec4i,
         pressure: FieldType.f32,
+        /**
+         * 1 quando um sólido que se move tocou a partícula de um corpo que dorme no subpasso (C29): a atualização da
+         * velocidade guarda o empurrão da colisão, e a marca do sono vê o movimento — o toque acorda o fluido.
+         */
+        wake: FieldType.u32,
     },
     { wgslName: 'PBFParticle', blocks: { pos: 'block', posOld: 'block' } },
 );
