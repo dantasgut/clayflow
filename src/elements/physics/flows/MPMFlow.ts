@@ -169,7 +169,8 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> implements SubstepSolver 
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
             ...bodySleepSlots,
-            bodies: slot.bodies(),
+            // A torneira (spec 047, T027) escreve as partículas antes do passo.
+            bodies: slot.bodies({ access: 'readWrite', after: ['FluidSourceFlow'] }),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
@@ -179,6 +180,7 @@ export class MPMFlow extends Flow<MPMSlots, 'running'> implements SubstepSolver 
                 particleLifeSchema(
                     ctx.bodyType === MPMSoftSchema.name ? MPMSoftSchema : MPMFluidSchema,
                 ).name,
+                { access: 'readWrite', after: ['FluidSourceFlow'] },
             ),
             // Os corpos donos como o solver rígido os deixa; a reação (P7) é aplicada depois, pelo `RigidReactionFlow`.
             bodyPools: slot.pools([LCPSchema.name], { access: 'read', after: ['LCPFlow'] }),

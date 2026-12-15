@@ -22,7 +22,7 @@ import kernel from '../../gpu/wgsl/kernels/particle_contact.wgsl?raw';
 import { renderScene } from '../../../presentation/flows/__tests__/helpers/renderHarness';
 
 describe('o contato entre partículas de solvers diferentes (P7)', () => {
-    it('cada pool de partículas é escrito depois do solver dele, e todos são opcionais', async () => {
+    it('cada pool de partículas é escrito depois do solver dele e da torneira, e todos são opcionais', async () => {
         const s = await renderScene();
         const flow = new ParticleContactFlow({
             core: s.core,
@@ -43,7 +43,8 @@ describe('o contato entre partículas de solvers diferentes (P7)', () => {
                 kind: 'pool',
                 poolKey: schema.name,
                 optional: true,
-                direction: { access: 'readWrite', after: [solver] },
+                // Depois do solver e da torneira (spec 047, T027: ela faz nascer antes, no mesmo passo).
+                direction: { access: 'readWrite', after: [solver, 'FluidSourceFlow'] },
             });
         }
         expect(Object.keys(pools).length).toBeLessThanOrEqual(PARTICLE_CONTACT_KINDS);

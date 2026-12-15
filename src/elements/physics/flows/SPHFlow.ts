@@ -184,7 +184,8 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> implements SubstepSolver 
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
             ...bodySleepSlots,
-            bodies: slot.bodies(),
+            // A torneira (spec 047, T027) escreve as partículas antes do passo.
+            bodies: slot.bodies({ access: 'readWrite', after: ['FluidSourceFlow'] }),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
@@ -195,7 +196,10 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> implements SubstepSolver 
             normals: slot.pool(SPHNormalSchema.name),
             boundary: slot.pool(SPHBoundarySchema.name),
             // A vida de cada partícula (spec 047, T004).
-            life: slot.pool(particleLifeSchema(SPHSchema).name),
+            life: slot.pool(particleLifeSchema(SPHSchema).name, {
+                access: 'readWrite',
+                after: ['FluidSourceFlow'],
+            }),
             work: slot.work(() => work),
         };
         this.minSubsteps = Math.max(1, options.substeps ?? 1);

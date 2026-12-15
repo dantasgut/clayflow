@@ -363,7 +363,7 @@ const cases: Record<string, () => Promise<void>> = {
             `torneira: ${born} nascidas, ${alive} vivas`,
         );
         check(parked === 0 && outside === 0, `torneira: ${parked} estacionadas, ${outside} fora`);
-        check(high <= 1 + 1e-4, `torneira: nascida acima da torneira (${high})`);
+        check(high < 1 - 0.01, `torneira: nascida não simulada no passo dela (${high})`);
         app.dispose();
     },
     async grude() {

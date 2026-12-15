@@ -47,6 +47,7 @@ import {
     ParticleSourceRecordSchema,
 } from './EmitterSchemas';
 import { EventEmitterShape } from './shapes/EventEmitterShape';
+import { sourceBurstStep, sourceRebase, type SourceBase } from './sourceClock';
 import { ParticleEmitterShape } from './shapes/ParticleEmitterShape';
 import { MeshEmitterShape } from './shapes/MeshEmitterShape';
 import { MeshGeometry } from '../geometry/MeshGeometry';
@@ -63,8 +64,6 @@ import {
     emitAdvance,
     emitSpawnFor,
     emitMeshPrep,
-    emitFluidSpawn,
-    fluidTargetResources as F,
     emitMeshSpawnFor,
     meshResources as M,
     emitUpdateFor,
@@ -72,10 +71,6 @@ import {
 } from './shaders';
 import { ParticleSystem } from './ParticleSystem';
 import { FluidBody } from '../physics/bodies/FluidBody';
-import { SPHSchema } from '../physics/bodies/schemas/SPHSchema';
-import { PBFSchema } from '../physics/bodies/schemas/PBFSchema';
-import { MPMFluidSchema } from '../physics/bodies/schemas/MPMFluidSchema';
-import { particleAttributes } from './ParticleAttributes';
 import { UpdateFunction } from './UpdateFunction';
 import type { ParticleAttributeLayout } from './ParticleAttributes';
 
@@ -120,19 +115,6 @@ class EmitterWork extends FlowWork {
 }
 
 type Ctx = TransitionContext<EmitterSlots>;
-
-/**
- * A base de uma fonte (escrita por evento; `emit_clock.wgsl`): onde ela estava no passo global `step` — o total emitido
- * e a fração acumulada da taxa (em 2⁻³²) — e a taxa por passo em ponto fixo com que segue dali.
- */
-interface SourceBase {
-    readonly step: number;
-    readonly emitted: number;
-    readonly acc: number;
-    readonly whole: number;
-    readonly fraction: number;
-    readonly capacity: number;
-}
 
 /** Estado de uma fonte: a base e o teto do passe de criação (a criação fica em `spawnPipelines`). */
 interface SourceState {
@@ -202,8 +184,6 @@ interface PassPlan {
 }
 
 const COLLIDE = 'emit_collide';
-/** Os estágios que escrevem os fluidos antes da torneira (spec 047, T027). */
-const FLUID_WRITERS = ['SPHFlow', 'PBFFlow', 'MPMFlow', 'ParticleContactFlow', 'FluidFieldFlow'];
 const EVENTS_RESET = 'emit_events_reset';
 const ADVANCE = 'emit_advance';
 
@@ -225,14 +205,6 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         // As malhas das fontes de malha (spec 047, T023): os vértices e os índices.
         use.resource(MeshGeometry, 'vertices'),
         use.resource(MeshGeometry, 'indices'),
-        // A torneira (spec 047, T027): as partículas e a vida dos fluidos, escritas depois dos solvers e do campo deles.
-        ...[SPHSchema, PBFSchema, MPMFluidSchema].flatMap((schema) => [
-            use.pool(schema.name, { access: 'readWrite', after: FLUID_WRITERS }),
-            use.pool(particleLifeSchema(schema).name, {
-                access: 'readWrite',
-                after: FLUID_WRITERS,
-            }),
-        ]),
     ];
     readonly slots: EmitterSlots;
     /** Os registros de todas as formas das funções `emit` e `particle_update` (spec 031, R8). */
@@ -293,11 +265,11 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             particles: slot.pool(EffectParticleSchema.name, { optional: true }),
             life: slot.pool(particleLifeSchema(EffectParticleSchema).name, { optional: true }),
             // Os anéis de todos os sistemas: as secundárias escrevem os delas antes (este estágio lê as geometrias, e elas
-            // escrevem a nuvem de pontos delas).
+            // escrevem a nuvem de pontos delas), e a torneira, os da reserva dos fluidos (antes dos solvers).
             rings: slot.pool(ParticleRingSchema.name, {
                 optional: true,
                 access: 'readWrite',
-                after: ['DiffuseFlow'],
+                after: ['DiffuseFlow', 'FluidSourceFlow'],
             }),
             sources: slot.pool(ParticleSourceRecordSchema.name, { optional: true }),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
@@ -557,6 +529,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             for (const pid of [COLLIDE, EVENTS_RESET]) ctx.bind(at(pid, [[R.events, events]]));
         const present = new Set<EntityId>();
         for (const entry of emitters.entries) {
+            // A torneira (a fonte com alvo fluido) é do `FluidSourceFlow` (spec 047, T027).
+            if (entry.get(ParticleSource).target instanceof FluidBody) continue;
             const id = entry.entityId;
             present.add(id);
             if (!this.states.has(id))
@@ -577,11 +551,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                 });
             const fn = functions.entry(id)?.get(EmitFunction);
             // O programa pela função e pelo layout dos atributos do sistema alvo (spec 047, T018).
-            const target = entry.get(ParticleSource).target;
-            // A torneira (spec 047, T027): o alvo é um fluido — o programa que grava pelo layout do pool dele.
-            const fluid = target instanceof FluidBody ? target : undefined;
-            const layout =
-                fluid === undefined ? (target as ParticleSystem).attributes : particleAttributes();
+            const layout = (entry.get(ParticleSource).target as ParticleSystem).attributes;
             this.syncSub(
                 ctx,
                 this.states.get(id)!,
@@ -593,13 +563,8 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             // A malha (spec 047, T023): o nascer pela malha, com a tabela de áreas dela.
             const shape = entry.get(ParticleSource).data.shape;
             const mesh = this.syncMesh(ctx, this.states.get(id)!, shape);
-            const host =
-                fluid !== undefined
-                    ? emitFluidSpawn
-                    : mesh === undefined
-                      ? emitSpawnFor(layout)
-                      : emitMeshSpawnFor(layout);
-            const kind = fluid !== undefined ? 'fluid:' : mesh === undefined ? '' : 'mesh:';
+            const host = mesh === undefined ? emitSpawnFor(layout) : emitMeshSpawnFor(layout);
+            const kind = mesh === undefined ? '' : 'mesh:';
             const key = `${layout.hash}:${kind}${fn?.module.name ?? 'shape'}`;
             const next: PipelineVariant = { key, id: `emit_spawn:${id}:${key}` };
             for (const { id: pid } of this.spawnPipelines.bindable(id, next))
@@ -608,7 +573,6 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                         [R.params, params],
                         [R.events, events],
                         ...(mesh === undefined ? [] : this.meshSources(mesh)),
-                        ...(fluid === undefined ? [] : this.fluidSources(fluid)),
                     ]),
                 );
             this.spawnPipelines.select(
@@ -623,11 +587,7 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                                 ? host
                                 : bindPoints(host, new Map([[emitPoint, fn.module]])),
                         entryPoints: [
-                            fluid !== undefined
-                                ? 'emit_fluid_spawn_main'
-                                : mesh === undefined
-                                  ? 'emit_spawn_main'
-                                  : 'emit_mesh_spawn_main',
+                            mesh === undefined ? 'emit_spawn_main' : 'emit_mesh_spawn_main',
                         ],
                         ...(fn === undefined ? {} : { verify: true, extensions: [fn] }),
                     }).ready,
@@ -636,20 +596,6 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         for (const id of [...this.states.keys()]) if (!present.has(id)) this.states.delete(id);
         this.spawnPipelines.retain(ctx, present);
         this.syncSystems(ctx, systems, updates);
-    }
-
-    /** O pool do fluido alvo e a vida dele, que a torneira liga (spec 047, T027). */
-    private fluidSources(fluid: FluidBody): [WgslResource, BindingSource][] {
-        const pool = this.resources.poolBufferSpec(fluid.particleSchema.name);
-        const life = this.resources.poolBufferSpec(particleLifeSchema(fluid.particleSchema).name);
-        if (pool === undefined || life === undefined) {
-            this.dirty = true;
-            return [];
-        }
-        return [
-            [F.particles, pool],
-            [F.life, life],
-        ];
     }
 
     /** Os buffers da malha que o nascer pela malha liga (spec 047, T023). */
@@ -956,45 +902,6 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
         }
     }
 
-    /**
-     * A base de uma fonte no passo global `step`: a anterior levada até ele com a taxa que valia (a mesma conta do
-     * kernel, `emit_clock.wgsl`, em inteiros), com a taxa por passo nova em ponto fixo.
-     */
-    private rebase(
-        previous: SourceBase | undefined,
-        step: number,
-        ratePerStep: number,
-        capacity: number,
-        burst: { readonly count: number; readonly step: number } | undefined,
-    ): SourceBase {
-        // A fração para cima (com a folga do erro da precisão dupla): uma taxa por passo racional (200 / 60) soma o
-        // inteiro exato no passo certo, e o total emitido é o da taxa vezes o tempo.
-        const scaled = Math.ceil((ratePerStep - Math.floor(ratePerStep)) * 2 ** 32 - 1e-6);
-        const carry = scaled >= 2 ** 32 ? 1 : 0;
-        const whole = Math.min(Math.floor(ratePerStep) + carry, 0xffff_ffff);
-        const fraction = carry === 1 ? 0 : Math.max(0, scaled);
-        if (previous === undefined) return { step, emitted: 0, acc: 0, whole, fraction, capacity };
-        const m = BigInt((step - previous.step) >>> 0);
-        const acc = m * BigInt(previous.fraction) + BigInt(previous.acc);
-        const saturated = previous.whole >= previous.capacity;
-        // A rajada que a base passou (spec 047, T026): o índice global das seguintes continua depois dela.
-        const crossed =
-            burst !== undefined && previous.step <= burst.step && burst.step < step
-                ? burst.count
-                : 0;
-        const total =
-            (saturated ? m * BigInt(previous.capacity) : m * BigInt(previous.whole) + (acc >> 32n))
-            + BigInt(crossed);
-        return {
-            step,
-            emitted: Number((BigInt(previous.emitted) + total) & 0xffff_ffffn),
-            acc: saturated ? previous.acc : Number(acc & 0xffff_ffffn),
-            whole,
-            fraction,
-            capacity,
-        };
-    }
-
     /** A faixa do sistema de origem do subemissor (spec 047, T024); `src_count` 0 nas outras (ou antes da alocação). */
     private subOf(shape: unknown): { src_first: number; src_count: number } {
         if (!(shape instanceof ParticleEmitterShape)) return { src_first: 0, src_count: 0 };
@@ -1169,22 +1076,9 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
             if (entry === undefined) return;
             const source = entry.get(ParticleSource);
             const d = source.data;
-            const capacity =
-                source.target instanceof FluidBody ? source.target.reserve : source.target.count;
-            // O layout do pool do fluido alvo (a torneira, spec 047, T027), em `vec4f`.
-            const fluidSchema =
-                source.target instanceof FluidBody ? source.target.particleSchema : undefined;
-            const vec4At = (field: string): number =>
-                fluidSchema?.fields.has(field) === true
-                    ? fluidSchema.offsetOf(field) / 16
-                    : NONE.value;
-            const fluidLayout = {
-                fluid_stride: fluidSchema === undefined ? 0 : fluidSchema.stride / 16,
-                fluid_pos: vec4At('pos'),
-                fluid_vel: vec4At('vel'),
-                fluid_pos_old: vec4At('posOld'),
-                fluid_block: vec4At('block'),
-            };
+            // A torneira é do `FluidSourceFlow`: aqui só os sistemas.
+            if (source.target instanceof FluidBody) return;
+            const capacity = source.target.count;
             const shape = d.shape?.gpu() ?? { kind: 0, a: [0, 0, 0], b: [0, 0, 0], s: [0, 0] };
             const fn = functions.entry(st.id)?.get(EmitFunction);
             const record =
@@ -1200,9 +1094,9 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     ? undefined
                     : {
                           count: d.burst.count,
-                          step: Math.max(0, Math.ceil(d.burst.at / stepDt - 1e-9) - 1),
+                          step: sourceBurstStep(d.burst.at, stepDt),
                       };
-            const base = this.rebase(
+            const base = sourceRebase(
                 st.base,
                 clock.data.stepCount,
                 d.rate * stepDt,
@@ -1264,7 +1158,6 @@ export class EmitterFlow extends Flow<EmitterSlots, 'idle'> {
                     burst_step: burst?.step ?? NONE.value,
                     ...event,
                     ...sub,
-                    ...fluidLayout,
                     mesh_tris: st.mesh?.tris ?? 0,
                     mesh_index_u16: st.mesh?.geometry.data.indices instanceof Uint16Array ? 1 : 0,
                     mesh_stride: MeshVertexSchema.stride / 4,
