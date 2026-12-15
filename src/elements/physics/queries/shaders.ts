@@ -1,6 +1,6 @@
 import { FieldType } from '../../../scene/descriptors/FieldType';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
-import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
+import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import {
     wgslResource,
@@ -88,6 +88,7 @@ export const spatialQuery = wgslModule({
         poolLive,
         colliderSet,
         timeResource,
+        NONE.module,
         WORKGROUP_SIZE.module,
         R.queries,
         R.queriesLive,

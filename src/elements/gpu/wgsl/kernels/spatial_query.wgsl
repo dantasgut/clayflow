@@ -76,6 +76,7 @@ fn spatial_ray_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
     let start = relative_point(q.block.xyz, q.origin.xyz, anchor, vec3f(0.0));
     let piece = reach / f32(QUERY_SEGMENTS);
     var best = vec4f(-1.0);
+    var best_shape = NONE;
     for (var seg = 0u; seg < QUERY_SEGMENTS && best.w < 0.0; seg++) {
         let t0 = piece * f32(seg);
         let t1 = select(piece * f32(seg + 1u), reach, seg + 1u == QUERY_SEGMENTS);
@@ -89,15 +90,21 @@ fn spatial_ray_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wor
             let hit = query_shape_hit(k, start, dir, radius, t0, limit);
             if (hit.w >= 0.0) {
                 best = hit;
+                best_shape = k;
                 limit = hit.w;
             }
         }
     }
     if (best.w < 0.0) {
-        ray_hits[i] = RayQueryHit(vec4f(q.origin.xyz + dir * reach, -1.0), vec4f(0.0));
+        ray_hits[i] = RayQueryHit(vec4f(q.origin.xyz + dir * reach, -1.0), vec4f(0.0), NONE, NONE, 0u, 0u);
         return;
     }
-    ray_hits[i] = RayQueryHit(vec4f(q.origin.xyz + dir * best.w, best.w), vec4f(best.xyz, 1.0));
+    // O que acertou (C17): a entidade do colisor e o tipo da forma.
+    ray_hits[i] = RayQueryHit(
+        vec4f(q.origin.xyz + dir * best.w, best.w), vec4f(best.xyz, 1.0),
+        collision_shape_word(best_shape, COLLISION_WORD_ENTITY), collision_shape_word(best_shape, COLLISION_WORD_TYPE),
+        0u, 0u,
+    );
 }
 
 // O personagem de cada controlador: a velocidade pedida mais a gravidade, o movimento em pedaços menores que o raio e,

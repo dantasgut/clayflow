@@ -41,6 +41,13 @@ export interface RayQueryHit {
     point: number[];
     /** A normal da superfície no ponto (`xyz`); em `w`, 1 com acerto. */
     normal: number[];
+    /**
+     * A entidade acertada (C17): o `EntityId` da raiz do colisor (`app.world.rootOf(entity)`); `NONE` (2³² − 1) sem
+     * acerto.
+     */
+    entity: number;
+    /** O tipo da forma acertada (`COLLISION_SHAPE`: plano, caixa, esfera…); `NONE` sem acerto. */
+    shape: number;
 }
 
 function unit(v: Vec3): [number, number, number] {
@@ -53,8 +60,8 @@ function unit(v: Vec3): [number, number, number] {
 /**
  * Consulta espacial contra os colliders da cena (P9): um raio — ou, com `radius`, uma esfera varrida — lançado de
  * `origin` em `direction`. O `SpatialQueryFlow` a resolve na GPU a cada quadro de física contra planos, caixas, esferas,
- * superfícies e malhas, parados ou de corpos rígidos, e grava o acerto no descritor `hit`: o ponto, a distância e a
- * normal. A leitura é assíncrona (`await app.resources.read(query, 'hit')`): o resultado é o do último quadro
+ * superfícies e malhas, parados ou de corpos rígidos, e grava o acerto no descritor `hit`: o ponto, a distância, a
+ * normal, a entidade do colisor acertado e o tipo da forma. A leitura é assíncrona (`await app.resources.read(query, 'hit')`): o resultado é o do último quadro
  * simulado. A origem e a direção podem mudar a qualquer momento (`origin`, `direction`): a consulta acompanha.
  */
 export class RayQuery extends Entity<RayQueryData> implements Resource {
@@ -75,6 +82,10 @@ export class RayQuery extends Entity<RayQueryData> implements Resource {
     static readonly hitSchema = new StructSchema('RayQueryHit', {
         point: FieldType.vec4f,
         normal: FieldType.vec4f,
+        entity: FieldType.u32,
+        shape: FieldType.u32,
+        _pad0: FieldType.u32,
+        _pad1: FieldType.u32,
     });
 
     state: ResourceState = ResourceState.Uninitialized;

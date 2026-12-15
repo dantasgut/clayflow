@@ -16,8 +16,10 @@
 import {
     Application,
     CharacterController,
+    COLLISION_SHAPE,
     createScene,
     MeshCollider,
+    NONE,
     RayQuery,
     RigidBody,
     Transform,
@@ -102,15 +104,14 @@ async function rays(): Promise<void> {
     const { app, close } = await open();
     ground(app);
     // Uma esfera fixa de 0,5 m com o centro a 1 m; uma mesa de triângulos com o tampo a 0,4 m; uma bola solta.
-    app.world.insert(new RigidBody({ shape: 'sphere', radius: 0.5, mass: 0, position: [0, 1, 0] }));
-    app.world.insert(
-        new MeshCollider({ triangles: boxTriangles([-0.5, 0, -0.5], [0.5, 0.4, 0.5]) }).add(
-            new Transform({ position: [4, 0, 0, 1] }),
-        ),
-    );
-    app.world.insert(
-        new RigidBody({ shape: 'sphere', radius: 0.2, mass: 1, position: [-3, 0.6, 0] }),
-    );
+    const fixed = new RigidBody({ shape: 'sphere', radius: 0.5, mass: 0, position: [0, 1, 0] });
+    app.world.insert(fixed);
+    const table = new MeshCollider({
+        triangles: boxTriangles([-0.5, 0, -0.5], [0.5, 0.4, 0.5]),
+    }).add(new Transform({ position: [4, 0, 0, 1] }));
+    app.world.insert(table);
+    const ball = new RigidBody({ shape: 'sphere', radius: 0.2, mass: 1, position: [-3, 0.6, 0] });
+    app.world.insert(ball);
     const down = (x: number, radius = 0): RayQuery =>
         new RayQuery({ origin: [x, 5, 0], direction: [0, -1, 0], maxDistance: 20, radius });
     const onSphere = down(0);
@@ -136,6 +137,16 @@ async function rays(): Promise<void> {
     near('distância até a esfera', a.point[3]!, 3.5, 2e-3);
     near('altura do ponto na esfera', a.point[1]!, 1.5, 2e-3);
     near('normal da esfera em y', a.normal[1]!, 1, 1e-3, '');
+    // O que acertou (C17): a entidade do colisor e o tipo da forma.
+    const idOf = (e: object): number => app.world.entityIdOf(e as never)!;
+    const named = (label: string, hit: RayQueryHit, entity: number, shape: number): void => {
+        log(`ray: ${label}: entidade ${hit.entity} (${entity}), forma ${hit.shape} (${shape})`);
+        check(
+            hit.entity === entity && hit.shape === shape,
+            `ray: ${label} acertou ${hit.entity}/${hit.shape}`,
+        );
+    };
+    named('a esfera fixa', a, idOf(fixed), COLLISION_SHAPE.sphere);
     const b = await hitOf(app, onGround);
     log(`ray: no chão, a ${b.point[3]!.toFixed(4)} m, normal (${fmt(b.normal)})`);
     near('distância até o chão', b.point[3]!, 5, 2e-3);
@@ -143,14 +154,17 @@ async function rays(): Promise<void> {
     const m = await hitOf(app, onMesh);
     log(`ray: na malha de triângulos, a ${m.point[3]!.toFixed(4)} m (o tampo a 0,4 m: 4,6)`);
     near('distância até o tampo da malha', m.point[3]!, 4.6, 0.02);
+    named('a malha', m, idOf(table), COLLISION_SHAPE.surface);
     const d = await hitOf(app, onBall);
     log(
         `ray: no corpo rígido pousado (raio 0,2), a ${d.point[3]!.toFixed(4)} m (o topo a 0,4 m: 4,6)`,
     );
     near('distância até o corpo rígido', d.point[3]!, 4.6, 0.01);
+    named('o corpo rígido', d, idOf(ball), COLLISION_SHAPE.sphere);
     const u = await hitOf(app, up);
     log(`ray: para cima, distância ${u.point[3]!.toFixed(1)} (negativa: nada no caminho)`);
     check(u.point[3]! < 0, `ray: o raio para cima acertou algo a ${u.point[3]!.toFixed(3)} m`);
+    check(u.entity === NONE.value, `ray: sem acerto, a entidade é ${u.entity}`);
     const c = await hitOf(app, cast);
     // A esfera de 0,25 a 0,6 do eixo toca a de 0,5 com os centros a 0,75: o centro dela a 1 + √(0,75² − 0,6²).
     const touch = 5 - (1 + Math.sqrt(0.75 ** 2 - 0.6 ** 2));

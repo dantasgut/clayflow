@@ -151,16 +151,21 @@ describe('CollisionScene', () => {
         expect(words[8]).toBe(0);
     });
 
-    it('o dono, a superfície física, a camada e a máscara de cada forma dos pools, na ordem da tabela (quatro palavras por forma)', () => {
+    it('o dono, a superfície física, a camada e a máscara de cada forma dos pools, e a entidade (C17), na ordem da tabela (cinco palavras por forma)', () => {
         const s = setup();
-        s.world.insert(new PlaneCollider());
-        s.world.insert(
-            new BoxCollider().filter(0b10, 0b01).add(new SurfacePhysics(SurfacePhysics.CONCRETE)),
+        const plane = new PlaneCollider();
+        s.world.insert(plane);
+        const box = new BoxCollider()
+            .filter(0b10, 0b01)
+            .add(new SurfacePhysics(SurfacePhysics.CONCRETE));
+        s.world.insert(box);
+        const sphere = new SphereCollider({ radius: 1 }).add(
+            new SurfacePhysics(SurfacePhysics.GLASS),
         );
-        s.world.insert(
-            new SphereCollider({ radius: 1 }).add(new SurfacePhysics(SurfacePhysics.GLASS)),
-        );
-        s.world.insert(new RigidBody({ shape: 'sphere', radius: 0.3, mass: 1 }));
+        s.world.insert(sphere);
+        const body = new RigidBody({ shape: 'sphere', radius: 0.3, mass: 1 });
+        s.world.insert(body);
+        const id = (e: object): number => s.world.entityIdOf(e as never)!;
         s.rebuild();
         // As contagens: plano, caixa, esferas, cápsulas, superfícies, formas sem pool de tipo, cilindros, cones.
         expect(s.words('counts').slice(0, 8)).toEqual([1, 1, 2, 0, 0, 0, 0, 0]);
@@ -168,23 +173,27 @@ describe('CollisionScene', () => {
         // com a 2ª; a do corpo rígido com o corpo (slot 0) por dono.
         // A caixa na camada 2, colidindo só com a 1; os demais com o padrão (a camada 1, todas na máscara).
         const ALL = 0xffffffff;
-        expect(s.words('meta').slice(0, 16)).toEqual([
+        expect(s.words('meta').slice(0, 20)).toEqual([
             NO_OWNER,
             0,
             1,
             ALL,
+            id(plane),
             NO_OWNER,
             1,
             0b10,
             0b01,
+            id(box),
             NO_OWNER,
             2,
             1,
             ALL,
+            id(sphere),
             0,
             0,
             1,
             ALL,
+            id(body),
         ]);
         expect(CollisionScene.surfacePhysics(s.world)).toHaveLength(2);
         expect(s.scene.hasOwners).toBe(true);
