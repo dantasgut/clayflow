@@ -308,10 +308,11 @@ async function main(): Promise<void> {
             `open: a esfera pousou no retângulo deslocado com o centro a ${(y * 100).toFixed(2)} cm (100 + 20 + o raio de 8)`,
         );
         check(
-            Math.abs(y - (1 + TOP + 0.08)) < 0.01,
-            `open: centro a ${(y * 100).toFixed(2)} cm (128 ± 1)`,
+            Math.abs(y - (1 + TOP + 0.08)) < 0.002,
+            `open: centro a ${(y * 100).toFixed(2)} cm (128 ± 0,2)`,
         );
-        // A malha sobe 50 cm em 2 s (a entidade movida a cada quadro) e para: a esfera sobe com ela.
+        // A malha sobe 50 cm em 2 s (a entidade movida a cada quadro) e para: a esfera sobe com ela e fica pousada na
+        // altura de repouso, sem a penetração do último quadro (C13: a 2 mm, como o repouso antes de subir).
         for (let i = 1; i <= 120; i++) {
             place.data.position = [3, 1 + (0.5 * i) / 120, 0, 1];
             app.step(1 / 60);
@@ -323,8 +324,8 @@ async function main(): Promise<void> {
             `moving: a malha subiu 50 cm e a esfera foi junto, o centro a ${(lifted * 100).toFixed(2)} cm (150 + 20 + 8)`,
         );
         check(
-            Math.abs(lifted - (1.5 + TOP + 0.08)) < 0.015,
-            `moving: centro a ${(lifted * 100).toFixed(2)} cm (178 ± 1,5)`,
+            Math.abs(lifted - (1.5 + TOP + 0.08)) < 0.002,
+            `moving: centro a ${(lifted * 100).toFixed(2)} cm (178 ± 0,2)`,
         );
         close();
     }
