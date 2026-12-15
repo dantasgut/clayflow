@@ -38,20 +38,74 @@ export const EmitterParamsSchema = new StructSchema(
         shape_a: FieldType.vec4f,
         shape_b: FieldType.vec4f,
         shape_s: FieldType.vec4f,
+        /** O terceiro vetor da forma (a velocidade da caixa; spec 047, T022). */
+        shape_c: FieldType.vec4f,
+        /** A rajada (spec 047, T026): as partículas e o passo global em que nascem juntas (`NONE`: sem rajada). */
+        burst_count: FieldType.u32,
+        burst_step: FieldType.u32,
+        /**
+         * A fonte de evento (spec 047, T025): o anel do sistema que gera os eventos (`NONE`: não é fonte de evento), as
+         * partículas por evento, a fração da velocidade do impacto que elas herdam e a velocidade do espalhamento.
+         */
+        event_ring: FieldType.u32,
+        per_event: FieldType.u32,
+        event_inherit: FieldType.f32,
+        event_spread: FieldType.f32,
+        /** O subemissor (spec 047, T024): a faixa do sistema de origem no pool (`src_count` 0: não é subemissor). */
+        src_first: FieldType.u32,
+        src_count: FieldType.u32,
+        /** A malha (spec 047, T023): os triângulos, os índices de 16 bits (1) e as palavras por vértice. */
+        mesh_tris: FieldType.u32,
+        mesh_index_u16: FieldType.u32,
+        mesh_stride: FieldType.u32,
+        /**
+         * A torneira (spec 047, T027): o layout do pool do fluido alvo em `vec4f` — o registro, a posição, a velocidade,
+         * a posição anterior e o bloco (`NONE` sem eles).
+         */
+        fluid_stride: FieldType.u32,
+        fluid_pos: FieldType.u32,
+        fluid_vel: FieldType.u32,
+        fluid_pos_old: FieldType.u32,
+        fluid_block: FieldType.u32,
+    },
+    { addressSpace: 'uniform' },
+);
+
+/** Parâmetros da tabela de áreas da malha de uma fonte (spec 047, T023): o peso do maior triângulo (2³¹ / triângulos). */
+export const MeshEmitParamsSchema = new StructSchema(
+    'MeshEmitParams',
+    {
+        tris: FieldType.u32,
+        index_u16: FieldType.u32,
+        stride: FieldType.u32,
+        unit: FieldType.f32,
     },
     { addressSpace: 'uniform' },
 );
 
 /**
- * Parâmetros de um passo das partículas de efeito (spec 047, T008; uma região por passo): o passo do quadro, as
- * partículas do pool (o despacho percorre o pool inteiro) e a gravidade.
+ * Parâmetros de um passo das partículas de efeito (spec 047, T008, T019; uma região por sistema e passo): o passo do
+ * quadro, a faixa do sistema no pool, o registro da função `particle_update` dele e a gravidade. As regiões do bloco 0
+ * são as da colisão, que percorre o pool inteiro (a faixa toda).
  */
 export const EffectStepSchema = new StructSchema(
     'EffectStep',
     {
         step: FieldType.u32,
+        /** As partículas do sistema (a faixa dele no pool, a partir de `first`). */
         count: FieldType.u32,
+        first: FieldType.u32,
+        /** O slot do registro da `UpdateFunction` do sistema no pool da forma dela (0 sem ela). */
+        record_slot: FieldType.u32,
         gravity: FieldType.vec3f,
+        /** O anel do sistema (a passagem que ele recebe avança a cabeça dele; spec 047, T021). */
+        ring: FieldType.u32,
+        /** A região do sistema (spec 047, T021): o bloco e os cantos locais a ele; `region_min.w` 1 quando há região. */
+        region_block: FieldType.vec4i,
+        region_min: FieldType.vec4f,
+        region_max: FieldType.vec4f,
+        /** O anel do sistema que recebe a partícula que sai da região (`NONE`: ela morre). */
+        exit_ring: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );
@@ -80,6 +134,11 @@ export const PARTICLE_RING_POLICY = Object.freeze({ oldest: 0, wait: 1 } as cons
 export const ParticleRingSchema = new StructSchema('ParticleRing', {
     /** O primeiro slot do sistema no pool das partículas (resolvido pela C2). */
     first: FieldType.u32,
+    /**
+     * Onde o anel começa na faixa (local; 0 nos sistemas): a reserva de um fluido que recebe partículas de uma torneira
+     * fica depois das partículas dele (spec 047, T027).
+     */
+    offset: FieldType.u32,
     capacity: FieldType.u32,
     /** `PARTICLE_RING_POLICY`. */
     policy: FieldType.u32,
@@ -91,10 +150,57 @@ export const ParticleRingSchema = new StructSchema('ParticleRing', {
     unborn: FieldType.atomicU32,
     /** `PARTICLE_RING_FLAG`. */
     flags: FieldType.u32,
+    /** As partículas que outro sistema passou a este no passo (spec 047, T021): somadas à cabeça depois dos passos. */
+    handoff: FieldType.atomicU32,
+    /** As partículas recebidas de outro sistema (mod 2³²). */
+    received: FieldType.u32,
+    /** O material das partículas no contato (spec 047, T028): a restituição, o atrito estático e o dinâmico, as regras. */
+    restitution: FieldType.f32,
+    static_friction: FieldType.f32,
+    dynamic_friction: FieldType.f32,
+    combine: FieldType.u32,
+    /** O que a partícula faz ao tocar um collider (`PARTICLE_HIT`). */
+    on_hit: FieldType.u32,
+    /**
+     * Os eventos de colisão (spec 047, T025): o primeiro slot do pool deles (resolvido pela C2; `NONE` sem eventos), a
+     * capacidade de cada metade, os pedidos de cada metade (a do passo par e a do ímpar) e os perdidos.
+     */
+    events_first: FieldType.u32,
+    event_capacity: FieldType.u32,
+    event_count0: FieldType.atomicU32,
+    event_count1: FieldType.atomicU32,
+    event_lost: FieldType.atomicU32,
+});
+
+/**
+ * Um evento de colisão (spec 047, T025): onde a partícula tocou (local ao bloco), a velocidade dela depois do contato e
+ * o bloco. Escrito pela colisão num passo, lido pelas fontes de evento no seguinte.
+ */
+export const ParticleEventSchema = new StructSchema('ParticleEvent', {
+    pos: FieldType.vec4f,
+    vel: FieldType.vec4f,
+    block: FieldType.vec4i,
+});
+
+/** O que a partícula de um sistema faz ao tocar um collider (`ParticleRing.on_hit`; spec 047, T028). */
+export const PARTICLE_HIT = Object.freeze({ bounce: 0, die: 1, stick: 2 } as const);
+
+/**
+ * O grude de uma partícula (spec 047, T029), num pool paralelo no slot dela (na arena da GPU): o corpo dono do sólido em
+ * que ela se prendeu (`COLLIDER_NO_OWNER`: o sólido sem corpo), a posição dela no referencial do corpo (no do sólido sem
+ * corpo, a da âncora das colisões), e a semente da vida de quem se prendeu — a partícula que nascer depois no mesmo
+ * slot tem outra semente e não herda o grude.
+ */
+export const ParticleStickSchema = new StructSchema('ParticleStick', {
+    local: FieldType.vec4f,
+    owner: FieldType.u32,
+    seed: FieldType.u32,
+    stuck: FieldType.u32,
+    _pad: FieldType.u32,
 });
 
 /** As marcas do sistema (`ParticleRing.flags`): as partículas colidem com os colliders da cena. */
-export const PARTICLE_RING_FLAG = Object.freeze({ collides: 1 } as const);
+export const PARTICLE_RING_FLAG = Object.freeze({ collides: 1, events: 2 } as const);
 
 /** O registro de uma fonte (spec 047, T006): o anel do sistema em que ela faz nascer (o slot resolvido pela C2). */
 export const ParticleSourceRecordSchema = new StructSchema('ParticleSourceRecord', {

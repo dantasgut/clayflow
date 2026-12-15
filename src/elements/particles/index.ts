@@ -19,6 +19,15 @@ export type {
     ParticleRingPolicy,
 } from './ParticleSystem';
 export { ParticleSource } from './ParticleSource';
+export { UpdateFunction } from './UpdateFunction';
+export {
+    particleAttributes,
+    READY_PARTICLE_ATTRIBUTES,
+    type ParticleAttributeLayout,
+    type ParticleAttributeType,
+    type ParticleAttributesDeclaration,
+    type ReadyParticleAttribute,
+} from './ParticleAttributes';
 export type { ParticleSourceOptions, ParticleSourceData } from './ParticleSource';
 export { PARTICLE_LIFE_FLAG, particleLifeSchema } from './ParticleLife';
 export { DiffuseParticles } from './DiffuseParticles';

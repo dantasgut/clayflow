@@ -121,55 +121,72 @@ evento de colisão e rajada; a fonte que emite num fluido; colisão com quique, 
 (restituição e atrito do material valendo em todo solver); fase E da 046 (contato persistente de partículas) para o
 grude.
 
-- [ ] T018 [US1] Atributos do autor: o esquema declarado em `ParticleSystem` vira um pool paralelo no slot da partícula
+- [x] T018 [US1] Atributos do autor: o esquema declarado em `ParticleSystem` vira um pool paralelo no slot da partícula
       (`src/elements/particles/ParticleAttributes.ts`), com o leitor `ParticleView` gerado como os registros de
       parâmetros dos pontos de extensão; prontos: cor, tamanho, rotação, temperatura, carga, espécie
-- [ ] T019 [US1] O ponto de extensão `particle_update` (`fn particle_update_fn(p: ParticleView, data: $P) ->
+      Feito: `ParticleAttributes.ts` — nomes prontos ou nome → tipo; um struct `ParticleAttributes` e um pool por layout na arena da GPU (sem ligação própria), no slot da partícula; o módulo `io` gerado (a vista, a mudança, os acessores); `ParticleSystem({ attributes })`
+- [x] T019 [US1] O ponto de extensão `particle_update` (`fn particle_update_fn(p: ParticleView, data: $P) ->
   ParticleChange`): `src/elements/particles/UpdateFunction.ts` no molde de `src/elements/extension/EmitFunction.ts`;
       `src/elements/gpu/wgsl/kernels/particle_update_point_types.wgsl` e `particle_update_fn_ready.wgsl`; chamado em
       `emit_update.wgsl`
-- [ ] T020 [US1] A função `emit` e os campos de força leem e escrevem os atributos do autor
+      Feito: `UpdateFunction.ts`, `particle_update_fn_ready.wgsl`; o passo é por sistema (a faixa dele, o programa do layout e da função dele), com a lista de passes montada por evento; a `ParticleView` traz o slot, a posição local ao bloco, o bloco, a velocidade, a idade, a duração e os atributos
+- [x] T020 [US1] A função `emit` e os campos de força leem e escrevem os atributos do autor
       (`emit_point_types.wgsl`, `emit_spawn.wgsl`, `field_point_types.wgsl`); a cor devolvida pelo `emit` passa a ser
       gravada no atributo de cor
-- [ ] T021 [US2] A morte por idade, por sair de uma região e por condição do autor, pelas marcas de `ParticleLife` e
+      Feito: a função `emit` escreve os atributos em `emitted_attributes` (zerados antes de cada partícula; o `EmittedParticle` ficou como era, para não quebrar as funções existentes) e a cor dela vai ao atributo `color`; os campos de força recebem a carga (`FieldBody.charge`, que era um campo vago). O caso `atributos` do `particleEffects` confere os três
+- [x] T021 [US2] A morte por idade, por sair de uma região e por condição do autor, pelas marcas de `ParticleLife` e
       pelo `ParticleChange` (`emit_update.wgsl`); a partícula que sai do domínio de um fluido é retirada ou passa a
       outro sistema, declarado em `ParticleSystem`
-- [ ] T022 [P] [US2] `BoxEmitterShape` em `src/elements/particles/shapes/BoxEmitterShape.ts`, no molde de
+      Feito: a morte por idade (a duração), por condição do autor (`ParticleChange.kill`) e por sair da região do sistema (`ParticleSystem({ region })`, nos parâmetros do passo, em duas partes); quem sai passa ao sistema `onExit` (o mesmo layout de atributos) com a vida que restava, pelo anel e pela política dele (`handoff` atômico, somado à cabeça por `emit_handoff_main`; `received` conta). O caso `regiao` do `particleEffects` confere. A partícula do fluido que sai do domínio segue retirada (a película a devolve); passá-la a um sistema de efeito é a fonte que lê o pool de origem (T024)
+- [x] T022 [P] [US2] `BoxEmitterShape` em `src/elements/particles/shapes/BoxEmitterShape.ts`, no molde de
       `EmitterShape.ts`
-- [ ] T023 [P] [US2] `MeshEmitterShape` em `src/elements/particles/shapes/MeshEmitterShape.ts`: triângulo sorteado por
+      Feito: `BoxEmitterShape` (centro, meia-extensão, velocidade; o terceiro vetor das formas, `c`/`shape_c`); o caso `formas` do `particleEffects` confere o ponto, a esfera, o cone e a caixa
+- [x] T023 [P] [US2] `MeshEmitterShape` em `src/elements/particles/shapes/MeshEmitterShape.ts`: triângulo sorteado por
       área; a tabela acumulada é calculada na GPU com `src/elements/gpu/compute/PrefixSum.ts` na criação e quando a
       malha muda, nunca por quadro
-- [ ] T024 [P] [US2] `ParticleEmitterShape` (subemissor) em `src/elements/particles/shapes/ParticleEmitterShape.ts`: a
+      Feito: `MeshEmitterShape(malha, velocidade)` — a tabela acumulada calculada na GPU quando a fonte entra e quando a malha muda (as áreas, a maior por máximo atômico, os pesos em ponto fixo relativos a ela, `PrefixSum`, o total; nunca por quadro); o nascer pela malha é uma entrada própria (`emit_mesh.wgsl`: busca binária na tabela, ponto baricêntrico uniforme, a velocidade pela normal; índices de 16 ou 32 bits), com o miolo comum do nascer num módulo (`emit_store.wgsl`). O estágio das partículas de efeito passou a vir depois das secundárias (ele lê as geometrias, e elas escrevem a nuvem de pontos delas). O caso `malha` do `particleEffects` confere (19,3 % no triângulo de 20 %)
+- [x] T024 [P] [US2] `ParticleEmitterShape` (subemissor) em `src/elements/particles/shapes/ParticleEmitterShape.ts`: a
       fonte lê o pool de origem pelo slot
-- [ ] T025 [US2] Os pedidos de nascimento por evento de colisão: um recurso de trabalho do estágio (posição, velocidade,
+      Feito para a origem num sistema de partículas: `ParticleEmitterShape(origem, { rate, inherit, spread })` — cada viva da origem faz nascer pela contagem do relógio dela (a fase pela semente) no anel do alvo, pela passagem (`handoff`); o caso `subemissor` do `particleEffects` confere. A origem num fluido (e a gota que sai do domínio passando a um sistema de efeito, da T021) ficou na pendência C33
+- [x] T025 [US2] Os pedidos de nascimento por evento de colisão: um recurso de trabalho do estágio (posição, velocidade,
       origem) com alocação por `src/elements/gpu/compute/wgsl/atomic_alloc.wgsl`, tamanho fixo e contador dos pedidos
       perdidos; `EventEmitterShape` em `src/elements/particles/shapes/EventEmitterShape.ts` os consome no passo
       seguinte
-- [ ] T026 [US2] A rajada (uma quantidade num instante) pelo mesmo relógio do anel (`emit_clock.wgsl`,
+      Feito: `ParticleSystem({ events: { capacity } })` — cada contato vira um pedido (onde tocou, a velocidade depois, o bloco) no pool `ParticleEvent` do sistema, em duas metades (a do passo par e a do ímpar), alocado por contador atômico no anel, com os perdidos contados (`event_lost`); um passe zera no começo do passo a metade que vai ser escrita. `EventEmitterShape(origem, { perEvent, inherit, spread })` consome no passo seguinte os da outra metade. O pool dos eventos é garantido vazio sem sistema que os tenha (ligação privada do estágio). O caso `evento` do `particleEffects` confere (60 faíscas; com espaço para 5, 15 nascidas e 15 perdidos). O contador é o do anel, no molde do `atomic_alloc.wgsl` (o struct dele é outro)
+- [x] T026 [US2] A rajada (uma quantidade num instante) pelo mesmo relógio do anel (`emit_clock.wgsl`,
       `ParticleSource.ts`)
-- [ ] T027 [US1] A fonte que emite em qualquer corpo de partículas (a torneira): `emit_spawn.wgsl` grava os atributos
+      Feito: `ParticleSource({ burst: { count, at } })` — as partículas nascem juntas no passo da física em que o tempo simulado chega a `at`, pelo relógio do anel (`emit_clock.wgsl`: `burst_count` e `burst_step` nos parâmetros; o índice global das seguintes continua depois dela, e a base que a passa a conta). O caso `rajada` do `particleEffects` confere
+- [x] T027 [US1] A fonte que emite em qualquer corpo de partículas (a torneira): `emit_spawn.wgsl` grava os atributos
       do solver do pool do alvo (SPH, PBF, MPM; `src/elements/physics/bodies/schemas/`), e a partícula nascida entra
       na vizinhança do fluido no mesmo passo — **depende do índice do corpo na partícula e do material por corpo da
       045 (fase A)**
-- [ ] T028 [US2] A colisão com efeito em `emit_collide.wgsl`: a constante `EMIT_RESTITUTION` sai; a geometria vem do
+      Feito: `FluidBody({ capacity })` — a reserva começa retirada (estacionada, fora do solver e do desenho; a película pode usá-la nos pingos) e tem um anel (`ParticleRing` com `offset`: o anel cobre só a reserva) na política `'wait'` (nunca sobrescreve água viva); `ParticleSource({ target: fluido })` grava a partícula pelo layout do pool do solver (`emit_fluid.wgsl`: um programa para SPH, PBF e MPM, em `vec4f`, com o bloco que guarda o registro do corpo). O avanço do anel passou a módulo próprio (`emit_advance.wgsl`), sem o pool das partículas de efeito. **Desvio**: este estágio roda depois do solver e do campo dos fluidos (ele lê as geometrias e escreve os fluidos depois de quem os escreve): a partícula nascida entra na vizinhança no primeiro passo do quadro seguinte, antes de ser simulada. O caso `torneira` do `particleEffects` confere; `fluidBehavior`, `particles`, `wetting`, `readiness`, `energy`, `coupling` e o lago passam com as mesmas referências
+- [x] T028 [US2] A colisão com efeito em `emit_collide.wgsl`: a constante `EMIT_RESTITUTION` sai; a geometria vem do
       recurso único de colisão — **depende da 046 (fases A e C)**; a restituição e o atrito vêm do material do corpo
       — **depende da 045 (fases A e C)**; comportamento por sistema: quicar, morrer, gerar evento (T025)
-- [ ] T029 [US2] O grude: a partícula fica presa ao dono pelo contato persistente — **depende da persistência de
+      Feito: `EMIT_RESTITUTION` saiu; o material do sistema (`ParticleSystem({ material })`: a restituição, o atrito e as regras, no anel) combinado com o do corpo do sólido pela regra dos outros solvers (as contas do par passaram a `contact_material.wgsl`, comum à reação e à resposta sem massa `contact_response_material.wgsl`); a restituição acima do limiar de 0,5 m/s e o atrito de Coulomb pelo impulso normal; `onHit`: `'bounce'` ou `'die'` (o evento é a T025, o grude a T029). O contato é estar a menos do limiar em que a varredura contínua para a partícula — antes, ela parava na superfície sem refletir a velocidade. O caso `quique` do `particleEffects` confere; o resumo do emissor sobre o terreno do `parametricSurfaces` foi regravado por isso
+- [x] T029 [US2] O grude: a partícula fica presa ao dono pelo contato persistente — **depende da persistência de
       contato para partículas da 046 (fase E)**
-- [ ] T030 [US1] As secundárias do fluido com a evolução por tipo (espuma, borrifo, bolha) escrita como funções
+      Feito sem o contato persistente da 046 (ela não o fez para partículas: o atrito de posição desfaz o deslizamento a cada subpasso): `onHit: 'stick'` — no contato, a partícula grava no pool paralelo `ParticleStick` (arena da GPU) o corpo dono do sólido, a posição no referencial dele e a semente da vida (quem nasce depois no slot não herda); a presa vai a cada passo à pose do corpo, com a velocidade dele; no sólido sem corpo, fica onde tocou. A resposta ao contato devolve o corpo tocado (`ContactTouch`). O caso `grude` do `particleEffects` confere
+- [x] T030 [US1] As secundárias do fluido com a evolução por tipo (espuma, borrifo, bolha) escrita como funções
       `particle_update` prontas (`src/elements/gpu/wgsl/diffuse/diffuse_update.wgsl`, `src/elements/particles/DiffuseParticles.ts`)
-- [ ] T031 [P] Testes de unidade: `src/elements/particles/shapes/__tests__/shapes.test.ts` (cada forma contra a
+      Feito: a evolução de cada tipo é uma função no formato do `particle_update` (`diffuse_spray_update`, `diffuse_bubble_update`, `diffuse_foam_update`: a vista da partícula e a vizinhança do fluido — quantas e a velocidade média —, devolvendo a mudança); depois dela vale a `UpdateFunction` anexada às secundárias (o passo delas pela função, a nova ao compilar). As secundárias seguem no estágio delas (a classificação lê a grade do fluido, que o estágio das partículas de efeito não tem). O caso `secundarias` do `particleEffects` confere; o lago, o `readiness` e o `wetting` seguem iguais
+- [x] T031 [P] Testes de unidade: `src/elements/particles/shapes/__tests__/shapes.test.ts` (cada forma contra a
       referência em 64 bits na mesma representação); `src/elements/particles/__tests__/UpdateFunction.test.ts` (a
       composição do ponto novo); `ParticleAttributes.test.ts` (o leitor gerado); `ParticleSource.test.ts` (rajada,
       alvo fluido)
-- [ ] T032 [US2] Criar o smoke `src/__smokes__/particleEffects.ts` e as cenas em
+      Feito: `shapes/__tests__/shapes.test.ts` (a caixa contra a conta em 64 bits e o que cada forma manda à GPU), `UpdateFunction.test.ts` (a função montada no passo do layout, a pronta, a assinatura errada), `ParticleAttributes.test.ts` (o layout, a memorização, o módulo gerado, as recusas), `ParticleSource.test.ts` (a rajada e a torneira, com a reserva do fluido)
+- [x] T032 [US2] Criar o smoke `src/__smokes__/particleEffects.ts` e as cenas em
       `src/__smokes__/support/particleEffectScenes.ts`, pelo caminho de autoria. Casos da parte 1: atributos lidos por
       força, cada forma de emissão, rajada, subemissor, quique com a restituição do material, morte na colisão, evento
       que emite no impacto, grude, anel cheio nas duas políticas, sistema vazio e com uma partícula, longe da origem
       atravessando a fronteira de bloco, e `torneira` (a fonte que emite num `FluidBody`)
-- [ ] T033 [GPU] [US2] Rodar `particleEffects` (parte 1) e `particles`; `fluidBehavior` só se o T027 mudar programa de
+      Feito: o smoke `particleEffects` com 14 casos — `ring`, `atributos`, `regiao`, `formas`, `rajada`, `quique` (o quique com a restituição do material e a morte na colisão), `evento`, `subemissor`, `malha`, `grude`, `torneira`, `secundarias`, `limites` (o sistema vazio e o de uma partícula), `longe` (a 10⁷ m, atravessando a fronteira do bloco); as cenas ficaram no próprio smoke, uma função por caso (o `support/particleEffectScenes.ts` não foi preciso: nenhuma cena é usada por outro smoke)
+- [x] T033 [GPU] [US2] Rodar `particleEffects` (parte 1) e `particles`; `fluidBehavior` só se o T027 mudar programa de
       solver
-- [ ] T034 Ponto de controle da fase B em `specs/047-particulas/checkpoints.md`; registro e envio
+      Feito: `particleEffects` (14 casos), `particles`, `fluidBehavior` (o T027 não mudou programa de solver, rodado por garantia), `extensionPoints` e `particleCost` passam, com os custos da fase A
+- [x] T034 Ponto de controle da fase B em `specs/047-particulas/checkpoints.md`; registro e envio
+      Feito: a entrada da fase B em `checkpoints.md`
 
 ---
 

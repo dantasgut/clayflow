@@ -1,5 +1,6 @@
 // Função pronta do ponto `emit` (spec 009): as formas do emissor — ponto (posição e velocidade fixas), esfera
-// (superfície do raio, velocidade radial) e cone (do vértice, dentro do meio-ângulo em torno da direção). Uma
+// (superfície do raio, velocidade radial), cone (do vértice, dentro do meio-ângulo em torno da direção) e caixa (um
+// ponto sorteado por igual dentro dela, a velocidade fixa; spec 047, T022). Uma
 // `EmitFunction` toma o lugar deste módulo com a mesma assinatura:
 //   fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle
 // `i` é o índice global da partícula no emissor (0, 1, 2… na ordem de criação), `time` o tempo simulado do passo. O
@@ -35,6 +36,23 @@ fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle 
             let e = basis_cross(w, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(w.x) > 0.9));
             p.position = a;
             p.velocity = (e[0] * l.x + e[1] * l.y + w * l.z) * s.y;
+        }
+        // Caixa: a = centro, b = meia-extensão, c = velocidade.
+        case 3u: {
+            let u = vec3f(emit_rand(i, seed, 0u), emit_rand(i, seed, 1u), emit_rand(i, seed, 2u));
+            p.position = a + (2.0 * u - 1.0) * b;
+            p.velocity = emit_params.shape_c.xyz;
+        }
+        // Subemissor e malha (spec 047, T024, T023): o ponto e a velocidade vêm da origem e da malha.
+        case 5u, 6u: {
+            p.position = vec3f(0.0);
+            p.velocity = vec3f(0.0);
+        }
+        // Evento (spec 047, T025): o espalhamento numa direção sorteada, s.x = a velocidade dele; o ponto e a velocidade
+        // herdada vêm do evento (`emit_spawn.wgsl`).
+        case 4u: {
+            p.position = vec3f(0.0);
+            p.velocity = sample_sphere(vec2f(emit_rand(i, seed, 0u), emit_rand(i, seed, 1u))).xzy * s.x;
         }
         // Ponto: a = posição, b = velocidade.
         default: {

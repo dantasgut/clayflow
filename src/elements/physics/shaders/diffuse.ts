@@ -1,7 +1,8 @@
 import { NONE, WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import { particleLifeSchema } from '../../particles/ParticleLife';
 import { ParticleRingSchema } from '../../particles/EmitterSchemas';
-import { PARTICLE_ALIVE } from '../../particles/shaders';
+import { PARTICLE_ALIVE, updateFnReady } from '../../particles/shaders';
+import { particleAttributes } from '../../particles/ParticleAttributes';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { timeResource } from '../../scene/resources';
@@ -130,6 +131,9 @@ export const diffuseUpdate = wgslModule({
         fieldAccelReady,
         positionBlock,
         stepClock,
+        // A vista e a mudança (sem atributos) e o ponto `particle_update` (spec 047, T030).
+        particleAttributes().io,
+        updateFnReady,
         PARTICLE_ALIVE.module,
     ],
     structs: [

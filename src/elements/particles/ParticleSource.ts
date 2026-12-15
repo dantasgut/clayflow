@@ -6,11 +6,15 @@ import type { Resource } from '../../scene/contracts/Resource';
 import type { EmitterShape } from './shapes/EmitterShape';
 import { ParticleSourceRecordSchema } from './EmitterSchemas';
 import type { ParticleSystem } from './ParticleSystem';
+import type { FluidBody } from '../physics/bodies/FluidBody';
 
 /** Opções de uma `ParticleSource`. */
 export interface ParticleSourceOptions {
-    /** O sistema em que as partículas nascem. */
-    readonly target: ParticleSystem;
+    /**
+     * O sistema em que as partículas nascem — ou um corpo de fluido com reserva (`FluidBody({ capacity })`: a torneira,
+     * spec 047, T027), em que nascem como partículas do solver dele.
+     */
+    readonly target: ParticleSystem | FluidBody;
     /** Partículas por segundo (padrão 100). */
     readonly rate?: number;
     /** A vida de cada partícula (s; padrão 2). */
@@ -19,6 +23,14 @@ export interface ParticleSourceOptions {
     readonly shape?: EmitterShape;
     /** A semente do sorteio da emissão na GPU (padrão 1). */
     readonly seed?: number;
+    /** Uma rajada (spec 047, T026): `count` partículas juntas no instante `at` (s de tempo simulado da cena). */
+    readonly burst?: ParticleBurst;
+}
+
+/** Uma rajada: quantas partículas e quando (no passo da física em que o tempo simulado chega a `at`). */
+export interface ParticleBurst {
+    readonly count: number;
+    readonly at: number;
 }
 
 /** Dado de uma `ParticleSource`. */
@@ -31,8 +43,21 @@ export interface ParticleSourceData {
     shape: EmitterShape | undefined;
     /** Semente do sorteio da emissão na GPU. */
     seed: number;
+    /** A rajada, ou `undefined`. */
+    burst: ParticleBurst | undefined;
     /** O registro da fonte: o anel do sistema alvo (`ParticleSourceRecord`). */
-    record: { ring: { readonly body: ParticleSystem; readonly index: number }[] };
+    record: { ring: { readonly body: ParticleSystem | FluidBody; readonly index: number }[] };
+}
+
+function checkedBurst(burst: ParticleBurst | undefined): ParticleBurst | undefined {
+    if (burst === undefined) return undefined;
+    if (!Number.isInteger(burst.count) || burst.count < 1)
+        throw new RangeError(
+            `ParticleSource: a rajada precisa de count inteiro ≥ 1 (recebeu ${burst.count}).`,
+        );
+    if (!(burst.at >= 0) || !Number.isFinite(burst.at))
+        throw new RangeError(`ParticleSource: a rajada precisa de at ≥ 0 (recebeu ${burst.at}).`);
+    return { count: burst.count, at: burst.at };
 }
 
 /**
@@ -47,17 +72,22 @@ export class ParticleSource<TData extends ParticleSourceData = ParticleSourceDat
     implements Resource
 {
     state: ResourceState = ResourceState.Uninitialized;
-    /** O sistema em que as partículas nascem. */
-    readonly target: ParticleSystem;
+    /** O sistema (ou o fluido) em que as partículas nascem. */
+    readonly target: ParticleSystem | FluidBody;
 
     constructor(options: ParticleSourceOptions) {
         super();
+        if ('reserve' in options.target && options.target.reserve === 0)
+            throw new RangeError(
+                'ParticleSource: o fluido alvo precisa de reserva (FluidBody({ capacity }) maior que as partículas).',
+            );
         this.target = options.target;
         this.data = {
             rate: options.rate ?? 100,
             lifetime: options.lifetime ?? 2.0,
             shape: options.shape,
             seed: options.seed ?? 1,
+            burst: checkedBurst(options.burst),
             record: { ring: [{ body: options.target, index: 0 }] },
         } as TData;
     }

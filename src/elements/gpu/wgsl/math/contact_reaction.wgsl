@@ -2,20 +2,7 @@
 // `collider_set`. O solver de partículas ou de nós chama a resposta que cabe a ele (o empurrão para fora com a
 // restituição do corpo, a restrição do nó de grade, a pressão da fronteira dos fluidos) e o sólido que tem corpo
 // recebe o impulso oposto.
-// Requer: collider_set, collider_reaction, material_combine.
-
-// A velocidade de aproximação abaixo da qual o contato não quica (m/s): a do solver de corpos rígidos
-// (`restitution_threshold`). Abaixo dela a restituição só faria tremer o que está pousado.
-const CONTACT_RESTITUTION_THRESHOLD: f32 = 0.5;
-
-// A restituição do par entre a partícula (`own`, com as regras `rules` do material dela, na forma gravada) e o sólido
-// do contato: a combinação com a do corpo dono do sólido, pela regra de maior código (spec 045, R4); a da partícula se o
-// sólido não tem corpo.
-fn contact_restitution_pair(owner: u32, own: f32, rules: u32) -> f32 {
-    if (owner == COLLIDER_NO_OWNER) { return own; }
-    let solid = material_rules(u32(collider_bodies[owner]._rb_pad.w));
-    return material_combine(material_rules(rules).y, solid.y, own, collider_bodies[owner].mat_props.x);
-}
+// Requer: collider_set, collider_reaction, material_combine, contact_material (o limiar e as contas do par).
 
 // ── A reação nos corpos donos (P7) ────────────────────────────────────────────────────────────────────────────────
 // Quem é empurrado por um collider de corpo rígido devolve o impulso ao corpo: a soma por corpo, em ponto fixo, no pool
@@ -111,21 +98,6 @@ fn contact_push_out_coupled(
         let c = collider_set_contact(near.shape, *p);
         contact_resolve_coupled(c, p, v, radius + c.margin, restitution, rules, v_react, passes, inv_dt, mass, share);
     }
-}
-
-// O atrito do par entre a partícula (`own`: o estático e o dinâmico do material dela, com as regras `rules`) e o
-// sólido do contato: a combinação com o do corpo dono do sólido (o estático em `_rb_pad.z`, o dinâmico em
-// `mat_props.y`) pela regra de maior código, ou o da partícula se o sólido não tem corpo — a regra do solver de corpos
-// rígidos (spec 045, R4).
-fn contact_friction_pair(owner: u32, own: vec2f, rules: u32) -> vec2f {
-    if (owner == COLLIDER_NO_OWNER) { return own; }
-    let solid = collider_bodies[owner];
-    let rule_a = material_rules(rules).x;
-    let rule_b = material_rules(u32(solid._rb_pad.w)).x;
-    return vec2f(
-        material_combine(rule_a, rule_b, own.x, solid._rb_pad.z),
-        material_combine(rule_a, rule_b, own.y, solid.mat_props.y),
-    );
 }
 
 // Empurra a partícula de um solver de posição para fora dos colliders perto dela, com a reação nos corpos donos (as

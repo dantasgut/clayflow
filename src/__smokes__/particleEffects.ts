@@ -3,18 +3,74 @@
 //     (`reference/ring.ts`): um sistema de 100 com uma fonte de 1 partícula por passo que vive 180 passos (o anel enche)
 //     em `'oldest'` (substitui a mais velha e conta) e em `'wait'` (não nasce e conta), e um sistema de 64 com duas
 //     fontes (2 e 1 por passo, 10 passos de vida) na mesma faixa — a cabeça, os nascimentos pedidos, as substituídas, as
-//     não nascidas e as vivas iguais às da referência pelo número de passos que a GPU emitiu.
+//     não nascidas e as vivas iguais às da referência pelo número de passos que a GPU emitiu;
+//   - atributos (T018–T021, T032): um sistema com atributos do autor (cor, tamanho, carga, `turno`); a função `emit` dá o
+//     tamanho 0,5, a carga e o turno (o índice da partícula); a `particle_update` faz o tamanho crescer com a idade
+//     (0,5 + idade) e mata as de turno ímpar depois de 1 s; um campo de força do autor empurra em +x pela carga
+//     (`body.charge`): a cor é a da fonte, o tamanho segue a idade a 10⁻⁵, nenhuma de turno ímpar com mais de 1 s vive,
+//     e a velocidade em x é a carga × o tempo de vida;
+//   - regiao (T021): partículas a 1 m/s em +x num sistema com a região x < 0,5 m, que passa quem sai a um segundo
+//     sistema, e num terceiro que só mata: nenhuma do primeiro e do terceiro fora da região; as do segundo do outro lado,
+//     com a vida que restava (a duração delas é a vida da fonte menos o tempo até a borda, a um passo) e a contagem das
+//     recebidas igual à das que saíram do primeiro;
+//   - formas (T022, T032): ponto, esfera, cone e caixa sem gravidade — cada partícula onde a forma a põe mais a
+//     velocidade × a idade (a 10⁻⁴ m), a caixa coberta (os cantos sorteados chegam a 10 % da borda);
+//   - rajada (T026): uma fonte só de rajada (50 partículas aos 0,5 s) e outra de 1 por passo com uma rajada de 20 a 1 s —
+//     as 50 nascem no mesmo passo (a mesma idade), as emitidas da segunda são os passos mais 20, e o índice global de
+//     cada partícula (a semente da vida) não se repete;
+//   - quique (T028): uma partícula cai de 1 m a 1 m/s em x sobre o chão em três sistemas — borracha (restituição 0,8,
+//     atrito 0,9: sobe a e² · 1 m ± 5 % e o atrito do impulso normal para o x), sem material (0,3, sem atrito: sobe a
+//     0,09 m ± 15 % e segue em x a 1 m/s) e um que morre ao tocar;
+//   - evento (T025): 20 partículas caem juntas no chão num sistema que morre ao tocar e grava eventos; uma fonte de
+//     evento faz nascer 3 faíscas por impacto no passo seguinte, junto ao chão — 60 faíscas, nenhum evento perdido; com
+//     espaço para 5 eventos, 5 × 3 faíscas e 15 eventos perdidos contados;
+//   - subemissor (T024): 4 partículas a 1 m/s em x, cada uma soltando 30 por segundo num rastro de vida 0,5 s — as
+//     recebidas pelo rastro são 4 × 30 × o tempo (± 4), as vivas ≈ 4 × 30 × 0,5 (± 4), todas na reta das de origem e
+//     atrás delas;
+//   - malha (T023): uma malha de dois triângulos no plano y = 0,5 — um de área 1 m² e outro de 0,25 m² (índices de 16
+//     bits) — com a velocidade de 1 m/s pela normal: toda partícula nasce na superfície (a 10⁻⁵ m), sobe a 1 m/s, e a
+//     fração das que nascem no triângulo pequeno é 0,2 ± 0,04;
+//   - grude (T029): 10 partículas caem numa plataforma cinemática num sistema que gruda; a plataforma anda 0,5 m em x —
+//     as presas andam o mesmo (a 2 mm) e ficam na altura do topo dela;
+//   - torneira (T027): uma fonte de 20 partículas por segundo a 2 m/s para baixo (10 cm entre uma e outra, acima do
+//     espaçamento de 5 cm) num corpo de PBF de 1000 partículas com reserva de 400 — em 2 s nascem 40 na reserva (as
+//     emitidas pelo relógio), todas vivas como água, nenhuma estacionada, nenhuma acima da torneira (a do último passo
+//     está nela: entra no solver no quadro seguinte) e todas dentro do domínio;
+//   - secundarias (T030): uma represa de PBF que cai e respinga, com as secundárias — sem função, há secundárias vivas;
+//     com uma `UpdateFunction` nas secundárias que mata as de idade acima de 0, nenhuma viva;
+//   - limites (T032): um sistema vazio (sem fonte) e um de uma partícula só, que cai — o vazio sem nada emitido, a
+//     partícula na altura do passo de Euler semi-implícito (y₀ − g Δt² n(n+1)/2, a 10⁻⁴ m);
+//   - longe (T032): a fonte a 10⁷ m da origem, 0,25 m antes da fronteira de um bloco, soltando partículas a 1 m/s em +x
+//     — elas passam da fronteira, e a posição no mundo (bloco · 1024 + local, em f64) é a da fonte mais a velocidade ×
+//     a idade a 5 mm.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
     Application,
     createScene,
     GravityField,
+    EmitFunction,
+    FieldFunction,
+    MechanicalMaterial,
     PARTICLE_LIFE_FLAG,
+    PlaneCollider,
+    RigidBody,
+    FluidBody,
+    DiffuseParticles,
+    ParticlePhysics,
+    PointEmitterShape,
+    SphereEmitterShape,
+    ConeEmitterShape,
+    BoxEmitterShape,
+    EventEmitterShape,
+    ParticleEmitterShape,
+    MeshEmitterShape,
+    MeshGeometry,
     ParticleSource,
     ParticleSystem,
     PointSpriteMaterial,
     Transform,
+    UpdateFunction,
 } from 'clayflow/web';
 import { ringRate, ringRun, type RingState } from '../elements/particles/reference/ring';
 
@@ -32,7 +88,7 @@ function check(ok: boolean, msg: string): void {
     if (!ok) failures.push(msg);
 }
 
-async function createApp(): Promise<Application> {
+async function createApp(gravity = 0): Promise<Application> {
     const canvas = document.createElement('canvas');
     canvas.width = 64;
     canvas.height = 64;
@@ -45,7 +101,7 @@ async function createApp(): Promise<Application> {
     });
     app.events.on('engineError', (e) => failures.push(`engineError: ${e.stage}: ${e.message}`));
     app.events.on('extensionRejected', (e) => failures.push(`extensionRejected: ${e.message}`));
-    app.world.insert(new GravityField({ acceleration: [0, 0, 0, 0] }));
+    app.world.insert(new GravityField({ acceleration: [0, -gravity, 0, 0] }));
     return app;
 }
 
@@ -83,7 +139,861 @@ function system(
     return s;
 }
 
+const EMIT_ATTRIBUTES = `
+fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle {
+    var p: EmittedParticle;
+    p.position = vec3f(0.0, f32(i) * 0.01, 0.0);
+    p.velocity = vec3f(0.0);
+    p.life = 10.0;
+    p.color = vec4f(1.0, 0.5, 0.25, 1.0);
+    emitted_attributes.size = 0.5;
+    emitted_attributes.charge = data.charge;
+    emitted_attributes.turn = i;
+    return p;
+}`;
+
+const UPDATE_ATTRIBUTES = `
+fn particle_update_fn(p: ParticleView, data: UpdateFnParams) -> ParticleChange {
+    var c = particle_keep(p);
+    c.attributes.size = 0.5 + p.age;
+    if ((p.attributes.turn & 1u) == 1u && p.age > data.kill_age) { c.kill = 1u; }
+    return c;
+}`;
+
+const FIELD_CHARGE = `
+fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnParams) -> vec3f {
+    return vec3f(body.charge * data.e, 0.0, 0.0);
+}`;
+
 const cases: Record<string, () => Promise<void>> = {
+    async limites() {
+        const app = await createApp(9.81);
+        const empty = new ParticleSystem({ capacity: 4, collision: false });
+        const one = new ParticleSystem({ capacity: 1, collision: false });
+        for (const sys of [empty, one])
+            app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: one,
+                rate: 0,
+                lifetime: 30,
+                shape: new PointEmitterShape([0, 10, 0], [0, 0, 0]),
+                burst: { count: 1, at: 0.1 },
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 60; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const emptyRing = (await app.resources.read(empty, 'ring')) as Record<string, number[]>;
+        const emptyLife = (await app.resources.read(empty, 'life')) as { flags: number[] };
+        const body = (await app.resources.read(one, 'body')) as { pos: number[] };
+        const life = (await app.resources.read(one, 'life')) as { age: number[]; flags: number[] };
+        const n = Math.round(life.age[0]! / DT);
+        const want = 10 - (9.81 * DT * DT * (n * (n + 1))) / 2;
+        const err = Math.abs(body.pos[1]! - want);
+        log(
+            `limites: o vazio com ${emptyRing.emitted![0]} emitidas e ${emptyLife.flags.filter((f) => f !== 0).length} vivas; a partícula só a ${body.pos[1]!.toFixed(4)} m depois de ${n} passos (esperado ${want.toFixed(4)})`,
+        );
+        check(
+            emptyRing.emitted![0] === 0 && emptyLife.flags.every((f) => f === 0),
+            'limites: o vazio tem partículas',
+        );
+        check(
+            (life.flags[0]! & PARTICLE_LIFE_FLAG.alive) !== 0 && err <= 1e-4,
+            `limites: a partícula só erra ${err} m`,
+        );
+        app.dispose();
+    },
+    async longe() {
+        const app = await createApp();
+        // A 10⁷ m: o bloco 9766 começa em 9766 · 1024 = 10 000 384 m; a fonte 0,25 m antes dele.
+        const boundary = 9766 * 1024;
+        const at = [boundary - 0.25, 1.5, -2_000_000.5] as const;
+        const sys = new ParticleSystem({ capacity: 256, collision: false });
+        app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: sys,
+                rate: 60,
+                lifetime: 2,
+                shape: new PointEmitterShape([0, 0, 0], [1, 0, 0]),
+            }).add(new Transform({ position: [...at, 1] })),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 90; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const body = (await app.resources.read(sys, 'body')) as { pos: number[]; block: number[] };
+        const life = (await app.resources.read(sys, 'life')) as { age: number[]; flags: number[] };
+        let n = 0;
+        let crossed = 0;
+        let worst = 0;
+        for (let i = 0; i < sys.count; i++) {
+            if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            n++;
+            const world = [0, 1, 2].map(
+                (k) => body.block[4 * i + k]! * 1024 + body.pos[4 * i + k]!,
+            );
+            const age = life.age[i]!;
+            if (world[0]! > boundary) crossed++;
+            worst = Math.max(
+                worst,
+                Math.hypot(world[0]! - at[0] - age, world[1]! - at[1], world[2]! - at[2]),
+            );
+        }
+        log(
+            `longe: ${n} vivas, ${crossed} passaram da fronteira do bloco; erro máximo no mundo ${worst.toExponential(2)} m`,
+        );
+        check(n > 60 && crossed > 20, `longe: ${n} vivas, ${crossed} passaram`);
+        check(worst <= 5e-3, `longe: partícula a ${worst} m de onde devia estar`);
+        app.dispose();
+    },
+    async secundarias() {
+        const run = async (kill: boolean) => {
+            const app = await createApp(9.81);
+            app.world.insert(
+                new ParticlePhysics({
+                    particleSpacing: 0.05,
+                    domainMin: [-1, 0, -1],
+                    domainMax: [1, 2, 1],
+                }),
+            );
+            const dam: number[] = [];
+            for (let x = 0; x < 12; x++)
+                for (let y = 0; y < 12; y++)
+                    for (let z = 0; z < 12; z++)
+                        dam.push(-0.9 + x * 0.05, 0.5 + y * 0.05, -0.9 + z * 0.05);
+            const water = new FluidBody({ solver: 'PBF', position: dam });
+            app.world.insert(water);
+            const spray = new DiffuseParticles({ source: water, maxParticles: 8192 });
+            if (kill)
+                spray.add(
+                    new UpdateFunction({
+                        code: `fn particle_update_fn(p: ParticleView, data: UpdateFnParams) -> ParticleChange {
+    var c = particle_keep(p);
+    if (p.age > 0.0) { c.kill = 1u; }
+    return c;
+}`,
+                    }),
+                );
+            app.world.insert(spray);
+            await app.whenReady({ timeoutMs: 120_000 });
+            for (let k = 0; k < 60; k++) {
+                app.step(DT);
+                await new Promise((r) => setTimeout(r, 4));
+            }
+            const life = (await app.resources.read(spray.system, 'life')) as { flags: number[] };
+            const ring = (await app.resources.read(spray.system, 'ring')) as Record<
+                string,
+                number[]
+            >;
+            let alive = 0;
+            for (const f of life.flags) if ((f & PARTICLE_LIFE_FLAG.alive) !== 0) alive++;
+            app.dispose();
+            return { alive, emitted: ring.emitted![0]! };
+        };
+        const free = await run(false);
+        const killed = await run(true);
+        log(
+            `secundarias: sem função ${free.alive} vivas (${free.emitted} geradas); com a função que mata ${killed.alive} vivas (${killed.emitted} geradas)`,
+        );
+        check(free.alive > 0, 'secundarias: o respingo não gerou secundárias');
+        check(
+            killed.emitted > 0 && killed.alive === 0,
+            `secundarias: a função não matou (${killed.alive})`,
+        );
+    },
+    async torneira() {
+        const app = await createApp(9.81);
+        app.world.insert(
+            new ParticlePhysics({
+                particleSpacing: 0.05,
+                domainMin: [-1, 0, -1],
+                domainMax: [1, 2, 1],
+            }),
+        );
+        const dam: number[] = [];
+        for (let x = 0; x < 10; x++)
+            for (let y = 0; y < 10; y++)
+                for (let z = 0; z < 10; z++)
+                    dam.push(-0.9 + x * 0.05, 0.025 + y * 0.05, -0.9 + z * 0.05);
+        const water = new FluidBody({ solver: 'PBF', position: dam, capacity: 1400 });
+        app.world.insert(water.add(new PointSpriteMaterial()));
+        const tap = new ParticleSource({
+            target: water,
+            rate: 20,
+            lifetime: 1,
+            shape: new PointEmitterShape([0.5, 1, 0.5], [0, -2, 0]),
+        });
+        app.world.insert(tap.add(new Transform()));
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 120; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const body = (await app.resources.read(water, 'body')) as { pos: number[] };
+        const life = (await app.resources.read(water, 'life')) as { flags: number[] };
+        const ring = (await app.resources.read(water, 'ring')) as Record<string, number[]>;
+        let alive = 0;
+        let born = 0;
+        let parked = 0;
+        let high = 0;
+        let outside = 0;
+        for (let i = 0; i < water.count; i++) {
+            const y = body.pos[4 * i + 1]!;
+            if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            alive++;
+            if (y < -1e6) parked++;
+            if (y < -0.01 || y > 2.01) outside++;
+            if (i >= 1000) {
+                born++;
+                high = Math.max(high, y);
+            }
+        }
+        const emitted = ring.emitted![0]!;
+        log(
+            `torneira: ${emitted} emitidas, ${born} nascidas na reserva (${ring.unborn![0]} sem lugar), ${alive} vivas; ${parked} estacionadas, ${outside} fora do domínio; a mais alta das nascidas a ${high.toFixed(3)} m`,
+        );
+        check(Math.abs(emitted - 40) <= 1, `torneira: ${emitted} emitidas (esperado 40)`);
+        check(
+            born === emitted && alive === 1000 + born,
+            `torneira: ${born} nascidas, ${alive} vivas`,
+        );
+        check(parked === 0 && outside === 0, `torneira: ${parked} estacionadas, ${outside} fora`);
+        check(high <= 1 + 1e-4, `torneira: nascida acima da torneira (${high})`);
+        app.dispose();
+    },
+    async grude() {
+        const app = await createApp(9.81);
+        const platform = new RigidBody({
+            shape: 'box',
+            halfExtents: [1, 0.1, 1],
+            mass: 1,
+            motion: 'kinematic',
+            position: [0, 0, 0],
+        });
+        app.world.insert(platform);
+        const sys = new ParticleSystem({ capacity: 16, onHit: 'stick' });
+        app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: sys,
+                rate: 0,
+                lifetime: 30,
+                shape: new BoxEmitterShape([0, 0.6, 0], [0.5, 0, 0.5], [0, 0, 0]),
+                burst: { count: 10, at: 0.1 },
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 60; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const read = async () => ({
+            body: (await app.resources.read(sys, 'body')) as { pos: number[] },
+            life: (await app.resources.read(sys, 'life')) as { flags: number[] },
+        });
+        const before = await read();
+        for (let k = 1; k <= 60; k++) {
+            platform.moveTo([0.5 * (k / 60), 0, 0]);
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        for (let k = 0; k < 5; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const after = await read();
+        const plat = ((await app.resources.read(platform, 'body')) as { pos: number[] }).pos;
+        let n = 0;
+        let dx = 0;
+        let dy = 0;
+        for (let i = 0; i < sys.count; i++) {
+            if ((after.life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            n++;
+            dx = Math.max(
+                dx,
+                Math.abs(after.body.pos[4 * i]! - before.body.pos[4 * i]! - plat[0]!),
+            );
+            dy = Math.max(dy, Math.abs(after.body.pos[4 * i + 1]! - 0.1));
+        }
+        log(
+            `grude: ${n} presas; a plataforma andou ${plat[0]!.toFixed(4)} m, o erro do x das presas ${dx.toExponential(2)} m, a altura a ${dy.toExponential(2)} m do topo`,
+        );
+        check(n === 10, `grude: ${n} vivas`);
+        check(Math.abs(plat[0]! - 0.5) <= 1e-3, `grude: a plataforma em ${plat[0]}`);
+        check(dx <= 2e-3, `grude: as presas não seguiram a plataforma (${dx} m)`);
+        check(dy <= 5e-3, `grude: as presas fora do topo (${dy} m)`);
+        app.dispose();
+    },
+    async malha() {
+        const app = await createApp();
+        // O triângulo grande (0,0)–(2,0)–(0,1) e o pequeno (3,0)–(4,0)–(3,0,5), no plano y = 0,5 com a normal +y.
+        const mesh = new MeshGeometry({
+            positions: [0, 0.5, 0, 0, 0.5, 1, 2, 0.5, 0, 3, 0.5, 0, 3, 0.5, 0.5, 4, 0.5, 0],
+            indices: new Uint16Array([0, 1, 2, 3, 4, 5]),
+        });
+        app.world.insert(mesh);
+        const sys = new ParticleSystem({ capacity: 2048, collision: false });
+        app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: sys,
+                rate: 30 / DT,
+                lifetime: 10,
+                shape: new MeshEmitterShape(mesh, 1),
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 40; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const body = (await app.resources.read(sys, 'body')) as { pos: number[]; vel: number[] };
+        const life = (await app.resources.read(sys, 'life')) as { age: number[]; flags: number[] };
+        let n = 0;
+        let small = 0;
+        let off = 0;
+        let speed = 0;
+        for (let i = 0; i < sys.count; i++) {
+            if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            n++;
+            const age = life.age[i]!;
+            const y0 = body.pos[4 * i + 1]! - body.vel[4 * i + 1]! * age;
+            off = Math.max(off, Math.abs(y0 - 0.5));
+            speed = Math.max(
+                speed,
+                Math.hypot(body.vel[4 * i]!, body.vel[4 * i + 1]! - 1, body.vel[4 * i + 2]!),
+            );
+            if (body.pos[4 * i]! > 2.5) small++;
+        }
+        const fraction = small / Math.max(n, 1);
+        log(
+            `malha: ${n} vivas, ${(fraction * 100).toFixed(1)} % no triângulo pequeno (esperado 20 %); fora da superfície ${off.toExponential(2)} m, erro da velocidade ${speed.toExponential(2)} m/s`,
+        );
+        check(n > 900, `malha: ${n} vivas`);
+        check(Math.abs(fraction - 0.2) <= 0.04, `malha: ${fraction} no triângulo pequeno`);
+        check(off <= 1e-5, `malha: nasceu fora da superfície (${off})`);
+        check(speed <= 1e-5, `malha: velocidade fora da normal (${speed})`);
+        app.dispose();
+    },
+    async subemissor() {
+        const app = await createApp();
+        const heads = new ParticleSystem({ capacity: 8, collision: false });
+        const trail = new ParticleSystem({ capacity: 256, collision: false });
+        for (const sys of [heads, trail])
+            app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: heads,
+                rate: 0,
+                lifetime: 10,
+                shape: new PointEmitterShape([0, 0.5, 0], [1, 0, 0]),
+                burst: { count: 4, at: 0.1 },
+            }).add(new Transform()),
+        );
+        app.world.insert(
+            new ParticleSource({
+                target: trail,
+                lifetime: 0.5,
+                shape: new ParticleEmitterShape(heads, { rate: 30 }),
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 90; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const hb = (await app.resources.read(heads, 'body')) as { pos: number[] };
+        const hl = (await app.resources.read(heads, 'life')) as { age: number[]; flags: number[] };
+        const tb = (await app.resources.read(trail, 'body')) as { pos: number[] };
+        const tl = (await app.resources.read(trail, 'life')) as { flags: number[] };
+        const ring = (await app.resources.read(trail, 'ring')) as Record<string, number[]>;
+        let headX = -Infinity;
+        let age = 0;
+        for (let i = 0; i < heads.count; i++)
+            if ((hl.flags[i]! & PARTICLE_LIFE_FLAG.alive) !== 0) {
+                headX = Math.max(headX, hb.pos[4 * i]!);
+                age = hl.age[i]!;
+            }
+        let alive = 0;
+        let off = 0;
+        let ahead = 0;
+        for (let i = 0; i < trail.count; i++) {
+            if ((tl.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            alive++;
+            off = Math.max(off, Math.hypot(tb.pos[4 * i + 1]! - 0.5, tb.pos[4 * i + 2]!));
+            if (tb.pos[4 * i]! > headX + 1e-5) ahead++;
+        }
+        const received = ring.received![0]!;
+        const want = 4 * 30 * age;
+        log(
+            `subemissor: ${received} recebidas em ${age.toFixed(3)} s (esperado ${want.toFixed(1)}), ${alive} vivas (esperado 60); fora da reta ${off.toExponential(2)} m, ${ahead} à frente das de origem`,
+        );
+        check(
+            Math.abs(received - want) <= 4,
+            `subemissor: ${received} recebidas (esperado ${want})`,
+        );
+        check(Math.abs(alive - 60) <= 4, `subemissor: ${alive} vivas (esperado 60)`);
+        check(
+            off <= 1e-5 && ahead === 0,
+            `subemissor: rastro fora da reta (${off}) ou à frente (${ahead})`,
+        );
+        app.dispose();
+    },
+    async evento() {
+        const app = await createApp(9.81);
+        app.world.insert(new PlaneCollider());
+        const run = (capacity: number) => {
+            const drops = new ParticleSystem({ capacity: 32, onHit: 'die', events: { capacity } });
+            const sparks = new ParticleSystem({ capacity: 256, collision: false });
+            for (const sys of [drops, sparks])
+                app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+            app.world.insert(
+                new ParticleSource({
+                    target: drops,
+                    rate: 0,
+                    lifetime: 10,
+                    shape: new BoxEmitterShape([0, 1, 0], [0.5, 0, 0.5], [0, 0, 0]),
+                    burst: { count: 20, at: 0.1 },
+                }).add(new Transform()),
+            );
+            app.world.insert(
+                new ParticleSource({
+                    target: sparks,
+                    lifetime: 10,
+                    shape: new EventEmitterShape(drops, { perEvent: 3, inherit: 0, spread: 0.5 }),
+                }).add(new Transform()),
+            );
+            return { drops, sparks };
+        };
+        const full = run(64);
+        const small = run(5);
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 90; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        for (const [name, c, want, lost] of [
+            ['cheio', full, 60, 0],
+            ['pequeno', small, 15, 15],
+        ] as const) {
+            const ring = (await app.resources.read(c.drops, 'ring')) as Record<string, number[]>;
+            const sparkRing = (await app.resources.read(c.sparks, 'ring')) as Record<
+                string,
+                number[]
+            >;
+            const body = (await app.resources.read(c.sparks, 'body')) as {
+                pos: number[];
+                vel: number[];
+            };
+            const life = (await app.resources.read(c.sparks, 'life')) as {
+                age: number[];
+                flags: number[];
+            };
+            let high = 0;
+            for (let i = 0; i < c.sparks.count; i++) {
+                if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+                // Onde nasceu, pelo passo de Euler semi-implícito: y₀ = y − v t − g t²/2 + g t Δt/2.
+                const t = life.age[i]!;
+                const y0 =
+                    body.pos[4 * i + 1]!
+                    - body.vel[4 * i + 1]! * t
+                    - 0.5 * 9.81 * t * t
+                    + 0.5 * 9.81 * t * DT;
+                high = Math.max(high, Math.abs(y0));
+            }
+            const emitted = sparkRing.emitted![0]!;
+            const lostGpu = ring.event_lost![0]!;
+            log(
+                `evento ${name}: ${emitted} faíscas, ${lostGpu} eventos perdidos; a mais alta nasceu a ${high.toFixed(4)} m do chão`,
+            );
+            check(emitted === want, `evento ${name}: ${emitted} faíscas (esperado ${want})`);
+            check(lostGpu === lost, `evento ${name}: ${lostGpu} perdidos (esperado ${lost})`);
+            check(high <= 0.03, `evento ${name}: faísca nasceu a ${high} m do chão`);
+        }
+        app.dispose();
+    },
+    async quique() {
+        const app = await createApp(9.81);
+        app.world.insert(new PlaneCollider());
+        const rubber = new MechanicalMaterial(MechanicalMaterial.RUBBER);
+        app.world.insert(rubber);
+        const systems = {
+            borracha: new ParticleSystem({ capacity: 4, material: rubber }),
+            padrao: new ParticleSystem({ capacity: 4 }),
+            morre: new ParticleSystem({ capacity: 4, onHit: 'die' }),
+        };
+        for (const sys of Object.values(systems)) {
+            app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+            app.world.insert(
+                new ParticleSource({
+                    target: sys,
+                    rate: 0,
+                    lifetime: 10,
+                    shape: new PointEmitterShape([0, 1, 0], [1, 0, 0]),
+                    burst: { count: 1, at: 0.25 },
+                }).add(new Transform()),
+            );
+        }
+        await app.whenReady({ timeoutMs: 120_000 });
+        const track: Record<string, { y: number[]; x: number[]; alive: boolean[] }> = {};
+        for (const name of Object.keys(systems)) track[name] = { y: [], x: [], alive: [] };
+        for (let k = 0; k < 150; k++) {
+            app.step(DT);
+            for (const [name, sys] of Object.entries(systems)) {
+                const body = (await app.resources.read(sys, 'body')) as { pos: number[] };
+                const life = (await app.resources.read(sys, 'life')) as { flags: number[] };
+                const i = life.flags.findIndex((f) => (f & PARTICLE_LIFE_FLAG.alive) !== 0);
+                track[name]!.alive.push(i >= 0);
+                track[name]!.y.push(i >= 0 ? body.pos[4 * i + 1]! : NaN);
+                track[name]!.x.push(i >= 0 ? body.pos[4 * i]! : NaN);
+            }
+        }
+        // O primeiro contato: o quadro em que a altura volta a subir.
+        const bounce = (y: number[]) => {
+            let low = -1;
+            for (let k = 1; k < y.length - 1; k++)
+                if (y[k]! < y[k - 1]! && y[k]! <= y[k + 1]!) {
+                    low = k;
+                    break;
+                }
+            return low;
+        };
+        const apex = (y: number[], from: number) => {
+            let top = -Infinity;
+            for (let k = from; k < y.length; k++) {
+                if (k > from + 1 && y[k]! < y[k - 1]! && y[k - 1]! >= top) break;
+                top = Math.max(top, y[k]!);
+            }
+            return top;
+        };
+        const r = track.borracha!;
+        const d = track.padrao!;
+        const kr = bounce(r.y);
+        const kd = bounce(d.y);
+        const apexR = apex(r.y, kr);
+        const apexD = apex(d.y, kd);
+        const xDrift = Math.abs(r.x[kr + 10]! - r.x[kr + 2]!);
+        const xFree = (d.x[kd + 10]! - d.x[kd + 2]!) / (8 * DT);
+        const dies = track.morre!;
+        const deadAfter = dies.alive.lastIndexOf(true);
+        log(
+            `quique: borracha sobe a ${apexR.toFixed(3)} m (e² = 0,64), x anda ${xDrift.toExponential(2)} m depois do contato; sem material sobe a ${apexD.toFixed(3)} m (0,09) e segue a ${xFree.toFixed(3)} m/s em x; a que morre vive até o quadro ${deadAfter} (contato da borracha no ${kr})`,
+        );
+        check(kr > 0 && kd > 0, 'quique: nenhum contato com o chão');
+        check(Math.abs(apexR / 0.64 - 1) <= 0.05, `quique: a borracha sobe a ${apexR} m`);
+        check(xDrift <= 1e-3, `quique: o atrito não parou a borracha em x (${xDrift} m)`);
+        check(Math.abs(apexD / 0.09 - 1) <= 0.15, `quique: o sem material sobe a ${apexD} m`);
+        check(
+            Math.abs(xFree - 1) <= 1e-3,
+            `quique: o sem material perdeu velocidade em x (${xFree})`,
+        );
+        check(deadAfter >= 0 && deadAfter <= kr + 1, `quique: a que morre viveu até ${deadAfter}`);
+        app.dispose();
+    },
+    async rajada() {
+        const app = await createApp();
+        const only = new ParticleSystem({ capacity: 128, collision: false });
+        const mixed = new ParticleSystem({ capacity: 512, collision: false });
+        for (const sys of [only, mixed])
+            app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: only,
+                rate: 0,
+                lifetime: 10,
+                burst: { count: 50, at: 0.5 },
+            }).add(new Transform()),
+        );
+        app.world.insert(
+            new ParticleSource({
+                target: mixed,
+                rate: 1 / DT,
+                lifetime: 10,
+                burst: { count: 20, at: 1 },
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 150; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const read = async (sys: ParticleSystem) => ({
+            life: (await app.resources.read(sys, 'life')) as {
+                age: number[];
+                seed: number[];
+                flags: number[];
+            },
+            ring: (await app.resources.read(sys, 'ring')) as Record<string, number[]>,
+        });
+        const a = await read(only);
+        const b = await read(mixed);
+        const ages = new Set<number>();
+        let aliveA = 0;
+        for (let i = 0; i < only.count; i++)
+            if ((a.life.flags[i]! & PARTICLE_LIFE_FLAG.alive) !== 0) {
+                aliveA++;
+                ages.add(a.life.age[i]!);
+            }
+        const seeds = new Set<number>();
+        let aliveB = 0;
+        for (let i = 0; i < mixed.count; i++)
+            if ((b.life.flags[i]! & PARTICLE_LIFE_FLAG.alive) !== 0) {
+                aliveB++;
+                seeds.add(b.life.seed[i]!);
+            }
+        const emittedB = b.ring.emitted![0]!;
+        log(
+            `rajada: ${aliveA} vivas da rajada só (${ages.size} idade(s), emitidas ${a.ring.emitted![0]}); a mista com ${emittedB} emitidas, ${aliveB} vivas e ${seeds.size} índices distintos`,
+        );
+        check(
+            aliveA === 50 && a.ring.emitted![0] === 50,
+            `rajada: ${aliveA} vivas da rajada de 50`,
+        );
+        check(ages.size === 1, `rajada: a rajada nasceu em ${ages.size} passos`);
+        check(
+            emittedB >= 140 + 20 && emittedB === aliveB,
+            `rajada: ${emittedB} emitidas, ${aliveB} vivas`,
+        );
+        check(seeds.size === aliveB, `rajada: índices repetidos (${seeds.size} de ${aliveB})`);
+        app.dispose();
+    },
+    async formas() {
+        const app = await createApp();
+        const half = Math.PI / 6;
+        const shapes = {
+            ponto: new PointEmitterShape([0.1, 0.2, 0.3], [0, 1, 0]),
+            esfera: new SphereEmitterShape(0.5, [0, 1, 0], 2),
+            cone: new ConeEmitterShape([0, 0, 0], [0, 1, 0], half, 2),
+            caixa: new BoxEmitterShape([1, 2, 3], [0.5, 0.25, 1], [0, 0, 1]),
+        };
+        const systems = Object.fromEntries(
+            Object.entries(shapes).map(([name, shape]) => {
+                const sys = new ParticleSystem({ capacity: 512, collision: false });
+                app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+                app.world.insert(
+                    new ParticleSource({ target: sys, rate: 4 / DT, lifetime: 1, shape }).add(
+                        new Transform(),
+                    ),
+                );
+                return [name, sys];
+            }),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 40; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        for (const [name, sys] of Object.entries(systems)) {
+            const body = (await app.resources.read(sys, 'body')) as {
+                pos: number[];
+                vel: number[];
+            };
+            const life = (await app.resources.read(sys, 'life')) as {
+                age: number[];
+                flags: number[];
+            };
+            let n = 0;
+            let worst = 0;
+            const lo = [Infinity, Infinity, Infinity];
+            const hi = [-Infinity, -Infinity, -Infinity];
+            for (let i = 0; i < sys.count; i++) {
+                if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+                n++;
+                const age = life.age[i]!;
+                const p = [0, 1, 2].map((k) => body.pos[4 * i + k]!);
+                const v = [0, 1, 2].map((k) => body.vel[4 * i + k]!);
+                // Onde nasceu: a posição menos o que andou.
+                const b = p.map((x, k) => x - v[k]! * age);
+                let err = 0;
+                if (name === 'ponto')
+                    err =
+                        Math.hypot(b[0]! - 0.1, b[1]! - 0.2, b[2]! - 0.3)
+                        + Math.hypot(v[0]!, v[1]! - 1, v[2]!);
+                else if (name === 'esfera') {
+                    const d = [b[0]!, b[1]! - 1, b[2]!];
+                    err = Math.abs(Math.hypot(...d) - 0.5) + Math.abs(Math.hypot(...v) - 2);
+                } else if (name === 'cone') {
+                    err = Math.hypot(...b) + Math.abs(Math.hypot(...v) - 2);
+                    if (v[1]! / Math.hypot(...v) < Math.cos(half) - 1e-5) err += 1;
+                } else {
+                    const c = [1, 2, 3];
+                    const h = [0.5, 0.25, 1];
+                    for (let k = 0; k < 3; k++) {
+                        err += Math.max(0, Math.abs(b[k]! - c[k]!) - h[k]!);
+                        lo[k] = Math.min(lo[k]!, (b[k]! - c[k]!) / h[k]!);
+                        hi[k] = Math.max(hi[k]!, (b[k]! - c[k]!) / h[k]!);
+                    }
+                    err += Math.hypot(v[0]!, v[1]!, v[2]! - 1);
+                }
+                worst = Math.max(worst, err);
+            }
+            log(`formas ${name}: ${n} vivas, erro máximo ${worst.toExponential(2)}`);
+            check(n > 100, `formas ${name}: ${n} vivas`);
+            check(worst <= 1e-4, `formas ${name}: erro ${worst}`);
+            if (name === 'caixa')
+                check(
+                    lo.every((x) => x < -0.9) && hi.every((x) => x > 0.9),
+                    `formas caixa: a caixa não foi coberta (${lo.join(', ')} a ${hi.join(', ')})`,
+                );
+        }
+        app.dispose();
+    },
+    async regiao() {
+        const app = await createApp();
+        const life = 3;
+        const out = new ParticleSystem({ capacity: 512, collision: false });
+        const inside = new ParticleSystem({
+            capacity: 512,
+            collision: false,
+            region: { min: [-1, -1, -1], max: [0.5, 1, 1], onExit: out },
+        });
+        const dies = new ParticleSystem({
+            capacity: 512,
+            collision: false,
+            region: { min: [-1, -1, -1], max: [0.5, 1, 1] },
+        });
+        for (const s of [out, inside, dies]) {
+            app.world.insert(s.add(new PointSpriteMaterial()).add(new Transform()));
+        }
+        for (const s of [inside, dies])
+            app.world.insert(
+                new ParticleSource({
+                    target: s,
+                    rate: 1 / DT,
+                    lifetime: life,
+                    shape: new PointEmitterShape([0, 0, 0], [1, 0, 0]),
+                }).add(new Transform()),
+            );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 120; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const read = async (s: ParticleSystem) => ({
+            body: (await app.resources.read(s, 'body')) as { pos: number[] },
+            life: (await app.resources.read(s, 'life')) as {
+                age: number[];
+                duration: number[];
+                flags: number[];
+            },
+            ring: (await app.resources.read(s, 'ring')) as Record<string, number[]>,
+        });
+        const a = await read(inside);
+        const b = await read(out);
+        const c = await read(dies);
+        const alive = (r: Awaited<ReturnType<typeof read>>, i: number) =>
+            (r.life.flags[i]! & PARTICLE_LIFE_FLAG.alive) !== 0;
+        let outsideA = 0;
+        let outsideC = 0;
+        let insideB = 0;
+        let nA = 0;
+        let nB = 0;
+        let nC = 0;
+        let lifeErr = 0;
+        for (let i = 0; i < 512; i++) {
+            if (alive(a, i)) {
+                nA++;
+                if (a.body.pos[4 * i]! > 0.5) outsideA++;
+            }
+            if (alive(c, i)) {
+                nC++;
+                if (c.body.pos[4 * i]! > 0.5) outsideC++;
+            }
+            if (alive(b, i)) {
+                nB++;
+                if (b.body.pos[4 * i]! <= 0.5) insideB++;
+                // A vida que restava: a da fonte menos o tempo até passar da borda (0,5 s a 1 m/s), a um passo.
+                lifeErr = Math.max(lifeErr, Math.abs(b.life.duration[i]! - (life - 0.5)));
+            }
+        }
+        const received = b.ring.received![0]!;
+        log(
+            `regiao: ${nA} vivas dentro, ${nB} passadas (${received} recebidas), ${nC} no sistema que só mata; fora da região ${outsideA}/${outsideC}, dentro no segundo ${insideB}; erro da vida que restava ${lifeErr.toFixed(4)} s`,
+        );
+        check(nA > 20 && nB > 20 && nC > 20, `regiao: vivas ${nA}/${nB}/${nC}`);
+        check(outsideA === 0 && outsideC === 0, `regiao: ${outsideA + outsideC} fora da região`);
+        check(insideB === 0, `regiao: ${insideB} passadas ainda dentro da região`);
+        check(received === nB, `regiao: ${received} recebidas, ${nB} vivas no segundo`);
+        check(nC === nA, `regiao: o que só mata tem ${nC} vivas, o que passa ${nA}`);
+        check(lifeErr <= 1.5 * DT, `regiao: a vida que restava erra ${lifeErr} s`);
+        app.dispose();
+    },
+    async atributos() {
+        const app = await createApp();
+        const charge = 0.25;
+        const s = new ParticleSystem({
+            capacity: 256,
+            collision: false,
+            attributes: { color: 'vec4f', size: 'f32', charge: 'f32', turn: 'u32' },
+        });
+        app.world.insert(
+            s
+                .add(new PointSpriteMaterial())
+                .add(new Transform())
+                .add(
+                    new UpdateFunction({
+                        code: UPDATE_ATTRIBUTES,
+                        params: { kill_age: 'f32' },
+                        values: { kill_age: 1 },
+                    }),
+                ),
+        );
+        app.world.insert(
+            new ParticleSource({ target: s, rate: 1 / DT, lifetime: 10 }).add(new Transform()).add(
+                new EmitFunction({
+                    code: EMIT_ATTRIBUTES,
+                    params: { charge: 'f32' },
+                    values: { charge },
+                }),
+            ),
+        );
+        app.world.insert(
+            new FieldFunction({ code: FIELD_CHARGE, params: { e: 'f32' }, values: { e: 1 } }),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 150; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const attrs = (await app.resources.read(s, 'attributes')) as Record<string, number[]>;
+        const life = (await app.resources.read(s, 'life')) as { age: number[]; flags: number[] };
+        const body = (await app.resources.read(s, 'body')) as { vel: number[] };
+        let alive = 0;
+        let size = 0;
+        let color = 0;
+        let field = 0;
+        let oddOld = 0;
+        let odd = 0;
+        for (let i = 0; i < s.count; i++) {
+            if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            alive++;
+            const age = life.age[i]!;
+            size = Math.max(size, Math.abs(attrs.size![i]! - (0.5 + age)));
+            const c = attrs.color!.slice(4 * i, 4 * i + 4);
+            color = Math.max(color, Math.hypot(c[0]! - 1, c[1]! - 0.5, c[2]! - 0.25, c[3]! - 1));
+            // O campo age desde o primeiro passo: v_x = carga × idade.
+            field = Math.max(field, Math.abs(body.vel[4 * i]! - charge * age));
+            if ((attrs.turn![i]! & 1) === 1) {
+                odd++;
+                if (age > 1 + DT) oddOld++;
+            }
+        }
+        log(
+            `atributos: ${alive} vivas (${odd} de turno ímpar); erro do tamanho ${size.toExponential(2)}, da cor ${color.toExponential(2)}, da velocidade pela carga ${field.toExponential(2)}; ímpares com mais de 1 s: ${oddOld}`,
+        );
+        check(alive > 80, `atributos: ${alive} vivas`);
+        check(odd > 0, 'atributos: nenhuma de turno ímpar viva (a função matou cedo demais)');
+        check(size <= 1e-5, `atributos: o tamanho não segue a idade (${size})`);
+        check(color <= 1e-6, `atributos: a cor não é a da fonte (${color})`);
+        check(field <= 1e-4, `atributos: a velocidade não segue a carga (${field})`);
+        check(oddOld === 0, `atributos: ${oddOld} de turno ímpar viva depois de 1 s`);
+        app.dispose();
+    },
     async ring() {
         const app = await createApp();
         const life = 180;

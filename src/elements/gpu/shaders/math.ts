@@ -12,6 +12,8 @@ import lcpSource from '../wgsl/math/lcp.wgsl?raw';
 import materialCombineSource from '../wgsl/math/material_combine.wgsl?raw';
 import colliderSetSource from '../wgsl/math/collider_set.wgsl?raw';
 import contactResponseSource from '../wgsl/math/contact_response.wgsl?raw';
+import contactMaterialSource from '../wgsl/math/contact_material.wgsl?raw';
+import contactResponseMaterialSource from '../wgsl/math/contact_response_material.wgsl?raw';
 import contactReactionSource from '../wgsl/math/contact_reaction.wgsl?raw';
 import fluidAdhesionSource from '../wgsl/math/fluid_adhesion.wgsl?raw';
 import colliderSurfaceSource from '../wgsl/math/collider_surface.wgsl?raw';
@@ -372,10 +374,27 @@ export const contactResponse = wgslModule({
  * A resposta ao contato dos corpos com massa (partículas e nós dos solvers), com o impulso oposto somado no corpo
  * rígido dono do collider (P7; o pool `RigidReaction`).
  */
+/** O material do par num contato (spec 045, R4; spec 047, T028): a restituição, o atrito e o limiar de quique. */
+export const contactMaterial = wgslModule({
+    name: 'contact_material',
+    source: contactMaterialSource,
+    requires: [colliderSet, materialCombine],
+});
+
 export const contactReaction = wgslModule({
     name: 'contact_reaction',
     source: contactReactionSource,
-    requires: [colliderSet, colliderResources.reaction, materialCombine],
+    requires: [colliderSet, colliderResources.reaction, materialCombine, contactMaterial],
+});
+
+/**
+ * A resposta ao contato das partículas sem massa com o material do par (spec 047, T028): a restituição acima do limiar
+ * e o atrito de Coulomb, sem reação no sólido.
+ */
+export const contactResponseMaterial = wgslModule({
+    name: 'contact_response_material',
+    source: contactResponseMaterialSource,
+    requires: [colliderSet, contactMaterial],
 });
 
 /** Adesão dos fluidos às fronteiras (spec 030): os planos do domínio e os colliders. */
