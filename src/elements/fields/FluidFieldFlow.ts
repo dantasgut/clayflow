@@ -316,15 +316,15 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         // Os pingos que voltam ao corpo: o campo escreve nas partículas depois do solver delas.,
         use.pool(SPHSchema.name, {
             access: 'readWrite',
-            after: ['SPHFlow', 'ParticleContactFlow'],
+            after: ['SPHFlow', 'ParticleContactFlow', 'FluidSourceFlow'],
         }),
         use.pool(PBFSchema.name, {
             access: 'readWrite',
-            after: ['PBFFlow', 'ParticleContactFlow'],
+            after: ['PBFFlow', 'ParticleContactFlow', 'FluidSourceFlow'],
         }),
         use.pool(MPMFluidSchema.name, {
             access: 'readWrite',
-            after: ['MPMFlow', 'ParticleContactFlow'],
+            after: ['MPMFlow', 'ParticleContactFlow', 'FluidSourceFlow'],
         }),
     ];
     readonly slots: FluidFieldSlots;

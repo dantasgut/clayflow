@@ -11,6 +11,7 @@ import { fluidWorkDescriptors } from './schemas/fluidWork';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import {
     PARTICLE_LIFE_FLAG,
+    fluidExitDescriptor,
     particleLifeData,
     particleLifeDescriptor,
 } from '../../particles/ParticleLife';
@@ -238,6 +239,8 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
             ...fluidWorkDescriptors(this.particleSchema, this.count),
             // A vida de cada partícula (spec 047, T003): o pool paralelo no slot das partículas.
             particleLifeDescriptor(this.particleSchema, this.count),
+            // As saídas do domínio aberto (spec 047, C33): onde a gota saiu, para as fontes de saída.
+            fluidExitDescriptor(this.particleSchema, this.count),
             // O anel da reserva (spec 047, T027): a torneira faz nascer nele.
             ...(this.reserve === 0
                 ? []

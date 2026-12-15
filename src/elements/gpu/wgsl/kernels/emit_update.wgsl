@@ -8,20 +8,12 @@
 // Requer: structs EffectStep, EffectParticle, ParticleLife; field_point_types; field_accel (ponto); particle_update_fn
 // (ponto, com o carregador do registro: `effect_step.record_slot`); particle_io (a vista, a mudança e os atributos do
 // layout do sistema); particle_life (`particle_alive`); stepClock; recursos `effect_step`, `effect_particles`,
-// `particle_life`, `particle_rings`; position_block; PARTICLE_ALIVE, PARTICLE_RING_WAIT, NONE.
+// `particle_life`, `particle_rings`; position_block; emit_store (`emit_handoff_slot`); NONE.
 
 /** Passa a partícula `q` (com a vida `remaining` e os atributos `a`) ao sistema do anel `t` (spec 047, T021). */
 fn particle_handoff(t: u32, q: EffectParticle, remaining: f32, seed: u32, a: ParticleAttributes) {
-    let capacity = particle_rings[t].capacity;
-    let n = atomicAdd(&particle_rings[t].handoff, 1u);
-    let slot = particle_rings[t].first + particle_rings[t].offset + (particle_rings[t].head + n) % capacity;
-    if (particle_alive(slot)) {
-        if (particle_rings[t].policy == PARTICLE_RING_WAIT) {
-            atomicAdd(&particle_rings[t].unborn, 1u);
-            return;
-        }
-        atomicAdd(&particle_rings[t].replaced, 1u);
-    }
+    let slot = emit_handoff_slot(t);
+    if (slot == NONE) { return; }
     var o = q;
     o.block.w = i32(t);
     effect_particles[slot] = o;

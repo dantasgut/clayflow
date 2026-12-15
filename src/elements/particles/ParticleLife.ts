@@ -76,3 +76,44 @@ export function particleLifeDescriptor(
         count,
     };
 }
+
+const exitSchemas = new Map<string, StructSchema>();
+
+/**
+ * O esquema das saídas das partículas do pool `particle` (spec 047, C33): onde e com que velocidade a partícula de um
+ * fluido saiu do domínio aberto (local ao bloco dela), o bloco e o passo global da saída — gravados pelo passe de
+ * retirada do solver antes de estacionar a partícula, lidos pelas fontes de saída (`FluidExitEmitterShape`). Um pool
+ * paralelo no slot da partícula, um por pool (o mesmo struct WGSL `FluidExit`). `pos.w` é 1 na partícula que já saiu.
+ */
+export function fluidExitSchema(particle: StructSchema): StructSchema {
+    let schema = exitSchemas.get(particle.name);
+    if (schema === undefined) {
+        schema = new StructSchema(
+            `${particle.name}Exit`,
+            {
+                pos: FieldType.vec4f,
+                vel: FieldType.vec4f,
+                block: FieldType.vec4i,
+                step: FieldType.u32,
+                _p0: FieldType.u32,
+                _p1: FieldType.u32,
+                _p2: FieldType.u32,
+            },
+            { wgslName: 'FluidExit' },
+        );
+        exitSchemas.set(particle.name, schema);
+    }
+    return schema;
+}
+
+/** O descritor das saídas das `count` partículas de um fluido do pool `particle`: começa zerado (ninguém saiu). */
+export function fluidExitDescriptor(particle: StructSchema, count: number): GPUDescriptor {
+    return {
+        id: 'exits',
+        role: 'storage-rw',
+        schema: fluidExitSchema(particle),
+        storage: 'pool',
+        upload: 'never',
+        count,
+    };
+}

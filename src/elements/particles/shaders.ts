@@ -1,7 +1,7 @@
 import { sharedConstant } from '../../scene/shaders/SharedConstant';
 import type { WgslResource } from '../../scene/shaders/WgslResource';
 import particleLifeSource from '../gpu/wgsl/math/particle_life.wgsl?raw';
-import { PARTICLE_LIFE_FLAG, particleLifeSchema } from './ParticleLife';
+import { PARTICLE_LIFE_FLAG, fluidExitSchema, particleLifeSchema } from './ParticleLife';
 import {
     basis,
     contactResponseMaterial,
@@ -22,6 +22,7 @@ import { POINT_PARAMS, wgslPoint } from '../../scene/shaders/WgslPoint';
 import emitPointTypesSource from '../gpu/wgsl/kernels/emit_point_types.wgsl?raw';
 import emitFnReadySource from '../gpu/wgsl/kernels/emit_fn_ready.wgsl?raw';
 import emitAdvanceSource from '../gpu/wgsl/kernels/emit_advance.wgsl?raw';
+import emitFromFluidSource from '../gpu/wgsl/kernels/emit_from_fluid.wgsl?raw';
 import emitFluidSource from '../gpu/wgsl/kernels/emit_fluid.wgsl?raw';
 import emitMeshSource from '../gpu/wgsl/kernels/emit_mesh.wgsl?raw';
 import emitMeshPrepSource from '../gpu/wgsl/kernels/emit_mesh_prep.wgsl?raw';
@@ -333,6 +334,69 @@ export const emitAdvance = wgslModule({
     structs: [EmitterParamsSchema, ParticleSourceRecordSchema, ParticleRingSchema],
 });
 
+/**
+ * As fontes com origem num fluido (spec 047, C33): o pool do fluido (em `vec4f`), a vida dele e as saídas do domínio
+ * aberto, ligados pelo estágio.
+ */
+export const fluidOriginResources = Object.freeze({
+    particles: meshStorage('fluid_origin', 'read', 'vec4f'),
+    life: wgslResource({
+        name: 'fluid_origin_life',
+        binding: { storage: 'read' },
+        type: { schema: particleLifeSchema(EffectParticleSchema), array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    exits: wgslResource({
+        name: 'fluid_origin_exits',
+        binding: { storage: 'read' },
+        type: { schema: fluidExitSchema(EffectParticleSchema), array: true },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+});
+
+const fromFluid = new Map<string, WgslModule>();
+
+/** As fontes com origem num fluido (o subemissor e a saída), pelo layout dos atributos do sistema alvo (spec 047, C33). */
+export function emitFromFluidFor(layout: ParticleAttributeLayout): WgslModule {
+    let m = fromFluid.get(layout.hash);
+    if (m === undefined) {
+        const O = fluidOriginResources;
+        m = wgslModule({
+            name: `emit_from_fluid_${layout.hash}`,
+            source: emitFromFluidSource,
+            requires: [
+                WORKGROUP_SIZE.module,
+                R.params,
+                emitClock,
+                emitPointTypes,
+                noise,
+                sampling,
+                R.sources,
+                R.rings,
+                NONE.module,
+                PARTICLE_ALIVE.module,
+                layout.io,
+                emitStoreFor(layout),
+                O.particles,
+                O.life,
+                O.exits,
+            ],
+            structs: [
+                EmitterParamsSchema,
+                ParticleSourceRecordSchema,
+                ParticleRingSchema,
+                EffectParticleSchema,
+                particleLifeSchema(EffectParticleSchema),
+                fluidExitSchema(EffectParticleSchema),
+            ],
+        });
+        fromFluid.set(layout.hash, m);
+    }
+    return m;
+}
+
 const stores = new Map<string, WgslModule>();
 
 /** O miolo comum do nascer (o slot do anel e a gravação da partícula), pelo layout dos atributos (spec 047, T023). */
@@ -450,8 +514,7 @@ export function emitUpdateFor(layout: ParticleAttributeLayout): WgslModule {
                 updateFnReady,
                 R.rings,
                 NONE.module,
-                PARTICLE_ALIVE.module,
-                PARTICLE_RING_WAIT.module,
+                emitStoreFor(layout),
             ],
             structs: [
                 EffectStepSchema,

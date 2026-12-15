@@ -25,7 +25,8 @@ describe('política de envio dos corpos simulados', () => {
         // (conferidas abaixo).
         // O trabalho por partícula dos solvers de fluido (spec 039: normais, fronteira, correções) também é da GPU.
         // A soma da reação nos corpos rígidos (P7) também: os solvers de partículas a escrevem.
-        const gpuWork = new Set(['partials', 'normal', 'boundary', 'delta', 'reaction']);
+        // As saídas do domínio aberto dos fluidos (spec 047, C33) também: o passe de retirada as grava.
+        const gpuWork = new Set(['partials', 'normal', 'boundary', 'delta', 'reaction', 'exits']);
         const all = pooled(make().getDescriptors());
         const descs = all.filter((d) => d.history === undefined && !gpuWork.has(d.id));
         expect(descs.length).toBeGreaterThan(0);

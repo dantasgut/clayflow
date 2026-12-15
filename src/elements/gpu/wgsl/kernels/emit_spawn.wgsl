@@ -72,17 +72,9 @@ fn emit_sub_main(
     if (n == 0u) { return; }
     let ring = particle_sources[emit_params.source_slot].ring;
     let src = effect_particles[s];
-    let capacity = particle_rings[ring].capacity;
     for (var j = 0u; j < n; j++) {
-        let m = atomicAdd(&particle_rings[ring].handoff, 1u);
-        let slot = particle_rings[ring].first + particle_rings[ring].offset + (particle_rings[ring].head + m) % capacity;
-        if (particle_alive(slot)) {
-            if (particle_rings[ring].policy == PARTICLE_RING_WAIT) {
-                atomicAdd(&particle_rings[ring].unborn, 1u);
-                continue;
-            }
-            atomicAdd(&particle_rings[ring].replaced, 1u);
-        }
+        let slot = emit_handoff_slot(ring);
+        if (slot == NONE) { continue; }
         let idx = emit_global_step() * 65536u + k * 8u + j;
         let dir = sample_sphere(vec2f(emit_rand(idx, emit_params.seed, 0u), emit_rand(idx, emit_params.seed, 1u))).xzy;
         var q: EffectParticle;

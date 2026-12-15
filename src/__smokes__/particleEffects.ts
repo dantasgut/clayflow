@@ -42,7 +42,12 @@
 //     partícula na altura do passo de Euler semi-implícito (y₀ − g Δt² n(n+1)/2, a 10⁻⁴ m);
 //   - longe (T032): a fonte a 10⁷ m da origem, 0,25 m antes da fronteira de um bloco, soltando partículas a 1 m/s em +x
 //     — elas passam da fronteira, e a posição no mundo (bloco · 1024 + local, em f64) é a da fonte mais a velocidade ×
-//     a idade a 5 mm.
+//     a idade a 5 mm;
+//   - saida (C33): um bloco de PBF num domínio aberto, apoiado num plano mais largo que o domínio, escorre pelas bordas;
+//     cada gota que sai faz nascer 2 partículas de borrifo onde saiu (`FluidExitEmitterShape`) — as nascidas são 2 × as
+//     retiradas, e cada saída foi gravada junto à fronteira da caixa (fora dela, a até 5 cm);
+//   - subfluido (C33): o subemissor sobre as partículas vivas de um fluido (`ParticleEmitterShape` com o fluido de
+//     origem), 3 por segundo de cada uma — as recebidas ≈ 3 × as vivas × o tempo.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -65,6 +70,7 @@ import {
     EventEmitterShape,
     ParticleEmitterShape,
     MeshEmitterShape,
+    FluidExitEmitterShape,
     MeshGeometry,
     ParticleSource,
     ParticleSystem,
@@ -165,7 +171,106 @@ fn field_fn(x: WorldPoint, v: vec3f, time: f32, body: FieldBody, data: FieldFnPa
     return vec3f(body.charge * data.e, 0.0, 0.0);
 }`;
 
+/** Um bloco de PBF de `n`³ partículas a 5 cm, com o canto em `at`. */
+function block(n: number, at: readonly [number, number, number]): number[] {
+    const out: number[] = [];
+    for (let x = 0; x < n; x++)
+        for (let y = 0; y < n; y++)
+            for (let z = 0; z < n; z++)
+                out.push(at[0] + x * 0.05, at[1] + y * 0.05, at[2] + z * 0.05);
+    return out;
+}
+
 const cases: Record<string, () => Promise<void>> = {
+    async saida() {
+        const app = await createApp(9.81);
+        app.world.insert(
+            new ParticlePhysics({
+                particleSpacing: 0.05,
+                domainMin: [-0.5, -0.5, -0.5],
+                domainMax: [0.5, 1, 0.5],
+                bounds: 'open',
+            }),
+        );
+        // O chão mais largo que o domínio: a água escorre pelas bordas dele.
+        app.world.insert(new PlaneCollider());
+        const water = new FluidBody({ solver: 'PBF', position: block(8, [0.05, 0.025, -0.2]) });
+        app.world.insert(water);
+        const spray = new ParticleSystem({ capacity: 4096, collision: false });
+        app.world.insert(spray.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: spray,
+                lifetime: 10,
+                shape: new FluidExitEmitterShape(water, { perExit: 2, inherit: 1, spread: 0 }),
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 120; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const life = (await app.resources.read(water, 'life')) as { flags: number[] };
+        const exits = (await app.resources.read(water, 'exits')) as { pos: number[] };
+        const ring = (await app.resources.read(spray, 'ring')) as Record<string, number[]>;
+        let retired = 0;
+        let edge = 0;
+        for (let i = 0; i < water.count; i++) {
+            if ((life.flags[i]! & PARTICLE_LIFE_FLAG.retired) === 0) continue;
+            retired++;
+            // A distância da saída à caixa do domínio (fora dela).
+            const p = [0, 1, 2].map((k) => exits.pos[4 * i + k]!);
+            const lo = [-0.5, -0.5, -0.5];
+            const hi = [0.5, 1, 0.5];
+            const out = Math.max(...p.map((v, k) => Math.max(lo[k]! - v, v - hi[k]!)));
+            if (out >= 0 && out <= 0.05) edge++;
+        }
+        const born = ring.received![0]!;
+        log(
+            `saida: ${retired} gotas saíram (${edge} gravadas junto à fronteira), ${born} partículas de borrifo nasceram`,
+        );
+        check(retired > 20, `saida: ${retired} gotas saíram`);
+        check(born === 2 * retired, `saida: ${born} nascidas para ${retired} saídas`);
+        check(edge === retired, `saida: ${retired - edge} saídas longe da fronteira`);
+        app.dispose();
+    },
+    async subfluido() {
+        const app = await createApp(0);
+        app.world.insert(
+            new ParticlePhysics({
+                particleSpacing: 0.05,
+                domainMin: [-1, 0, -1],
+                domainMax: [1, 2, 1],
+            }),
+        );
+        const water = new FluidBody({ solver: 'PBF', position: block(4, [0, 0.5, 0]) });
+        app.world.insert(water);
+        const trail = new ParticleSystem({ capacity: 8192, collision: false });
+        app.world.insert(trail.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: trail,
+                lifetime: 10,
+                shape: new ParticleEmitterShape(water, { rate: 3 }),
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 120; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const ring = (await app.resources.read(trail, 'ring')) as Record<string, number[]>;
+        const received = ring.received![0]!;
+        const want = 3 * 64 * 2;
+        log(
+            `subfluido: ${received} recebidas de 64 partículas de água em 2 s (esperado ≈ ${want})`,
+        );
+        check(
+            Math.abs(received - want) <= 64,
+            `subfluido: ${received} recebidas (esperado ≈ ${want})`,
+        );
+        app.dispose();
+    },
     async limites() {
         const app = await createApp(9.81);
         const empty = new ParticleSystem({ capacity: 4, collision: false });
@@ -363,7 +468,7 @@ const cases: Record<string, () => Promise<void>> = {
             `torneira: ${born} nascidas, ${alive} vivas`,
         );
         check(parked === 0 && outside === 0, `torneira: ${parked} estacionadas, ${outside} fora`);
-        check(high <= 1 + 1e-4, `torneira: nascida acima da torneira (${high})`);
+        check(high < 1 - 0.01, `torneira: nascida não simulada no passo dela (${high})`);
         app.dispose();
     },
     async grude() {

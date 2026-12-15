@@ -1,4 +1,4 @@
-import { particleLifeSchema } from '../../particles/ParticleLife';
+import { fluidExitSchema, particleLifeSchema } from '../../particles/ParticleLife';
 import { bodySleepSlots } from '../sleep/shaders';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import type { World } from '../../../scene/world/World';
@@ -47,6 +47,7 @@ import { SurfacePhysics } from '../wetting/SurfacePhysics';
 import {
     sphBoundary,
     sphCollision,
+    sphExit,
     sphDensity,
     sphForces,
     sphIntegrate,
@@ -90,6 +91,8 @@ export interface SPHSlots extends SlotMap {
     readonly boundary: PoolSlot<false>;
     /** A vida de cada partícula (spec 047, T004; o pool paralelo `ParticleLife`). */
     readonly life: PoolSlot<false>;
+    /** As saídas do domínio aberto (spec 047, C33; o pool paralelo `FluidExit`). */
+    readonly exits: PoolSlot<false>;
     /** O espaço de trabalho do solver: parâmetros por iteração, vizinhança, colliders (spec 039). */
     readonly work: WorkSlot<SPHWork>;
 }
@@ -184,7 +187,8 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> implements SubstepSolver 
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
             ...bodySleepSlots,
-            bodies: slot.bodies(),
+            // A torneira (spec 047, T027) escreve as partículas antes do passo.
+            bodies: slot.bodies({ access: 'readWrite', after: ['FluidSourceFlow'] }),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
@@ -195,7 +199,11 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> implements SubstepSolver 
             normals: slot.pool(SPHNormalSchema.name),
             boundary: slot.pool(SPHBoundarySchema.name),
             // A vida de cada partícula (spec 047, T004).
-            life: slot.pool(particleLifeSchema(SPHSchema).name),
+            life: slot.pool(particleLifeSchema(SPHSchema).name, {
+                access: 'readWrite',
+                after: ['FluidSourceFlow'],
+            }),
+            exits: slot.pool(fluidExitSchema(SPHSchema).name, { access: 'readWrite' }),
             work: slot.work(() => work),
         };
         this.minSubsteps = Math.max(1, options.substeps ?? 1);
@@ -231,6 +239,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> implements SubstepSolver 
             compute('sph_pressure', sphPressure, 'sph_pressure_main'),
             compute('sph_forces', sphForces, 'sph_forces_main'),
             compute('sph_integrate', sphIntegrate, 'sph_integrate_main'),
+            compute('sph_exit', sphExit, 'sph_exit_main'),
             compute('sph_collision', sphCollision, 'sph_collision_main'),
             compute('sph_wet_pinning', sphCollision, 'sph_wet_pinning_main'),
         ];
@@ -321,6 +330,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> implements SubstepSolver 
         const pressure = b.compute('sph_pressure');
         const forces = b.compute('sph_forces');
         const integrate = b.compute('sph_integrate');
+        const exit = b.compute('sph_exit');
         const collision = b.compute('sph_collision');
         const wetPinning = b.compute('sph_wet_pinning');
         const offset = [this.params.offset(i)];
@@ -337,6 +347,8 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> implements SubstepSolver 
             run(pass, pressure, 'SPHFlow.pressure');
             run(pass, forces, 'SPHFlow.forces');
             run(pass, integrate, 'SPHFlow.integrate');
+            // A retirada no domínio aberto, com a saída gravada (spec 047, C33), antes da colisão.
+            run(pass, exit, 'SPHFlow.exit');
             run(pass, collision, 'SPHFlow.collision');
             run(pass, wetPinning, 'SPHFlow.wet_pinning');
         });

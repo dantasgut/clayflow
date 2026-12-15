@@ -179,7 +179,8 @@ export class ParticleContactFlow
                 slot.pool(k.schema.name, {
                     optional: true,
                     access: 'readWrite',
-                    after: [k.solver],
+                    // A torneira (spec 047, T027) faz nascer antes, no mesmo passo.
+                    after: [k.solver, 'FluidSourceFlow'],
                 }),
             ]),
         ) as Record<KindId, PoolSlot<true>>;

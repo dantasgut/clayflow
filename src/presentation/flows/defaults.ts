@@ -59,6 +59,7 @@ import { FroxelFrameFlow } from '../../elements/media/FroxelFrameFlow';
 import { EnergyFlow } from '../../elements/physics/energy/EnergyFlow';
 import { RigidReactionFlow } from '../../elements/physics/flows/RigidReactionFlow';
 import { ParticleContactFlow } from '../../elements/physics/coupling/ParticleContactFlow';
+import { FluidSourceFlow } from '../../elements/particles/FluidSourceFlow';
 import { SpatialQueryFlow } from '../../elements/physics/queries/SpatialQueryFlow';
 import { SoftEnergyFlow } from '../../elements/physics/energy/SoftEnergyFlow';
 import { BodySleepFlow } from '../../elements/physics/sleep/BodySleepFlow';
@@ -762,6 +763,12 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // As consultas espaciais e o controlador de personagem (P9): contra os colliders, depois do solver rígido.
     flows.register((ctx) => new SpatialQueryFlow(ctx), {
         type: 'spatialQuery',
+        phase: 'physics',
+    });
+    // A torneira (spec 047, T027): as fontes que fazem nascer nos fluidos, no grupo de subpassos dos solvers de
+    // partículas — antes deles, a cada passo.
+    flows.register((ctx) => new FluidSourceFlow(ctx), {
+        type: 'fluidSource',
         phase: 'physics',
     });
     // O contato entre partículas de solvers diferentes (P7): depois dos solvers de partículas.

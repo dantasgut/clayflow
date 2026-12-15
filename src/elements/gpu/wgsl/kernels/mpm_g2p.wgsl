@@ -93,11 +93,11 @@ fn mpm_g2p_main(
     var new_pos = pos + dt * v_new;
 
     // Clamp para dentro da grade (segurança)
-    let grid_min = mpm_params.grid_origin + vec3f(f32(MPM_BOUNDARY_G2P)) * mpm_params.cell_size;
+    let grid_min = mpm_params.grid_origin + vec3f(f32(MPM_BOUNDARY_CELLS)) * mpm_params.cell_size;
     let grid_max = mpm_params.grid_origin
-                 + vec3f(f32(mpm_params.grid_x) - f32(MPM_BOUNDARY_G2P),
-                         f32(mpm_params.grid_y) - f32(MPM_BOUNDARY_G2P),
-                         f32(mpm_params.grid_z) - f32(MPM_BOUNDARY_G2P))
+                 + vec3f(f32(mpm_params.grid_x) - f32(MPM_BOUNDARY_CELLS),
+                         f32(mpm_params.grid_y) - f32(MPM_BOUNDARY_CELLS),
+                         f32(mpm_params.grid_z) - f32(MPM_BOUNDARY_CELLS))
                  * mpm_params.cell_size;
     new_pos = clamp(new_pos, grid_min, grid_max);
 
@@ -155,6 +155,5 @@ fn mpm_g2p_main(
     particles[p].C_col2 = vec4f(C_col2, 0.0);
 }
 
-const MPM_BOUNDARY_G2P: u32 = 3u;
 /** A taxa de deformação plástica (1/s) acima da qual a partícula escoa para o sono. */
 const MPM_FLOW_RATE: f32 = 0.5;

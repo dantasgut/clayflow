@@ -1,4 +1,4 @@
-import { particleLifeSchema } from '../../particles/ParticleLife';
+import { fluidExitSchema, particleLifeSchema } from '../../particles/ParticleLife';
 import { bodySleepSlots } from '../sleep/shaders';
 import { SurfaceCollider } from '../colliders/SurfaceCollider';
 import type { World } from '../../../scene/world/World';
@@ -46,6 +46,7 @@ import {
     pbfApply,
     pbfBoundary,
     pbfCollision,
+    pbfExit,
     pbfDensityLambda,
     pbfPositionCorrect,
     pbfPredict,
@@ -109,6 +110,8 @@ export interface PBFSlots extends SlotMap {
     readonly boundary: PoolSlot<false>;
     /** A vida de cada partícula (spec 047, T004; o pool paralelo `ParticleLife`). */
     readonly life: PoolSlot<false>;
+    /** As saídas do domínio aberto (spec 047, C33; o pool paralelo `FluidExit`). */
+    readonly exits: PoolSlot<false>;
     /** O espaço de trabalho do solver: parâmetros por iteração, vizinhança, colliders (spec 039). */
     readonly work: WorkSlot<PBFWork>;
 }
@@ -201,7 +204,8 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
             ...bodySleepSlots,
-            bodies: slot.bodies(),
+            // A torneira (spec 047, T027) escreve as partículas antes do passo.
+            bodies: slot.bodies({ access: 'readWrite', after: ['FluidSourceFlow'] }),
             time: slot.singleton(Time.schema),
             gravity: slot.singleton(GravityField.schema, { optional: true }),
             physics: slot.singleton(ParticlePhysics.schema, { optional: true }),
@@ -213,7 +217,11 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
             normals: slot.pool(PBFNormalSchema.name),
             boundary: slot.pool(PBFBoundarySchema.name),
             // A vida de cada partícula (spec 047, T004).
-            life: slot.pool(particleLifeSchema(PBFSchema).name),
+            life: slot.pool(particleLifeSchema(PBFSchema).name, {
+                access: 'readWrite',
+                after: ['FluidSourceFlow'],
+            }),
+            exits: slot.pool(fluidExitSchema(PBFSchema).name, { access: 'readWrite' }),
             work: slot.work(() => work),
         };
         this.minSubsteps = Math.max(1, options.substeps ?? 1);
@@ -252,6 +260,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
             compute('pbf_density_lambda', pbfDensityLambda, 'pbf_density_lambda_main'),
             compute('pbf_position_correct', pbfPositionCorrect, 'pbf_position_correct_main'),
             compute('pbf_apply_position', pbfApply, 'pbf_apply_position_main'),
+            compute('pbf_exit', pbfExit, 'pbf_exit_main'),
             compute('pbf_collision', pbfCollision, 'pbf_collision_main'),
             compute('pbf_velocity_update', pbfVelocityUpdate, 'pbf_velocity_update_main'),
             compute('pbf_vorticity', pbfVorticity, 'pbf_vorticity_main'),
@@ -345,6 +354,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
         const densityLambda = p('pbf_density_lambda');
         const positionCorrect = p('pbf_position_correct');
         const applyPosition = p('pbf_apply_position');
+        const exit = p('pbf_exit');
         const collision = p('pbf_collision');
         const velocityUpdate = p('pbf_velocity_update');
         const vorticity = p('pbf_vorticity');
@@ -365,6 +375,8 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
                 run(pass, densityLambda, 'PBFFlow.density_lambda');
                 run(pass, positionCorrect, 'PBFFlow.position_correct');
                 run(pass, applyPosition, 'PBFFlow.apply_position');
+                // A retirada no domínio aberto, com a saída gravada (spec 047, C33), antes da colisão.
+                run(pass, exit, 'PBFFlow.exit');
                 run(pass, collision, 'PBFFlow.collision');
             }
             run(pass, velocityUpdate, 'PBFFlow.velocity_update');

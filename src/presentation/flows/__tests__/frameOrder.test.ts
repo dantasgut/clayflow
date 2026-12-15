@@ -281,29 +281,25 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         expect(reaction).toContain('LCPFlow[LCPSchema] → CollisionIndexFlow: pool:LCPSchema');
         expect(diagnosis.fixed.filter((edge) => !reaction.includes(edge))).toEqual([
             'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
-            // A torneira (spec 047, T027): o estágio das partículas de efeito escreve os fluidos depois do campo deles, e a
-            // série de energia os lê depois dele.
-            'EmitterFlow → SoftEnergyFlow: pool:MPMFluidSchema',
-            'EmitterFlow → SoftEnergyFlow: pool:PBFSchema',
-            'EmitterFlow → SoftEnergyFlow: pool:SPHSchema',
             // O sono dos corpos moles (spec 045, T047) e a energia dos fluidos (T044) leem os pools que os solvers e o
             // campo dos fluidos escrevem: vêm depois deles.
             'FEMFlow[FEMSchema] → BodySleepFlow: pool:FEMSchema',
+            // As fontes com origem num fluido (spec 047, C33) leem o fluido depois do campo dos fluidos.
             'FluidFieldFlow → EmitterFlow: pool:MPMFluidSchema',
-            'FluidFieldFlow → EmitterFlow: pool:MPMFluidSchemaLife',
             'FluidFieldFlow → EmitterFlow: pool:PBFSchema',
-            'FluidFieldFlow → EmitterFlow: pool:PBFSchemaLife',
             'FluidFieldFlow → EmitterFlow: pool:SPHSchema',
-            'FluidFieldFlow → EmitterFlow: pool:SPHSchemaLife',
             'FluidFieldFlow → SoftEnergyFlow: pool:MPMFluidSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:PBFSchema',
             'FluidFieldFlow → SoftEnergyFlow: pool:SPHSchema',
             // O sono dos corpos rígidos pelo mesmo canal (spec 045, T047): a marca lê o pool que o solver rígido escreve.
             'LCPFlow[LCPSchema] → BodySleepFlow: pool:LCPSchema',
+            // A torneira (spec 047, T027) fica junto dos solvers de partículas: depois do solver rígido e dos colisores.
+            'LCPFlow[LCPSchema] → FluidSourceFlow: pool:LCPSchema',
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',
             'LightStateFlow → SkyFlow: pool:LightFrame',
             'MPMFlow[MPMSoftSchema] → BodySleepFlow: pool:MPMSoftSchema',
+            'SurfaceColliderFlow[SurfaceCollider] → FluidSourceFlow: pool:SurfaceColliderCell',
             // A fonte de malha (spec 047, T023) lê os índices das geometrias que o estágio das superfícies escreve.
             'SurfaceFlow → EmitterFlow: desc:Geometry.indices',
             'XPBDFlow[XPBDSoftSchema] → BodySleepFlow: pool:XPBDSoftSchema',

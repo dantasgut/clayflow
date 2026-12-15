@@ -3,7 +3,8 @@ import { poolLive } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { fieldAccelReady, fieldPointTypes } from './fields';
 import { fluidMaterial } from '../material/shaders';
-import { fluidParticleLife, neighborParticle, sphResources } from './sph';
+import { fluidExit, fluidParticleLife, neighborParticle, sphResources } from './sph';
+import pbfExitSource from '../../gpu/wgsl/kernels/pbf_exit.wgsl?raw';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
@@ -66,6 +67,7 @@ export const pbfResources = Object.freeze({
     }),
     live: sphResources.live,
     life: sphResources.life,
+    exits: sphResources.exits,
     neighborList: sphResources.neighborList,
     neighborCount: sphResources.neighborCount,
     neighborOrder: sphResources.neighborOrder,
@@ -135,6 +137,14 @@ export const pbfApply = wgslModule({
     name: 'pbf_apply',
     source: pbfApplySource,
     requires: [poolLive, ...own, R.deltaRead],
+    structs: [PBFSimParamsSchema, PBFSchema],
+});
+
+/** A retirada no domínio aberto antes da colisão de cada iteração, com a saída gravada (spec 047, C33). */
+export const pbfExit = wgslModule({
+    name: 'pbf_exit',
+    source: pbfExitSource,
+    requires: [poolLive, fluidBounds, ...own, fluidParticleLife, fluidExit],
     structs: [PBFSimParamsSchema, PBFSchema],
 });
 

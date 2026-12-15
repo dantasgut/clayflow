@@ -19,6 +19,25 @@ fn emit_ring_slot(ring: u32, k: u32) -> u32 {
     return slot;
 }
 
+/**
+ * O slot do anel `ring` para uma partícula que chega de outra origem no passo (a passagem de outro sistema, o
+ * subemissor, a saída de um fluido): pelo contador de passagem do anel (somado à cabeça depois, `emit_handoff_main`), ou
+ * `NONE` (o anel cheio na política `'wait'`). A viva substituída é contada.
+ */
+fn emit_handoff_slot(ring: u32) -> u32 {
+    let n = atomicAdd(&particle_rings[ring].handoff, 1u);
+    let slot = particle_rings[ring].first + particle_rings[ring].offset
+        + (particle_rings[ring].head + n) % particle_rings[ring].capacity;
+    if ((particle_life[slot].flags & PARTICLE_ALIVE) != 0u) {
+        if (particle_rings[ring].policy == PARTICLE_RING_WAIT) {
+            atomicAdd(&particle_rings[ring].unborn, 1u);
+            return NONE;
+        }
+        atomicAdd(&particle_rings[ring].replaced, 1u);
+    }
+    return slot;
+}
+
 /** Grava no `slot` do anel `ring` a partícula de índice global `i` que a função deu (`p`), no mundo em `pos`/`vel`. */
 fn emit_store(slot: u32, ring: u32, i: u32, p: EmittedParticle, pos: vec3f, vel: vec3f, block: vec3i) {
     let ok = finite4(vec4f(p.position, p.life)) && finite4(vec4f(p.velocity, 0.0))
