@@ -16,9 +16,10 @@ import {
     ParticleContactKindSchema,
     ParticleContactRangesSchema,
     ParticleContactRoundSchema,
+    particleContactPoolFor,
 } from '../coupling/shaders';
 import { ParticleContactFlow } from '../coupling/ParticleContactFlow';
-import kernel from '../../gpu/wgsl/kernels/particle_contact.wgsl?raw';
+import kernel from '../../gpu/wgsl/math/particle_contact_kinds.wgsl?raw';
 import { renderScene } from '../../../presentation/flows/__tests__/helpers/renderHarness';
 
 describe('o contato entre partículas de solvers diferentes (P7)', () => {
@@ -50,7 +51,7 @@ describe('o contato entre partículas de solvers diferentes (P7)', () => {
         expect(Object.keys(pools).length).toBeLessThanOrEqual(PARTICLE_CONTACT_KINDS);
     });
 
-    it('todos os registros de partículas têm a posição no começo e a velocidade num campo `vel`', () => {
+    it('cada pool é lido pelo registro gerado dele: pos, vel e block; o corpo mole com o raio em `radius` (C3, C4)', () => {
         for (const schema of [
             SPHSchema,
             PBFSchema,
@@ -59,27 +60,39 @@ describe('o contato entre partículas de solvers diferentes (P7)', () => {
             XPBDSoftSchema,
             FEMSchema,
         ]) {
-            expect(schema.offsetOf('pos')).toBe(0);
-            expect(schema.offsetOf('vel') % 4).toBe(0);
-            expect(schema.stride % 4).toBe(0);
+            for (const field of ['pos', 'vel', 'block'])
+                expect(schema.fields.has(field)).toBe(true);
+            const soft = schema === XPBDSoftSchema || schema === FEMSchema;
+            const { shader } = particleContactPoolFor({ schema, soft });
+            expect(shader.source).toContain('contact_pool[i].pos.xyz');
+            expect(shader.source).toContain(
+                soft ? 'contact_pool[i].radius' : 'contact_kind.radius',
+            );
         }
-        // O corpo mole guarda o raio de contato de cada partícula em `pred.w`.
         for (const schema of [XPBDSoftSchema, FEMSchema])
-            expect(schema.fields.has('pred')).toBe(true);
+            expect(schema.fields.has('radius')).toBe(true);
     });
 
-    it('os parâmetros: um registro de 48 bytes por pool (com a palavra do registro do corpo) e os inícios de até 8 pools', () => {
-        expect(ParticleContactKindSchema.stride).toBe(48);
-        // O registro do corpo de cada partícula (`block.w`, spec 045): por ele a massa vem do material do corpo.
-        expect(ParticleContactKindSchema.fields.has('body_at')).toBe(true);
-        for (const schema of [SPHSchema, PBFSchema, MPMFluidSchema, MPMSoftSchema])
-            expect(schema.offsetOf('block') % 4).toBe(0);
+    it('os parâmetros: um registro de 16 bytes por pool (lido pelo registro gerado, C4) e os inícios de até 8 pools', () => {
+        expect(ParticleContactKindSchema.stride).toBe(16);
+        // Nada de palavras: o pool é lido pelo registro gerado do esquema dele (`particleContactPoolFor`).
+        expect([...ParticleContactKindSchema.fields.keys()]).toEqual([
+            'count',
+            'base',
+            'radius',
+            'by_velocity',
+        ]);
         expect([...ParticleContactRangesSchema.fields.keys()]).toEqual([
             'base',
             'total',
             'table_mask',
             'cell_size',
-            '_pad',
+            'pressure_h',
+            'characters',
+            '_pad0',
+            '_pad1',
+            '_pad2',
+            'anchor',
         ]);
         // A rodada (spec 045, T051b): quantas no quadro e se os solvers avançam entre elas, uma região por número.
         expect([...ParticleContactRoundSchema.fields.keys()]).toEqual([

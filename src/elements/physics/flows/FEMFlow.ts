@@ -7,6 +7,7 @@ import {
     PositionStep,
 } from './PositionStep';
 import { SoftSelfContact } from './SoftSelfContact';
+import { SoftBodyMomentum } from './SoftBodyMomentum';
 import { softFaceEdges } from '../bodies/softFaceEdges';
 import { FEMFaceSchema } from '../bodies/schemas/SoftFaceSchema';
 import { FEMSchema } from '../bodies/schemas/FEMSchema';
@@ -128,7 +129,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
     override readonly uses: readonly FrameAccess[] = [
         use.pool(SurfaceCollider.cellSchema.name),
         // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
-        use.pool(RigidReactionSchema.name, { access: 'readWrite', scope: 'entities' }),
+        use.pool(RigidReactionSchema.name, { access: 'accumulate' }),
     ];
     readonly slots: FEMSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
@@ -181,14 +182,13 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
                     if (
                         c.bound.slots.bodies.count !== this.seenCount
                         || (c.bound.slots.time.resource as Time).stepLimit !== this.seenSteps
+                        || (c.bound.slots.time.resource as Time).stepDt !== this.seenStepDt
                         || elements !== this.seenElements
                         || (c.bound.slots.faces?.count ?? 0) !== this.seenFaces
                         || (c.bound.slots.femBodies?.count ?? 0) !== this.seenFemBodies
                     )
                         this.paramsDirty = true;
-                    // Com tetraedros, os substeps do solve elástico (passos pequenos).
                     this.seenElements = elements;
-                    this.substeps = elements > 0 ? this.elasticSubsteps : this.baseSubsteps;
                     this.writeParams(c);
                 },
             },
@@ -205,12 +205,17 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
     private readonly step: PositionStep;
     /** O autocontato dos sólidos (spec 046, T075). */
     private readonly selfContact: SoftSelfContact;
+    /** A velocidade do centro de massa de cada corpo, para o quique (C23). */
+    private readonly momentum: SoftBodyMomentum;
+    /** O offset da região do primeiro passo (o da velocidade do centro de massa), refeito com os parâmetros. */
+    private firstStep: number[] = [0];
     private seenFaces = -1;
     /** Colliders na cena no quadro: grava o passe de colisão (spec 010). */
     private collide = false;
 
     /** Substeps do quadro: os da base, ou os do solve elástico com tetraedros na cena. */
     private substeps: number;
+    private seenStepDt = 0;
     private readonly baseSubsteps: number;
     private readonly elasticSubsteps: number;
     /** Tetraedros na cena no quadro (o solve elástico é gravado). */
@@ -266,6 +271,7 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         this.rebase = new ParticleRebase(wctx, FEMSchema);
         this.step = new PositionStep(wctx);
         this.selfContact = new SoftSelfContact(wctx, 'FEMFlow');
+        this.momentum = new SoftBodyMomentum(wctx, 'FEMFlow');
         this.coloring = new ConstraintColoring(wctx, 'FEMFlow', FEM_COLORING);
         this.pieces = new BodyPieces(wctx, 'FEMFlow', FEM_PIECES);
         this.world = ctx.world;
@@ -302,6 +308,9 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
             rebase.bindTo(pass.bind);
             pass.dispatch.invocations(b.slots.bodies.count, WORKGROUP_SIZE.value);
         });
+        // A velocidade do centro de massa de cada corpo, para o quique da colisão (C23).
+        if (this.collide)
+            this.momentum.record(frame, b.pipelines, this.firstStep, b.slots.bodies.count);
     }
 
     /** O subpasso `i`: predição, solve elástico, autocontato, colisão e velocidade. */
@@ -397,7 +406,21 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         if (!this.paramsDirty) return;
         this.paramsDirty = false;
         const bound = ctx.bound;
-        this.seenSteps = (bound.slots.time.resource as Time).stepLimit;
+        const time = bound.slots.time.resource as Time;
+        this.seenSteps = time.stepLimit;
+        this.seenStepDt = time.stepDt;
+        // Com tetraedros, os substeps do solve elástico (passos pequenos). O corpo rígido para o tamanho dos elementos
+        // dele ganha passadas dentro do subpasso (C28; `FEMBody.stable_dt`, no solve); o que escoa pede também os
+        // subpassos do passo estável dele: o escoamento depende do caminho, e o impacto com o subpasso longo
+        // dissipava mais que a energia da queda (o bloco de massa de modelar do `mechanics`).
+        this.substeps =
+            (bound.slots.elements?.count ?? 0) > 0
+                ? ParticlePhysics.substepsFor(
+                      time.stepDt,
+                      plasticStableDt(this.world),
+                      this.elasticSubsteps,
+                  )
+                : this.baseSubsteps;
         const iterations = this.seenSteps * this.substeps;
         // As iterações que fecham um passo (o escoamento dos tetraedros roda depois delas; T082).
         this.stepEnds = Array.from({ length: iterations }, (_, i) => (i + 1) % this.substeps === 0);
@@ -423,6 +446,8 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
         const faces = bound.slots.faces?.count ?? 0;
         this.seenFaces = faces;
         this.selfContact.prepare(ctx, faces, count, softFaceEdges(this.world, 'FEM'), iterations);
+        this.momentum.prepare(ctx);
+        this.firstStep = [this.step.offset(0)];
         const femBodies = bound.slots.femBodies?.count ?? 0;
         this.seenFemBodies = femBodies;
         this.coloring.prepare(ctx, [bound.slots.elements?.count ?? 0], count, femBodies);
@@ -434,4 +459,21 @@ export class FEMFlow extends Flow<FEMSlots, 'running'> implements SubstepSolver 
             bound.slots.ranges?.count ?? 0,
         );
     }
+}
+
+/**
+ * O menor passo estável do solve elástico entre os corpos FEM que escoam (C28; `SoftBody.elasticStableDt` dos corpos com
+ * escoamento no material). `Infinity` sem eles.
+ */
+function plasticStableDt(world: FlowContext['world']): number {
+    let dt = Infinity;
+    for (const record of world.allRecords())
+        for (const r of record.resources)
+            if (
+                r instanceof SoftBody
+                && r.algorithm === 'FEM'
+                && (r.material?.data.yield_stress ?? 0) > 0
+            )
+                dt = Math.min(dt, r.elasticStableDt);
+    return dt;
 }

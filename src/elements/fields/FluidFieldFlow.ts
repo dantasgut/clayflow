@@ -41,6 +41,7 @@ import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescrip
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import { CountToArgs } from '../gpu/compute/CountToArgs';
 import { wordBuffer } from '../gpu/compute/schemas';
+import type { MechanicalMaterial } from '../physics/material/MechanicalMaterial';
 import { PerStepUniforms } from '../gpu/compute/PerStepUniforms';
 import { SpatialHashGrid } from '../gpu/compute/SpatialHashGrid';
 import { MaterialFunction } from '../extension/MaterialFunction';
@@ -73,6 +74,7 @@ import {
     FIELD_FILM_DRIPS,
     FIELD_FILM_SLICE_WORDS,
     FIELD_FILM_SUBDIV,
+    FIELD_FILM_LIQUIDS,
     FIELD_FILM_SURFACES,
     FIELD_LIGHT_MAPS,
     FIELD_LIGHT_RES,
@@ -344,6 +346,8 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
     private waveRevision = -1;
     private closuresPrepared = false;
     private order: FieldBody[] = [];
+    /** O aviso de líquidos demais no campo já foi dado (C20). */
+    private liquidsWarned = false;
     /** Conteúdo escrito nas regiões da junção e no uniform do campo (escritos quando mudam, não por quadro). */
     private drawsWritten = '';
     private paramsWritten = '';
@@ -857,7 +861,7 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
             if (at === undefined) lightsPending = true;
             else lightSlots[k] = at;
         });
-        const liquid = this.liquid(physics);
+        const liquids = this.liquids(physics);
         const params: [Record<string, number[] | number[][]>] = [
             {
                 sizes: [this.particles, capacity, field.capacity.table - 1, FIELD.iterations],
@@ -872,9 +876,16 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                 media: [fieldMediaOffset(field.capacity), FIELD_MAX_BODIES, 0, 0],
                 lights: [0, FIELD_LIGHT_RES, FIELD_LIGHT_MAPS, 0],
                 lightSlots,
-                contact: [...fieldContactShape(liquid.contactAngle), 0, 0],
+                liquids: Array.from({ length: FIELD_FILM_LIQUIDS.value }, (_, k) => {
+                    const l = liquids.list[Math.min(k, liquids.list.length - 1)]!;
+                    return [
+                        ...fieldContactShape(l.contactAngle),
+                        l.film.surfaceTension / l.density,
+                        l.viscosity / l.density,
+                    ];
+                }),
                 film: [fieldFilmOffset(field.capacity), FIELD_FILM_CELLS - 1, 0, 0],
-                filmFlow: [...this.gravity(ctx), liquid.viscosity / liquid.density],
+                filmFlow: [...this.gravity(ctx), 0],
                 filmBoundsMin: [
                     ...(physics?.domainMin ?? [-2, -2, -2]),
                     physics?.openBounds === true ? 0 : 1,
@@ -885,18 +896,21 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                 // A célula da película (a resolução do rastro), γ/ρ, o volume de uma partícula e o raio do contato dela.
                 filmShape: [
                     (FIELD.voxel * spacing) / FIELD_FILM_SUBDIV,
-                    liquid.film.surfaceTension / liquid.density,
+                    liquids.list.length,
                     physics === undefined
                         ? spacing * spacing * spacing
                         : physics.particleMass / physics.restDensity,
                     spacing / 2,
                 ],
-                filmSurfaces: this.surfaceTable(
-                    ctx,
-                    liquid.film,
-                    (FIELD.voxel * spacing) / FIELD_FILM_SUBDIV,
-                ),
-                bodies: this.bodyTable(ctx),
+                // A tabela das superfícies de cada líquido, na ordem dele (as entradas sem líquido repetem o último).
+                filmSurfaces: Array.from({ length: FIELD_FILM_LIQUIDS.value }, (_, k) =>
+                    this.surfaceTable(
+                        ctx,
+                        liquids.list[Math.min(k, liquids.list.length - 1)]!.film,
+                        (FIELD.voxel * spacing) / FIELD_FILM_SUBDIV,
+                    ),
+                ).flat(),
+                bodies: this.bodyTable(ctx, liquids.of),
             },
         ];
         const paramsKey = JSON.stringify(params);
@@ -961,12 +975,13 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
 
     /**
      * A tabela dos corpos (na ordem da junção): o índice + 1 da função `material` na composição dos acertos dos raios
-     * (0 sem ela, ou enquanto a estrutura de raios ainda não a reuniu) e o slot dos parâmetros dela.
+     * (0 sem ela, ou enquanto a estrutura de raios ainda não a reuniu), o slot dos parâmetros dela, o líquido do corpo
+     * (`of`, C20) e 1 no primeiro corpo de cada líquido (o que recebe os pingos da película dele).
      */
-    private bodyTable(ctx: Ctx): number[][] {
+    private bodyTable(ctx: Ctx, of: readonly number[]): number[][] {
         const functions =
             (ctx.bound.slots.rays?.resource as RayScene | undefined)?.materialFunctions ?? [];
-        return this.order.map((b) => {
+        return this.order.map((b, k) => {
             const module = b.fn?.composite?.module;
             const index =
                 module === undefined ? -1 : functions.findIndex((f) => f.module === module);
@@ -975,53 +990,45 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
                 index < 0 || params === undefined
                     ? 0
                     : (this.resources.poolSlotOf(params, b.entity) ?? 0);
-            return [index + 1, fnSlot, 0, 0];
+            const liquid = of[k] ?? 0;
+            return [index + 1, fnSlot, liquid, of.indexOf(liquid) === k ? 1 : 0];
         });
     }
 
     /**
-     * O líquido da película e do contato (spec 045, T015): o material do primeiro corpo do campo com tensão superficial
-     * própria; sem nenhum, o do domínio (`ParticlePhysics`: a tensão e o ângulo dele, ou os da água no modo
-     * adimensional). A película é uma só por cena: com corpos de líquidos diferentes, ela leva o do primeiro.
+     * Os líquidos do campo (C20): o de cada corpo — o material dele com tensão superficial própria; sem ela, o do domínio
+     * (`ParticlePhysics`: a tensão e o ângulo dele, ou os da água no modo adimensional) —, sem repetir, na ordem dos
+     * corpos, até `FIELD_FILM_LIQUIDS` (os de depois ficam com o último, com um aviso). `of`: o líquido de cada corpo.
      * `contactAngle` é o da gota pousada (90 sem tensão física); `film`, o da molhagem.
      */
-    private liquid(physics: ParticlePhysics | undefined): {
-        readonly contactAngle: number;
-        readonly viscosity: number;
-        readonly density: number;
-        readonly film: WettingLiquid;
+    private liquids(physics: ParticlePhysics | undefined): {
+        readonly list: readonly FieldLiquid[];
+        readonly of: readonly number[];
     } {
-        const own = this.order
-            .map((b) => b.body.material)
-            .find((m) => m !== undefined && !m.sceneDefault && m.data.surface_tension > 0);
-        if (own !== undefined) {
-            const o = own.options();
-            return {
-                contactAngle: o.contactAngle,
-                viscosity: o.viscosity,
-                density: o.density,
-                film: {
-                    surfaceTension: o.surfaceTension,
-                    contactAngle: o.contactAngle,
-                    viscosity: o.viscosity,
-                    density: o.density,
-                },
-            };
-        }
-        const physical = physics !== undefined && physics.surfaceTension > 0;
-        const viscosity = physics?.viscosity ?? 0.001;
-        const density = physics?.restDensity ?? 1000;
-        return {
-            contactAngle: physics?.contactAngle ?? 90,
-            viscosity,
-            density,
-            film: {
-                surfaceTension: physical ? physics.surfaceTension : WATER_FILM.surfaceTension,
-                contactAngle: physical ? physics.contactAngle : WATER_FILM.contactAngle,
-                viscosity,
-                density,
-            },
-        };
+        const list: FieldLiquid[] = [];
+        const keys: string[] = [];
+        const of = this.order.map((b) => {
+            const m = b.body.material;
+            const own = m !== undefined && !m.sceneDefault && m.data.surface_tension > 0;
+            const liquid = own ? materialLiquid(m) : domainLiquid(physics);
+            const key = JSON.stringify(liquid);
+            const at = keys.indexOf(key);
+            if (at >= 0) return at;
+            if (list.length === FIELD_FILM_LIQUIDS.value) {
+                if (!this.liquidsWarned) {
+                    this.liquidsWarned = true;
+                    console.warn(
+                        `FluidFieldFlow: mais de ${FIELD_FILM_LIQUIDS.value} líquidos num campo; os de depois molham como o último.`,
+                    );
+                }
+                return list.length - 1;
+            }
+            keys.push(key);
+            list.push(liquid);
+            return list.length - 1;
+        });
+        if (list.length === 0) list.push(domainLiquid(physics));
+        return { list, of };
     }
 
     /** A gravidade uniforme da cena (sem `GravityField`, −9,81 em y). */
@@ -1205,4 +1212,46 @@ export class FluidFieldFlow extends Flow<FluidFieldSlots, 'idle'> {
         if (id === undefined) this.ids.set(o, (id = this.nextId++));
         return id;
     }
+}
+
+/** Um líquido do campo (C20): o ângulo da gota pousada, a viscosidade, a densidade e o da molhagem. */
+interface FieldLiquid {
+    readonly contactAngle: number;
+    readonly viscosity: number;
+    readonly density: number;
+    readonly film: WettingLiquid;
+}
+
+/** O líquido de um material com tensão superficial própria (spec 045, T015). */
+function materialLiquid(material: MechanicalMaterial): FieldLiquid {
+    const o = material.options();
+    return {
+        contactAngle: o.contactAngle,
+        viscosity: o.viscosity,
+        density: o.density,
+        film: {
+            surfaceTension: o.surfaceTension,
+            contactAngle: o.contactAngle,
+            viscosity: o.viscosity,
+            density: o.density,
+        },
+    };
+}
+
+/** O líquido do domínio (`ParticlePhysics`), ou o da água no modo adimensional. */
+function domainLiquid(physics: ParticlePhysics | undefined): FieldLiquid {
+    const physical = physics !== undefined && physics.surfaceTension > 0;
+    const viscosity = physics?.viscosity ?? 0.001;
+    const density = physics?.restDensity ?? 1000;
+    return {
+        contactAngle: physics?.contactAngle ?? 90,
+        viscosity,
+        density,
+        film: {
+            surfaceTension: physical ? physics.surfaceTension : WATER_FILM.surfaceTension,
+            contactAngle: physical ? physics.contactAngle : WATER_FILM.contactAngle,
+            viscosity,
+            density,
+        },
+    };
 }

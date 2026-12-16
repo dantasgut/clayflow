@@ -77,6 +77,17 @@ export class FrameTimestampAllocator {
         return pair;
     }
 
+    /**
+     * Tira do quadro o par que começa em `first` (o passe não executou); o último par alocado devolve os índices.
+     */
+    discard(first: number): void {
+        const i = this.list.findLastIndex((p) => p.first === first);
+        if (i < 0) return;
+        const [pair] = this.list.splice(i, 1);
+        if (pair !== undefined && pair.last + 1 === this.next && pair.first >= this.base)
+            this.next = pair.first;
+    }
+
     /** Registra um par de timestamps explícitos (respeitado e somado). */
     registerExplicit(pair: TimestampPair): void {
         this.list.push(pair);

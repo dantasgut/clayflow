@@ -8,8 +8,12 @@ import type { Schema } from '../descriptors/Schema';
  */
 export type FrameDatum = string;
 
-/** A direção de um acesso: só lê, só escreve, ou lê o que já estava e escreve por cima. */
-export type FrameAccessMode = 'read' | 'write' | 'readWrite';
+/**
+ * A direção de um acesso: só lê, só escreve, lê o que já estava e escreve por cima, ou soma ao que está (`accumulate`:
+ * somas atômicas que comutam — a reação dos solvers nos corpos rígidos, C6). Quem soma não depende da ordem dos outros
+ * que somam o mesmo dado; vem antes de quem o lê e precisa de sequência com quem o escreve de outro jeito.
+ */
+export type FrameAccessMode = 'read' | 'write' | 'readWrite' | 'accumulate';
 
 /**
  * O alcance de um acesso: o dado inteiro (`all`), só as entidades do conjunto do estágio (`entities`) ou só os corpos

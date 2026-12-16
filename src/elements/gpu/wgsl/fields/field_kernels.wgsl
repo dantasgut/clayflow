@@ -113,6 +113,8 @@ fn field_kernels_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
         return;
     }
     let p = item.xyz;
+    // O líquido do corpo da partícula (C20): a gota pousada e a lâmina na parede com a forma dele.
+    field_liquid_set(field_body_liquid(item.w));
     let r = fluid_field.grid.z;
     let rn = fluid_field.reach.x;
     let home = sh_cell(p, grid.cell_size);
@@ -160,7 +162,7 @@ fn field_kernels_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
             }
         }
     }
-    if (fluid_field.contact.x > 0.0 && field_wall_sheet(outer, 0.5 * r, contact_self, fluid_field.filmFlow.xyz)) {
+    if (field_liquid().x > 0.0 && field_wall_sheet(outer, 0.5 * r, contact_self, fluid_field.filmFlow.xyz)) {
         let it = cell_items[t];
         atomicMax(&field_drips[field_absorb_word(it % FIELD_FILM_DRIPS)], ~it);
     }
@@ -176,11 +178,11 @@ fn field_kernels_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
     if (n < fluid_field.limits.x) {
         let rs = fluid_field.tuning.z * r;
         let contact = field_sorted_contacts[t];
-        if (fluid_field.contact.x > 0.0 && dot(contact.xyz, contact.xyz) > 0.25 && contact.w < rs) {
+        if (field_liquid().x > 0.0 && dot(contact.xyz, contact.xyz) > 0.25 && contact.w < rs) {
             // A calota: raio lateral a e normal c (a² c = rs³: o volume do núcleo esparso), centrada no sólido.
             let nrm = normalize(contact.xyz);
-            let a = rs * fluid_field.contact.x;
-            let cn = rs * fluid_field.contact.y;
+            let a = rs * field_liquid().x;
+            let cn = rs * field_liquid().y;
             let g = (1.0 / a) * mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0))
                 + (1.0 / cn - 1.0 / a) * mat3x3f(nrm * nrm.x, nrm * nrm.y, nrm * nrm.z);
             field_kernel[i * 3u] = vec4f(center - nrm * contact.w, 1.0 / (a * a * cn));

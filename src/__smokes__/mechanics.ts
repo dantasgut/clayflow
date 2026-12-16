@@ -6,8 +6,8 @@
 //     cuja flecha soma a torção do primeiro braço (o peso do segundo o torce), contra a referência — sem torção a
 //     flecha seria outra; (3) a corda sem material engastada do mesmo jeito: não resiste a dobrar e cai.
 //   - viga: a chapa de plástico de 2 mm engastada por um lado (duas colunas de vértices presas), contra a viga em
-//     balanço com a rigidez de placa D = E t³/12(1 − ν²), de comprimento L − h/2 — publicada; a flexão por cores do XPBD
-//     converge devagar numa chapa rígida (C26).
+//     balanço com a rigidez de placa D = E t³/12(1 − ν²), de comprimento L − h/2: de 0,9× a 1,3× (a chapa rígida é uma
+//     casca, resolvida pelo gradiente conjugado, C26).
 //   - custo (T077): o tempo de GPU da flexão, dos volumes e da haste pela diferença entre a cena com eles e sem, como
 //     fração do quadro de 60 Hz.
 //   - cores (T074): o tecido, o cubo do XPBD e o do FEM — as arestas, as dobradiças, os volumes e os tetraedros coloridos
@@ -218,10 +218,14 @@ async function caseViga(): Promise<void> {
         `viga: a chapa de plástico de ${PLATE.t * 1000} mm engastada, ${(PLATE.nx * PLATE.h * 100).toFixed(0)} × ${(PLATE.nz * PLATE.h * 100).toFixed(0)} cm, com a ponta ${(tip * 1000).toFixed(2)} mm abaixo; a viga com a rigidez de placa, ${(ref * 1000).toFixed(2)} mm (${(tip / ref).toFixed(2)}×)`,
     );
     check(Number.isFinite(tip), 'viga: posição não finita');
-    // A flexão do tecido é resolvida pelo XPBD por cores (Gauss-Seidel): numa chapa rígida a correção atravessa a malha
-    // devagar, e com os subpassos do motor a flecha fica ~9× a da viga (medido, 2026-12-14; a haste, pelo solver
-    // direto, fica a 4 %). Publicada, com o limite no que o solver dá hoje: a convergência da chapa rígida é a C26.
-    check(tip / ref < 12, `viga: a flecha ${(tip / ref).toFixed(2)}× a da viga (limite 12×, C26)`);
+    // A chapa rígida é uma casca (C26): as arestas e as dobradiças pelo gradiente conjugado no grupo do corpo (pelo
+    // Gauss-Seidel por cor, a flecha ficava 9× a da viga). A referência é a placa (D = E t³/(12(1 − ν²))); a chapa de
+    // 10 cm de largura fica entre ela e a viga estreita (E t³/12: 1,10×), e as dobradiças da malha de 2,5 cm e o
+    // gradiente de 32 iterações por subpasso dão 1,22× (convergido, 1,18×).
+    check(
+        tip / ref > 0.9 && tip / ref < 1.3,
+        `viga: a flecha ${(tip / ref).toFixed(2)}× a da placa (de 0,9× a 1,3×)`,
+    );
 }
 
 /** O tecido preso por dois cantos: a queda do meio (média) e o maior estiramento das arestas. */
@@ -447,15 +451,17 @@ async function caseCores(): Promise<void> {
         first === 5,
         `cores: ${first} trechos conferidos (esperados 5: arestas e dobradiças do tecido, arestas e volumes do cubo, tetraedros do FEM)`,
     );
-    // Um corpo novo depois: a coloração roda de novo (a topologia mudou) e todos seguem coloridos. Um cubo do XPBD (sem
-    // superfície desenhada: o tecido entrando com a cena andando é a C27).
+    // Corpos novos depois: a coloração roda de novo (a topologia mudou) e todos seguem coloridos. Um cubo do XPBD e um
+    // segundo tecido com a superfície desenhada (C27: o pool das partículas cresce com a cena andando, e a superfície
+    // dele se liga ao pool novo).
     app.world.insert(cube('XPBD', 3));
+    app.world.insert(cloth(4));
     await app.whenReady({ timeoutMs: 120_000 });
     await steps(app, 2);
-    const second = await check2('depois de outro corpo');
+    const second = await check2('depois de outros corpos');
     check(
-        second === 7,
-        `cores: ${second} trechos depois de outro corpo (esperados 7: mais as arestas e os volumes do cubo novo)`,
+        second === 9,
+        `cores: ${second} trechos depois de outros corpos (esperados 9: mais as arestas e os volumes do cubo novo e as arestas e as dobradiças do tecido novo)`,
     );
     close();
 }
@@ -720,12 +726,11 @@ async function caseNeve(): Promise<void> {
 }
 
 /**
- * A massa de modelar do MPM: 1500 kg/m³, E = 200 kPa, ν = 0,3; o escoamento de 10 kPa (o peso próprio, 2,4 kPa, não
- * escoa). No FEM, uma espuma mais macia (500 kg/m³, E = 20 kPa, escoamento de 2 kPa; o peso próprio dá 0,8 kPa): com
- * E/(ρ h²) alto o FEM, uma passada por subpasso, tem um transitório de uns 8 % na entrada (C28), acima do escoamento.
+ * A massa de modelar: 1500 kg/m³, E = 200 kPa, ν = 0,3; o escoamento de 10 kPa (o peso próprio, 2,4 kPa, não escoa),
+ * a mesma no MPM e no FEM (com as duas restrições do elemento resolvidas juntas, C28, o FEM rígido não tem mais o
+ * transitório de entrada que passava do escoamento).
  */
 const PLASTICINE = { density: 1500, youngModulus: 2e5, poissonRatio: 0.3, friction: 0.5 } as const;
-const FOAM = { density: 500, youngModulus: 2e4, poissonRatio: 0.3, friction: 0.5 } as const;
 
 async function casePlastico(): Promise<void> {
     // T085: o bloco de von Mises e o gêmeo elástico, soltos de 22 cm, no MPM (blocos de grãos) e no FEM (cubos de
@@ -734,12 +739,8 @@ async function casePlastico(): Promise<void> {
         const { app, close } = await open(failures);
         app.world.insert(new EnergyMeter());
         grainStage(app, GRAIN);
-        const base = solver === 'MPM' ? PLASTICINE : FOAM;
-        const plastic = new MechanicalMaterial({
-            ...base,
-            yieldStress: solver === 'MPM' ? 1e4 : 2e3,
-        });
-        const elastic = new MechanicalMaterial(base);
+        const plastic = new MechanicalMaterial({ ...PLASTICINE, yieldStress: 1e4 });
+        const elastic = new MechanicalMaterial(PLASTICINE);
         app.world.insert(plastic);
         app.world.insert(elastic);
         const block = (x: number, material: MechanicalMaterial): SoftBody =>
@@ -779,7 +780,7 @@ async function casePlastico(): Promise<void> {
             `plastico (${solver}): não parou (${(r.drift * 1000).toFixed(2)} mm)`,
         );
         // A dissipada não passa da energia da queda (a potencial de 22 cm mais o assentamento).
-        const fall = base.density * 0.16 ** 3 * G * 0.3;
+        const fall = PLASTICINE.density * 0.16 ** 3 * G * 0.3;
         check(
             r.plastic > 0 && r.plastic <= fall && r.twinPlastic === 0,
             `plastico (${solver}): a dissipada ${r.plastic} J (teto ${fall.toFixed(2)} J), gêmeo ${r.twinPlastic} J`,

@@ -56,6 +56,8 @@ export const MechanicalMaterialSchema = new StructSchema('MechanicalMaterial', {
     critical_stretch: FieldType.f32,
     /** O expoente de endurecimento da neve, ξ (adimensional). */
     hardening_exponent: FieldType.f32,
+    /** A permeância do tecido ao fluido (m/(Pa·s); 0 impermeável; C21). */
+    permeability: FieldType.f32,
 });
 
 /** As regras de combinação de uma propriedade dos dois materiais de um contato, com o código gravado no registro. */

@@ -76,4 +76,7 @@ fn pbf_density_lambda_main(
 
     // Escreve λ em pos.w
     particles[i].pos.w = lambda;
+    // A pressão que o λ da iteração aplica (−λρ₀/dt²; ver `PBFSchema`), somada no subpasso: a do contato com os outros
+    // solvers (C10).
+    particles[i].pressure += -lambda * rho0 / (pbf_params.dt * pbf_params.dt);
 }

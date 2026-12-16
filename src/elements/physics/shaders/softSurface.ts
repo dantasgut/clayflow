@@ -1,7 +1,7 @@
 import { NONE } from '../../../scene/shaders/engineConstants';
 import { positionBlock } from '../../gpu/shaders/math';
 import { worldsResource } from '../../scene/resources';
-import { wgslModule } from '../../../scene/shaders/WgslModule';
+import { wgslModule, type WgslModule } from '../../../scene/shaders/WgslModule';
 import { wgslResource, type WgslResourceType } from '../../../scene/shaders/WgslResource';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
 import softFaceNormalsSource from '../../gpu/wgsl/kernels/soft_face_normals.wgsl?raw';
@@ -27,8 +27,8 @@ const buffer = (
 
 /**
  * Recursos da superfície de corpo mole (spec 031), ligados pelo estágio por corpo: os parâmetros (uma região por
- * corpo, offset dinâmico), o pool de partículas lido em `vec4f`, os índices e a adjacência da geometria, as normais de
- * face (escritas por um kernel, lidas pelo outro) e o vertex buffer da geometria.
+ * corpo, offset dinâmico), os índices e a adjacência da geometria, as normais de face (escritas por um kernel, lidas
+ * pelo outro) e o vertex buffer da geometria. O pool de partículas vem pelo fornecedor de pool (`softSurfaceShadersFor`).
  */
 export const softSurfaceResources = Object.freeze({
     surface: wgslResource({
@@ -38,7 +38,6 @@ export const softSurfaceResources = Object.freeze({
         frequency: 'draw',
         provider: 'private',
     }),
-    particles: buffer('particles', 'read', { wgsl: 'vec4f', array: true }),
     indices: buffer('indices', 'read', { wgsl: 'u32', array: true }),
     adjacency: buffer('adjacency', 'read', { wgsl: 'u32', array: true }),
     faceNormalsWrite: buffer('face_normals', 'read_write', { wgsl: 'vec4f', array: true }),
@@ -48,38 +47,64 @@ export const softSurfaceResources = Object.freeze({
 
 const R = softSurfaceResources;
 
-/** A partícula no espaço do objeto da entidade (spec 044): comum às normais de face e à escrita dos vértices. */
-const softParticle = wgslModule({
-    name: 'soft_particle',
-    source: softParticleSource,
-    requires: [positionBlock, NONE.module, R.surface, R.particles, worldsResource],
-});
+/** Os kernels da superfície de um pool de partículas: as normais de face e a escrita dos vértices. */
+export interface SoftSurfaceShaders {
+    readonly normals: WgslModule;
+    readonly vertices: WgslModule;
+}
 
-/** Normal (ponderada pela área) de cada triângulo. */
-export const softFaceNormals = wgslModule({
-    name: 'soft_face_normals',
-    source: softFaceNormalsSource,
-    requires: [
-        softParticle,
-        WORKGROUP_SIZE.module,
-        R.surface,
-        R.particles,
-        R.indices,
-        R.faceNormalsWrite,
-    ],
-});
+const shaders = new Map<string, SoftSurfaceShaders>();
 
-/** Posição e normal média de cada vértice no vertex buffer da geometria. */
-export const softVertexWrite = wgslModule({
-    name: 'soft_vertex_write',
-    source: softVertexWriteSource,
-    requires: [
-        softParticle,
-        WORKGROUP_SIZE.module,
-        R.surface,
-        R.particles,
-        R.adjacency,
-        R.faceNormalsRead,
-        R.vertices,
-    ],
-});
+/**
+ * Os kernels da superfície dos corpos do pool `poolKey` (C27): o pool de partículas, lido em `vec4f`, pelo fornecedor de
+ * pool — a C2 religa o grupo quando o pool cresce (um corpo que entra com a cena andando), e o grafo do quadro sabe
+ * que o estágio lê o pool depois do solver.
+ */
+export function softSurfaceShadersFor(poolKey: string): SoftSurfaceShaders {
+    let s = shaders.get(poolKey);
+    if (s !== undefined) return s;
+    const particles = wgslResource({
+        name: 'particles',
+        binding: { storage: 'read' },
+        type: { wgsl: 'vec4f', array: true },
+        frequency: 'stage',
+        provider: { pool: poolKey },
+    });
+    // A partícula no espaço do objeto da entidade (spec 044): comum às normais de face e à escrita dos vértices.
+    const softParticle = wgslModule({
+        name: `soft_particle_${poolKey}`,
+        source: softParticleSource,
+        requires: [positionBlock, NONE.module, R.surface, particles, worldsResource],
+    });
+    s = {
+        // Normal (ponderada pela área) de cada triângulo.
+        normals: wgslModule({
+            name: `soft_face_normals_${poolKey}`,
+            source: softFaceNormalsSource,
+            requires: [
+                softParticle,
+                WORKGROUP_SIZE.module,
+                R.surface,
+                particles,
+                R.indices,
+                R.faceNormalsWrite,
+            ],
+        }),
+        // Posição e normal média de cada vértice no vertex buffer da geometria.
+        vertices: wgslModule({
+            name: `soft_vertex_write_${poolKey}`,
+            source: softVertexWriteSource,
+            requires: [
+                softParticle,
+                WORKGROUP_SIZE.module,
+                R.surface,
+                particles,
+                R.adjacency,
+                R.faceNormalsRead,
+                R.vertices,
+            ],
+        }),
+    };
+    shaders.set(poolKey, s);
+    return s;
+}

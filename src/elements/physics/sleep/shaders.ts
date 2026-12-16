@@ -28,8 +28,12 @@ export const BodySleepParamsSchema = new StructSchema(
     {
         records: FieldType.u32,
         particles: FieldType.u32,
+        /**
+         * A folga da velocidade de sono do pool (m/s; C29): a que a partícula parada carrega — no MPM, a gravidade de um
+         * subpasso da grade; zero nos outros.
+         */
+        allowance: FieldType.f32,
         _pad0: FieldType.u32,
-        _pad1: FieldType.u32,
     },
     { addressSpace: 'uniform' },
 );

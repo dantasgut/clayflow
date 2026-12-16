@@ -18,6 +18,13 @@ export class GpuComputePass implements ComputePass, Binder<ComputePipelineSpec>,
         private readonly maxWorkgroupsPerDimension = 65_535,
     ) {}
 
+    /** Despachos gravados neste passe (um passe sem nenhum não executa no Metal e não grava os timestamps dele). */
+    private recorded = 0;
+
+    get dispatched(): number {
+        return this.recorded;
+    }
+
     get bind(): Binder<ComputePipelineSpec> {
         return this;
     }
@@ -66,6 +73,7 @@ export class GpuComputePass implements ComputePass, Binder<ComputePipelineSpec>,
             );
         }
         this.encoder.dispatchWorkgroups(x, y, z);
+        this.recorded++;
         if (this.counters) this.counters.dispatches++;
         return this;
     }
@@ -73,6 +81,7 @@ export class GpuComputePass implements ComputePass, Binder<ComputePipelineSpec>,
     workgroupsIndirect(spec: IndirectBufferSpec, offset = 0): this {
         const buf = this.store.require<GPUBuffer>(specHash(spec), 'indirect-buffer');
         this.encoder.dispatchWorkgroupsIndirect(buf, offset);
+        this.recorded++;
         if (this.counters) this.counters.dispatches++;
         return this;
     }

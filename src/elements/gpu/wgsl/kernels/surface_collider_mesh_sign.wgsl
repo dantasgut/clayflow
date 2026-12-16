@@ -2,12 +2,12 @@
 // interpolada no ponto mais próximo; numa malha de arestas vivas isso erra longe da superfície (o triângulo que o jump
 // flooding acha nem sempre é o mais próximo, e a normal de uma face não diz o lado de quem está além da aresta dela).
 // Na malha fechada (`bake.nv` ≠ 0) o sinal é a paridade: o nó está dentro se o raio dele na direção +x cruza um número
-// ímpar de faces. Cada triângulo marca, em cada coluna (y, z) que o raio dela atravessa, os nós antes do cruzamento —
+// ímpar de faces. Cada triângulo marca, em cada coluna (y, z) cujo raio o atravessa, os nós antes do cruzamento —
 // um bit por nó em `bake_cells`, livre depois da semeadura. O raio passa um pouco fora do nó, para não cair numa aresta
 // ou num vértice comum a dois triângulos. Na malha aberta, o sinal é o da normal da face do triângulo achado.
 // Requer: surface_collider_build (os auxiliares e os buffers da construção).
 
-/** Nós em x percorridos por invocação da paridade, no máximo (a maior resolução do campo). */
+/** Nós em x, e colunas em y, percorridos por invocação da paridade, no máximo (a maior resolução do campo). */
 const SCB_MESH_SPAN: u32 = 256u;
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -17,16 +17,16 @@ fn scb_mesh_clear_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_
     atomicStore(&bake_cells[it.k * bake.cells + it.i], 0u);
 }
 
+// Uma invocação por triângulo e por fatia z do campo: a fatia fora do triângulo sai na hora, e na que o corta só as
+// colunas da faixa em y dele são testadas (C15: uma invocação por triângulo e por coluna custava 16 ms com 100 mil
+// triângulos a 64³).
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn scb_mesh_parity_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    let columns = bake.ny * bake.nz;
-    let it = scb_item(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, bake.tris * columns);
+    let it = scb_item(gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE, bake.tris * bake.nz);
     let k = it.k;
     if (k >= scb_copies() || bake.nv == 0u) { return; }
-    let t = it.i / columns;
-    let col = it.i % columns;
-    let cy = col % bake.ny;
-    let cz = col / bake.ny;
+    let t = it.i / bake.nz;
+    let cz = it.i % bake.nz;
     let s = scb_triangle(t);
     let pa = scb_point(k, s.x);
     let pb = scb_point(k, s.y);
@@ -37,18 +37,30 @@ fn scb_mesh_parity_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     let c = pc.xyz;
     let lo = scb_lo(k);
     let step = (scb_hi(k) - lo) / vec3f(max(scb_dims(), vec3u(2u)) - vec3u(1u));
-    let ry = lo.y + (f32(cy) + 0.0037) * step.y;
     let rz = lo.z + (f32(cz) + 0.0071) * step.z;
+    if (rz < min(a.z, min(b.z, c.z)) || rz > max(a.z, max(b.z, c.z))) { return; }
     // O ponto (ry, rz) no triângulo projetado em (y, z), pelas coordenadas baricêntricas.
     let d = (b.y - a.y) * (c.z - a.z) - (b.z - a.z) * (c.y - a.y);
     if (abs(d) < 1.0e-20) { return; }
-    let u = ((ry - a.y) * (c.z - a.z) - (rz - a.z) * (c.y - a.y)) / d;
-    let v = ((b.y - a.y) * (rz - a.z) - (b.z - a.z) * (ry - a.y)) / d;
-    if (u < 0.0 || v < 0.0 || u + v > 1.0) { return; }
-    let x = a.x + u * (b.x - a.x) + v * (c.x - a.x);
-    for (var cx = 0u; cx < SCB_MESH_SPAN; cx++) {
-        if (cx >= bake.nx || lo.x + f32(cx) * step.x >= x) { break; }
-        atomicXor(&bake_cells[k * bake.cells + scb_cell_index(vec3u(cx, cy, cz))], 1u);
+    // As colunas da faixa em y do triângulo (com uma de folga de cada lado: o teste exato é o baricêntrico).
+    var first = 0u;
+    var last = bake.ny - 1u;
+    if (step.y > 0.0) {
+        first = u32(clamp(floor((min(a.y, min(b.y, c.y)) - lo.y) / step.y) - 1.0, 0.0, f32(bake.ny - 1u)));
+        last = u32(clamp(ceil((max(a.y, max(b.y, c.y)) - lo.y) / step.y) + 1.0, 0.0, f32(bake.ny - 1u)));
+    }
+    for (var n = 0u; n < SCB_MESH_SPAN; n++) {
+        let cy = first + n;
+        if (cy > last) { break; }
+        let ry = lo.y + (f32(cy) + 0.0037) * step.y;
+        let u = ((ry - a.y) * (c.z - a.z) - (rz - a.z) * (c.y - a.y)) / d;
+        let v = ((b.y - a.y) * (rz - a.z) - (b.z - a.z) * (ry - a.y)) / d;
+        if (u < 0.0 || v < 0.0 || u + v > 1.0) { continue; }
+        let x = a.x + u * (b.x - a.x) + v * (c.x - a.x);
+        for (var cx = 0u; cx < SCB_MESH_SPAN; cx++) {
+            if (cx >= bake.nx || lo.x + f32(cx) * step.x >= x) { break; }
+            atomicXor(&bake_cells[k * bake.cells + scb_cell_index(vec3u(cx, cy, cz))], 1u);
+        }
     }
 }
 

@@ -13,6 +13,7 @@ import { colorPick } from '../../gpu/compute/shaders';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import bendingSolveSource from '../../gpu/wgsl/kernels/bending_solve.wgsl?raw';
 import distanceSolveSource from '../../gpu/wgsl/kernels/distance_solve.wgsl?raw';
+import shellSolveSource from '../../gpu/wgsl/kernels/shell_solve.wgsl?raw';
 import torsionSolveSource from '../../gpu/wgsl/kernels/torsion_solve.wgsl?raw';
 import volumeSolveSource from '../../gpu/wgsl/kernels/volume_solve.wgsl?raw';
 import {
@@ -197,6 +198,31 @@ export const xpbdRodSolve = wgslModule({
         R.scratch,
     ],
     structs: [SoftBodyRangeSchema, RodSegmentSchema, RodScratchSchema],
+});
+
+/**
+ * A casca rígida pelo gradiente conjugado (C26): um grupo de trabalho por faixa de corpo; as que têm `shell` resolvem as
+ * arestas e as dobradiças juntas (`shell_solve.wgsl`), com o rascunho do corpo.
+ */
+export const xpbdShellSolve = wgslModule({
+    name: 'xpbd_shell_solve',
+    source: shellSolveSource,
+    requires: [
+        bodySleeping,
+        bondBreak,
+        poolLive,
+        xpbdBendingSolve,
+        stepClock,
+        XPBD_RANGE_ALGORITHM.module,
+        R.params,
+        R.particles,
+        R.constraints,
+        R.live,
+        R.constraintLive,
+        R.ranges,
+        R.scratch,
+    ],
+    structs: [SoftBodyRangeSchema, RodScratchSchema],
 });
 
 /** A faixa dos corpos do XPBD na coloração (o algoritmo na faixa, `SOFT_ENERGY_ALGORITHM.XPBD`). */

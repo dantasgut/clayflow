@@ -8,6 +8,7 @@ import {
     createScene,
     FluidBody,
     GravityField,
+    MechanicalMaterial,
     ParticlePhysics,
     PlaneCollider,
     PlaneGeometry,
@@ -721,4 +722,70 @@ export async function sphereDrips(
         highest,
         aside,
     };
+}
+
+/**
+ * Duas gotas de uma partícula de 1 cm de líquidos diferentes (C20): a água (0,072 N/m, 30°) lançada para −x e um líquido
+ * de 0,03 N/m e 70° para +x, rente ao chão horizontal de superfície `surface`, deslizam e passam à película. Lê a
+ * película (`readFilm`) aos `seconds` segundos.
+ */
+export async function twoLiquidDrops<T>(
+    surface: SurfacePhysicsOptions,
+    readFilm: (app: Application) => Promise<T>,
+    seconds: number,
+): Promise<T> {
+    const { app, canvas, errors } = await open(64, 64);
+    const world = app.world;
+    const s = 0.01;
+    world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    world.insert(
+        new ParticlePhysics({
+            ...ParticlePhysics.WATER,
+            particleSpacing: s,
+            bounds: 'open',
+            domainMin: [-1, -1, -1],
+            domainMax: [1, 1, 1],
+        }),
+    );
+    world.insert(new Atmosphere({ relativeHumidity: 1 }));
+    world.insert(
+        new PlaneCollider({ normal: [0, 1, 0, 0], offset: 0 }).add(new SurfacePhysics(surface)),
+    );
+    const liquids = [
+        { x: -0.0523, vx: -0.4, surfaceTension: 0.072, contactAngle: 30 },
+        { x: 0.0477, vx: 0.4, surfaceTension: 0.03, contactAngle: 70 },
+    ];
+    for (const l of liquids) {
+        const material = new MechanicalMaterial({
+            density: 1000,
+            viscosity: 0.001,
+            surfaceTension: l.surfaceTension,
+            contactAngle: l.contactAngle,
+        });
+        world.insert(material);
+        const body = new FluidBody({
+            algorithm: 'PBF',
+            material,
+            position: [l.x, 0.5 * s, -0.0071],
+            velocity: [l.vx, 0, 0.3],
+        });
+        body.add(waterLook({}));
+        world.insert(body);
+    }
+    world.insert(
+        new Camera({ fov: Math.PI / 4, aspect: 1, aspectMode: 'fixed', near: 0.05, far: 10 }).add(
+            new Transform({
+                position: [0, 1, 1, 1],
+                rotation: Transform.lookRotation([0, 1, 1], [0, 0, 0]),
+            }),
+        ),
+    );
+    await app.whenReady({ timeoutMs: 120_000 });
+    for (let i = 1; i <= 60 * seconds; i++) {
+        app.step(1 / 60);
+        await nextGpuFrame(app);
+    }
+    const film = await readFilm(app);
+    close(app, canvas, errors);
+    return film;
 }

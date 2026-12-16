@@ -98,12 +98,14 @@ fn distance_solve_body_main(
         let solving = body < arrayLength(&xpbd_ranges) && r.algorithm == XPBD_RANGE_ALGORITHM
             && (r.edge_count > 0u || r.bend_count > 0u || r.volume_count > 0u)
             && !body_sleeping(u32(particles[r.first].block.w));
+        // As arestas e as dobradiças da casca rígida são do gradiente conjugado (C26; `shell_solve.wgsl`).
+        let gauss = solving && r.shell == 0u;
         xpbd_body_first = r.first_edge;
-        xpbd_body_edges = select(0u, r.edge_count, solving);
-        xpbd_body_colors = select(0u, min(r.edge_colors, XPBD_EDGE_COLORS), solving);
+        xpbd_body_edges = select(0u, r.edge_count, gauss);
+        xpbd_body_colors = select(0u, min(r.edge_colors, XPBD_EDGE_COLORS), gauss);
         xpbd_bend_first = r.first_bend;
-        xpbd_bend_count = select(0u, r.bend_count, solving);
-        xpbd_bend_colors = select(0u, min(r.bend_colors, XPBD_BEND_COLORS), solving);
+        xpbd_bend_count = select(0u, r.bend_count, gauss);
+        xpbd_bend_colors = select(0u, min(r.bend_colors, XPBD_BEND_COLORS), gauss);
         xpbd_volume_first = r.first_volume;
         xpbd_volume_count = select(0u, r.volume_count, solving);
         xpbd_volume_colors = select(0u, min(r.volume_colors, XPBD_VOLUME_COLORS), solving);

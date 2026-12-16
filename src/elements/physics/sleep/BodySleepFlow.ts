@@ -31,20 +31,30 @@ import { BodyRecordSchema } from '../bodies/schemas/BodyRecordSchema';
 import { FEMSchema } from '../bodies/schemas/FEMSchema';
 import { MPMSoftSchema } from '../bodies/schemas/MPMSoftSchema';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
+import { SPHSchema } from '../bodies/schemas/SPHSchema';
+import { PBFSchema } from '../bodies/schemas/PBFSchema';
+import { MPMFluidSchema } from '../bodies/schemas/MPMFluidSchema';
+import { ParticlePhysics } from '../ParticlePhysics';
+import type { World } from '../../../scene/world/World';
 import { BodySleepParamsSchema, bodySleep, bodySleepSlots, sleepMark } from './shaders';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { RigidBody } from '../bodies/RigidBody';
 
 /**
- * Os pools que o sono olha, pelo slot de cada um: os dos corpos moles (o fluido não dorme, T047) e o dos corpos rígidos
- * (o mesmo limiar e a mesma marca; a ilha do solver junta o sono dos corpos que se tocam).
+ * Os pools que o sono olha, pelo slot de cada um: os dos corpos moles, os dos fluidos (C29) e o dos corpos rígidos (o
+ * mesmo limiar e a mesma marca; a ilha do solver junta o sono dos corpos que se tocam).
  */
 const POOLS = Object.freeze({
     xpbd: XPBDSoftSchema,
     fem: FEMSchema,
     mpm: MPMSoftSchema,
+    sph: SPHSchema,
+    pbf: PBFSchema,
+    mpmFluid: MPMFluidSchema,
     rigid: LCPSchema,
 } as const);
+/** Os pools da grade do MPM: a partícula parada carrega a gravidade de um subpasso (a folga da marca, C29). */
+const GRID_POOLS: ReadonlySet<string> = new Set(['mpm', 'mpmFluid']);
 type PoolName = keyof typeof POOLS;
 const POOL_NAMES = Object.keys(POOLS) as PoolName[];
 
@@ -56,7 +66,12 @@ interface BodySleepSlots extends SlotMap {
     readonly xpbd: PoolSlot<true>;
     readonly fem: PoolSlot<true>;
     readonly mpm: PoolSlot<true>;
+    readonly sph: PoolSlot<true>;
+    readonly pbf: PoolSlot<true>;
+    readonly mpmFluid: PoolSlot<true>;
     readonly rigid: PoolSlot<true>;
+    /** A gravidade da cena (a folga da marca do MPM, C29). */
+    readonly gravity: SingletonSlot<true>;
     /** O estado do sono (o canal do pool `BodySleep`). */
     readonly sleep: ChannelSlot<false>;
     readonly work: WorkSlot;
@@ -121,7 +136,11 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
         xpbd: slot.pool(XPBDSoftSchema.name, { optional: true }),
         fem: slot.pool(FEMSchema.name, { optional: true }),
         mpm: slot.pool(MPMSoftSchema.name, { optional: true }),
+        sph: slot.pool(SPHSchema.name, { optional: true }),
+        pbf: slot.pool(PBFSchema.name, { optional: true }),
+        mpmFluid: slot.pool(MPMFluidSchema.name, { optional: true }),
         rigid: slot.pool(LCPSchema.name, { optional: true }),
+        gravity: slot.singleton(GravityField.schema, { optional: true }),
         ...bodySleepSlots,
         work: slot.work(() => this.work),
     };
@@ -145,17 +164,24 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
         xpbd: undefined,
         fem: undefined,
         mpm: undefined,
+        sph: undefined,
+        pbf: undefined,
+        mpmFluid: undefined,
         rigid: undefined,
     };
     private paramsDirty = true;
     /** O offset da região das passadas por registro. */
     private recordsRegion: number[] = [0];
 
+    /** O mundo da cena (o domínio das partículas, para a folga da marca do MPM). */
+    private readonly world: World;
+
     constructor(ctx: FlowContext) {
         super();
         // Acordar por força e por edição (spec 045, T048): um campo de força enviado (entrou ou mudou) acorda todos os
         // corpos; um material enviado, os corpos dele. Trabalho do evento (o pedido de cada corpo, na CPU).
         const world = ctx.world;
+        this.world = world;
         const resources = ctx.resources;
         const fields = new Set(FORCE_FIELDS.map((f) => f.schema.name));
         const bodies = this.bodies;
@@ -168,9 +194,19 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
         ): boolean =>
             slot !== undefined && ranges.some(([first, n]) => slot >= first && slot < first + n);
         const offs = [
+            // O domínio das partículas editado (a coesão, a viscosidade do domínio; um uniforme, enviado de novo): os
+            // corpos de partículas acordam, como na edição do material (C29).
+            ctx.events.on('resourceReady', (e) => {
+                if (!(e.payload.resource instanceof ParticlePhysics)) return;
+                wake((b) => b instanceof ParticleBody);
+                this.paramsDirty = true;
+            }),
             ctx.events.on('poolWritten', (e) => {
-                if (fields.has(e.poolKey)) wake(() => true);
-                else if (e.poolKey === MechanicalMaterial.schema.name)
+                if (fields.has(e.poolKey)) {
+                    wake(() => true);
+                    // A gravidade entra na folga da marca do MPM (C29).
+                    this.paramsDirty = true;
+                } else if (e.poolKey === MechanicalMaterial.schema.name)
                     wake((b) => {
                         const m =
                             b.material === undefined
@@ -312,6 +348,9 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
             || s.xpbd?.count !== counts.xpbd
             || s.fem?.count !== counts.fem
             || s.mpm?.count !== counts.mpm
+            || s.sph?.count !== counts.sph
+            || s.pbf?.count !== counts.pbf
+            || s.mpmFluid?.count !== counts.mpmFluid
             || s.rigid?.count !== counts.rigid
         )
             this.paramsDirty = true;
@@ -328,12 +367,33 @@ export class BodySleepFlow extends Flow<BodySleepSlots, 'idle'> implements WorkP
             xpbd: s.xpbd?.count,
             fem: s.fem?.count,
             mpm: s.mpm?.count,
+            sph: s.sph?.count,
+            pbf: s.pbf?.count,
+            mpmFluid: s.mpmFluid?.count,
             rigid: s.rigid?.count,
         };
         this.ensureCapacity(records);
-        const region = (particles: number) => ({ records, particles, _pad0: 0, _pad1: 0 });
+        // A folga do MPM: a gravidade vezes o subpasso dele, no máximo o passo estável do domínio (o subpasso real nunca
+        // passa disso).
+        const time = s.time.resource as Time;
+        const g = (s.gravity?.resource as GravityField | undefined)?.uniformAcceleration() ?? [
+            0, -9.81, 0,
+        ];
+        const gridDt = Math.min(time.data.stepDt, ParticlePhysics.of(this.world).mpmStableDt);
+        const gridAllowance = Math.hypot(g[0]!, g[1]!, g[2]!) * gridDt;
+        const region = (particles: number, allowance = 0) => ({
+            records,
+            particles,
+            allowance,
+            _pad0: 0,
+        });
         this.params.write(RECORDS_REGION, region(0));
-        POOL_NAMES.forEach((name, k) => this.params.write(1 + k, region(s[name]?.count ?? 0)));
+        POOL_NAMES.forEach((name, k) =>
+            this.params.write(
+                1 + k,
+                region(s[name]?.count ?? 0, GRID_POOLS.has(name) ? gridAllowance : 0),
+            ),
+        );
         this.params.flush(POOL_NAMES.length + 1);
         this.recordsRegion = [this.params.offset(RECORDS_REGION)];
     }

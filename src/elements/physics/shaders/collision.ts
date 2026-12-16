@@ -48,6 +48,7 @@ import {
     CollisionBuildSchema,
     CollisionContactSchema,
     CollisionExtraShapeSchema,
+    COLLISION_META_WORDS,
 } from '../collision/schemas';
 import { RayBvhSchema } from '../../raytrace/schemas';
 import { CollisionPairParamsSchema, CollisionPairSchema } from '../schemas/broadphase';
@@ -99,6 +100,7 @@ const collisionTable = wgslModule({
     name: 'collision_table',
     source: collisionTableSource,
     requires: [
+        COLLISION_META_WORDS.module,
         collisionLayout,
         collisionShapes,
         quat,

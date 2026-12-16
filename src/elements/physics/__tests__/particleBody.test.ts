@@ -22,7 +22,7 @@ import { workHarness } from '../../gpu/__tests__/helpers/workHarness';
 const list = (v: ArrayLike<number> | undefined): number[] => Array.from(v ?? []);
 
 describe('SoftBody — contêiner de partículas', () => {
-    it('XPBD: N do tamanho de position, inv_mass por partícula em pos.w, pred = pos', () => {
+    it('XPBD: N do tamanho de position, inv_mass por partícula em pos.w, pred = pos, o raio no campo radius', () => {
         const b = new SoftBody({ algorithm: 'XPBD', position: [1, 2, 3, 4, 5, 6], mass: [2, 0] });
         expect(b.count).toBe(2);
         const desc = b.getDescriptors()[0]!;
@@ -30,41 +30,24 @@ describe('SoftBody — contêiner de partículas', () => {
         expect(desc.count).toBe(2);
         expect(desc.upload).toBe('initial');
         expect(list(b.data.body.pos)).toEqual([1, 2, 3, 0.5, 4, 5, 6, 0]);
-        // `pred.w`: o raio de contato contra as partículas de outros solvers (P7).
-        expect(list(b.data.body.pred)).toEqual([
-            1,
-            2,
-            3,
-            SoftBody.CONTACT_RADIUS,
-            4,
-            5,
-            6,
-            SoftBody.CONTACT_RADIUS,
+        expect(list(b.data.body.pred)).toEqual([1, 2, 3, 0, 4, 5, 6, 0]);
+        // O raio de contato contra as partículas de outros solvers (P7), num campo próprio.
+        expect(list(b.data.body.radius)).toEqual([
+            Math.fround(SoftBody.CONTACT_RADIUS),
+            Math.fround(SoftBody.CONTACT_RADIUS),
         ]);
     });
 
-    it('FEM com tetraedros: o raio de contato de cada nó é metade da maior aresta dos elementos dele', () => {
-        // Um tetraedro de catetos 0,2: a maior aresta é a hipotenusa, 0,2·√2.
+    it('com triângulos (a casca dos tetraedros), o nó tem só a película: a superfície é dos triângulos (C11)', () => {
         const b = new SoftBody({
             algorithm: 'FEM',
             position: [0, 0, 0, 0.2, 0, 0, 0, 0.2, 0, 0, 0, 0.2],
             mass: 1,
             tetrahedra: [0, 1, 2, 3],
         });
-        const pred = list(b.data.body.pred);
-        for (let i = 0; i < 4; i++)
-            expect(pred[i * 4 + 3]).toBeCloseTo(
-                SoftBody.SOLID_CONTACT_FRACTION * 0.2 * Math.SQRT2,
-                12,
-            );
-        // Elementos pequenos: nunca menos que o raio padrão.
-        const small = new SoftBody({
-            algorithm: 'FEM',
-            position: [0, 0, 0, 0.02, 0, 0, 0, 0.02, 0, 0, 0, 0.02],
-            mass: 1,
-            tetrahedra: [0, 1, 2, 3],
-        });
-        expect(list(small.data.body.pred)[3]).toBe(SoftBody.CONTACT_RADIUS);
+        expect(b.faceCount).toBe(4);
+        for (const r of list(b.data.body.radius))
+            expect(r).toBe(Math.fround(SoftBody.SURFACE_SKIN));
     });
 
     it('massa única para todas; ausente ⇒ fixas', () => {
@@ -136,6 +119,20 @@ describe('SoftBody — contêiner de partículas', () => {
 });
 
 describe('FluidBody — contêiner de partículas', () => {
+    it('a posição longe da origem fica em 64 bits até o empacotamento (spec 044), com reserva ou sem', () => {
+        // A 10⁶ m, em f32 a posição perderia ~6 cm antes de virar bloco e parte local.
+        const x = 977 * 1024 + 0.123456;
+        for (const capacity of [undefined, 3]) {
+            const b = new FluidBody({
+                algorithm: 'PBF',
+                position: [x, 0.5, -x],
+                ...(capacity === undefined ? {} : { capacity }),
+            });
+            expect(b.data.body.pos![0]).toBe(x);
+            expect(b.data.body.pos![2]).toBe(-x);
+        }
+    });
+
     it('SPH/PBF/MPM selecionam o schema; pos.w/vel.w em 0', () => {
         for (const [algorithm, name] of [
             ['SPH', 'SPHSchema'],
@@ -218,8 +215,8 @@ describe('o registro do corpo e o índice dele em cada partícula (spec 045, R2)
                 first: [0],
                 count: [2],
                 material: [NONE.value],
-                // O corpo mole pode dormir (spec 045, T047); o fluido não.
-                flags: [body instanceof SoftBody ? BODY_FLAG.sleeps : 0],
+                // O corpo mole e o fluido podem dormir (spec 045, T047; C29).
+                flags: [BODY_FLAG.sleeps],
                 // O limite de velocidade dos corpos moles (spec 045, T038); 0 (sem limite) nos outros.
                 max_speed: [body instanceof SoftBody ? SoftBody.DEFAULT_MAX_SPEED : 0],
                 // O pedido do autor ao sono (spec 045, T048): o recurso à parte, parte do corpo.
@@ -247,8 +244,13 @@ describe('o registro do corpo e o índice dele em cada partícula (spec 045, R2)
         const records = u32('BodyRecord');
         const slotB = h.resources.poolSlotOf('BodyRecord', idB)!;
         expect(slotB).toBe(1);
-        // O corpo b: as partículas 3 e 4 do pool, sem material declarado.
-        expect([...records.slice(slotB * 8, slotB * 8 + 4)]).toEqual([3, 2, NONE.value, 0]);
+        // O corpo b: as partículas 3 e 4 do pool, sem material declarado; o fluido pode dormir (C29).
+        expect([...records.slice(slotB * 8, slotB * 8 + 4)]).toEqual([
+            3,
+            2,
+            NONE.value,
+            BODY_FLAG.sleeps,
+        ]);
         expect([...records.slice(0, 2)]).toEqual([0, 3]);
         const stride = PBFSchema.stride / 4;
         const block = PBFSchema.offsetOf('block') / 4;
@@ -413,7 +415,7 @@ describe('o tipo de movimento do corpo (spec 045, T043)', () => {
         expect(soft.data.record!.flags[0]).toBe(BODY_FLAG.fixed | BODY_FLAG.sleeps);
         expect((soft.data.body as { pos: number[] }).pos[3]).toBe(0);
         const fluid = new FluidBody({ algorithm: 'PBF', position: [0, 0, 0], motion: 'static' });
-        expect(fluid.data.record!.flags[0]).toBe(BODY_FLAG.fixed);
+        expect(fluid.data.record!.flags[0]).toBe(BODY_FLAG.fixed | BODY_FLAG.sleeps);
         // O fluido não é cinemático (o que se move à mão dentro dele é outro corpo; spec 045, T049).
         expect(
             () => new FluidBody({ algorithm: 'PBF', position: [0, 0, 0], motion: 'kinematic' }),

@@ -2,7 +2,8 @@
 // `collider_set`. O solver de partículas ou de nós chama a resposta que cabe a ele (o empurrão para fora com a
 // restituição do corpo, a restrição do nó de grade, a pressão da fronteira dos fluidos) e o sólido que tem corpo
 // recebe o impulso oposto.
-// Requer: collider_set, collider_reaction, material_combine, contact_material (o limiar e as contas do par).
+// Requer: collider_set, collider_reaction, material_combine, contact_material (o limiar e as contas do par),
+// REACTION_SCALE, REACTION_STRIDE (o ponto fixo e o registro das somas).
 
 // ── A reação nos corpos donos (P7) ────────────────────────────────────────────────────────────────────────────────
 // Quem é empurrado por um collider de corpo rígido devolve o impulso ao corpo: a soma por corpo, em ponto fixo, no pool
@@ -13,13 +14,9 @@
 // explícito (o corpo responde no quadro seguinte), estável enquanto a massa que o toca de um lado é menor que a dele:
 // acima disso o estágio reduz a soma, eixo a eixo.
 
-// Palavras por N·s (e por N·m·s, por kg) das somas: resolução de 1,5e-5, até ±16 000 por corpo e por quadro.
-const CONTACT_REACTION_SCALE: f32 = 65536.0;
-// Palavras por corpo.
-const CONTACT_REACTION_STRIDE: u32 = 12u;
 
 fn contact_reaction_word(x: f32) -> i32 {
-    return i32(round(clamp(x * CONTACT_REACTION_SCALE, -1.0e9, 1.0e9)));
+    return i32(round(clamp(x * REACTION_SCALE, -1.0e9, 1.0e9)));
 }
 
 // O corpo `owner` deu o impulso `j` (N·s) em quem está em `p`: recebe o oposto, no mesmo ponto. `touching` é a massa
@@ -28,7 +25,7 @@ fn contact_reaction_word(x: f32) -> i32 {
 fn contact_react(owner: u32, p: vec3f, j: vec3f, touching: vec3f) {
     if (!collider_owner_moves(owner)) { return; }
     let t = cross(p - collider_owner_center(owner), -j);
-    let b = owner * CONTACT_REACTION_STRIDE;
+    let b = owner * REACTION_STRIDE;
     atomicAdd(&collider_reaction[b], contact_reaction_word(-j.x));
     atomicAdd(&collider_reaction[b + 1u], contact_reaction_word(-j.y));
     atomicAdd(&collider_reaction[b + 2u], contact_reaction_word(-j.z));
@@ -118,6 +115,7 @@ fn contact_push_out_frictional(
     friction: vec2f,
     restitution: f32,
     rules: u32,
+    body_velocity: vec3f,
 ) {
     var v = vec3f(0.0);
     let v_react = (*p - start) * inv_dt;
@@ -131,7 +129,10 @@ fn contact_push_out_frictional(
         let approach = -dot(v_react - collider_owner_velocity(c.owner, *p), n);
         contact_resolve_coupled(c, p, &v, reach, 0.0, rules, v_react, 1.0, inv_dt, mass, share);
         let e = contact_restitution_pair(c.owner, restitution, rules);
-        if (e > 0.0 && approach > CONTACT_RESTITUTION_THRESHOLD) {
+        // O quique só quando o corpo inteiro chega rápido (C23): o centro de massa dele também acima do limiar — o nó
+        // de um corpo pousado que vibra passa do limiar com o puxão das restrições, e o quique realimentava a vibração.
+        let body_approach = -dot(body_velocity - collider_owner_velocity(c.owner, *p), n);
+        if (e > 0.0 && approach > CONTACT_RESTITUTION_THRESHOLD && body_approach > CONTACT_RESTITUTION_THRESHOLD) {
             // A velocidade normal de saída, relativa ao sólido, é e · a de chegada: a posição vai à normal em que o
             // deslocamento do subpasso (desde `start`, menos o do sólido) dá essa velocidade — nunca para dentro.
             let vb = collider_owner_velocity(c.owner, *p);

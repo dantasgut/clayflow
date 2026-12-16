@@ -284,6 +284,10 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             // O sono dos corpos moles (spec 045, T047) e a energia dos fluidos (T044) leem os pools que os solvers e o
             // campo dos fluidos escrevem: vêm depois deles.
             'FEMFlow[FEMSchema] → BodySleepFlow: pool:FEMSchema',
+            // O sono dos fluidos (C29) lê os pools deles depois dos solvers e do campo.
+            'FluidFieldFlow → BodySleepFlow: pool:MPMFluidSchema',
+            'FluidFieldFlow → BodySleepFlow: pool:PBFSchema',
+            'FluidFieldFlow → BodySleepFlow: pool:SPHSchema',
             // As fontes com origem num fluido (spec 047, C33) leem o fluido depois do campo dos fluidos.
             'FluidFieldFlow → EmitterFlow: pool:MPMFluidSchema',
             'FluidFieldFlow → EmitterFlow: pool:PBFSchema',
@@ -298,7 +302,10 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
             'LightStateFlow → CloudNoiseFlow: pool:LightFrame',
             'LightStateFlow → ShadowMatrixFlow: pool:LightFrame',
             'LightStateFlow → SkyFlow: pool:LightFrame',
+            'MPMFlow[MPMFluidSchema] → BodySleepFlow: pool:MPMFluidSchema',
             'MPMFlow[MPMSoftSchema] → BodySleepFlow: pool:MPMSoftSchema',
+            'PBFFlow[PBFSchema] → BodySleepFlow: pool:PBFSchema',
+            'SPHFlow[SPHSchema] → BodySleepFlow: pool:SPHSchema',
             'SurfaceColliderFlow[SurfaceCollider] → FluidSourceFlow: pool:SurfaceColliderCell',
             // A fonte de malha (spec 047, T023) lê os índices das geometrias que o estágio das superfícies escreve.
             'SurfaceFlow → EmitterFlow: desc:Geometry.indices',

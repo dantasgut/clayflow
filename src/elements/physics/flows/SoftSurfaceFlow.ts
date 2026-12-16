@@ -29,7 +29,7 @@ import { wordBuffer } from '../../gpu/compute/schemas';
 import { SurfaceGeometry } from '../../geometry/SurfaceGeometry';
 import { SoftBody } from '../bodies/SoftBody';
 import { SoftSurfaceParamsSchema } from '../schemas/softSurface';
-import { softFaceNormals, softSurfaceResources, softVertexWrite } from '../shaders/softSurface';
+import { softSurfaceResources, softSurfaceShadersFor } from '../shaders/softSurface';
 
 const WORKGROUP_SIZE = ENGINE_WORKGROUP_SIZE.value;
 const R = softSurfaceResources;
@@ -58,8 +58,8 @@ interface Surface {
     readonly body: SoftBody;
     readonly geometry: SurfaceGeometry;
     readonly faces: StorageBufferSpec;
-    /** Pool de partículas ligado aos kernels (recriados quando o pool cresce). */
-    particles: StorageBufferSpec;
+    /** O pool de partículas do corpo (ligado pelo fornecedor de pool: a C2 religa quando ele cresce). */
+    readonly poolKey: string;
     normals: string;
     vertices: string;
 }
@@ -149,7 +149,6 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.refreshPools();
                         this.writeParams();
                         // Os vértices são escritos a cada quadro (a estrutura de raios os reajusta, spec 033).
                         for (const surface of this.surfaces.values())
@@ -194,29 +193,29 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
             id: EntityId;
             body: SoftBody;
             geometry: SurfaceGeometry;
-            particles: StorageBufferSpec;
+            poolKey: string;
         }[] = [];
         for (const id of added) {
             const entry = ctx.bound.slots.surfaces.entry(id);
             if (entry === undefined || this.surfaces.has(id)) continue;
             const body = entry.get(SoftBody);
             const geometry = entry.get(SurfaceGeometry);
-            const particles = this.poolOf(body);
-            if (particles === undefined) continue;
+            const poolKey = this.resources.poolKeyForResource(body);
+            if (poolKey === undefined) continue;
             this.faceCounts.set(id, geometry.triangleCount);
-            entering.push({ id, body, geometry, particles });
+            entering.push({ id, body, geometry, poolKey });
         }
         // Uma redescrição para os que entraram e saíram: a C2 aloca as normais novas e libera as dos que saíram.
         this.work.work.refresh();
-        for (const { id, body, geometry, particles } of entering) {
+        for (const { id, body, geometry, poolKey } of entering) {
             const faces = this.resources.bufferOf(this.work.work, facesId(id)) as StorageBufferSpec;
             this.surfaces.set(id, {
                 entity: id,
                 body,
                 geometry,
                 faces,
-                particles,
-                ...this.kernels(id, geometry, faces, particles),
+                poolKey,
+                ...this.kernels(id, geometry, faces, poolKey),
             });
         }
         // Os kernels ligam a região de parâmetros: com mais corpos o buffer pode crescer, e todos são religados.
@@ -226,33 +225,35 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
         this.paramsDirty = true;
     }
 
-    /** Kernels do corpo: normais de face e escrita de vértices, ligados aos buffers dele. */
+    /**
+     * Kernels do corpo: normais de face e escrita de vértices, ligados aos buffers dele. O pool de partículas vem pelo
+     * fornecedor de pool (C27): a C2 religa quando ele cresce.
+     */
     private kernels(
         id: EntityId,
         geometry: SurfaceGeometry,
         faces: StorageBufferSpec,
-        particles: StorageBufferSpec,
+        poolKey: string,
     ): Pick<Surface, 'normals' | 'vertices'> {
         const surface = this.params.source();
+        const shaders = softSurfaceShadersFor(poolKey);
         return {
             normals: this.work.work.pipelines.kernel({
                 discriminator: `soft_surface_normals:${id}`,
-                shader: softFaceNormals,
+                shader: shaders.normals,
                 entryPoint: 'soft_face_normals_main',
                 bindings: new Map<WgslResource, BindingSource>([
                     [R.surface, surface],
-                    [R.particles, particles],
                     [R.indices, this.geometryBuffer(geometry, 'indices')],
                     [R.faceNormalsWrite, faces],
                 ]),
             }),
             vertices: this.work.work.pipelines.kernel({
                 discriminator: `soft_surface_vertices:${id}`,
-                shader: softVertexWrite,
+                shader: shaders.vertices,
                 entryPoint: 'soft_vertex_write_main',
                 bindings: new Map<WgslResource, BindingSource>([
                     [R.surface, surface],
-                    [R.particles, particles],
                     [R.adjacency, this.geometryBuffer(geometry, 'adjacency')],
                     [R.faceNormalsRead, faces],
                     // A fatia atual da série (spec 043): o bind group acompanha o giro.
@@ -262,25 +263,14 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
         };
     }
 
-    /** Recria os kernels do corpo (pool de partículas ou parâmetros recriados). */
+    /** Recria os kernels do corpo (os parâmetros recriados). */
     private rebuild(surface: Surface): void {
         this.work.work.pipelines.release(surface.normals);
         this.work.work.pipelines.release(surface.vertices);
         Object.assign(
             surface,
-            this.kernels(surface.entity, surface.geometry, surface.faces, surface.particles),
+            this.kernels(surface.entity, surface.geometry, surface.faces, surface.poolKey),
         );
-    }
-
-    /** Recria os kernels dos corpos cujo pool de partículas cresceu (buffer recriado pela C2). */
-    private refreshPools(): void {
-        for (const surface of this.surfaces.values()) {
-            const particles = this.poolOf(surface.body);
-            if (particles === undefined || particles === surface.particles) continue;
-            surface.particles = particles;
-            this.rebuild(surface);
-            this.paramsDirty = true;
-        }
     }
 
     /** Uma região por corpo: início da faixa, layout do registro e tamanho da malha — escritas quando os corpos mudam. */
@@ -290,8 +280,7 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
         this.order = [...this.surfaces.values()];
         this.order.forEach((surface, region) => {
             const schema = surface.body.particleSchema;
-            const poolKey = this.resources.poolKeyForResource(surface.body)!;
-            const range = this.resources.poolRangeOf(poolKey, surface.entity);
+            const range = this.resources.poolRangeOf(surface.poolKey, surface.entity);
             this.params.write(region, {
                 first: range?.first ?? 0,
                 strideVec4: schema.stride / 16,
@@ -328,12 +317,6 @@ export class SoftSurfaceFlow extends Flow<SoftSurfaceSlots, 'idle'> {
         if (source === undefined)
             throw new Error("SoftSurfaceFlow: a superfície não tem o buffer 'vertices' alocado.");
         return source;
-    }
-
-    /** Buffer do pool de partículas do corpo. */
-    private poolOf(body: SoftBody): StorageBufferSpec | undefined {
-        const poolKey = this.resources.poolKeyForResource(body);
-        return poolKey === undefined ? undefined : this.resources.poolBufferSpec(poolKey);
     }
 
     private release(surface: Surface): void {

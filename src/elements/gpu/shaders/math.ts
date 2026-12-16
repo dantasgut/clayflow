@@ -1,4 +1,5 @@
 import { declareConversion } from '../../../scene/graph/NodeGraph';
+import { REACTION_SCALE, REACTION_STRIDE } from '../../physics/bodies/schemas/RigidReactionSchema';
 import { wgslModule } from '../../../scene/shaders/WgslModule';
 import quatSource from '../wgsl/math/quat.wgsl?raw';
 import mediumPhaseSource from '../wgsl/media/medium_phase.wgsl?raw';
@@ -6,6 +7,7 @@ import matSource from '../wgsl/math/mat.wgsl?raw';
 import linalgSource from '../wgsl/math/linalg.wgsl?raw';
 import sdfSource from '../wgsl/math/sdf.wgsl?raw';
 import sphKernelsSource from '../wgsl/math/sph_kernels.wgsl?raw';
+import triangleClosestSource from '../wgsl/math/triangle_closest.wgsl?raw';
 import mpmWeightsSource from '../wgsl/math/mpm_weights.wgsl?raw';
 import xpbdSource from '../wgsl/math/xpbd.wgsl?raw';
 import lcpSource from '../wgsl/math/lcp.wgsl?raw';
@@ -211,6 +213,12 @@ export const sphKernels = wgslModule({
     requires: [constants],
 });
 
+/** O ponto de um triângulo mais próximo de um ponto, com as coordenadas baricêntricas (Ericson, 5.1.5). */
+export const triangleClosest = wgslModule({
+    name: 'triangle_closest',
+    source: triangleClosestSource,
+});
+
 /** Pesos B-spline quadráticos do MPM e índices de nó. */
 export const mpmWeights = wgslModule({
     name: 'mpm_weights',
@@ -384,7 +392,14 @@ export const contactMaterial = wgslModule({
 export const contactReaction = wgslModule({
     name: 'contact_reaction',
     source: contactReactionSource,
-    requires: [colliderSet, colliderResources.reaction, materialCombine, contactMaterial],
+    requires: [
+        colliderSet,
+        colliderResources.reaction,
+        materialCombine,
+        contactMaterial,
+        REACTION_SCALE.module,
+        REACTION_STRIDE.module,
+    ],
 });
 
 /**

@@ -191,7 +191,7 @@ export class SoftSelfContact implements WorkPart {
 }
 
 /** O pipeline `id` pronto do estágio, ou `undefined`. */
-function ready(pipelines: Pipelines, id: string): PreparedCompute | undefined {
+export function ready(pipelines: Pipelines, id: string): PreparedCompute | undefined {
     const p = pipelines.get(id);
     return p?.role === 'compute' && p.ready === true
         ? (p as unknown as PreparedCompute)
@@ -199,7 +199,8 @@ function ready(pipelines: Pipelines, id: string): PreparedCompute | undefined {
 }
 
 /** Um despacho de `count` invocações com os parâmetros da iteração. */
-function run(pass: ComputePass, p: PreparedCompute, step: number[], count: number): void {
+/** Grava o kernel `p` com os parâmetros do passo `step` para `count` invocações. */
+export function run(pass: ComputePass, p: PreparedCompute, step: number[], count: number): void {
     pass.bind.setPipeline(p.spec);
     p.bindTo(pass.bind, { draw: step });
     pass.dispatch.invocations(count, WORKGROUP_SIZE.value);

@@ -29,6 +29,8 @@
 //   - evaporation: a mesma poça no ar de 20 °C e 50 % (`Atmosphere.defaults`), a superfície sem poros — entre 2 e 3 s a
 //     película perde a taxa de Carrier vezes a área molhada, a 2 % (o ponto fixo de 0,01 nm dá ~0,7 %). Antes medida
 //     nas células paradas do chão da barragem, que agora é coberto pelas poças das gotas que deslizam.
+//   - liquids: duas gotas de líquidos diferentes (a água e um de 0,03 N/m, 70°) passam à película em poças separadas, e
+//     cada poça guarda o líquido da gota dela (C20).
 //
 // Para rodar: `npm run smoke -- wetting`. Resultado: `WETTING SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -50,6 +52,7 @@ import {
     dropSpread,
     sphereDrips,
     trailEdge,
+    twoLiquidDrops,
     wallTrail,
 } from './support/wettingScenes';
 import { waterScene, WATER_SPACING } from './support/waterScene';
@@ -77,7 +80,7 @@ interface Cell {
     readonly free: number;
     readonly absorbed: number;
     readonly submerged: boolean;
-    /** Entrada da tabela das superfícies + 1 (0 ainda não resolvida). */
+    /** A palavra da superfície: a entrada da tabela + 1 nos 16 bits de baixo (0 ainda não resolvida); o líquido nos de cima (C20). */
     readonly surface: number;
     /** Água pendente (em unidades de 1024 da livre, sobre a célula). */
     readonly pending: number;
@@ -382,6 +385,35 @@ async function main(): Promise<void> {
     );
     if (!(Math.abs(rate / dry - 1) <= 0.02)) fail(`evaporation: ${rate} contra ${dry}`);
 
+    // Dois líquidos (C20): cada poça guarda o líquido da gota que a fez — a palavra da superfície da célula, nos bits
+    // de cima (a água, o primeiro corpo, 0; o outro, 1) — e a tabela de cada um é a dele.
+    const sides = await twoLiquidDrops(
+        rough,
+        async (app) => {
+            const field = app.world.findResource(FluidField.schema, FluidField)!;
+            const left = new Map<number, number>();
+            const right = new Map<number, number>();
+            for (const c of (await table(app, field)).values()) {
+                if (c.free <= 0) continue;
+                const [i] = coords(c.key);
+                const side = (i + 0.5) * cell < 0 ? left : right;
+                const liquid = c.surface >>> 16;
+                side.set(liquid, (side.get(liquid) ?? 0) + 1);
+            }
+            return { left, right };
+        },
+        1,
+    );
+    const show = (m: Map<number, number>): string =>
+        [...m].map(([l, n]) => `${n} do líquido ${l}`).join(', ') || 'nenhuma';
+    log(
+        `liquids: a poça da água (−x): ${show(sides.left)}; a do outro líquido (+x): ${show(sides.right)}`,
+    );
+    if (
+        !(sides.left.size === 1 && sides.left.has(0))
+        || !(sides.right.size === 1 && sides.right.has(1))
+    )
+        fail('liquids: as poças não guardam o líquido de cada gota');
     log('WETTING SMOKE PASSED');
 }
 

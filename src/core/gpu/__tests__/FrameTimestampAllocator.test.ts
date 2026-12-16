@@ -100,4 +100,33 @@ describe('FrameTimestampAllocator', () => {
         ];
         expect(FrameTimestampAllocator.intervalsByLabel(ns, pairs)).toEqual({ p: 15 });
     });
+
+    it('o par descartado (passe sem trabalho) sai do quadro e o último devolve os índices', () => {
+        const a = new FrameTimestampAllocator(8, 4);
+        a.begin(1);
+        const p = a.allocatePair('cheio')!;
+        const vazio = a.allocatePair('vazio')!;
+        a.discard(vazio.first);
+        expect(a.pairs.map((q) => q.label)).toEqual(['cheio']);
+        // Os índices do descartado voltam: o próximo passe os usa.
+        expect(a.allocatePair('seguinte')!.first).toBe(vazio.first);
+        // Um par do meio sai da lista sem devolver índices.
+        a.discard(p.first);
+        expect(a.pairs.map((q) => q.label)).toEqual(['seguinte']);
+        expect(a.allocatePair('depois')!.first).toBe(vazio.first + 2);
+        // Tempos velhos de um par que não foi escrito não esticam o intervalo do quadro.
+        const ns = new BigInt64Array([
+            0n,
+            0n,
+            0n,
+            0n,
+            0n,
+            0n,
+            5_000_000n,
+            6_000_000n,
+            9_000_000n,
+            9_500_000n,
+        ]);
+        expect(FrameTimestampAllocator.span(ns, a.pairs)).toBeCloseTo(4.5, 6);
+    });
 });

@@ -49,8 +49,6 @@ fn collision_table_finite() -> u32 {
 }
 
 // O cabeçalho, antes da tabela: as contagens e o formato; os níveis ocupados e a maior forma do último nível zerados.
-// Palavras por forma no mapa dos pools de tipo (`CollisionScene`): o dono, a superfície física, a camada e a máscara.
-const COLLISION_META_WORDS: u32 = 4u;
 
 @compute @workgroup_size(1)
 fn collision_index_begin_main() {
@@ -119,6 +117,7 @@ fn collision_table_main(
         collision_table_put(k, COLLISION_WORD_SURFACE, collider_meta[COLLISION_META_WORDS * m + 1u]);
         collision_table_put(k, COLLISION_WORD_LAYER, collider_meta[COLLISION_META_WORDS * m + 2u]);
         collision_table_put(k, COLLISION_WORD_MASK, collider_meta[COLLISION_META_WORDS * m + 3u]);
+        collision_table_put(k, COLLISION_WORD_ENTITY, collider_meta[COLLISION_META_WORDS * m + 4u]);
         collision_table_put3(k, COLLISION_WORD_MIN, bitcast<vec3u>(vec3f(-3.0e38)));
         collision_table_put3(k, COLLISION_WORD_MAX, bitcast<vec3u>(vec3f(3.0e38)));
         collision_table_put3(k, COLLISION_WORD_BLOCK, vec3u(0u));
@@ -157,11 +156,13 @@ fn collision_table_main(
         collision_table_put(k, COLLISION_WORD_SURFACE, e.surface);
         collision_table_put(k, COLLISION_WORD_LAYER, e.layer);
         collision_table_put(k, COLLISION_WORD_MASK, e.mask);
+        collision_table_put(k, COLLISION_WORD_ENTITY, e.entity);
     } else {
         owner = collider_meta[COLLISION_META_WORDS * k];
         collision_table_put(k, COLLISION_WORD_SURFACE, collider_meta[COLLISION_META_WORDS * k + 1u]);
         collision_table_put(k, COLLISION_WORD_LAYER, collider_meta[COLLISION_META_WORDS * k + 2u]);
         collision_table_put(k, COLLISION_WORD_MASK, collider_meta[COLLISION_META_WORDS * k + 3u]);
+        collision_table_put(k, COLLISION_WORD_ENTITY, collider_meta[COLLISION_META_WORDS * k + 4u]);
         if (slot < collider_counts.box_count) {
             let c = collider_boxes[slot];
             center = c.center.xyz;

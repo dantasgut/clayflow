@@ -123,6 +123,12 @@ export interface SoftBodyDomainOptions {
      */
     readonly motion?: BodyMotion;
     /**
+     * O corpo pode dormir (padrão: sim; spec 045, T047, C29): parado meio segundo, o solver deixa de avançá-lo, e o
+     * contato, a força e a edição o acordam. `false` o mantém sempre acordado (a trajetória que não pode depender de
+     * quando ele dorme: o sono se decide por quadro).
+     */
+    readonly sleeps?: boolean;
+    /**
      * A maior velocidade de uma partícula (m/s; spec 045, T038), acima da qual o solver por posição a grampeia; as
      * grampeadas aparecem na série de energia do corpo (`clamped`). `Infinity`: sem limite. Padrão
      * `SoftBody.DEFAULT_MAX_SPEED` (30 m/s).
@@ -242,10 +248,17 @@ function softSolverOf(o: SoftBodyDomainOptions): SoftBodyAlgorithm {
 export class SoftBody extends ParticleBody<SoftBodyData> {
     /**
      * O raio de contato das partículas e dos nós de um corpo mole (m), contra os colliders; contra as partículas de
-     * outros solvers, o do corpo de arestas (um pano, uma corda). O corpo de tetraedros tem o raio de cada nó pelo
-     * tamanho dos elementos em volta dele (`SOLID_CONTACT_FRACTION`), para que as esferas dos nós fechem o volume.
+     * outros solvers, o do corpo só de arestas (uma corda, um pano sem triângulos). O corpo com triângulos (a superfície
+     * dada, ou a casca dos tetraedros) fecha a superfície por eles, e os nós dele têm só a película (`SURFACE_SKIN`).
      */
     static readonly CONTACT_RADIUS = 0.05;
+
+    /**
+     * A película dos triângulos de um corpo mole contra as partículas de outros solvers (m; C11): a partícula sai do
+     * triângulo a esta distância mais o raio dela, e o nó do corpo com triângulos tem este raio. Com as esferas dos nós
+     * fechando o volume (meia aresta), o fluido ficava até 5 cm afastado do corpo.
+     */
+    static readonly SURFACE_SKIN = 0.005;
 
     /**
      * A maior velocidade padrão de uma partícula de corpo mole (m/s; spec 045, T038): acima dela o solver por posição a
@@ -266,12 +279,6 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         const base = record[0]!;
         return Array.from(record, (r) => r - base);
     }
-    /**
-     * A fração da maior aresta dos tetraedros de um nó que é o raio de contato dele contra as partículas de outros
-     * solvers (P7): com 0,4, as esferas dos nós de uma malha regular cobrem o interior e as faces dos elementos — o
-     * fluido não entra no corpo.
-     */
-    static readonly SOLID_CONTACT_FRACTION = 0.5;
     /** Número de arestas (restrições de distância internas). */
     readonly edgeCount: number;
     /** Superfície desenhada como malha, se declarada (parte do corpo). */
@@ -282,10 +289,24 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
     readonly bendCount: number = 0;
     /** Segmentos da haste de Cosserat (spec 045, T072; 0 sem haste). */
     readonly segmentCount: number = 0;
+    /**
+     * A casca rígida (C26): o corpo do XPBD cujas dobradiças são mais rígidas que a inércia dos nós num subpasso de
+     * referência (`SHELL_REFERENCE_DT`: α/dt² abaixo de Σ w |∇θ|² em alguma dobradiça), com até `SHELL_MAX_PARTICLES`
+     * partículas e sem haste. As arestas e as dobradiças dele são resolvidas juntas pelo gradiente conjugado — no
+     * Gauss-Seidel por cor a correção atravessa a malha rígida devagar.
+     */
+    readonly shell: boolean = false;
     /** Volumes dos tetraedros no XPBD (spec 045, T073; 0 sem eles). */
     readonly volumeCount: number = 0;
     /** Número de tetraedros (só FEM; 0 sem força elástica). */
     readonly elementCount: number = 0;
+    /**
+     * O passo estável do solve elástico dos tetraedros (C28; s): 0,25 h / √((λ+2μ)/ρ), com h a menor aresta de um
+     * tetraedro e ρ a densidade do corpo (a massa pelo volume): a onda elástica mais rápida atravessa no máximo um
+     * quarto de elemento a cada passada do solve. `Infinity` sem tetraedros ou sem massa. Vai no registro `FEMBody`
+     * (`stable_dt`): o solve faz, em cada subpasso, as passadas que ele pede, com os multiplicadores acumulados.
+     */
+    readonly elasticStableDt: number = Infinity;
     /**
      * Os triângulos da superfície no autocontato (spec 046, T075): os da `surface` dada, ou a casca dos tetraedros; 0
      * sem nenhum (o corpo de arestas sem superfície não tem autocontato).
@@ -341,6 +362,12 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                       : 0));
         if (typeof mass !== 'number') requireLength('SoftBody', 'mass', mass, count, 1);
         const massOf = (i: number): number => (typeof mass === 'number' ? mass : (mass[i] ?? 0));
+        // O raio de contato de cada partícula contra as de outros solvers (P7): só os corpos por posição o guardam.
+        // Com triângulos (os dados, ou a casca dos tetraedros), a superfície é deles e o nó tem a película (C11).
+        const faced =
+            (options.algorithm === 'XPBD' || options.algorithm === 'FEM')
+            && (options.surface?.triangles !== undefined || options.tetrahedra !== undefined);
+        const contactRadius = faced ? SoftBody.SURFACE_SKIN : SoftBody.CONTACT_RADIUS;
         for (let i = 0; i < count; i++) {
             if (massOf(i) < 0)
                 throw new RangeError(
@@ -364,12 +391,9 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                           const m = massOf(i);
                           return m > 0 ? 1 / m : 0;
                       }),
-                      // `pred.w`: o raio de contato de cada partícula contra as de outros solvers (P7).
-                      pred: vec4Of(
-                          options.position,
-                          count,
-                          contactRadii(options.position, count, options.tetrahedra),
-                      ),
+                      pred: vec4Of(options.position, count, () => 0),
+                      // O raio de contato de cada partícula contra as de outros solvers (P7).
+                      radius: new Float32Array(count).fill(contactRadius),
                   };
         if (
             options.tetrahedra !== undefined
@@ -412,6 +436,10 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                 : bendFields(options.bends, options.position, count, options.material);
         if (bendData !== undefined) {
             this.bendCount = (bendData.a as Uint32Array).length;
+            this.shell =
+                options.rod === undefined
+                && count <= SHELL_MAX_PARTICLES
+                && stiffHinges(bendData, options.position, massOf);
         }
         if (options.rod !== undefined && options.algorithm !== 'XPBD')
             throw new Error(
@@ -438,7 +466,16 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                       elasticOf(options.elastic, options.material),
                       options.material,
                   );
-        if (elements !== undefined) this.elementCount = (elements.i0 as Uint32Array).length;
+        if (elements !== undefined) {
+            this.elementCount = (elements.i0 as Uint32Array).length;
+            this.elasticStableDt = elasticStableDt(
+                options.tetrahedra!,
+                options.position,
+                count,
+                massOf,
+                elasticOf(options.elastic, options.material),
+            );
+        }
         // Os triângulos do autocontato: os da superfície dada, ou a casca dos tetraedros.
         const triangles =
             options.surface?.triangles
@@ -464,7 +501,11 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
             locals = this.makeKinematic(options.position);
         }
         this.data = {
-            ...this.bodyData(body, softMaxSpeed(options.maxSpeed), flags | BODY_FLAG.sleeps),
+            ...this.bodyData(
+                body,
+                softMaxSpeed(options.maxSpeed),
+                flags | (options.sleeps === false ? 0 : BODY_FLAG.sleeps),
+            ),
             ...this.lifeData(),
             ...(locals === undefined ? {} : { locals: { local: locals } }),
             ...(fields === undefined ? {} : { edges: fields }),
@@ -481,6 +522,9 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                           element_count: [this.elementCount],
                           // As cores vêm da GPU, na entrada do corpo (spec 045, T074).
                           colors: [0],
+                          stable_dt: [
+                              Number.isFinite(this.elasticStableDt) ? this.elasticStableDt : 0,
+                          ],
                       },
                   }),
             ...this.rangeData(),
@@ -520,7 +564,10 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
         // Os registros dos pedaços (T091).
         return data.range === undefined
             ? data
-            : { ...data, range: { ...data.range, pieces: [this.pieceSlots] } };
+            : {
+                  ...data,
+                  range: { ...data.range, pieces: [this.pieceSlots], shell: [this.shell ? 1 : 0] },
+              };
     }
 
     /** O dado da vida das partículas no MPM (todas vivas; spec 047, T004); vazio nos outros algoritmos. */
@@ -595,6 +642,17 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                     count: this.segmentCount * ROD_SCRATCH_PER_SEGMENT,
                 },
             );
+        // O rascunho do gradiente conjugado da casca (C26): cinco vetores por restrição (as arestas e as dobradiças; o
+        // `SHELL_STRIDE` de `shell_solve.wgsl`).
+        else if (this.shell)
+            out.push({
+                id: 'scratch',
+                role: 'storage-rw',
+                schema: RodScratchSchema,
+                storage: 'pool',
+                upload: 'never',
+                count: 5 * (this.edgeCount + this.bendCount),
+            });
         if (this.faceCount > 0)
             out.push({
                 id: 'faces',
@@ -645,7 +703,9 @@ export class SoftBody extends ParticleBody<SoftBodyData> {
                           first_segment: 'self:segments' as const,
                           first_scratch: 'self:scratch' as const,
                       }
-                    : {}),
+                    : this.shell
+                      ? { first_scratch: 'self:scratch' as const }
+                      : {}),
                 ...(this.volumeCount > 0 ? { first_volume: 'self:volumes' as const } : {}),
             }),
         );
@@ -672,6 +732,114 @@ function elasticOf(
         youngModulus: elastic?.youngModulus ?? m.youngModulus,
         poissonRatio: elastic?.poissonRatio ?? m.poissonRatio,
     };
+}
+
+/**
+ * O passo estável do solve elástico de um corpo de tetraedros (C28): 0,25 h / √((λ+2μ)/ρ) no menor elemento, com ρ a
+ * massa do corpo pelo volume dele. `Infinity` sem massa.
+ */
+function elasticStableDt(
+    tetrahedra: ArrayLike<number>,
+    position: ParticlePositions,
+    count: number,
+    massOf: (i: number) => number,
+    elastic: SoftBodyElastic,
+): number {
+    const young = elastic.youngModulus ?? 12_500;
+    const poisson = elastic.poissonRatio ?? 0.25;
+    const mu = young / (2 * (1 + poisson));
+    const lambda = (young * poisson) / ((1 + poisson) * (1 - 2 * poisson));
+    let mass = 0;
+    for (let i = 0; i < count; i++) mass += massOf(i);
+    let volume = 0;
+    let shortest = Infinity;
+    const at = (i: number, a: number): number => position[i * 3 + a]!;
+    for (let k = 0; k + 3 < tetrahedra.length; k += 4) {
+        const ids = [0, 1, 2, 3].map((c) => tetrahedra[k + c]!);
+        const d = [1, 2, 3].map((c) => [0, 1, 2].map((a) => at(ids[c]!, a) - at(ids[0]!, a)));
+        volume +=
+            Math.abs(
+                d[0]![0]! * (d[1]![1]! * d[2]![2]! - d[1]![2]! * d[2]![1]!)
+                    - d[0]![1]! * (d[1]![0]! * d[2]![2]! - d[1]![2]! * d[2]![0]!)
+                    + d[0]![2]! * (d[1]![0]! * d[2]![1]! - d[1]![1]! * d[2]![0]!),
+            ) / 6;
+        for (let a = 0; a < 4; a++)
+            for (let b = a + 1; b < 4; b++)
+                shortest = Math.min(
+                    shortest,
+                    Math.hypot(
+                        at(ids[a]!, 0) - at(ids[b]!, 0),
+                        at(ids[a]!, 1) - at(ids[b]!, 1),
+                        at(ids[a]!, 2) - at(ids[b]!, 2),
+                    ),
+                );
+    }
+    if (!(mass > 0) || !(volume > 0) || !(shortest > 0)) return Infinity;
+    return (0.25 * shortest) / Math.sqrt((lambda + 2 * mu) / (mass / volume));
+}
+
+/** O subpasso de referência da casca rígida (C26; s): o do XPBD no passo de 60 Hz com os 8 subpassos dele. */
+const SHELL_REFERENCE_DT = 1 / 480;
+/** O teto das partículas de uma casca (`SHELL_MAX_PARTICLES` de `shell_solve.wgsl`: a soma na memória do grupo). */
+const SHELL_MAX_PARTICLES = 1024;
+
+/**
+ * Alguma dobradiça mais rígida que a inércia dos nós dela no subpasso de referência (C26): a complacência dividida por
+ * dt² abaixo da massa generalizada Σ w |∇θ|² (o gradiente do ângulo na forma de repouso).
+ */
+function stiffHinges(
+    bends: ParticleFields,
+    position: ParticlePositions,
+    massOf: (i: number) => number,
+): boolean {
+    const ids = ['a', 'b', 'c', 'd'].map((k) => bends[k] as Uint32Array);
+    const compliance = bends.compliance as Float32Array;
+    const at = (i: number): [number, number, number] => [
+        position[3 * i]!,
+        position[3 * i + 1]!,
+        position[3 * i + 2]!,
+    ];
+    const sub = (u: number[], v: number[]): number[] => [
+        u[0]! - v[0]!,
+        u[1]! - v[1]!,
+        u[2]! - v[2]!,
+    ];
+    const cross = (u: number[], v: number[]): number[] => [
+        u[1]! * v[2]! - u[2]! * v[1]!,
+        u[2]! * v[0]! - u[0]! * v[2]!,
+        u[0]! * v[1]! - u[1]! * v[0]!,
+    ];
+    const dot = (u: number[], v: number[]): number => u[0]! * v[0]! + u[1]! * v[1]! + u[2]! * v[2]!;
+    const inverse = (i: number): number => {
+        const m = massOf(i);
+        return m > 0 ? 1 / m : 0;
+    };
+    for (let k = 0; k < compliance.length; k++) {
+        const [a, b, c, d] = ids.map((v) => v[k]!) as [number, number, number, number];
+        const [xa, xb, xc, xd] = [a, b, c, d].map(at);
+        const e = sub(xd!, xc!);
+        const el = Math.sqrt(dot(e, e));
+        const n1 = cross(sub(xc!, xa!), sub(xd!, xa!));
+        const n2 = cross(sub(xd!, xb!), sub(xc!, xb!));
+        const q1 = dot(n1, n1);
+        const q2 = dot(n2, n2);
+        if (el < 1e-8 || q1 < 1e-20 || q2 < 1e-20) continue;
+        const m1 = n1.map((v) => v / q1);
+        const m2 = n2.map((v) => v / q2);
+        const ga = m1.map((v) => -el * v);
+        const gb = m2.map((v) => -el * v);
+        const gc = m1.map(
+            (v, j) => -(dot(sub(xa!, xd!), e) / el) * v - (dot(sub(xb!, xd!), e) / el) * m2[j]!,
+        );
+        const gd = [0, 1, 2].map((j) => -(ga[j]! + gb[j]! + gc[j]!));
+        const w =
+            inverse(a) * dot(ga, ga)
+            + inverse(b) * dot(gb, gb)
+            + inverse(c) * dot(gc, gc)
+            + inverse(d) * dot(gd, gd);
+        if (compliance[k]! / SHELL_REFERENCE_DT ** 2 < w) return true;
+    }
+    return false;
 }
 
 /** A massa de cada nó de um corpo de tetraedros de densidade `density`: um quarto da massa de cada tetraedro dele. */
@@ -1191,40 +1359,6 @@ function volumeFields(
         break_strain: new Float32Array(n).fill(breakStrainOf(material)),
         ...restPairs,
     };
-}
-
-/**
- * O raio de contato de cada partícula contra as de outros solvers (P7): no corpo de tetraedros, a fração
- * `SoftBody.SOLID_CONTACT_FRACTION` da maior aresta dos elementos do nó (nunca menos que `SoftBody.CONTACT_RADIUS`); nos
- * demais, `SoftBody.CONTACT_RADIUS`.
- */
-function contactRadii(
-    position: ArrayLike<number>,
-    count: number,
-    tetrahedra: ArrayLike<number> | undefined,
-): (i: number) => number {
-    if (tetrahedra === undefined) return () => SoftBody.CONTACT_RADIUS;
-    const longest = new Float64Array(count);
-    for (let k = 0; k + 3 < tetrahedra.length; k += 4) {
-        for (let a = 0; a < 4; a++) {
-            for (let b = a + 1; b < 4; b++) {
-                const i = tetrahedra[k + a]!;
-                const j = tetrahedra[k + b]!;
-                if (!(i < count && j < count)) continue;
-                const edge = Math.hypot(
-                    position[i * 3]! - position[j * 3]!,
-                    position[i * 3 + 1]! - position[j * 3 + 1]!,
-                    position[i * 3 + 2]! - position[j * 3 + 2]!,
-                );
-                // A maior aresta do elemento vale para os quatro nós dele.
-                for (let c = 0; c < 4; c++) {
-                    const node = tetrahedra[k + c]!;
-                    if (node < count) longest[node] = Math.max(longest[node]!, edge);
-                }
-            }
-        }
-    }
-    return (i) => Math.max(SoftBody.CONTACT_RADIUS, SoftBody.SOLID_CONTACT_FRACTION * longest[i]!);
 }
 
 /** A maior velocidade declarada no registro (0: sem limite). */

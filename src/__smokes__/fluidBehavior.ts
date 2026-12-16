@@ -10,7 +10,8 @@
 //     (SC-004);
 //   - gota pousada: área de contato crescente com a adesão (0; 0,5; 1 × água) (SC-005);
 //   - MPM fluido: viscosidade alta espalha ≥ 20% menos em 2 s (SC-006); XSPH alto dissipa mais;
-//   - troca em execução: coesão ligada no passo N muda o estado a partir de N + 1 (idêntico até N);
+//   - troca em execução: coesão ligada no passo N muda o estado a partir de N + 2 (a gota pousada dorme, e a edição a
+//     acorda para o quadro seguinte; idêntico até N);
 //   - 30/60/144 Hz: mesma trajetória com coesão e adesão, no SPH e no PBF (SC-008);
 //   - nenhum valor não finito em nenhum caso (SC-010).
 // O estado final de cada caso é comparado bit a bit (hash) com a fixture `fluidBehavior-<perfil>.json`; `--record`
@@ -36,6 +37,7 @@ import {
     hashBytes,
     hasNaN,
     kinetic,
+    mechanical,
     sparse,
     surfaceHeight,
     type Particles,
@@ -246,21 +248,32 @@ const CASES: Record<string, Case> = {
 
     async dam() {
         const c = collector();
-        const energy: number[] = [];
+        const energy: { kinetic: number; mechanical: number }[] = [];
         const water = await c.run('water', dam('SPH', { cohesion: WATER_C }), 240, {
             every: 30,
-            onSample: (_s, p) => energy.push(kinetic(p)),
+            onSample: (_s, p) =>
+                energy.push({ kinetic: kinetic(p), mechanical: mechanical(p, 9.81) }),
         });
         const none = await c.run('zero', dam('SPH', { cohesion: 0 }), 240);
         // Soltas: menos de 4 vizinhas a 1,5 espaçamento (respingos e borda esgarçada).
         const iw = c.measure('soltas com coesão', sparse(water.p, 1.5 * S, 4));
         const iz = c.measure('soltas sem coesão', sparse(none.p, 1.5 * S, 4));
         c.check(iw < iz, `coesão não reduziu as partículas soltas (${iw} × ${iz})`);
+        log(
+            `dam: energia cinética e mecânica a cada 30 quadros = ${energy.map((e) => `${e.kinetic.toExponential(2)}/${e.mechanical.toExponential(4)}`).join(' ')}`,
+        );
+        // Depois de assentar, a energia mecânica (a cinética mais a potencial) não sobe: a água que balança troca uma
+        // pela outra, e a cinética sozinha pode subir de uma amostra para a seguinte (C3, 2026-12-14). A folga é 5 % da
+        // cinética da amostra anterior.
         const late = energy.slice(-3);
-        c.measure('energia final', late[late.length - 1] ?? 0);
+        c.measure('energia final', late[late.length - 1]?.kinetic ?? 0);
         c.check(
-            late.every((e, i) => i === 0 || e <= late[i - 1]! * 1.05 + 1e-4),
-            `energia cresceu depois de assentar (${late.map((e) => e.toExponential(2)).join(' → ')})`,
+            late.every(
+                (e, i) =>
+                    i === 0
+                    || e.mechanical <= late[i - 1]!.mechanical + 0.05 * late[i - 1]!.kinetic + 1e-4,
+            ),
+            `energia mecânica cresceu depois de assentar (${late.map((e) => e.mechanical.toExponential(4)).join(' → ')})`,
         );
         return c.result();
     },
@@ -379,15 +392,17 @@ const CASES: Record<string, Case> = {
         };
         const reference = await simulate(drop('SPH', 0), N);
         const untilN = await simulate(drop('SPH', 0), N, { onStep: enable });
-        const off = await c.run('sempre-zero', drop('SPH', 0), N + 1);
-        const on = await c.run('ligada-em-N', drop('SPH', 0), N + 1, { onStep: enable });
+        // A gota pousada dorme (C29): a edição do domínio a acorda para o quadro seguinte (`wake()`), e o efeito
+        // aparece no passo N + 2.
+        const off = await c.run('sempre-zero', drop('SPH', 0), N + 2);
+        const on = await c.run('ligada-em-N', drop('SPH', 0), N + 2, { onStep: enable });
         c.check(
             hashBytes(reference.bytes) === hashBytes(untilN.bytes),
             'estado até o passo N mudou com a troca',
         );
         c.check(
             hashBytes(off.bytes) !== hashBytes(on.bytes),
-            'coesão ligada em execução sem efeito no passo N + 1',
+            'coesão ligada em execução sem efeito no passo N + 2',
         );
         return c.result();
     },

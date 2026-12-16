@@ -43,6 +43,8 @@
 //   - longe (T032): a fonte a 10⁷ m da origem, 0,25 m antes da fronteira de um bloco, soltando partículas a 1 m/s em +x
 //     — elas passam da fronteira, e a posição no mundo (bloco · 1024 + local, em f64) é a da fonte mais a velocidade ×
 //     a idade a 5 mm;
+//   - passagem (C18): uma esfera cinemática a 3 m/s atravessa, em quatro passos por quadro, uma partícula parada que fica
+//     a 10 cm dela nos dois fins de quadro: com a pose de cada passo ela a empurra (mais de 1 cm);
 //   - saida (C33): um bloco de PBF num domínio aberto, apoiado num plano mais largo que o domínio, escorre pelas bordas;
 //     cada gota que sai faz nascer 2 partículas de borrifo onde saiu (`FluidExitEmitterShape`) — as nascidas são 2 × as
 //     retiradas, e cada saída foi gravada junto à fronteira da caixa (fora dela, a até 5 cm);
@@ -720,6 +722,46 @@ const cases: Record<string, () => Promise<void>> = {
             check(lostGpu === lost, `evento ${name}: ${lostGpu} perdidos (esperado ${lost})`);
             check(high <= 0.03, `evento ${name}: faísca nasceu a ${high} m do chão`);
         }
+        app.dispose();
+    },
+    async passagem() {
+        const app = await createApp(0);
+        const sys = new ParticleSystem({ capacity: 4 });
+        app.world.insert(sys.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: sys,
+                rate: 0,
+                lifetime: 100,
+                shape: new PointEmitterShape([0, 0, 0], [0, 0, 0]),
+                burst: { count: 1, at: 0.05 },
+            }).add(new Transform()),
+        );
+        const ball = new RigidBody({
+            shape: 'sphere',
+            radius: 0.05,
+            motion: 'kinematic',
+            position: [-0.3, 0, 0],
+        });
+        app.world.insert(ball);
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 10; k++) app.step(DT);
+        // Dois quadros de quatro passos: a esfera termina o primeiro em x = −0,1 e o segundo em +0,1 (a 10 cm da partícula
+        // nos dois), e passa por x = 0 no segundo passo do segundo quadro.
+        for (const x of [-0.1, 0.1]) {
+            ball.moveTo([x, 0, 0]);
+            app.step(4 * DT);
+        }
+        const body = (await app.resources.read(sys, 'body')) as { pos: number[]; vel: number[] };
+        const life = (await app.resources.read(sys, 'life')) as { flags: number[] };
+        const i = life.flags.findIndex((f) => (f & PARTICLE_LIFE_FLAG.alive) !== 0);
+        const moved =
+            i < 0 ? 0 : Math.hypot(body.pos[4 * i]!, body.pos[4 * i + 1]!, body.pos[4 * i + 2]!);
+        log(
+            `passagem: a esfera que passa entre dois fins de quadro empurrou a partícula ${(moved * 100).toFixed(2)} cm (a pose de cada passo, C18)`,
+        );
+        check(i >= 0, 'passagem: a partícula não nasceu');
+        check(moved > 0.01, `passagem: a esfera passou sem tocar a partícula (${moved} m)`);
         app.dispose();
     },
     async quique() {

@@ -1,4 +1,5 @@
 import { FieldType } from '../../../scene/descriptors/FieldType';
+import { sharedConstant } from '../../../scene/shaders/SharedConstant';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { hashTableSize } from '../../gpu/compute/schemas';
 
@@ -10,6 +11,12 @@ export const COLLISION_INDEX_HEADER = 16;
 
 /** Palavras de uma forma na tabela (`COLLISION_SHAPE_WORDS`). */
 export const COLLISION_SHAPE_WORDS = 32;
+
+/**
+ * As palavras por forma no mapa dos pools de tipo (`CollisionScene`): o dono, a superfície física, a camada, a máscara
+ * e a entidade (C17).
+ */
+export const COLLISION_META_WORDS = sharedConstant('COLLISION_META_WORDS', 5, 'u32');
 
 /** Como quem colide percorre as formas (`COLLISION_MODE_*`). */
 export const COLLISION_MODE = Object.freeze({
@@ -67,7 +74,8 @@ export const CollisionShapeSchema = new StructSchema('CollisionShape', {
     surface: FieldType.u32,
     /** O centro da forma: no corpo dono, ou no bloco (a forma parada). */
     center: FieldType.vec3f,
-    _pad0: FieldType.u32,
+    /** A entidade (raiz) do colisor de que a forma vem (`NONE`: nenhuma; C17): quem a consulta acertou. */
+    entity: FieldType.u32,
     /** A rotação da forma no corpo dono (quatérnio). */
     rotation: FieldType.vec4f,
     /** As medidas da forma (`collision_shapes.wgsl`); no plano, a normal e o deslocamento. */
@@ -167,7 +175,8 @@ export const CollisionExtraShapeSchema = new StructSchema('CollisionExtraShape',
     /** A camada e a máscara do colisor de que a forma vem (spec 046, R16). */
     layer: FieldType.u32,
     mask: FieldType.u32,
-    _pad0: FieldType.u32,
+    /** A entidade (raiz) do colisor de que a forma vem (C17). */
+    entity: FieldType.u32,
     _pad1: FieldType.u32,
 });
 

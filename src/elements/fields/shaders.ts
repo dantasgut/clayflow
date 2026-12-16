@@ -16,6 +16,7 @@ import fieldAtlasSource from '../gpu/wgsl/fields/field_atlas.wgsl?raw';
 import fieldGatherSource from '../gpu/wgsl/fields/field_gather.wgsl?raw';
 import fieldSortSource from '../gpu/wgsl/fields/field_sort.wgsl?raw';
 import fieldKernelsSource from '../gpu/wgsl/fields/field_kernels.wgsl?raw';
+import fieldLiquidsSource from '../gpu/wgsl/fields/field_liquids.wgsl?raw';
 import fieldMarkSource from '../gpu/wgsl/fields/field_mark.wgsl?raw';
 import fieldLinksSource from '../gpu/wgsl/fields/field_links.wgsl?raw';
 import fieldRayOccupiedSource from '../gpu/wgsl/fields/field_ray_occupied.wgsl?raw';
@@ -51,6 +52,7 @@ import { lightsResource, timeResource } from '../scene/resources';
 import { closure } from '../material/pbr/shaders';
 import {
     FIELD_FILM_DRIPS,
+    FIELD_FILM_LIQUIDS,
     FIELD_FILM_SURFACES,
     FIELD_FILM_WORDS,
     FieldGatherSchema,
@@ -335,6 +337,13 @@ export const fieldSort = wgslModule({
     ],
 });
 
+/** Os líquidos do campo (C20): o líquido corrente de cada passe, o de cada corpo e o da palavra da célula da película. */
+const fieldLiquids = wgslModule({
+    name: 'field_liquids',
+    source: fieldLiquidsSource,
+    requires: [R.params, FIELD_FILM_LIQUIDS.module],
+});
+
 /** Núcleos anisotrópicos das partículas. */
 export const fieldKernels = wgslModule({
     name: 'field_kernels',
@@ -342,6 +351,7 @@ export const fieldKernels = wgslModule({
     requires: [
         WORKGROUP_SIZE.module,
         R.params,
+        fieldLiquids,
         spatialHash,
         R.grid,
         R.cellStart,
@@ -458,6 +468,7 @@ const fieldFilm = wgslModule({
         random,
         FIELD_FILM_WORDS.module,
         FIELD_FILM_SURFACES.module,
+        fieldLiquids,
     ],
 });
 
@@ -546,6 +557,7 @@ export const fieldAbsorbPrepare = wgslModule({
         R.drips,
         fieldDrops,
         R.params,
+        fieldLiquids,
         fieldFilm,
         fieldFilmPrevious,
     ],

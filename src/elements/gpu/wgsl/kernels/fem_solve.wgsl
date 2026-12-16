@@ -5,7 +5,8 @@
 // qⱼ as linhas de D_m⁻¹ guardadas no elemento; ∂C/∂pⱼ₊₁ = (∂C/∂F)·qⱼ e o do nó 0 é menos a soma dos outros.
 // Os tetraedros de um corpo vêm ordenados por cor (os da mesma cor não compartilham nó) e cada corpo é resolvido por um
 // grupo de trabalho (um grupo por registro `FEMBody`): as invocações dividem os elementos da cor corrente e uma barreira
-// separa as cores (Gauss-Seidel por cor) — um despacho por substep, uma passada por substep (λ parte de zero).
+// separa as cores (Gauss-Seidel por cor) — um despacho por substep, com as passadas que o corpo pede (C28: uma no corpo mole; no rígido para o tamanho dos elementos, até a onda elástica
+// atravessar no máximo um quarto de elemento por passada, com os multiplicadores acumulados entre elas).
 // Requer: WORKGROUP_SIZE, fem_params, nodes, live, fem_elements, fem_bodies, pool_live, step_clock, body_sleeping,
 // mpm_material, fem (o gradiente de deformação e a energia do elemento).
 
@@ -14,15 +15,18 @@ const FEM_BODY_THREADS: u32 = 256u;
 /** Teto das cores de um corpo (`FEM_MAX_COLORS` da CPU) e das rodadas de elementos por invocação (orçamento dos laços). */
 const FEM_COLOR_LIMIT: u32 = 63u;
 const FEM_ELEMENT_ROUNDS: u32 = 4096u;
+/** Teto das passadas do solve por subpasso (C28; o orçamento do laço): o corpo que pede mais fica mais mole. */
+const FEM_PASS_LIMIT: u32 = 32u;
 
 var<workgroup> fem_body_first: u32;
 var<workgroup> fem_body_elements: u32;
 var<workgroup> fem_body_colors: u32;
+var<workgroup> fem_body_passes: u32;
 /** Início de cada cor nos elementos do corpo (ordenados por cor na criação); a última, o fim. */
 var<workgroup> fem_color_start: array<u32, 64>;
 
 /** Resolve as duas restrições do elemento `e` (vivo, entre nós vivos). */
-fn fem_solve_element(e: u32, dt2: f32) {
+fn fem_solve_element(e: u32, dt2: f32, first_pass: bool, coupled: bool) {
     let el = fem_elements[e];
     if (!pool_live(fem_element_live[e >> 5u], e)) { return; }
     let volume = el.q0.w;
@@ -46,40 +50,95 @@ fn fem_solve_element(e: u32, dt2: f32) {
     let q1 = el.q1.xyz;
     let q2 = el.q2.xyz;
 
-    // A desviadora: C = ‖F‖_F; ∂C/∂F = F/‖F‖.
-    {
+    if (coupled) {
+        // As duas restrições juntas (C28; Macklin e Müller 2021, a solução acoplada): a desviadora C_D = ‖F‖_F (∂C/∂F =
+        // F/‖F‖) e a hidrostática C_H = det(F) − (1 + μ/λ) (∂det/∂F = a matriz dos cofatores, que vale também com o elemento
+        // invertido), no mesmo ponto. O passo de λ sai do sistema 2 × 2 [w_DD + α_D, w_DH; w_DH, w_HH + α_H] Δλ = −C, com
+        // w_XY = Σ wⱼ ∇C_X·∇C_Y: com as complacências pequenas perto da massa generalizada (E/(ρ h²) alto), projetar uma
+        // depois da outra passava do ponto, e o corpo rígido crescia na entrada antes de assentar.
         let f = fem_deformation(p0, p1, p2, p3, q0, q1, q2);
         let r = sqrt(dot(f[0], f[0]) + dot(f[1], f[1]) + dot(f[2], f[2]));
-        if (r > 1.0e-9) {
-            let g1 = (f * q0) / r;
-            let g2 = (f * q1) / r;
-            let g3 = (f * q2) / r;
+        let cof = mat3x3f(cross(f[1], f[2]), cross(f[2], f[0]), cross(f[0], f[1]));
+        let j = dot(f[0], cof[0]);
+        let fd = f * (1.0 / max(r, 1.0e-9));
+        let d1 = fd * q0;
+        let d2 = fd * q1;
+        let d3 = fd * q2;
+        let d0 = -(d1 + d2 + d3);
+        let h1 = cof * q0;
+        let h2 = cof * q1;
+        let h3 = cof * q2;
+        let h0 = -(h1 + h2 + h3);
+        let alpha_d = 1.0 / (mu * volume * dt2);
+        let alpha_h = 1.0 / (lambda * volume * dt2);
+        let dd = w0 * dot(d0, d0) + w1 * dot(d1, d1) + w2 * dot(d2, d2) + w3 * dot(d3, d3);
+        let hh = w0 * dot(h0, h0) + w1 * dot(h1, h1) + w2 * dot(h2, h2) + w3 * dot(h3, h3);
+        let dh = w0 * dot(d0, h0) + w1 * dot(d1, h1) + w2 * dot(d2, h2) + w3 * dot(d3, h3);
+        // Sem a desviadora (F nula), só a hidrostática.
+        let c_d = select(0.0, r, r > 1.0e-9);
+        let a = dd + alpha_d;
+        let b = select(0.0, dh, r > 1.0e-9);
+        let d = hh + alpha_h;
+        let det = a * d - b * b;
+        if (abs(det) > 1.0e-30) {
+            // Os multiplicadores acumulados nas passadas anteriores deste subpasso (a primeira parte de zero): o lado
+            // direito é −(C + α λ).
+            let l_d = select(el.lambda_d, 0.0, first_pass);
+            let l_h = select(el.lambda_h, 0.0, first_pass);
+            let r_d = c_d + alpha_d * l_d;
+            let r_h = j - 1.0 - mu / lambda + alpha_h * l_h;
+            let dl_d = (-r_d * d + r_h * b) / det;
+            let dl_h = (-r_h * a + r_d * b) / det;
+            fem_elements[e].lambda_d = l_d + dl_d;
+            fem_elements[e].lambda_h = l_h + dl_h;
+            p0 += w0 * (dl_d * d0 + dl_h * h0);
+            p1 += w1 * (dl_d * d1 + dl_h * h1);
+            p2 += w2 * (dl_d * d2 + dl_h * h2);
+            p3 += w3 * (dl_d * d3 + dl_h * h3);
+        }
+    } else {
+        // O corpo mole (uma passada por subpasso): as duas restrições uma depois da outra. (Resolvidas juntas, o cubo mole
+        // ficava mais firme no impacto, e os nós de um cubo FEM atravessavam a face do outro, de onde o contato não os traz
+        // de volta: `softSurface`, `cubos`.)
+        // A desviadora: C = ‖F‖_F; ∂C/∂F = F/‖F‖.
+        {
+            let f = fem_deformation(p0, p1, p2, p3, q0, q1, q2);
+            let r = sqrt(dot(f[0], f[0]) + dot(f[1], f[1]) + dot(f[2], f[2]));
+            if (r > 1.0e-9) {
+                let g1 = (f * q0) / r;
+                let g2 = (f * q1) / r;
+                let g3 = (f * q2) / r;
+                let g0 = -(g1 + g2 + g3);
+                let w = w0 * dot(g0, g0) + w1 * dot(g1, g1) + w2 * dot(g2, g2) + w3 * dot(g3, g3);
+                let alpha = 1.0 / (mu * volume * dt2);
+                let l = select(el.lambda_d, 0.0, first_pass);
+                let dl = (-r - alpha * l) / max(w + alpha, 1.0e-20);
+                fem_elements[e].lambda_d = l + dl;
+                p0 += w0 * dl * g0;
+                p1 += w1 * dl * g1;
+                p2 += w2 * dl * g2;
+                p3 += w3 * dl * g3;
+            }
+        }
+        // A hidrostática: C = det(F) − (1 + μ/λ); ∂det/∂F = a matriz dos cofatores (vale também com o elemento invertido).
+        {
+            let f = fem_deformation(p0, p1, p2, p3, q0, q1, q2);
+            let c = mat3x3f(cross(f[1], f[2]), cross(f[2], f[0]), cross(f[0], f[1]));
+            let j = dot(f[0], c[0]);
+            let g1 = c * q0;
+            let g2 = c * q1;
+            let g3 = c * q2;
             let g0 = -(g1 + g2 + g3);
             let w = w0 * dot(g0, g0) + w1 * dot(g1, g1) + w2 * dot(g2, g2) + w3 * dot(g3, g3);
-            let alpha = 1.0 / (mu * volume * dt2);
-            let dl = -r / max(w + alpha, 1.0e-20);
+            let alpha = 1.0 / (lambda * volume * dt2);
+            let l = select(el.lambda_h, 0.0, first_pass);
+            let dl = (-(j - 1.0 - mu / lambda) - alpha * l) / max(w + alpha, 1.0e-20);
+            fem_elements[e].lambda_h = l + dl;
             p0 += w0 * dl * g0;
             p1 += w1 * dl * g1;
             p2 += w2 * dl * g2;
             p3 += w3 * dl * g3;
         }
-    }
-    // A hidrostática: C = det(F) − (1 + μ/λ); ∂det/∂F = a matriz dos cofatores (vale também com o elemento invertido).
-    {
-        let f = fem_deformation(p0, p1, p2, p3, q0, q1, q2);
-        let c = mat3x3f(cross(f[1], f[2]), cross(f[2], f[0]), cross(f[0], f[1]));
-        let j = dot(f[0], c[0]);
-        let g1 = c * q0;
-        let g2 = c * q1;
-        let g3 = c * q2;
-        let g0 = -(g1 + g2 + g3);
-        let w = w0 * dot(g0, g0) + w1 * dot(g1, g1) + w2 * dot(g2, g2) + w3 * dot(g3, g3);
-        let alpha = 1.0 / (lambda * volume * dt2);
-        let dl = -(j - 1.0 - mu / lambda) / max(w + alpha, 1.0e-20);
-        p0 += w0 * dl * g0;
-        p1 += w1 * dl * g1;
-        p2 += w2 * dl * g2;
-        p3 += w3 * dl * g3;
     }
     nodes[el.i0].pred = vec4f(p0, nodes[el.i0].pred.w);
     nodes[el.i1].pred = vec4f(p1, nodes[el.i1].pred.w);
@@ -144,10 +203,16 @@ fn fem_solve_main(
         fem_body_first = b.first_element;
         fem_body_elements = select(0u, b.element_count, solving);
         fem_body_colors = select(0u, min(b.colors, FEM_COLOR_LIMIT), solving);
+        // As passadas do corpo rígido para o tamanho dos elementos dele (C28): a onda elástica atravessa no máximo um
+        // quarto de elemento por passada (`stable_dt`; 0, uma passada).
+        fem_body_passes = select(
+            1u, clamp(u32(ceil(dt / max(b.stable_dt, 1.0e-9) - 1.0e-4)), 1u, FEM_PASS_LIMIT), b.stable_dt > 0.0,
+        );
     }
     // Uniformes no grupo (as barreiras do laço pedem o mesmo caminho em todas as invocações).
     let elements = workgroupUniformLoad(&fem_body_elements);
     let colors = workgroupUniformLoad(&fem_body_colors);
+    let passes = workgroupUniformLoad(&fem_body_passes);
     let first = workgroupUniformLoad(&fem_body_first);
     // Os trechos das cores: onde a cor muda nos elementos ordenados.
     if (lid == 0u) { fem_color_start[colors] = elements; }
@@ -159,18 +224,21 @@ fn fem_solve_main(
         if (color_begins(k, c, prev, FEM_COLOR_LIMIT)) { fem_color_start[c] = k; }
     }
     workgroupBarrier();
-    for (var color = 0u; color < FEM_COLOR_LIMIT; color++) {
-        if (color >= colors) { break; }
-        let begin = fem_color_start[color];
-        let end = fem_color_start[color + 1u];
-        for (var t = 0u; t < FEM_ELEMENT_ROUNDS; t++) {
-            let k = begin + lid + t * FEM_BODY_THREADS;
-            if (k >= end) { break; }
-            fem_solve_element(first + k, dt2);
+    for (var round = 0u; round < FEM_PASS_LIMIT; round++) {
+        if (round >= passes) { break; }
+        for (var color = 0u; color < FEM_COLOR_LIMIT; color++) {
+            if (color >= colors) { break; }
+            let begin = fem_color_start[color];
+            let end = fem_color_start[color + 1u];
+            for (var t = 0u; t < FEM_ELEMENT_ROUNDS; t++) {
+                let k = begin + lid + t * FEM_BODY_THREADS;
+                if (k >= end) { break; }
+                fem_solve_element(first + k, dt2, round == 0u, passes > 1u);
+            }
+            // A cor seguinte vê as posições desta (Gauss-Seidel por cor).
+            storageBarrier();
+            workgroupBarrier();
         }
-        // A cor seguinte vê as posições desta (Gauss-Seidel por cor).
-        storageBarrier();
-        workgroupBarrier();
     }
 }
 

@@ -48,6 +48,7 @@ import {
 } from '../schemas/broadphase';
 import { Transform } from '../../scene/Transform';
 import { RigidBody } from '../bodies/RigidBody';
+import { MechanicalMaterial } from '../material/MechanicalMaterial';
 import { LCPSchema } from '../bodies/schemas/LCPSchema';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../collision/CollisionScene';
 import {
@@ -417,6 +418,8 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     override readonly pipelines: readonly PipelineDescriptor[];
     protected readonly initialState = 'running' as const;
     protected readonly transitions: FlowTransitions<LcpState, TransitionContext<LCPSlots>>;
+    /** Os materiais mecânicos (C22): a edição de um chega aos corpos rígidos feitos dele. */
+    override readonly listens = [MechanicalMaterial.schema];
 
     private readonly core: EngineCore;
     private readonly resources: ResourceDirectory;
@@ -658,6 +661,15 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
                     },
                 },
                 slotLost: 'ignore',
+                // O material chega como pool (`poolWritten`); a entrada dele na cena não muda nada aqui.
+                resourceReady: 'ignore',
+                // Um material mudou (C22): o que ele dá aos corpos rígidos é regravado no registro deles.
+                poolWritten: {
+                    run: (e, c) => {
+                        if (e.type === 'poolWritten' && e.schema === MechanicalMaterial.schema)
+                            this.refreshMaterials(c);
+                    },
+                },
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
                 framePrepare: {
@@ -1459,6 +1471,42 @@ export class LCPFlow extends Flow<LCPSlots, LcpState> {
     }
 
     /** Libera os kernels da grade hash (os buffers são do `LCPWork` e saem da cena com ele). */
+    /**
+     * Regrava, no registro de cada corpo rígido feito de um material, os campos que vêm dele (C22): o inverso da massa
+     * (`pos.w`), a inércia inversa, o quique, o atrito, o amortecimento e, em `_rb_pad`, a resistência ao rolamento, o
+     * atrito estático e as regras de combinação. A pose, a velocidade e o temporizador do sono (a GPU os avança) ficam.
+     * Só quando um material muda — não a cada quadro.
+     */
+    private refreshMaterials(c: Ctx): void {
+        const schema = LCPSchema;
+        const at = (field: string): number => schema.offsetOf(field);
+        const ranges: readonly (readonly [number, number])[] = [
+            [at('pos') + 12, 4],
+            [at('I_inv'), 16],
+            [at('mat_props'), 16],
+            [at('_rb_pad') + 4, 12],
+        ];
+        // Os corpos do pool do solver (um slot por corpo).
+        const pool = c.bound.slots.bodies;
+        for (let slot = 0; slot < pool.count; slot++) {
+            const id = pool.entityAt(slot);
+            if (id === undefined) continue;
+            for (const r of this.world.resourcesOf(id)) {
+                if (!(r instanceof RigidBody)) continue;
+                const record = r.materialRecord();
+                if (record === undefined) continue;
+                const bytes = new Uint8Array(schema.pack(schema.applyDefaults(record)));
+                for (const [offset, size] of ranges)
+                    this.resources.writeNow(
+                        r,
+                        'body',
+                        bytes.subarray(offset, offset + size),
+                        offset,
+                    );
+            }
+        }
+    }
+
     override dispose(): void {
         this.stopListening();
         this.index.destroy();

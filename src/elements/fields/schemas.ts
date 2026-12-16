@@ -84,11 +84,18 @@ export const FIELD_FILM_SURFACES = sharedConstant(
 );
 
 /**
+ * Líquidos de um campo (C20): cada corpo de líquido com tensão própria, e o do domínio para os outros — a gota que
+ * molha, a película e o pingo de cada um. Com mais, os de depois ficam com o último.
+ */
+export const FIELD_FILM_LIQUIDS = sharedConstant('FIELD_FILM_LIQUIDS', 8, 'u32');
+
+/**
  * Parâmetros do campo dos fluidos (uniform, spec 033, R11): `sizes` = (partículas, capacidade de blocos, máscara da
  * tabela, iterações da eikonal); `grid` = (espaçamento, voxel, raio do núcleo, faixa útil); `tuning` = (suavização, razão máxima, raio dos
  * núcleos esparsos em fração, nível da superfície); `limits` = (vizinhos do núcleo anisotrópico, sondagens da tabela,
- * a primeira palavra dos blocos, a do atlas dos voxels — T060f); `contact` = (raio lateral e normal da gota pousada num sólido em frações do raio esparso, 0, 0; x = 0 sem
- * calota).
+ * a primeira palavra dos blocos, a do atlas dos voxels — T060f); `liquids` = por líquido (C20), (raio lateral e normal da
+ * gota pousada num sólido em frações do raio esparso — x = 0 sem calota —, tensão superficial sobre a densidade, viscosidade
+ * cinemática).
  */
 export const FluidFieldSchema = new StructSchema(
     'FluidFieldParams',
@@ -116,22 +123,23 @@ export const FluidFieldSchema = new StructSchema(
          */
         lightSlots: FieldType.vec4u,
         /**
-         * A gota que molha (spec 034): a partícula isolada encostada num sólido vira uma calota achatada contra ele,
-         * com o volume do núcleo esparso e a forma do ângulo de contato de `ParticlePhysics` (`fieldContactShape`) —
-         * x, y. z: o tempo simulado que o quadro avançou (s; 0 parado): o escoamento e a evaporação da película.
+         * Os líquidos do campo (C20; `FIELD_FILM_LIQUIDS`): por líquido, a gota que molha (spec 034: a partícula isolada
+         * encostada num sólido vira uma calota achatada contra ele, com o volume do núcleo esparso e a forma do ângulo de
+         * contato dele, `fieldContactShape` — x, y; x = 0 sem calota), a tensão superficial sobre a densidade (z, m³/s²:
+         * a pressão de Laplace da película) e a viscosidade cinemática (w, m²/s: o escoamento dela).
          */
-        contact: FieldType.vec4f,
+        liquids: fieldArray(FieldType.vec4f, FIELD_FILM_LIQUIDS.value),
         /**
          * A película de água nos sólidos (spec 034, `field_film.wgsl`): x a primeira palavra dela no buffer das
          * consultas, y a máscara da tabela (células − 1).
          */
         film: FieldType.vec4u,
-        /** O escoamento da película: a gravidade (xyz, m/s²) e a viscosidade cinemática da água (w, m²/s). */
+        /** O escoamento da película: a gravidade (xyz, m/s²); w, 0 (a viscosidade é por líquido, `liquids`). */
         filmFlow: FieldType.vec4f,
         /**
          * A forma da película (spec 034, T066d): o lado da célula (x, m — a resolução do rastro, `FIELD_FILM_SUBDIV`
-         * células por voxel do campo), a tensão superficial sobre a densidade (y, m³/s²: a pressão de Laplace), o volume
-         * de uma partícula (z, m³: o pingo) e o raio de colisão dela (w, m: o contato que deixa o rastro).
+         * células por voxel do campo), os líquidos da tabela (y; a tensão é por líquido, `liquids`), o volume de uma
+         * partícula (z, m³: o pingo) e o raio de colisão dela (w, m: o contato que deixa o rastro).
          */
         filmShape: FieldType.vec4f,
         /**
@@ -141,15 +149,20 @@ export const FluidFieldSchema = new StructSchema(
         filmBoundsMin: FieldType.vec4f,
         filmBoundsMax: FieldType.vec4f,
         /**
-         * Por superfície da película (`FIELD_FILM_SURFACES`, três linhas cada; `filmSurfaceTerms`): (a força da borda
+         * Por líquido e superfície da película (`FIELD_FILM_LIQUIDS` × `FIELD_FILM_SURFACES`, três linhas cada, na ordem do
+         * líquido; `filmSurfaceTerms`): (a força da borda
          * sobre a densidade em m³/s², o inverso da rugosidade, o coeficiente de Washburn em m²/s, a capacidade dos poros
          * em m), (a evaporação da água livre em m/s, o cosseno do ângulo de contato, a base da gota, a espessura da
          * ruptura) e (a desigualdade da força da borda, a fração dela no caminho já molhado, 0, 0).
          */
-        filmSurfaces: fieldArray(FieldType.vec4f, 3 * FIELD_FILM_SURFACES.value),
+        filmSurfaces: fieldArray(
+            FieldType.vec4f,
+            3 * FIELD_FILM_SURFACES.value * FIELD_FILM_LIQUIDS.value,
+        ),
         /**
          * Por corpo (a palavra dos blocos é o índice + 1, spec 034 T065d): (índice + 1 da função `material` na
-         * composição dos acertos dos raios — `RayScene.materialFunctions` —, 0 sem; slot dos parâmetros dela; 0; 0).
+         * composição dos acertos dos raios — `RayScene.materialFunctions` —, 0 sem; slot dos parâmetros dela; o líquido
+         * dele em `liquids` (C20); 1 se ele é o primeiro corpo desse líquido — o que recebe os pingos da película dele).
          */
         bodies: fieldArray(FieldType.vec4u, FIELD_MAX_BODIES),
         /**

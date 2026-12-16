@@ -6,6 +6,7 @@ import type { GPUDescriptor, SlotRef } from '../../../scene/descriptors/GPUDescr
 import type { PipelineDescriptor } from '../../../scene/descriptors/PipelineDescriptor';
 import { StructSchema } from '../../../scene/descriptors/StructSchema';
 import { Transform } from '../../scene/Transform';
+import { NONE } from '../../../scene/shaders/engineConstants';
 
 type Vec3 = readonly [number, number, number];
 
@@ -21,6 +22,18 @@ export interface CharacterControllerOptions {
     readonly slopeLimit?: number;
     /** Quanto da gravidade da cena o personagem sente (0: flutua). Padrão 1. */
     readonly gravityScale?: number;
+    /**
+     * A massa do personagem (kg; C16): o impulso com que ele empurra os corpos e o peso que deixa no corpo em que pisa.
+     * Padrão 80; 0 não empurra.
+     */
+    readonly mass?: number;
+    /** O degrau mais alto que ele sobe andando (m; C16). Padrão 0,3; 0 não sobe. */
+    readonly stepHeight?: number;
+    /**
+     * A maior força com que ele empurra um corpo (N; C16): a que os pés aguentam no chão. Padrão: o atrito dos pés,
+     * 0,6 × o peso (a massa × 9,81).
+     */
+    readonly pushForce?: number;
 }
 
 /** O que a aplicação manda (layout de `CharacterController.inputSchema`). */
@@ -29,8 +42,12 @@ export interface CharacterControllerData {
     walk: number[];
     /** O raio, a meia altura, o cosseno da maior inclinação e a escala da gravidade. */
     shape: number[];
+    /** A massa, a altura do degrau e a força do empurrão. */
+    body: number[];
     /** O `Transform` da entidade, que recebe a posição. */
     transform: SlotRef;
+    /** A entidade da cápsula do personagem no conjunto de colliders (NONE sem). */
+    capsule: number;
     /** O estado inicial: a posição (`xyz`). */
     pos: number[];
     /** O estado inicial: a velocidade (`xyz`) e, em `w`, se está no chão. */
@@ -48,8 +65,9 @@ export interface CharacterControllerState {
 /**
  * Controlador de personagem (P9): uma cápsula em pé que a aplicação dirige pela velocidade (`move`, `jump`) e que o
  * `SpatialQueryFlow` move na GPU a cada quadro de física — anda, cai com a gravidade da cena, para no chão, escorrega
- * nas paredes e nas rampas íngremes demais (`slopeLimit`) —, contra os mesmos colliders das consultas. Não é um corpo
- * rígido: nada o empurra, e ele não empurra os corpos. A posição vai para o `Transform` da entidade (criado aqui), e o
+ * nas paredes e nas rampas íngremes demais (`slopeLimit`) e sobe os degraus até `stepHeight` —, contra os mesmos
+ * colliders das consultas. Não é um corpo rígido: nada o empurra; ele empurra os corpos com a massa dele (`mass`), pesa
+ * no corpo em que pisa e é levado pelo chão que se move (C16). A posição vai para o `Transform` da entidade (criado aqui), e o
  * estado (a posição, a velocidade, se está no chão) se lê com `await app.resources.read(controller, 'state')`.
  */
 export class CharacterController extends Entity<CharacterControllerData> implements Resource {
@@ -58,8 +76,10 @@ export class CharacterController extends Entity<CharacterControllerData> impleme
         // `move` é palavra reservada do WGSL.
         walk: FieldType.vec4f,
         shape: FieldType.vec4f,
+        body: FieldType.vec4f,
         transform: FieldType.u32,
-        _pad0: FieldType.u32,
+        // A entidade da cápsula do próprio personagem no conjunto de colliders (C16), que ele não vê; NONE sem.
+        capsule: FieldType.u32,
         _pad1: FieldType.u32,
         _pad2: FieldType.u32,
     });
@@ -91,6 +111,12 @@ export class CharacterController extends Entity<CharacterControllerData> impleme
             throw new RangeError(`CharacterController: halfHeight ${halfHeight} < 0.`);
         if (!(slope > 0 && slope < 90))
             throw new RangeError(`CharacterController: slopeLimit ${slope} fora de (0, 90) graus.`);
+        const mass = options.mass ?? 80;
+        const step = options.stepHeight ?? 0.3;
+        if (!(mass >= 0)) throw new RangeError(`CharacterController: mass ${mass} < 0.`);
+        if (!(step >= 0)) throw new RangeError(`CharacterController: stepHeight ${step} < 0.`);
+        const push = options.pushForce ?? 0.6 * mass * 9.81;
+        if (!(push >= 0)) throw new RangeError(`CharacterController: pushForce ${push} < 0.`);
         const transform = new Transform({ position: [...options.position, 1] });
         this.transform = transform;
         this.add(transform);
@@ -102,7 +128,9 @@ export class CharacterController extends Entity<CharacterControllerData> impleme
                 Math.cos((slope * Math.PI) / 180),
                 options.gravityScale ?? 1,
             ],
+            body: [mass, step, push, 0],
             transform: { body: transform, index: 0 },
+            capsule: NONE.value,
             pos: [...options.position, 1],
             vel: [0, 0, 0, 0],
         };

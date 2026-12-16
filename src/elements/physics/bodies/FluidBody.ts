@@ -8,6 +8,7 @@ import { MPM_REST_DEFORMATION } from './schemas/MPMSoftSchema';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { SOFT_ENERGY_ALGORITHM } from '../energy/schemas';
 import { fluidWorkDescriptors } from './schemas/fluidWork';
+import { BODY_FLAG } from './schemas/BodyRecordSchema';
 import { NONE } from '../../../scene/shaders/engineConstants';
 import {
     PARTICLE_LIFE_FLAG,
@@ -69,6 +70,12 @@ export interface FluidBodyDomainOptions {
      * e o resto do fluido as sente). `kinematic` é erro: o que se move à mão dentro do fluido é outro corpo.
      */
     readonly motion?: BodyMotion;
+    /**
+     * O corpo pode dormir (padrão: sim; spec 045, T047, C29): parado meio segundo, o solver deixa de avançá-lo, e o
+     * contato, a força e a edição o acordam. `false` o mantém sempre acordado (a trajetória que não pode depender de
+     * quando ele dorme: o sono se decide por quadro).
+     */
+    readonly sleeps?: boolean;
 
     /** O material mecânico do fluido (spec 045). Sem ele, o material padrão da cena. */
     readonly material?: MechanicalMaterial;
@@ -176,10 +183,12 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
             requireLength('FluidBody', 'velocity', options.velocity, count, 3);
         // pos.w / vel.w são do algoritmo (densidade, pressão, lambda): zero para o solver inicializar.
         // A reserva (spec 047, T027): estacionada, parada.
-        const pos = new Float32Array(4 * capacity);
+        // Em 64 bits, como `vec4Of` (spec 044): o empacotamento divide a posição em bloco e parte local; em f32 antes
+        // disso, a posição a 10⁶ m perdia ~6 cm (o caso `longe` do smoke `bodyTypes`).
+        const pos = new Float64Array(4 * capacity);
         pos.set(vec4Of(options.position, count));
         for (let i = count; i < capacity; i++) pos[4 * i + 1] = RESERVE_Y;
-        const vel = new Float32Array(4 * capacity);
+        const vel = new Float64Array(4 * capacity);
         vel.set(vec4Of(options.velocity, count));
         const body: ParticleFields = { pos, vel };
         if (options.algorithm === 'MPM') {
@@ -190,7 +199,12 @@ export class FluidBody extends ParticleBody<FluidBodyData> {
         const life = particleLifeData(capacity);
         (life.flags as Uint32Array).fill(PARTICLE_LIFE_FLAG.retired, count);
         this.data = {
-            ...this.bodyData(body, 0, motionFlags(options.motion)),
+            // O fluido dorme como os outros corpos (C29): parado, o solver não o avança; o contato e a edição o acordam.
+            ...this.bodyData(
+                body,
+                0,
+                motionFlags(options.motion) | (options.sleeps === false ? 0 : BODY_FLAG.sleeps),
+            ),
             ...this.energyData(),
             life,
             ...(this.reserve === 0 ? {} : { ring: this.ringData(count) }),

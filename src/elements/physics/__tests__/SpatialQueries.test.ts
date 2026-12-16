@@ -79,7 +79,15 @@ describe('RayQuery (P9)', () => {
             storage: 'pool',
             upload: 'never',
         });
-        expect([...RayQuery.hitSchema.fields.keys()]).toEqual(['point', 'normal']);
+        // O ponto, a normal, e o que acertou (C17): a entidade e o tipo da forma.
+        expect([...RayQuery.hitSchema.fields.keys()]).toEqual([
+            'point',
+            'normal',
+            'entity',
+            'shape',
+            '_pad0',
+            '_pad1',
+        ]);
     });
 });
 

@@ -45,7 +45,8 @@
 //     função `material` tirada e posta na entidade; sem ela, o corpo segue simulado e não é desenhado), o intervalo de GPU do quadro (do primeiro início ao último fim: a soma dos passes
 //     conta duas vezes o que a GPU sobrepõe) na mediana de cada estado; a diferença é o custo da água. Antes, duas
 //     aplicações em sequência e a soma dos passes: −18,8 ms numa rodada (o ruído de dois quadros de ~90 ms), e o "sem"
-//     eram sprites, que custam mais que a água. Limites por perfil pela medida (`TIMING_LIMITS`) e o da construção.
+//     eram sprites, que custam mais que a água. Limites em razões medidas nos mesmos quadros (`TIMING_LIMITS`, a água sobre a
+//     construção do campo; `BUILD_LIMIT`, a construção sobre o solver): em ms a medida segue o estado da máquina (C25).
 //
 // Para rodar: `npm run smoke -- fluidField [--query case=close]`. Resultado: `FLUIDFIELD SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -663,6 +664,19 @@ const pxPerMeter = (d: number, height: number): number => height / (2 * d * Math
 const SAMPLES = 5;
 const SEEDS = Array.from({ length: SAMPLES }, (_, k) => 23 + k);
 
+/**
+ * As trajetórias do caso `close` (C32): a média de 10. A ondulação na escala das partículas varia de 0,003 a 0,013 p
+ * entre trajetórias (0,1 a 0,4 px na resolução normal: abaixo do pixel), e a mediana de 5 contra 0,008 p — o centro da
+ * distribuição, 0,0077 em 10 — trocava de lado com mudanças de último bit no solver (bissectado em 2026-12-15: a
+ * viscosidade do PBF reescrita com a mesma conta, 9f10e4fe, levou de 0,0063 a 0,0081). Com 10, a média tem erro de
+ * ~0,001 p; o limite de 0,010 p passa o estado de hoje e pega a volta do favo de mel (0,011 p na imagem, 034 T066e).
+ */
+const CLOSE_SAMPLES = 10;
+const CLOSE_SEEDS = Array.from({ length: CLOSE_SAMPLES }, (_, k) => 23 + k);
+
+/** A média de valores. */
+const meanOf = (v: readonly number[]): number => v.reduce((a, b) => a + b, 0) / v.length;
+
 /** A mediana de valores. */
 const medianOf = (v: readonly number[]): number =>
     [...v].sort((a, b) => a - b)[v.length >> 1] ?? NaN;
@@ -712,19 +726,19 @@ async function caseClose(): Promise<void> {
         [2560, 1440, ', resolução dobrada'],
     ] as const) {
         const runs = [];
-        for (const seed of SEEDS) runs.push(await closeSilhouette(width, height, seed));
+        for (const seed of CLOSE_SEEDS) runs.push(await closeSilhouette(width, height, seed));
         const p = runs[0]!.p;
         const rows = Math.min(...runs.map((r) => r.rows));
         const ripples = runs.map((r) => r.ripple / p);
-        const median = medianOf(ripples);
+        const mean = meanOf(ripples);
         log(
-            `close${name}: p = ${p.toFixed(1)} px, silhueta em ${rows} colunas (a menor), ondulação na escala das partículas em ${SAMPLES} trajetórias ${ripples.map((r) => r.toFixed(4)).join(', ')} p — mediana ${median.toFixed(4)} p`,
+            `close${name}: p = ${p.toFixed(1)} px, silhueta em ${rows} colunas (a menor), ondulação na escala das partículas em ${CLOSE_SAMPLES} trajetórias ${ripples.map((r) => r.toFixed(4)).join(', ')} p — média ${mean.toFixed(4)} p (${(mean * p).toFixed(2)} px)`,
         );
         check(
             p >= 20 && rows > 0.9 * width * 0.7,
             `close${name}: p ${p.toFixed(1)} ≥ 20 px e silhueta contínua (${rows} colunas)`,
         );
-        check(median <= 0.008, `close${name}: ondulação mediana ${median.toFixed(4)} p ≤ 0,008 p`);
+        check(mean <= 0.01, `close${name}: ondulação média ${mean.toFixed(4)} p ≤ 0,010 p`);
     }
 }
 
@@ -988,13 +1002,18 @@ async function caseContact(): Promise<void> {
 }
 
 /**
- * Custo da água pelo campo por perfil (ms a 1280 × 720, 64 000 partículas: a diferença do intervalo de GPU do quadro com
- * e sem ela) e o da construção do campo (`FluidFieldFlow`, igual nos três): o medido na T068 (2026-11-12, M4 Max — alto
- * 36,2, médio 23,9, baixo 22,3; a construção 6,8) com a folga de ¼ para o ruído entre rodadas. A maior parte não é o campo:
- * a refração pela água (`RefractionFlow`, a composição e o pedido pela malha), as cáusticas e a luz rebatida por ela.
+ * Custo da água pelo campo por perfil (a 1280 × 720, 64 000 partículas: a diferença do intervalo de GPU do quadro com e
+ * sem ela) e o da construção do campo (`FluidFieldFlow`, igual nos três), em razões medidas nos mesmos quadros — a água
+ * sobre a construção do campo, e a construção sobre o solver das partículas (`PBFFlow`). Em ms a medida segue o estado da
+ * máquina: o mesmo commit da T068 (2026-11-12, M4 Max — alto 36,2, médio 23,9, baixo 22,3; a construção 6,8) mede 1,5×
+ * com a máquina quente, e ela esquenta dentro da rodada (2026-12-15, fria: alto 41,8 e a construção 6,80; o baixo, o
+ * último, 50,7 e 10,7). As razões ficam: em 8 rodadas de 2026-12-15, com a construção de 6,8 a 14,6 ms, a água sobre a
+ * construção 5,6 a 7,4 (alto), 4,0 a 5,1 (médio) e 3,7 a 4,7 (baixo), e a construção sobre o solver 1,46 a 1,54. Limites: a
+ * mediana com a folga de ¼. A maior parte da água não é o campo: a refração por ela (`RefractionFlow`, a composição e o
+ * pedido pela malha), as cáusticas e a luz rebatida por ela.
  */
-const TIMING_LIMITS: Readonly<Record<RenderProfile, number>> = { high: 45, medium: 30, low: 28 };
-const BUILD_LIMIT = 8.5;
+const TIMING_LIMITS: Readonly<Record<RenderProfile, number>> = { high: 8, medium: 5.3, low: 4.9 };
+const BUILD_LIMIT = 1.9;
 
 /** Mediana. */
 function median(values: readonly number[]): number {
@@ -1015,6 +1034,7 @@ async function damCost(
     water: number;
     off: number;
     build: number;
+    solver: number;
     stages: [string, number][];
     passes: [string, number][];
     readings: number;
@@ -1119,6 +1139,7 @@ async function damCost(
         water: median(spans.water),
         off: median(spans.off),
         build: median(flows.water.get('FluidFieldFlow') ?? [0]),
+        solver: median(flows.water.get('PBFFlow') ?? [0]),
         stages,
         passes: [...passes].map(([pass, list]): [string, number] => [
             pass.slice(pass.lastIndexOf('/') + 1),
@@ -1136,7 +1157,7 @@ async function caseTiming(): Promise<void> {
         const m = await damCost(profile, cycles, frames);
         const cost = m.water - m.off;
         log(
-            `timing ${profile}: ${m.count} partículas em 1280 × 720, intervalo de GPU do quadro com a água pelo campo ${m.water.toFixed(2)} ms, sem ela ${m.off.toFixed(2)} ms (${m.readings} leituras por estado) → a água custa ${cost.toFixed(2)} ms; a construção do campo ${m.build.toFixed(2)} ms`,
+            `timing ${profile}: ${m.count} partículas em 1280 × 720, intervalo de GPU do quadro com a água pelo campo ${m.water.toFixed(2)} ms, sem ela ${m.off.toFixed(2)} ms (${m.readings} leituras por estado) → a água custa ${cost.toFixed(2)} ms; a construção do campo ${m.build.toFixed(2)} ms; o solver ${m.solver.toFixed(2)} ms`,
         );
         log(
             `timing ${profile}: por Flow, com − sem a água (soma dos passes) ${m.stages.map(([f, d]) => `${f} ${d.toFixed(2)}`).join(', ')}`,
@@ -1149,12 +1170,12 @@ async function caseTiming(): Promise<void> {
             `timing ${profile}: leituras de GPU suficientes (${m.readings} ≥ ${0.75 * cycles * frames})`,
         );
         check(
-            cost <= TIMING_LIMITS[profile],
-            `timing ${profile}: a água pelo campo ${cost.toFixed(2)} ms ≤ ${TIMING_LIMITS[profile]} ms`,
+            cost / m.build <= TIMING_LIMITS[profile],
+            `timing ${profile}: a água pelo campo ${(cost / m.build).toFixed(2)} × a construção do campo ≤ ${TIMING_LIMITS[profile]} ×`,
         );
         check(
-            m.build <= BUILD_LIMIT,
-            `timing ${profile}: a construção do campo ${m.build.toFixed(2)} ms ≤ ${BUILD_LIMIT} ms`,
+            m.build / m.solver <= BUILD_LIMIT,
+            `timing ${profile}: a construção do campo ${(m.build / m.solver).toFixed(2)} × o solver das partículas ≤ ${BUILD_LIMIT} ×`,
         );
     }
 }

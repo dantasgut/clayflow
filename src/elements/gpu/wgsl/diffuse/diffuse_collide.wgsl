@@ -9,6 +9,8 @@ const DIFFUSE_FAR: f32 = 1.0e9;
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn diffuse_collide_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     collider_time = time_step(diffuse_params.step) + time.stepDt;
+    // O corpo dono do colisor na pose do fim deste passo (C18), como os solvers o veem: não a do fim do quadro.
+    collider_back = time_step(time.steps) - collider_time;
     let i = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (i >= diffuse_params.capacity) { return; }
     let slot = diffuse_params.first + i;

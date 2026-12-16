@@ -7,6 +7,9 @@
 //   - character: a cápsula solta no ar pousa no chão (o centro a raio + meia altura), anda na velocidade pedida, para na
 //     parede, sobe a rampa de 30° sem escorregar, não sobe a de 65° (acima do limite de 50°), pula e volta ao chão; o
 //     `Transform` da entidade recebe a posição.
+//   - characterBodies: o personagem sobe o degrau de 20 cm (sem `stepHeight`, para nele), empurra a caixa de 20 kg (a de
+//     uma tonelada, não: o atrito dela passa da força dos pés) e é levado pela plataforma cinemática em que está (C16).
+//   - characterWater: o personagem anda por dentro da água de PBF e nenhuma partícula fica dentro dele (C16).
 //   - shapes: raios de cima acertam cada forma do corpo rígido parado — a cápsula, o cilindro, o cone (fora do eixo), o
 //     casco convexo (um octaedro, numa face) e a composição — onde a geometria manda (spec 046, R14).
 //   - filters: o raio cuja máscara não vê a camada de uma caixa passa por ela e acerta o chão; o que vê, acerta a caixa;
@@ -16,15 +19,20 @@
 import {
     Application,
     CharacterController,
+    COLLISION_SHAPE,
     createScene,
+    FluidBody,
     MeshCollider,
+    NONE,
     RayQuery,
     RigidBody,
     Transform,
     type CharacterControllerState,
     type RayQueryHit,
 } from 'clayflow/web';
-import { ground } from './support/particleScenes';
+import { block, ground, SPACING, tank } from './support/particleScenes';
+import { readPool } from './support/extensionScenes';
+import { PBFSchema } from '../elements/physics/bodies/schemas';
 
 function log(msg: string): void {
     console.log(`[spatialQueries] ${msg}`);
@@ -102,15 +110,14 @@ async function rays(): Promise<void> {
     const { app, close } = await open();
     ground(app);
     // Uma esfera fixa de 0,5 m com o centro a 1 m; uma mesa de triângulos com o tampo a 0,4 m; uma bola solta.
-    app.world.insert(new RigidBody({ shape: 'sphere', radius: 0.5, mass: 0, position: [0, 1, 0] }));
-    app.world.insert(
-        new MeshCollider({ triangles: boxTriangles([-0.5, 0, -0.5], [0.5, 0.4, 0.5]) }).add(
-            new Transform({ position: [4, 0, 0, 1] }),
-        ),
-    );
-    app.world.insert(
-        new RigidBody({ shape: 'sphere', radius: 0.2, mass: 1, position: [-3, 0.6, 0] }),
-    );
+    const fixed = new RigidBody({ shape: 'sphere', radius: 0.5, mass: 0, position: [0, 1, 0] });
+    app.world.insert(fixed);
+    const table = new MeshCollider({
+        triangles: boxTriangles([-0.5, 0, -0.5], [0.5, 0.4, 0.5]),
+    }).add(new Transform({ position: [4, 0, 0, 1] }));
+    app.world.insert(table);
+    const ball = new RigidBody({ shape: 'sphere', radius: 0.2, mass: 1, position: [-3, 0.6, 0] });
+    app.world.insert(ball);
     const down = (x: number, radius = 0): RayQuery =>
         new RayQuery({ origin: [x, 5, 0], direction: [0, -1, 0], maxDistance: 20, radius });
     const onSphere = down(0);
@@ -136,6 +143,16 @@ async function rays(): Promise<void> {
     near('distância até a esfera', a.point[3]!, 3.5, 2e-3);
     near('altura do ponto na esfera', a.point[1]!, 1.5, 2e-3);
     near('normal da esfera em y', a.normal[1]!, 1, 1e-3, '');
+    // O que acertou (C17): a entidade do colisor e o tipo da forma.
+    const idOf = (e: object): number => app.world.entityIdOf(e as never)!;
+    const named = (label: string, hit: RayQueryHit, entity: number, shape: number): void => {
+        log(`ray: ${label}: entidade ${hit.entity} (${entity}), forma ${hit.shape} (${shape})`);
+        check(
+            hit.entity === entity && hit.shape === shape,
+            `ray: ${label} acertou ${hit.entity}/${hit.shape}`,
+        );
+    };
+    named('a esfera fixa', a, idOf(fixed), COLLISION_SHAPE.sphere);
     const b = await hitOf(app, onGround);
     log(`ray: no chão, a ${b.point[3]!.toFixed(4)} m, normal (${fmt(b.normal)})`);
     near('distância até o chão', b.point[3]!, 5, 2e-3);
@@ -143,14 +160,17 @@ async function rays(): Promise<void> {
     const m = await hitOf(app, onMesh);
     log(`ray: na malha de triângulos, a ${m.point[3]!.toFixed(4)} m (o tampo a 0,4 m: 4,6)`);
     near('distância até o tampo da malha', m.point[3]!, 4.6, 0.02);
+    named('a malha', m, idOf(table), COLLISION_SHAPE.surface);
     const d = await hitOf(app, onBall);
     log(
         `ray: no corpo rígido pousado (raio 0,2), a ${d.point[3]!.toFixed(4)} m (o topo a 0,4 m: 4,6)`,
     );
     near('distância até o corpo rígido', d.point[3]!, 4.6, 0.01);
+    named('o corpo rígido', d, idOf(ball), COLLISION_SHAPE.sphere);
     const u = await hitOf(app, up);
     log(`ray: para cima, distância ${u.point[3]!.toFixed(1)} (negativa: nada no caminho)`);
     check(u.point[3]! < 0, `ray: o raio para cima acertou algo a ${u.point[3]!.toFixed(3)} m`);
+    check(u.entity === NONE.value, `ray: sem acerto, a entidade é ${u.entity}`);
     const c = await hitOf(app, cast);
     // A esfera de 0,25 a 0,6 do eixo toca a de 0,5 com os centros a 0,75: o centro dela a 1 + √(0,75² − 0,6²).
     const touch = 5 - (1 + Math.sqrt(0.75 ** 2 - 0.6 ** 2));
@@ -426,11 +446,174 @@ async function character(): Promise<void> {
     close();
 }
 
+/**
+ * O personagem e os corpos (C16): sobe o degrau de 20 cm (com `stepHeight` zero, para nele), empurra a caixa de 20 kg
+ * (a de uma tonelada, não),
+ * é levado pela plataforma cinemática em que está de pé e pesa nela; a GPU faz tudo, a CPU só move a plataforma.
+ */
+async function characterBodies(): Promise<void> {
+    const { app, close } = await open();
+    ground(app);
+    const R = 0.3;
+    const H = 0.6;
+    // Raias de z: o degrau (duas, com e sem degrau), a caixa e a plataforma.
+    const step = (z: number): void => {
+        app.world.insert(
+            new RigidBody({
+                shape: 'box',
+                mass: 0,
+                halfExtents: [1, 0.1, 0.9],
+                position: [3, 0.1, z],
+            }),
+        );
+    };
+    step(-3);
+    step(-1);
+    const box = new RigidBody({
+        shape: 'box',
+        mass: 20,
+        halfExtents: [0.25, 0.25, 0.25],
+        position: [2, 0.25, 1],
+    });
+    app.world.insert(box);
+    // A caixa de uma tonelada: o atrito dela no chão passa da força dos pés do personagem (0,6 × o peso dele).
+    const crate = new RigidBody({
+        shape: 'box',
+        mass: 1000,
+        halfExtents: [0.5, 0.5, 0.4],
+        position: [2.25, 0.5, 2],
+    });
+    app.world.insert(crate);
+    const platform = new RigidBody({
+        shape: 'box',
+        motion: 'kinematic',
+        halfExtents: [1, 0.1, 0.9],
+        position: [-2, 0.1, 3],
+    });
+    app.world.insert(platform);
+    const make = (x: number, z: number, stepHeight?: number): CharacterController =>
+        new CharacterController({
+            position: [x, 2, z],
+            radius: R,
+            halfHeight: H,
+            ...(stepHeight === undefined ? {} : { stepHeight }),
+        });
+    const climber = make(0, -3);
+    const blocked = make(0, -1, 0);
+    const pusher = make(0, 1);
+    const leaner = make(0, 2);
+    const rider = make(-2, 3);
+    for (const c of [climber, blocked, pusher, leaner, rider]) app.world.insert(c);
+    await app.whenReady({ timeoutMs: 180_000 });
+    await steps(app, 60);
+    const boxStart = (await app.resources.read(box, 'body')) as { pos: number[] };
+    const crateStart = (await app.resources.read(crate, 'body')) as { pos: number[] };
+    const riderStart = await stateOf(app, rider);
+    for (const c of [climber, blocked, pusher, leaner]) c.move = [1.5, 0, 0];
+    // A plataforma anda 1 m/s para +x durante 2 s.
+    for (let k = 1; k <= 120; k++) {
+        platform.moveTo([-2 + k / 60, 0.1, 3]);
+        app.step(1 / 60);
+        if (k % 30 === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+    // Em 2 s, a 3 m: em cima do degrau (de 2 a 4 m).
+    const up = await stateOf(app, climber);
+    await steps(app, 60);
+    const stop = await stateOf(app, blocked);
+    const boxEnd = (await app.resources.read(box, 'body')) as { pos: number[] };
+    const crateEnd = (await app.resources.read(crate, 'body')) as { pos: number[] };
+    const ride = await stateOf(app, rider);
+    log(
+        `characterBodies: o degrau de 20 cm — subiu até x = ${up.pos[0]!.toFixed(3)} m, y = ${up.pos[1]!.toFixed(3)} m (em cima: ${(0.2 + R + H).toFixed(1)}); sem degrau, parou em x = ${stop.pos[0]!.toFixed(3)} m (1,7)`,
+    );
+    check(
+        up.pos[0]! > 2.5 && Math.abs(up.pos[1]! - (0.2 + R + H)) < 0.02,
+        `characterBodies: não subiu o degrau (x = ${up.pos[0]!.toFixed(3)}, y = ${up.pos[1]!.toFixed(3)})`,
+    );
+    check(
+        Math.abs(stop.pos[0]! - (2 - R)) < 0.03 && Math.abs(stop.pos[1]! - (R + H)) < 0.02,
+        `characterBodies: sem degrau, não parou nele (x = ${stop.pos[0]!.toFixed(3)}, y = ${stop.pos[1]!.toFixed(3)})`,
+    );
+    const pushed = boxEnd.pos[0]! - boxStart.pos[0]!;
+    const leaned = crateEnd.pos[0]! - crateStart.pos[0]!;
+    log(
+        `characterBodies: a caixa de 20 kg empurrada ${(pushed * 100).toFixed(1)} cm em 3 s (o personagem a 1,5 m/s chega nela em 1 s e a leva 3 m); a de uma tonelada, ${(leaned * 100).toFixed(1)} cm`,
+    );
+    check(
+        pushed > 2.4 && pushed < 3.2,
+        `characterBodies: a caixa de 20 kg andou ${(pushed * 100).toFixed(1)} cm (de 240 a 320)`,
+    );
+    check(
+        Math.abs(leaned) < 0.05,
+        `characterBodies: a caixa de uma tonelada andou ${(leaned * 100).toFixed(1)} cm (o personagem não a move)`,
+    );
+    const carried = ride.pos[0]! - riderStart.pos[0]!;
+    log(
+        `characterBodies: na plataforma que andou 2 m, o personagem parado andou ${carried.toFixed(3)} m, no chão: ${ride.vel[3]}`,
+    );
+    check(
+        Math.abs(carried - 2) < 0.1 && ride.vel[3] === 1,
+        `characterBodies: a plataforma não levou o personagem (${carried.toFixed(3)} m)`,
+    );
+    close();
+}
+
+/**
+ * O personagem na água (C16): anda 0,6 m por dentro do tanque de PBF com 30 cm de água — as partículas saem da cápsula
+ * dele (nenhuma fica dentro) e ele anda o que pediu (a água não o segura: a cápsula é a do que a aplicação manda).
+ */
+async function characterWater(): Promise<void> {
+    const { app, close } = await open();
+    tank(app);
+    const count = 2400;
+    app.world.insert(
+        new FluidBody({
+            algorithm: 'PBF',
+            position: block(count, SPACING, [-0.35, 0.05, -0.35], 7).flat(),
+        }),
+    );
+    const R = 0.15;
+    const H = 0.3;
+    const walker = new CharacterController({
+        position: [-0.3, R + H + 0.02, 0],
+        radius: R,
+        halfHeight: H,
+    });
+    app.world.insert(walker);
+    await app.whenReady({ timeoutMs: 180_000 });
+    await steps(app, 120);
+    walker.move = [0.3, 0, 0];
+    await steps(app, 120);
+    walker.move = [0, 0, 0];
+    await steps(app, 30);
+    const st = await stateOf(app, walker);
+    const f = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
+    const stride = PBFSchema.stride / 4;
+    let inside = 0;
+    for (let i = 0; i < count; i++) {
+        const [x, y, z] = [f[i * stride]!, f[i * stride + 1]!, f[i * stride + 2]!];
+        const t = Math.min(Math.max(y, st.pos[1]! - H), st.pos[1]! + H);
+        const d = Math.hypot(x - st.pos[0]!, y - t, z - st.pos[2]!);
+        if (d < R) inside++;
+    }
+    log(
+        `characterWater: o personagem andou até x = ${st.pos[0]!.toFixed(3)} m (0,3) na água; ${inside} partículas dentro da cápsula dele`,
+    );
+    check(inside === 0, `characterWater: ${inside} partículas dentro do personagem`);
+    check(
+        Math.abs(st.pos[0]! - 0.3) < 0.03,
+        `characterWater: o personagem parou em x = ${st.pos[0]!.toFixed(3)} (0,3)`,
+    );
+    close();
+}
+
 async function main(): Promise<void> {
     await rays();
     await shapes();
     await filters();
     await character();
+    await characterBodies();
+    await characterWater();
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('SPATIALQUERIES SMOKE PASSED');
 }

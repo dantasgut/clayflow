@@ -7,6 +7,7 @@ import {
     PositionStep,
 } from './PositionStep';
 import { SoftSelfContact } from './SoftSelfContact';
+import { SoftBodyMomentum } from './SoftBodyMomentum';
 import { softFaceEdges } from '../bodies/softFaceEdges';
 import { XPBDFaceSchema } from '../bodies/schemas/SoftFaceSchema';
 import { XPBDSoftSchema } from '../bodies/schemas/XPBDSoftSchema';
@@ -39,7 +40,13 @@ import { BendingConstraintSchema } from '../constraints/BendingConstraint';
 import { DistanceConstraint } from '../constraints/DistanceConstraint';
 import { GravityField } from '../forcefields/GravityField';
 import { SimParamsSchema } from '../schemas/simParams';
-import { XPBD_COLORING, XPBD_PIECES, xpbdDistanceSolve, xpbdRodSolve } from '../shaders/xpbd';
+import {
+    XPBD_COLORING,
+    XPBD_PIECES,
+    xpbdDistanceSolve,
+    xpbdRodSolve,
+    xpbdShellSolve,
+} from '../shaders/xpbd';
 import { ConstraintColoring } from './ConstraintColoring';
 import { BodyPieces } from './BodyPieces';
 import { RodScratchSchema, RodSegmentSchema } from '../constraints/TorsionConstraint';
@@ -134,6 +141,7 @@ const DISTANCE = 'xpbd_distance_solve';
 const DISTANCE_SERIAL = 'xpbd_distance_solve_serial';
 /** O solver direto das hastes (uma invocação por faixa de corpo; spec 045, T072). */
 const ROD = 'xpbd_rod_solve';
+const SHELL = 'xpbd_shell_solve';
 
 /**
  * XPBDFlow — corpos macios por XPBD (partículas + restrições de distância). O quadro executa `time.steps × substeps`
@@ -151,7 +159,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
     override readonly uses: readonly FrameAccess[] = [
         use.pool(SurfaceCollider.cellSchema.name),
         // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
-        use.pool(RigidReactionSchema.name, { access: 'readWrite', scope: 'entities' }),
+        use.pool(RigidReactionSchema.name, { access: 'accumulate' }),
     ];
     readonly slots: XPBDSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
@@ -164,8 +172,10 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
     private readonly distance: PipelineDescriptor;
     private readonly distanceSerial: PipelineDescriptor;
     private readonly rodSolve: PipelineDescriptor;
+    private readonly shellSolve: PipelineDescriptor;
     /** Há hastes de Cosserat na cena (spec 045, T072). */
     private rods = false;
+    private shells = false;
     /** Colliders na cena no quadro: grava o passe de colisão (spec 010). */
     private collide = false;
     /** Há restrições avulsas na cena (a cor serial; spec 034 T061b). */
@@ -186,6 +196,10 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
     private readonly step: PositionStep;
     /** O autocontato dos tecidos (spec 046, T075). */
     private readonly selfContact: SoftSelfContact;
+    /** A velocidade do centro de massa de cada corpo, para o quique (C23). */
+    private readonly momentum: SoftBodyMomentum;
+    /** O offset da região do primeiro passo (o da velocidade do centro de massa), refeito com os parâmetros. */
+    private firstStep: number[] = [0];
     private seenFaces = -1;
     /** A coloração das restrições dos corpos na GPU (spec 045, T074), na mudança de topologia. */
     private readonly coloring: ConstraintColoring;
@@ -210,6 +224,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
         this.rebase = new ParticleRebase(wctx, XPBDSoftSchema);
         this.step = new PositionStep(wctx);
         this.selfContact = new SoftSelfContact(wctx, 'XPBDFlow');
+        this.momentum = new SoftBodyMomentum(wctx, 'XPBDFlow');
         this.coloring = new ConstraintColoring(wctx, 'XPBDFlow', XPBD_COLORING);
         this.pieces = new BodyPieces(wctx, 'XPBDFlow', XPBD_PIECES);
         this.resources = resources;
@@ -235,6 +250,12 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
             role: 'compute',
             shader: xpbdRodSolve,
             entryPoints: ['rod_solve_main'],
+        };
+        this.shellSolve = {
+            id: SHELL,
+            role: 'compute',
+            shader: xpbdShellSolve,
+            entryPoints: ['shell_solve_main'],
         };
         const constraints = {
             to: 'running' as const,
@@ -340,6 +361,9 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
             rebase.bindTo(pass.bind);
             pass.dispatch.invocations(b.slots.bodies.count, WORKGROUP_SIZE.value);
         });
+        // A velocidade do centro de massa de cada corpo, para o quique da colisão (C23).
+        if (this.collide)
+            this.momentum.record(frame, b.pipelines, this.firstStep, b.slots.bodies.count);
     }
 
     /** O subpasso `i`: predição, restrições, autocontato, colisão e velocidade, com a região de parâmetros dele. */
@@ -358,6 +382,9 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
         const solve = distance !== undefined && (b.slots.constraints?.count ?? 0) > 0 && ranges > 0;
         const preparedRod = b.pipelines.get(ROD);
         const rod = preparedRod?.role === 'compute' && preparedRod.ready ? preparedRod : undefined;
+        const preparedShell = b.pipelines.get(SHELL);
+        const shell =
+            preparedShell?.role === 'compute' && preparedShell.ready ? preparedShell : undefined;
         const offset = [this.params.offset(0)];
         // As fases comuns (predição, colisão) leem os parâmetros do passo, uma região por iteração.
         const step = [this.step.offset(i)];
@@ -372,6 +399,13 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
                 pass.bind.setPipeline(rod.spec);
                 rod.bindTo(pass.bind, { draw: offset });
                 pass.dispatch.invocations(ranges, WORKGROUP_SIZE.value);
+            });
+        // As cascas rígidas, cada uma pelo gradiente conjugado no grupo de trabalho dela (C26).
+        if (this.shells && shell !== undefined && ranges > 0)
+            frame.compute('XPBDFlow.shell_solve', (pass) => {
+                pass.bind.setPipeline(shell.spec);
+                shell.bindTo(pass.bind, { draw: offset });
+                pass.dispatch.invocations(ranges * BODY_THREADS, BODY_THREADS);
             });
         if (solve) {
             // Um grupo de trabalho por corpo: as cores e as iterações dentro dele (Gauss-Seidel por cor).
@@ -413,14 +447,17 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
     private countSerial(): void {
         let serial = false;
         let rods = false;
+        let shells = false;
         // Os corpos não têm schema de classe (não estão no índice por nome): os registros da cena, só nesta mudança.
         for (const record of this.world.allRecords())
             for (const r of record.resources) {
                 if (r instanceof DistanceConstraint) serial = true;
                 if (r instanceof SoftBody && r.segmentCount > 0) rods = true;
+                if (r instanceof SoftBody && r.shell) shells = true;
             }
         this.serial = serial;
         this.rods = rods;
+        this.shells = shells;
     }
 
     /** O pipeline de restrições existe enquanto o pool de restrições existe (o slot fornece o pool e o bitset dele). */
@@ -431,6 +468,15 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
         if (s.ranges === undefined || s.segments === undefined || s.rodScratch === undefined)
             ctx.release(ROD);
         else ctx.prepare(this.rodSolve);
+        // As cascas: as faixas, as arestas, as dobradiças e o rascunho.
+        if (
+            s.ranges === undefined
+            || s.constraints === undefined
+            || s.bends === undefined
+            || s.rodScratch === undefined
+        )
+            ctx.release(SHELL);
+        else ctx.prepare(this.shellSolve);
         // As arestas, as dobradiças e os volumes num despacho: os três pools ligados.
         if (s.constraints === undefined || s.bends === undefined || s.volumes === undefined) {
             ctx.release(DISTANCE);
@@ -506,5 +552,7 @@ export class XPBDFlow extends Flow<XPBDSlots, 'running'> implements SubstepSolve
             ranges,
         );
         this.selfContact.prepare(ctx, faces, count, softFaceEdges(this.world, 'XPBD'), iterations);
+        this.momentum.prepare(ctx);
+        this.firstStep = [this.step.offset(0)];
     }
 }

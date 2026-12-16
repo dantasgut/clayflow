@@ -58,6 +58,12 @@ export interface MechanicalMaterialOptions {
     readonly criticalStretch?: number;
     /** O expoente de endurecimento da neve, ξ (adimensional, ≥ 0; padrão 10): μ e λ crescem por e^{ξ(1 − Jp)}. */
     readonly hardeningExponent?: number;
+    /**
+     * A permeância do tecido ao fluido (m/(Pa·s), ≥ 0; padrão 0, impermeável; C21): o fluido atravessa o pano com a
+     * velocidade k Δp (Darcy, a permeabilidade sobre a viscosidade e a espessura), Δp a pressão do fluido encostado. Vale
+     * nos corpos moles; o algodão de malha aberta passa a água a ~10⁻⁴, a lona a ~10⁻⁸.
+     */
+    readonly permeability?: number;
     /** Como o atrito deste material se combina com o do outro no contato (padrão `'geometric'`). */
     readonly frictionCombine?: MaterialCombine;
     /** Como a restituição se combina com a do outro no contato (padrão `'max'`). */
@@ -110,6 +116,7 @@ export interface MechanicalMaterialData {
     critical_compression: number;
     critical_stretch: number;
     hardening_exponent: number;
+    permeability: number;
 }
 
 const RADIANS = Math.PI / 180;
@@ -440,6 +447,12 @@ export class MechanicalMaterial extends Entity<MechanicalMaterialData> implement
             critical_compression: compression,
             critical_stretch: criticalStretch,
             hardening_exponent: positive('hardeningExponent', 10),
+            permeability: check(
+                'permeability',
+                o.permeability ?? 0,
+                (o.permeability ?? 0) >= 0,
+                '≥ 0',
+            ),
         };
     }
 
@@ -475,6 +488,7 @@ export class MechanicalMaterial extends Entity<MechanicalMaterialData> implement
             criticalCompression: d.critical_compression,
             criticalStretch: d.critical_stretch,
             hardeningExponent: d.hardening_exponent,
+            permeability: d.permeability,
         };
     }
 

@@ -1,3 +1,4 @@
+import type { EngineReadiness } from '../../readiness/EngineReadiness';
 import type { ArenaPoolUse } from '../../shaders/composeWgsl';
 import type {
     AnyBufferSpec,
@@ -107,6 +108,8 @@ export interface FlowRuntimeHost {
     readonly scenePoints: ScenePoints;
     /** O relógio da cena para as esperas dos Flows (`ctx.timer`): o quadro corrente e os runtimes com espera. */
     readonly clock: FlowClock;
+    /** A prontidão do motor: as conferências de criação e as falhas dos pipelines (C7). */
+    readonly readiness?: EngineReadiness;
     /** O que o Flow `type` lê e escreve mudou (um pipeline entrou, saiu ou foi trocado): a ordem do quadro é refeita. */
     accessesChanged(type: string): void;
     /** O estágio parou neste quadro (`ctx.idle()`, spec 043). */
@@ -404,6 +407,7 @@ export class FlowRuntime {
             if (next?.ready !== true) continue;
             this.pipelineStates.get(id)?.release();
             this.pipelineStates.set(id, next);
+            this.host.readiness?.failure(this.flow.type, id, undefined);
             this.host.accessesChanged(this.flow.type);
             this.nextStates.delete(id);
         }
@@ -765,7 +769,10 @@ export class FlowRuntime {
                 payload: { type: this.flow.type, flow: this.flow },
             });
         }
-        for (const state of this.pipelineStates.values()) state.release();
+        for (const state of this.pipelineStates.values()) {
+            state.release();
+            this.host.readiness?.failure(this.flow.type, state.id, undefined);
+        }
         this.pipelineStates.clear();
         for (const state of this.nextStates.values()) state.release();
         this.nextStates.clear();
@@ -843,6 +850,8 @@ export class FlowRuntime {
         descriptor: PipelineDescriptor,
         declared: boolean,
     ): PipelineState {
+        // O shader novo vale de novo até o device dizer o contrário.
+        this.host.readiness?.failure(this.flow.type, id, undefined);
         return new PipelineState(
             id,
             descriptor,
@@ -862,12 +871,16 @@ export class FlowRuntime {
             (s, message) => {
                 this.pipelineFailed(s, message);
             },
+            (check) => this.host.readiness?.checking(check),
         );
     }
 
     /** Compilação ou conferência que falhou no device: vira `engineError` com o nome do Flow e do pipeline. */
     private pipelineFailed(state: PipelineState, message: string): void {
         if (this.flow.lifecycle === 'disposed') return;
+        // O pipeline em uso (não a troca, que deixa o atual): o estágio não roda — `whenReady` falha (C7).
+        if (this.pipelineStates.get(state.id) === state)
+            this.host.readiness?.failure(this.flow.type, state.id, message);
         this.host.events.emit('engineError', {
             stage: 'pipeline',
             filter: 'internal',
@@ -916,6 +929,7 @@ export class FlowRuntime {
         if (state === undefined) return;
         state.release();
         this.pipelineStates.delete(id);
+        this.host.readiness?.failure(this.flow.type, id, undefined);
         this.host.accessesChanged(this.flow.type);
         this.nextStates.get(id)?.release();
         this.nextStates.delete(id);
@@ -1005,6 +1019,7 @@ export class FlowRuntime {
                         this.nextStates.delete(s.id);
                     }
                 },
+                (check) => this.host.readiness?.checking(check),
             );
             this.nextStates.set(id, next);
             this.dirty = true;

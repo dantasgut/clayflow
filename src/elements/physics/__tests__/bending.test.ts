@@ -142,6 +142,36 @@ describe('a flexão entre triângulos vizinhos (spec 045, T071)', () => {
         expect(cloth.bendCount).toBe(3 * 16 * 16 - 2 * 16);
     });
 
+    it('a casca rígida (C26): a chapa de plástico de 2 mm é casca, o algodão não; a faixa e o rascunho dela', () => {
+        const { position, triangles } = sheet(4, 0.025, 'grade');
+        const plastic = new Cloth({
+            position,
+            triangles,
+            thickness: 0.002,
+            material: new MechanicalMaterial({
+                density: 1200,
+                youngModulus: 3e9,
+                poissonRatio: 0.3,
+            }),
+        });
+        expect(plastic.shell).toBe(true);
+        expect(Array.from(plastic.data.range!.shell!)).toEqual([1]);
+        const scratch = plastic.getDescriptors().find((d) => d.id === 'scratch');
+        expect(scratch?.count).toBe(5 * (plastic.edgeCount + plastic.bendCount));
+        const cotton = new Cloth({
+            ...sheet(4, 0.04, 'grade'),
+            thickness: 0.0005,
+            material: new MechanicalMaterial({
+                density: 1500,
+                youngModulus: 5e6,
+                poissonRatio: 0.3,
+            }),
+        });
+        expect(cotton.shell).toBe(false);
+        expect(Array.from(cotton.data.range!.shell!)).toEqual([0]);
+        expect(cotton.getDescriptors().some((d) => d.id === 'scratch')).toBe(false);
+    });
+
     it('sem material, o tecido não tem flexão; dobradiça repetindo partícula e fora do XPBD são erro', () => {
         const { position, triangles } = sheet(2, 0.1, 'grade');
         expect(new Cloth({ position, triangles }).bendCount).toBe(0);

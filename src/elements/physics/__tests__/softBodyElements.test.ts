@@ -55,7 +55,15 @@ describe('tetraedros do SoftBody FEM (P1)', () => {
         expect(Array.from(e.q1 as Float32Array)).toEqual([0, 1, 0, 4000]);
         expect(Array.from(e.q2 as Float32Array)).toEqual([0, 0, 1, 4000]);
         // As cores vêm da GPU na entrada do corpo (spec 045, T074): a faixa sobe com zero.
-        expect(body.data.femBody).toEqual({ first_element: [0], element_count: [1], colors: [0] });
+        // O passo estável do solve (C28): 0,25 h / √((λ+2μ)/ρ), com h = 1 (a menor aresta) e ρ = 4 kg / (1/6) m³.
+        const stable = 0.25 / Math.sqrt(12_000 / 24);
+        expect(body.elasticStableDt).toBeCloseTo(stable, 12);
+        expect(body.data.femBody).toEqual({
+            first_element: [0],
+            element_count: [1],
+            colors: [0],
+            stable_dt: [stable],
+        });
     });
 
     it('a orientação invertida é reordenada (volume positivo) e o volume zero é erro', () => {

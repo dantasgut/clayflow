@@ -167,9 +167,11 @@ function usesByDatum(nodes: readonly FrameNode[]): Map<FrameDatum, DatumUse[]> {
             if (seen.access === 'read' && access.access !== 'read') {
                 strongest.set(access.datum, access);
             } else if (seen.access !== 'read' && access.access !== 'read') {
+                // Duas somas seguem soma; soma e escrita viram escrita.
+                const both = seen.access === 'accumulate' && access.access === 'accumulate';
                 strongest.set(access.datum, {
                     ...seen,
-                    access: 'readWrite',
+                    access: both ? 'accumulate' : 'readWrite',
                     after: [...new Set([...seen.after, ...access.after])],
                     scope: seen.scope === 'all' || access.scope === 'all' ? 'all' : seen.scope,
                 });
@@ -187,7 +189,8 @@ function usesByDatum(nodes: readonly FrameNode[]): Map<FrameDatum, DatumUse[]> {
 /**
  * Monta o grafo do quadro e a ordem dele (spec 043). Para cada dado lido ou escrito neste quadro (atraso 0): quem o
  * escreve vem antes de quem só o lê; entre dois que o escrevem, vale o `after` declarado — e dois escritores do dado
- * inteiro (ou um do dado inteiro e um de parte dele) sem sequência entre si são recusados. A leitura com atraso ≥ 1
+ * inteiro (ou um do dado inteiro e um de parte dele) sem sequência entre si são recusados, salvo dois que somam
+ * (`accumulate`: comutam). A leitura com atraso ≥ 1
  * não cria dependência. A ordem entre estágios sem relação é fixa (o rótulo de fase, o `type`, o `bodyType`) e não
  * depende da ordem em que os estágios são dados.
  *
@@ -249,6 +252,8 @@ export function buildFrameGraph(
                 const b = writers[j]!;
                 // Dois escritores de partes (entidades ou corpos) não se sobrepõem.
                 if (a.access.scope !== 'all' && b.access.scope !== 'all') continue;
+                // Duas somas atômicas comutam (C6): o resultado não depende de quem soma primeiro.
+                if (a.access.access === 'accumulate' && b.access.access === 'accumulate') continue;
                 // O mesmo estágio em duas vistas (spec 044, US6) escrevendo um dado da cena — os pedidos que as vistas
                 // somam (as páginas da sombra, as texturas virtuais): sem sequência entre si; quem lê vem depois das
                 // duas. A ordem entre as vistas sai dos outros dados (a vista lida por outra roda antes dela).

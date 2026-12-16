@@ -13,6 +13,13 @@ fn pbf_velocity_update_main(
     // O corpo que dorme (spec 045, T047): volta ao começo do substep (as correções da densidade não o movem), parado.
     // O corpo estático (spec 045, T049; a marca na linha dele) também fica parado, desde o primeiro quadro.
     if (body_sleeping(u32(particles[i].block.w)) || fluid_materials[u32(particles[i].block.w)].fixed != 0u) {
+        // Tocado por um sólido que se move (C29; `pbf_collision`): fica onde a colisão o pôs, com a velocidade do
+        // empurrão — a marca do sono a vê, e o corpo acorda no quadro seguinte.
+        if (particles[i].wake != 0u && fluid_materials[u32(particles[i].block.w)].fixed == 0u) {
+            let push = particles[i].pos.xyz - particles[i].posOld.xyz;
+            particles[i].vel = vec4f(push / max(pbf_params.dt, 1e-6), particles[i].vel.w);
+            return;
+        }
         particles[i].pos = vec4f(particles[i].posOld.xyz, particles[i].pos.w);
         particles[i].vel = vec4f(0.0, 0.0, 0.0, particles[i].vel.w);
         return;

@@ -56,6 +56,8 @@ fn emit_collide_main(
 ) {
     let dt = time.stepDt;
     collider_time = time_step(effect_step.step) + dt;
+    // O corpo dono do colisor na pose do fim deste passo (C18), como os solvers o veem: não a do fim do quadro.
+    collider_back = time_step(time.steps) - collider_time;
     let k = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     if (k >= effect_step.count) { return; }
     let i = effect_step.first + k;

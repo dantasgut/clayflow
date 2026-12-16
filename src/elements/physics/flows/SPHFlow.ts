@@ -123,7 +123,7 @@ export class SPHFlow extends Flow<SPHSlots, 'running'> implements SubstepSolver 
     override readonly uses: readonly FrameAccess[] = [
         use.pool(SurfaceCollider.cellSchema.name),
         // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
-        use.pool(RigidReactionSchema.name, { access: 'readWrite', scope: 'entities' }),
+        use.pool(RigidReactionSchema.name, { access: 'accumulate' }),
     ];
     readonly slots: SPHSlots;
     override readonly pipelines: readonly PipelineDescriptor[];

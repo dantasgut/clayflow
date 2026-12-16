@@ -42,7 +42,7 @@ export class RigidReactionFlow extends Flow<RigidReactionSlots, 'idle'> {
         bodies: slot.pool(LCPSchema.name, { access: 'readWrite', after: ['LCPFlow'] }),
         sums: slot.pool(RigidReactionSchema.name, {
             access: 'readWrite',
-            after: ['SPHFlow', 'PBFFlow', 'MPMFlow', 'XPBDFlow', 'FEMFlow'],
+            after: ['SPHFlow', 'PBFFlow', 'MPMFlow', 'XPBDFlow', 'FEMFlow', 'SpatialQueryFlow'],
         }),
         time: slot.singleton(Time.schema),
     };

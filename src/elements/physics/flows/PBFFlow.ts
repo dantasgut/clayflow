@@ -140,7 +140,7 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
     override readonly uses: readonly FrameAccess[] = [
         use.pool(SurfaceCollider.cellSchema.name),
         // A reação nos corpos rígidos (P7): cada solver soma a sua parte; o `RigidReactionFlow` aplica e zera.
-        use.pool(RigidReactionSchema.name, { access: 'readWrite', scope: 'entities' }),
+        use.pool(RigidReactionSchema.name, { access: 'accumulate' }),
     ];
     readonly slots: PBFSlots;
     override readonly pipelines: readonly PipelineDescriptor[];
@@ -369,16 +369,18 @@ export class PBFFlow extends Flow<PBFSlots, 'running'> implements SubstepSolver 
         };
         this.neighborSearch.record(frame, count, (pass) => {
             run(pass, predict, 'PBFFlow.predict');
-            // Colisão dentro do laço do solver: cada projeção de densidade é seguida da projeção nos colliders.
+            // As iterações do solver: a fronteira sólida (a densidade a lê) e a projeção da densidade em cada uma; a
+            // colisão com os colliders uma vez no fim do subpasso (C31: a varredura contínua e a reação em cada iteração
+            // custavam o dobro, e a fronteira já tira a partícula de dentro do sólido entre as iterações).
             for (let it = 0; it < this.solverIters; it++) {
                 run(pass, boundary, 'PBFFlow.boundary');
                 run(pass, densityLambda, 'PBFFlow.density_lambda');
                 run(pass, positionCorrect, 'PBFFlow.position_correct');
                 run(pass, applyPosition, 'PBFFlow.apply_position');
-                // A retirada no domínio aberto, com a saída gravada (spec 047, C33), antes da colisão.
-                run(pass, exit, 'PBFFlow.exit');
-                run(pass, collision, 'PBFFlow.collision');
             }
+            // A retirada no domínio aberto, com a saída gravada (spec 047, C33), antes da colisão.
+            run(pass, exit, 'PBFFlow.exit');
+            run(pass, collision, 'PBFFlow.collision');
             run(pass, velocityUpdate, 'PBFFlow.velocity_update');
             run(pass, vorticity, 'PBFFlow.vorticity');
             run(pass, xsph, 'PBFFlow.xsph');

@@ -3,11 +3,13 @@
 // Os solvers de partículas empurram as suas partículas para fora dos colliders de corpo rígido e devolvem ao corpo o
 // impulso oposto (`contact_react`); o `RigidReactionFlow` o aplica no fim da física do quadro.
 //   - float-pbf, float-sph, float-mpm: um cubo de 20 cm com metade da densidade da água, pousado na superfície de um
-//     tanque com o fluido já assentado, boia parado — não assenta no fundo nem é lançado; a fração submersa fica entre
-//     25 e 65 % (50 % pela razão de densidades; as partículas ficam a um raio das faces e o cubo boia um pouco alto).
+//     tanque com o fluido já assentado, boia parado longe das paredes — não assenta no fundo nem é lançado; a fração
+//     submersa fica a 25 pontos dos 50 % da razão de densidades (a camada da superfície livre, da espessura do núcleo).
+//   - float-pbf-fino, float-sph-fino, float-mpm-fino: o mesmo com metade do espaçamento — a 10 pontos dos 50 % (C8).
+//   - float-leve: um cubo com um décimo da densidade da água no MPM assenta a 25 pontos dos 10 % (C9).
 //   - sink: o mesmo cubo com o triplo da densidade da água vai ao fundo.
 //   - soft-fem: uma esfera rígida de 2 kg solta sobre um cubo elástico (FEM) pousa em cima dele, afundando-o um pouco —
-//     sem a reação, atravessava o cubo até o chão.
+//     sem a reação, atravessava o cubo até o chão. soft-fem-rapido: a mesma a 5 m/s não atravessa entre os nós (C11).
 //   - soft-xpbd: uma esfera rígida solta sobre um pano (XPBD) preso pelas bordas é segurada pelo pano: assenta apoiada
 //     nele (a partícula mais próxima à distância de contato, ± 1 cm), sem atravessar.
 // E o contato entre partículas de solvers diferentes (`ParticleContactFlow`):
@@ -16,12 +18,24 @@
 //     desaba, a energia do conjunto não cresce, nenhuma partícula sai mais rápida que a queda livre e, assentado, o pano
 //     fica onde fica com o peso do fluido assentado nos próprios nós (o contato transmite o peso como as restrições do
 //     pano).
+//   - cloth-permeable: o mesmo bloco num pano com permeância (C21) — pelo de 5 × 10⁻⁵ m/(Pa·s) a água atravessa na vazão
+//     de Darcy (a 2×); pelo de 2 × 10⁻⁴ a maior parte passa em 4 s; o de 10⁻⁶ segura quase tudo.
 //   - soft-float: um cubo elástico (FEM) leve pousado no tanque de PBF boia: uma parte dos nós dele fica acima da
 //     superfície do fluido (a pose — de face ou inclinado, com uma aresta embaixo — muda com o respingo).
-//   - two-fluids: um bloco de SPH cai sobre o MPM assentado no tanque — os dois se misturam na queda e se separam
-//     em camadas, sem partículas de um dentro das do outro.
+//   - two-fluids, two-fluids-leve, two-fluids-pbf, two-fluids-mpm: um bloco de um fluido cai sobre outro de outro
+//     solver assentado no tanque (SPH sobre MPM, SPH sobre PBF, MPM sobre SPH) — o mais denso vai ao fundo pelo
+//     outro e o mais leve boia (o SPH com o triplo da densidade da água vai ao fundo; o leve, a 300 kg/m³, fica por
+//     cima), sem partículas de um dentro das do outro (C10).
 // Para rodar: `npm run smoke -- coupling [--query "case=float-pbf"]`. Resultado: `COUPLING SMOKE PASSED` ou `FAIL: …`.
-import { Application, createScene, FluidBody, RigidBody, SoftBody } from 'clayflow/web';
+import {
+    Application,
+    createScene,
+    FluidBody,
+    MechanicalMaterial,
+    ParticlePhysics,
+    RigidBody,
+    SoftBody,
+} from 'clayflow/web';
 import type { GpuFrameTimedPayload } from 'clayflow/web';
 import {
     FEMSchema,
@@ -31,7 +45,7 @@ import {
     XPBDSoftSchema,
 } from '../elements/physics/bodies/schemas';
 import { readPool } from './support/extensionScenes';
-import { block, ground, SPACING, tank } from './support/particleScenes';
+import { block, ground, SPACING, TANK, tank } from './support/particleScenes';
 
 function log(msg: string): void {
     console.log(`[coupling] ${msg}`);
@@ -164,12 +178,15 @@ async function stateOf(app: Application, body: RigidBody): Promise<{ y: number; 
     return { y: r.pos[1]!, vy: r.vel[1]! };
 }
 
-/** A altura da superfície do fluido longe do cubo: a mediana das 5 % partículas mais altas fora da coluna dele. */
-function levelOf(f: Float32Array, stride: number, count: number): number {
+/**
+ * A altura da superfície do fluido longe do cubo: a mediana das 5 % partículas mais altas fora da coluna dele (em volta
+ * de `cx`, `cz`: o cubo que boia anda).
+ */
+function levelOf(f: Float32Array, stride: number, count: number, cx = 0, cz = 0): number {
     const ys: number[] = [];
     for (let i = 0; i < count; i++) {
         const [x, y, z] = [f[i * stride]!, f[i * stride + 1]!, f[i * stride + 2]!];
-        if (Math.abs(x) < 2 * HALF && Math.abs(z) < 2 * HALF) continue;
+        if (Math.abs(x - cx) < 2 * HALF && Math.abs(z - cz) < 2 * HALF) continue;
         if (y > -1) ys.push(y);
     }
     ys.sort((a, b) => b - a);
@@ -177,33 +194,40 @@ function levelOf(f: Float32Array, stride: number, count: number): number {
 }
 
 /**
- * Os três fluidos. `radius`: quanto a superfície do fluido fica acima do centro das partículas mais altas — o raio de
- * colisão das partículas do SPH e do PBF (meio espaçamento); no MPM o material é o da grade, sem raio.
+ * Os três fluidos. A superfície do fluido fica meio espaçamento acima do centro das partículas mais altas: cada uma
+ * ocupa o seu espaçamento (no MPM também — junto ao corpo que se move, a faixa de um quarto de célula deixa o centro a
+ * meio espaçamento da face, e o material acaba nela).
  */
 const FLUIDS = {
-    pbf: { algorithm: 'PBF', schema: PBFSchema, radius: SPACING / 2 },
-    sph: { algorithm: 'SPH', schema: SPHSchema, radius: SPACING / 2 },
-    mpm: { algorithm: 'MPM', schema: MPMFluidSchema, radius: 0 },
+    pbf: { algorithm: 'PBF', schema: PBFSchema },
+    sph: { algorithm: 'SPH', schema: SPHSchema },
+    mpm: { algorithm: 'MPM', schema: MPMFluidSchema },
 } as const;
 
 /**
- * O cubo de densidade `density` pousado na superfície do fluido já assentado no tanque: onde ele acaba, quanto ainda
- * se move (a média de 1 s) e o nível do fluido.
+ * O cubo de densidade `density` pousado na superfície do fluido já assentado no tanque, com as partículas a
+ * `spacing`: onde ele acaba (a média do último segundo), quanto ainda se move nesse segundo, a distância dele às
+ * paredes do tanque e o nível do fluido.
  */
 async function drop(
     kind: keyof typeof FLUIDS,
     density: number,
     frames: number,
-): Promise<{ y: number; drift: number; level: number }> {
+    spacing = SPACING,
+): Promise<{ y: number; drift: number; level: number; wall: number }> {
     const { app, close } = await open();
     tank(app);
-    const { algorithm, schema, radius } = FLUIDS[kind];
-    const position = block(FLUID, SPACING, [-0.35, 0.05, -0.35], 7).flat();
+    if (spacing !== SPACING) app.world.insert(new ParticlePhysics({ particleSpacing: spacing }));
+    const { algorithm, schema } = FLUIDS[kind];
+    const stride = schema.stride / 4;
+    // O mesmo volume de fluido (30 cm no tanque) em qualquer espaçamento.
+    const count = Math.round(FLUID * (SPACING / spacing) ** 3);
+    const position = block(count, spacing, [-0.35, 0.05, -0.35], 7).flat();
     app.world.insert(new FluidBody({ algorithm, position }));
     await app.whenReady({ timeoutMs: 180_000 });
     await steps(app, 180);
     const settled = new Float32Array((await readPool(app, schema.name)).buffer);
-    const surface = levelOf(settled, schema.stride / 4, FLUID) + radius;
+    const surface = levelOf(settled, stride, count) + spacing / 2;
     const cube = new RigidBody({
         shape: 'box',
         halfExtents: [HALF, HALF, HALF],
@@ -213,42 +237,337 @@ async function drop(
     app.world.insert(cube);
     await app.whenReady({ timeoutMs: 180_000 });
     await steps(app, frames - 60);
-    const before = await stateOf(app, cube);
-    await steps(app, 60);
-    const { y } = await stateOf(app, cube);
+    const ys: number[] = [];
+    let at = { x: 0, z: 0 };
+    for (let k = 0; k < 12; k++) {
+        await steps(app, 5);
+        const r = (await app.resources.read(cube, 'body')) as { pos: number[] };
+        ys.push(r.pos[1]!);
+        at = { x: r.pos[0]!, z: r.pos[2]! };
+    }
     const f = new Float32Array((await readPool(app, schema.name)).buffer);
-    const level = levelOf(f, schema.stride / 4, FLUID) + radius;
+    const level = levelOf(f, stride, count, at.x, at.z) + spacing / 2;
     close();
-    return { y, drift: y - before.y, level };
+    // A folga entre o cubo e as paredes internas do tanque (meia largura 0,5 m).
+    const wall = TANK - HALF - Math.max(Math.abs(at.x), Math.abs(at.z));
+    return {
+        y: ys.reduce((a, b) => a + b, 0) / ys.length,
+        drift: Math.max(...ys) - Math.min(...ys),
+        level,
+        wall,
+    };
+}
+
+/**
+ * O cubo de meia densidade que boia em cada fluido (C8). A fração submersa pela razão de densidades é 50 %; a das
+ * partículas difere disso pela camada da superfície livre, da espessura do núcleo, em que a pressão não chega a zero
+ * (a camada de cima só tem vizinhas embaixo): a camada de baixo dela precisa de mais pressão para a segurar, e essa
+ * pressão empurra a face molhada do corpo sem nada na face seca (no SPH, medido: 360 Pa na camada de cima, onde a
+ * hidrostática dá zero). Com 5 cm de espaçamento (núcleo de 6,5 a 10 cm contra um cubo de 20 cm), medido em
+ * 2026-12-15: SPH 30, PBF 42 e MPM 61 % submerso; com 2,5 cm, SPH 44, PBF 56 e MPM 44 — o critério fino é o de
+ * Arquimedes com a tolerância dessa camada, e o grosso, o mesmo com o dobro dela e mais a folga da oscilação.
+ */
+async function floats(
+    name: string,
+    kind: keyof typeof FLUIDS,
+    spacing: number,
+    band: number,
+    ratio = 0.5,
+    frames = 420,
+): Promise<void> {
+    const { y, drift, level, wall } = await drop(kind, ratio * WATER, frames, spacing);
+    const submerged = (level - (y - HALF)) / (2 * HALF);
+    log(
+        `${name}: o cubo com o centro a ${(y * 100).toFixed(1)} cm (${(wall * 100).toFixed(0)} cm das paredes), movendo-se ${(drift * 100).toFixed(2)} cm no último segundo; o fluido a ${(level * 100).toFixed(1)} cm — ${(submerged * 100).toFixed(0)} % submerso (${(ratio * 100).toFixed(0)} % pela razão de densidades)`,
+    );
+    check(
+        y - HALF > 0.03,
+        `${name}: o cubo assentou no fundo (base a ${((y - HALF) * 100).toFixed(1)} cm)`,
+    );
+    check(
+        y < level + 2 * HALF,
+        `${name}: o cubo foi lançado (centro a ${(y * 100).toFixed(1)} cm)`,
+    );
+    // Encostado na parede, o contato com ela segura o cubo: a altura não mede mais o empuxo.
+    check(wall > 0.02, `${name}: o cubo derivou até a parede (${(wall * 100).toFixed(1)} cm)`);
+    check(
+        Math.abs(submerged - ratio) < band,
+        `${name}: ${(submerged * 100).toFixed(0)} % submerso (${((ratio - band) * 100).toFixed(0)} a ${((ratio + band) * 100).toFixed(0)})`,
+    );
+    check(
+        Math.abs(drift) < 0.01,
+        `${name}: o cubo não assentou (${(drift * 100).toFixed(2)} cm em 1 s)`,
+    );
+}
+
+/** Os esquemas dos fluidos pelo solver. */
+const FLUID_SCHEMAS = { SPH: SPHSchema, PBF: PBFSchema, MPM: MPMFluidSchema } as const;
+
+/**
+ * Dois fluidos de solvers diferentes (C10): 1200 partículas de `lower` com a densidade `below` assentam no tanque e um
+ * bloco de 343 de `upper` com a densidade `above` cai sobre elas. Depois de 7 s, o mais denso tem a altura média menor,
+ * e nenhuma partícula de um fica dentro de uma do outro.
+ */
+async function twoFluids(
+    name: string,
+    upper: keyof typeof FLUID_SCHEMAS,
+    above: number,
+    lower: keyof typeof FLUID_SCHEMAS,
+    below: number,
+): Promise<void> {
+    const { app, close } = await open();
+    tank(app);
+    const lowerMaterial = new MechanicalMaterial({ density: below });
+    const upperMaterial = new MechanicalMaterial({ density: above });
+    app.world.insert(lowerMaterial);
+    app.world.insert(upperMaterial);
+    const bottom = 1200;
+    app.world.insert(
+        new FluidBody({
+            algorithm: lower,
+            material: lowerMaterial,
+            position: block(bottom, SPACING, [-0.35, 0.05, -0.35], 7).flat(),
+        }),
+    );
+    await app.whenReady({ timeoutMs: 180_000 });
+    await steps(app, 150);
+    const count = 343;
+    app.world.insert(
+        new FluidBody({
+            algorithm: upper,
+            material: upperMaterial,
+            position: block(count, SPACING, [-0.175, 0.6, -0.175], 5).flat(),
+        }),
+    );
+    await app.whenReady({ timeoutMs: 180_000 });
+    await steps(app, 420);
+    const top = new Float32Array((await readPool(app, FLUID_SCHEMAS[upper].name)).buffer);
+    const base = new Float32Array((await readPool(app, FLUID_SCHEMAS[lower].name)).buffer);
+    close();
+    const ts = FLUID_SCHEMAS[upper].stride / 4;
+    const bs = FLUID_SCHEMAS[lower].stride / 4;
+    const meanY = (f: Float32Array, stride: number, n: number): number => {
+        let sum = 0;
+        for (let i = 0; i < n; i++) sum += f[i * stride + 1]!;
+        return sum / n;
+    };
+    const yTop = meanY(top, ts, count);
+    const yBase = meanY(base, bs, bottom);
+    // Partículas do bloco com uma do outro fluido a menos de meio diâmetro do centro: uma dentro da outra.
+    let inside = 0;
+    for (let i = 0; i < count; i++) {
+        let near = false;
+        for (let j = 0; j < bottom && !near; j++)
+            near =
+                Math.hypot(
+                    top[i * ts]! - base[j * bs]!,
+                    top[i * ts + 1]! - base[j * bs + 1]!,
+                    top[i * ts + 2]! - base[j * bs + 2]!,
+                )
+                < SPACING / 2;
+        if (near) inside++;
+    }
+    log(
+        `${name}: o ${upper} (${above} kg/m³) que caiu com a altura média a ${(yTop * 100).toFixed(1)} cm e o ${lower} (${below} kg/m³) a ${(yBase * 100).toFixed(1)} cm; ${inside} de ${count} partículas de um com uma do outro a menos de meio diâmetro`,
+    );
+    const heavyLow = above > below ? yTop < yBase : yBase < yTop;
+    check(
+        heavyLow,
+        `${name}: o fluido mais denso não foi ao fundo (${upper} ${(yTop * 100).toFixed(1)}, ${lower} ${(yBase * 100).toFixed(1)} cm)`,
+    );
+    check(inside <= count * 0.03, `${name}: ${inside} partículas de um fluido dentro das do outro`);
+}
+
+/**
+ * Uma esfera rígida de 2 kg solta `drop` acima de um cubo elástico (FEM) de 30 cm: devagar, pousa em cima dele,
+ * afundando-o um pouco; a 5 m/s (C11), não atravessa entre os nós.
+ */
+async function softFem(name: string, drop: number): Promise<void> {
+    const { app, close } = await open();
+    ground(app);
+    const cells = 3;
+    const h = 0.1;
+    const side = cells + 1;
+    const position: number[] = [];
+    for (let z = 0; z < side; z++)
+        for (let y = 0; y < side; y++)
+            for (let x = 0; x < side; x++)
+                position.push((x - 1.5) * h, 0.06 + y * h, (z - 1.5) * h);
+    const id = (x: number, y: number, z: number): number => x + side * (y + side * z);
+    const tetrahedra: number[] = [];
+    for (let z = 0; z < cells; z++)
+        for (let y = 0; y < cells; y++)
+            for (let x = 0; x < cells; x++)
+                for (const order of [
+                    [0, 1, 2],
+                    [0, 2, 1],
+                    [1, 0, 2],
+                    [1, 2, 0],
+                    [2, 0, 1],
+                    [2, 1, 0],
+                ]) {
+                    const p = [x, y, z];
+                    tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                    for (const axis of order) {
+                        p[axis]!++;
+                        tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
+                    }
+                }
+    app.world.insert(
+        new SoftBody({
+            algorithm: 'FEM',
+            position,
+            mass: 0.4,
+            tetrahedra,
+            elastic: { youngModulus: 50_000, poissonRatio: 0.3 },
+        }),
+    );
+    await app.whenReady({ timeoutMs: 180_000 });
+    const stride = FEMSchema.stride / 4;
+    // O topo do cubo embaixo da esfera: os quatro nós centrais da face de cima.
+    const top = async (): Promise<number> => {
+        const f = new Float32Array((await readPool(app, FEMSchema.name)).buffer);
+        let sum = 0;
+        for (const [x, z] of [
+            [1, 1],
+            [2, 1],
+            [1, 2],
+            [2, 2],
+        ] as const)
+            sum += f[id(x, cells, z) * stride + 1]! / 4;
+        return sum;
+    };
+    // O cubo assenta sozinho; a esfera é solta `drop` acima do topo dele.
+    await steps(app, 90);
+    const before = await top();
+    const ball = new RigidBody({
+        shape: 'sphere',
+        radius: 0.1,
+        mass: 2,
+        position: [0, before + 0.05 + 0.1 + drop, 0],
+    });
+    app.world.insert(ball);
+    await app.whenReady({ timeoutMs: 180_000 });
+    if (drop > 0.5) {
+        // A 5 m/s (C11): o centro da esfera nunca desce abaixo do meio do cubo dentro da área dele — ela quica, e pode
+        // rolar para fora, mas não atravessa entre os nós.
+        let lowest = Infinity;
+        for (let k = 0; k < 90; k++) {
+            await steps(app, 1);
+            const r = (await app.resources.read(ball, 'body')) as { pos: number[] };
+            if (Math.abs(r.pos[0]!) < 0.15 && Math.abs(r.pos[2]!) < 0.15)
+                lowest = Math.min(lowest, r.pos[1]!);
+        }
+        log(
+            `${name}: a esfera de 2 kg a ${Math.sqrt(2 * 9.81 * drop).toFixed(1)} m/s com o centro no máximo a ${(lowest * 100).toFixed(1)} cm dentro da área do cubo (o topo dele a ${(before * 100).toFixed(1)} cm)`,
+        );
+        check(
+            lowest > 0.06 + 0.15 + 0.1,
+            `${name}: a esfera atravessou o cubo (centro a ${(lowest * 100).toFixed(1)} cm dentro da área dele)`,
+        );
+        close();
+        return;
+    }
+    await steps(app, 240);
+    const early = await stateOf(app, ball);
+    await steps(app, 60);
+    const { y } = await stateOf(app, ball);
+    const drift = y - early.y;
+    const center = await top();
+    log(
+        `${name}: a esfera de 2 kg com o centro a ${(y * 100).toFixed(1)} cm, movendo-se ${(drift * 100).toFixed(2)} cm em 1 s; o topo do cubo elástico embaixo dela desceu de ${(before * 100).toFixed(2)} para ${(center * 100).toFixed(2)} cm`,
+    );
+    check(y > 0.3, `${name}: a esfera atravessou o cubo (centro a ${(y * 100).toFixed(1)} cm)`);
+    check(y < 0.6, `${name}: a esfera não pousou (centro a ${(y * 100).toFixed(1)} cm)`);
+    check(
+        Math.abs(drift) < 0.02,
+        `${name}: a esfera não assentou (${(drift * 100).toFixed(2)} cm/s)`,
+    );
+    check(center < before - 0.001, '${name}: o cubo não afundou embaixo da esfera');
+    close();
+}
+
+/**
+ * O pano permeável (C21): o bloco de fluido do `fluid-cloth` cai num pano do mesmo tamanho com a permeância `k`
+ * (m/(Pa·s)) e, depois de 4 s, a fração do fluido que ficou acima dele (as partículas acima de 45 cm: o pano cede até
+ * ~60 cm, e a água que passa cai no chão).
+ */
+async function permeableCloth(
+    k: number,
+): Promise<{ above: number; crossed: number; predicted: number }> {
+    const { app, close } = await open();
+    ground(app);
+    const n = 21;
+    const s = 0.04;
+    const sheet = clothOf(n, s, 0.8);
+    const material = new MechanicalMaterial({ density: 200, permeability: k });
+    app.world.insert(material);
+    app.world.insert(
+        new SoftBody({
+            algorithm: 'XPBD',
+            material,
+            position: sheet.position,
+            mass: sheet.mass,
+            edges: { a: sheet.a, b: sheet.b, restLength: sheet.rest, compliance: 1e-4 },
+        }),
+    );
+    const count = 216;
+    const side = 6 * SPACING;
+    app.world.insert(
+        new FluidBody({
+            algorithm: 'PBF',
+            position: block(count, SPACING, [-side / 2, 0.95, -side / 2], 3).flat(),
+        }),
+    );
+    await app.whenReady({ timeoutMs: 180_000 });
+    const fs = PBFSchema.stride / 4;
+    const cs = XPBDSoftSchema.stride / 4;
+    const pressureAt = PBFSchema.offsetOf('pressure') / 4;
+    /**
+     * As partículas acima de 45 cm (o pano cede até ~60 cm; a água que passa cai no chão) e a vazão de Darcy prevista
+     * (partículas por segundo): a soma de k p / s nas encostadas no pano (a menos do raio delas e o do nó de um nó).
+     */
+    const sample = async (): Promise<{ above: number; rate: number }> => {
+        const f = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
+        const c = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
+        let above = 0;
+        let rate = 0;
+        const reach = SPACING / 2 + SoftBody.CONTACT_RADIUS;
+        for (let i = 0; i < count; i++) {
+            const [x, y, z] = [f[i * fs]!, f[i * fs + 1]!, f[i * fs + 2]!];
+            if (y > 0.45) above++;
+            let touching = false;
+            for (let j = 0; j < n * n && !touching; j++)
+                touching =
+                    Math.hypot(x - c[j * cs]!, y - c[j * cs + 1]!, z - c[j * cs + 2]!) < reach;
+            if (touching) rate += (k * Math.max(f[i * fs + pressureAt]!, 0)) / SPACING;
+        }
+        return { above, rate };
+    };
+    await steps(app, 90);
+    const first = await sample();
+    await steps(app, 60);
+    const second = await sample();
+    await steps(app, 90);
+    const last = await sample();
+    close();
+    return {
+        above: last.above / count,
+        crossed: first.above - second.above,
+        predicted: 0.5 * (first.rate + second.rate),
+    };
 }
 
 async function main(): Promise<void> {
     for (const kind of ['pbf', 'sph', 'mpm'] as const) {
-        if (!wants(`float-${kind}`)) continue;
-        const { y, drift, level } = await drop(kind, 0.5 * WATER, 420);
-        const submerged = (level - (y - HALF)) / (2 * HALF);
-        log(
-            `float-${kind}: o cubo de meia densidade com o centro a ${(y * 100).toFixed(1)} cm, movendo-se ${(drift * 100).toFixed(2)} cm em 1 s; o fluido a ${(level * 100).toFixed(1)} cm — ${(submerged * 100).toFixed(0)} % submerso (50 % pela razão de densidades)`,
-        );
-        check(
-            y - HALF > 0.03,
-            `float-${kind}: o cubo assentou no fundo (base a ${((y - HALF) * 100).toFixed(1)} cm)`,
-        );
-        check(
-            y < level + 2 * HALF,
-            `float-${kind}: o cubo foi lançado (centro a ${(y * 100).toFixed(1)} cm)`,
-        );
-        // As partículas ficam afastadas das faces do cubo (o raio delas; no SPH, o alcance da pressão da fronteira): com
-        // 5 cm de espaçamento contra 20 cm de cubo, o corpo desloca mais do que o volume dele e boia mais alto que os 50 %.
-        check(
-            submerged > 0.25 && submerged < 0.65,
-            `float-${kind}: ${(submerged * 100).toFixed(0)} % submerso (25 a 65)`,
-        );
-        check(
-            Math.abs(drift) < 0.01,
-            `float-${kind}: o cubo não assentou (${(drift * 100).toFixed(2)} cm em 1 s)`,
-        );
+        if (wants(`float-${kind}`)) await floats(`float-${kind}`, kind, SPACING, 0.25);
+        if (wants(`float-${kind}-fino`)) await floats(`float-${kind}-fino`, kind, SPACING / 2, 0.1);
     }
+    // O corpo leve (C9): no MPM, os nós da grade que tocam o cubo com um décimo da densidade da água somam mais massa
+    // que a dele, e ela entra como massa adicionada. Com a soma das partículas reduzida a M / massa que toca, o cubo
+    // chegava ao mesmo equilíbrio mas oscilava sem parar (3,3 cm/s depois de 20 s); com a massa adicionada no impulso do
+    // quadro inteiro, assenta (0,1 cm/s) a 9 % submerso.
+    if (wants('float-leve')) await floats('float-leve', 'mpm', SPACING, 0.25, 0.1, 1200);
     if (wants('sink')) {
         const { y, level } = await drop('pbf', 3 * WATER, 300);
         log(
@@ -259,93 +578,8 @@ async function main(): Promise<void> {
             `sink: o cubo denso não foi ao fundo (base a ${((y - HALF) * 100).toFixed(1)} cm)`,
         );
     }
-    if (wants('soft-fem')) {
-        const { app, close } = await open();
-        ground(app);
-        const cells = 3;
-        const h = 0.1;
-        const side = cells + 1;
-        const position: number[] = [];
-        for (let z = 0; z < side; z++)
-            for (let y = 0; y < side; y++)
-                for (let x = 0; x < side; x++)
-                    position.push((x - 1.5) * h, 0.06 + y * h, (z - 1.5) * h);
-        const id = (x: number, y: number, z: number): number => x + side * (y + side * z);
-        const tetrahedra: number[] = [];
-        for (let z = 0; z < cells; z++)
-            for (let y = 0; y < cells; y++)
-                for (let x = 0; x < cells; x++)
-                    for (const order of [
-                        [0, 1, 2],
-                        [0, 2, 1],
-                        [1, 0, 2],
-                        [1, 2, 0],
-                        [2, 0, 1],
-                        [2, 1, 0],
-                    ]) {
-                        const p = [x, y, z];
-                        tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
-                        for (const axis of order) {
-                            p[axis]!++;
-                            tetrahedra.push(id(p[0]!, p[1]!, p[2]!));
-                        }
-                    }
-        app.world.insert(
-            new SoftBody({
-                algorithm: 'FEM',
-                position,
-                mass: 0.4,
-                tetrahedra,
-                elastic: { youngModulus: 50_000, poissonRatio: 0.3 },
-            }),
-        );
-        await app.whenReady({ timeoutMs: 180_000 });
-        const stride = FEMSchema.stride / 4;
-        // O topo do cubo embaixo da esfera: os quatro nós centrais da face de cima.
-        const top = async (): Promise<number> => {
-            const f = new Float32Array((await readPool(app, FEMSchema.name)).buffer);
-            let sum = 0;
-            for (const [x, z] of [
-                [1, 1],
-                [2, 1],
-                [1, 2],
-                [2, 2],
-            ] as const)
-                sum += f[id(x, cells, z) * stride + 1]! / 4;
-            return sum;
-        };
-        // O cubo assenta sozinho; a esfera é solta 10 cm acima do topo dele.
-        await steps(app, 90);
-        const before = await top();
-        const ball = new RigidBody({
-            shape: 'sphere',
-            radius: 0.1,
-            mass: 2,
-            position: [0, before + 0.05 + 0.1 + 0.1, 0],
-        });
-        app.world.insert(ball);
-        await app.whenReady({ timeoutMs: 180_000 });
-        await steps(app, 240);
-        const early = await stateOf(app, ball);
-        await steps(app, 60);
-        const { y } = await stateOf(app, ball);
-        const drift = y - early.y;
-        const center = await top();
-        log(
-            `soft-fem: a esfera de 2 kg com o centro a ${(y * 100).toFixed(1)} cm, movendo-se ${(drift * 100).toFixed(2)} cm em 1 s; o topo do cubo elástico embaixo dela desceu de ${(before * 100).toFixed(2)} para ${(center * 100).toFixed(2)} cm`,
-        );
-        check(
-            y > 0.3,
-            `soft-fem: a esfera atravessou o cubo (centro a ${(y * 100).toFixed(1)} cm)`,
-        );
-        check(y < 0.6, `soft-fem: a esfera não pousou (centro a ${(y * 100).toFixed(1)} cm)`);
-        check(
-            Math.abs(drift) < 0.02,
-            `soft-fem: a esfera não assentou (${(drift * 100).toFixed(2)} cm/s)`,
-        );
-        check(center < before - 0.001, 'soft-fem: o cubo não afundou embaixo da esfera');
-        close();
-    }
+    if (wants('soft-fem')) await softFem('soft-fem', 0.1);
+    if (wants('soft-fem-rapido')) await softFem('soft-fem-rapido', 1.27);
     if (wants('soft-xpbd')) {
         const { app, close } = await open();
         ground(app);
@@ -470,6 +704,9 @@ async function main(): Promise<void> {
         const fv = PBFSchema.offsetOf('vel') / 4;
         const cv = XPBDSoftSchema.offsetOf('vel') / 4;
         const center = Math.floor(n / 2) * (n + 1);
+        // As partículas vistas embaixo do pano dentro da área dele, em qualquer amostra: as que vazaram por ele (a que
+        // cai por cima da borda presa passa por fora da área).
+        const through = new Set<number>();
         /** A energia cinética e potencial do fluido e dos nós soltos do pano (J), a maior velocidade do fluido e o meio do pano. */
         const measure = async (): Promise<{
             energy: number;
@@ -486,6 +723,10 @@ async function main(): Promise<void> {
                     f[i * fs + fv]! ** 2 + f[i * fs + fv + 1]! ** 2 + f[i * fs + fv + 2]! ** 2;
                 energy += fluidMass * (0.5 * v2 + g * f[i * fs + 1]!);
                 fastest = Math.max(fastest, Math.sqrt(v2));
+                const ix = Math.round(f[i * fs]! / s + (n - 1) / 2);
+                const iz = Math.round(f[i * fs + 2]! / s + (n - 1) / 2);
+                if (ix <= 0 || iz <= 0 || ix >= n - 1 || iz >= n - 1) continue;
+                if (f[i * fs + 1]! < c[(ix + n * iz) * cs + 1]! - 0.02) through.add(i);
             }
             for (let i = 0; i < n * n; i++) {
                 const m = sheet.mass[i]!;
@@ -529,6 +770,11 @@ async function main(): Promise<void> {
         // A carga assentada: cada partícula de fluido em cima do pano pesa no nó solto mais perto dela na horizontal (a
         // coluna de fluido sobre um nó o empurra pela pressão).
         const load = sheet.mass.map(() => 0);
+        // As que não estão em cima: as de fora da área do pano (escorreram pela borda) e as de baixo dele (vazaram).
+        let spilled = 0;
+        let leaked = 0;
+        // A mais baixa das de fora: na borda presa (80 cm) ou no chão.
+        let lowestSpilled = Infinity;
         {
             const f = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
             const c = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
@@ -536,9 +782,16 @@ async function main(): Promise<void> {
                 const [x, y, z] = [f[i * fs]!, f[i * fs + 1]!, f[i * fs + 2]!];
                 const ix = Math.round(x / s + (n - 1) / 2);
                 const iz = Math.round(z / s + (n - 1) / 2);
-                if (ix <= 0 || iz <= 0 || ix >= n - 1 || iz >= n - 1) continue;
+                if (ix <= 0 || iz <= 0 || ix >= n - 1 || iz >= n - 1) {
+                    spilled++;
+                    lowestSpilled = Math.min(lowestSpilled, y);
+                    continue;
+                }
                 const node = ix + n * iz;
-                if (y < c[node * cs + 1]! - 0.02) continue;
+                if (y < c[node * cs + 1]! - 0.02) {
+                    leaked++;
+                    continue;
+                }
                 load[node]! += fluidMass;
             }
         }
@@ -591,7 +844,14 @@ async function main(): Promise<void> {
         );
         check(lowest > 0.3, `fluid-cloth: o pano desabou (meio a ${(lowest * 100).toFixed(1)} cm)`);
         const held = load.reduce((a, b) => a + b, 0) / (count * fluidMass);
-        log(`fluid-cloth: ${(held * 100).toFixed(0)} % do fluido assentado em cima do pano`);
+        log(
+            `fluid-cloth: ${(held * 100).toFixed(0)} % do fluido assentado em cima do pano; ${spilled} de ${count} partículas fora da área dele (a mais baixa a ${(lowestSpilled * 100).toFixed(1)} cm) e ${leaked} embaixo dele; ${through.size} passaram por ele em alguma amostra`,
+        );
+        // O pano sem permeância não deixa o fluido passar (C12): o que sai, sai por cima da borda presa.
+        check(
+            through.size === 0 && leaked === 0,
+            `fluid-cloth: ${Math.max(through.size, leaked)} partículas vazaram pelo pano sem permeância`,
+        );
         // A mesma carga, o mesmo estiramento: o contato transmite o peso como as restrições do pano (o fluido ainda se
         // mexe um pouco, e a referência está parada — a flecha tem folga de 4 cm, o estiramento de 5 %).
         check(
@@ -648,19 +908,21 @@ async function main(): Promise<void> {
         close();
     }
     if (wants('soft-float')) {
-        // Um cubo elástico (FEM) com menos da metade da densidade da água, pousado no tanque de PBF: boia.
+        // Um cubo elástico (FEM) com menos da metade da densidade da água, pousado no tanque de PBF: boia. A água tem 60 cm,
+        // o dobro da dos outros casos: inclinado, com uma quina embaixo, o cubo de 30 cm desce 25 cm nela.
         const { app, close } = await open();
+        const water = 2 * FLUID;
         tank(app);
         app.world.insert(
             new FluidBody({
                 algorithm: 'PBF',
-                position: block(FLUID, SPACING, [-0.35, 0.05, -0.35], 7).flat(),
+                position: block(water, SPACING, [-0.35, 0.05, -0.35], 7).flat(),
             }),
         );
         await app.whenReady({ timeoutMs: 180_000 });
         await steps(app, 180);
         const settled = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
-        const surface = levelOf(settled, PBFSchema.stride / 4, FLUID) + SPACING / 2;
+        const surface = levelOf(settled, PBFSchema.stride / 4, water) + SPACING / 2;
         const cube = jellyOf(3, 0.1, surface + 0.1);
         app.world.insert(
             new SoftBody({
@@ -678,7 +940,7 @@ async function main(): Promise<void> {
         const nodes = new Float32Array((await readPool(app, FEMSchema.name)).buffer);
         const low = lowestOf(nodes);
         const fluid = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
-        const level = levelOf(fluid, PBFSchema.stride / 4, FLUID) + SPACING / 2;
+        const level = levelOf(fluid, PBFSchema.stride / 4, water) + SPACING / 2;
         const top = low.top;
         // A fração dos nós acima da superfície do fluido: não depende da pose (o cubo leve boia de face ou inclinado,
         // com uma aresta embaixo, conforme o respingo); afundado, é zero.
@@ -688,8 +950,64 @@ async function main(): Promise<void> {
         let above = 0;
         for (let k = 0; k < count; k++) if (nodes[k * stride + 1]! > level) above++;
         const out = above / count;
+        // A folga entre o fluido e a superfície do cubo (C11): o cubo pelos eixos dos nós (4 × 4 × 4, a do canto 0 na
+        // origem local), cada partícula de fluido pela distância com sinal à caixa dele, menos o raio dela; a média das
+        // dez mais próximas. Com as esferas dos nós fechando o volume, a folga era de ~5 cm.
+        const node = (x: number, y: number, z: number): [number, number, number] => {
+            const o = (x + 4 * (y + 4 * z)) * stride;
+            return [nodes[o]!, nodes[o + 1]!, nodes[o + 2]!];
+        };
+        const origin = node(0, 0, 0);
+        const axes = [node(3, 0, 0), node(0, 3, 0), node(0, 0, 3)].map((p) =>
+            p.map((v, k) => v - origin[k]!),
+        );
+        const sizes = axes.map((a) => Math.hypot(...a));
+        const units = axes.map((a, k) => a.map((v) => v / sizes[k]!));
+        const ps = PBFSchema.stride / 4;
+        const gaps: number[] = [];
+        for (let i = 0; i < water; i++) {
+            const rel = [0, 1, 2].map((k) => fluid[i * ps + k]! - origin[k]!);
+            // A distância com sinal à caixa [0, tamanho] em cada eixo.
+            const q = units.map((u, k) => {
+                const t = rel[0]! * u[0]! + rel[1]! * u[1]! + rel[2]! * u[2]!;
+                return Math.max(-t, t - sizes[k]!);
+            });
+            const outside = Math.hypot(...q.map((v) => Math.max(v, 0)));
+            const d = outside > 0 ? outside : Math.max(...q);
+            gaps.push(d - SPACING / 2);
+        }
+        gaps.sort((a, b) => a - b);
+        const gap = gaps.slice(0, 10).reduce((a, b) => a + b, 0) / 10;
+        // A fração submersa do volume (C34): 4 × 4 × 4 pontos em cada uma das 27 células, interpolados dos 8 nós dela
+        // (vale de face, de aresta ou de quina para baixo). Pela razão de densidades (9,6 kg em 0,027 m³ contra a água):
+        // 35,6 %.
+        let below = 0;
+        let samples = 0;
+        for (let cz = 0; cz < 3; cz++)
+            for (let cy = 0; cy < 3; cy++)
+                for (let cx = 0; cx < 3; cx++)
+                    for (let k = 0; k < 64; k++) {
+                        const [u, v, w] = [
+                            (k % 4) + 0.5,
+                            (Math.floor(k / 4) % 4) + 0.5,
+                            Math.floor(k / 16) + 0.5,
+                        ].map((t) => t / 4);
+                        let y = 0;
+                        for (let c = 0; c < 8; c++) {
+                            const [dx, dy, dz] = [c & 1, (c >> 1) & 1, (c >> 2) & 1];
+                            const weight =
+                                (dx === 1 ? u! : 1 - u!)
+                                * (dy === 1 ? v! : 1 - v!)
+                                * (dz === 1 ? w! : 1 - w!);
+                            y += weight * node(cx + dx, cy + dy, cz + dz)[1];
+                        }
+                        samples++;
+                        if (y < level) below++;
+                    }
+        const submerged = below / samples;
+        const expected = (count * 0.15) / (0.3 ** 3 * 1000);
         log(
-            `soft-float: o cubo elástico com a base a ${(low.bottom * 100).toFixed(1)} cm e o topo a ${(top * 100).toFixed(1)} cm, ${(out * 100).toFixed(0)} % dos nós acima do fluido, movendo-se ${((low.bottom - first.bottom) * 100).toFixed(2)} cm em 1 s; o fluido a ${(level * 100).toFixed(1)} cm`,
+            `soft-float: o cubo elástico com a base a ${(low.bottom * 100).toFixed(1)} cm e o topo a ${(top * 100).toFixed(1)} cm, ${(out * 100).toFixed(0)} % dos nós acima do fluido, movendo-se ${((low.bottom - first.bottom) * 100).toFixed(2)} cm em 1 s; o fluido a ${(level * 100).toFixed(1)} cm; ${(submerged * 100).toFixed(1)} % do volume submerso (${(expected * 100).toFixed(1)} % pela razão de densidades); a folga entre o fluido e a superfície do cubo, ${(gap * 100).toFixed(1)} cm`,
         );
         check(
             out > 0.1,
@@ -703,57 +1021,54 @@ async function main(): Promise<void> {
             low.bottom < level,
             `soft-float: o cubo elástico não tocou o fluido (base a ${(low.bottom * 100).toFixed(1)} cm)`,
         );
+        // A pressão do fluido nas faces (C34): a fração submersa a 15 pontos da razão de densidades — a camada da superfície
+        // livre, da espessura do núcleo (2,5 cm de profundidade, uns 10 pontos neste cubo; como na C8).
+        check(
+            Math.abs(submerged - expected) < 0.15,
+            `soft-float: ${(submerged * 100).toFixed(0)} % do volume submerso (${(expected * 100).toFixed(0)} ± 15)`,
+        );
+        // A película das faces (meio centímetro) e a folga do contato: o fluido encosta na superfície do corpo (C11).
+        check(
+            Math.abs(gap) < 0.015,
+            `soft-float: o fluido a ${(gap * 100).toFixed(1)} cm da superfície do cubo (as faces o seguram a ${(SoftBody.SURFACE_SKIN * 100).toFixed(1)} cm)`,
+        );
         check(
             Math.abs(low.bottom - first.bottom) < 0.02,
             `soft-float: o cubo elástico não assentou (${((low.bottom - first.bottom) * 100).toFixed(2)} cm em 1 s)`,
         );
         close();
     }
-    if (wants('two-fluids')) {
-        // Um bloco de SPH cai sobre o MPM no tanque: as partículas de um não ficam dentro das do outro.
-        const { app, close } = await open();
-        tank(app);
-        app.world.insert(
-            new FluidBody({
-                algorithm: 'MPM',
-                position: block(1200, SPACING, [-0.35, 0.05, -0.35], 7).flat(),
-            }),
-        );
-        await app.whenReady({ timeoutMs: 180_000 });
-        await steps(app, 150);
-        const count = 343;
-        app.world.insert(
-            new FluidBody({
-                algorithm: 'SPH',
-                position: block(count, SPACING, [-0.175, 0.6, -0.175], 5).flat(),
-            }),
-        );
-        await app.whenReady({ timeoutMs: 180_000 });
-        await steps(app, 240);
-        const sph = new Float32Array((await readPool(app, SPHSchema.name)).buffer);
-        const mpm = new Float32Array((await readPool(app, MPMFluidSchema.name)).buffer);
-        const ss = SPHSchema.stride / 4;
-        const ms = MPMFluidSchema.stride / 4;
-        // Partículas de SPH com uma de MPM a menos de meio diâmetro do centro: uma dentro da outra.
-        let inside = 0;
-        for (let i = 0; i < count; i++) {
-            let near = false;
-            for (let j = 0; j < 1200 && !near; j++)
-                near =
-                    Math.hypot(
-                        sph[i * ss]! - mpm[j * ms]!,
-                        sph[i * ss + 1]! - mpm[j * ms + 1]!,
-                        sph[i * ss + 2]! - mpm[j * ms + 2]!,
-                    )
-                    < SPACING / 2;
-            if (near) inside++;
-        }
+    // Dois fluidos de solvers diferentes (C10): um bloco de SPH cai sobre o MPM assentado no tanque. O que é mais denso
+    // vai ao fundo pelo outro — o contato entre partículas transmite a pressão de um ao outro (o empuxo) — e as
+    // partículas de um não ficam dentro das do outro.
+    if (wants('cloth-permeable')) {
+        // A água passa pelo pano na taxa declarada (C21). Com 5 × 10⁻⁵ m/(Pa·s), a vazão muda devagar: entre 1,5 e 2,5 s
+        // atravessa o que a lei de Darcy manda (a soma de k p / s nas partículas encostadas, a 2× para cima ou para
+        // baixo). Com 2 × 10⁻⁴ — o algodão de malha aberta — a maior parte passa em 4 s; com 10⁻⁶, quase nada.
+        const steady = await permeableCloth(5e-5);
+        const open = await permeableCloth(2e-4);
+        const tight = await permeableCloth(1e-6);
         log(
-            `two-fluids: ${inside} de ${count} partículas do SPH com uma do MPM a menos de meio diâmetro (uma dentro da outra)`,
+            `cloth-permeable: com 5 × 10⁻⁵ m/(Pa·s), ${steady.crossed} partículas atravessaram em 1 s (Darcy: ${steady.predicted.toFixed(1)}); depois de 4 s, ${(open.above * 100).toFixed(0)} % do fluido em cima do pano de 2 × 10⁻⁴ e ${(tight.above * 100).toFixed(0)} % no de 10⁻⁶`,
         );
-        check(inside <= count * 0.03, `two-fluids: ${inside} partículas do SPH dentro das do MPM`);
-        close();
+        const ratio = steady.crossed / Math.max(steady.predicted, 1e-9);
+        check(
+            ratio > 0.5 && ratio < 2,
+            `cloth-permeable: ${steady.crossed} partículas atravessaram em 1 s, e Darcy manda ${steady.predicted.toFixed(1)}`,
+        );
+        check(
+            open.above < 0.5,
+            `cloth-permeable: o pano de 2 × 10⁻⁴ segurou ${(open.above * 100).toFixed(0)} % do fluido`,
+        );
+        check(
+            tight.above > 0.8,
+            `cloth-permeable: o pano de 10⁻⁶ deixou passar ${((1 - tight.above) * 100).toFixed(0)} %`,
+        );
     }
+    if (wants('two-fluids')) await twoFluids('two-fluids', 'SPH', 3000, 'MPM', 1000);
+    if (wants('two-fluids-leve')) await twoFluids('two-fluids-leve', 'SPH', 300, 'MPM', 1000);
+    if (wants('two-fluids-pbf')) await twoFluids('two-fluids-pbf', 'SPH', 300, 'PBF', 1000);
+    if (wants('two-fluids-mpm')) await twoFluids('two-fluids-mpm', 'MPM', 300, 'SPH', 1000);
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('COUPLING SMOKE PASSED');
 }
