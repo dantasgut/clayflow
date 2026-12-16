@@ -1,7 +1,7 @@
 import type { ExtensionParamType } from '../../scene/contracts/ExtensionParams';
 import { FieldType } from '../../scene/descriptors/FieldType';
 import { StructSchema } from '../../scene/descriptors/StructSchema';
-import { poolArenaWriter } from '../../scene/shaders/poolArena';
+import { poolArenaReader, poolArenaWriter } from '../../scene/shaders/poolArena';
 import { wgslModule, type WgslModule } from '../../scene/shaders/WgslModule';
 
 /** O tipo de um atributo do autor (os mesmos dos parâmetros das funções de ponto). */
@@ -51,6 +51,15 @@ export interface ParticleAttributeLayout {
     readonly fields: Readonly<Record<string, ParticleAttributeType>>;
     /** O módulo de leitura e escrita (os structs da vista e da mudança, e os acessores). */
     readonly io: WgslModule;
+    /**
+     * O módulo do desenho (spec 047, T035), só de leitura — o que os materiais de partícula leem dos atributos, com ou
+     * sem eles:
+     *
+     * - `particle_look_color(slot, cor)` — a cor da partícula: o atributo `color`, ou `cor` (a do registro dela) sem ele;
+     * - `particle_look_radius(slot, raio)` — o raio em metros: o atributo `size` se positivo, ou `raio` (o do material);
+     * - `particle_look_rotation(slot)` — o giro em radianos em torno do eixo da vista: o atributo `rotation`, ou 0.
+     */
+    readonly look: WgslModule;
 }
 
 /** FNV-1a de 32 bits em hexadecimal. */
@@ -151,7 +160,65 @@ fn particle_charge(a: ParticleAttributes) -> f32 {
     });
 }
 
+/** O módulo do desenho sem os três atributos: os valores de quem chama. */
+function noneLook(): WgslModule {
+    return wgslModule({
+        name: 'particle_look_none',
+        source: `// O desenho de um sistema sem cor, tamanho nem rotação por partícula (spec 047, T035).
+fn particle_look_color(slot: u32, color: vec4f) -> vec4f {
+    return color;
+}
+
+fn particle_look_radius(slot: u32, radius: f32) -> f32 {
+    return radius;
+}
+
+fn particle_look_rotation(slot: u32) -> f32 {
+    return 0.0;
+}
+`,
+    });
+}
+
+/** O módulo do desenho do layout: lê da arena da GPU os atributos que ele tem. */
+function lookOf(
+    fields: Readonly<Record<string, ParticleAttributeType>>,
+    schema: StructSchema,
+    hash: string,
+    none: WgslModule,
+): WgslModule {
+    const color = fields.color === 'vec4f';
+    const size = fields.size === 'f32';
+    const rotation = fields.rotation === 'f32';
+    if (!color && !size && !rotation) return none;
+    const reader = poolArenaReader({
+        name: 'particle_look',
+        pool: schema.name,
+        schema,
+        arena: 'gpu',
+    });
+    return wgslModule({
+        name: `particle_look_${hash}`,
+        source: `// O desenho pelos atributos do layout ${hash} (spec 047, T035): o pool ${schema.name} na arena da GPU.
+fn particle_look_color(slot: u32, color: vec4f) -> vec4f {
+    return ${color ? 'particle_look[slot].color' : 'color'};
+}
+
+fn particle_look_radius(slot: u32, radius: f32) -> f32 {
+    ${size ? 'let size = particle_look[slot].size;\n    return select(radius, size, size > 0.0);' : 'return radius;'}
+}
+
+fn particle_look_rotation(slot: u32) -> f32 {
+    return ${rotation ? 'particle_look[slot].rotation' : '0.0'};
+}
+`,
+        requires: [reader],
+        structs: [schema],
+    });
+}
+
 const layouts = new Map<string, ParticleAttributeLayout>();
+let lookNone: WgslModule | undefined;
 
 /**
  * O layout de uma declaração de atributos (memorizado pela assinatura: o mesmo layout dá o mesmo pool e o mesmo
@@ -173,6 +240,7 @@ export function particleAttributes(
             hash: 'none',
             fields,
             io: noneIo(),
+            look: (lookNone ??= noneLook()),
         });
         layouts.set(signature, none);
         return none;
@@ -216,7 +284,8 @@ fn particle_charge(a: ParticleAttributes) -> f32 {
         requires: [writer],
         structs: [schema],
     });
-    const layout: ParticleAttributeLayout = Object.freeze({ schema, hash, fields, io });
+    const look = lookOf(fields, schema, hash, (lookNone ??= noneLook()));
+    const layout: ParticleAttributeLayout = Object.freeze({ schema, hash, fields, io, look });
     layouts.set(signature, layout);
     return layout;
 }

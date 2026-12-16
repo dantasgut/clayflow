@@ -173,29 +173,40 @@ export const forwardBackground = wgslModule({
 /**
  * Sprites de partículas (spec 008): quad por partícula com a posição lida do pool do corpo pelo índice da instância,
  * esfera impostora iluminada pelo ponto de cena `scene_lighting` (spec 011). Usado pelo estágio de desenho de corpos de
- * partículas.
+ * partículas. `look`: o módulo do desenho do layout dos atributos do corpo (`ParticleAttributeLayout.look`; spec 047,
+ * T035) — a cor e o raio de cada partícula. Memorizado por módulo (o mesmo layout dá o mesmo shader).
  */
-export const particleSprite = wgslModule({
-    name: 'particle_sprite',
-    source: particleSpriteSource,
-    requires: [
-        positionBlock,
-        activeCameraResource,
-        camera,
-        NONE.module,
-        materialPointTypes,
-        closure,
-        sceneLightingReady,
-        sceneFogReady,
-        camerasResource,
-        timeResource,
-        particlePoolResource,
-        pointSpriteMaterialsResource,
-        particleDrawResource,
-        particleListResource,
-    ],
-    structs: [Camera.matricesSchema, PointSpriteMaterialSchema, ParticleDrawParamsSchema],
-});
+export function particleSpriteOf(look: WgslModule): WgslModule {
+    let out = particleSprites.get(look);
+    if (out === undefined) {
+        out = wgslModule({
+            name: `particle_sprite:${look.name}`,
+            source: particleSpriteSource,
+            requires: [
+                positionBlock,
+                activeCameraResource,
+                camera,
+                NONE.module,
+                materialPointTypes,
+                closure,
+                sceneLightingReady,
+                sceneFogReady,
+                camerasResource,
+                timeResource,
+                particlePoolResource,
+                pointSpriteMaterialsResource,
+                particleDrawResource,
+                particleListResource,
+                look,
+            ],
+            structs: [Camera.matricesSchema, PointSpriteMaterialSchema, ParticleDrawParamsSchema],
+        });
+        particleSprites.set(look, out);
+    }
+    return out;
+}
+
+const particleSprites = new WeakMap<WgslModule, WgslModule>();
 
 /**
  * Sprites nos vértices de uma geometria (spec 008): o desenho forward de `PointSpriteMaterial` — quad por vértice com a

@@ -10,6 +10,7 @@ import { FluidBody } from '../../../elements/physics/bodies/FluidBody';
 import { SoftBody } from '../../../elements/physics/bodies/SoftBody';
 import { PointSpriteMaterial } from '../../../elements/material/PointSpriteMaterial';
 import { StandardMaterial } from '../../../elements/material/StandardMaterial';
+import { ParticleSystem } from '../../../elements/particles/ParticleSystem';
 import { Camera } from '../../../elements/scene/Camera';
 import { Transform } from '../../../elements/scene/Transform';
 import { discOf, registerStages, renderScene } from './helpers/renderHarness';
@@ -123,5 +124,26 @@ describe('ParticleFlow (spec 008)', () => {
         expect(warn.mock.calls.filter((c) => String(c[0]).includes('ParticleFlow'))).toHaveLength(
             1,
         );
+    });
+
+    it('a cor e o raio de cada partícula vêm dos atributos do sistema, no desenho e no recorte (spec 047, T035)', async () => {
+        const s = await scene();
+        s.scene.world.insert(
+            new ParticleSystem({ capacity: 64, attributes: ['color', 'size'] }).add(
+                new PointSpriteMaterial(),
+            ),
+        );
+        s.scene.world.insert(new ParticleSystem({ capacity: 64 }).add(new PointSpriteMaterial()));
+        const draws = drawsOf(s);
+        expect(draws).toHaveLength(2);
+        const [withAttributes, plain] = draws.map((d) => JSON.stringify(d.pipeline));
+        // O sistema com os atributos lê a cor e o tamanho da arena da GPU; o outro, não (a cor do registro e o raio do
+        // material).
+        expect(withAttributes).toContain('particle_look_at_color(');
+        expect(withAttributes).toContain('particle_look_at_size(');
+        expect(plain).not.toContain('particle_look_at_');
+        expect(plain).toContain('fn particle_look_color');
+        // A cor do registro da partícula de efeito entra nos parâmetros do corpo (a palavra 6: o deslocamento do campo).
+        expect(plain).toContain('particle_draw.colorOffsetVec4');
     });
 });

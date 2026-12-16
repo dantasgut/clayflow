@@ -52,13 +52,16 @@ import {
     particlePoolResource,
 } from '../../elements/material/renderResources';
 import { ParticleDrawParamsSchema } from '../../elements/material/forwardSchemas';
-import { particleSprite } from '../../elements/material/shaders';
+import { particleSpriteOf } from '../../elements/material/shaders';
 import { ParticleBody } from '../../elements/physics/bodies/ParticleBody';
 import { Camera } from '../../elements/scene/Camera';
 import { TemporalAntialiasing } from '../../elements/scene/TemporalAntialiasing';
 import { NONE } from '../../scene/shaders/engineConstants';
 import { particleLifeSchema } from '../../elements/particles/ParticleLife';
 import { EffectParticleSchema } from '../../elements/particles/EmitterSchemas';
+import { ParticleSystem } from '../../elements/particles/ParticleSystem';
+import { particleAttributes } from '../../elements/particles/ParticleAttributes';
+import type { WgslModule } from '../../scene/shaders/WgslModule';
 import { Time } from '../../scene/time/Time';
 import { FrameTargets } from '../app/FrameTargets';
 import { DRAW_CULL_HZB, DRAW_CULL_STATS } from './DrawCulling';
@@ -133,6 +136,8 @@ interface DrawnBody {
     readonly pipeline: string;
     /** Pipeline do passe de movimento (spec 034; sem MSAA), ou `undefined`. */
     readonly motion: string | undefined;
+    /** O módulo do desenho do layout dos atributos do corpo (a cor e o raio de cada partícula; spec 047, T035). */
+    readonly look: WgslModule;
 }
 
 /**
@@ -152,6 +157,10 @@ interface DrawnBody {
  * quando crescem (detectado em `framePrepare`). Corpos de fluido sem material de desenho (a aparência pela função
  * `material`, spec 034) são da superfície do campo dos fluidos e não entram aqui; com outro material ficam fora, com
  * aviso único.
+ *
+ * A cor e o raio são de cada partícula (spec 047, T035): o módulo do desenho do layout dos atributos do corpo
+ * (`ParticleAttributeLayout.look`) entra no sprite e no predicado do descarte — um sistema com `color` ou `size` nos
+ * atributos desenha e recorta com eles; a cor do registro da partícula (a que a fonte deu) vale sem o atributo.
  */
 export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     readonly type = 'ParticleFlow';
@@ -405,8 +414,11 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             }
             const poolKey = this.resources.poolKeyForResource(body);
             if (poolKey === undefined) continue;
-            const pipelines = this.preparePipelines(ctx, poolKey, id);
-            this.bodies.set(id, { entity: id, body, poolKey, ...pipelines });
+            // Os atributos do autor são do sistema de partículas; os outros corpos desenham com os valores do material.
+            const look = (body instanceof ParticleSystem ? body.attributes : particleAttributes())
+                .look;
+            const pipelines = this.preparePipelines(ctx, poolKey, id, look);
+            this.bodies.set(id, { entity: id, body, poolKey, look, ...pipelines });
         }
         this.drawsDirty = true;
     }
@@ -420,6 +432,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         ctx: Ctx,
         poolKey: string,
         entity: EntityId,
+        look: WgslModule,
     ): { pipeline: string; motion: string | undefined } {
         const id = `particle_sprite:${poolKey}:${entity}`;
         const samples = ctx.bound.slots.target.sampleCount;
@@ -428,7 +441,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         const descriptor: PipelineDescriptor = {
             id,
             role: 'render',
-            shader: particleSprite,
+            shader: particleSpriteOf(look),
             entryPoints: ['vs_main', 'fs_main'],
             // Lobos do fechamento da partícula (spec 011): difuso, especular e emissão.
             constants: { CLOSURE_LOBES: PARAMS_LOBES },
@@ -482,6 +495,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 // A vida (spec 047, T012): o pool paralelo do schema, se o corpo a tem.
                 ...this.lifeOf(schema, drawn.entity, pool),
                 enabled,
+                look: drawn.look,
             });
         }
         // O que mudou ou ainda falta (uma lista realocada pela C2 depois desta chamada) é conferido no quadro seguinte.
@@ -558,6 +572,10 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 blockOffsetVec4: schema.fields.has('block')
                     ? schema.offsetOf('block') / 16
                     : NONE.value,
+                // A cor do registro da partícula de efeito (a que a fonte deu); o `color` de outros schemas é campo do
+                // solver, não cor de desenho.
+                colorOffsetVec4:
+                    schema === EffectParticleSchema ? schema.offsetOf('color') / 16 : NONE.value,
             });
         });
         this.draws.flush(this.order.length);

@@ -4,7 +4,7 @@
 // escondida atrás do que ele desenhou. O valor é o índice da partícula no corpo; o sprite lê `particle_list[instância]`.
 // A partícula morta (a marca da vida, spec 047, T012) nunca entra, nem com o descarte desligado.
 // Requer: cull_test, cameras, materials (PointSpriteMaterial), particles, pc_body, pc_life, pc_cull_state, dc_hzb,
-// PARTICLE_ALIVE.
+// PARTICLE_ALIVE, particle_look_radius (o módulo do desenho do layout dos atributos do corpo).
 
 /** Palavras de `pc_body` (escritas pela CPU quando o corpo, o material ou o descarte mudam). */
 const PC_FIRST: u32 = 0u;
@@ -38,7 +38,8 @@ fn compact_keep(i: u32) -> bool {
         cameras[active_camera.slot].block.xyz, cameras[active_camera.slot].origin.xyz);
     // Posição não finita (explosão numérica): o sprite não seria desenhado.
     if (!all(abs(center) < vec3f(1e30))) { return false; }
-    let e = vec3f(materials[pc_body[PC_MATERIAL]].radius);
+    // O raio da partícula (spec 047, T035): o atributo `size` dela, ou o do material.
+    let e = vec3f(particle_look_radius(pc_body[PC_FIRST] + i, materials[pc_body[PC_MATERIAL]].radius));
     let vp = cameras[active_camera.slot].viewProjection;
     if (cull_outside(vp, center, e)) { return false; }
     // A oclusão só com a hierarquia montada neste quadro: `PC_HZB_VALID` diz que o desenho principal gravou a série

@@ -15,7 +15,8 @@ import { wordBuffer } from '../../elements/gpu/compute/schemas';
 import { particlePoolResource } from '../../elements/material/renderResources';
 import { SET_COUNT_DRAW_OFFSET, SetCountSchema } from '../../scene/graph/SetCountSchema';
 import { HZB_HEIGHT, HZB_WIDTH, hzbLevels } from '../../elements/render/cullLayout';
-import { particleCull, particleCullResources } from './shaders';
+import type { WgslModule } from '../../scene/shaders/WgslModule';
+import { particleCullOf, particleCullResources } from './shaders';
 
 /** Palavras do corpo (`pc_body`, ver `particle_cull.wgsl`). */
 const BODY_WORDS = 12;
@@ -45,6 +46,8 @@ export interface CullBodyInput {
     readonly lifeFirst: number;
     /** O descarte ligado (`FrameTargets.culling`). */
     readonly enabled: boolean;
+    /** O módulo do desenho do layout dos atributos do corpo (o raio de cada partícula; spec 047, T035). */
+    readonly look: WgslModule;
 }
 
 /** O estado de um corpo: a capacidade da lista, a compactação ligada aos buffers dela e as palavras escritas. */
@@ -188,7 +191,7 @@ export class ParticleCulling implements WorkPart {
             const R = particleCullResources;
             s.compaction = new Compaction(this.ctx, {
                 discriminator: `${p}:${this.serial++}`,
-                predicate: particleCull,
+                predicate: particleCullOf(b.look),
                 capacity: s.capacity,
                 stable: true,
                 inputCapacity: s.capacity,

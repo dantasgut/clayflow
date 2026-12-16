@@ -480,27 +480,38 @@ export const particleCullResources = {
 
 /**
  * O predicado da compactação estável das partículas de um corpo (spec 034, T060d): o tronco da vista e a hierarquia de
- * profundidade deste quadro (`particle_cull.wgsl`).
+ * profundidade deste quadro (`particle_cull.wgsl`). `look`: o módulo do desenho do layout dos atributos do corpo (spec
+ * 047, T035) — o raio de cada partícula. Memorizado por módulo.
  */
-export const particleCull = wgslModule({
-    name: 'particle_cull',
-    source: particleCullSource,
-    requires: [
-        positionBlock,
-        NONE.module,
-        activeCameraResource,
-        cullTest,
-        camerasResource,
-        pointSpriteMaterialsResource,
-        particlePoolResource,
-        particleCullResources.body,
-        particleCullResources.life,
-        particleCullResources.cullState,
-        PARTICLE_ALIVE.module,
-        drawCullResources.hzb,
-    ],
-    structs: [Camera.matricesSchema, PointSpriteMaterialSchema],
-});
+export function particleCullOf(look: WgslModule): WgslModule {
+    let out = particleCulls.get(look);
+    if (out === undefined) {
+        out = wgslModule({
+            name: `particle_cull:${look.name}`,
+            source: particleCullSource,
+            requires: [
+                positionBlock,
+                NONE.module,
+                activeCameraResource,
+                cullTest,
+                camerasResource,
+                pointSpriteMaterialsResource,
+                particlePoolResource,
+                particleCullResources.body,
+                particleCullResources.life,
+                particleCullResources.cullState,
+                PARTICLE_ALIVE.module,
+                drawCullResources.hzb,
+                look,
+            ],
+            structs: [Camera.matricesSchema, PointSpriteMaterialSchema],
+        });
+        particleCulls.set(look, out);
+    }
+    return out;
+}
+
+const particleCulls = new WeakMap<WgslModule, WgslModule>();
 
 /** A caixa da geometria de um grupo (um despacho por geometria, ligado aos vértices dela). */
 export const drawCullBounds = wgslModule({
