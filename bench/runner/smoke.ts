@@ -150,6 +150,8 @@ async function main(): Promise<number> {
                 );
             console.log(`${outcome === 'passed' ? '✔' : '✘'} ${name}: ${outcome} em ${secs} s`);
             if (outcome !== 'passed') failed.push(name);
+            // A página só fecha com o navegador parado: nada de fechar com compilação em curso (`quiesce`).
+            await launched.quiesce();
             await context.close().catch(() => undefined);
         }
     } finally {
