@@ -704,6 +704,9 @@ async function main(): Promise<void> {
         const fv = PBFSchema.offsetOf('vel') / 4;
         const cv = XPBDSoftSchema.offsetOf('vel') / 4;
         const center = Math.floor(n / 2) * (n + 1);
+        // As partículas vistas embaixo do pano dentro da área dele, em qualquer amostra: as que vazaram por ele (a que
+        // cai por cima da borda presa passa por fora da área).
+        const through = new Set<number>();
         /** A energia cinética e potencial do fluido e dos nós soltos do pano (J), a maior velocidade do fluido e o meio do pano. */
         const measure = async (): Promise<{
             energy: number;
@@ -720,6 +723,10 @@ async function main(): Promise<void> {
                     f[i * fs + fv]! ** 2 + f[i * fs + fv + 1]! ** 2 + f[i * fs + fv + 2]! ** 2;
                 energy += fluidMass * (0.5 * v2 + g * f[i * fs + 1]!);
                 fastest = Math.max(fastest, Math.sqrt(v2));
+                const ix = Math.round(f[i * fs]! / s + (n - 1) / 2);
+                const iz = Math.round(f[i * fs + 2]! / s + (n - 1) / 2);
+                if (ix <= 0 || iz <= 0 || ix >= n - 1 || iz >= n - 1) continue;
+                if (f[i * fs + 1]! < c[(ix + n * iz) * cs + 1]! - 0.02) through.add(i);
             }
             for (let i = 0; i < n * n; i++) {
                 const m = sheet.mass[i]!;
@@ -763,6 +770,11 @@ async function main(): Promise<void> {
         // A carga assentada: cada partícula de fluido em cima do pano pesa no nó solto mais perto dela na horizontal (a
         // coluna de fluido sobre um nó o empurra pela pressão).
         const load = sheet.mass.map(() => 0);
+        // As que não estão em cima: as de fora da área do pano (escorreram pela borda) e as de baixo dele (vazaram).
+        let spilled = 0;
+        let leaked = 0;
+        // A mais baixa das de fora: na borda presa (80 cm) ou no chão.
+        let lowestSpilled = Infinity;
         {
             const f = new Float32Array((await readPool(app, PBFSchema.name)).buffer);
             const c = new Float32Array((await readPool(app, XPBDSoftSchema.name)).buffer);
@@ -770,9 +782,16 @@ async function main(): Promise<void> {
                 const [x, y, z] = [f[i * fs]!, f[i * fs + 1]!, f[i * fs + 2]!];
                 const ix = Math.round(x / s + (n - 1) / 2);
                 const iz = Math.round(z / s + (n - 1) / 2);
-                if (ix <= 0 || iz <= 0 || ix >= n - 1 || iz >= n - 1) continue;
+                if (ix <= 0 || iz <= 0 || ix >= n - 1 || iz >= n - 1) {
+                    spilled++;
+                    lowestSpilled = Math.min(lowestSpilled, y);
+                    continue;
+                }
                 const node = ix + n * iz;
-                if (y < c[node * cs + 1]! - 0.02) continue;
+                if (y < c[node * cs + 1]! - 0.02) {
+                    leaked++;
+                    continue;
+                }
                 load[node]! += fluidMass;
             }
         }
@@ -825,7 +844,14 @@ async function main(): Promise<void> {
         );
         check(lowest > 0.3, `fluid-cloth: o pano desabou (meio a ${(lowest * 100).toFixed(1)} cm)`);
         const held = load.reduce((a, b) => a + b, 0) / (count * fluidMass);
-        log(`fluid-cloth: ${(held * 100).toFixed(0)} % do fluido assentado em cima do pano`);
+        log(
+            `fluid-cloth: ${(held * 100).toFixed(0)} % do fluido assentado em cima do pano; ${spilled} de ${count} partículas fora da área dele (a mais baixa a ${(lowestSpilled * 100).toFixed(1)} cm) e ${leaked} embaixo dele; ${through.size} passaram por ele em alguma amostra`,
+        );
+        // O pano sem permeância não deixa o fluido passar (C12): o que sai, sai por cima da borda presa.
+        check(
+            through.size === 0 && leaked === 0,
+            `fluid-cloth: ${Math.max(through.size, leaked)} partículas vazaram pelo pano sem permeância`,
+        );
         // A mesma carga, o mesmo estiramento: o contato transmite o peso como as restrições do pano (o fluido ainda se
         // mexe um pouco, e a referência está parada — a flecha tem folga de 4 cm, o estiramento de 5 %).
         check(
