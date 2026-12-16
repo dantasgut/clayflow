@@ -124,7 +124,7 @@ interface Shape {
     readonly samples: number;
     readonly tris: number;
     readonly cells: number;
-    /** Invocações da paridade da malha: uma por triângulo e por coluna (y, z) do campo. */
+    /** Invocações da paridade da malha: uma por triângulo e por fatia z do campo. */
     readonly parityItems: number;
     readonly copies: number;
     /** Passos do jump flooding (do maior para 1, e mais um de 1). */
@@ -840,7 +840,7 @@ function shapeOf(c: SurfaceCollider): Shape {
         samples: mesh > 0 ? 3 * mesh : nu * nv,
         tris: mesh > 0 ? mesh : 2 * (nu - 1) * (nv - 1),
         cells,
-        parityItems: (mesh > 0 ? mesh : 0) * c.data.ny * c.data.nz,
+        parityItems: (mesh > 0 ? mesh : 0) * c.data.nz,
         copies: c.data.copies,
         jfa,
     };

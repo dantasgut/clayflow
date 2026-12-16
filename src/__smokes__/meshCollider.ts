@@ -15,6 +15,8 @@
 //   - corpo: a bacia como corpo rígido de malha (côncava; spec 046, T076) pousa no chão (de caixa, e noutro caso num
 //     plano) com o fundo a 0 ± 3 mm, uma esfera solta dentro dela pousa no fundo da cavidade (20 cm acima do fundo de
 //     fora, mais o raio, ± 3 mm) e um cubo de malha também (o corpo de malha contra outro).
+//   - grande (C15): a bacia com 6 300, 25 200 e 100 800 triângulos — a esfera pousa no fundo, e o campo da maior é
+//     construído em menos de meio quadro de 60 Hz de GPU.
 //   - quina: o lado da malha no contato — uma placa pousa nas pontas de quatro pirâmides (os cantos dela ficam fora
 //     delas) e uma viga atravessada sobre duas cristas (só a aresta de cima de cada uma a toca), as duas a 32 cm ± 3 mm.
 // Para rodar: `npm run smoke -- meshCollider`. Resultado: `MESHCOLLIDER SMOKE PASSED` ou `FAIL: …`.
@@ -162,6 +164,12 @@ async function heightOf(app: Application, body: RigidBody): Promise<number> {
 }
 
 async function main(): Promise<void> {
+    if (new URLSearchParams(location.search).get('case') === 'grande') {
+        await caseLarge();
+        if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
+        else log('MESHCOLLIDER SMOKE PASSED');
+        return;
+    }
     {
         const { app, close } = await open();
         const ball = new RigidBody({
@@ -333,8 +341,97 @@ async function main(): Promise<void> {
     await caseSlide();
     await caseFeatures();
     await caseBody();
+    await caseLarge();
     if (failures.length > 0) log(`FAIL: ${[...new Set(failures)].join(' | ')}`);
     else log('MESHCOLLIDER SMOKE PASSED');
+}
+
+/** Cada triângulo de `triangles` dividido em `n`² (cada aresta em `n` partes): a mesma superfície, mais triângulos. */
+function refined(triangles: readonly number[], n: number): Float32Array {
+    const out = new Float32Array(triangles.length * n * n);
+    let o = 0;
+    for (let t = 0; t < triangles.length; t += 9) {
+        const at = (i: number, j: number): number[] =>
+            [0, 1, 2].map(
+                (k) =>
+                    triangles[t + k]!
+                    + ((triangles[t + 3 + k]! - triangles[t + k]!) * i) / n
+                    + ((triangles[t + 6 + k]! - triangles[t + k]!) * j) / n,
+            );
+        for (let i = 0; i < n; i++)
+            for (let j = 0; j < n - i; j++) {
+                out.set([...at(i, j), ...at(i + 1, j), ...at(i, j + 1)], o);
+                o += 9;
+                if (j < n - i - 1) {
+                    out.set([...at(i + 1, j), ...at(i + 1, j + 1), ...at(i, j + 1)], o);
+                    o += 9;
+                }
+            }
+    }
+    return out;
+}
+
+/** Tempo de GPU da construção do campo da malha de 100 mil triângulos, no máximo (ms): meio quadro de 60 Hz (medido 3,6; uma invocação por triângulo e por coluna, 16,0). */
+const LARGE_BUILD_LIMIT = 8.3;
+
+/**
+ * grande (C15): a bacia com cada triângulo dividido (28 n² triângulos: 6 300, 25 200 e 100 800), o campo de 64³ — o
+ * tempo de GPU do quadro em que o campo é construído (`SurfaceColliderFlow`) e, na maior, a esfera pousa no fundo como
+ * na bacia de 28 triângulos.
+ */
+async function caseLarge(): Promise<void> {
+    for (const n of [15, 30, 60]) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 64;
+        canvas.height = 64;
+        document.body.appendChild(canvas);
+        const app = await Application.create({
+            canvas,
+            scene: createScene(),
+            autoResize: false,
+            captureErrors: true,
+            profiling: 'passes',
+        });
+        app.events.on('engineError', (e) => failures.push(`engineError: ${e.message}`));
+        gravity(app);
+        let build = 0;
+        app.events.on('gpuFrameTimed', (e) => {
+            build = Math.max(build, e.flowsMs.SurfaceColliderFlow ?? 0);
+        });
+        const triangles = refined(basinTriangles(), n);
+        app.world.insert(new MeshCollider({ triangles }).add(new Transform()));
+        const ball = new RigidBody({
+            shape: 'sphere',
+            radius: 0.08,
+            mass: 1,
+            position: [0.1, 0.6, 0],
+        });
+        app.world.insert(ball);
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let i = 0; i < 240; i++) {
+            app.step(1 / 60);
+            if (i < 12 || i % 30 === 29) await new Promise((r) => requestAnimationFrame(r));
+        }
+        const y = await heightOf(app, ball);
+        log(
+            `grande: ${triangles.length / 9} triângulos, o campo de 64³ construído em ${build.toFixed(2)} ms de GPU; a esfera pousou com o centro a ${(y * 100).toFixed(2)} cm`,
+        );
+        check(
+            build > 0,
+            `grande: sem leitura do tempo da construção (${triangles.length / 9} triângulos)`,
+        );
+        check(
+            Math.abs(y - (TOP + 0.08)) < 0.01,
+            `grande: com ${triangles.length / 9} triângulos, o centro a ${(y * 100).toFixed(2)} cm (28 ± 1)`,
+        );
+        if (n === 60)
+            check(
+                build <= LARGE_BUILD_LIMIT,
+                `grande: a construção com ${triangles.length / 9} triângulos ${build.toFixed(2)} ms ≤ ${LARGE_BUILD_LIMIT} ms`,
+            );
+        app.dispose();
+        canvas.remove();
+    }
 }
 
 /**
