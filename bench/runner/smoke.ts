@@ -124,7 +124,13 @@ async function main(): Promise<number> {
             let text = '';
             let outcome: 'passed' | 'failed' | 'timeout' = 'timeout';
             while (Date.now() - started < args.timeoutMs) {
-                text = (await page.locator('#log').textContent()) ?? '';
+                // A leitura tem prazo próprio (30 s): a página ocupada além dele (uma compilação longa) não encerra
+                // o smoke — vale o prazo total.
+                text =
+                    (await page
+                        .locator('#log')
+                        .textContent()
+                        .catch(() => text)) ?? '';
                 if (text.includes('FAIL:')) {
                     outcome = 'failed';
                     break;
