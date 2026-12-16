@@ -200,8 +200,11 @@ luz e a sombra da cena.
 - [ ] T035 [US2] Cor, tamanho e rotação por partícula lidos dos atributos em `src/presentation/flows/ParticleFlow.ts`,
       `src/elements/gpu/wgsl/particle_sprite.wgsl` e `src/presentation/flows/particle_cull.wgsl` (o raio do recorte
       pelo tamanho); `src/presentation/flows/ParticleCulling.ts` e `renderSchemas.ts` ajustados
-- [ ] T036 [US2] As partículas do emissor passam a ser desenhadas pelo `ParticleFlow` (recorte por partícula, desenho
+- [x] T036 [US2] As partículas do emissor passam a ser desenhadas pelo `ParticleFlow` (recorte por partícula, desenho
       indireto), não mais como nuvem de pontos inteira no `src/presentation/flows/ForwardFlow.ts`
+      Feito: já valia desde a fase A (T006: o emissor cria o `ParticleSystem` dele na mesma entidade, e o sistema é um
+      corpo de partículas do `ParticleFlow`); conferido no código (nenhum desenho do emissor no `ForwardFlow`) e
+      travado por teste de unidade em `ParticleFlow.test.ts`
 - [ ] T037 [P] [US2] O material de cartão voltado à câmera, com textura ou grafo de material:
       `src/elements/material/ParticleBillboardMaterial.ts`, `ParticleBillboardMaterialSchema.ts`,
       `src/elements/gpu/wgsl/particle_billboard.wgsl`; registro em `src/elements/material/shaders.ts` e `index.ts`

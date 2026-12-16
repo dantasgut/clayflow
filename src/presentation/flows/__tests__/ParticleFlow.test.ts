@@ -11,6 +11,7 @@ import { SoftBody } from '../../../elements/physics/bodies/SoftBody';
 import { PointSpriteMaterial } from '../../../elements/material/PointSpriteMaterial';
 import { StandardMaterial } from '../../../elements/material/StandardMaterial';
 import { ParticleSystem } from '../../../elements/particles/ParticleSystem';
+import { ParticleEmitter } from '../../../elements/particles/ParticleEmitter';
 import { Camera } from '../../../elements/scene/Camera';
 import { Transform } from '../../../elements/scene/Transform';
 import { discOf, registerStages, renderScene } from './helpers/renderHarness';
@@ -145,5 +146,22 @@ describe('ParticleFlow (spec 008)', () => {
         expect(plain).toContain('fn particle_look_color');
         // A cor do registro da partícula de efeito entra nos parâmetros do corpo (a palavra 6: o deslocamento do campo).
         expect(plain).toContain('particle_draw.colorOffsetVec4');
+    });
+
+    it('as partículas do emissor são desenhadas aqui, pela lista recortada, e não pelo desenho principal (spec 047, T036)', async () => {
+        const s = await scene();
+        s.scene.world.insert(
+            new ParticleEmitter({ maxParticles: 128 }).add(new PointSpriteMaterial()),
+        );
+        const passes = s.step();
+        const mine = passes.filter((p) => p.label === 'ParticleFlow').flatMap((p) => p.vertexDraws);
+        expect(mine).toHaveLength(1);
+        expect(discOf(mine[0]!.indirect!.buffer).startsWith('particle_cull:')).toBe(true);
+        // Nenhum outro passe desenha o emissor (a nuvem de pontos inteira saiu do desenho principal).
+        const others = passes
+            .filter((p) => p.label !== 'ParticleFlow' && p.label !== 'ParticleFlow.motion')
+            .flatMap((p) => p.vertexDraws)
+            .filter((d) => JSON.stringify(d.pipeline).includes('particle_sprite'));
+        expect(others).toHaveLength(0);
     });
 });
