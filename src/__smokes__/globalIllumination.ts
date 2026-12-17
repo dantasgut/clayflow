@@ -509,11 +509,13 @@ async function emitterCostScene(): Promise<void> {
         `emitter-cost: estágio das sondas a 1280×720 — com a esfera emissora ${withEmitter.toFixed(2)} ms, sem ela ${without.toFixed(2)} ms → as superfícies emissoras ${cost.toFixed(2)} ms/quadro (${((cost / (1000 / 60)) * 100).toFixed(1)} % do quadro de 60 Hz); com uma luz pontual com sombra no lugar dela ${withLamp.toFixed(2)} ms → ${lampCost.toFixed(2)} ms/quadro`,
     );
     check(withEmitter > 0 && without > 0, 'emitter-cost: o estágio das sondas aparece na medida');
-    // O teto: 2 ms por quadro (12 % do quadro de 60 Hz) na qualidade alta — um raio de sombra por raio das sondas de
-    // tela e do cache, mais os candidatos da escolha. Pelo tempo de GPU do estágio, 1,62 a 1,64 ms em três rodadas (a
-    // luz pontual, que traça um raio de sombra por acerto, 0,82 a 0,85 ms).
+    // O teto é a razão contra a luz pontual medida na mesma hora (um raio de sombra por acerto): as superfícies
+    // emissoras traçam um raio de sombra por raio das sondas de tela e do cache, mais os candidatos da escolha — perto
+    // de duas vezes a pontual. Pelo tempo de GPU do estágio, sozinho: 1,62 a 1,67 ms contra 0,82 a 0,88 (1,9 a 2,0 ×);
+    // no meio do smoke inteiro, com a GPU mais lenta, 2,77 a 4,08 contra 1,95 a 2,92 (1,4 ×). Um teto em milissegundos
+    // (eram 2 ms) media a máquina: a pontual triplica junto.
     check(
-        cost <= 2,
+        cost <= 2.4 * lampCost,
         `emitter-cost: as superfícies emissoras custam ${cost.toFixed(2)} ms por quadro (a luz pontual, ${lampCost.toFixed(2)} ms)`,
     );
 }
@@ -1813,9 +1815,10 @@ const CASES: Record<string, () => Promise<void>> = {
 };
 
 async function main(): Promise<void> {
-    const only = new URLSearchParams(location.search).get('case');
+    // `?case=a,b`: só esses casos, na ordem da tabela (um caso que só falha depois de outro se reproduz com os dois).
+    const only = new URLSearchParams(location.search).get('case')?.split(',');
     for (const [name, run] of Object.entries(CASES)) {
-        if (only !== null && only !== name) continue;
+        if (only !== undefined && !only.includes(name)) continue;
         const t0 = performance.now();
         await run();
         // O tempo de cada caso (o smoke inteiro passa perto do teto do executor: onde ele cresce).

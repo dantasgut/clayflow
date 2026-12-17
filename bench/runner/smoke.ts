@@ -51,7 +51,7 @@ function parse(argv: readonly string[]): SmokeArgs {
         else if (a === '--record') record = true;
         else if (a === '--query') {
             query = argv[++i] ?? '';
-            if (!/^[A-Za-z0-9_=&.-]+$/.test(query)) throw new Error('--query espera k=v&k2=v2');
+            if (!/^[A-Za-z0-9_=&.,-]+$/.test(query)) throw new Error('--query espera k=v&k2=v2');
         } else if (a === '--timeout') {
             const v = Number(argv[++i]);
             if (!Number.isFinite(v) || v <= 0) throw new Error('--timeout espera segundos > 0');
