@@ -11,6 +11,10 @@
 //     vazia) como fonte de um sistema: nenhuma partícula nasce na metade vazia nem fora da caixa; as nascidas são a
 //     fração esperada das candidatas (a densidade média da caixa, ± 3 %); e a região de densidade 0,5 tem a metade das
 //     nascidas por volume da de densidade 1 (± 15 %);
+//   - campo (T050): uma partícula parada no meio de um volume de grade dada — a densidade cresce 0,5 por metro em x e
+//     todas as células estão a 500 K — com um `VolumeField` de força 2 e empuxo 0,01 por kelvin acima de 300 K: a
+//     velocidade dela é a aceleração prevista (−1 m/s² em x, contra o gradiente; +2 m/s² em y, pela temperatura) vezes
+//     a idade, a 5 %, e nada em z;
 //   - imagem (T054): a nuvem de partículas depositada num volume sob uma luz direcional com sombra, sobre um chão — a
 //     região da nuvem na imagem muda contra a mesma cena sem partículas (a névoa aparece) e o chão debaixo dela
 //     escurece (a sombra da névoa: menos de 90 % do brilho do chão ao lado);
@@ -34,6 +38,7 @@ import {
     PointSpriteMaterial,
     SphereEmitterShape,
     VolumeEmitterShape,
+    VolumeField,
     StandardMaterial,
     Transform,
 } from 'clayflow/web';
@@ -475,6 +480,48 @@ const cases: Record<string, () => Promise<void>> = {
             Math.abs(ratio - 0.5) <= 0.075,
             `fonte: a razão entre as regiões é ${ratio.toFixed(3)} ≠ 0,5`,
         );
+        app.dispose();
+    },
+    async campo() {
+        const app = await createApp();
+        const n = 9;
+        const values: number[] = [];
+        for (let z = 0; z < n; z++)
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) values.push(x / (n - 1));
+        const fog = new FogVolume({
+            shape: { box: [2, 2, 2] },
+            density: {
+                grid: { size: [n, n, n], values, temperature: values.map(() => 500) },
+            },
+        });
+        app.world.insert(fog);
+        app.world.insert(new VolumeField({ volume: fog, strength: 2, lift: 0.01, ambient: 300 }));
+        const system = new ParticleSystem({ capacity: 1, whenFull: 'wait', collision: false });
+        app.world.insert(system.add(new PointSpriteMaterial()).add(new Transform()));
+        // A partícula nasce com 1 s de cena (a taxa de uma por segundo), com o campo já copiado, e é medida 0,4 s
+        // depois: ainda dentro da caixa (8 cm em x, 16 cm em y).
+        app.world.insert(
+            new ParticleSource({ target: system, rate: 1, lifetime: 1000 }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        await steps(app, 84);
+        const life = (await app.resources.read(system, 'life')) as {
+            age: number[];
+            flags: number[];
+        };
+        const body = (await app.resources.read(system, 'body')) as { vel: number[] };
+        const age = life.age[0]!;
+        const a = [body.vel[0]! / age, body.vel[1]! / age, body.vel[2]! / age];
+        log(
+            `campo: a partícula com ${age.toFixed(3)} s — aceleração média (${a.map((v) => v.toFixed(3)).join(', ')}) m/s², esperado (−1, 2, 0)`,
+        );
+        check(
+            (life.flags[0]! & PARTICLE_LIFE_FLAG.alive) !== 0 && age > 0.2,
+            `campo: a partícula com ${age} s`,
+        );
+        check(Math.abs(a[0]! + 1) <= 0.05, `campo: a aceleração em x é ${a[0]!.toFixed(3)} ≠ −1`);
+        check(Math.abs(a[1]! - 2) <= 0.1, `campo: a aceleração em y é ${a[1]!.toFixed(3)} ≠ 2`);
+        check(Math.abs(a[2]!) <= 0.01, `campo: a aceleração em z é ${a[2]!.toFixed(3)} ≠ 0`);
         app.dispose();
     },
     async imagem() {

@@ -58,13 +58,15 @@
     "spatialQuery",
     "transform",
     "ui",
-    "virtualTextures"
+    "virtualTextures",
+    "volumeField"
   ],
   "notReady": [],
   "rejected": [],
   "missing": [],
   "order": {
     "drawingScene": [
+      "VolumeFieldFlow",
       "CollisionSceneFlow",
       "CollisionIndexFlow",
       "SpatialQueryFlow",
@@ -112,6 +114,7 @@
       "UIFlow"
     ],
     "physicsScene": [
+      "VolumeFieldFlow",
       "CollisionSceneFlow",
       "SurfaceColliderFlow[SurfaceCollider]",
       "LCPFlow[LCPSchema]",
@@ -683,6 +686,7 @@
     "TransformFlow → ShadowFlow: pool:WorldTransform",
     "TransformFlow → SurfaceFlow: pool:WorldTransform",
     "VirtualTextureFlow → ForwardFlow: desc:VirtualTextures.requests",
+    "VolumeFieldFlow → ParticleDepositFlow: desc:FogVolume.grid",
     "XPBDFlow[XPBDSoftSchema] → BodySleepFlow: pool:XPBDSoftSchema",
     "XPBDFlow[XPBDSoftSchema] → ParticleContactFlow: pool:XPBDSoftSchema",
     "XPBDFlow[XPBDSoftSchema] → ParticleFlow: pool:XPBDSoftSchema",

@@ -307,8 +307,16 @@ névoa.
       Feito: o estágio foi registrado em `src/presentation/flows/defaults.ts`, junto do das partículas de efeito (o
       `defaultFlows.ts` só tem os solvers por tipo de corpo). As somas usam o `fixed_point.wgsl` com 1/16384 de
       partícula por unidade e são zeradas pelo passe que as resolve; a massa da grade é a das partículas
-- [ ] T050 [P] [US7] O volume lido como campo de força: `src/elements/physics/forcefields/VolumeField.ts` no molde de
+- [x] T050 [P] [US7] O volume lido como campo de força: `src/elements/physics/forcefields/VolumeField.ts` no molde de
       `ForceField.ts`, com o caso em `src/elements/gpu/wgsl/kernels/field_builtin.wgsl`
+      Feito, com um desvio do texto: o `VolumeField` é uma função do ponto `field` (o molde da `FieldFunction`), não um
+      caso do `field_builtin.wgsl` — os campos prontos só leem o pool de registros, e um caso que lesse a grade poria
+      uma ligação a mais em todos os solvers de toda cena; como função, os solvers só são recompostos na cena que tem
+      o campo. A grade fica num pool próprio na arena da GPU (`VolumeFieldGrid`: densidade e temperatura por nó), que o
+      `VolumeFieldFlow` copia da grade do volume no começo da física (a do quadro anterior: o ciclo partículas → volume
+      → força não vira ciclo na ordem do quadro). A aceleração: contra o gradiente da densidade (`strength`) e para
+      cima pela temperatura acima da ambiente (`lift`). Caso `campo` do `particleVolume`: (−1,000, 2,000, 0,000) m/s²,
+      o previsto
 - [x] T051 [P] [US7] O volume lido como fonte: `src/elements/particles/shapes/VolumeEmitterShape.ts` (nascimento
       proporcional à densidade da célula)
       Feito: a taxa da fonte é a de candidatas espalhadas por igual na caixa do volume; cada uma nasce com a
@@ -325,17 +333,17 @@ névoa.
 - [x] T053 [P] Testes de unidade: `src/elements/media/__tests__/FogVolume.test.ts` ampliado (grade com temperatura e
       cor); `src/elements/particles/deposit/__tests__/ParticleDeposit.test.ts` (a soma em ponto fixo contra a
       referência na mesma representação, `src/__smokes__/support/fixedPointReference.ts` como molde)
-- [ ] T054 [US7] Criar o smoke `src/__smokes__/particleVolume.ts`: depósito com as partículas paradas e em movimento a
+- [x] T054 [US7] Criar o smoke `src/__smokes__/particleVolume.ts`: depósito com as partículas paradas e em movimento a
       cada quadro; a massa do volume igual à das partículas dentro do limiar (SC-007); o volume iluminado e com sombra
       pelo caminho da névoa; o campo e a fonte lendo o volume
-      Parcial (2026-12-18): os casos `massa` (0,000 % com as partículas paradas e andando; a grade da GPU contra a
-      referência a 4 × 10⁻⁵), `media`, `imagem` (a nuvem pela névoa, o chão debaixo a 86 %) e `fogo`. Faltam os casos
-      do campo (T050) e da fonte (T051)
-- [ ] T055 [GPU] [US7] Rodar `particleVolume` e `fog`; os casos de névoa do `clouds` (a imagem das nuvens não muda,
+      Feito: os casos `massa` (0,000 % com as partículas paradas e andando; a grade da GPU contra a referência a
+      4 × 10⁻⁵), `media`, `campo`, `fonte`, `imagem` (a nuvem pela névoa, o chão debaixo a 86 %) e `fogo`
+- [x] T055 [GPU] [US7] Rodar `particleVolume` e `fog`; os casos de névoa do `clouds` (a imagem das nuvens não muda,
       SC-009)
-      Parcial (2026-12-18): `particleVolume` (7 s), `fog` inteiro (128 s; a névoa a 1,02 ms) e o `fog-in-front` do
-      `clouds` (resíduo 0,30 %) passam. Rodar de novo com o campo e a fonte
-- [ ] T056 Ponto de controle da fase D em `specs/047-particulas/checkpoints.md`; registro e envio
+      Feito em 2026-12-18, com o campo e a fonte: `particleVolume` (8 s), `fog` inteiro (122 s; a névoa a 1,02 ms,
+      dentro do limite) e o `fog-in-front` do `clouds` (o único caso das nuvens com volume de névoa) passam; também
+      `particleEffects` e `particles`. O `clouds` inteiro não foi rodado nesta fase
+- [x] T056 Ponto de controle da fase D em `specs/047-particulas/checkpoints.md`; registro e envio
 
 ---
 
