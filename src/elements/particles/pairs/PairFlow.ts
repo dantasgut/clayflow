@@ -27,7 +27,9 @@ import { PairTree } from '../../physics/collision/PairTree';
 import { lbvhResources } from '../../gpu/shaders/lbvh';
 import { ConstraintColoring } from '../../physics/flows/ConstraintColoring';
 import { ElectricLongRange } from './ElectricLongRange';
+import { PairBody } from './PairBody';
 import { PairDomain } from './PairDomain';
+import { PairForceFunction } from './PairForceFunction';
 import { PairInteraction } from './PairInteraction';
 import { pairKey, pairStableStep, pairTable, type PairTerm } from './pairTable';
 import {
@@ -275,7 +277,21 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             this.dirty = true;
         };
         this.offs = [
-            ctx.events.on('resourceReady', mark),
+            // Só o que o passo lê: o domínio, o termostato, as interações (e a função delas) e a força de longo alcance.
+            // O próprio estágio escreve os parâmetros a cada sincronização, e isso também chega como recurso pronto: sem
+            // o filtro ele se marcava de novo a cada quadro.
+            ctx.events.on('resourceReady', (e) => {
+                const r = e.payload.resource;
+                if (
+                    r instanceof PairDomain
+                    || r instanceof Thermostat
+                    || r instanceof PairInteraction
+                    || r instanceof PairForceFunction
+                    || r instanceof ElectricLongRange
+                    || r instanceof PairBody
+                )
+                    mark();
+            }),
             ctx.events.on('resourcesChanged', mark),
             ctx.events.on('resourceAllocated', mark),
         ];

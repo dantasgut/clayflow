@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, type Mock } from 'vitest';
 import { DEFAULT_SOLVER_REGISTRATIONS } from '../flows/defaultFlows';
 import { XPBDFlow } from '../flows/XPBDFlow';
 import { SoftBody } from '../bodies/SoftBody';
@@ -36,7 +36,7 @@ describe('DEFAULT_SOLVER_REGISTRATIONS — XPBD', () => {
 
 describe('DEFAULT_SOLVER_REGISTRATIONS — pares (spec 047, T078)', () => {
     it('o estágio dos pares é instanciado no primeiro `PairBody` e dá os passos do quadro do domínio', async () => {
-        const { scene, step } = await solverScene();
+        const { scene, step, core, writes } = await solverScene();
         const regs = DEFAULT_SOLVER_REGISTRATIONS.map((r) =>
             scene.flows.register(r.factory, r.options),
         );
@@ -77,6 +77,12 @@ describe('DEFAULT_SOLVER_REGISTRATIONS — pares (spec 047, T078)', () => {
         expect(countPasses(frame, 'pair_check')).toBe(1);
         // Sem passo de física no quadro, nada é gravado.
         expect(countPasses(step(0), 'pair_bin')).toBe(0);
+        // Em regime o estágio não refaz nada na CPU: quadros seguidos não criam nem escrevem a tabela de pares.
+        const created = (core.create as Mock).mock.calls.length;
+        const written = writes.length;
+        for (let k = 0; k < 4; k++) step(1 / 60);
+        expect((core.create as Mock).mock.calls.length).toBe(created);
+        expect(writes.length - written).toBeLessThanOrEqual(4);
         // O passo estável do Lennard-Jones (o período da oscilação do par sobre 40) e o do domínio abaixo dele.
         expect((pairs.flow as PairFlow).stableStep).toBeCloseTo(0.0147, 3);
     });

@@ -455,9 +455,16 @@ export class ParticleDepositFlow extends Flow<ParticleDepositSlots, 'idle'> {
         s.count = system.count;
         s.voxels = gas.capacity.bricks * BRICK_VOXELS;
         const look = system.attributes.look;
-        const boundKey = [pool, life ?? pool, body, params, t[0], t[1], q[0], q[1], sources, look]
-            .map((o) => this.idOf(o))
-            .join(':');
+        // As duas fatias de cada canal do gás trocam de lugar a cada quadro: a chave não depende da ordem delas.
+        const pair = (a: object, b: object): string =>
+            [this.idOf(a), this.idOf(b)].sort((x, y) => x - y).join('+');
+        const boundKey = [
+            ...[pool, life ?? pool, body, params].map((o) => this.idOf(o)),
+            pair(t[0], t[1]),
+            pair(q[0], q[1]),
+            this.idOf(sources),
+            this.idOf(look),
+        ].join(':');
         if (boundKey === s.boundKey && s.gasKernels !== undefined) return true;
         this.release(s);
         const pipelines = this.work.work.pipelines;
