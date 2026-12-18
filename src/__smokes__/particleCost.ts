@@ -4,6 +4,9 @@
 //   - emissor: 100 000 partículas vivas do `ComputeParticleEmitter` (taxa × vida), num cone, com a gravidade;
 //   - secundarias: a represa de PBF de 27 000 partículas com as secundárias (`DiffuseParticles`);
 //   - sph, pbf: a represa de 64 000 partículas (5 cm) num domínio largo (a água longe dos lados máximos);
+//   - milhao (T046, SC-003): 1 milhão de partículas de efeito vivas (uma fonte em cone, a gravidade), com colisão (um
+//     chão) e desenho (sprites, com o recorte pela GPU) — o tempo de cada estágio como fração do quadro de 60 Hz e a
+//     soma de todos os estágios da cena dentro do quadro;
 //   - ordenacao (T039): um sistema de material transparente com 100 mil e com 1 milhão de partículas vivas, todas na
 //     ordenação de trás para a frente — o tempo das chaves e da ordenação (o passe `ParticleCulling.sort`) como fração
 //     do quadro nos dois tamanhos, a reta por eles (um custo fixo mais um por partícula), 1 milhão dentro de 10 × o de
@@ -11,6 +14,7 @@
 // Para rodar: `npm run smoke -- particleCost [--query "case=pbf"]`. Resultado: `PARTICLECOST SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
+    PlaneCollider,
     Camera,
     ParticleTransparentMaterial,
     SphereEmitterShape,
@@ -47,6 +51,9 @@ function dam(n: number, s: number): number[] {
     return out;
 }
 
+/** A mediana de cada estágio do quadro na última cena medida por `stageMs` (todos os que o perfil viu). */
+let lastStages: Record<string, number> = {};
+
 /** O tempo de GPU dos estágios `flows` na cena montada por `build`: a mediana de 90 quadros depois de 30. */
 async function stageMs(
     build: (app: Application) => void,
@@ -73,7 +80,10 @@ async function stageMs(
     await app.whenReady({ timeoutMs: 180_000 });
     const per: Record<string, number[]> = Object.fromEntries(flows.map((f) => [f, []]));
     const summed: number[] = [];
+    // Todos os estágios do quadro (`all` no resultado: a mediana de cada um).
+    const every: Record<string, number>[] = [];
     const off = app.events.on('gpuFrameTimed', (e) => {
+        every.push({ ...e.flowsMs });
         for (const f of flows) per[f]!.push(e.flowsMs[f] ?? 0);
         if (passes !== undefined) {
             let sum = 0;
@@ -97,6 +107,12 @@ async function stageMs(
     if (passes !== undefined) {
         const steady = summed.slice(30, 120).sort((a, b) => a - b);
         out.passes = steady[steady.length >> 1] ?? NaN;
+    }
+    lastStages = {};
+    const window = every.slice(30, 120);
+    for (const name of new Set(window.flatMap((x) => Object.keys(x)))) {
+        const steady = window.map((x) => x[name] ?? 0).sort((a, b) => a - b);
+        lastStages[name] = steady[steady.length >> 1] ?? 0;
     }
     return out;
 }
@@ -195,6 +211,58 @@ const cases: Record<string, () => Promise<void>> = {
             ['PBFFlow'],
         );
         log(`pbf: PBFFlow ${pct(r.PBFFlow!)} com 64 000 partículas`);
+    },
+    /**
+     * T046 (SC-003): 1 milhão de partículas de efeito vivas com colisão e desenho — cada estágio como fração do quadro
+     * e a soma de todos dentro do quadro de 60 Hz.
+     */
+    async milhao() {
+        const count = 1_000_000;
+        await stageMs(
+            (app) => {
+                app.world.insert(
+                    new Camera({
+                        fov: Math.PI / 4,
+                        aspect: 1,
+                        aspectMode: 'fixed',
+                        near: 0.05,
+                        far: 100,
+                    }).add(
+                        new Transform({
+                            position: [0, 3, 12, 1],
+                            rotation: Transform.lookRotation([0, 3, 12], [0, 2, 0]),
+                        }),
+                    ),
+                );
+                app.world.insert(new PlaneCollider());
+                const s = new ParticleSystem({ capacity: count, whenFull: 'wait' });
+                app.world.insert(
+                    s.add(new PointSpriteMaterial({ radius: 0.01 })).add(new Transform()),
+                );
+                // O sistema enche em meio segundo (antes dos quadros medidos) e fica cheio: um chafariz em cone que
+                // cai no chão e quica.
+                app.world.insert(
+                    new ParticleSource({
+                        target: s,
+                        rate: count * 2,
+                        lifetime: 1000,
+                        shape: new ConeEmitterShape([0, 0.5, 0], [0, 1, 0], Math.PI / 6, 6),
+                    }).add(new Transform()),
+                );
+            },
+            ['EmitterFlow', 'ParticleFlow'],
+        );
+        const stages = Object.entries(lastStages)
+            .filter(([, ms]) => ms >= 0.005)
+            .sort((a, b) => b[1] - a[1]);
+        const total = Object.values(lastStages).reduce((a, b) => a + b, 0);
+        log(
+            `milhao: ${count} partículas com colisão e desenho — ${stages.map(([name, ms]) => `${name} ${pct(ms)}`).join(', ')}; a soma dos estágios ${pct(total)}`,
+        );
+        if (!((lastStages.EmitterFlow ?? 0) > 0 && (lastStages.ParticleFlow ?? 0) > 0))
+            failures.push('milhao: o passo ou o desenho das partículas sem tempo medido');
+        if (!(total <= FRAME_MS))
+            failures.push(`milhao: a soma dos estágios ${pct(total)} passa do quadro de 60 Hz`);
     },
     /**
      * T039: a ordenação de trás para a frente das partículas transparentes (as chaves pela distância e o `RadixSort` da

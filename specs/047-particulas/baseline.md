@@ -72,3 +72,23 @@ deixa o da frente dominar. O limiar publicado no smoke é 10 %.
 
 Decisão pelo critério da tarefa: a diferença fica dentro do limiar, então a ponderada serve de caminho acima do
 orçamento; e o orçamento padrão (`PARTICLE_SORT_BUDGET`) é 1 048 576 partículas, cuja ordenação cabe no quadro (13 %).
+
+## T046 — 1 milhão de partículas de efeito com colisão e desenho (2026-12-18, SC-003)
+
+O caso `milhao` do `particleCost` (a medida de tempo dos estágios mora nesse smoke): um sistema de 1 000 000 de
+partículas vivas (uma fonte em cone, a gravidade), com colisão contra um chão e desenho em sprites com o recorte pela
+GPU, num canvas de 64 × 64.
+
+| Estágio          | Tempo de GPU | Fração do quadro de 60 Hz |
+| ---------------- | ------------ | ------------------------- |
+| `ParticleFlow`   | 5,228 ms     | 31,37 %                   |
+| `EmitterFlow`    | 1,402 ms     | 8,41 %                    |
+| `PostFlow`       | 0,563 ms     | 3,38 %                    |
+| `CameraFlow`     | 0,058 ms     | 0,35 %                    |
+| `LightStateFlow` | 0,028 ms     | 0,17 %                    |
+| `ForwardFlow`    | 0,027 ms     | 0,16 %                    |
+| **Soma**         | **7,306 ms** | **43,84 %**               |
+
+O critério (a soma dos estágios dentro do quadro de 60 Hz na máquina de referência) é atendido. A colisão medida é
+contra um plano (dentro do `EmitterFlow`: 1,40 ms, contra 1,22 ms do mesmo passo sem colisão na T014); a cena com muitos
+sólidos custa mais e não foi medida aqui.

@@ -69,3 +69,44 @@ Achados:
   geometrias e escreve os fluidos): a partícula da torneira entra na vizinhança no primeiro passo do quadro seguinte.
 - A emissão de um fluido como origem (subemissor sobre o fluido, a gota que sai do domínio virando efeito) ficou na
   C33.
+
+## 2026-12-18 — Fase C: o desenho
+
+Feito (T035–T047):
+
+- **O material diz como o corpo é desenhado** (`Material.particleDraw`): o shader, o pool do material e o tamanho para o
+  recorte. O estágio que desenha os corpos de partículas deixou de conhecer o tipo do material; o sprite passou a ser
+  um caso entre cinco.
+- **Cor, tamanho e giro por partícula** lidos dos atributos no desenho e no recorte.
+- **O cartão** (`ParticleBillboardMaterial`): um retângulo voltado à câmera, com o fechamento do ponto de material — a
+  `MaterialFunction` da entidade (um grafo, uma imagem) entra nele pelo adaptador do desenho de malhas; a opacidade
+  abaixo do corte recorta.
+- **O transparente** (`ParticleTransparentMaterial`): o cartão misturado, depois dos opacos, de trás para a frente — as
+  chaves pela distância e a ordenação da lista já recortada num passe de compute só. Com orçamento por quadro
+  (`FrameTargets.particleSortBudget`, 1 048 576): os corpos que não cabem vão à mistura ponderada independente de
+  ordem (dois alvos do trabalho do estágio e a composição).
+- **A malha por partícula** (`ParticleMeshMaterial`): um desenho indexado indireto sobre a lista recortada.
+- **O rastro** (`ParticleTrailMaterial`): o histórico de posições numa série de duas fatias, atualizado a cada quadro
+  por um kernel, e a fita voltada à câmera; sem quebra na travessia de bloco nem no renascimento.
+- **Sombra e raios**: cada partícula entra como a esfera do material dela (`Material.particleOccluder`).
+
+Medidas (`baseline.md`): a ordenação custa 0,96 ms com 100 mil e 2,22 ms com 1 milhão de partículas; a ponderada difere
+4,9 % da ordenada no caso de dois cartões sobrepostos; 1 milhão de partículas de efeito com colisão e desenho somam
+7,31 ms de GPU (43,8 % do quadro de 60 Hz).
+
+Desvios e limites, registrados nas tarefas:
+
+- A malha por partícula não passa pelo desenho por lotes das malhas (T040): a lista dele é de entidades, e a contagem
+  não vem de fora. O mecanismo é o mesmo (desenho indireto sobre a lista montada na GPU), no estágio das partículas.
+- A sombra e os raios veem a esfera do material, não o recorte do cartão nem a malha, e usam o raio do material, não o
+  atributo de tamanho de cada partícula (como já era no sprite).
+- O transparente ordena dentro de cada corpo; entre corpos vale a ordem em que estão na cena.
+- A medida de 1 milhão ficou no smoke `particleCost` (onde mora o tempo por estágio), com a colisão contra um plano.
+
+Achados:
+
+- Dois sistemas de uma partícula grande cada: o segundo ficava sem sombra (a lista de pares da sombra dos sprites era
+  dimensionada pela média por ponto). Corrigido com um piso.
+- O executor de smokes fechava o navegador com compilação em curso (a causa do travamento da máquina em 2026-12-16):
+  corrigido em `bugfix/pendencias-c19`, que esta branch traz.
+- Na captura de imagem de um smoke, o quadro tem de ser lido no mesmo turno em que foi apresentado.

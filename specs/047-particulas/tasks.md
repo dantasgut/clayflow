@@ -273,10 +273,13 @@ luz e a sombra da cena.
       Feito: os casos `idade`, `cartao`, `transparencia`, `ponderada`, `malhaInstanciada`, `rastro` e `sombra`
 - [x] T045 [GPU] [US2] Rodar `particleEffects` (parte 2) e `particles`
       Feito em 2026-12-18: `particleEffects` (22,8 s) e `particles` (6,3 s) passam; também `rayScene` e `pointCloud`
-- [ ] T046 [GPU] [US2] Medida (SC-003): o caso `milhao` do `particleEffects` — 1 milhão de partículas de efeito com
+- [x] T046 [GPU] [US2] Medida (SC-003): o caso `milhao` do `particleEffects` — 1 milhão de partículas de efeito com
       colisão e desenho. Critério: a soma dos estágios dentro do quadro de 60 Hz na máquina de referência, cada
       estágio publicado como fração do quadro em `baseline.md` — **depende da fase C da 046**
-- [ ] T047 Ponto de controle da fase C em `specs/047-particulas/checkpoints.md`; registro e envio
+      Feito (a 046 está integrada): o caso `milhao` ficou no `particleCost`, onde mora a medida de tempo por estágio —
+      a soma é 7,31 ms (43,8 % do quadro): `ParticleFlow` 5,23 ms, `EmitterFlow` 1,40 ms (`baseline.md`, T046). A
+      colisão medida é contra um plano
+- [x] T047 Ponto de controle da fase C em `specs/047-particulas/checkpoints.md`; registro e envio
 
 ---
 
