@@ -46,7 +46,7 @@ fn gas_velocity(g: vec3f) -> vec3f {
     );
 }
 
-/** A densidade (x) e a temperatura acima da ambiente (y) no ponto `g` (voxels). */
+/** A densidade (x) e o calor (y: densidade × kelvins acima da ambiente) no ponto `g` (voxels). */
 fn gas_scalars(g: vec3f) -> vec2f {
     return gas_lerp_pair(g - vec3f(0.5), GAS_DENSITY);
 }

@@ -2,7 +2,8 @@
 // às grades esparsas, `brick_common.wgsl`) em coordenadas de voxel a partir do canto mínimo da caixa do volume (o
 // voxel i cobre [i, i + 1) · lado). Grade escalonada: por voxel, `GAS_WORDS` palavras f32 — a velocidade nas três
 // faces de baixo dele (u em (i, j + ½, k + ½), v em (i + ½, j, k + ½), w em (i + ½, j + ½, k); m/s), a densidade
-// relativa e a temperatura acima da ambiente (K) no centro, e a pressão do passo anterior (o ponto de partida das
+// relativa da fumaça e o calor dela (a densidade vezes os kelvins acima da temperatura ambiente: a grandeza que se
+// conserva; a temperatura da fumaça é o calor sobre a densidade) no centro, e a pressão do passo anterior (o ponto de partida das
 // iterações do seguinte). A palavra do dono de cada bloco guarda as marcas dele; a do cabeçalho, a contagem dos
 // blocos.
 // Requer: gas (os parâmetros), time, brick_common.
@@ -17,12 +18,16 @@ const GAS_BLOCK_CONTENT: u32 = 1u;
 const GAS_BLOCK_FRESH: u32 = 2u;
 // A palavra do dono no cabeçalho da tabela com os blocos alocados.
 const GAS_COUNT_WORD: u32 = 6u;
-// As medidas do passo (`gas_stats`): a soma da densidade (ponto fixo, `GAS_MASS_ONE`), a maior divergência que sobrou e
-// a maior velocidade (os bits dos f32).
+// As medidas do passo (`gas_stats`): a soma da densidade (a parte inteira e a fração, em `GAS_MASS_ONE` avos), a maior
+// divergência que sobrou e a maior velocidade (os bits dos f32).
 const GAS_STAT_MASS: u32 = 0u;
 const GAS_STAT_RESIDUAL: u32 = 1u;
 const GAS_STAT_SPEED: u32 = 2u;
-const GAS_MASS_ONE: f32 = 64.0;
+const GAS_STAT_MASS_PART: u32 = 3u;
+const GAS_MASS_ONE: f32 = 4096.0;
+// Palavras por bloco da vizinhança (`gas_links`): os 27 blocos em volta no passo e os 27 das mesmas coordenadas na
+// fatia anterior.
+const GAS_LINKS: u32 = 54u;
 // O ponto fixo das fontes (as somas atômicas do depósito): a densidade e o calor (densidade × kelvin).
 const GAS_SOURCE_DENSITY: f32 = 65536.0;
 const GAS_SOURCE_HEAT: f32 = 256.0;

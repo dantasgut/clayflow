@@ -19,7 +19,8 @@ export interface GasVolumeOptions {
     /** Lado do voxel da grade do gás (m). Padrão: o maior lado da caixa dividido por 64. */
     readonly voxel?: number;
     /**
-     * O empuxo: a aceleração (m/s²) por kelvin acima da temperatura ambiente, na direção `up`. Padrão 0,0335 (a
+     * O empuxo: a aceleração (m/s²), na direção `up`, da fumaça de densidade 1 por kelvin acima da temperatura
+     * ambiente (o gás guarda o calor da fumaça — a densidade vezes os kelvins —, e é ele que empurra). Padrão 0,0335 (a
      * gravidade dividida pela temperatura ambiente: o gás ideal).
      */
     readonly buoyancy?: number;
@@ -36,11 +37,11 @@ export interface GasVolumeOptions {
     readonly vorticity?: number;
     /** A dissipação da fumaça (1/s): a densidade cai a 1/e em 1/dissipação segundos. Padrão 0 (a fumaça se conserva). */
     readonly dissipation?: number;
-    /** O resfriamento (1/s): a temperatura volta à ambiente. Padrão 0,5. */
+    /** O resfriamento (1/s): a temperatura da fumaça volta à ambiente. Padrão 0,5. */
     readonly cooling?: number;
     /**
      * As iterações da pressão por passo (cada uma, as duas cores) — o orçamento declarado do passo: mais iterações
-     * deixam menos divergência. Padrão 24.
+     * deixam menos divergência. Padrão 12.
      */
     readonly iterations?: number;
     /** A sobrerrelaxação das iterações da pressão, em [1, 2). Padrão 1,7. */
@@ -50,7 +51,10 @@ export interface GasVolumeOptions {
      * em volta deles. Além dela, os blocos novos ficam de fora. Padrão 0,5.
      */
     readonly occupancy?: number;
-    /** Os limiares abaixo dos quais um bloco sai da grade: a densidade relativa e os kelvins. Padrão 0,001 e 0,5. */
+    /**
+     * Os limiares abaixo dos quais um bloco sai da grade: a densidade relativa e o calor (densidade × kelvins). Padrão
+     * 0,001 e 0,5.
+     */
     readonly threshold?: { readonly density?: number; readonly temperature?: number };
 }
 
@@ -122,7 +126,7 @@ export class GasVolume extends Entity<GasVolumeData> implements Resource {
         if (!(occupancy > 0 && occupancy <= 1))
             throw new RangeError(`GasVolume: occupancy ${occupancy} em (0, 1].`);
         const bricks = Math.max(8, Math.ceil(occupancy * perAxis[0] * perAxis[1] * perAxis[2]));
-        const iterations = options.iterations ?? 24;
+        const iterations = options.iterations ?? 12;
         if (!(Number.isInteger(iterations) && iterations >= 1 && iterations <= 256))
             throw new RangeError(`GasVolume: iterations ${iterations} em [1, 256].`);
         const relaxation = options.relaxation ?? 1.7;

@@ -1,6 +1,7 @@
 // A imagem do gás (spec 047, T062): a grade do `FogVolume` do volume escrita pelo estado do passo — em cada nó dela (os
-// nós cobrem a caixa de ponta a ponta), a densidade e a temperatura do gás ali (a amostra trilinear; a temperatura
-// absoluta, que a emissão por célula lê: o corpo negro) e a cor branca. A névoa desenha o resto: a luz da cena, a
+// nós cobrem a caixa de ponta a ponta), a densidade e a temperatura do gás ali (a amostra trilinear) e a cor branca. A
+// temperatura é a da fumaça: o calor (densidade × kelvins) dividido pela densidade, mais a ambiente — a absoluta, que
+// a emissão por célula lê (o corpo negro); onde não há fumaça, a ambiente. A névoa desenha o resto: a luz da cena, a
 // sombra e os feixes.
 // Requer: WORKGROUP_SIZE, gas, gas_common, a amostra `_gas`, gas_fog_grid.
 
@@ -15,7 +16,9 @@ fn gas_fog_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgro
     let words = gas.fog.w;
     gas_fog_grid[i * words] = max(scalars.x, 0.0);
     if (words >= 5u) {
-        gas_fog_grid[i * words + 1u] = gas.lift.w + scalars.y;
+        var kelvin = gas.lift.w;
+        if (scalars.x > 1.0e-5) { kelvin += max(scalars.y / scalars.x, -gas.lift.w); }
+        gas_fog_grid[i * words + 1u] = kelvin;
         gas_fog_grid[i * words + 2u] = 1.0;
         gas_fog_grid[i * words + 3u] = 1.0;
         gas_fog_grid[i * words + 4u] = 1.0;

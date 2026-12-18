@@ -1,38 +1,57 @@
-// O que cada bloco do gás tem no fim do passo (spec 047, T058, T063): uma invocação por bloco percorre os voxels dele.
-// O bloco com fumaça ou calor acima dos limiares do volume leva a marca (os vizinhos dele entram na tabela do passo
-// seguinte). E as medidas do passo (`gas_stats`, zeradas na limpeza da tabela): a soma da densidade do volume (ponto
-// fixo: a conservação), a maior divergência que sobrou depois da projeção (em velocidade: a soma das diferenças das
+// O que cada bloco do gás tem no fim do passo (spec 047, T058, T063): uma invocação por voxel, reduzida no grupo (um
+// atômico global por grupo, não por voxel). O bloco com fumaça ou calor acima dos limiares do volume leva a marca (os
+// vizinhos dele entram na tabela do passo seguinte). E as medidas do passo (`gas_stats`, zeradas na limpeza da tabela):
+// a soma da densidade do volume (a conservação; ponto fixo em duas palavras — a parte inteira e a fração, em
+// `GAS_MASS_ONE` avos), a maior divergência que sobrou depois da projeção (em velocidade: a soma das diferenças das
 // faces de um voxel, m/s) e a maior velocidade de uma face (m/s).
 // Requer: WORKGROUP_SIZE, NONE, gas, gas_common, gas_near, a tabela `_gas_live`, gas_state_read, gas_work, gas_stats.
 
+// As somas do grupo: a densidade (em 2⁻¹⁶), a marca de conteúdo, e os bits da maior divergência e da maior velocidade
+// (os f32 não negativos ordenam como os inteiros dos mesmos bits).
+var<workgroup> gas_wg_stats: array<atomic<u32>, 4>;
+
 @compute @workgroup_size(WORKGROUP_SIZE)
-fn gas_content_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    let brick = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
-    if (brick >= min(atomicLoad(&gas_table_live[GAS_COUNT_WORD]), gas.size.w)) { return; }
-    var total = 0.0;
-    var content = false;
-    var residual = 0.0;
-    var fastest = 0.0;
-    for (var v = 0u; v < BRICK_VOXELS; v++) {
-        let here = brick * BRICK_VOXELS + v;
+fn gas_content_main(
+    @builtin(global_invocation_id) gid3: vec3u,
+    @builtin(num_workgroups) nwg: vec3u,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    if (lid < 4u) { atomicStore(&gas_wg_stats[lid], 0u); }
+    workgroupBarrier();
+    let here = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
+    let brick = here / BRICK_VOXELS;
+    let live = brick < min(atomicLoad(&gas_table_live[GAS_COUNT_WORD]), gas.size.w);
+    if (live) {
         let i = here * GAS_WORDS;
         let density = gas_state_read[i + GAS_DENSITY];
-        total += density;
-        content = content || density > gas.rates.z || abs(gas_state_read[i + GAS_HEAT]) > gas.rates.w;
-        if (gas_work[here * 4u + 3u] != GAS_CELL_FLUID) { continue; }
-        var divergence = 0.0;
-        for (var c = 0u; c < 3u; c++) {
-            var e = vec3i(0);
-            e[c] = 1;
-            let front = gas_near(brick, gas_voxel_at(v) + e);
-            fastest = max(fastest, abs(gas_state_read[i + c]));
-            if (front != NONE) { divergence += gas_state_read[front * GAS_WORDS + c] - gas_state_read[i + c]; }
+        atomicAdd(&gas_wg_stats[0], u32(clamp(density, 0.0, 1023.0) * 65536.0 + 0.5));
+        if (density > gas.rates.z || abs(gas_state_read[i + GAS_HEAT]) > gas.rates.w) {
+            atomicStore(&gas_wg_stats[1], 1u);
         }
-        residual = max(residual, abs(divergence));
+        if (gas_work[here * 4u + 3u] == GAS_CELL_FLUID) {
+            var divergence = 0.0;
+            var fastest = 0.0;
+            for (var c = 0u; c < 3u; c++) {
+                var e = vec3i(0);
+                e[c] = 1;
+                let front = gas_near(brick, gas_voxel_at(here % BRICK_VOXELS) + e);
+                fastest = max(fastest, abs(gas_state_read[i + c]));
+                if (front != NONE) { divergence += gas_state_read[front * GAS_WORDS + c] - gas_state_read[i + c]; }
+            }
+            atomicMax(&gas_wg_stats[2], bitcast<u32>(abs(divergence)));
+            atomicMax(&gas_wg_stats[3], bitcast<u32>(fastest));
+        }
     }
-    if (content) { atomicOr(&gas_table_live[brick_word_gas_live(brick) + 3u], GAS_BLOCK_CONTENT); }
-    atomicAdd(&gas_stats[GAS_STAT_MASS], u32(max(total, 0.0) * GAS_MASS_ONE + 0.5));
-    // Os f32 não negativos ordenam como os inteiros dos mesmos bits.
-    atomicMax(&gas_stats[GAS_STAT_RESIDUAL], bitcast<u32>(residual));
-    atomicMax(&gas_stats[GAS_STAT_SPEED], bitcast<u32>(fastest));
+    workgroupBarrier();
+    // Os 64 voxels de um grupo são do mesmo bloco (512 = 8 grupos).
+    if (lid == 0u && live) {
+        let total = atomicLoad(&gas_wg_stats[0]);
+        atomicAdd(&gas_stats[GAS_STAT_MASS], total >> 16u);
+        atomicAdd(&gas_stats[GAS_STAT_MASS_PART], ((total & 0xFFFFu) * u32(GAS_MASS_ONE)) >> 16u);
+        if (atomicLoad(&gas_wg_stats[1]) != 0u) {
+            atomicOr(&gas_table_live[brick_word_gas_live(brick) + 3u], GAS_BLOCK_CONTENT);
+        }
+        atomicMax(&gas_stats[GAS_STAT_RESIDUAL], atomicLoad(&gas_wg_stats[2]));
+        atomicMax(&gas_stats[GAS_STAT_SPEED], atomicLoad(&gas_wg_stats[3]));
+    }
 }

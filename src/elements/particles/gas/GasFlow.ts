@@ -219,7 +219,7 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
                 pipelines.use(pass.bind, s.step.mark);
                 pass.dispatch.invocations(s.marks, BRICK_INSERT_GROUP);
                 pipelines.use(pass.bind, s.step.links);
-                pass.dispatch.invocations(s.bricks, W);
+                pass.dispatch.invocations(s.marks, W);
             }
         });
         frame.compute('GasFlow.advect', (pass) => {
@@ -274,7 +274,7 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
             for (const s of this.plan) {
                 if (s.step === undefined) continue;
                 pipelines.use(pass.bind, s.step.content);
-                pass.dispatch.invocations(s.bricks, W);
+                pass.dispatch.invocations(s.voxels, W);
                 pipelines.use(pass.bind, s.step.fog);
                 pass.dispatch.invocations(s.nodes, W);
             }

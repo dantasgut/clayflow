@@ -7,32 +7,33 @@ import {
     type BrickCapacity,
 } from '../../gpu/shaders/bricks';
 
-/** Palavras f32 por voxel do estado do gás: a velocidade nas três faces, a densidade, a temperatura e a pressão. */
+/** Palavras f32 por voxel do estado do gás: a velocidade nas três faces, a densidade, o calor e a pressão. */
 export const GAS_WORDS = 6;
 /** Palavras por voxel das fontes (as somas do depósito das partículas: a densidade e o calor, em ponto fixo). */
 export const GAS_SOURCE_WORDS = 2;
 /** Palavras f32 por voxel do trabalho de um passo (a vorticidade e as forças; a divergência, a pressão e a marca). */
 export const GAS_WORK_WORDS = 4;
-/** Palavras por bloco da vizinhança: os 27 em volta e o da fatia anterior. */
-export const GAS_LINK_WORDS = 28;
+/** Palavras por bloco da vizinhança: os 27 em volta no passo e os 27 das mesmas coordenadas na fatia anterior. */
+export const GAS_LINK_WORDS = 54;
 /** Sondagens da tabela de blocos (as do campo dos fluidos). */
 export const GAS_TABLE_PROBES = 32;
 /**
- * As medidas do último passo (o descritor `stats` do volume): a soma da densidade dos voxels (ponto fixo, em
- * `GAS_MASS_ONE` avos), a maior divergência que sobrou depois da projeção e a maior velocidade (os bits dos f32, m/s).
+ * As medidas do último passo (o descritor `stats` do volume): a soma da densidade dos voxels (a parte inteira e, em
+ * `massPart`, a fração em `GAS_MASS_ONE` avos), a maior divergência que sobrou depois da projeção e a maior velocidade
+ * (os bits dos f32, m/s).
  */
-export const GAS_STAT = Object.freeze({ mass: 0, residual: 1, speed: 2 });
-export const GAS_MASS_ONE = 64;
+export const GAS_STAT = Object.freeze({ mass: 0, residual: 1, speed: 2, massPart: 3 });
+export const GAS_MASS_ONE = 4096;
 /** A palavra do cabeçalho com os blocos alocados. */
 export const GAS_COUNT_WORD = 6;
 
 /**
  * Parâmetros de um `GasVolume` (uniform, spec 047, T057): `block` e `origin` = o canto mínimo da caixa em duas partes
  * (spec 044), com o lado do voxel (m) em `origin.w`; `size` = os voxels por eixo e a capacidade de blocos; `table` = (a
- * máscara da tabela de blocos, as sondagens, a primeira palavra dos blocos); `lift` = a aceleração para cima por kelvin
- * acima da ambiente (xyz, m/s²/K) e a temperatura ambiente (K); `fall` = a aceleração por unidade de densidade (xyz,
+ * máscara da tabela de blocos, as sondagens, a primeira palavra dos blocos); `lift` = a aceleração para cima por unidade
+ * de calor (xyz, m/s² por densidade × kelvin acima da ambiente) e a temperatura ambiente (K); `fall` = a aceleração por unidade de densidade (xyz,
  * m/s²: a fumaça que pesa) e a força do confinamento de vórtices; `rates` = (a dissipação da fumaça, o resfriamento —
- * 1/s —, e os limiares de densidade e de temperatura acima dos quais um bloco tem conteúdo); `solve.x` = a
+ * 1/s —, e os limiares de densidade e de calor acima dos quais um bloco tem conteúdo); `solve.x` = a
  * sobrerrelaxação das iterações da pressão; `fog` = os nós por eixo e as palavras por nó da grade do `FogVolume`.
  */
 export const GasVolumeSchema = new StructSchema('GasVolumeParams', {

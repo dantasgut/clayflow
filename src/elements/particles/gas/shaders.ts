@@ -153,9 +153,8 @@ const sampleOf = (suffix: string, lookup: WgslModule, state: WgslResource): Wgsl
         ],
     });
 
-/** A amostra do estado do passo (quem lê o gás: a imagem, o campo de força) e a da fatia anterior (a advecção). */
+/** A amostra do estado do passo (quem lê o gás fora do passo: a imagem, o campo de força). */
 export const gasSample = sampleOf('_gas', gasBricks.lookup, R.stateRead);
-const gasSamplePrev = sampleOf('_gas_prev', gasBricksPrev.lookup, R.statePrev);
 
 /** Os vizinhos de um voxel pelos blocos em volta. */
 const gasNear = wgslModule({
@@ -214,7 +213,6 @@ export const gasAdvect = wgslModule({
         gasGrid,
         gasBricks.lookup,
         gasBricksPrev.lookup,
-        gasSamplePrev,
         R.tablePrev,
         R.statePrev,
         R.state,
