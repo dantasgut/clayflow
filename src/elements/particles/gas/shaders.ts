@@ -10,6 +10,7 @@ import { brickCommon, brickInsert, brickTable, type BrickTable } from '../../gpu
 import { colliderSet, positionBlock } from '../../gpu/shaders/math';
 import { stepClock } from '../../gpu/shaders/stepClock';
 import { timeResource } from '../../scene/resources';
+import { SetCountSchema } from '../../../scene/graph/SetCountSchema';
 import { particlePoolResource } from '../../material/renderResources';
 import { depositWords, particleDepositResources } from '../deposit/shaders';
 import { PARTICLE_ALIVE } from '../shaders';
@@ -71,6 +72,12 @@ export const gasResources = Object.freeze({
     work: priv('gas_work', 'read_write', f32s),
     /** O trabalho do passo em palavras inteiras atômicas: as somas do transporte conservativo (a advecção). */
     carry: priv('gas_carry', 'read_write', atomics),
+    /**
+     * Os voxels que os passes do passo percorrem (um registro `SetCount` cada: os dos blocos do passo e os do maior
+     * entre o passo e a fatia anterior), convertidos em despachos pelo `CountToArgs`.
+     */
+    countNow: priv('gas_count_now', 'read_write', { schema: SetCountSchema, array: true }),
+    countAll: priv('gas_count_all', 'read_write', { schema: SetCountSchema, array: true }),
     /** As medidas do passo (a soma da densidade, a divergência que sobrou, a maior velocidade). */
     stats: priv('gas_stats', 'read_write', atomics),
     /** A grade do `FogVolume` do gás (a imagem). */
@@ -199,7 +206,10 @@ export const gasLinks = wgslModule({
         gasBricksPrev.lookup,
         R.table,
         R.linksWrite,
+        R.countNow,
+        R.countAll,
     ],
+    structs: [SetCountSchema],
 });
 
 /** A advecção, com as fontes e a dissipação. */

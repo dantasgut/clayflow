@@ -1,6 +1,6 @@
 import { use, type FrameAccess } from '../../../scene/flows/frameAccess';
 import { WORKGROUP_SIZE } from '../../../scene/shaders/engineConstants';
-import type { AnyBufferSpec, Frame } from '../../../scene/contracts/gpu';
+import type { AnyBufferSpec, Frame, IndirectBufferSpec } from '../../../scene/contracts/gpu';
 import type { ResourceDirectory } from '../../../scene/contracts/ResourceDirectory';
 import type { GPUDescriptor } from '../../../scene/descriptors/GPUDescriptor';
 import { splitPosition } from '../../../scene/descriptors/blockPosition';
@@ -26,8 +26,10 @@ import {
 import type { WgslModule } from '../../../scene/shaders/WgslModule';
 import { Time } from '../../../scene/time/Time';
 import type { EntityId } from '../../../scene/world/EntityId';
+import { CountToArgs } from '../../gpu/compute/CountToArgs';
 import { wordBuffer } from '../../gpu/compute/schemas';
-import { BRICK_INSERT_GROUP, BRICK_VOXELS, brickDataLayout } from '../../gpu/shaders/bricks';
+import { SET_COUNT_DISPATCH_OFFSET, SetCountSchema } from '../../../scene/graph/SetCountSchema';
+import { BRICK_INSERT_GROUP, brickDataLayout } from '../../gpu/shaders/bricks';
 import { FogVolume } from '../../media/FogVolume';
 import { COLLIDER_POOL_KEYS, CollisionScene } from '../../physics/collision/CollisionScene';
 import { LCPSchema } from '../../physics/bodies/schemas/LCPSchema';
@@ -65,11 +67,14 @@ class GasWork extends FlowWork {
 
 type Ctx = TransitionContext<GasSlots>;
 
+/** O byte dos argumentos de despacho no registro `SetCount` de cada contagem (o registro 0). */
+const DISPATCH = SET_COUNT_DISPATCH_OFFSET;
+
 /** Os recursos privados que cada módulo dos programas liga (os dois pontos de entrada de um módulo ligam os mesmos). */
 const STEP = [R.params, R.table, R.links, R.state, R.work] as const;
 const BINDINGS = new Map<WgslModule, readonly BindingKey[]>([
     [gasMark, [R.params, R.tablePrev, R.tableLive, R.stats]],
-    [gasLinks, [R.params, R.table, R.tablePrev, R.linksWrite]],
+    [gasLinks, [R.params, R.table, R.tablePrev, R.linksWrite, R.countNow, R.countAll]],
     [
         gasAdvect,
         [R.params, R.table, R.links, R.tablePrev, R.statePrev, R.state, R.sources, R.carry],
@@ -119,10 +124,15 @@ interface GasState {
     step: Kernels | undefined;
     boundKey: string;
     paramsKey: string;
-    /** As invocações de cada despacho. */
+    /**
+     * Os voxels dos blocos alocados (os do passo e os do maior entre o passo e a fatia anterior): a contagem escrita
+     * na GPU e o lugar da conversão dela em despacho (`CountToArgs`).
+     */
+    counts: readonly [IndirectBufferSpec, IndirectBufferSpec] | undefined;
+    places: readonly [number, number];
+    /** As invocações dos despachos de tamanho fixo. */
     buckets: number;
     marks: number;
-    voxels: number;
     nodes: number;
     iterations: number;
 }
@@ -160,6 +170,8 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
     private plan: GasState[] = [];
     private serial = 0;
     private dirty = true;
+    /** A contagem dos voxels de cada volume → os argumentos dos despachos do passo dele. */
+    private readonly toArgs: CountToArgs;
     private readonly ids = new WeakMap<object, number>();
     private nextId = 1;
     private readonly offs: readonly (() => void)[];
@@ -176,6 +188,7 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
             collision: slot.singleton(CollisionScene.schema),
             work: slot.work(() => work),
         };
+        this.toArgs = new CountToArgs(this.work, { discriminator: 'gas' });
         const part: WorkPart = { descriptors: () => this.descriptors() };
         work.use(part);
         const mark = (): void => {
@@ -213,68 +226,71 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
         frame.compute('GasFlow.table', (pass) => {
             for (const s of this.plan) {
                 s.step = this.begin(s);
-                if (s.step === undefined) continue;
+                if (s.step === undefined || s.counts === undefined) continue;
                 pipelines.use(pass.bind, s.step.clear);
                 pass.dispatch.invocations(s.buckets, W);
                 pipelines.use(pass.bind, s.step.mark);
                 pass.dispatch.invocations(s.marks, BRICK_INSERT_GROUP);
                 pipelines.use(pass.bind, s.step.links);
                 pass.dispatch.invocations(s.marks, W);
+                // Os voxels alocados, escritos pela vizinhança → os despachos dos passes seguintes.
+                this.toArgs.recordFixedIn(pass, s.places[0]);
+                this.toArgs.recordFixedIn(pass, s.places[1]);
             }
         });
         frame.compute('GasFlow.advect', (pass) => {
             for (const s of this.plan) {
-                if (s.step === undefined) continue;
+                if (s.step === undefined || s.counts === undefined) continue;
                 pipelines.use(pass.bind, s.step.carryClear);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[1], DISPATCH);
                 pipelines.use(pass.bind, s.step.weigh);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[1], DISPATCH);
                 pipelines.use(pass.bind, s.step.advect);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[1], DISPATCH);
                 pipelines.use(pass.bind, s.step.carry);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[1], DISPATCH);
             }
         });
         frame.compute('GasFlow.forces', (pass) => {
             for (const s of this.plan) {
-                if (s.step === undefined) continue;
+                if (s.step === undefined || s.counts === undefined) continue;
                 pipelines.use(pass.bind, s.step.curl);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[0], DISPATCH);
                 pipelines.use(pass.bind, s.step.confine);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[0], DISPATCH);
                 pipelines.use(pass.bind, s.step.forces);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[0], DISPATCH);
             }
         });
         frame.compute('GasFlow.obstacles', (pass) => {
             for (const s of this.plan) {
-                if (s.step === undefined) continue;
+                if (s.step === undefined || s.counts === undefined) continue;
                 pipelines.use(pass.bind, s.step.solid);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[0], DISPATCH);
                 pipelines.use(pass.bind, s.step.faces);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[0], DISPATCH);
             }
         });
         frame.compute('GasFlow.pressure', (pass) => {
             for (const s of this.plan) {
-                if (s.step === undefined) continue;
+                if (s.step === undefined || s.counts === undefined) continue;
                 pipelines.use(pass.bind, s.step.divergence);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[0], DISPATCH);
                 for (let k = 0; k < s.iterations; k++) {
                     pipelines.use(pass.bind, s.step.red);
-                    pass.dispatch.invocations(s.voxels, W);
+                    pass.dispatch.workgroupsIndirect(s.counts[0], DISPATCH);
                     pipelines.use(pass.bind, s.step.black);
-                    pass.dispatch.invocations(s.voxels, W);
+                    pass.dispatch.workgroupsIndirect(s.counts[0], DISPATCH);
                 }
                 pipelines.use(pass.bind, s.step.project);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[0], DISPATCH);
             }
         });
         frame.compute('GasFlow.image', (pass) => {
             for (const s of this.plan) {
-                if (s.step === undefined) continue;
+                if (s.step === undefined || s.counts === undefined) continue;
                 pipelines.use(pass.bind, s.step.content);
-                pass.dispatch.invocations(s.voxels, W);
+                pass.dispatch.workgroupsIndirect(s.counts[0], DISPATCH);
                 pipelines.use(pass.bind, s.step.fog);
                 pass.dispatch.invocations(s.nodes, W);
             }
@@ -283,6 +299,7 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
 
     override dispose(): void {
         for (const off of this.offs) off();
+        this.toArgs.destroy();
     }
 
     /**
@@ -290,7 +307,10 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
      * fatia que o passo grava; `undefined` se algum ainda compila ou as fatias não são as ligadas (o volume espera).
      */
     private begin(s: GasState): Kernels | undefined {
-        if (s.kernels === undefined || s.tables === undefined) return undefined;
+        if (s.kernels === undefined || s.tables === undefined || s.counts === undefined)
+            return undefined;
+        if (!this.toArgs.fixedReady(s.places[0]) || !this.toArgs.fixedReady(s.places[1]))
+            return undefined;
         const pipelines = this.work.work.pipelines;
         for (const kernels of s.kernels)
             for (const [name] of PROGRAMS)
@@ -311,6 +331,20 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
             out.push(
                 wordBuffer(`${p}:links`, words.links * 4),
                 wordBuffer(`${p}:work`, words.work * 4),
+                {
+                    id: `${p}:now`,
+                    role: 'indirect',
+                    schema: SetCountSchema,
+                    count: 1,
+                    upload: 'never',
+                },
+                {
+                    id: `${p}:all`,
+                    role: 'indirect',
+                    schema: SetCountSchema,
+                    count: 1,
+                    upload: 'never',
+                },
             );
         }
         return out;
@@ -346,9 +380,10 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
                     step: undefined,
                     boundKey: '',
                     paramsKey: '',
+                    counts: undefined,
+                    places: [0, 0],
                     buckets: 0,
                     marks: 0,
-                    voxels: 0,
                     nodes: 0,
                     iterations: 0,
                 };
@@ -387,6 +422,8 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
         const work = this.resources.bufferOf(this.work.work, `${p}:work`);
         const grid = this.resources.bufferOf(fog, 'grid');
         const stats = this.resources.bufferOf(gas, 'stats');
+        const now = this.resources.bufferOf(this.work.work, `${p}:now`);
+        const all = this.resources.bufferOf(this.work.work, `${p}:all`);
         const t = [tables?.buffer(0), tables?.buffer(1)];
         const q = [states?.buffer(0), states?.buffer(1)];
         if (
@@ -400,16 +437,30 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
             || work?.subkind !== 'storage'
             || grid?.subkind !== 'storage'
             || stats?.subkind !== 'storage'
+            || now?.subkind !== 'indirect'
+            || all?.subkind !== 'indirect'
         )
             return false;
         const d = gas.data;
         const size = fog.data.gridSize;
         s.buckets = gas.capacity.table + 1;
         s.marks = s.bricks * 27;
-        s.voxels = s.bricks * BRICK_VOXELS;
         s.nodes = size[0]! * size[1]! * size[2]!;
         s.iterations = d.iterations;
-        const boundKey = [params, t[0], t[1], q[0], q[1], deposits, links, work, grid, stats]
+        const boundKey = [
+            params,
+            t[0],
+            t[1],
+            q[0],
+            q[1],
+            deposits,
+            links,
+            work,
+            grid,
+            stats,
+            now,
+            all,
+        ]
             .map((o) => this.idOf(o))
             .join(':');
         if (boundKey === s.boundKey && s.kernels !== undefined) return true;
@@ -433,6 +484,8 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
                 [R.carry, work],
                 [R.fogGrid, grid],
                 [R.stats, stats],
+                [R.countNow, now],
+                [R.countAll, all],
             ]);
             const out: Partial<Record<Program, string>> = {};
             for (const [name, shader, entryPoint] of PROGRAMS)
@@ -447,6 +500,20 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
             return out as Kernels;
         };
         s.tables = tableSlices;
+        s.counts = [now, all];
+        // Grupos de `WORKGROUP_SIZE` invocações, uma por voxel.
+        s.places = [
+            this.toArgs.prepareFixed({
+                counts: now,
+                index: 0,
+                workgroupSize: WORKGROUP_SIZE.value,
+            }),
+            this.toArgs.prepareFixed({
+                counts: all,
+                index: 0,
+                workgroupSize: WORKGROUP_SIZE.value,
+            }),
+        ];
         s.kernels = [kernels(0), kernels(1)];
         s.boundKey = boundKey;
         return true;
@@ -492,6 +559,7 @@ export class GasFlow extends Flow<GasSlots, 'idle'> {
             for (const [name] of PROGRAMS) this.work.work.pipelines.release(kernels[name]);
         s.kernels = undefined;
         s.tables = undefined;
+        s.counts = undefined;
         s.step = undefined;
     }
 
