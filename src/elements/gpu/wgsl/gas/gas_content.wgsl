@@ -6,8 +6,9 @@
 // faces de um voxel, m/s) e a maior velocidade de uma face (m/s).
 // Requer: WORKGROUP_SIZE, NONE, gas, gas_common, gas_near, a tabela `_gas_live`, gas_state_read, gas_work, gas_stats.
 
-// As somas do grupo: a densidade (em 2⁻¹⁶), a marca de conteúdo, e os bits da maior divergência e da maior velocidade
-// (os f32 não negativos ordenam como os inteiros dos mesmos bits).
+// As medidas do grupo: a densidade de cada voxel (somada em f32 por uma invocação), a marca de conteúdo, e os bits da
+// maior divergência e da maior velocidade (os f32 não negativos ordenam como os inteiros dos mesmos bits).
+var<workgroup> gas_wg_density: array<f32, WORKGROUP_SIZE>;
 var<workgroup> gas_wg_stats: array<atomic<u32>, 4>;
 
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -21,10 +22,11 @@ fn gas_content_main(
     let here = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
     let brick = here / BRICK_VOXELS;
     let live = brick < min(atomicLoad(&gas_table_live[GAS_COUNT_WORD]), gas.size.w);
+    gas_wg_density[lid] = 0.0;
     if (live) {
         let i = here * GAS_WORDS;
         let density = gas_state_read[i + GAS_DENSITY];
-        atomicAdd(&gas_wg_stats[0], u32(clamp(density, 0.0, 1023.0) * 65536.0 + 0.5));
+        gas_wg_density[lid] = density;
         if (density > gas.rates.z || abs(gas_state_read[i + GAS_HEAT]) > gas.rates.w) {
             atomicStore(&gas_wg_stats[1], 1u);
         }
@@ -45,9 +47,11 @@ fn gas_content_main(
     workgroupBarrier();
     // Os 64 voxels de um grupo são do mesmo bloco (512 = 8 grupos).
     if (lid == 0u && live) {
-        let total = atomicLoad(&gas_wg_stats[0]);
-        atomicAdd(&gas_stats[GAS_STAT_MASS], total >> 16u);
-        atomicAdd(&gas_stats[GAS_STAT_MASS_PART], ((total & 0xFFFFu) * u32(GAS_MASS_ONE)) >> 16u);
+        var total = 0.0;
+        for (var k = 0u; k < WORKGROUP_SIZE; k++) { total += gas_wg_density[k]; }
+        total = max(total, 0.0);
+        atomicAdd(&gas_stats[GAS_STAT_MASS], u32(floor(total)));
+        atomicAdd(&gas_stats[GAS_STAT_MASS_PART], u32(fract(total) * GAS_MASS_ONE + 0.5));
         if (atomicLoad(&gas_wg_stats[1]) != 0u) {
             atomicOr(&gas_table_live[brick_word_gas_live(brick) + 3u], GAS_BLOCK_CONTENT);
         }

@@ -14,6 +14,9 @@
 //     esfria e a emissão cai, e a fumaça fica (a massa se conserva);
 //   - sombra (T062, T065): a coluna sob uma luz direcional com sombra, sobre um chão — a fumaça recebe a luz (a
 //     região dela muda contra a mesma cena sem fonte) e projeta sombra no chão;
+//   - referencia (T064): 27 partículas em posições dadas numa caixa de 16 × 24 × 16 voxels, 20 passos — o estado da
+//     GPU (os blocos, a velocidade nas faces, a fumaça e o calor de cada voxel) contra a referência em CPU na mesma
+//     representação (`reference/gas.ts`), alimentada com as mesmas partículas a cada passo;
 //   - tempo (T063): o tempo de GPU de cada etapa do passo do gás na resolução desta cena e a memória por voxel — o
 //     passo inteiro cabe em 25 % do quadro de 60 Hz.
 // Para rodar: `npm run smoke -- smoke [--query "case=coluna"]`. Resultado: `SMOKE SMOKE PASSED` ou `FAIL: …`.
@@ -36,9 +39,17 @@ import {
     StandardMaterial,
     Transform,
 } from 'clayflow/web';
-import { BRICK_VOXELS } from '../elements/gpu/shaders/bricks';
+import { BRICK_VOXELS, brickDataLayout } from '../elements/gpu/shaders/bricks';
 import { BoxCollider } from '../elements/physics/colliders';
 import { GAS_MASS_ONE, GAS_STAT, gasBufferWords } from '../elements/particles/gas/schemas';
+import {
+    GAS_REFERENCE_WORDS,
+    gasBrickKey,
+    gasReferenceDeposit,
+    gasReferenceEmpty,
+    gasReferenceStep,
+    type GasReferenceParams,
+} from '../elements/particles/reference/gas';
 import { capture } from './support/extensionScenes';
 
 function log(msg: string): void {
@@ -88,6 +99,19 @@ fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle 
     p.velocity = vec3f(0.0);
     p.life = 1000.0;
     p.color = vec4f(1.0);
+    return p;
+}`;
+
+/** As partículas do caso contra a referência: 27 numa rede de 4 cm em volta de (0, 0,375, 0), a `data.kelvin`. */
+const EMIT_LATTICE = `
+fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle {
+    var p: EmittedParticle;
+    let k = vec3f(f32(i % 3u), f32((i / 3u) % 3u), f32(i / 9u));
+    p.position = vec3f(-0.04, 0.335, -0.04) + 0.04 * k;
+    p.velocity = vec3f(0.0);
+    p.life = 1000.0;
+    p.color = vec4f(1.0);
+    emitted_attributes.temperature = data.kelvin;
     return p;
 }`;
 
@@ -572,6 +596,154 @@ async function caseSombra(): Promise<void> {
     );
 }
 
+async function caseReferencia(): Promise<void> {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+    });
+    app.events.on('engineError', (e) => failures.push(`engineError: ${e.stage}: ${e.message}`));
+    app.world.insert(new GravityField({ acceleration: [0, 0, 0, 0] }));
+    app.world.insert(
+        new Camera().add(
+            new Transform({
+                position: [0, 0.75, 4, 1],
+                rotation: Transform.lookRotation([0, 0.75, 4], [0, 0.75, 0]),
+            }),
+        ),
+    );
+    const box = [1, 1.5, 1] as const;
+    const fog = new FogVolume({
+        shape: { box: [...box] },
+        center: [0, box[1] / 2, 0],
+        density: { grid: { size: [9, 13, 9], full: true } },
+    });
+    app.world.insert(fog);
+    const gas = new GasVolume({ volume: fog, voxel: 1 / 16, occupancy: 1, cooling: 0.3 });
+    app.world.insert(gas);
+    const count = 27;
+    const kelvin = 450;
+    const amount = 0.002 / count;
+    const system = new ParticleSystem({
+        capacity: count,
+        whenFull: 'wait',
+        collision: false,
+        attributes: ['temperature'],
+    });
+    app.world.insert(system.add(new PointSpriteMaterial({ radius: 0.0005 })).add(new Transform()));
+    app.world.insert(
+        new ParticleSource({ target: system, rate: count * 20, lifetime: 1000 })
+            .add(new Transform())
+            .add(
+                new EmitFunction({
+                    code: EMIT_LATTICE,
+                    params: { kelvin: 'f32' },
+                    values: { kelvin },
+                }),
+            ),
+    );
+    app.world.insert(
+        new ParticleDeposit({ from: system, to: gas, fields: ['density', 'temperature'], amount }),
+    );
+    await app.whenReady({ timeoutMs: 120_000 });
+    const d = gas.data;
+    const params: GasReferenceParams = {
+        size: [d.size[0]!, d.size[1]!, d.size[2]!],
+        voxel: d.voxel,
+        dt: DT,
+        lift: [d.up[0]! * d.buoyancy, d.up[1]! * d.buoyancy, d.up[2]! * d.buoyancy],
+        fall: [-d.up[0]! * d.weight, -d.up[1]! * d.weight, -d.up[2]! * d.weight],
+        vorticity: d.vorticity,
+        dissipation: d.dissipation,
+        cooling: d.cooling,
+        thresholdDensity: d.thresholdDensity,
+        thresholdHeat: d.thresholdTemperature,
+        iterations: d.iterations,
+        relaxation: d.relaxation,
+    };
+    const origin = [-box[0] / 2, 0, -box[2] / 2];
+    const f32 = Math.fround;
+    let reference = gasReferenceEmpty();
+    const STEPS = 20;
+    for (let k = 0; k < STEPS; k++) {
+        app.step(DT);
+        await new Promise((r) => setTimeout(r, 4));
+        // As partículas que o depósito do quadro viu: as vivas, onde estão (paradas).
+        const life = (await app.resources.read(system, 'life')) as { flags: number[] };
+        const body = (await app.resources.read(system, 'body')) as { pos: number[] };
+        const particles = [];
+        for (let i = 0; i < system.count; i++) {
+            if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            particles.push({
+                g: [0, 1, 2].map((a) =>
+                    f32(f32(f32(body.pos[4 * i + a]!) - f32(origin[a]!)) / f32(d.voxel)),
+                ) as [number, number, number],
+                warmth: kelvin - d.ambient,
+            });
+        }
+        gasReferenceDeposit(reference, params, particles, amount);
+        reference = gasReferenceStep(reference, params);
+    }
+    // O estado da GPU: os blocos da tabela da fatia mais recente e os voxels deles.
+    const table = Uint32Array.from(
+        ((await app.resources.read(gas, 'table')) as { w: ArrayLike<number> }).w,
+    );
+    const state = new Float32Array(
+        Uint32Array.from(((await app.resources.read(gas, 'state')) as { w: ArrayLike<number> }).w)
+            .buffer,
+    );
+    const stats = await statsOf(app, gas);
+    const layout = brickDataLayout(gas.capacity);
+    const bricks = table[6]!;
+    const coords = new Int32Array(table.buffer);
+    const worst = [0, 0, 0];
+    const largest = [0, 0, 0];
+    let missing = 0;
+    for (let b = 0; b < bricks; b++) {
+        const at = layout.bricks + 4 * b;
+        const brick = reference.bricks.get(
+            gasBrickKey([coords[at]!, coords[at + 1]!, coords[at + 2]!]),
+        );
+        if (brick === undefined) {
+            missing++;
+            continue;
+        }
+        for (let i = 0; i < BRICK_VOXELS * GAS_REFERENCE_WORDS; i++) {
+            // A velocidade (as três faces), a fumaça e o calor; a pressão é o ponto de partida das iterações.
+            const word = i % GAS_REFERENCE_WORDS;
+            if (word === 5) continue;
+            const channel = word < 3 ? 0 : word - 2;
+            const gpu = state[b * BRICK_VOXELS * GAS_REFERENCE_WORDS + i]!;
+            const cpu = brick.cells[i]!;
+            worst[channel] = Math.max(worst[channel]!, Math.abs(gpu - cpu));
+            largest[channel] = Math.max(largest[channel]!, Math.abs(cpu));
+        }
+    }
+    const error = worst.map((w, c) => w / Math.max(largest[c]!, 1e-12));
+    log(
+        `referencia: ${bricks} blocos na GPU e ${reference.bricks.size} na referência depois de ${STEPS} passos; a maior diferença da velocidade ${worst[0]!.toExponential(2)} m/s (${(error[0]! * 100).toFixed(4)} % de ${largest[0]!.toFixed(3)}), da fumaça ${worst[1]!.toExponential(2)} (${(error[1]! * 100).toFixed(4)} % de ${largest[1]!.toFixed(4)}), do calor ${worst[2]!.toExponential(2)} (${(error[2]! * 100).toFixed(4)} % de ${largest[2]!.toFixed(2)}); a soma da densidade ${(stats.mass / d.voxel ** 3).toFixed(4)} na GPU e ${reference.stats.mass.toFixed(4)} na referência`,
+    );
+    check(
+        bricks === reference.bricks.size && missing === 0,
+        `referencia: os mesmos blocos (${bricks} na GPU, ${reference.bricks.size} na referência, ${missing} sem par)`,
+    );
+    check(largest[0]! > 0.05, `referencia: o gás se moveu (${largest[0]!.toFixed(3)} m/s)`);
+    check(
+        error.every((e) => e <= 5e-3),
+        `referencia: a velocidade, a fumaça e o calor a ${error.map((e) => (e * 100).toFixed(4)).join(', ')} % da referência (limite 0,5 %)`,
+    );
+    check(
+        Math.abs(stats.mass / d.voxel ** 3 / reference.stats.mass - 1) <= 2e-4,
+        `referencia: a soma da densidade a ${((stats.mass / d.voxel ** 3 / reference.stats.mass - 1) * 100).toFixed(4)} % da referência`,
+    );
+    app.dispose();
+}
+
 async function caseTempo(): Promise<void> {
     for (const voxel of [BOX[0] / 32, BOX[0] / 64]) {
         const s = await plume({ profiling: true, voxel });
@@ -632,6 +804,7 @@ const CASES: Record<string, () => Promise<void>> = {
     tracador: caseTracador,
     chama: caseChama,
     sombra: caseSombra,
+    referencia: caseReferencia,
     tempo: caseTempo,
 };
 
