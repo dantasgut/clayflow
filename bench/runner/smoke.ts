@@ -51,7 +51,7 @@ function parse(argv: readonly string[]): SmokeArgs {
         else if (a === '--record') record = true;
         else if (a === '--query') {
             query = argv[++i] ?? '';
-            if (!/^[A-Za-z0-9_=&.-]+$/.test(query)) throw new Error('--query espera k=v&k2=v2');
+            if (!/^[A-Za-z0-9_=&.,-]+$/.test(query)) throw new Error('--query espera k=v&k2=v2');
         } else if (a === '--timeout') {
             const v = Number(argv[++i]);
             if (!Number.isFinite(v) || v <= 0) throw new Error('--timeout espera segundos > 0');
@@ -124,7 +124,13 @@ async function main(): Promise<number> {
             let text = '';
             let outcome: 'passed' | 'failed' | 'timeout' = 'timeout';
             while (Date.now() - started < args.timeoutMs) {
-                text = (await page.locator('#log').textContent()) ?? '';
+                // A leitura tem prazo próprio (30 s): a página ocupada além dele (uma compilação longa) não encerra
+                // o smoke — vale o prazo total.
+                text =
+                    (await page
+                        .locator('#log')
+                        .textContent()
+                        .catch(() => text)) ?? '';
                 if (text.includes('FAIL:')) {
                     outcome = 'failed';
                     break;
@@ -144,6 +150,11 @@ async function main(): Promise<number> {
                 );
             console.log(`${outcome === 'passed' ? '✔' : '✘'} ${name}: ${outcome} em ${secs} s`);
             if (outcome !== 'passed') failed.push(name);
+            // A página só fecha com o navegador parado: nada de fechar com compilação em curso (`quiesce`).
+            while (!(await launched.quiesce()))
+                console.warn(
+                    'AVISO: o navegador continua trabalhando; a página fica aberta até ele parar.',
+                );
             await context.close().catch(() => undefined);
         }
     } finally {
