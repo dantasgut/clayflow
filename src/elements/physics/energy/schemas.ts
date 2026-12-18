@@ -58,6 +58,8 @@ export const SOFT_ENERGY_ALGORITHM = Object.freeze({
     SPH: 4,
     PBF: 5,
     MPM_FLUID: 6,
+    /** As partículas que interagem aos pares (spec 047, T081). */
+    PAIR: 7,
 } as const);
 
 /**

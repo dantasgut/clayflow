@@ -26,6 +26,20 @@ export {
     type ParticleDepositOptions,
 } from './deposit/ParticleDeposit';
 export { ParticleDepositFlow, type ParticleDepositSlots } from './deposit/ParticleDepositFlow';
+export { Species, type SpeciesValues } from './pairs/Species';
+export { PairDomain, type PairDomainData, type PairDomainOptions } from './pairs/PairDomain';
+export { PairInteraction, type PairInteractionOptions } from './pairs/PairInteraction';
+export { PairForceFunction } from './pairs/PairForceFunction';
+export { PairBody, type PairBodyData, type PairBodyOptions } from './pairs/PairBody';
+export { PairFlow, type PairSlots } from './pairs/PairFlow';
+export {
+    Thermostat,
+    BOLTZMANN,
+    type ThermostatData,
+    type ThermostatValues,
+} from './pairs/Thermostat';
+export { COULOMB, pairStableStep } from './pairs/pairTable';
+export { PairParticleSchema } from './pairs/schemas';
 export { GasVolume, type GasVolumeData, type GasVolumeOptions } from './gas/GasVolume';
 export { GasFlow, type GasSlots } from './gas/GasFlow';
 export { GasVolumeSchema } from './gas/schemas';
