@@ -55,6 +55,10 @@
 //     casas pares sem opacidade): na imagem, a caixa do primeiro tem largura/altura 2 e a do segundo 0,5 (± 10 %), com a
 //     altura esperada pela câmera (± 3 px); o terceiro é um quadrado com metade das casas recortadas (± 8 %), a casa do
 //     canto de cima à esquerda vazia e a vizinha à direita cheia (a origem do uv em cima à esquerda).
+//   - idade (T035, T044): duas partículas de sprite, uma nascida 1 s antes da outra, com uma `particle_update` que faz
+//     o tamanho crescer (5 cm + 10 cm por segundo de idade) e a cor ir do vermelho ao verde em 4 s: na imagem (com 4 amostras por pixel), o
+//     diâmetro de cada uma é 2 × o tamanho pela idade lida da GPU (± 3 px), a mais velha é maior e mais verde, a mais
+//     nova mais vermelha;
 //   - transparencia (T038, T044): dois cartões transparentes (opacidade 0,5) do mesmo sistema que se sobrepõem — o
 //     vermelho nasce primeiro e fica 0,4 m à frente do azul (em +z) —, vistos de frente (+z) e de trás (−z): na
 //     sobreposição, o da frente na vista domina (de frente o vermelho passa do azul; de trás, o azul do vermelho), e
@@ -227,6 +231,28 @@ fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) ->
 
 /** A maior diferença de cor aceita entre a mistura ponderada e a ordenada no caso `ponderada` (fração de 255). */
 const PONDERADA_GAP = 0.1;
+
+/** As duas partículas do caso `idade`, a 1 m uma da outra. */
+const EMIT_AGES = `
+fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle {
+    var p: EmittedParticle;
+    p.position = vec3f(-0.5 + f32(i), 0.0, 0.0);
+    p.velocity = vec3f(0.0);
+    p.life = 1000.0;
+    p.color = vec4f(1.0);
+    emitted_attributes.size = 0.05;
+    return p;
+}`;
+
+/** O tamanho cresce com a idade e a cor vai do vermelho ao verde em 4 s. */
+const UPDATE_AGES = `
+fn particle_update_fn(p: ParticleView, data: UpdateFnParams) -> ParticleChange {
+    var c = particle_keep(p);
+    c.attributes.size = 0.05 + 0.1 * p.age;
+    let t = clamp(p.age / 4.0, 0.0, 1.0);
+    c.attributes.color = vec4f(1.0 - t, t, 0.0, 1.0);
+    return c;
+}`;
 
 /** Os dois cartões do caso `transparencia`: o vermelho (o primeiro a nascer) à esquerda e 0,4 m à frente do azul. */
 const EMIT_OVERLAP = `
@@ -1444,6 +1470,90 @@ const cases: Record<string, () => Promise<void>> = {
         check(Math.abs(fill - 0.5) < 0.08, `cartao: ${(fill * 100).toFixed(1)} % cheio ≠ 50 %`);
         check(!cellAt(0, 0), 'cartao: a casa de cima à esquerda devia estar recortada');
         check(cellAt(1, 0), 'cartao: a casa à direita dela devia estar cheia');
+        app.dispose();
+    },
+    async idade() {
+        const SIZE = 256;
+        // Com 4 amostras por pixel: a borda do sprite que cresce fica nítida (o temporal a borra de um quadro ao outro).
+        const app = await createApp(0, SIZE, true);
+        const distance = 3;
+        const fov = Math.PI / 4;
+        app.world.insert(
+            new Camera({ fov, aspect: 1, aspectMode: 'fixed', near: 0.05, far: 20 }).add(
+                new Transform({
+                    position: [0, 0, distance, 1],
+                    rotation: Transform.lookRotation([0, 0, distance], [0, 0, 0]),
+                }),
+            ),
+        );
+        app.world.insert(
+            new DirectionalLight({ direction: [0, 0, -1, 0], color: [1, 1, 1, 1], intensity: 3 }),
+        );
+        const s = new ParticleSystem({
+            capacity: 2,
+            whenFull: 'wait',
+            collision: false,
+            attributes: { color: 'vec4f', size: 'f32' },
+        });
+        app.world.insert(
+            s
+                .add(new PointSpriteMaterial())
+                .add(new Transform())
+                .add(new UpdateFunction({ code: UPDATE_AGES })),
+        );
+        app.world.insert(
+            new ParticleSource({ target: s, rate: 1, lifetime: 1000 })
+                .add(new Transform())
+                .add(new EmitFunction({ code: EMIT_AGES })),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 200; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        const life = (await app.resources.read(s, 'life')) as { age: number[]; flags: number[] };
+        // O quadro é lido no mesmo turno em que foi apresentado (mais um passo: as idades andam `DT`).
+        app.step(DT);
+        const image = capture(app.canvas as HTMLCanvasElement);
+        const scale = SIZE / (2 * distance * Math.tan(fov / 2));
+        // O sprite contra o fundo (o céu, lido no canto da imagem): o pixel que difere dele.
+        const sky = [image.data[0]!, image.data[1]!, image.data[2]!];
+        const sprite = (r: number, g: number, b: number): boolean =>
+            Math.abs(r - sky[0]!) + Math.abs(g - sky[1]!) + Math.abs(b - sky[2]!) > 24;
+        const out: string[] = [];
+        const tones: number[] = [];
+        const widths: number[] = [];
+        for (const i of [0, 1]) {
+            const alive = (life.flags[i]! & PARTICLE_LIFE_FLAG.alive) !== 0;
+            check(alive, `idade: a partícula ${i} não nasceu`);
+            const age = life.age[i]! + DT;
+            const expected = 2 * (0.05 + 0.1 * age) * scale;
+            const box = boxOf(image, i === 0 ? 0 : SIZE / 2, i === 0 ? SIZE / 2 : SIZE, sprite);
+            const width = box.right - box.left + 1;
+            const height = box.bottom - box.top + 1;
+            // A cor no centro do sprite: a fração de verde.
+            const k =
+                (Math.round((box.top + box.bottom) / 2) * SIZE
+                    + Math.round((box.left + box.right) / 2))
+                * 4;
+            const tone = image.data[k + 1]! / Math.max(image.data[k]! + image.data[k + 1]!, 1);
+            tones.push(tone);
+            widths.push(width);
+            out.push(
+                `a de ${age.toFixed(2)} s com ${width} × ${height} px (esperado ${expected.toFixed(1)}) e ${(tone * 100).toFixed(0)} % de verde`,
+            );
+            check(
+                Math.abs(width - expected) <= 3 && Math.abs(height - expected) <= 3,
+                `idade: a partícula de ${age.toFixed(2)} s com ${width} × ${height} px ≠ ${expected.toFixed(1)}`,
+            );
+        }
+        log(`idade: ${out.join('; ')}`);
+        check(widths[0]! > widths[1]! + 10, 'idade: a mais velha não é maior');
+        // A mais velha é mais verde (a cor na tela passa pela curva da apresentação: vale a ordem, com folga).
+        check(
+            tones[0]! > tones[1]! + 0.03,
+            `idade: a cor não segue a idade (verde ${tones.map((t) => t.toFixed(2)).join(' e ')})`,
+        );
         app.dispose();
     },
     async transparencia() {
