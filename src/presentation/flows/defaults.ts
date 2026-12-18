@@ -45,6 +45,7 @@ import { areaShadowsByEvent } from '../../elements/lighting/areaShadow/areaShado
 import { rayShadowsByEvent } from '../../elements/lighting/rayShadow/rayShadowsByEvent';
 import { EmitterFlow } from '../../elements/particles/EmitterFlow';
 import { ParticleDepositFlow } from '../../elements/particles/deposit/ParticleDepositFlow';
+import { GasFlow } from '../../elements/particles/gas/GasFlow';
 import { VolumeFieldFlow } from '../../elements/physics/forcefields/VolumeFieldFlow';
 import { DiffuseFlow } from '../../elements/particles/DiffuseFlow';
 import { SurfaceFlow } from '../../elements/geometry/SurfaceFlow';
@@ -750,6 +751,11 @@ function createPresentationDefaults(flows: FlowRegistry): {
     // A grade dos campos de volume (spec 047, T050): copiada da grade dos volumes no começo da física.
     flows.register((ctx) => new VolumeFieldFlow(ctx), {
         type: 'volumeField',
+        phase: 'physics',
+    });
+    // O gás em grade (spec 047, T058): o passo dos volumes de gás e a imagem deles na grade da névoa.
+    flows.register((ctx) => new GasFlow(ctx), {
+        type: 'gas',
         phase: 'physics',
     });
     // O depósito das partículas nos volumes de névoa (spec 047, T049): depois do passo delas, antes de a névoa ler.

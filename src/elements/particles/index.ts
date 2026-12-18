@@ -26,6 +26,9 @@ export {
     type ParticleDepositOptions,
 } from './deposit/ParticleDeposit';
 export { ParticleDepositFlow, type ParticleDepositSlots } from './deposit/ParticleDepositFlow';
+export { GasVolume, type GasVolumeData, type GasVolumeOptions } from './gas/GasVolume';
+export { GasFlow, type GasSlots } from './gas/GasFlow';
+export { GasVolumeSchema } from './gas/schemas';
 export { UpdateFunction } from './UpdateFunction';
 export {
     particleAttributes,

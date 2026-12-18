@@ -74,8 +74,8 @@ export function particleDepositOf(look: WgslModule): WgslModule {
 
 const deposits = new WeakMap<WgslModule, WgslModule>();
 
-/** As constantes e os acessores das palavras do depósito, para o passe que resolve as somas. */
-const depositWords = wgslModule({
+/** As constantes e os acessores das palavras do depósito, para os passes que não são o do depósito na névoa. */
+export const depositWords = wgslModule({
     name: 'particle_deposit_words',
     // Só o cabeçalho de `particle_deposit.wgsl` (até o primeiro ponto de entrada): as constantes e os acessores.
     source: depositSource.slice(0, depositSource.indexOf('@compute')),
