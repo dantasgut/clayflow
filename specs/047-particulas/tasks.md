@@ -126,7 +126,7 @@ grude.
       parâmetros dos pontos de extensão; prontos: cor, tamanho, rotação, temperatura, carga, espécie
       Feito: `ParticleAttributes.ts` — nomes prontos ou nome → tipo; um struct `ParticleAttributes` e um pool por layout na arena da GPU (sem ligação própria), no slot da partícula; o módulo `io` gerado (a vista, a mudança, os acessores); `ParticleSystem({ attributes })`
 - [x] T019 [US1] O ponto de extensão `particle_update` (`fn particle_update_fn(p: ParticleView, data: $P) ->
-  ParticleChange`): `src/elements/particles/UpdateFunction.ts` no molde de `src/elements/extension/EmitFunction.ts`;
+ParticleChange`): `src/elements/particles/UpdateFunction.ts` no molde de `src/elements/extension/EmitFunction.ts`;
       `src/elements/gpu/wgsl/kernels/particle_update_point_types.wgsl` e `particle_update_fn_ready.wgsl`; chamado em
       `emit_update.wgsl`
       Feito: `UpdateFunction.ts`, `particle_update_fn_ready.wgsl`; o passo é por sistema (a faixa dele, o programa do layout e da função dele), com a lista de passes montada por evento; a `ParticleView` traz o slot, a posição local ao bloco, o bloco, a velocidade, a idade, a duração e os atributos
@@ -355,35 +355,84 @@ fontes e traçadores; a imagem é a grade no `FogVolume`.
 **Independent Test**: o smoke `smoke`: coluna de fumaça contra um obstáculo, uma chama, densidade total conservada,
 sombra.
 
-- [ ] T057 [US3] `GasVolume` em `src/elements/particles/gas/GasVolume.ts` (caixa, resolução, material) e os esquemas em
+- [x] T057 [US3] `GasVolume` em `src/elements/particles/gas/GasVolume.ts` (caixa, resolução, material) e os esquemas em
       `src/elements/particles/gas/schemas.ts`: velocidade, densidade, temperatura e pressão em tijolos esparsos, com as
       páginas do campo dos fluidos (`src/elements/fields/`, `src/elements/gpu/wgsl/pages/page_alloc.wgsl`), sem
       estrutura paralela
-- [ ] T058 [US3] `GasFlow` em `src/elements/particles/gas/GasFlow.ts`, no molde dos solvers, com os programas em
+      Feito, pela saída B que o usuário escolheu (2026-12-18: "Gás B"): os módulos dos blocos do campo dos fluidos
+      viraram comuns às grades esparsas — o formato, os endereços da tabela, a busca e a inserção com o alocador de
+      páginas (`src/elements/gpu/wgsl/bricks/`, `src/elements/gpu/shaders/bricks.ts`), instanciados por dono com o
+      `instantiateModule` (que ganhou as dependências próprias da instância). O campo dos fluidos usa a instância
+      `_field` (os mesmos resultados: `fluidField` inteiro passa) e o gás, três vistas das fatias dele (`_gas`,
+      `_gas_prev`, `_gas_live`). O `GasVolume` recebe um `FogVolume`: a caixa dele é a do gás e ele é o material (a
+      imagem). A velocidade fica nas faces dos voxels (grade escalonada). A tabela e o estado são canais temporais de
+      duas fatias que giram na gravação; a tabela é refeita a cada passo (os blocos com fumaça ou calor da fatia
+      anterior e os 26 em volta), como a do campo dos fluidos
+- [x] T058 [US3] `GasFlow` em `src/elements/particles/gas/GasFlow.ts`, no molde dos solvers, com os programas em
       `src/elements/gpu/wgsl/gas/`: `gas_advect.wgsl`, `gas_forces.wgsl` (empuxo pela temperatura e confinamento de
       vórtices), `gas_divergence.wgsl`, `gas_pressure.wgsl` (iterações com orçamento declarado) e `gas_project.wgsl`;
       registro em `src/elements/particles/shaders.ts` e em `src/elements/physics/flows/defaultFlows.ts`
-- [ ] T059 [US3] Os obstáculos do gás pela distância aos colisores (`gas_obstacles.wgsl`) — **depende do recurso único
+      Feito: os programas em `src/elements/gpu/wgsl/gas/` — `gas_mark.wgsl` (a tabela do passo), `gas_links.wgsl` (a
+      vizinhança), `gas_advect.wgsl`, `gas_forces.wgsl`, `gas_obstacles.wgsl`, `gas_pressure.wgsl` (a divergência, as
+      iterações e a projeção num arquivo só, quatro pontos de entrada: leem o mesmo trabalho), `gas_content.wgsl` (as
+      marcas dos blocos e as medidas) e `gas_fog.wgsl`. A advecção é semi-lagrangiana com o ponto médio; a fumaça e o
+      calor vão pelo transporte conservativo de Lentine, Grétarsson e Fedkiw (2011) — a semi-lagrangiana pura fazia a
+      massa crescer 3,6 % a mais que a fonte em um segundo; com ele, −0,1 %. A pressão: Gauss–Seidel em duas cores
+      com sobrerrelaxação, 12 iterações por padrão (`iterations`: o orçamento declarado). Os passes correm só sobre os
+      blocos alocados (a contagem na GPU → despacho, pelo `CountToArgs`). Os módulos são declarados em
+      `src/elements/particles/gas/shaders.ts` e o estágio registrado em `src/presentation/flows/defaults.ts`, junto
+      do depósito (como na T049)
+- [x] T059 [US3] Os obstáculos do gás pela distância aos colisores (`gas_obstacles.wgsl`) — **depende do recurso único
       de colisão da 046 (fase A)**
-- [ ] T060 [US3] As partículas como fontes do gás: o `ParticleDepositFlow` (T049) aceita um `GasVolume` como destino
+      Feito: a célula com o centro dentro de um colisor é sólida; as faces que a tocam levam a velocidade do
+      colisor ali e a projeção não mexe nelas. Caso `obstaculo` do `smoke`: dentro de uma laje a densidade fica em
+      0,03 % da de baixo dela, e a fumaça passa pelos lados
+- [x] T060 [US3] As partículas como fontes do gás: o `ParticleDepositFlow` (T049) aceita um `GasVolume` como destino
       (densidade e calor)
-- [ ] T061 [US3] As partículas como traçadores: um campo de força que lê a velocidade da grade do gás
+      Feito: o depósito num gás soma, antes do passo do gás no mesmo quadro, a fumaça que cada partícula solta
+      (`amount` por segundo) e o calor dela (a densidade vezes os kelvins acima da ambiente) nas fontes do volume, e
+      põe na tabela os blocos que as partículas tocam (`gas_deposit.wgsl`). O gás guarda o calor (a grandeza que se
+      conserva); a temperatura da fumaça é o calor sobre a densidade
+- [x] T061 [US3] As partículas como traçadores: um campo de força que lê a velocidade da grade do gás
       (`src/elements/physics/forcefields/GasField.ts`, `field_builtin.wgsl`)
-- [ ] T062 [US3] A imagem: a grade do gás gravada no `FogVolume` (densidade, temperatura), com a emissão pela
+      Feito, com o mesmo desvio da T050: o `GasField` é uma função do ponto `field`, não um caso do
+      `field_builtin.wgsl`. A velocidade do gás é amostrada numa grade própria (pool `GasFieldGrid`, na arena da GPU)
+      pelo `VolumeFieldFlow`, do passo anterior do gás; a aceleração leva a velocidade de quem está no gás à dele
+      (`drag`). Caso `tracador`: 256 partículas paradas soltas na coluna sobem 0,52 m em meio segundo
+- [x] T062 [US3] A imagem: a grade do gás gravada no `FogVolume` (densidade, temperatura), com a emissão pela
       temperatura (corpo negro) em `src/elements/gpu/wgsl/media/blackbody.wgsl`, lida pela emissão por célula (T052)
-- [ ] T063 [GPU] Medida (R14): o tempo por etapa do `GasFlow` e a memória por célula na resolução do smoke `smoke`,
+      Feito: `gas_fog.wgsl` grava em cada nó da grade do `FogVolume` a densidade e a temperatura da fumaça (o calor
+      sobre a densidade, mais a ambiente) e a cor branca; a emissão por célula (T052) e o `blackbody.wgsl` são os da
+      fase D, sem mudança. Casos `chama` (a fumaça a 1646 K emite luz quente; dois segundos depois de desligada a
+      fonte, a 314 K, não) e `sombra` (o chão debaixo da coluna a 78,8 % do chão ao lado)
+- [x] T063 [GPU] Medida (R14): o tempo por etapa do `GasFlow` e a memória por célula na resolução do smoke `smoke`,
       contra o método de rede (LBM: 19 valores por célula, passo preso à velocidade do som). Critério: a grade fica se
       o passo do gás couber em 25% do quadro de 60 Hz na máquina de referência com a divergência depois da projeção
       abaixo do limiar; se não couber, o método de rede é escrito no mesmo Flow e fica o de menor fração do quadro com
       a mesma altura da coluna dentro do limiar. Registrar em `baseline.md`
-- [ ] T064 [P] Testes de unidade: `src/elements/particles/gas/__tests__/GasVolume.test.ts`; a advecção e a projeção
+      Feito (2026-12-18, `baseline.md`): na cena do smoke (32 × 48 × 32 voxels, 12 iterações) o passo do gás custa
+      1,83 ms — 11,0 % do quadro —, com a divergência que sobra em 0,012 % da velocidade máxima; 72,7 bytes por voxel
+      da capacidade. O critério é atendido: a grade fica e o método de rede não foi escrito
+- [x] T064 [P] Testes de unidade: `src/elements/particles/gas/__tests__/GasVolume.test.ts`; a advecção e a projeção
       contra a referência em `src/elements/particles/reference/gas.ts` (mesma representação);
       `defaultFlows.test.ts` ajustado
-- [ ] T065 [US3] Criar o smoke `src/__smokes__/smoke.ts`: a coluna sobe pelo empuxo, forma vórtices e desvia do
+      Feito: `gas.test.ts` (a referência: a conservação, o empuxo, a projeção, a dissipação, a tabela) e
+      `GasVolume.test.ts` (a grade, as capacidades, os descritores, a composição dos programas, o depósito e o campo
+      com o gás). A GPU contra a referência fica no smoke (caso `referencia`). O `defaultFlows.test.ts` não precisou
+      mudar (o estágio do gás é registrado em `presentation/flows/defaults.ts`); o registro da ordem do quadro
+      (`frameOrder.test.ts` e a fixture dele) ganhou o gás
+- [x] T065 [US3] Criar o smoke `src/__smokes__/smoke.ts`: a coluna sobe pelo empuxo, forma vórtices e desvia do
       colisor; a densidade total se conserva dentro do limiar; a fumaça recebe a luz da cena e projeta sombra no chão;
       a chama perde emissão quando a temperatura cai e sobra fumaça; a fonte parada e movendo-se a cada quadro
-- [ ] T066 [GPU] [US3] Rodar `smoke` e `particleVolume`
-- [ ] T067 Ponto de controle da fase E em `specs/047-particulas/checkpoints.md`; registro e envio
+      Feito: os casos `coluna` (a massa cresce no ritmo da fonte a −0,11 %; com a fonte desligada muda 0,045 % em
+      20 passos; a altura média sobe de 0,40 para 0,78 m), `movel` (a fonte andando a cada quadro: −0,13 %),
+      `obstaculo`, `tracador` (com os redemoinhos: o ar desce ao lado da coluna e anda de lado), `chama`, `sombra`,
+      `referencia` (a GPU a 0,006 %, 0,006 % e 0,0095 % da referência em CPU na velocidade, na fumaça e no calor,
+      depois de 20 passos) e `tempo`
+- [x] T066 [GPU] [US3] Rodar `smoke` e `particleVolume`
+      Feito em 2026-12-18: `smoke` inteiro (87 s) e `particleVolume` inteiro (8 s) passam; também `fluidField`
+      inteiro (a tabela de blocos comum)
+- [x] T067 Ponto de controle da fase E em `specs/047-particulas/checkpoints.md`; registro e envio
 
 ---
 
@@ -430,7 +479,7 @@ a referência (SC-004).
       `PairInteraction` em `src/elements/particles/pairs/PairInteraction.ts` (espécies A e B, a pronta ou a função,
       corte); a tabela de parâmetros por par de espécies num pool (`src/elements/particles/pairs/schemas.ts`)
 - [ ] T077 [US5] O ponto de extensão `pair_force` (`fn pair_force_fn(a: PairSide, b: PairSide, r: vec3f, data: $P) ->
-  PairResult`): `src/elements/gpu/wgsl/kernels/pair_force_point_types.wgsl`, `pair_force_fn_ready.wgsl`; as
+PairResult`): `src/elements/gpu/wgsl/kernels/pair_force_point_types.wgsl`, `pair_force_fn_ready.wgsl`; as
       prontas (Lennard-Jones e força elétrica de curto alcance) em `pair_builtin.wgsl`
 - [ ] T078 [US5] `PairFlow` em `src/elements/particles/pairs/PairFlow.ts`, no molde dos solvers, separado do SPH:
       vizinhos pela grade de pontos com o raio de corte — **depende da grade única da 046 (fase B)**; Verlet de
