@@ -620,17 +620,17 @@ nível; as funções do hidrogênio prontas.
 
 **Goal**: a documentação, o inventário do que existe uma vez só (SC-002) e os portões do servidor.
 
-- [ ] T110 O guia `clay-engine-doc/docs/guides/particulas.md`: o molde, as famílias e os exemplos (efeito, fumaça,
+- [x] T110 O guia `clay-engine-doc/docs/guides/particulas.md`: o molde, as famílias e os exemplos (efeito, fumaça,
       molécula, orbital), com os erros e os custos medidos; `clay-engine-doc/docs/guides/metodos_simulacao_particulas.md`
       atualizado ao que existe; o JSDoc das peças novas (FR-020)
-- [ ] T111 O inventário (SC-002) em `specs/047-particulas/inventario.md`, conferido por busca no código: a grade de
+- [x] T111 O inventário (SC-002) em `specs/047-particulas/inventario.md`, conferido por busca no código: a grade de
       vizinhos, o anel de vida e o desenho de partículas existem uma vez; nenhuma tabela de química, leitor de arquivo
       de molécula ou cena pronta dentro de `src/elements/` (FR-019); nenhum `core.create` em Flow; nenhum estado entre
       quadros fora do canal temporal; todo laço novo na GPU com orçamento
 - [ ] T112 [GPU] A bateria completa de smokes, um por vez: os seis novos, `particles`, `fluidBehavior`, `coupling`,
       `energy`, `fog` e `clouds` (SC-001, SC-009), e os demais; regravar só com a diferença explicada e relatada;
       conferir ao fim que não ficou processo de navegador órfão
-- [ ] T113 `specs/PENDENCIAS.md` atualizado (a linha da 047 na seção 5; o que fechou, na seção 6, com a evidência) e
+- [x] T113 `specs/PENDENCIAS.md` atualizado (a linha da 047 na seção 5; o que fechou, na seção 6, com a evidência) e
       `specs/ROADMAP.md` atualizado (a 047 no lugar da `025-gpu-particles` e da `026-fire-smoke` na F9; o estado na
       seção 5.1)
 - [ ] T114 Os portões, na ordem do servidor: `npm run lint`, `npm run format:check`, `npm run check:circular`,

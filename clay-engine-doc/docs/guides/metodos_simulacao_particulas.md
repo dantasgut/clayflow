@@ -162,7 +162,10 @@ superficial, o ângulo de contato e a restituição.
 | **PBD/XPBD** | implementado | `XPBDFlow` (`Cloth`, `Rod`, `SoftBody`) |
 | **MPM (MLS-MPM, APIC)** | implementado: sólido elástico e plástico, areia, neve, fluido | `MPMFlow` (`GranularBody`, `SoftBody`, `FluidBody`) |
 | **FLIP/APIC** | não implementado; a água realista em grande escala é da spec 029 | — |
-| **LBM** | não implementado; fumaça e vento ficam para a fila | — |
+| **LBM** | não implementado; a fumaça e o fogo são do gás em grade (abaixo) | — |
+| **Gás em grade** (velocidade nas faces, transporte conservativo, projeção) | implementado: fumaça e fogo em blocos esparsos, com as partículas como fontes e traçadores (spec 047) | `GasFlow` (`GasVolume`) |
+| **Dinâmica molecular** (forças entre pares, Verlet de velocidade, Langevin) | implementado: Lennard-Jones, força elétrica de curto e de longo alcance (soma por árvore), ligações, ligações rígidas (spec 047) | `PairFlow` (`PairBody`) |
+| **Metropolis** (amostragem de uma densidade) | implementado: as partículas de efeito amostram um campo de densidade (spec 047) | `EmitterFlow` (`ParticleSystem({ sample })`) |
 | **MPS** | não recomendado (solver esparso global) | — |
 
 ---
@@ -182,6 +185,10 @@ Solvers de corpos (DEFAULT_SOLVER_REGISTRATIONS)
 ├── SPHFlow   — FluidBody (solver: 'SPH')
 └── PBFFlow   — FluidBody (padrão)
 ```
+
+Fora dos solvers de corpos contínuos, a spec 047 trouxe três estágios de partículas com regra própria — o gás em grade
+(`GasFlow`), as forças entre pares (`PairFlow`, registrado junto dos solvers) e o caminhante que amostra um campo de
+densidade (no `EmitterFlow`). O guia deles, com os erros e os custos medidos, é [Partículas](./particulas.md).
 
 As fases iguais entre eles são um programa só (spec 045): a mudança para a âncora nos cinco de partículas; a predição,
 a colisão, a velocidade, o autocontato, a coloração, a ruptura e os pedaços no XPBD e no FEM; o retorno de von Mises no
