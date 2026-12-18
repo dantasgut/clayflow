@@ -48,6 +48,7 @@ import {
     viewSpace,
     octahedral,
     positionBlock,
+    blackbody,
 } from '../gpu/shaders/math';
 import { cameraSpace } from '../scene/flows/shaders';
 import { cameraPointTypes } from '../scene/flows/shaders';
@@ -55,6 +56,7 @@ import { forwardMaterialReady, materialPointTypes } from './point/shaders';
 import forwardSource from '../gpu/wgsl/forward.wgsl?raw';
 import forwardCameraReadySource from '../gpu/wgsl/forward_camera_ready.wgsl?raw';
 import forwardCameraFnSource from '../gpu/wgsl/forward_camera_fn.wgsl?raw';
+import particleEmissionSource from '../gpu/wgsl/particle_emission.wgsl?raw';
 import particleSpriteSource from '../gpu/wgsl/particle_sprite.wgsl?raw';
 import particleBillboardSource from '../gpu/wgsl/particle_billboard.wgsl?raw';
 import particleMeshSource from '../gpu/wgsl/particle_mesh.wgsl?raw';
@@ -186,6 +188,26 @@ export const forwardBackground = wgslModule({
  * partículas. `look`: o módulo do desenho do layout dos atributos do corpo (`ParticleAttributeLayout.look`; spec 047,
  * T035) — a cor e o raio de cada partícula. Memorizado por módulo (o mesmo layout dá o mesmo shader).
  */
+const particleEmissions = new WeakMap<WgslModule, WgslModule>();
+
+/**
+ * A luz que uma partícula emite (spec 047, T070; `particle_emission.wgsl`): `particle_emitted`, pela intensidade do
+ * material e pela cor ou pela temperatura da partícula. `look`: o módulo do desenho do layout dos atributos do corpo.
+ * Memorizado por módulo.
+ */
+export function particleEmissionOf(look: WgslModule): WgslModule {
+    let out = particleEmissions.get(look);
+    if (out === undefined) {
+        out = wgslModule({
+            name: `particle_emission:${look.name}`,
+            source: particleEmissionSource,
+            requires: [blackbody, look],
+        });
+        particleEmissions.set(look, out);
+    }
+    return out;
+}
+
 export function particleSpriteOf(look: WgslModule): WgslModule {
     let out = particleSprites.get(look);
     if (out === undefined) {
@@ -208,6 +230,7 @@ export function particleSpriteOf(look: WgslModule): WgslModule {
                 particleDrawResource,
                 particleListResource,
                 look,
+                particleEmissionOf(look),
             ],
             structs: [Camera.matricesSchema, PointSpriteMaterialSchema, ParticleDrawParamsSchema],
         });

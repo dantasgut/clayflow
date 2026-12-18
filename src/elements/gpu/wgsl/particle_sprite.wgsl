@@ -21,6 +21,8 @@ struct SpriteOut {
     // A cor (a da partícula vezes a do material) e o raio da partícula.
     @location(4) @interpolate(flat) color: vec4f,
     @location(5) @interpolate(flat) radius: f32,
+    // A luz que a partícula emite (spec 047, T070).
+    @location(6) @interpolate(flat) emitted: vec3f,
 }
 
 // Cantos do quad (dois triângulos).
@@ -56,6 +58,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     out.color = material.color * particle_look_color(slot, tint);
     let radius = particle_look_radius(slot, material.radius);
     out.radius = radius;
+    out.emitted = particle_emitted(slot, out.color.rgb, vec2f(material.emission, material.emissionFrom));
     // Posição não finita (explosão numérica): o quad sai do volume de recorte e não é desenhado.
     if (!all(abs(center) < vec3f(1e30))) {
         out.clip_position = vec4f(2.0, 2.0, 2.0, 1.0);
@@ -96,7 +99,7 @@ fn fs_main(in: SpriteOut) -> @location(0) vec4f {
     let n = normalize(mat3x3f(camera.inverseView[0].xyz, camera.inverseView[1].xyz, camera.inverseView[2].xyz) * n_view);
     let p = in.center + n * in.radius;
     let v = normalize(camera.position.xyz - p);
-    let c = closure_from_params(SurfaceParams(in.color, 0.5, 0.0, vec3f(0.0)));
+    let c = closure_from_params(SurfaceParams(in.color, 0.5, 0.0, in.emitted));
     let fog = scene_fog(p);
     return vec4f(scene_lighting(c, p, n, v) * fog.transmittance + fog.scattered, in.color.a);
 }

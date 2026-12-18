@@ -7,6 +7,8 @@ import {
 } from '../../scene/shaders/WgslResource';
 import { NONE, WORKGROUP_SIZE } from '../../scene/shaders/engineConstants';
 import rayGatherSource from '../gpu/wgsl/raytrace/ray_gather.wgsl?raw';
+import rayGatherSpheresSource from '../gpu/wgsl/raytrace/ray_gather_spheres.wgsl?raw';
+import { particleEmissionOf } from '../material/shaders';
 import rayBoundsSource from '../gpu/wgsl/raytrace/ray_bounds.wgsl?raw';
 import rayPrimBoxSource from '../gpu/wgsl/raytrace/ray_prim_box.wgsl?raw';
 import rayRefitPrimsSource from '../gpu/wgsl/raytrace/ray_refit_prims.wgsl?raw';
@@ -159,10 +161,38 @@ export const rayGather = wgslModule({
         B.srcVertices,
         B.srcIndices,
         B.srcIndirect,
-        B.srcParticles,
         B.geometryOut,
     ],
 });
+
+const sphereGathers = new WeakMap<WgslModule, WgslModule>();
+
+/**
+ * Cópia das partículas de um corpo para a estrutura, como esferas com a luz que cada uma emite (spec 047, T068;
+ * `ray_gather_spheres.wgsl`). `look`: o módulo do desenho do layout dos atributos do corpo. Memorizado por módulo.
+ */
+export function rayGatherSpheresOf(look: WgslModule): WgslModule {
+    let out = sphereGathers.get(look);
+    if (out === undefined) {
+        out = wgslModule({
+            name: `ray_build_gather_spheres:${look.name}`,
+            source: rayGatherSpheresSource,
+            requires: [
+                positionBlock,
+                NONE.module,
+                WORKGROUP_SIZE.module,
+                rayCommon,
+                B.build,
+                B.srcParticles,
+                B.geometryOut,
+                look,
+                particleEmissionOf(look),
+            ],
+        });
+        sphereGathers.set(look, out);
+    }
+    return out;
+}
 
 /** Caixa de uma primitiva (triângulo ou esfera). */
 const rayPrimBox = wgslModule({

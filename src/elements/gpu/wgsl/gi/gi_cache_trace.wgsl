@@ -86,7 +86,7 @@ fn gi_cache_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     let origin = p + n * (1e-3 + length(p) * 1e-4);
     let max_dist = gi.tuning.w;
     let dir = gi_cache_dir(r.cell, r.k, n);
-    let hit = ray_scene_hit(origin, dir, max_dist);
+    let hit = ray_scene_gather(origin, dir, max_dist);
     // A transmitância dos volumes do trecho é de `gi_wave_through_main`, que multiplica a carga.
     let through = vec3f(1.0);
     gi_wave_scatter_put(w, origin, dir, select(min(hit.t, max_dist), 0.0, hit.face < 0.0 && hit.t < max_dist));
@@ -99,8 +99,8 @@ fn gi_cache_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
         return;
     }
     let s = ray_hit_surface(hit, gi.extra.w, 0.0);
-    ray_wave_put_surface(w, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
-        0.0, s.material, vec4f(through, hit.t));
+    ray_wave_put_glowing(w, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
+        0.0, s.material, s.emission, vec4f(through, hit.t));
     ray_wave_tag(w, pack2x16snorm(oct_encode(dir)));
 }
 

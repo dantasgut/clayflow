@@ -17,6 +17,8 @@ struct RayHitSurface {
     slot: u32,
     sample: SurfaceSample,
     material: StandardMaterial,
+    /** A radiância que a superfície emite sem função `material`: a esfera de uma partícula que emite luz (spec 047). */
+    emission: vec3f,
 }
 
 /** A referência do material no acerto de malha `hit` (tempo simulado `time`, largura do cone `width`). */
@@ -46,6 +48,14 @@ fn ray_hit_surface(hit: RayHit, time: f32, width: f32) -> RayHitSurface {
         hit.position,
         WorldPoint(reference.block.xyz, reference.origin.xyz + hit.position),
     );
-    return RayHitSurface(inst.ids.w & 0xFFFFu, inst.material1.y, s, m);
+    // A esfera de uma partícula que emite luz: a radiância dela está na segunda palavra da esfera.
+    var emission = vec3f(0.0);
+    if ((inst.ids.w & RAY_INSTANCE_EMITTER) != 0u) {
+        let blas = ray_blas_a(ray_scene_info.blasFirst + inst.ids.x * RAY_BLAS_WORDS);
+        if (blas.w == RAY_KIND_SPHERES) {
+            emission = ray_sphere_at(ray_scene_info.sphereFirst + (blas.y + hit.primitive) * RAY_SPHERE_WORDS + 1u).rgb;
+        }
+    }
+    return RayHitSurface(inst.ids.w & 0xFFFFu, inst.material1.y, s, m, emission);
 }
 

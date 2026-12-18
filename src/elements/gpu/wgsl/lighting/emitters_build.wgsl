@@ -5,6 +5,8 @@
 // faixa: de cada um, a radiância emitida para a frente da face, a área que ele representa e a área que emite da
 // instância dele — os pontos de luz do quadro, entre os quais quem ilumina escolhe (`emitters_light.wgsl`). Sem estado
 // entre quadros: o ponto que se move, a malha que se deforma e a emissão que muda no tempo valem no quadro.
+// As esferas das partículas que emitem luz (spec 047, T069) entram do mesmo jeito, com o mesmo orçamento de pontos
+// (`emitters_sphere_point`).
 // O ponto: a instância em rodízio (cada uma com a mesma parte dos pontos), um triângulo dela escolhido pela área entre
 // `EMITTER_TRIANGLE_CANDIDATES` sorteados e um ponto uniforme nele; a área que ele representa é a média das áreas
 // sorteadas vezes os triângulos da instância, vezes as instâncias, sobre os pontos do quadro.
@@ -46,6 +48,53 @@ fn emitter_triangle(inst: RayInstance, blas: vec4u, prim: u32) -> EmitterTriangl
     return t;
 }
 
+/** Esferas sorteadas por ponto: uma fica, na proporção da luz que emite (a luminância vezes a área). */
+const EMITTER_SPHERE_CANDIDATES: u32 = 4u;
+
+/**
+ * O ponto de uma instância de esferas que emitem luz (as partículas de um corpo; spec 047, T069) no índice `w` da
+ * onda: uma esfera escolhida entre `EMITTER_SPHERE_CANDIDATES` sorteadas, na proporção da potência dela (a luminância
+ * da radiância vezes o quadrado do raio — a brasa que esfriou quase não é sorteada), e um ponto uniforme na superfície
+ * dela. A área que o ponto representa: a da esfera, vezes as esferas da instância e a parte dos pontos que cabe à
+ * instância (`share`), corrigida pela escolha (a média das potências sorteadas sobre a da escolhida). A radiância é a
+ * da esfera na estrutura de raios (`ray_gather_spheres.wgsl`): o registro entra na onda já avaliado, com ela. A
+ * instância emite só pelos pontos (`RAY_INSTANCE_POINT_EMITTER`; a marca em `payload.z`): os raios de quem junta luz
+ * passam por ela, e o peso dos pontos dela é inteiro.
+ */
+fn emitters_sphere_point(w: u32, k: u32, inst: RayInstance, blas: vec4u, share: f32, state: ptr<function, u32>) {
+    var chosen = vec4f(0.0);
+    var radiance = vec3f(0.0);
+    var power = 0.0;
+    var total = 0.0;
+    for (var c = 0u; c < EMITTER_SPHERE_CANDIDATES; c++) {
+        let word = ray_scene_info.sphereFirst + (blas.y + random_next(state) % blas.z) * RAY_SPHERE_WORDS;
+        let s = ray_sphere_at(word);
+        let e = ray_sphere_at(word + 1u).rgb;
+        let p = luminance(e) * s.w * s.w;
+        total += p;
+        let u = random_unit(random_next(state));
+        if (p > 0.0 && u * total < p) {
+            chosen = s;
+            radiance = e;
+            power = p;
+        }
+    }
+    if (!(power > 0.0)) {
+        ray_wave_put_empty(w, vec4f(0.0));
+        return;
+    }
+    let direction = sample_sphere(vec2f(random_unit(random_next(state)), random_unit(random_next(state))));
+    let position = (inst.toWorld * vec4f(chosen.xyz + chosen.w * direction, 1.0)).xyz;
+    let normal = normalize(affine_normal_of_inverse(inst.toObject) * direction);
+    // A área em mundo: o raio pela escala da instância (uniforme nos sprites).
+    let radius = chosen.w * length(inst.toWorld[0].xyz);
+    let area = 4.0 * PI * radius * radius * f32(blas.z) * share * (total / f32(EMITTER_SPHERE_CANDIDATES)) / power;
+    let m = StandardMaterial(vec4f(inst.material0.rgb, 1.0), inst.material0.w, bitcast<f32>(inst.material1.x), 0.0, 0.0);
+    ray_wave_put_glowing(w, 0u, inst.material1.y, position, normal, vec2f(0.0), emitter_points_time(), 0.0, 0.0, m,
+        radiance, vec4f(area, f32(k), 1.0, 0.0));
+    ray_wave_tag(w, pack2x16snorm(oct_encode(normal)));
+}
+
 /** Um ponto por invocação, no índice dele na onda. */
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn emitters_points_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
@@ -66,11 +115,15 @@ fn emitters_points_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num
     let k = (r + pcg_hash(frame ^ 0x5bd1e995u) % emitters) % emitters;
     let inst = ray_instance_at(ray_scene_info.instanceFirst + k * RAY_INSTANCE_WORDS);
     let blas = ray_blas_a(ray_scene_info.blasFirst + inst.ids.x * RAY_BLAS_WORDS);
-    if ((inst.ids.w & RAY_INSTANCE_EMITTER) == 0u || blas.w != RAY_KIND_TRIANGLES || blas.z == 0u) {
+    if ((inst.ids.w & RAY_INSTANCE_EMITTER) == 0u || blas.w == RAY_KIND_VOLUME || blas.z == 0u) {
         ray_wave_put_empty(w, vec4f(0.0));
         return;
     }
     var state = random_seed(RANDOM_STREAM_EMITTERS, r, frame);
+    if (blas.w == RAY_KIND_SPHERES) {
+        emitters_sphere_point(w, k, inst, blas, f32(emitters) / f32(points), &state);
+        return;
+    }
     var chosen: EmitterTriangle;
     var total = 0.0;
     for (var c = 0u; c < EMITTER_TRIANGLE_CANDIDATES; c++) {
@@ -255,7 +308,8 @@ fn emitters_lights_main() {
         if (luminance(radiance) * area <= 0.0) { continue; }
         if (h.payload.y >= 0.0) {
             let k = u32(h.payload.y);
-            if (k < EMITTER_POINTS_LIMIT) { emitter_areas[k] += area; }
+            // As esferas das partículas emitem só pelos pontos (a marca na carga): sem área para o peso do raio.
+            if (k < EMITTER_POINTS_LIMIT && h.payload.z == 0.0) { emitter_areas[k] += area; }
         }
         h.albedo = vec4f(radiance, area);
         ray_wave_entries[first + live].hit = h;

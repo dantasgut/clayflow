@@ -43,6 +43,8 @@ import { Geometry } from '../geometry/Geometry';
 import { Material } from '../material/Material';
 import { PointSpriteMaterial } from '../material/PointSpriteMaterial';
 import { ParticleBody } from '../physics/bodies/ParticleBody';
+import { particleAttributes } from '../particles/ParticleAttributes';
+import { ParticleSystem } from '../particles/ParticleSystem';
 import { FluidBody } from '../physics/bodies/FluidBody';
 import { isFieldBody } from '../fields/fieldBody';
 import { StandardMaterial } from '../material/StandardMaterial';
@@ -67,6 +69,7 @@ import {
     rayBounds,
     rayBuildResources as B,
     rayGather,
+    rayGatherSpheresOf,
     rayInstances,
     rayLbvh,
     rayMorton,
@@ -159,9 +162,19 @@ interface SphereSource {
     /** A escala uniforme do objeto (o raio do sprite é de mundo: no espaço do objeto, dividido por ela). */
     readonly scale: number;
     /** O material: a esfera de cada partícula vem dele (`Material.particleOccluder`: o raio e a cor). */
-    readonly material: Pick<Material, 'particleOccluder' | 'castsShadow'>;
+    readonly material: Pick<Material, 'particleOccluder' | 'castsShadow' | 'particleEmitter'>;
+    /** O módulo do desenho do layout dos atributos do corpo (a cor e a temperatura de cada partícula, para a emissão). */
+    readonly look: WgslModule;
+    /** O deslocamento da cor no registro da partícula (`NONE` sem ela). */
+    readonly colorOffsetVec4: number;
+    /**
+     * A emissão das partículas para a cópia das esferas (spec 047, T070): a intensidade e de onde vem a cor (0 a cor
+     * da partícula, 1 o corpo negro à temperatura dela), e a cor do material.
+     */
+    emission: readonly number[];
+    tint: readonly number[];
     /** As marcas da instância das esferas: a cor constante e, se o material não projeta sombra, `MATERIAL_NO_SHADOW`. */
-    readonly marks: number;
+    marks: number;
     /**
      * A âncora do domínio das partículas (spec 044, com o 0 de `vec4i`) e o deslocamento do campo `block` no registro
      * (`NONE` sem ele): as esferas locais a ela. Sem corpo de partículas, 0 e `NONE`.
@@ -303,6 +316,11 @@ const MATERIAL_SHADOW_ONLY = 0x10000000;
  * global sorteia pontos nelas a cada quadro e lê a emissão que o material dá em cada ponto.
  */
 const MATERIAL_EMITTER = 0x08000000;
+/**
+ * Bit das instâncias que emitem só pelos pontos sorteados (o `RAY_INSTANCE_POINT_EMITTER` do WGSL): as esferas das
+ * partículas que emitem luz — os raios de quem junta luz passam por elas.
+ */
+const MATERIAL_POINT_EMITTER = 0x04000000;
 /** As marcas da instância de uma malha com o material `material` (lidas na inserção, como os grupos de desenho). */
 function materialMarks(material: Material): number {
     return (
@@ -326,9 +344,26 @@ function emittingFunctions(functions: Iterable<MaterialFunction>): Set<MaterialF
     return out;
 }
 
+/** A emissão das partículas de um corpo desenhado com `material`, para a cópia das esferas. */
+function sphereEmission(material: Pick<Material, 'particleEmitter'>): number[] {
+    const e = material.particleEmitter;
+    return [e?.intensity ?? 0, e?.from === 'temperature' ? 1 : 0, 0, 0];
+}
+
+/** O layout sem atributos: o desenho dos corpos que não são sistemas de partículas de efeito (a cor do registro). */
+const NO_ATTRIBUTES = particleAttributes(undefined);
+
 /** As marcas da instância das esferas de um corpo de partículas desenhado com `material`. */
-function sphereMarks(material: Pick<Material, 'castsShadow'>): number {
-    return (MATERIAL_CONSTANT | (material.castsShadow ? 0 : MATERIAL_NO_SHADOW)) >>> 0;
+function sphereMarks(material: Pick<Material, 'castsShadow' | 'particleEmitter'>): number {
+    return (
+        (MATERIAL_CONSTANT
+            | (material.castsShadow ? 0 : MATERIAL_NO_SHADOW)
+            // As partículas que emitem luz (spec 047, T068): a instância das esferas entre as emissoras.
+            | (material.particleEmitter === undefined
+                ? 0
+                : MATERIAL_EMITTER | MATERIAL_POINT_EMITTER))
+        >>> 0
+    );
 }
 
 /** Funções que leem derivadas de tela só valem no desenho (nos acertos, as constantes). */
@@ -438,8 +473,22 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 if (
                     e.schema.name === PointSpriteMaterial.schema.name
                     || this.occluderPools.has(e.schema.name)
-                )
+                ) {
                     this.paramsDirty = true;
+                    // O material das esferas mudou: a emissão e a cor delas (spec 047, T070).
+                    for (const b of this.sphereOf.values()) {
+                        const source = b.particles;
+                        if (source === undefined) continue;
+                        source.emission = sphereEmission(source.material);
+                        // Passou a emitir, ou deixou: a instância muda de lugar entre as emissoras.
+                        const marks = sphereMarks(source.material);
+                        if (marks !== source.marks) {
+                            source.marks = marks;
+                            this.layoutDirty = true;
+                        }
+                        source.tint = source.material.particleOccluder?.color ?? source.tint;
+                    }
+                }
             }),
             ctx.events.on('entitiesRecomposed', () => {
                 this.functionsDirty = true;
@@ -848,6 +897,10 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 scale,
                 material,
                 marks: sphereMarks(material),
+                look: NO_ATTRIBUTES.look,
+                colorOffsetVec4: NONE.value,
+                emission: sphereEmission(material),
+                tint: material.particleOccluder?.color ?? [1, 1, 1, 1],
                 anchor: [0, 0, 0, 0],
                 blockOffsetVec4: NONE.value,
             },
@@ -912,6 +965,13 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     scale: 1,
                     material,
                     marks: sphereMarks(material),
+                    look:
+                        body instanceof ParticleSystem ? body.attributes.look : NO_ATTRIBUTES.look,
+                    colorOffsetVec4: body.particleSchema.fields.has('color')
+                        ? body.particleSchema.offsetOf('color') / 16
+                        : NONE.value,
+                    emission: sphereEmission(material),
+                    tint: material.particleOccluder.color,
                     anchor: [...ParticlePhysics.of(this.world).anchor, 0],
                     blockOffsetVec4: body.particleSchema.fields.has('block')
                         ? body.particleSchema.offsetOf('block') / 16
@@ -1081,7 +1141,8 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 color: [0, 0, 0],
             });
         }
-        this.instances = [...emitters, ...others];
+        // As esferas dos corpos cujas partículas emitem luz (spec 047, T068) também, entre as emissoras.
+        const plain: Instance[] = [];
         // As esferas dos corpos já estão em mundo (sem matriz); as dos vértices de uma geometria, no espaço do objeto (a
         // matriz dele). Sem registro de desenho: a cor do sprite como albedo.
         for (const b of this.sphereOf.values()) {
@@ -1092,7 +1153,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     ? NONE.value
                     : (this.resources.poolSlotOf(Transform.worldSchema.name, b.particles!.entity)
                       ?? NONE.value);
-            this.instances.push({
+            (b.particles!.material.particleEmitter === undefined ? plain : emitters).push({
                 blas: b,
                 renderable: NONE.value,
                 world,
@@ -1102,6 +1163,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                 anchor: b.particles!.anchor,
             });
         }
+        this.instances = [...emitters, ...others, ...plain];
         // Capacidades por todas as instâncias (prontas ou não): ficar pronta não realoca os pools.
         const tlasNodes = Math.max(1, 2 * this.instanceCount - 1);
         const needed: RaySceneCapacity = {
@@ -1416,7 +1478,7 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
         b.particlePool = points.key;
         b.gatherSpheres = this.work.work.pipelines.kernel({
             discriminator: `ray_scene:gather_spheres:${b.key}`,
-            shader: rayGather,
+            shader: rayGatherSpheresOf(source.look),
             entryPoint: 'ray_gather_spheres_main',
             bindings: new Map<WgslResource, BindingSource>([
                 [B.build, build],
@@ -1522,6 +1584,9 @@ export class RaySceneFlow extends Flow<RaySceneSlots, 'idle'> {
                     blockOffsetVec4: p.blockOffsetVec4,
                     anchor: p.anchor,
                     radius: (p.material.particleOccluder?.radius ?? 0) / p.scale,
+                    colorOffsetVec4: p.colorOffsetVec4,
+                    emission: p.emission,
+                    tint: p.tint,
                     kind: KIND_SPHERES,
                     keyShift: 0,
                     leaves: b.leaves,

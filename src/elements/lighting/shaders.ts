@@ -456,6 +456,7 @@ export const giEmittersBuild = wgslModule({
     requires: [
         WORKGROUP_SIZE.module,
         NONE.module,
+        constants,
         random,
         color,
         octahedral,

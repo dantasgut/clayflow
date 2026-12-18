@@ -88,3 +88,17 @@ fn ray_wave_put_surface(i: u32, index: u32, slot: u32, position: vec3f, normal: 
     }
     ray_wave_put(i, ray_wave_hit(position, normal, uv, time, width, duv, m, slot, index - 1u, i, payload));
 }
+
+/**
+ * Como `ray_wave_put_surface`, para a superfície sem função `material` que emite `emission` por si (a esfera de uma
+ * partícula que emite luz, spec 047, T068: a radiância vem da estrutura de raios): as constantes com a emissão.
+ */
+fn ray_wave_put_glowing(i: u32, index: u32, slot: u32, position: vec3f, normal: vec3f, uv: vec2f, time: f32,
+    width: f32, duv: f32, m: StandardMaterial, emission: vec3f, payload: vec4f) {
+    if (index == 0u && any(emission > vec3f(0.0))) {
+        ray_wave_put_shaded(i, ray_wave_hit(position, normal, uv, time, width, duv, m, slot, RAY_WAVE_SHADED, i,
+            payload), closure_sanitize(closure_from_params(SurfaceParams(m.albedo, m.roughness, m.metallic, emission))));
+        return;
+    }
+    ray_wave_put_surface(i, index, slot, position, normal, uv, time, width, duv, m, payload);
+}

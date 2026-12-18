@@ -51,7 +51,7 @@ fn gi_probe_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
     let max_dist = gi.tuning.w;
     let origin = gi_probe_world(r.index);
     let dir = gi_ray_dir(r.k);
-    let hit = ray_scene_hit(origin, dir, max_dist);
+    let hit = ray_scene_gather(origin, dir, max_dist);
     // Os volumes atravessados (a água) atenuam o que o raio traz: a transmitância do trecho é de `gi_wave_through_main`
     // (o trecho gravado aqui), que multiplica a carga.
     let through = vec3f(1.0);
@@ -66,8 +66,8 @@ fn gi_probe_hit_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_wo
         return;
     }
     let s = ray_hit_surface(hit, gi.extra.w, 0.0);
-    ray_wave_put_surface(i, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
-        0.0, s.material, vec4f(through, hit.t));
+    ray_wave_put_glowing(i, s.index, s.slot, s.sample.frame_position, s.sample.normal, s.sample.uv, gi.extra.w, 0.0,
+        0.0, s.material, s.emission, vec4f(through, hit.t));
     // A direção do raio para a luz direta no acerto (`gi_wave_direct_main`).
     ray_wave_tag(i, pack2x16snorm(oct_encode(dir)));
 }

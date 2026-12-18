@@ -18,7 +18,7 @@ fn gi_screen_place(i: u32) {
     let tile = vec2u(i % gi.screen.x, i / gi.screen.x);
     let ray = gi_camera_ray(gi_screen_tile_pixel(tile));
     let max_dist = gi.tuning.w * 4.0;
-    let hit = ray_scene_hit(ray.origin, ray.dir, max_dist);
+    let hit = ray_scene_gather(ray.origin, ray.dir, max_dist);
     if (hit.t >= max_dist || hit.face < 0.0) {
         gi_screen_work[at] = vec4f(0.0);
         gi_screen_work[at + 1u] = vec4f(0.0);

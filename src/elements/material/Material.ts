@@ -55,6 +55,17 @@ export interface ParticleOccluder {
     readonly color: readonly number[];
 }
 
+/** A luz que cada partícula emite (`Material.particleEmitter`; spec 047, US4). */
+export interface ParticleEmitter {
+    /** A intensidade: a radiância emitida é ela vezes a cor (a do material × a da partícula) ou vezes o corpo negro. */
+    readonly intensity: number;
+    /**
+     * De onde vem a cor: a cor da partícula (`'color'`) ou o corpo negro à temperatura dela (`'temperature'`: o
+     * atributo `temperature`, em kelvin — a radiância relativa à do verde a 1500 K).
+     */
+    readonly from: 'color' | 'temperature';
+}
+
 /**
  * Base dos materiais de render; `TData` tipa o `data` (ver `Entity`). O material decide como a geometria é desenhada
  * (spec 008): a `topology` do seu descritor de pipeline (triângulos, linhas ou pontos) e se projeta sombra.
@@ -106,6 +117,15 @@ export abstract class Material<TData extends object = Record<string, unknown>>
      * nelas (o material não desenha partículas, ou é transparente).
      */
     get particleOccluder(): ParticleOccluder | undefined {
+        return undefined;
+    }
+
+    /**
+     * A luz que cada partícula de um corpo com este material emite (spec 047, US4): a esfera dela entra no transporte
+     * de luz da cena como emissor — ilumina as superfícies em volta, sem uma luz declarada por partícula. `undefined`:
+     * não emite.
+     */
+    get particleEmitter(): ParticleEmitter | undefined {
         return undefined;
     }
 

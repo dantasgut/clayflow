@@ -271,6 +271,38 @@ describe('RayScene e RaySceneFlow (spec 033, T007)', () => {
         expect(composeWgsl(giProbeTrace).spec.source).not.toMatch(/\bmaterial_fn_/);
     });
 
+    it('as esferas das partículas que emitem luz entram entre as emissoras, com a radiância na esfera (spec 047, T068)', async () => {
+        // Arrange: a caixa da cena e dois corpos de sprites — um que emite e um que não.
+        const s = await sceneWith(1);
+        const ray = s.scene.world.findResource(RayScene.schema, RayScene)!;
+        const glowing = new PointSpriteMaterial({ radius: 0.05, emission: 3 });
+        s.scene.world.insert(
+            new FluidBody({ algorithm: 'SPH', position: [0, 0, 0, 0.1, 0, 0] }).add(glowing),
+        );
+        s.scene.world.insert(
+            new FluidBody({ algorithm: 'SPH', position: [2, 0, 0] }).add(
+                new PointSpriteMaterial({ radius: 0.05 }),
+            ),
+        );
+        // Act
+        s.step();
+        // Assert: três instâncias, uma só emissora (as esferas que emitem); duas palavras por esfera.
+        expect(RAY_WORDS.sphere).toBe(2);
+        expect(ray.data.instanceCount).toBe(3);
+        expect(ray.data.emitterCount).toBe(1);
+        expect(glowing.particleEmitter).toEqual({ intensity: 3, from: 'color' });
+        expect(new PointSpriteMaterial({ emission: 2, emissionFrom: 1 }).particleEmitter).toEqual({
+            intensity: 2,
+            from: 'temperature',
+        });
+        expect(new PointSpriteMaterial().particleEmitter).toBeUndefined();
+        // O material deixa de emitir: a instância sai das emissoras.
+        glowing.data.emission = 0;
+        s.step();
+        s.step();
+        expect(ray.data.emitterCount).toBe(0);
+    });
+
     it('as instâncias cujo material pode emitir são contadas e vêm primeiro (spec 042, T033)', async () => {
         // Arrange: uma caixa só com as constantes, uma com função difusa e uma com função que declara a emissão.
         const s = await renderScene();

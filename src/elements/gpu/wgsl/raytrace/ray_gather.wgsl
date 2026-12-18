@@ -2,8 +2,8 @@
 // geometria e os triângulos (índices relativos à região de vértices) para as regiões da hierarquia no pool
 // `RayGeometry` — todos os objetos num buffer único, que a consulta liga uma vez só. Índices `uint16` são lidos
 // aos pares; com a contagem só na GPU (malha adaptativa, grafos), os triângulos além de `indirect[0] / 3` ficam vazios.
-// Também copia as partículas de um corpo de sprites como esferas.
-// Requer: WORKGROUP_SIZE, ray_common, build, src_vertices, src_indices, src_indirect, src_particles, ray_geometry_out.
+// As partículas de um corpo de sprites, como esferas, são de `ray_gather_spheres.wgsl`.
+// Requer: WORKGROUP_SIZE, ray_common, build, src_vertices, src_indices, src_indirect, ray_geometry_out.
 
 fn ray_gather_index(gid3: vec3u, nwg: vec3u) -> u32 {
     return gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
@@ -58,19 +58,4 @@ fn ray_gather_triangles_indirect_main(@builtin(global_invocation_id) gid3: vec3u
         return;
     }
     ray_write_triangle(t, src_indices[t * 3u], src_indices[t * 3u + 1u], src_indices[t * 3u + 2u]);
-}
-
-@compute @workgroup_size(WORKGROUP_SIZE)
-fn ray_gather_spheres_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
-    let i = ray_gather_index(gid3, nwg);
-    if (i >= build.count) { return; }
-    // A esfera local à âncora do domínio (spec 044): a diferença exata a partir do bloco da partícula.
-    let base = (build.first + i) * build.strideVec4;
-    var p = src_particles[base + build.posOffsetVec4].xyz;
-    if (build.blockOffsetVec4 != NONE) {
-        p = relative_point(bitcast<vec4i>(src_particles[base + build.blockOffsetVec4]).xyz, p, build.anchor.xyz,
-            vec3f(0.0));
-    }
-    ray_geometry_out[build.primFirst + (build.primBase + i) * RAY_SPHERE_WORDS] =
-        RayGeometry(bitcast<vec4u>(vec4f(p, build.radius)));
 }
