@@ -47,6 +47,7 @@ import {
     viewSpace,
     mediumPhase,
     worldPoint,
+    blackbody,
 } from '../gpu/shaders/math';
 
 // Meios participantes (spec 033, R12): os recursos dos froxels e dos volumes, o ponto `fog_density` das funções de
@@ -281,6 +282,7 @@ export const mediaVolumes = wgslModule({
         cameraSpace,
         activeCameraResource,
         worldPoint,
+        blackbody,
     ],
 });
 
@@ -397,7 +399,7 @@ export const mediaScatterAt = wgslModule({
         let d = fog_density(v, p);
         if (d <= 0.0) { continue; }
         sigma_t += d;
-        let s = v.albedo.rgb * d;
+        let s = fog_matter(v, p, d).scatter;
         sigma_s += s;
         g_sum += v.optics.y * (s.r + s.g + s.b);
     }

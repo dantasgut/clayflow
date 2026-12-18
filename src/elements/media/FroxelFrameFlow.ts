@@ -322,10 +322,11 @@ export class FroxelFrameFlow extends Flow<FroxelFrameSlots, 'idle'> {
             u.set([d.shape, d.density, Math.max(index, 0), block[0]! >>> 0], b);
             f.set([local[0]!, local[1]!, local[2]!, d.edge], b + 4);
             f.set([d.extent[0]!, d.extent[1]!, d.extent[2]!, 0], b + 8);
-            f.set([d.extinction, d.anisotropy, 0, 0], b + 12);
+            f.set([d.extinction, d.anisotropy, d.incandescence, 0], b + 12);
             f.set([d.albedo[0]!, d.albedo[1]!, d.albedo[2]!, 1], b + 16);
             f.set([d.emission[0]!, d.emission[1]!, d.emission[2]!, 0], b + 20);
-            u.set([d.gridSize[0]!, d.gridSize[1]!, d.gridSize[2]!, 0], b + 24);
+            // As palavras por célula da grade (a densidade, ou densidade, temperatura e cor; spec 047, T048).
+            u.set([d.gridSize[0]!, d.gridSize[1]!, d.gridSize[2]!, d.gridWords], b + 24);
             u.set(
                 [
                     fnSlot,

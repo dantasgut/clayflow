@@ -63,10 +63,12 @@ fn froxel_inject_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_w
         }
         if (d <= 0.0) { continue; }
         sigma_t += d;
-        let s = v.albedo.rgb * d;
+        // O albedo e a emissão do volume no ponto (com a cor e a temperatura da célula, na grade que as tem).
+        let matter = fog_matter(v, p, d);
+        let s = matter.scatter;
         sigma_s += s;
         g_sum += v.optics.y * (s.r + s.g + s.b);
-        emission += v.emission.rgb * d;
+        emission += matter.emission;
     }
     // O meio contínuo (`scene_medium`: a atmosfera do `Sky`, spec 041 R21) no mesmo ponto: a luz que ele espalha para a
     // câmera (as fontes dele com a sombra delas, e a múltipla). A extinção dele é analítica e entra na integração.
