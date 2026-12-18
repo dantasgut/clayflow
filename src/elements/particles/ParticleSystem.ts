@@ -83,7 +83,7 @@ export interface ParticleSampling {
 }
 
 /** Os saltos do caminhante por passo da física por padrão (a medida da T107, `baseline.md`). */
-export const DEFAULT_WALK_STEPS = 4;
+export const DEFAULT_WALK_STEPS = 1;
 
 /** O que a partícula faz ao tocar um collider. */
 export type ParticleHit = keyof typeof PARTICLE_HIT;

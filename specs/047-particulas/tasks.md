@@ -584,31 +584,35 @@ nível; as funções do hidrogênio prontas.
 
 **Independent Test**: o smoke `orbitals`: 1s, 2p e 3d; a distribuição radial contra a analítica (SC-006).
 
-- [ ] T100 [US6] O ponto de extensão `density_field` (`fn density_field_fn(x: vec3f, time: f32, data: $P) -> vec2f`):
+- [x] T100 [US6] O ponto de extensão `density_field` (`fn density_field_fn(x: vec3f, time: f32, data: $P) -> vec2f`):
       `src/elements/particles/sampling/DensityFieldFunction.ts`;
       `src/elements/gpu/wgsl/kernels/density_field_point_types.wgsl` e `density_field_fn_ready.wgsl`
-- [ ] T101 [P] [US6] `HydrogenOrbital(n, l, m)` em `src/elements/particles/sampling/HydrogenOrbital.ts`, com as funções
+- [x] T101 [P] [US6] `HydrogenOrbital(n, l, m)` em `src/elements/particles/sampling/HydrogenOrbital.ts`, com as funções
       do hidrogênio em `src/elements/gpu/wgsl/kernels/hydrogen_orbital.wgsl` e a referência em 64 bits em
       `src/elements/particles/reference/hydrogen.ts`
-- [ ] T102 [US6] O caminhante de Metropolis que amostra |ψ|² (`src/elements/gpu/wgsl/kernels/density_walk.wgsl`), como
+- [x] T102 [US6] O caminhante de Metropolis que amostra |ψ|² (`src/elements/gpu/wgsl/kernels/density_walk.wgsl`), como
       evolução das partículas de efeito no `EmitterFlow`, com passos por quadro em orçamento; a fase gravada no
       atributo de cor; a opção `sample` do `ParticleSystem`
-- [ ] T103 [US6] O campo mudando no tempo: a combinação de dois estados como `DensityFieldFunction`, com os
+- [x] T103 [US6] O campo mudando no tempo: a combinação de dois estados como `DensityFieldFunction`, com os
       caminhantes seguindo o campo
 - [ ] T104 [P] [US6] As outras duas saídas do mesmo campo: o volume pelo ponto `fog_density`
       (`src/elements/extension/DensityFunction.ts`) e a superfície de nível pelo caminho da superfície contínua
       (`src/elements/fields/`)
-- [ ] T105 [P] Testes de unidade: `src/elements/particles/sampling/__tests__/hydrogen.test.ts` (as funções contra a
+      — **Parcial (2026-12-18)**: o volume está feito (`HydrogenOrbital.fog()`, caso `volume` do smoke `orbitals`). A
+      superfície de nível não: o motor não tem caminho que desenhe a superfície de nível de uma função do autor (a
+      superfície contínua só nasce das partículas dos fluidos); é peça nova de arquitetura, registrada como C36 em
+      `specs/PENDENCIAS.md` à espera do aval do usuário
+- [x] T105 [P] Testes de unidade: `src/elements/particles/sampling/__tests__/hydrogen.test.ts` (as funções contra a
       referência, a normalização); `DensityFieldFunction.test.ts` (a composição do ponto novo)
-- [ ] T106 [US6] Criar o smoke `src/__smokes__/orbitals.ts`: 1s, 2p e 3d com 1 milhão de partículas; a distribuição
+- [x] T106 [US6] Criar o smoke `src/__smokes__/orbitals.ts`: 1s, 2p e 3d com 1 milhão de partículas; a distribuição
       radial e angular das amostras contra a analítica dentro do limiar (SC-006); os dois lobos do 2p com fases
       opostas; a combinação de dois estados oscilando na frequência esperada
-- [ ] T107 [GPU] Medida (R15): os passos de Metropolis por quadro para a distribuição radial ficar dentro do limiar, e
+- [x] T107 [GPU] Medida (R15): os passos de Metropolis por quadro para a distribuição radial ficar dentro do limiar, e
       o tempo deles com 1 milhão de partículas. Critério: o padrão é o menor número de passos que cumpre o limiar em
       até 2 segundos de simulação e cabe em 25% do quadro de 60 Hz; se nenhum couber, o tamanho do passo do
       caminhante passa a se adaptar pela taxa de aceitação. Registrar em `baseline.md`
-- [ ] T108 [GPU] [US6] Rodar `orbitals`
-- [ ] T109 Ponto de controle da fase I em `specs/047-particulas/checkpoints.md`; registro e envio
+- [x] T108 [GPU] [US6] Rodar `orbitals`
+- [x] T109 Ponto de controle da fase I em `specs/047-particulas/checkpoints.md`; registro e envio
 
 ---
 

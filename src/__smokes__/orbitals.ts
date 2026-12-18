@@ -6,6 +6,8 @@
 //     os dois lobos com fases opostas na cor;
 //   - mistura (T103): a combinação de 1s e 2p — a nuvem oscila de um lado para o outro do núcleo na frequência da
 //     diferença das energias;
+//   - volume (T104): o mesmo campo como densidade de um `FogVolume` — os dois lobos do 2p acesos e o plano do nó
+//     escuro;
 //   - tempo (T107): os saltos do caminhante por passo — em quanto tempo simulado a distribuição radial entra no limiar,
 //     e o tempo do passe com 1 milhão de partículas.
 // Para rodar: `npm run smoke -- orbitals [--query "case=s1"]`. Resultado: `ORBITALS SMOKE PASSED` ou `FAIL: …`.
@@ -13,6 +15,7 @@ import {
     Application,
     Camera,
     createScene,
+    FogVolume,
     GravityField,
     HydrogenOrbital,
     OrbitalMix,
@@ -24,6 +27,7 @@ import {
     type DensityFieldFunction,
 } from 'clayflow/web';
 import { PARTICLE_LIFE_FLAG } from '../elements/particles/ParticleLife';
+import { hdrLuminance, readHdrTexture } from './support/imageMeasures';
 import {
     hydrogenMeanRadius,
     hydrogenPsi,
@@ -299,7 +303,8 @@ async function caseMistura(): Promise<void> {
         rate: (2 * Math.PI) / 0.375,
     });
     const app = await createApp();
-    const system = sampler(app, mix, COUNT, 2, 8);
+    // O salto na escala do 2p (o estado mais largo da mistura), 16 saltos por passo.
+    const system = sampler(app, mix, COUNT, 5, 16);
     await app.whenReady({ timeoutMs: 120_000 });
     await frames(app, 60);
     // O z médio da nuvem a cada 2 quadros, por 3 s.
@@ -371,6 +376,12 @@ async function caseTempo(): Promise<void> {
                 break;
             }
         }
+        // O tempo do passe com o sistema cheio: mais 60 quadros, só eles.
+        timed.length = 0;
+        for (let k = 0; k < 60; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 8));
+        }
         off();
         app.dispose();
         const sorted = timed.filter((ms) => ms > 0).sort((x, y) => x - y);
@@ -393,7 +404,90 @@ async function caseTempo(): Promise<void> {
     );
 }
 
+/**
+ * O mesmo campo como volume (T104): o 2p como densidade de um `FogVolume` que emite luz, visto de lado — os dois lobos
+ * acesos e o plano do nó, entre eles, escuro.
+ */
+async function caseVolume(): Promise<void> {
+    const SIZE = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = SIZE;
+    canvas.height = SIZE;
+    document.body.appendChild(canvas);
+    const app = await Application.create({
+        canvas,
+        scene: createScene(),
+        autoResize: false,
+        captureErrors: true,
+    });
+    app.events.on('engineError', (e) => failures.push(`engineError: ${e.stage}: ${e.message}`));
+    app.events.on('extensionRejected', (e) => failures.push(`extensionRejected: ${e.message}`));
+    app.world.remove(app.defaults.ambient);
+    // A câmera no eixo y, com o eixo z do orbital na horizontal da imagem.
+    const camera = new Camera({ fov: Math.PI / 3, near: 0.5, far: 200 });
+    app.world.insert(
+        camera.add(
+            new Transform({
+                position: [0, 40, 0, 1],
+                rotation: Transform.lookRotation([0, 40, 0], [0, 0, 0], [1, 0, 0]),
+            }),
+        ),
+    );
+    const orbital = new HydrogenOrbital({ n: 2, l: 1, m: 0, real: true });
+    app.world.insert(
+        new FogVolume({
+            shape: { sphere: 16 },
+            center: [0, 0, 0],
+            density: orbital.fog(100),
+            extinction: 0.05,
+            albedo: [0, 0, 0],
+            emission: [1, 1, 1],
+        }),
+    );
+    await app.whenReady({ timeoutMs: 120_000 });
+    await frames(app, 40);
+    const texture = app.resources.textureOf(app.defaults.targets, 'color');
+    if (texture === undefined) throw new Error('alvo HDR não alocado');
+    const image = await readHdrTexture(app, texture);
+    app.dispose();
+    // A luminância numa linha pelo centro, ao longo de cada eixo da imagem: o perfil com dois picos é o do eixo z.
+    const mid = SIZE >> 1;
+    const row = Array.from({ length: SIZE }, (_, x) => hdrLuminance(image, x, mid));
+    const column = Array.from({ length: SIZE }, (_, y) => hdrLuminance(image, mid, y));
+    const lobes = (
+        line: number[],
+    ): { center: number; low: number; high: number; edge: number } => ({
+        center: line[mid]!,
+        low: Math.max(...line.slice(0, mid - 4)),
+        high: Math.max(...line.slice(mid + 4)),
+        edge: Math.max(line[1]!, line[SIZE - 2]!),
+    });
+    const a = lobes(row);
+    const b = lobes(column);
+    // O eixo dos lobos é o de maior contraste entre os picos e o centro.
+    const along =
+        Math.min(a.low, a.high) / Math.max(a.center, 1e-9)
+        > Math.min(b.low, b.high) / Math.max(b.center, 1e-9)
+            ? a
+            : b;
+    const across = along === a ? b : a;
+    log(
+        `volume: o 2p como névoa que emite — ao longo do eixo dos lobos a luminância vale ${along.low.toExponential(2)} e ${along.high.toExponential(2)} nos lobos, ${along.center.toExponential(2)} no plano do nó e ${along.edge.toExponential(2)} na borda; no eixo cruzado o maior valor é ${Math.max(across.low, across.high).toExponential(2)}`,
+    );
+    check(along.low > 0 && along.high > 0, 'volume: os lobos acendem');
+    check(
+        along.center <= 0.25 * Math.min(along.low, along.high),
+        `volume: o plano do nó é escuro (${(along.center / Math.min(along.low, along.high)).toFixed(3)} dos lobos, limite 0,25)`,
+    );
+    check(
+        Math.abs(along.low / along.high - 1) <= 0.1,
+        `volume: os dois lobos são iguais (${(along.low / along.high).toFixed(3)})`,
+    );
+    check(along.edge <= 0.05 * along.high, 'volume: longe do núcleo a névoa some');
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    volume: caseVolume,
     s1: caseS1,
     p2: caseP2,
     d3: caseD3,

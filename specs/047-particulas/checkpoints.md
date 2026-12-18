@@ -319,3 +319,43 @@ Desvios e limites:
   quando o motor tiver a transformada de Fourier na GPU (com a água 029), como a T094 prevê.
 - O termo do dipolo só entra com os três eixos periódicos; com um ou dois, a soma pelas imagens fica sem ele.
 - O custo da soma por árvore foi medido em nós visitados por partícula, não em tempo por passe.
+
+## 2026-12-18 — Fase I: campo de densidade e orbitais
+
+Feito (T100–T103, T105–T109; T104 em parte):
+
+- **O campo de densidade como função** (`DensityFieldFunction`, o ponto `density_field`): a amplitude ψ num ponto e
+  num instante; a densidade é |ψ|². Uma função por sistema, na entidade dele.
+- **As partículas que o amostram** (`ParticleSystem({ sample })`): cada partícula viva anda como caminhante de
+  Metropolis, depois do passo comum das partículas de efeito, e a fase de ψ vai na cor dela.
+- **Os orbitais do hidrogênio** (`HydrogenOrbital`, n até 8, complexos ou reais) e **a mistura de dois estados**
+  (`OrbitalMix`), que oscila na frequência da diferença das energias.
+- **O mesmo campo como volume**: `HydrogenOrbital.fog()` dá a densidade de um `FogVolume`.
+
+Medidas (o smoke `orbitals`, 23 s, seis casos; 1 milhão de partículas, 2 s de simulação):
+
+| Orbital | Distribuição radial | Distribuição angular | Raio médio (analítico) |
+| ------- | ------------------- | -------------------- | ---------------------- |
+| 1s      | 0,0023              | 0,0025               | 1,497 (1,5)            |
+| 2p      | 0,0024              | 0,0023               | 4,998 (5)              |
+| 3d      | 0,0024              | 0,0026               | 10,494 (10,5)          |
+
+As distâncias são de variação total contra a distribuição analítica (limiar 0,03, SC-006). No 2p, metade das
+partículas em cada lobo (49,96 %), vermelho num e ciano no outro, nenhuma com a cor trocada. A mistura de 1s e 2p
+oscila com período 1,002 s (esperado 1) e 96 % da amplitude analítica. Como névoa, os lobos do 2p acendem iguais (1,009)
+e o plano do nó fica a 3,4 % deles. O `particleEffects` segue passando (25 s). Os saltos por passo: `baseline.md`
+(T107).
+
+Defeito achado no caminho: a semente do sorteio do caminhante misturava a semente da partícula com o lugar dela, e as
+duas são o mesmo número — todas as partículas sorteavam igual e a nuvem andava em bloco. Corrigido.
+
+Desvios e limites:
+
+- **T104 em parte**: a superfície de nível não foi feita. O motor não tem caminho que desenhe a superfície de nível de
+  uma função do autor; é peça nova de arquitetura, registrada como C36 em `specs/PENDENCIAS.md` à espera do aval.
+- A partícula com vida zero não nasce (regra do motor: a vida tem de ser positiva); para as partículas ficarem, o
+  smoke dá uma vida longa à fonte.
+- A rajada em `at: 0` não nasce: ela só nasce no passo exato, e no primeiro passo a fonte ainda não está pronta. O
+  smoke usa 0,1 s. Registrado como C37 em `specs/PENDENCIAS.md`.
+- O centro da amostragem é um ponto do mundo em float32: longe da origem perde exatidão.
+- As funções do hidrogênio em float32 vão até n = 8.
