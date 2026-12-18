@@ -115,7 +115,7 @@ export interface PairBodyData extends ParticleBodyData {
     angles: ParticleFields;
     torsions: ParticleFields;
     exclusions: ParticleFields;
-    bondRange: Record<string, number>;
+    bondRange: ParticleFields;
 }
 
 /**
@@ -243,7 +243,7 @@ export class PairBody extends ParticleBody<PairBodyData> {
             },
             exclusions: { other: Uint32Array.from(others) },
             // A faixa das ligações rígidas (T090): o começo (resolvido pela C2) e quantas; as cores, da GPU.
-            bondRange: { first: 0, count: bondCount, colors: 0 },
+            bondRange: { first: [0], count: [bondCount], colors: [0] },
         };
         this.rigid = b?.rigid === true ? bondCount : 0;
         // O passo estável das ligações (T082): o período da vibração mais rápida sobre 40, pelas massas e rigidezes.
@@ -333,6 +333,7 @@ export class PairBody extends ParticleBody<PairBodyData> {
                           schema: PairBondRangeSchema,
                           storage: 'pool',
                           upload: 'initial',
+                          count: 1,
                           slotRefs: { first: 'self:bonds' },
                       } satisfies GPUDescriptor,
                   ]

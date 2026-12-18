@@ -90,6 +90,8 @@ export const PairBondSchema = new StructSchema('PairBond', {
     flags: FieldType.u32,
     lambda: FieldType.f32,
     _pad0: FieldType.u32,
+    /** A direção da ligação no começo do passo (de `j` até `i`, sem normalizar), escrita pela GPU para as rígidas. */
+    start: FieldType.vec4f,
 });
 
 /**

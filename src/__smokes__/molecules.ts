@@ -17,6 +17,7 @@
 //   - agua (T097, SC-005): 216 moléculas de água flexível (SPC/Fw) montadas na cena, periódicas, com a força elétrica
 //     de longo alcance — o ângulo médio, a ligação e o dipolo contra os valores publicados do líquido; e o erro da
 //     força elétrica pelas imagens vizinhas contra a soma de Ewald de 64 bits (T094);
+//   - rigidas (T090): moléculas de dois átomos com a ligação rígida — o comprimento mantido e a energia conservada;
 //   - paredes (T079): sem limites periódicos a partícula reflete nas paredes da caixa.
 // Para rodar: `npm run smoke -- molecules [--query "case=gas"]`. Resultado: `MOLECULES SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -1108,7 +1109,111 @@ async function caseAgua(): Promise<void> {
     );
 }
 
+/**
+ * As ligações rígidas (T090): 500 moléculas de dois átomos de Lennard-Jones (a ligação de 0,5σ mantida como
+ * restrição) numa caixa periódica, sem termostato — o comprimento das ligações e a energia em 5 mil passos.
+ */
+async function caseRigidas(): Promise<void> {
+    const PER_SIDE = 8;
+    const MOLECULES = PER_SIDE ** 3;
+    const BOND = 0.5;
+    const side = Math.cbrt(MOLECULES / 0.25);
+    const gaussian = seededGaussian(13);
+    const positions = new Float64Array(6 * MOLECULES);
+    const velocities = new Float64Array(6 * MOLECULES);
+    const pairs: number[] = [];
+    for (let m = 0; m < MOLECULES; m++) {
+        const cell = [
+            m % PER_SIDE,
+            Math.floor(m / PER_SIDE) % PER_SIDE,
+            Math.floor(m / PER_SIDE ** 2),
+        ];
+        const axis = [gaussian(), gaussian(), gaussian()];
+        const length = Math.hypot(...axis);
+        for (let k = 0; k < 3; k++) {
+            const c = ((cell[k]! + 0.5) * side) / PER_SIDE;
+            positions[6 * m + k] = c - (0.5 * BOND * axis[k]!) / length;
+            positions[6 * m + 3 + k] = c + (0.5 * BOND * axis[k]!) / length;
+            velocities[6 * m + k] = gaussian();
+            velocities[6 * m + 3 + k] = gaussian();
+        }
+        pairs.push(2 * m, 2 * m + 1);
+    }
+    const app = await createApp();
+    const atom = new Species({ mass: 1 });
+    const domain = new PairDomain({
+        species: [atom],
+        size: [side, side, side],
+        center: [side / 2, side / 2, side / 2],
+        periodic: true,
+        timeStep: 0.004,
+        stepsPerFrame: 25,
+        skin: 1.5,
+    });
+    app.world.insert(domain);
+    app.world.insert(
+        new PairInteraction({
+            a: atom,
+            b: atom,
+            kind: 'lennardJones',
+            epsilon: 1,
+            sigma: 1,
+            cutoff: 2.5,
+        }),
+    );
+    const body = new PairBody({
+        domain,
+        species: atom,
+        positions,
+        velocities,
+        bonds: { pairs, restLength: BOND, rigid: true },
+        exclusionReach: 1,
+    });
+    app.world.insert(body);
+    app.world.insert(new EnergyMeter());
+    await app.whenReady({ timeoutMs: 120_000 });
+    // Os primeiros passos tiram a velocidade ao longo das ligações (as de partida são ao acaso) e a rede se desfaz.
+    await frames(app, 20);
+    const begin = await energyOf(app, body);
+    const e0 = begin.kinetic + begin.pairs;
+    let drift = 0;
+    let moved = 0;
+    for (let f = 1; f <= 200; f++) {
+        app.step(DT);
+        await new Promise((r) => setTimeout(r, 0));
+        if (f % 20 !== 0) continue;
+        const e = await energyOf(app, body);
+        drift = Math.max(drift, Math.abs(e.kinetic + e.pairs - e0));
+        moved = Math.max(moved, (await statsOf(app, domain)).moved);
+    }
+    const state = await stateOf(app, body);
+    const end = await energyOf(app, body);
+    let off = 0;
+    for (let m = 0; m < MOLECULES; m++) {
+        let d2 = 0;
+        for (let k = 0; k < 3; k++) {
+            const d = state.positions[6 * m + k]! - state.positions[6 * m + 3 + k]!;
+            d2 += (d - side * Math.round(d / side)) ** 2;
+        }
+        off = Math.max(off, Math.abs(Math.sqrt(d2) - BOND));
+    }
+    log(
+        `rigidas: ${MOLECULES} moléculas de dois átomos, 5 mil passos — a ligação que mais sai do comprimento, ${off.toExponential(2)}σ; energia total ${e0.toFixed(2)}, o maior desvio ${drift.toFixed(3)} (${((drift / begin.kinetic) * 100).toFixed(3)} % da cinética, ${begin.kinetic.toFixed(2)} → ${end.kinetic.toFixed(2)}); temperatura ${body.temperature(end.kinetic, 1).toFixed(3)}; o maior deslocamento num quadro ${moved.toFixed(3)}σ`,
+    );
+    check(
+        off <= 1e-4,
+        `rigidas: as ligações mantêm o comprimento (${off.toExponential(2)}σ ≤ 10⁻⁴σ)`,
+    );
+    check(
+        drift <= 0.005 * begin.kinetic,
+        `rigidas: a energia se conserva (${((drift / begin.kinetic) * 100).toFixed(3)} % da cinética ≤ 0,5 %)`,
+    );
+    check(moved <= 0.75, `rigidas: a folga da grade bastou (${moved.toFixed(3)}σ ≤ 0,75σ)`);
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    rigidas: caseRigidas,
     agua: caseAgua,
     arvore: caseArvore,
     cadeia: caseCadeia,

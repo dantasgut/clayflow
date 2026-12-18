@@ -141,6 +141,12 @@ const TREE_FORCE: PipelineDescriptor = {
 };
 /** As ligações rígidas (T090): um grupo de trabalho por faixa, depois das posições e depois das velocidades. */
 const RIGID_THREADS = 256;
+const RIGID_MARK: PipelineDescriptor = {
+    id: 'bond_rigid_mark',
+    role: 'compute',
+    shader: bondRigid,
+    entryPoints: ['bond_rigid_mark_main'],
+};
 const RIGID_POSITIONS: PipelineDescriptor = {
     id: 'bond_rigid_positions',
     role: 'compute',
@@ -188,6 +194,7 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
         BOND,
         ANGLE,
         TORSION,
+        RIGID_MARK,
         RIGID_POSITIONS,
         RIGID_VELOCITIES,
     ];
@@ -343,6 +350,7 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             if (tree !== undefined) this.far(frame, pass, bound, tree);
             this.run(pass, bound, PRIME.id);
             for (let k = 0; k < this.steps; k++) {
+                if (rigid > 0) this.run(pass, bound, RIGID_MARK.id, bound.slots.bonds.count);
                 this.run(pass, bound, MOVE.id);
                 if (rigid > 0)
                     this.run(pass, bound, RIGID_POSITIONS.id, rigid * RIGID_THREADS, RIGID_THREADS);

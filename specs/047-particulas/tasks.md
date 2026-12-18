@@ -545,35 +545,35 @@ alcance com erro limitado e publicado.
 
 **Depende de**: a árvore de volumes da 046 (fase C de lá) construída sobre as partículas.
 
-- [ ] T088 [P] [US5] `Bond`, `Angle` e `Torsion` em `src/elements/particles/pairs/Bond.ts`, `Angle.ts` e `Torsion.ts`,
+- [x] T088 [P] [US5] `Bond`, `Angle` e `Torsion` em `src/elements/particles/pairs/Bond.ts`, `Angle.ts` e `Torsion.ts`,
       com pools por tipo (índices, repouso, rigidez, cor) no molde de
       `src/elements/physics/constraints/DistanceConstraint.ts`
-- [ ] T089 [US5] As ligações como força (potencial harmônico e periódico) no `PairFlow`: `bond_force.wgsl`,
+- [x] T089 [US5] As ligações como força (potencial harmônico e periódico) no `PairFlow`: `bond_force.wgsl`,
       `angle_force.wgsl` e `torsion_force.wgsl` em `src/elements/gpu/wgsl/kernels/`
-- [ ] T090 [US5] As ligações como restrição rígida pelo XPBD (`src/elements/physics/flows/XPBDFlow.ts`,
+- [x] T090 [US5] As ligações como restrição rígida pelo XPBD (`src/elements/physics/flows/XPBDFlow.ts`,
       `src/elements/gpu/wgsl/kernels/distance_solve.wgsl`), sem solver novo; a coloração por
       `src/elements/gpu/compute/GraphColorer.ts`
-- [ ] T091 [US5] A lista de exclusões (pares ligados que não interagem pelo par) derivada das ligações na criação, no
+- [x] T091 [US5] A lista de exclusões (pares ligados que não interagem pelo par) derivada das ligações na criação, no
       descritor do corpo, e lida em `pair_forces.wgsl`
-- [ ] T092 [US5] A ligação com partícula morta é desligada (a marca de `ParticleLife` lida nos programas de ligação)
-- [ ] T093 [US5] O longo alcance da força elétrica somado por árvore: momentos por nó (`pair_tree_moments.wgsl`) e a
+- [x] T092 [US5] A ligação com partícula morta é desligada (a marca de `ParticleLife` lida nos programas de ligação)
+- [x] T093 [US5] O longo alcance da força elétrica somado por árvore: momentos por nó (`pair_tree_moments.wgsl`) e a
       soma com o ângulo de abertura (`pair_tree_force.wgsl`), com orçamento de nós visitados por partícula —
       **depende da árvore de volumes da 046 (fase C)**; o corte simples sem correção não é caminho (FR-013)
-- [ ] T094 [US5] O caso periódico: a árvore sobre as imagens vizinhas, com o erro publicado. A soma em malha (Ewald)
+- [x] T094 [US5] O caso periódico: a árvore sobre as imagens vizinhas, com o erro publicado. A soma em malha (Ewald)
       pede a transformada de Fourier na GPU, que o motor não tem (entra com a água 029); se ela já estiver no
       `develop`, o caso periódico a usa
-- [ ] T095 [GPU] Medida (R12): o erro da soma por árvore contra a soma direta em 64 bits na mesma representação, e o
+- [x] T095 [GPU] Medida (R12): o erro da soma por árvore contra a soma direta em 64 bits na mesma representação, e o
       custo por partícula, com três ângulos de abertura. Critério: o ângulo padrão é o maior com erro relativo da
       força abaixo do limiar publicado no smoke; o erro medido entra no guia. Registrar em `baseline.md`
-- [ ] T096 [P] Testes de unidade: `src/elements/particles/pairs/__tests__/bonds.test.ts` (as três forças contra a
+- [x] T096 [P] Testes de unidade: `src/elements/particles/pairs/__tests__/bonds.test.ts` (as três forças contra a
       referência em 64 bits, as exclusões derivadas, a ligação desligada); `treeSum.test.ts` (os momentos e o critério
       de abertura contra `src/elements/particles/reference/treeSum.ts`)
-- [ ] T097 [US5] Os casos `agua` e `cadeia` no `src/__smokes__/molecules.ts`: moléculas de água montadas pelo caminho
+- [x] T097 [US5] Os casos `agua` e `cadeia` no `src/__smokes__/molecules.ts`: moléculas de água montadas pelo caminho
       de autoria (as espécies e os parâmetros na cena do smoke, não no motor) com o ângulo médio e o momento de dipolo
       na faixa de referência publicada (SC-005); a cadeia de mil unidades estável; a força elétrica de longo alcance
       com o erro publicado
-- [ ] T098 [GPU] [US5] Rodar `molecules` (`agua` e `cadeia`); `softEnergy` só se o T090 mudar programa do XPBD
-- [ ] T099 Ponto de controle da fase H em `specs/047-particulas/checkpoints.md`; registro e envio
+- [x] T098 [GPU] [US5] Rodar `molecules` (`agua` e `cadeia`); `softEnergy` só se o T090 mudar programa do XPBD
+- [x] T099 Ponto de controle da fase H em `specs/047-particulas/checkpoints.md`; registro e envio
 
 ---
 

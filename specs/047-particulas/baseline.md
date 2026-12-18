@@ -152,3 +152,37 @@ luz passam por elas e o peso dos pontos delas é inteiro. Os raios de sombra con
 
 Critério da tarefa: o custo a mais com cem mil emissoras dentro de 5 % do quadro (2,9 %) e o ruído dentro do limiar do
 `giNoise` (a cintilação até 1 %: mede 0,13 %). Atendido.
+
+## T095 — a soma da força elétrica por árvore contra a soma direta (2026-12-18, R12)
+
+Smoke `molecules`, casos `arvore` e `agua`. A força em cada partícula pela árvore (carga, dipolo e quadrupolo por nó)
+contra a conta de 64 bits em CPU; o erro é o relativo médio quadrático da força; o custo, os nós da árvore visitados
+por partícula em cada soma.
+
+Duas mil cargas soltas de sinais alternados, domínio aberto, contra a soma direta:
+
+| Ângulo de abertura | Erro da força | Nós por partícula |
+| ------------------ | ------------- | ----------------- |
+| 0,8                | 4,0 %         | 188               |
+| 0,5 (padrão)       | 0,73 %        | 483               |
+| 0,3                | 0,12 %        | 1089              |
+| 0 (soma direta)    | 0,003 %       | 3999              |
+
+64 moléculas de água numa caixa periódica de 12,4 Å (as imagens vizinhas e o termo do dipolo da caixa), contra a soma
+de Ewald:
+
+| Ângulo de abertura | Erro da força | Nós por partícula (27 imagens) |
+| ------------------ | ------------- | ------------------------------ |
+| 0,5                | 9,4 %         | 452                            |
+| 0,3                | 2,9 %         | 1144                           |
+| 0,2                | 1,3 %         | 2475                           |
+| 0 (soma direta)    | 0,97 %        | 10341                          |
+
+Critério da tarefa: o ângulo padrão é o maior com o erro abaixo do limiar publicado no smoke (1 % nas cargas soltas):
+0,5. Atendido para cargas soltas. Com moléculas neutras o erro relativo é bem maior no mesmo ângulo (as cargas de uma
+molécula quase se cancelam, e o erro da árvore não): a água usa 0,3, com limiar publicado de 3,5 %. O piso de 0,97 % no
+caso periódico é do corte nas imagens vizinhas, não da árvore. Sem o termo do dipolo da caixa o erro era de 9 % a
+10 % em qualquer ângulo e a água esquentava de 298 K para 430 K.
+
+O custo em tempo não foi medido por passe: os 10 mil passos das 216 moléculas de água (648 partículas, abertura 0,3)
+levam 32 s de relógio com tudo — menos de 3,2 ms por passo.

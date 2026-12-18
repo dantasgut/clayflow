@@ -1,13 +1,16 @@
-// As ligações rígidas das partículas de pares (spec 047, T090): a distância mantida como restrição, pela mesma conta
-// do XPBD (`xpbd_delta_lambda_acc`, com complacência zero) e no molde do solver por corpo dele (`distance_solve.wgsl`):
-// um grupo de trabalho por faixa de ligações de um corpo (`PairBondRange`), as ligações ordenadas por cor (a coloração
-// das restrições do motor, na mudança de topologia), uma cor depois da outra com uma barreira entre elas (Gauss-Seidel
-// por cor), `PAIR_RIGID_ITERATIONS` vezes. Dois despachos por passo:
-//   - `bond_rigid_positions_main`, depois do avanço das posições: leva cada ligação ao comprimento dela e dá à
-//     velocidade a correção da posição sobre o passo;
+// As ligações rígidas das partículas de pares (spec 047, T090): a distância mantida como restrição, no molde do solver
+// por corpo do XPBD (`distance_solve.wgsl`): um grupo de trabalho por faixa de ligações de um corpo (`PairBondRange`),
+// as ligações ordenadas por cor (a coloração das restrições do motor, na mudança de topologia), uma cor depois da outra
+// com uma barreira entre elas (Gauss-Seidel por cor), as iterações do domínio. A conta é a do SHAKE e do RATTLE
+// (Ryckaert et al. 1977; Andersen 1983), que conserva a energia no Verlet de velocidade: a correção da posição vai na
+// direção da ligação no começo do passo — a projeção do XPBD, na direção nova, faz trabalho (medido: a energia da
+// cadeia derivava 20 % em 5 mil passos). Três despachos por passo:
+//   - `bond_rigid_mark_main`, antes do avanço das posições: guarda a direção de cada ligação;
+//   - `bond_rigid_positions_main`, depois do avanço: leva cada ligação ao comprimento dela ao longo da direção
+//     guardada e dá à velocidade a correção da posição sobre o passo;
 //   - `bond_rigid_velocities_main`, depois do segundo meio passo da velocidade: tira a velocidade relativa ao longo de
-//     cada ligação.
-// Requer: xpbd, color_pick, pool_live, pair, pair_particles, pair_bonds, pair_bond_live, pair_bond_ranges, pair_alive,
+//     cada ligação (pela conta do XPBD, `xpbd_delta_lambda_acc` com complacência zero).
+// Requer: WORKGROUP_SIZE, xpbd, color_pick, pool_live, pair, pair_particles, pair_bonds, pair_bond_live, pair_bond_ranges, pair_alive,
 // pair_min_image, PAIR_BOND_RIGID.
 
 /** O teto das cores das ligações de um corpo (a fila de cores do grupo). */
@@ -37,11 +40,14 @@ fn pair_rigid_position(c: u32) {
     let a = pair_particles[bond.i];
     let b = pair_particles[bond.j];
     let d = pair_min_image(a.pos.xyz - b.pos.xyz);
-    let dist = length(d);
-    if (dist < 1e-12) { return; }
+    let start = bond.start.xyz;
+    let along = dot(d, start);
+    // A ligação que virou mais de um quarto de volta no passo não tem solução nesta direção.
+    if (along < 1e-12) { return; }
     let wa = 1.0 / a.vel.w;
     let wb = 1.0 / b.vel.w;
-    let push = xpbd_delta_lambda_acc(dist - bond.rest, 0.0, wa + wb, 0.0) * (d / dist);
+    // |d + g·(wa + wb)·s|² = d₀², linearizada em g (uma iteração do SHAKE).
+    let push = ((bond.rest * bond.rest - dot(d, d)) / (2.0 * (wa + wb) * along)) * start;
     let dt = pair.box_size.w;
     pair_particles[bond.i].pos = vec4f(a.pos.xyz + wa * push, a.pos.w);
     pair_particles[bond.j].pos = vec4f(b.pos.xyz - wb * push, b.pos.w);
@@ -88,6 +94,14 @@ fn pair_rigid_setup(gid3: vec3u, nwg: vec3u, lid: u32) {
         if (color_begins(k, c, prev, PAIR_RIGID_COLORS)) { pair_rigid_start[c] = k; }
     }
     workgroupBarrier();
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn bond_rigid_mark_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
+    let c = gid3.x + gid3.y * nwg.x * WORKGROUP_SIZE;
+    if (c >= arrayLength(&pair_bonds) || !pair_rigid_on(c)) { return; }
+    let bond = pair_bonds[c];
+    pair_bonds[c].start = vec4f(pair_min_image(pair_particles[bond.i].pos.xyz - pair_particles[bond.j].pos.xyz), 0.0);
 }
 
 @compute @workgroup_size(256)

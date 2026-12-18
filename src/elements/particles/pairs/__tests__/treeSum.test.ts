@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { seededGaussian } from '../../reference/pairForces';
+import { composeWgsl } from '../../../../scene/shaders/composeWgsl';
+import { ElectricLongRange } from '../ElectricLongRange';
+import { COULOMB } from '../pairTable';
+import { pairTreeForce, pairTreeMoments } from '../shaders';
 import {
     directField,
+    ewaldField,
     momentField,
     treeField,
     treeMoments,
@@ -114,5 +119,88 @@ describe('soma por árvore: a referência de 64 bits (spec 047, T096)', () => {
         // Menos abertura, mais nós visitados.
         expect(errors[2]!.visited).toBeGreaterThan(errors[0]!.visited);
         expect(relativeError(treeField(positions, charges, 0).field, exact)).toBeLessThan(1e-12);
+    });
+});
+
+describe('a força elétrica de longo alcance: o recurso, os programas e o caso periódico (spec 047, T093, T094)', () => {
+    it('o recurso: a constante do SI, o ângulo 0,5 e o orçamento por padrão; os valores conferidos', () => {
+        expect(new ElectricLongRange().data).toEqual({
+            constant: COULOMB,
+            openingAngle: 0.5,
+            budget: 4096,
+        });
+        expect(
+            new ElectricLongRange({ constant: 1, openingAngle: 0, budget: 10 }).data.openingAngle,
+        ).toBe(0);
+        expect(() => new ElectricLongRange({ openingAngle: 1.5 })).toThrow(/openingAngle/);
+        expect(() => new ElectricLongRange({ budget: 0 })).toThrow(/budget/);
+        expect(() => new ElectricLongRange({ constant: Number.NaN })).toThrow(/constant/);
+    });
+
+    it('os programas: o critério de abertura, o orçamento por imagem, as exclusões e o termo do dipolo', () => {
+        const force = composeWgsl(pairTreeForce).spec.source;
+        expect(force).toContain('size * size > theta * theta * dot(r, r)');
+        expect(force).toContain('while (top > 0u && budget > 0u)');
+        expect(force).toContain('atomicAdd(&pair_stats[PAIR_STAT_TREE_CUT], 1u)');
+        expect(force).toContain('pair_exclusions[me.excl_first + n].other');
+        expect(force).toContain('if (reach.x + reach.y + reach.z == 3)');
+        const moments = composeWgsl(pairTreeMoments).spec.source;
+        expect(moments).toContain('fn pair_moments_climb_main');
+        expect(moments).toContain(
+            'if (atomicAdd(&pair_moment_counters[node], 1u) == 0u) { return; }',
+        );
+    });
+
+    it('a soma de Ewald: nula nos sítios de uma rede de sal, e igual à soma das imagens com o termo do dipolo', () => {
+        // NaCl: 8 íons na célula cúbica de lado 2 — por simetria o campo em cada sítio é nulo.
+        const salt: number[] = [];
+        const signs: number[] = [];
+        for (let x = 0; x < 2; x++)
+            for (let y = 0; y < 2; y++)
+                for (let z = 0; z < 2; z++) {
+                    salt.push(x, y, z);
+                    signs.push((x + y + z) % 2 === 0 ? 1 : -1);
+                }
+        for (const value of ewaldField(
+            salt,
+            signs,
+            2,
+            signs.map((_, i) => i),
+        ))
+            expect(Math.abs(value)).toBeLessThan(1e-6);
+        // Uma caixa neutra ao acaso: a soma direta das imagens até três caixas para cada lado, mais o termo do
+        // contorno condutor ((4π/3V)·M, com M o dipolo da caixa), dá a de Ewald.
+        const side = 6;
+        const { positions, charges } = cloud(24, 1, [3, 3, 3], 17);
+        for (let i = 0; i < charges.length; i++) charges[i] = i % 2 === 0 ? 1 : -1;
+        const groups = Array.from(charges, (_, i) => i);
+        const exact = ewaldField(positions, charges, side, groups);
+        const images = new Float64Array(exact.length);
+        const total = [0, 0, 0];
+        for (let i = 0; i < charges.length; i++)
+            for (let k = 0; k < 3; k++) total[k]! += charges[i]! * positions[3 * i + k]!;
+        expect(Math.abs(charges.reduce((a, b) => a + b, 0))).toBeLessThan(1e-12);
+        const R = 3;
+        for (let i = 0; i < charges.length; i++) {
+            for (let j = 0; j < charges.length; j++)
+                for (let a = -R; a <= R; a++)
+                    for (let b = -R; b <= R; b++)
+                        for (let c = -R; c <= R; c++) {
+                            if (i === j && a === 0 && b === 0 && c === 0) continue;
+                            const shift = [a, b, c];
+                            const r = [0, 1, 2].map(
+                                (k) =>
+                                    positions[3 * i + k]!
+                                    - positions[3 * j + k]!
+                                    - shift[k]! * side,
+                            );
+                            const d2 = r[0]! ** 2 + r[1]! ** 2 + r[2]! ** 2;
+                            for (let k = 0; k < 3; k++)
+                                images[3 * i + k]! += (charges[j]! * r[k]!) / (d2 * Math.sqrt(d2));
+                        }
+            for (let k = 0; k < 3; k++)
+                images[3 * i + k]! += ((4 * Math.PI) / (3 * side ** 3)) * total[k]!;
+        }
+        expect(relativeError(images, exact)).toBeLessThan(0.01);
     });
 });

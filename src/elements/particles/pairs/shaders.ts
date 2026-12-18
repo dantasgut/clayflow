@@ -223,6 +223,7 @@ export const bondRigid = wgslModule({
     name: 'bond_rigid',
     source: bondRigidSource,
     requires: [
+        WORKGROUP_SIZE.module,
         poolLive,
         xpbd,
         colorPick,
