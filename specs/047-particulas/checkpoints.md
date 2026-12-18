@@ -382,3 +382,27 @@ Desvios e limites:
 - A 047 fica com uma tarefa aberta: a T104 em parte (a superfície de nível, C36).
 - Não havia cena no catálogo web para nada da 045 à 047; as cenas estão sendo escritas no `claflow-web`
   (`feature/047-cenas-fisica-e-particulas`), ainda sem conferência na tela.
+
+## 2026-12-18 — Depois da fase J: as cenas no catálogo e dois defeitos achados nelas
+
+Não havia cena no catálogo web para nada da 045 à 047. Foram escritas 27 no `claflow-web`
+(`feature/047-cenas-fisica-e-particulas`): 12 da física (`fisica.ts`) e 15 das partículas (`particulas.ts`). Abrir as
+cenas mostrou dois defeitos do motor que os smokes não viam, consertados em `bugfix/047-gas-refaz-programas`:
+
+- **O gás refazia os programas a cada quadro** (fase E): a fumaça rodava a 21 quadros por segundo com a CPU inteira
+  nisso; os smokes só mediam o tempo dos passes na GPU. Depois do conserto, 100 quadros por segundo, e o smoke `smoke`
+  caiu de 86 s para 25 s. O estágio dos pares também se marcava de novo a cada quadro e refazia a tabela.
+- **A partícula que emite luz aparecia apagada** (fase F): o desenho do sprite guardava a luz emitida mas não a somava
+  à cor. A entrada da fase F acima dizia "o sprite desenha a emissão"; não desenhava. Só a luz que ela dá à cena
+  estava certa (é o que o smoke `embers` mede).
+
+Smokes depois dos consertos: `smoke`, `particleVolume`, `molecules`, `embers`, `particleEffects` e `particles` passam.
+
+O que as cenas mostraram e continua como está:
+
+- Com um volume de névoa na cena o fundo sem céu fica preto (nas outras cenas é cinza-azulado).
+- O desenho das moléculas não distingue as espécies: todos os átomos de um corpo saem com a mesma cor e o mesmo raio.
+- Nas cenas de física (relato do ajudante que as escreveu, pela taxa de quadros do app): um cubo de elementos finitos
+  de 3072 tetraedros custa cerca de 60 ms por passo; um bloco de neve de 4096 grãos roda a 10 quadros por segundo; a
+  placa que se parte e a casca rígida ficam entre 16 e 28; dois corpos moles do mesmo solver se atravessam; atrás dos
+  corpos que se movem contra o fundo aparecem arcos escuros.
