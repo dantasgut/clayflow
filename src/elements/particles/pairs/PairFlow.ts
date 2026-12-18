@@ -23,6 +23,9 @@ import { Time } from '../../../scene/time/Time';
 import { PerStepUniforms } from '../../gpu/compute/PerStepUniforms';
 import { wordBuffer } from '../../gpu/compute/schemas';
 import { SpatialHashGrid } from '../../gpu/compute/SpatialHashGrid';
+import { PairTree } from '../../physics/collision/PairTree';
+import { lbvhResources } from '../../gpu/shaders/lbvh';
+import { ElectricLongRange } from './ElectricLongRange';
 import { PairDomain } from './PairDomain';
 import { PairInteraction } from './PairInteraction';
 import { pairKey, pairStableStep, pairTable, type PairTerm } from './pairTable';
@@ -35,7 +38,16 @@ import {
     PairParticleSchema,
     PairTorsionSchema,
 } from './schemas';
-import { angleForce, bondForce, pairResources as R, pairStep, torsionForce } from './shaders';
+import {
+    angleForce,
+    bondForce,
+    pairResources as R,
+    pairStep,
+    pairTreeBoxes,
+    pairTreeForce,
+    pairTreeMoments,
+    torsionForce,
+} from './shaders';
 import { particleLifeSchema } from '../ParticleLife';
 import { Thermostat } from './Thermostat';
 
@@ -48,6 +60,8 @@ export interface PairSlots extends SlotMap {
     readonly domain: SingletonSlot<false>;
     /** O termostato (opcional: sem ele a energia se conserva). */
     readonly thermostat: SingletonSlot<true>;
+    /** A força elétrica de longo alcance (opcional: sem ela só as interações com corte). */
+    readonly longRange: SingletonSlot<true>;
     /** As interações entre espécies da cena. */
     readonly interactions: EntitiesSlot;
     /** As ligações por tipo, as exclusões e a vida das partículas (os pools existem mesmo vazios). */
@@ -97,6 +111,30 @@ const ANGLE: PipelineDescriptor = {
     shader: angleForce,
     entryPoints: ['angle_force_main'],
 };
+/** A soma por árvore da força elétrica (T093): preparados quando a cena tem o `ElectricLongRange`. */
+const TREE_BOXES: PipelineDescriptor = {
+    id: 'pair_tree_boxes',
+    role: 'compute',
+    shader: pairTreeBoxes,
+    entryPoints: ['pair_tree_boxes_main'],
+};
+const moments = (id: string, entry: string): PipelineDescriptor => ({
+    id,
+    role: 'compute',
+    shader: pairTreeMoments,
+    entryPoints: [entry],
+});
+const MOMENTS_CLEAR = moments('pair_moments_clear', 'pair_moments_clear_main');
+const MOMENTS_LEAVES = moments('pair_moments_leaves', 'pair_moments_leaves_main');
+const MOMENTS_CLIMB = moments('pair_moments_climb', 'pair_moments_climb_main');
+const TREE_FORCE: PipelineDescriptor = {
+    id: 'pair_tree_force',
+    role: 'compute',
+    shader: pairTreeForce,
+    entryPoints: ['pair_tree_force_main'],
+};
+const TREE_PIPELINES = [TREE_BOXES, MOMENTS_CLEAR, MOMENTS_LEAVES, MOMENTS_CLIMB, TREE_FORCE];
+
 const TORSION: PipelineDescriptor = {
     id: 'torsion_force',
     role: 'compute',
@@ -156,6 +194,11 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
     private readonly warnedSkin = new WeakSet<PairDomain>();
     /** A folga da grade em uso. */
     private skin = 0;
+    /** A árvore das partículas (a de volumes do motor), criada quando a cena tem a força de longo alcance. */
+    private tree: PairTree | undefined;
+    /** A soma por árvore está ligada e os programas dela preparados. */
+    private treeOn = false;
+    private treePrepared = false;
     private readonly offs: readonly (() => void)[];
 
     constructor(ctx: FlowContext) {
@@ -175,6 +218,7 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             time: slot.singleton(Time.schema),
             domain: slot.singleton(PairDomain.schema),
             thermostat: slot.singleton(Thermostat.schema, { optional: true }),
+            longRange: slot.singleton(ElectricLongRange.schema, { optional: true }),
             interactions: slot.entities({ all: [PairInteraction] }),
             bonds: slot.pool(PairBondSchema.name),
             angles: slot.pool(PairAngleSchema.name),
@@ -256,16 +300,66 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
         frame.compute('PairFlow.bin', (pass) => {
             this.run(pass, bound, BIN.id);
         });
+        // A árvore do longo alcance: a hierarquia refeita uma vez por quadro (nos passos, só as caixas e os momentos).
+        const tree = this.treeOn && this.treeReady(bound) ? this.tree : undefined;
+        if (tree !== undefined) {
+            tree.restale();
+            tree.clear(frame);
+        }
         grid.record(frame, this.count, (pass) => {
             this.bonded(pass, bound);
+            if (tree !== undefined) this.far(frame, pass, bound, tree);
             this.run(pass, bound, PRIME.id);
             for (let k = 0; k < this.steps; k++) {
                 this.run(pass, bound, MOVE.id);
                 this.bonded(pass, bound);
+                if (tree !== undefined) this.far(frame, pass, bound, tree);
                 this.run(pass, bound, FORCES.id);
             }
             this.run(pass, bound, CHECK.id);
         });
+    }
+
+    /** Os programas da soma por árvore estão prontos? */
+    private treeReady(bound: BoundFlow<PairSlots>): boolean {
+        const p = bound.pipelines.get(TREE_FORCE.id);
+        const q = bound.pipelines.get(MOMENTS_CLIMB.id);
+        const b = bound.pipelines.get(TREE_BOXES.id);
+        return (
+            p?.role === 'compute'
+            && p.ready
+            && q?.role === 'compute'
+            && q.ready
+            && b?.role === 'compute'
+            && b.ready
+        );
+    }
+
+    /**
+     * A força elétrica de longo alcance nas posições do passo: as caixas das partículas e a árvore (a hierarquia, se
+     * espera ser refeita; as caixas de baixo para cima), os momentos de cada nó e a descida por partícula.
+     */
+    private far(
+        frame: Frame,
+        pass: ComputePass,
+        bound: BoundFlow<PairSlots>,
+        tree: PairTree,
+    ): void {
+        const count = this.count;
+        const build = (id: string, n: number): void => {
+            if (n <= 0) return;
+            const p = bound.compute(id);
+            pass.marker(id);
+            pass.bind.setPipeline(p.spec);
+            p.bindTo(pass.bind, { draw: tree.draw });
+            pass.dispatch.invocations(n, WORKGROUP_SIZE.value);
+        };
+        build(TREE_BOXES.id, count);
+        tree.build(frame, pass, count);
+        build(MOMENTS_CLEAR.id, count - 1);
+        build(MOMENTS_LEAVES.id, count);
+        build(MOMENTS_CLIMB.id, count);
+        this.run(pass, bound, TREE_FORCE.id);
     }
 
     /** Um despacho do programa `id` com a região dos parâmetros: por partícula, ou por `count` registros. */
@@ -293,6 +387,7 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
     override dispose(): void {
         for (const off of this.offs) off();
         this.grid.dispose();
+        this.tree?.destroy();
     }
 
     /**
@@ -366,6 +461,14 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             wordBuffer('pair_table', pairTable([], []).words.byteLength),
             wordBuffer('pair_origin', Math.max(1, this.capacity) * 16),
             wordBuffer('pair_bonded', Math.max(1, this.capacity) * 16),
+            // Os momentos da árvore (2n − 1 nós de quatro `vec4f`), o temporário dos nós internos e os contadores.
+            ...(this.treeOn
+                ? [
+                      wordBuffer('pair_moments', this.capacity * 2 * 64),
+                      wordBuffer('pair_moment_tmp', this.capacity * 64),
+                      wordBuffer('pair_moment_counters', this.capacity * 4),
+                  ]
+                : []),
         ];
     }
 
@@ -388,6 +491,12 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             let n = this.capacity;
             while (n < count) n *= 2;
             this.capacity = n;
+            this.work.work.refresh();
+        }
+        // A força de longo alcance: a árvore e os momentos existem enquanto a cena a tem.
+        const far = s.longRange?.resource as ElectricLongRange | undefined;
+        if ((far !== undefined) !== this.treeOn) {
+            this.treeOn = far !== undefined;
             this.work.work.refresh();
         }
         const terms: PairTerm[] = [];
@@ -431,6 +540,35 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             this.dirty = true;
             return;
         }
+        if (far !== undefined) {
+            this.tree ??= new PairTree(this.work, 'PairFlow');
+            this.tree.prepare(count, d.stepsPerFrame + 1);
+            const buffer = (id: string): BindingSource | undefined => {
+                const spec = this.work.resources.bufferOf(this.work.work, id);
+                return spec?.subkind === 'storage' ? spec : undefined;
+            };
+            const momentsBuffer = buffer('pair_moments');
+            const tmp = buffer('pair_moment_tmp');
+            const counters = buffer('pair_moment_counters');
+            if (momentsBuffer === undefined || tmp === undefined || counters === undefined) {
+                this.dirty = true;
+                return;
+            }
+            c.bind(this.tree.sources());
+            c.bind(
+                new Map<WgslResource, BindingSource>([
+                    [lbvhResources.parentsRead, this.tree.parents],
+                    [R.moments, momentsBuffer],
+                    [R.momentsRead, momentsBuffer],
+                    [R.momentTmp, tmp],
+                    [R.momentCounters, counters],
+                ]),
+            );
+            if (!this.treePrepared) {
+                for (const pipeline of TREE_PIPELINES) c.prepare(pipeline);
+                this.treePrepared = true;
+            }
+        }
         this.work.resources.writeNow(this.work.work, 'pair_table', table.words);
         grid.prepareParticles(s.bodies.buffer, s.bodies.live, 1);
         const view = grid.tableView;
@@ -452,6 +590,8 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
                 skin,
                 0,
             ],
+            tree: [far?.data.constant ?? 0, far?.data.openingAngle ?? 0, 0, 0],
+            tree_ids: [far === undefined ? 0 : 1, far?.data.budget ?? 0, 0, 0],
         });
         this.params.flush(1);
         this.offset = [this.params.offset(0)];

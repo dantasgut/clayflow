@@ -44,7 +44,9 @@ export const PairEntrySchema = new StructSchema('PairEntry', {
  * Parâmetros do passo dos pares (uniform): `box_min` = o canto mínimo do domínio e o lado da célula da grade (w);
  * `box_size` = as medidas dele e o passo de tempo (w); `grid` = as células por eixo e as partículas (w); `table` = as
  * células por eixo da tabela da grade e as espécies (w); `flags` = (os eixos periódicos em bits, o termostato ligado,
- * 0, 0); `thermo` = (o fator de atrito do passo e^(−γ·dt), k_B·T alvo, a folga da grade, 0).
+ * 0, 0); `thermo` = (o fator de atrito do passo e^(−γ·dt), k_B·T alvo, a folga da grade, 0); `tree` = (a constante de
+ * Coulomb da soma por árvore, o ângulo de abertura, 0, 0); `tree_ids` = (a soma por árvore ligada, o orçamento de nós
+ * por partícula, 0, 0).
  */
 export const PairParamsSchema = new StructSchema(
     'PairParams',
@@ -55,12 +57,17 @@ export const PairParamsSchema = new StructSchema(
         table: FieldType.vec4u,
         flags: FieldType.vec4u,
         thermo: FieldType.vec4f,
+        tree: FieldType.vec4f,
+        tree_ids: FieldType.vec4u,
     },
     { addressSpace: 'uniform' },
 );
 
-/** As medidas do passo (`pair_stats`): os passos dados e o maior deslocamento desde a grade (os bits do f32, ao quadrado). */
-export const PAIR_STAT = Object.freeze({ steps: 0, moved: 1 });
+/**
+ * As medidas do passo (`pair_stats`): os passos dados; o maior deslocamento desde a grade (os bits do f32, ao quadrado);
+ * e, da soma por árvore no quadro, as descidas cortadas pelo orçamento e os nós visitados.
+ */
+export const PAIR_STAT = Object.freeze({ steps: 0, moved: 1, treeCut: 2, treeVisited: 3 });
 
 /** A marca da ligação rígida (`PairBond.flags`): resolvida como restrição, não como força. */
 export const PAIR_BOND_RIGID = sharedConstant('PAIR_BOND_RIGID', 1, 'u32');

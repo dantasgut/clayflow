@@ -12,12 +12,15 @@
 //   - calor (T083): duas partículas paradas a temperaturas diferentes trocam calor até a média, e a soma se conserva;
 //   - cadeia (T097): uma cadeia de mil unidades com ligações, ângulos, torções e exclusões — a energia de partida
 //     contra a conta de 64 bits, e 10 mil passos sem termostato com a energia conservada e a cadeia inteira;
+//   - arvore (T095): a força elétrica de longo alcance somada pela árvore contra a soma direta em 64 bits, com três
+//     ângulos de abertura — o erro e os nós visitados por partícula;
 //   - paredes (T079): sem limites periódicos a partícula reflete nas paredes da caixa.
 // Para rodar: `npm run smoke -- molecules [--query "case=gas"]`. Resultado: `MOLECULES SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
     Camera,
     createScene,
+    ElectricLongRange,
     EnergyMeter,
     PairBody,
     PairDomain,
@@ -34,6 +37,7 @@ import {
     torsionOf,
     torsionReference,
 } from '../elements/particles/reference/bonds';
+import { directField } from '../elements/particles/reference/treeSum';
 import {
     pairReferenceForce,
     pairReferenceLattice,
@@ -716,7 +720,136 @@ async function caseCadeia(): Promise<void> {
     app.dispose();
 }
 
+/** O erro relativo médio quadrático de `values` contra `exact`. */
+function rmsError(values: ArrayLike<number>, exact: ArrayLike<number>): number {
+    let error = 0;
+    let norm = 0;
+    for (let k = 0; k < exact.length; k++) {
+        error += (values[k]! - exact[k]!) ** 2;
+        norm += exact[k]! ** 2;
+    }
+    return Math.sqrt(error / norm);
+}
+
+/** As forças (massa × aceleração) das partículas de um corpo, lidas da GPU. */
+async function forcesOf(app: Application, body: PairBody): Promise<Float64Array> {
+    const read = (await app.resources.read(body, 'body')) as { acc: number[]; vel: number[] };
+    const forces = new Float64Array(3 * body.count);
+    for (let i = 0; i < body.count; i++)
+        for (let k = 0; k < 3; k++) forces[3 * i + k] = read.acc[4 * i + k]! * read.vel[4 * i + 3]!;
+    return forces;
+}
+
+/**
+ * A soma por árvore da força elétrica contra a soma direta em 64 bits (T095): duas mil cargas de sinais alternados
+ * numa nuvem, três ângulos de abertura — o erro relativo da força e os nós visitados por partícula.
+ */
+async function caseArvore(): Promise<void> {
+    const N = 2000;
+    const gaussian = seededGaussian(31);
+    const positions = new Float64Array(3 * N);
+    const charges = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+        for (let k = 0; k < 3; k++)
+            positions[3 * i + k] = Math.max(-9, Math.min(9, 3 * gaussian()));
+        charges[i] = (i % 2 === 0 ? 1 : -1) * (0.5 + (i % 5) * 0.25);
+    }
+    const exact = directField(positions, charges);
+    for (let i = 0; i < N; i++) for (let k = 0; k < 3; k++) exact[3 * i + k]! *= charges[i]!;
+    const kinds = [...new Set(charges)].sort((x, y) => x - y);
+    /** As forças da GPU com o ângulo `theta`, os nós visitados por partícula e o tempo do passo. */
+    const run = async (
+        theta: number,
+    ): Promise<{ error: number; visited: number; cut: number; energy: number }> => {
+        const app = await createApp();
+        const species = kinds.map((charge) => new Species({ mass: 1, charge }));
+        const domain = new PairDomain({
+            species,
+            size: [20, 20, 20],
+            timeStep: 1e-9,
+            stepsPerFrame: 1,
+        });
+        app.world.insert(domain);
+        app.world.insert(new ElectricLongRange({ constant: 1, openingAngle: theta }));
+        const body = new PairBody({
+            domain,
+            species: Array.from(charges, (q) => species[kinds.indexOf(q)]!),
+            positions,
+        });
+        app.world.insert(body);
+        app.world.insert(new EnergyMeter());
+        await app.whenReady({ timeoutMs: 120_000 });
+        await frames(app, 4);
+        const forces = await forcesOf(app, body);
+        const read = (await app.resources.read(domain, 'stats')) as { w: ArrayLike<number> };
+        const energy = (await energyOf(app, body)).pairs;
+        app.dispose();
+        return {
+            error: rmsError(forces, exact),
+            // Duas descidas por quadro (o começo e o passo).
+            visited: read.w[PAIR_STAT.treeVisited]! / (2 * N),
+            cut: read.w[PAIR_STAT.treeCut]!,
+            energy,
+        };
+    };
+    // A energia elétrica total em 64 bits: ½·Σ q·φ.
+    let energy = 0;
+    for (let i = 0; i < N; i++)
+        for (let j = i + 1; j < N; j++)
+            energy +=
+                (charges[i]! * charges[j]!)
+                / Math.hypot(
+                    positions[3 * i]! - positions[3 * j]!,
+                    positions[3 * i + 1]! - positions[3 * j + 1]!,
+                    positions[3 * i + 2]! - positions[3 * j + 2]!,
+                );
+    const results: {
+        theta: number;
+        error: number;
+        visited: number;
+        cut: number;
+        energy: number;
+    }[] = [];
+    for (const theta of [0.8, 0.5, 0.3, 0]) results.push({ theta, ...(await run(theta)) });
+    for (const r of results)
+        log(
+            `arvore: abertura ${r.theta} — erro relativo da força ${(r.error * 100).toFixed(4)} %, ${r.visited.toFixed(0)} nós por partícula, ${r.cut} descidas cortadas; energia ${r.energy.toFixed(3)} (64 bits: ${energy.toFixed(3)})`,
+        );
+    const [wide, standard, narrow, direct] = results as [
+        (typeof results)[0],
+        (typeof results)[0],
+        (typeof results)[0],
+        (typeof results)[0],
+    ];
+    // O limiar publicado da força: 1 % no ângulo padrão (0,5).
+    check(
+        standard.error <= 0.01,
+        `arvore: no ângulo padrão o erro da força fica em ${(standard.error * 100).toFixed(4)} % (limite 1 %)`,
+    );
+    check(
+        narrow.error < standard.error && standard.error < wide.error,
+        `arvore: o erro cai com o ângulo (${(wide.error * 100).toFixed(4)} % → ${(standard.error * 100).toFixed(4)} % → ${(narrow.error * 100).toFixed(4)} %)`,
+    );
+    check(
+        direct.error <= 1e-4,
+        `arvore: com abertura zero é a soma direta (${(direct.error * 100).toFixed(5)} %)`,
+    );
+    check(
+        standard.visited < N / 2 && wide.visited < standard.visited,
+        `arvore: no ângulo padrão cada partícula visita ${standard.visited.toFixed(0)} nós (a soma direta, ${N})`,
+    );
+    check(
+        results.every((r) => r.cut === 0),
+        'arvore: nenhuma descida passou do orçamento',
+    );
+    check(
+        Math.abs(standard.energy / energy - 1) <= 0.01,
+        `arvore: a energia elétrica a ${((standard.energy / energy - 1) * 100).toFixed(3)} % da de 64 bits`,
+    );
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    arvore: caseArvore,
     cadeia: caseCadeia,
     paredes: caseParedes,
     calor: caseCalor,

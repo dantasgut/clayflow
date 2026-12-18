@@ -111,6 +111,11 @@ fn pair_accumulate(i: u32) {
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn pair_bin_main(@builtin(global_invocation_id) gid3: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let i = pair_index(gid3, nwg);
+    // As medidas da soma por árvore do quadro recomeçam.
+    if (i == 0u) {
+        atomicStore(&pair_stats[PAIR_STAT_TREE_CUT], 0u);
+        atomicStore(&pair_stats[PAIR_STAT_TREE_VISITED], 0u);
+    }
     if (i >= pair.grid.w) { return; }
     pair_origin[i] = pair_particles[i].pos;
 }

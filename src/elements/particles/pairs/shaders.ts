@@ -9,7 +9,9 @@ import {
 } from '../../../scene/shaders/WgslResource';
 import { combinePairForces } from '../../extension/combinePairForces';
 import { poolLive } from '../../gpu/compute/shaders';
+import { lbvhResources, rayCommon, rayReduce } from '../../gpu/shaders/lbvh';
 import { constants, random } from '../../gpu/shaders/math';
+import { collisionTreeResources } from '../../physics/shaders/collision';
 import { nsTableCell } from '../../gpu/shaders/neighborSearch';
 import angleForceSource from '../../gpu/wgsl/kernels/angle_force.wgsl?raw';
 import bondForceSource from '../../gpu/wgsl/kernels/bond_force.wgsl?raw';
@@ -20,6 +22,9 @@ import pairForceFnReadySource from '../../gpu/wgsl/kernels/pair_force_fn_ready.w
 import pairForcePointTypesSource from '../../gpu/wgsl/kernels/pair_force_point_types.wgsl?raw';
 import pairForcesSource from '../../gpu/wgsl/kernels/pair_forces.wgsl?raw';
 import pairKickSource from '../../gpu/wgsl/kernels/pair_kick.wgsl?raw';
+import pairTreeBoxesSource from '../../gpu/wgsl/kernels/pair_tree_boxes.wgsl?raw';
+import pairTreeForceSource from '../../gpu/wgsl/kernels/pair_tree_force.wgsl?raw';
+import pairTreeMomentsSource from '../../gpu/wgsl/kernels/pair_tree_moments.wgsl?raw';
 import pairThermostatSource from '../../gpu/wgsl/kernels/pair_thermostat.wgsl?raw';
 import torsionForceSource from '../../gpu/wgsl/kernels/torsion_force.wgsl?raw';
 import { particleLifeSchema } from '../ParticleLife';
@@ -29,6 +34,7 @@ import {
     PAIR_EXCLUSION_LIMIT,
     PAIR_KIND,
     PAIR_SPECIES_LIMIT,
+    PAIR_STAT,
     PairAngleSchema,
     PairBondSchema,
     PairEntrySchema,
@@ -109,6 +115,14 @@ export const pairResources = Object.freeze({
     angleLive: pool('pair_angle_live', 'angles', 'read', u32s, 'live'),
     torsions: pool('pair_torsions', 'torsions', 'read', { schema: PairTorsionSchema, array: true }),
     torsionLive: pool('pair_torsion_live', 'torsions', 'read', u32s, 'live'),
+    /** Os momentos dos nós da árvore das partículas (T093): quatro `vec4f` por nó; o temporário e os contadores. */
+    moments: priv('pair_moments', 'read_write', { wgsl: 'vec4f', array: true }),
+    momentsRead: priv('pair_moments_read', 'read', { wgsl: 'vec4f', array: true }),
+    momentTmp: priv('pair_moment_tmp', 'read_write', { wgsl: 'atomic<u32>', array: true }),
+    momentCounters: priv('pair_moment_counters', 'read_write', {
+        wgsl: 'atomic<u32>',
+        array: true,
+    }),
     /** Os vivos e a vida das partículas (a ligação com partícula morta é desligada, T092). */
     live: pool('pair_live', 'bodies', 'read', u32s, 'live'),
     life: pool('pair_life', 'life', 'read_write', {
@@ -125,6 +139,12 @@ const kinds = [
     sharedConstant('PAIR_KIND_COULOMB', PAIR_KIND.coulomb, 'u32'),
     sharedConstant('PAIR_KIND_HEAT', PAIR_KIND.heat, 'u32'),
     sharedConstant('PAIR_KIND_CUSTOM', PAIR_KIND.custom, 'u32'),
+].map((c) => c.module);
+
+/** As medidas da soma por árvore em `pair_stats` (zeradas no começo do quadro, somadas na descida). */
+const treeStats = [
+    sharedConstant('PAIR_STAT_TREE_CUT', PAIR_STAT.treeCut, 'u32'),
+    sharedConstant('PAIR_STAT_TREE_VISITED', PAIR_STAT.treeVisited, 'u32'),
 ].map((c) => c.module);
 
 /** Os tipos do ponto `pair_force`: os dois lados do par e o resultado. */
@@ -224,6 +244,7 @@ export const pairStep = wgslModule({
         R.stats,
         R.exclusions,
         PAIR_EXCLUSION_LIMIT.module,
+        ...treeStats,
         pairBonded,
         pairForcePointTypes,
         pairBuiltin,
@@ -256,4 +277,60 @@ export const pairForcePoint = wgslPoint({
         globals: {},
         combine: (entries) => combinePairForces(entries, [pairForcePointTypes]),
     },
+});
+
+// ── A força elétrica de longo alcance pela árvore das partículas (spec 047, T093) ────────────────────────────────
+
+/** As caixas das partículas para o construtor da árvore de volumes do motor. */
+export const pairTreeBoxes = wgslModule({
+    name: 'pair_tree_boxes',
+    source: pairTreeBoxesSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        rayCommon,
+        rayReduce,
+        lbvhResources.build,
+        lbvhResources.aabbs,
+        R.particles,
+    ],
+    structs: [PairParticleSchema],
+});
+
+/** Os momentos (carga, dipolo, quadrupolo) de cada nó, de baixo para cima. */
+export const pairTreeMoments = wgslModule({
+    name: 'pair_tree_moments',
+    source: pairTreeMomentsSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        rayCommon,
+        lbvhResources.build,
+        lbvhResources.parentsRead,
+        collisionTreeResources.nodes,
+        R.particles,
+        R.moments,
+        R.momentTmp,
+        R.momentCounters,
+    ],
+    structs: [PairParticleSchema],
+});
+
+/** A soma da força elétrica pela descida da árvore, com o ângulo de abertura e o orçamento de nós. */
+export const pairTreeForce = wgslModule({
+    name: 'pair_tree_force',
+    source: pairTreeForceSource,
+    requires: [
+        WORKGROUP_SIZE.module,
+        rayCommon,
+        PAIR_EXCLUSION_LIMIT.module,
+        ...treeStats,
+        R.params,
+        R.particles,
+        R.exclusions,
+        R.stats,
+        R.momentsRead,
+        collisionTreeResources.nodes,
+        pairDrift,
+        pairBonded,
+    ],
+    structs: [PairParticleSchema],
 });
