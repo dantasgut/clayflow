@@ -341,15 +341,18 @@ export class ParticleCulling implements WorkPart {
             )
                 return undefined;
             if (n === 0) return args;
-            frame.compute('ParticleCulling.depthKeys', (pass) => {
+            // Num passe só (as chaves e as seis passadas da ordenação): cada fronteira de passe custa, e são dezenas.
+            const sort = s.sort;
+            frame.compute('ParticleCulling.sort', (pass) => {
                 this.ctx.work.pipelines.use(pass.bind, kernel);
                 pass.dispatch.invocations(n, WORKGROUP_SIZE.value);
-            });
-            s.sort.record(frame, {
-                keys,
-                values: list as StorageBufferSpec,
-                count: n,
-                bits: SORT_BITS,
+                sort.record(frame, {
+                    keys,
+                    values: list as StorageBufferSpec,
+                    count: n,
+                    bits: SORT_BITS,
+                    pass,
+                });
             });
         }
         return args;

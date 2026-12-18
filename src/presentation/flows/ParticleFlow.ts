@@ -72,6 +72,9 @@ import { FrameTargets } from '../app/FrameTargets';
 import { DRAW_CULL_HZB, DRAW_CULL_STATS } from './DrawCulling';
 import { ForwardWorkSchema } from './renderSchemas';
 import { ParticleCulling } from './ParticleCulling';
+import { particleWeightedComposite, particleWeightedResources } from './shaders';
+import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
+import type { WorkPart } from '../../scene/flows/FlowWork';
 
 /** Slots do desenho de corpos de partículas. */
 export interface ParticleSlots extends SlotMap {
@@ -108,6 +111,46 @@ class ParticleWork extends FlowWork {
     static readonly schema = new StructSchema('ParticleWork', {});
 }
 
+/** Os alvos da mistura ponderada (spec 047, T038): o acúmulo e a transmitância, e os resolvidos deles com MSAA. */
+const ACCUM = 'particle_weighted_accum';
+const REVEAL = 'particle_weighted_reveal';
+const ACCUM_RESOLVED = 'particle_weighted_accum_resolved';
+const REVEAL_RESOLVED = 'particle_weighted_reveal_resolved';
+const ACCUM_FORMAT: GPUTextureFormat = 'rgba16float';
+const REVEAL_FORMAT: GPUTextureFormat = 'r8unorm';
+
+/**
+ * Os alvos da mistura ponderada no trabalho do estágio, do tamanho do canvas e com as amostras da cena (o teste de
+ * profundidade é contra a dela): só existem enquanto há corpo transparente além do orçamento da ordenação.
+ */
+class WeightedTargets implements WorkPart {
+    /** As amostras dos alvos; 0: nenhum corpo os usa (nenhuma textura). */
+    samples: 0 | 1 | 4 = 0;
+
+    descriptors(): readonly GPUDescriptor[] {
+        if (this.samples === 0) return [];
+        const target = (
+            id: string,
+            format: GPUTextureFormat,
+            sampleCount: 1 | 4,
+        ): GPUDescriptor => ({
+            id,
+            role: 'texture',
+            textureShape: { format, sizeFromCanvas: true, sampleCount },
+        });
+        return [
+            target(ACCUM, ACCUM_FORMAT, this.samples),
+            target(REVEAL, REVEAL_FORMAT, this.samples),
+            ...(this.samples === 4
+                ? [
+                      target(ACCUM_RESOLVED, ACCUM_FORMAT, 1),
+                      target(REVEAL_RESOLVED, REVEAL_FORMAT, 1),
+                  ]
+                : []),
+        ];
+    }
+}
+
 const baseSlots = {
     camera: slot.singleton(Camera.schema),
     cameras: slot.pool(Camera.matricesSchema.name),
@@ -139,6 +182,16 @@ const ALPHA_BLEND: GPUBlendState = {
     alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
 };
 
+/** A mistura ponderada (spec 047, T038): o acúmulo soma; a transmitância multiplica por 1 − opacidade. */
+const SUM_BLEND: GPUBlendState = {
+    color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+    alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+};
+const REVEAL_BLEND: GPUBlendState = {
+    color: { srcFactor: 'zero', dstFactor: 'one-minus-src', operation: 'add' },
+    alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
+};
+
 /** Corpo desenhado: a região de parâmetros dele e os pipelines do pool do schema (cor e movimento). */
 interface DrawnBody {
     readonly entity: EntityId;
@@ -147,6 +200,8 @@ interface DrawnBody {
     readonly pipeline: string;
     /** Pipeline do passe de movimento (spec 034; sem MSAA), ou `undefined`. */
     readonly motion: string | undefined;
+    /** Pipeline da mistura ponderada (spec 047, T038: o transparente além do orçamento da ordenação), ou `undefined`. */
+    readonly weighted: string | undefined;
     /** O módulo do desenho do layout dos atributos do corpo (a cor e o raio de cada partícula; spec 047, T035). */
     readonly look: WgslModule;
     /** O desenho do material do corpo (o sprite, o cartão; spec 047, T037). */
@@ -174,7 +229,9 @@ interface DrawnBody {
  * recorte são dele, e o estágio não conhece os tipos. No cartão, a `MaterialFunction` da entidade entra no shader pelo
  * adaptador do forward (o fechamento do grafo em cada pixel), com o slot dos parâmetros dela na região do corpo.
  * O material transparente (`ParticleDraw.transparent`, T038) é desenhado depois dos opacos, misturado pela opacidade,
- * sem escrever profundidade nem movimento, com a lista do corpo ordenada de trás para a frente pelo descarte.
+ * sem escrever profundidade nem movimento, com a lista do corpo ordenada de trás para a frente pelo descarte. A
+ * ordenação tem orçamento por quadro (`FrameTargets.particleSortBudget`): os corpos transparentes que não cabem nele
+ * são misturados pela média ponderada independente de ordem, em dois alvos do trabalho, e compostos sobre a cena.
  *
  * Desenha depois do forward, na cor e na profundidade da cena (`loadOp: 'load'`), com teste e escrita de profundidade:
  * partículas e geometrias se ocultam. Os parâmetros são escritos quando um corpo entra ou sai; os pools são religados
@@ -228,6 +285,13 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
      */
     private cullDirty = true;
     private seenCulling: number | undefined;
+    private seenBudget: number | undefined;
+    /** Os corpos transparentes além do orçamento da ordenação deste quadro: misturados pela média ponderada. */
+    private readonly beyond = new Set<EntityId>();
+    /** Os alvos da mistura ponderada, o pipeline da composição e as vistas ligadas a ele. */
+    private readonly weightedTargets = new WeightedTargets();
+    private composite: string | undefined;
+    private compositeViews: readonly (object | undefined)[] = [];
     private readonly offs: readonly (() => void)[];
     /** Ordem de desenho (a região de cada corpo é o índice dele aqui). */
     private order: DrawnBody[] = [];
@@ -246,6 +310,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         });
         this.draws.reserve(1);
         this.culling = new ParticleCulling(this.work);
+        work.use(this.weightedTargets);
         const mark = (): void => {
             this.cullDirty = true;
         };
@@ -306,7 +371,13 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 pipelineRejected: 'ignore',
                 pipelinesCompiled: 'ignore',
                 bindGroupReplaced: 'ignore',
-                canvasReconfigured: 'ignore',
+                // As texturas do tamanho do canvas foram recriadas: as vistas da composição são ligadas de novo.
+                canvasReconfigured: {
+                    to: 'idle',
+                    run: () => {
+                        this.cullDirty = true;
+                    },
+                },
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
@@ -314,6 +385,8 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                         // Nada por quadro: o descarte só com um evento, ou ligado ou desligado nos alvos.
                         const targets = c.bound.slots.targets?.resource as FrameTargets | undefined;
                         if (targets?.data.culling !== this.seenCulling) this.cullDirty = true;
+                        if (targets?.data.particleSortBudget !== this.seenBudget)
+                            this.cullDirty = true;
                         this.syncCulling(c);
                     },
                 },
@@ -347,8 +420,11 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             },
         };
         frame.render(renderTarget, 'ParticleFlow', (pass) => {
-            this.recordBodies(pass, bound, args, (drawn) => drawn.pipeline);
+            this.recordBodies(pass, bound, args, (drawn) =>
+                this.beyond.has(drawn.entity) ? undefined : drawn.pipeline,
+            );
         });
+        this.dispatchWeighted(frame, bound, args);
         // Passe de movimento (spec 034): com o temporal, os mesmos quadrados com a profundidade de agora (teste igual)
         // escrevem o deslocamento de cada sprite sobre o do forward.
         const motion = bound.slots.motion;
@@ -368,6 +444,71 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 this.recordBodies(pass, bound, args, (drawn) => drawn.motion);
             },
         );
+    }
+
+    /**
+     * A mistura ponderada dos corpos transparentes além do orçamento da ordenação (spec 047, T038): eles são desenhados
+     * nos alvos de acúmulo e de transmitância, contra a profundidade da cena, e a composição mistura o resultado sobre a
+     * cor dela.
+     */
+    private dispatchWeighted(
+        frame: Frame,
+        bound: BoundFlow<ParticleSlots>,
+        args: ReadonlyMap<EntityId, IndirectBufferSpec>,
+    ): void {
+        if (this.beyond.size === 0 || this.composite === undefined) return;
+        const composite = bound.pipelines.get(this.composite);
+        if (composite?.role !== 'render' || !composite.ready) return;
+        const target = bound.slots.target;
+        const accum = this.resources.textureViewOf(this.work.work, ACCUM);
+        const reveal = this.resources.textureViewOf(this.work.work, REVEAL);
+        if (accum === undefined || reveal === undefined || target.depth === undefined) return;
+        const resolved = this.weightedTargets.samples === 4;
+        const accumResolved = resolved
+            ? this.resources.textureViewOf(this.work.work, ACCUM_RESOLVED)
+            : undefined;
+        const revealResolved = resolved
+            ? this.resources.textureViewOf(this.work.work, REVEAL_RESOLVED)
+            : undefined;
+        if (resolved && (accumResolved === undefined || revealResolved === undefined)) return;
+        frame.render(
+            {
+                colorAttachments: [
+                    {
+                        view: accum,
+                        ...(accumResolved === undefined ? {} : { resolveTarget: accumResolved }),
+                        loadOp: 'clear',
+                        clearValue: [0, 0, 0, 0],
+                        storeOp: 'store',
+                    },
+                    {
+                        view: reveal,
+                        ...(revealResolved === undefined ? {} : { resolveTarget: revealResolved }),
+                        loadOp: 'clear',
+                        clearValue: [1, 1, 1, 1],
+                        storeOp: 'store',
+                    },
+                ],
+                depthStencilAttachment: {
+                    view: target.depth,
+                    depthLoadOp: 'load',
+                    depthStoreOp: 'store',
+                },
+            },
+            'ParticleFlow.weighted',
+            (pass) => {
+                this.recordBodies(pass, bound, args, (drawn) =>
+                    this.beyond.has(drawn.entity) ? drawn.weighted : undefined,
+                );
+            },
+        );
+        const color = this.colorAttachment(frame, target, { loadOp: 'load' });
+        if (color === undefined) return;
+        frame.render({ colorAttachments: [color] }, 'ParticleFlow.weightedComposite', (pass) => {
+            pass.bind.setPipeline(composite.spec);
+            composite.bindTo(pass.bind);
+            pass.draw.vertices(3);
+        });
     }
 
     /**
@@ -421,7 +562,9 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             if (drawn !== undefined && !this.pending.has(id)) {
                 ctx.release(drawn.pipeline);
                 if (drawn.motion !== undefined) ctx.release(drawn.motion);
+                if (drawn.weighted !== undefined) ctx.release(drawn.weighted);
             }
+            this.beyond.delete(id);
             this.bodies.delete(id);
             this.boundSources.delete(id);
             this.pending.delete(id);
@@ -502,7 +645,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         look: WgslModule,
         draw: ParticleDraw,
         fn: MaterialFunction | undefined,
-    ): { pipeline: string; motion: string | undefined } {
+    ): { pipeline: string; motion: string | undefined; weighted: string | undefined } {
         const id = `${draw.name}:${poolKey}:${entity}${fn === undefined ? '' : `|material:${fn.module.name}`}`;
         const base = draw.shader(look);
         const samples = ctx.bound.slots.target.sampleCount;
@@ -545,8 +688,20 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 colorTargets: [{ format: 'rgba16float' }],
                 depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' },
             });
+        // O transparente além do orçamento da ordenação: a mistura ponderada, nos dois alvos dela.
+        const weightedId = draw.transparent ? `${id}:weighted` : undefined;
+        if (weightedId !== undefined)
+            descriptors.push({
+                ...descriptor,
+                id: weightedId,
+                entryPoints: ['vs_main', 'fs_weighted'],
+                colorTargets: [
+                    { format: ACCUM_FORMAT, blend: SUM_BLEND },
+                    { format: REVEAL_FORMAT, blend: REVEAL_BLEND },
+                ],
+            });
         this.pending.set(entity, descriptors);
-        return { pipeline: id, motion: motionId };
+        return { pipeline: id, motion: motionId, weighted: weightedId };
     }
 
     /**
@@ -559,6 +714,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         const targets = ctx.bound.slots.targets?.resource as FrameTargets | undefined;
         this.seenCulling = targets?.data.culling;
         const enabled = targets?.data.culling !== 0;
+        this.syncWeighted(ctx, targets);
         const inputs = [];
         for (const drawn of this.order) {
             const pool = this.resources.poolBufferSpec(drawn.poolKey);
@@ -581,7 +737,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 enabled,
                 look: drawn.look,
                 bounds: drawn.draw.bounds,
-                sorted: drawn.draw.transparent,
+                sorted: drawn.draw.transparent && !this.beyond.has(drawn.entity),
             });
         }
         // O que mudou ou ainda falta (uma lista realocada pela C2 depois desta chamada) é conferido no quadro seguinte.
@@ -596,7 +752,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             const key = `${this.idOf(input.pool)}:${this.idOf(list)}`;
             if (this.boundSources.get(input.entity) === key) continue;
             const sources = new Map<BindingKey, BindingSource>();
-            for (const id of [drawn.pipeline, drawn.motion]) {
+            for (const id of [drawn.pipeline, drawn.motion, drawn.weighted]) {
                 if (id === undefined) continue;
                 sources.set({ pipeline: id, resource: particlePoolResource }, input.pool);
                 sources.set({ pipeline: id, resource: particleListResource }, list);
@@ -609,6 +765,67 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 this.pending.delete(input.entity);
             }
         }
+    }
+
+    /**
+     * O orçamento da ordenação (spec 047, T038): os corpos transparentes entram nela na ordem do desenho enquanto as
+     * partículas deles cabem no orçamento do quadro (`FrameTargets.particleSortBudget`, pela capacidade do corpo: a
+     * conta é da CPU, sem leitura de volta); os que passam vão à mistura ponderada, com os alvos dela no trabalho (com
+     * as amostras da cena) e o pipeline da composição ligado a eles.
+     */
+    private syncWeighted(ctx: Ctx, targets: FrameTargets | undefined): void {
+        this.seenBudget = targets?.data.particleSortBudget;
+        let left = this.seenBudget ?? Infinity;
+        this.beyond.clear();
+        for (const drawn of this.order) {
+            if (!drawn.draw.transparent) continue;
+            if (drawn.body.count <= left) left -= drawn.body.count;
+            else this.beyond.add(drawn.entity);
+        }
+        const target = ctx.bound.slots.target;
+        const samples = this.beyond.size === 0 ? 0 : target.sampleCount;
+        if (samples !== this.weightedTargets.samples) {
+            this.weightedTargets.samples = samples as 0 | 1 | 4;
+            this.work.work.refresh();
+            this.compositeViews = [];
+        }
+        const format = target.format ?? this.core.canvasFormat;
+        const id = samples === 0 ? undefined : `particle_weighted_composite:${format}:${samples}`;
+        if (id !== this.composite) {
+            if (this.composite !== undefined) ctx.release(this.composite);
+            this.composite = id;
+            this.compositeViews = [];
+        }
+        if (id === undefined) return;
+        // A composição lê os alvos de uma amostra (os resolvidos, com MSAA).
+        const views = [
+            this.resources.textureViewOf(this.work.work, samples === 4 ? ACCUM_RESOLVED : ACCUM),
+            this.resources.textureViewOf(this.work.work, samples === 4 ? REVEAL_RESOLVED : REVEAL),
+        ];
+        const [accum, reveal] = views;
+        if (accum === undefined || reveal === undefined) {
+            // A C2 aloca as texturas depois do pedido: de novo no quadro seguinte.
+            this.cullDirty = true;
+            return;
+        }
+        if (views.every((v, k) => v === this.compositeViews[k])) return;
+        this.compositeViews = views;
+        ctx.bind(
+            new Map<BindingKey, BindingSource>([
+                [particleWeightedResources.accum, accum],
+                [particleWeightedResources.reveal, reveal],
+            ]),
+        );
+        ctx.prepare({
+            id,
+            role: 'render',
+            shader: particleWeightedComposite,
+            entryPoints: ['vs_fullscreen', 'particle_weighted_fs'],
+            topology: 'triangle-list',
+            cullMode: 'none',
+            colorTargets: [{ format, blend: ALPHA_BLEND }],
+            multisample: { count: samples as 1 | 4 },
+        });
     }
 
     /** O pool da vida do corpo e o primeiro slot dele lá (spec 047, T012); sem ela, o pool do corpo e `NONE`. */

@@ -238,16 +238,60 @@ describe('ParticleFlow (spec 008)', () => {
         expect(text(blended)).toContain('one-minus-src-alpha');
         expect(text(blended)).toContain('"depthWriteEnabled":false');
         expect(text(opaque)).toContain('"depthWriteEnabled":true');
-        // As chaves de profundidade e a ordenação da lista são gravadas no quadro, antes do desenho.
-        const labels = s.computes();
-        const keys = labels.indexOf('ParticleCulling.depthKeys');
-        expect(keys).toBeGreaterThanOrEqual(0);
-        expect(labels.filter((l) => l === 'RadixSort.scatter')).toHaveLength(6);
-        expect(labels.indexOf('RadixSort.scatter')).toBeGreaterThan(keys);
+        // As chaves de profundidade e a ordenação da lista são gravadas no quadro, num passe de compute só.
+        expect(s.computes().filter((l) => l === 'ParticleCulling.sort')).toHaveLength(1);
+        // Dentro do orçamento da ordenação, a mistura ponderada não é gravada.
+        expect(passes.some((p) => p.label === 'ParticleFlow.weighted')).toBe(false);
         // O passe de movimento, se há, não desenha o transparente.
         const motion = passes
             .filter((p) => p.label === 'ParticleFlow.motion')
             .flatMap((p) => p.vertexDraws);
         expect(motion.length).toBeLessThanOrEqual(1);
+    });
+
+    it('o transparente além do orçamento da ordenação: a mistura ponderada em dois alvos e a composição sobre a cena (spec 047, T038)', async () => {
+        const s = await renderScene();
+        const { frameTargets } = registerStages(s.scene, { forward: 'scene', particles: true });
+        s.scene.world.insert(new Camera().add(new Transform()));
+        // O primeiro corpo cabe no orçamento (64 partículas); o segundo não.
+        frameTargets!.data.particleSortBudget = 64;
+        s.scene.world.insert(
+            new ParticleSystem({ capacity: 64 }).add(new ParticleTransparentMaterial()),
+        );
+        s.scene.world.insert(
+            new ParticleSystem({ capacity: 64 }).add(new ParticleTransparentMaterial()),
+        );
+        for (let k = 0; k < 8; k++) {
+            s.step();
+            for (let i = 0; i < 30; i++) await Promise.resolve();
+        }
+        const passes = s.step();
+        const of = (label: string) => passes.filter((p) => p.label === label);
+        // O que cabe é ordenado e desenhado com os opacos; o outro vai aos alvos da mistura ponderada.
+        expect(of('ParticleFlow').flatMap((p) => p.vertexDraws)).toHaveLength(1);
+        expect(s.computes().filter((l) => l === 'ParticleCulling.sort')).toHaveLength(1);
+        const weighted = of('ParticleFlow.weighted');
+        expect(weighted).toHaveLength(1);
+        expect(weighted[0]!.vertexDraws).toHaveLength(1);
+        const pipeline = JSON.stringify(weighted[0]!.vertexDraws[0]!.pipeline);
+        expect(pipeline).toContain('fs_weighted');
+        expect(pipeline).toContain('r8unorm');
+        expect(weighted[0]!.target.colorAttachments).toHaveLength(2);
+        // A composição: um triângulo de tela cheia sobre a cor da cena, depois do acúmulo.
+        const labels = passes.map((p) => p.label);
+        expect(labels.indexOf('ParticleFlow.weightedComposite')).toBeGreaterThan(
+            labels.indexOf('ParticleFlow.weighted'),
+        );
+        // O orçamento volta a caber os dois: a mistura ponderada sai do quadro.
+        frameTargets!.data.particleSortBudget = 1024;
+        for (let k = 0; k < 8; k++) {
+            s.step();
+            for (let i = 0; i < 30; i++) await Promise.resolve();
+        }
+        const after = s.step();
+        expect(after.some((p) => p.label === 'ParticleFlow.weighted')).toBe(false);
+        expect(
+            after.filter((p) => p.label === 'ParticleFlow').flatMap((p) => p.vertexDraws),
+        ).toHaveLength(2);
     });
 });

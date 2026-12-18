@@ -60,6 +60,9 @@
 //     sobreposição, o da frente na vista domina (de frente o vermelho passa do azul; de trás, o azul do vermelho), e
 //     o fundo aparece através dos dois (nenhum canal saturado). A ordem do nascimento é a mesma nas duas vistas: é a
 //     ordenação pela distância que troca quem é desenhado por último.
+//   - ponderada (T038, T039): os mesmos dois cartões com o orçamento da ordenação em zero — os dois pela mistura
+//     ponderada independente de ordem: a sobreposição tem a mesma cor de frente e de trás (± 3 %), os dois cartões
+//     aparecem nela, e a diferença contra a ordenada fica dentro do limiar publicado (`PONDERADA_GAP`).
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -112,7 +115,7 @@ function check(ok: boolean, msg: string): void {
     if (!ok) failures.push(msg);
 }
 
-async function createApp(gravity = 0, size = 64): Promise<Application> {
+async function createApp(gravity = 0, size = 64, msaa = false): Promise<Application> {
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
@@ -122,6 +125,7 @@ async function createApp(gravity = 0, size = 64): Promise<Application> {
         scene: createScene(),
         autoResize: false,
         captureErrors: true,
+        ...(msaa ? { antialias: 'msaa' as const } : {}),
     });
     app.events.on('engineError', (e) => failures.push(`engineError: ${e.stage}: ${e.message}`));
     app.events.on('extensionRejected', (e) => failures.push(`extensionRejected: ${e.message}`));
@@ -221,6 +225,9 @@ fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) ->
     return SurfaceParams(vec4f(m.albedo.rgb, on), m.roughness, 0.0, vec3f(0.0));
 }`;
 
+/** A maior diferença de cor aceita entre a mistura ponderada e a ordenada no caso `ponderada` (fração de 255). */
+const PONDERADA_GAP = 0.1;
+
 /** Os dois cartões do caso `transparencia`: o vermelho (o primeiro a nascer) à esquerda e 0,4 m à frente do azul. */
 const EMIT_OVERLAP = `
 fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle {
@@ -232,6 +239,70 @@ fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle 
     p.color = select(vec4f(0.0, 0.0, 1.0, 1.0), vec4f(1.0, 0.0, 0.0, 1.0), first);
     return p;
 }`;
+
+/**
+ * A cor média de um quadrado de 5 × 5 px no centro da imagem dos dois cartões transparentes sobrepostos, vistos de `side`
+ * (+z ou −z); `budget`: o orçamento da ordenação (0: os dois pela mistura ponderada); `msaa`: a cena com 4 amostras por
+ * pixel no lugar do antisserrilhado temporal.
+ */
+async function overlapOf(
+    side: 1 | -1,
+    budget?: number,
+    msaa = false,
+): Promise<[number, number, number]> {
+    const SIZE = 128;
+    const distance = 3;
+    const app = await createApp(0, SIZE, msaa);
+    if (budget !== undefined) app.defaults.targets.data.particleSortBudget = budget;
+    app.world.insert(
+        new Camera({
+            fov: Math.PI / 4,
+            aspect: 1,
+            aspectMode: 'fixed',
+            near: 0.05,
+            far: 20,
+        }).add(
+            new Transform({
+                position: [0, 0, side * distance, 1],
+                rotation: Transform.lookRotation([0, 0, side * distance], [0, 0, 0]),
+            }),
+        ),
+    );
+    // Uma luz de cada lado: o cartão está sempre de frente para a câmera.
+    for (const z of [-1, 1])
+        app.world.insert(
+            new DirectionalLight({
+                direction: [0, 0, z, 0],
+                color: [1, 1, 1, 1],
+                intensity: 1,
+            }),
+        );
+    const pair = new ParticleSystem({ capacity: 2, whenFull: 'wait', collision: false });
+    app.world.insert(
+        pair
+            .add(new ParticleTransparentMaterial({ color: [1, 1, 1, 0.5], radius: 0.4 }))
+            .add(new Transform()),
+    );
+    app.world.insert(
+        new ParticleSource({ target: pair, rate: 1 / DT, lifetime: 1000 })
+            .add(new Transform())
+            .add(new EmitFunction({ code: EMIT_OVERLAP })),
+    );
+    await app.whenReady({ timeoutMs: 120_000 });
+    for (let k = 0; k < 40; k++) {
+        app.step(DT);
+        await new Promise((r) => setTimeout(r, 4));
+    }
+    // O quadro é lido no mesmo turno em que foi apresentado.
+    app.step(DT);
+    const image = capture(app.canvas as HTMLCanvasElement);
+    const sum = [0, 0, 0];
+    for (let y = SIZE / 2 - 2; y <= SIZE / 2 + 2; y++)
+        for (let x = SIZE / 2 - 2; x <= SIZE / 2 + 2; x++)
+            for (let c = 0; c < 3; c++) sum[c]! += image.data[(y * SIZE + x) * 4 + c]!;
+    app.dispose();
+    return [sum[0]! / 25, sum[1]! / 25, sum[2]! / 25];
+}
 
 /** A caixa dos pixels de `image` que passam em `is`, nas colunas `[x0, x1)`, e quantos são. */
 function boxOf(
@@ -1376,62 +1447,8 @@ const cases: Record<string, () => Promise<void>> = {
         app.dispose();
     },
     async transparencia() {
-        const SIZE = 128;
-        const distance = 3;
-        /** A cor média de um quadrado de 5 × 5 px no centro da imagem (a sobreposição dos dois cartões). */
-        const overlap = async (side: 1 | -1): Promise<[number, number, number]> => {
-            const app = await createApp(0, SIZE);
-            app.world.insert(
-                new Camera({
-                    fov: Math.PI / 4,
-                    aspect: 1,
-                    aspectMode: 'fixed',
-                    near: 0.05,
-                    far: 20,
-                }).add(
-                    new Transform({
-                        position: [0, 0, side * distance, 1],
-                        rotation: Transform.lookRotation([0, 0, side * distance], [0, 0, 0]),
-                    }),
-                ),
-            );
-            // Uma luz de cada lado: o cartão está sempre de frente para a câmera.
-            for (const z of [-1, 1])
-                app.world.insert(
-                    new DirectionalLight({
-                        direction: [0, 0, z, 0],
-                        color: [1, 1, 1, 1],
-                        intensity: 1,
-                    }),
-                );
-            const pair = new ParticleSystem({ capacity: 2, whenFull: 'wait', collision: false });
-            app.world.insert(
-                pair
-                    .add(new ParticleTransparentMaterial({ color: [1, 1, 1, 0.5], radius: 0.4 }))
-                    .add(new Transform()),
-            );
-            app.world.insert(
-                new ParticleSource({ target: pair, rate: 1 / DT, lifetime: 1000 })
-                    .add(new Transform())
-                    .add(new EmitFunction({ code: EMIT_OVERLAP })),
-            );
-            await app.whenReady({ timeoutMs: 120_000 });
-            for (let k = 0; k < 40; k++) {
-                app.step(DT);
-                await new Promise((r) => setTimeout(r, 4));
-            }
-            // O quadro é lido no mesmo turno em que foi apresentado.
-            app.step(DT);
-            const image = capture(app.canvas as HTMLCanvasElement);
-            const sum = [0, 0, 0];
-            for (let y = SIZE / 2 - 2; y <= SIZE / 2 + 2; y++)
-                for (let x = SIZE / 2 - 2; x <= SIZE / 2 + 2; x++)
-                    for (let c = 0; c < 3; c++) sum[c]! += image.data[(y * SIZE + x) * 4 + c]!;
-            app.dispose();
-            return [sum[0]! / 25, sum[1]! / 25, sum[2]! / 25];
-        };
-        const front = await overlap(1);
-        const back = await overlap(-1);
+        const front = await overlapOf(1);
+        const back = await overlapOf(-1);
         const text = (c: readonly number[]): string => c.map((v) => v.toFixed(0)).join(', ');
         log(
             `transparencia: a sobreposição vista de frente (${text(front)}) e de trás (${text(back)}) — vermelho/azul ${(front[0] / front[2]).toFixed(2)} e ${(back[0] / back[2]).toFixed(2)}`,
@@ -1450,6 +1467,40 @@ const cases: Record<string, () => Promise<void>> = {
         check(
             front[2] > 20 && back[0] > 20 && Math.max(...front, ...back) < 250,
             `transparencia: um dos cartões não aparece na sobreposição ou a cor saturou`,
+        );
+    },
+    async ponderada() {
+        // Os mesmos dois cartões com o orçamento da ordenação em zero: os dois pela mistura ponderada.
+        const front = await overlapOf(1, 0);
+        const back = await overlapOf(-1, 0);
+        const sorted = await overlapOf(1);
+        // Com 4 amostras por pixel (os alvos da mistura com as amostras da cena e os resolvidos deles).
+        const multisampled = await overlapOf(1, 0, true);
+        const sortedMultisampled = await overlapOf(1, undefined, true);
+        const text = (c: readonly number[]): string => c.map((v) => v.toFixed(0)).join(', ');
+        const gap = (a: readonly number[], b: readonly number[]): number =>
+            Math.max(...a.map((v, k) => Math.abs(v - b[k]!))) / 255;
+        const views = gap(front, back);
+        const order = gap(front, sorted);
+        log(
+            `ponderada: a sobreposição vista de frente (${text(front)}) e de trás (${text(back)}) — diferença entre as vistas ${(views * 100).toFixed(1)} %; contra a ordenada de frente (${text(sorted)}): ${(order * 100).toFixed(1)} %`,
+        );
+        // Os dois cartões aparecem, e a mistura não depende de quem está na frente (a 0,4 m um do outro, a 3 m da
+        // câmera, os pesos são iguais): as duas vistas dão a mesma cor.
+        check(
+            front[0] > 20 && front[2] > 20,
+            'ponderada: um dos cartões não aparece na sobreposição',
+        );
+        check(views < 0.03, `ponderada: as vistas diferem em ${(views * 100).toFixed(1)} %`);
+        // Contra a ordenada (o limiar publicado da T039): a ponderada troca a ordem pela média.
+        check(order < PONDERADA_GAP, `ponderada: ${(order * 100).toFixed(1)} % da ordenada`);
+        const samples = gap(multisampled, sortedMultisampled);
+        log(
+            `ponderada com 4 amostras: (${text(multisampled)}) contra a ordenada (${text(sortedMultisampled)}): ${(samples * 100).toFixed(1)} %`,
+        );
+        check(
+            multisampled[0] > 20 && multisampled[2] > 20 && samples < PONDERADA_GAP,
+            `ponderada com 4 amostras: ${(samples * 100).toFixed(1)} % da ordenada`,
         );
     },
 };

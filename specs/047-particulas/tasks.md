@@ -214,13 +214,21 @@ luz e a sombra da cena.
       tamanho para o recorte), e o estágio deixou de conhecer o tipo do material; a `MaterialFunction` da entidade entra
       no cartão pelo adaptador do forward (a textura é o nó de imagem do grafo). Caso `cartao` do `particleEffects`:
       deitado 83 × 42 px, girado 42 × 84 px, xadrez do grafo 42 × 42 px com as casas recortadas
-- [ ] T038 [US2] A transparência: `src/elements/material/ParticleTransparentMaterial.ts`; mistura de trás para a frente
+- [x] T038 [US2] A transparência: `src/elements/material/ParticleTransparentMaterial.ts`; mistura de trás para a frente
       com a lista já recortada ordenada por `src/elements/gpu/compute/RadixSort.ts`, com orçamento de partículas
       ordenadas por quadro; acima do orçamento, mistura ponderada independente de ordem
-- [ ] T039 [GPU] Medida (R7): a mistura ponderada contra a ordenada, na mesma cena e câmera do `particleEffects`.
+      Feito: o material transparente é o cartão misturado pela opacidade, depois dos opacos, sem profundidade nem
+      movimento; as chaves pela distância e a ordenação da lista recortada num passe de compute só; o orçamento em
+      `FrameTargets.particleSortBudget` (os corpos entram na ordem da cena enquanto cabem, pela capacidade); os que
+      passam vão a dois alvos do trabalho do estágio (acúmulo e transmitância, com as amostras da cena) e à
+      composição sobre a cor. Casos `transparencia` e `ponderada` do `particleEffects`
+- [x] T039 [GPU] Medida (R7): a mistura ponderada contra a ordenada, na mesma cena e câmera do `particleEffects`.
       Critério: a ponderada só serve de caminho acima do orçamento se a diferença de imagem ficar dentro do limiar
       publicado no smoke; senão o orçamento da ordenação sobe até caber no quadro e o excesso é avisado. Registrar o
       tempo da ordenação por 100 mil e por 1 milhão de partículas
+      Feito (`baseline.md`, T039): a diferença é 4,9 % (limiar 10 %): a ponderada fica como caminho acima do
+      orçamento; a ordenação custa 0,96 ms com 100 mil e 2,22 ms com 1 milhão (13 % do quadro), e o orçamento padrão
+      é 1 048 576
 - [ ] T040 [P] [US2] A malha instanciada: `src/elements/material/ParticleMeshMaterial.ts`; a lista recortada do
       `ParticleFlow` como lista de instâncias do desenho por lotes (`src/presentation/flows/DrawCulling.ts`,
       `src/elements/render/Renderer.ts`)

@@ -3,10 +3,17 @@
 // `specs/047-particulas/baseline.md`. Uma cena por estágio, pelo caminho de autoria:
 //   - emissor: 100 000 partículas vivas do `ComputeParticleEmitter` (taxa × vida), num cone, com a gravidade;
 //   - secundarias: a represa de PBF de 27 000 partículas com as secundárias (`DiffuseParticles`);
-//   - sph, pbf: a represa de 64 000 partículas (5 cm) num domínio largo (a água longe dos lados máximos).
+//   - sph, pbf: a represa de 64 000 partículas (5 cm) num domínio largo (a água longe dos lados máximos);
+//   - ordenacao (T039): um sistema de material transparente com 100 mil e com 1 milhão de partículas vivas, todas na
+//     ordenação de trás para a frente — o tempo das chaves e da ordenação (o passe `ParticleCulling.sort`) como fração
+//     do quadro nos dois tamanhos, a reta por eles (um custo fixo mais um por partícula), 1 milhão dentro de 10 × o de
+//     100 mil, e o orçamento padrão da cena, pela reta, dentro de um quarto do quadro de 60 Hz.
 // Para rodar: `npm run smoke -- particleCost [--query "case=pbf"]`. Resultado: `PARTICLECOST SMOKE PASSED` ou `FAIL: …`.
 import {
     Application,
+    Camera,
+    ParticleTransparentMaterial,
+    SphereEmitterShape,
     ComputeParticleEmitter,
     ConeEmitterShape,
     ParticleSource,
@@ -44,6 +51,9 @@ function dam(n: number, s: number): number[] {
 async function stageMs(
     build: (app: Application) => void,
     flows: readonly string[],
+    /** Passes somados em `passes` no resultado (pelo rótulo). */
+    passes?: RegExp,
+    gravity = 9.81,
 ): Promise<Record<string, number>> {
     const canvas = document.createElement('canvas');
     canvas.width = 64;
@@ -58,12 +68,18 @@ async function stageMs(
         profilingCapacity: 2000,
     });
     app.events.on('engineError', (e) => failures.push(`engineError: ${e.stage}: ${e.message}`));
-    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    app.world.insert(new GravityField({ acceleration: [0, -gravity, 0, 0] }));
     build(app);
     await app.whenReady({ timeoutMs: 180_000 });
     const per: Record<string, number[]> = Object.fromEntries(flows.map((f) => [f, []]));
+    const summed: number[] = [];
     const off = app.events.on('gpuFrameTimed', (e) => {
         for (const f of flows) per[f]!.push(e.flowsMs[f] ?? 0);
+        if (passes !== undefined) {
+            let sum = 0;
+            for (const [label, ms] of Object.entries(e.passesMs)) if (passes.test(label)) sum += ms;
+            summed.push(sum);
+        }
     });
     for (let i = 0; i < 150; i++) {
         app.step(1 / 60);
@@ -77,6 +93,10 @@ async function stageMs(
         const steady = per[f]!.slice(30, 120).sort((a, b) => a - b);
         if (steady.length < 60) failures.push(`${f}: ${steady.length} quadros medidos`);
         out[f] = steady[steady.length >> 1] ?? NaN;
+    }
+    if (passes !== undefined) {
+        const steady = summed.slice(30, 120).sort((a, b) => a - b);
+        out.passes = steady[steady.length >> 1] ?? NaN;
     }
     return out;
 }
@@ -175,6 +195,87 @@ const cases: Record<string, () => Promise<void>> = {
             ['PBFFlow'],
         );
         log(`pbf: PBFFlow ${pct(r.PBFFlow!)} com 64 000 partículas`);
+    },
+    /**
+     * T039: a ordenação de trás para a frente das partículas transparentes (as chaves pela distância e o `RadixSort` da
+     * lista recortada), com 100 mil e com 1 milhão de partículas vivas, todas dentro do orçamento.
+     */
+    async ordenacao() {
+        const sorts: number[] = [];
+        // O orçamento padrão da cena (lido antes de ser trocado pelo do caso).
+        let budget = 0;
+        for (const count of [100_000, 1_000_000]) {
+            const r = await stageMs(
+                (app) => {
+                    budget = app.defaults.targets.data.particleSortBudget;
+                    app.defaults.targets.data.particleSortBudget = count;
+                    app.world.insert(
+                        new Camera({
+                            fov: Math.PI / 4,
+                            aspect: 1,
+                            aspectMode: 'fixed',
+                            near: 0.05,
+                            far: 50,
+                        }).add(
+                            new Transform({
+                                position: [0, 0, 6, 1],
+                                rotation: Transform.lookRotation([0, 0, 6], [0, 0, 0]),
+                            }),
+                        ),
+                    );
+                    const s = new ParticleSystem({
+                        capacity: count,
+                        whenFull: 'wait',
+                        collision: false,
+                    });
+                    app.world.insert(
+                        s
+                            .add(
+                                new ParticleTransparentMaterial({
+                                    color: [1, 1, 1, 0.2],
+                                    radius: 0.005,
+                                }),
+                            )
+                            .add(new Transform()),
+                    );
+                    // O sistema enche em meio segundo (antes dos quadros medidos) e fica cheio.
+                    app.world.insert(
+                        new ParticleSource({
+                            target: s,
+                            rate: count * 2,
+                            lifetime: 1000,
+                            shape: new SphereEmitterShape(1.5, [0, 1, 0], 0),
+                        }).add(new Transform()),
+                    );
+                },
+                ['ParticleFlow'],
+                /ParticleCulling\.sort/,
+                // Sem gravidade: as partículas ficam onde nascem.
+                0,
+            );
+            const sort = r.passes!;
+            sorts.push(sort);
+            log(
+                `ordenacao: ${count} partículas — chaves e ordenação ${pct(sort)}, ${((sort / count) * 1e6).toFixed(2)} ns por partícula; o estágio inteiro ${pct(r.ParticleFlow!)}`,
+            );
+            if (!(sort > 0)) failures.push(`ordenacao: ${count} partículas sem tempo medido`);
+        }
+        // A reta pelos dois pontos: um custo fixo (as passadas, mesmo com pouca coisa) mais um por partícula.
+        const [small, large] = sorts as [number, number];
+        const each = (large - small) / 900_000;
+        const fixed = small - each * 100_000;
+        const budgetMs = fixed + each * budget;
+        log(
+            `ordenacao: custo fixo ${fixed.toFixed(3)} ms mais ${(each * 1e6).toFixed(2)} ns por partícula; 1 milhão custa ${(large / small).toFixed(2)} × o de 100 mil; o orçamento padrão (${budget}) custa ${pct(budgetMs)}`,
+        );
+        // Dez vezes mais partículas não custam mais que dez vezes (a ordenação é linear, com custo fixo).
+        if (!(large <= 10 * small))
+            failures.push(`ordenacao: 1 milhão custa ${(large / small).toFixed(2)} × o de 100 mil`);
+        // O orçamento padrão cabe no quadro: a ordenação dele dentro de um quarto do quadro de 60 Hz.
+        if (!(budgetMs <= 0.25 * FRAME_MS))
+            failures.push(
+                `ordenacao: o orçamento padrão custa ${pct(budgetMs)} (> 25 % do quadro)`,
+            );
     },
 };
 

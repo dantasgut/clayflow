@@ -25,6 +25,7 @@ import drawCullSource from './draw_cull.wgsl?raw';
 import cullTestSource from './cull_test.wgsl?raw';
 import particleCullSource from './particle_cull.wgsl?raw';
 import particleDepthKeysSource from './particle_depth_keys.wgsl?raw';
+import particleWeightedCompositeSource from './particle_weighted_composite.wgsl?raw';
 import drawCullBoundsSource from './draw_cull_bounds.wgsl?raw';
 import drawCullHzbSingleSource from './draw_cull_hzb_single.wgsl?raw';
 import drawCullHzbMsSource from './draw_cull_hzb_ms.wgsl?raw';
@@ -691,6 +692,31 @@ export const fullscreen = wgslModule({
     name: 'fullscreen',
     source: fullscreenSource,
     requires: [viewSpace],
+});
+
+/** Os alvos da mistura ponderada das partículas transparentes (spec 047, T038), privados do `ParticleFlow`. */
+export const particleWeightedResources = {
+    /** O acúmulo: a cor pré-multiplicada e a opacidade, com o peso. */
+    accum: wgslResource({
+        name: 'pw_accum',
+        binding: { texture: { sample: 'f32' } },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+    /** A transmitância que sobrou (o produto de 1 − opacidade). */
+    reveal: wgslResource({
+        name: 'pw_reveal',
+        binding: { texture: { sample: 'f32' } },
+        frequency: 'stage',
+        provider: 'private',
+    }),
+} as const;
+
+/** A composição da mistura ponderada sobre a cor da cena (`particle_weighted_composite.wgsl`). */
+export const particleWeightedComposite = wgslModule({
+    name: 'particle_weighted_composite',
+    source: particleWeightedCompositeSource,
+    requires: [fullscreen, particleWeightedResources.accum, particleWeightedResources.reveal],
 });
 
 /**

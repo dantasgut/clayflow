@@ -97,8 +97,9 @@ fn fs_motion(in: CardOut) -> @location(0) vec4f {
     return motion_from_clips(in.motion_previous, in.motion_current);
 }
 
-@fragment
-fn fs_main(in: CardOut) -> @location(0) vec4f {
+// A cor do pixel do cartão sob a luz da cena (com a névoa) e a opacidade dele. Lê derivadas de tela: chamada em fluxo
+// uniforme, no começo do fragmento.
+fn card_shade(in: CardOut) -> vec4f {
     let camera = cameras[active_camera.slot];
     let material = materials[particle_draw.materialSlot];
     // A normal do cartão: de frente para a câmera (o eixo da vista no referencial do quadro).
@@ -135,4 +136,31 @@ fn fs_main(in: CardOut) -> @location(0) vec4f {
     let fog = scene_fog(in.position);
     let lit = scene_lighting(c, in.position, n, v) + closure_emitted(c, n, v);
     return vec4f(min(lit * fog.transmittance + fog.scattered, vec3f(65504.0)), c.opacity);
+}
+
+@fragment
+fn fs_main(in: CardOut) -> @location(0) vec4f {
+    return card_shade(in);
+}
+
+// A mistura ponderada independente de ordem (spec 047, T038; McGuire e Bavoil 2013) dos corpos transparentes além do
+// orçamento da ordenação: cada pixel de cartão soma a cor pré-multiplicada e a opacidade com um peso que cai com a
+// distância à câmera (o que está perto pesa mais na média) no alvo de acúmulo, e multiplica o que passa (1 − opacidade)
+// no de transmitância; a composição divide um pelo outro (`particle_weighted_composite.wgsl`). O peso vai de 10 (até
+// ~5 m) a 0,01 (além de ~160 m): cabe no meio-float do acúmulo com a cor em HDR.
+struct CardWeighted {
+    @location(0) accum: vec4f,
+    @location(1) reveal: f32,
+}
+
+@fragment
+fn fs_weighted(in: CardOut) -> CardWeighted {
+    let shaded = card_shade(in);
+    let camera = cameras[active_camera.slot];
+    // A distância à frente da câmera (a vista olha para −z).
+    let z = max(dot(camera.position.xyz - in.position, camera.inverseView[2].xyz), 0.0);
+    let far = z / 200.0;
+    let near = z / 5.0;
+    let weight = shaded.a * clamp(10.0 / (1e-5 + near * near + far * far * far * far * far * far), 1e-2, 10.0);
+    return CardWeighted(vec4f(shaded.rgb * shaded.a, shaded.a) * weight, shaded.a);
 }
