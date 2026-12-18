@@ -3,7 +3,7 @@ import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescrip
 import type { Geometry } from '../geometry/Geometry';
 import { ParticleMeshMaterialSchema } from './ParticleMeshMaterialSchema';
 import { particleMeshBounds, particleMeshOf } from './shaders';
-import { Material, type ParticleDraw } from './Material';
+import { Material, type ParticleDraw, type ParticleOccluder } from './Material';
 
 /** Dado de um `ParticleMeshMaterial` (layout de `ParticleMeshMaterial.schema`). */
 export interface ParticleMeshMaterialData {
@@ -104,6 +104,11 @@ export class ParticleMeshMaterial extends Material<ParticleMeshMaterialData> {
     /** A família dos pontos: o estágio dos corpos de partículas o desenha. */
     override get family(): string {
         return 'points';
+    }
+
+    /** A esfera que envolve a malha na escala do material. */
+    override get particleOccluder(): ParticleOccluder {
+        return { radius: this.data.radius * this.data.bound, color: this.data.color };
     }
 
     /** Num corpo de partículas: uma cópia da malha por partícula. */

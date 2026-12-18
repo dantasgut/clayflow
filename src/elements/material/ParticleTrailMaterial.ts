@@ -2,7 +2,7 @@ import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { ParticleTrailMaterialSchema } from './ParticleTrailMaterialSchema';
 import { particleTrailBounds, particleTrailOf } from './shaders';
-import { Material, type ParticleDraw } from './Material';
+import { Material, type ParticleDraw, type ParticleOccluder } from './Material';
 
 /** Dado de um `ParticleTrailMaterial` (layout de `ParticleTrailMaterial.schema`). */
 export interface ParticleTrailMaterialData {
@@ -54,6 +54,8 @@ export class ParticleTrailMaterial extends Material<ParticleTrailMaterialData> {
             emission: options.emission ?? 0,
             reach: options.reach ?? 2,
         };
+        // O rastro é quase sempre luz (faíscas): não projeta sombra por padrão.
+        this.castsShadow = false;
         this.draw = {
             name: 'particle_trail',
             schema: ParticleTrailMaterialSchema,
@@ -89,6 +91,11 @@ export class ParticleTrailMaterial extends Material<ParticleTrailMaterialData> {
     /** A família dos pontos: o estágio dos corpos de partículas o desenha. */
     override get family(): string {
         return 'points';
+    }
+
+    /** A cabeça da fita: uma esfera da meia-largura (o rastro em si não projeta). */
+    override get particleOccluder(): ParticleOccluder {
+        return { radius: this.data.radius, color: this.data.color };
     }
 
     /** Num corpo de partículas: uma fita por partícula. */

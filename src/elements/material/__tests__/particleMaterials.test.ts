@@ -8,6 +8,8 @@ import { ParticleBillboardMaterial } from '../ParticleBillboardMaterial';
 import { ParticleMeshMaterial } from '../ParticleMeshMaterial';
 import { ParticleTrailMaterial } from '../ParticleTrailMaterial';
 import { ParticleTransparentMaterial } from '../ParticleTransparentMaterial';
+import { PointSpriteMaterial } from '../PointSpriteMaterial';
+import { StandardMaterial } from '../StandardMaterial';
 
 describe('ParticleTransparentMaterial (spec 047, T038)', () => {
     it('é o cartão misturado: o mesmo pool e shader, sem recorte, sem sombra por padrão', () => {
@@ -80,5 +82,29 @@ describe('ParticleTrailMaterial (spec 047, T041)', () => {
         expect(m.particleDraw.bounds.source).toContain('materials[slot].reach');
         expect(m.particleDraw.materialFunction).toBe(false);
         expect(m.getPipelineDescriptors()).toHaveLength(0);
+    });
+});
+
+describe('a esfera de cada partícula para a sombra e para os raios (spec 047, T042)', () => {
+    it('o sprite: o raio dele; o cartão: a esfera de mesma área de frente; a malha: a que a envolve; o rastro: a cabeça', () => {
+        expect(new PointSpriteMaterial({ radius: 0.1 }).particleOccluder.radius).toBe(0.1);
+        expect(
+            new ParticleBillboardMaterial({ radius: 0.2, aspect: 4 }).particleOccluder?.radius,
+        ).toBeCloseTo(0.4, 9);
+        const cube = new BoxGeometry({ size: [2, 2, 2] });
+        expect(
+            new ParticleMeshMaterial({ geometry: cube, radius: 0.5 }).particleOccluder.radius,
+        ).toBeCloseTo(0.5 * Math.sqrt(3), 6);
+        const trail = new ParticleTrailMaterial({ radius: 0.03, color: [1, 0, 0, 1] });
+        expect(trail.particleOccluder).toEqual({ radius: 0.03, color: [1, 0, 0, 1] });
+    });
+
+    it('o transparente e o material de malha comum não têm esfera; o rastro e o transparente não projetam por padrão', () => {
+        expect(new ParticleTransparentMaterial().particleOccluder).toBeUndefined();
+        expect(new StandardMaterial().particleOccluder).toBeUndefined();
+        expect(new ParticleTrailMaterial().castsShadow).toBe(false);
+        expect(new ParticleTransparentMaterial().castsShadow).toBe(false);
+        expect(new ParticleBillboardMaterial().castsShadow).toBe(true);
+        expect(new ParticleMeshMaterial({ geometry: new BoxGeometry() }).castsShadow).toBe(true);
     });
 });

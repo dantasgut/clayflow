@@ -13,7 +13,7 @@ export {
     type ParticleTrailMaterialData,
     type ParticleTrailMaterialOptions,
 } from './ParticleTrailMaterial';
-export type { ParticleDraw } from './Material';
+export type { ParticleDraw, ParticleOccluder } from './Material';
 export {
     DiffuseMaterial,
     type DiffuseMaterialData,

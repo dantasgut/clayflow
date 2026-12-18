@@ -250,17 +250,29 @@ luz e a sombra da cena.
       no nascimento e quando a fatia anterior não vale; cada fatia tem o seu par de pipelines do desenho. Caso `rastro`
       do `particleEffects`, na origem e atravessando a fronteira de bloco a 10⁷ m, com a partícula que morre e
       renasce no mesmo slot: a cabeça a 1 px, a fita com 50 px (esperado 51,5), 10 px na cabeça e 2 na ponta
-- [ ] T042 [US2] Luz e sombra da cena nos quatro materiais novos: a presença nos mapas de sombra
+- [x] T042 [US2] Luz e sombra da cena nos quatro materiais novos: a presença nos mapas de sombra
       (`src/presentation/flows/ShadowFlow.ts`) e na estrutura de raios (`src/elements/raytrace/RaySceneFlow.ts`)
+      Feito: os quatro são iluminados pelo ponto de cena `scene_lighting` nos shaders deles; nas páginas de sombra e
+      na estrutura de raios cada partícula entra como uma esfera dada pelo material (`Material.particleOccluder`: o
+      sprite, a esfera de mesma área do cartão, a que envolve a malha, a cabeça do rastro; o transparente fica fora,
+      e ele e o rastro não projetam por padrão) — os dois estágios deixaram de conhecer o `PointSpriteMaterial` para
+      os corpos. Limite registrado: a sombra é a da esfera, não a do recorte do cartão nem a da malha, e usa o raio
+      do material (não o atributo `size` de cada partícula), como já era no sprite. Defeito antigo corrigido no
+      caminho: a lista de pares (sprite, página) da sombra era dimensionada pela média por ponto, e dois sistemas de
+      uma partícula grande cada deixavam o segundo sem sombra (piso de 4096 entradas). Conferido na GPU pelo caso
+      `sombra` (sombras); nos raios, o caminho é o mesmo das esferas do sprite (o `rayScene` passa sem mudança) e não
+      há caso novo de imagem
 - [x] T043 [P] Testes de unidade: `src/presentation/flows/__tests__/ParticleFlow.test.ts` e `bindingCounts.test.ts`
       ajustados; os esquemas dos quatro materiais em `src/elements/material/__tests__/`
       Feito: seis casos novos no `ParticleFlow.test.ts` (cartão, transparente, ponderada, malha, rastro) e os
       materiais em `ParticleBillboardMaterial.test.ts` e `particleMaterials.test.ts`; o `bindingCounts.test.ts` passa
       sem ajuste (nenhum estágio padrão ganhou ligação)
-- [ ] T044 [US2] Os casos da parte 2 no `src/__smokes__/particleEffects.ts`: cor e tamanho pela idade, cartão,
+- [x] T044 [US2] Os casos da parte 2 no `src/__smokes__/particleEffects.ts`: cor e tamanho pela idade, cartão,
       transparência vista de dois ângulos opostos, malha instanciada, rastro com a partícula em movimento, sombra das
       partículas no chão
-- [ ] T045 [GPU] [US2] Rodar `particleEffects` (parte 2) e `particles`
+      Feito: os casos `idade`, `cartao`, `transparencia`, `ponderada`, `malhaInstanciada`, `rastro` e `sombra`
+- [x] T045 [GPU] [US2] Rodar `particleEffects` (parte 2) e `particles`
+      Feito em 2026-12-18: `particleEffects` (22,8 s) e `particles` (6,3 s) passam; também `rayScene` e `pointCloud`
 - [ ] T046 [GPU] [US2] Medida (SC-003): o caso `milhao` do `particleEffects` — 1 milhão de partículas de efeito com
       colisão e desenho. Critério: a soma dos estágios dentro do quadro de 60 Hz na máquina de referência, cada
       estágio publicado como fração do quadro em `baseline.md` — **depende da fase C da 046**

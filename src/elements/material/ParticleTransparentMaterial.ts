@@ -3,7 +3,7 @@ import {
     ParticleBillboardMaterial,
     type ParticleBillboardMaterialData,
 } from './ParticleBillboardMaterial';
-import type { ParticleDraw } from './Material';
+import type { ParticleDraw, ParticleOccluder } from './Material';
 
 const TRANSPARENT_DRAW: ParticleDraw = {
     ...BILLBOARD_DRAW,
@@ -23,6 +23,11 @@ export class ParticleTransparentMaterial extends ParticleBillboardMaterial {
     constructor(values: Partial<Omit<ParticleBillboardMaterialData, 'cutoff'>> = {}) {
         super({ ...values, cutoff: 0 });
         this.castsShadow = false;
+    }
+
+    /** O transparente não entra nas sombras nem na estrutura de raios (a esfera seria opaca). */
+    override get particleOccluder(): ParticleOccluder | undefined {
+        return undefined;
     }
 
     /** Num corpo de partículas: um cartão misturado por partícula, de trás para a frente. */

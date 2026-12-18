@@ -2,7 +2,7 @@ import type { GPUDescriptor } from '../../scene/descriptors/GPUDescriptor';
 import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescriptor';
 import { ParticleBillboardMaterialSchema } from './ParticleBillboardMaterialSchema';
 import { particleBillboardBounds, particleBillboardOf } from './shaders';
-import { Material, type ParticleDraw } from './Material';
+import { Material, type ParticleDraw, type ParticleOccluder } from './Material';
 
 /** Dado de um `ParticleBillboardMaterial` (layout de `ParticleBillboardMaterial.schema`). */
 export interface ParticleBillboardMaterialData {
@@ -75,6 +75,14 @@ export class ParticleBillboardMaterial extends Material<ParticleBillboardMateria
     /** A família dos pontos: o estágio dos corpos de partículas o desenha. */
     override get family(): string {
         return 'points';
+    }
+
+    /** A esfera de mesma área de frente que o cartão (o raio da meia-altura vezes a raiz da razão). */
+    override get particleOccluder(): ParticleOccluder | undefined {
+        return {
+            radius: this.data.radius * Math.sqrt(Math.max(this.data.aspect, 0)),
+            color: this.data.color,
+        };
     }
 
     /** Num corpo de partículas: um cartão por partícula. */

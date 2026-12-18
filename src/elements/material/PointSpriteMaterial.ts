@@ -3,7 +3,7 @@ import type { PipelineDescriptor } from '../../scene/descriptors/PipelineDescrip
 import { PointSpriteMaterialSchema } from './PointSpriteMaterialSchema';
 import { particleSpriteOf, pointSprite, pointSpriteBounds } from './shaders';
 import { PARAMS_LOBES } from './pbr/lobes';
-import { Material, type ParticleDraw } from './Material';
+import { Material, type ParticleDraw, type ParticleOccluder } from './Material';
 
 /** Dado de um `PointSpriteMaterial` (layout de `PointSpriteMaterial.schema`). */
 export interface PointSpriteMaterialData {
@@ -77,6 +77,11 @@ export class PointSpriteMaterial extends Material<PointSpriteMaterialData> {
     /** Desenha corpos de partículas. */
     override get drawsParticles(): boolean {
         return true;
+    }
+
+    /** A esfera do sprite. */
+    override get particleOccluder(): ParticleOccluder {
+        return { radius: this.data.radius, color: this.data.color };
     }
 
     /** Num corpo de partículas: uma esfera impostora por partícula. */

@@ -68,6 +68,9 @@
 //     pela idade lida da GPU, ± 4 px) até onde a partícula estava 0,5 s antes — ou até o nascimento, se é mais nova
 //     (± 6 px: um intervalo entre pontos) —, tem a largura do material na cabeça (± 3 px) e afina para a ponta; nada é
 //     desenhado à frente da cabeça (o renascimento não risca do lugar onde a anterior morreu);
+//   - sombra (T042, T044): sobre um chão, sob uma luz direcional a pino com sombra, uma partícula de malha (um cubo),
+//     uma de cartão e uma de cartão que não projeta, a 0,8 m do chão: o chão debaixo das duas primeiras escurece (menos
+//     de 75 % do brilho do chão ao lado) e debaixo da que não projeta fica igual (mais de 90 %);
 //   - transparencia (T038, T044): dois cartões transparentes (opacidade 0,5) do mesmo sistema que se sobrepõem — o
 //     vermelho nasce primeiro e fica 0,4 m à frente do azul (em +z) —, vistos de frente (+z) e de trás (−z): na
 //     sobreposição, o da frente na vista domina (de frente o vermelho passa do azul; de trás, o azul do vermelho), e
@@ -86,6 +89,8 @@ import {
     ParticleBillboardMaterial,
     ParticleMeshMaterial,
     ParticleTrailMaterial,
+    PlaneGeometry,
+    StandardMaterial,
     BoxGeometry,
     ParticleTransparentMaterial,
     createScene,
@@ -285,6 +290,17 @@ fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle 
     p.position = vec3f(-1.0, 0.0, 0.0);
     p.velocity = vec3f(1.0, 0.0, 0.0);
     p.life = 0.8;
+    p.color = vec4f(1.0);
+    return p;
+}`;
+
+/** As três partículas do caso `sombra`, cada uma no seu sistema (`data.x`, `data.z`), a 0,8 m do chão. */
+const EMIT_ABOVE = `
+fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle {
+    var p: EmittedParticle;
+    p.position = vec3f(data.x, 0.8, data.z);
+    p.velocity = vec3f(0.0);
+    p.life = 1000.0;
     p.color = vec4f(1.0);
     return p;
 }`;
@@ -1803,6 +1819,122 @@ async function trailRun(where: string, x0: number): Promise<void> {
 }
 
 const moreCases: Record<string, () => Promise<void>> = {
+    async sombra() {
+        const SIZE = 256;
+        const app = await createApp(0, SIZE);
+        const eye = [0, 2.5, 3] as const;
+        const fov = Math.PI / 4;
+        app.world.insert(
+            new Camera({ fov, aspect: 1, aspectMode: 'fixed', near: 0.05, far: 30 }).add(
+                new Transform({
+                    position: [...eye, 1],
+                    rotation: Transform.lookRotation([...eye], [0, 0, 0]),
+                }),
+            ),
+        );
+        app.world.insert(
+            new DirectionalLight({
+                direction: [0, -1, 0, 0],
+                color: [1, 1, 1, 1],
+                intensity: 3,
+                castShadow: true,
+            }),
+        );
+        const floor = new PlaneGeometry({ size: [8, 8] });
+        floor.add(
+            new StandardMaterial({ albedo: [0.6, 0.6, 0.6, 1], roughness: 0.9, metallic: 0 }),
+        );
+        floor.add(new Transform());
+        app.world.insert(floor);
+        const cube = new BoxGeometry({ size: [1, 1, 1] });
+        app.world.insert(cube);
+        const quiet = new ParticleBillboardMaterial({ color: [0.2, 1, 0.2, 1], radius: 0.25 });
+        quiet.castsShadow = false;
+        const spots = [
+            [
+                'a malha',
+                -0.8,
+                0,
+                new ParticleMeshMaterial({ geometry: cube, color: [1, 0.2, 0.2, 1], radius: 0.4 }),
+            ],
+            [
+                'o cartão',
+                0.8,
+                0,
+                new ParticleBillboardMaterial({ color: [0.2, 0.2, 1, 1], radius: 0.25 }),
+            ],
+            ['o cartão sem sombra', 0, -1.4, quiet],
+        ] as const;
+        for (const [, x, z, material] of spots) {
+            const s = new ParticleSystem({ capacity: 1, whenFull: 'wait', collision: false });
+            app.world.insert(s.add(material).add(new Transform()));
+            app.world.insert(
+                new ParticleSource({ target: s, rate: 1 / DT, lifetime: 1000 })
+                    .add(new Transform())
+                    .add(
+                        new EmitFunction({
+                            code: EMIT_ABOVE,
+                            params: { x: 'f32', z: 'f32' },
+                            values: { x, z },
+                        }),
+                    ),
+            );
+        }
+        await app.whenReady({ timeoutMs: 120_000 });
+        for (let k = 0; k < 60; k++) {
+            app.step(DT);
+            await new Promise((r) => setTimeout(r, 4));
+        }
+        // O quadro é lido no mesmo turno em que foi apresentado.
+        app.step(DT);
+        const image = capture(app.canvas as HTMLCanvasElement);
+        // O pixel de um ponto do chão, pela câmera (olhando para a origem, y para cima).
+        const len = Math.hypot(...eye);
+        const forward = eye.map((v) => -v / len);
+        const right = [-forward[2]!, 0, forward[0]!].map(
+            (v) => v / Math.hypot(forward[0]!, forward[2]!),
+        );
+        const up = [
+            right[1]! * forward[2]! - right[2]! * forward[1]!,
+            right[2]! * forward[0]! - right[0]! * forward[2]!,
+            right[0]! * forward[1]! - right[1]! * forward[0]!,
+        ];
+        const brightness = (x: number, z: number): number => {
+            const d = [x - eye[0], -eye[1], z - eye[2]];
+            const dot = (a: readonly number[]): number =>
+                a[0]! * d[0]! + a[1]! * d[1]! + a[2]! * d[2]!;
+            const depth = dot(forward);
+            const px = Math.round((dot(right) / depth / Math.tan(fov / 2) / 2 + 0.5) * SIZE);
+            const py = Math.round((0.5 - dot(up) / depth / Math.tan(fov / 2) / 2) * SIZE);
+            let sum = 0;
+            for (let y = py - 1; y <= py + 1; y++)
+                for (let xx = px - 1; xx <= px + 1; xx++) {
+                    const k = (y * SIZE + xx) * 4;
+                    sum += image.data[k]! + image.data[k + 1]! + image.data[k + 2]!;
+                }
+            return sum / 9;
+        };
+        const lit = brightness(0, 0);
+        const out: string[] = [];
+        for (const [name, x, z, material] of spots) {
+            const ratio = brightness(x, z) / lit;
+            out.push(`${name} ${(ratio * 100).toFixed(0)} %`);
+            if (material.castsShadow)
+                check(
+                    ratio < 0.75,
+                    `sombra: o chão sob ${name} com ${(ratio * 100).toFixed(0)} % do brilho`,
+                );
+            else
+                check(
+                    ratio > 0.9,
+                    `sombra: o chão sob ${name} com ${(ratio * 100).toFixed(0)} % do brilho`,
+                );
+        }
+        log(
+            `sombra: o brilho do chão debaixo de cada partícula sobre o do chão ao lado — ${out.join(', ')}`,
+        );
+        app.dispose();
+    },
     async transparencia() {
         const front = await overlapOf(1);
         const back = await overlapOf(-1);

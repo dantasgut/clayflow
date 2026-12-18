@@ -47,6 +47,14 @@ export interface ParticleDraw {
     readonly trail?: { readonly points: number; readonly interval: () => number };
 }
 
+/** A esfera de uma partícula para a sombra e para os raios (`Material.particleOccluder`). */
+export interface ParticleOccluder {
+    /** Raio, em unidades de mundo. */
+    readonly radius: number;
+    /** Cor RGBA linear. */
+    readonly color: readonly number[];
+}
+
 /**
  * Base dos materiais de render; `TData` tipa o `data` (ver `Entity`). O material decide como a geometria é desenhada
  * (spec 008): a `topology` do seu descritor de pipeline (triângulos, linhas ou pontos) e se projeta sombra.
@@ -88,6 +96,16 @@ export abstract class Material<TData extends object = Record<string, unknown>>
      * é desenhado por ele (outro estágio o desenha, ou nenhum).
      */
     get particleDraw(): ParticleDraw | undefined {
+        return undefined;
+    }
+
+    /**
+     * A esfera que representa cada partícula de um corpo com este material para a sombra e para os raios (spec 047,
+     * T042): o raio em unidades de mundo e a cor (o albedo nos acertos dos raios). As páginas de sombra e a estrutura
+     * de raios não desenham o cartão, a malha ou a fita de cada partícula: usam a esfera. `undefined`: o corpo não entra
+     * nelas (o material não desenha partículas, ou é transparente).
+     */
+    get particleOccluder(): ParticleOccluder | undefined {
         return undefined;
     }
 
