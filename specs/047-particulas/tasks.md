@@ -502,37 +502,37 @@ controle de temperatura; energia medida.
 **Independent Test**: o smoke `molecules` (gás de uma espécie): energia conservada e distribuição de distâncias contra
 a referência (SC-004).
 
-- [ ] T076 [P] [US5] `Species` em `src/elements/particles/pairs/Species.ts` (massa, carga, raio, atributos) e
+- [x] T076 [P] [US5] `Species` em `src/elements/particles/pairs/Species.ts` (massa, carga, raio, atributos) e
       `PairInteraction` em `src/elements/particles/pairs/PairInteraction.ts` (espécies A e B, a pronta ou a função,
       corte); a tabela de parâmetros por par de espécies num pool (`src/elements/particles/pairs/schemas.ts`)
-- [ ] T077 [US5] O ponto de extensão `pair_force` (`fn pair_force_fn(a: PairSide, b: PairSide, r: vec3f, data: $P) ->
+- [x] T077 [US5] O ponto de extensão `pair_force` (`fn pair_force_fn(a: PairSide, b: PairSide, r: vec3f, data: $P) ->
 PairResult`): `src/elements/gpu/wgsl/kernels/pair_force_point_types.wgsl`, `pair_force_fn_ready.wgsl`; as
       prontas (Lennard-Jones e força elétrica de curto alcance) em `pair_builtin.wgsl`
-- [ ] T078 [US5] `PairFlow` em `src/elements/particles/pairs/PairFlow.ts`, no molde dos solvers, separado do SPH:
+- [x] T078 [US5] `PairFlow` em `src/elements/particles/pairs/PairFlow.ts`, no molde dos solvers, separado do SPH:
       vizinhos pela grade de pontos com o raio de corte — **depende da grade única da 046 (fase B)**; Verlet de
       velocidade em `pair_kick.wgsl`, `pair_drift.wgsl` e `pair_forces.wgsl`; registro em
       `src/elements/physics/flows/defaultFlows.ts`
-- [ ] T079 [US5] Os limites periódicos como opção do domínio (`pair_drift.wgsl`, a imagem mais próxima em
+- [x] T079 [US5] Os limites periódicos como opção do domínio (`pair_drift.wgsl`, a imagem mais próxima em
       `pair_forces.wgsl`)
-- [ ] T080 [US5] `Thermostat` em `src/elements/particles/pairs/Thermostat.ts`: Langevin no passo de Verlet (esquema
+- [x] T080 [US5] `Thermostat` em `src/elements/particles/pairs/Thermostat.ts`: Langevin no passo de Verlet (esquema
       BAOAB, `pair_thermostat.wgsl`); sem ele a energia se conserva
-- [ ] T081 [US5] A energia cinética, potencial e a temperatura do sistema pela série de energia
+- [x] T081 [US5] A energia cinética, potencial e a temperatura do sistema pela série de energia
       (`src/elements/physics/energy/EnergyMeter.ts`, `EnergyFlow.ts`, `src/elements/gpu/wgsl/kernels/body_energy.wgsl`)
       — **depende da energia para todo corpo da 045 (fase D)**
-- [ ] T082 [US5] O passo estável calculado pelas massas, cargas e rigidezes das espécies, com aviso quando o passo
+- [x] T082 [US5] O passo estável calculado pelas massas, cargas e rigidezes das espécies, com aviso quando o passo
       pedido passa dele (`PairFlow.ts`, na criação e quando as espécies mudam)
-- [ ] T083 [US4] A troca de calor entre vizinhos como interação entre pares pronta sobre o atributo de temperatura
+- [x] T083 [US4] A troca de calor entre vizinhos como interação entre pares pronta sobre o atributo de temperatura
       (`pair_builtin.wgsl`)
-- [ ] T084 [P] Testes de unidade: `src/elements/particles/pairs/__tests__/pairForces.test.ts` (Lennard-Jones e força
+- [x] T084 [P] Testes de unidade: `src/elements/particles/pairs/__tests__/pairForces.test.ts` (Lennard-Jones e força
       elétrica contra `src/elements/particles/reference/pairForces.ts`, 64 bits, mesma representação);
       `PairInteraction.test.ts` (a composição do ponto novo, a tabela por par); `Thermostat.test.ts`;
       `defaultFlows.test.ts` ajustado
-- [ ] T085 [US5] Criar o smoke `src/__smokes__/molecules.ts` com o caso `gas`: uma espécie sem termostato, 100 mil
+- [x] T085 [US5] Criar o smoke `src/__smokes__/molecules.ts` com o caso `gas`: uma espécie sem termostato, 100 mil
       passos repartidos em quadros com orçamento de passos por quadro e orçamento total; o desvio de energia e a
       distribuição de distâncias contra a referência publicada, dentro dos limiares (SC-004); um potencial escrito
       pelo autor valendo entre duas espécies; o termostato levando à temperatura alvo
-- [ ] T086 [GPU] [US5] Rodar `molecules` (caso `gas`) e `energy`
-- [ ] T087 Ponto de controle da fase G em `specs/047-particulas/checkpoints.md`; registro e envio
+- [x] T086 [GPU] [US5] Rodar `molecules` (caso `gas`) e `energy`
+- [x] T087 Ponto de controle da fase G em `specs/047-particulas/checkpoints.md`; registro e envio
 
 ---
 

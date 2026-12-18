@@ -9,6 +9,7 @@ import { particleLifeData, particleLifeDescriptor } from '../ParticleLife';
 import type { PairDomain } from './PairDomain';
 import { PairParticleSchema } from './schemas';
 import type { Species } from './Species';
+import { BOLTZMANN } from './Thermostat';
 
 /** Opções de um `PairBody`. */
 export interface PairBodyOptions {
@@ -87,5 +88,13 @@ export class PairBody extends ParticleBody<PairBodyData> {
             particleLifeDescriptor(this.particleSchema, this.count),
             ...this.energyDescriptors(0),
         ];
+    }
+
+    /**
+     * A temperatura do sistema pela energia cinética da série de energia do corpo (T081): T = 2·K / (3·N·k_B). Com
+     * `boltzmann = 1` (unidades reduzidas) a temperatura sai em energia.
+     */
+    temperature(kinetic: number, boltzmann: number = BOLTZMANN): number {
+        return (2 * kinetic) / (3 * this.count * boltzmann);
     }
 }

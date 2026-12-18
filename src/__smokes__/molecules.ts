@@ -203,7 +203,7 @@ async function caseGas(): Promise<void> {
         await frames(app, 8);
         kinetic += (await energyOf(app, body)).kinetic / SAMPLES;
     }
-    const temperature = (2 * kinetic) / (3 * n);
+    const temperature = body.temperature(kinetic, 1);
     log(
         `gas: ${n} partículas, lado ${side.toFixed(3)}σ; com o termostato a temperatura média fica em ${temperature.toFixed(4)} (alvo ${NIST.temperature})`,
     );
@@ -240,7 +240,7 @@ async function caseGas(): Promise<void> {
         if (f % 200 !== 0) continue;
         const e = await energyOf(app, body);
         drift = Math.max(drift, Math.abs((e.kinetic + e.pairs - e0) / e0));
-        meanTemperature += (2 * e.kinetic) / (3 * n) / (FRAMES / 200);
+        meanTemperature += body.temperature(e.kinetic, 1) / (FRAMES / 200);
         moved = Math.max(moved, (await statsOf(app, domain)).moved);
         if (f % 400 !== 0) continue;
         const state = await stateOf(app, body);

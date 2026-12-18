@@ -20,6 +20,10 @@ import { EnergyMeter } from '../../../elements/physics/energy/EnergyMeter';
 import { RigidBody } from '../../../elements/physics/bodies/RigidBody';
 import { SoftBody } from '../../../elements/physics/bodies/SoftBody';
 import { FluidBody } from '../../../elements/physics/bodies/FluidBody';
+import { PairBody } from '../../../elements/particles/pairs/PairBody';
+import { PairDomain } from '../../../elements/particles/pairs/PairDomain';
+import { PairInteraction } from '../../../elements/particles/pairs/PairInteraction';
+import { Species } from '../../../elements/particles/pairs/Species';
 import type { World } from '../../../scene/world/World';
 import { SurfaceCollider } from '../../../elements/physics/colliders/SurfaceCollider';
 import { VirtualTextures } from '../../../elements/material/virtual/VirtualTextures';
@@ -133,6 +137,21 @@ function physicsScene(world: World): void {
     world.insert(new SoftBody({ algorithm: 'MPM', position: [0.1, 1, 0], mass: 1 }));
     for (const algorithm of ['SPH', 'PBF', 'MPM'] as const)
         world.insert(new FluidBody({ algorithm, position: [0, 0, 0] }));
+    // As partículas que interagem aos pares (spec 047, US5): o domínio, uma interação e um corpo.
+    const species = new Species({ mass: 1 });
+    const domain = new PairDomain({ species: [species], size: [4, 4, 4], timeStep: 0.005 });
+    world.insert(domain);
+    world.insert(
+        new PairInteraction({
+            a: species,
+            b: species,
+            kind: 'lennardJones',
+            epsilon: 1,
+            sigma: 1,
+            cutoff: 2.5,
+        }),
+    );
+    world.insert(new PairBody({ domain, species, positions: [0, 0, 0, 1.2, 0, 0] }));
 }
 
 /**
