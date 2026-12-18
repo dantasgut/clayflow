@@ -7,6 +7,10 @@
 //   - media (T048, T049): duas partículas no mesmo ponto, uma a 1000 K e vermelha e outra a 2000 K e azul — os nós em
 //     volta ficam com a temperatura média (1500 K a 2 K: a resolução do ponto fixo) e a cor média (0,5, 0, 0,5 a 0,002); os nós vazios, 0 K e
 //     branco;
+//   - fonte (T051): um volume de grade dada (a metade x < 0 cheia — densidade 0,5 embaixo e 1 em cima —, a outra
+//     vazia) como fonte de um sistema: nenhuma partícula nasce na metade vazia nem fora da caixa; as nascidas são a
+//     fração esperada das candidatas (a densidade média da caixa, ± 3 %); e a região de densidade 0,5 tem a metade das
+//     nascidas por volume da de densidade 1 (± 15 %);
 //   - imagem (T054): a nuvem de partículas depositada num volume sob uma luz direcional com sombra, sobre um chão — a
 //     região da nuvem na imagem muda contra a mesma cena sem partículas (a névoa aparece) e o chão debaixo dela
 //     escurece (a sombra da névoa: menos de 90 % do brilho do chão ao lado);
@@ -29,6 +33,7 @@ import {
     PlaneGeometry,
     PointSpriteMaterial,
     SphereEmitterShape,
+    VolumeEmitterShape,
     StandardMaterial,
     Transform,
 } from 'clayflow/web';
@@ -406,6 +411,70 @@ const cases: Record<string, () => Promise<void>> = {
         check(worstKelvin <= 2, `media: a temperatura média erra ${worstKelvin.toFixed(3)} K`);
         check(worstColor <= 0.002, `media: a cor média erra ${worstColor.toExponential(2)}`);
         check(worstEmpty === 0, `media: os nós vazios não estão a 0 K e brancos (${worstEmpty})`);
+        app.dispose();
+    },
+    async fonte() {
+        const app = await createApp();
+        const n = 9;
+        // Os nós em x de −1 a 1 a cada 0,25 m: cheios em x < 0 (0,5 em y < 0, 1 em y ≥ 0), vazios em x ≥ 0.
+        const values: number[] = [];
+        for (let z = 0; z < n; z++)
+            for (let y = 0; y < n; y++)
+                for (let x = 0; x < n; x++) values.push(x < 4 ? (y < 4 ? 0.5 : 1) : 0);
+        const fog = new FogVolume({
+            shape: { box: [2, 2, 2] },
+            density: { grid: { size: [n, n, n], values } },
+        });
+        app.world.insert(fog);
+        const system = new ParticleSystem({ capacity: 20_000, whenFull: 'wait', collision: false });
+        app.world.insert(system.add(new PointSpriteMaterial()).add(new Transform()));
+        app.world.insert(
+            new ParticleSource({
+                target: system,
+                rate: 6000,
+                lifetime: 1000,
+                shape: new VolumeEmitterShape(fog, 1),
+            }).add(new Transform()),
+        );
+        await app.whenReady({ timeoutMs: 120_000 });
+        await steps(app, 60);
+        const life = (await app.resources.read(system, 'life')) as { flags: number[] };
+        const body = (await app.resources.read(system, 'body')) as { pos: number[] };
+        const ring = (await app.resources.read(system, 'ring')) as Record<string, number[]>;
+        const candidates = ring.emitted![0]!;
+        let born = 0;
+        let wrong = 0;
+        let half = 0;
+        let full = 0;
+        for (let i = 0; i < system.count; i++) {
+            if ((life.flags[i]! & PARTICLE_LIFE_FLAG.alive) === 0) continue;
+            born++;
+            const [x, y, z] = [body.pos[4 * i]!, body.pos[4 * i + 1]!, body.pos[4 * i + 2]!];
+            // A densidade interpolada chega a zero no nó de x = 0: nada nasce de lá para a direita, nem fora da caixa.
+            if (x >= 0 || Math.abs(x) > 1 || Math.abs(y) > 1 || Math.abs(z) > 1) wrong++;
+            // As regiões de densidade uniforme (fora das rampas entre os nós): 0,5 em y < −0,25 e 1 em y > 0.
+            if (x < -0.25 && y < -0.25) half++;
+            if (x < -0.25 && y > 0) full++;
+        }
+        // A densidade média da caixa: em x, cheio de −1 a −0,25 e a rampa até 0 (0,4375 do eixo); em y, 0,5 de −1 a
+        // −0,25, a rampa de 0,5 a 1 até 0 e 1 de 0 a 1 (média 0,78125).
+        const expected = 0.4375 * 0.78125;
+        const fraction = born / candidates;
+        // Por volume: a região de 0,5 tem 0,75 m de altura e a de 1 tem 1 m.
+        const ratio = half / 0.75 / full;
+        log(
+            `fonte: ${candidates} candidatas, ${born} nascidas (${(fraction * 100).toFixed(1)} %, esperado ${(expected * 100).toFixed(1)} %), ${wrong} fora do lugar; nascidas por volume na região de densidade 0,5 sobre a de 1: ${ratio.toFixed(3)}`,
+        );
+        check(candidates >= 5000, `fonte: ${candidates} candidatas`);
+        check(wrong === 0, `fonte: ${wrong} partículas nasceram onde a grade está vazia`);
+        check(
+            Math.abs(fraction - expected) <= 0.03,
+            `fonte: ${(fraction * 100).toFixed(1)} % das candidatas nasceram (esperado ${(expected * 100).toFixed(1)} %)`,
+        );
+        check(
+            Math.abs(ratio - 0.5) <= 0.075,
+            `fonte: a razão entre as regiões é ${ratio.toFixed(3)} ≠ 0,5`,
+        );
         app.dispose();
     },
     async imagem() {

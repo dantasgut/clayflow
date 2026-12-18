@@ -43,8 +43,9 @@ fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle 
             p.position = a + (2.0 * u - 1.0) * b;
             p.velocity = emit_params.shape_c.xyz;
         }
-        // Subemissor, malha e saída de fluido (spec 047): o ponto e a velocidade vêm da origem, da malha e da saída.
-        case 5u, 6u, 7u: {
+        // Subemissor, malha, saída de fluido e volume (spec 047): o ponto e a velocidade vêm da origem, da malha, da
+        // saída e do volume.
+        case 5u, 6u, 7u, 8u: {
             p.position = vec3f(0.0);
             p.velocity = vec3f(0.0);
         }

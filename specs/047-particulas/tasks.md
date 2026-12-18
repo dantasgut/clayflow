@@ -309,8 +309,14 @@ névoa.
       partícula por unidade e são zeradas pelo passe que as resolve; a massa da grade é a das partículas
 - [ ] T050 [P] [US7] O volume lido como campo de força: `src/elements/physics/forcefields/VolumeField.ts` no molde de
       `ForceField.ts`, com o caso em `src/elements/gpu/wgsl/kernels/field_builtin.wgsl`
-- [ ] T051 [P] [US7] O volume lido como fonte: `src/elements/particles/shapes/VolumeEmitterShape.ts` (nascimento
+- [x] T051 [P] [US7] O volume lido como fonte: `src/elements/particles/shapes/VolumeEmitterShape.ts` (nascimento
       proporcional à densidade da célula)
+      Feito: a taxa da fonte é a de candidatas espalhadas por igual na caixa do volume; cada uma nasce com a
+      probabilidade densidade ÷ a densidade cheia da forma (sem tabela acumulada: nada a refazer quando a grade muda a
+      cada quadro). A grade lida é a do quadro anterior (o estágio das partículas vem antes do depósito que a
+      reescreve; a ordem do quadro ganhou essa dependência). Limite: o anel do sistema conta as candidatas, não só as
+      nascidas. Caso `fonte` do `particleVolume`: nenhuma nasce onde a grade está vazia; 33,7 % das candidatas
+      (esperado 34,2 %); a região de densidade 0,5 com 0,53 das nascidas por volume da de densidade 1
 - [x] T052 [US7] A emissão por célula na névoa (hoje é por volume): `src/elements/gpu/wgsl/media/media_froxel_inject.wgsl`,
       `medium_light.wgsl` e `src/elements/media/FroxelFlow.ts`
       Feito: a célula emite a radiância de corpo negro à temperatura dela (`math/blackbody.wgsl`) vezes a

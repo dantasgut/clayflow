@@ -281,6 +281,9 @@ describe('a ordem do quadro dos estágios padrão (spec 043)', () => {
         expect(reaction).toContain('LCPFlow[LCPSchema] → CollisionIndexFlow: pool:LCPSchema');
         expect(diagnosis.fixed.filter((edge) => !reaction.includes(edge))).toEqual([
             'CameraFlow → FroxelFrameFlow: pool:CameraMatrices',
+            // A fonte de volume (spec 047, T051) lê a grade do volume do quadro anterior: vem antes do depósito das
+            // partículas, que a reescreve.
+            'EmitterFlow → ParticleDepositFlow: desc:FogVolume.grid',
             // O sono dos corpos moles (spec 045, T047) e a energia dos fluidos (T044) leem os pools que os solvers e o
             // campo dos fluidos escrevem: vêm depois deles.
             'FEMFlow[FEMSchema] → BodySleepFlow: pool:FEMSchema',

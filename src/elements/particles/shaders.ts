@@ -25,6 +25,7 @@ import emitAdvanceSource from '../gpu/wgsl/kernels/emit_advance.wgsl?raw';
 import emitFromFluidSource from '../gpu/wgsl/kernels/emit_from_fluid.wgsl?raw';
 import emitFluidSource from '../gpu/wgsl/kernels/emit_fluid.wgsl?raw';
 import emitMeshSource from '../gpu/wgsl/kernels/emit_mesh.wgsl?raw';
+import emitVolumeSource from '../gpu/wgsl/kernels/emit_volume.wgsl?raw';
 import emitMeshPrepSource from '../gpu/wgsl/kernels/emit_mesh_prep.wgsl?raw';
 import emitStoreSource from '../gpu/wgsl/kernels/emit_store.wgsl?raw';
 import emitSpawnSource from '../gpu/wgsl/kernels/emit_spawn.wgsl?raw';
@@ -281,6 +282,41 @@ export function emitMeshSpawnFor(layout: ParticleAttributeLayout): WgslModule {
             structs: [EmitterParamsSchema, ParticleSourceRecordSchema, ParticleRingSchema],
         });
         meshSpawns.set(layout.hash, m);
+    }
+    return m;
+}
+
+/** A grade do volume de uma fonte de volume (spec 047, T051): o descritor `grid` do `FogVolume`, em palavras. */
+export const volumeSourceResources = Object.freeze({
+    grid: meshStorage('volume_grid', 'read', 'f32'),
+});
+
+const volumeSpawns = new Map<string, WgslModule>();
+
+/** O nascer pelo volume (spec 047, T051), pelo layout dos atributos do sistema alvo. */
+export function emitVolumeSpawnFor(layout: ParticleAttributeLayout): WgslModule {
+    let m = volumeSpawns.get(layout.hash);
+    if (m === undefined) {
+        m = wgslModule({
+            name: `emit_volume_spawn_${layout.hash}`,
+            source: emitVolumeSource,
+            requires: [
+                emitPointTypes,
+                noise,
+                emitFnReady,
+                WORKGROUP_SIZE.module,
+                R.params,
+                emitClock,
+                R.sources,
+                R.rings,
+                NONE.module,
+                layout.io,
+                emitStoreFor(layout),
+                volumeSourceResources.grid,
+            ],
+            structs: [EmitterParamsSchema, ParticleSourceRecordSchema, ParticleRingSchema],
+        });
+        volumeSpawns.set(layout.hash, m);
     }
     return m;
 }
