@@ -359,3 +359,26 @@ Desvios e limites:
   smoke usa 0,1 s. Registrado como C37 em `specs/PENDENCIAS.md`.
 - O centro da amostragem é um ponto do mundo em float32: longe da origem perde exatidão.
 - As funções do hidrogênio em float32 vão até n = 8.
+
+## 2026-12-18 — Fase J: guia, inventário e portões
+
+Feito (T110–T116):
+
+- **O guia** `clay-engine-doc/docs/guides/particulas.md`: o molde, as famílias e os exemplos (efeito, fumaça, molécula,
+  orbital), com os erros e os custos medidos; `metodos_simulacao_particulas.md` atualizado ao que existe.
+- **O inventário** (`inventario.md`, SC-002), conferido por busca: a grade de vizinhos, o anel, a vida e o desenho
+  existem uma vez; nenhuma tabela de química, leitor de arquivo de molécula ou cena pronta em `src/elements/`.
+- **A bateria completa de smokes** (T112): 68 smokes em 2 h 21 min, sem travar a máquina; 64 passaram. As quatro falhas
+  estão em `baseline.md`: duas conhecidas (`clouds` `interior-timing`; os três casos do `refraction`) e duas novas
+  (`readiness` `lateFog`, C38; `meshCollider` `grande`, C39). Nenhuma referência regravada.
+- `PENDENCIAS.md` e `ROADMAP.md` atualizados; os oito portões do servidor passam.
+
+Desvios e limites:
+
+- O `materials` ficou fora da bateria (pede o aval do usuário por caso).
+- As duas falhas novas não foram repetidas sozinhas nem comparadas com o `develop`: não sei dizer se são ruído de uma
+  máquina com uma hora e meia de smokes ou regressão. A do `readiness` é a suspeita de regressão (a fase D mexeu no
+  volume de névoa).
+- A 047 fica com uma tarefa aberta: a T104 em parte (a superfície de nível, C36).
+- Não havia cena no catálogo web para nada da 045 à 047; as cenas estão sendo escritas no `claflow-web`
+  (`feature/047-cenas-fisica-e-particulas`), ainda sem conferência na tela.
