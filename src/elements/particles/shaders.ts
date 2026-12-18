@@ -8,6 +8,8 @@ import {
     finite,
     noise,
     positionBlock,
+    constants,
+    random,
     sampling,
 } from '../gpu/shaders/math';
 import { worldsResource } from '../scene/resources';
@@ -33,6 +35,11 @@ import emitUpdateSource from '../gpu/wgsl/kernels/emit_update.wgsl?raw';
 import updateFnReadySource from '../gpu/wgsl/kernels/particle_update_fn_ready.wgsl?raw';
 import { particleAttributes, type ParticleAttributeLayout } from './ParticleAttributes';
 import emitCollideSource from '../gpu/wgsl/kernels/emit_collide.wgsl?raw';
+import densityFieldFnReadySource from '../gpu/wgsl/kernels/density_field_fn_ready.wgsl?raw';
+import densityFieldPointTypesSource from '../gpu/wgsl/kernels/density_field_point_types.wgsl?raw';
+import densityWalkSource from '../gpu/wgsl/kernels/density_walk.wgsl?raw';
+import hydrogenOrbitalSource from '../gpu/wgsl/kernels/hydrogen_orbital.wgsl?raw';
+import { HYDROGEN_MAX_N } from './reference/hydrogen';
 import { fieldAccelReady, fieldPointTypes } from '../physics/shaders/fields';
 import {
     EffectParticleSchema,
@@ -582,6 +589,87 @@ export const updatePoint = wgslPoint({
     paramsAlias: 'UpdateFnParams',
     ready: updateFnReady,
     hosts: () => [emitUpdate],
+});
+
+// ── O campo de densidade amostrado pelas partículas (spec 047, fase I) ────────────────────────────────────────────
+
+/** O maior número quântico principal das funções do hidrogênio (`HYDROGEN_MAX_N`, a referência em CPU). */
+const HYDROGEN_LIMIT = sharedConstant('HYDROGEN_MAX_N', HYDROGEN_MAX_N, 'u32');
+
+/** As funções de onda do átomo de hidrogênio (`hydrogen_psi`; spec 047, T101). */
+export const hydrogenOrbital = wgslModule({
+    name: 'hydrogen_orbital',
+    source: hydrogenOrbitalSource,
+    requires: [HYDROGEN_LIMIT.module],
+});
+
+/** Os tipos do ponto `density_field`: a densidade e a cor da fase de uma amplitude. */
+export const densityFieldPointTypes = wgslModule({
+    name: 'density_field_point_types',
+    source: densityFieldPointTypesSource,
+    requires: [constants],
+});
+
+/** Função pronta do ponto `density_field`: a densidade uniforme. */
+export const densityFieldFnReady = wgslModule({
+    name: 'density_field_fn_ready',
+    source: densityFieldFnReadySource,
+});
+
+const walks = new Map<string, WgslModule>();
+
+/**
+ * O caminhante de Metropolis das partículas de um sistema (spec 047, T102), sobre a faixa dele, com a função
+ * `density_field` (ponto) e os atributos do layout do sistema (a cor).
+ */
+export function densityWalkFor(layout: ParticleAttributeLayout): WgslModule {
+    let m = walks.get(layout.hash);
+    if (m === undefined) {
+        m = wgslModule({
+            name: `density_walk_${layout.hash}`,
+            source: densityWalkSource,
+            requires: [
+                WORKGROUP_SIZE.module,
+                stepClock,
+                positionBlock,
+                random,
+                R.step,
+                R.particles,
+                effectLife,
+                layout.io,
+                densityFieldPointTypes,
+                densityFieldFnReady,
+            ],
+            structs: [
+                EffectStepSchema,
+                EffectParticleSchema,
+                particleLifeSchema(EffectParticleSchema),
+            ],
+        });
+        walks.set(layout.hash, m);
+    }
+    return m;
+}
+
+/** O caminhante sem atributos do autor (o hospedeiro em que a função `density_field` é conferida). */
+export const densityWalk = densityWalkFor(particleAttributes());
+
+/**
+ * Ponto `density_field` (spec 047, T100): `fn density_field_fn(x: vec3f, time: f32, data: DensityFieldFnParams) ->
+ * vec2f` — a amplitude ψ (real, imaginária) do campo no ponto `x` (a partir do centro da amostragem) e no tempo
+ * `time`. Uma função por sistema, anexada à entidade dele. Pronta: a densidade uniforme.
+ */
+export const densityFieldPoint = wgslPoint({
+    name: 'density_field',
+    required: {
+        name: 'density_field_fn',
+        params: ['vec3f', 'f32', POINT_PARAMS],
+        returns: 'vec2f',
+        names: ['x', 'time', 'data'],
+    },
+    paramsAlias: 'DensityFieldFnParams',
+    ready: densityFieldFnReady,
+    hosts: () => [densityWalk],
 });
 
 /** Colisão das partículas vivas com os colliders, depois do passo (spec 010; só com colliders na cena). */

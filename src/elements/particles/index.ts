@@ -72,3 +72,12 @@ export type {
 export { DiffuseFlow } from './DiffuseFlow';
 export type { DiffuseSlots } from './DiffuseFlow';
 export { DiffuseParticleSchema, DiffuseParamsSchema } from './DiffuseSchemas';
+export { DensityFieldFunction } from './sampling/DensityFieldFunction';
+export {
+    HydrogenOrbital,
+    OrbitalMix,
+    type HydrogenOrbitalOptions,
+    type HydrogenState,
+    type OrbitalMixOptions,
+} from './sampling/HydrogenOrbital';
+export { DEFAULT_WALK_STEPS, type ParticleSampling } from './ParticleSystem';

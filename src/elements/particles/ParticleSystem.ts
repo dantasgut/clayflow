@@ -62,7 +62,28 @@ export interface ParticleSystemOptions {
      * são contados (`event_lost` do anel).
      */
     readonly events?: { readonly capacity: number };
+    /**
+     * A amostragem de um campo de densidade (spec 047, T102): com uma `DensityFieldFunction` na entidade do sistema
+     * (um `HydrogenOrbital`, por exemplo), as partículas vivas andam como caminhantes de Metropolis e se distribuem
+     * como a densidade |ψ|² do campo.
+     */
+    readonly sample?: ParticleSampling;
 }
+
+/** A amostragem de um campo de densidade pelas partículas de um sistema. */
+export interface ParticleSampling {
+    /** O meio lado do cubo em que cada salto do caminhante é sorteado (m): da ordem do tamanho dos detalhes do campo. */
+    readonly stepSize: number;
+    /** Os saltos de cada partícula por passo da física (de 1 a 64). Padrão `DEFAULT_WALK_STEPS`. */
+    readonly steps?: number;
+    /** O centro do campo, no mundo. Padrão: a origem. */
+    readonly center?: readonly [number, number, number];
+    /** A cor da partícula pela fase do campo onde ela está. Padrão `true`. */
+    readonly phaseColor?: boolean;
+}
+
+/** Os saltos do caminhante por passo da física por padrão (a medida da T107, `baseline.md`). */
+export const DEFAULT_WALK_STEPS = 4;
 
 /** O que a partícula faz ao tocar um collider. */
 export type ParticleHit = keyof typeof PARTICLE_HIT;
@@ -101,6 +122,8 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
     readonly onHit: ParticleHit;
     /** Os pedidos de evento de um passo (0: sem eventos). */
     readonly eventCapacity: number;
+    /** A amostragem de um campo de densidade (os valores conferidos), ou `undefined`. */
+    readonly sample: Required<ParticleSampling> | undefined;
 
     /**
      * `schema`: o esquema das partículas (o pool); padrão, as partículas de efeito. Um estágio com dinâmica própria usa o
@@ -132,6 +155,23 @@ export class ParticleSystem extends ParticleBody<ParticleSystemData> {
                 );
         }
         this.region = region;
+        const sample = options.sample;
+        if (sample === undefined) this.sample = undefined;
+        else {
+            const steps = sample.steps ?? DEFAULT_WALK_STEPS;
+            if (!(Number.isFinite(sample.stepSize) && sample.stepSize > 0))
+                throw new RangeError(
+                    `ParticleSystem: sample.stepSize ${sample.stepSize} deve ser > 0.`,
+                );
+            if (!Number.isInteger(steps) || steps < 1 || steps > 64)
+                throw new RangeError(`ParticleSystem: sample.steps ${steps} em [1, 64].`);
+            this.sample = {
+                stepSize: sample.stepSize,
+                steps,
+                center: sample.center ?? [0, 0, 0],
+                phaseColor: sample.phaseColor ?? true,
+            };
+        }
         const { body } = this.bodyData({});
         const m = this.material?.data;
         this.data = {
