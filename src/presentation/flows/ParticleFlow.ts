@@ -133,6 +133,12 @@ const baseSlots = {
 
 type Ctx = TransitionContext<ParticleSlots>;
 
+/** A mistura pela opacidade (spec 047, T038): a cor da partícula sobre o que está atrás; a cobertura acumula. */
+const ALPHA_BLEND: GPUBlendState = {
+    color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+    alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+};
+
 /** Corpo desenhado: a região de parâmetros dele e os pipelines do pool do schema (cor e movimento). */
 interface DrawnBody {
     readonly entity: EntityId;
@@ -167,6 +173,8 @@ interface DrawnBody {
  * `PointSpriteMaterial` ou o cartão do `ParticleBillboardMaterial` — o shader, o pool do material e o tamanho para o
  * recorte são dele, e o estágio não conhece os tipos. No cartão, a `MaterialFunction` da entidade entra no shader pelo
  * adaptador do forward (o fechamento do grafo em cada pixel), com o slot dos parâmetros dela na região do corpo.
+ * O material transparente (`ParticleDraw.transparent`, T038) é desenhado depois dos opacos, misturado pela opacidade,
+ * sem escrever profundidade nem movimento, com a lista do corpo ordenada de trás para a frente pelo descarte.
  *
  * Desenha depois do forward, na cor e na profundidade da cena (`loadOp: 'load'`), com teste e escrita de profundidade:
  * partículas e geometrias se ocultam. Os parâmetros são escritos quando um corpo entra ou sai; os pools são religados
@@ -213,8 +221,6 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     private readonly pending = new Map<EntityId, PipelineDescriptor[]>();
     private readonly warned = new Set<EntityId>();
     private drawsDirty = false;
-    /** Uma função `material` pode ter mudado de código (conferido na preparação do quadro). */
-    private fnDirty = false;
     /**
      * O descarte espera ser sincronizado: só um evento o marca (os corpos e os slots, um pool ou um recurso realocado) —
      * e o descarte ligado ou desligado nos alvos, visto por comparação. Uma sincronização que mudou alguma coisa roda de
@@ -290,10 +296,11 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 },
                 slotLost: 'ignore',
                 resourceReady: 'ignore',
+                // O registro de uma função `material` foi enviado: com código novo, os pipelines do corpo são outros.
                 poolWritten: {
                     to: 'idle',
-                    run: () => {
-                        this.fnDirty = true;
+                    run: (_e, c) => {
+                        this.syncFunctions(c);
                     },
                 },
                 pipelineRejected: 'ignore',
@@ -303,7 +310,6 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 framePrepare: {
                     to: 'idle',
                     run: (_e, c) => {
-                        this.syncFunctions(c);
                         this.writeDraws(c);
                         // Nada por quadro: o descarte só com um evento, ou ligado ou desligado nos alvos.
                         const targets = c.bound.slots.targets?.resource as FrameTargets | undefined;
@@ -462,6 +468,13 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 ...pipelines,
             });
         }
+        // A ordem do desenho (num evento, não por quadro): os opacos primeiro; os transparentes depois, sobre a
+        // profundidade deles, na ordem de entrada.
+        const all = [...this.bodies.values()];
+        this.order = [
+            ...all.filter((drawn) => !drawn.draw.transparent),
+            ...all.filter((drawn) => drawn.draw.transparent),
+        ];
         this.drawsDirty = true;
         this.cullDirty = true;
     }
@@ -471,8 +484,6 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
      * código novo, e os antigos liberados.
      */
     private syncFunctions(ctx: Ctx): void {
-        if (!this.fnDirty) return;
-        this.fnDirty = false;
         const changed = [...this.bodies.values()]
             .filter((drawn) => drawn.fn !== undefined && drawn.fn.module !== drawn.fnModule)
             .map((drawn) => drawn.entity);
@@ -495,7 +506,8 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
         const id = `${draw.name}:${poolKey}:${entity}${fn === undefined ? '' : `|material:${fn.module.name}`}`;
         const base = draw.shader(look);
         const samples = ctx.bound.slots.target.sampleCount;
-        const motionId = samples === 1 ? `${id}:motion` : undefined;
+        // O transparente não escreve movimento (o que está atrás dele continua valendo na resolução temporal).
+        const motionId = samples === 1 && !draw.transparent ? `${id}:motion` : undefined;
         const format = ctx.bound.slots.target.format ?? this.core.canvasFormat;
         const descriptor: PipelineDescriptor = {
             id,
@@ -515,8 +527,13 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
             constants: { CLOSURE_LOBES: fn?.lobeMask ?? PARAMS_LOBES },
             topology: 'triangle-list',
             cullMode: 'none',
-            colorTargets: [{ format }],
-            depth: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
+            // O transparente mistura pela opacidade sobre o que já foi desenhado e não escreve profundidade.
+            colorTargets: [draw.transparent ? { format, blend: ALPHA_BLEND } : { format }],
+            depth: {
+                format: 'depth32float',
+                depthWriteEnabled: !draw.transparent,
+                depthCompare: 'greater',
+            },
             multisample: { count: samples },
         };
         const descriptors = [descriptor];
@@ -564,6 +581,7 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
                 enabled,
                 look: drawn.look,
                 bounds: drawn.draw.bounds,
+                sorted: drawn.draw.transparent,
             });
         }
         // O que mudou ou ainda falta (uma lista realocada pela C2 depois desta chamada) é conferido no quadro seguinte.
@@ -619,7 +637,6 @@ export class ParticleFlow extends RenderFlow<ParticleSlots, 'idle'> {
     private writeDraws(ctx: Ctx): void {
         if (!this.drawsDirty) return;
         this.drawsDirty = false;
-        this.order = [...this.bodies.values()];
         if (this.order.length === 0) return;
         if (this.draws.reserve(this.order.length))
             ctx.bind(new Map([[particleDrawResource, this.draws.source()]]));

@@ -24,6 +24,7 @@ import shadowDepthSource from './shadow_depth.wgsl?raw';
 import drawCullSource from './draw_cull.wgsl?raw';
 import cullTestSource from './cull_test.wgsl?raw';
 import particleCullSource from './particle_cull.wgsl?raw';
+import particleDepthKeysSource from './particle_depth_keys.wgsl?raw';
 import drawCullBoundsSource from './draw_cull_bounds.wgsl?raw';
 import drawCullHzbSingleSource from './draw_cull_hzb_single.wgsl?raw';
 import drawCullHzbMsSource from './draw_cull_hzb_ms.wgsl?raw';
@@ -514,6 +515,38 @@ export function particleCullOf(look: WgslModule, bounds: WgslModule): WgslModule
 }
 
 const particleCulls = new WeakMap<WgslModule, WeakMap<WgslModule, WgslModule>>();
+
+/** Recursos das chaves da ordenação das partículas transparentes (spec 047, T038), privados do descarte. */
+export const particleSortResources = {
+    /** A lista do descarte do corpo (as partículas visíveis). */
+    list: privateStorage('ps_list', 'read', 'u32'),
+    /** O contador da compactação (a palavra 0: quantas a lista tem). */
+    count: privateStorage('ps_count', 'read', 'u32'),
+    /** As chaves: uma por entrada da lista. */
+    keys: privateStorage('ps_keys', 'read_write', 'u32'),
+} as const;
+
+/**
+ * As chaves da ordenação de trás para a frente das partículas de um corpo transparente (spec 047, T038;
+ * `particle_depth_keys.wgsl`): a distância à câmera de cada entrada da lista do descarte.
+ */
+export const particleDepthKeys = wgslModule({
+    name: 'particle_depth_keys',
+    source: particleDepthKeysSource,
+    requires: [
+        positionBlock,
+        NONE.module,
+        WORKGROUP_SIZE.module,
+        activeCameraResource,
+        camerasResource,
+        particlePoolResource,
+        particleCullResources.body,
+        particleSortResources.list,
+        particleSortResources.count,
+        particleSortResources.keys,
+    ],
+    structs: [Camera.matricesSchema],
+});
 
 /** A caixa da geometria de um grupo (um despacho por geometria, ligado aos vértices dela). */
 export const drawCullBounds = wgslModule({

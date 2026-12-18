@@ -6,6 +6,7 @@ export {
     ParticleBillboardMaterial,
     type ParticleBillboardMaterialData,
 } from './ParticleBillboardMaterial';
+export { ParticleTransparentMaterial } from './ParticleTransparentMaterial';
 export type { ParticleDraw } from './Material';
 export {
     DiffuseMaterial,

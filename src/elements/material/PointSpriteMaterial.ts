@@ -25,6 +25,7 @@ const SPRITE_DRAW: ParticleDraw = {
     shader: particleSpriteOf,
     bounds: pointSpriteBounds,
     materialFunction: false,
+    transparent: false,
 };
 
 /**

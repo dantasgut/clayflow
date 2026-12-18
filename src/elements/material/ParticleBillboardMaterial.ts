@@ -18,12 +18,14 @@ export interface ParticleBillboardMaterialData {
     cutoff: number;
 }
 
-const BILLBOARD_DRAW: ParticleDraw = {
+/** O desenho do cartão num corpo de partículas (o material transparente o reusa com a mistura). */
+export const BILLBOARD_DRAW: ParticleDraw = {
     name: 'particle_billboard',
     schema: ParticleBillboardMaterialSchema,
     shader: particleBillboardOf,
     bounds: particleBillboardBounds,
     materialFunction: true,
+    transparent: false,
 };
 
 /**

@@ -55,6 +55,11 @@
 //     casas pares sem opacidade): na imagem, a caixa do primeiro tem largura/altura 2 e a do segundo 0,5 (± 10 %), com a
 //     altura esperada pela câmera (± 3 px); o terceiro é um quadrado com metade das casas recortadas (± 8 %), a casa do
 //     canto de cima à esquerda vazia e a vizinha à direita cheia (a origem do uv em cima à esquerda).
+//   - transparencia (T038, T044): dois cartões transparentes (opacidade 0,5) do mesmo sistema que se sobrepõem — o
+//     vermelho nasce primeiro e fica 0,4 m à frente do azul (em +z) —, vistos de frente (+z) e de trás (−z): na
+//     sobreposição, o da frente na vista domina (de frente o vermelho passa do azul; de trás, o azul do vermelho), e
+//     o fundo aparece através dos dois (nenhum canal saturado). A ordem do nascimento é a mesma nas duas vistas: é a
+//     ordenação pela distância que troca quem é desenhado por último.
 // Para rodar: `npm run smoke -- particleEffects [--query "case=ring"]`. Resultado: `PARTICLEEFFECTS SMOKE PASSED` ou
 // `FAIL: …`.
 import {
@@ -63,6 +68,7 @@ import {
     DirectionalLight,
     MaterialFunction,
     ParticleBillboardMaterial,
+    ParticleTransparentMaterial,
     createScene,
     GravityField,
     EmitFunction,
@@ -213,6 +219,18 @@ fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) ->
     let cell = floor(s.uv * 4.0);
     let on = (cell.x + cell.y) % 2.0;
     return SurfaceParams(vec4f(m.albedo.rgb, on), m.roughness, 0.0, vec3f(0.0));
+}`;
+
+/** Os dois cartões do caso `transparencia`: o vermelho (o primeiro a nascer) à esquerda e 0,4 m à frente do azul. */
+const EMIT_OVERLAP = `
+fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle {
+    var p: EmittedParticle;
+    let first = i == 0u;
+    p.position = vec3f(select(0.15, -0.15, first), 0.0, select(-0.2, 0.2, first));
+    p.velocity = vec3f(0.0);
+    p.life = 1000.0;
+    p.color = select(vec4f(0.0, 0.0, 1.0, 1.0), vec4f(1.0, 0.0, 0.0, 1.0), first);
+    return p;
 }`;
 
 /** A caixa dos pixels de `image` que passam em `is`, nas colunas `[x0, x1)`, e quantos são. */
@@ -1356,6 +1374,83 @@ const cases: Record<string, () => Promise<void>> = {
         check(!cellAt(0, 0), 'cartao: a casa de cima à esquerda devia estar recortada');
         check(cellAt(1, 0), 'cartao: a casa à direita dela devia estar cheia');
         app.dispose();
+    },
+    async transparencia() {
+        const SIZE = 128;
+        const distance = 3;
+        /** A cor média de um quadrado de 5 × 5 px no centro da imagem (a sobreposição dos dois cartões). */
+        const overlap = async (side: 1 | -1): Promise<[number, number, number]> => {
+            const app = await createApp(0, SIZE);
+            app.world.insert(
+                new Camera({
+                    fov: Math.PI / 4,
+                    aspect: 1,
+                    aspectMode: 'fixed',
+                    near: 0.05,
+                    far: 20,
+                }).add(
+                    new Transform({
+                        position: [0, 0, side * distance, 1],
+                        rotation: Transform.lookRotation([0, 0, side * distance], [0, 0, 0]),
+                    }),
+                ),
+            );
+            // Uma luz de cada lado: o cartão está sempre de frente para a câmera.
+            for (const z of [-1, 1])
+                app.world.insert(
+                    new DirectionalLight({
+                        direction: [0, 0, z, 0],
+                        color: [1, 1, 1, 1],
+                        intensity: 1,
+                    }),
+                );
+            const pair = new ParticleSystem({ capacity: 2, whenFull: 'wait', collision: false });
+            app.world.insert(
+                pair
+                    .add(new ParticleTransparentMaterial({ color: [1, 1, 1, 0.5], radius: 0.4 }))
+                    .add(new Transform()),
+            );
+            app.world.insert(
+                new ParticleSource({ target: pair, rate: 1 / DT, lifetime: 1000 })
+                    .add(new Transform())
+                    .add(new EmitFunction({ code: EMIT_OVERLAP })),
+            );
+            await app.whenReady({ timeoutMs: 120_000 });
+            for (let k = 0; k < 40; k++) {
+                app.step(DT);
+                await new Promise((r) => setTimeout(r, 4));
+            }
+            // O quadro é lido no mesmo turno em que foi apresentado.
+            app.step(DT);
+            const image = capture(app.canvas as HTMLCanvasElement);
+            const sum = [0, 0, 0];
+            for (let y = SIZE / 2 - 2; y <= SIZE / 2 + 2; y++)
+                for (let x = SIZE / 2 - 2; x <= SIZE / 2 + 2; x++)
+                    for (let c = 0; c < 3; c++) sum[c]! += image.data[(y * SIZE + x) * 4 + c]!;
+            app.dispose();
+            return [sum[0]! / 25, sum[1]! / 25, sum[2]! / 25];
+        };
+        const front = await overlap(1);
+        const back = await overlap(-1);
+        const text = (c: readonly number[]): string => c.map((v) => v.toFixed(0)).join(', ');
+        log(
+            `transparencia: a sobreposição vista de frente (${text(front)}) e de trás (${text(back)}) — vermelho/azul ${(front[0] / front[2]).toFixed(2)} e ${(back[0] / back[2]).toFixed(2)}`,
+        );
+        // Sem a ordenação, a ordem do nascimento valeria nas duas vistas e uma das razões cairia do outro lado de 1.
+        check(
+            front[0] > 1.05 * front[2],
+            `transparencia: de frente o vermelho (${front[0].toFixed(0)}) não domina o azul (${front[2].toFixed(0)})`,
+        );
+        check(
+            back[2] > 1.05 * back[0],
+            `transparencia: de trás o azul (${back[2].toFixed(0)}) não domina o vermelho (${back[0].toFixed(0)})`,
+        );
+        // Os dois aparecem na sobreposição: o de trás não some (o canal dele acima do fundo sozinho não é medido aqui;
+        // basta não estar em zero) e nada satura.
+        check(
+            front[2] > 20 && back[0] > 20 && Math.max(...front, ...back) < 250,
+            `transparencia: um dos cartões não aparece na sobreposição ou a cor saturou`,
+        );
     },
 };
 

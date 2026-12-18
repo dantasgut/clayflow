@@ -28,6 +28,11 @@ export interface ParticleDraw {
     readonly bounds: WgslModule;
     /** O fechamento vem do ponto `material_eval`: a função `material` da entidade (um grafo) entra no shader. */
     readonly materialFunction: boolean;
+    /**
+     * O desenho mistura com o que está atrás pela opacidade (spec 047, T038): depois dos opacos, sem escrever
+     * profundidade nem movimento, com as partículas de trás para a frente.
+     */
+    readonly transparent: boolean;
 }
 
 /**

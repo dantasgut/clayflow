@@ -10,6 +10,7 @@ import { FluidBody } from '../../../elements/physics/bodies/FluidBody';
 import { SoftBody } from '../../../elements/physics/bodies/SoftBody';
 import { PointSpriteMaterial } from '../../../elements/material/PointSpriteMaterial';
 import { ParticleBillboardMaterial } from '../../../elements/material/ParticleBillboardMaterial';
+import { ParticleTransparentMaterial } from '../../../elements/material/ParticleTransparentMaterial';
 import { MaterialFunction } from '../../../elements/extension/MaterialFunction';
 import { StandardMaterial } from '../../../elements/material/StandardMaterial';
 import { ParticleSystem } from '../../../elements/particles/ParticleSystem';
@@ -210,5 +211,43 @@ describe('ParticleFlow (spec 008)', () => {
         // Os três passam pelo recorte na GPU (o desenho indireto da lista de cada corpo).
         for (const d of draws)
             expect(discOf(d.indirect!.buffer).startsWith('particle_cull:')).toBe(true);
+    });
+
+    it('o transparente: depois dos opacos, misturado, sem profundidade nem movimento, com a lista ordenada na GPU (spec 047, T038)', async () => {
+        const s = await scene();
+        // O transparente entra antes do opaco na cena e é desenhado depois dele.
+        s.scene.world.insert(
+            new ParticleSystem({ capacity: 64 }).add(new ParticleTransparentMaterial()),
+        );
+        s.scene.world.insert(new ParticleSystem({ capacity: 64 }).add(new PointSpriteMaterial()));
+        for (let k = 0; k < 6; k++) {
+            s.step();
+            for (let i = 0; i < 30; i++) await Promise.resolve();
+        }
+        const passes = s.step();
+        const draws = passes
+            .filter((p) => p.label === 'ParticleFlow')
+            .flatMap((p) => p.vertexDraws);
+        expect(draws).toHaveLength(2);
+        const [opaque, blended] = draws.map(
+            (d) => d.pipeline as unknown as Record<string, unknown>,
+        );
+        const text = (o: unknown): string => JSON.stringify(o);
+        expect(text(opaque)).not.toContain('ParticleBillboardMaterial');
+        expect(text(blended)).toContain('ParticleBillboardMaterial');
+        expect(text(blended)).toContain('one-minus-src-alpha');
+        expect(text(blended)).toContain('"depthWriteEnabled":false');
+        expect(text(opaque)).toContain('"depthWriteEnabled":true');
+        // As chaves de profundidade e a ordenação da lista são gravadas no quadro, antes do desenho.
+        const labels = s.computes();
+        const keys = labels.indexOf('ParticleCulling.depthKeys');
+        expect(keys).toBeGreaterThanOrEqual(0);
+        expect(labels.filter((l) => l === 'RadixSort.scatter')).toHaveLength(6);
+        expect(labels.indexOf('RadixSort.scatter')).toBeGreaterThan(keys);
+        // O passe de movimento, se há, não desenha o transparente.
+        const motion = passes
+            .filter((p) => p.label === 'ParticleFlow.motion')
+            .flatMap((p) => p.vertexDraws);
+        expect(motion.length).toBeLessThanOrEqual(1);
     });
 });
