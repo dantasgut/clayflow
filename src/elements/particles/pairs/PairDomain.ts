@@ -88,6 +88,14 @@ export class PairDomain extends Entity<PairDomainData> implements Resource {
         };
     }
 
+    /** O passo estável das ligações dos corpos do domínio (`Infinity` sem ligação que vibra; spec 047, T082). */
+    bondStableStep = Infinity;
+
+    /** Um corpo do domínio avisa o passo estável das ligações dele (na criação). */
+    limitStep(step: number): void {
+        this.bondStableStep = Math.min(this.bondStableStep, step);
+    }
+
     /** O índice de uma espécie no domínio. @throws RangeError se ela não é do domínio. */
     indexOf(species: Species): number {
         const index = this.species.indexOf(species);

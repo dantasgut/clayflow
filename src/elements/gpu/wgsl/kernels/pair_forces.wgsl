@@ -3,7 +3,9 @@
 //   - `pair_move_main`: o meio passo da velocidade pela aceleração guardada, meio passo da posição, o termostato (se
 //     há), a outra metade da posição e os limites do domínio;
 //   - `pair_forces_main`: as forças nas posições novas — os vizinhos pelas células da grade em volta da partícula —, a
-//     aceleração, a parte dela na energia potencial e a taxa de calor; e o segundo meio passo da velocidade.
+//     aceleração, a parte dela na energia potencial e a taxa de calor; e o segundo meio passo da velocidade. As
+//     partículas ligadas a ela (as exclusões, T091) não entram pelo par; as forças das ligações, somadas antes pelos
+//     programas delas (`pair_bonded.wgsl`), entram aqui.
 // `pair_prime_main` calcula só as forças (o começo de cada quadro: vale também para o corpo que acabou de entrar).
 // A grade de vizinhos é a de pontos do motor (a tabela por células), feita uma vez por quadro com células do maior
 // corte mais a folga: os vizinhos de uma partícula estão nas células que cobrem [p − célula, p + célula] em cada eixo,
@@ -12,7 +14,7 @@
 // deslocamento desde então (`pair_stats`): a grade vale enquanto ele não passa de meia folga.
 // Requer: WORKGROUP_SIZE, NONE, pair, pair_particles, pair_table, pair_cell_start, pair_cell_count, pair_cell_items,
 // pair_origin, pair_stats, ns_table_cell, pair_force_point_types, pair_builtin, pair_force_custom, pair_drift,
-// pair_kick, pair_thermostat, PAIR_SPECIES_LIMIT.
+// pair_kick, pair_thermostat, PAIR_SPECIES_LIMIT, pair_exclusions, PAIR_EXCLUSION_LIMIT, pair_take.
 
 const PAIR_STAT_STEPS: u32 = 0u;
 const PAIR_STAT_MOVED: u32 = 1u;
@@ -30,6 +32,14 @@ fn pair_present(i: u32) -> bool {
 fn pair_cell(p: vec3f) -> vec3i {
     let q = vec3i(floor((p - pair.box_min.xyz) / pair.box_min.w));
     return clamp(q, vec3i(0), vec3i(pair.grid.xyz) - vec3i(1));
+}
+
+/** A partícula `j` está entre as `count` exclusões a partir de `first` (as ligadas à partícula, T091)? */
+fn pair_excluded(first: u32, count: u32, j: u32) -> bool {
+    for (var n = 0u; n < min(count, PAIR_EXCLUSION_LIMIT); n++) {
+        if (pair_exclusions[first + n].other == j) { return true; }
+    }
+    return false;
 }
 
 /** As forças na partícula `i`: grava a aceleração, a parte dela na energia potencial e a taxa de calor. */
@@ -69,7 +79,7 @@ fn pair_accumulate(i: u32) {
                 let count = pair_cell_count[t];
                 for (var n = 0u; n < count; n++) {
                     let j = pair_cell_items[start + n];
-                    if (j == i) { continue; }
+                    if (j == i || pair_excluded(me.excl_first, me.excl_count, j)) { continue; }
                     let other = pair_particles[j];
                     let e = pair_table[a.species * PAIR_SPECIES_LIMIT + u32(other.pos.w)];
                     if (e.ids.x == 0u) { continue; }
@@ -92,7 +102,9 @@ fn pair_accumulate(i: u32) {
             }
         }
     }
-    pair_particles[i].acc = vec4f(force / a.mass, energy);
+    // As forças das ligações do passo (somadas pelos programas das ligações) e a energia delas.
+    let bonded = pair_take(i);
+    pair_particles[i].acc = vec4f((force + bonded.xyz) / a.mass, energy + bonded.w);
     pair_particles[i].aux.y = heat;
 }
 

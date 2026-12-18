@@ -13,6 +13,7 @@ import {
     slot,
     type BodiesSlot,
     type EntitiesSlot,
+    type PoolSlot,
     type SingletonSlot,
     type SlotMap,
     type WorkSlot,
@@ -25,8 +26,17 @@ import { SpatialHashGrid } from '../../gpu/compute/SpatialHashGrid';
 import { PairDomain } from './PairDomain';
 import { PairInteraction } from './PairInteraction';
 import { pairKey, pairStableStep, pairTable, type PairTerm } from './pairTable';
-import { PAIR_STAT, PairParamsSchema, PairParticleSchema } from './schemas';
-import { pairResources as R, pairStep } from './shaders';
+import {
+    PAIR_STAT,
+    PairAngleSchema,
+    PairBondSchema,
+    PairExclusionSchema,
+    PairParamsSchema,
+    PairParticleSchema,
+    PairTorsionSchema,
+} from './schemas';
+import { angleForce, bondForce, pairResources as R, pairStep, torsionForce } from './shaders';
+import { particleLifeSchema } from '../ParticleLife';
 import { Thermostat } from './Thermostat';
 
 /** Slots do estágio dos pares. */
@@ -40,6 +50,12 @@ export interface PairSlots extends SlotMap {
     readonly thermostat: SingletonSlot<true>;
     /** As interações entre espécies da cena. */
     readonly interactions: EntitiesSlot;
+    /** As ligações por tipo, as exclusões e a vida das partículas (os pools existem mesmo vazios). */
+    readonly bonds: PoolSlot<false>;
+    readonly angles: PoolSlot<false>;
+    readonly torsions: PoolSlot<false>;
+    readonly exclusions: PoolSlot<false>;
+    readonly life: PoolSlot<false>;
     readonly work: WorkSlot<PairWork>;
 }
 
@@ -68,6 +84,25 @@ const PRIME = compute('pair_prime', 'pair_prime_main');
 const MOVE = compute('pair_move', 'pair_move_main');
 const FORCES = compute('pair_forces', 'pair_forces_main');
 const CHECK = compute('pair_check', 'pair_check_main');
+/** As ligações como força (T089): um despacho por tipo, por ligação. */
+const BOND: PipelineDescriptor = {
+    id: 'bond_force',
+    role: 'compute',
+    shader: bondForce,
+    entryPoints: ['bond_force_main'],
+};
+const ANGLE: PipelineDescriptor = {
+    id: 'angle_force',
+    role: 'compute',
+    shader: angleForce,
+    entryPoints: ['angle_force_main'],
+};
+const TORSION: PipelineDescriptor = {
+    id: 'torsion_force',
+    role: 'compute',
+    shader: torsionForce,
+    entryPoints: ['torsion_force_main'],
+};
 
 /**
  * PairFlow — o passo das partículas que interagem aos pares (spec 047, US5, T078): nos quadros em que a física avança,
@@ -86,7 +121,16 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
         use.resource(PairDomain, 'stats', { access: 'write' }),
     ];
     readonly slots: PairSlots;
-    override readonly pipelines: readonly PipelineDescriptor[] = [BIN, PRIME, MOVE, FORCES, CHECK];
+    override readonly pipelines: readonly PipelineDescriptor[] = [
+        BIN,
+        PRIME,
+        MOVE,
+        FORCES,
+        CHECK,
+        BOND,
+        ANGLE,
+        TORSION,
+    ];
     protected readonly initialState = 'running' as const;
     protected readonly transitions: FlowTransitions<'running', Ctx>;
 
@@ -116,6 +160,14 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
 
     constructor(ctx: FlowContext) {
         super();
+        // As ligações e as exclusões: os pools existem mesmo sem nenhuma (os programas os ligam sempre).
+        for (const schema of [
+            PairBondSchema,
+            PairAngleSchema,
+            PairTorsionSchema,
+            PairExclusionSchema,
+        ])
+            ctx.resources.ensurePool(schema);
         const work = new PairWork();
         this.work = { core: ctx.core, resources: ctx.resources, work };
         this.slots = {
@@ -124,6 +176,11 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             domain: slot.singleton(PairDomain.schema),
             thermostat: slot.singleton(Thermostat.schema, { optional: true }),
             interactions: slot.entities({ all: [PairInteraction] }),
+            bonds: slot.pool(PairBondSchema.name),
+            angles: slot.pool(PairAngleSchema.name),
+            torsions: slot.pool(PairTorsionSchema.name),
+            exclusions: slot.pool(PairExclusionSchema.name),
+            life: slot.pool(particleLifeSchema(PairParticleSchema).name),
             work: slot.work(() => work),
         };
         this.params = new PerStepUniforms(this.work, {
@@ -200,22 +257,37 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             this.run(pass, bound, BIN.id);
         });
         grid.record(frame, this.count, (pass) => {
+            this.bonded(pass, bound);
             this.run(pass, bound, PRIME.id);
             for (let k = 0; k < this.steps; k++) {
                 this.run(pass, bound, MOVE.id);
+                this.bonded(pass, bound);
                 this.run(pass, bound, FORCES.id);
             }
             this.run(pass, bound, CHECK.id);
         });
     }
 
-    /** Um despacho por partícula do programa `id`, com a região dos parâmetros. */
-    private run(pass: ComputePass, bound: BoundFlow<PairSlots>, id: string): void {
+    /** Um despacho do programa `id` com a região dos parâmetros: por partícula, ou por `count` registros. */
+    private run(
+        pass: ComputePass,
+        bound: BoundFlow<PairSlots>,
+        id: string,
+        count: number = this.count,
+    ): void {
         const p = bound.compute(id);
         pass.marker(id);
         pass.bind.setPipeline(p.spec);
         p.bindTo(pass.bind, { draw: this.offset });
-        pass.dispatch.invocations(this.count, WORKGROUP_SIZE.value);
+        pass.dispatch.invocations(count, WORKGROUP_SIZE.value);
+    }
+
+    /** As forças das ligações nas posições do passo, somadas por partícula (os tipos que a cena tem). */
+    private bonded(pass: ComputePass, bound: BoundFlow<PairSlots>): void {
+        const s = bound.slots;
+        if (s.bonds.count > 0) this.run(pass, bound, BOND.id, s.bonds.count);
+        if (s.angles.count > 0) this.run(pass, bound, ANGLE.id, s.angles.count);
+        if (s.torsions.count > 0) this.run(pass, bound, TORSION.id, s.torsions.count);
     }
 
     override dispose(): void {
@@ -266,10 +338,12 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
         const table = this.work.resources.bufferOf(this.work.work, 'pair_table');
         const origin = this.work.resources.bufferOf(this.work.work, 'pair_origin');
         const stats = this.work.resources.bufferOf(domain, 'stats');
+        const bonded = this.work.resources.bufferOf(this.work.work, 'pair_bonded');
         if (
             table?.subkind !== 'storage'
             || origin?.subkind !== 'storage'
             || stats?.subkind !== 'storage'
+            || bonded?.subkind !== 'storage'
         )
             return false;
         const view = this.grid.tableView;
@@ -278,6 +352,7 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
                 [R.table, table],
                 [R.origin, origin],
                 [R.stats, stats],
+                [R.bonded, bonded],
                 [R.cellStart, view.cellStart],
                 [R.cellCount, view.cellCount],
                 [R.cellItems, view.sortedParticles],
@@ -290,6 +365,7 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
         return [
             wordBuffer('pair_table', pairTable([], []).words.byteLength),
             wordBuffer('pair_origin', Math.max(1, this.capacity) * 16),
+            wordBuffer('pair_bonded', Math.max(1, this.capacity) * 16),
         ];
     }
 
@@ -327,7 +403,7 @@ export class PairFlow extends Flow<PairSlots, 'running'> {
             terms.push(interaction.term(key));
         }
         const table = pairTable(domain.species, terms);
-        this.stable = pairStableStep(terms);
+        this.stable = Math.min(pairStableStep(terms), domain.bondStableStep);
         if (d.timeStep > this.stable && !this.warned.has(domain)) {
             this.warned.add(domain);
             console.warn(

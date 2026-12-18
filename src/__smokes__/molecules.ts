@@ -10,6 +10,8 @@
 //   - autor (T077): o potencial de Lennard-Jones escrito pelo autor como função do ponto `pair_force` entre duas
 //     espécies dá a mesma trajetória e a mesma energia que o pronto; e não vale para os pares da mesma espécie;
 //   - calor (T083): duas partículas paradas a temperaturas diferentes trocam calor até a média, e a soma se conserva;
+//   - cadeia (T097): uma cadeia de mil unidades com ligações, ângulos, torções e exclusões — a energia de partida
+//     contra a conta de 64 bits, e 10 mil passos sem termostato com a energia conservada e a cadeia inteira;
 //   - paredes (T079): sem limites periódicos a partícula reflete nas paredes da caixa.
 // Para rodar: `npm run smoke -- molecules [--query "case=gas"]`. Resultado: `MOLECULES SMOKE PASSED` ou `FAIL: …`.
 import {
@@ -26,6 +28,14 @@ import {
 } from 'clayflow/web';
 import { PAIR_STAT } from '../elements/particles/pairs/schemas';
 import {
+    angleOf,
+    angleReference,
+    bondReference,
+    torsionOf,
+    torsionReference,
+} from '../elements/particles/reference/bonds';
+import {
+    pairReferenceForce,
     pairReferenceLattice,
     pairReferenceStep,
     radialDistribution,
@@ -508,7 +518,206 @@ async function caseParedes(): Promise<void> {
     app.dispose();
 }
 
+/**
+ * Uma cadeia de `n` unidades em hélice (8 por volta, raio 1,2, ligação de comprimento 1): as posições, as ligações, os
+ * ângulos e as torções, com os valores de repouso da própria hélice.
+ */
+function helixChain(n: number): {
+    positions: Float64Array;
+    pairs: number[];
+    triples: number[];
+    quads: number[];
+    angle: number;
+    torsion: number;
+    length: number;
+} {
+    const radius = 1.2;
+    const turn = Math.PI / 4;
+    const chord = 2 * radius * Math.sin(turn / 2);
+    const rise = Math.sqrt(1 - chord * chord);
+    const positions = new Float64Array(3 * n);
+    for (let i = 0; i < n; i++) {
+        positions[3 * i] = (i + 0.5) * rise;
+        positions[3 * i + 1] = radius * Math.cos(i * turn);
+        positions[3 * i + 2] = radius * Math.sin(i * turn);
+    }
+    const at = (i: number): [number, number, number] => [
+        positions[3 * i]!,
+        positions[3 * i + 1]!,
+        positions[3 * i + 2]!,
+    ];
+    const pairs: number[] = [];
+    const triples: number[] = [];
+    const quads: number[] = [];
+    for (let i = 0; i + 1 < n; i++) pairs.push(i, i + 1);
+    for (let i = 0; i + 2 < n; i++) triples.push(i, i + 1, i + 2);
+    for (let i = 0; i + 3 < n; i++) quads.push(i, i + 1, i + 2, i + 3);
+    return {
+        positions,
+        pairs,
+        triples,
+        quads,
+        angle: angleOf(at(0), at(1), at(2)),
+        torsion: torsionOf(at(0), at(1), at(2), at(3)),
+        length: n * rise,
+    };
+}
+
+async function caseCadeia(): Promise<void> {
+    const N = 1000;
+    const chain = helixChain(N);
+    const BOND = 400;
+    const ANGLE = 40;
+    const TORSION = 1;
+    // O corte alcança a volta seguinte da hélice (a 3,2).
+    const CUTOFF = 3.5;
+    // A torção com o mínimo na da hélice: k·(1 + cos(3·φ − φ₀)) com 3·φ − φ₀ = π.
+    const phase = 3 * chain.torsion - Math.PI;
+    const size: [number, number, number] = [1.03 * chain.length + 8, 12, 12];
+    const center: [number, number, number] = [chain.length / 2, 0, 0];
+    /** A cena da cadeia com o passo `timeStep` e as velocidades `velocities`. */
+    const scene = async (
+        timeStep: number,
+        stepsPerFrame: number,
+        velocities?: Float64Array,
+        positions: Float64Array = chain.positions,
+    ): Promise<{ app: Application; body: PairBody; domain: PairDomain }> => {
+        const app = await createApp();
+        const bead = new Species({ mass: 1 });
+        const domain = new PairDomain({
+            species: [bead],
+            size,
+            center,
+            timeStep,
+            stepsPerFrame,
+            skin: 1,
+        });
+        app.world.insert(domain);
+        app.world.insert(
+            new PairInteraction({
+                a: bead,
+                b: bead,
+                kind: 'lennardJones',
+                epsilon: 1,
+                sigma: 1,
+                cutoff: CUTOFF,
+            }),
+        );
+        const body = new PairBody({
+            domain,
+            species: bead,
+            positions,
+            ...(velocities === undefined ? {} : { velocities }),
+            bonds: { pairs: chain.pairs, restLength: 1, stiffness: BOND },
+            angles: { triples: chain.triples, restAngle: chain.angle, stiffness: ANGLE },
+            torsions: { quads: chain.quads, phase, stiffness: TORSION, multiplicity: 3 },
+            exclusionReach: 3,
+        });
+        app.world.insert(body);
+        app.world.insert(new EnergyMeter());
+        await app.whenReady({ timeoutMs: 120_000 });
+        return { app, body, domain };
+    };
+    // A energia de uma configuração contra a conta de 64 bits: as ligações, os ângulos, as torções e os pares além de
+    // três ligações (as exclusões).
+    const reference = (positions: Float64Array): number => {
+        const at = (i: number): [number, number, number] => [
+            positions[3 * i]!,
+            positions[3 * i + 1]!,
+            positions[3 * i + 2]!,
+        ];
+        let energy = 0;
+        for (let i = 0; i + 1 < N; i++) energy += bondReference(at(i), at(i + 1), 1, BOND).energy;
+        for (let i = 0; i + 2 < N; i++)
+            energy += angleReference(at(i), at(i + 1), at(i + 2), chain.angle, ANGLE).energy;
+        for (let i = 0; i + 3 < N; i++)
+            energy += torsionReference(
+                at(i),
+                at(i + 1),
+                at(i + 2),
+                at(i + 3),
+                phase,
+                TORSION,
+                3,
+            ).energy;
+        const lj: PairReferenceEntry = { lennardJones: { epsilon: 1, sigma: 1, cutoff: CUTOFF } };
+        for (let i = 0; i < N; i++)
+            for (let j = i + 4; j < N; j++) {
+                const a = at(i);
+                const b = at(j);
+                energy += pairReferenceForce(lj, 0, 0, [
+                    a[0] - b[0],
+                    a[1] - b[1],
+                    a[2] - b[2],
+                ]).energy;
+            }
+        return energy;
+    };
+    // A cadeia esticada 3 %: as ligações, os ângulos e as torções fora do repouso.
+    const stretched = chain.positions.map(
+        (x, k) => (k % 3 === 0 ? center[0] : 0) + 1.03 * (x - (k % 3 === 0 ? center[0] : 0)),
+    );
+    const still = await scene(1e-7, 1, undefined, stretched);
+    await frames(still.app, 3);
+    const rest = (await energyOf(still.app, still.body)).pairs;
+    still.app.dispose();
+    const expected = reference(stretched);
+    log(
+        `cadeia: ${N} unidades em hélice (ângulo ${((chain.angle * 180) / Math.PI).toFixed(2)}°, torção ${((chain.torsion * 180) / Math.PI).toFixed(2)}°), ${chain.pairs.length / 2} ligações, ${chain.triples.length / 3} ângulos, ${chain.quads.length / 4} torções; a energia potencial da cadeia esticada 3 % ${rest.toFixed(4)} (64 bits: ${expected.toFixed(4)})`,
+    );
+    check(
+        Math.abs(rest - expected) <= 1e-3 * Math.abs(expected),
+        `cadeia: a energia das ligações, das exclusões e dos pares é a da conta de 64 bits (${((rest / expected - 1) * 100).toFixed(4)} %)`,
+    );
+    // A dinâmica: velocidades térmicas (temperatura 0,3), sem termostato; 10 mil passos.
+    const gaussian = seededGaussian(21);
+    const velocities = Float64Array.from({ length: 3 * N }, () => Math.sqrt(0.3) * gaussian());
+    const { app, body, domain } = await scene(0.004, 25, velocities);
+    await frames(app, 2);
+    const first = await energyOf(app, body);
+    const e0 = first.kinetic + first.pairs;
+    let drift = 0;
+    let moved = 0;
+    for (let f = 1; f <= 400; f++) {
+        app.step(DT);
+        await new Promise((r) => setTimeout(r, 0));
+        if (f % 40 !== 0) continue;
+        const e = await energyOf(app, body);
+        drift = Math.max(drift, Math.abs(e.kinetic + e.pairs - e0));
+        moved = Math.max(moved, (await statsOf(app, domain)).moved);
+    }
+    const last = await energyOf(app, body);
+    const state = await stateOf(app, body);
+    let mean = 0;
+    let longest = 0;
+    for (let i = 0; i + 1 < N; i++) {
+        const d = Math.hypot(
+            state.positions[3 * i]! - state.positions[3 * i + 3]!,
+            state.positions[3 * i + 1]! - state.positions[3 * i + 4]!,
+            state.positions[3 * i + 2]! - state.positions[3 * i + 5]!,
+        );
+        mean += d / (N - 1);
+        longest = Math.max(longest, d);
+    }
+    // O desvio medido contra a energia cinética (a total passa perto de zero).
+    const scale = first.kinetic;
+    log(
+        `cadeia: 10 mil passos — energia total ${e0.toFixed(2)} (cinética ${first.kinetic.toFixed(2)} → ${last.kinetic.toFixed(2)}), o maior desvio ${drift.toFixed(3)} (${((drift / scale) * 100).toFixed(3)} % da cinética de partida); ligação média ${mean.toFixed(4)}, a mais longa ${longest.toFixed(4)}; o maior deslocamento num quadro ${moved.toFixed(3)} (meia folga 0,5)`,
+    );
+    check(
+        drift <= 0.01 * scale,
+        `cadeia: a energia se conserva (${((drift / scale) * 100).toFixed(3)} % ≤ 1 %)`,
+    );
+    check(
+        Math.abs(mean - 1) <= 0.02 && longest <= 1.3 && Number.isFinite(last.kinetic),
+        `cadeia: a cadeia fica inteira (ligação média ${mean.toFixed(4)}, a mais longa ${longest.toFixed(4)})`,
+    );
+    check(moved <= 0.5, `cadeia: a folga da grade bastou (${moved.toFixed(3)} ≤ 0,5)`);
+    app.dispose();
+}
+
 const CASES: Record<string, () => Promise<void>> = {
+    cadeia: caseCadeia,
     paredes: caseParedes,
     calor: caseCalor,
     autor: caseAutor,

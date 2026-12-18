@@ -8,8 +8,12 @@ import {
     type WgslResourceType,
 } from '../../../scene/shaders/WgslResource';
 import { combinePairForces } from '../../extension/combinePairForces';
+import { poolLive } from '../../gpu/compute/shaders';
 import { constants, random } from '../../gpu/shaders/math';
 import { nsTableCell } from '../../gpu/shaders/neighborSearch';
+import angleForceSource from '../../gpu/wgsl/kernels/angle_force.wgsl?raw';
+import bondForceSource from '../../gpu/wgsl/kernels/bond_force.wgsl?raw';
+import pairBondedSource from '../../gpu/wgsl/kernels/pair_bonded.wgsl?raw';
 import pairBuiltinSource from '../../gpu/wgsl/kernels/pair_builtin.wgsl?raw';
 import pairDriftSource from '../../gpu/wgsl/kernels/pair_drift.wgsl?raw';
 import pairForceFnReadySource from '../../gpu/wgsl/kernels/pair_force_fn_ready.wgsl?raw';
@@ -17,12 +21,21 @@ import pairForcePointTypesSource from '../../gpu/wgsl/kernels/pair_force_point_t
 import pairForcesSource from '../../gpu/wgsl/kernels/pair_forces.wgsl?raw';
 import pairKickSource from '../../gpu/wgsl/kernels/pair_kick.wgsl?raw';
 import pairThermostatSource from '../../gpu/wgsl/kernels/pair_thermostat.wgsl?raw';
+import torsionForceSource from '../../gpu/wgsl/kernels/torsion_force.wgsl?raw';
+import { particleLifeSchema } from '../ParticleLife';
+import { particleLife } from '../shaders';
 import {
+    PAIR_BOND_RIGID,
+    PAIR_EXCLUSION_LIMIT,
     PAIR_KIND,
     PAIR_SPECIES_LIMIT,
+    PairAngleSchema,
+    PairBondSchema,
     PairEntrySchema,
+    PairExclusionSchema,
     PairParamsSchema,
     PairParticleSchema,
+    PairTorsionSchema,
 } from './schemas';
 
 // Módulos das partículas que interagem aos pares (spec 047, fase G): o ponto `pair_force`, as interações prontas e o
@@ -39,6 +52,22 @@ const priv = (name: string, access: 'read' | 'read_write', type: WgslResourceTyp
     });
 
 const u32s: WgslResourceType = { wgsl: 'u32', array: true };
+
+/** Um pool de um slot do estágio (`part: 'live'`: o conjunto de vivos dele). */
+const pool = (
+    name: string,
+    slot: string,
+    access: 'read' | 'read_write',
+    type: WgslResourceType,
+    part?: 'live',
+): WgslResource =>
+    wgslResource({
+        name,
+        binding: { storage: access },
+        type,
+        frequency: 'stage',
+        provider: part === undefined ? { slot } : { slot, part },
+    });
 
 /** Recursos do passo dos pares. */
 export const pairResources = Object.freeze({
@@ -66,6 +95,26 @@ export const pairResources = Object.freeze({
     origin: priv('pair_origin', 'read_write', { wgsl: 'vec4f', array: true }),
     /** As medidas do passo (os passos dados, o maior deslocamento desde a grade). */
     stats: priv('pair_stats', 'read_write', { wgsl: 'atomic<u32>', array: true }),
+    /** A soma das forças das ligações do passo em cada partícula (a força e a energia: os bits do f32). */
+    bonded: priv('pair_bonded', 'read_write', { wgsl: 'atomic<u32>', array: true }),
+    /** As exclusões (spec 047, T091): as listas das partículas, no pool delas. */
+    exclusions: pool('pair_exclusions', 'exclusions', 'read', {
+        schema: PairExclusionSchema,
+        array: true,
+    }),
+    /** As ligações (T088): os pools por tipo e os conjuntos de vivos deles. */
+    bonds: pool('pair_bonds', 'bonds', 'read_write', { schema: PairBondSchema, array: true }),
+    bondLive: pool('pair_bond_live', 'bonds', 'read', u32s, 'live'),
+    angles: pool('pair_angles', 'angles', 'read', { schema: PairAngleSchema, array: true }),
+    angleLive: pool('pair_angle_live', 'angles', 'read', u32s, 'live'),
+    torsions: pool('pair_torsions', 'torsions', 'read', { schema: PairTorsionSchema, array: true }),
+    torsionLive: pool('pair_torsion_live', 'torsions', 'read', u32s, 'live'),
+    /** Os vivos e a vida das partículas (a ligação com partícula morta é desligada, T092). */
+    live: pool('pair_live', 'bodies', 'read', u32s, 'live'),
+    life: pool('pair_life', 'life', 'read_write', {
+        schema: particleLifeSchema(PairParticleSchema),
+        array: true,
+    }),
 });
 
 const R = pairResources;
@@ -111,6 +160,50 @@ const pairThermostat = wgslModule({
     requires: [R.params, random, constants],
 });
 
+/** A soma das forças das ligações por partícula (`pair_push`, `pair_take`). */
+const pairBonded = wgslModule({
+    name: 'pair_bonded_sum',
+    source: pairBondedSource,
+    requires: [R.bonded],
+});
+
+/** O teste de vida das partículas de pares (`pair_alive`). */
+const pairLife = particleLife('pair', R.live, R.life);
+
+const bonded = [
+    WORKGROUP_SIZE.module,
+    poolLive,
+    R.params,
+    R.particles,
+    pairLife,
+    pairDrift,
+    pairBonded,
+] as const;
+
+/** As ligações de distância como força (T089). */
+export const bondForce = wgslModule({
+    name: 'bond_force',
+    source: bondForceSource,
+    requires: [...bonded, PAIR_BOND_RIGID.module, R.bonds, R.bondLive],
+    structs: [PairParticleSchema],
+});
+
+/** As ligações de ângulo como força (T089). */
+export const angleForce = wgslModule({
+    name: 'angle_force',
+    source: angleForceSource,
+    requires: [...bonded, R.angles, R.angleLive],
+    structs: [PairParticleSchema],
+});
+
+/** As ligações de torção como força (T089). */
+export const torsionForce = wgslModule({
+    name: 'torsion_force',
+    source: torsionForceSource,
+    requires: [...bonded, R.torsions, R.torsionLive],
+    structs: [PairParticleSchema],
+});
+
 /** O passo: a grade guardada, as forças, o Verlet de velocidade com o termostato e a medida do deslocamento. */
 export const pairStep = wgslModule({
     name: 'pair_step',
@@ -129,6 +222,9 @@ export const pairStep = wgslModule({
         R.cellItems,
         R.origin,
         R.stats,
+        R.exclusions,
+        PAIR_EXCLUSION_LIMIT.module,
+        pairBonded,
         pairForcePointTypes,
         pairBuiltin,
         pairForceReady,
