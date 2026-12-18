@@ -127,3 +127,28 @@ na grade de 6,25 cm: seriam 7 passos da rede por quadro (13 na grade de 3,13 cm)
 Decisão pelo critério da tarefa: o passo do gás em grade cabe em 25 % do quadro de 60 Hz na resolução do smoke
 (11,0 %) com a divergência depois da projeção abaixo do limiar (0,1 % da velocidade máxima; mede 0,012 %). A grade
 fica; o método de rede não foi escrito.
+
+## T074 — as partículas que emitem luz: o custo e o ruído com mil e com cem mil (2026-12-18, R8)
+
+O caso `tempo` do `embers`: o quarto escuro em 640 × 360, com a iluminação global na qualidade alta; as brasas numa
+caixa de 1,2 × 0,6 × 1,2 m, com a mesma potência total nas duas quantidades (mil de 1 cm, cem mil de 1 mm). A mediana
+dos passes em 120 quadros.
+
+| Cena           | Iluminação global | Estrutura de raios | Luz do chão medida/exata | Cintilação entre quadros |
+| -------------- | ----------------- | ------------------ | ------------------------ | ------------------------ |
+| Sem brasas     | 3,637 ms          | 0,031 ms           | —                        | —                        |
+| Mil brasas     | 4,992 ms          | 0,048 ms           | 0,994 (pior ponto 2,0 %) | 0,13 %                   |
+| Cem mil brasas | 5,379 ms          | 0,140 ms           | 1,000 (pior ponto 1,0 %) | 0,13 %                   |
+
+Ter emissores na cena custa 1,37 ms (o sorteio dos pontos e a luz deles em cada acerto: o mesmo que uma só superfície
+emissora custa — o `emitter-cost` do `globalIllumination` mede 1,69 ms a 1280 × 720). Cem mil brasas custam 0,48 ms a
+mais que mil: 2,9 % do quadro de 60 Hz.
+
+A primeira medida, com os raios de quem junta luz acertando as esferas emissoras como qualquer superfície: cem mil
+custavam 1,5 ms a mais que mil (9 % do quadro), e o tempo estava nos passes de traçado (a travessia de uma nuvem de
+cem mil esferas por cada raio), não no sorteio, que tem custo fixo. Passava do critério. Pela saída que a tarefa prevê,
+as esferas das partículas emitem só pelos pontos sorteados (o orçamento de pontos é o mesmo): os raios de quem junta
+luz passam por elas e o peso dos pontos delas é inteiro. Os raios de sombra continuam parando nelas.
+
+Critério da tarefa: o custo a mais com cem mil emissoras dentro de 5 % do quadro (2,9 %) e o ruído dentro do limiar do
+`giNoise` (a cintilação até 1 %: mede 0,13 %). Atendido.
